@@ -98,7 +98,14 @@ import {
   setSessionError,
 } from "@workit-dev/core/src/core/verdict-set";
 import { planLeads, readFanout, selectFanout, type FanoutFile } from "@workit-dev/core/src/fanout";
-import { currentBranch, headSha, resolveRef } from "@workit-dev/core/src/git/rev";
+import { loadCheckConfig } from "@workit-dev/core/src/check-config";
+import {
+  currentBranch,
+  diffRaw,
+  headSha,
+  mergeBase,
+  resolveRef,
+} from "@workit-dev/core/src/git/rev";
 import {
   foreignHostSessionRefusal,
   issuedTokenMatches,
@@ -334,6 +341,23 @@ const passedTestOn = (cwd: string, verdict: VerdictRow): boolean => {
         row.head === verdict.head,
     )
   );
+};
+
+/** Prose by extension, agent-instruction Markdown included: nothing a test check could exercise. */
+const PROSE = /\.(?:md|mdx|markdown|rst|adoc)$/iu;
+
+/**
+ * Whether a --self verdict should have a passing `workit check test` behind
+ * it (#1012): not when the repository configures no `test` check and the
+ * judged change is prose only. An unreadable config or change keeps the ask.
+ */
+const testCheckExpected = (cwd: string, verdict: VerdictRow): boolean => {
+  const config = loadCheckConfig(cwd);
+  if (config.error !== null || config.checks.some((check) => check.name === "test")) return true;
+  const fork =
+    verdict.baseSha && verdict.head ? mergeBase(cwd, verdict.baseSha, verdict.head) : null;
+  const files = fork && verdict.head ? diffRaw(cwd, fork, verdict.head) : null;
+  return !files?.length || !files.every((file) => PROSE.test(file.path));
 };
 
 const verdictLines = (check: CoveredCheck): string[] => {
@@ -791,7 +815,12 @@ export async function run(argv: string[], ioIn: Io): Promise<number> {
       },
     ),
   );
-  if (verdict.ok && verdict.value.selfReason === "flag" && !passedTestOn(io.cwd, verdict.value))
+  if (
+    verdict.ok &&
+    verdict.value.selfReason === "flag" &&
+    !passedTestOn(io.cwd, verdict.value) &&
+    testCheckExpected(io.cwd, verdict.value)
+  )
     io.stderr(
       `warning: no passing \`workit check test\` observed on ${(verdict.value.head ?? "this head").slice(0, 12)}; run it before a --self verdict\n`,
     );
