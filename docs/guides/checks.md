@@ -353,6 +353,16 @@ From a check's side:
   tests only under a `unit` verdict, a rebase with the patch unchanged) does
   not refuse, and `failed` or `blocked` always record. Run the checks on the
   new head, then record.
+
+  Uncommitted files outside the judged change do not void a verdict. The
+  judged change is the branch's own diff (merge-base to head), plus risk
+  paths (CI, hooks, auth) and the checks config. An untracked file or a
+  tracked edit outside it is recorded on the verdict row (`untracked`,
+  `dirtyOutsideDiff`), and a check run beside it counts as a clean run of the
+  head. Dirt inside the judged change still refuses (`dirty_worktree`). When
+  `head_moved` follows a check run that was not stamped (piped, or run inside
+  a script or substitution), the refusal says so and names the plain rerun:
+  `workit check <name>`, unpiped.
 - **`workit lock status`** shows each holder's time left (`~9m left`, or
   `past its last 14m run`) and, for each waiter in serving order, its own
   check's last run and its estimated wait (`its last run took 8s, estimated
