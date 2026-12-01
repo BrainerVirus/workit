@@ -794,28 +794,6 @@ export function trackedChangedPaths(cwd: string): string[] | null {
 }
 
 /**
- * The files whose content differs between commit `head` and `tree` (a tree
- * object id, such as a worktree tree a check run recorded), recursively and
- * without renames; null when either object is missing or git fails.
- */
-export function treeChangedPaths(cwd: string, head: string, tree: string): string[] | null {
-  if (!/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u.test(tree) || !safeArg(head)) return null;
-  const run = git(cwd, [
-    "-c",
-    "core.quotePath=false",
-    "diff-tree",
-    "-r",
-    "-z",
-    "--no-renames",
-    "--name-only",
-    `${head}^{tree}`,
-    tree,
-    "--",
-  ]);
-  return run.ok ? run.stdout.split("\0").filter(Boolean) : null;
-}
-
-/**
  * Commits `head` lacks from `base` (behind) and has on top of it (ahead), and
  * whether `base` is already an ancestor of `head`. Null when either side
  * does not resolve locally.

@@ -64,8 +64,8 @@ import path from "node:path";
 import { resolveStateDir } from "./core/logger";
 import { hostAwareLockTimeout } from "./core/store-lock";
 import { verdictDrift, type CarryRule, type Drift } from "./core/policy/carry";
-import { isRiskPath } from "./core/policy/lane";
-import { CHECKS_FILE, LEGACY_CHECKS_FILE } from "./check-config";
+import { RISK_PATHS_FILE, isRiskPath, parseRiskPaths } from "./core/policy/lane";
+import { CHECKS_FILE, LEGACY_CHECKS_FILE, isCheckName } from "./check-config";
 import { defaultBase } from "./git/default-base";
 import { gitDirs, originUrl, withinCall } from "./git/facts";
 import { readBranchCommit } from "./git/refs-read";
@@ -73,6 +73,7 @@ import {
   GIT_TIMEOUTS,
   currentBranch,
   diffRaw,
+  fileAt,
   headSha,
   mergeBase,
   parseRemoteUrl,
@@ -81,7 +82,6 @@ import {
   patchIdOfDiff,
   sameOwnChange,
   trackedChangedPaths,
-  treeChangedPaths,
   worktreeTree,
 } from "./git/rev";
 import { hostSessionFromEnv, issuedBinding, STAMPING_HOSTS } from "./host-session";
@@ -2593,54 +2593,90 @@ function trackedDirtOf(
 /**
  * The files a verdict on `head` judges (#1007, decision "judged subject"):
  * the branch's own change since its fork from `baseSha`. Null when there is
- * no base or git cannot read the change.
+ * no base, git cannot read the change, or the fork is `head` itself (a base
+ * that is the branch, or one the branch is already in, judges nothing, so
+ * every uncommitted file reads as inside).
  */
 function judgedPaths(cwd: string, baseSha: string | null, head: string): Set<string> | null {
-  const fork = baseSha ? mergeBase(cwd, baseSha, head) : null;
-  const entries = fork ? diffRaw(cwd, fork, head) : null;
+  const fork = baseSha && baseSha !== head ? mergeBase(cwd, baseSha, head) : null;
+  const entries = fork && fork !== head ? diffRaw(cwd, fork, head) : null;
   return entries ? new Set(entries.map((entry) => entry.path)) : null;
 }
 
 /**
- * Whether uncommitted content at `file` can stand outside what a verdict
- * judged: it is not in the judged change, not a risk path (CI, hooks,
- * `.gitattributes`, `.workit/risk-paths`, auth and the other risk tokens)
- * and not the checks config, which decides what `workit check` runs.
+ * Files that decide what a check runs or how, whatever the diff: package
+ * manifests and lockfiles, and the build, test, lint and format tool configs.
  */
-const outsideJudged = (file: string, judged: ReadonlySet<string>): boolean =>
-  !judged.has(file) && !isRiskPath(file) && file !== CHECKS_FILE && file !== LEGACY_CHECKS_FILE;
+const TOOL_FILE =
+  /(?:^|\/)(?:package\.json|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|pnpm-workspace\.yaml|bun\.lockb?|bunfig\.toml|\.npmrc|\.yarnrc(?:\.yml)?|\.node-version|\.nvmrc|\.tool-versions|deno\.jsonc?|deno\.lock|[jt]sconfig[^/]*\.json|\.oxlintrc[^/]*|\.?oxfmtrc[^/]*|biome\.jsonc?|\.eslintrc[^/]*|eslint\.config\.[^/]+|\.prettierrc[^/]*|prettier\.config\.[^/]+|(?:vitest|vite|jest|playwright|knip|babel|webpack|rollup)\.config\.[^/]+|\.?knip\.jsonc?|\.babelrc[^/]*|turbo\.json|nx\.json|Makefile|justfile|Cargo\.(?:toml|lock)|go\.(?:mod|sum|work)|pyproject\.toml|setup\.(?:cfg|py)|tox\.ini|pytest\.ini|conftest\.py|requirements[^/]*\.txt|Gemfile(?:\.lock)?|Rakefile)$/u;
+
+/**
+ * The repository's own risk globs (`.workit/risk-paths`), as the fork, the
+ * head and the working tree each hold them: a glob only tightens, so the
+ * union is read.
+ */
+function configuredRiskPaths(cwd: string, revs: readonly (string | null)[]): string[] {
+  const texts = revs.map((rev) => (rev ? fileAt(cwd, rev, RISK_PATHS_FILE) : null));
+  const top = gitDirs(cwd)?.top;
+  try {
+    if (top) texts.push(fs.readFileSync(path.join(top, RISK_PATHS_FILE), "utf8"));
+  } catch {
+    // No working copy of it: the committed ones stand.
+  }
+  return [...new Set(texts.flatMap((text) => parseRiskPaths(text ?? "")))];
+}
+
+/** The base of the branch's open PR as the ledger last observed it (created, retargeted, or a status read); null when none is recorded. */
+function recordedPrBase(rows: readonly ReadRow[], branch: string): string | null {
+  const row = rows.findLast(
+    (item) =>
+      item.branch === branch &&
+      (item.type === "pr.created" || item.type === "pr.retargeted" || item.type === "pr.status"),
+  );
+  if (!row || (row.type === "pr.status" && str(row.state) !== "open")) return null;
+  return str(row.base);
+}
 
 /**
  * What a verdict on `key.head` judges (#1007): `outside(file)` says
- * uncommitted content at `file` lies outside it, and `dirtOutside(row)` says
- * a check run on a dirty worktree changed only such files (read from the
- * worktree tree it recorded, against its own head's change too). Anything
- * git cannot read is inside.
+ * uncommitted content at `file` lies outside it, so the verdict records it
+ * instead of refusing. Outside means not in the branch's own change, not a
+ * risk path (CI, hooks, `.gitattributes`, auth and the other risk tokens, the
+ * repository's `.workit/risk-paths` globs), not the checks config and not a
+ * manifest, lockfile or tool config. The judged change is read against the
+ * base of the branch's open PR when the ledger records one that differs from
+ * `key.base`. Anything git cannot read is inside. It never makes a check run
+ * on a dirty worktree evidence for the head: only clean runs are.
  */
 export function judgedScope(
   cwd: string,
-  key: { head: string; base: string | null; baseSha: string | null },
-): { outside: (file: string) => boolean; dirtOutside: (row: ReadRow) => boolean } {
-  const judged = judgedPaths(cwd, key.baseSha, key.head);
-  const outside = (file: string): boolean => judged !== null && outsideJudged(file, judged);
-  const runs = new Map<string, boolean>();
-  const dirtOutside = (row: ReadRow): boolean => {
-    let known = runs.get(row.id);
-    if (known === undefined) {
-      const head = str(row.head);
-      const tree = str(row.tree);
-      const files = head && tree ? treeChangedPaths(cwd, head, tree) : null;
-      const fromBase = (row.base === key.base ? str(row.baseSha) : null) ?? key.baseSha;
-      const own = head === key.head ? judged : head ? judgedPaths(cwd, fromBase, head) : null;
-      known =
-        files !== null &&
-        own !== null &&
-        files.every((file) => outside(file) && outsideJudged(file, own));
-      runs.set(row.id, known);
-    }
-    return known;
-  };
-  return { outside, dirtOutside };
+  key: {
+    branch: string;
+    head: string;
+    base: string | null;
+    baseSha: string | null;
+    rows: readonly ReadRow[];
+  },
+): { outside: (file: string) => boolean; base: string | null } {
+  const prBase = recordedPrBase(key.rows, key.branch);
+  const base = prBase && prBase !== key.base ? prBase : key.base;
+  const baseSha =
+    base === key.base
+      ? key.baseSha
+      : base
+        ? (resolveCommit(cwd, base) ?? resolveCommit(cwd, `origin/${base}`))
+        : null;
+  const judged = judgedPaths(cwd, baseSha, key.head);
+  const fork = judged && baseSha ? mergeBase(cwd, baseSha, key.head) : null;
+  const risk = judged ? configuredRiskPaths(cwd, [fork, key.head]) : [];
+  const outside = (file: string): boolean =>
+    judged !== null &&
+    !judged.has(file) &&
+    !isRiskPath(file, risk) &&
+    file !== CHECKS_FILE &&
+    file !== LEGACY_CHECKS_FILE &&
+    !TOOL_FILE.test(file);
+  return { outside, base };
 }
 
 const MAX_SIBLINGS = 200;
@@ -2822,8 +2858,7 @@ function sessionOwnsRun(session: string, row: ReadRow, stampBound: boolean): boo
  * (a run of a configured check is cleared only by a configured run). Names
  * in `ciCovered` are skipped: CI on the head covered them. A run its caller
  * stopped (`interrupted`) is no evidence either way. A run on a dirty
- * worktree counts as clean when `dirtOutside` says its dirt lies outside
- * what the verdict judges (#1007).
+ * worktree is never evidence for the head, whatever its dirt (#1007).
  */
 function evidenceOffHead(
   rows: readonly ReadRow[],
@@ -2835,7 +2870,6 @@ function evidenceOffHead(
     stampBound: boolean;
     refs: readonly string[];
     ciCovered: ReadonlySet<string>;
-    dirtOutside: (row: ReadRow) => boolean;
   },
 ): ReadRow[] {
   const runs = rows.filter(
@@ -2846,8 +2880,7 @@ function evidenceOffHead(
       typeof row.head === "string" &&
       row.head !== "",
   );
-  const onHead = (row: ReadRow) =>
-    row.head === input.head && (row.dirty !== true || input.dirtOutside(row));
+  const onHead = (row: ReadRow) => row.head === input.head && row.dirty !== true;
   const cited = runs.filter((row) => input.refs.includes(row.id));
   // A cited run on an older head is cleared by a cited clean run of the same check on this one.
   const named = cited.filter(
@@ -2881,20 +2914,19 @@ function evidenceOffHead(
 
 /**
  * The first of `runs` whose head the verdict cannot carry to `to`: a run on a
- * dirty worktree (unless `dirtOutside` clears its dirt), or a code change
- * landed since it (core/policy/carry.ts, the rules `pr status` reads as
- * "carried"). A docs, changelog or bookkeeping follow-up, tests only under a
- * `unit` verdict, or a rebase with the patch unchanged carries. A run keyed
- * to another base is compared on the verdict's.
+ * dirty worktree, or a code change landed since it (core/policy/carry.ts,
+ * the rules `pr status` reads as "carried"). A docs, changelog or
+ * bookkeeping follow-up, tests only under a `unit` verdict, or a rebase with
+ * the patch unchanged carries. A run keyed to another base is compared on
+ * the verdict's.
  */
 function uncarriedRun(
   cwd: string,
   runs: readonly ReadRow[],
   to: { head: string; base: string | null; baseSha: string | null; kind: string },
-  dirtOutside: (row: ReadRow) => boolean,
 ): { row: ReadRow; why: string } | null {
   for (const row of runs) {
-    if (row.dirty === true && !dirtOutside(row))
+    if (row.dirty === true)
       return { row, why: "it ran on uncommitted changes, which no commit holds" };
     const from = String(row.head);
     const fromBase = (row.base === to.base ? str(row.baseSha) : null) ?? to.baseSha;
@@ -2912,6 +2944,10 @@ function uncarriedRun(
   return null;
 }
 
+/** `text` as one shell word: bare when it holds only safe characters, else single-quoted. */
+const shellQuote = (text: string): string =>
+  /^[\w./:@%+=,-]+$/u.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`;
+
 const listPaths = (files: readonly string[]): string =>
   `${files.slice(0, 8).join(", ")}${files.length > 8 ? ` and ${files.length - 8} more` : ""}`;
 
@@ -2928,7 +2964,6 @@ function unstampedRerun(
     branch: string;
     head: string;
     session: string;
-    dirtOutside: (row: ReadRow) => boolean;
   },
 ): ReadRow | null {
   const name = str(input.after.name);
@@ -2947,7 +2982,7 @@ function unstampedRerun(
         row.branch === input.branch &&
         row.head === input.head &&
         row.actor.session === lead &&
-        (row.dirty !== true || input.dirtOutside(row)),
+        row.dirty !== true,
     ) ?? null
   );
 }
@@ -3017,12 +3052,15 @@ export function recordVerdict(
   if (!key.head) return err("not_found", `branch "${branch}" has no commit to judge`);
   // What a verdict judges is the branch's own change (#1007): uncommitted
   // content outside it (an untracked log, a local edit elsewhere) is listed
-  // on the row and does not void it; inside it, on a risk path, in the checks
-  // config, or when git cannot read either side, it refuses.
-  const { outside, dirtOutside } = judgedScope(context.cwd, {
+  // on the row and does not void it; inside it, on a risk path, in a config
+  // that decides what a check runs, or when git cannot read either side, it
+  // refuses. Either way only clean check runs are evidence for the head.
+  const { outside } = judgedScope(context.cwd, {
+    branch,
     head: key.head,
     base: key.base,
     baseSha: key.baseSha,
+    rows: ledger.value.rows,
   });
   const dirt = trackedDirtOf(context.cwd, branch, key.head, key.dirty !== null);
   const inside = dirt?.filter((file) => !outside(file)) ?? [];
@@ -3052,20 +3090,14 @@ export function recordVerdict(
               .filter((item) => item.via === "ci")
               .map((item) => item.name),
           ),
-          dirtOutside,
         })
       : [];
-  const moved = uncarriedRun(
-    context.cwd,
-    offHead,
-    {
-      head: key.head,
-      base: key.base,
-      baseSha: key.baseSha,
-      kind,
-    },
-    dirtOutside,
-  );
+  const moved = uncarriedRun(context.cwd, offHead, {
+    head: key.head,
+    base: key.base,
+    baseSha: key.baseSha,
+    kind,
+  });
   if (moved) {
     const from = String(moved.row.head).slice(0, 12);
     const unbound =
@@ -3075,16 +3107,20 @@ export function recordVerdict(
             branch,
             head: key.head,
             session,
-            dirtOutside,
           })
         : null;
     const name = str(moved.row.name) ?? "check";
+    // A name from the ledger goes into a command only when it is a valid check name.
+    const rerun = isCheckName(name) ? name : "<name>";
+    const dirtyRun = moved.row.dirty === true && moved.row.head === key.head;
     return err(
       "blocked",
       `head_moved: the check run ${moved.row.id} (${name}) ran on ${from}${moved.row.dirty === true ? " (dirty)" : ""}${moved.row.head === key.head ? `, ${branch}'s head,` : `, but ${branch} is now at ${key.head.slice(0, 12)}`} and ${moved.why}; a verdict is keyed to the head, so it would claim ${key.head.slice(0, 12)} was judged${unbound ? `. Your later run ${unbound.id} of ${name} at ${unbound.at} on ${key.head.slice(0, 12)} was unstamped (agentFrom: ${str(unbound.agentFrom) ?? "none"}): a piped call, or one inside a script or command substitution, is not bound to you, so it does not count` : ""}`,
       unbound
-        ? `rerun it as a plain call, not piped or wrapped: workit check ${name} (from another directory: workit check --cwd ${context.cwd} ${name}); then record again`
-        : `judge ${key.head.slice(0, 12)}: run the checks on it (workit check <name> in a clean checkout of it), then record again; to judge ${from}, record on a branch whose head it is`,
+        ? `rerun it as a plain call, not piped or wrapped: workit check ${rerun} (from another directory: workit check --cwd ${shellQuote(context.cwd)} ${rerun}); then record again`
+        : dirtyRun
+          ? `a run on uncommitted changes is never evidence for the head: workit check --clean ${rerun} runs it in a clean checkout of ${key.head.slice(0, 12)} (or commit or stash the changes and rerun workit check ${rerun}); then record again`
+          : `judge ${key.head.slice(0, 12)}: run the checks on it (workit check <name> in a clean checkout of it, or workit check --clean <name>), then record again; to judge ${from}, record on a branch whose head it is`,
     );
   }
   const selfReason: SelfReason | null =

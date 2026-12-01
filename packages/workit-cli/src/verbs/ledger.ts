@@ -65,12 +65,9 @@ import {
   carryLabel,
   checkVerdicts,
   clearStanding,
-  defaultBase,
   filterRows,
-  judgedScope,
   liftStop,
   readLedger,
-  resolveCommit,
   parseKeepTarget,
   recordDecision,
   recordRuling,
@@ -116,6 +113,7 @@ import {
   sessionClaimRefusal,
 } from "@workit-dev/core/src/host-session";
 import {
+  localCheckRows,
   preExistingNote,
   verdictEvidence,
   type CheckEvidenceDoc,
@@ -764,7 +762,7 @@ export async function run(argv: string[], ioIn: Io): Promise<number> {
         "blocked",
         `check_failing: the configured check "${redCheck.name}" is failing on ${evidence?.head.slice(0, 12)} (${redCheck.via ?? "local"} run)${unknownBase ? `, and no run on the merge base ${unknownBase.slice(0, 12)} tells whether it was red there already` : ""}; a ${rest[0]} verdict cannot be recorded`,
         {
-          unblock: `${unknownBase ? `${baseRunCommand(unknownBase, redCheck.name)}, then record again (red there too is pre-existing and does not refuse); or ` : ""}fix it, then workit check ${redCheck.name} on this head, or record failed/blocked`,
+          unblock: `${unknownBase ? `${baseRunCommand(unknownBase, redCheck.name)}, then record again (red there too is pre-existing and does not refuse); or ` : ""}fix it, then workit check ${redCheck.name} on this head, or record failed/blocked${cleanRunHint(evidence?.dirtyRuns.has(redCheck.name) ? [redCheck.name] : [])}`,
         },
       ),
     );
@@ -780,7 +778,7 @@ export async function run(argv: string[], ioIn: Io): Promise<number> {
         "blocked",
         `check_missing: no fresh run on ${evidence?.head.slice(0, 12)} of the configured check${missingChecks.length === 1 ? "" : "s"} ${missingChecks.map((item) => item.name).join(", ")}, and CI on that head is ${ci?.state ?? "unreadable"}; a ${rest[0]} verdict cannot be recorded`,
         {
-          unblock: `${checkCommands(missingChecks.map((item) => item.name))} on this head, or wait for CI: ${ci?.pr ? `workit ci wait --pr ${ci.pr}` : "workit ci wait --pr <n>"}; then record again`,
+          unblock: `${checkCommands(missingChecks.map((item) => item.name))} on this head, or wait for CI: ${ci?.pr ? `workit ci wait --pr ${ci.pr}` : "workit ci wait --pr <n>"}; then record again${cleanRunHint(missingChecks.map((item) => item.name).filter((name) => evidence?.dirtyRuns.has(name)))}`,
         },
       ),
     );
@@ -1081,30 +1079,34 @@ const baseRunCommand = (sha: string, name: string): string =>
 const checkCommands = (names: readonly string[]): string =>
   names.map((name) => `workit check ${name}`).join("; ");
 
-/** The evidence of the target branch's head, or null when its head or the ledger cannot be read. */
+/**
+ * The evidence of the target branch's head, or null when its head or the
+ * ledger cannot be read. Only clean runs count (#1007); `dirtyRuns` names
+ * the checks with a run on uncommitted changes at the head, which a clean
+ * rerun (`workit check --clean <name>`) turns into evidence.
+ */
 function verdictCheckEvidence(
   cwd: string,
   branch: string | null,
   base: string | null,
-): CheckEvidenceDoc | null {
+): (CheckEvidenceDoc & { dirtyRuns: ReadonlySet<string> }) | null {
   const head = branch === null ? headSha(cwd) : resolveRef(cwd, branch);
   const ledger = readLedger(cwd);
   if (!head || !ledger.ok) return null;
-  // A run beside dirt outside the judged change (an untracked log dir) is a
-  // clean run of the head, as recordVerdict reads it (#1007).
-  const baseRef = base ?? defaultBase(cwd);
-  const { dirtOutside } = judgedScope(cwd, {
-    head,
-    base: baseRef,
-    baseSha: baseRef ? resolveCommit(cwd, baseRef) : null,
-  });
-  const rows = ledger.value.rows.map((row) =>
-    row.type === "check" && row.dirty === true && row.head === head && dirtOutside(row)
-      ? { ...row, dirty: false }
-      : row,
+  const rows = ledger.value.rows;
+  const dirtyRuns = new Set(
+    localCheckRows(rows)
+      .filter((row) => row.head === head && row.dirty)
+      .map((row) => row.name),
   );
-  return verdictEvidence(cwd, { head, base, rows });
+  return { ...verdictEvidence(cwd, { head, base, rows }), dirtyRuns };
 }
+
+/** The remedy for checks whose only runs on the head were on uncommitted changes. */
+const cleanRunHint = (names: readonly string[]): string =>
+  names.length
+    ? `; a run on uncommitted changes is never evidence for the head: ${names.map((name) => `workit check --clean ${name}`).join("; ")} runs it in a clean checkout of the head`
+    : "";
 
 type GateReading = {
   accepted: boolean;
