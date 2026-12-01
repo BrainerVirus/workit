@@ -165,10 +165,14 @@ export const inlineCallIn = (
       !segment.group;
     if (plain) return { plain: true, words: routed(call, words.slice(1, at)), cwd: verb.cwd };
     // The fix runs where the call would: its `--cwd` right after the verb, the
-    // spelling the cwd rewrite teaches and this reader asks on.
+    // spelling the cwd rewrite teaches and this reader asks on. A directory the
+    // shell expands is no literal the host can ask on: the agent spells it out.
     const [name = "", ...rest] = call;
-    const fixed = verb.cwd === null ? call : [name, "--cwd", verb.cwd, ...rest];
-    return { plain: false, fix: `workit ${fixed.map(quote).join(" ")}`, words: call };
+    const expanded = segment.expands?.some((index) => words[index] === verb.cwd) ?? false;
+    const dir = expanded ? "<dir>" : quote(verb.cwd ?? "");
+    const head = verb.cwd === null ? [] : [quote(name), "--cwd", dir];
+    const tail = (verb.cwd === null ? call : rest).map(quote);
+    return { plain: false, fix: ["workit", ...head, ...tail].join(" "), words: call };
   }
   return null;
 };

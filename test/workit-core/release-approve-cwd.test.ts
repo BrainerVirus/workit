@@ -191,6 +191,15 @@ test("Given --cwd after the verb inside something else, When the hook runs, Then
     // The fix is itself the plain call the host asks on.
     expect(inlineCallIn(fix), command).toMatchObject({ plain: true, cwd: repo });
   }
+  // A directory the shell expands is never quoted into a literal: the agent spells it out.
+  for (const command of [
+    'workit release --cwd "$REPO" notes approve 1.0.0',
+    "workit --cwd $REPO release notes approve 1.0.0 | cat",
+  ])
+    expect(inlineCallIn(command), command).toMatchObject({
+      plain: false,
+      fix: "workit release --cwd <dir> notes approve 1.0.0",
+    });
   dropDrafts();
 });
 
