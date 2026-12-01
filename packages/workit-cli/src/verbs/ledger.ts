@@ -65,9 +65,12 @@ import {
   carryLabel,
   checkVerdicts,
   clearStanding,
+  defaultBase,
   filterRows,
+  judgedScope,
   liftStop,
   readLedger,
+  resolveCommit,
   parseKeepTarget,
   recordDecision,
   recordRuling,
@@ -1087,7 +1090,20 @@ function verdictCheckEvidence(
   const head = branch === null ? headSha(cwd) : resolveRef(cwd, branch);
   const ledger = readLedger(cwd);
   if (!head || !ledger.ok) return null;
-  return verdictEvidence(cwd, { head, base, rows: ledger.value.rows });
+  // A run beside dirt outside the judged change (an untracked log dir) is a
+  // clean run of the head, as recordVerdict reads it (#1007).
+  const baseRef = base ?? defaultBase(cwd);
+  const { dirtOutside } = judgedScope(cwd, {
+    head,
+    base: baseRef,
+    baseSha: baseRef ? resolveCommit(cwd, baseRef) : null,
+  });
+  const rows = ledger.value.rows.map((row) =>
+    row.type === "check" && row.dirty === true && row.head === head && dirtOutside(row)
+      ? { ...row, dirty: false }
+      : row,
+  );
+  return verdictEvidence(cwd, { head, base, rows });
 }
 
 type GateReading = {

@@ -2610,6 +2610,39 @@ function judgedPaths(cwd: string, baseSha: string | null, head: string): Set<str
 const outsideJudged = (file: string, judged: ReadonlySet<string>): boolean =>
   !judged.has(file) && !isRiskPath(file) && file !== CHECKS_FILE && file !== LEGACY_CHECKS_FILE;
 
+/**
+ * What a verdict on `key.head` judges (#1007): `outside(file)` says
+ * uncommitted content at `file` lies outside it, and `dirtOutside(row)` says
+ * a check run on a dirty worktree changed only such files (read from the
+ * worktree tree it recorded, against its own head's change too). Anything
+ * git cannot read is inside.
+ */
+export function judgedScope(
+  cwd: string,
+  key: { head: string; base: string | null; baseSha: string | null },
+): { outside: (file: string) => boolean; dirtOutside: (row: ReadRow) => boolean } {
+  const judged = judgedPaths(cwd, key.baseSha, key.head);
+  const outside = (file: string): boolean => judged !== null && outsideJudged(file, judged);
+  const runs = new Map<string, boolean>();
+  const dirtOutside = (row: ReadRow): boolean => {
+    let known = runs.get(row.id);
+    if (known === undefined) {
+      const head = str(row.head);
+      const tree = str(row.tree);
+      const files = head && tree ? treeChangedPaths(cwd, head, tree) : null;
+      const fromBase = (row.base === key.base ? str(row.baseSha) : null) ?? key.baseSha;
+      const own = head === key.head ? judged : head ? judgedPaths(cwd, fromBase, head) : null;
+      known =
+        files !== null &&
+        own !== null &&
+        files.every((file) => outside(file) && outsideJudged(file, own));
+      runs.set(row.id, known);
+    }
+    return known;
+  };
+  return { outside, dirtOutside };
+}
+
 const MAX_SIBLINGS = 200;
 
 /**
@@ -2848,10 +2881,11 @@ function evidenceOffHead(
 
 /**
  * The first of `runs` whose head the verdict cannot carry to `to`: a run on a
- * dirty worktree (unless `dirtOutside` clears its dirt), or a code change landed since it (core/policy/carry.ts, the
- * rules `pr status` reads as "carried"). A docs, changelog or bookkeeping
- * follow-up, tests only under a `unit` verdict, or a rebase with the patch
- * unchanged carries. A run keyed to another base is compared on the verdict's.
+ * dirty worktree (unless `dirtOutside` clears its dirt), or a code change
+ * landed since it (core/policy/carry.ts, the rules `pr status` reads as
+ * "carried"). A docs, changelog or bookkeeping follow-up, tests only under a
+ * `unit` verdict, or a rebase with the patch unchanged carries. A run keyed
+ * to another base is compared on the verdict's.
  */
 function uncarriedRun(
   cwd: string,
@@ -2985,8 +3019,11 @@ export function recordVerdict(
   // content outside it (an untracked log, a local edit elsewhere) is listed
   // on the row and does not void it; inside it, on a risk path, in the checks
   // config, or when git cannot read either side, it refuses.
-  const judged = judgedPaths(context.cwd, key.baseSha, key.head);
-  const outside = (file: string): boolean => judged !== null && outsideJudged(file, judged);
+  const { outside, dirtOutside } = judgedScope(context.cwd, {
+    head: key.head,
+    base: key.base,
+    baseSha: key.baseSha,
+  });
   const dirt = trackedDirtOf(context.cwd, branch, key.head, key.dirty !== null);
   const inside = dirt?.filter((file) => !outside(file)) ?? [];
   if (dirt === null || inside.length > 0)
@@ -2995,32 +3032,6 @@ export function recordVerdict(
       `dirty_worktree: ${branch} has uncommitted changes to tracked files${inside.length ? ` the verdict judges (${listPaths(inside)})` : ""}, so its head is not what was judged`,
       "commit or stash the changes, re-check, then record the verdict",
     );
-  const runDirt = new Map<string, boolean>();
-  /** A dirty check run whose every uncommitted file lies outside the judged change, then and now. */
-  const dirtOutside = (row: ReadRow): boolean => {
-    let known = runDirt.get(row.id);
-    if (known === undefined) {
-      const head = str(row.head);
-      const tree = str(row.tree);
-      const files = head && tree ? treeChangedPaths(context.cwd, head, tree) : null;
-      const own =
-        head === key.head
-          ? judged
-          : head
-            ? judgedPaths(
-                context.cwd,
-                (row.base === key.base ? str(row.baseSha) : null) ?? key.baseSha,
-                head,
-              )
-            : null;
-      known =
-        files !== null &&
-        own !== null &&
-        files.every((file) => outside(file) && outsideJudged(file, own));
-      runDirt.set(row.id, known);
-    }
-    return known;
-  };
   const session = context.actor.session;
   const stampBound =
     session !== null &&
