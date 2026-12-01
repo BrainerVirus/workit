@@ -175,8 +175,8 @@ export const inlineCallIn = (
     // The fix runs where the call would: its `--cwd` right after the verb, the
     // spelling the cwd rewrite teaches and this reader asks on. A directory the
     // shell expands is no literal the host can ask on: the agent spells it out.
-    // A leading `cd <literal dir> &&` is that call's directory (cwdRewrite).
-    const cd = verb.cwd === null ? cdCwd(command, dialect) : null;
+    // A leading `cd <literal dir> &&` is a release notes approval's directory (cwdRewrite).
+    const cd = verb.cwd === null && isReleaseNotesCall(call) ? cdCwd(command, dialect) : null;
     const cwd = verb.cwd ?? cd;
     const [name = "", ...rest] = call;
     const expanded = segment.expands?.some((index) => words[index] === verb.cwd) ?? false;
