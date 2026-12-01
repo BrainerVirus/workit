@@ -460,7 +460,7 @@ const inlineStepOf = (
   if (!call) return null;
   // `release notes approve` is user-only: its host ask (full text, a ticket)
   // replaces the shared user-only ask, as `workit approve`'s does.
-  const userOnly = isReleaseNotesCall(call.plain ? call.words : call.fix.split(" ").slice(1));
+  const userOnly = isReleaseNotesCall(call.words);
   return (decision) => {
     const shared = userOnly && decision.kind === "ask" ? NO_DECISION : decision;
     if (shared.kind === "deny" || shared.kind === "ask") return { decision };

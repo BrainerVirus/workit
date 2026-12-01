@@ -9,7 +9,9 @@
 // plain form. A trailing read-only filter (`| tail -5`, `| head -n 20`)
 // reads the output and neither changes nor repeats the call, so it keeps a
 // call plain; `2>&1` is no redirect the tokenizer records. Global options before the verb (`--json`, `--cwd`,
-// `--session`) are the CLI's own and keep a call plain.
+// `--session`) are the CLI's own and keep a call plain, and so is a `--cwd` after the verb
+// (`workit release --cwd <dir> notes approve <v>`, the spelling the cwd rewrite teaches, #1019):
+// the CLI takes `--cwd` out wherever it stands before `--`, and the last one is where it runs.
 import path from "node:path";
 import { youTrackWritesMode } from "../autonomy";
 import { segmentsOf, type Segment, type ShellDialect } from "../hooks/shell-words";
@@ -25,8 +27,8 @@ export type InlineCall =
    * leading `--cwd` the CLI runs in.
    */
   | { plain: true; words: string[]; cwd: string | null }
-  /** The call inside something else: the plain command to run instead. */
-  | { plain: false; fix: string };
+  /** The call inside something else: the plain command to run instead, and the verb's words. */
+  | { plain: false; fix: string; words: string[] };
 
 /** What the host shows and binds for one call. */
 export type InlineAsk = {
@@ -55,16 +57,51 @@ const routed = (call: string[], globals: readonly string[]): string[] => {
   return end < 0 ? [...call, "--json"] : [...call.slice(0, end), "--json", ...call.slice(end)];
 };
 
-/** The last leading `--cwd` value, which the CLI runs in. */
-const cwdOf = (globals: readonly string[]): string | null => {
+/** A `--cwd` value the CLI accepts (main.ts parseGlobals): present, and no flag. */
+const cwdValue = (value: string | undefined): string | null =>
+  value && !value.startsWith("--") ? value : null;
+
+/** The last leading `--cwd` value, which the CLI runs in; undefined when one has no value. */
+const cwdOf = (globals: readonly string[]): string | null | undefined => {
   let cwd: string | null = null;
   for (let index = 0; index < globals.length; index += 1) {
     const word = globals[index] ?? "";
-    if (word === "--cwd") cwd = globals[++index] ?? null;
-    else if (word.startsWith("--cwd=")) cwd = word.slice("--cwd=".length);
-    else if (word === "--session") index += 1;
+    if (word !== "--cwd" && !word.startsWith("--cwd=")) {
+      if (word === "--session") index += 1;
+      continue;
+    }
+    cwd = cwdValue(word === "--cwd" ? globals[++index] : word.slice("--cwd=".length));
+    if (cwd === null) return undefined;
   }
   return cwd;
+};
+
+/**
+ * The verb's words as the CLI's router hands them on: every `--cwd <dir>` or
+ * `--cwd=<dir>` before `--` taken out, wherever it stands, the last one (after
+ * the leading `cwd`) being where the call runs. Undefined when one has no
+ * value: the CLI refuses that call, so nothing is asked on it.
+ */
+const withoutCwd = (
+  call: readonly string[],
+  cwd: string | null,
+): { words: string[]; cwd: string | null } | undefined => {
+  const words: string[] = [];
+  let last = cwd;
+  for (let index = 0; index < call.length; index += 1) {
+    const word = call[index] ?? "";
+    if (word === "--") {
+      words.push(...call.slice(index));
+      break;
+    }
+    if (word !== "--cwd" && !word.startsWith("--cwd=")) {
+      words.push(word);
+      continue;
+    }
+    last = cwdValue(word === "--cwd" ? call[++index] : word.slice("--cwd=".length));
+    if (last === null) return undefined;
+  }
+  return { words, cwd: last };
 };
 
 /** Where a plain call runs: its `--cwd` against the host's cwd. */
@@ -103,16 +140,20 @@ export const inlineCallIn = (
   for (const segment of segments) {
     if (segment.unanalyzable) continue;
     const { words } = segment;
-    // A shell's script word (`bash -c '…'`): never plain; its text is the fix.
-    const script = (words[0] ?? "").endsWith("sh")
-      ? words.find((word) => /\bworkit\s+(?:youtrack|release\s+notes\s+approve)\s/u.test(word))
-      : undefined;
-    if (script) return { plain: false, fix: script.trim() };
+    // A shell's script word (`bash -c '…'`): never plain; a plain call in it is the fix.
+    if ((words[0] ?? "").endsWith("sh"))
+      for (const word of words.slice(1)) {
+        const inner = /\s/u.test(word) ? inlineCallIn(word, dialect) : null;
+        if (inner)
+          return { plain: false, fix: inner.plain ? word.trim() : inner.fix, words: inner.words };
+      }
     const start = words.findIndex(isWorkitWord);
     if (start < 0) continue;
     const at = verbIndex(words, start + 1);
-    const call = words.slice(at);
-    if (!asked(call)) continue;
+    const leading = cwdOf(words.slice(start + 1, at));
+    const verb = leading === undefined ? undefined : withoutCwd(words.slice(at), leading);
+    if (!verb || !asked(verb.words)) continue;
+    const call = verb.words;
     const plain =
       (segments.length === 1 || (segment === segments[0] && onlyFiltersAfter(segments))) &&
       start === 0 &&
@@ -122,16 +163,12 @@ export const inlineCallIn = (
       !segment.stdin?.length &&
       !segment.expands?.length &&
       !segment.group;
-    if (plain)
-      return {
-        plain: true,
-        words: routed(call, words.slice(1, at)),
-        cwd: cwdOf(words.slice(1, at)),
-      };
-    return {
-      plain: false,
-      fix: `workit ${call.map(quote).join(" ")}`,
-    };
+    if (plain) return { plain: true, words: routed(call, words.slice(1, at)), cwd: verb.cwd };
+    // The fix runs where the call would: its `--cwd` right after the verb, the
+    // spelling the cwd rewrite teaches and this reader asks on.
+    const [name = "", ...rest] = call;
+    const fixed = verb.cwd === null ? call : [name, "--cwd", verb.cwd, ...rest];
+    return { plain: false, fix: `workit ${fixed.map(quote).join(" ")}`, words: call };
   }
   return null;
 };
