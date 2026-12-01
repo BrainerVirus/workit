@@ -98,7 +98,7 @@ import {
   setSessionError,
 } from "@workit-dev/core/src/core/verdict-set";
 import { planLeads, readFanout, selectFanout, type FanoutFile } from "@workit-dev/core/src/fanout";
-import { loadCheckConfig } from "@workit-dev/core/src/check-config";
+import { isCheckName, loadCheckConfig } from "@workit-dev/core/src/check-config";
 import {
   currentBranch,
   diffRaw,
@@ -762,7 +762,7 @@ export async function run(argv: string[], ioIn: Io): Promise<number> {
         "blocked",
         `check_failing: the configured check "${redCheck.name}" is failing on ${evidence?.head.slice(0, 12)} (${redCheck.via ?? "local"} run)${unknownBase ? `, and no run on the merge base ${unknownBase.slice(0, 12)} tells whether it was red there already` : ""}; a ${rest[0]} verdict cannot be recorded`,
         {
-          unblock: `${unknownBase ? `${baseRunCommand(unknownBase, redCheck.name)}, then record again (red there too is pre-existing and does not refuse); or ` : ""}fix it, then workit check ${redCheck.name} on this head, or record failed/blocked${cleanRunHint(evidence?.dirtyRuns.has(redCheck.name) ? [redCheck.name] : [])}`,
+          unblock: `${unknownBase ? `${baseRunCommand(unknownBase, redCheck.name)}, then record again (red there too is pre-existing and does not refuse); or ` : ""}fix it, then workit check ${rerunName(redCheck.name)} on this head, or record failed/blocked${cleanRunHint(evidence?.dirtyRuns.has(redCheck.name) ? [redCheck.name] : [])}`,
         },
       ),
     );
@@ -1072,12 +1072,15 @@ async function voidVerdict(io: Io, values: Values, args: string[]): Promise<numb
  * disposable worktree. Raw git: no workit verb makes a detached worktree at a
  * commit (`fanout worktree create` makes a slice branch).
  */
+/** `name` as it goes into a suggested command: a valid check name, else a placeholder. */
+const rerunName = (name: string): string => (isCheckName(name) ? name : "<name>");
+
 const baseRunCommand = (sha: string, name: string): string =>
-  `run it on the merge base: git worktree add --detach <new dir> ${sha.slice(0, 12)}; workit check --cwd <new dir> ${name}; git worktree remove --force <new dir>`;
+  `run it on the merge base: git worktree add --detach <new dir> ${sha.slice(0, 12)}; workit check --cwd <new dir> ${rerunName(name)}; git worktree remove --force <new dir>`;
 
 /** The exact commands that run `names`, one `workit check` each. */
 const checkCommands = (names: readonly string[]): string =>
-  names.map((name) => `workit check ${name}`).join("; ");
+  names.map((name) => `workit check ${rerunName(name)}`).join("; ");
 
 /**
  * The evidence of the target branch's head, or null when its head or the
@@ -1105,7 +1108,7 @@ function verdictCheckEvidence(
 /** The remedy for checks whose only runs on the head were on uncommitted changes. */
 const cleanRunHint = (names: readonly string[]): string =>
   names.length
-    ? `; a run on uncommitted changes is never evidence for the head: ${names.map((name) => `workit check --clean ${name}`).join("; ")} runs it in a clean checkout of the head`
+    ? `; a run on uncommitted changes is never evidence for the head: ${names.map((name) => `workit check --clean ${rerunName(name)}`).join("; ")} runs it in a clean checkout of the head`
     : "";
 
 type GateReading = {

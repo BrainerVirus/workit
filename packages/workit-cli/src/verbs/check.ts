@@ -1190,7 +1190,7 @@ export async function run(
         runCwd,
         top,
         options.timeoutMs,
-        (waitMs) => retryCommand(argv, io.cwd, waitMs),
+        (waitMs) => retryCommand(clean ? ["--clean", ...argv] : argv, home, waitMs),
         ioRun,
       );
       if (typeof prepared === "number") return prepared;
