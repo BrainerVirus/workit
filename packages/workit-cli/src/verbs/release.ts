@@ -60,6 +60,7 @@ import {
 import { parseRemoteUrl, pushUrl } from "@workit-dev/core/src/git/rev";
 import { actorFromEnv, appendObserved } from "@workit-dev/core/src/ledger";
 import { emit, fail, ok, type Envelope, type Io } from "../output";
+import { shellQuote } from "../install/paths";
 import { askLine, askOrCancel, cancelled } from "../prompt";
 import { agentMarker, type GrantDeps } from "./grant";
 import { connect, forgeDeps, forgeFail, parseFlags, pushIdentity, usage } from "./forge-common";
@@ -428,6 +429,20 @@ async function publish(argv: string[], io: Io): Promise<number> {
   ]);
 }
 
+/** Agent shells whose host asks the user on a plain `release notes approve` call (#864). */
+const ASKING_HOSTS: Readonly<Record<string, string>> = {
+  CLAUDECODE: "Claude Code",
+  PI_CODING_AGENT: "Pi",
+};
+
+/**
+ * The first remedy for an approve refused in such a shell (#1019): the same
+ * call again as its own plain call, `--cwd` right after the verb (where the
+ * host's ask reads it), so the host asks the user on it with the draft.
+ */
+const retryAsked = (host: string, cwd: string, args: string): string =>
+  `retry it as its own plain call (no cd, chain, pipe or env prefix around it) so ${host} asks the user on it with the draft: workit release --cwd ${shellQuote(cwd)} ${args}`;
+
 /** The draft, its path and the next steps: what an agent fills and the user approves. */
 async function notesVerb(argv: string[], io: Io, deps: GrantDeps): Promise<number> {
   const [action, ...rest] = argv;
@@ -462,14 +477,20 @@ async function notesVerb(argv: string[], io: Io, deps: GrantDeps): Promise<numbe
       const why = unasked
         ? `the host ran this call in ${unasked.startsWith("sdk") ? `the ${unasked} entrypoint` : `${unasked} mode`}, where no person sees a prompt`
         : agent
-          ? `this shell belongs to an agent (${agent} is set) and no host prompt asked the user${io.env.CLAUDECODE ? "; Claude Code asks on a plain `workit release notes approve <v>` call with a draft to show" : ""}`
+          ? `this shell belongs to an agent (${agent} is set) and no host prompt asked the user on this call`
           : "there is no interactive terminal";
+      const asks = unasked || flags.values.package ? undefined : ASKING_HOSTS[agent ?? ""];
+      const terminal = `ask the user to run in a terminal outside the agent host: ${approveCmd}`;
       return emit(
         io,
         fail(
           "blocked",
           `approval_refused: nothing was approved for the release notes of ${version}: ${why}`,
-          { unblock: `ask the user to run in a terminal outside the agent host: ${approveCmd}` },
+          {
+            unblock: asks
+              ? `${retryAsked(asks, io.cwd, `notes approve ${version}${scope}`)}; only if no prompt shows the draft, ${terminal}`
+              : terminal,
+          },
         ),
       );
     }
