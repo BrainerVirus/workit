@@ -37,6 +37,22 @@ shortens the output, and the prompt still shows the call. Only the
 host's prompt can approve a call: a command or file of the agent's that names
 Workit's approval ticket is refused.
 
+To run in another checkout, the agent passes `--cwd` instead of `cd`, either
+before or after the verb: `workit release --cwd <repo> notes approve <v>` and
+`workit --cwd <repo> release notes approve <v>` are asked on the same way,
+showing that checkout's draft. With several `--cwd`, the last one counts, as
+it does for the CLI. A `cd <dir> && workit release notes approve <v>` call is
+denied and Workit names the plain form `workit release --cwd <dir> notes
+approve <v>`.
+
+If `workit release notes approve` still refuses in a Claude Code or Pi agent
+shell (`approval_refused`: no host prompt asked you), its unblock names the
+plain retry first: the same call as its own command,
+`workit release --cwd <repo> notes approve <v>`, so the host asks you with
+the draft. Only if no prompt shows the draft does it fall back to asking you
+to run the call in a terminal outside the agent. A `--package` call, a mode
+where nobody sees a prompt, and the other hosts go straight to the terminal.
+
 ## Hosts with no prompt on the action
 
 On OpenCode, Codex, Cursor and Pi print or RPC mode, the call records one
