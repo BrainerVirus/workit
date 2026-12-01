@@ -12,7 +12,7 @@ import {
   laneMergeBase,
   localCheckRows,
 } from "../core/policy/check-evidence";
-import { ciConfigured } from "./ci-presence";
+import { ciPresence, type CiPresence } from "./ci-presence";
 import type { ResolvedForge } from "./resolve";
 import { rerunCounts, recordReruns, withRerunLock, type RerunRow } from "./reruns";
 import {
@@ -114,11 +114,14 @@ export type PrStatusDoc = {
     /** Required contexts that have not reported on this head; null when unknown. */
     missingRequired: string[] | null;
     /**
-     * The repository runs CI (#1003): true when a check is registered or CI
-     * is defined; false only when it defines none, so `state` is "none";
-     * null unknown. With none registered and not false, `state` is "pending".
+     * CI runs on this PR (#1003): true when a check is registered or a
+     * workflow can run on it; false only when none can (or the repository
+     * defines no CI), so `state` is "none"; null unknown. With none
+     * registered and not false, `state` is "pending".
      */
     ciConfigured: boolean | null;
+    /** Why `ciConfigured` reads as it does, when it was read (`no workflow runs on this PR: paths filter`). */
+    ciReason: string | null;
   };
   /** The configured checks this head's review lane needs and their fresh evidence (#509). */
   evidence: CheckEvidenceDoc;
@@ -167,28 +170,45 @@ export function checksState(
   return checks.length > 0 ? "passing" : "none";
 }
 
+/** Where `headChecksState` reads CI presence: the forge, and the remotes a missing commit is fetched from. */
+type CiSource = {
+  forge: Pick<Forge, "kind" | "branchChecks">;
+  remote?: string;
+  baseRemote?: string;
+};
+
+/**
+ * Known CI presence answers by PR head and base tip, so polls of one head do
+ * not read it again; a new head or base reads afresh, and an unknown answer
+ * is never kept.
+ */
+export type CiCache = Map<string, CiPresence>;
+
 /**
  * The gating checks' state for a PR head, with the empty set resolved (#1003):
- * no check on the head reads "none" only in a repository with no CI; where CI
+ * no check on the head reads "none" only when no CI runs on this PR; where it
  * runs, or when that is unknown, it is "pending" (checks still to register).
- * `known` is an earlier answer, which skips the presence read.
  */
 export function headChecksState(
   cwd: string,
-  forge: Pick<Forge, "kind" | "branchChecks">,
+  source: CiSource,
   status: ForgePrStatus,
-  known?: boolean | null,
-): { state: ChecksState; ciConfigured: boolean | null } {
+  cache?: CiCache,
+): { state: ChecksState; ci: CiPresence | null } {
   const state = checksState(gatingChecks(status).checks, missingRequired(status));
-  if (state !== "none" || status.checks.length > 0) return { state, ciConfigured: true };
+  if (state !== "none" || status.checks.length > 0) return { state, ci: null };
+  const key = `${status.head.sha}:${status.baseSha ?? ""}`;
   const ci =
-    known ??
-    ciConfigured(cwd, forge, {
+    cache?.get(key) ??
+    ciPresence(cwd, source.forge, {
       head: status.head.sha,
+      headBranch: status.head.branch,
       baseSha: status.baseSha,
       base: status.base,
+      remotes: { head: source.remote ?? "", base: source.baseRemote ?? "" },
     });
-  return { state: ci === false ? "none" : "pending", ciConfigured: ci };
+  if (ci.configured !== null) cache?.set(key, ci);
+  return { state: ci.configured === false ? "none" : "pending", ci };
 }
 
 // GitLab detailed_merge_status values that mean "mergeable now".
@@ -399,8 +419,8 @@ export function buildStatusDoc(
     behind: boolean;
     behindTimeoutMs?: number;
     identity?: PrStatusDoc["identity"];
-    /** A known answer from an earlier poll; skips the CI presence read. */
-    ciConfigured?: boolean | null;
+    /** Earlier polls' CI presence answers (ci wait), keyed by head and base tip. */
+    ciCache?: CiCache;
   },
 ): ForgeResult<PrStatusDoc> {
   const { forge } = resolved;
@@ -442,7 +462,7 @@ export function buildStatusDoc(
     if (!counted.ok) return counted;
     behindBase = counted.data;
   }
-  const { state, ciConfigured: ci } = headChecksState(cwd, forge, status, options.ciConfigured);
+  const { state, ci } = headChecksState(cwd, resolved, status, options.ciCache);
   const blockers = blockersOf({
     forge: forge.kind,
     state: status.state,
@@ -487,7 +507,8 @@ export function buildStatusDoc(
         .map((check) => check.name),
       passing: status.checks.filter((check) => check.state === "passing").length,
       missingRequired: missing,
-      ciConfigured: ci,
+      ciConfigured: ci ? ci.configured : true,
+      ciReason: ci?.why ?? null,
     },
     evidence: evidenceFor(cwd, status),
     reviews: { decision: status.reviewDecision, unresolvedThreads: status.threads },

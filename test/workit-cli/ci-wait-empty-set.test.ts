@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
@@ -107,6 +108,56 @@ test("Given CI runs here and the head has no check, When ci wait, Then it waits 
   );
 });
 
+test("Given a first poll on a head with no CI, When a push adds the first workflow, Then the next polls read the new head afresh and wait, never ready", async () => {
+  let polls = 0;
+  const { repo } = setup(
+    () => {
+      polls += 1;
+      // After the first poll the PR head moves to a commit that adds a workflow.
+      if (polls === 2) {
+        mkdirSync(path.join(repo.cwd, ".github/workflows"), { recursive: true });
+        writeFileSync(path.join(repo.cwd, ".github/workflows/ci.yml"), "on: pull_request\n");
+        repo.git("add", "-A");
+        repo.git("commit", "-q", "-m", "ci");
+        repo.subs["{{HEAD}}"] = repo.git("rev-parse", "HEAD");
+      }
+      return emptyRollup();
+    },
+    { workflows: false },
+  );
+  const result = await run(["ci", "wait", "--timeout", "20m", "--json"], repo.cwd);
+  expect(result.code, result.stdout).toBe(4);
+  expect(result.json().data).toMatchObject({
+    state: "in_progress",
+    reason: "checks_not_registered",
+  });
+  expect(result.json().data.status.checks).toMatchObject({ state: "pending", ciConfigured: true });
+});
+
+test("Given the only workflow is path-filtered away from this PR, When ci wait and pr status, Then no CI runs on it: ready after the grace, and the status says why", async () => {
+  const { repo } = setup(emptyRollup(), { workflows: false });
+  mkdirSync(path.join(repo.cwd, ".github/workflows"), { recursive: true });
+  writeFileSync(
+    path.join(repo.cwd, ".github/workflows/docs.yml"),
+    "on:\n  pull_request:\n    paths: ['docs/**']\n",
+  );
+  repo.git("add", "-A");
+  repo.git("commit", "-q", "-m", "docs ci");
+  repo.subs["{{HEAD}}"] = repo.git("rev-parse", "HEAD");
+  const wait = await run(["ci", "wait", "--json"], repo.cwd);
+  expect(wait.code, wait.stdout).toBe(0);
+  expect(wait.json().data).toMatchObject({ state: "ready", reason: "no_checks" });
+  expect(wait.json().data.status.checks).toMatchObject({
+    state: "none",
+    ciConfigured: false,
+    ciReason: "no workflow runs on this PR: paths filter",
+  });
+  const human = await run(["pr", "status"], repo.cwd);
+  expect(human.stdout).toContain(
+    "checks none: 0 failing, 0 pending, 0 passing (no workflow runs on this PR: paths filter)",
+  );
+});
+
 test("Given CI runs here and checks register late, When ci wait, Then it waits for them and passes on them", async () => {
   let polls = 0;
   const { repo } = setup(
@@ -193,18 +244,40 @@ const passingRun = {
   checkSuite: { workflowRun: { databaseId: 777, workflow: { name: "CI" } } },
 };
 
-/** Branch `ci` (no PR) whose tip defines `workflow` (or nothing); each poll's checks in turn. */
-const setupBranch = (workflow: string | null, polls: unknown[][]) => {
+/**
+ * Branch `ci` (no PR) whose tip defines `workflow` (or nothing); each poll's
+ * checks in turn. `tip: "remote"` pushes the tip from another clone, so this
+ * checkout lacks it; `tip: "nowhere"` reports a commit no remote has.
+ */
+const setupBranch = (
+  workflow: string | null,
+  polls: unknown[][],
+  options: { tip?: "local" | "remote" | "nowhere" } = {},
+) => {
   const repo = makeForgeRepo("github");
   repos.push(repo);
   repo.git("switch", "-q", "-c", "ci");
-  if (workflow !== null) {
-    mkdirSync(path.join(repo.cwd, ".github/workflows"), { recursive: true });
-    writeFileSync(path.join(repo.cwd, ".github/workflows/ci.yml"), workflow);
-    repo.git("add", "-A");
-    repo.git("commit", "-q", "-m", "ci");
+  let tip: string;
+  if (options.tip === "nowhere") tip = "4".repeat(40);
+  else if (options.tip === "remote") {
+    const other = path.join(repo.root, "other");
+    const sh = (cwd: string, ...args: string[]) =>
+      execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+    sh(repo.root, "clone", "-q", "-b", "feature/x", path.join(repo.root, "remote.git"), other);
+    writeFileSync(path.join(other, "remote.txt"), "r\n");
+    sh(other, "add", "-A");
+    sh(other, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "r");
+    sh(other, "push", "-q", "origin", "HEAD:refs/heads/ci");
+    tip = sh(other, "rev-parse", "HEAD");
+  } else {
+    if (workflow !== null) {
+      mkdirSync(path.join(repo.cwd, ".github/workflows"), { recursive: true });
+      writeFileSync(path.join(repo.cwd, ".github/workflows/ci.yml"), workflow);
+      repo.git("add", "-A");
+      repo.git("commit", "-q", "-m", "ci");
+    }
+    tip = repo.git("rev-parse", "HEAD");
   }
-  const tip = repo.git("rev-parse", "HEAD");
   let poll = 0;
   const runner = replayRunner(
     {
@@ -259,4 +332,26 @@ test("Given the branch's only workflow is pull_request-triggered, When ci wait -
   const result = await run(["ci", "wait", "--branch", "ci"], repo.cwd);
   expect(result.code, result.stdout + result.stderr).toBe(0);
   expect(result.stdout).toContain("CI none: no checks reported on ci");
+});
+
+test("Given a CI-less branch whose tip is only on the remote, When ci wait --branch, Then it fetches the tip by id and ends CI none after the grace", async () => {
+  const { repo, tip } = setupBranch(null, [[]], { tip: "remote" });
+  expect(() => repo.git("cat-file", "-e", `${tip}^{commit}`)).toThrow();
+  const result = await run(["ci", "wait", "--branch", "ci"], repo.cwd);
+  expect(result.code, result.stdout + result.stderr).toBe(0);
+  expect(result.stdout).toContain("CI none: no checks reported on ci");
+});
+
+test("Given a tip no remote has, When ci wait --branch sees no check, Then it waits to its bound and says push CI is unknown, not that it runs", async () => {
+  const { repo } = setupBranch(null, [[]], { tip: "nowhere" });
+  const result = await run(
+    ["ci", "wait", "--branch", "ci", "--timeout", "10m", "--json"],
+    repo.cwd,
+  );
+  expect(result.code, result.stdout + result.stderr).toBe(4);
+  const envelope = result.json();
+  expect(envelope.data).toMatchObject({ reason: "checks_not_registered" });
+  const text = envelope.message ?? envelope.error ?? JSON.stringify(envelope);
+  expect(text).toContain("whether CI runs on a push to ci is unknown");
+  expect(text).not.toContain("this repository runs CI on push");
 });

@@ -13,7 +13,10 @@ import { forgeDeps, forgeFail } from "./forge-common";
 /** Consecutive failed polls tolerated before a branch wait gives up. */
 const MAX_POLL_ERRORS = 3;
 
-/** `unregistered`: no check on the tip after the grace, but push CI runs here (#1003). */
+/**
+ * `unregistered`: no check on the tip after the grace, but push CI runs on
+ * the branch, or whether it does is unknown (#1003).
+ */
 type BranchCiState = "passed" | "failed" | "pending" | "no_checks" | "unregistered" | "moved";
 
 /** The failing checks: failed ones, and required ones the forge skipped. */
@@ -39,7 +42,13 @@ function branchCiState(checks: RefChecks, sha: string | null, awaitMissing = fal
   return checks.checks.some((check) => check.state === "passing") ? "passed" : "no_checks";
 }
 
-export type BranchPoll = { checks: RefChecks; state: BranchCiState; polls: number };
+export type BranchPoll = {
+  checks: RefChecks;
+  state: BranchCiState;
+  polls: number;
+  /** With `unregistered`: push CI runs on the tip (true) or that is unknown (null). */
+  pushCi?: boolean | null;
+};
 
 /**
  * Poll the checks on `branch` while they are pending (or not yet reported,
@@ -68,19 +77,22 @@ export async function pollBranchChecks(
   let polls = 0;
   let errors = 0;
   let last: BranchPoll | null = null;
-  let pushCi: boolean | null | undefined;
-  const runsCi = (checks: RefChecks): boolean => {
-    if (options.cwd === undefined) return false;
-    if (pushCi === undefined || pushCi === null) {
-      let answer: boolean | null = null;
-      for (const rev of [checks.sha, options.sha]) {
-        if (!rev) continue;
-        answer = pushCiAt(options.cwd, resolved.forge.kind, rev);
-        if (answer !== null) break;
-      }
-      pushCi = answer;
-    }
-    return pushCi !== false;
+  // Push CI per tip: a known answer is kept, an unknown one read again (the
+  // tip is fetched by id each time it is missing).
+  const known = new Map<string, boolean>();
+  const pushCi = (checks: RefChecks): boolean | null => {
+    const { cwd } = options;
+    if (cwd === undefined) return false;
+    const rev = checks.sha ?? options.sha;
+    if (!rev) return null;
+    const cached = known.get(rev);
+    if (cached !== undefined) return cached;
+    const answer = pushCiAt(cwd, resolved.forge.kind, rev, branch, [
+      resolved.remote,
+      resolved.baseRemote,
+    ]);
+    if (answer !== null) known.set(rev, answer);
+    return answer;
   };
   for (;;) {
     const read = resolved.forge.branchChecks(branch);
@@ -89,9 +101,17 @@ export async function pollBranchChecks(
       errors = 0;
       const grace = forgeDeps.now() - options.started < NO_CHECKS_GRACE_MS;
       let state = branchCiState(read.data, options.sha, options.requireAll === true && grace);
-      if (state === "no_checks" && !grace && read.data.checks.length === 0 && runsCi(read.data))
-        state = "unregistered";
-      last = { checks: read.data, state, polls };
+      let ci: boolean | null = false;
+      if (state === "no_checks" && !grace && read.data.checks.length === 0) {
+        ci = pushCi(read.data);
+        if (ci !== false) state = "unregistered";
+      }
+      last = {
+        checks: read.data,
+        state,
+        polls,
+        ...(state === "unregistered" ? { pushCi: ci } : {}),
+      };
       options.onPoll?.(last);
       const waits =
         last.state === "pending" ||
@@ -203,7 +223,11 @@ export async function waitOnBranch(
       io,
       fail(
         "pending",
-        `CI never registered a check on ${branch}${at} after ${seconds(elapsedMs)}: the check set is empty (0 failing, 0 pending, 0 passing), but this repository runs CI on push, so the empty set is not a pass`,
+        `CI never registered a check on ${branch}${at} after ${seconds(elapsedMs)}: the check set is empty (0 failing, 0 pending, 0 passing), and ${
+          polled.data.pushCi === null
+            ? `whether CI runs on a push to ${branch} is unknown (the tip could not be read or fetched here)`
+            : `a workflow runs on a push to ${branch}`
+        }, so the empty set is not a pass`,
         {
           data: { ...data, state: "in_progress", reason: "checks_not_registered" },
           unblock: `check the CI triggers for ${branch} (a push that skipped CI needs a new push), then: ${retry}`,

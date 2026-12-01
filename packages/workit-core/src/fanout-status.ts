@@ -232,7 +232,7 @@ export function fanoutStatus(
     if (answered && landing?.pr && landing.pr.state === "open" && !row.landed) {
       const status = forge.forge.prStatus(landing.pr.number);
       // An empty set where CI runs is pending, not done (#1003).
-      if (status.ok) row.ci = headChecksState(cwd, forge.forge, status.data).state;
+      if (status.ok) row.ci = headChecksState(cwd, forge, status.data).state;
       else row.notes.push(`forge: ${status.error}`);
     }
     row.waitsFor = slice.dependsOn.filter((dep) => !out.get(dep)?.landed);

@@ -25,6 +25,7 @@ import {
   recordPrStatus,
   selectPr,
   waitVerdict,
+  type CiCache,
   type PrStatusDoc,
   type RerunOutcome,
   type WaitVerdict,
@@ -282,8 +283,9 @@ async function pollChecks(
   let expectedMissing: string[] = [];
   let headRuns: HeadRun[] | null = null;
   let rollupPending: string[] = [];
-  // Whether the repository runs CI: read once it is known, not on every poll.
-  let ciConfigured: boolean | undefined;
+  // CI presence per head and base tip: read once a head's answer is known,
+  // afresh when a push moves the head (#1003).
+  const ciCache: CiCache = new Map();
   const waiting = progressFor(io).start("Waiting for CI");
   const abort = (...args: [Parameters<typeof forgeFail>[1], Record<string, unknown>?]) => {
     waiting.end("failed");
@@ -300,10 +302,9 @@ async function pollChecks(
       const doc = buildStatusDoc(io.cwd, resolved, status, {
         logLines: 0,
         behind: false,
-        ciConfigured,
+        ciCache,
       });
       if (!doc.ok) return abort(doc);
-      ciConfigured ??= doc.data.checks.ciConfigured ?? undefined;
       recordPrStatus(io.cwd, doc.data, actor);
       if (status.requiredContexts === null && baseContexts === null) {
         const base = resolved.forge.branchChecks(status.base);
@@ -349,7 +350,7 @@ async function pollChecks(
   // deadline: log tails and the behind-base fetch are clamped (or skipped).
   const left = deadline - forgeDeps.now();
   const built = buildStatusDoc(io.cwd, resolved, status, {
-    ciConfigured,
+    ciCache,
     logLines: verdict.state === "failed" && left > 0 ? 60 : 0,
     behind: left >= 1000,
     behindTimeoutMs: Math.max(1000, Math.min(15_000, left)),
