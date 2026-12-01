@@ -3,7 +3,7 @@
 // human rendering of a PR status document.
 import { readSync } from "node:fs";
 import type { ForgeRunner } from "@workit-dev/core/src/forge/exec";
-import type { PrStatusDoc } from "@workit-dev/core/src/forge/report";
+import { noneRegistered, type PrStatusDoc } from "@workit-dev/core/src/forge/report";
 import { evidenceLines } from "@workit-dev/core/src/core/policy/check-evidence";
 import {
   checkIdentity,
@@ -258,8 +258,15 @@ export function renderStatus(doc: PrStatusDoc): string[] {
     `mergeable ${doc.mergeable} · conflicts ${doc.conflicts ? "yes" : "no"}${doc.rebaseRequired ? " · rebase required" : ""}${behindText}`,
   );
   const checks = doc.checks;
+  // #1003: an empty set says which it is, no CI here or CI still to register.
+  const empty =
+    checks.state === "none" && checks.ciConfigured === false
+      ? " (no CI configured)"
+      : checks.state === "pending" && noneRegistered(doc)
+        ? " (checks_not_registered: none on this head yet, but this repository runs CI)"
+        : "";
   lines.push(
-    `checks ${checks.state}: ${checks.failing.length} failing, ${checks.pending.length} pending, ${checks.passing} passing`,
+    `checks ${checks.state}: ${checks.failing.length} failing, ${checks.pending.length} pending, ${checks.passing} passing${empty}`,
   );
   for (const check of checks.failing) {
     lines.push(

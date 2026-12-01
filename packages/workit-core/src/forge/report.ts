@@ -167,6 +167,30 @@ export function checksState(
   return checks.length > 0 ? "passing" : "none";
 }
 
+/**
+ * The gating checks' state for a PR head, with the empty set resolved (#1003):
+ * no check on the head reads "none" only in a repository with no CI; where CI
+ * runs, or when that is unknown, it is "pending" (checks still to register).
+ * `known` is an earlier answer, which skips the presence read.
+ */
+export function headChecksState(
+  cwd: string,
+  forge: Pick<Forge, "kind" | "branchChecks">,
+  status: ForgePrStatus,
+  known?: boolean | null,
+): { state: ChecksState; ciConfigured: boolean | null } {
+  const state = checksState(gatingChecks(status).checks, missingRequired(status));
+  if (state !== "none" || status.checks.length > 0) return { state, ciConfigured: true };
+  const ci =
+    known ??
+    ciConfigured(cwd, forge, {
+      head: status.head.sha,
+      baseSha: status.baseSha,
+      base: status.base,
+    });
+  return { state: ci === false ? "none" : "pending", ciConfigured: ci };
+}
+
 // GitLab detailed_merge_status values that mean "mergeable now".
 const GITLAB_MERGEABLE = new Set(["mergeable"]);
 // GitHub mergeStateStatus values that allow a merge (UNSTABLE: only
@@ -418,20 +442,7 @@ export function buildStatusDoc(
     if (!counted.ok) return counted;
     behindBase = counted.data;
   }
-  let state = checksState(gating.checks, missing);
-  // No check on the head yet: a repo that runs CI is still registering them,
-  // never green; only one with no CI at all reads "none" (#1003).
-  let ci: boolean | null = true;
-  if (state === "none" && status.checks.length === 0) {
-    ci =
-      options.ciConfigured ??
-      ciConfigured(cwd, forge, {
-        head: status.head.sha,
-        baseSha: status.baseSha,
-        base: status.base,
-      });
-    if (ci !== false) state = "pending";
-  }
+  const { state, ciConfigured: ci } = headChecksState(cwd, forge, status, options.ciConfigured);
   const blockers = blockersOf({
     forge: forge.kind,
     state: status.state,

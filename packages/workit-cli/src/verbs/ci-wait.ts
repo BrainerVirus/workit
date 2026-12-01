@@ -2,6 +2,7 @@
 // the branch's remote tip (a trunk right after a merge), through the forge's
 // branch checks, the same read `release tag` gates on. `release tag --wait`
 // polls with pollBranchChecks before it tags.
+import { pushCiAt } from "@workit-dev/core/src/forge/ci-presence";
 import { NO_CHECKS_GRACE_MS, pollDelay } from "@workit-dev/core/src/forge/report";
 import type { ResolvedForge } from "@workit-dev/core/src/forge/resolve";
 import type { ForgeCheck, ForgeResult, RefChecks } from "@workit-dev/core/src/forge/types";
@@ -12,7 +13,8 @@ import { forgeDeps, forgeFail } from "./forge-common";
 /** Consecutive failed polls tolerated before a branch wait gives up. */
 const MAX_POLL_ERRORS = 3;
 
-type BranchCiState = "passed" | "failed" | "pending" | "no_checks" | "moved";
+/** `unregistered`: no check on the tip after the grace, but push CI runs here (#1003). */
+type BranchCiState = "passed" | "failed" | "pending" | "no_checks" | "unregistered" | "moved";
 
 /** The failing checks: failed ones, and required ones the forge skipped. */
 const failingChecks = (checks: RefChecks): ForgeCheck[] =>
@@ -55,26 +57,45 @@ export async function pollBranchChecks(
     waitMoved?: boolean;
     /** Wait, within the no-checks grace, for required checks the forge has not reported yet (ci wait --branch). */
     requireAll?: boolean;
+    /**
+     * The checkout to read push CI from (ci wait --branch): past the grace, an
+     * empty set where push CI runs, or where that is unknown, keeps waiting (#1003).
+     */
+    cwd?: string;
     onPoll?: (poll: BranchPoll) => void;
   },
 ): Promise<ForgeResult<BranchPoll>> {
   let polls = 0;
   let errors = 0;
   let last: BranchPoll | null = null;
+  let pushCi: boolean | null | undefined;
+  const runsCi = (checks: RefChecks): boolean => {
+    if (options.cwd === undefined) return false;
+    if (pushCi === undefined || pushCi === null) {
+      let answer: boolean | null = null;
+      for (const rev of [checks.sha, options.sha]) {
+        if (!rev) continue;
+        answer = pushCiAt(options.cwd, resolved.forge.kind, rev);
+        if (answer !== null) break;
+      }
+      pushCi = answer;
+    }
+    return pushCi !== false;
+  };
   for (;;) {
     const read = resolved.forge.branchChecks(branch);
     polls += 1;
     if (read.ok) {
       errors = 0;
       const grace = forgeDeps.now() - options.started < NO_CHECKS_GRACE_MS;
-      last = {
-        checks: read.data,
-        state: branchCiState(read.data, options.sha, options.requireAll === true && grace),
-        polls,
-      };
+      let state = branchCiState(read.data, options.sha, options.requireAll === true && grace);
+      if (state === "no_checks" && !grace && read.data.checks.length === 0 && runsCi(read.data))
+        state = "unregistered";
+      last = { checks: read.data, state, polls };
       options.onPoll?.(last);
       const waits =
         last.state === "pending" ||
+        last.state === "unregistered" ||
         (last.state === "no_checks" && grace) ||
         (last.state === "moved" && options.waitMoved === true);
       if (!waits) return { ok: true, data: last };
@@ -116,6 +137,7 @@ export async function waitOnBranch(
     intervalMs,
     waitMoved: true,
     requireAll: true,
+    cwd: io.cwd,
     onPoll: ({ checks }) => {
       const pending = checks.checks.filter((check) => check.state === "pending");
       waiting.label(
@@ -176,6 +198,18 @@ export async function waitOnBranch(
       ),
     );
   const retry = `workit ci wait --branch ${branch}${head ? ` --head ${head}` : ""}`;
+  if (state === "unregistered")
+    return emit(
+      io,
+      fail(
+        "pending",
+        `CI never registered a check on ${branch}${at} after ${seconds(elapsedMs)}: the check set is empty (0 failing, 0 pending, 0 passing), but this repository runs CI on push, so the empty set is not a pass`,
+        {
+          data: { ...data, state: "in_progress", reason: "checks_not_registered" },
+          unblock: `check the CI triggers for ${branch} (a push that skipped CI needs a new push), then: ${retry}`,
+        },
+      ),
+    );
   return emit(
     io,
     fail(

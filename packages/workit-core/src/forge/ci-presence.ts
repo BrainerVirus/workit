@@ -2,16 +2,17 @@
 // is "no CI configured" only when neither the code nor the base branch says
 // otherwise; anything else is checks still to register, never green.
 import { spawnSync } from "node:child_process";
-import { GIT_TIMEOUTS, hasCommit } from "../git/rev";
+import { GIT_TIMEOUTS, fileAt, hasCommit } from "../git/rev";
 import type { Forge } from "./types";
 
 const WORKFLOW = /\.ya?ml$/u;
 
-/**
- * CI definition files in the tree of `rev`: GitHub Actions workflows, or
- * GitLab's `.gitlab-ci.yml`. Null when the tree cannot be read.
- */
-export function ciFilesAt(cwd: string, kind: "github" | "gitlab", rev: string): boolean | null {
+// A workflow that names the push event: `on: push`, `on: [push, …]`, `push:`,
+// `- push`. Coarse on purpose: a stray `git push` line errs toward "runs CI".
+const PUSH_TRIGGER = /(^|[\s[,{-])push\s*([:,\]}]|$)/mu;
+
+/** Paths of the CI definition files in the tree of `rev`; null when it cannot be read. */
+function ciFiles(cwd: string, kind: "github" | "gitlab", rev: string): string[] | null {
   if (!/^[0-9a-f]{7,64}$/u.test(rev) || !hasCommit(cwd, rev)) return null;
   const path = kind === "github" ? ".github/workflows/" : ".gitlab-ci.yml";
   const run = spawnSync("git", ["ls-tree", "--name-only", rev, "--", path], {
@@ -22,7 +23,32 @@ export function ciFilesAt(cwd: string, kind: "github" | "gitlab", rev: string): 
   });
   if (run.status !== 0) return null;
   const names = run.stdout.split(/\r?\n/u).filter(Boolean);
-  return kind === "github" ? names.some((name) => WORKFLOW.test(name)) : names.length > 0;
+  return kind === "github" ? names.filter((name) => WORKFLOW.test(name)) : names;
+}
+
+/**
+ * CI definition files in the tree of `rev`: GitHub Actions workflows, or
+ * GitLab's `.gitlab-ci.yml`. Null when the tree cannot be read.
+ */
+export function ciFilesAt(cwd: string, kind: "github" | "gitlab", rev: string): boolean | null {
+  const files = ciFiles(cwd, kind, rev);
+  return files === null ? null : files.length > 0;
+}
+
+/**
+ * CI that runs on a push to the branch at `rev`: a GitHub workflow naming the
+ * push event (a pull_request-only workflow never reports on a branch tip), or
+ * a GitLab pipeline file. Null when the tree cannot be read; a workflow that
+ * cannot be read counts as running on push (fail closed).
+ */
+export function pushCiAt(cwd: string, kind: "github" | "gitlab", rev: string): boolean | null {
+  const files = ciFiles(cwd, kind, rev);
+  if (files === null) return null;
+  if (kind === "gitlab") return files.length > 0;
+  return files.some((file) => {
+    const text = fileAt(cwd, rev, file);
+    return text === null || PUSH_TRIGGER.test(text);
+  });
 }
 
 /**

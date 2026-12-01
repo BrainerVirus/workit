@@ -16,7 +16,7 @@
 // a slice only once each dependency has landed or comes earlier in the order.
 // Without the forge (offline, no gh/glab) the rest still works and says so.
 import { parseDuration } from "./duration";
-import { checksState, gatingChecks, missingRequired, type ChecksState } from "./forge/report";
+import { headChecksState, type ChecksState } from "./forge/report";
 import type { ResolvedForge } from "./forge/resolve";
 import { resolveRoleModel } from "./core/role-models";
 import { actorFromEnv, checkVerdicts, readLedger, type ReadRow, type VerdictBasis } from "./ledger";
@@ -231,8 +231,8 @@ export function fanoutStatus(
     const answered = forge !== null && !landing?.forgeError;
     if (answered && landing?.pr && landing.pr.state === "open" && !row.landed) {
       const status = forge.forge.prStatus(landing.pr.number);
-      if (status.ok)
-        row.ci = checksState(gatingChecks(status.data).checks, missingRequired(status.data));
+      // An empty set where CI runs is pending, not done (#1003).
+      if (status.ok) row.ci = headChecksState(cwd, forge.forge, status.data).state;
       else row.notes.push(`forge: ${status.error}`);
     }
     row.waitsFor = slice.dependsOn.filter((dep) => !out.get(dep)?.landed);

@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { ciConfigured } from "@/packages/workit-core/src/forge/ci-presence";
-import { waitVerdict } from "@/packages/workit-core/src/forge/report";
+import { ciConfigured, pushCiAt } from "@/packages/workit-core/src/forge/ci-presence";
+import { headChecksState, waitVerdict } from "@/packages/workit-core/src/forge/report";
+import type { ForgePrStatus } from "@/packages/workit-core/src/forge/types";
 import {
   fixture,
   replyError,
@@ -204,5 +205,79 @@ describe("ciConfigured", () => {
         base: "main",
       }),
     ).toBeNull();
+  });
+});
+
+describe("headChecksState (the fanout board's CI column)", () => {
+  const status = (head: string, checks: ForgePrStatus["checks"] = []) =>
+    ({
+      head: { branch: "feature/x", sha: head },
+      base: "main",
+      baseSha: null,
+      checks,
+      requiredContexts: [],
+    }) as unknown as ForgePrStatus;
+  const forge = (checks: number) =>
+    ({
+      kind: "github",
+      branchChecks: () => ({
+        ok: true,
+        data: {
+          sha: null,
+          checks: Array.from({ length: checks }, () => ({})),
+          requiredKnown: true,
+        },
+      }),
+    }) as unknown as Parameters<typeof headChecksState>[1];
+
+  test("an empty set where CI runs is pending; with no CI at all it is none", () => {
+    const repo = repoFor("github");
+    commitOnHead(repo, ".github/workflows/ci.yml");
+    expect(headChecksState(repo.cwd, forge(0), status(repo.subs["{{HEAD}}"]))).toEqual({
+      state: "pending",
+      ciConfigured: true,
+    });
+    const bare = repoFor("github");
+    expect(headChecksState(bare.cwd, forge(0), status(bare.head))).toEqual({
+      state: "none",
+      ciConfigured: false,
+    });
+    expect(headChecksState(bare.cwd, forge(2), status(bare.head)).state).toBe("pending");
+  });
+
+  test("a known answer skips the presence read", () => {
+    const repo = repoFor("github");
+    const never = {
+      kind: "github",
+      branchChecks: () => {
+        throw new Error("not called");
+      },
+    } as unknown as Parameters<typeof headChecksState>[1];
+    expect(headChecksState(repo.cwd, never, status(repo.head), false).state).toBe("none");
+  });
+});
+
+describe("pushCiAt (ci wait --branch)", () => {
+  const cases: Array<[string, string, boolean]> = [
+    ["on: push\n", "on: push", true],
+    ["on: [push, pull_request]\n", "flow list", true],
+    ["on:\n  push:\n    branches: [main]\n", "mapping", true],
+    ["on:\n  - pull_request\n  - push\n", "sequence", true],
+    ["on:\n  pull_request:\n    branches: [main]\n", "pull_request only", false],
+  ];
+  for (const [text, label, expected] of cases)
+    test(`a workflow with ${label} ${expected ? "runs" : "does not run"} on push`, () => {
+      const repo = repoFor("github");
+      mkdirSync(path.join(repo.cwd, ".github/workflows"), { recursive: true });
+      writeFileSync(path.join(repo.cwd, ".github/workflows/ci.yml"), text);
+      repo.git("add", "-A");
+      repo.git("commit", "-q", "-m", "ci");
+      expect(pushCiAt(repo.cwd, "github", repo.git("rev-parse", "HEAD"))).toBe(expected);
+    });
+
+  test("no workflow is false; an unknown commit is null", () => {
+    const repo = repoFor("github");
+    expect(pushCiAt(repo.cwd, "github", repo.head)).toBe(false);
+    expect(pushCiAt(repo.cwd, "github", "f".repeat(40))).toBeNull();
   });
 });
