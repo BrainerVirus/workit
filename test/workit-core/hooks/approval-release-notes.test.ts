@@ -187,8 +187,18 @@ test("Given bypassPermissions, dontAsk or an SDK entrypoint, When the call runs,
 
 test("Given the call inside something else, When the hook runs, Then it is denied with the plain form", () => {
   writeDraft();
+  // A leading `cd <dir> &&` becomes the one plain call's --cwd, right after the verb (#1019).
+  for (const dir of [repo, base]) {
+    const fix = `workit release --cwd ${dir} notes approve 1.0.0`;
+    const out = claude(`cd ${dir} && ${COMMAND}`);
+    expect(out.permissionDecision, dir).toBe("deny");
+    expect(out.permissionDecisionReason, dir).toContain(`\`${fix}\``);
+  }
+  // That fix is itself the call the host asks on, with that directory's draft.
+  expect(
+    claude(`workit release --cwd ${repo} notes approve 1.0.0`).permissionDecisionReason,
+  ).toContain("- change 80");
   for (const command of [
-    `cd ${repo} && ${COMMAND}`,
     `${COMMAND} | cat`,
     `bash -c '${COMMAND}'`,
     `FOO=1 ${COMMAND}`,

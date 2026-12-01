@@ -14,6 +14,7 @@
 // the CLI takes `--cwd` out wherever it stands before `--`, and the last one is where it runs.
 import path from "node:path";
 import { youTrackWritesMode } from "../autonomy";
+import { cwdRewrite } from "../hooks/cwd-normalize";
 import { segmentsOf, type Segment, type ShellDialect } from "../hooks/shell-words";
 import { isWorkitWord, verbIndex } from "./call";
 import { isReleaseNotesApprove, releaseNotesAskAt } from "./release-notes-ask";
@@ -130,6 +131,13 @@ const onlyFiltersAfter = (segments: readonly Segment[]): boolean =>
         isReadFilter(segment) && (index === rest.length - 1 ? !segment.pipe : segment.pipe),
     );
 
+/** The directory a `cd <literal dir> && workit …` call runs in, as its `--cwd` rewrite names it. */
+const cdCwd = (command: string, dialect: ShellDialect): string | null => {
+  const rewritten = cwdRewrite(command);
+  const call = rewritten === null ? null : inlineCallIn(rewritten, dialect);
+  return call?.plain ? call.cwd : null;
+};
+
 /** The inline-asked Workit call `command` runs, or null when it runs none. */
 export const inlineCallIn = (
   command: string,
@@ -167,11 +175,14 @@ export const inlineCallIn = (
     // The fix runs where the call would: its `--cwd` right after the verb, the
     // spelling the cwd rewrite teaches and this reader asks on. A directory the
     // shell expands is no literal the host can ask on: the agent spells it out.
+    // A leading `cd <literal dir> &&` is that call's directory (cwdRewrite).
+    const cd = verb.cwd === null ? cdCwd(command, dialect) : null;
+    const cwd = verb.cwd ?? cd;
     const [name = "", ...rest] = call;
     const expanded = segment.expands?.some((index) => words[index] === verb.cwd) ?? false;
-    const dir = expanded ? "<dir>" : quote(verb.cwd ?? "");
-    const head = verb.cwd === null ? [] : [quote(name), "--cwd", dir];
-    const tail = (verb.cwd === null ? call : rest).map(quote);
+    const dir = expanded ? "<dir>" : quote(cwd ?? "");
+    const head = cwd === null ? [] : [quote(name), "--cwd", dir];
+    const tail = (cwd === null ? call : rest).map(quote);
     return { plain: false, fix: ["workit", ...head, ...tail].join(" "), words: call };
   }
   return null;
