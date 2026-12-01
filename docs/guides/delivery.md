@@ -727,16 +727,28 @@ workit verify-delivery [push|pr|merge|release] [--expect pushed|pr|merged|releas
   fail). Before it reports a fresh head ready it expects the checks the base
   branch ran; any that never registered are listed on the `pass` line.
 - An empty check set (0 failing, 0 pending, 0 passing) is never green where
-  the repository runs CI. With no check on the head, `pr status` reads CI
-  presence: workflow files (`.github/workflows/*.yml`, `.gitlab-ci.yml`) in
-  the head or base tree, else checks on the base branch. Where CI runs, or
-  when that cannot be read, checks are `pending` with the blocker
+  CI runs on the PR. With no check on the head, `pr status` (and `ci wait`,
+  `pr merge`, `stack land`, `fanout status`) reads whether any CI can run on
+  it. On GitHub, a workflow in `.github/workflows/` of the head or the base
+  tree counts when its `on:` has `pull_request` or `pull_request_target`
+  (with `types` including opened, synchronize or reopened, `branches` or
+  `branches-ignore` admitting the base branch, and `paths` or `paths-ignore`
+  admitting a file of the PR's diff, with GitHub's `*`, `**` and `!`
+  globs), or `push` admitting the head branch. A workflow on
+  `workflow_dispatch`, `schedule`, `release`, tag pushes or `workflow_call`
+  only does not count. The base tree's workflows count too, so a PR that
+  deletes CI still waits. On GitLab, `.gitlab-ci.yml` in either tree counts
+  (its `rules:` are not read). With no CI file in either tree, checks on the
+  base branch tip mean an external CI. A commit missing from the checkout is
+  fetched by id first; still missing, the answer is unknown. Where CI runs,
+  or when it is unknown, checks are `pending` with the blocker
   `checks_not_registered` (`next: WAITING_CI`, babysit `wait`), and `ci wait`
-  keeps waiting to its `--timeout`, then exits 4 naming the empty set. Only a
-  repository with no CI reads `checks none … (no CI configured)` and keeps the
-  `CI none` path above. `--json` carries it as `checks.ciConfigured` (true,
-  false, or null when unknown); `fanout status` shows such a slice's CI as
-  pending.
+  keeps waiting to its `--timeout`, then exits 4 naming the empty set. When
+  nothing can run on the PR, checks read `none` with the reason
+  (`checks none … (no workflow runs on this PR: paths filter)`, or `(no CI
+  configured)`) and keep the `CI none` path above. `--json` carries it as
+  `checks.ciConfigured` (true, false, or null when unknown) and
+  `checks.ciReason`; `fanout status` shows a slice still waiting as pending.
 - `ci wait --branch <b>` (or `--ref <b>`) on a branch with no PR waits on the
   push runs of the branch's remote tip, as `release tag` reads them: exit 0
   green, 1 red (with the `ci rerun --ref` fix), 4 still pending, with a
@@ -744,10 +756,12 @@ workit verify-delivery [push|pr|merge|release] [--expect pushed|pr|merged|releas
   required check not reported yet is waited for within the 2-minute grace;
   one that never reports on a push (a pull-request-only check) is listed on
   the `pass` line. A tip with no check at all after the grace still waits
-  when a workflow there runs on push (or `.gitlab-ci.yml` exists, or the tip
-  is not in the checkout to read), and exits
-  4 with `checks_not_registered` at the timeout; only a tip with no push CI
-  ends `CI none`.
+  when a workflow there runs on a push to the branch (its `push` trigger's
+  `branches` and `paths` filters admit the branch and the tip's first-parent
+  diff) or `.gitlab-ci.yml` exists, and exits 4 with `checks_not_registered`
+  at the timeout. A tip missing from the checkout is fetched by id first;
+  still missing, the wait says push CI is unknown and also exits 4. Only a
+  tip with no push CI ends `CI none`.
 - Piping `ci wait`, `check`, `pr merge`, `release …` or `verify-delivery` into
   `tail` or `head` hides the exit code (the pipeline's status is the filter's),
   so the shell hook on every host denies it with the unpiped call. Their
