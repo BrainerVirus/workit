@@ -8,7 +8,10 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { inlineCallIn } from "@/packages/workit-core/src/approvals/inline";
-import { releaseNotesAsk } from "@/packages/workit-core/src/approvals/release-notes-ask";
+import {
+  releaseNotesAsk,
+  releaseNotesCheckout,
+} from "@/packages/workit-core/src/approvals/release-notes-ask";
 import { consumeInlineAsk, INLINE_TICKET_ENV } from "@/packages/workit-core/src/approvals/store";
 import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
 import { enforceToolPolicy } from "@/packages/workit-pi/src/tools";
@@ -84,10 +87,11 @@ const ticketOn = (command: string | undefined, call: string): string | undefined
 
 /** What the verb checks in `dir`: the args past `approve` the CLI hands it and that dir's draft. */
 const consume = (ticket: string, dir: string, session = SESSION) => {
-  const ask = releaseNotesAsk(["1.0.0"], {
-    path: draftIn(dir),
-    notes: readFileSync(draftIn(dir), "utf8"),
-  })!;
+  const ask = releaseNotesAsk(
+    ["1.0.0"],
+    { path: draftIn(dir), notes: readFileSync(draftIn(dir), "utf8") },
+    releaseNotesCheckout(dir)!,
+  )!;
   return consumeInlineAsk({
     ticket,
     kind: ask.kind,

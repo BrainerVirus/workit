@@ -8,7 +8,10 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { releaseNotesAsk } from "@/packages/workit-core/src/approvals/release-notes-ask";
+import {
+  releaseNotesAsk,
+  releaseNotesCheckout,
+} from "@/packages/workit-core/src/approvals/release-notes-ask";
 import { consumeInlineAsk, INLINE_TICKET_ENV } from "@/packages/workit-core/src/approvals/store";
 import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
 import { enforceToolPolicy } from "@/packages/workit-pi/src/tools";
@@ -94,7 +97,7 @@ const consume = (
   notes = readFileSync(DRAFT, "utf8"),
   args = ["1.0.0"],
 ) => {
-  const ask = releaseNotesAsk(args, { path: DRAFT, notes })!;
+  const ask = releaseNotesAsk(args, { path: DRAFT, notes }, releaseNotesCheckout(repo)!)!;
   return consumeInlineAsk({
     ticket,
     kind: ask.kind,

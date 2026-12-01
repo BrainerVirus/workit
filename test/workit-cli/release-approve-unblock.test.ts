@@ -3,6 +3,7 @@
 // terminal only last; and the CLI runs the --cwd spellings with the very words
 // and checkout the host's ask binds.
 import { afterAll, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -113,4 +114,53 @@ test("Given each --cwd spelling, When the CLI parses it, Then the verb's words a
     });
     expect(parsed.cwd, command).toBe(base);
   }
+});
+
+test("Given a checkout path with a newline or another control character, When approve is refused, Then the retry names <dir> and the unblock stays one line", async () => {
+  for (const name of ["new\nline", "cr\rx", "esc\u001b[2Kx", "sep x"]) {
+    const dir = path.join(base, name);
+    mkdirSync(dir);
+    const out = await refused(dir, shell({ CLAUDECODE: "1" }));
+    expect(out.unblock, JSON.stringify(name)).not.toMatch(/[\p{Cc}\p{Zl}\p{Zp}]/u);
+    expect(retryIn(out.unblock), JSON.stringify(name)).toBe(
+      "workit release --cwd <dir> notes approve 1.0.0",
+    );
+  }
+});
+
+test("Given a version or --track the shell would split, When approve is refused, Then the retry quotes them as it quotes paths, and a control character becomes a placeholder", async () => {
+  const quoted = await refused(base, shell({ CLAUDECODE: "1" }), ["1.0 .0", "--track", "st able"]);
+  expect(retryIn(quoted.unblock)).toBe(
+    `workit release --cwd ${base} notes approve '1.0 .0' --track 'st able'`,
+  );
+  const control = await refused(base, shell({ CLAUDECODE: "1" }), ["1.0.0\nx", "--track", "a\rb"]);
+  expect(control.unblock).not.toMatch(/[\p{Cc}]/u);
+  expect(retryIn(control.unblock)).toBe(
+    `workit release --cwd ${base} notes approve <version> --track <track>`,
+  );
+});
+
+test("Given a checkout with no draft for the version, When approve is refused in an asking host, Then the unblock says to draft first, then the retry", async () => {
+  const repo = path.join(base, "no-draft");
+  mkdirSync(repo);
+  spawnSync("git", ["init", "-q", "-b", "main", repo]);
+  spawnSync("git", [
+    "-C",
+    repo,
+    "-c",
+    "user.name=t",
+    "-c",
+    "user.email=t@example.invalid",
+    "commit",
+    "-q",
+    "--allow-empty",
+    "-m",
+    "init",
+  ]);
+  const out = await refused(repo, shell({ CLAUDECODE: "1" }));
+  expect(out.error).toContain("approval_refused");
+  expect(out.unblock).toStartWith(
+    "run `workit release notes draft 1.0.0` first (there is no draft for the host to show), then retry it as its own plain call",
+  );
+  expect(out.unblock).toContain(`: workit release --cwd ${repo} notes approve 1.0.0;`);
 });
