@@ -726,13 +726,28 @@ workit verify-delivery [push|pr|merge|release] [--expect pushed|pr|merged|releas
   head` (exit 0: nothing registered within the grace window, so nothing can
   fail). Before it reports a fresh head ready it expects the checks the base
   branch ran; any that never registered are listed on the `pass` line.
+- An empty check set (0 failing, 0 pending, 0 passing) is never green where
+  the repository runs CI. With no check on the head, `pr status` reads CI
+  presence: workflow files (`.github/workflows/*.yml`, `.gitlab-ci.yml`) in
+  the head or base tree, else checks on the base branch. Where CI runs, or
+  when that cannot be read, checks are `pending` with the blocker
+  `checks_not_registered` (`next: WAITING_CI`, babysit `wait`), and `ci wait`
+  keeps waiting to its `--timeout`, then exits 4 naming the empty set. Only a
+  repository with no CI reads `checks none … (no CI configured)` and keeps the
+  `CI none` path above. `--json` carries it as `checks.ciConfigured` (true,
+  false, or null when unknown); `fanout status` shows such a slice's CI as
+  pending.
 - `ci wait --branch <b>` (or `--ref <b>`) on a branch with no PR waits on the
   push runs of the branch's remote tip, as `release tag` reads them: exit 0
   green, 1 red (with the `ci rerun --ref` fix), 4 still pending, with a
   `Retry as:` call. `--head <sha>` waits until CI reports that commit. A
   required check not reported yet is waited for within the 2-minute grace;
   one that never reports on a push (a pull-request-only check) is listed on
-  the `pass` line.
+  the `pass` line. A tip with no check at all after the grace still waits
+  when a workflow there runs on push (or `.gitlab-ci.yml` exists, or the tip
+  is not in the checkout to read), and exits
+  4 with `checks_not_registered` at the timeout; only a tip with no push CI
+  ends `CI none`.
 - Piping `ci wait`, `check`, `pr merge`, `release …` or `verify-delivery` into
   `tail` or `head` hides the exit code (the pipeline's status is the filter's),
   so the shell hook on every host denies it with the unpiped call. Their
