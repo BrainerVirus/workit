@@ -12,6 +12,7 @@ import {
   laneMergeBase,
   localCheckRows,
 } from "../core/policy/check-evidence";
+import { ciConfigured } from "./ci-presence";
 import type { ResolvedForge } from "./resolve";
 import { rerunCounts, recordReruns, withRerunLock, type RerunRow } from "./reruns";
 import {
@@ -112,6 +113,12 @@ export type PrStatusDoc = {
     passing: number;
     /** Required contexts that have not reported on this head; null when unknown. */
     missingRequired: string[] | null;
+    /**
+     * The repository runs CI (#1003): true when a check is registered or CI
+     * is defined; false only when it defines none, so `state` is "none";
+     * null unknown. With none registered and not false, `state` is "pending".
+     */
+    ciConfigured: boolean | null;
   };
   /** The configured checks this head's review lane needs and their fresh evidence (#509). */
   evidence: CheckEvidenceDoc;
@@ -180,6 +187,8 @@ export type NextInput = {
   checks: ChecksState;
   /** Branch protection names the gating checks (else every check gates). */
   checksRequired?: boolean;
+  /** False when CI runs here but no check has registered on the head yet (#1003). */
+  checksRegistered?: boolean;
 };
 
 /** The ordered merge blockers; the first one is `next`. */
@@ -202,7 +211,10 @@ export function blockersOf(input: NextInput): Array<{ next: NextAction; reason: 
     ms === "ci_still_running" ||
     (ms === "ci_must_pass" && input.checks !== "passing")
   )
-    out.push({ next: "WAITING_CI", reason: "checks_pending" });
+    out.push({
+      next: "WAITING_CI",
+      reason: input.checksRegistered === false ? "checks_not_registered" : "checks_pending",
+    });
   if (input.reviewDecision === "changes_requested" || ms === "requested_changes")
     out.push({ next: "ADDRESS_REVIEW", reason: "changes_requested" });
   else if (input.reviewDecision === "review_required" || ms === "not_approved")
@@ -363,6 +375,8 @@ export function buildStatusDoc(
     behind: boolean;
     behindTimeoutMs?: number;
     identity?: PrStatusDoc["identity"];
+    /** A known answer from an earlier poll; skips the CI presence read. */
+    ciConfigured?: boolean | null;
   },
 ): ForgeResult<PrStatusDoc> {
   const { forge } = resolved;
@@ -404,7 +418,20 @@ export function buildStatusDoc(
     if (!counted.ok) return counted;
     behindBase = counted.data;
   }
-  const state = checksState(gating.checks, missing);
+  let state = checksState(gating.checks, missing);
+  // No check on the head yet: a repo that runs CI is still registering them,
+  // never green; only one with no CI at all reads "none" (#1003).
+  let ci: boolean | null = true;
+  if (state === "none" && status.checks.length === 0) {
+    ci =
+      options.ciConfigured ??
+      ciConfigured(cwd, forge, {
+        head: status.head.sha,
+        baseSha: status.baseSha,
+        base: status.base,
+      });
+    if (ci !== false) state = "pending";
+  }
   const blockers = blockersOf({
     forge: forge.kind,
     state: status.state,
@@ -418,6 +445,7 @@ export function buildStatusDoc(
     threads: status.threads.length,
     checks: state,
     checksRequired: gating.protected,
+    checksRegistered: status.checks.length > 0 || (missing?.length ?? 0) > 0,
   });
   return success({
     forge: forge.kind,
@@ -448,6 +476,7 @@ export function buildStatusDoc(
         .map((check) => check.name),
       passing: status.checks.filter((check) => check.state === "passing").length,
       missingRequired: missing,
+      ciConfigured: ci,
     },
     evidence: evidenceFor(cwd, status),
     reviews: { decision: status.reviewDecision, unresolvedThreads: status.threads },
@@ -547,10 +576,22 @@ export type WaitVerdict = { state: WaitState; reason: string; unblock?: string }
  */
 export const NO_CHECKS_GRACE_MS = 120_000;
 
+/** No check of any kind on the head, and no required one missing: the empty set. */
+export function noneRegistered(doc: PrStatusDoc): boolean {
+  const { checks } = doc;
+  return (
+    checks.failing.length === 0 &&
+    checks.pending.length === 0 &&
+    checks.passing === 0 &&
+    (checks.missingRequired?.length ?? 0) === 0
+  );
+}
+
 /**
  * CI verdict for the PR head. Only gating checks count; a closed or merged
- * PR is never "ready". No checks at all is ready only after the grace and
- * only when the forge says nothing is required.
+ * PR is never "ready". No checks at all is ready only in a repository with
+ * no CI (`checks.state` "none"), after the grace, and only when the forge
+ * says nothing is required; where CI runs, an empty set waits (#1003).
  */
 export function waitVerdict(
   doc: PrStatusDoc,
@@ -584,6 +625,10 @@ export function waitVerdict(
       reason: "conflicts",
       unblock: `rebase onto ${doc.base} and push; CI does not run on a conflicting PR`,
     };
+  // CI runs here but the head has no check at all yet: keep waiting up to the
+  // bound, never green on an empty set (#1003).
+  if (checks === "pending" && noneRegistered(doc))
+    return { state: "waiting", reason: "checks_not_registered" };
   if (checks === "pending") return { state: "waiting", reason: "checks_pending" };
   // Gating checks passed but another check on the head is still queued or
   // running (a non-required workflow): never green while anything runs (#440).
