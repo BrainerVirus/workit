@@ -91,7 +91,8 @@ that install it are held back, because their `^X` range could not resolve, and
 so is `workit-cli` after any failed package. Rerunning the failed job does not
 help: the tag exists, so semantic-release finds nothing to release. The next
 release ships every held-back package (see the registry baseline below), so
-merging any `fix:` or `feat:` PR recovers it.
+merging any PR that releases (a `fix:` or `feat:`, or a commit that changes a
+package's payload) recovers it.
 
 A finished `npm publish` does not make a package visible: npm answers "Your
 package is being processed" and can serve it minutes later. In v1.9.1 the

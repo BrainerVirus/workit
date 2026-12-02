@@ -321,7 +321,7 @@ export function publishChanged(opts: {
   /** Ship every package whatever changed (PUBLISH_ALL=1 or `--all`). */
   all?: boolean;
   run?: Run;
-  /** Wait before the single publish retry and between visibility polls. Default: a blocking sleep. */
+  /** Wait before each publish retry and between visibility polls. Default: a blocking sleep. */
   pause?: (ms: number) => void;
   /** The bound on the wait for the packages before the CLI to be visible (default 15 min at 15 s). */
   visibility?: { timeoutMs?: number; intervalMs?: number };
