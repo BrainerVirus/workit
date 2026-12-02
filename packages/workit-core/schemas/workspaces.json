@@ -538,6 +538,10 @@
                 "description": "How work reaches its base: `pr` (default) opens a PR, `merge` merges locally.",
                 "type": "string",
                 "enum": ["pr", "merge"]
+              },
+              "releaseTagPrefix": {
+                "description": "The release tag prefix (`v` in `v1.2.3`); `\"\"` means bare-version tags such as `1.2.3` or `8.4.28-1`. Wins over the workspace's own `releaseTagPrefix`.",
+                "type": "string"
               }
             },
             "required": ["preset"],
@@ -633,6 +637,10 @@
                       "description": "How work reaches its base: `pr` (default) opens a PR, `merge` merges locally.",
                       "type": "string",
                       "enum": ["pr", "merge"]
+                    },
+                    "releaseTagPrefix": {
+                      "description": "The release tag prefix (`v` in `v1.2.3`); `\"\"` means bare-version tags such as `1.2.3` or `8.4.28-1`. Wins over the workspace's own `releaseTagPrefix`.",
+                      "type": "string"
                     }
                   },
                   "required": ["preset"],
@@ -826,6 +834,15 @@
               "additionalProperties": false
             },
             "description": "Packages released from this repository's own release line under their own tag namespace (`pkg-a@0.1.0`): keyed by package name, each `{ tagNamespace?, changelogPath? }` (default namespace `<name>@`). `workit release package <name> <version>` tags and publishes one."
+          },
+          "releaseTagPrefix": {
+            "description": "The release tag prefix (`v` in `v1.2.3`) when the branch policy names none; `\"\"` means bare-version tags such as `1.2.3` or `8.4.28-1`. Unset: git-flow's `gitflow.prefix.versiontag`, else `v`.",
+            "type": "string"
+          },
+          "trunkCi": {
+            "type": "string",
+            "enum": ["required", "if-present"],
+            "description": "How `workit release tag` treats a trunk tip no CI reports on: `required` (default: refused) or `if-present` (tagged when provably no CI runs on the tip, so the tag's own workflow is the gate). Red or pending CI is refused either way."
           }
         },
         "required": ["name", "glob"],

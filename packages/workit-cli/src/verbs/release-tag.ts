@@ -17,11 +17,15 @@ import {
   readReleaseBody,
   releaseCiVerdict,
   releaseTagVersion,
+  releaseWorkflowOn,
   tagChangelogSection,
   tagWorkflowRuns,
+  trunkCiPresence,
   writeReleaseBody,
+  type ReleaseWorkflow,
   type WorkflowRun,
 } from "@workit-dev/core/src/core/release-tag";
+import { workspaceTrunkCi } from "@workit-dev/core/src/core/workspaces";
 import type { ResolvedForge } from "@workit-dev/core/src/forge/resolve";
 import { verifyReleased } from "@workit-dev/core/src/forge/verify";
 import { actorFromEnv, appendObserved } from "@workit-dev/core/src/ledger";
@@ -81,14 +85,26 @@ async function waitForRelease(
 ): Promise<Waited> {
   const started = forgeDeps.now();
   const unblock = `workit verify-delivery release --tag ${tag}  # the tag; the forge release appears when the workflow on ${tag} finishes`;
+  const waiting = progressFor(io).start(`Waiting for the release workflow on ${tag}`);
+  const settle = (result: Waited): Waited => {
+    waiting.end(result.ok ? "done" : "failed");
+    return result;
+  };
   let runs: WorkflowRun[] = [];
   for (;;) {
     const read = tagWorkflowRuns(resolved, tag);
-    if (!read.ok) return { ok: false, envelope: fail(read.code, read.error, { data: { tag } }) };
+    if (!read.ok)
+      return settle({ ok: false, envelope: fail(read.code, read.error, { data: { tag } }) });
     runs = read.data;
+    const elapsed = Math.round((forgeDeps.now() - started) / 1000);
+    waiting.label(
+      runs.length
+        ? `Waiting for the release workflow on ${tag}: ${runs.map((entry) => `${entry.name} (run ${entry.id}) ${entry.state}`).join(", ")}`
+        : `Waiting for the release workflow on ${tag}: no workflow run found after ${elapsed}s`,
+    );
     const failing = runs.filter((entry) => entry.state === "failing");
     if (failing.length)
-      return {
+      return settle({
         ok: false,
         envelope: fail(
           "failed",
@@ -98,22 +114,25 @@ async function waitForRelease(
             data: { tag, runs },
           },
         ),
-      };
+      });
     if (!runs.some((entry) => entry.state === "pending")) {
       const found = resolved.forge.findRelease(tag);
       if (!found.ok)
-        return { ok: false, envelope: fail(found.code, found.error, { data: { tag, runs } }) };
-      if (found.data) return { ok: true, runs, release: { url: found.data.url } };
+        return settle({
+          ok: false,
+          envelope: fail(found.code, found.error, { data: { tag, runs } }),
+        });
+      if (found.data) return settle({ ok: true, runs, release: { url: found.data.url } });
     }
     if (forgeDeps.now() >= deadline)
-      return {
+      return settle({
         ok: false,
         envelope: fail(
           "pending",
           `release_pending: ${runs.length ? `the release workflow on ${tag} ${runs.some((entry) => entry.state === "pending") ? "is still running" : "passed"}` : `no workflow run on ${tag} yet`} and the forge has no release ${tag} after ${Math.round((forgeDeps.now() - started) / 1000)}s (the --timeout covers the CI wait too); the tag is pushed`,
           { unblock, data: { tag, runs } },
         ),
-      };
+      });
     await forgeDeps.sleep(Math.min(intervalMs, Math.max(0, deadline - forgeDeps.now())));
   }
 }
@@ -176,6 +195,7 @@ export async function releaseTag(argv: string[], io: Io, pushTag: TagPush): Prom
   const notes: string[] = [];
   let resolved: ResolvedForge | null = null;
   let ci: { passing: number } | null = null;
+  let workflow: ReleaseWorkflow | null = null;
   if (plan.local) notes.push(`${plan.remote} is a local path: no forge, so CI was not read`);
   else {
     // The forge of the trunk's push remote: the one fetched and pushed to.
@@ -184,36 +204,70 @@ export async function releaseTag(argv: string[], io: Io, pushTag: TagPush): Prom
     resolved = connected.data;
     const forge = connected.data.forge;
     const trunk = `${plan.remote}/${plan.production}`;
+    workflow = releaseWorkflowOn(io.cwd, forge.kind, plan.target, tag);
+    // --wait watches the workflow the tag push starts: with none, fail before anything waits.
+    if (wait && workflow.present === false)
+      return emit(
+        io,
+        fail(
+          "blocked",
+          `no_release_workflow: ${workflow.why}, so --wait has no release workflow to watch; nothing was tagged`,
+          {
+            unblock: `workit release tag ${tag}  # without --wait (after: workit ci wait --branch ${plan.production}, while its CI runs); then publish the forge release from the changelog: workit git push --release ${tag}`,
+            data: { ...plan, reason: "no_release_workflow", step: "workflow" },
+          },
+        ),
+      );
+    const trunkCi = workspaceTrunkCi(io.cwd).mode;
     // --wait: pending (or not yet reported) CI on the target is waited out first.
     const read =
       wait && !dryRun
         ? await progressFor(io).run(
             `Waiting for CI on ${trunk}`,
             async () => {
+              // The checkout makes an empty set past the grace read CI presence, as ci wait --branch does (#1003).
               const polled = await pollBranchChecks(connected.data, plan.production, {
                 sha: plan.target,
                 started,
                 deadline,
                 intervalMs,
+                cwd: io.cwd,
               });
-              return polled.ok ? { ok: true as const, data: polled.data.checks } : polled;
+              return polled.ok
+                ? {
+                    ok: true as const,
+                    data: { checks: polled.data.checks, presence: polled.data.ci ?? null },
+                  }
+                : polled;
             },
             (r) => (r.ok ? "done" : "failed"),
           )
         : progressFor(io).runSync(
             `Reading CI on ${trunk}`,
-            () => forge.branchChecks(plan.production),
+            () => {
+              const once = forge.branchChecks(plan.production);
+              if (!once.ok) return once;
+              const presence =
+                trunkCi === "if-present" && once.data.checks.length === 0
+                  ? trunkCiPresence(io.cwd, connected.data, plan, forgeDeps.now())
+                  : null;
+              return { ok: true as const, data: { checks: once.data, presence } };
+            },
             (r) => (r.ok ? "done" : "failed"),
           );
     if (!read.ok) return forgeFail(io, read, { tag, step: "ci" });
-    const checks = read;
+    const checks = { data: read.data.checks };
     const rerun = [
       `workit release tag ${tag}`,
       ...(["at", "timeout", "interval"] as const).flatMap((name) =>
         flags.values[name] ? [`--${name} ${flags.values[name]}`] : [],
       ),
     ].join(" ");
-    const verdict = releaseCiVerdict(checks.data, plan, rerun);
+    const verdict = releaseCiVerdict(checks.data, plan, rerun, {
+      mode: trunkCi,
+      presence: read.data.presence,
+      releaseWorkflow: workflow.present !== false,
+    });
     if (!verdict.green)
       return emit(
         io,
@@ -223,13 +277,20 @@ export async function releaseTag(argv: string[], io: Io, pushTag: TagPush): Prom
         }),
       );
     ci = { passing: verdict.passing };
+    if (verdict.noCi) notes.push(verdict.noCi);
+    if (workflow.present === false)
+      notes.push(
+        `${workflow.why}: no release workflow publishes the forge release; publish it from the changelog: workit git push --release ${tag}`,
+      );
   }
   const steps = [
     `tag ${tag} (annotated) on ${plan.at} (${short(plan.target)}); no local branch moves`,
     `push ${tag} (workit git push --release; remote tip verified)`,
     wait
       ? `wait for the release workflow on ${tag} and verify the forge release`
-      : "the release workflow on the tag publishes the forge release (--wait watches it)",
+      : workflow?.present === false
+        ? `no release workflow runs on ${tag}: publish the forge release with workit git push --release ${tag}`
+        : "the release workflow on the tag publishes the forge release (--wait watches it)",
   ];
   if (dryRun)
     return emit(io, ok({ ...plan, ci, steps, notes }), () => [
@@ -295,7 +356,7 @@ export async function releaseTag(argv: string[], io: Io, pushTag: TagPush): Prom
       ? [
           `release workflow passed and the forge release ${tag} exists${forgeRelease.url ? `: ${forgeRelease.url}` : ""}`,
         ]
-      : wait
+      : wait || workflow?.present === false
         ? []
         : [`next: the release workflow on ${tag} publishes the forge release (--wait watches it)`]),
     ...notes.map((note) => `note: ${note}`),

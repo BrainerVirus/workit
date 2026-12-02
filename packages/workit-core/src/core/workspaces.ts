@@ -48,6 +48,8 @@ const workspaceBranchPolicySchema = z.strictObject({
   allowed: z.optional(z.array(nonBlank)),
   protected: z.optional(z.array(nonBlank)),
   integration: z.optional(z.enum(["pr", "merge"])),
+  // The release tag prefix (`v` in `v1.2.3`); empty means bare-version tags.
+  releaseTagPrefix: z.optional(z.string()),
 });
 const workspaceCommitPolicySchema = z.strictObject({
   preset: commitPreset,
@@ -238,6 +240,10 @@ export const workspaceConfigSchema = z
     releaseTracks: z.optional(z.record(nonBlank, releaseTrackSchema)),
     // Read leniently (core/release-packages.ts): a bad entry is reported and ignored.
     releasePackages: z.optional(z.unknown()),
+    // The release tag prefix when no branch policy names one; empty means bare-version tags.
+    releaseTagPrefix: z.optional(z.string()),
+    // Read leniently (workspaceTrunkCi): an unknown value reads as required.
+    trunkCi: z.optional(z.unknown()),
   })
   .check(
     z.superRefine((workspace, context) => {
@@ -1389,6 +1395,42 @@ export const workspacePrTemplate = (
           ]
         : [],
   };
+};
+
+export const TRUNK_CI_MODES = ["required", "if-present"] as const;
+export type TrunkCiMode = (typeof TRUNK_CI_MODES)[number];
+
+/**
+ * How `workit release tag` treats a trunk tip no CI reports on (default
+ * `required`: refused); `if-present` accepts a tip where provably no CI runs,
+ * while red or pending CI is still refused. Inherited like `trailers`; a value
+ * this version does not know reads as required and is named in `issues`.
+ */
+export const workspaceTrunkCi = (
+  cwd: string,
+  dir?: string,
+): { mode: TrunkCiMode; issues: string[] } => {
+  const source = inheritedSetting(cwd, dir, (entry) => entry.trunkCi !== undefined)?.source;
+  const value = source?.trunkCi;
+  if (value === undefined) return { mode: "required", issues: [] };
+  if ((TRUNK_CI_MODES as readonly unknown[]).includes(value))
+    return { mode: value as TrunkCiMode, issues: [] };
+  return {
+    mode: "required",
+    issues: [
+      `trunkCi ${JSON.stringify(value)} in workspace ${source?.name} is not ${TRUNK_CI_MODES.join("|")}; read as required`,
+    ],
+  };
+};
+
+/** The workspace's top-level `releaseTagPrefix`, inherited like `trailers`; undefined when unset. */
+export const workspaceReleaseTagPrefix = (cwd: string, dir?: string): string | undefined => {
+  const source = inheritedSetting(
+    cwd,
+    dir,
+    (entry) => entry.releaseTagPrefix !== undefined,
+  )?.source;
+  return typeof source?.releaseTagPrefix === "string" ? source.releaseTagPrefix : undefined;
 };
 
 export const RELEASE_NOTES_MODES = ["auto", "off", "review"] as const;

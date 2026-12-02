@@ -59,6 +59,7 @@ import { vcsConfig, type ResolvedReleaseTrack } from "../core/vcs-config";
 import {
   resolveRuntimeReleaseTracks,
   resolveRuntimeWorkspacePolicy,
+  workspaceReleaseTagPrefix,
   workspaceTrailers,
 } from "../core/workspaces";
 import { redactText } from "../forge/redact";
@@ -1831,18 +1832,23 @@ export type ReleaseLine = {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-/** The branch policy's `releaseTagPrefix` for `cwd`, undefined when unset or unreadable. */
+/**
+ * The branch policy's `releaseTagPrefix` for `cwd`, else the workspace's own
+ * top-level one; undefined when neither is set or readable.
+ */
 function policyTagPrefix(cwd: string): unknown {
+  let fromPolicy: unknown;
   try {
     const selected = resolveRuntimeWorkspacePolicy(
       cwd,
       "branch",
       process.env.WORKIT_PROFILE?.trim() || undefined,
     ).policy as Record<string, unknown> | undefined;
-    return selected?.releaseTagPrefix;
+    fromPolicy = selected?.releaseTagPrefix;
   } catch {
-    return undefined;
+    fromPolicy = undefined;
   }
+  return typeof fromPolicy === "string" ? fromPolicy : workspaceReleaseTagPrefix(cwd);
 }
 
 /**

@@ -19,6 +19,8 @@ const BRANCH_POLICY_FIELDS: Record<string, Doc> = {
   allowed: "Branch name globs a new branch must match (`feature/*`).",
   protected: "Branches nobody commits or pushes to directly.",
   integration: "How work reaches its base: `pr` (default) opens a PR, `merge` merges locally.",
+  releaseTagPrefix:
+    'The release tag prefix (`v` in `v1.2.3`); `""` means bare-version tags such as `1.2.3` or `8.4.28-1`. Wins over the workspace\'s own `releaseTagPrefix`.',
 };
 
 const COMMIT_POLICY_FIELDS: Record<string, Doc> = {
@@ -162,6 +164,10 @@ const WORKSPACE: Doc = {
     },
     releasePackages:
       "Packages released from this repository's own release line under their own tag namespace (`pkg-a@0.1.0`): keyed by package name, each `{ tagNamespace?, changelogPath? }` (default namespace `<name>@`). `workit release package <name> <version>` tags and publishes one.",
+    releaseTagPrefix:
+      'The release tag prefix (`v` in `v1.2.3`) when the branch policy names none; `""` means bare-version tags such as `1.2.3` or `8.4.28-1`. Unset: git-flow\'s `gitflow.prefix.versiontag`, else `v`.',
+    trunkCi:
+      "How `workit release tag` treats a trunk tip no CI reports on: `required` (default: refused) or `if-present` (tagged when provably no CI runs on the tip, so the tag's own workflow is the gate). Red or pending CI is refused either way.",
   },
 };
 

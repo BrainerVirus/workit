@@ -7,6 +7,7 @@
 // `workit git push --release`. The notes edit backfills a published
 // release's body from its changelog section between markers, idempotently.
 import { appendObserved, type LedgerActor } from "../ledger";
+import { NO_CHECKS_GRACE_MS, tipCi, type CiPresence } from "../forge/ci-presence";
 import { apiJson, apiWrite } from "../forge/exec";
 import type { ResolvedForge } from "../forge/resolve";
 import { failure, success, type ForgeResult, type RefChecks } from "../forge/types";
@@ -22,7 +23,7 @@ import {
 } from "../git/rev";
 import { resolveChangelogPaths } from "./changelog-gate";
 import { BLOCK_END, LEGACY_BLOCK_END, LEGACY_BLOCK_START, blockStart } from "./changelog-roll";
-import { workspaceChangelog } from "./workspaces";
+import { workspaceChangelog, type TrunkCiMode } from "./workspaces";
 
 const VERSION = /^\d[0-9A-Za-z._+-]{0,99}$/u;
 
@@ -55,7 +56,8 @@ export function releaseTagVersion(
   if (!VERSION.test(version) || version.includes("..") || version.endsWith(".lock"))
     return failure(
       "invalid_input",
-      `${JSON.stringify(tag)} is not a release tag of this repository (${line.tagPrefix}<version>, e.g. ${line.tagPrefix}1.2.3)`,
+      `${JSON.stringify(tag)} is not a release tag of this repository (${line.tagPrefix}<version>, e.g. ${line.tagPrefix}1.2.3; the release tag prefix is ${JSON.stringify(line.tagPrefix)})`,
+      `workit workspace set <workspace> releaseTagPrefix=<prefix>  # the workspace's tag prefix ('' for bare versions); branchPolicy.releaseTagPrefix or git config gitflow.prefix.versiontag set it too`,
     );
   if (!git(cwd, ["check-ref-format", `refs/tags/${tag}`]).ok)
     return failure("invalid_input", `${tag} is not a valid tag name`);
@@ -127,12 +129,26 @@ export function planReleaseTag(
       `tag_exists: ${remote} already has ${tag} at ${tip.sha.slice(0, 12)}; a release tag never moves`,
       `tag the next version instead: workit release tag ${tagPrefix}<next version>`,
     );
-  const changelogFiles = resolveChangelogPaths(cwd, workspaceChangelog(cwd).paths, target);
+  const settings = workspaceChangelog(cwd);
+  const configured = resolveChangelogPaths(cwd, settings.paths, target);
+  // Only the files the target has: a repository without one keeps no changelog.
+  const changelogFiles = configured.filter(
+    (file) => git(cwd, ["cat-file", "-e", `${target}:${file}`]).ok,
+  );
+  const where = `at ${at} (${target.slice(0, 12)})`;
+  const heading = `"## [${version}]"`;
+  const mapping = `tag ${tag} minus the release tag prefix ${JSON.stringify(tagPrefix)}`;
+  if (!changelogFiles.length && settings.changelog !== "off")
+    return failure(
+      "blocked",
+      `changelog_missing: no ${configured.join(", ")} ${where}, and the workspace's changelog setting is ${JSON.stringify(settings.changelog)}, so the release needs its ${heading} section (${mapping})`,
+      `add ${configured[0] ?? "CHANGELOG.md"} with a "## [${version}] - <date>" section through a PR, then rerun: workit release tag ${tag}  # or, for a repository that keeps no changelog: workit workspace set <workspace> changelog=off`,
+    );
   const changelog = changelogFiles.length ? changelogSection(cwd, target, version) : null;
   if (changelogFiles.length && changelog === null)
     return failure(
       "blocked",
-      `changelog_section_missing: ${changelogFiles.join(", ")} at ${at} (${target.slice(0, 12)}) has no "## [${version}]" section`,
+      `changelog_section_missing: ${changelogFiles.join(", ")} ${where} has no ${heading} section (looked for the heading ${heading}: ${mapping})`,
       rollFix(version, tag),
     );
   return success({
@@ -151,7 +167,12 @@ export function planReleaseTag(
 }
 
 export type CiVerdict =
-  | { green: true; passing: number }
+  | {
+      green: true;
+      passing: number;
+      /** trunkCi if-present on a tip where no CI runs: why that is known. */
+      noCi?: string;
+    }
   | {
       green: false;
       reason: "ci_red" | "ci_pending" | "ci_unknown";
@@ -165,15 +186,25 @@ export type CiVerdict =
  * and none may fail or still run (a required check, when the forge says which,
  * must pass). `rerun` is the call that retries (its `--at`, when given); a
  * pending or not yet reported CI retries it with `--wait`, which waits for CI
- * itself (#912).
+ * itself (#912), or, in a repository with no release workflow to watch
+ * (`releaseWorkflow: false`), with `workit ci wait --branch` and the rerun.
+ * Under `trunkCi: if-present` an empty check set clears the target when
+ * `presence` says no CI runs on it; red or pending CI is refused either way.
  */
 export function releaseCiVerdict(
   checks: RefChecks,
   plan: Pick<ReleaseTagPlan, "tag" | "target" | "remote" | "production" | "at">,
   rerun = `workit release tag ${plan.tag}`,
+  trunk: { mode: TrunkCiMode; presence: CiPresence | null; releaseWorkflow?: boolean } = {
+    mode: "required",
+    presence: null,
+  },
 ): CiVerdict {
   const where = `${plan.at} (${plan.target.slice(0, 12)})`;
-  const waits = `Retry as: ${rerun} --wait  # waits for CI on ${plan.production}, then tags`;
+  const waits =
+    trunk.releaseWorkflow === false
+      ? `workit ci wait --branch ${plan.production}  # waits for CI on ${plan.production}; then: ${rerun}`
+      : `Retry as: ${rerun} --wait  # waits for CI on ${plan.production}, then tags`;
   if (checks.sha && checks.sha !== plan.target)
     return {
       green: false,
@@ -200,14 +231,214 @@ export function releaseCiVerdict(
       unblock: waits,
     };
   const passing = checks.checks.filter((check) => check.state === "passing").length;
+  if (!passing && checks.checks.length === 0 && trunk.mode === "if-present") {
+    if (trunk.presence?.configured === false)
+      return {
+        green: true,
+        passing: 0,
+        noCi: `no CI on ${plan.production} (${trunk.presence.why}); the tag's own workflow is the gate`,
+      };
+    return {
+      green: false,
+      reason: "ci_unknown",
+      error: `ci_unknown: no CI has reported on ${where}, and trunkCi if-present accepts only a tip where no CI runs: ${trunk.presence?.why ?? "whether CI runs there is unknown"}`,
+      unblock: waits,
+    };
+  }
   if (!passing)
     return {
       green: false,
       reason: "ci_unknown",
-      error: `ci_unknown: no CI has reported on ${where}; a release tag goes only on a green commit`,
+      error: `ci_unknown: no CI has reported on ${where}; a release tag goes only on a green commit${checks.checks.length === 0 ? ` (a trunk with no CI: workit workspace set <workspace> trunkCi=if-present)` : ""}`,
       unblock: waits,
     };
   return { green: true, passing };
+}
+
+/**
+ * Whether CI runs on the plan's trunk tip, for an empty check set read once
+ * (no --wait): unknown while the tip commit is younger than the no-checks
+ * grace (the forge may not have registered its runs yet), then the same read
+ * `ci wait --branch` makes (tipCi, #1003).
+ */
+export function trunkCiPresence(
+  cwd: string,
+  resolved: ResolvedForge,
+  plan: Pick<ReleaseTagPlan, "target">,
+  now: number,
+): CiPresence {
+  const tip = plan.target.slice(0, 12);
+  const time = git(cwd, ["log", "-1", "--format=%ct", plan.target]);
+  const committed = time.ok ? Number(time.stdout.trim()) * 1000 : Number.NaN;
+  if (!Number.isFinite(committed) || committed <= 0)
+    return { configured: null, why: `when ${tip} was committed could not be read` };
+  const age = now - committed;
+  if (age < NO_CHECKS_GRACE_MS)
+    return {
+      configured: null,
+      why: `${tip} was committed ${Math.max(0, Math.round(age / 1000))}s ago; an empty check set settles after ${NO_CHECKS_GRACE_MS / 1000}s`,
+    };
+  return tipCi(cwd, resolved, plan.target, [resolved.remote, resolved.baseRemote]);
+}
+
+/** Whether a push of the tag starts a release workflow: true, false, or null when unknown. */
+export type ReleaseWorkflow = { present: boolean | null; why: string };
+
+const YAML_KEY = /^(\s*)(["']?)([\w-]+)\2\s*:(.*)$/u;
+
+const indentOf = (line: string): number => line.length - line.trimStart().length;
+
+/** A YAML scalar list, inline (`[a, 'b']`) or as the `- a` items of `block`; null when unreadable. */
+function yamlList(inline: string, block: string[]): string[] | null {
+  const unquote = (value: string) => value.trim().replace(/^(["'])(.*)\1$/u, "$2");
+  if (inline) {
+    if (!inline.startsWith("[") || !inline.endsWith("]"))
+      return inline.startsWith("{") ? null : [unquote(inline)];
+    return inline.slice(1, -1).split(",").map(unquote).filter(Boolean);
+  }
+  const items = block.filter((line) => line.trim());
+  if (!items.every((line) => line.trimStart().startsWith("- "))) return null;
+  return items.map((line) => unquote(line.trimStart().slice(2)));
+}
+
+/** A GitHub Actions ref filter pattern as a regex: `*` stops at `/`, `**` does not. */
+const filterRe = (pattern: string): RegExp =>
+  new RegExp(
+    `^${pattern
+      .replaceAll(/[.^$|(){}\\]/gu, String.raw`\$&`)
+      .replaceAll("**", "\0")
+      .replaceAll("*", "[^/]*")
+      .replaceAll("\0", ".*")}$`,
+    "u",
+  );
+
+/** Whether `tag` passes a filter list: later patterns win, a `!` one excludes. */
+const filterMatches = (patterns: string[], tag: string): boolean => {
+  let matched = false;
+  for (const pattern of patterns) {
+    const negated = pattern.startsWith("!");
+    if (filterRe(negated ? pattern.slice(1) : pattern).test(tag)) matched = !negated;
+  }
+  return matched;
+};
+
+/**
+ * Whether a GitHub Actions workflow runs on the push of `tag`, read from its
+ * `on:` block: `push` with no ref filter, with a `tags` filter the tag
+ * matches, or a `tags-ignore` it misses, and `create`. Null when the block is
+ * a shape this reader does not follow (a flow mapping).
+ */
+export function workflowRunsOnTag(text: string, tag: string): boolean | null {
+  const lines = text.split(/\r?\n/u).map((line) => line.replace(/(^|\s)#.*$/u, "").trimEnd());
+  const start = lines.findIndex((line) => /^(?:on|"on"|'on'|true)\s*:/u.test(line));
+  if (start < 0) return false;
+  const inline = lines[start].replace(/^[^:]*:/u, "").trim();
+  if (inline) {
+    const events = yamlList(inline, []);
+    return events === null ? null : events.includes("push") || events.includes("create");
+  }
+  const end = lines.findIndex(
+    (line, index) => index > start && line !== "" && indentOf(line) === 0,
+  );
+  const block = lines.slice(start + 1, end < 0 ? undefined : end).filter((line) => line !== "");
+  if (!block.length) return false;
+  const depth = indentOf(block[0]);
+  const list = yamlList(
+    "",
+    block.filter((line) => indentOf(line) === depth),
+  );
+  if (list && block.every((line) => indentOf(line) === depth))
+    return list.includes("push") || list.includes("create");
+  let unknown = false;
+  for (let index = 0; index < block.length; index++) {
+    const key = YAML_KEY.exec(block[index]);
+    if (!key || key[1].length !== depth) continue;
+    const name = key[3];
+    if (name === "create") return true;
+    if (name !== "push") continue;
+    const rest = key[4].trim();
+    const body: string[] = [];
+    for (let next = index + 1; next < block.length && indentOf(block[next]) > depth; next++)
+      body.push(block[next]);
+    if (rest && !["null", "~", "{}"].includes(rest)) {
+      unknown = true;
+      continue;
+    }
+    if (!body.length) return true;
+    const inner = indentOf(body[0]);
+    const filters = new Map<string, string[] | null>();
+    for (let at = 0; at < body.length; at++) {
+      const filter = YAML_KEY.exec(body[at]);
+      if (!filter || filter[1].length !== inner) continue;
+      const items: string[] = [];
+      for (let next = at + 1; next < body.length && indentOf(body[next]) > inner; next++)
+        items.push(body[next]);
+      filters.set(filter[3], yamlList(filter[4].trim(), items));
+    }
+    const tags = filters.get("tags");
+    const ignored = filters.get("tags-ignore");
+    if (tags === null || ignored === null) {
+      unknown = true;
+      continue;
+    }
+    if (tags) {
+      if (filterMatches(tags, tag)) return true;
+      continue;
+    }
+    if (ignored) {
+      if (!filterMatches(ignored, tag)) return true;
+      continue;
+    }
+    // A branches filter alone means tag pushes never run it.
+    if (!filters.has("branches") && !filters.has("branches-ignore")) return true;
+  }
+  return unknown ? null : false;
+}
+
+/**
+ * Whether pushing `tag` starts a release workflow, read from the tree of
+ * `rev` (a tag push runs the workflows of the tagged commit): GitHub, a
+ * workflow under .github/workflows whose `on:` takes the tag push; GitLab, a
+ * `.gitlab-ci.yml` (pipelines run on tags unless its rules say otherwise).
+ */
+export function releaseWorkflowOn(
+  cwd: string,
+  kind: "github" | "gitlab",
+  rev: string,
+  tag: string,
+): ReleaseWorkflow {
+  const at = rev.slice(0, 12);
+  if (kind === "gitlab") {
+    const file = git(cwd, ["ls-tree", "--name-only", rev, "--", ".gitlab-ci.yml"]);
+    if (!file.ok) return { present: null, why: `the tree of ${at} could not be read` };
+    return file.stdout.trim()
+      ? { present: true, why: `.gitlab-ci.yml at ${at}` }
+      : { present: false, why: `no .gitlab-ci.yml at ${at}, so a tag push starts no pipeline` };
+  }
+  const listed = git(cwd, ["ls-tree", "--name-only", rev, "--", ".github/workflows/"]);
+  if (!listed.ok) return { present: null, why: `the tree of ${at} could not be read` };
+  const files = listed.stdout
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((file) => /\.ya?ml$/u.test(file));
+  const unread: string[] = [];
+  for (const file of files) {
+    const shown = git(cwd, ["show", `${rev}:${file}`]);
+    const runs = shown.ok ? workflowRunsOnTag(shown.stdout, tag) : null;
+    if (runs) return { present: true, why: `${file} runs on the push of ${tag}` };
+    if (runs === null) unread.push(file);
+  }
+  if (unread.length)
+    return {
+      present: null,
+      why: `whether ${unread.join(", ")} runs on a tag push could not be read`,
+    };
+  return {
+    present: false,
+    why: files.length
+      ? `no workflow in .github/workflows at ${at} runs on the push of ${tag} (${files.join(", ")} read)`
+      : `${at} has no .github/workflows, so a tag push starts no workflow`,
+  };
 }
 
 /** The annotated tag on the plan's target (message: the changelog section), recorded. */

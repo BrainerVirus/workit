@@ -70,6 +70,7 @@ import {
   DOCS_MODES,
   PR_TEMPLATE_MODES,
   RELEASE_NOTES_MODES,
+  TRUNK_CI_MODES,
   WorkspaceConfigError,
   changelogPathsOf,
   prTemplateOf,
@@ -159,6 +160,8 @@ const SETTABLE_KEYS = new Set([
   "profiles",
   "releaseTracks",
   "releasePackages",
+  "releaseTagPrefix",
+  "trunkCi",
   "resources",
 ]);
 /** Keys whose value is one of a fixed set: anything else is refused, never written. */
@@ -166,6 +169,7 @@ const CHOICES: Record<string, readonly string[]> = {
   changelog: CHANGELOG_MODES,
   docs: DOCS_MODES,
   releaseNotes: RELEASE_NOTES_MODES,
+  trunkCi: TRUNK_CI_MODES,
 };
 const SEGMENT = /^[A-Za-z0-9_-]+$/u;
 const UNSAFE_SEGMENTS = new Set(["__proto__", "constructor", "prototype"]);
