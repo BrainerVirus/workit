@@ -360,7 +360,7 @@ and a delete (`--delete`, `:chore/old`), is never judged.
   `workit git commit`.
 - `git branch` and `git commit` apply the workspace branch and commit policy,
   never commit to a protected branch (except the root commit of an empty
-  repository), and never sweep in changes you did not
+  repository: no ref of any kind and no commit), and never sweep in changes you did not
   name. Commits carry a `Workit-Session:` trailer unless the workspace sets
   `trailers: false` ([configuration](configuration.md#config-files));
   `--trailer "<key: value>"` adds another. An amend keeps the old
@@ -422,9 +422,12 @@ legacy HEAD`) is not. A command that changes into a directory is judged
   refuses when nothing is staged. Pre-commit hooks run as for any commit.
 - `git push` never pushes a protected branch and succeeds only when the remote
   tip equals the local SHA afterwards. The exception is a protected branch's first push
-  to a remote that lacks it: under the push grant, `workit git push` sends it
-  when the remote has no branches at all or already has the pushed commit on
-  another branch. It only creates the branch and never forces. It forces only with
+  to a remote that lacks it under any letter case: under the push grant,
+  `workit git push` sends it when the remote has no refs at all, or when the
+  pushed commit is the tip (or an ancestor) of a branch the policy protects
+  there; a remote with no protected branch but tags counts a tagged commit
+  instead. A commit on an unprotected branch, your own feature branch
+  included, never qualifies. It only creates the branch and never forces. It forces only with
   `--force-with-lease`, leased on the tip Workit itself last pushed (otherwise
   `--expect <sha>`), and refuses to drop remote commits you never had unless
   you pass `--overwrite-unintegrated`. When the push is rejected because you
@@ -565,7 +568,8 @@ workit verify-delivery [push|pr|merge|release] [--expect pushed|pr|merged|releas
   `identity_unknown`.
   Without `--base`, `pr create` falls back to the trunk when the configured
   target is missing in this repo (git-flow's develop in a trunk-only repo), as
-  `git branch` does, and prints a note.
+  `git branch` does, and prints a note. It falls back only when the remote
+  answers that it lacks that branch; a remote it cannot reach refuses the PR.
   `pr edit --base` takes a plain branch name and retargets only to the
   branch's default target (from the release track that owns the PR's current
   base; an undetermined line refuses) or to its stack parent (the base
