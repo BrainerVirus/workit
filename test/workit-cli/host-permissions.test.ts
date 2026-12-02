@@ -731,15 +731,20 @@ test("Given a fresh settings.json, When setup writes the auto-mode line, Then it
     // #882: the CLI enforces the own-PR and issue-owner scopes; only the branch scope is guidance.
     "the own-PR and issue-owner scopes included",
     "the branch scope is for you to judge",
-    // #1013: a checkout a workspace covers, by --cwd, under that workspace's grants.
-    "or with `--cwd <dir>` on another checkout a Workit workspace covers",
-    "refuses a verb it does not grant",
+    // #1013: another checkout by --cwd, under its workspace's grants or the defaults.
+    "or with `--cwd <dir>` on another checkout",
+    "or its defaults where none does: push, PR and issue verbs allowed, merge and release refused",
     // #1013: the author's self verdict and a hook-issued verifier's verdict.
     "the author's own `--self` verdict, which the CLI never counts as independent verification",
     "a verifier or reviewer subagent's verdict under the session its SubagentStart hook issued",
+    // Only what the CLI refuses; the lead's non-self verdict is the classifier's call.
+    "the CLI refuses a non-self verdict from the session the ledger records as the branch's author or from a session id no hook issued",
+    "a lead session's non-self verdict on another session's branch is for you to judge",
   ])
     expect(line).toContain(covered);
   expect(line).not.toContain("the CLI does not check them");
+  expect(line).not.toContain("refuses any other non-self verdict");
+  expect(line).not.toContain("a Workit workspace covers");
   const [, excluded] = line.split("Does NOT cover ");
   for (const call of [
     "`--others-pr`",
