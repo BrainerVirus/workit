@@ -67,14 +67,23 @@ refusals name this command when a run of the check on the head was dirty.
   `<state>/clean-checks/` (`~/.local/state/workit/clean-checks/` on Linux).
 - It holds what HEAD commits, the checks config included: uncommitted edits
   and untracked files are not there.
-- Your root `node_modules`, when git ignores it, is mirrored into the checkout
-  entry by entry: third-party packages link to your install, and workspace
-  packages link to the clean checkout's own copy. An entry that resolves to
-  the repository root itself links to the clean checkout's root; one that
-  resolves to a directory above the root is not mirrored. Other ignored build
-  output is not copied, so a check that needs a build must run it.
+- Nothing in it is shared with your checkout: no file is linked or copied
+  from your working tree, your `node_modules` included.
+- When HEAD has a root lockfile (`bun.lock`, `bun.lockb`, `pnpm-lock.yaml`,
+  `yarn.lock`, `package-lock.json`), its frozen install runs in the checkout
+  first, with a 5 minute limit. If the package manager is missing, fails or
+  times out, `--clean` exits without running the check, records nothing and
+  names the install log. Without a lockfile nothing is installed.
+- Other ignored files (build output, `.env`, a virtualenv) are not copied, so
+  a check that needs a build must run it.
+- The run inherits your environment: a `PATH`, `NODE_PATH` or `NODE_OPTIONS`
+  that names your checkout still reaches it.
+- `--clean` refuses when `<state>/clean-checks/` resolves inside a checkout of
+  the repository: module resolution from there would climb into that working
+  tree. Point `WORKIT_STATE_DIR` outside the repository.
 - A run killed with SIGKILL cannot remove its checkout: it stays under
   `<state>/clean-checks/`; remove it with `git worktree remove --force <dir>`.
+  A failed install's log, `<dir>.install.log`, stays beside the checkout.
 - It takes a check name only; `--clean` with `-- <cmd>` exits 2.
 
 ## Mirror CI locally

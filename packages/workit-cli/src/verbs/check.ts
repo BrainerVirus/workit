@@ -996,6 +996,9 @@ async function runClean(argv: string[], io: Io, options: Options): Promise<numbe
         },
       ),
     );
+  io.stderr(
+    "workit: check --clean: preparing a clean checkout of HEAD (the frozen install of its lockfile runs first when there is one)\n",
+  );
   const checkout = cleanCheckout(io.cwd, io.env);
   if (checkout instanceof Error)
     return emit(io, fail("unavailable", `--clean: ${checkout.message}`));
