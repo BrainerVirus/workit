@@ -152,7 +152,8 @@ export function releaseVersionProblems(root: string, tag: string): string[] {
 
 type Run = (cmd: string, args: string[], o: { cwd: string }) => unknown;
 
-const RETRY_PAUSE_MS = 10_000;
+/** The pause before each publish retry: sigstore's 409 outlasted a single 10 s retry on 2.29.5. */
+const RETRY_PAUSES_MS = [10_000, 30_000, 90_000];
 /** Bounds on one npm call: a lookup, and a publish (which signs provenance). */
 const VIEW_TIMEOUT_MS = 120_000;
 // Generous: no measured provenance publish duration exists; a timeout only fails the step (onRegistry rechecks).
@@ -193,10 +194,12 @@ export function registryBaseTag(root: string, pkg: string, run: Run): string | n
 }
 
 /**
- * Publishes one package. A failed `npm publish` is checked against the
+ * Publishes one package. Each failed `npm publish` is checked against the
  * registry first (a publish can land and still report an error), then retried
- * once in a fresh process: v8.41.0 lost workit-core to a transient sigstore
- * `TLOG_CREATE_ENTRY_ERROR` (409, "an equivalent entry already exists").
+ * in a fresh process after a growing pause: v8.41.0 lost workit-core, and
+ * 2.29.5 codex and claude-code (twice, 10 s apart), to a transient sigstore
+ * `TLOG_CREATE_ENTRY_ERROR` (409, "an equivalent entry already exists"). npm's
+ * stderr is not captured, so any failure is retried, not only that one.
  * Returns how it ended up on the registry; throws the last error otherwise.
  */
 function publishOne(run: Run, cwd: string, pause: (ms: number) => void): "published" | "present" {
@@ -206,20 +209,17 @@ function publishOne(run: Run, cwd: string, pause: (ms: number) => void): "publis
   };
   const spec = `${manifest.name}@${manifest.version}`;
   const publish = () => run("npm", ["publish", "--access", "public"], { cwd });
-  try {
-    publish();
-    return "published";
-  } catch (first) {
-    console.log(`publish of ${spec} failed: ${message(first)}; checking the registry`);
-    if (onRegistry(run, cwd, spec, manifest.version)) return "present";
-    console.log(`${spec} is not on the registry; retrying the publish once`);
-    pause(RETRY_PAUSE_MS);
+  for (let attempt = 0; ; attempt++) {
     try {
       publish();
       return "published";
-    } catch (second) {
+    } catch (error) {
+      console.log(`publish of ${spec} failed: ${message(error)}; checking the registry`);
       if (onRegistry(run, cwd, spec, manifest.version)) return "present";
-      throw second;
+      const wait = RETRY_PAUSES_MS[attempt];
+      if (wait === undefined) throw error;
+      console.log(`${spec} is not on the registry; retrying the publish in ${wait / 1000} s`);
+      pause(wait);
     }
   }
 }

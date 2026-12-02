@@ -228,13 +228,13 @@ describe("publishChanged", () => {
       } catch (e) {
         err = e;
       }
-      // The failed package is checked on the registry and retried once.
+      // The failed package is checked on the registry and retried three times.
       expect(ran).toEqual([
         "publish workit-mcp",
-        "publish workit-opencode",
-        "view workit-opencode",
-        "publish workit-opencode",
-        "view workit-opencode",
+        ...Array.from({ length: 4 }, () => [
+          "publish workit-opencode",
+          "view workit-opencode",
+        ]).flat(),
         "publish workit-cursor",
         "publish workit-codex",
       ]);
@@ -370,7 +370,7 @@ describe("publishChanged recovers a failed npm publish (v8.41.0)", () => {
     );
   });
 
-  test("a TLOG 409 with the version absent is retried once and succeeds", () => {
+  test("a TLOG 409 with the version absent is retried and succeeds", () => {
     const out = attempt([new Error(TLOG), new Error("npm error code E404"), "+ published"]);
     expect(out.calls).toEqual([PUBLISH, VIEW, PUBLISH]);
     expect(out.result?.published).toEqual(["workit-opencode"]);
@@ -391,9 +391,28 @@ describe("publishChanged recovers a failed npm publish (v8.41.0)", () => {
     expect(out.result?.published).toEqual(["workit-opencode"]);
   });
 
-  test("two failures with the version absent fail loudly after exactly one retry", () => {
-    const out = attempt([new Error(TLOG), "", new Error("still failing"), ""]);
-    expect(out.calls).toEqual([PUBLISH, VIEW, PUBLISH, VIEW]);
+  // 2.29.5: codex and claude-code hit the 409 on the first publish and on a retry 10 s later.
+  test("Given the 409 twice with the version absent, When the third publish lands, Then it counts as published after growing pauses", () => {
+    const fail = new Error("Command failed: npm publish --access public");
+    const out = attempt([fail, "", fail, "", "+ published"]);
+    expect(out.calls).toEqual([PUBLISH, VIEW, PUBLISH, VIEW, PUBLISH]);
+    expect(out.result?.published).toEqual(["workit-opencode"]);
+    expect(out.pauses).toEqual([10_000, 30_000]);
+  });
+
+  test("Given every publish fails with the version absent, When the retries run out, Then it fails loudly after exactly three retries", () => {
+    const out = attempt([
+      new Error(TLOG),
+      "",
+      new Error(TLOG),
+      "",
+      new Error(TLOG),
+      "",
+      new Error("still failing"),
+      "",
+    ]);
+    expect(out.calls).toEqual([PUBLISH, VIEW, PUBLISH, VIEW, PUBLISH, VIEW, PUBLISH, VIEW]);
+    expect(out.pauses).toEqual([10_000, 30_000, 90_000]);
     expect(out.error?.message).toContain("publish failed for 1 package(s): workit-opencode");
     expect(out.lines).toContain("publish failed workit-opencode: still failing");
   });
