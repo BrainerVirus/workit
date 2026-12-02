@@ -324,9 +324,10 @@ With `WORKIT_WORKSPACE_NAME` naming another entry, `releaseNotes` is the
 stricter of the named entry and the folder's own (as grants are): a line
 that is `review` in either stays `review`.
 
-The gate also follows the tag itself. When `release finish` or
-`git push --release` publishes a tag that starts with the `tagNamespace` of
-a `review` track, the notes stay `review` whatever line the tag resolved to.
+The gate also follows the tag itself. When `release finish`,
+`git push --release` or `release tag` publishes a tag that starts with the
+`tagNamespace` of a `review` track, the notes stay `review` whatever line the
+tag resolved to.
 A tag prefix that comes from outside `workspaces.json` (git-flow's
 `gitflow.prefix.versiontag` in the repository's git config, a profile picked
 with `WORKIT_PROFILE`, or the entry `WORKIT_WORKSPACE_NAME` names) can make
@@ -337,7 +338,9 @@ and the folder's own entry's under `WORKIT_WORKSPACE_NAME`. One exception
 keeps nested lines free: a tag that resolved to a track whose own namespace
 sits inside the review one (an `auto` track `app/lts/` inside a `review`
 track `app/`) keeps that track's mode, when the same configuration maps it.
-A tag under no review namespace keeps its line's mode.
+A `review` track with no `tagNamespace` reads the same tags as the workspace
+line, so a tag that ties the two takes the stricter `review`. A tag under no
+review namespace keeps its line's mode.
 
 ## Merging
 

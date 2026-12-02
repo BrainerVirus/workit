@@ -103,19 +103,29 @@ authorizes a release is the `release` grant, which only you raise.
 `if-present` never accepts red, pending or unreadable CI, and a
 `changelogPath` the commit lacks is refused.
 
-`releaseNotes` is the exception: under `review` the release push waits for
-the notes you approved, so lowering it is yours alone, per release line.
+`releaseNotes` is the exception. Under `review`, `workit release tag`,
+`workit git push --release` and `workit release finish` all refuse until
+you approved the current draft of the version's notes: nothing is tagged
+here or on the remote. The refusal names the next call: `workit release
+notes draft <version>` when there is no draft, then `workit release notes
+approve <version>`, which Claude Code and Pi ask you about inline; after
+the approval the same `release tag` tags and pushes. A draft edited after
+your approval waits again. `--dry-run` reports the mode
+(`releaseNotes` in its JSON). Under `auto` and `off` the tag goes as
+before. Lowering `releaseNotes` is yours alone, per release line.
 `workspace add`, `set` and `rm` refuse an agent that lowers it or remaps
 which line a tag resolves to (a track's `tagNamespace` or branches, a
 release package's namespace, the tag prefix, a track or package added or
 removed) where a line is `review`, and ask you at your terminal; the seal
 keeps `review` in force after a direct edit of `workspaces.json`, and
 `WORKIT_WORKSPACE_NAME` cannot pick a laxer entry than the folder's own.
-The release push also judges the tag by its name: a tag under a `review`
-track's `tagNamespace` waits for approved notes even when a tag prefix from
-git config (`gitflow.prefix.versiontag`), `WORKIT_PROFILE` or another entry
-resolves it to a laxer line; a tag under no review namespace keeps its
-line's mode ([the release-notes gate](grants.md#the-release-notes-gate)).
+The gate also judges the tag by its name: a tag under a `review` track's
+`tagNamespace` waits for approved notes even when a tag prefix from git
+config (`gitflow.prefix.versiontag`), `WORKIT_PROFILE` or another entry
+resolves it to a laxer line, and a tag that a `review` track without a
+`tagNamespace` reads the same as the workspace line takes the stricter
+`review`; a tag under no review namespace keeps its line's mode
+([the release-notes gate](grants.md#the-release-notes-gate)).
 
 Workit never creates the forge release itself. The tag's release workflow
 does.
