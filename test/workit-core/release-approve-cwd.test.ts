@@ -16,7 +16,7 @@ import { consumeInlineAsk, INLINE_TICKET_ENV } from "@/packages/workit-core/src/
 import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
 import { enforceToolPolicy } from "@/packages/workit-pi/src/tools";
 
-const base = realpathSync(mkdtempSync(path.join(tmpdir(), "workit-rn-cwd-")));
+const base = realpathSync.native(mkdtempSync(path.join(tmpdir(), "workit-rn-cwd-")));
 const repo = path.join(base, "repo");
 const other = path.join(base, "other");
 const saved = { state: process.env.WORKIT_STATE_DIR, config: process.env.WORKIT_CONFIG };
