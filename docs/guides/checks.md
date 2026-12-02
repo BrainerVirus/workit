@@ -69,8 +69,12 @@ refusals name this command when a run of the check on the head was dirty.
   and untracked files are not there.
 - Your root `node_modules`, when git ignores it, is mirrored into the checkout
   entry by entry: third-party packages link to your install, and workspace
-  packages link to the clean checkout's own copy. Other ignored build output
-  is not copied, so a check that needs a build must run it.
+  packages link to the clean checkout's own copy. An entry that resolves to
+  the repository root itself links to the clean checkout's root; one that
+  resolves to a directory above the root is not mirrored. Other ignored build
+  output is not copied, so a check that needs a build must run it.
+- A run killed with SIGKILL cannot remove its checkout: it stays under
+  `<state>/clean-checks/`; remove it with `git worktree remove --force <dir>`.
 - It takes a check name only; `--clean` with `-- <cmd>` exits 2.
 
 ## Mirror CI locally
@@ -376,20 +380,13 @@ From a check's side:
 
   A check run on a dirty worktree (tracked edits or untracked files) is never
   evidence for the head, whatever the dirt, and never displaces a clean run of
-  the same check on that head. Uncommitted files outside the judged change
-  still do not void the verdict itself. The judged change is the branch's own
-  diff (merge-base to head, against the base of the branch's open PR when the
-  ledger records one), plus risk paths (CI, hooks, auth, the globs in
-  `.workit/risk-paths`), the checks config, manifests and lockfiles
-  (`package.json`, `bun.lock`) and tool configs (`tsconfig*.json`,
-  `bunfig.toml`, `.oxlintrc*`, eslint and biome configs). An untracked file or
-  a tracked edit outside it is recorded on the verdict row (`untracked`,
-  `dirtyOutsideDiff`). Dirt inside the judged change refuses
-  (`dirty_worktree`), and so does any tracked dirt when the base leaves no
-  change to judge (a `--base` that is the branch itself). When `head_moved`
-  follows a check run that was not stamped (piped, or run inside a script or
-  substitution), the refusal says so and names the plain rerun:
-  `workit check <name>`, unpiped.
+  the same check on that head. Untracked files do not refuse the verdict
+  itself: they cannot change the head, and are listed on the verdict row
+  (`untracked`). Any uncommitted change to a tracked file refuses it
+  (`dirty_worktree`), whether the file is in the branch's diff or not and
+  whatever `--base` names. When `head_moved` follows a check run that was not
+  stamped (piped, or run inside a script or substitution), the refusal says so
+  and names the plain rerun: `workit check <name>`, unpiped.
 - **`workit lock status`** shows each holder's time left (`~9m left`, or
   `past its last 14m run`) and, for each waiter in serving order, its own
   check's last run and its estimated wait (`its last run took 8s, estimated
