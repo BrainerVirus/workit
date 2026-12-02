@@ -118,7 +118,6 @@ test("Given a YouTrack write inside a pipe to a writer, a chain or bash -c, When
   for (const command of [
     "workit youtrack note X-1 --markdown hi 2>&1 | tee out.log",
     "workit youtrack note X-1 --markdown hi | tail -f",
-    "cd /tmp && workit youtrack note X-1 --markdown hi",
     "bash -c 'workit youtrack note X-1 --markdown hi'",
   ]) {
     // Auto mode denies the `cd` compound with its --cwd call first (#908): default mode here.
@@ -128,6 +127,12 @@ test("Given a YouTrack write inside a pipe to a writer, a chain or bash -c, When
       "Run `workit youtrack note X-1 --markdown hi` as its own call",
     );
   }
+  // The `cd` is where the call runs: the plain call carries it as --cwd (#1020).
+  const cd = hook("PreToolUse", "cd /tmp && workit youtrack note X-1 --markdown hi", "default");
+  expect(cd.permissionDecision).toBe("deny");
+  expect(cd.permissionDecisionReason).toContain(
+    "Run `workit youtrack --cwd /tmp note X-1 --markdown hi` as its own call",
+  );
   // Under auto mode the retry keeps the `cd` as --cwd, a plain call the ask then covers.
   const auto = hook("PreToolUse", "cd /tmp && workit youtrack note X-1 --markdown hi");
   expect(auto.permissionDecision).toBe("deny");

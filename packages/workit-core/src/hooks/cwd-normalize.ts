@@ -20,6 +20,167 @@ import { segmentsOf, type Segment } from "./shell-words";
 // (`"C:\Users\dev"`), never one that escapes something in "…".
 const DIR = String.raw`(?:[A-Za-z0-9_./@%+:,=-]|(?<=[A-Za-z0-9])~)+|'[^'$${"`"}\n]*'|"(?:[^"$${"`"}\\!\n]|\\(?=[^"$${"`"}\\!\n]))*"`;
 const COMPOUND = new RegExp(String.raw`^\s*cd\s+(${DIR})\s*&&\s*(workit(?:\s[\s\S]*)?)$`, "u");
+
+/** A control, format or line-separator character: a retry carrying one could hide or split a line. */
+const UNSAFE = /[\p{Cf}\p{Zl}\p{Zp}]|[^\P{Cc}\n]/u;
+const newlines = (text: string) => text.split("\n").length - 1;
+
+/**
+ * Word `index` of `segment` (read with `spans`) as `command` wrote it (#1020):
+ * its quotes, escapes, `~` and `$` exactly as typed, so a retry built from it
+ * means the same. Null when a retry cannot carry it: a control character, or
+ * a newline outside quotes (a line continuation).
+ */
+export const writtenWord = (command: string, segment: Segment, index: number): string | null => {
+  const span = segment.spans?.[index];
+  if (!span) return null;
+  // A `<(`/`>(` glued to a word (`--name=<(pwd)`, `"x"<(pwd)`) is read as its own word:
+  // copied with a space between, the retry would split one argument in two.
+  const glued = (other: [number, number] | undefined) =>
+    other !== undefined && other !== span && (other[1] === span[0] || other[0] === span[1]);
+  if (glued(segment.spans?.[index - 1]) || glued(segment.spans?.[index + 1])) return null;
+  const text = command.slice(span[0], span[1]);
+  const value = segment.words[index] ?? "";
+  return UNSAFE.test(text) || newlines(text) !== newlines(value) ? null : text;
+};
+
+/**
+ * The words at `indexes` as written, a brace expansion's words once (they
+ * share their text), or null when one cannot be carried.
+ */
+export const writtenWords = (
+  command: string,
+  segment: Segment,
+  indexes: readonly number[],
+): string[] | null => {
+  const texts: string[] = [];
+  let last: [number, number] | undefined;
+  for (const index of indexes) {
+    const span = segment.spans?.[index];
+    if (span && span === last) continue;
+    last = span;
+    const text = writtenWord(command, segment, index);
+    if (text === null) return null;
+    texts.push(text);
+  }
+  return texts;
+};
+
+/**
+ * Whether written `text` plainly means the same from any directory (#1020):
+ * an allowlist, so a `cd <dir>` before it may become `--cwd <dir>`. Outside
+ * single quotes and escapes it holds no `$` or backtick of any kind; outside
+ * any quotes no `<(`/`>(`, no glob character, and a `~` only as a bare
+ * leading `~` or `~/…` (after a `:` too, with `colons`, as in an assignment
+ * value), never `~+`, `~-` or `~user`. Anything else keeps the cd.
+ */
+export const cwdIndependent = (text: string, colons = false): boolean => {
+  let quoted = false;
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index] ?? "";
+    if (char === "\\") index += 1;
+    else if (char === "'" && !quoted) {
+      const end = text.indexOf("'", index + 1);
+      if (end < 0) return false;
+      index = end;
+    } else if (char === '"') quoted = !quoted;
+    else if (char === "$" || char === "`") return false;
+    else if (quoted) continue;
+    else if (/[*?[]/u.test(char) || (/[<>]/u.test(char) && text[index + 1] === "(")) return false;
+    else if (char === "~") {
+      const start = index === 0 || (colons && text[index - 1] === ":");
+      if (!start || !/^(?:\/|:|$)/u.test(text.slice(index + 1, index + 2))) return false;
+    }
+  }
+  return !quoted;
+};
+
+/**
+ * A value no reader takes for a path: a number, a flag word, a bare option or
+ * one with a number (`--max-old-space-size=4096`), nothing. An option with any
+ * other value (`--require=./hook.js`) may name a relative path.
+ */
+const NOT_A_PATH = /^(?:\d*|true|false|yes|no|on|off|-[\w-]*(?:=\d+)?)$/iu;
+
+/**
+ * Whether a leading assignment, as written, means the same from any
+ * directory, so a `cd <dir> &&` before the call may become its `--cwd`
+ * (#1020): cwdIndependent (so no variable), and each `:`-part absolute, a
+ * bare `~`/`~/…`, or a value that is clearly no path (`CI=1`). A bare word
+ * such as `CFG=x` may be a relative path: not cwd-free.
+ */
+export const cwdFreeAssignment = (text: string, value: string): boolean => {
+  const written = text.replace(/^[A-Za-z_]\w*=/u, "");
+  if (!cwdIndependent(written, true)) return false;
+  const quotes = /['"\\]/u.test(written);
+  const parts = value.replace(/^[A-Za-z_]\w*=/u, "").split(":");
+  // An empty part among several (`PATH=/opt/bin:`, `:/x`, `/a::/b`) is the cwd in a search path.
+  return parts.every(
+    (part) =>
+      part.startsWith("/") ||
+      (!quotes && /^~(?:\/|$)/u.test(part)) ||
+      ((part !== "" || parts.length === 1) && NOT_A_PATH.test(part)),
+  );
+};
+
+/**
+ * Whether a `cd` directory, as written, is one certain word (#1020), so
+ * `--cwd <it>` names the directory the cd entered (both expand it in the
+ * start directory): wholly quoted (`"$W"`), or with no `$`, backtick, glob,
+ * `<(`, `~+`/`~-` (cwdIndependent) and no unquoted brace. An unquoted unset
+ * variable, or a glob or brace with several matches, could make `--cwd` take
+ * other words.
+ */
+/** Whether every `$` and backtick in a double-quoted word is a plain `$NAME` or `${NAME}` expansion. */
+const plainQuotedExpansions = (text: string): boolean => {
+  const bare = text.replaceAll(/\\./gu, "").replaceAll(/\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*\})/gu, "");
+  return !bare.includes("$") && !bare.includes("`");
+};
+
+export const certainDir = (text: string, value: string): boolean =>
+  value !== "" &&
+  !value.startsWith("-") &&
+  // A double-quoted dir is one word only when its expansions are plain $NAME or ${NAME}:
+  // "$@", "${@:2}", "${a[@]%x}" and the like can expand to no word, so --cwd would take the next one.
+  ((/^(?:"(?:[^"\\]|\\.)*"|'[^']*')$/u.test(text) &&
+    (text.startsWith("'") || plainQuotedExpansions(text))) ||
+    (cwdIndependent(text) &&
+      !/[{}]/u.test(text.replaceAll(/'[^']*'|"(?:[^"\\]|\\.)*"|\\./gu, ""))));
+
+/** The names segments set for later ones: `NAME=…` alone, or after export/declare/local/readonly. */
+export const namesSet = (segments: readonly Segment[]): Set<string> => {
+  const names = new Set<string>();
+  for (const { words } of segments) {
+    const at = /^(?:export|declare|typeset|local|readonly)$/u.test(words[0] ?? "") ? 1 : 0;
+    const assigns = words.slice(at).filter((word) => /^[A-Za-z_]\w*=/u.test(word));
+    // `A=1 cmd` sets A for cmd alone; only a segment of assignments sets it for later ones.
+    if (at === 1 || assigns.length === words.length)
+      for (const word of assigns) names.add(word.slice(0, word.indexOf("=")));
+    if (words[0] === "read" || words[0] === "mapfile")
+      for (const word of words.slice(1)) if (/^[A-Za-z_]\w*$/u.test(word)) names.add(word);
+  }
+  return names;
+};
+
+/** A tail word plainly no path: a count, or a bare flag with no value in it. */
+const NO_PATH = /^(?:\d+|-[A-Za-z0-9-]*)$/u;
+
+/**
+ * Whether the command after a call's `--`, its words as written (each already
+ * cwdIndependent), runs the same after a cd moved to `--cwd` (#1020). Its
+ * command is found on PATH (no `/`) or absolute. For `workit check` the rest
+ * may be anything: an ad-hoc check spawns it in `--cwd` (main.ts resolves
+ * io.cwd from `--cwd`, verbs/check.ts runs it with `cwd: io.cwd`), the
+ * directory the cd entered, so a relative `VERSION` or `src/a.ts` names the
+ * same file. Another verb's tail keeps the old rule: each word a count, a bare
+ * flag, absolute or a bare leading `~/`.
+ */
+export const cwdFreeTail = (texts: readonly string[], check = false): boolean => {
+  const [command = "", ...args] = texts;
+  if (command.includes("/") && !command.startsWith("/")) return false;
+  return check || args.every((text) => NO_PATH.test(text) || /^(?:\/|~(?:\/|$))/u.test(text));
+};
+
 // `workit` then `--json` / `--cwd <dir>` globals, then the verb.
 const GLOBALS_FIRST = new RegExp(
   String.raw`^(\s*workit)((?:\s+(?:--json|--cwd(?:=|\s+)(?:${DIR})))+)\s+([a-z][a-z-]*)(?=\s|$)`,

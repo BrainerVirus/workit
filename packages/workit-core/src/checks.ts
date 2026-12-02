@@ -292,7 +292,9 @@ export function runCheckCommand(argv: readonly string[], options: RunOptions): P
   const windows = process.platform === "win32";
   const buffer = new TailBuffer(MAX_LOG_BYTES);
   const redactor = new StreamRedactor((text) => buffer.push(text));
-  const env = options.env ?? process.env;
+  // The child's PWD names its own cwd, so a tool that reads $PWD (make's $(PWD)) sees the checkout the command runs in.
+  const baseEnv = options.env ?? process.env;
+  const env = options.cwd ? { ...baseEnv, PWD: path.resolve(options.cwd) } : baseEnv;
   const wrapped = Boolean(options.wrapper?.length) && platform !== "win32";
   const command = wrapped
     ? [...options.wrapper!, ...(options.shell ? ["/bin/sh", "-c", argv[0]] : argv)]

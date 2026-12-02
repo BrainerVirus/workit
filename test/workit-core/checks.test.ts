@@ -546,3 +546,24 @@ test("a key without END stops being suppressed at the first non-key line; key st
   bounded.end();
   expect(capped.join("")).toContain("after");
 });
+
+test.skipIf(process.platform === "win32")(
+  "Given a check run in another directory, When the command reads $PWD, Then it names that directory, not the caller's",
+  async () => {
+    const runDir = mkdtempSync(path.join(os.tmpdir(), "wk-check-pwd-"));
+    try {
+      const run = await runCheckCommand(
+        ["/usr/bin/env", "node", "-e", "console.log(process.env.PWD)"],
+        {
+          cwd: runDir,
+          timeoutMs: 10_000,
+          env: { ...process.env, PWD: "/somewhere/else" },
+        },
+      );
+      expect(run.exitCode).toBe(0);
+      expect(run.log.trim()).toBe(path.resolve(runDir));
+    } finally {
+      rmSync(runDir, { recursive: true, force: true });
+    }
+  },
+);

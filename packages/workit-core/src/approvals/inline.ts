@@ -14,6 +14,13 @@
 // the CLI takes `--cwd` out wherever it stands before `--`, and the last one is where it runs.
 import path from "node:path";
 import { youTrackWritesMode } from "../autonomy";
+import {
+  certainDir,
+  cwdIndependent,
+  namesSet,
+  writtenWord,
+  writtenWords,
+} from "../hooks/cwd-normalize";
 import { segmentsOf, type Segment, type ShellDialect } from "../hooks/shell-words";
 import { isWorkitWord, verbIndex } from "./call";
 import { isReleaseNotesApprove, releaseNotesAskAt } from "./release-notes-ask";
@@ -27,8 +34,13 @@ export type InlineCall =
    * leading `--cwd` the CLI runs in.
    */
   | { plain: true; words: string[]; cwd: string | null }
-  /** The call inside something else: the plain command to run instead, and the verb's words. */
-  | { plain: false; fix: string; words: string[] };
+  /**
+   * The call inside something else: the plain command to run instead, built
+   * from the words as written (#1020), and the verb's words. `file`: an
+   * earlier step in the command writes this file the call reads (as written),
+   * so that step runs first.
+   */
+  | { plain: false; fix: string; words: string[]; file?: string };
 
 /** What the host shows and binds for one call. */
 export type InlineAsk = {
@@ -57,11 +69,53 @@ const quote = (word: string, dialect: ShellDialect): string => {
   return `'${word.replaceAll("'", dialect === "powershell" ? "''" : `'\\''`)}'`;
 };
 
+/**
+ * The file, as written, that an earlier step writes and the call names (a
+ * `>` redirect or a `tee` operand), or null (#1020). Only the file is named:
+ * the step itself is never printed as a command to run.
+ */
+const producedFile = (
+  command: string,
+  before: readonly Segment[],
+  words: readonly string[],
+): string | null => {
+  const named = (target: string) =>
+    words.some((word) => word === target || word.endsWith(`=${target}`));
+  for (const segment of before) {
+    const tee = (segment.words[0] ?? "").split(/[\\/]/u).at(-1) === "tee";
+    const found = segment.redirects.findIndex(named);
+    const span = found >= 0 ? segment.redirectSpans?.[found] : undefined;
+    if (span) return command.slice(span[0], span[1]);
+    const operand = tee
+      ? segment.words.findIndex((word, index) => index > 0 && !word.startsWith("-") && named(word))
+      : -1;
+    if (operand > 0) return writtenWord(command, segment, operand) ?? "a file the call reads";
+  }
+  return null;
+};
+
 /** `call` as the CLI's router hands it on: a leading `--json` goes after the verb, before any `--`. */
 const routed = (call: string[], globals: readonly string[]): string[] => {
   if (!globals.includes("--json") || call.slice(1).includes("--json")) return call;
   const end = call.indexOf("--");
   return end < 0 ? [...call, "--json"] : [...call.slice(0, end), "--json", ...call.slice(end)];
+};
+
+/**
+ * The indexes of the call's words from the verb at `at` as the CLI's router
+ * hands them on: every `--cwd <dir>` / `--cwd=<dir>` before `--` left out.
+ */
+const keptIndexes = (words: readonly string[], at: number): number[] => {
+  const kept: number[] = [];
+  for (let index = at; index < words.length; index += 1) {
+    if (words[index] === "--") {
+      for (; index < words.length; index += 1) kept.push(index);
+      break;
+    }
+    if (words[index] === "--cwd") index += 1;
+    else if (!words[index]?.startsWith("--cwd=")) kept.push(index);
+  }
+  return kept;
 };
 
 /** A `--cwd` value the CLI accepts (main.ts parseGlobals): present, and no flag. */
@@ -177,7 +231,7 @@ const cwdIndexes = (words: readonly string[], from: number, verb: number): numbe
  * The directory the segments before the call's leave it in: null when there
  * are none, a single `cd <dir>` (`&&` or `;`) its dir (DIR when the shell
  * decides it), and undefined for anything else (the call's cwd is unknown:
- * after `cd x || …` or a backgrounded `cd x &` it is not the cd's).
+ * after `cd x || …`, `cd x && make;` or a backgrounded `cd x &`).
  */
 const leadingCd = (before: readonly Segment[], command: string): string | null | undefined => {
   if (!before.length) return null;
@@ -186,19 +240,29 @@ const leadingCd = (before: readonly Segment[], command: string): string | null |
   if (cd.pipe || cd.conditional || command.includes("||")) return undefined;
   const dir = cd.words[1] ?? "";
   const clean = !cd.redirects.length && !cd.subs?.length && !dir.startsWith("-");
-  return clean && literalDir(dir, Boolean(cd.expands?.length)) ? dir : DIR;
+  // One certain word, as exit-pipe asks (#1020): an unquoted brace (`cd {a..b}`) or a glob is not.
+  const written = writtenWord(command, cd, 1);
+  const certain = written !== null && certainDir(written, dir);
+  return clean && certain && literalDir(dir, Boolean(cd.expands?.length)) ? dir : DIR;
 };
 
 /**
- * The `--cwd` a release notes approval's fix names (#1019): where the call
+ * The `--cwd` a fix names (#1019, YouTrack writes #1020): where the call
  * would run, never a relative directory that lands elsewhere from the host's
  * shell; DIR when the shell decides it; null for none (the host's cwd).
  */
-const releaseFixDir = (cwd: string | null, literal: boolean, cd: string | null | undefined) => {
+const fixDir = (
+  cwd: string | null,
+  literal: boolean,
+  cd: string | null | undefined,
+  dialect: ShellDialect,
+) => {
   if (cwd === null) return cd ?? null;
   if (!literal) return DIR;
-  if (path.isAbsolute(cwd) || cd === null) return cwd;
-  return cd === undefined || cd === DIR ? DIR : path.join(cd, cwd);
+  // Join as the shell that runs the fix does: a POSIX shell (Git Bash on Windows too) takes `/`.
+  const paths = dialect === "powershell" ? path.win32 : path.posix;
+  if (paths.isAbsolute(cwd) || path.isAbsolute(cwd) || cd === null) return cwd;
+  return cd === undefined || cd === DIR ? DIR : paths.join(cd, cwd);
 };
 
 /** The fix for a release notes approval the host cannot read word for word (odd spacing, an unsafe character). */
@@ -210,7 +274,7 @@ export const inlineCallIn = (
   dialect: ShellDialect = "posix",
 ): InlineCall | null => {
   if (!/\bworkit\b/u.test(command)) return null;
-  const segments = segmentsOf(command, dialect);
+  const segments = segmentsOf(command, dialect, { spans: true });
   for (const [position, segment] of segments.entries()) {
     if (segment.unanalyzable) continue;
     const { words } = segment;
@@ -218,8 +282,8 @@ export const inlineCallIn = (
     if ((words[0] ?? "").endsWith("sh"))
       for (const word of words.slice(1)) {
         const inner = /\s/u.test(word) ? inlineCallIn(word, dialect) : null;
-        if (inner)
-          return { plain: false, fix: inner.plain ? word.trim() : inner.fix, words: inner.words };
+        if (inner?.plain) return { plain: false, fix: word.trim(), words: inner.words };
+        if (inner) return inner;
       }
     const start = words.findIndex(isWorkitWord);
     if (start < 0) continue;
@@ -257,16 +321,61 @@ export const inlineCallIn = (
     // directory, and a relative `--cwd` after it resolves against that dir.
     const last = cwds.at(-1);
     const lastLiteral = last === undefined || literal(last);
-    const cwd = release
-      ? releaseFixDir(verb.cwd, lastLiteral, leadingCd(segments.slice(0, position), command))
-      : verb.cwd !== null && !lastLiteral
-        ? DIR
-        : verb.cwd;
-    const [name = "", ...rest] = call;
-    const quoted = (word: string) => quote(word, dialect);
-    const head = cwd === null ? [] : [quoted(name), "--cwd", cwd === DIR ? DIR : quoted(cwd)];
-    const tail = (cwd === null ? call : rest).map(quoted);
-    return { plain: false, fix: ["workit", ...head, ...tail].join(" "), words: call };
+    // A leading `cd <dir>` is where the call runs, for a YouTrack write's relative --file too.
+    const before = segments.slice(0, position);
+    const cd = leadingCd(before, command);
+    const set = namesSet(before);
+    const expanding = new Set(segment.expands ?? []);
+    // Each word as written (#1020); a name the command itself set is unset in a call of its own.
+    const texts: (string | null)[] = [];
+    let prev: [number, number] | undefined;
+    for (const index of keptIndexes(words, at)) {
+      const span = segment.spans?.[index];
+      if (span && span === prev) continue;
+      prev = span;
+      const local = expanding.has(index)
+        ? [...(words[index] ?? "").matchAll(/\$\{?(\w+)/gu)].find((match) =>
+            set.has(match[1] ?? ""),
+          )
+        : undefined;
+      texts.push(local ? `<path of $${local[1]}>` : writtenWord(command, segment, index));
+    }
+    const file = producedFile(command, before, words) ?? undefined;
+    const done = (fix: string): InlineCall => ({
+      plain: false,
+      fix,
+      words: call,
+      ...(file && { file }),
+    });
+    if (texts.includes(null)) {
+      // A word no fix can carry (a control character, a line continuation): the agent spells it.
+      const verbs = call.slice(0, 2).join(" ");
+      return done(
+        release ? OPAQUE_RELEASE_FIX : `workit ${verbs} <its other words as you wrote them>`,
+      );
+    }
+    const [head = "", ...rest] = texts as string[];
+    // After a literal cd, a word not plainly the same from any directory (`$…`, a glob,
+    // `<(…)`, `~+`), its `--cwd` included, keeps the cd and the call's words as written.
+    const cwdTexts = cwds.map((index) => writtenWord(command, segment, index));
+    const uncertain =
+      !rest.every((text) => cwdIndependent(text)) ||
+      cwdTexts.some((text) => text === null || !cwdIndependent(text.replace(/^--cwd=/u, "")));
+    if (cd && cd !== DIR && uncertain) {
+      const dir = before[0] ? writtenWord(command, before[0], 1) : null;
+      const all = writtenWords(
+        command,
+        segment,
+        Array.from({ length: words.length - start - 1 }, (_, n) => start + 1 + n),
+      );
+      if (dir !== null && all) return done(`cd ${dir} && workit ${all.join(" ")}`);
+    }
+    // An earlier cd the fix cannot carry (`cd r && make; workit …`) leaves the directory to the agent.
+    const cdLost =
+      cd === undefined && !command.includes("||") && before.some((step) => step.words[0] === "cd");
+    const cwd = cdLost && verb.cwd === null ? DIR : fixDir(verb.cwd, lastLiteral, cd, dialect);
+    const where = cwd === null ? [] : ["--cwd", cwd === DIR ? DIR : quote(cwd, dialect)];
+    return done(["workit", head, ...where, ...rest].join(" "));
   }
   return null;
 };
@@ -283,6 +392,30 @@ export const inlineAskFor = (words: readonly string[], cwd: string): InlineAsk |
     : null;
 };
 
-/** The deny reason for an inline-asked call inside something else. */
-export const inlineCallDeny = (fix: string): string =>
-  `Run \`${fix}\` as its own call so the host can ask the user.`;
+/** Text one code span shows as is: no backtick, no control character but a newline (#1020). */
+const showable = (text: string): boolean => !/`|[\p{Cf}\p{Zl}\p{Zp}]|[^\P{Cc}\n]/u.test(text);
+
+/**
+ * The deny reason for an inline-asked call inside something else: the fix in
+ * one code span (a multi-line argument kept whole), or its words as written
+ * when no code span shows it safely. `file`: an earlier step writes it, so
+ * that step runs first; only the file is named, never the step as a command.
+ * A fix the shell still expands (`$F`, a glob, a cd) is no call the host can
+ * ask on: the agent spells those words out.
+ */
+export const inlineCallDeny = (fix: string, file?: string): string => {
+  const call = showable(fix) ? `\`${fix}\`` : "the call, its words as you wrote them,";
+  const run = `${call} as its own call so the host can ask the user.`;
+  const first = file
+    ? `An earlier step in this command writes ${showable(file) && !file.includes("\n") ? `\`${file}\`` : "the file the call reads"}; run that step as its own call first, then run ${run}`
+    : `Run ${run}`;
+  const segments = segmentsOf(fix.replace(/<[^>\n]*>/gu, "x"));
+  // A bare `~+`, `~-` or `~user` word expands too, though the tokenizer keeps it.
+  const expands =
+    segments.length > 1 ||
+    segments.some((segment) => segment.expands?.length) ||
+    /(?:^|\s)~[^/\s]/u.test(fix);
+  return expands
+    ? `${first} Spell out each word the shell would expand ($…, a glob, a cd): the host asks only on a call its text fixes.`
+    : first;
+};

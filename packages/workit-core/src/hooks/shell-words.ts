@@ -36,7 +36,18 @@ export type Segment = {
   subs?: string[];
   /** The command could not be analyzed (too deeply nested): why. The only segment then. */
   unanalyzable?: string;
+  /**
+   * With `spans`: where each of `words` stands in the command, `[start, end)`,
+   * quotes and escapes included (a brace expansion's words share one), so a
+   * retry can copy a word as it was written (#1020).
+   */
+  spans?: Array<[number, number]>;
+  /** With `spans`: where each of `redirects` stands in the command. */
+  redirectSpans?: Array<[number, number]>;
 };
+
+/** What `segmentsOf` records beyond the words: `spans` adds each word's place in the command. */
+export type SegmentOptions = { spans?: boolean };
 
 export type ShellDialect = "posix" | "powershell";
 
@@ -329,9 +340,13 @@ const arithmeticEnd = (command: string, start: number): number => {
  * Tokenize `command` into simple-command segments. Never throws: a command
  * it cannot analyze comes back as one segment that says why.
  */
-export const segmentsOf = (command: string, dialect: ShellDialect = "posix"): Segment[] => {
+export const segmentsOf = (
+  command: string,
+  dialect: ShellDialect = "posix",
+  options: SegmentOptions = {},
+): Segment[] => {
   try {
-    return tokenize(command, dialect);
+    return tokenize(command, dialect, options.spans === true);
   } catch (error) {
     const why = error instanceof ShellAnalysisError ? error.message : String(error);
     return [{ words: [], redirects: [], unanalyzable: why }];
@@ -353,12 +368,15 @@ const afterEnv = (words: readonly string[]): boolean => {
   );
 };
 
-const tokenize = (command: string, dialect: ShellDialect): Segment[] => {
+const tokenize = (command: string, dialect: ShellDialect, spans: boolean): Segment[] => {
   const posix = dialect === "posix";
   const segments: Segment[] = [];
   let current: Segment = { words: [], redirects: [] };
   let word = "";
   let inWord = false;
+  // Where the word being read starts, and the index the loop is at (a flush ends the word there).
+  let wordStart = -1;
+  let cursor = 0;
   let expanding = false;
   let afterOperator = false;
   let pending: "redirect" | "input" | "heredoc" | "herestring" | null = null;
@@ -369,26 +387,32 @@ const tokenize = (command: string, dialect: ShellDialect): Segment[] => {
   const flushWord = () => {
     if (!inWord) return;
     const text = MARKERS.test(word) ? literal(word) : word;
+    const span: [number, number] = [wordStart, cursor];
     if (pending === "redirect") {
-      if (!duplicate || !/^(?:\d+-?|-)$/.test(text)) current.redirects.push(text);
+      if (!duplicate || !/^(?:\d+-?|-)$/.test(text)) {
+        current.redirects.push(text);
+        if (spans) (current.redirectSpans ??= []).push(span);
+      }
     } else if (pending === "heredoc")
       heredocs.push({ delimiter: text.replace(/^-/, ""), owner: current });
     else if (pending === "herestring") (current.stdin ??= []).push(text);
     else if (pending === "input") (current.inputs ??= []).push(text);
     else {
-      const at = current.words.length;
+      const at0 = current.words.length;
       // `env` sets any `NAME=value` word before its command, whatever the name (`env 'A b=1' rm`):
       // the name is respelled as a word, so every reader skips it as an assignment.
       if (/^[^=-][^=]*=/.test(word) && afterEnv(current.words))
         word = word.replace(/^[^=]*/, (name) => name.replace(/\W/g, "_"));
       current.words.push(...(MARKERS.test(word) ? expandBraces(word) : [word]));
+      if (spans) (current.spans ??= []).push(...current.words.slice(at0).map(() => span));
       if (expanding || (!posix && word.startsWith("@")))
-        (current.expands ??= []).push(...current.words.slice(at).map((_, i) => at + i));
+        (current.expands ??= []).push(...current.words.slice(at0).map((_, i) => at0 + i));
     }
     pending = null;
     duplicate = false;
     word = "";
     inWord = false;
+    wordStart = -1;
     expanding = false;
   };
   const flushSegment = () => {
@@ -413,10 +437,12 @@ const tokenize = (command: string, dialect: ShellDialect): Segment[] => {
   };
   const plain = posix ? PLAIN_POSIX : PLAIN_POWERSHELL;
   for (let index = 0; index < command.length; index++) {
+    cursor = index;
     // A run of characters no rule treats specially joins the word at once.
     plain.lastIndex = index;
     const run = plain.exec(command);
     if (run) {
+      if (wordStart < 0) wordStart = index;
       word += run[0];
       inWord = true;
       if (EXPANDING_RUN.test(run[0])) expanding = true;
@@ -439,8 +465,10 @@ const tokenize = (command: string, dialect: ShellDialect): Segment[] => {
       word += text;
       inWord = true;
       index = end;
-    } else if (posix && char === "$" && next === '"') continue;
-    else if (char === "'" || char === '"') {
+    } else if (posix && char === "$" && next === '"') {
+      if (wordStart < 0) wordStart = index;
+      continue;
+    } else if (char === "'" || char === '"') {
       const end = closingQuote(command, index, dialect);
       const body = command.slice(index + 1, end < 0 ? undefined : end);
       if (posix && char === '"' && /\$\(|`/.test(body))
@@ -478,6 +506,7 @@ const tokenize = (command: string, dialect: ShellDialect): Segment[] => {
     } else if (posix && char === "(" && (pending === "input" || pending === "redirect")) {
       // `<( … )`, `>( … )`: a process substitution is an operand whose command runs.
       const sign = pending === "input" ? "<" : ">";
+      wordStart = index - 1;
       pending = null;
       const end = substitutionEnd(command, index);
       const inner = command.slice(index + 1, end);
@@ -492,7 +521,10 @@ const tokenize = (command: string, dialect: ShellDialect): Segment[] => {
       if (char === "(" && inWord && word.endsWith("$")) {
         word = word.slice(0, -1);
         inWord = word !== "";
-        if (!inWord) expanding = false;
+        if (!inWord) {
+          expanding = false;
+          wordStart = -1;
+        }
       }
       group(char === "(" ? "open" : "close");
     } else if (!posix && (char === "{" || char === "}")) {
@@ -524,6 +556,7 @@ const tokenize = (command: string, dialect: ShellDialect): Segment[] => {
       if (inWord && /^\d$/.test(word)) {
         word = "";
         inWord = false;
+        wordStart = -1;
       } else flushWord();
       if (command[index + 1] === ">") index++;
       duplicate = command[index + 1] === "&";
@@ -548,7 +581,9 @@ const tokenize = (command: string, dialect: ShellDialect): Segment[] => {
       word += char;
       inWord = true;
     }
+    if (inWord && wordStart < 0) wordStart = cursor;
   }
+  cursor = command.length;
   flushSegment();
   return segments;
 };
