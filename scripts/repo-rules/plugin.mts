@@ -139,7 +139,7 @@ export const RULES: Record<string, RepoRule> = {
   },
   "test-spawn-timeout": {
     cited:
-      "a local unit run hung 12+ minutes; a test's unbounded spawnSync (`npm view` against a closed port, with npm's fetch retries) blocks the event loop, so bun's per-test timeout cannot end it",
+      "test/hang-guards: a local unit run hung 12+ minutes in epoll_wait; a test's synchronous child blocks the event loop, so bun's per-test timeout cannot end it (one `npm view` against a closed port takes 70 s of fetch retries)",
     fix: 'pass `timeout:` in the options, with `stdio: ["ignore", "pipe", "pipe"]` so the child cannot wait on the runner\'s stdin',
     only: TESTS,
     visit: unboundedSyncSpawns,
