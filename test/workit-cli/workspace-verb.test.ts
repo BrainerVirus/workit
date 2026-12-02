@@ -137,7 +137,7 @@ test("set refuses grant keys with the grant set unblock and changes nothing", as
     expect(result.json().unblock).toContain(`workit grant set work ${spec}`);
     expect(result.json().unblock).toContain("own terminal outside the agent host");
   }
-  // name and glob decide where grants apply: refused too.
+  // glob decides where grants apply: the user's alone (#1017), refused here too.
   expect((await run(["set", "work", "glob=/**"])).code).toBe(3);
   expect(readFileSync(file(), "utf8")).toBe(before);
   expect(existsSync(backup())).toBe(false);

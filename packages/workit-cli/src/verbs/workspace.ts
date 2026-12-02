@@ -16,12 +16,14 @@
 //   is not a safe bound (a linked worktree outside every glob resolves through
 //   its main checkout's entry, and symlinks after a wildcard are not
 //   resolved), so no directory it takes over can ever get more than it had.
-// - `set` refuses the grant keys and the keys that decide where grants apply
-//   (name, glob). `remotes` (#549) caps every checkout of a claimed remote at
-//   the entry's grants, so adding or removing one is the user's, like a
-//   grant: `set` changes it only at an interactive terminal outside an agent,
-//   with a y/N. `add` offers the folder's origin
-//   as the new entry's `remotes` there, and sets none headless.
+// - `set` refuses the grant keys and `name`. `remotes` (#549) caps every
+//   checkout of a claimed remote at the entry's grants, and gives a checkout
+//   no glob covers the entry whose `remotes` claim its origin (#1018); `glob`
+//   (#1017) moves where the entry's grants apply. Changing either is the
+//   user's, like a grant: `set` changes it only at an interactive terminal
+//   outside an agent, with a y/N, and keeps every grant of the entry. `add`
+//   offers the folder's origin as the new entry's `remotes` there, and sets
+//   none headless.
 // - `rm` (#453) hands the entry's directories to whichever entry or default
 //   resolves there next. Textual overlap is no bound on that (see above), so
 //   every other entry and the defaults count as a possible taker, and an
@@ -63,7 +65,7 @@ import {
   type VerificationMode,
 } from "@workit-dev/core/src/autonomy";
 import { testRunWriteRefusal } from "@workit-dev/core/src/core/account-home";
-import { checkoutRemotes, remotePattern } from "@workit-dev/core/src/core/remotes";
+import { checkoutRemotes } from "@workit-dev/core/src/core/remotes";
 import { writeFileAtomic } from "@workit-dev/core/src/core/safe-write";
 import {
   CHANGELOG_MODES,
@@ -77,6 +79,8 @@ import {
   globRoot,
   globSpecificity,
   intersectingEntries,
+  isRemotePattern,
+  matchWorkspaceFromEntries,
   readWorkspacesResult,
   resolveWorkspaceFromEntries,
   validateWorkspaceGlob,
@@ -135,8 +139,10 @@ const autoWrites = (entry: Record<string, unknown>): boolean => {
   );
 };
 
-/** Keys that decide where an entry's grants apply. */
-const SCOPE_KEYS = new Set(["name", "glob"]);
+/** The key that names an entry: grants, the seal and WORKIT_WORKSPACE_NAME follow it. */
+const SCOPE_KEYS = new Set(["name"]);
+/** Where an entry's grants apply (#1017): the user's, at their own terminal, like remotes. */
+const GLOB_KEY = "glob";
 /** The top-level keys `set` changes: the schema's non-grant, non-scope keys. */
 const SETTABLE_KEYS = new Set([
   "vcs",
@@ -269,7 +275,7 @@ const PATH_LIKE_KEYS = new Set(["path", "dir", "directory", "root", "folder", "c
 /** What to say for a key `set` does not take: where a path lives, or the key it nearly is. */
 const unknownKeyHint = (key: string): string | null => {
   if (PATH_LIKE_KEYS.has(key.toLowerCase()))
-    return `a workspace's directories are set by its glob, which set does not change; edit "glob" in ${configFilePath("workspaces.json")} yourself, or add an entry: workit workspace add <name> --glob <g> --from <workspace>`;
+    return `a workspace's directories are set by its glob; the user changes it in their own terminal (workit workspace set <name> glob=<glob>) or edits "glob" in ${configFilePath("workspaces.json")}, or adds an entry: workit workspace add <name> --glob <g> --from <workspace>`;
   const near = closest(key, SETTABLE_KEYS) ?? closest(key.toLowerCase(), SETTABLE_KEYS);
   const caseMatch = [...SETTABLE_KEYS].find((known) => known.toLowerCase() === key.toLowerCase());
   const pick = caseMatch ?? near;
@@ -404,13 +410,16 @@ function list(argv: string[], io: Io): number {
   let effective: string | null = null;
   let reason: string;
   try {
-    effective = resolveWorkspaceFromEntries(io.cwd, entries)?.name ?? null;
+    const match = matchWorkspaceFromEntries(io.cwd, entries);
+    effective = match?.entry.name ?? null;
     reason =
-      matches.length === 0
-        ? "no glob matches this directory: the defaults apply"
-        : matches.length === 1
-          ? "the only glob that matches"
-          : `the most specific of ${matches.length} matching globs (${matches.map((entry) => `${entry.name}: ${globSpecificity(entry.glob)} literal segments`).join(", ")})`;
+      match?.by.rule === "remote"
+        ? `no glob matches this directory; its origin ${match.by.repo} is claimed by remotes pattern ${match.by.pattern}`
+        : matches.length === 0
+          ? "no glob matches this directory: the defaults apply"
+          : matches.length === 1
+            ? "the only glob that matches"
+            : `the most specific of ${matches.length} matching globs (${matches.map((entry) => `${entry.name}: ${globSpecificity(entry.glob)} literal segments`).join(", ")})`;
   } catch (error) {
     reason = error instanceof WorkspaceConfigError ? error.message : String(error);
   }
@@ -440,6 +449,14 @@ function list(argv: string[], io: Io): number {
   );
 }
 
+/** A leading `~` is the user's home: shells do not expand it after `glob=`. */
+const expandHome = (glob: string, env: NodeJS.ProcessEnv): string => {
+  const home = env.HOME ?? process.env.HOME;
+  return home && (glob === "~" || glob.startsWith("~/"))
+    ? `${home.replace(/[\\/]+$/u, "")}${glob.slice(1)}`
+    : glob;
+};
+
 const flagValue = (argv: string[], flag: string): string | undefined | null => {
   const index = argv.findIndex((arg) => arg === flag || arg.startsWith(`${flag}=`));
   if (index < 0) return undefined;
@@ -458,10 +475,10 @@ const parseRemotes = (raw: string): string[] | null | Error => {
         .split(",")
         .map((item) => item.trim())
         .filter(Boolean);
-  const bad = patterns.find((item) => typeof item !== "string" || remotePattern(item) === null);
+  const bad = patterns.find((item) => typeof item !== "string" || !isRemotePattern(item));
   if (bad !== undefined || patterns.length === 0)
     return Error(
-      `remotes: ${bad === undefined ? "no pattern given" : `${JSON.stringify(bad)} is not a remote URL`} (https://host/owner/repo, git@host:owner/repo, a path, or owner/*)`,
+      `remotes: ${bad === undefined ? "no pattern given" : `${JSON.stringify(bad)} is not a remote URL`} (https://host/owner/repo, git@host:owner/repo, a path, or owner/repo and owner/* on the workspace's forge host)`,
     );
   return patterns as string[];
 };
@@ -697,6 +714,15 @@ async function set(rawArgv: string[], io: Io, deps: GrantDeps): Promise<number> 
       changes.push({ path: keyPath, value: globs });
       continue;
     }
+    if (!global && keyPath[0] === GLOB_KEY) {
+      if (keyPath.length > 1) return usage(io, `${spec}: glob takes the whole pattern`);
+      const glob = expandHome(spec.slice(eq + 1).trim(), io.env);
+      const checked = validateWorkspaceGlob(glob);
+      if (!checked.ok) return emit(io, fail("invalid_input", checked.error));
+      remoteSpecs.push(spec);
+      changes.push({ path: keyPath, value: glob });
+      continue;
+    }
     if (!global && SCOPE_KEYS.has(keyPath[0]))
       return emit(
         io,
@@ -803,16 +829,24 @@ async function set(rawArgv: string[], io: Io, deps: GrantDeps): Promise<number> 
         io,
         fail(
           "blocked",
-          `grant_raise_refused: remotes decides which checkouts "${name}"'s grants cap, externalRepos which other owners' issues an agent writes to, and additiveRiskPaths which risk paths an additive edit leaves; changing any of them needs the user at an interactive terminal${agent ? ` (this shell belongs to an agent: ${agent} is set)` : ""}`,
+          `grant_raise_refused: glob and remotes decide which checkouts get or are capped at "${name}"'s grants, externalRepos which other owners' issues an agent writes to, and additiveRiskPaths which risk paths an additive edit leaves; changing any of them needs the user at an interactive terminal${agent ? ` (this shell belongs to an agent: ${agent} is set)` : ""}`,
           {
             unblock: `ask the user to run, in a terminal outside the agent host (not Claude Code's \`!\` prefix or an agent shell): ${command}`,
           },
         ),
       );
+    // A new glob keeps the entry's name and grants; only the folders they reach move.
+    const glob = changes.find((change) => change.path[0] === GLOB_KEY)?.value as string | undefined;
+    const overlaps = glob
+      ? intersectingEntries(glob, entries).filter((item) => item !== entry)
+      : [];
+    const globNote = glob
+      ? ` Folders matching ${glob} get "${name}"'s grants, and folders it no longer matches lose them${overlaps.length ? `; it may overlap ${overlaps.map((item) => item.name).join(", ")} (the most specific glob wins)` : ""}.`
+      : "";
     const answer = await askOrCancel(io, () =>
       confirmWith(
         deps,
-        `Change workspace "${name}": ${remoteSpecs.join(" ")}? Checkouts of a remote no longer listed keep their own folder's grants; agents write issues to every externalRepos repository; an additive edit to an additiveRiskPaths path follows the rest of the diff's review lane.${remoteSpecs.some((spec) => spec.startsWith(`${ADDITIVE_RISK_PATHS_KEY}=`)) ? ` ${ADDITIVE_WARNING}` : ""}`,
+        `Change workspace "${name}": ${remoteSpecs.join(" ")}?${globNote} Checkouts of a remote no longer listed keep their own folder's grants; agents write issues to every externalRepos repository; an additive edit to an additiveRiskPaths path follows the rest of the diff's review lane.${remoteSpecs.some((spec) => spec.startsWith(`${ADDITIVE_RISK_PATHS_KEY}=`)) ? ` ${ADDITIVE_WARNING}` : ""}`,
       ),
     );
     if (answer === null) return cancelled(io);
