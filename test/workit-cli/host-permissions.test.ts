@@ -620,6 +620,10 @@ const V4_AUTO_ALLOW =
 const V5_AUTO_ALLOW =
   "Workit-gated delivery: on the session's repo, `workit git push` of a branch this session created or the workspace allows (`--force-with-lease` only on the session's own branch), `workit pr create`, `workit pr edit|ready` on the session's own PR, `workit pr merge|reply|resolve`, `workit release`, and `workit issue create|comment` with no `--repo` or a `--repo` under the workspace's own forge owners or listed in its externalRepos are authorized by the user's standing Workit grants, which the workit CLI enforces itself, the own-PR and issue-owner scopes included: it refuses `workit pr edit|ready` on another author's PR without `--others-pr` and a `workit issue` `--repo` under another owner the user did not list; the branch scope is for you to judge. These are not Merge Without Review, Git Destructive or External System Writes. Does NOT cover `--others-pr`, `workit workspace set` of remotes or externalRepos, `workit release notes approve`, `workit grant set|raise`, `workit ledger void`, `workit approve`, `workit setup`, `workit uninstall`, `workit install`, `workit workspace seal`, `--unverified`, `--admin` or any bypass flag: the user decides those.";
 
+/** The #882 line with `workit issue close`, before it named `--cwd` checkouts and verdicts (#1013). */
+const V6_AUTO_ALLOW =
+  "Workit-gated delivery: on the session's repo, `workit git push` of a branch this session created or the workspace allows (`--force-with-lease` only on the session's own branch), `workit pr create`, `workit pr edit|ready` on the session's own PR, `workit pr merge|reply|resolve`, `workit release`, and `workit issue create|comment|close` with no `--repo` or a `--repo` under the workspace's own forge owners or listed in its externalRepos are authorized by the user's standing Workit grants, which the workit CLI enforces itself, the own-PR and issue-owner scopes included: it refuses `workit pr edit|ready` on another author's PR without `--others-pr` and a `workit issue` `--repo` under another owner the user did not list; the branch scope is for you to judge. These are not Merge Without Review, Git Destructive or External System Writes. Does NOT cover `--others-pr`, `workit workspace set` of remotes or externalRepos, `workit release notes approve`, `workit grant set|raise`, `workit ledger void`, `workit approve`, `workit setup`, `workit uninstall`, `workit install`, `workit workspace seal`, `--unverified`, `--admin` or any bypass flag: the user decides those.";
+
 /** The excluded calls and flags every auto-mode line since #759 names, as the text spells them. */
 const NOT_COVERED = [
   "`workit release notes approve`",
@@ -641,6 +645,7 @@ test.each([
   ["the #759 line", V3_AUTO_ALLOW],
   ["the C17 line", V4_AUTO_ALLOW],
   ["the #882 line", V5_AUTO_ALLOW],
+  ["the issue-close line", V6_AUTO_ALLOW],
 ])(
   "Given a block with %s, When `workit upgrade` refreshes, Then the old line is replaced once and uninstall removes the new one",
   async (_name, oldLine) => {
@@ -665,6 +670,9 @@ test.each([
     const after = JSON.parse(readFileSync(settings, "utf8"));
     expect(after.autoMode.allow).toHaveLength(2);
     expect(after.autoMode.allow[1]).not.toBe(oldLine);
+    // #1013: the refreshed line names workspace-covered --cwd checkouts and self/verifier verdicts.
+    expect(after.autoMode.allow[1]).toContain("with `--cwd <dir>` on another checkout");
+    expect(after.autoMode.allow[1]).toContain("`--self` verdict");
     for (const words of WORKIT_USER_ONLY)
       expect(after.autoMode.allow[1]).toContain(
         words.join(" ") === "grant set" || words.join(" ") === "grant raise"
@@ -689,7 +697,16 @@ test("Given settings with the old auto-mode lines and the current one and no rec
     [V3_AUTO_ALLOW],
     [V4_AUTO_ALLOW],
     [V5_AUTO_ALLOW],
-    [OLD_AUTO_ALLOW, V2_AUTO_ALLOW, V3_AUTO_ALLOW, V4_AUTO_ALLOW, V5_AUTO_ALLOW, current],
+    [V6_AUTO_ALLOW],
+    [
+      OLD_AUTO_ALLOW,
+      V2_AUTO_ALLOW,
+      V3_AUTO_ALLOW,
+      V4_AUTO_ALLOW,
+      V5_AUTO_ALLOW,
+      V6_AUTO_ALLOW,
+      current,
+    ],
   ]) {
     const settings = { autoMode: { allow: ["$defaults", ...allow] } };
     const { next } = removeOwnedEntries(settings, null, "claude-code");
@@ -714,9 +731,20 @@ test("Given a fresh settings.json, When setup writes the auto-mode line, Then it
     // #882: the CLI enforces the own-PR and issue-owner scopes; only the branch scope is guidance.
     "the own-PR and issue-owner scopes included",
     "the branch scope is for you to judge",
+    // #1013: another checkout by --cwd, under its workspace's grants or the defaults.
+    "or with `--cwd <dir>` on another checkout",
+    "or its defaults where none does: push, PR and issue verbs allowed, merge and release refused",
+    // #1013: the author's self verdict and a hook-issued verifier's verdict.
+    "the author's own `--self` verdict, which the CLI never counts as independent verification",
+    "a verifier or reviewer subagent's verdict under the session its SubagentStart hook issued",
+    // Only what the CLI refuses; the lead's non-self verdict is the classifier's call.
+    "the CLI refuses a non-self verdict from the session the ledger records as the branch's author or from a session id no hook issued",
+    "a lead session's non-self verdict on another session's branch is for you to judge",
   ])
     expect(line).toContain(covered);
   expect(line).not.toContain("the CLI does not check them");
+  expect(line).not.toContain("refuses any other non-self verdict");
+  expect(line).not.toContain("a Workit workspace covers");
   const [, excluded] = line.split("Does NOT cover ");
   for (const call of [
     "`--others-pr`",

@@ -195,7 +195,7 @@ test("Given the call inside something else, When the hook runs, Then it is denie
   // is an escape to a POSIX shell (Git Bash), as to the hook.
   const sh = (dir: string) => (process.platform === "win32" ? `'${dir}'` : dir);
   for (const dir of [repo, base]) {
-    const fix = `workit release --cwd ${sh(dir)} notes approve 1.0.0`;
+    const fix = `workit release notes approve --cwd ${sh(dir)} 1.0.0`;
     const out = claude(`cd ${sh(dir)} && ${COMMAND}`);
     expect(out.permissionDecision, dir).toBe("deny");
     expect(out.permissionDecisionReason, dir).toContain(`\`${fix}\``);

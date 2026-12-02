@@ -298,6 +298,20 @@ test("agent-critical delivery rules stay stated", () => {
       "No endpoint named: stop at a local commit on a policy-compliant branch",
     ],
     ["bootstrap", bootstrap, "go to the effective endpoint in `workit grant show`"],
+    // #1013: only a chained call is rerun alone; a denied plain call is a question in chat, never a terminal hand-off.
+    [
+      "bootstrap",
+      bootstrap,
+      "classifier denying a chained granted verb: rerun it once alone, verb first",
+    ],
+    ["bootstrap", bootstrap, "a plain call denied: ask in chat, never a terminal hand-off"],
+    [
+      "workit-ship",
+      skillText("workit-ship"),
+      "denial of a chained granted verb: rerun it once alone",
+    ],
+    ["workit-ship", skillText("workit-ship"), "a plain call denied: ask the user in chat"],
+    ["workit-ship", skillText("workit-ship"), "never hand it to their terminal"],
     ["workit-ship", skillText("workit-ship"), "report that a rebase is needed and stop"],
     ["workit-fanout", skillText("workit-fanout"), "any file outside it stops the fan-in"],
     ["workit-fanout", skillText("workit-fanout"), "observe that it exited"],

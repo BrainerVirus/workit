@@ -132,7 +132,7 @@ test("Given `--cwd ~/repo` with a byte-identical decoy at <shell>/~/repo, When t
   const out = claude(command);
   expect(out.permissionDecision).toBe("deny");
   expect(out.permissionDecisionReason).toContain(
-    "`workit release --cwd <dir> notes approve 1.0.0`",
+    "`workit release notes approve --cwd <dir> 1.0.0`",
   );
   expect(out.permissionDecisionReason).not.toContain(draftIn(decoy));
   expect(out.updatedInput?.command ?? "").not.toContain(INLINE_TICKET_ENV);
@@ -164,7 +164,7 @@ test("Given a ticket minted for checkout A, When the CLI runs it in checkout B w
   // Same words, same session, same draft bytes: only the checkout differs.
   expect(inB.out.error).toContain("changed after the host showed it");
   expect(inB.out.unblock).toContain("as its own plain call");
-  expect(inB.out.unblock).toEndWith(`: workit release --cwd ${b} notes approve 1.0.0`);
+  expect(inB.out.unblock).toEndWith(`: workit release notes approve --cwd ${b} 1.0.0`);
   expect(await approvedIn(b)).toBe(false);
   const inA = await cli(["release", "--cwd", a, "notes", "approve", "1.0.0"], ticket);
   expect(inA.code, JSON.stringify(inA.out)).toBe(0);
@@ -213,7 +213,7 @@ test("Given Pi's TUI, When it asks on checkout A, Then its ticket is bound to A 
     input: { command: "workit release --cwd ~/pi-a notes approve 1.0.0" },
   };
   const blocked = (await enforceToolPolicy(tilde as never, context)) as { reason?: string };
-  expect(blocked.reason).toContain("`workit release --cwd <dir> notes approve 1.0.0`");
+  expect(blocked.reason).toContain("`workit release notes approve --cwd <dir> 1.0.0`");
   expect(shown).toHaveLength(1);
 });
 
@@ -232,7 +232,7 @@ test("Given a --cwd the shell decides (tilde, a variable, --cwd= form, an env pr
     "cd ~/r && workit release notes approve 1.0.0",
     "cd $R && workit release notes approve 1.0.0",
   ])
-    expect(inlineCallIn(command), command).toEqual({
+    expect(inlineCallIn(command), command).toMatchObject({
       plain: false,
       fix,
       words: ["release", "notes", "approve", "1.0.0"],
@@ -281,7 +281,7 @@ test("Given a relative --cwd after a leading cd, When the call is denied, Then t
     ],
     [`cd ${base}/r1 || workit release notes approve 1.0.0`, "workit release notes approve 1.0.0"],
   ])
-    expect(inlineCallIn(command), command).toEqual({ plain: false, fix, words });
+    expect(inlineCallIn(command), command).toMatchObject({ plain: false, fix, words });
 });
 
 test("Given whitespace bash keeps inside a word (NBSP, CR, FF, VT, U+2028, U+3000) or a control character, When a release notes approval is read, Then it is never plain and its fix carries no such character", () => {

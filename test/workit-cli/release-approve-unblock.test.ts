@@ -65,7 +65,7 @@ test("Given a Claude Code or Pi agent shell, When approve is refused, Then the u
     expect(out.error, marker).toContain("approval_refused");
     expect(out.unblock.startsWith("retry it as its own plain call"), marker).toBe(true);
     expect(out.unblock, marker).toContain(`so ${host} asks the user on it with the draft`);
-    expect(retryIn(out.unblock), marker).toBe(`workit release --cwd ${base} notes approve 1.0.0`);
+    expect(retryIn(out.unblock), marker).toBe(`workit release notes approve --cwd ${base} 1.0.0`);
     expect(out.unblock.indexOf(TERMINAL), marker).toBeGreaterThan(out.unblock.indexOf("retry"));
     expect(out.unblock.endsWith(`${TERMINAL} 1.0.0`), marker).toBe(true);
   }
@@ -74,7 +74,7 @@ test("Given a Claude Code or Pi agent shell, When approve is refused, Then the u
 test("Given the retry an unblock names (a --track, a checkout path with a space), When the host's hook reads it, Then it is the plain approval call in that checkout", async () => {
   const out = await refused(spaced, shell({ CLAUDECODE: "1" }), ["1.0.0", "--track", "stable"]);
   const retry = retryIn(out.unblock);
-  expect(retry).toBe(`workit release --cwd '${spaced}' notes approve 1.0.0 --track stable`);
+  expect(retry).toBe(`workit release notes approve --cwd '${spaced}' 1.0.0 --track stable`);
   expect(inlineCallIn(retry!)).toEqual({
     plain: true,
     words: ["release", "notes", "approve", "1.0.0", "--track", "stable"],
@@ -102,6 +102,7 @@ test("Given a shell whose host asks nobody on the call (Cursor, an unasked mode,
 test("Given each --cwd spelling, When the CLI parses it, Then the verb's words and checkout are the ones the host's ask binds", () => {
   for (const command of [
     `workit release --cwd ${base} notes approve 1.0.0`,
+    `workit release notes approve --cwd ${base} 1.0.0`,
     `workit --cwd ${base} release notes approve 1.0.0`,
     `workit release notes approve 1.0.0 --cwd=${base}`,
     `workit --cwd /elsewhere release --cwd ${base} notes approve 1.0.0`,
@@ -123,7 +124,7 @@ test("Given a checkout path with a newline or another control character, When ap
     const out = await refused(dir, shell({ CLAUDECODE: "1" }));
     expect(out.unblock, JSON.stringify(name)).not.toMatch(/[\p{Cc}\p{Zl}\p{Zp}]/u);
     expect(retryIn(out.unblock), JSON.stringify(name)).toBe(
-      "workit release --cwd <dir> notes approve 1.0.0",
+      "workit release notes approve --cwd <dir> 1.0.0",
     );
   }
 });
@@ -131,12 +132,12 @@ test("Given a checkout path with a newline or another control character, When ap
 test("Given a version or --track the shell would split, When approve is refused, Then the retry quotes them as it quotes paths, and a control character becomes a placeholder", async () => {
   const quoted = await refused(base, shell({ CLAUDECODE: "1" }), ["1.0 .0", "--track", "st able"]);
   expect(retryIn(quoted.unblock)).toBe(
-    `workit release --cwd ${base} notes approve '1.0 .0' --track 'st able'`,
+    `workit release notes approve --cwd ${base} '1.0 .0' --track 'st able'`,
   );
   const control = await refused(base, shell({ CLAUDECODE: "1" }), ["1.0.0\nx", "--track", "a\rb"]);
   expect(control.unblock).not.toMatch(/[\p{Cc}]/u);
   expect(retryIn(control.unblock)).toBe(
-    `workit release --cwd ${base} notes approve <version> --track <track>`,
+    `workit release notes approve --cwd ${base} <version> --track <track>`,
   );
 });
 
@@ -162,5 +163,5 @@ test("Given a checkout with no draft for the version, When approve is refused in
   expect(out.unblock).toStartWith(
     "run `workit release notes draft 1.0.0` first (there is no draft for the host to show), then retry it as its own plain call",
   );
-  expect(out.unblock).toContain(`: workit release --cwd ${repo} notes approve 1.0.0;`);
+  expect(out.unblock).toContain(`: workit release notes approve --cwd ${repo} 1.0.0;`);
 });

@@ -118,7 +118,9 @@ Autonomy contract:
 - Continue to the requested endpoint without asking "continue?", running
   checks and repairs.
   Stop only for a new consequential choice, a host denial, a conflicting edit
-  or an unresolved blocker; report open gaps and uncertain workers.
+  or an unresolved blocker; report open gaps and uncertain workers. A
+  classifier denying a chained granted verb: rerun it once alone, verb first;
+  a plain call denied: ask in chat, never a terminal hand-off.
 - No endpoint named: stop at a local commit on a policy-compliant branch and
   state the next command. If the request implies delivery (fix, implement,
   ship), go to the effective endpoint in \`workit grant show\`: \`pr\` stops
