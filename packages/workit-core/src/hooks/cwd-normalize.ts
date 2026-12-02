@@ -134,7 +134,9 @@ export const cwdFreeAssignment = (text: string, value: string): boolean => {
 export const certainDir = (text: string, value: string): boolean =>
   value !== "" &&
   !value.startsWith("-") &&
-  (/^(?:"(?:[^"\\]|\\.)*"|'[^']*')$/u.test(text) ||
+  // "$@" and "${a[@]}" can expand to no word at all, so --cwd would take the next one.
+  ((/^(?:"(?:[^"\\]|\\.)*"|'[^']*')$/u.test(text) &&
+    !(text.startsWith('"') && /\$(?:@|\{@\}|\{[^}]*\[@\]\})/u.test(text))) ||
     (cwdIndependent(text) &&
       !/[{}]/u.test(text.replaceAll(/'[^']*'|"(?:[^"\\]|\\.)*"|\\./gu, ""))));
 
