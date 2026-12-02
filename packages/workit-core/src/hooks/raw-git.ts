@@ -1283,20 +1283,24 @@ const API_REF: Record<"gh" | "glab", Array<[RegExp, "ref" | "branch" | "tag"]>> 
   ],
 };
 
-/** What a ref write names: `refs/tags/…` a tag, `refs/heads/…` (or a GraphQL branchName) a branch. */
+/**
+ * What a ref write may write: every `refs/tags/…` it names makes it a tag
+ * write, every `refs/heads/…` a branch write (`updateRefs` takes several);
+ * naming neither, both. `ref` is the first one named.
+ */
 const refWrite = (
   forge: "gh" | "glab",
   texts: string[],
   shape: "ref" | "branch" | "tag",
 ): RawAction => {
-  const named = texts
-    .map((text) => /\brefs\/(?:heads|tags)\/[^\s"'\\,}]+/.exec(text)?.[0])
-    .find(Boolean);
-  const tag =
-    shape === "tag" || (shape === "ref" && (named ? named.startsWith("refs/tags/") : true));
-  const branch =
-    shape === "branch" || (shape === "ref" && (named ? named.startsWith("refs/heads/") : true));
-  return { kind: "ref-write", forge, tag, branch, ...(named ? { ref: named } : {}) };
+  const named = texts.flatMap((text) =>
+    [...text.matchAll(/\brefs\/(?:heads|tags)\/[^\s"'\\,}]+/g)].map((match) => match[0]),
+  );
+  const tags = named.some((ref) => ref.startsWith("refs/tags/"));
+  const heads = named.some((ref) => ref.startsWith("refs/heads/"));
+  const tag = shape === "tag" || (shape === "ref" && (tags || !heads));
+  const branch = shape === "branch" || (shape === "ref" && (heads || !tags));
+  return { kind: "ref-write", forge, tag, branch, ...(named[0] ? { ref: named[0] } : {}) };
 };
 
 /**

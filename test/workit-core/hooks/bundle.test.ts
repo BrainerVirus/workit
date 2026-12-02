@@ -215,9 +215,9 @@ const HOOK_ENTRIES = [
 // steer-raw-gh (#1014, #1027, 2026-12-02, Bun 1.4.5, on 4c6f886c): raw `gh pr ready|merge|edit` and
 // `glab mr merge|update` denied with the faithful `workit pr` call (the flag map, the -R/URL repository
 // match), `gh api`/`glab api` ref writes denied like a push, and the first-push and root-commit hints
-// take core run from 594,318 B to 600,571 B (+6,253 B; Claude Code 593,982 B, Codex 580,678 B, Cursor 580,129 B). The ceiling
+// take core run from 594,318 B to 600,611 B (+6,293 B; Claude Code 594,022 B, Codex 580,718 B, Cursor 580,169 B). The ceiling
 // is core run plus 2 KiB.
-const BUDGET = 602_619;
+const BUDGET = 602_659;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");

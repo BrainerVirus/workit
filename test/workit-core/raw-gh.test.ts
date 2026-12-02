@@ -178,6 +178,12 @@ test("classification: gh api and glab api ref writes are ref-write actions namin
     tag: true,
     branch: false,
   });
+  // Several refs, a branch and a tag: both.
+  expect(
+    action(
+      `gh api graphql -f query='mutation { updateRefs(input: {refUpdates: [{name: "refs/heads/x"}, {name: "refs/tags/v1"}]}) { clientMutationId } }'`,
+    ),
+  ).toMatchObject({ kind: "ref-write", tag: true, branch: true, ref: "refs/heads/x" });
   // The ref comes from stdin: unknown, so both.
   expect(action("gh api repos/o/r/git/refs --input body.json")).toMatchObject({
     tag: true,
