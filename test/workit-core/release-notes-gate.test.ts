@@ -481,3 +481,147 @@ test("releaseNotesLowered lists a release-line remap only where a line is review
     ),
   ).toEqual([]);
 });
+
+/** Set `key` in the repository's own git config, as `git config` there would. */
+const gitConfig = (repo: string, key: string, value: string) =>
+  spawnSync("git", ["-C", repo, "config", key, value], { encoding: "utf8" });
+
+test.each([
+  ["a version-2 seal", true],
+  ["no seal", false],
+])(
+  "Given a review track nun/ and %s, When git config gitflow.prefix.versiontag is nun/v, Then nun/v2.0.0 resolves to the workspace line and still reads review while other tags keep their line's mode",
+  (_label, sealed) => {
+    const repo = tagged(`versiontag-${sealed ? "sealed" : "unsealed"}`, [
+      "nun/v2.0.0",
+      "beta/v2.0.0",
+      "v2.0.0",
+    ]);
+    write([lines({ releaseTracks: { nun: NS("nun/", "review"), beta: NS("beta/", "off") } })]);
+    if (sealed) sealConfig(configHome.configDir);
+    expect(pushed(repo, "nun/v2.0.0")).toMatchObject({ track: "nun", mode: "review" });
+    // Not under a review namespace: each tag keeps its line's mode.
+    expect(pushed(repo, "v2.0.0")).toMatchObject({ track: null, mode: "auto", publish: true });
+    expect(pushed(repo, "beta/v2.0.0")).toMatchObject({ track: "beta", mode: "off" });
+    gitConfig(repo, "gitflow.prefix.versiontag", "nun/v");
+    expect(checkSeal(configHome.configDir).state).toBe(sealed ? "valid" : "none");
+    expect(pushed(repo, "nun/v2.0.0")).toEqual({
+      track: null,
+      package: null,
+      mode: "review",
+      publish: false,
+    });
+    expect(workspaceReleaseNotes(repo, null, { tag: "nun/v2.0.0" }).issues.join("\n")).toContain(
+      "tag nun/v2.0.0 is under the tag namespace of release track nun",
+    );
+  },
+);
+
+test("Given nested namespaces app/ (auto) and app/lts/ (review), When gitflow.prefix.versiontag is lts/v, Then app/lts/v2.0.0 resolves to app but reads review; the reverse nesting keeps the more specific auto track free", () => {
+  const repo = tagged("versiontag-nested", ["app/lts/v2.0.0", "app/v2.0.0"]);
+  write([lines({ releaseTracks: { lts: NS("app/lts/", "review"), app: NS("app/", "auto") } })]);
+  sealConfig(configHome.configDir);
+  expect(pushed(repo, "app/lts/v2.0.0")).toMatchObject({ track: "lts", mode: "review" });
+  expect(pushed(repo, "app/v2.0.0")).toMatchObject({ track: "app", mode: "auto", publish: true });
+  gitConfig(repo, "gitflow.prefix.versiontag", "lts/v");
+  expect(pushed(repo, "app/lts/v2.0.0")).toMatchObject({
+    track: "app",
+    mode: "review",
+    publish: false,
+  });
+  spawnSync("git", ["-C", repo, "config", "--unset", "gitflow.prefix.versiontag"]);
+  // A review app/ with an auto app/lts/ inside it: the more specific track the config maps wins.
+  write([lines({ releaseTracks: { lts: NS("app/lts/", "auto"), app: NS("app/", "review") } })]);
+  sealConfig(configHome.configDir);
+  expect(pushed(repo, "app/lts/v2.0.0")).toMatchObject({
+    track: "lts",
+    mode: "auto",
+    publish: true,
+  });
+  expect(pushed(repo, "app/v2.0.0")).toMatchObject({ track: "app", mode: "review" });
+});
+
+test("Given profiles with different tag prefixes and a review track, When WORKIT_PROFILE selects the one that captures its tags, Then the tag reads review; and defaultProfile is a sealed line-mapping key", () => {
+  const repo = tagged("profile-switch", ["nun/v2.0.0"]);
+  const profiles = {
+    a: { branchPolicy: { preset: "github-flow", releaseTagPrefix: "v" } },
+    b: { branchPolicy: { preset: "github-flow", releaseTagPrefix: "nun/v" } },
+  };
+  const entry = lines({
+    releaseTracks: { nun: NS("nun/", "review") },
+    profiles,
+    defaultProfile: "a",
+  });
+  write([entry]);
+  sealConfig(configHome.configDir);
+  expect(checkSeal(configHome.configDir)).toEqual({ state: "valid", version: 2 });
+  expect(pushed(repo, "nun/v2.0.0")).toMatchObject({ track: "nun", mode: "review" });
+  const saved = process.env.WORKIT_PROFILE;
+  process.env.WORKIT_PROFILE = "b";
+  try {
+    expect(pushed(repo, "nun/v2.0.0")).toEqual({
+      track: null,
+      package: null,
+      mode: "review",
+      publish: false,
+    });
+  } finally {
+    if (saved === undefined) delete process.env.WORKIT_PROFILE;
+    else process.env.WORKIT_PROFILE = saved;
+  }
+  const switched = [{ ...entry, defaultProfile: "b" }] as { name: string; glob: string }[];
+  expect(releaseNotesLowered([entry] as { name: string; glob: string }[], switched)).toEqual([
+    "gated release lines (a tag or branch may move off a review line)",
+  ]);
+  expect(lowersOnly([entry], switched, 2)).toBe(false);
+  // A direct edit of defaultProfile breaks the version-2 seal, and the tag still reads review.
+  write(switched);
+  expect(checkSeal(configHome.configDir)).toMatchObject({ state: "broken", version: 2 });
+  expect(pushed(repo, "nun/v2.0.0")).toMatchObject({ track: null, mode: "review" });
+});
+
+test("Given sealed tracks app/ (off) and app/lts/ (review), When a direct edit adds only releaseTagPrefix lts/v, Then the off track reads review and app/lts/v2.0.0 stays review", () => {
+  const repo = tagged("prefix-into-nested", ["app/lts/v2.0.0"]);
+  const tracks = { lts: NS("app/lts/", "review"), app: NS("app/", "off") };
+  tamper(
+    [lines({ releaseTracks: tracks })],
+    [lines({ releaseTracks: tracks, releaseTagPrefix: "lts/v" })],
+  );
+  expect(checkSeal(configHome.configDir)).toMatchObject({ state: "broken", version: 2 });
+  // The track's own keys match the seal, yet the new prefix moves review tags onto it.
+  expect(workspaceReleaseNotes(repo, "app").mode).toBe("review");
+  expect(pushed(repo, "app/lts/v2.0.0")).toMatchObject({
+    track: "app",
+    mode: "review",
+    publish: false,
+  });
+  // A prefix that moves no tag under a review namespace leaves the off track off.
+  write([lines({ releaseTracks: tracks, releaseTagPrefix: "rel-" })]);
+  expect(workspaceReleaseNotes(repo, "app").mode).toBe("off");
+});
+
+test("Given WORKIT_WORKSPACE_NAME naming an enclosing entry whose tag prefix captures a review track's tags, Then the tag reads review", () => {
+  const repo = tagged("named-prefix", ["nun/v2.0.0"]);
+  const outer: Entry = {
+    name: "outer",
+    glob: `${root}/**`,
+    vcs: { provider: "github", account: "me" },
+    autonomy: { push: true, pr: true, release: true },
+    releaseTagPrefix: "nun/v",
+    releaseNotes: "auto",
+  };
+  write([outer, lines({ releaseTracks: { nun: NS("nun/", "review") } })]);
+  sealConfig(configHome.configDir);
+  process.env.WORKIT_WORKSPACE_NAME = "outer";
+  try {
+    expect(checkSeal(configHome.configDir)).toEqual({ state: "valid", version: 2 });
+    expect(pushed(repo, "nun/v2.0.0")).toEqual({
+      track: null,
+      package: null,
+      mode: "review",
+      publish: false,
+    });
+  } finally {
+    delete process.env.WORKIT_WORKSPACE_NAME;
+  }
+});

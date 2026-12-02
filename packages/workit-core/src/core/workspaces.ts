@@ -1676,11 +1676,12 @@ const tagPrefixesOf = (entry: Record<string, unknown>): string[] =>
 
 /**
  * What maps release tags and branches to an entry's lines (#1030): the
- * workspace tag prefix (`releaseTagPrefix`, the branch policy's and each
- * profile's), each release track's TRACK_LINE_KEYS and each release package's
- * tag namespace; with `notes`, its releaseNotes and each track's too. Only the
- * keys the entry sets; undefined when it sets none. The seal holds it with
- * `notes` from version 2, and releaseNotesLowered compares it.
+ * workspace tag prefix (`releaseTagPrefix`, the branch policy's, each
+ * profile's and `defaultProfile`, which picks one), each release track's
+ * TRACK_LINE_KEYS and each release package's tag namespace; with `notes`, its
+ * releaseNotes and each track's too. Only the keys the entry sets; undefined
+ * when it sets none. The seal holds it with `notes` from version 2, and
+ * releaseNotesLowered compares it.
  */
 export const releaseLineMapping = (
   entry: unknown,
@@ -1690,6 +1691,7 @@ export const releaseLineMapping = (
   const out: Record<string, unknown> = {};
   if (notes && entry.releaseNotes !== undefined) out.releaseNotes = entry.releaseNotes;
   if (entry.releaseTagPrefix !== undefined) out.releaseTagPrefix = entry.releaseTagPrefix;
+  if (entry.defaultProfile !== undefined) out.defaultProfile = entry.defaultProfile;
   const policy = pickSet(entry.branchPolicy, ["releaseTagPrefix"]);
   if (Object.keys(policy).length) out.branchPolicy = policy;
   const profiles = Object.fromEntries(
@@ -1764,34 +1766,73 @@ const overlaps = (a: string, b: string): boolean =>
  * review (#1030): that track, or the workspace line for none, is review
  * there; or `current` moved a line onto tags or branches a review line owns
  * there: a track whose line keys differ now sharing a review track's tag
- * namespace or branches, a package namespace or workspace tag prefix the
- * reference lacks inside a review track's namespace. Judged per resolved
- * line, so renaming or remapping a track does not lower its tags.
+ * namespace or branches, a package namespace the reference lacks inside a
+ * review track's namespace, or a workspace tag prefix the reference lacks
+ * that puts the line's tags (a track's namespace plus the prefix) inside a
+ * review track's namespace, whether or not the track's own keys changed.
+ * Judged per resolved line, so renaming or remapping a track does not lower
+ * its tags.
  */
 const lineFloor = (ref: LineView, current: LineView, track?: string | null): boolean => {
   if (releaseNotesModeOf(ref.settings, track).mode === "review") return true;
-  const review = Object.entries(ref.tracks)
+  const reviewLines = Object.entries(ref.tracks)
     .filter(([name]) => releaseNotesModeOf(ref.settings, name).mode === "review")
     .map(([, line]) => line);
-  if (!review.length) return false;
-  const claimed = (namespace: string) =>
-    review.some((line) => overlaps(namespaceOf(line), namespace));
-  if (track) {
-    const now = current.tracks[track];
-    if (!now || canonicalJson(now) === canonicalJson(ref.tracks[track])) return false;
-    return (
-      claimed(namespaceOf(now)) ||
-      review.some((line) => branchesOf(line).some((branch) => branchesOf(now).includes(branch)))
+  if (!reviewLines.length) return false;
+  const review = reviewLines.map(namespaceOf);
+  const claimed = (namespace: string) => review.some((owned) => overlaps(owned, namespace));
+  const added = current.prefixes.filter((prefix) => !ref.prefixes.includes(prefix));
+  /** A new prefix puts tags `<namespace><prefix>…` under a review namespace they were not under. */
+  const captured = (namespace: string) =>
+    added.some((prefix) =>
+      review.some(
+        (owned) =>
+          owned !== "" && `${namespace}${prefix}`.startsWith(owned) && !namespace.startsWith(owned),
+      ),
     );
-  }
-  return (
-    current.packages.some((namespace) => !ref.packages.includes(namespace) && claimed(namespace)) ||
-    current.prefixes.some(
-      (prefix) =>
-        !ref.prefixes.includes(prefix) &&
-        review.some((line) => namespaceOf(line) !== "" && prefix.startsWith(namespaceOf(line))),
+  if (!track)
+    return (
+      current.packages.some(
+        (namespace) => !ref.packages.includes(namespace) && claimed(namespace),
+      ) || captured("")
+    );
+  const now = current.tracks[track];
+  if (!now) return false;
+  const moved =
+    canonicalJson(now) !== canonicalJson(ref.tracks[track]) &&
+    (claimed(namespaceOf(now)) ||
+      reviewLines.some((line) =>
+        branchesOf(line).some((branch) => branchesOf(now).includes(branch)),
+      ));
+  return moved || captured(namespaceOf(now));
+};
+
+/**
+ * The review track of `view` whose tag namespace `tag` starts with (#1030),
+ * if any: the gate follows the tag string, so a tag prefix from git config
+ * (gitflow.prefix.versiontag), a profile or another entry that resolves a
+ * review track's tag to a laxer line does not lower it. A more specific
+ * namespace inside it wins when the same view maps it to a track: `resolved`,
+ * the namespace of the track the tag resolved to (empty for the workspace
+ * line or a package).
+ */
+const reviewTrackOfTag = (view: LineView, tag: string, resolved: string): string | null => {
+  const nested = (owned: string) =>
+    resolved.length > owned.length &&
+    resolved.startsWith(owned) &&
+    tag.startsWith(resolved) &&
+    Object.values(view.tracks).some((line) => namespaceOf(line) === resolved);
+  for (const [name, line] of Object.entries(view.tracks)) {
+    const owned = namespaceOf(line);
+    if (
+      owned !== "" &&
+      tag.startsWith(owned) &&
+      releaseNotesModeOf(view.settings, name).mode === "review" &&
+      !nested(owned)
     )
-  );
+      return name;
+  }
+  return null;
 };
 
 /** A view whose review lines stay review, and what to say when one does; `review` for every line. */
@@ -1840,6 +1881,30 @@ const sealedFloors = (
 };
 
 /**
+ * The floor `tag` itself sets (#1030): review when it starts with the tag
+ * namespace of a review track of the current chain, or of a floor's view (the
+ * last seal, the folder's own entry), whatever line it resolved to.
+ */
+const tagFloor = (
+  tag: string,
+  track: string | null | undefined,
+  current: LineView,
+  floors: readonly Floor[],
+): Floor | null => {
+  const resolved = track ? namespaceOf(current.tracks[track] ?? {}) : "";
+  const owner = reviewTrackOfTag(current, tag, resolved);
+  if (owner)
+    return {
+      view: "review",
+      note: `releaseNotes is review here: tag ${tag} is under the tag namespace of release track ${owner}, which is review, and the release-notes gate follows the tag whatever line it resolves to (a tag prefix from git config, a profile or another entry does not lower it)`,
+    };
+  const floor = floors.find(
+    (each) => each.view !== "review" && reviewTrackOfTag(each.view, tag, resolved) !== null,
+  );
+  return floor ? { view: "review", note: floor.note } : null;
+};
+
+/**
  * The release notes mode for cwd (default `auto`), inherited like `trailers`:
  * the release track's own `releaseTracks.<track>.releaseNotes` wins over the
  * workspace's `releaseNotes`. A value this version does not know reads as
@@ -1848,12 +1913,18 @@ const sealedFloors = (
  * line (lineFloor): under a seal the file no longer matches, where it was
  * sealed (sealedFloors), so only the user's seal accepts a lowered gate; and
  * under WORKIT_WORKSPACE_NAME, where the folder's own entry has it (the
- * stricter of the two, as grants).
+ * stricter of the two, as grants). With `tag`, a tag under a review track's
+ * tag namespace (of the current chain or a floor's view) is review whatever
+ * line it resolved to (tagFloor).
  */
 export const workspaceReleaseNotes = (
   cwd: string,
   track?: string | null,
-  dir?: string,
+  options: {
+    dir?: string;
+    /** The release tag being published, judged by its string too (reviewTrackOfTag). */
+    tag?: string | null;
+  } = {},
 ): {
   mode: ReleaseNotesMode;
   /** Where the mode comes from: the track, the workspace, or the default. */
@@ -1864,7 +1935,7 @@ export const workspaceReleaseNotes = (
   issues: string[];
 } => {
   const issues: string[] = [];
-  const where = dir ?? configDir();
+  const where = options.dir ?? configDir();
   const named = namedWorkspace();
   const match = (name: string | null) => {
     try {
@@ -1890,8 +1961,9 @@ export const workspaceReleaseNotes = (
       note: `releaseNotes is review here: WORKIT_WORKSPACE_NAME names ${named}, but this folder's own workspace ${folder.selected.name} has review for this release line, and the stricter of the two applies`,
     });
   floors.push(...sealedFloors(cwd, where, matched !== null, named));
-  if (!floors.length) return { ...own, workspace, tracks: settings.tracks, issues };
   const current = lineViewOf(chain, settings);
+  const byTag = options.tag ? tagFloor(options.tag, track, current, floors) : null;
+  if (!floors.length && !byTag) return { ...own, workspace, tracks: settings.tracks, issues };
   const floorOf = (name?: string | null) =>
     floors.find((floor) => floor.view === "review" || lineFloor(floor.view, current, name));
   const tracks: Record<string, ReleaseNotesMode> = {};
@@ -1906,7 +1978,7 @@ export const workspaceReleaseNotes = (
       settings.tracks[name] ?? settings.own ?? "auto",
       floorOf(name) ? "review" : "auto",
     );
-  const hit = own.mode === "review" ? undefined : floorOf(track);
+  const hit = own.mode === "review" ? undefined : (floorOf(track) ?? byTag ?? undefined);
   if (!hit) return { ...own, workspace, tracks, issues };
   issues.push(hit.note);
   const from = hit.view === "review" ? own.from : releaseNotesModeOf(hit.view.settings, track).from;
@@ -1955,8 +2027,8 @@ const hasReview = (settings: ReleaseNotesSettings): boolean =>
  * mode, for the workspace or a release track, was `review` and is not; or it
  * had any review line and what maps tags and branches to its lines changed
  * (chainMapping: a track's tag namespace or branches, a track or package
- * added or removed, a package namespace, the tag prefix), since a tag could
- * then resolve off its review line. A removed entry that gated anything
+ * added or removed, a package namespace, the tag prefix, defaultProfile),
+ * since a tag could then resolve off its review line. A removed entry that gated anything
  * counts (its folders may fall to any entry or the defaults), and so does a
  * new entry that lowers what its folders inherited. Raising or keeping it is
  * not listed.

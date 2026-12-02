@@ -896,7 +896,7 @@ function packageNotesContext(
   const line = releaseLinesOf(cwd)[0];
   const tag = `${pkg.tagNamespace}${version}`;
   const ref = resolveRef(cwd, `refs/tags/${tag}`) ? tag : "HEAD";
-  const mode = workspaceReleaseNotes(cwd, null);
+  const mode = workspaceReleaseNotes(cwd, null, { tag });
   return {
     version,
     tag,
@@ -956,7 +956,7 @@ export function releaseNotesContext(
   }
   const tag = `${line.tagPrefix}${version}`;
   if (ref === "HEAD" && resolveRef(cwd, `refs/tags/${tag}`)) ref = tag;
-  const mode = workspaceReleaseNotes(cwd, line.track);
+  const mode = workspaceReleaseNotes(cwd, line.track, { tag });
   return success({
     version,
     tag,
@@ -1101,7 +1101,7 @@ export function releaseNotesDecision(
     package?: string | null;
   },
 ): ReleaseNotesDecision {
-  const setting = workspaceReleaseNotes(cwd, plan.track);
+  const setting = workspaceReleaseNotes(cwd, plan.track, { tag: plan.tag });
   const where =
     setting.from === "track" ? `release track ${plan.track}` : `workspace ${setting.workspace}`;
   if (setting.mode === "off")

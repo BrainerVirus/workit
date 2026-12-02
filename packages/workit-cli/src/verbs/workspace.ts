@@ -46,11 +46,11 @@
 // - The release-notes gate (#1030): an `add`, `set` or `rm` that lowers
 //   releaseNotes from review, for the workspace or a release track, or for an
 //   entry that inherits it, or that changes what maps tags and branches to
-//   lines (tag prefix, a track's namespace or branches, tracks or packages
-//   added or removed) where any line is review (releaseNotesLowered), is the
-//   user's like a grant raise: refused in an agent or headless shell, a y/N
-//   at their terminal. Raising or keeping it is free. The seal covers it all
-//   from seal version 2.
+//   lines (tag prefix, defaultProfile, a track's namespace or branches,
+//   tracks or packages added or removed) where any line is review
+//   (releaseNotesLowered), is the user's like a grant raise: refused in an
+//   agent or headless shell, a y/N at their terminal. Raising or keeping it
+//   is free. The seal covers it all from seal version 2.
 import { copyFileSync, existsSync } from "node:fs";
 import path from "node:path";
 import {

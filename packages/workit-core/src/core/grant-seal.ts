@@ -76,6 +76,7 @@ const RELEASE_KEYS = [
   "releaseTagPrefix",
   "branchPolicy",
   "profiles",
+  "defaultProfile",
   "releaseTracks",
   "releasePackages",
 ] as const;
@@ -92,7 +93,7 @@ export const IDENTITY_KEYS = ["provider", "account", "tokenFile", "host"] as con
  * The authority fields of every entry, in entry order: name, glob, remotes, externalRepos, additiveRiskPaths,
  * the forge identity (vcs.provider, account, tokenFile, host), autonomy, legacy autoApprove, defaultEndpoint,
  * verification, youtrack.writes and youtrack.autoHosts; from version 2, releaseNotes and what
- * maps release tags and branches to lines (releaseLineMapping: tag prefixes, each release
+ * maps release tags and branches to lines (releaseLineMapping: tag prefixes and defaultProfile, each release
  * track's releaseNotes, tag namespace and branches, each release package's namespace). Roles, branch policy, checks and the rest stay outside, so changing
  * them keeps the seal valid.
  */
@@ -177,8 +178,11 @@ const broken = (
   ...(version ? { version } : {}),
 });
 
-/** Projected keys the entry schema does not accept as projected (a partial track or policy). */
-const PARTIAL_KEYS = ["releaseTracks", "branchPolicy", "profiles"] as const;
+/**
+ * Projected keys the entry schema does not accept as projected (a partial
+ * track or policy, a defaultProfile naming a partial profile).
+ */
+const PARTIAL_KEYS = ["releaseTracks", "branchPolicy", "profiles", "defaultProfile"] as const;
 
 /**
  * The sealed entries of a projection: validated as entries with their

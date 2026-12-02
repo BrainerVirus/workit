@@ -1519,6 +1519,7 @@ const SCOPE_FIELDS = new Set([
   "releaseTagPrefix",
   "branchPolicy",
   "profiles",
+  "defaultProfile",
   "releaseTracks",
   "releasePackages",
 ]);

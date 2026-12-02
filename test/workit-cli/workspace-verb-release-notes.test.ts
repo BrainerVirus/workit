@@ -348,3 +348,25 @@ test("Given an enclosing review workspace, When an agent adds a nested entry who
   );
   expect(plain.code).toBe(0);
 });
+
+test("Given profiles with different tag prefixes, When an agent switches defaultProfile, Then it is refused where a line is review and written (resealed) where none is", async () => {
+  const profiles = {
+    a: { branchPolicy: { preset: "github-flow", releaseTagPrefix: "v" } },
+    b: { branchPolicy: { preset: "github-flow", releaseTagPrefix: "nun/v" } },
+  };
+  seed([WORK(), { ...LINES({ nun: NS("nun/", "review") }), profiles, defaultProfile: "a" }]);
+  expect(checkSeal(configHome.configDir)).toEqual({ state: "valid", version: 2 });
+  const [before, seal] = [readFileSync(file(), "utf8"), readFileSync(sealFile(), "utf8")];
+  const refused = await run(["set", "app", "defaultProfile=b"], { CLAUDECODE: "1" }, headless);
+  expect(refused.code).not.toBe(0);
+  expect(refused.json().error).toContain("app release lines");
+  expect(readFileSync(file(), "utf8")).toBe(before);
+  expect(readFileSync(sealFile(), "utf8")).toBe(seal);
+  // With no review line the switch is the agent's, and the seal follows.
+  seed([WORK(), { ...LINES({ nun: NS("nun/", "auto") }), profiles, defaultProfile: "a" }]);
+  const free = await run(["set", "app", "defaultProfile=b"], { CLAUDECODE: "1" }, headless);
+  expect(free.code).toBe(0);
+  expect(byName("app").defaultProfile).toBe("b");
+  expect(free.json().data.seal).toBe("resealed");
+  expect(checkSeal(configHome.configDir)).toEqual({ state: "valid", version: 2 });
+});
