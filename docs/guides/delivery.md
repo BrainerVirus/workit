@@ -726,13 +726,50 @@ workit verify-delivery [push|pr|merge|release] [--expect pushed|pr|merged|releas
   head` (exit 0: nothing registered within the grace window, so nothing can
   fail). Before it reports a fresh head ready it expects the checks the base
   branch ran; any that never registered are listed on the `pass` line.
+- An empty check set (0 failing, 0 pending, 0 passing) is never green where
+  CI runs on the PR. With no check on the head, `pr status` (and `ci wait`,
+  `pr merge`, `stack land`, `fanout status`) asks the forge whether CI runs
+  on it; workflow files are never read. On GitHub, for 120 seconds after the
+  PR's last update (`updatedAt`, which a push moves) the answer is unknown
+  and nothing more is asked. After that, a GitHub Actions run for the head
+  commit means CI runs. With none, the base branch tip decides: only
+  external statuses there (no Actions run behind them) mean an external CI
+  still to report on this PR; no check there means no CI is configured; and
+  Actions checks there mean the workflows' triggers or filters skipped this
+  PR. A runs list, base tip or `updatedAt` that cannot be read is unknown;
+  a 404 from the runs API (Actions never used) counts as no run. On GitLab,
+  `.gitlab-ci.yml` in the head or base tree counts (its `rules:` are not
+  read); with neither, checks on the base tip mean an external CI, and a
+  commit missing from the checkout is fetched by id first. Where CI runs,
+  or when it is unknown, checks are `pending` with the blocker
+  `checks_not_registered` (`next: WAITING_CI`, babysit `wait`), and `ci wait`
+  keeps waiting to its `--timeout`, then exits 4 naming the empty set and
+  the reason. When nothing runs, checks read `none` with the reason
+  (`checks none … (GitHub Actions started no run on this head …)`, or
+  `(no CI configured: …)`) and keep the `CI none` path above. `--json`
+  carries it as `checks.ciConfigured` (true, false, or null when unknown)
+  and `checks.ciReason`; `fanout status` shows a slice still waiting as
+  pending. The rule's accepted costs on GitHub: Actions that take more than
+  120 seconds to start any run read `none` (required checks still gate
+  through `missingRequired`); a PR that deletes or narrows CI, or a
+  `[skip ci]` head, reads `none` after the settle window; a retarget with no
+  push reads `none`; a base tip with both Actions and slower external checks
+  reads `none` after 120 seconds; an external-only CI that never reports on
+  this PR waits to the bound; and a local clock more than 120 seconds off
+  shortens the settle window for a one-shot `pr status` or `pr merge`.
 - `ci wait --branch <b>` (or `--ref <b>`) on a branch with no PR waits on the
   push runs of the branch's remote tip, as `release tag` reads them: exit 0
   green, 1 red (with the `ci rerun --ref` fix), 4 still pending, with a
   `Retry as:` call. `--head <sha>` waits until CI reports that commit. A
   required check not reported yet is waited for within the 2-minute grace;
   one that never reports on a push (a pull-request-only check) is listed on
-  the `pass` line.
+  the `pass` line. A tip with no check at all after the grace still waits
+  when GitHub shows an Actions run for the tip commit (or, on GitLab,
+  `.gitlab-ci.yml` exists at the tip), and exits 4 with
+  `checks_not_registered` at the timeout, naming the run. When the runs
+  cannot be read (or the GitLab tip cannot be read or fetched), the wait
+  says whether CI runs is unknown and also exits 4. Only a tip with no run
+  (no pipeline file on GitLab) ends `CI none`.
 - Piping `ci wait`, `check`, `pr merge`, `release …` or `verify-delivery` into
   `tail` or `head` hides the exit code (the pipeline's status is the filter's),
   so the shell hook on every host denies it with the unpiped call. Their

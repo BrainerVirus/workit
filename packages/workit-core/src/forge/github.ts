@@ -28,7 +28,7 @@ import {
 /** Page cap for review threads and check contexts (100 per page). */
 export const GITHUB_MAX_PAGES = 10;
 
-const PR_FIELDS = `number url state isDraft isInMergeQueue mergeable mergeStateStatus baseRefName baseRefOid baseRef { target { oid } } headRefName headRefOid reviewDecision`;
+const PR_FIELDS = `number url state isDraft isInMergeQueue mergeable mergeStateStatus baseRefName baseRefOid baseRef { target { oid } } headRefName headRefOid reviewDecision updatedAt`;
 
 const THREADS = `reviewThreads(first: 100, after: $threads) { pageInfo { hasNextPage endCursor } nodes { id isResolved isOutdated path line comments(first: 1) { nodes { author { login __typename } body url } } } }`;
 
@@ -117,6 +117,7 @@ type GqlPr = {
   headRefName: string;
   headRefOid: string;
   reviewDecision: string | null;
+  updatedAt?: string | null;
   reviewThreads: Page<GqlThread>;
   commits: {
     nodes: Array<{
@@ -492,6 +493,7 @@ export function createGitHubForge(options: {
         requiredContexts: open ? requiredContexts(pr.baseRefName) : null,
         threads: threads.filter((node) => !node.isResolved).map(threadFrom),
         truncated: threadPage.hasNextPage || contextPage.hasNextPage,
+        updatedAt: pr.updatedAt ?? null,
       };
       return success(status);
     },

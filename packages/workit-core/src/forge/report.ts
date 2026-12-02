@@ -12,6 +12,7 @@ import {
   laneMergeBase,
   localCheckRows,
 } from "../core/policy/check-evidence";
+import { NO_CHECKS_GRACE_MS, ciPresence, type CiPresence, type CiSource } from "./ci-presence";
 import type { ResolvedForge } from "./resolve";
 import { rerunCounts, recordReruns, withRerunLock, type RerunRow } from "./reruns";
 import {
@@ -112,6 +113,16 @@ export type PrStatusDoc = {
     passing: number;
     /** Required contexts that have not reported on this head; null when unknown. */
     missingRequired: string[] | null;
+    /**
+     * CI runs on this PR (#1003): true when a check is registered or the
+     * forge shows CI for the head (GitHub: an Actions run, or an external CI
+     * on the base tip; GitLab: .gitlab-ci.yml); false only when, past the
+     * settle window, none does, so `state` is "none"; null unknown. With none
+     * registered and not false, `state` is "pending".
+     */
+    ciConfigured: boolean | null;
+    /** Why `ciConfigured` reads as it does, when it was read (`1 Actions run on this head (CI: queued)`). */
+    ciReason: string | null;
   };
   /** The configured checks this head's review lane needs and their fresh evidence (#509). */
   evidence: CheckEvidenceDoc;
@@ -160,6 +171,34 @@ export function checksState(
   return checks.length > 0 ? "passing" : "none";
 }
 
+/**
+ * The gating checks' state for a PR head, with the empty set resolved (#1003):
+ * no check on the head reads "none" only when no CI runs on this PR; where it
+ * runs, or when that is unknown, it is "pending" (checks still to register).
+ * Read afresh on every call (on GitHub the answer moves with time and runs),
+ * unless `known` carries the answer already read for this same `status`.
+ */
+export function headChecksState(
+  cwd: string,
+  source: CiSource,
+  status: ForgePrStatus,
+  now: number = Date.now(),
+  known?: CiPresence,
+): { state: ChecksState; ci: CiPresence | null } {
+  const state = checksState(gatingChecks(status).checks, missingRequired(status));
+  if (state !== "none" || status.checks.length > 0) return { state, ci: null };
+  const ci =
+    known ??
+    ciPresence(cwd, source, {
+      head: status.head.sha,
+      baseSha: status.baseSha,
+      base: status.base,
+      updatedAt: status.updatedAt,
+      now,
+    });
+  return { state: ci.configured === false ? "none" : "pending", ci };
+}
+
 // GitLab detailed_merge_status values that mean "mergeable now".
 const GITLAB_MERGEABLE = new Set(["mergeable"]);
 // GitHub mergeStateStatus values that allow a merge (UNSTABLE: only
@@ -180,6 +219,8 @@ export type NextInput = {
   checks: ChecksState;
   /** Branch protection names the gating checks (else every check gates). */
   checksRequired?: boolean;
+  /** False when CI runs here but no check has registered on the head yet (#1003). */
+  checksRegistered?: boolean;
 };
 
 /** The ordered merge blockers; the first one is `next`. */
@@ -202,7 +243,10 @@ export function blockersOf(input: NextInput): Array<{ next: NextAction; reason: 
     ms === "ci_still_running" ||
     (ms === "ci_must_pass" && input.checks !== "passing")
   )
-    out.push({ next: "WAITING_CI", reason: "checks_pending" });
+    out.push({
+      next: "WAITING_CI",
+      reason: input.checksRegistered === false ? "checks_not_registered" : "checks_pending",
+    });
   if (input.reviewDecision === "changes_requested" || ms === "requested_changes")
     out.push({ next: "ADDRESS_REVIEW", reason: "changes_requested" });
   else if (input.reviewDecision === "review_required" || ms === "not_approved")
@@ -363,6 +407,13 @@ export function buildStatusDoc(
     behind: boolean;
     behindTimeoutMs?: number;
     identity?: PrStatusDoc["identity"];
+    /** The clock an empty check set's settle window is measured on (default: the wall clock). */
+    now?: number;
+    /**
+     * The CI presence already read for this same `status` (ci wait's last
+     * poll), so the final document does not ask again past the deadline.
+     */
+    ci?: CiPresence;
   },
 ): ForgeResult<PrStatusDoc> {
   const { forge } = resolved;
@@ -404,7 +455,7 @@ export function buildStatusDoc(
     if (!counted.ok) return counted;
     behindBase = counted.data;
   }
-  const state = checksState(gating.checks, missing);
+  const { state, ci } = headChecksState(cwd, resolved, status, options.now, options.ci);
   const blockers = blockersOf({
     forge: forge.kind,
     state: status.state,
@@ -418,6 +469,7 @@ export function buildStatusDoc(
     threads: status.threads.length,
     checks: state,
     checksRequired: gating.protected,
+    checksRegistered: status.checks.length > 0 || (missing?.length ?? 0) > 0,
   });
   return success({
     forge: forge.kind,
@@ -448,6 +500,8 @@ export function buildStatusDoc(
         .map((check) => check.name),
       passing: status.checks.filter((check) => check.state === "passing").length,
       missingRequired: missing,
+      ciConfigured: ci ? ci.configured : true,
+      ciReason: ci?.why ?? null,
     },
     evidence: evidenceFor(cwd, status),
     reviews: { decision: status.reviewDecision, unresolvedThreads: status.threads },
@@ -540,17 +594,24 @@ export type WaitState = "ready" | "waiting" | "failed" | "blocked";
 
 export type WaitVerdict = { state: WaitState; reason: string; unblock?: string };
 
-/**
- * Checks never appeared: after this grace a PR with no missing required check
- * reads "none" (no CI configured). A forge is slow to register the runs of a
- * freshly pushed head, so the grace is generous (#510).
- */
-export const NO_CHECKS_GRACE_MS = 120_000;
+export { NO_CHECKS_GRACE_MS };
+
+/** No check of any kind on the head, and no required one missing: the empty set. */
+export function noneRegistered(doc: PrStatusDoc): boolean {
+  const { checks } = doc;
+  return (
+    checks.failing.length === 0 &&
+    checks.pending.length === 0 &&
+    checks.passing === 0 &&
+    (checks.missingRequired?.length ?? 0) === 0
+  );
+}
 
 /**
  * CI verdict for the PR head. Only gating checks count; a closed or merged
- * PR is never "ready". No checks at all is ready only after the grace and
- * only when the forge says nothing is required.
+ * PR is never "ready". No checks at all is ready only in a repository with
+ * no CI (`checks.state` "none"), after the grace, and only when the forge
+ * says nothing is required; where CI runs, an empty set waits (#1003).
  */
 export function waitVerdict(
   doc: PrStatusDoc,
@@ -584,6 +645,10 @@ export function waitVerdict(
       reason: "conflicts",
       unblock: `rebase onto ${doc.base} and push; CI does not run on a conflicting PR`,
     };
+  // CI runs here but the head has no check at all yet: keep waiting up to the
+  // bound, never green on an empty set (#1003).
+  if (checks === "pending" && noneRegistered(doc))
+    return { state: "waiting", reason: "checks_not_registered" };
   if (checks === "pending") return { state: "waiting", reason: "checks_pending" };
   // Gating checks passed but another check on the head is still queued or
   // running (a non-required workflow): never green while anything runs (#440).

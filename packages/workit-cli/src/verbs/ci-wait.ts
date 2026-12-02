@@ -2,6 +2,7 @@
 // the branch's remote tip (a trunk right after a merge), through the forge's
 // branch checks, the same read `release tag` gates on. `release tag --wait`
 // polls with pollBranchChecks before it tags.
+import { tipCi, type CiPresence } from "@workit-dev/core/src/forge/ci-presence";
 import { NO_CHECKS_GRACE_MS, pollDelay } from "@workit-dev/core/src/forge/report";
 import type { ResolvedForge } from "@workit-dev/core/src/forge/resolve";
 import type { ForgeCheck, ForgeResult, RefChecks } from "@workit-dev/core/src/forge/types";
@@ -12,7 +13,11 @@ import { forgeDeps, forgeFail } from "./forge-common";
 /** Consecutive failed polls tolerated before a branch wait gives up. */
 const MAX_POLL_ERRORS = 3;
 
-type BranchCiState = "passed" | "failed" | "pending" | "no_checks" | "moved";
+/**
+ * `unregistered`: no check on the tip after the grace, but push CI runs on
+ * the branch, or whether it does is unknown (#1003).
+ */
+type BranchCiState = "passed" | "failed" | "pending" | "no_checks" | "unregistered" | "moved";
 
 /** The failing checks: failed ones, and required ones the forge skipped. */
 const failingChecks = (checks: RefChecks): ForgeCheck[] =>
@@ -37,7 +42,13 @@ function branchCiState(checks: RefChecks, sha: string | null, awaitMissing = fal
   return checks.checks.some((check) => check.state === "passing") ? "passed" : "no_checks";
 }
 
-export type BranchPoll = { checks: RefChecks; state: BranchCiState; polls: number };
+export type BranchPoll = {
+  checks: RefChecks;
+  state: BranchCiState;
+  polls: number;
+  /** With `unregistered`: CI runs on the tip (true) or that is unknown (null), and why. */
+  ci?: CiPresence;
+};
 
 /**
  * Poll the checks on `branch` while they are pending (or not yet reported,
@@ -55,26 +66,54 @@ export async function pollBranchChecks(
     waitMoved?: boolean;
     /** Wait, within the no-checks grace, for required checks the forge has not reported yet (ci wait --branch). */
     requireAll?: boolean;
+    /**
+     * The checkout CI presence is read against (ci wait --branch): past the
+     * grace, an empty set where CI runs on the tip, or where that is unknown,
+     * keeps waiting (#1003). Unset (release tag --wait): an empty set is none.
+     */
+    cwd?: string;
     onPoll?: (poll: BranchPoll) => void;
   },
 ): Promise<ForgeResult<BranchPoll>> {
   let polls = 0;
   let errors = 0;
   let last: BranchPoll | null = null;
+  const tipPresence = (checks: RefChecks, cwd: string): CiPresence => {
+    const rev = checks.sha ?? options.sha;
+    if (!rev)
+      return {
+        configured: null,
+        why: `whether CI runs on ${branch} is unknown (the forge reported no tip)`,
+      };
+    return tipCi(cwd, resolved, rev, [resolved.remote, resolved.baseRemote]);
+  };
   for (;;) {
     const read = resolved.forge.branchChecks(branch);
     polls += 1;
     if (read.ok) {
       errors = 0;
       const grace = forgeDeps.now() - options.started < NO_CHECKS_GRACE_MS;
+      let state = branchCiState(read.data, options.sha, options.requireAll === true && grace);
+      let ci: CiPresence | null = null;
+      if (
+        state === "no_checks" &&
+        !grace &&
+        read.data.checks.length === 0 &&
+        options.cwd !== undefined
+      ) {
+        ci = tipPresence(read.data, options.cwd);
+        if (ci.configured !== false) state = "unregistered";
+      }
       last = {
         checks: read.data,
-        state: branchCiState(read.data, options.sha, options.requireAll === true && grace),
+        state,
         polls,
+        ...(state === "unregistered" && ci ? { ci } : {}),
       };
       options.onPoll?.(last);
       const waits =
         last.state === "pending" ||
+        last.state === "unregistered" ||
         (last.state === "no_checks" && grace) ||
         (last.state === "moved" && options.waitMoved === true);
       if (!waits) return { ok: true, data: last };
@@ -116,6 +155,7 @@ export async function waitOnBranch(
     intervalMs,
     waitMoved: true,
     requireAll: true,
+    cwd: io.cwd,
     onPoll: ({ checks }) => {
       const pending = checks.checks.filter((check) => check.state === "pending");
       waiting.label(
@@ -176,6 +216,20 @@ export async function waitOnBranch(
       ),
     );
   const retry = `workit ci wait --branch ${branch}${head ? ` --head ${head}` : ""}`;
+  if (state === "unregistered")
+    return emit(
+      io,
+      fail(
+        "pending",
+        `CI never registered a check on ${branch}${at} after ${seconds(elapsedMs)}: the check set is empty (0 failing, 0 pending, 0 passing), and ${
+          polled.data.ci?.why ?? `whether CI runs on ${branch} is unknown`
+        }, so the empty set is not a pass`,
+        {
+          data: { ...data, state: "in_progress", reason: "checks_not_registered" },
+          unblock: `check the CI triggers for ${branch} (a push that skipped CI needs a new push), then: ${retry}`,
+        },
+      ),
+    );
   return emit(
     io,
     fail(

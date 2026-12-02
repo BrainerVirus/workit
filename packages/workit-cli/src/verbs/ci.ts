@@ -32,6 +32,7 @@ import {
 import { actorFromEnv } from "@workit-dev/core/src/ledger";
 import type { ForgePrStatus, ForgeResult } from "@workit-dev/core/src/forge/types";
 import { apiJson } from "@workit-dev/core/src/forge/exec";
+import type { CiPresence } from "@workit-dev/core/src/forge/ci-presence";
 import type { ResolvedForge } from "@workit-dev/core/src/forge/resolve";
 import { requireGrant } from "@workit-dev/core/src/autonomy";
 import { forgeTarget } from "@workit-dev/core/src/core/remotes";
@@ -282,6 +283,9 @@ async function pollChecks(
   let expectedMissing: string[] = [];
   let headRuns: HeadRun[] | null = null;
   let rollupPending: string[] = [];
+  // The last poll's CI presence for `status` (#1003): the final document
+  // reuses it, since a read past the deadline would come back unknown.
+  let presence: CiPresence | undefined;
   const waiting = progressFor(io).start("Waiting for CI");
   const abort = (...args: [Parameters<typeof forgeFail>[1], Record<string, unknown>?]) => {
     waiting.end("failed");
@@ -295,8 +299,14 @@ async function pollChecks(
       errors = 0;
       status = read.data;
       claim.setHead(status.head.sha);
-      const doc = buildStatusDoc(io.cwd, resolved, status, { logLines: 0, behind: false });
+      const doc = buildStatusDoc(io.cwd, resolved, status, {
+        logLines: 0,
+        behind: false,
+        now: forgeDeps.now(),
+      });
       if (!doc.ok) return abort(doc);
+      const { ciConfigured, ciReason } = doc.data.checks;
+      presence = ciReason === null ? undefined : { configured: ciConfigured, why: ciReason };
       recordPrStatus(io.cwd, doc.data, actor);
       if (status.requiredContexts === null && baseContexts === null) {
         const base = resolved.forge.branchChecks(status.base);
@@ -342,6 +352,8 @@ async function pollChecks(
   // deadline: log tails and the behind-base fetch are clamped (or skipped).
   const left = deadline - forgeDeps.now();
   const built = buildStatusDoc(io.cwd, resolved, status, {
+    now: forgeDeps.now(),
+    ci: presence,
     logLines: verdict.state === "failed" && left > 0 ? 60 : 0,
     behind: left >= 1000,
     behindTimeoutMs: Math.max(1000, Math.min(15_000, left)),
@@ -399,11 +411,24 @@ async function pollChecks(
       io,
       fail("blocked", `CI wait blocked: ${verdict.reason}`, { data, unblock: verdict.unblock }),
     );
+  const retry = `workit ci wait --pr ${doc.number}${head ? ` --head ${head}` : ""}`;
+  if (verdict.reason === "checks_not_registered")
+    return emit(
+      io,
+      fail(
+        "pending",
+        `CI never registered a check on head ${doc.head.sha.slice(0, 12)} after ${seconds(elapsedMs)}: the check set is empty (0 failing, 0 pending, 0 passing) and ${doc.checks.ciReason ?? "CI presence is unknown"}, so the empty set is not a pass`,
+        {
+          data,
+          unblock: `check the CI triggers for ${doc.head.branch} (a push that skipped CI needs a new push), then: ${retry}`,
+        },
+      ),
+    );
   return emit(
     io,
     fail("pending", `CI still ${verdict.reason.replaceAll("_", " ")} after ${seconds(elapsedMs)}`, {
       data,
-      unblock: `Retry as: workit ci wait --pr ${doc.number}${head ? ` --head ${head}` : ""}`,
+      unblock: `Retry as: ${retry}`,
     }),
   );
 }

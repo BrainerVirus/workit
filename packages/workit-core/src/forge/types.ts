@@ -114,6 +114,8 @@ export type ForgePrStatus = {
   threads: ForgeThread[];
   /** True when a list was cut at the page cap (the counts are lower bounds). */
   truncated: boolean;
+  /** When the PR last changed (ISO 8601); GitHub only, absent or null when unknown. */
+  updatedAt?: string | null;
 };
 
 /** The checks on the latest commit of a branch (the merge guard reads the base's). */
