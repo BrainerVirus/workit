@@ -45,6 +45,7 @@ import {
 import { mergeGateForge, prStatusReport } from "@workit-dev/core/src/forge/report";
 import { landedBaseGuard } from "@workit-dev/core/src/forge/merge-gate-merged-base";
 import type { MergeMethod } from "@workit-dev/core/src/forge/types";
+import { presentBase } from "@workit-dev/core/src/git/ops";
 import { currentBranch, GIT_TIMEOUTS, headSha } from "@workit-dev/core/src/git/rev";
 import { configDir } from "@workit-dev/core/src/core/config";
 import {
@@ -884,6 +885,21 @@ async function create(argv: string[], io: Io, internal: CreateInternal = {}): Pr
   if (given !== null) return given;
   const connected = connect(io, branch, { deadline });
   if (!connected.ok) return forgeFail(io, connected);
+  // A configured target this repo does not have (git-flow's develop in a
+  // trunk-only repo) gives way to the trunk, as `workit git branch` does; an
+  // explicit --base or a release track's target is never replaced.
+  let baseNote: string | null = null;
+  if (flags.values.base === undefined && !releaseTrack?.track) {
+    const found = presentBase(io.cwd, base, connected.data.baseRemote);
+    if (!found.ok) return forgeFail(io, found);
+    const present = found.data;
+    if (present.fellBack) {
+      baseNote = `${base} does not exist here (no ${connected.data.baseRemote}/${base}, no local ${base}); targeting the trunk ${present.name} (pass --base <b> for another)`;
+      base = present.name;
+      route = null;
+      io.stderr(`note: ${baseNote}\n`);
+    }
+  }
   let title = flags.values.title ?? "";
   if (fill) {
     const filled = fillFromCommits(io.cwd, connected.data, base);
@@ -1051,6 +1067,7 @@ async function create(argv: string[], io: Io, internal: CreateInternal = {}): Pr
     ...(sharedWarnings.length ? { sharedWarnings } : {}),
     ...(releaseTrack ? { releaseTrack } : {}),
     ...(route ? { flow: route } : {}),
+    ...(baseNote ? { baseNote } : {}),
     ...checkData,
   };
   return emit(io, ok(created), (data: CreateOutcome & { releaseTrack?: ResolvedReleaseTrack }) => [
