@@ -2852,8 +2852,12 @@ function uncarriedRun(
 const shellQuote = (text: string): string =>
   /^[\w./:@%+=,-]+$/u.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`;
 
+/** A tracked path as one safe token: JSON-quoted when it holds a control, format or separator character, a comma or parenthesis. */
+const showPath = (file: string): string =>
+  /[\p{Cc}\p{Cf}\p{Zl}\p{Zp},()]/u.test(file) ? JSON.stringify(file) : file;
+
 const listPaths = (files: readonly string[]): string =>
-  `${files.slice(0, 8).join(", ")}${files.length > 8 ? ` and ${files.length - 8} more` : ""}`;
+  `${files.slice(0, 8).map(showPath).join(", ")}${files.length > 8 ? ` and ${files.length - 8} more` : ""}`;
 
 /**
  * The remedy for checks whose only runs on `head` were on uncommitted changes
@@ -2862,7 +2866,7 @@ const listPaths = (files: readonly string[]): string =>
  * check names or `<name>`.
  */
 export const dirtyRunRemedy = (head: string, names: readonly string[]): string =>
-  `a run on uncommitted changes is never evidence for the head: remove, commit or stash the listed files and rerun ${names
+  `a run on uncommitted changes is never evidence for the head: remove, commit or stash the uncommitted and untracked files and rerun ${names
     .map((name) => `workit check ${name}`)
     .join("; ")}, or ask the lead for a clean worktree of ${head.slice(0, 12)} and run ${names
     .map((name) => `workit check --cwd <dir> ${name}`)

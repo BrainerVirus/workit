@@ -361,7 +361,7 @@ From a check's side:
   (`untracked`). Any uncommitted change to a tracked file refuses it
   (`dirty_worktree`), whether the file is in the branch's diff or not and
   whatever `--base` names. A refusal for a dirty run gives the remedy:
-  remove, commit or stash the listed files and rerun `workit check <name>`,
+  remove, commit or stash the uncommitted and untracked files and rerun `workit check <name>`,
   or ask the lead for a clean worktree of the head and run
   `workit check --cwd <dir> <name>` there. When `head_moved` follows a check run that was not
   stamped (piped, or run inside a script or substitution), the refusal says so

@@ -100,7 +100,7 @@ test("Given an untracked rit/ dir outside the diff and only a dirty run of lint,
   expect(refused.code).toBe(3);
   expect(refused.json().error).toStartWith("check_missing:");
   expect(refused.json().unblock).toContain(
-    `a run on uncommitted changes is never evidence for the head: remove, commit or stash the listed files and rerun workit check lint, or ask the lead for a clean worktree of ${head.slice(0, 12)} and run workit check --cwd <dir> lint there`,
+    `a run on uncommitted changes is never evidence for the head: remove, commit or stash the uncommitted and untracked files and rerun workit check lint, or ask the lead for a clean worktree of ${head.slice(0, 12)} and run workit check --cwd <dir> lint there`,
   );
 
   rmSync(path.join(root, "rit"), { recursive: true });
@@ -181,6 +181,6 @@ test("Given the configured check ran while a file in the diff was edited, When t
   expect(refused.code).toBe(3);
   expect(refused.json().error).toStartWith("check_missing:");
   expect(refused.json().unblock).toContain(
-    "remove, commit or stash the listed files and rerun workit check lint, or ask the lead for a clean worktree of",
+    "remove, commit or stash the uncommitted and untracked files and rerun workit check lint, or ask the lead for a clean worktree of",
   );
 });
