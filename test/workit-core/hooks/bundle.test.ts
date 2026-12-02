@@ -225,7 +225,9 @@ const HOOK_ENTRIES = [
 // the ceiling is core run plus 2 KiB.
 // Rebased onto main after retry-as-faithful (#1020) landed (2026-12-02, Bun 1.4.5): both changes
 // together take core run to 613,239 B. The ceiling is core run plus 2 KiB.
-const BUDGET = 615_287;
+// Rebased onto main after the release-notes gate (#1030) landed (2026-12-02, Bun 1.4.5): core run
+// 615,194 B. The ceiling is core run plus 2 KiB.
+const BUDGET = 617_242;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");
