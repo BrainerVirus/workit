@@ -52,7 +52,7 @@ import {
 import { writeFileAtomic } from "./core/safe-write";
 import {
   checkoutRemotes,
-  remoteMatches,
+  pushTarget,
   type CheckoutRemote,
   type GrantTarget,
   type LazyTarget,
@@ -60,13 +60,26 @@ import {
 import {
   checkoutsAbove,
   loadWorkspacesFrom,
-  readWorkspacesResult,
-  resolveWorkspaceFrom,
+  resolveWorkspaceFrom as resolveFrom,
   resolveWorkspaceFromEntries,
+  workspaceMatches,
+  readWorkspacesResult,
+  remoteClaimOf,
+  remoteMatchOf,
   validateWorkspacesDocument,
+  type RemoteMatchRule,
   type WorkspaceConfig,
 } from "./core/workspaces";
 import { youTrackHostAllowed } from "./core/youtrack-ytrack";
+import { pushRemoteName } from "./git/rev";
+
+/**
+ * The entry `cwd` resolves to: by glob, or by its origin's `remotes` claim
+ * (#1018). Every authority read goes through it, so grants, policies and the
+ * identity check agree on one entry.
+ */
+const resolveWorkspaceFrom = (cwd: string, dir: string, name?: string): WorkspaceConfig | null =>
+  resolveFrom(cwd, dir, name, true);
 
 /**
  * Grants are read only from the user's real config directory, the default
@@ -158,7 +171,7 @@ const fileSource = (dir: string | null = accountDir()): Source => ({
 });
 
 const sealedSource = (entries: WorkspaceConfig[]): Source => ({
-  resolve: (cwd, name) => resolveWorkspaceFromEntries(cwd, entries, name),
+  resolve: (cwd, name) => resolveWorkspaceFromEntries(cwd, entries, name, true),
   entries: () => entries,
 });
 
@@ -840,7 +853,9 @@ function resolveWith(
       "a worktree or submodule never exceeds it",
       true,
     );
-  return capAtRemotes(source, autonomy, cwd, target);
+  // Matched by its origin (#1018): no glob covers cwd, so only what that entry claims gets its grants.
+  const own = real && workspaceMatches(cwd, source.entries()).length === 0 ? real : undefined;
+  return capAtRemotes(source, autonomy, cwd, target, own);
 }
 
 const needsAccount = (autonomy: Autonomy): boolean =>
@@ -910,13 +925,15 @@ function stricter(
  * its grants (#549): grants follow the folder, so a fresh repository whose
  * origin is a stricter workspace's remote would otherwise push there with the
  * folder's grants. Git is asked only when some entry claims remotes; a git
- * error or an unreadable URL caps at nothing.
+ * error or an unreadable URL caps at nothing. `own`: the entry cwd matched by
+ * its origin (#1018), judged by capAtOwnClaim.
  */
 function capAtRemotes(
   source: Source,
   autonomy: Autonomy,
   cwd: string,
   target?: LazyTarget,
+  own?: WorkspaceConfig,
 ): Autonomy {
   const claiming = source.entries().filter((entry) => entry.remotes?.length);
   if (claiming.length === 0) return autonomy;
@@ -933,10 +950,56 @@ function capAtRemotes(
       target === undefined ? "git" : "target",
       "a target that cannot be resolved never raises grants",
     );
+  const listed = Array.isArray(remotes) ? remotes : remotes.remotes;
+  const capped = own ? capAtOwnClaim(source, autonomy, cwd, own, target && listed) : autonomy;
+  return capAtClaims(source, capped, listed, claiming);
+}
+
+/**
+ * A checkout matched by its origin (#1018; origin is agent-writable) gets
+ * `own`'s grants only for a target `own` claims: `judged`, or without one the
+ * push URLs of the remote a push from here uses (pushRemoteName, as grant
+ * show reads it), so a fetch-only `upstream` caps nothing while a pushRemote
+ * or pushDefault elsewhere does. Any other target, or none at all, caps at
+ * the defaults; one that cannot be resolved, at nothing.
+ */
+function capAtOwnClaim(
+  source: Source,
+  autonomy: Autonomy,
+  cwd: string,
+  own: WorkspaceConfig,
+  judged?: CheckoutRemote[],
+): Autonomy {
+  const push = judged ? { remotes: judged } : pushTarget(cwd, pushRemoteName(cwd) ?? "");
+  if (push instanceof Error)
+    return capAt(
+      source,
+      autonomy,
+      push,
+      "push target",
+      "a target that cannot be resolved never raises grants",
+    );
+  const unclaimed = push.remotes.filter((remote) => !remoteClaimOf(own, remote.key));
+  if (unclaimed.length === 0 && push.remotes.length > 0) return autonomy;
+  return stricter(
+    autonomy,
+    autonomyOf(null),
+    `${unclaimed.map((remote) => `remote ${remote.name} ${remote.url}`).join(", ") || "no target"}: not in workspace ${own.name}'s remotes, which matched this checkout by its origin; grants capped at the defaults`,
+    `ask the user to add that repository to workspace ${own.name}'s remotes, in their own terminal: workit workspace set ${own.name} remotes=<patterns>`,
+  );
+}
+
+/** Every entry whose `remotes` claims one of `listed` caps at its grants (#549). */
+function capAtClaims(
+  source: Source,
+  autonomy: Autonomy,
+  listed: CheckoutRemote[],
+  claiming: WorkspaceConfig[],
+): Autonomy {
   let capped = autonomy;
-  for (const remote of Array.isArray(remotes) ? remotes : remotes.remotes)
+  for (const remote of listed)
     for (const entry of claiming) {
-      const pattern = entry.remotes!.find((item) => remoteMatches(item, remote.key));
+      const pattern = remoteClaimOf(entry, remote.key);
       if (pattern)
         capped = capAt(
           source,
@@ -996,7 +1059,7 @@ function claimsIn(
   const claiming = entries.filter((entry) => entry.remotes?.length);
   return target.remotes.flatMap((remote) =>
     claiming.flatMap((entry) => {
-      const pattern = entry.remotes!.find((item) => remoteMatches(item, remote.key));
+      const pattern = remoteClaimOf(entry, remote.key);
       return pattern ? [{ url: remote.url, workspace: entry.name, pattern }] : [];
     }),
   );
@@ -1007,7 +1070,7 @@ const claimsOf = (remotes: CheckoutRemote[], dir: string | null) => {
   const claiming = entriesIn(dir).filter((entry) => entry.remotes?.length);
   return remotes.flatMap((remote) =>
     claiming.flatMap((entry) => {
-      const pattern = entry.remotes!.find((item) => remoteMatches(item, remote.key));
+      const pattern = remoteClaimOf(entry, remote.key);
       return pattern
         ? [{ remote: remote.name, url: remote.url, workspace: entry.name, pattern }]
         : [];
@@ -1025,6 +1088,28 @@ export function remoteClaims(
   return remotes instanceof Error ? remotes : claimsOf(remotes, dir);
 }
 
+/** How cwd's workspace matched it by its origin (#1018), or null for a glob match or none (grant show, doctor). */
+export function matchedByRemote(
+  cwd: string,
+  dir: string | null = shownGrantsDir(),
+): (RemoteMatchRule & { workspace: string }) | null {
+  try {
+    const entry = dir === null ? null : resolveWorkspaceFrom(cwd, dir);
+    // No glob covers cwd, so its origin's claim picked the entry.
+    const rule =
+      entry && workspaceMatches(cwd, entriesIn(dir)).length === 0
+        ? remoteMatchOf(cwd, entry)
+        : null;
+    return rule && entry ? { ...rule, workspace: entry.name } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** `matched by remote <owner/repo> (origin <url>, pattern <p>)`. */
+export const matchedByText = (by: RemoteMatchRule): string =>
+  `matched by remote ${by.repo} (${by.remote} ${by.url}, pattern ${by.pattern})`;
+
 /**
  * What `grant show` and doctor warn about remotes (#549): a remote of this
  * checkout another workspace claims (a warning: grants here are capped at
@@ -1036,6 +1121,7 @@ export function remoteClaims(
 export function remoteFindings(
   cwd: string,
   dir: string | null = accountDir(),
+  options: { matchNote?: boolean } = {},
 ): { warnings: string[]; notes: string[] } {
   let own: WorkspaceConfig | null = null;
   try {
@@ -1043,8 +1129,13 @@ export function remoteFindings(
   } catch {
     return { warnings: [], notes: [] };
   }
+  // Doctor says when no glob covers this checkout and its origin picked the entry (#1018).
+  const by = options.matchNote === false ? null : matchedByRemote(cwd, dir);
+  const matched = by
+    ? [`workspace ${by.workspace} ${matchedByText(by)}: no workspace glob covers this checkout`]
+    : [];
   const unclaimed = own !== null && !own.remotes?.length;
-  if (!unclaimed && !remotesClaimed(dir)) return { warnings: [], notes: [] };
+  if (!unclaimed && !remotesClaimed(dir)) return { warnings: [], notes: matched };
   const remotes = checkoutRemotes(cwd);
   if (remotes instanceof Error && remotesClaimed(dir))
     return { warnings: [`${remotes.message}: grants here are capped at nothing`], notes: [] };
@@ -1054,7 +1145,7 @@ export function remoteFindings(
     (claim) =>
       `remote ${claim.remote} ${claim.url} is claimed by workspace ${claim.workspace} (${claim.pattern}): an action that targets it never exceeds ${claim.workspace}'s grants`,
   );
-  const notes: string[] = [];
+  const notes: string[] = [...matched];
   if (own && unclaimed) {
     // Never suggest a remote another workspace already claims.
     const free = listed.filter((remote) => !others.some((claim) => claim.url === remote.url));
@@ -1531,7 +1622,7 @@ export function identityDenial(
   const name = process.env.WORKIT_WORKSPACE_NAME?.trim() || undefined;
   let sealed: WorkspaceConfig | null;
   try {
-    sealed = resolveWorkspaceFromEntries(cwd, seal.sealed, name);
+    sealed = resolveWorkspaceFromEntries(cwd, seal.sealed, name, true);
   } catch (error) {
     return `identity_unsealed: workspaces.json does not match its seal and the sealed entries do not resolve here (${error instanceof Error ? error.message : String(error)})`;
   }
