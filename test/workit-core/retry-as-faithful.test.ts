@@ -391,6 +391,12 @@ test("Given a cd whose dir is not one certain word, When a hook names the retry,
     // "$@" and "${a[@]}" can expand to no word, so --cwd would take the next one.
     'cd "$@" && workit check test | tail',
     'cd "${a[@]}" && workit check test | tail',
+    'cd "${@:2}" && workit check test | tail',
+    'cd "${a[@]:1}" && workit check test | tail',
+    'cd "${@%x}" && workit check test | tail',
+    'cd "${a[@]/x/y}" && workit check test | tail',
+    'cd "${!p@}" && workit check test | tail',
+    'cd "$(echo r)" && workit check test | tail',
   ]) {
     const got = retryOf(command);
     expect(got, command).toBe(command.replace(" | tail", ""));

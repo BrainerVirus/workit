@@ -131,12 +131,19 @@ export const cwdFreeAssignment = (text: string, value: string): boolean => {
  * variable, or a glob or brace with several matches, could make `--cwd` take
  * other words.
  */
+/** Whether every `$` and backtick in a double-quoted word is a plain `$NAME` or `${NAME}` expansion. */
+const plainQuotedExpansions = (text: string): boolean => {
+  const bare = text.replaceAll(/\\./gu, "").replaceAll(/\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*\})/gu, "");
+  return !bare.includes("$") && !bare.includes("`");
+};
+
 export const certainDir = (text: string, value: string): boolean =>
   value !== "" &&
   !value.startsWith("-") &&
-  // "$@" and "${a[@]}" can expand to no word at all, so --cwd would take the next one.
+  // A double-quoted dir is one word only when its expansions are plain $NAME or ${NAME}:
+  // "$@", "${@:2}", "${a[@]%x}" and the like can expand to no word, so --cwd would take the next one.
   ((/^(?:"(?:[^"\\]|\\.)*"|'[^']*')$/u.test(text) &&
-    !(text.startsWith('"') && /\$(?:@|\{@\}|\{[^}]*\[@\]\})/u.test(text))) ||
+    (text.startsWith("'") || plainQuotedExpansions(text))) ||
     (cwdIndependent(text) &&
       !/[{}]/u.test(text.replaceAll(/'[^']*'|"(?:[^"\\]|\\.)*"|\\./gu, ""))));
 
