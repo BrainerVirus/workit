@@ -14,6 +14,7 @@
 // the CLI takes `--cwd` out wherever it stands before `--`, and the last one is where it runs.
 import path from "node:path";
 import { youTrackWritesMode } from "../autonomy";
+import { retryWord } from "../hooks/cwd-normalize";
 import { segmentsOf, type Segment, type ShellDialect } from "../hooks/shell-words";
 import { isWorkitWord, verbIndex } from "./call";
 import { isReleaseNotesApprove, releaseNotesAskAt } from "./release-notes-ask";
@@ -27,7 +28,11 @@ export type InlineCall =
    * leading `--cwd` the CLI runs in.
    */
   | { plain: true; words: string[]; cwd: string | null }
-  /** The call inside something else: the plain command to run instead, and the verb's words. */
+  /**
+   * The call inside something else: the plain command to run instead, and the
+   * verb's words. When an earlier step writes a file the call reads, `fix` is
+   * two lines: that step first, then the call (#1020).
+   */
   | { plain: false; fix: string; words: string[] };
 
 /** What the host shows and binds for one call. */
@@ -55,6 +60,55 @@ const asked = (words: readonly string[]): boolean =>
 const quote = (word: string, dialect: ShellDialect): string => {
   if (/^[\w@%+=:,./-]+$/u.test(word)) return word;
   return `'${word.replaceAll("'", dialect === "powershell" ? "''" : `'\\''`)}'`;
+};
+
+/**
+ * A word the shell expands (`$F`, `"$D/x.md"`) as a fix spells it (#1020):
+ * double-quoted so it still expands, never a single-quoted literal; a name the
+ * command itself set (`F=…; … $F`) is unset in a call of its own, so its
+ * value is named instead.
+ */
+const spellExpanded = (word: string, dialect: ShellDialect, set: ReadonlySet<string>): string => {
+  const names = [...word.matchAll(/\$\{?(\w+)/gu)].map((match) => match[1] ?? "");
+  const local = names.find((name) => set.has(name));
+  if (local) return `<path of $${local}>`;
+  if (dialect === "posix") return retryWord(word, true) ?? `<value of ${word}>`;
+  return /["`]/u.test(word) ? `<value of ${word}>` : `"${word}"`;
+};
+
+/** The names segments set for later ones: `NAME=…` alone, or after export/declare/local/readonly. */
+const namesSet = (segments: readonly Segment[]): Set<string> => {
+  const names = new Set<string>();
+  for (const { words } of segments) {
+    const at = /^(?:export|declare|typeset|local|readonly)$/u.test(words[0] ?? "") ? 1 : 0;
+    const assigns = words.slice(at).filter((word) => /^[A-Za-z_]\w*=/u.test(word));
+    // `A=1 cmd` sets A for cmd alone; only a segment of assignments sets it for later ones.
+    if (at === 1 || assigns.length === words.length)
+      for (const word of assigns) names.add(word.slice(0, word.indexOf("=")));
+    if (words[0] === "read" || words[0] === "mapfile")
+      for (const word of words.slice(1)) if (/^[A-Za-z_]\w*$/u.test(word)) names.add(word);
+  }
+  return names;
+};
+
+/**
+ * The earlier step that writes a file the call names (a `>` redirect or a
+ * `tee` operand), shortened to show which step it is, or null (#1020).
+ */
+const producerOf = (before: readonly Segment[], words: readonly string[]): string | null => {
+  const named = (target: string) =>
+    words.some((word) => word === target || word.endsWith(`=${target}`));
+  for (const segment of before) {
+    const tee = (segment.words[0] ?? "").split(/[\\/]/u).at(-1) === "tee";
+    const target = [
+      ...segment.redirects,
+      ...(tee ? segment.words.slice(1).filter((word) => !word.startsWith("-")) : []),
+    ].find(named);
+    if (target === undefined) continue;
+    const shown = tee ? segment.words.join(" ") : `${segment.words.join(" ")} > ${target}`;
+    return `${shown.slice(0, 80)}${segment.stdin?.length ? " <<…" : ""}`;
+  }
+  return null;
 };
 
 /** `call` as the CLI's router hands it on: a leading `--json` goes after the verb, before any `--`. */
@@ -190,11 +244,11 @@ const leadingCd = (before: readonly Segment[], command: string): string | null |
 };
 
 /**
- * The `--cwd` a release notes approval's fix names (#1019): where the call
+ * The `--cwd` a fix names (#1019, YouTrack writes #1020): where the call
  * would run, never a relative directory that lands elsewhere from the host's
  * shell; DIR when the shell decides it; null for none (the host's cwd).
  */
-const releaseFixDir = (cwd: string | null, literal: boolean, cd: string | null | undefined) => {
+const fixDir = (cwd: string | null, literal: boolean, cd: string | null | undefined) => {
   if (cwd === null) return cd ?? null;
   if (!literal) return DIR;
   if (path.isAbsolute(cwd) || cd === null) return cwd;
@@ -257,16 +311,20 @@ export const inlineCallIn = (
     // directory, and a relative `--cwd` after it resolves against that dir.
     const last = cwds.at(-1);
     const lastLiteral = last === undefined || literal(last);
-    const cwd = release
-      ? releaseFixDir(verb.cwd, lastLiteral, leadingCd(segments.slice(0, position), command))
-      : verb.cwd !== null && !lastLiteral
-        ? DIR
-        : verb.cwd;
+    // A leading `cd <dir>` is where the call runs, for a YouTrack write's relative --file too.
+    const cwd = fixDir(verb.cwd, lastLiteral, leadingCd(segments.slice(0, position), command));
     const [name = "", ...rest] = call;
-    const quoted = (word: string) => quote(word, dialect);
+    const before = segments.slice(0, position);
+    const set = namesSet(before);
+    const expanding = new Set((segment.expands ?? []).map((index) => words[index]));
+    const quoted = (word: string) =>
+      expanding.has(word) ? spellExpanded(word, dialect, set) : quote(word, dialect);
     const head = cwd === null ? [] : [quoted(name), "--cwd", cwd === DIR ? DIR : quoted(cwd)];
     const tail = (cwd === null ? call : rest).map(quoted);
-    return { plain: false, fix: ["workit", ...head, ...tail].join(" "), words: call };
+    const fix = ["workit", ...head, ...tail].join(" ");
+    // A file an earlier step writes is not there when the call runs alone: that step first.
+    const producer = producerOf(before, words);
+    return { plain: false, fix: producer ? `${producer}\n${fix}` : fix, words: call };
   }
   return null;
 };
@@ -284,5 +342,9 @@ export const inlineAskFor = (words: readonly string[], cwd: string): InlineAsk |
 };
 
 /** The deny reason for an inline-asked call inside something else. */
-export const inlineCallDeny = (fix: string): string =>
-  `Run \`${fix}\` as its own call so the host can ask the user.`;
+export const inlineCallDeny = (fix: string): string => {
+  const [first, call] = fix.split("\n");
+  return call === undefined
+    ? `Run \`${fix}\` as its own call so the host can ask the user.`
+    : `\`${first}\` writes a file the call reads, and the call alone would not find it: run that step as its own call first, then \`${call}\` as its own call so the host can ask the user.`;
+};

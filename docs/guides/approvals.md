@@ -44,7 +44,12 @@ showing that checkout's draft. With several `--cwd`, the last one counts, as
 it does for the CLI. A `cd <dir> && workit release notes approve <v>` call is
 denied and Workit names the plain form `workit release --cwd <dir> notes
 approve <v>` (a relative `--cwd` after the `cd` is resolved against that
-directory).
+directory). A YouTrack write after a `cd` gets the same plain form, `workit
+youtrack --cwd <dir> note …`, so a relative `--file` still resolves in that
+directory. When an earlier step in the command writes the file the call
+reads (`cat > $F <<EOF … EOF; workit youtrack note X-1 --file $F`), Workit
+names that step to run first, then the plain call; a variable the command
+itself set is named as `<path of $F>` for the agent to spell out.
 
 Your yes covers one draft in one checkout: the one the prompt showed. If the
 call then runs in another checkout, even one whose draft has the same text,
