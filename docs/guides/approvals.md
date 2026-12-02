@@ -67,7 +67,7 @@ with `<dir>` for the agent to spell out as a full path.
 If `workit release notes approve` still refuses in a Claude Code or Pi agent
 shell (`approval_refused`: no host prompt asked you), its unblock names the
 plain retry first: the same call as its own command,
-`workit release --cwd <repo> notes approve <v>`, so the host asks you with
+`workit release notes approve --cwd <repo> <v>`, so the host asks you with
 the draft. When the checkout has no draft for that version yet, it says to
 run `workit release notes draft <v>` first. Only if no prompt shows the draft
 does it fall back to asking you to run the call in a terminal outside the

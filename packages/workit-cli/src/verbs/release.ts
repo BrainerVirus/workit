@@ -495,8 +495,8 @@ async function notesVerb(argv: string[], io: Io, deps: GrantDeps): Promise<numbe
   const versionWord = commandWord(version, "<version>");
   const draftCmd = `workit release notes draft ${versionWord}${scope}`;
   const approveCmd = `workit release notes approve ${versionWord}${scope}`;
-  // The in-agent retry: `--cwd` right after the verb, where the host's ask reads it.
-  const retryCmd = `workit release --cwd ${commandWord(io.cwd, "<dir>")} notes approve ${versionWord}${scope}`;
+  // The in-agent retry (#1013): one plain call, the sub-verb before `--cwd`, as the hook names it.
+  const retryCmd = `workit release notes approve --cwd ${commandWord(io.cwd, "<dir>")} ${versionWord}${scope}`;
   // A host prompt that showed the draft in full puts its ticket on this one
   // call (#864: Claude Code, Pi); without one, only the user's own terminal.
   const ticket = action === "approve" ? io.env[INLINE_TICKET_ENV] : undefined;
