@@ -25,6 +25,8 @@ let configHome: ConfigHome;
 let root: string;
 let lead: string;
 let wt: string;
+// The worktree as the confinement names it in a retry: its own path, single-quoted when it has a backslash.
+let retryWt: string;
 const stateBefore = process.env.WORKIT_STATE_DIR;
 const slashed = (text: string): string =>
   process.platform === "win32" ? text.replaceAll("\\", "/") : text;
@@ -93,6 +95,7 @@ beforeAll(async () => {
   wt = (await cli(["fanout", "worktree", "create", "a", "--json"])).path;
   // Commands spell paths with forward slashes, as Git Bash on Windows does (`C:/…`).
   lead = slashed(lead);
+  retryWt = wt.includes("\\") ? `'${wt}'` : wt;
   wt = slashed(wt);
 });
 
@@ -597,7 +600,9 @@ test("Given an implementer running PATH=… workit check --cwd <wt> from the lea
   // Without --cwd it runs in the lead's checkout: denied, the retry is the plain --cwd form.
   const out = implementer("PATH=/bun:$PATH workit check test");
   expect(verdict(out)).toBe("deny");
-  expect(retryLine(out?.permissionDecisionReason)).toBe(`Retry as: ${plain}`);
+  expect(retryLine(out?.permissionDecisionReason)).toBe(
+    `Retry as: PATH=/bun:$PATH workit check --cwd ${retryWt} test`,
+  );
   // --cwd naming another checkout is still judged there.
   expect(verdict(implementer(`PATH=/bun:$PATH workit check --cwd ${lead} test`))).toBe("deny");
   // The cd chain the confinement used to print is accepted too, and never rewritten.
@@ -610,11 +615,11 @@ test("Given an implementer's plain call with pre-verb globals and quoted words, 
   for (const [command, retry] of [
     [
       "PATH=/bun:$PATH workit --session s check test",
-      `PATH=/bun:$PATH workit --session s check --cwd ${wt} test`,
+      `PATH=/bun:$PATH workit --session s check --cwd ${retryWt} test`,
     ],
     [
       `PATH=/b:$PATH A='$lit' B='' workit --json check --cwd ${lead} test`,
-      `PATH=/b:$PATH A='$lit' B='' workit --json check --cwd ${wt} test`,
+      `PATH=/b:$PATH A='$lit' B='' workit --json check --cwd ${retryWt} test`,
     ],
   ] as const) {
     const out = implementer(command);
