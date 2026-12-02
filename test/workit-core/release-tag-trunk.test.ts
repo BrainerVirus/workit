@@ -26,6 +26,34 @@ describe("workflowRunsOnTag", () => {
     expect(workflowRunsOnTag(text, tag)).toBe(runs);
   });
 
+  test.each([
+    ["an unindented block list", "on:\n  push:\n    tags:\n    - 'v*'\njobs: {}\n", true],
+    [
+      "an unindented list after branches",
+      "on:\n  push:\n    branches:\n    - main\n    tags:\n    - v*\n",
+      true,
+    ],
+    ["an anchored list", "on:\n  push:\n    tags: &t\n      - 'v*'\n", true],
+    ["an anchored push", "on:\n  push: &p\n    tags: ['v*']\n", true],
+    ["a multi-line flow list", "on:\n  push:\n    tags: [\n      'v*'\n    ]\n", true],
+    ["a multi-line flow list it misses", "on:\n  push:\n    tags: [\n      'x*',\n    ]\n", false],
+    ["an unindented event list", "on:\n- pull_request\n- push\njobs: {}\n", true],
+    ["a multi-line event list", "on: [\n  pull_request,\n  push\n]\n", true],
+  ] as const)("Given %s, When v1.2.3 is pushed, Then it runs: %p", (_name, text, runs) => {
+    expect(workflowRunsOnTag(text, "v1.2.3")).toBe(runs);
+  });
+
+  test("Given a shape it cannot follow (an alias, an unclosed flow list, a pattern that is no regex), Then the answer is unknown and nothing throws", () => {
+    for (const text of [
+      "on:\n  push:\n    tags: *t\n",
+      "on:\n  push:\n    tags: [\n      'v*'\n",
+      "on:\n  push:\n    tags:\n      - 'v[z-a]'\n",
+      "on:\n  push:\n    tags-ignore: ['[z-a]*']\n",
+      "on: *events\n",
+    ])
+      expect(workflowRunsOnTag(text, "v1.2.3")).toBeNull();
+  });
+
   test("Given a flow-mapping push it does not follow, Then the answer is unknown, never false", () => {
     expect(workflowRunsOnTag("on:\n  push: {tags: ['v*']}\n", "v1.0.0")).toBeNull();
     expect(workflowRunsOnTag("on: {push: {}}\n", "v1.0.0")).toBeNull();

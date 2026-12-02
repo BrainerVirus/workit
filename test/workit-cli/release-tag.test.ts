@@ -40,12 +40,12 @@ afterEach(() => {
   for (const repo of repos.splice(0)) repo.cleanup();
 });
 
-const run = async (argv: string[], cwd: string) => {
+const run = async (argv: string[], cwd: string, env: NodeJS.ProcessEnv = {}) => {
   let stdout = "";
   let stderr = "";
   const io: Partial<Io> = {
     cwd,
-    env: { ...process.env, WORKIT_SESSION_ID: "author-1" },
+    env: { ...process.env, WORKIT_SESSION_ID: "author-1", ...env },
     stdout: (text) => void (stdout += text),
     stderr: (text) => void (stderr += text),
   };
@@ -528,15 +528,13 @@ test.skipIf(process.platform === "win32")(
 );
 
 test.skipIf(process.platform === "win32")(
-  "Given releaseTagPrefix '' set with workspace set and version 8.4.28-1, When workit release tag 8.4.28-1 runs on a trunk with green CI, Then it tags 8.4.28-1",
+  "Given releaseTagPrefix '' and version 8.4.28-1, When workit release tag 8.4.28-1 runs on a trunk with green CI, Then it tags 8.4.28-1",
   async () => {
     const { repo, head } = tagRepo({ release: true }, "8.4.28-1", {
       workflow: "on:\n  push:\n    tags: ['*']\njobs: {}\n",
+      workspace: { releaseTagPrefix: "" },
     });
     forge({ "graphql branch-checks": () => trunkChecks(head, [checkRun("SUCCESS")]) });
-    // #1010: the schema takes the empty prefix, and so does workspace set.
-    const set = await run(["workspace", "set", "w", "releaseTagPrefix=", "--json"], repo.cwd);
-    expect(set.code, set.stdout + set.stderr).toBe(0);
     const done = await run(["release", "tag", "8.4.28-1", "--json"], repo.cwd);
     expect(done.code, done.stdout + done.stderr).toBe(0);
     expect(done.json().data.tagPrefix).toBe("");
@@ -555,6 +553,13 @@ test.skipIf(process.platform === "win32")(
 );
 
 const NO_RUNS = (sha: string) => `GET repos/o/r/actions/runs?head_sha=${sha}&per_page=100`;
+const ACTIVITY = "GET repos/o/r/activity?ref=refs/heads/main&per_page=1";
+/** The trunk's latest push as GitHub's activity feed reports it. */
+const pushed = (after: string, at: number) =>
+  JSON.stringify([
+    { after, timestamp: new Date(at).toISOString(), ref: "refs/heads/main", activity_type: "push" },
+  ]);
+const LATER = 10 * 60_000;
 
 test.skipIf(process.platform === "win32")(
   "Given trunkCi if-present and a settled trunk tip no CI runs on, When workit release tag runs, Then it tags and says the tag's workflow is the gate",
@@ -564,9 +569,10 @@ test.skipIf(process.platform === "win32")(
     });
     forge({
       "graphql branch-checks": () => trunkChecks(head, []),
+      [ACTIVITY]: pushed(head, Date.now()),
       [NO_RUNS(head)]: JSON.stringify({ workflow_runs: [] }),
     });
-    forgeDeps.now = () => Date.now() + 10 * 60_000;
+    forgeDeps.now = () => Date.now() + LATER;
     const done = await run(["release", "tag", "v1.2.3", "--json"], repo.cwd);
     expect(done.code, done.stdout + done.stderr).toBe(0);
     expect(done.json().data.notes.join("\n")).toContain("the tag's own workflow is the gate");
@@ -609,17 +615,80 @@ test.skipIf(process.platform === "win32")(
 );
 
 test.skipIf(process.platform === "win32")(
-  "Given trunkCi if-present and a tip committed seconds ago with no check yet, When workit release tag runs once, Then it is refused: its CI may not have registered",
+  "Given trunkCi if-present and a tip committed long ago but pushed to the trunk seconds ago, When workit release tag runs once, Then it is refused: its CI may not have registered",
   async () => {
     const { repo, head } = tagRepo({ release: true }, "1.2.3", {
       workspace: { trunkCi: "if-present" },
     });
-    forge({ "graphql branch-checks": () => trunkChecks(head, []) });
-    forgeDeps.now = () => Date.now();
+    // The commit is minutes old by the clock; the forge says it reached main 30s ago.
+    const now = Date.now() + LATER;
+    forge({
+      "graphql branch-checks": () => trunkChecks(head, []),
+      [ACTIVITY]: pushed(head, now - 30_000),
+      [NO_RUNS(head)]: JSON.stringify({ workflow_runs: [] }),
+    });
+    forgeDeps.now = () => now;
     const refused = await run(["release", "tag", "v1.2.3", "--json"], repo.cwd);
     expect(refused.code, refused.stdout).toBe(3);
+    expect(refused.json().error).toContain("was pushed to main 30s ago");
     expect(refused.json().error).toContain("an empty check set settles after 120s");
-    expect(repo.git("tag", "-l")).toBe("");
+    expect(remoteHasTag(repo, "v1.2.3")).toBe(false);
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "Given trunkCi if-present and a push time that is not the tip's or cannot be read, When workit release tag runs once, Then it is refused ci_unknown",
+  async () => {
+    for (const activity of [pushed("b".repeat(40), 0), null]) {
+      const { repo, head } = tagRepo({ release: true }, "1.2.3", {
+        workspace: { trunkCi: "if-present" },
+      });
+      forge({
+        "graphql branch-checks": () => trunkChecks(head, []),
+        ...(activity ? { [ACTIVITY]: activity } : {}),
+        [NO_RUNS(head)]: JSON.stringify({ workflow_runs: [] }),
+      });
+      forgeDeps.now = () => Date.now() + LATER;
+      const refused = await run(["release", "tag", "v1.2.3", "--json"], repo.cwd);
+      expect(refused.code, refused.stdout).toBe(3);
+      expect(refused.json().error).toContain("ci_unknown");
+      expect(refused.json().error).toContain(
+        activity ? "the latest push to main the forge reports is not" : "could not be read",
+      );
+      expect(remoteHasTag(repo, "v1.2.3")).toBe(false);
+    }
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "Given trunkCi if-present only on an enclosing workspace, When workit release tag runs in a repo whose own entry leaves it unset, Then the trunk CI gate stays required",
+  async () => {
+    const { repo, head } = tagRepo({ release: true });
+    const root = repo.root.replaceAll("\\", "/");
+    writeFileSync(
+      path.join(configDir, "workspaces.json"),
+      JSON.stringify({
+        workspaces: [
+          { name: "outer", glob: `${path.posix.dirname(root)}/**`, trunkCi: "if-present" },
+          {
+            name: "w",
+            glob: `${root}/**`,
+            autonomy: { release: true },
+            vcs: { provider: "github", account: "octo" },
+          },
+        ],
+      }),
+    );
+    forge({
+      "graphql branch-checks": () => trunkChecks(head, []),
+      [ACTIVITY]: pushed(head, Date.now()),
+      [NO_RUNS(head)]: JSON.stringify({ workflow_runs: [] }),
+    });
+    forgeDeps.now = () => Date.now() + LATER;
+    const refused = await run(["release", "tag", "v1.2.3", "--json"], repo.cwd);
+    expect(refused.code, refused.stdout).toBe(3);
+    expect(refused.json().error).toContain("trunkCi=if-present");
+    expect(remoteHasTag(repo, "v1.2.3")).toBe(false);
   },
 );
 
@@ -668,6 +737,107 @@ test.skipIf(process.platform === "win32")(
         expect(result.code, result.stdout).toBe(3);
         expect(result.json().error).toContain("changelog_missing: no CHANGELOG.md at origin/main");
       }
+    }
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "Given an unrelated workflow with a multi-line flow tags list, When workit release tag runs (dry run and real), Then the workflow read never crashes it",
+  async () => {
+    const ci = "on:\n  push:\n    tags-ignore: [\n      'v*'\n    ]\n  pull_request:\njobs: {}\n";
+    for (const argv of [["--dry-run"], []]) {
+      const { repo, head } = tagRepo({ release: true });
+      repo.git("pull", "-q", "--ff-only", "origin", "main");
+      repo.write(".github/workflows/ci.yml", ci);
+      repo.git("add", "-A");
+      repo.git("commit", "-qm", "ci: a flow list");
+      repo.git("push", "-q", "origin", "main");
+      const tip = repo.git("rev-parse", "HEAD");
+      expect(tip).not.toBe(head);
+      forge({ "graphql branch-checks": () => trunkChecks(tip, [checkRun("SUCCESS")]) });
+      const done = await run(["release", "tag", "v1.2.3", ...argv, "--json"], repo.cwd);
+      expect(done.code, done.stdout + done.stderr).toBe(0);
+    }
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "Given changelogPath names a file the trunk lacks while CHANGELOG.md is there, When workit release tag runs, Then it is refused changelog_missing naming both unless changelog is explicitly off",
+  async () => {
+    for (const mode of [undefined, "update", "off"] as const) {
+      const { repo, head } = tagRepo({ release: true }, "1.2.3", {
+        workspace: { changelogPath: "docs/CHANGELOG.md", ...(mode ? { changelog: mode } : {}) },
+      });
+      forge({ "graphql branch-checks": () => trunkChecks(head, [checkRun("SUCCESS")]) });
+      const result = await run(["release", "tag", "v1.2.3", "--dry-run", "--json"], repo.cwd);
+      if (mode === "off") {
+        expect(result.code, result.stdout + result.stderr).toBe(0);
+        expect(result.json().data.changelog).toBeNull();
+        continue;
+      }
+      expect(result.code, result.stdout).toBe(3);
+      const { error, unblock } = result.json();
+      expect(error).toContain("changelog_missing: the configured changelogPath docs/CHANGELOG.md");
+      expect(error).toContain("while CHANGELOG.md is there");
+      expect(unblock).toContain("changelogPath=CHANGELOG.md");
+    }
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "Given a release tag prefix starting with -, When workit release tag runs, Then it is refused before git sees the tag",
+  async () => {
+    const { repo, head } = tagRepo({ release: true }, "1.2.3", {
+      workspace: { releaseTagPrefix: "-m" },
+    });
+    forge({ "graphql branch-checks": () => trunkChecks(head, [checkRun("SUCCESS")]) });
+    const refused = await run(["release", "tag", "--json", "--", "-m1.2.3"], repo.cwd);
+    expect(refused.code, refused.stdout).toBe(2);
+    expect(refused.json().error).toContain('starts with "-"');
+    expect(repo.git("tag", "-l")).toBe("");
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "Given the empty release tag prefix, When the tag is a commit id or a date, Then it is no release tag",
+  async () => {
+    for (const tag of ["0deadbeef0deadbeef0deadbeef0deadbeef0000", "2026-12-02", "7"]) {
+      const { repo, head } = tagRepo({ release: true }, tag, {
+        workspace: { releaseTagPrefix: "" },
+      });
+      forge({ "graphql branch-checks": () => trunkChecks(head, [checkRun("SUCCESS")]) });
+      const refused = await run(["release", "tag", tag, "--dry-run", "--json"], repo.cwd);
+      expect(refused.code, refused.stdout).toBe(2);
+      expect(refused.json().error).toContain("is not a release tag of this repository");
+      expect(refused.json().error).toContain("dotted numbers");
+    }
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "Given an agent shell, When workspace set lowers a release gate, Then it is refused naming the command for the user; raising one still works",
+  async () => {
+    const { repo } = tagRepo({ release: true });
+    for (const spec of [
+      "trunkCi=if-present",
+      "releaseTagPrefix=",
+      "changelog=off",
+      "changelogPath=docs/CHANGELOG.md",
+      "branchPolicy.releaseTagPrefix=x",
+    ]) {
+      const refused = await run(["workspace", "set", "w", spec, "--json"], repo.cwd, {
+        CLAUDECODE: "1",
+      });
+      expect(refused.code, `${spec}: ${refused.stdout}`).toBe(3);
+      expect(refused.json().error).toContain("grant_raise_refused");
+      expect(refused.json().error).toContain("gates a release");
+      expect(refused.json().unblock).toContain(`workit workspace set w '${spec}'`);
+    }
+    for (const spec of ["trunkCi=required", "changelog=create"]) {
+      const raised = await run(["workspace", "set", "w", spec, "--json"], repo.cwd, {
+        CLAUDECODE: "1",
+      });
+      expect(raised.code, `${spec}: ${raised.stdout}`).toBe(0);
     }
   },
 );
