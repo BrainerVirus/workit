@@ -26,6 +26,7 @@ import {
 } from "@/packages/workit-core/src/core/workspaces";
 import type { Io } from "@/packages/workit-cli/src/output";
 import { runGrant } from "@/packages/workit-cli/src/verbs/grant";
+import { run as runRelease } from "@/packages/workit-cli/src/verbs/release";
 import { useConfigHome, type ConfigHome } from "../shared/grant-home";
 
 let configHome: ConfigHome;
@@ -174,7 +175,7 @@ test("Given two workspaces whose remotes claim the origin, When a clone resolves
     { name: "exact", glob: `${root}/e/**`, remotes: ["github.com/acme/repo"] },
     { name: "other", glob: `${root}/x/**`, remotes: ["other/*"] },
     { name: "owner2", glob: `${root}/o2/**`, remotes: ["https://github.com/acme/*"] },
-    { name: "exact2", glob: `${root}/e2/**`, remotes: ["acme/repo"] },
+    { name: "exact2", glob: `${root}/e2/**`, remotes: ["git@github.com:acme/repo.git"] },
   ];
   const [owner, exact, other, owner2, exact2] = entries;
   const clone = checkout(`${root}/rank`, "https://github.com/acme/repo.git");
@@ -184,7 +185,9 @@ test("Given two workspaces whose remotes claim the origin, When a clone resolves
   expect(resolve([owner, exact, other])).toBe("exact");
   expect(resolve([exact, owner])).toBe("exact");
   // An entry listing both counts as a whole-repository claim.
-  expect(resolve([owner, { ...owner2, remotes: ["acme/*", "acme/repo"] }])).toBe("owner2");
+  expect(resolve([owner, { ...owner2, remotes: ["acme/*", "github.com/acme/repo"] }])).toBe(
+    "owner2",
+  );
   expect(resolve([owner, owner2])).toBeNull();
   expect(resolve([owner, exact, exact2])).toBeNull();
   expect(resolve([owner, exact], "owner")).toBe("owner");
@@ -192,7 +195,7 @@ test("Given two workspaces whose remotes claim the origin, When a clone resolves
   expect(() => resolve(entries, "other")).toThrow("does not match");
 });
 
-test("Given a host-less pattern, When the workspace names vcs.host or provider gitlab, Then it names that host, and three segments keep naming the host first", () => {
+test("Given a host-less owner/* pattern, When the workspace names vcs.host or provider gitlab, Then it names that host, and owner/repo or three segments keep naming the host first", () => {
   const gitlab = checkout(`${root}/gl`, "git@gitlab.com:group/sub/repo.git");
   const own = checkout(`${root}/own`, "https://git.example.com/group/repo.git");
   const resolve = (cwd: string, entry: Record<string, unknown>) =>
@@ -205,9 +208,15 @@ test("Given a host-less pattern, When the workspace names vcs.host or provider g
   expect(resolve(gitlab, { vcs: { provider: "gitlab" }, remotes: ["group/*"] })).toBe("w");
   expect(resolve(own, { vcs: { provider: "gitlab" }, remotes: ["group/*"] })).toBeNull();
   for (const host of ["git.example.com", "https://git.example.com/", "GIT.example.com"])
-    expect(resolve(own, { vcs: { provider: "gitlab", host }, remotes: ["group/repo"] }), host).toBe(
+    expect(resolve(own, { vcs: { provider: "gitlab", host }, remotes: ["group/*"] }), host).toBe(
       "w",
     );
+  // group/repo names host "group", path "repo" (as before #1018), never the forge's group/repo.
+  expect(
+    resolve(own, { vcs: { provider: "gitlab", host: "git.example.com" }, remotes: ["group/repo"] }),
+  ).toBeNull();
+  const single = checkout(`${root}/single`, "git@gitserver:repo.git");
+  expect(resolve(single, { remotes: ["gitserver/repo"] })).toBe("w");
   expect(
     resolve(gitlab, { vcs: { provider: "gitlab", host: "git.example.com" }, remotes: ["group/*"] }),
   ).toBeNull();
@@ -273,7 +282,8 @@ test("Given a checkout matched by its origin, When an action targets a repositor
   git(clone, "config", "branch.main.pushRemote", "mine");
   refused(() => pushTarget(clone, "mine"), "branch.main.pushRemote=mine");
   refused(forgeTarget("github.com", "someone/private"), "forge someone/private");
-  // The whole checkout (no target) holds an unlisted remote too.
+  // Without a target the remote a push from here uses is judged: pushRemote mine.
+  git(clone, "symbolic-ref", "HEAD", "refs/heads/main");
   expect(resolveAutonomy(clone).grants.merge).toBe(false);
   // Targets the workspace lists keep its grants.
   for (const [label, target] of [
@@ -289,6 +299,108 @@ test("Given a checkout matched by its origin, When an action targets a repositor
   expect(
     requireGrant(inside, "merge", { target: forgeTarget("github.com", "someone/private") }).allowed,
   ).toBe(true);
+});
+
+const release = async (cwd: string, argv: string[]) => {
+  let out = "";
+  const io: Io = {
+    json: true,
+    cwd,
+    env: {},
+    stdout: (text) => void (out += text),
+    stderr: (text) => void (out += text),
+  };
+  const code = await runRelease(argv, io);
+  return { code, out };
+};
+
+test("Given a fork matched by its origin with an unlisted upstream, When an action names no target, Then the remote a push uses is judged: full grants and endpoint merged, and an unlisted pushDefault, pushRemote or merge target still caps", async () => {
+  workspaces(
+    work({
+      autonomy: { push: true, pr: true, merge: "verified", release: true },
+      defaultEndpoint: "merged",
+      verification: "self",
+      remotes: ["me/*"],
+    }),
+  );
+  const fork = checkout(`${root}/fork-flow`, "git@github.com:me/repo.git");
+  git(fork, "symbolic-ref", "HEAD", "refs/heads/main");
+  git(
+    fork,
+    "-c",
+    "user.email=a@b.c",
+    "-c",
+    "user.name=a",
+    "commit",
+    "-q",
+    "--allow-empty",
+    "-m",
+    "x",
+  );
+  git(fork, "remote", "add", "upstream", "https://github.com/canonical/repo.git");
+  const autonomy = resolveAutonomy(fork);
+  expect(autonomy.workspace).toBe("work");
+  expect(autonomy.grants.merge).toBe("verified");
+  expect(autonomy.grants.release).toBe(true);
+  // The Stop hook and pr createNext read the endpoint without a target.
+  expect(autonomy.effectiveEndpoint).toBe("merged");
+  expect(requireGrant(fork, "release").allowed).toBe(true);
+  // release tag's first, un-targeted check passes: the dry run stops later (no trunk to fetch), never at the grant.
+  const tag = await release(fork, ["tag", "v1.2.3", "--dry-run"]);
+  expect(tag.out).not.toContain("grant_required");
+  // A merge on the canonical repository is not this workspace's.
+  const upstream = forgeTarget("github.com", "canonical/repo");
+  expect(requireGrant(fork, "merge", { target: upstream }).allowed).toBe(false);
+  // The remote a push uses is the one judged: an unlisted pushDefault or pushRemote caps.
+  git(fork, "remote", "add", "mine", "git@github.com:someone/private.git");
+  for (const key of ["remote.pushDefault", "branch.main.pushRemote", "branch.main.remote"]) {
+    git(fork, "config", key, "mine");
+    const capped = resolveAutonomy(fork);
+    expect(capped.grants.merge, key).toBe(false);
+    expect(capped.grants.release, key).toBe(false);
+    expect(capped.effectiveEndpoint, key).not.toBe("merged");
+    expect(capped.note, key).toContain("remote mine git@github.com:someone/private.git");
+    expect(requireGrant(fork, "release").allowed, key).toBe(false);
+    git(fork, "config", "--unset", key);
+  }
+  expect(resolveAutonomy(fork).grants.merge).toBe("verified");
+});
+
+test("Given a checkout matched by its origin, When an action names an empty target list, Then grants fail closed to the defaults", () => {
+  workspaces(
+    work({
+      autonomy: { push: true, pr: true, merge: "verified", release: true },
+      remotes: ["acme/*"],
+    }),
+  );
+  const clone = checkout(`${root}/empty-target`, "git@github.com:acme/repo.git");
+  expect(resolveAutonomy(clone).grants.merge).toBe("verified");
+  for (const target of [{ remotes: [] }, [] as unknown as LazyTarget]) {
+    const autonomy = resolveAutonomy(clone, target);
+    expect(autonomy.grants.merge).toBe(false);
+    expect(autonomy.grants.release).toBe(false);
+    expect(requireGrant(clone, "merge", { target }).allowed).toBe(false);
+  }
+});
+
+test("Given a strict workspace listing the two-part pattern gitserver/repo, When a checkout in work's glob has origin git@gitserver:repo.git, Then it is capped as on main (host gitserver, path repo)", () => {
+  workspaces(work({ autonomy: { push: true, pr: true, merge: "verified", release: true } }), {
+    name: "strict",
+    glob: `${root}/strict/**`,
+    vcs: { provider: "github", account: "me" },
+    remotes: ["gitserver/repo"],
+  });
+  for (const [index, url] of ["git@gitserver:repo.git", "https://gitserver/repo"].entries()) {
+    const capped = resolveAutonomy(checkout(`${root}/work/gitserver-${index}`, url));
+    expect(capped.workspace, url).toBe("work");
+    expect(capped.grants.merge, url).toBe(false);
+    expect(capped.grants.release, url).toBe(false);
+  }
+  // github.com/gitserver/repo is another repository.
+  const other = resolveAutonomy(
+    checkout(`${root}/work/gh-gitserver`, "git@github.com:gitserver/repo.git"),
+  );
+  expect(other.grants.merge).toBe("verified");
 });
 
 test("Given remotes patterns, When workspaces.json is validated, Then host-less owner/repo and owner/* are accepted and junk is refused", () => {

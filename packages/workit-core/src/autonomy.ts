@@ -52,6 +52,7 @@ import {
 import { writeFileAtomic } from "./core/safe-write";
 import {
   checkoutRemotes,
+  pushTarget,
   type CheckoutRemote,
   type GrantTarget,
   type LazyTarget,
@@ -70,6 +71,7 @@ import {
   type WorkspaceConfig,
 } from "./core/workspaces";
 import { youTrackHostAllowed } from "./core/youtrack-ytrack";
+import { pushRemoteName } from "./git/rev";
 
 /**
  * The entry `cwd` resolves to: by glob, or by its origin's `remotes` claim
@@ -923,9 +925,8 @@ function stricter(
  * its grants (#549): grants follow the folder, so a fresh repository whose
  * origin is a stricter workspace's remote would otherwise push there with the
  * folder's grants. Git is asked only when some entry claims remotes; a git
- * error or an unreadable URL caps at nothing. `own`, the entry cwd matched by
- * its origin (#1018; origin is agent-writable): a URL it does not claim (a
- * pushRemote, pushDefault or forge repository elsewhere) caps at the defaults.
+ * error or an unreadable URL caps at nothing. `own`: the entry cwd matched by
+ * its origin (#1018), judged by capAtOwnClaim.
  */
 function capAtRemotes(
   source: Source,
@@ -949,16 +950,53 @@ function capAtRemotes(
       target === undefined ? "git" : "target",
       "a target that cannot be resolved never raises grants",
     );
-  let capped = autonomy;
   const listed = Array.isArray(remotes) ? remotes : remotes.remotes;
-  const unclaimed = own ? listed.filter((remote) => !remoteClaimOf(own, remote.key)) : [];
-  if (unclaimed.length)
-    capped = stricter(
-      capped,
-      autonomyOf(null),
-      `${unclaimed.map((remote) => `remote ${remote.name} ${remote.url}`).join(", ")}: not in workspace ${own!.name}'s remotes, which matched this checkout by its origin; grants capped at the defaults`,
-      `ask the user to add that repository to workspace ${own!.name}'s remotes, in their own terminal: workit workspace set ${own!.name} remotes=<patterns>`,
+  const capped = own ? capAtOwnClaim(source, autonomy, cwd, own, target && listed) : autonomy;
+  return capAtClaims(source, capped, listed, claiming);
+}
+
+/**
+ * A checkout matched by its origin (#1018; origin is agent-writable) gets
+ * `own`'s grants only for a target `own` claims: `judged`, or without one the
+ * push URLs of the remote a push from here uses (pushRemoteName, as grant
+ * show reads it), so a fetch-only `upstream` caps nothing while a pushRemote
+ * or pushDefault elsewhere does. Any other target, or none at all, caps at
+ * the defaults; one that cannot be resolved, at nothing.
+ */
+function capAtOwnClaim(
+  source: Source,
+  autonomy: Autonomy,
+  cwd: string,
+  own: WorkspaceConfig,
+  judged?: CheckoutRemote[],
+): Autonomy {
+  const push = judged ? { remotes: judged } : pushTarget(cwd, pushRemoteName(cwd) ?? "");
+  if (push instanceof Error)
+    return capAt(
+      source,
+      autonomy,
+      push,
+      "push target",
+      "a target that cannot be resolved never raises grants",
     );
+  const unclaimed = push.remotes.filter((remote) => !remoteClaimOf(own, remote.key));
+  if (unclaimed.length === 0 && push.remotes.length > 0) return autonomy;
+  return stricter(
+    autonomy,
+    autonomyOf(null),
+    `${unclaimed.map((remote) => `remote ${remote.name} ${remote.url}`).join(", ") || "no target"}: not in workspace ${own.name}'s remotes, which matched this checkout by its origin; grants capped at the defaults`,
+    `ask the user to add that repository to workspace ${own.name}'s remotes, in their own terminal: workit workspace set ${own.name} remotes=<patterns>`,
+  );
+}
+
+/** Every entry whose `remotes` claims one of `listed` caps at its grants (#549). */
+function capAtClaims(
+  source: Source,
+  autonomy: Autonomy,
+  listed: CheckoutRemote[],
+  claiming: WorkspaceConfig[],
+): Autonomy {
+  let capped = autonomy;
   for (const remote of listed)
     for (const entry of claiming) {
       const pattern = remoteClaimOf(entry, remote.key);

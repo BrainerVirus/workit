@@ -909,12 +909,13 @@ const selectWorkspaceMatch = <T extends { name: string; glob: string }>(
 };
 
 /**
- * A host-less `remotes` pattern (#1018): exactly `owner/repo` or `owner/*`,
- * the owner without a dot. It names that path on the entry's forge: vcs.host,
- * else gitlab.com for vcs.provider gitlab, else github.com. Three or more
- * segments read as before, the first naming the host (`gitlab/team/*`).
+ * A host-less `remotes` pattern (#1018): exactly `owner/*` (invalid before),
+ * the owner without a dot. It names that owner on the entry's forge:
+ * vcs.host, else gitlab.com for vcs.provider gitlab, else github.com. Every
+ * other pattern reads as before, the first segment naming the host
+ * (`gitserver/repo`, `gitlab/team/*`).
  */
-const HOSTLESS_REMOTE = /^[\w-]+\/(?:[\w.-]+|\*)$/u;
+const HOSTLESS_REMOTE = /^[\w-]+\/\*$/u;
 
 /** `pattern` as core/remotes.ts reads it: a host-less one gains the entry's forge host. */
 const expandRemotePattern = (entry: { vcs?: unknown }, pattern: string): string => {
@@ -926,7 +927,7 @@ const expandRemotePattern = (entry: { vcs?: unknown }, pattern: string): string 
   return `https://${host}/${pattern.trim()}`;
 };
 
-/** Whether `pattern` is a `remotes` entry: a remote URL, a path, or a host-less owner/repo or owner/*. */
+/** Whether `pattern` is a `remotes` entry: a remote URL, a path, or a host-less owner/*. */
 export const isRemotePattern = (pattern: string): boolean =>
   !!remotePattern(expandRemotePattern({}, pattern));
 

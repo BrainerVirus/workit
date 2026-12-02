@@ -493,7 +493,7 @@ const parseRemotes = (raw: string): string[] | null | Error => {
   const bad = patterns.find((item) => typeof item !== "string" || !isRemotePattern(item));
   if (bad !== undefined || patterns.length === 0)
     return Error(
-      `remotes: ${bad === undefined ? "no pattern given" : `${JSON.stringify(bad)} is not a remote URL`} (https://host/owner/repo, git@host:owner/repo, a path, or owner/repo and owner/* on the workspace's forge host)`,
+      `remotes: ${bad === undefined ? "no pattern given" : `${JSON.stringify(bad)} is not a remote URL`} (https://host/owner/repo, git@host:owner/repo, a path, or owner/* on the workspace's forge host)`,
     );
   return patterns as string[];
 };

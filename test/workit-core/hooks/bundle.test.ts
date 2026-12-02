@@ -207,11 +207,12 @@ const HOOK_ENTRIES = [
 // (hooks/stamp-hint.ts) take core run from 590,752 B to 591,297 B (+545 B; Claude Code 584,653 B,
 // Codex 572,977 B, Cursor 572,371 B). The ceiling is core run plus 2 KiB.
 // workspace-origin-match (#1018, 2026-12-02, Bun 1.4.5, on f5daa0fb): a checkout no glob covers
-// resolves by its origin's `remotes` claim (whole repository before owner/*, host-less owner/repo
-// on vcs.host or the provider's forge), and such a match caps every target its entry does not
-// claim at the defaults; core run 592,885 B -> 594,038 B (+1,153 B; Claude Code 587,451 B, Codex
-// 574,147 B, Cursor 573,598 B). The ceiling is core run plus 2 KiB.
-const BUDGET = 596_086;
+// resolves by its origin's `remotes` claim (whole repository before owner/*, host-less owner/* on
+// vcs.host or the provider's forge), and such a match caps every target its entry does not claim
+// at the defaults, judging an untargeted call by the remote a push uses; core run 592,885 B ->
+// 594,318 B (+1,433 B; Claude Code 587,731 B, Codex 574,427 B, Cursor 573,878 B). The ceiling is
+// core run plus 2 KiB.
+const BUDGET = 596_366;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");
