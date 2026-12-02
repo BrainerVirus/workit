@@ -46,10 +46,12 @@ denied and Workit names the plain form `workit release --cwd <dir> notes
 approve <v>` (a relative `--cwd` after the `cd` is resolved against that
 directory). A YouTrack write after a `cd` gets the same plain form, `workit
 youtrack --cwd <dir> note …`, so a relative `--file` still resolves in that
-directory. When an earlier step in the command writes the file the call
-reads (`cat > $F <<EOF … EOF; workit youtrack note X-1 --file $F`), Workit
-names that step to run first, then the plain call; a variable the command
-itself set is named as `<path of $F>` for the agent to spell out.
+directory. The plain form copies each word as you wrote it, a multi-line
+`--markdown` included. When an earlier step in the command writes the file
+the call reads (`cat > $F <<EOF … EOF; workit youtrack note X-1 --file $F`),
+Workit names only that file and asks you to run that step as its own call
+first, then the plain call; a variable the command itself set is named as
+`<path of $F>` for the agent to spell out.
 
 Your yes covers one draft in one checkout: the one the prompt showed. If the
 call then runs in another checkout, even one whose draft has the same text,
