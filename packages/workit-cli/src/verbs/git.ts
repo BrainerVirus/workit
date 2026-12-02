@@ -437,7 +437,9 @@ async function push(
   if (expect !== null && !/^[0-9a-f]{7,64}$/u.test(expect))
     return usage(io, "--expect must be a commit sha (at least 7 hex digits)", PUSH_USAGE);
 
-  const plan = pushPreflight(io.cwd);
+  // A protected branch may take its first push to a remote without it (an
+  // empty repository's main); executePush checks the remote before pushing.
+  const plan = pushPreflight(io.cwd, { initial: true });
   if (!plan.ok) return forgeFail(io, plan);
   // A forge remote: the credential should be the workspace account (S10).
   // Best effort (B1): only a forge that names another account blocks; a slow,
@@ -484,7 +486,7 @@ async function push(
   const envelope = ok({ ...result.data, identity: checked, holdCleared });
   return emit(io, warnings.length ? { ...envelope, warnings } : envelope, (data) => [
     data.pushed
-      ? `pushed ${data.branch} ${short(data.previous)} -> ${short(data.sha)} to ${data.remote}${data.forced ? " (force-with-lease)" : ""}; remote tip verified`
+      ? `pushed ${data.branch} ${short(data.previous)} -> ${short(data.sha)} to ${data.remote}${data.forced ? " (force-with-lease)" : ""}${data.initial ? " (first push of a protected branch)" : ""}; remote tip verified`
       : `nothing to push: ${data.remote}/${data.branch} is already at ${short(data.sha)}`,
     ...(data.upstream ? [`upstream: ${data.remote}/${data.branch}`] : []),
     ...(data.holdCleared ? [`the hold on ${data.branch} ended with this push`] : []),

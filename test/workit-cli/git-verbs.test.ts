@@ -414,7 +414,7 @@ test("git add stages like git stage, and git push -u origin <branch> pushes the 
   expect(repo.remoteTip("feature/a")).toBe(sha);
 });
 
-test("git push: a protected branch is refused before any network call", async () => {
+test("git push: a protected branch the remote already has is refused", async () => {
   const repo = setup();
   repo.write("a.txt", "a\n");
   repo.git("add", "-A");

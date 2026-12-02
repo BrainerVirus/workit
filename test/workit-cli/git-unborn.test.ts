@@ -71,8 +71,28 @@ test("Given git init -b develop and a file, When workit git branch --kind featur
   expect(spawnSync("git", ["rev-parse", "--verify", "-q", "develop"], { cwd }).status).not.toBe(0);
 });
 
-test("Given an unborn protected branch, When workit git commit runs, Then the refusal names workit git branch --kind feature --slug <slug>", async () => {
+test("Given an empty repo on an unborn protected develop, When workit git commit runs, Then develop takes the root commit (#1016)", async () => {
   const cwd = unbornRepo();
+  const committed = await run(["git", "commit", "-m", "chore: scaffold", "--", "README.md"], cwd);
+  expect(committed.code, committed.out).toBe(0);
+  expect(git(cwd, "symbolic-ref", "--short", "HEAD")).toBe("develop");
+  expect(git(cwd, "rev-list", "--count", "HEAD")).toBe("1");
+  // Only the root commit: once develop has history it is protected again.
+  writeFileSync(path.join(cwd, "b.txt"), "b\n");
+  const second = await run(["git", "commit", "-m", "chore: more", "--", "b.txt"], cwd);
+  expect(second.code).not.toBe(0);
+  expect(second.out).toContain("protected_branch");
+  expect(git(cwd, "rev-list", "--count", "HEAD")).toBe("1");
+});
+
+test("Given an unborn protected branch in a repo whose other branch has commits, When workit git commit runs, Then the refusal names workit git branch --kind feature --slug <slug>", async () => {
+  const cwd = unbornRepo();
+  git(cwd, "switch", "-q", "--orphan", "feature/other");
+  writeFileSync(path.join(cwd, "o.txt"), "o\n");
+  git(cwd, "add", "o.txt");
+  git(cwd, "commit", "-q", "-m", "chore: other");
+  git(cwd, "symbolic-ref", "HEAD", "refs/heads/develop");
+  git(cwd, "rm", "-q", "--cached", "o.txt");
   const refused = await run(["git", "commit", "-m", "chore: scaffold", "--", "README.md"], cwd);
   expect(refused.code).not.toBe(0);
   expect(refused.out).toContain("protected_branch");

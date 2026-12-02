@@ -352,6 +352,32 @@ function presentTrunk(cwd: string, remote: string | null): { name: string; ref: 
   return null;
 }
 
+/**
+ * A configured base this clone really has, else the trunk `workit git branch`
+ * falls back to (git-flow's develop in a main-only repo). The base counts as
+ * present when the remote-tracking or local branch exists, or a fetch of it
+ * from `remote` succeeds; `fellBack` is set only when the trunk replaced it.
+ */
+export function presentBase(
+  cwd: string,
+  base: string,
+  remote: string | null,
+): { name: string; fellBack: boolean } {
+  const tracking = remote ? `refs/remotes/${remote}/${base}` : null;
+  const present = () =>
+    (tracking !== null && resolveRef(cwd, tracking) !== null) ||
+    resolveRef(cwd, `refs/heads/${base}`) !== null;
+  if (present()) return { name: base, fellBack: false };
+  if (remote && tracking && validRefName(cwd, base)) {
+    fetchRefs(cwd, remote, [`+refs/heads/${base}:${tracking}`]);
+    if (present()) return { name: base, fellBack: false };
+  }
+  const trunk = presentTrunk(cwd, remote);
+  return trunk && trunk.name !== base
+    ? { name: trunk.name, fellBack: true }
+    : { name: base, fellBack: false };
+}
+
 export function gitBranch(cwd: string, input: BranchInput): ForgeResult<BranchOutcome> {
   if (!headSha(cwd) && currentBranch(cwd) === null)
     return failure("invalid_input", "not inside a git repository with a commit");
@@ -517,6 +543,12 @@ export function gitBranch(cwd: string, input: BranchInput): ForgeResult<BranchOu
     releaseTrack,
     flow: route,
   });
+}
+
+/** Some local branch has a commit (an unborn HEAD in a repository that has history elsewhere). */
+function hasLocalBranches(cwd: string): boolean {
+  const listed = git(cwd, ["for-each-ref", "--count=1", "--format=%(refname)", "refs/heads/"]);
+  return !listed.ok || listed.stdout.trim() !== "";
 }
 
 /** Points the unborn HEAD at `name`: the index and working tree stay as they are. */
@@ -1007,7 +1039,10 @@ export function gitCommit(
       "invalid_input",
       "HEAD is detached; commit on a branch (workit git branch <name>)",
     );
-  if (isProtectedTarget(cwd, branch))
+  // An empty repository (no branch has a commit) has nothing to branch from:
+  // its protected branch takes the root commit, and only that one.
+  const rootOfEmpty = !headSha(cwd) && !hasLocalBranches(cwd);
+  if (isProtectedTarget(cwd, branch) && !rootOfEmpty)
     return failure(
       "blocked",
       `protected_branch: ${branch} is protected by the workspace branch policy; workit never commits to it`,
@@ -1301,18 +1336,29 @@ export type PushPlan = {
   rawUrl: string;
   /** The remote is a local path/file URL: there is no forge account to check. */
   local: boolean;
+  /**
+   * A protected branch's first push: allowed only while the remote lacks the
+   * branch and either has no branch at all or already has every pushed commit
+   * (executePush checks both against the remote before pushing).
+   */
+  initial?: true;
 };
 
 /** Everything `git push` needs that does not touch the network. */
 export function pushPreflight(
   cwd: string,
-  options: { branch?: string | null } = {},
+  options: {
+    branch?: string | null;
+    /** A protected branch may get its first push (plan.initial); only `workit git push` asks. */
+    initial?: boolean;
+  } = {},
 ): ForgeResult<PushPlan> {
   const progress = operationInProgress(cwd);
   if (progress) return inProgressFailure(progress.operation, "push");
   const branch = options.branch ?? currentBranch(cwd);
   if (!branch) return failure("invalid_input", "HEAD is detached; push a branch");
-  if (isProtectedTarget(cwd, branch))
+  const protectedBranch = isProtectedTarget(cwd, branch);
+  if (protectedBranch && !options.initial)
     return failure(
       "blocked",
       `protected_branch: ${branch} is protected by the workspace branch policy; workit git push never pushes to it`,
@@ -1353,7 +1399,55 @@ export function pushPreflight(
     url: redactRemote(raw),
     rawUrl: raw,
     local,
+    ...(protectedBranch ? { initial: true as const } : {}),
   });
+}
+
+/**
+ * Why a protected branch's first push is refused, or null when it may go:
+ * the remote must lack the branch, and either have no branch at all (a new,
+ * empty repository) or already hold the pushed commit on another branch (a
+ * git-flow develop started from the pushed main adds nothing unreviewed).
+ */
+function initialPushRefusal(
+  cwd: string,
+  plan: PushPlan,
+  before: string | null,
+  timeoutMs: number,
+): ForgeResult<never> | null {
+  const protectedFailure = (why: string) =>
+    failure(
+      "blocked",
+      `protected_branch: ${plan.branch} is protected by the workspace branch policy; ${why}`,
+      releaseBranch(cwd, plan.branch)
+        ? `workit git push --release ${plan.branch}  # finishing a release or hotfix; needs the release grant`
+        : "workit git branch <feature/name>  # push a feature branch and open a PR",
+    );
+  if (before !== null)
+    return protectedFailure(
+      `${plan.remote}/${plan.branch} already exists, so workit git push never pushes to it (only its first push to a remote without it)`,
+    );
+  const listed = gitNetwork(cwd, ["ls-remote", "--heads", plan.rawUrl], timeoutMs);
+  if (!listed.ok)
+    return failure(
+      "unavailable",
+      `git ls-remote --heads ${plan.url} failed, so the first push of ${plan.branch} cannot be checked`,
+    );
+  const tips = [
+    ...new Set(
+      listed.stdout
+        .split("\n")
+        .map((line) => line.split(/\s+/u)[0] ?? "")
+        .filter((sha) => SHA.test(sha)),
+    ),
+  ];
+  if (!tips.length) return null;
+  const known = tips.some((tip) => git(cwd, ["merge-base", "--is-ancestor", plan.sha, tip]).ok);
+  return known
+    ? null
+    : protectedFailure(
+        `its first push to ${plan.remote} would land commits no ${plan.remote} branch has, so it is refused (a first push goes to an empty remote, or points at commits ${plan.remote} already has)`,
+      );
 }
 
 /**
@@ -1431,6 +1525,8 @@ export type PushOutcome = {
   previous: string | null;
   pushed: boolean;
   forced: boolean;
+  /** A protected branch's first push to a remote that lacked it. */
+  initial: boolean;
   delivered: true;
   upstream: boolean;
   recorded: { id: string } | { error: string };
@@ -1481,10 +1577,24 @@ export function executePush(
 ): ForgeResult<PushOutcome> {
   const before = remoteRefTip(cwd, plan.rawUrl, `refs/heads/${plan.branch}`);
   if (!before.ok) return failure(before.code, before.error);
+  if (plan.initial) {
+    if (input.forceWithLease)
+      return failure(
+        "blocked",
+        `protected_branch: ${plan.branch} is protected; its first push never forces`,
+        "workit git push  # the first push of a protected branch to a remote without it",
+      );
+    const refused = initialPushRefusal(cwd, plan, before.sha, input.timeoutMs ?? PUSH_TIMEOUT_MS);
+    if (refused) return refused;
+  }
   let forced = false;
   let pushed = false;
   if (before.sha !== plan.sha) {
     const args = ["push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no"];
+    // A first push only creates: an empty lease makes git refuse it if the
+    // branch appeared on the remote since it was checked (never a fast-forward
+    // onto someone else's protected branch, never an overwrite).
+    if (plan.initial) args.push(`--force-with-lease=refs/heads/${plan.branch}:`);
     if (input.forceWithLease) {
       const explicit = input.expect !== undefined && input.expect !== null;
       let expectSha = input.expect ?? null;
@@ -1602,6 +1712,7 @@ export function executePush(
     previous: before.sha,
     pushed,
     forced,
+    ...(plan.initial ? { initial: true } : {}),
     ...(input.identity ? { identity: input.identity } : {}),
   });
   return success({
@@ -1612,6 +1723,7 @@ export function executePush(
     previous: before.sha,
     pushed,
     forced,
+    initial: plan.initial === true,
     delivered: true,
     upstream,
     recorded: row.ok ? { id: String(row.value.id) } : { error: row.error },
