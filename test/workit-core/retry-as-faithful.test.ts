@@ -150,16 +150,15 @@ test("Given a --cwd or cd that names a shell variable or ~, When a hook names th
   expect(call).toMatchObject({ plain: false, fix: 'workit youtrack note X-1 --file "$NOTE"' });
 });
 
-test("Given a cd before an env-prefixed workit call, When the cwd rewrite runs, Then the assignment stays in front, unless its value reads the cwd", () => {
-  expect(cwdRewrite("cd /r && PATH=/bun:$PATH workit check --cwd /r test")).toBe(
+test("Given a cd before an env-prefixed exit-code call, When exit-pipe names the retry, Then the cd becomes --cwd, unless an assignment's value reads the cwd", () => {
+  expect(retryOf("cd /r && PATH=/bun:$PATH workit check test | tail")).toBe(
     "PATH=/bun:$PATH workit check --cwd /r test",
   );
-  expect(cwdRewrite("cd /r && CI=1 workit git status")).toBe("CI=1 workit git --cwd /r status");
-  expect(cwdRewrite("cd /r && CFG=./x.json workit git status")).toBeNull();
-  expect(cwdRewrite("cd /r && D=$PWD workit git status")).toBeNull();
-  expect(retryOf("cd /r && CFG=x.json workit check test | tail")).toBe(
-    "cd /r && CFG=x.json workit check test",
-  );
+  expect(retryOf("cd /r && CI=1 workit ci wait | tail")).toBe("CI=1 workit ci --cwd /r wait");
+  for (const env of ["CFG=x.json", "CFG=./x", "D=$PWD"])
+    expect(retryOf(`cd /r && ${env} workit check test | tail`), env).toBe(
+      `cd /r && ${env} workit check test`,
+    );
 });
 
 test("Given a cd-wrapped YouTrack write with a relative file, When it is denied, Then the plain call carries the cd dir as --cwd", () => {
@@ -215,6 +214,7 @@ test("Given an implementer running PATH=… workit check --cwd <wt> from the lea
   expect(retryLine(out?.permissionDecisionReason)).toBe(`Retry as: ${plain}`);
   // --cwd naming another checkout is still judged there.
   expect(verdict(implementer(`PATH=/bun:$PATH workit check --cwd ${lead} test`))).toBe("deny");
-  // The cd chain's rewrite is that same plain form.
-  expect(cwdRewrite(`cd ${wt} && ${plain}`)).toBe(plain);
+  // The cd chain the confinement used to print is accepted too, and never rewritten.
+  expect(verdict(implementer(`cd ${wt} && ${plain}`))).toBe("allow");
+  expect(cwdRewrite(`cd ${wt} && ${plain}`)).toBeNull();
 });
