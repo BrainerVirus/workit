@@ -12,7 +12,7 @@ import { apiJson, apiWrite } from "../forge/exec";
 import type { ResolvedForge } from "../forge/resolve";
 import { failure, success, type ForgeResult, type RefChecks } from "../forge/types";
 import { git, gitError, releaseLinesOf } from "../git/ops";
-import { changelogSection } from "../git/release";
+import { changelogSection, releaseNotesDecision, type ReleaseNotesDecision } from "../git/release";
 import {
   fetchRefs,
   parseRemoteUrl,
@@ -591,6 +591,16 @@ export function releaseWorkflowOn(
       : `${at} has no .github/workflows, so a tag push starts no workflow`,
   };
 }
+
+/**
+ * The release-notes decision for the tag (#1030), as `workit git push
+ * --release` and `release finish` read it: under `review` the tag waits for
+ * the user's approval of the current draft. The workspace line's mode, held
+ * at review by the tag string under a review track's namespace (or tied with
+ * a review track that has none), so no line resolution lowers it.
+ */
+export const releaseTagNotes = (cwd: string, plan: ReleaseTagPlan): ReleaseNotesDecision =>
+  releaseNotesDecision(cwd, { ...plan, track: null });
 
 /** The annotated tag on the plan's target (message: the changelog section), recorded. */
 export function createReleaseTag(
