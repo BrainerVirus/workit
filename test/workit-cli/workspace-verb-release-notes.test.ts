@@ -237,3 +237,114 @@ test("Given a matching version-1 seal, When the user runs workspace seal, Then i
   expect(asked).toEqual(["Seal again?"]);
   expect(checkSeal(configHome.configDir)).toEqual({ state: "valid", version: 2 });
 });
+
+// #1030 B1: review is judged per resolved line, not per track name, so
+// remapping which line a tag resolves to is the user's too.
+const NS = (tagNamespace: string, releaseNotes?: string): Entry => ({
+  ...TRACK,
+  tagNamespace,
+  ...(releaseNotes ? { releaseNotes } : {}),
+});
+const LINES = (tracks: Entry): Entry => APP({ releaseNotes: undefined, releaseTracks: tracks });
+
+test.each([
+  [
+    "swapping tagNamespace between a review and an off track",
+    { nun: NS("nun/", "review"), beta: NS("beta/", "off") },
+    ["releaseTracks.nun.tagNamespace=old/", "releaseTracks.beta.tagNamespace=nun/"],
+  ],
+  [
+    "moving the review namespace away and giving it to a release package",
+    { nun: NS("nun/", "review") },
+    ["releaseTracks.nun.tagNamespace=old/", `releasePackages={"nun":{"tagNamespace":"nun/v"}}`],
+  ],
+  [
+    "a whole-object releaseTracks keeping the review track under a new namespace and adding one that owns the old",
+    { nun: NS("nun/", "review") },
+    [`releaseTracks=${JSON.stringify({ nun: NS("old/", "review"), other: NS("nun/") })}`],
+  ],
+  [
+    "swapping the branches of a review and an off track",
+    {
+      nun: NS("nun/", "review"),
+      beta: { productionBranch: "beta", integrationBranch: "next", releaseNotes: "off" },
+    },
+    ["releaseTracks.beta.productionBranch=main", "releaseTracks.nun.productionBranch=zz"],
+  ],
+  ["changing the workspace tag prefix", { nun: NS("nun/", "review") }, ["releaseTagPrefix=nun/v"]],
+])(
+  "Given a review release line, When an agent remaps its tags by %s, Then it is refused and nothing is written",
+  async (_label, tracks, specs) => {
+    seed([WORK(), LINES(tracks)]);
+    const [before, seal] = [readFileSync(file(), "utf8"), readFileSync(sealFile(), "utf8")];
+    for (const [env, deps] of [
+      [{ CLAUDECODE: "1" }, terminal("y")],
+      [{}, headless],
+    ] as const) {
+      const result = await run(["set", "app", ...specs], env, deps);
+      expect(result.code).not.toBe(0);
+      expect(result.json().error).toContain("grant_raise_refused");
+      expect(result.json().error).toContain("app release lines");
+    }
+    expect(readFileSync(file(), "utf8")).toBe(before);
+    expect(readFileSync(sealFile(), "utf8")).toBe(seal);
+  },
+);
+
+test("Given no review line anywhere, When an agent changes a track's tagNamespace or adds a release package, Then it is written and the seal follows", async () => {
+  seed([WORK(), LINES({ nun: NS("nun/", "auto"), beta: NS("beta/", "off") })]);
+  const moved = await run(
+    ["set", "app", "releaseTracks.nun.tagNamespace=old/", `releasePackages={"kit":{}}`],
+    { CLAUDECODE: "1" },
+    headless,
+  );
+  expect(moved.code).toBe(0);
+  expect(byName("app").releaseTracks.nun.tagNamespace).toBe("old/");
+  expect(moved.json().data.seal).toBe("resealed");
+  expect(checkSeal(configHome.configDir)).toEqual({ state: "valid", version: 2 });
+});
+
+test("Given a review release line, When an agent raises another track to review or changes a non-mapping track key, Then it is written", async () => {
+  seed([WORK(), LINES({ nun: NS("nun/", "review"), beta: NS("beta/", "off") })]);
+  const raised = await run(
+    ["set", "app", "releaseTracks.beta.releaseNotes=review"],
+    { CLAUDECODE: "1" },
+    headless,
+  );
+  expect(raised.code).toBe(0);
+  const checks = await run(
+    ["set", "app", `releaseTracks.nun.requiredChecks=["ci"]`],
+    { CLAUDECODE: "1" },
+    headless,
+  );
+  expect(checks.code).toBe(0);
+  expect(byName("app").releaseTracks.nun.requiredChecks).toEqual(["ci"]);
+});
+
+test("Given an enclosing review workspace, When an agent adds a nested entry whose --from parent brings another release tag prefix, Then it is refused", async () => {
+  seed([
+    { ...WORK(), releaseNotes: "review" },
+    {
+      name: "lax",
+      glob: `${root}/lax/**`,
+      vcs: { provider: "github", account: "me" },
+      branchPolicy: { preset: "gitflow", releaseTagPrefix: "rel-" },
+    },
+  ]);
+  const before = readFileSync(file(), "utf8");
+  const result = await run(
+    ["add", "sub", "--glob", `${root}/work/sub/**`, "--from", "lax"],
+    { CLAUDECODE: "1" },
+    headless,
+  );
+  expect(result.code).not.toBe(0);
+  expect(result.json().error).toContain("sub (new) release lines");
+  expect(readFileSync(file(), "utf8")).toBe(before);
+  // Without a release-line key it inherits the review and is free.
+  const plain = await run(
+    ["add", "kit", "--glob", `${root}/work/kit/**`],
+    { CLAUDECODE: "1" },
+    headless,
+  );
+  expect(plain.code).toBe(0);
+});

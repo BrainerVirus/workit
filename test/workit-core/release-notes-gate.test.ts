@@ -23,7 +23,8 @@ import {
   releaseNotesLowered,
   workspaceReleaseNotes,
 } from "@/packages/workit-core/src/core/workspaces";
-import { releaseNotesDecision } from "@/packages/workit-core/src/git/release";
+import { releasePushPreflight } from "@/packages/workit-core/src/git/ops";
+import { releaseNotesDecision, releaseNotesForTag } from "@/packages/workit-core/src/git/release";
 import { sealConfig, useConfigHome, type ConfigHome } from "../shared/grant-home";
 
 let configHome: ConfigHome;
@@ -208,7 +209,7 @@ test("Given a version-1 seal of a config that sets releaseNotes, When the upgrad
   if (status.state !== "no_account")
     expect(status.diff).toEqual([
       '+ gated.releaseNotes: "review" (not sealed before)',
-      '+ gated.releaseTracks: {"stable":{"releaseNotes":"auto"}} (not sealed before)',
+      '+ gated.releaseTracks: {"stable":{"integrationBranch":"develop","productionBranch":"main","releaseNotes":"auto"}} (not sealed before)',
       '+ work.releaseNotes: "off" (not sealed before)',
     ]);
 });
@@ -291,5 +292,192 @@ test("releaseNotesLowered names each entry and track whose review a change drops
   ).toEqual([]);
   expect(
     releaseNotesLowered(named([work, app]), named([work, { ...app, trailers: false }])),
+  ).toEqual([]);
+});
+
+// #1030 B1: review is judged per resolved line. A direct edit that remaps
+// which line a tag resolves to (and no seal) leaves the tag on review.
+const NS = (tagNamespace: string, releaseNotes?: string): Entry => ({
+  productionBranch: "main",
+  integrationBranch: "main",
+  tagNamespace,
+  ...(releaseNotes ? { releaseNotes } : {}),
+});
+const lines = (extra: Entry): Entry =>
+  gated({ releaseNotes: undefined, autonomy: { push: true, pr: true, release: true }, ...extra });
+/** A repository under gated/ with one commit pushed to a bare origin and the tags given. */
+const tagged = (name: string, tags: string[]): string => {
+  const repo = path.join(root, "gated", name);
+  const git = (cwd: string, ...args: string[]) =>
+    spawnSync(
+      "git",
+      [
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "-c",
+        "tag.gpgsign=false",
+        ...args,
+      ],
+      { cwd, encoding: "utf8" },
+    );
+  const bare = path.join(root, `${name}.git`);
+  mkdirSync(repo, { recursive: true });
+  git(root, "init", "-q", "--bare", bare);
+  git(repo, "init", "-q", "-b", "main");
+  writeFileSync(
+    path.join(repo, "CHANGELOG.md"),
+    "# Changelog\n\n## [2.0.0] - 2026-01-01\n\n- thing\n",
+  );
+  git(repo, "add", ".");
+  git(repo, "commit", "-qm", "chore: init");
+  git(repo, "remote", "add", "origin", bare);
+  git(repo, "push", "-q", "origin", "main");
+  for (const tag of tags) git(repo, "tag", "-a", tag, "-m", "r");
+  return repo;
+};
+/** What `workit git push --release <tag>` would publish as notes: the line the tag resolves to and the decision. */
+const pushed = (repo: string, tag: string) => {
+  const plan = releasePushPreflight(repo, [tag]);
+  if (!plan.ok) throw new Error(plan.error);
+  const ref = plan.data.refs.find((item) => item.kind === "tag");
+  if (!ref || ref.kind !== "tag" || !ref.release) throw new Error(`${tag}: no release tag`);
+  const decided = releaseNotesForTag(repo, {
+    name: ref.name,
+    production: ref.production ?? "main",
+    ...ref.release,
+  });
+  return {
+    track: ref.release.track,
+    package: ref.release.package ?? null,
+    mode: decided.mode,
+    publish: decided.publish,
+  };
+};
+
+test.each([
+  [
+    "swapping tagNamespace between a review and an off track",
+    { nun: NS("nun/", "review"), beta: NS("beta/", "off") },
+    { releaseTracks: { nun: NS("old/", "review"), beta: NS("nun/", "off") } },
+    { track: "beta", package: null },
+  ],
+  [
+    "moving the review namespace away and giving it to a release package",
+    { nun: NS("nun/", "review") },
+    {
+      releaseTracks: { nun: NS("old/", "review") },
+      releasePackages: { nun: { tagNamespace: "nun/v" } },
+    },
+    { track: null, package: "nun" },
+  ],
+  [
+    "keeping the review track under a new namespace and adding one that owns the old",
+    { nun: NS("nun/", "review") },
+    { releaseTracks: { nun: NS("old/", "review"), other: NS("nun/") } },
+    { track: "other", package: null },
+  ],
+])(
+  "Given a version-2 seal with a review release line, When workspaces.json is edited by %s, Then nun/v2.0.0 moves line but still reads review",
+  (_label, sealedTracks, edit, resolved) => {
+    const repo = tagged(
+      `remap-${Object.keys(edit).join("-")}-${Object.keys(edit.releaseTracks).join("-")}`,
+      ["nun/v2.0.0"],
+    );
+    write([lines({ releaseTracks: sealedTracks })]);
+    sealConfig(configHome.configDir);
+    expect(pushed(repo, "nun/v2.0.0")).toMatchObject({
+      track: "nun",
+      mode: "review",
+      publish: false,
+    });
+    write([lines(edit)]);
+    expect(checkSeal(configHome.configDir)).toMatchObject({ state: "broken", version: 2 });
+    expect(pushed(repo, "nun/v2.0.0")).toEqual({ ...resolved, mode: "review", publish: false });
+    // The same file, sealed by the user, applies as written.
+    sealConfig(configHome.configDir);
+    const accepted = pushed(repo, "nun/v2.0.0");
+    expect(accepted).toMatchObject(resolved);
+    expect(accepted.mode).not.toBe("review");
+  },
+);
+
+test("Given a version-2 seal of an off track, When a direct edit moves its namespace, Then it applies as written (no review to keep)", () => {
+  tamper(
+    [lines({ releaseTracks: { nun: NS("nun/", "off"), beta: NS("beta/", "auto") } })],
+    [lines({ releaseTracks: { nun: NS("old/", "off"), beta: NS("nun/", "auto") } })],
+  );
+  expect(workspaceReleaseNotes(at("gated"), "beta")).toMatchObject({ mode: "auto", issues: [] });
+});
+
+test("Given WORKIT_WORKSPACE_NAME naming a laxer enclosing entry, When the folder's own entry has review, Then releaseNotes takes the stricter of the two", () => {
+  const work: Entry = { name: "work", glob: `${root}/work/**`, releaseNotes: "off" };
+  const app: Entry = {
+    name: "app",
+    glob: `${root}/work/app/**`,
+    releaseNotes: "review",
+    releaseTracks: { stable: { ...TRACK, releaseNotes: "review" } },
+  };
+  write([work, app]);
+  sealConfig(configHome.configDir);
+  process.env.WORKIT_WORKSPACE_NAME = "work";
+  try {
+    const named = workspaceReleaseNotes(`${root}/work/app`);
+    expect(named).toMatchObject({ mode: "review", workspace: "work" });
+    expect(named.issues.join("\n")).toContain("WORKIT_WORKSPACE_NAME names work");
+    expect(workspaceReleaseNotes(`${root}/work/app`, "stable").mode).toBe("review");
+    expect(decision(`${root}/work/app`)).toMatchObject({ publish: false, mode: "review" });
+    // Naming the folder's own entry, or a stricter one, changes nothing.
+    process.env.WORKIT_WORKSPACE_NAME = "app";
+    expect(workspaceReleaseNotes(`${root}/work/app`)).toMatchObject({ mode: "review", issues: [] });
+    write([
+      { ...work, releaseNotes: "review" },
+      { ...app, releaseNotes: "off", releaseTracks: undefined },
+    ]);
+    sealConfig(configHome.configDir);
+    process.env.WORKIT_WORKSPACE_NAME = "work";
+    expect(workspaceReleaseNotes(`${root}/work/app`)).toMatchObject({ mode: "review", issues: [] });
+  } finally {
+    delete process.env.WORKIT_WORKSPACE_NAME;
+  }
+});
+
+test("releaseNotesLowered lists a release-line remap only where a line is review", () => {
+  const named = (list: Entry[]) => list as { name: string; glob: string }[];
+  const review = lines({ releaseTracks: { nun: NS("nun/", "review"), beta: NS("beta/", "off") } });
+  const remapped = (extra: Entry) => named([{ ...review, ...extra }]);
+  const remap = "gated release lines (a tag or branch may move off a review line)";
+  expect(
+    releaseNotesLowered(
+      named([review]),
+      remapped({ releaseTracks: { nun: NS("old/", "review"), beta: NS("nun/", "off") } }),
+    ),
+  ).toEqual([remap]);
+  expect(releaseNotesLowered(named([review]), remapped({ releasePackages: { kit: {} } }))).toEqual([
+    remap,
+  ]);
+  expect(releaseNotesLowered(named([review]), remapped({ releaseTagPrefix: "" }))).toEqual([remap]);
+  // A key outside the mapping, or raising, is free.
+  expect(
+    releaseNotesLowered(
+      named([review]),
+      remapped({
+        releaseTracks: {
+          nun: { ...NS("nun/", "review"), requiredChecks: ["ci"] },
+          beta: NS("beta/", "review"),
+        },
+      }),
+    ),
+  ).toEqual([]);
+  // With no review line, remapping is free.
+  const lax = lines({ releaseTracks: { nun: NS("nun/", "auto"), beta: NS("beta/", "off") } });
+  expect(
+    releaseNotesLowered(
+      named([lax]),
+      named([{ ...lax, releaseTracks: { nun: NS("beta/", "auto"), beta: NS("nun/", "off") } }]),
+    ),
   ).toEqual([]);
 });

@@ -43,11 +43,14 @@
 //   change waits for `seal`, and until then authority is the stricter of the
 //   file and the last seal. A write to a redirected config file never touches
 //   the seal (grants are read from the account's file only).
-// - The release-notes gate (#1030): a `set` or `rm` that lowers
+// - The release-notes gate (#1030): an `add`, `set` or `rm` that lowers
 //   releaseNotes from review, for the workspace or a release track, or for an
-//   entry that inherits it (releaseNotesLowered), is the user's like a grant
-//   raise: refused in an agent or headless shell, a y/N at their terminal.
-//   Raising or keeping it is free. The seal covers it from seal version 2.
+//   entry that inherits it, or that changes what maps tags and branches to
+//   lines (tag prefix, a track's namespace or branches, tracks or packages
+//   added or removed) where any line is review (releaseNotesLowered), is the
+//   user's like a grant raise: refused in an agent or headless shell, a y/N
+//   at their terminal. Raising or keeping it is free. The seal covers it all
+//   from seal version 2.
 import { copyFileSync, existsSync } from "node:fs";
 import path from "node:path";
 import {
@@ -672,6 +675,13 @@ async function add(argv: string[], io: Io, deps: GrantDeps): Promise<number> {
     ...clampToShadowed(shadowedCeiling(entries)),
     ...(remotes ? { remotes } : {}),
   };
+  const gate = await releaseNotesGate(
+    io,
+    deps,
+    releaseNotesLowered(entries, [...entries, entry]),
+    `workit workspace add ${argv.map((arg) => `'${arg}'`).join(" ")}`,
+  );
+  if (gate !== null) return gate;
   const result = save(current, [...entries, entry], {}, atTerminal(io, deps));
   if (!result.ok) return emit(io, fail("invalid_input", result.error));
   const seal = await settleSeal(io, deps, result.seal);

@@ -1084,9 +1084,11 @@ test("Given a release tag prefix starting with -, When workspace set runs, Then 
 });
 
 // #1010: the release tag settings are ordinary workspace settings: an agent
-// shell sets them, and they stay outside the grant seal.
-test("Given an agent shell with no terminal, When workspace set work gets the release tag settings, Then each is stored and the seal digest does not move", async () => {
-  const digest = () => sealDigest(sealProjection(doc().workspaces));
+// shell sets them. The tag prefix maps tags to release lines, so the
+// version-2 seal holds it (#1030); the grant fields (version 1) never move,
+// and with no review line the write is free.
+test("Given an agent shell with no terminal and no review line, When workspace set work gets the release tag settings, Then each is stored and the grant fields of the seal do not move", async () => {
+  const digest = () => sealDigest(sealProjection(doc().workspaces, 1));
   const before = digest();
   for (const spec of [
     "trunkCi=if-present",

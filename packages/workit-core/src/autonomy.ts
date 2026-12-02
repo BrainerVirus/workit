@@ -1516,7 +1516,11 @@ const SCOPE_FIELDS = new Set([
   "verification",
   "youtrack",
   "releaseNotes",
+  "releaseTagPrefix",
+  "branchPolicy",
+  "profiles",
   "releaseTracks",
+  "releasePackages",
 ]);
 
 /**
@@ -1524,7 +1528,8 @@ const SCOPE_FIELDS = new Set([
  * forge identity) and only lowers grants, endpoint, verification,
  * youtrack.writes and youtrack.autoHosts (youTrackLowers), or keeps them;
  * under a version-2 seal (`version`), it never lowers the release-notes gate
- * (releaseNotesLowered). Anything else (an entry added, removed or moved, a
+ * (releaseNotesLowered: a review mode, or what maps a review line's tags and
+ * branches; with no review line, release-line keys change freely). Anything else (an entry added, removed or moved, a
  * glob, remote or identity change) is not a lowering.
  */
 export function lowersOnly(

@@ -6,8 +6,9 @@
 // themselves. The user's terminal writes it (`workit workspace seal`); a
 // writer reseals only where autonomy.ts sealAfterWrite allows. A missing seal
 // counts as the D4 defaults sealed.
-// Version 2 (#1030) also seals the release-notes gate (releaseNotes and each
-// release track's releaseNotes). A version-1 seal still checks the version-1
+// Version 2 (#1030) also seals the release-notes gate: releaseNotes, each
+// release track's releaseNotes, and what maps tags and branches to lines
+// (tag prefixes, track namespaces and branches, package namespaces). A version-1 seal still checks the version-1
 // fields only, so a config sealed before keeps its grants with no user action;
 // the user's next seal or terminal write seals at version 2.
 // Threat model (D18): a writer who also forges the seal passes it; the
@@ -20,6 +21,7 @@ import { testRunWriteRefusal } from "./account-home";
 import { writeFileAtomic } from "./safe-write";
 import {
   readWorkspacesResult,
+  releaseLineMapping,
   validateWorkspacesDocument,
   type WorkspaceConfig,
 } from "./workspaces";
@@ -64,26 +66,21 @@ const ENTRY_KEYS = [
   "youtrack",
 ] as const;
 
-/** The release-notes gate (#1030), sealed from version 2 on. */
-const RELEASE_KEYS = ["releaseNotes", "releaseTracks"] as const;
+/**
+ * The release-notes gate (#1030), sealed from version 2 on: releaseNotes and
+ * what maps release tags and branches to lines (releaseLineMapping), so a
+ * review line cannot be lowered by remapping its tags either.
+ */
+const RELEASE_KEYS = [
+  "releaseNotes",
+  "releaseTagPrefix",
+  "branchPolicy",
+  "profiles",
+  "releaseTracks",
+  "releasePackages",
+] as const;
 const keysOf = (version: SealVersion): readonly string[] =>
   version >= 2 ? [...ENTRY_KEYS, ...RELEASE_KEYS] : ENTRY_KEYS;
-
-/**
- * Every release track by name with its releaseNotes alone (`{}` when it sets
- * none): which entry's tracks apply decides a track's mode, so a track without
- * releaseNotes counts too. Undefined when the entry has no tracks.
- */
-const trackNotes = (tracks: unknown): Record<string, Record<string, unknown>> | undefined => {
-  if (!tracks || typeof tracks !== "object" || Array.isArray(tracks)) return undefined;
-  const out = Object.fromEntries(
-    Object.entries(tracks as Record<string, unknown>).map(([name, track]) => [
-      name,
-      pick(track, ["releaseNotes"]) ?? {},
-    ]),
-  );
-  return Object.keys(out).length > 0 ? out : undefined;
-};
 
 /**
  * The forge identity of an entry (provider, account, tokenFile, host): a
@@ -94,8 +91,9 @@ export const IDENTITY_KEYS = ["provider", "account", "tokenFile", "host"] as con
 /**
  * The authority fields of every entry, in entry order: name, glob, remotes, externalRepos, additiveRiskPaths,
  * the forge identity (vcs.provider, account, tokenFile, host), autonomy, legacy autoApprove, defaultEndpoint,
- * verification, youtrack.writes and youtrack.autoHosts; from version 2, releaseNotes and every
- * release track's releaseNotes. Roles, branch policy, checks and the rest stay outside, so changing
+ * verification, youtrack.writes and youtrack.autoHosts; from version 2, releaseNotes and what
+ * maps release tags and branches to lines (releaseLineMapping: tag prefixes, each release
+ * track's releaseNotes, tag namespace and branches, each release package's namespace). Roles, branch policy, checks and the rest stay outside, so changing
  * them keeps the seal valid.
  */
 export const sealProjection = (
@@ -112,14 +110,14 @@ export const sealProjection = (
         // A key absent from an entry stays absent here, so a seal taken before
         // autoHosts existed hashes as it did.
         youtrack: pick(all.youtrack, ["writes", "autoHosts"]),
-        ...(version >= 2 ? { releaseTracks: trackNotes(all.releaseTracks) } : {}),
+        ...(version >= 2 ? releaseLineMapping(entry, true) : {}),
       },
       keys,
     )!;
   });
 
 /** JSON with every object's keys sorted, so equal values hash equally. */
-const canonical = (value: unknown): string =>
+export const canonical = (value: unknown): string =>
   JSON.stringify(value, (_key, item: unknown) =>
     item && typeof item === "object" && !Array.isArray(item)
       ? Object.fromEntries(
@@ -179,20 +177,21 @@ const broken = (
   ...(version ? { version } : {}),
 });
 
+/** Projected keys the entry schema does not accept as projected (a partial track or policy). */
+const PARTIAL_KEYS = ["releaseTracks", "branchPolicy", "profiles"] as const;
+
 /**
  * The sealed entries of a projection: validated as entries with their
- * releaseTracks set aside (a projected track holds only releaseNotes, which
- * the track schema does not accept alone), then given them back.
+ * PARTIAL_KEYS set aside, then given them back.
  */
 const sealedEntries = (projection: unknown[], file: string): WorkspaceConfig[] | null => {
-  const tracks = projection.map(
-    (entry) => (entry as { releaseTracks?: unknown } | null)?.releaseTracks,
-  );
+  const partial = projection.map((entry) => pick(entry, PARTIAL_KEYS));
   const validated = validateWorkspacesDocument(
     {
       workspaces: projection.map((entry) => {
         if (!entry || typeof entry !== "object" || Array.isArray(entry)) return entry;
-        const { releaseTracks: _tracks, ...rest } = entry as Record<string, unknown>;
+        const rest = { ...(entry as Record<string, unknown>) };
+        for (const key of PARTIAL_KEYS) delete rest[key];
         return rest;
       }),
     },
@@ -200,7 +199,7 @@ const sealedEntries = (projection: unknown[], file: string): WorkspaceConfig[] |
   );
   if (validated.status !== "valid" || validated.entries.length !== projection.length) return null;
   return validated.entries.map((entry, at) =>
-    tracks[at] === undefined ? entry : ({ ...entry, releaseTracks: tracks[at] } as WorkspaceConfig),
+    partial[at] === undefined ? entry : { ...entry, ...partial[at] },
   );
 };
 
