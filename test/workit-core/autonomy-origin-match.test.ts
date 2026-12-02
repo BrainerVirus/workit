@@ -12,7 +12,12 @@ import {
   requireGrant,
   resolveAutonomy,
 } from "@/packages/workit-core/src/autonomy";
-import { forgeTarget, pushTarget, sshSeam } from "@/packages/workit-core/src/core/remotes";
+import {
+  forgeTarget,
+  pushTarget,
+  sshSeam,
+  type LazyTarget,
+} from "@/packages/workit-core/src/core/remotes";
 import {
   isRemotePattern,
   resolveWorkspaceFromEntries,
@@ -253,11 +258,13 @@ test("Given a checkout matched by its origin, When an action targets a repositor
   const clone = checkout(`${root}/push-elsewhere`, "git@github.com:acme/x.git");
   git(clone, "remote", "add", "mine", "git@github.com:someone/private.git");
   git(clone, "remote", "add", "fork", "git@github.com:acme/fork.git");
-  const refused = (target: Parameters<typeof requireGrant>[2]["target"], label: string) => {
+  const refused = (target: LazyTarget, label: string) => {
     for (const kind of ["merge", "release"] as const) {
       const decision = requireGrant(clone, kind, { target });
       expect(decision.allowed, `${label} ${kind}`).toBe(false);
-      expect(decision.error ?? "", label).toContain("not in workspace work's remotes");
+      expect(decision.allowed ? "" : decision.error, label).toContain(
+        "not in workspace work's remotes",
+      );
     }
   };
   git(clone, "config", "remote.pushDefault", "mine");
