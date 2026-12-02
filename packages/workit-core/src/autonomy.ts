@@ -68,6 +68,7 @@ import {
   type WorkspaceMatch,
   type WorkspaceMatchRule,
 } from "./core/workspaces";
+import { youTrackHostAllowed } from "./core/youtrack-ytrack";
 
 /**
  * The entry `cwd` resolves to: by glob, or by its origin's `remotes` claim
@@ -76,7 +77,6 @@ import {
  */
 const resolveWorkspaceFrom = (cwd: string, dir: string, name?: string): WorkspaceConfig | null =>
   matchWorkspaceFrom(cwd, dir, name)?.entry ?? null;
-import { youTrackHostAllowed } from "./core/youtrack-ytrack";
 
 /**
  * Grants are read only from the user's real config directory, the default
