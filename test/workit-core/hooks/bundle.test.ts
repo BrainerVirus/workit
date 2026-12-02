@@ -206,12 +206,13 @@ const HOOK_ENTRIES = [
 // calling thread (hooks/handle.ts stampKey) and the stamp layout shared with the Codex launcher
 // (hooks/stamp-hint.ts) take core run from 590,752 B to 591,297 B (+545 B; Claude Code 584,653 B,
 // Codex 572,977 B, Cursor 572,371 B). The ceiling is core run plus 2 KiB.
-// retry-as-faithful (#1020, 2026-12-01, Bun 1.4.5, on f5daa0fb): retries that keep leading
-// assignments and a `cd` as --cwd and spell variables to expand (hooks/cwd-normalize.ts retryWord),
-// the confinement judging a plain `workit … --cwd <dir>` there, and YouTrack fixes carrying the cd
-// and naming a producer step take core run from 591,297 B to 596,053 B (+4,756 B; Claude Code
-// 589,464 B, Codex 574,927 B, Cursor 574,378 B). The ceiling is core run plus 2 KiB.
-const BUDGET = 598_101;
+// retry-as-faithful (#1020, 2026-12-02, Bun 1.4.5, on f5daa0fb): retries built from the command
+// as written (shell-words spans, hooks/cwd-normalize.ts writtenWord) that keep leading assignments
+// but identity ones and move a `cd` to --cwd only when nothing reads the cwd, the confinement
+// judging a plain `workit … --cwd <dir>` there, and YouTrack fixes carrying the cd and naming a
+// producer's file take core run from 591,297 B to 598,504 B (+7,207 B; Claude Code 591,913 B,
+// Codex 576,720 B, Cursor 576,171 B). The ceiling is core run plus 2 KiB.
+const BUDGET = 600_552;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");

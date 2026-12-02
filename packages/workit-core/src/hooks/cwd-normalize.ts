@@ -21,46 +21,92 @@ import { segmentsOf, type Segment } from "./shell-words";
 const DIR = String.raw`(?:[A-Za-z0-9_./@%+:,=-]|(?<=[A-Za-z0-9])~)+|'[^'$${"`"}\n]*'|"(?:[^"$${"`"}\\!\n]|\\(?=[^"$${"`"}\\!\n]))*"`;
 const COMPOUND = new RegExp(String.raw`^\s*cd\s+(${DIR})\s*&&\s*(workit(?:\s[\s\S]*)?)$`, "u");
 
-const SAFE_WORD = /^[\w@%+=:,./-]+$/u;
-const singleQuoted = (word: string) => `'${word.replaceAll("'", `'\\''`)}'`;
+/** A control, format or line-separator character: a retry carrying one could hide or split a line. */
+const UNSAFE = /[\p{Cf}\p{Zl}\p{Zp}]|[^\P{Cc}\n]/u;
+const newlines = (text: string) => text.split("\n").length - 1;
 
 /**
- * One word the tokenizer read (`word`, its quotes gone) spelled for a retry so
- * the shell reads it back the same (#1020): literal text single-quoted, a
- * word the shell expanded (`expands`) double-quoted so `$W` still expands, a
- * leading `~` left bare so the shell still expands it, a `NAME=` of a leading
- * assignment outside the quotes. Null when no spelling is sure to.
+ * Word `index` of `segment` (read with `spans`) as `command` wrote it (#1020):
+ * its quotes, escapes, `~` and `$` exactly as typed, so a retry built from it
+ * means the same. Null when a retry cannot carry it: a control character, or
+ * a newline outside quotes (a line continuation).
  */
-export const retryWord = (word: string, expands = false, assignment = false): string | null => {
-  const named = assignment ? /^[A-Za-z_]\w*=/u.exec(word)?.[0] : undefined;
-  if (named) {
-    // An assignment's value is neither split nor globbed: `PATH=/bin:$PATH` stays bare.
-    const bare = /^(?:[\w@%+=:,./~-]|\$\w+|\$\{\w+\})*$/u.test(word.slice(named.length));
-    if (expands && bare) return word;
-    const value = retryWord(word.slice(named.length), expands);
-    return value === null ? null : `${named}${value}`;
-  }
-  const tilde = /^~[\w.-]*(?=\/|$)/u.exec(word)?.[0] ?? "";
-  const rest = word.slice(tilde.length);
-  if (!rest) return tilde;
-  if (SAFE_WORD.test(rest)) return `${tilde}${rest}`;
-  if (!expands) return `${tilde}${singleQuoted(rest)}`;
-  // Globs keep meaning only bare; `"`, `\` and backticks would change meaning inside "…".
-  if (/^[\w@%+=:,./*?[\]-]+$/u.test(rest)) return `${tilde}${rest}`;
-  return /["\\`!]|[*?[]/u.test(rest) ? null : `${tilde}"${rest}"`;
+export const writtenWord = (command: string, segment: Segment, index: number): string | null => {
+  const span = segment.spans?.[index];
+  if (!span) return null;
+  const text = command.slice(span[0], span[1]);
+  const value = segment.words[index] ?? "";
+  return UNSAFE.test(text) || newlines(text) !== newlines(value) ? null : text;
 };
 
 /**
- * A leading assignment whose value means the same from any directory, so a
- * `cd <dir> &&` before the call may become its `--cwd` (#1020): each
- * `:`-part absolute, `~…`, a variable other than PWD/OLDPWD, or one plain
- * word with no `.` or `/` (`CI=1`, `NODE_ENV=test`).
+ * The words at `indexes` as written, a brace expansion's words once (they
+ * share their text), or null when one cannot be carried.
  */
-export const cwdFreeAssignment = (word: string): boolean =>
-  word
+export const writtenWords = (
+  command: string,
+  segment: Segment,
+  indexes: readonly number[],
+): string[] | null => {
+  const texts: string[] = [];
+  let last: [number, number] | undefined;
+  for (const index of indexes) {
+    const span = segment.spans?.[index];
+    if (span && span === last) continue;
+    last = span;
+    const text = writtenWord(command, segment, index);
+    if (text === null) return null;
+    texts.push(text);
+  }
+  return texts;
+};
+
+/**
+ * Whether written `text` makes the shell read the directory it runs in: a
+ * command substitution, `$PWD`/`$OLDPWD` or an unquoted glob outside single
+ * quotes and escapes. Moving a `cd <dir>` before it to `--cwd <dir>` would
+ * change what it reads (#1020).
+ */
+export const readsCwd = (text: string): boolean => {
+  let quoted = false;
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index];
+    const rest = text.slice(index);
+    if (char === "\\") index += 1;
+    else if (char === "'" && !quoted) {
+      // `'…'` and `$'…'` are literal.
+      const end = text.indexOf("'", index + 1);
+      index = end < 0 ? text.length : end;
+    } else if (char === '"') quoted = !quoted;
+    else if (char === "`" || /^\$(?:\(|\{?(?:OLD)?PWD\b)/u.test(rest)) return true;
+    else if (!quoted && /[*?[]/u.test(char)) return true;
+  }
+  return false;
+};
+
+/** A value no reader takes for a path: a number, a flag word, an option, nothing. */
+const NOT_A_PATH = /^(?:\d*|true|false|yes|no|on|off|-.*)$/iu;
+
+/**
+ * Whether a leading assignment, as written, means the same from any
+ * directory, so a `cd <dir> &&` before the call may become its `--cwd`
+ * (#1020): nothing that reads the cwd, and each `:`-part absolute, a bare
+ * `~…`, a variable, or a value that is clearly no path (`CI=1`). A bare word
+ * such as `CFG=x` may be a relative path: not cwd-free.
+ */
+export const cwdFreeAssignment = (text: string, value: string): boolean => {
+  const written = text.replace(/^[A-Za-z_]\w*=/u, "");
+  if (readsCwd(written)) return false;
+  const quotes = /['"\\]/u.test(written);
+  return value
     .replace(/^[A-Za-z_]\w*=/u, "")
     .split(":")
-    .every((part) => /^(?:\/|~|\$(?!\{?(?:OLD)?PWD\b)|[\w-]*$)/u.test(part));
+    .every(
+      (part) =>
+        /^(?:\/|\$\{?\w)/u.test(part) || (!quotes && part.startsWith("~")) || NOT_A_PATH.test(part),
+    );
+};
+
 // `workit` then `--json` / `--cwd <dir>` globals, then the verb.
 const GLOBALS_FIRST = new RegExp(
   String.raw`^(\s*workit)((?:\s+(?:--json|--cwd(?:=|\s+)(?:${DIR})))+)\s+([a-z][a-z-]*)(?=\s|$)`,

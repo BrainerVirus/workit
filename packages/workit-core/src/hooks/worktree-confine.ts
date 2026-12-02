@@ -42,8 +42,9 @@ import {
   workitCheckTail,
   workitInvocations,
 } from "./raw-git";
-import { retryWord } from "./cwd-normalize";
-import { segmentsOf, type ShellDialect } from "./shell-words";
+import { writtenWords } from "./cwd-normalize";
+import { identityAssignment, identityWhy } from "./exit-pipe";
+import { segmentsOf, type Segment, type ShellDialect } from "./shell-words";
 import { EXEMPT_LOADER, GIT_CONFIG_ENV, LOADER_ENV } from "./windows-reads";
 import {
   configWrites,
@@ -248,15 +249,16 @@ const shown = (target: string): string => {
 /**
  * `command` when it is one plain workit call (#1020): leading assignments,
  * then `workit` and its words, nothing the shell expands but an assignment's
- * value, no redirect, pipe, chain or substitution. Its words, where the
- * assignments end, and its `--cwd` (the last one before `--`, as the CLI reads it).
+ * value, no redirect, pipe, chain or substitution. Its segment (with spans),
+ * where the assignments end, and its `--cwd` (the last one before `--`, as
+ * the CLI reads it).
  */
 const plainWorkitCall = (
   command: string,
   dialect: ShellDialect,
-): { words: string[]; at: number; expands: number[]; cwd: string | null } | null => {
+): { segment: Segment; at: number; cwd: string | null } | null => {
   if (dialect !== "posix") return null;
-  const segments = segmentsOf(command, dialect);
+  const segments = segmentsOf(command, dialect, { spans: true });
   const [only] = segments;
   if (segments.length !== 1 || !only || only.unanalyzable || only.group || only.pipe) return null;
   if (only.redirects.length || only.subs?.length || only.stdin?.length || only.inputs?.length)
@@ -264,9 +266,8 @@ const plainWorkitCall = (
   const { words } = only;
   let at = 0;
   while (at < words.length && /^[A-Za-z_]\w*=/.test(words[at])) at++;
-  const expands = only.expands ?? [];
-  if (words[at] !== "workit" || expands.some((index) => index >= at)) return null;
-  return { words, at, expands, cwd: skipWorkitGlobals(words.slice(at + 1)).cwd };
+  if (words[at] !== "workit" || (only.expands ?? []).some((index) => index >= at)) return null;
+  return { segment: only, at, cwd: skipWorkitGlobals(words.slice(at + 1)).cwd };
 };
 
 /**
@@ -279,32 +280,76 @@ const workitCallDir = (command: string, dialect: ShellDialect): string | null =>
   return call?.cwd && path.isAbsolute(call.cwd) ? call.cwd : null;
 };
 
+/** A literal directory as one shell word. */
+const shellWord = (dir: string) =>
+  /^[\w@%+=:,./-]+$/u.test(dir) ? dir : `'${dir.replaceAll("'", `'\\''`)}'`;
+
+/** The `--cwd` value at `index` of `words` (`--cwd X` or `--cwd=X`) and how many words it takes. */
+const cwdAt = (words: readonly string[], index: number): number =>
+  words[index] === "--cwd" && words[index + 1] !== undefined
+    ? 2
+    : words[index]?.startsWith("--cwd=")
+      ? 1
+      : 0;
+
 /**
- * `command` run from `dir`: after `cd <dir> &&` instead of the directory its
- * leading `cd` names; with `asCwd`, a plain workit call instead gets
- * `--cwd <dir>` after its verb, its assignments kept (the form the cwd guard
- * teaches, which workitCallDir judges in `dir`, #1020).
+ * A plain workit call's retry in `dir`, from the command as written (#1020):
+ * its assignments (an identity one left out) and words copied as typed, its
+ * globals before the verb but `--cwd` kept (`--json`, `--session`, `--as`),
+ * every `--cwd` before `--` dropped and `--cwd <dir>` put after the verb,
+ * the form the cwd guard teaches and workitCallDir judges in `dir`. Null when
+ * a word cannot be carried.
  */
-const runFrom = (dir: string, command: string, asCwd = false): string => {
-  const call = asCwd ? plainWorkitCall(command, "posix") : null;
-  if (call) {
-    const { rest } = skipWorkitGlobals(call.words.slice(call.at + 1));
-    const env = call.words
-      .slice(0, call.at)
-      .map((word, index) => retryWord(word, call.expands.includes(index), true));
-    const spelled = rest.map((word) => retryWord(word));
-    const words = [...env, "workit", ...spelled.slice(0, 1), "--cwd", retryWord(dir)];
-    if (!rest.includes("--json") && call.words.includes("--json")) words.push("--json");
-    const all = [...words, ...spelled.slice(1)];
-    if (!all.includes(null)) return all.join(" ");
+const plainRetry = (dir: string, command: string): { retry: string; dropped: string[] } | null => {
+  const call = plainWorkitCall(command, "posix");
+  if (!call) return null;
+  const { segment, at } = call;
+  const { words } = segment;
+  const dropped: string[] = [];
+  const env: number[] = [];
+  for (let index = 0; index < at; index++) {
+    const name = words[index].slice(0, words[index].indexOf("="));
+    if (identityAssignment(name)) dropped.push(name);
+    else env.push(index);
   }
-  return `cd ${dir} && ${command.replace(/^\s*cd\s+\S+\s*(?:&&|;)\s*/, "")}`;
+  const globals: number[] = [];
+  let index = at + 1;
+  for (; index < words.length; index++) {
+    const skip = cwdAt(words, index);
+    if (skip) index += skip - 1;
+    else if (/^--(?:session|token|as)$/u.test(words[index]) && words[index + 1] !== undefined)
+      globals.push(index, ++index);
+    else if (/^--(?:session|token|as)=|^--json$/u.test(words[index])) globals.push(index);
+    else break;
+  }
+  const verb = index;
+  const rest: number[] = [];
+  for (index += 1; index < words.length; index++) {
+    if (words[index] === "--") {
+      for (; index < words.length; index++) rest.push(index);
+      break;
+    }
+    const skip = cwdAt(words, index);
+    if (skip) index += skip - 1;
+    else rest.push(index);
+  }
+  const text = (indexes: number[]) => writtenWords(command, segment, indexes);
+  const parts = [text(env), text(globals), text(verb < words.length ? [verb] : []), text(rest)];
+  if (parts.includes(null)) return null;
+  const [envText, globalText, verbText, restText] = parts as string[][];
+  const cwd = ["--cwd", shellWord(dir)];
+  const body = [...globalText, ...verbText, ...cwd, ...restText];
+  return { retry: [...envText, "workit", ...body].join(" "), dropped };
 };
 
+/** `command` run from `dir`: after `cd <dir> &&` instead of the directory its leading `cd` names. */
+const runFrom = (dir: string, command: string): string =>
+  `cd ${dir} && ${command.replace(/^\s*cd\s+\S+\s*(?:&&|;)\s*/, "")}`;
+
 /** A two-line deny: what was refused, then the call to retry with or why there is none. */
-const deny = (what: string, unblock: string): HookDecision => ({
+const deny = (what: string, unblock: string, note = ""): HookDecision => ({
   kind: "deny",
-  reason: `${what}.\n${unblock}`,
+  reason: `${what}.\n${unblock}${note}`,
   unblock,
 });
 
@@ -321,11 +366,13 @@ const outsideDeny = (
   command?: string,
 ): HookDecision => {
   const runner = runnerAt(target);
+  const plain = runner !== null && command ? plainRetry(worktree, command) : null;
   return deny(
     `workit worktree confinement: implementer ${input.session.agentId} is bound to the worktree ${worktree}, and ${runner === null ? `${shown(target)} is` : `\`${runner}\` runs in ${shown(target)},`} outside it`,
     runner !== null && command
-      ? `Retry as: ${runFrom(worktree, command, true)}`
+      ? `Retry as: ${plain?.retry ?? runFrom(worktree, command)}`
       : `Why: edit only under ${worktree}, git one verb per call (\`workit git --cwd ${worktree} commit -m … -- <paths>\`); the rest is a follow-up.`,
+    identityWhy(plain?.dropped ?? []),
   );
 };
 

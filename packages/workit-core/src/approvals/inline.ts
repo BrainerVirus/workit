@@ -14,7 +14,7 @@
 // the CLI takes `--cwd` out wherever it stands before `--`, and the last one is where it runs.
 import path from "node:path";
 import { youTrackWritesMode } from "../autonomy";
-import { retryWord } from "../hooks/cwd-normalize";
+import { readsCwd, writtenWord } from "../hooks/cwd-normalize";
 import { segmentsOf, type Segment, type ShellDialect } from "../hooks/shell-words";
 import { isWorkitWord, verbIndex } from "./call";
 import { isReleaseNotesApprove, releaseNotesAskAt } from "./release-notes-ask";
@@ -29,11 +29,12 @@ export type InlineCall =
    */
   | { plain: true; words: string[]; cwd: string | null }
   /**
-   * The call inside something else: the plain command to run instead, and the
-   * verb's words. When an earlier step writes a file the call reads, `fix` is
-   * two lines: that step first, then the call (#1020).
+   * The call inside something else: the plain command to run instead, built
+   * from the words as written (#1020), and the verb's words. `file`: an
+   * earlier step in the command writes this file the call reads (as written),
+   * so that step runs first.
    */
-  | { plain: false; fix: string; words: string[] };
+  | { plain: false; fix: string; words: string[]; file?: string };
 
 /** What the host shows and binds for one call. */
 export type InlineAsk = {
@@ -62,20 +63,6 @@ const quote = (word: string, dialect: ShellDialect): string => {
   return `'${word.replaceAll("'", dialect === "powershell" ? "''" : `'\\''`)}'`;
 };
 
-/**
- * A word the shell expands (`$F`, `"$D/x.md"`) as a fix spells it (#1020):
- * double-quoted so it still expands, never a single-quoted literal; a name the
- * command itself set (`F=…; … $F`) is unset in a call of its own, so its
- * value is named instead.
- */
-const spellExpanded = (word: string, dialect: ShellDialect, set: ReadonlySet<string>): string => {
-  const names = [...word.matchAll(/\$\{?(\w+)/gu)].map((match) => match[1] ?? "");
-  const local = names.find((name) => set.has(name));
-  if (local) return `<path of $${local}>`;
-  if (dialect === "posix") return retryWord(word, true) ?? `<value of ${word}>`;
-  return /["`]/u.test(word) ? `<value of ${word}>` : `"${word}"`;
-};
-
 /** The names segments set for later ones: `NAME=…` alone, or after export/declare/local/readonly. */
 const namesSet = (segments: readonly Segment[]): Set<string> => {
   const names = new Set<string>();
@@ -92,21 +79,26 @@ const namesSet = (segments: readonly Segment[]): Set<string> => {
 };
 
 /**
- * The earlier step that writes a file the call names (a `>` redirect or a
- * `tee` operand), shortened to show which step it is, or null (#1020).
+ * The file, as written, that an earlier step writes and the call names (a
+ * `>` redirect or a `tee` operand), or null (#1020). Only the file is named:
+ * the step itself is never printed as a command to run.
  */
-const producerOf = (before: readonly Segment[], words: readonly string[]): string | null => {
+const producedFile = (
+  command: string,
+  before: readonly Segment[],
+  words: readonly string[],
+): string | null => {
   const named = (target: string) =>
     words.some((word) => word === target || word.endsWith(`=${target}`));
   for (const segment of before) {
     const tee = (segment.words[0] ?? "").split(/[\\/]/u).at(-1) === "tee";
-    const target = [
-      ...segment.redirects,
-      ...(tee ? segment.words.slice(1).filter((word) => !word.startsWith("-")) : []),
-    ].find(named);
-    if (target === undefined) continue;
-    const shown = tee ? segment.words.join(" ") : `${segment.words.join(" ")} > ${target}`;
-    return `${shown.slice(0, 80)}${segment.stdin?.length ? " <<…" : ""}`;
+    const found = segment.redirects.findIndex(named);
+    const span = found >= 0 ? segment.redirectSpans?.[found] : undefined;
+    if (span) return command.slice(span[0], span[1]);
+    const operand = tee
+      ? segment.words.findIndex((word, index) => index > 0 && !word.startsWith("-") && named(word))
+      : -1;
+    if (operand > 0) return writtenWord(command, segment, operand) ?? "a file the call reads";
   }
   return null;
 };
@@ -116,6 +108,23 @@ const routed = (call: string[], globals: readonly string[]): string[] => {
   if (!globals.includes("--json") || call.slice(1).includes("--json")) return call;
   const end = call.indexOf("--");
   return end < 0 ? [...call, "--json"] : [...call.slice(0, end), "--json", ...call.slice(end)];
+};
+
+/**
+ * The indexes of the call's words from the verb at `at` as the CLI's router
+ * hands them on: every `--cwd <dir>` / `--cwd=<dir>` before `--` left out.
+ */
+const keptIndexes = (words: readonly string[], at: number): number[] => {
+  const kept: number[] = [];
+  for (let index = at; index < words.length; index += 1) {
+    if (words[index] === "--") {
+      for (; index < words.length; index += 1) kept.push(index);
+      break;
+    }
+    if (words[index] === "--cwd") index += 1;
+    else if (!words[index]?.startsWith("--cwd=")) kept.push(index);
+  }
+  return kept;
 };
 
 /** A `--cwd` value the CLI accepts (main.ts parseGlobals): present, and no flag. */
@@ -264,7 +273,7 @@ export const inlineCallIn = (
   dialect: ShellDialect = "posix",
 ): InlineCall | null => {
   if (!/\bworkit\b/u.test(command)) return null;
-  const segments = segmentsOf(command, dialect);
+  const segments = segmentsOf(command, dialect, { spans: true });
   for (const [position, segment] of segments.entries()) {
     if (segment.unanalyzable) continue;
     const { words } = segment;
@@ -272,8 +281,8 @@ export const inlineCallIn = (
     if ((words[0] ?? "").endsWith("sh"))
       for (const word of words.slice(1)) {
         const inner = /\s/u.test(word) ? inlineCallIn(word, dialect) : null;
-        if (inner)
-          return { plain: false, fix: inner.plain ? word.trim() : inner.fix, words: inner.words };
+        if (inner?.plain) return { plain: false, fix: word.trim(), words: inner.words };
+        if (inner) return inner;
       }
     const start = words.findIndex(isWorkitWord);
     if (start < 0) continue;
@@ -312,19 +321,47 @@ export const inlineCallIn = (
     const last = cwds.at(-1);
     const lastLiteral = last === undefined || literal(last);
     // A leading `cd <dir>` is where the call runs, for a YouTrack write's relative --file too.
-    const cwd = fixDir(verb.cwd, lastLiteral, leadingCd(segments.slice(0, position), command));
-    const [name = "", ...rest] = call;
     const before = segments.slice(0, position);
+    const cd = leadingCd(before, command);
     const set = namesSet(before);
-    const expanding = new Set((segment.expands ?? []).map((index) => words[index]));
-    const quoted = (word: string) =>
-      expanding.has(word) ? spellExpanded(word, dialect, set) : quote(word, dialect);
-    const head = cwd === null ? [] : [quoted(name), "--cwd", cwd === DIR ? DIR : quoted(cwd)];
-    const tail = (cwd === null ? call : rest).map(quoted);
-    const fix = ["workit", ...head, ...tail].join(" ");
-    // A file an earlier step writes is not there when the call runs alone: that step first.
-    const producer = producerOf(before, words);
-    return { plain: false, fix: producer ? `${producer}\n${fix}` : fix, words: call };
+    const expanding = new Set(segment.expands ?? []);
+    // Each word as written (#1020); a name the command itself set is unset in a call of its own.
+    const texts: (string | null)[] = [];
+    let prev: [number, number] | undefined;
+    for (const index of keptIndexes(words, at)) {
+      const span = segment.spans?.[index];
+      if (span && span === prev) continue;
+      prev = span;
+      const local = expanding.has(index)
+        ? [...(words[index] ?? "").matchAll(/\$\{?(\w+)/gu)].find((match) =>
+            set.has(match[1] ?? ""),
+          )
+        : undefined;
+      texts.push(local ? `<path of $${local[1]}>` : writtenWord(command, segment, index));
+    }
+    const file = producedFile(command, before, words) ?? undefined;
+    const done = (fix: string): InlineCall => ({
+      plain: false,
+      fix,
+      words: call,
+      ...(file && { file }),
+    });
+    if (texts.includes(null)) {
+      // A word no fix can carry (a control character, a line continuation): the agent spells it.
+      const verbs = call.slice(0, 2).join(" ");
+      return done(
+        release ? OPAQUE_RELEASE_FIX : `workit ${verbs} <its other words as you wrote them>`,
+      );
+    }
+    const [head = "", ...rest] = texts as string[];
+    // A word that reads the cwd (`$(…)`, `$PWD`, a glob) after a cd keeps the cd as written.
+    if (cd && cd !== DIR && verb.cwd === null && rest.some(readsCwd)) {
+      const dir = before[0] ? writtenWord(command, before[0], 1) : null;
+      if (dir !== null) return done(`cd ${dir} && workit ${texts.join(" ")}`);
+    }
+    const cwd = fixDir(verb.cwd, lastLiteral, cd);
+    const where = cwd === null ? [] : ["--cwd", cwd === DIR ? DIR : quote(cwd, dialect)];
+    return done(["workit", head, ...where, ...rest].join(" "));
   }
   return null;
 };
@@ -341,10 +378,26 @@ export const inlineAskFor = (words: readonly string[], cwd: string): InlineAsk |
     : null;
 };
 
-/** The deny reason for an inline-asked call inside something else. */
-export const inlineCallDeny = (fix: string): string => {
-  const [first, call] = fix.split("\n");
-  return call === undefined
-    ? `Run \`${fix}\` as its own call so the host can ask the user.`
-    : `\`${first}\` writes a file the call reads, and the call alone would not find it: run that step as its own call first, then \`${call}\` as its own call so the host can ask the user.`;
+/** Text one code span shows as is: no backtick, no control character but a newline (#1020). */
+const showable = (text: string): boolean => !/`|[\p{Cf}\p{Zl}\p{Zp}]|[^\P{Cc}\n]/u.test(text);
+
+/**
+ * The deny reason for an inline-asked call inside something else: the fix in
+ * one code span (a multi-line argument kept whole), or its words as written
+ * when no code span shows it safely. `file`: an earlier step writes it, so
+ * that step runs first; only the file is named, never the step as a command.
+ * A fix the shell still expands (`$F`, a glob, a cd) is no call the host can
+ * ask on: the agent spells those words out.
+ */
+export const inlineCallDeny = (fix: string, file?: string): string => {
+  const call = showable(fix) ? `\`${fix}\`` : "the call, its words as you wrote them,";
+  const run = `${call} as its own call so the host can ask the user.`;
+  const first = file
+    ? `An earlier step in this command writes ${showable(file) && !file.includes("\n") ? `\`${file}\`` : "the file the call reads"}; run that step as its own call first, then run ${run}`
+    : `Run ${run}`;
+  const segments = segmentsOf(fix.replace(/<[^>\n]*>/gu, "x"));
+  const expands = segments.length > 1 || segments.some((segment) => segment.expands?.length);
+  return expands
+    ? `${first} Spell out each word the shell would expand ($…, a glob, a cd): the host asks only on a call its text fixes.`
+    : first;
 };

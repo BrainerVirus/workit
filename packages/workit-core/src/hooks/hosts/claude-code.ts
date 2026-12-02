@@ -466,7 +466,9 @@ const inlineStepOf = (
     if (shared.kind === "deny" || shared.kind === "ask") return { decision };
     // A rewrite (`cd x && workit …` → --cwd) would run the call unasked: the plain form instead.
     if (!call.plain)
-      return { decision: { kind: "deny", reason: inlineCallDeny(call.fix), unblock: call.fix } };
+      return {
+        decision: { kind: "deny", reason: inlineCallDeny(call.fix, call.file), unblock: call.fix },
+      };
     if (shared.kind !== "none" && shared.kind !== "context") return { decision };
     const ask = inlineAskFor(
       call.words,
