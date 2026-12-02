@@ -1,13 +1,11 @@
-// The judged subject (#1007, #999, #1012): a verdict binds a head and the
-// branch's own change. Uncommitted content outside that change (an untracked
-// log dir, a local edit to an unrelated file) is listed on the row and does
-// not void the verdict; dirt inside the change, on a risk path (configured
-// globs included), in the checks config or a tool config still refuses, and
-// so does any dirt when the base leaves no change to judge. A check run on a
-// dirty worktree is never evidence for the head, whatever its dirt: the
-// refusal names `workit check --clean <name>`. A run a stamp-bound verdict
-// cannot count because it was unstamped says so and names the plain rerun.
-// A docs-only follow-up keeps a non-author verdict at the merge gate.
+// What a verdict judges (#1007, #999, #1012): a verdict binds a committed
+// head. An untracked file cannot change that head, so it does not void the
+// verdict and is listed on the row; any uncommitted change to a tracked file
+// refuses dirty_worktree, in the branch's diff or not, whatever base is named.
+// A check run on a dirty worktree is never evidence for the head: the refusal
+// names `workit check --clean <name>`. A run a stamp-bound verdict cannot
+// count because it was unstamped says so and names the plain rerun. A
+// docs-only follow-up keeps a non-author verdict at the merge gate.
 import { afterEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -128,34 +126,36 @@ test("Given an untracked rit/ dir outside the diff and the only check run on tha
   const row = value(verdict(root));
   expect(row.head).toBe(git(root, "rev-parse", "HEAD"));
   expect(row.untracked).toEqual(["rit/old.log"]);
-  expect(row.dirtyOutsideDiff).toBeUndefined();
 });
 
-test("Given a clean run of the head and then an uncommitted edit to a tracked file outside the diff, When a non-author records verified, Then it is recorded and the file is reported", () => {
+test("Given a clean run of the head and then an uncommitted edit to a tracked file outside the diff, When a non-author records verified, Then it is refused dirty_worktree naming the file", () => {
   const root = featureRepo();
   checkRun(root);
   write(root, "config/app.json", '{ "local": true }\n');
-  const row = value(verdict(root));
-  expect(row.dirtyOutsideDiff).toEqual(["config/app.json"]);
-  expect(row.dirtyOutsideDiffCount).toBe(1);
+  const refused = errorOf(verdict(root));
+  expect(refused).toContain("dirty_worktree");
+  expect(refused).toContain("config/app.json");
 });
 
-test.each([
-  ["kept", false],
-  ["reverted before the verdict", true],
-])(
-  "Given a check run beside a tracked edit outside the diff (%s), When a non-author records verified, Then the dirty run is no evidence: refused head_moved",
-  (_label, revert) => {
-    const root = featureRepo();
-    write(root, "config/app.json", '{ "local": true }\n');
-    checkRun(root);
-    if (revert) git(root, "checkout", "--", "config/app.json");
-    const refused = errorOf(verdict(root));
-    expect(refused).toContain("head_moved");
-    expect(refused).toContain("(dirty)");
-    expect(refused).toContain("workit check --clean test");
-  },
-);
+test("Given a check run beside a tracked edit outside the diff that is kept, When a non-author records verified, Then it is refused dirty_worktree", () => {
+  const root = featureRepo();
+  write(root, "config/app.json", '{ "local": true }\n');
+  checkRun(root);
+  const refused = errorOf(verdict(root));
+  expect(refused).toContain("dirty_worktree");
+  expect(refused).toContain("config/app.json");
+});
+
+test("Given a check run beside a tracked edit outside the diff that is reverted before the verdict, When a non-author records verified, Then the dirty run is no evidence: refused head_moved", () => {
+  const root = featureRepo();
+  write(root, "config/app.json", '{ "local": true }\n');
+  checkRun(root);
+  git(root, "checkout", "--", "config/app.json");
+  const refused = errorOf(verdict(root));
+  expect(refused).toContain("head_moved");
+  expect(refused).toContain("(dirty)");
+  expect(refused).toContain("workit check --clean test");
+});
 
 test("Given a clean run of the head followed by a dirty run of the same check, When a non-author records verified, Then the dirty run does not displace the clean one", () => {
   const root = featureRepo();
@@ -171,41 +171,6 @@ test("Given an uncommitted edit to a tracked file in the diff, When a verdict is
   const refused = verdict(root);
   expect(errorOf(refused)).toContain("dirty_worktree");
   expect(errorOf(refused)).toContain("src/app.ts");
-});
-
-test.each([
-  ".github/workflows/ci.yml",
-  ".workit/checks.json",
-  "package.json",
-  "tsconfig.json",
-  "bun.lock",
-  "bunfig.toml",
-  ".oxlintrc.json",
-  "eslint.config.js",
-])(
-  "Given uncommitted content at %s (a risk path, the checks config or a tool config), When a verdict is recorded after a clean run, Then it is refused",
-  (file) => {
-    const root = featureRepo();
-    write(root, file, "{}\n");
-    git(root, "add", file);
-    git(root, "commit", "-qm", `add ${file}`);
-    checkRun(root);
-    write(root, file, "changed: true\n");
-    expect(errorOf(verdict(root))).toContain("dirty_worktree");
-  },
-);
-
-test("Given .workit/risk-paths names config/**, When config/app.json (outside the diff) has an uncommitted edit, Then the verdict is refused dirty_worktree", () => {
-  const root = featureRepo();
-  git(root, "checkout", "-q", "main");
-  commit(root, { ".workit/risk-paths": "config/**\n" }, "risk globs");
-  git(root, "checkout", "-q", "feature/x");
-  git(root, "rebase", "-q", "main");
-  checkRun(root);
-  write(root, "config/app.json", '{ "local": true }\n');
-  const refused = errorOf(verdict(root));
-  expect(refused).toContain("dirty_worktree");
-  expect(refused).toContain("config/app.json");
 });
 
 test("Given the check ran while a file in the diff was edited, When the edit is reverted and a verdict recorded, Then it is refused head_moved", () => {
@@ -229,26 +194,42 @@ test("Given --base names the branch itself, When dirt in the real diff or outsid
   }
 });
 
-test("Given the branch's PR targets main and the caller passes --base feature/x, When dirt sits in the PR diff or outside it, Then the PR's base decides what is judged", () => {
-  for (const [file, outcome] of [
-    ["src/app.ts", "dirty_worktree"],
-    ["config/app.json", "recorded"],
-  ] as const) {
-    const root = featureRepo();
-    value(
-      appendObserved(root, {
-        type: "pr.created",
-        actor: reviewer,
-        branch: "feature/x",
-        head: git(root, "rev-parse", "HEAD"),
-        pr: 7,
-        base: "main",
-      }),
-    );
-    checkRun(root);
-    write(root, file, "changed\n");
-    expect(errorOf(verdict(root, reviewer, "feature/x")), file).toContain(outcome);
+test("Given a two-commit branch whose first commit edits config/app.json and a clean run, When that file is tampered and --base names the first commit (HEAD~1, its sha or a branch at it), Then each verdict is refused dirty_worktree naming the file", () => {
+  const root = featureRepo();
+  git(root, "reset", "-q", "--hard", "main");
+  const first = commit(root, { "config/app.json": '{ "feature": true }\n' }, "config");
+  commit(root, { "src/app.ts": APP }, "feature");
+  git(root, "branch", "at-first", first);
+  cleanRun(root);
+  write(root, "config/app.json", '{ "tampered": true }\n');
+  for (const base of ["HEAD~1", first, "at-first"]) {
+    const refused = errorOf(verdict(root, reviewer, base));
+    expect(refused, base).toContain("dirty_worktree");
+    expect(refused, base).toContain("config/app.json");
   }
+});
+
+test("Given a stack main -> feature/a (edits config/app.json) -> feature/b whose PR targets feature/a and a clean run, When config/app.json is tampered and a verdict is recorded with no base, Then it is refused dirty_worktree", () => {
+  const root = featureRepo();
+  git(root, "checkout", "-q", "-b", "feature/a", "main");
+  commit(root, { "config/app.json": '{ "feature": true }\n' }, "config");
+  git(root, "checkout", "-q", "-b", "feature/b");
+  commit(root, { "src/b.ts": "export const b = 1;\n" }, "b");
+  value(
+    appendObserved(root, {
+      type: "pr.created",
+      actor: reviewer,
+      branch: "feature/b",
+      head: git(root, "rev-parse", "HEAD"),
+      pr: 8,
+      base: "feature/a",
+    }),
+  );
+  cleanRun(root);
+  write(root, "config/app.json", '{ "tampered": true }\n');
+  const refused = errorOf(verdict(root));
+  expect(refused).toContain("dirty_worktree");
+  expect(refused).toContain("config/app.json");
 });
 
 test("Given a dirty run whose recorded name is not a valid check name, When the verdict is refused head_moved, Then the suggested rerun uses a placeholder, never the recorded name", () => {

@@ -625,27 +625,23 @@ test("a verdict from a clean detached worktree at the head is recorded though th
   if (!refused.ok) expect(refused.error).toContain("dirty_worktree");
 });
 
-test("a detached worktree at the head: a staged change to a judged file refuses the verdict; an untracked or staged file outside the diff is recorded on it (#1007)", () => {
-  for (const change of ["untracked", "staged", "judged"] as const) {
+test("a detached worktree at the head: a staged change refuses the verdict, an untracked file is recorded on it", () => {
+  for (const change of ["untracked", "staged"] as const) {
     const root = featureRepo();
     const detached = path.join(root, "..", `${path.basename(root)}-detached-${change}`);
     git(root, "worktree", "add", "-q", "--detach", detached, "feature/x");
-    const file = change === "judged" ? "feature.txt" : "extra.txt";
-    writeFileSync(path.join(detached, file), "not judged\n");
-    if (change !== "untracked") git(detached, "add", file);
+    writeFileSync(path.join(detached, "extra.txt"), "not judged\n");
+    if (change === "staged") git(detached, "add", "extra.txt");
     const result = recordVerdict(
       { cwd: detached, actor: actor("s-reviewer"), branch: "feature/x" },
       { result: "verified", how: "x" },
     );
-    if (change === "judged") {
+    if (change === "staged") {
       expect(result.ok, change).toBe(false);
       if (!result.ok) expect(result.error, change).toContain("dirty_worktree");
     } else {
       expect(result.ok, change).toBe(true);
-      if (result.ok)
-        expect(
-          change === "staged" ? result.value.dirtyOutsideDiff : result.value.untracked,
-        ).toEqual(["extra.txt"]);
+      expect(JSON.stringify(result), change).toContain("extra.txt");
     }
   }
 });

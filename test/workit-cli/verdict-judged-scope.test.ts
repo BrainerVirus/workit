@@ -1,9 +1,10 @@
 // #1007 through the CLI, with real `workit check` runs: a run on a dirty
 // worktree is never evidence for the head, whatever the dirt (an untracked
-// helper the runner reads, a tracked edit outside the diff), so it cannot
-// pass a head whose clean run fails. `workit check --clean <name>` runs the
-// configured check in a temporary clean checkout of HEAD, so a reviewer with
-// an unrelated untracked rit/ dir gets a clean run and a non-author
+// helper the runner reads, a tracked edit), so it cannot pass a head whose
+// clean run fails, and an uncommitted tracked change refuses the verdict
+// whatever base is named. `workit check --clean <name>` runs the configured
+// check in a temporary clean checkout of HEAD, so a reviewer with an
+// unrelated untracked rit/ dir gets a clean run and a non-author
 // `workit ledger verdict verified` records (listing the untracked paths).
 import { afterEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
@@ -163,6 +164,20 @@ test("Given --base names the branch itself and an edit to a file in the real dif
   expect(refused.json().error).toStartWith("dirty_worktree:");
 });
 
+test("Given a two-commit branch and a clean lint run, When the first commit's file is tampered and verified names --base HEAD~1, Then it is refused dirty_worktree and the gate does not accept", async () => {
+  const root = featureRepo();
+  write(root, "src/second.txt", "second\n");
+  git(root, "add", "-A");
+  git(root, "commit", "-qm", "second");
+  expect((await cli(root, ["check", "lint"])).code).toBe(0);
+  write(root, "src/big.ts", `${BIG}\nexport const tampered = 1;\n`);
+  const refused = await verified(root, "--base", "HEAD~1");
+  expect(refused.code).toBe(3);
+  expect(refused.json().error).toStartWith("dirty_worktree:");
+  const gate = await cli(root, ["ledger", "check", "--base", "main"]);
+  expect(JSON.stringify(gate.json())).not.toContain('"accepted":true');
+});
+
 test("Given the configured check ran while a file in the diff was edited, When the edit is reverted, Then verified is refused for want of a clean run", async () => {
   const root = featureRepo();
   write(root, "src/big.ts", `${BIG}\nexport const extra = 1;\n`);
@@ -182,20 +197,22 @@ test("Given the configured check ran while a file in the diff was edited, When t
   expect(refused.json().unblock).toContain("workit check --clean lint");
 });
 
-test("Given an ignored node_modules with a third-party package and a workspace link, When check --clean runs, Then the mirror reaches the install and the clean checkout's own workspace copy, not the caller's edit", async () => {
+test("Given an ignored node_modules with a third-party package and a workspace link, When check --clean runs, Then the mirror reaches the install and the clean checkout's own workspace copy, not the caller's edit; a link to the repo root reaches the clean checkout and one above it is not mirrored", async () => {
   const root = featureRepo();
   write(root, ".gitignore", "node_modules/\n");
   write(root, "packages/lib/x.txt", "CLEAN\n");
   write(
     root,
     ".workit/checks.json",
-    '{"checks":{"lint":["sh","-c","grep -q CLEAN node_modules/@ws/lib/x.txt && test -f node_modules/dep/index.js"]}}\n',
+    '{"checks":{"lint":["sh","-c","grep -q CLEAN node_modules/@ws/lib/x.txt && test -f node_modules/dep/index.js && grep -q CLEAN node_modules/self/packages/lib/x.txt && test ! -e node_modules/up"]}}\n',
   );
   git(root, "add", "-A");
   git(root, "commit", "-qm", "workspace");
   write(root, "node_modules/dep/index.js", "module.exports = 1;\n");
   mkdirSync(path.join(root, "node_modules/@ws"), { recursive: true });
   symlinkSync("../../packages/lib", path.join(root, "node_modules/@ws/lib"));
+  symlinkSync("..", path.join(root, "node_modules/self"));
+  symlinkSync("../..", path.join(root, "node_modules/up"));
   write(root, "packages/lib/x.txt", "DIRTY\n");
   const clean = await cli(root, ["check", "--clean", "lint"]);
   expect(clean.code, clean.stderr).toBe(0);
