@@ -455,6 +455,23 @@ const expandHome = (glob: string, env: NodeJS.ProcessEnv): string => {
     : glob;
 };
 
+/**
+ * Why `set` refuses a new glob that reaches too far (#1017), or null: a
+ * relative one (`**`, `*`, `null`, `~user/x`), a `..` segment, or one rooted
+ * at the filesystem root or the home folder (`/`, `/**`, `~`, `~/*`), which
+ * would give the entry's grants to every checkout there.
+ */
+const wideGlob = (glob: string, env: NodeJS.ProcessEnv): string | null => {
+  const home = (env.HOME ?? process.env.HOME ?? "").replace(/[\\/]+$/u, "");
+  const root = globRoot(glob);
+  if (!path.isAbsolute(glob) && !/^[A-Za-z]:[\\/]/u.test(glob))
+    return `glob=${glob} is not an absolute path (a leading ~/ is your home)`;
+  if (/(?:^|[\\/])\.\.(?:[\\/]|$)/u.test(glob)) return `glob=${glob} has a .. segment`;
+  if (/^(?:[A-Za-z]:)?\/?$/u.test(root) || (home && root === home.replaceAll("\\", "/")))
+    return `glob=${glob} starts at ${root === "/" ? "the filesystem root" : "your home folder"}, so every checkout there would get the entry's grants`;
+  return null;
+};
+
 const flagValue = (argv: string[], flag: string): string | undefined | null => {
   const index = argv.findIndex((arg) => arg === flag || arg.startsWith(`${flag}=`));
   if (index < 0) return undefined;
@@ -717,6 +734,15 @@ async function set(rawArgv: string[], io: Io, deps: GrantDeps): Promise<number> 
       const glob = expandHome(spec.slice(eq + 1).trim(), io.env);
       const checked = validateWorkspaceGlob(glob);
       if (!checked.ok) return emit(io, fail("invalid_input", checked.error));
+      const wide = wideGlob(glob, io.env);
+      if (wide)
+        return emit(
+          io,
+          fail(
+            "invalid_input",
+            `${wide}; name the folder its checkouts live in (e.g. ~/code/work/*)`,
+          ),
+        );
       remoteSpecs.push(spec);
       changes.push({ path: keyPath, value: glob });
       continue;

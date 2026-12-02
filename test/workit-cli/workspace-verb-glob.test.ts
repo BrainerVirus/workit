@@ -103,12 +103,13 @@ test("Given set work glob=~/code/new/* at the user's terminal, When confirmed, T
 test("Given set glob from an agent shell or headless, When run, Then it is refused, names the user's command, and changes nothing", async () => {
   const before = readFileSync(file(), "utf8");
   const asked: string[] = [];
-  const agent = await run(["set", "work", "glob=/**"], AGENT_ENV, terminal("y", asked));
+  const spec = `glob=${root}/code/*`;
+  const agent = await run(["set", "work", spec], AGENT_ENV, terminal("y", asked));
   expect(agent.code).toBe(3);
   expect(agent.json().error).toContain("grant_raise_refused");
-  expect(agent.json().unblock).toContain("workit workspace set work 'glob=/**'");
+  expect(agent.json().unblock).toContain(`workit workspace set work '${spec}'`);
   expect(asked).toEqual([]);
-  const quiet = await run(["set", "work", "glob=/**"], {}, headless);
+  const quiet = await run(["set", "work", spec], {}, headless);
   expect(quiet.json().error).toContain("grant_raise_refused");
   expect(readFileSync(file(), "utf8")).toBe(before);
 });
@@ -125,4 +126,34 @@ test("Given a declined or unsupported glob, When set runs at the terminal, Then 
   // The name still never changes through set.
   expect((await run(["set", "work", "name=other"], {}, terminal("y"))).code).toBe(3);
   expect(readFileSync(file(), "utf8")).toBe(before);
+});
+
+test("Given a glob that reaches every checkout, a relative one or a .. segment, When set runs at the user's terminal, Then it is refused before any question and nothing is written", async () => {
+  const before = readFileSync(file(), "utf8");
+  for (const glob of [
+    "/",
+    "/**",
+    "/*",
+    "**",
+    "*",
+    "~",
+    "~/*",
+    "~/**",
+    "relative/**",
+    "null",
+    "~user/x",
+    `${root}/a/../**`,
+  ]) {
+    const asked: string[] = [];
+    const refused = await run(
+      ["set", "work", `glob=${glob}`],
+      { HOME: root },
+      terminal("y", asked),
+    );
+    expect(refused.json().code, glob).toBe("invalid_input");
+    expect(asked, glob).toEqual([]);
+  }
+  expect(readFileSync(file(), "utf8")).toBe(before);
+  // A folder under the home is fine.
+  expect((await run(["set", "work", "glob=~/code/*"], { HOME: root }, terminal("y"))).code).toBe(0);
 });
