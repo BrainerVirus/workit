@@ -19,7 +19,53 @@ import { segmentsOf, type Segment } from "./shell-words";
 // `RUNNER~1`, never a tilde prefix), and a backslash only inside quotes
 // (`"C:\Users\dev"`), never one that escapes something in "…".
 const DIR = String.raw`(?:[A-Za-z0-9_./@%+:,=-]|(?<=[A-Za-z0-9])~)+|'[^'$${"`"}\n]*'|"(?:[^"$${"`"}\\!\n]|\\(?=[^"$${"`"}\\!\n]))*"`;
-const COMPOUND = new RegExp(String.raw`^\s*cd\s+(${DIR})\s*&&\s*(workit(?:\s[\s\S]*)?)$`, "u");
+// Leading `NAME=value` words (bare, '…' or "…" parts), kept in front of the call (#1020).
+const ASSIGNS = String.raw`(?:[A-Za-z_]\w*=(?:[^\s'"\\;&|<>()${"`"}]|'[^'\n]*'|"[^"\\${"`"}\n]*")*\s+)*`;
+const COMPOUND = new RegExp(
+  String.raw`^\s*cd\s+(${DIR})\s*&&\s*(${ASSIGNS})(workit(?:\s[\s\S]*)?)$`,
+  "u",
+);
+
+const SAFE_WORD = /^[\w@%+=:,./-]+$/u;
+const singleQuoted = (word: string) => `'${word.replaceAll("'", `'\\''`)}'`;
+
+/**
+ * One word the tokenizer read (`word`, its quotes gone) spelled for a retry so
+ * the shell reads it back the same (#1020): literal text single-quoted, a
+ * word the shell expanded (`expands`) double-quoted so `$W` still expands, a
+ * leading `~` left bare so the shell still expands it, a `NAME=` of a leading
+ * assignment outside the quotes. Null when no spelling is sure to.
+ */
+export const retryWord = (word: string, expands = false, assignment = false): string | null => {
+  const named = assignment ? /^[A-Za-z_]\w*=/u.exec(word)?.[0] : undefined;
+  if (named) {
+    // An assignment's value is neither split nor globbed: `PATH=/bin:$PATH` stays bare.
+    const bare = /^(?:[\w@%+=:,./~-]|\$\w+|\$\{\w+\})*$/u.test(word.slice(named.length));
+    if (expands && bare) return word;
+    const value = retryWord(word.slice(named.length), expands);
+    return value === null ? null : `${named}${value}`;
+  }
+  const tilde = /^~[\w.-]*(?=\/|$)/u.exec(word)?.[0] ?? "";
+  const rest = word.slice(tilde.length);
+  if (!rest) return tilde;
+  if (SAFE_WORD.test(rest)) return `${tilde}${rest}`;
+  if (!expands) return `${tilde}${singleQuoted(rest)}`;
+  // Globs keep meaning only bare; `"`, `\` and backticks would change meaning inside "…".
+  if (/^[\w@%+=:,./*?[\]-]+$/u.test(rest)) return `${tilde}${rest}`;
+  return /["\\`!]|[*?[]/u.test(rest) ? null : `${tilde}"${rest}"`;
+};
+
+/**
+ * A leading assignment whose value means the same from any directory, so a
+ * `cd <dir> &&` before the call may become its `--cwd` (#1020): each
+ * `:`-part absolute, `~…`, a variable other than PWD/OLDPWD, or one plain
+ * word with no `.` or `/` (`CI=1`, `NODE_ENV=test`).
+ */
+export const cwdFreeAssignment = (word: string): boolean =>
+  word
+    .replace(/^[A-Za-z_]\w*=/u, "")
+    .split(":")
+    .every((part) => /^(?:\/|~|\$(?!\{?(?:OLD)?PWD\b)|[\w-]*$)/u.test(part));
 // `workit` then `--json` / `--cwd <dir>` globals, then the verb.
 const GLOBALS_FIRST = new RegExp(
   String.raw`^(\s*workit)((?:\s+(?:--json|--cwd(?:=|\s+)(?:${DIR})))+)\s+([a-z][a-z-]*)(?=\s|$)`,
@@ -50,8 +96,16 @@ const stdinOnly = (words: readonly string[]): boolean => {
 export const cwdRewrite = (command: string): string | null => {
   const match = COMPOUND.exec(command);
   const dir = match?.[1];
-  const rest = match?.[2];
+  const env = match?.[2] ?? "";
+  const rest = match?.[3];
   if (!dir || !rest || dir.startsWith("-")) return null;
+  // Assignments stay in front (#1020), when their values mean the same from the old cwd.
+  if (env) {
+    const set = segmentsOf(env.trim())[0];
+    if (!set || !clean(set) || !set.words.every(cwdFreeAssignment)) return null;
+    const call = cwdRewrite(`cd ${dir} && ${rest}`);
+    return call && `${env}${call}`;
+  }
   // `2>&1` is the only redirect, `|` the only operator: no `&`, `;`, `<`, `>`, backtick or
   // newline outside quotes (a quoted `<email>` trailer is text; substitutions fail `clean`).
   if (/[&;<>`\n]/u.test(rest.replaceAll("2>&1", "").replaceAll(/'[^']*'|"([^"\\]|\\.)*"/gu, "")))
@@ -126,8 +180,8 @@ const MUTATING_GIT =
 export const cdWorkitSplit = (command: string): string | null => {
   const match = COMPOUND.exec(command);
   const dir = match?.[1];
-  const rest = match?.[2];
-  if (!dir || !rest || cwdRewrite(command) !== null) return null;
+  const rest = match?.[3];
+  if (!dir || !rest || match?.[2] || cwdRewrite(command) !== null) return null;
   const whole = segmentsOf(rest);
   // A cut inside quotes changes the words of a segment it keeps: not a call boundary.
   const boundary = (head: string): boolean =>

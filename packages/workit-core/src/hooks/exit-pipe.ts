@@ -6,6 +6,7 @@
 // filter may sit anywhere later in the pipeline (`| tee log | tail`), the call
 // inside a group (`(workit ci wait) | tail`); `set -o pipefail` first keeps
 // the exit code, so it is left alone.
+import { cwdFreeAssignment, retryWord } from "./cwd-normalize";
 import type { HookDecision } from "./protocol";
 import { segmentsOf, type ShellDialect } from "./shell-words";
 
@@ -20,9 +21,6 @@ const EXIT_VERBS: readonly (readonly string[])[] = [
 
 const base = (word = "") => word.split(/[\\/]/u).at(-1) ?? "";
 
-const quote = (word: string) =>
-  /^[\w@%+=:,./-]+$/u.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`;
-
 /** The words after `workit`, global `--json`/`--cwd <dir>` skipped, as the verb path. */
 const verbPath = (words: readonly string[]): string[] => {
   const path: string[] = [];
@@ -35,29 +33,56 @@ const verbPath = (words: readonly string[]): string[] => {
   return path;
 };
 
-/** The exit-code-bearing `workit` call in `words` (env assignments skipped), or null. */
-const exitCall = (words: readonly string[]): string[] | null => {
+/** A word as the retry spells it, its expansion kept (#1020); null when no spelling is sure. */
+type Spelled = string | null;
+
+/** A segment's words spelled for the retry: `env` the leading assignments, `call` from `workit` on. */
+type Call = { env: Spelled[]; call: Spelled[]; words: string[]; cwdFree: boolean };
+
+/** The exit-code-bearing `workit` call in `words` (env assignments kept apart), or null. */
+const exitCall = (words: readonly string[], expands: readonly number[] = []): Call | null => {
   let at = 0;
   while (at < words.length && /^[A-Za-z_]\w*=/u.test(words[at])) at += 1;
   if (!/^workit(?:-cli)?$/u.test(base(words[at]))) return null;
   const path = verbPath(words.slice(at + 1));
-  return EXIT_VERBS.some((verb) => verb.every((word, index) => path[index] === word))
-    ? words.slice(at)
-    : null;
+  if (!EXIT_VERBS.some((verb) => verb.every((word, index) => path[index] === word))) return null;
+  const spell = (word: string, index: number) =>
+    retryWord(word, expands.includes(index), index < at);
+  return {
+    env: words.slice(0, at).map(spell),
+    call: words.slice(at).map((word, index) => spell(word, at + index)),
+    words: words.slice(at),
+    cwdFree: words.slice(0, at).every(cwdFreeAssignment),
+  };
 };
 
 const setsPipefail = (words: readonly string[]): boolean =>
   words[0] === "set" &&
   words.some((word, at) => word === "pipefail" && /^-[a-z]*o$/u.test(words[at - 1] ?? ""));
 
-type Found = { call: string[]; dir: string | null };
+/** A literal `cd <dir>` before the call: its dir as the retry spells it (`<dir>` when the shell decides). */
+type Found = Call & { dir: string | null };
 
-/** The retry: the call alone, verb first, with `--cwd <dir>` for a literal `cd <dir>` before it. */
-const retryOf = ({ call, dir }: Found): string => {
-  const at = call[1]?.startsWith("-") ? 1 : 2;
-  const words =
-    dir && !call.includes("--cwd") ? [...call.slice(0, at), "--cwd", dir, ...call.slice(at)] : call;
-  return ["workit", ...words.slice(1)].map(quote).join(" ");
+/**
+ * The retry: the call alone with its leading assignments, verb first, with
+ * `--cwd <dir>` for a `cd <dir>` before it (the `cd` kept when an assignment's
+ * value reads the cwd); null when a word has no sure spelling.
+ */
+const retryOf = ({ env, call, words, dir, cwdFree }: Found): string | null => {
+  if ([...env, ...call].includes(null)) return null;
+  const at = words[1]?.startsWith("-") ? 1 : 2;
+  const moved = dir !== null && !words.includes("--cwd") && cwdFree;
+  const spelled = ["workit", ...call.slice(1)] as string[];
+  const body = moved ? [...spelled.slice(0, at), "--cwd", dir, ...spelled.slice(at)] : spelled;
+  const line = [...(env as string[]), ...body].join(" ");
+  return dir !== null && !moved && !words.includes("--cwd") ? `cd ${dir} && ${line}` : line;
+};
+
+/** A `cd` segment's directory for the retry: spelled to expand the same, or `<dir>`. */
+const cdDir = (words: readonly string[], expands: readonly number[] = []): string | null => {
+  if (words.length !== 2 || words[0] !== "cd") return null;
+  const dir = words[1] ?? "";
+  return (!dir.startsWith("-") && retryWord(dir, expands.includes(1))) || "<dir>";
 };
 
 /**
@@ -103,16 +128,18 @@ export function exitPipeGate(
       const retry = retryOf(carry);
       return {
         kind: "deny",
-        reason: `workit exit-pipe: piping \`workit ${verbPath(carry.call.slice(1)).join(" ")}\` into ${filter} hides its exit code.\nRetry as: ${retry}`,
+        reason: `workit exit-pipe: piping \`workit ${verbPath(carry.words.slice(1)).join(" ")}\` into ${filter} hides its exit code.\n${retry ? `Retry as: ${retry}` : `Why: run the same call without the \`| ${filter}\`, its words as you wrote them.`}`,
         unblock: retry,
       };
     }
-    const call = exitCall(words);
-    const found = call ? { call, dir } : null;
+    const offset = segment.words.length - words.length;
+    const expands = (segment.expands ?? []).map((index) => index - offset);
+    const call = exitCall(words, expands);
+    const found = call ? { ...call, dir } : null;
     if (found && groups.length) groups[groups.length - 1] = found;
     // The output flows on through `tee`, `grep` and the like.
     carry = segment.pipe ? (found ?? carry) : null;
-    dir = words.length === 2 && words[0] === "cd" && !segment.expands?.length ? words[1] : null;
+    dir = cdDir(words, expands);
   }
   return null;
 }

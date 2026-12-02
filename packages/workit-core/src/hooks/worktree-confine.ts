@@ -42,6 +42,7 @@ import {
   workitCheckTail,
   workitInvocations,
 } from "./raw-git";
+import { retryWord } from "./cwd-normalize";
 import { segmentsOf, type ShellDialect } from "./shell-words";
 import { EXEMPT_LOADER, GIT_CONFIG_ENV, LOADER_ENV } from "./windows-reads";
 import {
@@ -244,9 +245,61 @@ const shown = (target: string): string => {
   return path.sep === "\\" ? named.replaceAll("/", "\\") : named;
 };
 
-/** `command` run from `dir` instead of the directory its leading `cd` names. */
-const runFrom = (dir: string, command: string): string =>
-  `cd ${dir} && ${command.replace(/^\s*cd\s+\S+\s*(?:&&|;)\s*/, "")}`;
+/**
+ * `command` when it is one plain workit call (#1020): leading assignments,
+ * then `workit` and its words, nothing the shell expands but an assignment's
+ * value, no redirect, pipe, chain or substitution. Its words, where the
+ * assignments end, and its `--cwd` (the last one before `--`, as the CLI reads it).
+ */
+const plainWorkitCall = (
+  command: string,
+  dialect: ShellDialect,
+): { words: string[]; at: number; expands: number[]; cwd: string | null } | null => {
+  if (dialect !== "posix") return null;
+  const segments = segmentsOf(command, dialect);
+  const [only] = segments;
+  if (segments.length !== 1 || !only || only.unanalyzable || only.group || only.pipe) return null;
+  if (only.redirects.length || only.subs?.length || only.stdin?.length || only.inputs?.length)
+    return null;
+  const { words } = only;
+  let at = 0;
+  while (at < words.length && /^[A-Za-z_]\w*=/.test(words[at])) at++;
+  const expands = only.expands ?? [];
+  if (words[at] !== "workit" || expands.some((index) => index >= at)) return null;
+  return { words, at, expands, cwd: skipWorkitGlobals(words.slice(at + 1)).cwd };
+};
+
+/**
+ * The directory a plain workit call with a literal absolute `--cwd` runs in,
+ * else null: its leading assignments (`PATH=…`) set the environment of a
+ * process that works there, as a `cd <dir> &&` before it would (#1020).
+ */
+const workitCallDir = (command: string, dialect: ShellDialect): string | null => {
+  const call = plainWorkitCall(command, dialect);
+  return call?.cwd && path.isAbsolute(call.cwd) ? call.cwd : null;
+};
+
+/**
+ * `command` run from `dir`: after `cd <dir> &&` instead of the directory its
+ * leading `cd` names; with `asCwd`, a plain workit call instead gets
+ * `--cwd <dir>` after its verb, its assignments kept (the form the cwd guard
+ * teaches, which workitCallDir judges in `dir`, #1020).
+ */
+const runFrom = (dir: string, command: string, asCwd = false): string => {
+  const call = asCwd ? plainWorkitCall(command, "posix") : null;
+  if (call) {
+    const { rest } = skipWorkitGlobals(call.words.slice(call.at + 1));
+    const env = call.words
+      .slice(0, call.at)
+      .map((word, index) => retryWord(word, call.expands.includes(index), true));
+    const spelled = rest.map((word) => retryWord(word));
+    const words = [...env, "workit", ...spelled.slice(0, 1), "--cwd", retryWord(dir)];
+    if (!rest.includes("--json") && call.words.includes("--json")) words.push("--json");
+    const all = [...words, ...spelled.slice(1)];
+    if (!all.includes(null)) return all.join(" ");
+  }
+  return `cd ${dir} && ${command.replace(/^\s*cd\s+\S+\s*(?:&&|;)\s*/, "")}`;
+};
 
 /** A two-line deny: what was refused, then the call to retry with or why there is none. */
 const deny = (what: string, unblock: string): HookDecision => ({
@@ -271,7 +324,7 @@ const outsideDeny = (
   return deny(
     `workit worktree confinement: implementer ${input.session.agentId} is bound to the worktree ${worktree}, and ${runner === null ? `${shown(target)} is` : `\`${runner}\` runs in ${shown(target)},`} outside it`,
     runner !== null && command
-      ? `Retry as: ${runFrom(worktree, command)}`
+      ? `Retry as: ${runFrom(worktree, command, true)}`
       : `Why: edit only under ${worktree}, git one verb per call (\`workit git --cwd ${worktree} commit -m … -- <paths>\`); the rest is a follow-up.`,
   );
 };
@@ -487,9 +540,10 @@ export function confineImplementerShell(
   } catch {
     // An unanalysable command falls through to the path confinement.
   }
+  // A plain workit call with a literal `--cwd` is judged where it runs (#1020).
   return confineImplementer(
     input,
-    shellMutationTargets(input.cwd, command, dialect, true),
+    shellMutationTargets(workitCallDir(command, dialect) ?? input.cwd, command, dialect, true),
     command,
   );
 }
