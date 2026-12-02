@@ -183,10 +183,11 @@ export function exitPipeGate(
     if (found && groups.length) groups[groups.length - 1] = found;
     // The output flows on through `tee`, `grep` and the like.
     carry = segment.pipe ? (found ?? carry) : null;
-    // A `cd <dir>` (`&&` or `;`) is where the next call runs; any other cd leaves it unknown.
-    const cdHere = words[0] === "cd";
+    // A `cd <dir>` (`&&` or `;`) right before the call is where it runs; an earlier cd
+    // (`cd r && make; workit …`) or any other leaves it unknown.
     const clean = chained && words === segment.words && words.length === 2 && !segment.pipe;
-    cd = cdHere ? (clean ? segment : undefined) : null;
+    if (words[0] === "cd") cd = clean && cd === null ? segment : undefined;
+    else if (cd) cd = undefined;
   }
   return null;
 }

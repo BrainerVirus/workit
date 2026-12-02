@@ -282,8 +282,17 @@ test("Given a cd before the call, When exit-pipe names the retry, Then the cd be
     expect(got, command).toBe(retry);
     sameRun(command, got);
   }
-  // A cd the retry cannot carry (`||`, inside a brace group) leaves only the words as written.
-  expect(retryOf("cd r || workit check test | tail")).toBeUndefined();
+  // A cd the retry cannot carry (`||`, a brace group, an earlier step) leaves the words as written.
+  for (const command of [
+    "cd r || workit check test | tail",
+    "{ cd r; workit check test; } | tail",
+    "cd r && rm -f x; workit check test | tail",
+    "cd r && cd docs && workit check test | tail",
+  ]) {
+    const denied = exitPipeGate(command);
+    expect(denied?.kind, command).toBe("deny");
+    expect(denied?.kind === "deny" ? denied.unblock : "x", command).toBeNull();
+  }
 });
 
 test("Given a cd-wrapped YouTrack write with a relative or ~ file, When it is denied, Then the plain call carries the cd dir as --cwd and its words as written", () => {
@@ -320,6 +329,10 @@ test("Given a cd-wrapped YouTrack write with a relative or ~ file, When it is de
   expect(variable?.fix).toBe('workit youtrack note X-1 --file "$NOTE"');
   expect(inlineCallDeny(variable?.fix ?? "")).toContain(
     "Spell out each word the shell would expand",
+  );
+  // A cd the fix cannot carry (an earlier step after it) leaves the directory to the agent.
+  expect(fixOf("cd r && echo hi; workit youtrack note X-1 --file docs/x.md")?.fix).toBe(
+    "workit youtrack --cwd <dir> note X-1 --file docs/x.md",
   );
   // A glob after the cd reads the cwd: the cd stays as written.
   expect(fixOf("cd r && workit youtrack note X-1 --file *.md")?.fix).toBe(

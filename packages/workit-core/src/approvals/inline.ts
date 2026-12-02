@@ -237,13 +237,13 @@ const cwdIndexes = (words: readonly string[], from: number, verb: number): numbe
 };
 
 /**
- * The directory the segments before the call's leave it in: null when there
- * are none, a single `cd <dir>` (`&&` or `;`) its dir (DIR when the shell
- * decides it), and undefined for anything else (the call's cwd is unknown:
- * after `cd x || …` or a backgrounded `cd x &` it is not the cd's).
+ * The directory the segments before the call's leave it in: null when none
+ * is a cd, a single `cd <dir>` (`&&` or `;`) its dir (DIR when the shell
+ * decides it), and undefined for any other cd (the call's cwd is unknown:
+ * after `cd x || …`, `cd x && make;` or a backgrounded `cd x &`).
  */
 const leadingCd = (before: readonly Segment[], command: string): string | null | undefined => {
-  if (!before.length) return null;
+  if (!before.some((segment) => segment.words[0] === "cd")) return null;
   const [cd] = before;
   if (before.length !== 1 || cd?.words[0] !== "cd" || cd.words.length !== 2) return undefined;
   if (cd.pipe || cd.conditional || command.includes("||")) return undefined;
@@ -258,7 +258,7 @@ const leadingCd = (before: readonly Segment[], command: string): string | null |
  * shell; DIR when the shell decides it; null for none (the host's cwd).
  */
 const fixDir = (cwd: string | null, literal: boolean, cd: string | null | undefined) => {
-  if (cwd === null) return cd ?? null;
+  if (cwd === null) return cd === undefined ? DIR : cd;
   if (!literal) return DIR;
   if (path.isAbsolute(cwd) || cd === null) return cwd;
   return cd === undefined || cd === DIR ? DIR : path.join(cd, cwd);
