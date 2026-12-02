@@ -193,7 +193,16 @@ Code, Codex and Cursor through `handleHook`, OpenCode through
 gate bypasses only inside a Workit workspace, nudges routine raw mutations
 (commit, push, PR create; never a read-only `gh pr view` or `git status`), and
 records raw commits for the session (post-tool event; Cursor, which has none
-registered, settles a pending marker on the next shell command). Keep the
+registered, settles a pending marker on the next shell command). A raw
+`gh pr ready|merge|edit` or `glab mr merge|update` on the checkout's own
+repository is denied with the `workit pr …` call that does the same as
+`Retry as:` (`prRetry`: only a faithful mapping, so a flag workit lacks or
+another `-R` repository keeps the earlier decision; `gh pr merge` stays denied
+either way). A `gh api`/`glab api` call that writes a ref (`git/refs`, GraphQL
+`createRef`, `repository/branches|tags`, a commit onto a branch) is denied like
+a raw push of it, naming `workit git push` or `workit release tag`, and needs
+the push or release grant elsewhere. All five hosts run these decisions
+(`test/workit-core/raw-gh.test.ts`). Keep the
 classification string-only: hook latency is guarded by the bundle size test
 and the Codex entry-size test in `test/workit-core/hooks/bundle.test.ts`.
 `src/hooks/steering.ts` (`agentSteering`/`roleSteering`) is the one source
@@ -376,7 +385,7 @@ use yet), L = host limit (the host has no mechanism for it).
 | Skill prompt nudge | N `UserPromptSubmit` | N session context | N `UserPromptSubmit` | L: no per-prompt context hook | N `before_agent_start` |
 | Delivery (ship) nudge, skill-load recording | N | N | N (`SKILL.md` reads) | N (`SKILL.md` reads) | N |
 | Branch policy / raw git deny + nudge | N `PreToolUse` | P: deny via permission effect; L: the nudge rides the result | N `PreToolUse` | P: deny works; nudge via `agent_message` (unverified); X: `postToolUse` context | P: `tool_call` blocks; L: the nudge rides `tool_result` |
-| Raw delivery grant deny (#589: raw `git push`, tag push, `gh\|glab` PR/MR create/edit, release, merge against the target's grant; `hooks/raw-git.ts` `grantRefusal`) | N `PreToolUse` | N permission `evaluate` | N `PreToolUse` | N `beforeShellExecution` (deny) | N `tool_call` |
+| Raw delivery grant deny (#589: raw `git push`, tag push, `gh\|glab` PR/MR create/edit, release, merge, and `gh\|glab api` ref writes (#1027) against the target's grant; `hooks/raw-git.ts` `grantRefusal`) | N `PreToolUse` | N permission `evaluate` | N `PreToolUse` | N `beforeShellExecution` (deny) | N `tool_call` |
 | Before-write gate | N `Edit`/`Write`/`MultiEdit`/`NotebookEdit` and shell writes | N permission `evaluate` | N `PreToolUse` on `apply_patch` (files from the patch) and shell writes | P `preToolUse` (a write with no readable path is gated as code) | N `tool_call` |
 | Live-session guard (#274) | N `PreToolUse` (edits and shell); owner pid = the hook's parent process | N permission `evaluate` (edits and shell); owner pid = the server process, which runs every child session | N `PreToolUse` (`apply_patch` and shell); X: a per-command `workdir`, if the payload carries one, is not read | P `preToolUse` + `beforeShellExecution`; L: a subagent's tool events carry no parent conversation, so it is matched by the Cursor process | N `tool_call` (edits and bash); a worker's `WORKIT_SESSION_ID` names its lead |
 | Issued-registry guard (#292): agent writes under `<state>/issued*` and `<state>/approvals/` (host-approval requests and grants) | N `PreToolUse` on edit tools and shell writes (also under `workit check -- bash -c`) | N permission `evaluate` (edits and shell) | N `PreToolUse` on `apply_patch` and shell; L: `write_stdin` and specialized shell paths are not interceptable | P `preToolUse` + `beforeShellExecution`; a write with no readable path is not matched | N `tool_call` (edits and bash) | 
