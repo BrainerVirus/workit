@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- a PR head with no checks yet where CI runs on the PR, or where that cannot be read, reads pending (checks_not_registered), never ready: pr status, babysit, pr merge, stack land, the fanout board and ci wait (PR and --branch mode) wait for checks to register and fail at the bound instead of passing on an empty set; a PR no workflow can run on (trigger, branches or paths filters) or a repository with no CI says so and why (#1003).
+- a PR head with no checks yet where CI runs on the PR, or where that cannot be read, reads pending (checks_not_registered), never ready: pr status, babysit, pr merge, stack land, the fanout board and ci wait (PR and --branch mode) wait for checks to register and fail at the bound instead of passing on an empty set. On GitHub the forge decides, 120 s after the PR's last update: an Actions run for the head, or only external statuses on the base tip, means CI still to report; no run reads none and says why (Actions started no run on this head, or no CI configured) (#1003).
 - on Codex, a subagent's and a lead's workit check runs are each bound to their own thread (CODEX_THREAD_ID), so a verdict is held to and cleared by only its own thread's runs, and the Codex hooks now deny a command that changes an identity or state variable around a workit call (#994).
 
 ## [2.27.9] - 2026-11-26
