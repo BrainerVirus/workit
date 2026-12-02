@@ -8,7 +8,10 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { releaseNotesAsk } from "@/packages/workit-core/src/approvals/release-notes-ask";
+import {
+  releaseNotesAsk,
+  releaseNotesCheckout,
+} from "@/packages/workit-core/src/approvals/release-notes-ask";
 import { consumeInlineAsk, INLINE_TICKET_ENV } from "@/packages/workit-core/src/approvals/store";
 import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
 import { enforceToolPolicy } from "@/packages/workit-pi/src/tools";
@@ -94,7 +97,7 @@ const consume = (
   notes = readFileSync(DRAFT, "utf8"),
   args = ["1.0.0"],
 ) => {
-  const ask = releaseNotesAsk(args, { path: DRAFT, notes })!;
+  const ask = releaseNotesAsk(args, { path: DRAFT, notes }, releaseNotesCheckout(repo)!)!;
   return consumeInlineAsk({
     ticket,
     kind: ask.kind,
@@ -187,8 +190,21 @@ test("Given bypassPermissions, dontAsk or an SDK entrypoint, When the call runs,
 
 test("Given the call inside something else, When the hook runs, Then it is denied with the plain form", () => {
   writeDraft();
+  // A leading `cd <dir> &&` becomes the one plain call's --cwd, right after the verb (#1019).
+  // A Windows temp dir is single-quoted, in the call and in the fix: a bare `\`
+  // is an escape to a POSIX shell (Git Bash), as to the hook.
+  const sh = (dir: string) => (process.platform === "win32" ? `'${dir}'` : dir);
+  for (const dir of [repo, base]) {
+    const fix = `workit release --cwd ${sh(dir)} notes approve 1.0.0`;
+    const out = claude(`cd ${sh(dir)} && ${COMMAND}`);
+    expect(out.permissionDecision, dir).toBe("deny");
+    expect(out.permissionDecisionReason, dir).toContain(`\`${fix}\``);
+  }
+  // That fix is itself the call the host asks on, with that directory's draft.
+  expect(
+    claude(`workit release --cwd ${sh(repo)} notes approve 1.0.0`).permissionDecisionReason,
+  ).toContain("- change 80");
   for (const command of [
-    `cd ${repo} && ${COMMAND}`,
     `${COMMAND} | cat`,
     `bash -c '${COMMAND}'`,
     `FOO=1 ${COMMAND}`,

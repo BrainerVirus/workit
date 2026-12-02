@@ -2,11 +2,14 @@
 // the host hook (Claude Code PreToolUse, Pi's tool_call) reads the draft and
 // shows it in full; the verb reads it once, checks that read against the
 // ticket and records that read's sha256, so the yes covers exactly the text
-// the person saw. No config read, so the hook stays cheap: a `--package`
-// call (its tag needs the config) is not asked on, and the user-only ask or
-// the terminal stays its path.
+// the person saw, in the checkout the hook read it from: a ticket minted on
+// one checkout's draft is refused in any other, even one whose draft is
+// byte-identical (a `--cwd ~/repo` read literally while the shell expands it).
+// No config read, so the hook stays cheap: a `--package` call (its tag needs
+// the config) is not asked on, and the user-only ask or the terminal stays
+// its path.
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { canonicalJson } from "../core/task-contract";
 import { gitCommonDir } from "../git/rev";
@@ -49,10 +52,33 @@ const versionOf = (args: readonly string[]): string | null => {
     : null;
 };
 
-/** The ask for `args` (past `approve`) on the draft read once; null when they name no one version. */
+/** The realpath of a git common dir: the checkout identity an approval binds; null when unreadable. */
+const checkoutOf = (common: string): string | null => {
+  try {
+    return realpathSync(common);
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * The checkout a release notes approval in `cwd` binds to: the realpath of
+ * its git common dir, where the draft and the approval both live (shared by
+ * its linked worktrees), as the hook and the verb each compute it.
+ */
+export const releaseNotesCheckout = (cwd: string): string | null => {
+  const common = gitCommonDir(cwd);
+  return common ? checkoutOf(common) : null;
+};
+
+/**
+ * The ask for `args` (past `approve`) on the draft read once in `checkout`
+ * (releaseNotesCheckout); null when they name no one version.
+ */
 export const releaseNotesAsk = (
   args: readonly string[],
   draft: { path: string; notes: string },
+  checkout: string,
 ): ReleaseNotesAsk | null => {
   const version = versionOf(args);
   if (!version) return null;
@@ -63,7 +89,7 @@ export const releaseNotesAsk = (
     // In full: finish publishes exactly this text.
     text: `Yes approves the release notes of ${version} (${draft.path}); finish publishes exactly this text:\n\n${draft.notes.trimEnd()}`,
     argvHash: sha256(canonicalJson(args)),
-    contentHash: sha256(canonicalJson({ args, notes: sha256(draft.notes) })),
+    contentHash: sha256(canonicalJson({ args, checkout, notes: sha256(draft.notes) })),
   };
 };
 
@@ -74,7 +100,8 @@ export const releaseNotesAsk = (
 export const releaseNotesAskAt = (args: readonly string[], cwd: string): ReleaseNotesAsk | null => {
   const version = versionOf(args);
   const common = version ? gitCommonDir(cwd) : null;
-  if (!version || !common) return null;
+  const checkout = common ? checkoutOf(common) : null;
+  if (!version || !common || !checkout) return null;
   const dir = path.join(common, "workit", "release-notes");
   for (const file of [
     path.join(dir, "packages", `${version.replaceAll("/", "%2F")}.md`),
@@ -82,7 +109,7 @@ export const releaseNotesAskAt = (args: readonly string[], cwd: string): Release
   ])
     if (existsSync(file))
       try {
-        return releaseNotesAsk(args, { path: file, notes: readFileSync(file, "utf8") });
+        return releaseNotesAsk(args, { path: file, notes: readFileSync(file, "utf8") }, checkout);
       } catch {
         return null;
       }

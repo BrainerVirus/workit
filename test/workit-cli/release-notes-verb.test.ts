@@ -344,16 +344,20 @@ test("Given an agent shell or no terminal, When release notes approve runs, Then
   workspace(repo, { releaseNotes: "review" });
   await started(repo);
   await run(["release", "notes", "draft", "1.0.0"], repo.cwd);
-  for (const options of [
-    { interactive: true, env: { ...userEnv(), CLAUDECODE: "1" } },
-    { interactive: false, env: userEnv() },
-  ]) {
-    const refused = await approve(repo.cwd, "1.0.0", options);
-    expect(refused.code).toBe(3);
-    expect(refused.json().unblock).toBe(
-      "ask the user to run in a terminal outside the agent host: workit release notes approve 1.0.0",
-    );
-  }
+  const terminal =
+    "ask the user to run in a terminal outside the agent host: workit release notes approve 1.0.0";
+  // Claude Code asks on the plain call: that retry first, the terminal only last (#1019).
+  const claude = await approve(repo.cwd, "1.0.0", {
+    interactive: true,
+    env: { ...userEnv(), CLAUDECODE: "1" },
+  });
+  expect(claude.code).toBe(3);
+  expect(claude.json().unblock).toBe(
+    `retry it as its own plain call (no cd, chain, pipe or env prefix around it) so Claude Code asks the user on it with the draft: workit release --cwd ${repo.cwd} notes approve 1.0.0; only if no prompt shows the draft, ${terminal}`,
+  );
+  const plain = await approve(repo.cwd, "1.0.0", { interactive: false, env: userEnv() });
+  expect(plain.code).toBe(3);
+  expect(plain.json().unblock).toBe(terminal);
   expect(rows(repo.cwd, "release.notes.approved")).toHaveLength(0);
 });
 

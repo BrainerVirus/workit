@@ -9,7 +9,9 @@
 // plain form. A trailing read-only filter (`| tail -5`, `| head -n 20`)
 // reads the output and neither changes nor repeats the call, so it keeps a
 // call plain; `2>&1` is no redirect the tokenizer records. Global options before the verb (`--json`, `--cwd`,
-// `--session`) are the CLI's own and keep a call plain.
+// `--session`) are the CLI's own and keep a call plain, and so is a `--cwd` after the verb
+// (`workit release --cwd <dir> notes approve <v>`, the spelling the cwd rewrite teaches, #1019):
+// the CLI takes `--cwd` out wherever it stands before `--`, and the last one is where it runs.
 import path from "node:path";
 import { youTrackWritesMode } from "../autonomy";
 import { segmentsOf, type Segment, type ShellDialect } from "../hooks/shell-words";
@@ -25,8 +27,8 @@ export type InlineCall =
    * leading `--cwd` the CLI runs in.
    */
   | { plain: true; words: string[]; cwd: string | null }
-  /** The call inside something else: the plain command to run instead. */
-  | { plain: false; fix: string };
+  /** The call inside something else: the plain command to run instead, and the verb's words. */
+  | { plain: false; fix: string; words: string[] };
 
 /** What the host shows and binds for one call. */
 export type InlineAsk = {
@@ -45,8 +47,15 @@ export const isReleaseNotesCall = (words: readonly string[]): boolean =>
 const asked = (words: readonly string[]): boolean =>
   (words[0] === "youtrack" && isYouTrackWriteVerb(words[1])) || isReleaseNotesCall(words);
 
-const quote = (word: string): string =>
-  /^[\w@%+=:,./-]+$/u.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`;
+/**
+ * `word` as one literal word of `dialect`, so it reads back unchanged: single
+ * quotes in both (a Windows path's `\` is an escape bash eats bare), an inner
+ * `'` spelled `'\''` in bash and `''` in PowerShell.
+ */
+const quote = (word: string, dialect: ShellDialect): string => {
+  if (/^[\w@%+=:,./-]+$/u.test(word)) return word;
+  return `'${word.replaceAll("'", dialect === "powershell" ? "''" : `'\\''`)}'`;
+};
 
 /** `call` as the CLI's router hands it on: a leading `--json` goes after the verb, before any `--`. */
 const routed = (call: string[], globals: readonly string[]): string[] => {
@@ -55,16 +64,51 @@ const routed = (call: string[], globals: readonly string[]): string[] => {
   return end < 0 ? [...call, "--json"] : [...call.slice(0, end), "--json", ...call.slice(end)];
 };
 
-/** The last leading `--cwd` value, which the CLI runs in. */
-const cwdOf = (globals: readonly string[]): string | null => {
+/** A `--cwd` value the CLI accepts (main.ts parseGlobals): present, and no flag. */
+const cwdValue = (value: string | undefined): string | null =>
+  value && !value.startsWith("--") ? value : null;
+
+/** The last leading `--cwd` value, which the CLI runs in; undefined when one has no value. */
+const cwdOf = (globals: readonly string[]): string | null | undefined => {
   let cwd: string | null = null;
   for (let index = 0; index < globals.length; index += 1) {
     const word = globals[index] ?? "";
-    if (word === "--cwd") cwd = globals[++index] ?? null;
-    else if (word.startsWith("--cwd=")) cwd = word.slice("--cwd=".length);
-    else if (word === "--session") index += 1;
+    if (word !== "--cwd" && !word.startsWith("--cwd=")) {
+      if (word === "--session") index += 1;
+      continue;
+    }
+    cwd = cwdValue(word === "--cwd" ? globals[++index] : word.slice("--cwd=".length));
+    if (cwd === null) return undefined;
   }
   return cwd;
+};
+
+/**
+ * The verb's words as the CLI's router hands them on: every `--cwd <dir>` or
+ * `--cwd=<dir>` before `--` taken out, wherever it stands, the last one (after
+ * the leading `cwd`) being where the call runs. Undefined when one has no
+ * value: the CLI refuses that call, so nothing is asked on it.
+ */
+const withoutCwd = (
+  call: readonly string[],
+  cwd: string | null,
+): { words: string[]; cwd: string | null } | undefined => {
+  const words: string[] = [];
+  let last = cwd;
+  for (let index = 0; index < call.length; index += 1) {
+    const word = call[index] ?? "";
+    if (word === "--") {
+      words.push(...call.slice(index));
+      break;
+    }
+    if (word !== "--cwd" && !word.startsWith("--cwd=")) {
+      words.push(word);
+      continue;
+    }
+    last = cwdValue(word === "--cwd" ? call[++index] : word.slice("--cwd=".length));
+    if (last === null) return undefined;
+  }
+  return { words, cwd: last };
 };
 
 /** Where a plain call runs: its `--cwd` against the host's cwd. */
@@ -93,6 +137,73 @@ const onlyFiltersAfter = (segments: readonly Segment[]): boolean =>
         isReadFilter(segment) && (index === rest.length - 1 ? !segment.pipe : segment.pipe),
     );
 
+/**
+ * A control, format or line-separator character: in a word an agent or a
+ * person reads (a fix, an unblock, an ask), it could split the line or
+ * disguise the path.
+ */
+export const UNSAFE_TEXT = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+
+/** Whitespace bash keeps inside a word (NBSP, \r, \f, \v, U+2028, U+3000…) that the tokenizer splits on. */
+const ODD_SPACE = /[^\S \t\n]/u;
+
+/** The placeholder a fix names where the shell, not the text, decides the directory. */
+const DIR = "<dir>";
+
+/**
+ * A `--cwd` or `cd` directory word the text alone fixes: no expansion the
+ * tokenizer saw, no tilde (`~`, `~user`, expanded by the shell but kept by the
+ * tokenizer), no zsh `=cmd`, no unsafe character.
+ */
+const literalDir = (word: string, expanded: boolean): boolean =>
+  !expanded && !/^[~=]/u.test(word) && !UNSAFE_TEXT.test(word);
+
+/**
+ * The indexes of the `--cwd` values among `words[from..]`, up to `--` (a
+ * `--session` value skipped before the verb at `verb`): the last is where the
+ * CLI runs.
+ */
+const cwdIndexes = (words: readonly string[], from: number, verb: number): number[] => {
+  const found: number[] = [];
+  for (let index = from; index < words.length && words[index] !== "--"; index += 1) {
+    if (words[index] === "--session" && index < verb) index += 1;
+    else if (words[index] === "--cwd") found.push(++index);
+    else if (words[index]?.startsWith("--cwd=")) found.push(index);
+  }
+  return found;
+};
+
+/**
+ * The directory the segments before the call's leave it in: null when there
+ * are none, a single `cd <dir>` (`&&` or `;`) its dir (DIR when the shell
+ * decides it), and undefined for anything else (the call's cwd is unknown:
+ * after `cd x || …` or a backgrounded `cd x &` it is not the cd's).
+ */
+const leadingCd = (before: readonly Segment[], command: string): string | null | undefined => {
+  if (!before.length) return null;
+  const [cd] = before;
+  if (before.length !== 1 || cd?.words[0] !== "cd" || cd.words.length !== 2) return undefined;
+  if (cd.pipe || cd.conditional || command.includes("||")) return undefined;
+  const dir = cd.words[1] ?? "";
+  const clean = !cd.redirects.length && !cd.subs?.length && !dir.startsWith("-");
+  return clean && literalDir(dir, Boolean(cd.expands?.length)) ? dir : DIR;
+};
+
+/**
+ * The `--cwd` a release notes approval's fix names (#1019): where the call
+ * would run, never a relative directory that lands elsewhere from the host's
+ * shell; DIR when the shell decides it; null for none (the host's cwd).
+ */
+const releaseFixDir = (cwd: string | null, literal: boolean, cd: string | null | undefined) => {
+  if (cwd === null) return cd ?? null;
+  if (!literal) return DIR;
+  if (path.isAbsolute(cwd) || cd === null) return cwd;
+  return cd === undefined || cd === DIR ? DIR : path.join(cd, cwd);
+};
+
+/** The fix for a release notes approval the host cannot read word for word (odd spacing, an unsafe character). */
+const OPAQUE_RELEASE_FIX = `workit release --cwd ${DIR} notes approve <version>`;
+
 /** The inline-asked Workit call `command` runs, or null when it runs none. */
 export const inlineCallIn = (
   command: string,
@@ -100,38 +211,62 @@ export const inlineCallIn = (
 ): InlineCall | null => {
   if (!/\bworkit\b/u.test(command)) return null;
   const segments = segmentsOf(command, dialect);
-  for (const segment of segments) {
+  for (const [position, segment] of segments.entries()) {
     if (segment.unanalyzable) continue;
     const { words } = segment;
-    // A shell's script word (`bash -c '…'`): never plain; its text is the fix.
-    const script = (words[0] ?? "").endsWith("sh")
-      ? words.find((word) => /\bworkit\s+(?:youtrack|release\s+notes\s+approve)\s/u.test(word))
-      : undefined;
-    if (script) return { plain: false, fix: script.trim() };
+    // A shell's script word (`bash -c '…'`): never plain; a plain call in it is the fix.
+    if ((words[0] ?? "").endsWith("sh"))
+      for (const word of words.slice(1)) {
+        const inner = /\s/u.test(word) ? inlineCallIn(word, dialect) : null;
+        if (inner)
+          return { plain: false, fix: inner.plain ? word.trim() : inner.fix, words: inner.words };
+      }
     const start = words.findIndex(isWorkitWord);
     if (start < 0) continue;
     const at = verbIndex(words, start + 1);
-    const call = words.slice(at);
-    if (!asked(call)) continue;
+    const leading = cwdOf(words.slice(start + 1, at));
+    const verb = leading === undefined ? undefined : withoutCwd(words.slice(at), leading);
+    if (!verb || !asked(verb.words)) continue;
+    const call = verb.words;
+    const release = isReleaseNotesCall(call);
+    // A release notes approval binds a checkout: the host asks only when the
+    // text alone says which, word for word as bash splits it.
+    if (release && (ODD_SPACE.test(command) || words.some((word) => UNSAFE_TEXT.test(word))))
+      return { plain: false, fix: OPAQUE_RELEASE_FIX, words: call };
+    const cwds = cwdIndexes(words, start + 1, at);
+    const literal = (index: number) =>
+      literalDir(
+        (words[index] ?? "").replace(/^--cwd=/u, ""),
+        segment.expands?.includes(index) ?? false,
+      );
     const plain =
-      (segments.length === 1 || (segment === segments[0] && onlyFiltersAfter(segments))) &&
+      (segments.length === 1 || (position === 0 && onlyFiltersAfter(segments))) &&
       start === 0 &&
       words[0] === "workit" &&
+      cwds.every(literal) &&
       !segment.redirects.length &&
       !segment.subs?.length &&
       !segment.stdin?.length &&
       !segment.expands?.length &&
       !segment.group;
-    if (plain)
-      return {
-        plain: true,
-        words: routed(call, words.slice(1, at)),
-        cwd: cwdOf(words.slice(1, at)),
-      };
-    return {
-      plain: false,
-      fix: `workit ${call.map(quote).join(" ")}`,
-    };
+    if (plain) return { plain: true, words: routed(call, words.slice(1, at)), cwd: verb.cwd };
+    // The fix runs where the call would: its `--cwd` right after the verb, the
+    // spelling the cwd rewrite teaches and this reader asks on. A directory the
+    // shell decides (`$D`, `~/repo`) is no literal the host can ask on: the
+    // agent spells it out. A release notes approval's leading `cd <dir>` is its
+    // directory, and a relative `--cwd` after it resolves against that dir.
+    const last = cwds.at(-1);
+    const lastLiteral = last === undefined || literal(last);
+    const cwd = release
+      ? releaseFixDir(verb.cwd, lastLiteral, leadingCd(segments.slice(0, position), command))
+      : verb.cwd !== null && !lastLiteral
+        ? DIR
+        : verb.cwd;
+    const [name = "", ...rest] = call;
+    const quoted = (word: string) => quote(word, dialect);
+    const head = cwd === null ? [] : [quoted(name), "--cwd", cwd === DIR ? DIR : quoted(cwd)];
+    const tail = (cwd === null ? call : rest).map(quoted);
+    return { plain: false, fix: ["workit", ...head, ...tail].join(" "), words: call };
   }
   return null;
 };

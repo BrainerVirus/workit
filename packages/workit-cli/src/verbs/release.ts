@@ -50,7 +50,11 @@ import {
   type ReleaseNotesDraft,
 } from "@workit-dev/core/src/git/release";
 import { inlineAskSession } from "@workit-dev/core/src/approvals/ask-session";
-import { releaseNotesAsk } from "@workit-dev/core/src/approvals/release-notes-ask";
+import { UNSAFE_TEXT } from "@workit-dev/core/src/approvals/inline";
+import {
+  releaseNotesAsk,
+  releaseNotesCheckout,
+} from "@workit-dev/core/src/approvals/release-notes-ask";
 import { draftLines, showDraft } from "@workit-dev/core/src/core/youtrack-tools";
 import {
   consumeInlineAsk,
@@ -60,6 +64,7 @@ import {
 import { parseRemoteUrl, pushUrl } from "@workit-dev/core/src/git/rev";
 import { actorFromEnv, appendObserved } from "@workit-dev/core/src/ledger";
 import { emit, fail, ok, type Envelope, type Io } from "../output";
+import { shellQuote } from "../install/paths";
 import { askLine, askOrCancel, cancelled } from "../prompt";
 import { agentMarker, type GrantDeps } from "./grant";
 import { connect, forgeDeps, forgeFail, parseFlags, pushIdentity, usage } from "./forge-common";
@@ -428,6 +433,43 @@ async function publish(argv: string[], io: Io): Promise<number> {
   ]);
 }
 
+/** Agent shells whose host asks the user on a plain `release notes approve` call (#864). */
+const ASKING_HOSTS: Readonly<Record<string, string>> = {
+  CLAUDECODE: "Claude Code",
+  PI_CODING_AGENT: "Pi",
+};
+
+/** `value` as one word of a suggested command: shell-quoted, or `placeholder` when it holds an unsafe character. */
+const commandWord = (value: string, placeholder: string): string =>
+  UNSAFE_TEXT.test(value) ? placeholder : shellQuote(value);
+
+/**
+ * The first remedy for an approve refused in such a shell (#1019): the same
+ * call again as its own plain call, `--cwd` right after the verb (where the
+ * host's ask reads it), so the host asks the user on it with the draft.
+ */
+const retryAsked = (host: string, retry: string): string =>
+  `retry it as its own plain call (no cd, chain, pipe or env prefix around it) so ${host} asks the user on it with the draft: ${retry}`;
+
+/**
+ * Whether `cwd` resolves the version's release notes and has no draft for
+ * them: then the retry has nothing to show, so drafting comes first. False
+ * when unsure (no checkout, or the context does not resolve): the retry
+ * reports that itself.
+ */
+const draftMissing = (cwd: string, version: string, track: string | null): boolean => {
+  if (!releaseNotesCheckout(cwd)) return false;
+  const context = releaseNotesContext(cwd, { version, track, package: null });
+  return (
+    context.ok &&
+    !readReleaseNotesDraft(
+      cwd,
+      context.data.version,
+      context.data.package ? context.data.tag : null,
+    )
+  );
+};
+
 /** The draft, its path and the next steps: what an agent fills and the user approves. */
 async function notesVerb(argv: string[], io: Io, deps: GrantDeps): Promise<number> {
   const [action, ...rest] = argv;
@@ -449,9 +491,12 @@ async function notesVerb(argv: string[], io: Io, deps: GrantDeps): Promise<numbe
   if (flags.booleans.has("reset") && action !== "draft")
     return usage(io, "--reset applies to draft only", NOTES_USAGE);
   const version = flags.positionals[0];
-  const scope = `${flags.values.package ? ` --package ${flags.values.package}` : ""}${flags.values.track ? ` --track ${flags.values.track}` : ""}`;
-  const draftCmd = `workit release notes draft ${version}${scope}`;
-  const approveCmd = `workit release notes approve ${version}${scope}`;
+  const scope = `${flags.values.package ? ` --package ${commandWord(flags.values.package, "<package>")}` : ""}${flags.values.track ? ` --track ${commandWord(flags.values.track, "<track>")}` : ""}`;
+  const versionWord = commandWord(version, "<version>");
+  const draftCmd = `workit release notes draft ${versionWord}${scope}`;
+  const approveCmd = `workit release notes approve ${versionWord}${scope}`;
+  // The in-agent retry: `--cwd` right after the verb, where the host's ask reads it.
+  const retryCmd = `workit release --cwd ${commandWord(io.cwd, "<dir>")} notes approve ${versionWord}${scope}`;
   // A host prompt that showed the draft in full puts its ticket on this one
   // call (#864: Claude Code, Pi); without one, only the user's own terminal.
   const ticket = action === "approve" ? io.env[INLINE_TICKET_ENV] : undefined;
@@ -462,14 +507,24 @@ async function notesVerb(argv: string[], io: Io, deps: GrantDeps): Promise<numbe
       const why = unasked
         ? `the host ran this call in ${unasked.startsWith("sdk") ? `the ${unasked} entrypoint` : `${unasked} mode`}, where no person sees a prompt`
         : agent
-          ? `this shell belongs to an agent (${agent} is set) and no host prompt asked the user${io.env.CLAUDECODE ? "; Claude Code asks on a plain `workit release notes approve <v>` call with a draft to show" : ""}`
+          ? `this shell belongs to an agent (${agent} is set) and no host prompt asked the user on this call`
           : "there is no interactive terminal";
+      const asks = unasked || flags.values.package ? undefined : ASKING_HOSTS[agent ?? ""];
+      const terminal = `ask the user to run in a terminal outside the agent host: ${approveCmd}`;
+      const draftFirst =
+        asks && draftMissing(io.cwd, version, flags.values.track ?? null)
+          ? `run \`${draftCmd}\` first (there is no draft for the host to show), then `
+          : "";
       return emit(
         io,
         fail(
           "blocked",
-          `approval_refused: nothing was approved for the release notes of ${version}: ${why}`,
-          { unblock: `ask the user to run in a terminal outside the agent host: ${approveCmd}` },
+          `approval_refused: nothing was approved for the release notes of ${versionWord}: ${why}`,
+          {
+            unblock: asks
+              ? `${draftFirst}${retryAsked(asks, retryCmd)}; only if no prompt shows the draft, ${terminal}`
+              : terminal,
+          },
         ),
       );
     }
@@ -544,7 +599,7 @@ async function notesVerb(argv: string[], io: Io, deps: GrantDeps): Promise<numbe
       ],
     );
   }
-  if (ticket) return approveFromHost(io, rest, ticket, { ...context.data, draft, approveCmd });
+  if (ticket) return approveFromHost(io, rest, ticket, { ...context.data, draft, retryCmd });
   if (!io.json)
     io.stdout(`${draft.notes.trimEnd()}
 
@@ -593,11 +648,14 @@ function approveFromHost(
     tag: string;
     package: string | null;
     draft: ReleaseNotesDraft;
-    approveCmd: string;
+    retryCmd: string;
   },
 ): number {
   const { draft, version } = notes;
-  const ask = releaseNotesAsk(args, draft);
+  // The checkout this call runs in, recomputed here: a yes the host gave on
+  // another checkout's draft (a `--cwd ~/repo` it read literally) never fits.
+  const checkout = releaseNotesCheckout(io.cwd);
+  const ask = checkout ? releaseNotesAsk(args, draft, checkout) : null;
   const used = ask
     ? consumeInlineAsk({
         ticket,
@@ -607,15 +665,18 @@ function approveFromHost(
         verb: "release notes approve",
         session: inlineAskSession(io.env),
       })
-    : { ok: false as const, reason: "it names no one version" };
+    : {
+        ok: false as const,
+        reason: checkout ? "it names no one version" : "its git checkout cannot be read",
+      };
   if (!used.ok)
     return emit(
       io,
       fail(
         "blocked",
-        `approval_not_bound: nothing was approved; the yes from the host's prompt does not cover this call: ${used.reason}`,
+        `approval_not_bound: nothing was approved; the yes from the host's prompt covers one draft in the checkout the host read it from, not this call: ${used.reason}`,
         {
-          unblock: `${notes.approveCmd}  # as its own plain call: the host asks the user again`,
+          unblock: `run it again as its own plain call (no cd, chain, pipe or env prefix around it) so the host asks the user again: ${notes.retryCmd}`,
           data: { reason: "approval_not_bound" },
         },
       ),
