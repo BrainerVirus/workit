@@ -212,7 +212,9 @@ const HOOK_ENTRIES = [
 // judging a plain `workit … --cwd <dir>` there, and YouTrack fixes carrying the cd and naming a
 // producer's file take core run from 591,297 B to 598,613 B (+7,316 B; Claude Code 592,021 B,
 // Codex 576,743 B, Cursor 576,194 B). The ceiling is core run plus 2 KiB.
-const BUDGET = 600_661;
+// Rebased onto main after workspace-origin-match (#1018) landed (2026-12-02, Bun 1.4.5): both
+// changes together take core run to 601,457 B. The ceiling is core run plus 2 KiB.
+const BUDGET = 603_505;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");
