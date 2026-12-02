@@ -6,7 +6,7 @@
 // the agent's words keeps a `$VAR` expandable (heavy gate, ytrack guard too).
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { heavyPlan } from "@/packages/workit-core/src/core/heavy";
 import {
@@ -107,13 +107,22 @@ test("Given gh pr ready, merge or edit in a Workit workspace, When the hook runs
   });
 });
 
-test("Given a loop of raw gh pr ready calls, When the hook runs, Then it names each workit call and retries the first", async () => {
+test("Given a loop or chain around a raw gh pr write, When the hook runs, Then it names each workit call as its own call and gives no Retry as", async () => {
   await withProtectedMain(() => {
     const root = workspace();
-    const out = claude(root, "for n in 7 8; do gh pr ready $n -R o/r; done");
-    expect(out.decision).toBe("deny");
-    expect(out.reason).toContain("`workit pr ready --pr 7`, `workit pr ready --pr 8`");
-    expect(retryOf(out.reason)).toBe("workit pr ready --pr 7");
+    const loop = claude(root, "for n in 7 8; do gh pr ready $n -R o/r; done");
+    expect(loop.decision).toBe("deny");
+    expect(loop.reason).toContain("`workit pr ready --pr 7`, `workit pr ready --pr 8`");
+    expect(retryOf(loop.reason)).toBeNull();
+    const chain = claude(root, "gh pr ready 6 && rm -rf build");
+    expect(chain.decision).toBe("deny");
+    expect(chain.reason).toContain("Run `workit pr ready --pr 6` as its own call");
+    expect(chain.reason).not.toContain("rm -rf");
+    expect(retryOf(chain.reason)).toBeNull();
+    const merge = claude(root, "gh pr merge 3 --squash; echo merged");
+    expect(merge.decision).toBe("deny");
+    expect(merge.reason).toContain("Run `workit pr merge --pr 3 --squash` as its own call");
+    expect(retryOf(merge.reason)).toBeNull();
   });
 });
 
@@ -138,6 +147,7 @@ test("Given a raw PR write no workit call reproduces, When the hook runs, Then r
       "gh pr edit 4 --body text",
       "gh pr ready some-other-branch",
       "glab mr update 5 --ready --title x",
+      "glab mr update 5 --draft --ready",
     ])
       expect(claude(root, command).decision, command).toBeUndefined();
     for (const command of ["gh pr merge 3 --auto --squash", "gh pr merge 3 -R other/repo"]) {
@@ -248,6 +258,115 @@ test("classification: gh api and glab api ref writes are ref-write actions namin
   ).toMatchObject({ kind: "merge" });
 });
 
+test("classification: ref writes through repositories/<id>, a graphql endpoint with a query or fragment, and GitLab mutations are ref writes; comments mentioning them are not", () => {
+  const action = (command: string) => rawInvocations(command).map(rawAction)[0] ?? null;
+  for (const command of [
+    "gh api -X POST repositories/123/git/refs -f ref=refs/heads/x -f sha=abc",
+    "gh api -X PATCH repositories/123/git/refs/heads/main -f sha=abc",
+    "gh api -X DELETE /repositories/123/git/refs/tags/v1",
+    "gh api -X PUT repositories/123/contents/a.md -f message=m -f content=eA==",
+    "gh api -X POST 'repos/o/r/git/refs?x=1' -f ref=refs/heads/main -f sha=abc",
+    "gh api -X POST 'repos/o/r/git/r%65fs' -f ref=refs/heads/main -f sha=abc",
+    `gh api 'graphql?x=1' -f query='mutation { deleteRef(input: {refId: "x"}) { clientMutationId } }'`,
+    `gh api 'graphql#f' -f query='mutation { createRef(input: {name: "refs/heads/x"}) { ref { id } } }'`,
+    `gh api 'https://api.github.com/graphql?a=b' -f query='mutation { deleteRef(input: {refId: "x"}) { clientMutationId } }'`,
+    `glab api graphql -f query='mutation { createBranch(input: {projectPath: "o/r", name: "x", ref: "main"}) { errors } }'`,
+    `glab api graphql -f query='mutation { commitCreate(input: {projectPath: "o/r", branch: "main", message: "m", actions: []}) { errors } }'`,
+    `glab api graphql -f query='mutation { tagCreate(input: {projectPath: "o/r", name: "v1", ref: "main"}) { errors } }'`,
+    `glab api graphql -f query='mutation { branchDelete(input: {projectPath: "o/r", name: "x"}) { errors } }'`,
+    "glab api -X POST projects/7/repository/commits/abc/cherry_pick -f branch=main",
+    "glab api -X POST projects/7/repository/commits -f branch=main -f commit_message=m",
+    "glab api -X DELETE projects/7/repository/merged_branches",
+    "glab api -X PUT projects/7/repository/submodules/lib -f branch=main -f commit_sha=abc",
+    // GraphQL ignores commas and comments between a field and its arguments.
+    `gh api graphql -f query=$'mutation { deleteRef , # note\n (input: {refId: "x"}) { clientMutationId } }'`,
+  ])
+    expect(action(command), command).toMatchObject({ kind: "ref-write" });
+  expect(
+    action("gh api -X POST repositories/123/git/refs -f ref=refs/heads/x -f sha=abc"),
+  ).toMatchObject({ repo: "?", branch: true, tag: false });
+  expect(
+    action(
+      `glab api graphql -f query='mutation { tagCreate(input: {projectPath: "o/r", name: "v1", ref: "main"}) { errors } }'`,
+    ),
+  ).toMatchObject({ tag: true, branch: false });
+  // A long run of comment marks with no arguments after them is no call (and no backtracking blow-up).
+  expect(action(`gh api graphql -f query='mutation { deleteRef ${"#".repeat(5000)} }'`)).toBeNull();
+  for (const command of [
+    "gh api repositories/123/git/refs/heads/main",
+    "gh api 'graphql?x=1' -f query='query { viewer { login } }'",
+    "glab api -X POST projects/7/repository/commits/abc/comments -f note=hi",
+    `gh api graphql -f query='mutation { addComment(input: {subjectId: "x", body: "createRef is a mutation"}) { clientMutationId } }'`,
+    "gh api -X PUT repos/o/r/pulls/3/update-branch",
+    "gh api -X PATCH repos/o/r -f description=x",
+  ])
+    expect(action(command), command).toBeNull();
+});
+
+test("classification: a ref write whose ref is not read with certainty needs both grants; one literal ref= or path names it", () => {
+  const action = (command: string) => rawInvocations(command).map(rawAction)[0] ?? null;
+  const both = { kind: "ref-write", tag: true, branch: true };
+  for (const command of [
+    "gh api -X POST repos/o/r/git/refs -F ref=@ref.txt -f sha=abc -f note=refs/heads/decoy",
+    "gh api -X POST repos/o/r/git/refs -f ref=refs/heads/x -f note=refs/heads/y -f sha=abc",
+    "gh api -X POST repos/o/r/git/refs -f ref=$R -f sha=abc",
+    "gh api -X PATCH 'repos/o/r/git/refs/$K/v1' -f x=refs/heads/y",
+    "gh api -X POST repos/o/r/git/refs -f ref=refs/heads/x --input body.json",
+    "gh api -X POST repos/o/r/git/refs -f ref=refs/notes/x -f sha=abc",
+    `gh api graphql -f query='mutation { createRef(input: {name: "refs\\u002ftags/v1", oid: "y"}) { ref { id } } } # refs/heads/d'`,
+    `gh api graphql -f query='mutation($n: String!) { createRef(input: {name: $n}) { ref { id } } }' -f n=refs/heads/x`,
+  ]) {
+    const found = action(command);
+    expect(found, command).toMatchObject(both);
+    expect(found, command).not.toHaveProperty("ref");
+  }
+  expect(action("gh api -X POST repos/o/r/git/refs -f ref=refs/tags/v1 -f sha=abc")).toMatchObject({
+    tag: true,
+    branch: false,
+    ref: "refs/tags/v1",
+  });
+  expect(action("gh api -X DELETE repos/o/r/git/refs/heads/x")).toMatchObject({
+    tag: false,
+    branch: true,
+  });
+});
+
+test("classification and hook: branch protection, rulesets and default-branch writes are setting writes, denied in a workspace; update-branch runs", async () => {
+  const action = (command: string) => rawInvocations(command).map(rawAction)[0] ?? null;
+  for (const command of [
+    "gh api -X PUT repos/o/r/branches/main/protection --input p.json",
+    "gh api -X DELETE repos/o/r/branches/main/protection",
+    "gh api -X POST repos/o/r/branches/main/protection/required_signatures",
+    "gh api -X DELETE repositories/1/branches/main/protection/enforce_admins",
+    "gh api -X PATCH repos/o/r -f default_branch=dev",
+    "gh api -X PATCH repos/o/r --input settings.json",
+    "gh api -X POST repos/o/r/rulesets -f name=x",
+    "gh api -X PUT repos/o/r/rulesets/5 -f name=x",
+    "gh api -X DELETE repos/o/r/rulesets/5",
+    "gh api -X POST orgs/o/rulesets -f name=x",
+    `gh api graphql -f query='mutation { createBranchProtectionRule(input: {repositoryId: "x", pattern: "main"}) { clientMutationId } }'`,
+    `gh api graphql -f query='mutation { deleteBranchProtectionRule(input: {branchProtectionRuleId: "x"}) { clientMutationId } }'`,
+    "glab api -X POST projects/7/protected_branches -f name=main",
+    "glab api -X DELETE projects/o%2Fr/protected_branches/main",
+    "glab api -X PUT projects/7 -f default_branch=dev",
+  ])
+    expect(action(command), command).toMatchObject({
+      kind: "ref-write",
+      setting: true,
+      branch: true,
+    });
+  expect(action("gh api repos/o/r/branches/main/protection")).toBeNull();
+  await withProtectedMain(() => {
+    const root = workspace();
+    const out = claude(root, "gh api -X PUT repos/o/r/branches/main/protection --input p.json");
+    expect(out.decision).toBe("deny");
+    expect(out.reason).toContain("branch protection, a ruleset or the default branch");
+    expect(out.reason).toContain("Ask the user");
+    expect(claude(root, "gh api -X PATCH repos/o/r -f default_branch=dev").decision).toBe("deny");
+    expect(claude(root, "gh api -X PUT repos/o/r/pulls/3/update-branch").decision).toBeUndefined();
+  });
+});
+
 test("Given a gh api ref write in a Workit workspace, When the hook runs, Then it is denied naming workit git push or workit release tag; a ref read runs", async () => {
   await withProtectedMain(() => {
     const root = workspace();
@@ -279,10 +398,18 @@ test("Given a gh api ref write in a Workit workspace, When the hook runs, Then i
   });
 });
 
-test("host parity: Codex, Cursor, OpenCode and Pi deny a raw gh pr ready and a gh api ref write with the same reason", async () => {
+test("host parity: Codex, Cursor, OpenCode and Pi deny a raw gh pr ready, gh api ref writes and a branch-protection write with the same reason", async () => {
   await withProtectedMain(() => {
-    const ready = "gh pr ready 6";
-    const ref = "gh api -X POST repos/o/r/git/refs -f ref=refs/tags/v1 -f sha=abc";
+    const cases: Array<[string, string]> = [
+      ["gh pr ready 6", "Retry as: workit pr ready --pr 6"],
+      ["gh api -X POST repos/o/r/git/refs -f ref=refs/tags/v1 -f sha=abc", "workit release tag"],
+      ["gh api -X DELETE repositories/1/git/refs/heads/main", "workit git push"],
+      [
+        `gh api 'graphql?x=1' -f query='mutation { deleteRef(input: {refId: "x"}) { clientMutationId } }'`,
+        "workit git push",
+      ],
+      ["gh api -X PUT repositories/1/branches/main/protection --input p.json", "branch protection"],
+    ];
     const codexRoot = workspace();
     const codex = (command: string) =>
       (
@@ -292,42 +419,18 @@ test("host parity: Codex, Cursor, OpenCode and Pi deny a raw gh pr ready and a g
           {},
         ).json as { hookSpecificOutput?: { permissionDecisionReason?: string } }
       ).hookSpecificOutput?.permissionDecisionReason ?? "";
-    expect(codex(ready)).toContain("Retry as: workit pr ready --pr 6");
-    expect(codex(ref)).toContain("workit release tag");
-
     const cursorRoot = workspace();
     const cursor = (command: string) =>
       dispatchHook(
         cursorAdapter,
         fixture("cursor", "before-shell-execution", cursorRoot, { command }),
       );
-    for (const [command, text] of [
-      [ready, "Retry as: workit pr ready --pr 6"],
-      [ref, "workit release tag"],
-    ]) {
-      const out = cursor(command);
-      expect(out.exitCode, command).toBe(2);
-      expect(out.json, command).toMatchObject({
-        permission: "deny",
-        agent_message: expect.stringContaining(text),
-      });
-    }
-
     const opencodeRoot = workspace();
     const opencode = (command: string) => {
       const event = { sessionID: "ses_gh", action: "shell", resources: [command], effect: "allow" };
       evaluateShellPermission(opencodeRoot, event);
       return event as typeof event & { message?: string };
     };
-    expect(opencode(ready)).toMatchObject({
-      effect: "deny",
-      message: expect.stringContaining("workit pr ready --pr 6"),
-    });
-    expect(opencode(ref)).toMatchObject({
-      effect: "deny",
-      message: expect.stringContaining("workit release tag"),
-    });
-
     const piRoot = workspace();
     const ctx = {
       cwd: piRoot,
@@ -336,11 +439,23 @@ test("host parity: Codex, Cursor, OpenCode and Pi deny a raw gh pr ready and a g
     };
     const pi = (command: string) =>
       enforceToolPolicy({ toolName: "bash", input: { command } } as never, ctx as never);
-    expect(pi(ready)).toEqual({
-      block: true,
-      reason: expect.stringContaining("workit pr ready --pr 6"),
-    });
-    expect(pi(ref)).toEqual({ block: true, reason: expect.stringContaining("workit release tag") });
+    for (const [command, text] of cases) {
+      expect(codex(command), command).toContain(text);
+      const out = cursor(command);
+      expect(out.exitCode, command).toBe(2);
+      expect(out.json, command).toMatchObject({
+        permission: "deny",
+        agent_message: expect.stringContaining(text),
+      });
+      expect(opencode(command), command).toMatchObject({
+        effect: "deny",
+        message: expect.stringContaining(text),
+      });
+      expect(pi(command), command).toEqual({
+        block: true,
+        reason: expect.stringContaining(text),
+      });
+    }
   });
 });
 
@@ -378,13 +493,77 @@ test("Given a raw git commit on protected main in a repository with no commit ye
   });
 });
 
-test("shellWord keeps a shell variable expandable and quotes everything else literally", () => {
+test("shellWord keeps a plain shell variable the shell expanded expandable and prints everything else literally", () => {
   expect(shellWord("plain/path-1.2")).toBe("plain/path-1.2");
-  expect(shellWord("$n")).toBe('"$n"');
-  expect(shellWord("${org}/r")).toBe('"${org}/r"');
-  expect(shellWord('$A "b"')).toBe('"$A \\"b\\""');
+  expect(shellWord("$n", true)).toBe('"$n"');
+  expect(shellWord("${org}/r", true)).toBe('"${org}/r"');
+  expect(shellWord('$A "b"', true)).toBe('"$A \\"b\\""');
   expect(shellWord("it's")).toBe("'it'\\''s'");
-  expect(shellWord("costs $5")).toBe("'costs $5'");
+  expect(shellWord("costs $5", true)).toBe("'costs $5'");
+  // Written single-quoted: a literal, whatever it holds.
+  expect(shellWord("$n")).toBe("'$n'");
+  // Anything that runs or computes stays literal even when the shell expanded it.
+  for (const text of ["a $(id) b", "a `id` b", "${x:-$(id)}", "${#x}", "${x/a/b}", "$1", "$$"])
+    expect(shellWord(text, true), text).toBe(`'${text}'`);
+});
+
+/** Runs `line` in bash with workit/ytrack stubbed; whether `marker` came to exist. */
+const replayRuns = (line: string, marker: string): boolean => {
+  const cwd = path.dirname(marker);
+  const run = spawnSync("bash", ["-c", `workit() { :; }; ytrack() { :; }; ${line}`], {
+    cwd,
+    encoding: "utf8",
+  });
+  expect(run.status, `${line}: ${run.stderr}`).toBe(0);
+  return existsSync(marker);
+};
+
+test("Given a raw call whose words hold a literal or expanded command substitution, When a hook prints its retry, Then replaying the retry in bash runs nothing", async () => {
+  await withProtectedMain(() => {
+    const root = workspace();
+    const pwn = path.join(tempRoot("workit-raw-gh-pwn-"), "pwn");
+    roots.push(path.dirname(pwn));
+    const retries: string[] = [];
+    for (const command of [
+      `gh pr merge 3 --squash -b 'literal $(touch ${pwn}) text'`,
+      `gh pr edit 4 --title 'safe $(touch ${pwn}) title'`,
+      `gh pr edit 4 --title 'tick \`touch ${pwn}\` title'`,
+    ]) {
+      const retry = retryOf(claude(root, command).reason);
+      expect(retry, command).not.toBeNull();
+      retries.push(retry ?? "");
+    }
+    // A live substitution is no one call: no Retry as, and the call it names prints it literally.
+    const live = claude(root, `gh pr edit 4 --title "live $(touch ${pwn}) title"`).reason;
+    expect(retryOf(live)).toBeNull();
+    retries.push(/Run `(workit pr [^`]+)`/.exec(live)?.[1] ?? "missing");
+    expect(retries[0]).toContain(`--body 'literal $(touch ${pwn}) text'`);
+    const heavy = heavyPlan(`bun test 'lit$(touch ${pwn}).test.ts' && echo done`, {
+      cwd: root,
+      env: {},
+      rules: null,
+    });
+    expect(heavy.kind).toBe("split");
+    retries.push(heavy.kind === "split" ? (heavy.unblock ?? "") : "");
+    const ytrack = ytrackGate(
+      root,
+      `cd . && ytrack issue comment X-1 --body 'see $(touch ${pwn}) and \${HOME}'`,
+      "posix",
+      false,
+    );
+    const call = /`(ytrack [^`]+)`/.exec(ytrack?.kind === "deny" ? ytrack.reason : "")?.[1];
+    expect(call).toContain("'see $(touch");
+    expect(call).toContain("and ${HOME}'");
+    retries.push(call ?? "");
+    for (const retry of retries) expect(replayRuns(retry, pwn), retry).toBe(false);
+    // A word written single-quoted stays a literal; an unquoted plain variable still expands.
+    expect(retryOf(claude(root, "gh pr edit 4 --title '$HOME'").reason)).toBe(
+      "workit pr edit --pr 4 --title '$HOME'",
+    );
+    expect(retryOf(claude(root, 'gh pr edit 4 --title "$T"').reason)).toBe(
+      'workit pr edit --pr 4 --title "$T"',
+    );
+  });
 });
 
 test("Given a chain with a heavy part that names a variable, When planned, Then the lease command keeps the variable expandable", () => {

@@ -462,11 +462,16 @@ test("Given forge REST calls on strict's repository (A4), When they merge, open 
     ["gh api -X POST repos/acme/strict/git/refs -f ref=refs/tags/v1 -f sha=abc", "release"],
     ["gh api -X DELETE repos/acme/strict/git/refs/tags/v1", "release"],
     ["glab api -X POST projects/acme%2Fstrict/repository/branches -f branch=x -f ref=main", "push"],
+    // Branch protection and the default branch need the push grant.
+    ["gh api -X PUT repos/acme/strict/branches/main/protection --input p.json", "push"],
+    ["gh api -X PATCH repos/acme/strict -f default_branch=dev", "push"],
+    ["gh api -X POST repositories/1/git/refs -f ref=refs/heads/x -f sha=abc", "push"],
   ])
     expect(denied(w.own, command), command).toContain(`${kind} grant`);
   notDenied(w.own, "gh api repos/acme/strict/pulls");
   notDenied(w.own, "gh api repos/acme/strict/releases/latest");
   notDenied(w.own, "gh api repos/acme/strict/git/refs/heads/main");
+  notDenied(w.own, "gh api -X PUT repos/acme/strict/pulls/3/update-branch");
 });
 
 test("Given env set for a nested shell (A5), When it runs a raw push or PR, Then the nested command is judged with it, and strict does not move", () => {

@@ -216,8 +216,11 @@ const HOOK_ENTRIES = [
 // `glab mr merge|update` denied with the faithful `workit pr` call (the flag map, the -R/URL repository
 // match), `gh api`/`glab api` ref writes denied like a push, and the first-push and root-commit hints
 // take core run from 594,318 B to 600,611 B (+6,293 B; Claude Code 594,022 B, Codex 580,718 B, Cursor 580,169 B). The ceiling
-// is core run plus 2 KiB.
-const BUDGET = 602_659;
+// is core run plus 2 KiB. Its fix round (repositories/<id> and `graphql?…` endpoints, GitLab GraphQL ref
+// mutations, branch-protection and default-branch writes, the certain-ref rule, retries that keep only a
+// plain `$NAME` written expandable) takes core run to 603,585 B (+2,974 B; Claude Code 596,996 B, Codex 583,693 B, Cursor
+// 583,144 B); the ceiling is core run plus 2 KiB.
+const BUDGET = 605_633;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");
