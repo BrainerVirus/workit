@@ -1,28 +1,39 @@
-// Whether CI runs for a PR or a branch push (#1003). A PR head with no check
-// yet is "no CI" only when every workflow was read and none can run on this
-// PR, or the repository defines no CI and the base branch shows none; an
-// answer that cannot be read is unknown, which callers treat as CI to wait for.
+// Whether CI runs for a PR or a branch tip (#1003). On GitHub the forge is
+// asked, never the workflow files: the Actions runs for the head SHA, read
+// only once the PR has been quiet for the settle window. GitLab reads
+// .gitlab-ci.yml in the head and base trees. An answer that cannot be read
+// is unknown, which callers treat as CI to wait for.
 import { spawnSync } from "node:child_process";
-import { GIT_TIMEOUTS, fetchRefs, fileAt, hasCommit } from "../git/rev";
-import { workflowRuns, type RunTarget } from "./ci-triggers";
-import type { Forge } from "./types";
+import { GIT_TIMEOUTS, fetchRefs, hasCommit } from "../git/rev";
+import { apiJson, type ForgeRunner } from "./exec";
+import type { Forge, ForgeResult } from "./types";
+
+/**
+ * Checks never appeared: after this grace a PR with no missing required check
+ * reads "none" (no CI configured). A forge is slow to register the runs of a
+ * freshly pushed head, so the grace is generous (#510). GitHub's empty-set
+ * read waits the same window from the PR's last update (#1003).
+ */
+export const NO_CHECKS_GRACE_MS = 120_000;
 
 const SHA = /^[0-9a-f]{7,64}$/u;
-// GitHub runs the .yml/.yaml files directly in .github/workflows; any case
-// counts here (counting one GitHub skips only makes the answer wait).
-const WORKFLOW = /\.ya?ml$/iu;
 
 /** Remotes a missing commit is fetched from by id: the PR's head, then its base. */
 type CiRemotes = { head: string; base: string };
 
-const git = (cwd: string, args: string[]): string | null => {
-  const run = spawnSync("git", args, {
-    cwd,
-    encoding: "utf8",
-    timeout: GIT_TIMEOUTS.local,
-    killSignal: "SIGKILL",
-  });
-  return run.status === 0 ? run.stdout : null;
+/** Where CI presence is read: the forge, its runner, and the remotes a missing commit is fetched from. */
+export type CiSource = {
+  forge: Pick<Forge, "kind" | "apiHost" | "repo" | "branchChecks">;
+  runner: ForgeRunner;
+  remote?: string;
+  baseRemote?: string;
+};
+
+export type CiPresence = {
+  /** True: CI runs here; false: nothing runs; null: unknown (callers wait). */
+  configured: boolean | null;
+  /** Why, in a few words (`1 Actions run on this head (CI: queued)`). */
+  why: string;
 };
 
 /**
@@ -39,47 +50,60 @@ function readable(cwd: string, sha: string, remotes: readonly string[]): boolean
   return false;
 }
 
-/** Paths of the CI definition files in the tree of the local commit `rev`; null when unreadable. */
-function ciFiles(cwd: string, kind: "github" | "gitlab", rev: string): string[] | null {
-  const path = kind === "github" ? ".github/workflows/" : ".gitlab-ci.yml";
-  const out = git(cwd, ["ls-tree", "--name-only", rev, "--", path]);
-  if (out === null) return null;
-  const names = out.split(/\r?\n/u).filter(Boolean);
-  return kind === "github" ? names.filter((name) => WORKFLOW.test(name)) : names;
+/** `.gitlab-ci.yml` in the tree of the local commit `rev`: present, absent, or null when unreadable. */
+function gitlabCiFile(cwd: string, rev: string): boolean | null {
+  const run = spawnSync("git", ["ls-tree", "--name-only", rev, "--", ".gitlab-ci.yml"], {
+    cwd,
+    encoding: "utf8",
+    timeout: GIT_TIMEOUTS.local,
+    killSignal: "SIGKILL",
+  });
+  return run.status === 0 ? run.stdout.trim().length > 0 : null;
 }
 
-/** Files changed over `range` (`base...head` for a PR); null when git cannot say. */
-function changedFiles(cwd: string, range: string): string[] | null {
-  const out = git(cwd, ["diff", "--name-only", "-z", "--no-renames", range, "--"]);
-  return out === null ? null : out.split("\0").filter(Boolean);
-}
+type ActionsRun = { id: number; name: string | null; status: string | null };
 
-/** The first workflow in `files` at `rev` that runs for `target`, or the reasons none does. */
-function runsAt(
-  cwd: string,
-  rev: string,
-  files: string[],
-  target: RunTarget,
-): { runs: string | null; whys: string[] } {
-  const whys: string[] = [];
-  for (const file of files) {
-    const text = fileAt(cwd, rev, file);
-    // A workflow listed but not readable counts as running (fail closed).
-    const answer = text === null ? ({ runs: true } as const) : workflowRuns(text, target);
-    if (answer.runs) return { runs: file, whys };
-    whys.push(answer.why);
+/**
+ * The GitHub Actions runs for commit `sha`. A 404 (Actions off, or never
+ * used) is no run; any other failure, an unexpected body, or a run the forge
+ * keys to another commit is null (unknown).
+ */
+function actionsRuns(source: CiSource, sha: string): ActionsRun[] | null {
+  const { forge } = source;
+  type Runs = {
+    workflow_runs?: Array<{
+      id: number;
+      name?: string | null;
+      head_sha?: string | null;
+      status?: string | null;
+    }>;
+  };
+  let read: ForgeResult<Runs>;
+  try {
+    read = apiJson<Runs>(
+      source.runner,
+      "gh",
+      forge.apiHost,
+      ["api", `repos/${forge.repo}/actions/runs?head_sha=${sha}&per_page=100`],
+      `actions runs for ${sha.slice(0, 12)}`,
+    );
+  } catch {
+    return null;
   }
-  return { runs: null, whys };
+  if (!read.ok) return read.code === "not_found" ? [] : null;
+  const runs = read.data?.workflow_runs;
+  if (!Array.isArray(runs)) return null;
+  if (runs.some((run) => run.head_sha && run.head_sha !== sha)) return null;
+  return runs.map((run) => ({ id: run.id, name: run.name ?? null, status: run.status ?? null }));
 }
 
-export type CiPresence = {
-  /** True: CI runs here; false: nothing runs; null: unknown (callers wait). */
-  configured: boolean | null;
-  /** Why, in a few words (`no workflow runs on this PR: paths filter`). */
-  why: string;
+const describeRuns = (runs: ActionsRun[], where: string): string => {
+  const first = runs[0];
+  const label = first ? `${first.name ?? `run ${first.id}`}: ${first.status ?? "unknown"}` : "";
+  return `${runs.length} Actions run${runs.length === 1 ? "" : "s"} on ${where} (${label})`;
 };
 
-/** The base branch tip's checks as the only CI evidence (an external CI posts statuses). */
+/** GitLab: the base branch tip's checks as the only CI evidence (an external CI posts statuses). */
 function externalCi(forge: Pick<Forge, "branchChecks">, base: string): CiPresence {
   try {
     const read = forge.branchChecks(base);
@@ -93,94 +117,156 @@ function externalCi(forge: Pick<Forge, "branchChecks">, base: string): CiPresenc
   return { configured: null, why: `CI presence unknown: the ${base} checks could not be read` };
 }
 
+/** The base tip's checks; null when they cannot be read. */
+function baseChecks(forge: Pick<Forge, "branchChecks">, base: string) {
+  try {
+    const read = forge.branchChecks(base);
+    return read.ok ? read.data.checks : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Whether CI runs on a PR. GitHub: a workflow in the head or base tree (both
- * count, so a PR that deletes CI still waits) whose pull_request or
- * pull_request_target trigger (types, branches into `base`, paths of the PR's
- * diff) or push trigger (the head branch) admits it. GitLab: `.gitlab-ci.yml`
- * in either tree. With no CI file in either tree, checks on the base tip mean
- * an external CI. False only when both trees were read; a commit missing here
- * is fetched by id from `remotes` first, and one still missing is unknown.
+ * GitHub: whether CI runs on a PR head with no check yet. Within the settle
+ * window after the PR's last update the answer is unknown (no API call); then
+ * an Actions run for the head means CI runs, and with none, the base tip
+ * decides: only external statuses there mean an external CI still to report,
+ * none at all means no CI, and Actions checks there mean the workflows'
+ * triggers or filters skip this PR.
  */
-export function ciPresence(
+function githubPresence(
+  source: CiSource,
+  refs: { head: string; base: string; updatedAt?: string | null; now: number },
+): CiPresence {
+  const updated = refs.updatedAt ? Date.parse(refs.updatedAt) : Number.NaN;
+  if (!Number.isFinite(updated))
+    return {
+      configured: null,
+      why: "CI presence unknown: the forge did not say when the PR was last updated",
+    };
+  const since = refs.now - updated;
+  if (since < NO_CHECKS_GRACE_MS) {
+    const left = Math.ceil((NO_CHECKS_GRACE_MS - since) / 1000);
+    return {
+      configured: null,
+      why: `the PR was updated ${Math.max(0, Math.round(since / 1000))}s ago; an empty set settles in ${left}s`,
+    };
+  }
+  const runs = actionsRuns(source, refs.head);
+  if (runs === null)
+    return {
+      configured: null,
+      why: `CI presence unknown: the Actions runs for head ${refs.head.slice(0, 12)} could not be read`,
+    };
+  if (runs.length > 0) return { configured: true, why: describeRuns(runs, "this head") };
+  const checks = baseChecks(source.forge, refs.base);
+  if (checks === null)
+    return {
+      configured: null,
+      why: `CI presence unknown: the ${refs.base} checks could not be read`,
+    };
+  if (checks.length > 0 && checks.every((check) => check.runId === null)) {
+    const names = [...new Set(checks.map((check) => check.context || check.name))];
+    return {
+      configured: true,
+      why: `external CI reports on the ${refs.base} tip (${names.slice(0, 3).join(", ")}${names.length > 3 ? ", …" : ""})`,
+    };
+  }
+  if (checks.length === 0)
+    return {
+      configured: false,
+      why: `no CI configured: GitHub Actions started no run on this head and the ${refs.base} tip carries no check`,
+    };
+  return {
+    configured: false,
+    why: "GitHub Actions started no run on this head (its workflows' triggers or filters do not include this PR)",
+  };
+}
+
+/**
+ * GitLab: `.gitlab-ci.yml` in the head or base tree (both count, so an MR that
+ * deletes CI still waits); with neither, checks on the base tip mean an
+ * external CI. False only when both trees were read; a commit missing here is
+ * fetched by id from `remotes` first, and one still missing is unknown.
+ */
+function gitlabPresence(
   cwd: string,
-  forge: Pick<Forge, "kind" | "branchChecks">,
-  refs: {
-    head: string;
-    headBranch: string;
-    baseSha: string | null;
-    base: string;
-    remotes?: CiRemotes;
-  },
+  forge: Pick<Forge, "branchChecks">,
+  refs: { head: string; baseSha: string | null; base: string; remotes: CiRemotes },
 ): CiPresence {
   const { head, baseSha, remotes } = refs;
-  const headFiles = readable(cwd, head, remotes ? [remotes.head, remotes.base] : [])
-    ? ciFiles(cwd, forge.kind, head)
+  const headFile = readable(cwd, head, [remotes.head, remotes.base])
+    ? gitlabCiFile(cwd, head)
     : null;
-  const baseFiles =
-    baseSha !== null && readable(cwd, baseSha, remotes ? [remotes.base] : [])
-      ? ciFiles(cwd, forge.kind, baseSha)
-      : null;
-  const whys = new Set<string>();
-  if (forge.kind === "gitlab") {
-    if ((headFiles?.length ?? 0) > 0 || (baseFiles?.length ?? 0) > 0)
-      return { configured: true, why: ".gitlab-ci.yml defines a pipeline" };
-  } else {
-    const changed =
-      headFiles && baseFiles && baseSha ? changedFiles(cwd, `${baseSha}...${head}`) : null;
-    const target: RunTarget = {
-      event: "pull_request",
-      base: refs.base,
-      head: refs.headBranch,
-      changed,
-    };
-    for (const [rev, files] of [
-      [head, headFiles],
-      [baseSha ?? "", baseFiles],
-    ] as const) {
-      if (!files) continue;
-      const answer = runsAt(cwd, rev, files, target);
-      if (answer.runs) return { configured: true, why: `${answer.runs} runs on this PR` };
-      for (const why of answer.whys) whys.add(why);
-    }
-  }
-  if (headFiles === null)
+  const baseFile =
+    baseSha !== null && readable(cwd, baseSha, [remotes.base]) ? gitlabCiFile(cwd, baseSha) : null;
+  if (headFile === true || baseFile === true)
+    return { configured: true, why: ".gitlab-ci.yml defines a pipeline" };
+  if (headFile === null)
     return {
       configured: null,
       why: `CI presence unknown: head ${head.slice(0, 12)} is not readable here`,
     };
-  if (baseFiles === null)
+  if (baseFile === null)
     return {
       configured: null,
       why: baseSha
         ? `CI presence unknown: base tip ${baseSha.slice(0, 12)} is not readable here`
         : "CI presence unknown: the forge reported no base tip",
     };
-  // Workflows exist but none runs on this PR: checks on the base tip come from
-  // those workflows' other triggers, not an external CI, so they do not count.
-  if (whys.size > 0)
-    return { configured: false, why: `no workflow runs on this PR: ${[...whys].join(", ")}` };
   return externalCi(forge, refs.base);
 }
 
-/**
- * CI that runs on a push to `branch` at `rev`: a GitHub workflow whose push
- * trigger admits the branch and the tip's first-parent diff (a
- * pull_request-only workflow never reports on a branch tip), or a GitLab
- * pipeline file. A tip missing here is fetched by id from `remotes` first;
- * null when it still cannot be read. An unreadable workflow runs.
- */
-export function pushCiAt(
+/** Whether CI runs on a PR head that has no check yet (GitHub: the forge's runs; GitLab: the trees). */
+export function ciPresence(
   cwd: string,
-  kind: "github" | "gitlab",
+  source: CiSource,
+  refs: {
+    head: string;
+    baseSha: string | null;
+    base: string;
+    updatedAt?: string | null;
+    now: number;
+  },
+): CiPresence {
+  if (source.forge.kind === "github") return githubPresence(source, refs);
+  return gitlabPresence(cwd, source.forge, {
+    ...refs,
+    remotes: { head: source.remote ?? "", base: source.baseRemote ?? "" },
+  });
+}
+
+/**
+ * Whether CI runs on a push to a branch whose tip `rev` has no check yet.
+ * GitHub: an Actions run for the tip (no git read); GitLab: `.gitlab-ci.yml`
+ * in the tip's tree, fetched by id from `remotes` when missing here.
+ */
+export function tipCi(
+  cwd: string,
+  source: CiSource,
   rev: string,
-  branch: string,
   remotes: readonly string[] = [],
-): boolean | null {
-  if (!readable(cwd, rev, remotes)) return null;
-  const files = ciFiles(cwd, kind, rev);
-  if (files === null) return null;
-  if (kind === "gitlab") return files.length > 0;
-  const changed = changedFiles(cwd, `${rev}^1..${rev}`);
-  return runsAt(cwd, rev, files, { event: "push", branch, changed }).runs !== null;
+): CiPresence {
+  const tip = rev.slice(0, 12);
+  if (source.forge.kind === "github") {
+    const runs = actionsRuns(source, rev);
+    if (runs === null)
+      return {
+        configured: null,
+        why: `whether CI runs on ${tip} is unknown (its Actions runs could not be read)`,
+      };
+    return runs.length > 0
+      ? { configured: true, why: describeRuns(runs, tip) }
+      : { configured: false, why: `GitHub Actions started no run on ${tip}` };
+  }
+  const file = readable(cwd, rev, remotes) ? gitlabCiFile(cwd, rev) : null;
+  if (file === null)
+    return {
+      configured: null,
+      why: `whether CI runs on ${tip} is unknown (the tip could not be read or fetched here)`,
+    };
+  return file
+    ? { configured: true, why: `.gitlab-ci.yml defines a pipeline at ${tip}` }
+    : { configured: false, why: `no .gitlab-ci.yml at ${tip}` };
 }

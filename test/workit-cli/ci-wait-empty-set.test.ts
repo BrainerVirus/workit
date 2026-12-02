@@ -1,7 +1,4 @@
 import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
-import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import type { Io } from "@/packages/workit-cli/src/output";
 import { forgeDeps } from "@/packages/workit-cli/src/verbs/forge-common";
@@ -10,14 +7,16 @@ import {
   fixture,
   makeForgeRepo,
   replayRunner,
+  replyError,
   type ForgeRepo,
   type Reply,
 } from "@/test/shared/helpers/forge-replay";
 
 // #1003: two PRs merged on `checks none: 0 failing, 0 pending, 0 passing`
-// right after a push. Where the repository runs CI, an empty check set is
-// checks still to register: `ci wait` keeps waiting up to its bound and
-// fails naming the empty set; `pr status` is never READY on it.
+// right after a push. On GitHub the forge decides whether an empty set is
+// CI still to register: within 120 s of the PR's last update it waits; then
+// an Actions run for the head waits to the bound, and with none the base tip
+// decides (external statuses wait; no check or Actions checks read none).
 
 setDefaultTimeout(60_000);
 
@@ -35,192 +34,27 @@ afterEach(() => {
 });
 
 const STATUS = 'graphql status {"owner":"o","name":"r","number":"12"}';
+const RUNS = "GET repos/o/r/actions/runs?head_sha={{HEAD}}&per_page=100";
+// The fake clock ci wait runs on; a PR updated at SETTLED is past the settle window.
+const START = Date.parse("2026-06-01T12:00:00Z");
+const SETTLED = "2020-01-01T00:00:00Z";
 
-const emptyRollup = (): string => {
+/** The passing PR fixture with no check on the head, updated at `updatedAt` (absent when null). */
+const emptyPr = (updatedAt: string | null = SETTLED): string => {
   const doc = JSON.parse(fixture("github/pr-passing.json"));
-  doc.data.repository.pullRequest.commits.nodes[0].commit.statusCheckRollup.contexts.nodes = [];
+  const pr = doc.data.repository.pullRequest;
+  pr.commits.nodes[0].commit.statusCheckRollup.contexts.nodes = [];
+  if (updatedAt !== null) pr.updatedAt = updatedAt;
   return JSON.stringify(doc);
 };
 
-/** A PR whose head defines a GitHub Actions workflow (or not), on an unprotected base. */
-const setup = (status: Reply, options: { workflows: boolean }) => {
-  const repo = makeForgeRepo("github");
-  repos.push(repo);
-  if (options.workflows) {
-    mkdirSync(path.join(repo.cwd, ".github/workflows"), { recursive: true });
-    writeFileSync(path.join(repo.cwd, ".github/workflows/ci.yml"), "on: [pull_request]\n");
-    repo.git("add", "-A");
-    repo.git("commit", "-q", "-m", "ci");
-    repo.subs["{{HEAD}}"] = repo.git("rev-parse", "HEAD");
-  }
-  const runner = replayRunner(
-    {
-      "GET user": fixture("github/user.json"),
-      "GET repos/o/r": fixture("github/repo.json"),
-      "GET repos/o/r/branches/main": JSON.stringify({ name: "main", protected: false }),
-      "GET repos/o/r/rules/branches/main": fixture("github/rules-main.json"),
-      "graphql find": fixture("github/find-pr.json"),
-      [STATUS]: status,
-    },
-    repo.subs,
-  );
-  let clock = 0;
-  Object.assign(forgeDeps, {
-    runner,
-    now: () => clock,
-    sleep: async (ms: number) => void (clock += ms),
+const runsReply = (runs: Array<{ name: string; status: string }>): string =>
+  JSON.stringify({
+    total_count: runs.length,
+    workflow_runs: runs.map((run, index) => ({ id: 500 + index, head_sha: "{{HEAD}}", ...run })),
   });
-  return { repo, runner };
-};
 
-const run = async (argv: string[], cwd: string) => {
-  let stdout = "";
-  let stderr = "";
-  const io: Partial<Io> = {
-    cwd,
-    env: process.env,
-    stdout: (text) => void (stdout += text),
-    stderr: (text) => void (stderr += text),
-  };
-  const code = await main(argv, io);
-  return { code, stdout, stderr, json: () => JSON.parse(stdout) };
-};
-
-test("Given CI runs here and the head has no check, When ci wait, Then it waits to its bound and exits non-zero naming the empty set", async () => {
-  const { repo } = setup(emptyRollup(), { workflows: true });
-  const result = await run(["ci", "wait", "--timeout", "20m", "--json"], repo.cwd);
-  expect(result.code).toBe(4);
-  const data = result.json().data;
-  expect(data).toMatchObject({ state: "in_progress", reason: "checks_not_registered" });
-  // It waited past the no-CI grace, to the bound, not for 2 minutes.
-  expect(data.elapsedMs).toBeGreaterThanOrEqual(20 * 60_000);
-  expect(data.status.checks).toMatchObject({
-    state: "pending",
-    failing: [],
-    pending: [],
-    passing: 0,
-    ciConfigured: true,
-  });
-  const human = await run(["ci", "wait", "--timeout", "5m"], repo.cwd);
-  expect(human.code).toBe(4);
-  expect(human.stdout + human.stderr).toContain(
-    "the check set is empty (0 failing, 0 pending, 0 passing)",
-  );
-});
-
-test("Given a first poll on a head with no CI, When a push adds the first workflow, Then the next polls read the new head afresh and wait, never ready", async () => {
-  let polls = 0;
-  const { repo } = setup(
-    () => {
-      polls += 1;
-      // After the first poll the PR head moves to a commit that adds a workflow.
-      if (polls === 2) {
-        mkdirSync(path.join(repo.cwd, ".github/workflows"), { recursive: true });
-        writeFileSync(path.join(repo.cwd, ".github/workflows/ci.yml"), "on: pull_request\n");
-        repo.git("add", "-A");
-        repo.git("commit", "-q", "-m", "ci");
-        repo.subs["{{HEAD}}"] = repo.git("rev-parse", "HEAD");
-      }
-      return emptyRollup();
-    },
-    { workflows: false },
-  );
-  const result = await run(["ci", "wait", "--timeout", "20m", "--json"], repo.cwd);
-  expect(result.code, result.stdout).toBe(4);
-  expect(result.json().data).toMatchObject({
-    state: "in_progress",
-    reason: "checks_not_registered",
-  });
-  expect(result.json().data.status.checks).toMatchObject({ state: "pending", ciConfigured: true });
-});
-
-test("Given the only workflow is path-filtered away from this PR, When ci wait and pr status, Then no CI runs on it: ready after the grace, and the status says why", async () => {
-  const { repo } = setup(emptyRollup(), { workflows: false });
-  mkdirSync(path.join(repo.cwd, ".github/workflows"), { recursive: true });
-  writeFileSync(
-    path.join(repo.cwd, ".github/workflows/docs.yml"),
-    "on:\n  pull_request:\n    paths: ['docs/**']\n",
-  );
-  repo.git("add", "-A");
-  repo.git("commit", "-q", "-m", "docs ci");
-  repo.subs["{{HEAD}}"] = repo.git("rev-parse", "HEAD");
-  const wait = await run(["ci", "wait", "--json"], repo.cwd);
-  expect(wait.code, wait.stdout).toBe(0);
-  expect(wait.json().data).toMatchObject({ state: "ready", reason: "no_checks" });
-  expect(wait.json().data.status.checks).toMatchObject({
-    state: "none",
-    ciConfigured: false,
-    ciReason: "no workflow runs on this PR: paths filter",
-  });
-  const human = await run(["pr", "status"], repo.cwd);
-  expect(human.stdout).toContain(
-    "checks none: 0 failing, 0 pending, 0 passing (no workflow runs on this PR: paths filter)",
-  );
-});
-
-test("Given CI runs here and checks register late, When ci wait, Then it waits for them and passes on them", async () => {
-  let polls = 0;
-  const { repo } = setup(
-    () => {
-      polls += 1;
-      return polls <= 6 ? emptyRollup() : fixture("github/pr-passing.json");
-    },
-    { workflows: true },
-  );
-  const result = await run(["ci", "wait", "--json"], repo.cwd);
-  expect(result.code).toBe(0);
-  expect(result.json().data).toMatchObject({ state: "ready", reason: "checks_passing", polls: 7 });
-});
-
-test("Given CI runs here and the head has no check, When pr status, Then it is WAITING_CI with babysit wait, never READY", async () => {
-  const { repo } = setup(emptyRollup(), { workflows: true });
-  const json = await run(["pr", "status", "--json"], repo.cwd);
-  expect(json.json().data).toMatchObject({
-    checks: { state: "pending", ciConfigured: true },
-    blockers: ["checks_not_registered"],
-    next: "WAITING_CI",
-    babysit: "wait",
-  });
-  const human = await run(["pr", "status"], repo.cwd);
-  expect(human.stdout).toContain("checks pending: 0 failing, 0 pending, 0 passing");
-  expect(human.stdout).toContain("blockers: checks_not_registered");
-  expect(human.stdout).not.toContain("next: READY");
-});
-
-test("Given a repository with no CI at all, When ci wait, Then it says no CI is configured after the grace, unchanged", async () => {
-  const { repo } = setup(emptyRollup(), { workflows: false });
-  const result = await run(["ci", "wait", "--json"], repo.cwd);
-  expect(result.code).toBe(0);
-  expect(result.json().data).toMatchObject({ state: "ready", reason: "no_checks" });
-  expect(result.json().data.status.checks).toMatchObject({ state: "none", ciConfigured: false });
-});
-
-test("Given checks present and passing, When ci wait and pr status, Then both are unchanged (ready)", async () => {
-  const { repo } = setup(fixture("github/pr-passing.json"), { workflows: true });
-  const wait = await run(["ci", "wait", "--json"], repo.cwd);
-  expect(wait.code).toBe(0);
-  expect(wait.json().data).toMatchObject({ state: "ready", reason: "checks_passing", polls: 1 });
-  const status = await run(["pr", "status", "--json"], repo.cwd);
-  expect(status.json().data).toMatchObject({ checks: { state: "passing" }, next: "READY" });
-});
-
-test("Given a repository with no CI at all, When pr status prints, Then the checks line says no CI is configured", async () => {
-  const { repo } = setup(emptyRollup(), { workflows: false });
-  const human = await run(["pr", "status"], repo.cwd);
-  expect(human.stdout).toContain("checks none: 0 failing, 0 pending, 0 passing (no CI configured)");
-});
-
-test("Given CI runs here and the head has no check, When pr status prints, Then the checks line names checks_not_registered", async () => {
-  const { repo } = setup(emptyRollup(), { workflows: true });
-  const human = await run(["pr", "status"], repo.cwd);
-  expect(human.stdout).toContain(
-    "checks pending: 0 failing, 0 pending, 0 passing (checks_not_registered:",
-  );
-});
-
-// ci wait --branch <b> with no PR: the branch's push runs (#912).
-
-const branchChecksReply = (oid: string, nodes: unknown[]): string =>
+const rollup = (oid: string, nodes: unknown[]): string =>
   JSON.stringify({
     data: {
       repository: {
@@ -243,41 +77,184 @@ const passingRun = {
   databaseId: 1,
   checkSuite: { workflowRun: { databaseId: 777, workflow: { name: "CI" } } },
 };
+const statusContext = { __typename: "StatusContext", context: "ci/circleci", state: "SUCCESS" };
 
-/**
- * Branch `ci` (no PR) whose tip defines `workflow` (or nothing); each poll's
- * checks in turn. `tip: "remote"` pushes the tip from another clone, so this
- * checkout lacks it; `tip: "nowhere"` reports a commit no remote has.
- */
-const setupBranch = (
-  workflow: string | null,
-  polls: unknown[][],
-  options: { tip?: "local" | "remote" | "nowhere" } = {},
-) => {
+/** A GitHub PR on an unprotected base: `status` per poll, the head's runs, and the base tip's checks. */
+const setup = (status: Reply, options: { runs?: Reply; base?: unknown[] } = {}) => {
+  const repo = makeForgeRepo("github");
+  repos.push(repo);
+  let runsCalls = 0;
+  const runs = options.runs ?? runsReply([]);
+  const runner = replayRunner(
+    {
+      "GET user": fixture("github/user.json"),
+      "GET repos/o/r": fixture("github/repo.json"),
+      "GET repos/o/r/branches/main": JSON.stringify({ name: "main", protected: false }),
+      "GET repos/o/r/rules/branches/main": fixture("github/rules-main.json"),
+      "graphql find": fixture("github/find-pr.json"),
+      [STATUS]: status,
+      [RUNS.replace("{{HEAD}}", repo.head)]: (call) => {
+        runsCalls += 1;
+        return typeof runs === "function" ? runs(call) : runs;
+      },
+      "graphql branch-checks": rollup("base", options.base ?? []),
+    },
+    repo.subs,
+  );
+  let clock = START;
+  Object.assign(forgeDeps, {
+    runner,
+    now: () => clock,
+    sleep: async (ms: number) => void (clock += ms),
+  });
+  return { repo, runsCalls: () => runsCalls };
+};
+
+const run = async (argv: string[], cwd: string) => {
+  let stdout = "";
+  let stderr = "";
+  const io: Partial<Io> = {
+    cwd,
+    env: process.env,
+    stdout: (text) => void (stdout += text),
+    stderr: (text) => void (stderr += text),
+  };
+  const code = await main(argv, io);
+  const json = () => JSON.parse(stdout);
+  const text = () => {
+    const envelope = json();
+    return envelope.message ?? envelope.error ?? JSON.stringify(envelope);
+  };
+  return { code, stdout, stderr, json, text };
+};
+
+test("a) Given a PR updated 20 s ago with no check on its head, When pr status, Then it is WAITING_CI with babysit wait, and the runs API is not asked", async () => {
+  const { repo, runsCalls } = setup(emptyPr(new Date(Date.now() - 20_000).toISOString()));
+  const json = await run(["pr", "status", "--json"], repo.cwd);
+  expect(json.json().data).toMatchObject({
+    checks: { state: "pending", ciConfigured: null },
+    blockers: ["checks_not_registered"],
+    next: "WAITING_CI",
+    babysit: "wait",
+  });
+  const human = await run(["pr", "status"], repo.cwd);
+  expect(human.stdout).toContain(
+    "checks pending: 0 failing, 0 pending, 0 passing (checks_not_registered: none on this head yet; the PR was updated",
+  );
+  expect(human.stdout).not.toContain("next: READY");
+  expect(runsCalls()).toBe(0);
+});
+
+test("a) Given a PR just updated whose workflows start no run, When ci wait, Then it waits out the settle window before it reads none", async () => {
+  const { repo, runsCalls } = setup(emptyPr(new Date(START - 20_000).toISOString()), {
+    base: [passingRun],
+  });
+  const result = await run(["ci", "wait", "--json"], repo.cwd);
+  expect(result.code, result.stdout).toBe(0);
+  expect(result.json().data).toMatchObject({ state: "ready", reason: "no_checks" });
+  expect(result.json().data.elapsedMs).toBeGreaterThanOrEqual(120_000);
+  expect(runsCalls()).toBeGreaterThan(0);
+});
+
+test("b) Given a settled PR whose head has one queued Actions run and no check, When ci wait, Then it waits to its bound and exits 4 naming the run", async () => {
+  const { repo } = setup(emptyPr(), { runs: runsReply([{ name: "CI", status: "queued" }]) });
+  const result = await run(["ci", "wait", "--timeout", "20m", "--json"], repo.cwd);
+  expect(result.code).toBe(4);
+  const data = result.json().data;
+  expect(data).toMatchObject({ state: "in_progress", reason: "checks_not_registered" });
+  expect(data.elapsedMs).toBeGreaterThanOrEqual(20 * 60_000);
+  expect(data.status.checks).toMatchObject({
+    state: "pending",
+    failing: [],
+    pending: [],
+    passing: 0,
+    ciConfigured: true,
+  });
+  expect(result.text()).toContain(
+    "the check set is empty (0 failing, 0 pending, 0 passing) and 1 Actions run on this head (CI: queued), so the empty set is not a pass",
+  );
+});
+
+test("c) Given a settled PR, no Actions run on its head and only Actions checks on the base, When ci wait and pr status, Then it is none after the grace and says why", async () => {
+  const { repo } = setup(emptyPr(), { base: [passingRun] });
+  const wait = await run(["ci", "wait", "--json"], repo.cwd);
+  expect(wait.code, wait.stdout).toBe(0);
+  expect(wait.json().data).toMatchObject({ state: "ready", reason: "no_checks" });
+  expect(wait.json().data.status.checks).toMatchObject({ state: "none", ciConfigured: false });
+  const human = await run(["pr", "status"], repo.cwd);
+  expect(human.stdout).toContain(
+    "checks none: 0 failing, 0 pending, 0 passing (GitHub Actions started no run on this head (its workflows' triggers or filters do not include this PR))",
+  );
+});
+
+test("d) Given a settled PR, no Actions run and only an external status on the base, When ci wait, Then it waits to its bound naming the external CI", async () => {
+  const { repo } = setup(emptyPr(), { base: [statusContext] });
+  const result = await run(["ci", "wait", "--timeout", "10m", "--json"], repo.cwd);
+  expect(result.code).toBe(4);
+  expect(result.json().data).toMatchObject({ reason: "checks_not_registered" });
+  expect(result.text()).toContain("external CI reports on the main tip (ci/circleci)");
+});
+
+test("f) Given a repository with no CI at all, When ci wait and pr status, Then it says no CI is configured after the grace, unchanged", async () => {
+  const { repo } = setup(emptyPr());
+  const result = await run(["ci", "wait", "--json"], repo.cwd);
+  expect(result.code).toBe(0);
+  expect(result.json().data).toMatchObject({ state: "ready", reason: "no_checks" });
+  expect(result.json().data.status.checks).toMatchObject({ state: "none", ciConfigured: false });
+  const human = await run(["pr", "status"], repo.cwd);
+  expect(human.stdout).toContain(
+    "checks none: 0 failing, 0 pending, 0 passing (no CI configured: GitHub Actions started no run",
+  );
+});
+
+test("g) Given the runs API fails, When ci wait, Then the unknown answer waits to its bound and says so", async () => {
+  const { repo } = setup(emptyPr(), { runs: replyError("gh: HTTP 500 Internal Server Error") });
+  const result = await run(["ci", "wait", "--timeout", "10m", "--json"], repo.cwd);
+  expect(result.code).toBe(4);
+  expect(result.json().data.status.checks).toMatchObject({ state: "pending", ciConfigured: null });
+  expect(result.text()).toContain("CI presence unknown: the Actions runs for head");
+});
+
+test("g) Given the forge does not say when the PR was updated, When pr status, Then the empty set is pending", async () => {
+  const { repo, runsCalls } = setup(emptyPr(null));
+  const json = await run(["pr", "status", "--json"], repo.cwd);
+  expect(json.json().data.checks).toMatchObject({ state: "pending", ciConfigured: null });
+  expect(json.json().data.next).toBe("WAITING_CI");
+  expect(runsCalls()).toBe(0);
+});
+
+test("k) Given an Actions run on the head and checks that register late, When ci wait, Then it waits for them and passes on them", async () => {
+  let polls = 0;
+  const { repo } = setup(
+    () => {
+      polls += 1;
+      return polls <= 6 ? emptyPr() : fixture("github/pr-passing.json");
+    },
+    { runs: runsReply([{ name: "CI", status: "in_progress" }]) },
+  );
+  const result = await run(["ci", "wait", "--json"], repo.cwd);
+  expect(result.code).toBe(0);
+  expect(result.json().data).toMatchObject({ state: "ready", reason: "checks_passing", polls: 7 });
+});
+
+test("k) Given checks present and passing, When ci wait and pr status, Then both are unchanged (ready) and the runs are not asked for presence", async () => {
+  const { repo, runsCalls } = setup(fixture("github/pr-passing.json"));
+  const wait = await run(["ci", "wait", "--json"], repo.cwd);
+  expect(wait.code).toBe(0);
+  expect(wait.json().data).toMatchObject({ state: "ready", reason: "checks_passing", polls: 1 });
+  const status = await run(["pr", "status", "--json"], repo.cwd);
+  expect(status.json().data).toMatchObject({ checks: { state: "passing" }, next: "READY" });
+  expect(runsCalls()).toBe(0);
+});
+
+// j) ci wait --branch <b> with no PR: the branch's push runs (#912).
+
+/** Branch `ci` (no PR): each poll's checks in turn, and the tip's Actions runs. */
+const setupBranch = (polls: unknown[][], runs: Reply) => {
   const repo = makeForgeRepo("github");
   repos.push(repo);
   repo.git("switch", "-q", "-c", "ci");
-  let tip: string;
-  if (options.tip === "nowhere") tip = "4".repeat(40);
-  else if (options.tip === "remote") {
-    const other = path.join(repo.root, "other");
-    const sh = (cwd: string, ...args: string[]) =>
-      execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
-    sh(repo.root, "clone", "-q", "-b", "feature/x", path.join(repo.root, "remote.git"), other);
-    writeFileSync(path.join(other, "remote.txt"), "r\n");
-    sh(other, "add", "-A");
-    sh(other, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "r");
-    sh(other, "push", "-q", "origin", "HEAD:refs/heads/ci");
-    tip = sh(other, "rev-parse", "HEAD");
-  } else {
-    if (workflow !== null) {
-      mkdirSync(path.join(repo.cwd, ".github/workflows"), { recursive: true });
-      writeFileSync(path.join(repo.cwd, ".github/workflows/ci.yml"), workflow);
-      repo.git("add", "-A");
-      repo.git("commit", "-q", "-m", "ci");
-    }
-    tip = repo.git("rev-parse", "HEAD");
-  }
+  const tip = repo.git("rev-parse", "HEAD");
   let poll = 0;
   const runner = replayRunner(
     {
@@ -286,12 +263,12 @@ const setupBranch = (
       "GET repos/o/r/branches/ci": JSON.stringify({ name: "ci", protected: false }),
       "GET repos/o/r/rules/branches/ci": "[]",
       "graphql find": JSON.stringify({ data: { repository: { pullRequests: { nodes: [] } } } }),
-      "graphql branch-checks": () =>
-        branchChecksReply(tip, polls[Math.min(poll++, polls.length - 1)] ?? []),
+      "graphql branch-checks": () => rollup(tip, polls[Math.min(poll++, polls.length - 1)] ?? []),
+      [`GET repos/o/r/actions/runs?head_sha=${tip}&per_page=100`]: runs,
     },
-    repo.subs,
+    { ...repo.subs, "{{HEAD}}": tip },
   );
-  let clock = 0;
+  let clock = START;
   Object.assign(forgeDeps, {
     runner,
     now: () => clock,
@@ -300,58 +277,51 @@ const setupBranch = (
   return { repo, tip };
 };
 
-test("Given push CI runs on the branch and its tip has no check, When ci wait --branch, Then it waits to its bound and exits 4 naming the empty set", async () => {
-  const { repo } = setupBranch("on: push\n", [[]]);
+test("j) Given an Actions run on the branch tip and no check past the grace, When ci wait --branch, Then it waits to its bound and exits 4 naming the run", async () => {
+  const { repo, tip } = setupBranch([[]], runsReply([{ name: "CI", status: "queued" }]));
   const result = await run(
     ["ci", "wait", "--branch", "ci", "--timeout", "20m", "--json"],
     repo.cwd,
   );
   expect(result.code, result.stdout + result.stderr).toBe(4);
-  const envelope = result.json();
-  expect(envelope.data).toMatchObject({
+  expect(result.json().data).toMatchObject({
     state: "in_progress",
     reason: "checks_not_registered",
     target: "branch",
     checks: [],
   });
-  expect(envelope.data.elapsedMs).toBeGreaterThanOrEqual(20 * 60_000);
-  expect(envelope.message ?? envelope.error ?? JSON.stringify(envelope)).toContain(
-    "the check set is empty (0 failing, 0 pending, 0 passing)",
+  expect(result.json().data.elapsedMs).toBeGreaterThanOrEqual(20 * 60_000);
+  expect(result.text()).toContain(
+    `the check set is empty (0 failing, 0 pending, 0 passing), and 1 Actions run on ${tip.slice(0, 12)} (CI: queued), so the empty set is not a pass`,
   );
 });
 
-test("Given push CI runs on the branch and checks register late, When ci wait --branch, Then it passes on them", async () => {
-  const { repo } = setupBranch("on: push\n", [[], [], [], [], [], [passingRun]]);
+test("j) Given an Actions run on the tip and checks that register late, When ci wait --branch, Then it passes on them", async () => {
+  const { repo } = setupBranch(
+    [[], [], [], [], [], [passingRun]],
+    runsReply([{ name: "CI", status: "queued" }]),
+  );
   const result = await run(["ci", "wait", "--branch", "ci", "--json"], repo.cwd);
   expect(result.code, result.stdout + result.stderr).toBe(0);
   expect(result.json().data).toMatchObject({ state: "ready", target: "branch", polls: 6 });
 });
 
-test("Given the branch's only workflow is pull_request-triggered, When ci wait --branch sees no check, Then the no-CI path is unchanged (ready after the grace)", async () => {
-  const { repo } = setupBranch("on:\n  pull_request:\n", [[]]);
+test("j) Given no Actions run on the branch tip, When ci wait --branch sees no check, Then it ends CI none after the grace", async () => {
+  const { repo } = setupBranch([[]], runsReply([]));
   const result = await run(["ci", "wait", "--branch", "ci"], repo.cwd);
   expect(result.code, result.stdout + result.stderr).toBe(0);
   expect(result.stdout).toContain("CI none: no checks reported on ci");
 });
 
-test("Given a CI-less branch whose tip is only on the remote, When ci wait --branch, Then it fetches the tip by id and ends CI none after the grace", async () => {
-  const { repo, tip } = setupBranch(null, [[]], { tip: "remote" });
-  expect(() => repo.git("cat-file", "-e", `${tip}^{commit}`)).toThrow();
-  const result = await run(["ci", "wait", "--branch", "ci"], repo.cwd);
-  expect(result.code, result.stdout + result.stderr).toBe(0);
-  expect(result.stdout).toContain("CI none: no checks reported on ci");
-});
-
-test("Given a tip no remote has, When ci wait --branch sees no check, Then it waits to its bound and says push CI is unknown, not that it runs", async () => {
-  const { repo } = setupBranch(null, [[]], { tip: "nowhere" });
+test("j) Given the tip's Actions runs cannot be read, When ci wait --branch sees no check, Then it waits to its bound and says CI is unknown, not that it runs", async () => {
+  const { repo, tip } = setupBranch([[]], replyError("gh: HTTP 500"));
   const result = await run(
     ["ci", "wait", "--branch", "ci", "--timeout", "10m", "--json"],
     repo.cwd,
   );
   expect(result.code, result.stdout + result.stderr).toBe(4);
-  const envelope = result.json();
-  expect(envelope.data).toMatchObject({ reason: "checks_not_registered" });
-  const text = envelope.message ?? envelope.error ?? JSON.stringify(envelope);
-  expect(text).toContain("whether CI runs on a push to ci is unknown");
-  expect(text).not.toContain("this repository runs CI on push");
+  expect(result.json().data).toMatchObject({ reason: "checks_not_registered" });
+  expect(result.text()).toContain(
+    `whether CI runs on ${tip.slice(0, 12)} is unknown (its Actions runs could not be read)`,
+  );
 });

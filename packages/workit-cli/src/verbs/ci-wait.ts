@@ -2,7 +2,7 @@
 // the branch's remote tip (a trunk right after a merge), through the forge's
 // branch checks, the same read `release tag` gates on. `release tag --wait`
 // polls with pollBranchChecks before it tags.
-import { pushCiAt } from "@workit-dev/core/src/forge/ci-presence";
+import { tipCi, type CiPresence } from "@workit-dev/core/src/forge/ci-presence";
 import { NO_CHECKS_GRACE_MS, pollDelay } from "@workit-dev/core/src/forge/report";
 import type { ResolvedForge } from "@workit-dev/core/src/forge/resolve";
 import type { ForgeCheck, ForgeResult, RefChecks } from "@workit-dev/core/src/forge/types";
@@ -46,8 +46,8 @@ export type BranchPoll = {
   checks: RefChecks;
   state: BranchCiState;
   polls: number;
-  /** With `unregistered`: push CI runs on the tip (true) or that is unknown (null). */
-  pushCi?: boolean | null;
+  /** With `unregistered`: CI runs on the tip (true) or that is unknown (null), and why. */
+  ci?: CiPresence;
 };
 
 /**
@@ -67,8 +67,9 @@ export async function pollBranchChecks(
     /** Wait, within the no-checks grace, for required checks the forge has not reported yet (ci wait --branch). */
     requireAll?: boolean;
     /**
-     * The checkout to read push CI from (ci wait --branch): past the grace, an
-     * empty set where push CI runs, or where that is unknown, keeps waiting (#1003).
+     * The checkout CI presence is read against (ci wait --branch): past the
+     * grace, an empty set where CI runs on the tip, or where that is unknown,
+     * keeps waiting (#1003). Unset (release tag --wait): an empty set is none.
      */
     cwd?: string;
     onPoll?: (poll: BranchPoll) => void;
@@ -77,22 +78,14 @@ export async function pollBranchChecks(
   let polls = 0;
   let errors = 0;
   let last: BranchPoll | null = null;
-  // Push CI per tip: a known answer is kept, an unknown one read again (the
-  // tip is fetched by id each time it is missing).
-  const known = new Map<string, boolean>();
-  const pushCi = (checks: RefChecks): boolean | null => {
-    const { cwd } = options;
-    if (cwd === undefined) return false;
+  const tipPresence = (checks: RefChecks, cwd: string): CiPresence => {
     const rev = checks.sha ?? options.sha;
-    if (!rev) return null;
-    const cached = known.get(rev);
-    if (cached !== undefined) return cached;
-    const answer = pushCiAt(cwd, resolved.forge.kind, rev, branch, [
-      resolved.remote,
-      resolved.baseRemote,
-    ]);
-    if (answer !== null) known.set(rev, answer);
-    return answer;
+    if (!rev)
+      return {
+        configured: null,
+        why: `whether CI runs on ${branch} is unknown (the forge reported no tip)`,
+      };
+    return tipCi(cwd, resolved, rev, [resolved.remote, resolved.baseRemote]);
   };
   for (;;) {
     const read = resolved.forge.branchChecks(branch);
@@ -101,16 +94,21 @@ export async function pollBranchChecks(
       errors = 0;
       const grace = forgeDeps.now() - options.started < NO_CHECKS_GRACE_MS;
       let state = branchCiState(read.data, options.sha, options.requireAll === true && grace);
-      let ci: boolean | null = false;
-      if (state === "no_checks" && !grace && read.data.checks.length === 0) {
-        ci = pushCi(read.data);
-        if (ci !== false) state = "unregistered";
+      let ci: CiPresence | null = null;
+      if (
+        state === "no_checks" &&
+        !grace &&
+        read.data.checks.length === 0 &&
+        options.cwd !== undefined
+      ) {
+        ci = tipPresence(read.data, options.cwd);
+        if (ci.configured !== false) state = "unregistered";
       }
       last = {
         checks: read.data,
         state,
         polls,
-        ...(state === "unregistered" ? { pushCi: ci } : {}),
+        ...(state === "unregistered" && ci ? { ci } : {}),
       };
       options.onPoll?.(last);
       const waits =
@@ -224,9 +222,7 @@ export async function waitOnBranch(
       fail(
         "pending",
         `CI never registered a check on ${branch}${at} after ${seconds(elapsedMs)}: the check set is empty (0 failing, 0 pending, 0 passing), and ${
-          polled.data.pushCi === null
-            ? `whether CI runs on a push to ${branch} is unknown (the tip could not be read or fetched here)`
-            : `a workflow runs on a push to ${branch}`
+          polled.data.ci?.why ?? `whether CI runs on ${branch} is unknown`
         }, so the empty set is not a pass`,
         {
           data: { ...data, state: "in_progress", reason: "checks_not_registered" },
