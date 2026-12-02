@@ -110,8 +110,12 @@ which line a tag resolves to (a track's `tagNamespace` or branches, a
 release package's namespace, the tag prefix, a track or package added or
 removed) where a line is `review`, and ask you at your terminal; the seal
 keeps `review` in force after a direct edit of `workspaces.json`, and
-`WORKIT_WORKSPACE_NAME` cannot pick a laxer entry than the folder's own
-([the release-notes gate](grants.md#the-release-notes-gate)).
+`WORKIT_WORKSPACE_NAME` cannot pick a laxer entry than the folder's own.
+The release push also judges the tag by its name: a tag under a `review`
+track's `tagNamespace` waits for approved notes even when a tag prefix from
+git config (`gitflow.prefix.versiontag`), `WORKIT_PROFILE` or another entry
+resolves it to a laxer line; a tag under no review namespace keeps its
+line's mode ([the release-notes gate](grants.md#the-release-notes-gate)).
 
 Workit never creates the forge release itself. The tag's release workflow
 does.

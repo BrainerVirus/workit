@@ -312,8 +312,9 @@ writes and reseals:
   inherits from, has any `review` line: a track's `tagNamespace` or branches
   (`productionBranch`, `integrationBranch`, `baseBranch`, `mergeBackBranches`,
   `pullRequestTarget`, `naming`, `strategy`), a track or release package
-  added or removed, a package's `tagNamespace`, or the release tag prefix
-  (`releaseTagPrefix`, the branch policy's or a profile's).
+  added or removed, a package's `tagNamespace`, the release tag prefix
+  (`releaseTagPrefix`, the branch policy's or a profile's), or
+  `defaultProfile`.
 
 Raising it, keeping it, moving between `auto` and `off`, and any of those
 mapping changes where no line is `review` stay open to an agent. A direct
@@ -322,6 +323,21 @@ edit of `workspaces.json` is caught by the [seal](#the-seal).
 With `WORKIT_WORKSPACE_NAME` naming another entry, `releaseNotes` is the
 stricter of the named entry and the folder's own (as grants are): a line
 that is `review` in either stays `review`.
+
+The gate also follows the tag itself. When `release finish` or
+`git push --release` publishes a tag that starts with the `tagNamespace` of
+a `review` track, the notes stay `review` whatever line the tag resolved to.
+A tag prefix that comes from outside `workspaces.json` (git-flow's
+`gitflow.prefix.versiontag` in the repository's git config, a profile picked
+with `WORKIT_PROFILE`, or the entry `WORKIT_WORKSPACE_NAME` names) can make
+`nun/v2.0.0` resolve to the workspace line instead of the review track
+`nun/`, but it still needs approved notes. The review tracks counted are the
+current entry's, the last seal's when `workspaces.json` no longer matches it,
+and the folder's own entry's under `WORKIT_WORKSPACE_NAME`. One exception
+keeps nested lines free: a tag that resolved to a track whose own namespace
+sits inside the review one (an `auto` track `app/lts/` inside a `review`
+track `app/`) keeps that track's mode, when the same configuration maps it.
+A tag under no review namespace keeps its line's mode.
 
 ## Merging
 
@@ -468,8 +484,8 @@ forge identity (`vcs.provider`, `vcs.account`, `vcs.tokenFile`, `vcs.host`),
 release-notes gate: `releaseNotes`, each release track's `releaseNotes`, and
 what maps tags and branches to release lines (each track's `tagNamespace`,
 branches, `naming` and `strategy`, each release package's `tagNamespace`,
-`releaseTagPrefix`, and the branch policy's and each profile's
-`releaseTagPrefix`). `vcs.defaultTargetBranch`, roles, the rest of the branch
+`releaseTagPrefix`, the branch policy's and each profile's
+`releaseTagPrefix`, and `defaultProfile`). `vcs.defaultTargetBranch`, roles, the rest of the branch
 policy, checks and the other release-track fields are outside it.
 
 A seal written before version 2 still checks only the fields it held, so it
@@ -515,8 +531,10 @@ malformed or unreadable, nothing the change raised is honoured:
   `release finish` and `git push --release` keep asking for approved notes:
   the workspace's or a track's own value, and a tag or branch the change
   moved onto another line (a track whose namespace or branches changed now
-  sharing a sealed review track's, or a new package namespace or tag prefix
-  inside one); when the seal holds no `releaseNotes` to compare (a version-1
+  sharing a sealed review track's, a new package namespace inside one, or a
+  new tag prefix that puts a line's tags inside one, even when that track's
+  own keys are as sealed), and any tag under a sealed review track's
+  namespace; when the seal holds no `releaseNotes` to compare (a version-1
   or unreadable seal), it is `review` wherever a workspace covers the folder;
 - every remote claim, current or sealed, caps the checkouts it claims;
 - where a sealed entry still covers the checkout, the forge identity must be
