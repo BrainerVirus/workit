@@ -71,7 +71,7 @@ what to fix.
 - Lint, format, types and unused exports: `bun run check` and `bun run knip`.
 - Repo rules, each from a cited past mistake (`scripts/repo-rules/plugin.mts`,
   run by `bun run lint`): synchronous child processes carry a `timeout`
-  (`spawn-timeout`); a child env spreading `process.env` re-declares `PATH`
+  (`spawn-timeout`, and `test-spawn-timeout` under `test/`); a child env spreading `process.env` re-declares `PATH`
   (`spawn-env-path`); tests never bound runner wall time
   (`no-wall-clock-assert`); `process.exit` follows a stream flush
   (`exit-after-flush`); no tracked file names the maintainer's work

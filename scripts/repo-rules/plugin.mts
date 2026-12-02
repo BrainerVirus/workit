@@ -112,27 +112,37 @@ const isFlush = (statement: Node | undefined): boolean => {
   return callee !== null && /^flush/iu.test(lastSegment(callee));
 };
 
+/** Reports each synchronous spawn whose literal options carry no `timeout`. */
+const unboundedSyncSpawns = (report: (node: Node, what: string) => void): Visitor => ({
+  CallExpression(call) {
+    const callee = calleeName(call);
+    if (callee === null) return;
+    const sync = callee === "Bun.spawnSync" || SYNC_SPAWNS.has(lastSegment(callee));
+    if (!sync) return;
+    const options = spawnOptions(call, callee);
+    if (options === null) {
+      report(call, `${callee} without options has no timeout`);
+      return;
+    }
+    if (options.type !== "ObjectExpression") return;
+    if (hasKey(options, "timeout") || hasSpread(options)) return;
+    report(call, `${callee} options have no timeout`);
+  },
+});
+
 export const RULES: Record<string, RepoRule> = {
   "spawn-timeout": {
     cited: "#644/#660: pr create hung past the host timeout on an unbounded spawnSync",
     fix: "pass `timeout` (and `killSignal`) in the options, as `bounded()` in core/pr-create.ts does; a synchronous child without one blocks the event loop until the host kills the call",
     only: ["packages/", "scripts/"],
-    visit: (report) => ({
-      CallExpression(call) {
-        const callee = calleeName(call);
-        if (callee === null) return;
-        const sync = callee === "Bun.spawnSync" || SYNC_SPAWNS.has(lastSegment(callee));
-        if (!sync) return;
-        const options = spawnOptions(call, callee);
-        if (options === null) {
-          report(call, `${callee} without options has no timeout`);
-          return;
-        }
-        if (options.type !== "ObjectExpression") return;
-        if (hasKey(options, "timeout") || hasSpread(options)) return;
-        report(call, `${callee} options have no timeout`);
-      },
-    }),
+    visit: unboundedSyncSpawns,
+  },
+  "test-spawn-timeout": {
+    cited:
+      "test-hang-guards: a test's synchronous child blocks bun's event loop, so the per-test timeout cannot end it; one `npm view` against a closed port spends 70 s in npm's fetch retries",
+    fix: 'pass `timeout:` in the options, with `stdio: ["ignore", "pipe", "pipe"]` so the child cannot wait on the runner\'s stdin',
+    only: TESTS,
+    visit: unboundedSyncSpawns,
   },
   "spawn-env-path": {
     cited:

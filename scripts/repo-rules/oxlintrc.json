@@ -6,6 +6,7 @@
   "jsPlugins": ["./plugin.mts"],
   "rules": {
     "workit/spawn-timeout": "error",
+    "workit/test-spawn-timeout": "error",
     "workit/spawn-env-path": "error",
     "workit/no-wall-clock-assert": "error",
     "workit/no-fixed-date-clock": "error",
