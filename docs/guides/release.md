@@ -104,9 +104,13 @@ authorizes a release is the `release` grant, which only you raise.
 `changelogPath` the commit lacks is refused.
 
 `releaseNotes` is the exception: under `review` the release push waits for
-the notes you approved, so lowering it is yours alone. `workspace set` and
-`workspace rm` refuse it from an agent and ask you at your terminal, and the
-seal keeps `review` in force after a direct edit of `workspaces.json`
+the notes you approved, so lowering it is yours alone, per release line.
+`workspace add`, `set` and `rm` refuse an agent that lowers it or remaps
+which line a tag resolves to (a track's `tagNamespace` or branches, a
+release package's namespace, the tag prefix, a track or package added or
+removed) where a line is `review`, and ask you at your terminal; the seal
+keeps `review` in force after a direct edit of `workspaces.json`, and
+`WORKIT_WORKSPACE_NAME` cannot pick a laxer entry than the folder's own
 ([the release-notes gate](grants.md#the-release-notes-gate)).
 
 Workit never creates the forge release itself. The tag's release workflow

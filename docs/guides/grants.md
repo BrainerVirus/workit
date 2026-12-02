@@ -294,17 +294,34 @@ See [delivery](delivery.md#release-push).
 
 `releaseNotes: review` (the workspace's, or a release track's
 `releaseTracks.<track>.releaseNotes`) holds every release until you approve
-its notes ([configuration](configuration.md#release-notes)). Lowering it is
-yours, like a grant raise: a `workit workspace set` or `workit workspace rm`
-that would take `review` away from any entry or track refuses an agent or
-headless shell (`grant_raise_refused`) and asks a y/N at your own terminal,
-where a yes writes and reseals. That covers `releaseNotes=off|auto|null`, a
-track's own value, a whole-object `releaseTracks=…` that drops it, a change
-to an enclosing entry that a nested entry inherits, and removing an entry
-that gated anything (its folders may fall to an entry or the defaults
-without the gate). Raising it, keeping it, or moving between `auto` and
-`off` stays open to an agent. A direct edit of `workspaces.json` is caught
-by the [seal](#the-seal).
+its notes ([configuration](configuration.md#release-notes)). The gate is
+judged per release line, the line a tag or release branch resolves to, not
+per track name, so remapping a review line's tags is lowering it too.
+
+Lowering it is yours, like a grant raise: a `workit workspace add`, `set` or
+`rm` that does either of these refuses an agent or headless shell
+(`grant_raise_refused`) and asks a y/N at your own terminal, where a yes
+writes and reseals:
+
+- takes `review` away from an entry or track: `releaseNotes=off|auto|null`,
+  a track's own value, a whole-object `releaseTracks=…` that drops it, a
+  change to an enclosing entry that a nested entry inherits, a new entry
+  that lowers what its folders inherited, or removing an entry that gated
+  anything (its folders may fall to an entry or the defaults);
+- changes which line a tag or branch resolves to where the entry, or one it
+  inherits from, has any `review` line: a track's `tagNamespace` or branches
+  (`productionBranch`, `integrationBranch`, `baseBranch`, `mergeBackBranches`,
+  `pullRequestTarget`, `naming`, `strategy`), a track or release package
+  added or removed, a package's `tagNamespace`, or the release tag prefix
+  (`releaseTagPrefix`, the branch policy's or a profile's).
+
+Raising it, keeping it, moving between `auto` and `off`, and any of those
+mapping changes where no line is `review` stay open to an agent. A direct
+edit of `workspaces.json` is caught by the [seal](#the-seal).
+
+With `WORKIT_WORKSPACE_NAME` naming another entry, `releaseNotes` is the
+stricter of the named entry and the folder's own (as grants are): a line
+that is `review` in either stays `review`.
 
 ## Merging
 
@@ -447,9 +464,13 @@ when grants are read instead, however the file was written.
 and their last sealed values: `name`, `glob`, entry order, `remotes`, the
 forge identity (`vcs.provider`, `vcs.account`, `vcs.tokenFile`, `vcs.host`),
 `autonomy`, legacy `autoApprove`, `defaultEndpoint`, `verification`,
-`youtrack.writes`, `youtrack.autoHosts`, and (from seal version 2)
-`releaseNotes` and each release track's `releaseNotes`. `vcs.defaultTargetBranch`,
-roles, branch policy, checks and the other release-track fields are outside it.
+`youtrack.writes`, `youtrack.autoHosts`, and (from seal version 2) the
+release-notes gate: `releaseNotes`, each release track's `releaseNotes`, and
+what maps tags and branches to release lines (each track's `tagNamespace`,
+branches, `naming` and `strategy`, each release package's `tagNamespace`,
+`releaseTagPrefix`, and the branch policy's and each profile's
+`releaseTagPrefix`). `vcs.defaultTargetBranch`, roles, the rest of the branch
+policy, checks and the other release-track fields are outside it.
 
 A seal written before version 2 still checks only the fields it held, so it
 stays valid after the upgrade and your grants and `releaseNotes` read as
@@ -490,11 +511,13 @@ malformed or unreadable, nothing the change raised is honoured:
   default when the seal holds none), and so are `defaultEndpoint` (the lower)
   and `verification` (the stricter);
 - `youtrack.writes` falls back to `ask`;
-- `releaseNotes` stays `review` wherever it was sealed `review` (for the
-  workspace or the track), so `release finish` and `git push --release` keep
-  asking for approved notes; when the seal holds no `releaseNotes` to compare
-  (a version-1 or unreadable seal), it is `review` wherever a workspace
-  covers the folder;
+- `releaseNotes` stays `review` on every line that was sealed `review`, so
+  `release finish` and `git push --release` keep asking for approved notes:
+  the workspace's or a track's own value, and a tag or branch the change
+  moved onto another line (a track whose namespace or branches changed now
+  sharing a sealed review track's, or a new package namespace or tag prefix
+  inside one); when the seal holds no `releaseNotes` to compare (a version-1
+  or unreadable seal), it is `review` wherever a workspace covers the folder;
 - every remote claim, current or sealed, caps the checkouts it claims;
 - where a sealed entry still covers the checkout, the forge identity must be
   the sealed one: a changed `vcs.provider`, `account`, `tokenFile` or `host`
