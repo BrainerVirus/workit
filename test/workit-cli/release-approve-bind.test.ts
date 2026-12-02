@@ -270,6 +270,16 @@ test("Given a relative --cwd after a leading cd, When the call is denied, Then t
       "cd $R && workit release --cwd sub notes approve 1.0.0",
       "workit release --cwd <dir> notes approve 1.0.0",
     ],
+    // The call runs only when the cd failed, or beside a backgrounded cd: not in the cd dir.
+    [
+      `cd ${base}/r1 || workit release --cwd sub notes approve 1.0.0`,
+      "workit release --cwd <dir> notes approve 1.0.0",
+    ],
+    [
+      `cd ${base}/r1 & workit release --cwd sub notes approve 1.0.0`,
+      "workit release --cwd <dir> notes approve 1.0.0",
+    ],
+    [`cd ${base}/r1 || workit release notes approve 1.0.0`, "workit release notes approve 1.0.0"],
   ])
     expect(inlineCallIn(command), command).toEqual({ plain: false, fix, words });
 });

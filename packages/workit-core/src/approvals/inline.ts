@@ -169,13 +169,14 @@ const cwdIndexes = (words: readonly string[], from: number, verb: number): numbe
 /**
  * The directory the segments before the call's leave it in: null when there
  * are none, a single `cd <dir>` (`&&` or `;`) its dir (DIR when the shell
- * decides it), and undefined for anything else (the call's cwd is unknown).
+ * decides it), and undefined for anything else (the call's cwd is unknown:
+ * after `cd x || …` or a backgrounded `cd x &` it is not the cd's).
  */
-const leadingCd = (before: readonly Segment[]): string | null | undefined => {
+const leadingCd = (before: readonly Segment[], command: string): string | null | undefined => {
   if (!before.length) return null;
   const [cd] = before;
-  if (before.length !== 1 || cd?.words[0] !== "cd" || cd.words.length !== 2 || cd.pipe)
-    return undefined;
+  if (before.length !== 1 || cd?.words[0] !== "cd" || cd.words.length !== 2) return undefined;
+  if (cd.pipe || cd.conditional || command.includes("||")) return undefined;
   const dir = cd.words[1] ?? "";
   const clean = !cd.redirects.length && !cd.subs?.length && !dir.startsWith("-");
   return clean && literalDir(dir, Boolean(cd.expands?.length)) ? dir : DIR;
@@ -250,7 +251,7 @@ export const inlineCallIn = (
     const last = cwds.at(-1);
     const lastLiteral = last === undefined || literal(last);
     const cwd = release
-      ? releaseFixDir(verb.cwd, lastLiteral, leadingCd(segments.slice(0, position)))
+      ? releaseFixDir(verb.cwd, lastLiteral, leadingCd(segments.slice(0, position), command))
       : verb.cwd !== null && !lastLiteral
         ? DIR
         : verb.cwd;
