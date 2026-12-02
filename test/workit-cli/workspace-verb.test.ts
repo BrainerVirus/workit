@@ -992,13 +992,19 @@ test("Given workspace set releaseNotes=review on the workspace and on a release 
     expect((await run(["set", "work", `releaseNotes=${value}`])).code, value).toBe(0);
     expect(byName("work").releaseNotes).toBe(value);
   }
-  const track = await run([
-    "set",
-    "work",
-    "releaseTracks.stable.productionBranch=main",
-    "releaseTracks.stable.integrationBranch=develop",
-    "releaseTracks.stable.releaseNotes=off",
-  ]);
+  // A track off under a review workspace lowers the gate: the user's, at their terminal (#1030).
+  const track = await run(
+    [
+      "set",
+      "work",
+      "releaseTracks.stable.productionBranch=main",
+      "releaseTracks.stable.integrationBranch=develop",
+      "releaseTracks.stable.releaseNotes=off",
+    ],
+    root,
+    {},
+    terminal("y"),
+  );
   expect(track.code, track.stderr).toBe(0);
   expect(byName("work").releaseTracks).toMatchObject({ stable: { releaseNotes: "off" } });
   expect(await runGrant(["show"], io)).toBe(0);
@@ -1015,7 +1021,7 @@ test("Given workspace set releaseNotes=review on the workspace and on a release 
     expect(refused.json().error).toContain("releaseNotes must be auto, off, review");
   }
   expect(readFileSync(file(), "utf8")).toBe(before);
-  expect((await run(["set", "work", "releaseNotes=null"])).code).toBe(0);
+  expect((await run(["set", "work", "releaseNotes=null"], root, {}, terminal("y"))).code).toBe(0);
   expect(byName("work").releaseNotes).toBeUndefined();
 });
 
@@ -1078,9 +1084,11 @@ test("Given a release tag prefix starting with -, When workspace set runs, Then 
 });
 
 // #1010: the release tag settings are ordinary workspace settings: an agent
-// shell sets them, and they stay outside the grant seal.
-test("Given an agent shell with no terminal, When workspace set work gets the release tag settings, Then each is stored and the seal digest does not move", async () => {
-  const digest = () => sealDigest(sealProjection(doc().workspaces));
+// shell sets them. The tag prefix maps tags to release lines, so the
+// version-2 seal holds it (#1030); the grant fields (version 1) never move,
+// and with no review line the write is free.
+test("Given an agent shell with no terminal and no review line, When workspace set work gets the release tag settings, Then each is stored and the grant fields of the seal do not move", async () => {
+  const digest = () => sealDigest(sealProjection(doc().workspaces, 1));
   const before = digest();
   for (const spec of [
     "trunkCi=if-present",

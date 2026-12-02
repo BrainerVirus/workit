@@ -46,8 +46,10 @@ import {
   sealProjection,
   SEAL_COMMAND,
   SEAL_FILE,
+  SEAL_VERSION,
   writeSeal,
   type SealCheck,
+  type SealVersion,
 } from "./core/grant-seal";
 import { writeFileAtomic } from "./core/safe-write";
 import {
@@ -64,6 +66,7 @@ import {
   resolveWorkspaceFromEntries,
   workspaceMatches,
   readWorkspacesResult,
+  releaseNotesLowered,
   remoteClaimOf,
   remoteMatchOf,
   validateWorkspacesDocument,
@@ -193,7 +196,7 @@ const NO_SEAL_NOTE = `workspaces.json has no seal yet (${SEAL_COMMAND} has never
  */
 const sealNote = (seal: SealCheck = sealOf()): string | null =>
   seal.state === "broken"
-    ? `workspaces.json does not match its seal (${seal.reason}), so grants, endpoint, verification and youtrack.writes are the stricter of their current and last sealed values; ${SEAL_UNBLOCK}`
+    ? `workspaces.json does not match its seal (${seal.reason}), so grants, endpoint, verification and youtrack.writes are the stricter of their current and last sealed values, and a sealed releaseNotes review stays; ${SEAL_UNBLOCK}`
     : null;
 
 /**
@@ -1466,7 +1469,10 @@ export function sealBefore(dir: string): SealBefore {
  * stricter-of fallback applies until the user runs `workit workspace seal`.
  * Only `written`, the entries this writer wrote, are ever sealed: when the
  * file holds anything else by now (another write landed in between), the
- * seal is left mismatched.
+ * seal is left mismatched. A version-1 seal (#1030) stays version 1 under
+ * any writer but the user's terminal, so no agent write vouches for a
+ * releaseNotes it never sealed; a terminal write that keeps it matching
+ * seals it again at version 2, the migration (nothing the user sees changes).
  */
 export function sealAfterWrite(
   before: SealBefore,
@@ -1476,7 +1482,18 @@ export function sealAfterWrite(
   if (before === null) return "unchanged";
   const projection = (entries: readonly unknown[]) => JSON.stringify(sealProjection(entries));
   const after = readWorkspacesResult(before.dir).entries;
-  if (projection(after) === projection(before.entries)) return "unchanged";
+  const version: SealVersion | undefined =
+    before.check.state === "none" ? undefined : before.check.version;
+  if (projection(after) === projection(before.entries)) {
+    if (
+      terminal &&
+      before.check.state === "valid" &&
+      version === 1 &&
+      projection(after) === projection(written)
+    )
+      writeSeal(before.dir, written);
+    return "unchanged";
+  }
   if (projection(after) !== projection(written)) return "mismatch";
   const sealed =
     before.check.state === "valid"
@@ -1486,9 +1503,9 @@ export function sealAfterWrite(
         : null;
   const reseal = terminal
     ? before.check.state === "valid"
-    : sealed !== null && lowersOnly(sealed, written);
+    : sealed !== null && lowersOnly(sealed, written, version ?? SEAL_VERSION);
   if (!reseal) return "mismatch";
-  writeSeal(before.dir, written);
+  writeSeal(before.dir, written, undefined, undefined, terminal ? SEAL_VERSION : version);
   return "resealed";
 }
 
@@ -1498,17 +1515,36 @@ const SCOPE_FIELDS = new Set([
   "defaultEndpoint",
   "verification",
   "youtrack",
+  "releaseNotes",
+  "releaseTagPrefix",
+  "branchPolicy",
+  "profiles",
+  "defaultProfile",
+  "releaseTracks",
+  "releasePackages",
 ]);
 
 /**
  * Whether `next` keeps every entry of `sealed` in place (name, glob, remotes,
  * forge identity) and only lowers grants, endpoint, verification,
- * youtrack.writes and youtrack.autoHosts (youTrackLowers), or keeps them.
- * Anything else (an entry added, removed or moved, a glob, remote or
- * identity change) is not a lowering.
+ * youtrack.writes and youtrack.autoHosts (youTrackLowers), or keeps them;
+ * under a version-2 seal (`version`), it never lowers the release-notes gate
+ * (releaseNotesLowered: a review mode, or what maps a review line's tags and
+ * branches; with no review line, release-line keys change freely). Anything else (an entry added, removed or moved, a
+ * glob, remote or identity change) is not a lowering.
  */
-export function lowersOnly(sealed: readonly unknown[], next: readonly unknown[]): boolean {
+export function lowersOnly(
+  sealed: readonly unknown[],
+  next: readonly unknown[],
+  version: SealVersion = SEAL_VERSION,
+): boolean {
   if (sealed.length !== next.length) return false;
+  if (
+    version >= 2 &&
+    releaseNotesLowered(sealed as readonly WorkspaceConfig[], next as readonly WorkspaceConfig[])
+      .length > 0
+  )
+    return false;
   const scope = (entry: Record<string, unknown>) =>
     JSON.stringify(
       Object.fromEntries(
@@ -1517,7 +1553,7 @@ export function lowersOnly(sealed: readonly unknown[], next: readonly unknown[])
           .toSorted(([a], [b]) => (a < b ? -1 : 1)),
       ),
     );
-  const [was, now] = [sealProjection(sealed), sealProjection(next)];
+  const [was, now] = [sealProjection(sealed, version), sealProjection(next, version)];
   return was.every((entry, at) => {
     if (scope(entry) !== scope(now[at])) return false;
     const before = autonomyOf(sealed[at] as WorkspaceConfig);
@@ -1554,6 +1590,11 @@ export type SealStatus =
       state: "none" | "valid" | "broken";
       dir: string;
       reason?: string;
+      /**
+       * The seal's version when it can be read; a valid version-1 seal still
+       * leaves the release-notes gate unsealed (#1030), and `diff` lists it.
+       */
+      version?: SealVersion;
       /** What sealing now would accept (sealDiffLines). */
       diff: string[];
       /** The account file cannot be read: nothing can be sealed. */
@@ -1568,11 +1609,16 @@ export function sealStatus(): SealStatus {
   const check = checkSeal(dir);
   const read = readWorkspacesResult(dir);
   const error = read.status === "malformed" || read.status === "invalid" ? read.error : undefined;
+  const version = check.state === "none" ? undefined : check.version;
   return {
     state: check.state,
     dir,
     ...(check.state === "broken" ? { reason: check.reason } : {}),
-    diff: check.state === "valid" ? [] : sealDiffLines(sealedProjection(dir), read.entries),
+    ...(version ? { version } : {}),
+    diff:
+      check.state === "valid" && version === SEAL_VERSION
+        ? []
+        : sealDiffLines(sealedProjection(dir), read.entries, version ?? SEAL_VERSION),
     ...(error ? { error } : {}),
     entries: read.entries,
   };

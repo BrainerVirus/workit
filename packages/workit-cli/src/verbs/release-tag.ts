@@ -16,6 +16,7 @@ import {
   planReleaseTag,
   readReleaseBody,
   releaseCiVerdict,
+  releaseTagNotes,
   releaseTagVersion,
   releaseWorkflowOn,
   tagChangelogSection,
@@ -192,6 +193,17 @@ export async function releaseTag(argv: string[], io: Io, pushTag: TagPush): Prom
   const plan = planned.data;
   const scoped = requireGrant(io.cwd, "release", { target: () => pushTarget(io.cwd, plan.remote) });
   if (!scoped.allowed) return blocked(io, scoped, { tag });
+  // Release notes (#1030): under review nothing is tagged until the user
+  // approved the current draft, as for git push --release and release finish.
+  const decision = releaseTagNotes(io.cwd, plan);
+  if ("blocked" in decision)
+    return emit(
+      io,
+      fail("blocked", `${decision.blocked}; nothing was tagged or pushed`, {
+        unblock: decision.unblock,
+        data: { ...plan, reason: "release_notes_unapproved", step: "release-notes" },
+      }),
+    );
   const notes: string[] = [];
   let resolved: ResolvedForge | null = null;
   let ci: { passing: number } | null = null;
@@ -285,6 +297,11 @@ export async function releaseTag(argv: string[], io: Io, pushTag: TagPush): Prom
       );
   }
   const steps = [
+    ...(decision.mode === "review"
+      ? [
+          `release notes of ${plan.version}: the user approved the current draft (releaseNotes review)`,
+        ]
+      : []),
     `tag ${tag} (annotated) on ${plan.at} (${short(plan.target)}); no local branch moves`,
     `push ${tag} (workit git push --release; remote tip verified)`,
     wait
@@ -294,7 +311,7 @@ export async function releaseTag(argv: string[], io: Io, pushTag: TagPush): Prom
         : "the release workflow on the tag publishes the forge release (--wait watches it)",
   ];
   if (dryRun)
-    return emit(io, ok({ ...plan, ci, steps, notes }), () => [
+    return emit(io, ok({ ...plan, ci, releaseNotes: decision.mode, steps, notes }), () => [
       `release tag ${tag}${ci ? ` (CI green on ${short(plan.target)}: ${ci.passing} passing)` : ""}:`,
       ...steps.map((step) => `  todo  ${step}`),
       ...notes.map((note) => `note: ${note}`),

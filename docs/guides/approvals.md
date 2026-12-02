@@ -101,8 +101,9 @@ records nothing.
 A Workit verb that decides inside its run writes a request and refuses the
 same way. On Claude Code and Pi the agent may run `workit approve <id>`
 itself: the host asks you on that call and records your answer (on Claude
-Code also in auto mode). Grant raises and the workspace seal stay a terminal
-step.
+Code also in auto mode). Grant raises, lowering `releaseNotes` from `review`
+([the release-notes gate](grants.md#the-release-notes-gate)) and the
+workspace seal stay a terminal step.
 
 ## Rules
 

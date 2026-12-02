@@ -43,6 +43,14 @@
 //   change waits for `seal`, and until then authority is the stricter of the
 //   file and the last seal. A write to a redirected config file never touches
 //   the seal (grants are read from the account's file only).
+// - The release-notes gate (#1030): an `add`, `set` or `rm` that lowers
+//   releaseNotes from review, for the workspace or a release track, or for an
+//   entry that inherits it, or that changes what maps tags and branches to
+//   lines (tag prefix, defaultProfile, a track's namespace or branches,
+//   tracks or packages added or removed) where any line is review
+//   (releaseNotesLowered), is the user's like a grant raise: refused in an
+//   agent or headless shell, a y/N at their terminal. Raising or keeping it
+//   is free. The seal covers it all from seal version 2.
 import { copyFileSync, existsSync } from "node:fs";
 import path from "node:path";
 import {
@@ -54,6 +62,7 @@ import {
   isDefaultEndpoint,
   raises,
   raisesEndpoint,
+  sealAccount,
   sealAfterWrite,
   sealBefore,
   sealStatus,
@@ -81,6 +90,7 @@ import {
   intersectingEntries,
   isRemotePattern,
   readWorkspacesResult,
+  releaseNotesLowered,
   resolveWorkspaceFromEntries,
   validateWorkspaceGlob,
   validateWorkspacesDocument,
@@ -268,6 +278,45 @@ const raisedKinds = (before: Ceiling, after: Ceiling): string[] => [
   ...(raisesEndpoint(before.endpoint, after.endpoint) ? ["defaultEndpoint"] : []),
   ...(looser(before.verification, after.verification) ? ["verification"] : []),
 ];
+
+/**
+ * Refuse, or ask the user, a write that lowers the release-notes gate
+ * (`lowered`, releaseNotesLowered): like a grant raise, never from an agent
+ * or headless shell. Null to go on; else the verb's exit code.
+ */
+const releaseNotesGate = async (
+  io: Io,
+  deps: GrantDeps,
+  lowered: readonly string[],
+  command: string,
+): Promise<number | null> => {
+  if (lowered.length === 0) return null;
+  const agent = agentMarker(io.env);
+  if (!deps.interactive() || agent)
+    return emit(
+      io,
+      fail(
+        "blocked",
+        `grant_raise_refused: releaseNotes review is the user's release-notes gate and this change lowers it for ${lowered.join(", ")}; lowering it needs the user at an interactive terminal${agent ? ` (this shell belongs to an agent: ${agent} is set)` : ""}`,
+        {
+          unblock: `ask the user to run, in a terminal outside the agent host (not Claude Code's \`!\` prefix or an agent shell): ${command}`,
+        },
+      ),
+    );
+  const answer = await askOrCancel(io, () =>
+    confirmWith(
+      deps,
+      `Lower the release-notes gate (releaseNotes review) for ${lowered.join(", ")}? Release notes there then publish without your approval.`,
+    ),
+  );
+  if (answer === null) return cancelled(io);
+  if (!answer)
+    return emit(
+      io,
+      fail("blocked", "release-notes gate change not confirmed; nothing was written"),
+    );
+  return null;
+};
 
 const PATH_LIKE_KEYS = new Set(["path", "dir", "directory", "root", "folder", "cwd"]);
 
@@ -626,6 +675,13 @@ async function add(argv: string[], io: Io, deps: GrantDeps): Promise<number> {
     ...clampToShadowed(shadowedCeiling(entries)),
     ...(remotes ? { remotes } : {}),
   };
+  const gate = await releaseNotesGate(
+    io,
+    deps,
+    releaseNotesLowered(entries, [...entries, entry]),
+    `workit workspace add ${argv.map((arg) => `'${arg}'`).join(" ")}`,
+  );
+  if (gate !== null) return gate;
   const result = save(current, [...entries, entry], {}, atTerminal(io, deps));
   if (!result.ok) return emit(io, fail("invalid_input", result.error));
   const seal = await settleSeal(io, deps, result.seal);
@@ -923,6 +979,15 @@ async function set(rawArgv: string[], io: Io, deps: GrantDeps): Promise<number> 
     );
     if (added.length) return usage(io, added.join("; "));
   }
+  if (!global) {
+    const gate = await releaseNotesGate(
+      io,
+      deps,
+      releaseNotesLowered(entriesOf(current), entries),
+      `workit workspace set ${name} ${specs.map((spec) => `'${spec}'`).join(" ")}`,
+    );
+    if (gate !== null) return gate;
+  }
   if (!global && !wasAuto && autoWrites(entry)) {
     const command = `workit workspace set ${name} ${specs.map((spec) => `'${spec}'`).join(" ")}`;
     const agent = agentMarker(io.env);
@@ -1095,6 +1160,13 @@ async function rm(argv: string[], io: Io, deps: GrantDeps): Promise<number> {
         },
       ),
     );
+  const gate = await releaseNotesGate(
+    io,
+    deps,
+    releaseNotesLowered(entries, remaining),
+    `workit workspace rm ${names.join(" ")}`,
+  );
+  if (gate !== null) return gate;
   const raised = mergeRaises(gone.flatMap((removed) => raisesOf(removed, remaining)));
   const takers = remaining.filter((entry) =>
     gone.some((removed) => intersectingEntries(removed.glob, [entry]).length > 0),
@@ -1210,6 +1282,7 @@ async function sealVerb(argv: string[], io: Io, deps: GrantDeps): Promise<number
   if (status.state === "no_account") return emit(io, fail("failed", status.note));
   if (status.error) return emit(io, fail("invalid_input", status.error));
   const file = path.join(status.dir, "workspaces.json");
+  if (status.state === "valid" && status.version === 1) return resealV1(io, deps, file, status);
   if (status.state === "valid")
     return emit(io, ok({ path: file, sealed: true, changed: false }), () => [
       `${file}: already sealed; nothing changed`,
@@ -1227,6 +1300,31 @@ async function sealVerb(argv: string[], io: Io, deps: GrantDeps): Promise<number
   if (offered !== "sealed") return emit(io, fail("failed", `${file}: the seal was not written`));
   return emit(io, ok({ path: file, sealed: true, changed: true }), () => [
     `${file}: sealed; its grants, endpoint, verification and youtrack.writes apply as written`,
+  ]);
+}
+
+/**
+ * A version-1 seal that matches (#1030): its grants apply, but it never held
+ * the release-notes gate. Sealing again covers it; nothing else changes.
+ */
+async function resealV1(
+  io: Io,
+  deps: GrantDeps,
+  file: string,
+  status: { diff: string[]; entries: Entry[] },
+): Promise<number> {
+  const say = io.json ? io.stderr : io.stdout;
+  say(
+    `${file} matches its seal, but the seal predates the release-notes gate (releaseNotes), so an edit that lowers it is not caught yet. Sealing again also accepts:\n${(status.diff.length ? status.diff : ["(no releaseNotes set: nothing new)"]).map((line) => `  ${line}`).join("\n")}\n`,
+  );
+  const answer = await askOrCancel(io, () => confirmWith(deps, "Seal again?"));
+  if (answer === null) return cancelled(io);
+  if (!answer) return emit(io, fail("blocked", "seal not confirmed; nothing was written"));
+  const sealed = sealAccount(status.entries);
+  if (!sealed.ok)
+    return emit(io, fail("failed", `${file}: the seal was not written: ${sealed.error}`));
+  return emit(io, ok({ path: file, sealed: true, changed: true }), () => [
+    `${file}: sealed; its release-notes gate is sealed too`,
   ]);
 }
 

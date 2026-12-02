@@ -214,7 +214,11 @@ const HOOK_ENTRIES = [
 // Codex 576,743 B, Cursor 576,194 B). The ceiling is core run plus 2 KiB.
 // Rebased onto main after workspace-origin-match (#1018) landed (2026-12-02, Bun 1.4.5): both
 // changes together take core run to 601,457 B. The ceiling is core run plus 2 KiB.
-const BUDGET = 603_505;
+// release-notes-gate (#1030, 2026-12-02, Bun 1.4.5), rebased onto main after retry-as (#1034):
+// the version-2 seal of releaseNotes and the per-line and tag-string release-notes floors in
+// workspaces.ts take core run to 603,638 B (Claude Code 597,046 B, Codex 581,845 B, Cursor
+// 581,296 B). The ceiling is core run plus 2 KiB.
+const BUDGET = 605_686;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");

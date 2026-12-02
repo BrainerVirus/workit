@@ -17,6 +17,8 @@ import {
 import type { CommitFlavorPreset } from "./commit-flavors";
 import { repoBranchPreset } from "./branch-policy";
 import { checkoutRemotes, remoteMatches, remotePattern } from "./remotes";
+// A cycle by function only (grant-seal reads this module's readers at call time).
+import { canonical as canonicalJson, checkSeal, SEAL_COMMAND } from "./grant-seal";
 import { parseDuration } from "../duration";
 
 export type VcsProvider = "gitlab" | "github";
@@ -1084,6 +1086,8 @@ const runtimeWorkspaceIndexSchema = z.looseObject({
 const matchRuntimeWorkspace = (
   cwd: string,
   dir: string = configDir(),
+  /** The entry a caller names (default WORKIT_WORKSPACE_NAME); null for the folder's own. */
+  workspaceName: string | null = namedWorkspace(),
 ): {
   file: string;
   selected: Record<string, unknown> & { name: string };
@@ -1119,13 +1123,42 @@ const matchRuntimeWorkspace = (
     const glob = validateWorkspaceGlob(entry.glob);
     if (!glob.ok) throw new WorkspaceConfigError(`${file} workspace ${entry.name}: ${glob.error}`);
   }
-  const workspaceName = process.env.WORKIT_WORKSPACE_NAME?.trim() || undefined;
-  const selected = resolveWorkspaceFromEntries(cwd, entries ?? [], workspaceName, true);
+  const matched = matchAmong(cwd, entries ?? [], workspaceName);
+  return matched ? { file, ...matched } : null;
+};
+
+/** WORKIT_WORKSPACE_NAME: the entry a caller names over the folder's own, if any. */
+const namedWorkspace = (): string | null => process.env.WORKIT_WORKSPACE_NAME?.trim() || null;
+
+/**
+ * The entry selected for cwd among `entries` (`workspaceName`, default
+ * WORKIT_WORKSPACE_NAME, picks) and every entry whose glob matches cwd, the
+ * selected one included.
+ */
+const matchAmong = <T extends { name: string; glob: string; remotes?: unknown; vcs?: unknown }>(
+  cwd: string,
+  entries: readonly T[],
+  workspaceName: string | null = namedWorkspace(),
+): { selected: T; matches: T[] } | null => {
+  const selected = resolveWorkspaceFromEntries(cwd, entries, workspaceName ?? undefined, true);
   if (!selected) return null;
   // Matched by its origin (#1018): no glob covers cwd, so nothing encloses it.
-  const matches = matchingEntries(cwd, entries ?? []);
-  return { file, selected, matches: matches.length ? matches : [selected] };
+  const matches = matchingEntries(cwd, entries);
+  return { selected, matches: matches.length ? matches : [selected] };
 };
+
+/** The selected entry, then each enclosing one that also matches cwd, most specific first. */
+const chainOf = <T>(
+  matched: { selected: T; matches: readonly (T & { glob: string })[] } | null,
+): T[] =>
+  matched
+    ? [
+        matched.selected,
+        ...matched.matches
+          .filter((entry) => entry !== matched.selected)
+          .toSorted((a, b) => globSpecificity(b.glob) - globSpecificity(a.glob)),
+      ]
+    : [];
 
 /**
  * The raw `releaseTracks` of the workspace matching cwd, unvalidated: the
@@ -1145,6 +1178,7 @@ export const resolveRuntimeReleaseTracks = (
 };
 
 type RuntimeEntry = Record<string, unknown> & { name: string };
+type GlobEntry = RuntimeEntry & { glob: string };
 
 /**
  * The workspace selected for cwd and the entry a setting comes from: the
@@ -1164,13 +1198,9 @@ const inheritedSetting = (
     return null;
   }
   if (!matched) return null;
-  const { selected, matches } = matched;
-  const enclosing = matches
-    .filter((entry) => entry !== selected)
-    .toSorted((a, b) => globSpecificity(b.glob) - globSpecificity(a.glob));
   return {
-    workspace: selected.name,
-    source: [selected, ...enclosing].find(has) ?? null,
+    workspace: matched.selected.name,
+    source: chainOf(matched).find(has) ?? null,
   };
 };
 
@@ -1551,16 +1581,350 @@ const tracksOf = (entry: RuntimeEntry): Record<string, Record<string, unknown>> 
     : {};
 };
 
+/** The release notes settings a chain of entries gives: each track's own, and the workspace's. */
+type ReleaseNotesSettings = {
+  tracks: Record<string, ReleaseNotesMode>;
+  own: ReleaseNotesMode | null;
+};
+
+/**
+ * The release notes settings of a chain (the selected entry, then the
+ * enclosing ones, most specific first): the tracks of the nearest entry with
+ * any, and the nearest `releaseNotes`. A value this version does not know is
+ * passed to `invalid` and reads as unset.
+ */
+const releaseNotesOfChain = (
+  chain: readonly RuntimeEntry[],
+  invalid: (value: unknown, where: string) => void = () => {},
+): ReleaseNotesSettings => {
+  const valid = (value: unknown, where: string): ReleaseNotesMode | null => {
+    if (isReleaseNotesMode(value)) return value;
+    invalid(value, where);
+    return null;
+  };
+  const trackSource = chain.find((entry) => Object.keys(tracksOf(entry)).length > 0);
+  const tracks: Record<string, ReleaseNotesMode> = {};
+  for (const [name, config] of Object.entries(trackSource ? tracksOf(trackSource) : {}))
+    if (config?.releaseNotes !== undefined) {
+      const mode = valid(
+        config.releaseNotes,
+        `release track ${name} of workspace ${trackSource?.name}`,
+      );
+      if (mode) tracks[name] = mode;
+    }
+  const source = chain.find((entry) => entry.releaseNotes !== undefined);
+  return { tracks, own: source ? valid(source.releaseNotes, `workspace ${source.name}`) : null };
+};
+
+const releaseNotesModeOf = (
+  settings: ReleaseNotesSettings,
+  track?: string | null,
+): { mode: ReleaseNotesMode; from: "track" | "workspace" | "default" } =>
+  track && settings.tracks[track]
+    ? { mode: settings.tracks[track], from: "track" }
+    : settings.own
+      ? { mode: settings.own, from: "workspace" }
+      : { mode: "auto", from: "default" };
+
+/** `review`, the human release gate, over any other mode; else `mode`. */
+const gated = (mode: ReleaseNotesMode, floor: ReleaseNotesMode): ReleaseNotesMode =>
+  floor === "review" ? floor : mode;
+
+const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** The `keys` of `value` that are set; `{}` when it is not an object. */
+const pickSet = (value: unknown, keys: readonly string[]): Record<string, unknown> =>
+  isPlainRecord(value)
+    ? Object.fromEntries(
+        keys.filter((key) => value[key] !== undefined).map((key) => [key, value[key]]),
+      )
+    : {};
+
+const mapRecord = <T>(
+  value: Record<string, unknown>,
+  map: (item: unknown) => T,
+): Record<string, T> =>
+  Object.fromEntries(Object.entries(value).map(([name, item]) => [name, map(item)]));
+
+/**
+ * The keys of a release track that decide which tags and branches are its
+ * line (#1030): its tag namespace, its branches and its strategy.
+ */
+const TRACK_LINE_KEYS = [
+  "tagNamespace",
+  "productionBranch",
+  "integrationBranch",
+  "baseBranch",
+  "mergeBackBranches",
+  "pullRequestTarget",
+  "naming",
+  "strategy",
+] as const;
+
+/** Every workspace tag prefix an entry names: its own, its branch policy's and each profile's. */
+const tagPrefixesOf = (entry: Record<string, unknown>): string[] =>
+  [
+    entry.releaseTagPrefix,
+    pickSet(entry.branchPolicy, ["releaseTagPrefix"]).releaseTagPrefix,
+    ...Object.values(isPlainRecord(entry.profiles) ? entry.profiles : {}).map(
+      (profile) =>
+        pickSet(isPlainRecord(profile) ? profile.branchPolicy : undefined, ["releaseTagPrefix"])
+          .releaseTagPrefix,
+    ),
+  ].flatMap((prefix) => (typeof prefix === "string" ? [prefix.trim()] : []));
+
+/**
+ * What maps release tags and branches to an entry's lines (#1030): the
+ * workspace tag prefix (`releaseTagPrefix`, the branch policy's, each
+ * profile's and `defaultProfile`, which picks one), each release track's
+ * TRACK_LINE_KEYS and each release package's tag namespace; with `notes`, its
+ * releaseNotes and each track's too. Only the keys the entry sets; undefined
+ * when it sets none. The seal holds it with `notes` from version 2, and
+ * releaseNotesLowered compares it.
+ */
+export const releaseLineMapping = (
+  entry: unknown,
+  notes = false,
+): Record<string, unknown> | undefined => {
+  if (!isPlainRecord(entry)) return undefined;
+  const out: Record<string, unknown> = {};
+  if (notes && entry.releaseNotes !== undefined) out.releaseNotes = entry.releaseNotes;
+  if (entry.releaseTagPrefix !== undefined) out.releaseTagPrefix = entry.releaseTagPrefix;
+  if (entry.defaultProfile !== undefined) out.defaultProfile = entry.defaultProfile;
+  const policy = pickSet(entry.branchPolicy, ["releaseTagPrefix"]);
+  if (Object.keys(policy).length) out.branchPolicy = policy;
+  const profiles = Object.fromEntries(
+    Object.entries(isPlainRecord(entry.profiles) ? entry.profiles : {}).flatMap(
+      ([name, profile]) => {
+        const prefix = pickSet(isPlainRecord(profile) ? profile.branchPolicy : undefined, [
+          "releaseTagPrefix",
+        ]);
+        return Object.keys(prefix).length ? [[name, { branchPolicy: prefix }]] : [];
+      },
+    ),
+  );
+  if (Object.keys(profiles).length) out.profiles = profiles;
+  const trackKeys: readonly string[] = notes
+    ? [...TRACK_LINE_KEYS, "releaseNotes"]
+    : TRACK_LINE_KEYS;
+  if (entry.releaseTracks !== undefined)
+    out.releaseTracks = isPlainRecord(entry.releaseTracks)
+      ? mapRecord(entry.releaseTracks, (track) => pickSet(track, trackKeys))
+      : entry.releaseTracks;
+  if (entry.releasePackages !== undefined)
+    out.releasePackages = isPlainRecord(entry.releasePackages)
+      ? mapRecord(entry.releasePackages, (pkg) => pickSet(pkg, ["tagNamespace"]))
+      : entry.releasePackages;
+  return Object.keys(out).length ? out : undefined;
+};
+
+/** How a chain maps release tags and branches to its lines, and the modes it gives them. */
+type LineView = {
+  settings: ReleaseNotesSettings;
+  /** Each release track's TRACK_LINE_KEYS (of the tracks the modes come from). */
+  tracks: Record<string, Record<string, unknown>>;
+  /** Each release package's tag namespace. */
+  packages: string[];
+  /** Every workspace tag prefix the chain names. */
+  prefixes: string[];
+};
+
+const lineViewOf = (
+  chain: readonly RuntimeEntry[],
+  settings: ReleaseNotesSettings = releaseNotesOfChain(chain),
+): LineView => {
+  const trackSource = chain.find((entry) => Object.keys(tracksOf(entry)).length > 0);
+  const packageSource = chain.find((entry) => isPlainRecord(entry.releasePackages));
+  const packages = Object.entries(
+    (packageSource?.releasePackages ?? {}) as Record<string, unknown>,
+  ).map(([name, pkg]) => {
+    const namespace = isPlainRecord(pkg) ? pkg.tagNamespace : undefined;
+    return typeof namespace === "string" ? namespace.trim() : `${name}@`;
+  });
+  return {
+    settings,
+    tracks: trackSource
+      ? mapRecord(tracksOf(trackSource), (track) => pickSet(track, TRACK_LINE_KEYS))
+      : {},
+    packages,
+    prefixes: chain.flatMap(tagPrefixesOf),
+  };
+};
+
+const namespaceOf = (line: Record<string, unknown>): string =>
+  typeof line.tagNamespace === "string" ? line.tagNamespace.trim() : "";
+const branchesOf = (line: Record<string, unknown>): unknown[] =>
+  [line.productionBranch, line.integrationBranch].filter((branch) => typeof branch === "string");
+/** Whether two tag namespaces share tags: one is a prefix of the other. */
+const overlaps = (a: string, b: string): boolean =>
+  a !== "" && b !== "" && (a.startsWith(b) || b.startsWith(a));
+
+/**
+ * Whether a reference view (the last seal, or the folder's own entry under
+ * WORKIT_WORKSPACE_NAME) keeps `track`'s line, as `current` maps it, at
+ * review (#1030): that track, or the workspace line for none, is review
+ * there; or `current` moved a line onto tags or branches a review line owns
+ * there: a track whose line keys differ now sharing a review track's tag
+ * namespace or branches, a package namespace the reference lacks inside a
+ * review track's namespace, or a workspace tag prefix the reference lacks
+ * that puts the line's tags (a track's namespace plus the prefix) inside a
+ * review track's namespace, whether or not the track's own keys changed.
+ * Judged per resolved line, so renaming or remapping a track does not lower
+ * its tags.
+ */
+const lineFloor = (ref: LineView, current: LineView, track?: string | null): boolean => {
+  if (releaseNotesModeOf(ref.settings, track).mode === "review") return true;
+  const reviewLines = Object.entries(ref.tracks)
+    .filter(([name]) => releaseNotesModeOf(ref.settings, name).mode === "review")
+    .map(([, line]) => line);
+  if (!reviewLines.length) return false;
+  const review = reviewLines.map(namespaceOf);
+  const claimed = (namespace: string) => review.some((owned) => overlaps(owned, namespace));
+  const added = current.prefixes.filter((prefix) => !ref.prefixes.includes(prefix));
+  /** A new prefix puts tags `<namespace><prefix>…` under a review namespace they were not under. */
+  const captured = (namespace: string) =>
+    added.some((prefix) =>
+      review.some(
+        (owned) =>
+          owned !== "" && `${namespace}${prefix}`.startsWith(owned) && !namespace.startsWith(owned),
+      ),
+    );
+  if (!track)
+    return (
+      current.packages.some(
+        (namespace) => !ref.packages.includes(namespace) && claimed(namespace),
+      ) || captured("")
+    );
+  const now = current.tracks[track];
+  if (!now) return false;
+  const moved =
+    canonicalJson(now) !== canonicalJson(ref.tracks[track]) &&
+    (claimed(namespaceOf(now)) ||
+      reviewLines.some((line) =>
+        branchesOf(line).some((branch) => branchesOf(now).includes(branch)),
+      ));
+  return moved || captured(namespaceOf(now));
+};
+
+/**
+ * The review track of `view` whose tag namespace `tag` starts with (#1030),
+ * if any: the gate follows the tag string, so a tag prefix from git config
+ * (gitflow.prefix.versiontag), a profile or another entry that resolves a
+ * review track's tag to a laxer line does not lower it. A more specific
+ * namespace inside it wins when the same view maps it to a track: `resolved`,
+ * the namespace of the track the tag resolved to (empty for the workspace
+ * line or a package). A review track without a tag namespace ties a line
+ * that resolved with none, whose tags read the same, and the stricter wins.
+ */
+const reviewTrackOfTag = (view: LineView, tag: string, resolved: string): string | null => {
+  const nested = (owned: string) =>
+    resolved.length > owned.length &&
+    resolved.startsWith(owned) &&
+    tag.startsWith(resolved) &&
+    Object.values(view.tracks).some((line) => namespaceOf(line) === resolved);
+  for (const [name, line] of Object.entries(view.tracks)) {
+    const owned = namespaceOf(line);
+    if (
+      (owned === "" ? resolved === "" : tag.startsWith(owned)) &&
+      releaseNotesModeOf(view.settings, name).mode === "review" &&
+      !nested(owned)
+    )
+      return name;
+  }
+  return null;
+};
+
+/** A view whose review lines stay review, and what to say when one does; `review` for every line. */
+type Floor = { view: LineView | "review"; note: string };
+
+// A function: SEAL_COMMAND comes through the grant-seal cycle, unset while this module loads.
+const sealUnblock = (): string =>
+  `if the user made this change, ask them to run, in their own terminal: ${SEAL_COMMAND}`;
+
+/**
+ * What the account's seal still vouches for at cwd (#1030), none when the
+ * file applies as written: no seal, a matching one (a matching version-1 seal
+ * never held releaseNotes), or no sealed entry here. A broken version-2 seal
+ * gives its last sealed chains (the selected entry's and, with `named`, the
+ * folder's own); a broken seal without them (version 1, or a malformed seal)
+ * gives review wherever a workspace covers cwd.
+ */
+const sealedFloors = (
+  cwd: string,
+  dir: string,
+  covered: boolean,
+  named: string | null,
+): Floor[] => {
+  const seal = checkSeal(dir);
+  if (seal.state !== "broken") return [];
+  const blanket: Floor = {
+    view: "review",
+    note: `releaseNotes is review here: workspaces.json does not match its seal (${seal.reason}) and the seal holds no releaseNotes to compare, so the release-notes gate stays; ${sealUnblock()}`,
+  };
+  let chains: RuntimeEntry[][] = [];
+  try {
+    const sealed = (seal.sealed ?? []) as GlobEntry[];
+    chains = [named, ...(named ? [null] : [])]
+      .map((name) => chainOf(matchAmong(cwd, sealed, name)))
+      .filter((chain) => chain.length > 0);
+  } catch {
+    // Sealed entries that tie here: the gate stays.
+    return covered ? [blanket] : [];
+  }
+  if (seal.version === 2 && seal.sealed)
+    return chains.map((chain) => ({
+      view: lineViewOf(chain),
+      note: `releaseNotes is review here: workspaces.json does not match its seal (${seal.reason}) and review was sealed for this release line, so the release-notes gate stays; ${sealUnblock()}`,
+    }));
+  return covered || chains.length > 0 ? [blanket] : [];
+};
+
+/**
+ * The floor `tag` itself sets (#1030): review when it starts with the tag
+ * namespace of a review track of the current chain, or of a floor's view (the
+ * last seal, the folder's own entry), whatever line it resolved to.
+ */
+const tagFloor = (
+  tag: string,
+  track: string | null | undefined,
+  current: LineView,
+  floors: readonly Floor[],
+): Floor | null => {
+  const resolved = track ? namespaceOf(current.tracks[track] ?? {}) : "";
+  const owner = reviewTrackOfTag(current, tag, resolved);
+  if (owner)
+    return {
+      view: "review",
+      note: `releaseNotes is review here: tag ${tag} is under the tag namespace of release track ${owner}, which is review, and the release-notes gate follows the tag whatever line it resolves to (a tag prefix from git config, a profile or another entry does not lower it)`,
+    };
+  const floor = floors.find(
+    (each) => each.view !== "review" && reviewTrackOfTag(each.view, tag, resolved) !== null,
+  );
+  return floor ? { view: "review", note: floor.note } : null;
+};
+
 /**
  * The release notes mode for cwd (default `auto`), inherited like `trailers`:
  * the release track's own `releaseTracks.<track>.releaseNotes` wins over the
  * workspace's `releaseNotes`. A value this version does not know reads as
  * auto and is named in `issues`; `tracks` lists the tracks that override it.
+ * `review` also stays wherever a floor holds it (#1030), judged per resolved
+ * line (lineFloor): under a seal the file no longer matches, where it was
+ * sealed (sealedFloors), so only the user's seal accepts a lowered gate; and
+ * under WORKIT_WORKSPACE_NAME, where the folder's own entry has it (the
+ * stricter of the two, as grants). With `tag`, a tag under a review track's
+ * tag namespace (of the current chain or a floor's view) is review whatever
+ * line it resolved to (tagFloor).
  */
 export const workspaceReleaseNotes = (
   cwd: string,
   track?: string | null,
-  dir?: string,
+  options: {
+    dir?: string;
+    /** The release tag being published, judged by its string too (reviewTrackOfTag). */
+    tag?: string | null;
+  } = {},
 ): {
   mode: ReleaseNotesMode;
   /** Where the mode comes from: the track, the workspace, or the default. */
@@ -1571,35 +1935,146 @@ export const workspaceReleaseNotes = (
   issues: string[];
 } => {
   const issues: string[] = [];
-  const valid = (value: unknown, where: string): ReleaseNotesMode | null => {
-    if (isReleaseNotesMode(value)) return value;
-    issues.push(
-      `releaseNotes ${JSON.stringify(value)} in ${where} is not ${RELEASE_NOTES_MODES.join("|")}; read as auto`,
-    );
-    return null;
-  };
-  const workspace = inheritedSetting(cwd, dir, () => true)?.workspace ?? null;
-  const trackSource = inheritedSetting(
-    cwd,
-    dir,
-    (entry) => Object.keys(tracksOf(entry)).length > 0,
-  )?.source;
-  const tracks: Record<string, ReleaseNotesMode> = {};
-  for (const [name, config] of Object.entries(trackSource ? tracksOf(trackSource) : {}))
-    if (config?.releaseNotes !== undefined) {
-      const mode = valid(
-        config.releaseNotes,
-        `release track ${name} of workspace ${trackSource?.name}`,
-      );
-      if (mode) tracks[name] = mode;
+  const where = options.dir ?? configDir();
+  const named = namedWorkspace();
+  const match = (name: string | null) => {
+    try {
+      return matchRuntimeWorkspace(cwd, where, name);
+    } catch {
+      return null; // Unreadable: no workspace.
     }
-  const source = inheritedSetting(cwd, dir, (entry) => entry.releaseNotes !== undefined)?.source;
-  const own = source ? valid(source.releaseNotes, `workspace ${source.name}`) : null;
-  if (track && tracks[track])
-    return { mode: tracks[track], from: "track", workspace, tracks, issues };
-  return own
-    ? { mode: own, from: "workspace", workspace, tracks, issues }
-    : { mode: "auto", from: "default", workspace, tracks, issues };
+  };
+  const matched = match(named);
+  const chain = chainOf(matched);
+  const settings = releaseNotesOfChain(chain, (value, at) =>
+    issues.push(
+      `releaseNotes ${JSON.stringify(value)} in ${at} is not ${RELEASE_NOTES_MODES.join("|")}; read as auto`,
+    ),
+  );
+  const workspace = matched?.selected.name ?? null;
+  const own = releaseNotesModeOf(settings, track);
+  const floors: Floor[] = [];
+  const folder = named ? match(null) : null;
+  if (folder && folder.selected.name !== workspace)
+    floors.push({
+      view: lineViewOf(chainOf(folder)),
+      note: `releaseNotes is review here: WORKIT_WORKSPACE_NAME names ${named}, but this folder's own workspace ${folder.selected.name} has review for this release line, and the stricter of the two applies`,
+    });
+  floors.push(...sealedFloors(cwd, where, matched !== null, named));
+  const current = lineViewOf(chain, settings);
+  const byTag = options.tag ? tagFloor(options.tag, track, current, floors) : null;
+  if (!floors.length && !byTag) return { ...own, workspace, tracks: settings.tracks, issues };
+  const floorOf = (name?: string | null) =>
+    floors.find((floor) => floor.view === "review" || lineFloor(floor.view, current, name));
+  const tracks: Record<string, ReleaseNotesMode> = {};
+  const names = new Set([
+    ...Object.keys(settings.tracks),
+    ...floors.flatMap((floor) =>
+      floor.view === "review" ? [] : Object.keys(floor.view.settings.tracks),
+    ),
+  ]);
+  for (const name of names)
+    tracks[name] = gated(
+      settings.tracks[name] ?? settings.own ?? "auto",
+      floorOf(name) ? "review" : "auto",
+    );
+  const hit = own.mode === "review" ? undefined : (floorOf(track) ?? byTag ?? undefined);
+  if (!hit) return { ...own, workspace, tracks, issues };
+  issues.push(hit.note);
+  const from = hit.view === "review" ? own.from : releaseNotesModeOf(hit.view.settings, track).from;
+  return {
+    mode: "review",
+    from: from === "default" ? (track ? "track" : "workspace") : from,
+    workspace,
+    tracks,
+    issues,
+  };
+};
+
+/**
+ * The entries an entry's folders may inherit from, as workspaceReleaseNotes
+ * reads them, judged on globs alone: the entry, then every less specific
+ * entry whose glob may share folders with it, most specific first.
+ */
+const enclosingChain = <T extends { name: string; glob: string }>(
+  entry: T,
+  entries: readonly T[],
+): T[] => {
+  const own = globSpecificity(entry.glob);
+  return [
+    entry,
+    ...intersectingEntries(entry.glob, entries)
+      .filter((other) => other !== entry && globSpecificity(other.glob) < own)
+      .toSorted((a, b) => globSpecificity(b.glob) - globSpecificity(a.glob)),
+  ];
+};
+
+/** What maps tags and branches to lines along a chain: each entry's releaseLineMapping, by name. */
+const chainMapping = (chain: readonly GlobEntry[]): string =>
+  canonicalJson(
+    chain.flatMap((entry) => {
+      const mapping = releaseLineMapping(entry);
+      return mapping ? [{ name: entry.name, ...mapping }] : [];
+    }),
+  );
+
+const hasReview = (settings: ReleaseNotesSettings): boolean =>
+  settings.own === "review" || Object.values(settings.tracks).includes("review");
+
+/**
+ * Where `next` lowers the release-notes gate of `prev` (#1030), per entry
+ * (an entry inherits like workspaceReleaseNotes, over enclosingChain): its
+ * mode, for the workspace or a release track, was `review` and is not; or it
+ * had any review line and what maps tags and branches to its lines changed
+ * (chainMapping: a track's tag namespace or branches, a track or package
+ * added or removed, a package namespace, the tag prefix, defaultProfile),
+ * since a tag could then resolve off its review line. A removed entry that gated anything
+ * counts (its folders may fall to any entry or the defaults), and so does a
+ * new entry that lowers what its folders inherited. Raising or keeping it is
+ * not listed.
+ */
+export const releaseNotesLowered = (
+  prev: readonly { name: string; glob: string }[],
+  next: readonly { name: string; glob: string }[],
+): string[] => {
+  const before = prev as readonly GlobEntry[];
+  const after = next as readonly GlobEntry[];
+  const names = [
+    ...new Set([...before, ...after].flatMap((entry) => Object.keys(tracksOf(entry)))),
+  ];
+  const byName = new Map(after.map((entry) => [entry.name, entry]));
+  const out: string[] = [];
+  const judge = (name: string, was: GlobEntry[], now: GlobEntry[] | null) => {
+    const old = releaseNotesOfChain(was);
+    const settings = now ? releaseNotesOfChain(now) : null;
+    const lowered = (track: string | null) =>
+      releaseNotesModeOf(old, track).mode === "review" &&
+      (settings === null || releaseNotesModeOf(settings, track).mode !== "review");
+    if (now === null || settings === null) {
+      if ([null, ...names].some(lowered)) out.push(`${name} (removed)`);
+      return;
+    }
+    const workspace = lowered(null);
+    if (workspace) out.push(name);
+    for (const track of names)
+      if (lowered(track) && (!workspace || releaseNotesModeOf(old, track).from === "track"))
+        out.push(`${name} release track ${track}`);
+    if (hasReview(old) && chainMapping(was) !== chainMapping(now))
+      out.push(`${name} release lines (a tag or branch may move off a review line)`);
+  };
+  for (const entry of before) {
+    const kept = byName.get(entry.name);
+    judge(entry.name, enclosingChain(entry, before), kept ? enclosingChain(kept, after) : null);
+  }
+  const known = new Set(before.map((entry) => entry.name));
+  for (const entry of after)
+    if (!known.has(entry.name))
+      judge(
+        `${entry.name} (new)`,
+        enclosingChain(entry, [...before, entry]).slice(1),
+        enclosingChain(entry, after),
+      );
+  return out;
 };
 
 /**
