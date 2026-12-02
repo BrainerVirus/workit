@@ -1,8 +1,7 @@
 // `workit check` (design §2.1 S9, §2.2; D5, D14, D18): run a command and
 // record what the CLI itself observed.
 //
-//   workit check <name> [--clean] [--timeout <s>] [--task <id>] [--no-lease --reason <why>] [--json]   # the configured command
-//     --clean runs it in a temporary clean checkout of HEAD (check-clean.ts, #1007)
+//   workit check <name> [--timeout <s>] [--task <id>] [--no-lease --reason <why>] [--json]   # the configured command
 //   workit check [--name <n>] [--shell] [--heavy | --io] [--wait <dur> | --no-wait] [--timeout <s>] [--task <id>] [--json] -- <cmd…>
 //
 // - The command runs without a shell (with --shell, pass one command string).
@@ -123,11 +122,10 @@ import {
   type WaitEstimate,
 } from "@workit-dev/core/src/core/heavy-eta";
 import { announce, BACKGROUND_HINT } from "./forge-common";
-import { cleanCheckout } from "./check-clean";
 import { configDir } from "@workit-dev/core/src/core/workit-paths.mjs";
 
 const USAGE =
-  'workit check [--list] | workit check <name> [--clean] [--full] [--io] [--wait <dur> | --no-wait] [--no-lease --reason "<why>"] | workit check [--name <n>] [--shell] [--heavy | --io] [--full] [--wait <dur> | --no-wait] [--timeout <s>] [--task <id>] [--json] -- <cmd…>';
+  'workit check [--list] | workit check <name> [--full] [--io] [--wait <dur> | --no-wait] [--no-lease --reason "<why>"] | workit check [--name <n>] [--shell] [--heavy | --io] [--full] [--wait <dur> | --no-wait] [--timeout <s>] [--task <id>] [--json] -- <cmd…>';
 /**
  * Output lines a check prints by default: enough for a compiler error or a
  * failing test with its stack, far below a build log (#426). --full streams all.
@@ -191,8 +189,6 @@ type Options = {
   full: boolean;
   /** List the configured checks instead of running one. */
   list: boolean;
-  /** Run the configured check in a temporary clean checkout of HEAD (#1007). */
-  clean: boolean;
   noLease: boolean;
   /** Why the run skips the lease; required with --no-lease. */
   reason: string | null;
@@ -215,7 +211,6 @@ function parse(argv: readonly string[]): Options | Error {
     io: false,
     full: false,
     list: false,
-    clean: false,
     noLease: false,
     reason: null,
     waitMs: null,
@@ -236,9 +231,8 @@ function parse(argv: readonly string[]): Options | Error {
         : next;
     };
     if (flag === "--json") continue;
-    if (flag === "--list" || flag === "--clean") {
-      if (flag === "--list") options.list = true;
-      else options.clean = true;
+    if (flag === "--list") {
+      options.list = true;
       continue;
     }
     if (flag === "--shell" || flag === "--full") {
@@ -979,49 +973,7 @@ function listChecks(io: Io, config: CheckConfig): number {
 export const interruptedHint = (signal: string): string =>
   `interrupted by ${signal} (the caller stopped it, likely a tool timeout): run long checks in the background`;
 
-/**
- * `workit check --clean <name>`: the configured check, run in a temporary
- * clean checkout of HEAD (check-clean.ts) and recorded as a clean run of it
- * under the caller's branch.
- */
-async function runClean(argv: string[], io: Io, options: Options): Promise<number> {
-  if (options.command !== null || options.positionals.length !== 1 || options.name || options.shell)
-    return emit(
-      io,
-      fail(
-        "invalid_input",
-        "--clean runs one configured check by name: workit check --clean <name>",
-        {
-          unblock: USAGE,
-        },
-      ),
-    );
-  io.stderr(
-    "workit: check --clean: preparing a clean checkout of HEAD (the frozen install of its lockfile runs first when there is one)\n",
-  );
-  const checkout = cleanCheckout(io.cwd, io.env);
-  if (checkout instanceof Error)
-    return emit(io, fail("unavailable", `--clean: ${checkout.message}`));
-  io.stderr(
-    `workit: check --clean: running in a clean checkout of ${checkout.head.slice(0, 12)} at ${checkout.dir} (removed when the run ends)\n`,
-  );
-  try {
-    return await run(
-      argv.filter((arg) => arg !== "--clean"),
-      { ...io, cwd: checkout.dir },
-      { home: io.cwd, branch: checkout.branch, head: checkout.head },
-    );
-  } finally {
-    checkout.remove();
-  }
-}
-
-export async function run(
-  argv: string[],
-  io: Io,
-  /** Set by runClean: the caller's checkout, and the branch and head its clean run stands for. */
-  clean?: { home: string; branch: string | null; head: string },
-): Promise<number> {
+export async function run(argv: string[], io: Io): Promise<number> {
   const options = parse(argv);
   if (options instanceof Error)
     return emit(io, fail("invalid_input", options.message, { unblock: USAGE }));
@@ -1062,10 +1014,7 @@ export async function run(
         ),
       );
   }
-  if (options.clean) return runClean(argv, io, options);
   const top = checkRoot(io.cwd);
-  /** Where the run is recorded: the caller's checkout, also for a clean run. */
-  const home = clean?.home ?? io.cwd;
   let command: string[];
   let runCwd = io.cwd;
   let name = options.name;
@@ -1130,25 +1079,13 @@ export async function run(
   const label = name ?? command.join(" ");
   // The store is resolved once, before the run: re-resolving a checkout the
   // command removed would recreate it as a new per-directory store (#835).
-  const store = storeRoot(home);
+  const store = storeRoot(io.cwd);
   announce(
     io,
     `check ${label}: starting (${options.timeoutMs ? `timeout ${Math.ceil(options.timeoutMs / 1000)}s` : "no timeout; --timeout <s> sets one"}); the result prints when it ends, a status line every ${CHECK_STATUS_MS / 1000}s until then; ${BACKGROUND_HINT}`,
   );
   const actor = actorFromEnv(io.env);
-  const branchKey: CodeKey = codeKey(io.cwd, {
-    base: options.base,
-    ...(clean?.branch ? { branch: clean.branch } : {}),
-  });
-  if (clean && branchKey.head !== clean.head)
-    return emit(
-      io,
-      fail(
-        "unavailable",
-        `--clean: ${clean.branch ?? "HEAD"} moved off ${clean.head.slice(0, 12)} while its clean checkout was made; the check did not run`,
-        { unblock: "rerun workit check --clean <name>" },
-      ),
-    );
+  const branchKey: CodeKey = codeKey(io.cwd, { base: options.base });
   // codeKey keys the tree only on a checked-out branch; a detached HEAD is
   // still a worktree whose state the run observed.
   const detached = branchKey.tree === null ? worktreeTree(io.cwd) : null;
@@ -1193,7 +1130,7 @@ export async function run(
         runCwd,
         top,
         options.timeoutMs,
-        (waitMs) => retryCommand(clean ? ["--clean", ...argv] : argv, home, waitMs),
+        (waitMs) => retryCommand(argv, io.cwd, waitMs),
         ioRun,
       );
       if (typeof prepared === "number") return prepared;
@@ -1315,7 +1252,6 @@ export async function run(
     cwd: relCwd,
     // The checkout it ran in: one ledger serves every worktree of the repo (C20).
     checkout: top,
-    ...(clean ? { clean: true } : {}),
     result: passed ? "passed" : interruptedBy ? "interrupted" : "failed",
     ...(interruptedBy || killedBy ? { signal: interruptedBy ?? killedBy } : {}),
     exitCode: result.exitCode,
@@ -1327,7 +1263,7 @@ export async function run(
   };
   // Keep the row inside the ledger's single-write bound.
   const ledger = appendObserved(
-    home,
+    io.cwd,
     JSON.stringify(row).length + 200 > MAX_LINE_BYTES
       ? { ...row, argv: [bounded.argv[0], "…"] }
       : row,
@@ -1368,7 +1304,7 @@ export async function run(
       ? checkCommand(names[0], version)
       : `add ${CHECKS_FILE} (e.g. {"checks":{"test":"<your test command>"}}), then ${checkCommand("test", version)}`;
   };
-  const storeDir = io.env.WORKIT_WORKSPACE_ROOT || (clean ? checkRoot(home) : top);
+  const storeDir = io.env.WORKIT_WORKSPACE_ROOT || top;
   // An interrupted run is absent evidence: no task records it, pass or fail.
   const task: TaskOutcome = interruptedBy
     ? {

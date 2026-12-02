@@ -3,7 +3,8 @@
 // verdict and is listed on the row; any uncommitted change to a tracked file
 // refuses dirty_worktree, in the branch's diff or not, whatever base is named.
 // A check run on a dirty worktree is never evidence for the head: the refusal
-// names `workit check --clean <name>`. A run a stamp-bound verdict cannot
+// names the remedy: clear the dirt and rerun, or run the check in a
+// clean worktree of the head. A run a stamp-bound verdict cannot
 // count because it was unstamped says so and names the plain rerun. A
 // docs-only follow-up keeps a non-author verdict at the merge gate.
 import { afterEach, expect, test } from "bun:test";
@@ -110,18 +111,18 @@ const verdict = (root: string, actor: LedgerActor = reviewer, base?: string) =>
     { result: "verified", how: "ran the tests" },
   );
 
-/** A clean run of the head, as `workit check --clean test` records it beside dirt it never saw. */
+/** A clean run of the head, as a run in a clean worktree of it records it beside dirt it never saw. */
 const cleanRun = (root: string, actor: LedgerActor = reviewer): string =>
-  checkRun(root, actor, { dirty: false, clean: true });
+  checkRun(root, actor, { dirty: false });
 
-test("Given an untracked rit/ dir outside the diff and the only check run on that dirty tree, When a non-author records verified, Then it is refused head_moved naming workit check --clean; after a clean run of the head it is recorded and lists the untracked paths", () => {
+test("Given an untracked rit/ dir outside the diff and the only check run on that dirty tree, When a non-author records verified, Then it is refused head_moved naming the remedy; after a clean run of the head it is recorded and lists the untracked paths", () => {
   const root = featureRepo();
   write(root, "rit/old.log", "stale log\n");
   expect(worktreeTree(root)?.dirty).toBe(true);
   checkRun(root);
   const refused = errorOf(verdict(root));
   expect(refused).toContain("head_moved");
-  expect(refused).toContain("workit check --clean test");
+  expect(refused).toContain("remove, commit or stash the listed files and rerun workit check test");
   cleanRun(root);
   const row = value(verdict(root));
   expect(row.head).toBe(git(root, "rev-parse", "HEAD"));
@@ -154,7 +155,7 @@ test("Given a check run beside a tracked edit outside the diff that is reverted 
   const refused = errorOf(verdict(root));
   expect(refused).toContain("head_moved");
   expect(refused).toContain("(dirty)");
-  expect(refused).toContain("workit check --clean test");
+  expect(refused).toContain("remove, commit or stash the listed files and rerun workit check test");
 });
 
 test("Given a clean run of the head followed by a dirty run of the same check, When a non-author records verified, Then the dirty run does not displace the clean one", () => {
@@ -239,7 +240,9 @@ test("Given a dirty run whose recorded name is not a valid check name, When the 
   const refused = verdict(root);
   expect(refused.ok).toBe(false);
   if (refused.ok) return;
-  expect(refused.unblock).toContain("workit check --clean <name>");
+  expect(refused.unblock).toContain(
+    "rerun workit check <name>, or ask the lead for a clean worktree of",
+  );
   expect(refused.unblock).not.toContain("touch pwned");
 });
 

@@ -81,6 +81,7 @@ import {
   unboundRecovery,
   verdictVoids,
   voidCommand,
+  dirtyRunRemedy,
   type LedgerRead,
   type LedgerResult,
   type ReadRow,
@@ -762,7 +763,7 @@ export async function run(argv: string[], ioIn: Io): Promise<number> {
         "blocked",
         `check_failing: the configured check "${redCheck.name}" is failing on ${evidence?.head.slice(0, 12)} (${redCheck.via ?? "local"} run)${unknownBase ? `, and no run on the merge base ${unknownBase.slice(0, 12)} tells whether it was red there already` : ""}; a ${rest[0]} verdict cannot be recorded`,
         {
-          unblock: `${unknownBase ? `${baseRunCommand(unknownBase, redCheck.name)}, then record again (red there too is pre-existing and does not refuse); or ` : ""}fix it, then workit check ${rerunName(redCheck.name)} on this head, or record failed/blocked${cleanRunHint(evidence?.dirtyRuns.has(redCheck.name) ? [redCheck.name] : [])}`,
+          unblock: `${unknownBase ? `${baseRunCommand(unknownBase, redCheck.name)}, then record again (red there too is pre-existing and does not refuse); or ` : ""}fix it, then workit check ${rerunName(redCheck.name)} on this head, or record failed/blocked${dirtyRunHint(evidence?.head, evidence?.dirtyRuns.has(redCheck.name) ? [redCheck.name] : [])}`,
         },
       ),
     );
@@ -778,7 +779,10 @@ export async function run(argv: string[], ioIn: Io): Promise<number> {
         "blocked",
         `check_missing: no fresh run on ${evidence?.head.slice(0, 12)} of the configured check${missingChecks.length === 1 ? "" : "s"} ${missingChecks.map((item) => item.name).join(", ")}, and CI on that head is ${ci?.state ?? "unreadable"}; a ${rest[0]} verdict cannot be recorded`,
         {
-          unblock: `${checkCommands(missingChecks.map((item) => item.name))} on this head, or wait for CI: ${ci?.pr ? `workit ci wait --pr ${ci.pr}` : "workit ci wait --pr <n>"}; then record again${cleanRunHint(missingChecks.map((item) => item.name).filter((name) => evidence?.dirtyRuns.has(name)))}`,
+          unblock: `${checkCommands(missingChecks.map((item) => item.name))} on this head, or wait for CI: ${ci?.pr ? `workit ci wait --pr ${ci.pr}` : "workit ci wait --pr <n>"}; then record again${dirtyRunHint(
+            evidence?.head,
+            missingChecks.map((item) => item.name).filter((name) => evidence?.dirtyRuns.has(name)),
+          )}`,
         },
       ),
     );
@@ -1085,8 +1089,8 @@ const checkCommands = (names: readonly string[]): string =>
 /**
  * The evidence of the target branch's head, or null when its head or the
  * ledger cannot be read. Only clean runs count (#1007); `dirtyRuns` names
- * the checks with a run on uncommitted changes at the head, which a clean
- * rerun (`workit check --clean <name>`) turns into evidence.
+ * the checks with a run on uncommitted changes at the head, which only a
+ * rerun on a clean tree turns into evidence.
  */
 function verdictCheckEvidence(
   cwd: string,
@@ -1105,11 +1109,9 @@ function verdictCheckEvidence(
   return { ...verdictEvidence(cwd, { head, base, rows }), dirtyRuns };
 }
 
-/** The remedy for checks whose only runs on the head were on uncommitted changes. */
-const cleanRunHint = (names: readonly string[]): string =>
-  names.length
-    ? `; a run on uncommitted changes is never evidence for the head: ${names.map((name) => `workit check --clean ${rerunName(name)}`).join("; ")} runs it in a clean checkout of the head`
-    : "";
+/** The remedy for checks whose only runs on `head` were on uncommitted changes. */
+const dirtyRunHint = (head: string | undefined, names: readonly string[]): string =>
+  head && names.length ? `; ${dirtyRunRemedy(head, names.map(rerunName))}` : "";
 
 type GateReading = {
   accepted: boolean;

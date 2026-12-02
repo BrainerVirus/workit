@@ -53,39 +53,6 @@ Every other ending is the command's own result:
 }
 ```
 
-## Run a check on a clean checkout: `--clean`
-
-`workit check --clean <name>` runs the configured check in a temporary clean
-checkout of HEAD instead of your working tree, records it as a clean run of
-HEAD on your branch (stamped like any other run), then removes the checkout.
-Use it when your worktree holds files the change does not include, such as a
-probe directory or a local edit: a run beside them is recorded dirty and is no
-evidence for a verdict. `head_moved`, `check_missing` and `check_failing`
-refusals name this command when a run of the check on the head was dirty.
-
-- The checkout is a detached `git worktree` under
-  `<state>/clean-checks/` (`~/.local/state/workit/clean-checks/` on Linux).
-- It holds what HEAD commits, the checks config included: uncommitted edits
-  and untracked files are not there.
-- Nothing in it is shared with your checkout: no file is linked or copied
-  from your working tree, your `node_modules` included.
-- When HEAD has a root lockfile (`bun.lock`, `bun.lockb`, `pnpm-lock.yaml`,
-  `yarn.lock`, `package-lock.json`), its frozen install runs in the checkout
-  first, with a 5 minute limit. If the package manager is missing, fails or
-  times out, `--clean` exits without running the check, records nothing and
-  names the install log. Without a lockfile nothing is installed.
-- Other ignored files (build output, `.env`, a virtualenv) are not copied, so
-  a check that needs a build must run it.
-- The run inherits your environment: a `PATH`, `NODE_PATH` or `NODE_OPTIONS`
-  that names your checkout still reaches it.
-- `--clean` refuses when `<state>/clean-checks/` resolves inside a checkout of
-  the repository: module resolution from there would climb into that working
-  tree. Point `WORKIT_STATE_DIR` outside the repository.
-- A run killed with SIGKILL cannot remove its checkout: it stays under
-  `<state>/clean-checks/`; remove it with `git worktree remove --force <dir>`.
-  A failed install's log, `<dir>.install.log`, stays beside the checkout.
-- It takes a check name only; `--clean` with `-- <cmd>` exits 2.
-
 ## Mirror CI locally
 
 Declare the checks your CI workflow runs as the `ci` group, then run
@@ -393,7 +360,10 @@ From a check's side:
   itself: they cannot change the head, and are listed on the verdict row
   (`untracked`). Any uncommitted change to a tracked file refuses it
   (`dirty_worktree`), whether the file is in the branch's diff or not and
-  whatever `--base` names. When `head_moved` follows a check run that was not
+  whatever `--base` names. A refusal for a dirty run gives the remedy:
+  remove, commit or stash the listed files and rerun `workit check <name>`,
+  or ask the lead for a clean worktree of the head and run
+  `workit check --cwd <dir> <name>` there. When `head_moved` follows a check run that was not
   stamped (piped, or run inside a script or substitution), the refusal says so
   and names the plain rerun: `workit check <name>`, unpiped.
 - **`workit lock status`** shows each holder's time left (`~9m left`, or
