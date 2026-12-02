@@ -37,8 +37,8 @@ In order, it:
    set the way `workit ci wait --branch` does: where CI runs on the tip (or
    that is unknown) it keeps waiting.
    A trunk that deliberately runs no CI on push sets `trunkCi: if-present`
-   on its own workspace entry (the user runs `workit workspace set
-   <workspace> trunkCi=if-present`; see below). It applies only to
+   on its own workspace entry (`workit workspace set <workspace>
+   trunkCi=if-present`). It applies only to
    checkouts that entry selects, never to repositories of a narrower entry
    inside it. An empty check set then passes when no CI runs on the tip (no
    Actions run on it, or no `.gitlab-ci.yml`), and the tag's own workflow is
@@ -89,22 +89,19 @@ The release tag prefix is `v` unless set: the branch policy's
 <workspace> releaseTagPrefix=` for bare-version tags such as `8.4.28-1`),
 else git-flow's `gitflow.prefix.versiontag`. A tag without the prefix is
 refused with the prefix named. A prefix starting with `-` is refused, since
-git would read it as an option. With the empty prefix, a release tag is
-dotted numbers with optional `-pre` or `+build` parts (`1.2.3`,
-`8.4.28-1`, `2026.12.02`), so a commit id, a date such as `2026-12-02` or
-a lone number is no release tag.
+git would read it as an option. With the empty prefix, a release tag
+starts with dotted numbers (`1.2.3`, `8.4.28-1`, `2026.12.02`,
+`1.2.3.RELEASE`), so a commit id, a date such as `2026-12-02` or a lone
+number is no release tag.
 
-### Release gate settings are the user's
+### Release settings
 
-`trunkCi`, `releaseTagPrefix` (top-level or in `branchPolicy`),
-`changelog` and `changelogPath` decide how strictly `workit release tag`
-gates a release. `workit workspace set` changes them in a way that lowers
-the gate (`trunkCi=if-present`, a laxer `changelog`, any move of
-`changelogPath` or the prefix) only for the user at an interactive
-terminal, after a y/N, like a grant raise. From an agent shell or without
-a terminal it is refused `grant_raise_refused`, naming the command the
-user runs. Raising a gate (`trunkCi=required`, `changelog=create`) needs
-no confirmation.
+`trunkCi`, `releaseTagPrefix`, `changelog` and `changelogPath` are
+ordinary workspace settings that you or an agent set with `workit
+workspace set`. They shape the checks `workit release tag` runs. What
+authorizes a release is the `release` grant, which only you raise.
+`if-present` never accepts red, pending or unreadable CI, and a
+`changelogPath` the commit lacks is refused.
 
 Workit never creates the forge release itself. The tag's release workflow
 does.
