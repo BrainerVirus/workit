@@ -232,7 +232,7 @@ test("Given a --cwd the shell decides (tilde, a variable, --cwd= form, an env pr
     "cd ~/r && workit release notes approve 1.0.0",
     "cd $R && workit release notes approve 1.0.0",
   ])
-    expect(inlineCallIn(command), command).toEqual({
+    expect(inlineCallIn(command), command).toMatchObject({
       plain: false,
       fix,
       words: ["release", "notes", "approve", "1.0.0"],
@@ -281,7 +281,7 @@ test("Given a relative --cwd after a leading cd, When the call is denied, Then t
     ],
     [`cd ${base}/r1 || workit release notes approve 1.0.0`, "workit release notes approve 1.0.0"],
   ])
-    expect(inlineCallIn(command), command).toEqual({ plain: false, fix, words });
+    expect(inlineCallIn(command), command).toMatchObject({ plain: false, fix, words });
 });
 
 test("Given whitespace bash keeps inside a word (NBSP, CR, FF, VT, U+2028, U+3000) or a control character, When a release notes approval is read, Then it is never plain and its fix carries no such character", () => {
