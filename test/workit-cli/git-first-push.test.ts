@@ -10,8 +10,10 @@ import { useConfigHome, type ConfigHome } from "../shared/grant-home";
 
 // #1016: a brand-new repository bootstraps through workit. Under the push
 // grant, a protected branch's first push goes to a remote that lacks it: an
-// empty remote (no refs), or one whose protected branch (else a tag) already
-// holds the commit. A protected branch the remote already has stays protected.
+// empty remote (no refs), or one whose protected branch already holds the
+// commit. A tag never vouches for history, so a remote with refs but no
+// protected branch refuses. A protected branch the remote already has stays
+// protected.
 
 setDefaultTimeout(60_000);
 
@@ -142,7 +144,8 @@ test("Given a remote that has only an unprotected branch, When main's first push
   git(other, "push", "-q", repo.bare, "feature/x");
   const refused = await run(["git", "push", "--json"], repo.cwd);
   expect(refused.code).toBe(3);
-  expect(refused.json().error).toContain("no protected branch or tag");
+  expect(refused.json().error).toContain("no protected branch");
+  expect(refused.out).toContain("git push -u origin main");
   expect(repo.remoteTip("main")).toBeNull();
 });
 
@@ -217,25 +220,50 @@ test("Given main on the remote, When a local Main (a case variant) is pushed, Th
   expect(repo.remoteTip("Main")).toBeNull();
 });
 
-test("Given a remote with a tag and no branch, When main is an unrelated root, Then its first push is refused", async () => {
+for (const tag of ["wip-backup", "v9.0.0"])
+  test(`Given a remote whose only ref is tag ${tag} at the pushed commit, When main's first push runs, Then it is refused and the user is told to push it`, async () => {
+    const repo = fresh("github-flow", "main");
+    git(repo.cwd, "tag", "-a", "-m", tag, tag);
+    git(repo.cwd, "push", "-q", "origin", tag);
+    const refused = await run(["git", "push", "--json"], repo.cwd);
+    expect(refused.code).toBe(3);
+    expect(refused.json().error).toContain("no protected branch");
+    expect(refused.out).toContain("git push -u origin main");
+    expect(repo.remoteTip("main")).toBeNull();
+  });
+
+test("Given a remote with feature/x and a tag at the unreviewed commit, When main's first push points there, Then it is refused", async () => {
   const repo = fresh("github-flow", "main");
-  git(repo.cwd, "tag", "v1");
-  git(repo.cwd, "push", "-q", "origin", "v1");
-  git(repo.cwd, "switch", "-q", "--orphan", "fresh");
-  commit(repo.cwd, "other.txt");
-  git(repo.cwd, "branch", "-q", "-M", "main");
+  git(repo.cwd, "switch", "-q", "-c", "feature/x");
+  commit(repo.cwd, "unreviewed.txt");
+  git(repo.cwd, "tag", "v9.0.0");
+  git(repo.cwd, "push", "-q", "origin", "feature/x", "refs/tags/v9.0.0");
+  git(repo.cwd, "switch", "-q", "main");
+  git(repo.cwd, "merge", "-q", "--ff-only", "feature/x");
   const refused = await run(["git", "push", "--json"], repo.cwd);
   expect(refused.code).toBe(3);
-  expect(refused.json().error).toContain("a commit origin has tagged");
+  expect(refused.json().error).toContain("no protected branch");
   expect(repo.remoteTip("main")).toBeNull();
 });
 
-test("Given a remote with a tag and no branch, When main points at the tagged commit, Then its first push goes through", async () => {
-  const repo = fresh("github-flow", "main");
-  const sha = git(repo.cwd, "rev-parse", "HEAD");
-  git(repo.cwd, "tag", "-a", "-m", "v1", "v1");
-  git(repo.cwd, "push", "-q", "origin", "v1");
-  const pushed = await run(["git", "push", "--json"], repo.cwd);
-  expect(pushed.code, pushed.out).toBe(0);
-  expect(repo.remoteTip("main")).toBe(sha);
+test("Given a local push URL that an insteadOf rule rewrites again, When a protected first push runs, Then it is refused before pushing", async () => {
+  const repo = fresh("gitflow", "main");
+  git(repo.cwd, "push", "-q", "origin", "main");
+  const empty = path.join(repo.root, "empty.git");
+  git(repo.root, "init", "-q", "--bare", empty);
+  git(repo.cwd, "switch", "-q", "-c", "develop");
+  commit(repo.cwd, "unreviewed.txt");
+  // pushInsteadOf turns the remote into the real repo, while insteadOf would
+  // make ls-remote read an empty one.
+  git(repo.cwd, "remote", "set-url", "origin", "/nowhere/a.git");
+  git(repo.cwd, "config", `url.${repo.bare}.pushInsteadOf`, "/nowhere/a.git");
+  git(repo.cwd, "config", `url.${empty}.insteadOf`, repo.bare);
+  const refused = await run(["git", "push", "--json"], repo.cwd);
+  expect(refused.code).toBe(3);
+  expect(refused.json().error).toContain("push_target_rewritten");
+  expect(repo.remoteTip("develop")).toBeNull();
+  const inEmpty = spawnSync("git", ["rev-parse", "--verify", "-q", "refs/heads/develop"], {
+    cwd: empty,
+  });
+  expect(inEmpty.status).not.toBe(0);
 });

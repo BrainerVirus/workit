@@ -425,9 +425,13 @@ legacy HEAD`) is not. A command that changes into a directory is judged
   to a remote that lacks it under any letter case: under the push grant,
   `workit git push` sends it when the remote has no refs at all, or when the
   pushed commit is the tip (or an ancestor) of a branch the policy protects
-  there; a remote with no protected branch but tags counts a tagged commit
-  instead. A commit on an unprotected branch, your own feature branch
-  included, never qualifies. It only creates the branch and never forces. It forces only with
+  there. A tag never qualifies, nor does a commit on an unprotected branch,
+  your own feature branch included: a remote that has refs but no protected
+  branch refuses the first push, because its history is not reviewed protected
+  history, and you make that push yourself in a terminal
+  (`git push -u origin <branch>`). A local push URL that a `url.*.insteadOf`
+  rule rewrites again is refused too (`push_target_rewritten`). It only
+  creates the branch and never forces. It forces only with
   `--force-with-lease`, leased on the tip Workit itself last pushed (otherwise
   `--expect <sha>`), and refuses to drop remote commits you never had unless
   you pass `--overwrite-unintegrated`. When the push is rejected because you

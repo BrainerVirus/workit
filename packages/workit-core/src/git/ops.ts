@@ -1403,8 +1403,10 @@ export function pushPreflight(
   const parsed = parseRemoteUrl(raw);
   const local = parsed?.protocol === "file";
   // `git remote get-url --push` already applied the rewrites; a URL that a
-  // rule would rewrite again is ambiguous. A local path is taken as is.
-  if (!local && !pushTargetIsStable(cwd, raw))
+  // rule would rewrite again is ambiguous. A local path is taken as is, except
+  // for a protected branch's first push: its ls-remote check must read the
+  // repository the push writes to.
+  if ((!local || protectedBranch) && !pushTargetIsStable(cwd, raw))
     return failure(
       "blocked",
       `push_target_rewritten: the push URL of "${remote}" is rewritten by a url.*.insteadOf rule, so the destination is not the one checked`,
@@ -1421,29 +1423,23 @@ export function pushPreflight(
   });
 }
 
-/** The heads and (peeled) tags `git ls-remote` lists, or null when it fails. */
-function remoteHeadsAndTags(
+/** The heads `git ls-remote` lists and whether it lists any other ref, or null when it fails. */
+function remoteRefs(
   cwd: string,
   url: string,
   timeoutMs: number,
-): { heads: Map<string, string>; tags: Map<string, string>; other: boolean } | null {
+): { heads: Map<string, string>; other: boolean } | null {
   const listed = gitNetwork(cwd, ["ls-remote", url], timeoutMs);
   if (!listed.ok) return null;
   const heads = new Map<string, string>();
-  const tags = new Map<string, string>();
   let other = false;
   for (const row of listed.stdout.split(/\r?\n/u)) {
     const [sha = "", ref = ""] = row.split(/\s+/u);
     if (!SHA.test(sha) || !ref || ref === "HEAD") continue;
     if (ref.startsWith("refs/heads/")) heads.set(ref.slice("refs/heads/".length), sha);
-    else if (ref.startsWith("refs/tags/")) {
-      // The peeled row (`v1^{}`) names the commit an annotated tag points at.
-      const name = ref.slice("refs/tags/".length);
-      if (name.endsWith("^{}")) tags.set(name.slice(0, -3), sha);
-      else if (!tags.has(name)) tags.set(name, sha);
-    } else other = true;
+    else other = true;
   }
-  return { heads, tags, other };
+  return { heads, other };
 }
 
 /**
@@ -1451,9 +1447,10 @@ function remoteHeadsAndTags(
  * The remote must lack the branch under any letter case. A remote with no
  * refs at all (a new, empty repository) takes it unconditionally; otherwise
  * the pushed commit must already be reviewed history: an ancestor of (or
- * equal to) the tip of a branch the policy protects, or, when the remote has
- * no protected branch, of a tagged commit. An unprotected branch never
- * counts, so a commit pushed on a feature branch cannot become develop.
+ * equal to) the tip of a branch the policy protects. Neither an unprotected
+ * branch nor a tag ever counts (anyone who can push a branch can mint either),
+ * so a remote with refs but no protected branch refuses: the user makes that
+ * first push.
  */
 function initialPushRefusal(
   cwd: string,
@@ -1461,19 +1458,20 @@ function initialPushRefusal(
   before: string | null,
   timeoutMs: number,
 ): ForgeResult<never> | null {
-  const protectedFailure = (why: string) =>
+  const protectedFailure = (why: string, next?: string) =>
     failure(
       "blocked",
       `protected_branch: ${plan.branch} is protected by the workspace branch policy; ${why}`,
-      releaseBranch(cwd, plan.branch)
-        ? `workit git push --release ${plan.branch}  # finishing a release or hotfix; needs the release grant`
-        : "workit git branch <feature/name>  # push a feature branch and open a PR",
+      next ??
+        (releaseBranch(cwd, plan.branch)
+          ? `workit git push --release ${plan.branch}  # finishing a release or hotfix; needs the release grant`
+          : "workit git branch <feature/name>  # push a feature branch and open a PR"),
     );
   if (before !== null)
     return protectedFailure(
       `${plan.remote}/${plan.branch} already exists, so workit git push never pushes to it (only its first push to a remote without it)`,
     );
-  const listed = remoteHeadsAndTags(cwd, plan.rawUrl, timeoutMs);
+  const listed = remoteRefs(cwd, plan.rawUrl, timeoutMs);
   if (!listed)
     return failure(
       "unavailable",
@@ -1485,24 +1483,21 @@ function initialPushRefusal(
     return protectedFailure(
       `${plan.remote}/${variant} already exists, so workit git push never pushes to it (only its first push to a remote without it)`,
     );
-  if (!listed.heads.size && !listed.tags.size && !listed.other) return null;
+  if (!listed.heads.size && !listed.other) return null;
   const protectedTips = [...listed.heads]
     .filter(([name]) => isProtectedTarget(cwd, name))
     .map(([, sha]) => sha);
-  const anchors = protectedTips.length ? protectedTips : [...listed.tags.values()];
-  if (!anchors.length)
+  if (!protectedTips.length)
     return protectedFailure(
-      `${plan.remote} has refs but no protected branch or tag to show its history was reviewed, so a first push there is refused`,
+      `${plan.remote} already has refs but no protected branch, and that history is not reviewed protected history, so workit git push refuses this first push; the user makes it in a terminal`,
+      `git push -u ${plan.remote} ${plan.branch}  # run by the user in a terminal, not by an agent`,
     );
-  const reviewed = [...new Set(anchors)].some(
+  const reviewed = [...new Set(protectedTips)].some(
     (tip) => git(cwd, ["merge-base", "--is-ancestor", plan.sha, tip]).ok,
   );
   if (reviewed) return null;
-  const against = protectedTips.length
-    ? `the tip of a protected ${plan.remote} branch`
-    : `a commit ${plan.remote} has tagged`;
   return protectedFailure(
-    `${plan.remote} already has history, so a first push must point at ${against} or an ancestor of it, and ${plan.sha.slice(0, 12)} is neither (fetch first if that history is not local)`,
+    `${plan.remote} already has history, so a first push must point at the tip of a protected ${plan.remote} branch or an ancestor of it, and ${plan.sha.slice(0, 12)} is neither (fetch first if that history is not local)`,
   );
 }
 

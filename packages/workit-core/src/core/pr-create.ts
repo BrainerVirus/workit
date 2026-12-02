@@ -175,7 +175,9 @@ export const pushTargetIsStable = (cwd: string, remote: string): boolean => {
     .split(/\r?\n/u)
     .map((line) => line.trim().slice(line.trim().indexOf(" ") + 1))
     .filter(Boolean);
-  return !prefixes.some((prefix) => target.startsWith(prefix));
+  // A local path's rewrite rules name the path itself, not its file: URL.
+  const raw = remote.trim();
+  return !prefixes.some((prefix) => target.startsWith(prefix) || raw.startsWith(prefix));
 };
 
 /** Port of pr-create.sh --build-body — pure body builder, no network. */
