@@ -1814,7 +1814,8 @@ const lineFloor = (ref: LineView, current: LineView, track?: string | null): boo
  * review track's tag to a laxer line does not lower it. A more specific
  * namespace inside it wins when the same view maps it to a track: `resolved`,
  * the namespace of the track the tag resolved to (empty for the workspace
- * line or a package).
+ * line or a package). A review track without a tag namespace ties a line
+ * that resolved with none, whose tags read the same, and the stricter wins.
  */
 const reviewTrackOfTag = (view: LineView, tag: string, resolved: string): string | null => {
   const nested = (owned: string) =>
@@ -1825,8 +1826,7 @@ const reviewTrackOfTag = (view: LineView, tag: string, resolved: string): string
   for (const [name, line] of Object.entries(view.tracks)) {
     const owned = namespaceOf(line);
     if (
-      owned !== "" &&
-      tag.startsWith(owned) &&
+      (owned === "" ? resolved === "" : tag.startsWith(owned)) &&
       releaseNotesModeOf(view.settings, name).mode === "review" &&
       !nested(owned)
     )

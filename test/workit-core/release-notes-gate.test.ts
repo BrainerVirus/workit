@@ -626,3 +626,37 @@ test("Given WORKIT_WORKSPACE_NAME naming an enclosing entry whose tag prefix cap
     delete process.env.WORKIT_WORKSPACE_NAME;
   }
 });
+
+test("Given a review track with no tag namespace and an auto workspace line, When a tag ties the two lines, Then it takes the stricter mode (review); a namespaced off track keeps its tags off", () => {
+  const repo = tagged("tie", ["v2.0.0", "beta/v2.0.0"]);
+  write([
+    lines({
+      releaseNotes: "auto",
+      releaseTracks: {
+        lts: { productionBranch: "main", integrationBranch: "main", releaseNotes: "review" },
+        beta: NS("beta/", "off"),
+      },
+    }),
+  ]);
+  sealConfig(configHome.configDir);
+  // Both lines read v2.0.0; the workspace line wins the tie, the gate does not.
+  expect(pushed(repo, "v2.0.0")).toEqual({
+    track: null,
+    package: null,
+    mode: "review",
+    publish: false,
+  });
+  expect(workspaceReleaseNotes(repo, null, { tag: "v2.0.0" }).issues.join("\n")).toContain(
+    "release track lts, which is review",
+  );
+  expect(pushed(repo, "beta/v2.0.0")).toMatchObject({ track: "beta", mode: "off" });
+  // The same track at auto: the workspace line's tag stays auto.
+  write([
+    lines({
+      releaseNotes: "auto",
+      releaseTracks: { lts: { productionBranch: "main", integrationBranch: "main" } },
+    }),
+  ]);
+  sealConfig(configHome.configDir);
+  expect(pushed(repo, "v2.0.0")).toMatchObject({ track: null, mode: "auto", publish: true });
+});
