@@ -61,7 +61,7 @@ type Out = {
   updatedInput?: { command: string };
 };
 /** Claude Code's PreToolUse, its shell in `base` (no repository): only --cwd names one. */
-const claude = (command: string, mode = "auto"): Out =>
+const claude = (command: string, mode = "auto", tool = "Bash"): Out =>
   dispatchHook(
     claudeCodeAdapter,
     {
@@ -70,7 +70,7 @@ const claude = (command: string, mode = "auto"): Out =>
       cwd: base,
       permission_mode: mode,
       hook_event_name: "PreToolUse",
-      tool_name: "Bash",
+      tool_name: tool,
       tool_input: { command },
       tool_use_id: "toolu_01",
     },
@@ -102,12 +102,20 @@ const consume = (ticket: string, dir: string, session = SESSION) => {
   });
 };
 
+/**
+ * `dir` as one bash word: a Windows temp dir single-quoted, since a bare `\`
+ * is an escape there (Git Bash eats it) and the hook reads the posix dialect.
+ */
+const sh = (dir: string) => (process.platform === "win32" ? `'${dir}'` : dir);
+const R = sh(repo);
+const O = sh(other);
+
 const SPELLINGS = [
-  `workit release --cwd ${repo} notes approve 1.0.0`,
-  `workit --cwd ${repo} release notes approve 1.0.0`,
-  `workit release --cwd=${repo} notes approve 1.0.0`,
+  `workit release --cwd ${R} notes approve 1.0.0`,
+  `workit --cwd ${R} release notes approve 1.0.0`,
+  `workit release --cwd=${R} notes approve 1.0.0`,
   `workit release notes --cwd '${repo}' approve 1.0.0`,
-  `workit release notes approve 1.0.0 --cwd ${repo}`,
+  `workit release notes approve 1.0.0 --cwd ${R}`,
 ];
 
 test("Given each --cwd placement, When the call is read, Then it is the plain release notes approval with the verb's words and that checkout", () => {
@@ -143,8 +151,8 @@ test("Given two --cwd words, When the hook asks, Then it reads the last one, the
   writeDraft(repo, NOTES);
   writeDraft(other, OTHER_NOTES);
   for (const command of [
-    `workit --cwd ${repo} release --cwd ${other} notes approve 1.0.0`,
-    `workit release --cwd ${repo} notes approve 1.0.0 --cwd=${other}`,
+    `workit --cwd ${R} release --cwd ${O} notes approve 1.0.0`,
+    `workit release --cwd ${R} notes approve 1.0.0 --cwd=${O}`,
   ]) {
     expect(inlineCallIn(command), command).toMatchObject({ plain: true, cwd: other });
     const out = claude(command);
@@ -156,7 +164,7 @@ test("Given two --cwd words, When the hook asks, Then it reads the last one, the
   }
   // With no draft where the CLI runs, the other checkout's draft is never asked on.
   rmSync(draftIn(other), { force: true });
-  const out = claude(`workit --cwd ${repo} release --cwd ${other} notes approve 1.0.0`);
+  const out = claude(`workit --cwd ${R} release --cwd ${O} notes approve 1.0.0`);
   expect(out.permissionDecision).toBe("ask");
   expect(out.permissionDecisionReason).toContain("Only the user runs");
   expect(out.updatedInput).toBeUndefined();
@@ -165,11 +173,11 @@ test("Given two --cwd words, When the hook asks, Then it reads the last one, the
 test("Given a call the CLI would not run as one approval (extra words, --cwd with no value, --cwd past `--`), When the hook reads it, Then nothing is asked inline and no ticket rides", () => {
   writeDraft(repo, NOTES);
   for (const command of [
-    `workit release --cwd ${repo} notes approve 1.0.0 2.0.0`,
-    `workit release --cwd ${repo} notes approve 1.0.0 extra`,
+    `workit release --cwd ${R} notes approve 1.0.0 2.0.0`,
+    `workit release --cwd ${R} notes approve 1.0.0 extra`,
     `workit release notes approve 1.0.0 --cwd`,
     `workit release notes approve 1.0.0 --cwd --json`,
-    `workit release notes approve -- 1.0.0 --cwd ${repo}`,
+    `workit release notes approve -- 1.0.0 --cwd ${R}`,
   ]) {
     const out = claude(command);
     expect(out.permissionDecisionReason ?? "", command).not.toContain("- Faster startup");
@@ -180,12 +188,12 @@ test("Given a call the CLI would not run as one approval (extra words, --cwd wit
 
 test("Given --cwd after the verb inside something else, When the hook runs, Then it is denied with a plain fix that keeps the --cwd checkout", () => {
   writeDraft(repo, NOTES);
-  const fix = `workit release --cwd ${repo} notes approve 1.0.0`;
+  const fix = `workit release --cwd ${R} notes approve 1.0.0`;
   for (const command of [
-    `cd ${base} && workit release --cwd ${repo} notes approve 1.0.0`,
-    `workit --cwd ${repo} release notes approve 1.0.0 | cat`,
-    `FOO=1 workit release notes approve 1.0.0 --cwd ${repo}`,
-    `bash -c 'workit release --cwd ${repo} notes approve 1.0.0'`,
+    `cd ${sh(base)} && workit release --cwd ${R} notes approve 1.0.0`,
+    `workit --cwd ${R} release notes approve 1.0.0 | cat`,
+    `FOO=1 workit release notes approve 1.0.0 --cwd ${R}`,
+    `bash -c "workit release --cwd ${R} notes approve 1.0.0"`,
   ]) {
     const call = inlineCallIn(command);
     expect(call, command).toMatchObject({ plain: false, fix });
@@ -209,7 +217,7 @@ test("Given --cwd after the verb inside something else, When the hook runs, Then
 
 test("Given Pi's TUI and --cwd after the verb, When the agent runs approve, Then the dialog shows that checkout's draft and the call carries its ticket", async () => {
   writeDraft(repo, NOTES);
-  const command = `workit release --cwd ${repo} notes approve 1.0.0`;
+  const command = `workit release --cwd ${R} notes approve 1.0.0`;
   const shown: string[] = [];
   const context = {
     cwd: base,
@@ -229,5 +237,60 @@ test("Given Pi's TUI and --cwd after the verb, When the agent runs approve, Then
   expect(shown[0]).toContain("- Faster startup");
   const ticket = ticketOn(event.input.command, command)!;
   expect(consume(ticket, repo, "pi-session").ok).toBe(true);
+  dropDrafts();
+});
+
+// A Windows checkout on any OS: bash eats a bare `\` (so does the hook, and
+// the CLI would run in that same eaten dir), PowerShell keeps it.
+const WIN = String.raw`C:\Users\RUNNER~1\AppData\Local\Temp\workit-rn-cwd-x\repo`;
+const APOS = String.raw`C:\Users\O'Brien\repo`;
+
+test("Given a Windows --cwd in bash, When the call is read, Then a single-quoted one is that checkout and its fix reads back as the same one", () => {
+  expect(inlineCallIn(`workit release --cwd '${WIN}' notes approve 1.0.0`)).toEqual({
+    plain: true,
+    words: ["release", "notes", "approve", "1.0.0"],
+    cwd: WIN,
+  });
+  // Bare, bash runs the CLI in the eaten dir: the ask binds that one, never WIN.
+  expect(inlineCallIn(`workit release --cwd ${WIN} notes approve 1.0.0`)).toMatchObject({
+    plain: true,
+    cwd: WIN.replaceAll("\\", ""),
+  });
+  for (const [dir, word] of [
+    [WIN, `'${WIN}'`],
+    [APOS, String.raw`'C:\Users\O'\''Brien\repo'`],
+  ] as const) {
+    // (`cd <dir> && …` joins a relative --cwd to it, and `C:\…` is relative off
+    // Windows: the real-dir tests above cover that spelling on each OS.)
+    const fix = `workit release --cwd ${word} notes approve 1.0.0`;
+    expect(inlineCallIn(`${fix} | cat`), dir).toMatchObject({ plain: false, fix });
+    expect(inlineCallIn(fix), dir).toMatchObject({ plain: true, cwd: dir });
+  }
+});
+
+test("Given Claude Code's PowerShell tool, When a raw Windows --cwd is read, Then it is that checkout and the fix quotes it for PowerShell", () => {
+  expect(inlineCallIn(`workit release --cwd ${WIN} notes approve 1.0.0`, "powershell")).toEqual({
+    plain: true,
+    words: ["release", "notes", "approve", "1.0.0"],
+    cwd: WIN,
+  });
+  for (const [dir, word] of [
+    [WIN, `'${WIN}'`],
+    [APOS, String.raw`'C:\Users\O''Brien\repo'`],
+  ] as const) {
+    const fix = `workit release --cwd ${word} notes approve 1.0.0`;
+    expect(inlineCallIn(`${fix} | Out-Host`, "powershell"), dir).toMatchObject({
+      plain: false,
+      fix,
+    });
+    expect(inlineCallIn(fix, "powershell"), dir).toMatchObject({ plain: true, cwd: dir });
+  }
+  // The hook on the PowerShell tool asks on the raw-path checkout's draft.
+  writeDraft(repo, NOTES);
+  const command = `workit release --cwd ${repo} notes approve 1.0.0`;
+  const out = claude(command, "auto", "PowerShell");
+  expect(out.permissionDecision).toBe("ask");
+  expect(out.permissionDecisionReason).toContain("- Faster startup");
+  expect(consume(ticketOn(out.updatedInput?.command, command)!, repo).ok).toBe(true);
   dropDrafts();
 });

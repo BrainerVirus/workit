@@ -47,8 +47,15 @@ export const isReleaseNotesCall = (words: readonly string[]): boolean =>
 const asked = (words: readonly string[]): boolean =>
   (words[0] === "youtrack" && isYouTrackWriteVerb(words[1])) || isReleaseNotesCall(words);
 
-const quote = (word: string): string =>
-  /^[\w@%+=:,./-]+$/u.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`;
+/**
+ * `word` as one literal word of `dialect`, so it reads back unchanged: single
+ * quotes in both (a Windows path's `\` is an escape bash eats bare), an inner
+ * `'` spelled `'\''` in bash and `''` in PowerShell.
+ */
+const quote = (word: string, dialect: ShellDialect): string => {
+  if (/^[\w@%+=:,./-]+$/u.test(word)) return word;
+  return `'${word.replaceAll("'", dialect === "powershell" ? "''" : `'\\''`)}'`;
+};
 
 /** `call` as the CLI's router hands it on: a leading `--json` goes after the verb, before any `--`. */
 const routed = (call: string[], globals: readonly string[]): string[] => {
@@ -256,8 +263,9 @@ export const inlineCallIn = (
         ? DIR
         : verb.cwd;
     const [name = "", ...rest] = call;
-    const head = cwd === null ? [] : [quote(name), "--cwd", cwd === DIR ? DIR : quote(cwd)];
-    const tail = (cwd === null ? call : rest).map(quote);
+    const quoted = (word: string) => quote(word, dialect);
+    const head = cwd === null ? [] : [quoted(name), "--cwd", cwd === DIR ? DIR : quoted(cwd)];
+    const tail = (cwd === null ? call : rest).map(quoted);
     return { plain: false, fix: ["workit", ...head, ...tail].join(" "), words: call };
   }
   return null;
