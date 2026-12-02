@@ -223,7 +223,9 @@ const HOOK_ENTRIES = [
 // certain, `?default_branch=` parameters, JSON stdin bodies, unreadable GraphQL documents, more settings
 // paths) takes core run to 605,945 B (+2,360 B; Claude Code 599,356 B, Codex 586,053 B, Cursor 585,504 B);
 // the ceiling is core run plus 2 KiB.
-const BUDGET = 607_993;
+// Rebased onto main after retry-as-faithful (#1020) landed (2026-12-02, Bun 1.4.5): both changes
+// together take core run to 613,239 B. The ceiling is core run plus 2 KiB.
+const BUDGET = 615_287;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");
