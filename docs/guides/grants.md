@@ -290,6 +290,22 @@ A raw `git push` of git-flow main or develop, or of a tag, is denied with the
 same command.
 See [delivery](delivery.md#release-push).
 
+### The release-notes gate
+
+`releaseNotes: review` (the workspace's, or a release track's
+`releaseTracks.<track>.releaseNotes`) holds every release until you approve
+its notes ([configuration](configuration.md#release-notes)). Lowering it is
+yours, like a grant raise: a `workit workspace set` or `workit workspace rm`
+that would take `review` away from any entry or track refuses an agent or
+headless shell (`grant_raise_refused`) and asks a y/N at your own terminal,
+where a yes writes and reseals. That covers `releaseNotes=off|auto|null`, a
+track's own value, a whole-object `releaseTracks=…` that drops it, a change
+to an enclosing entry that a nested entry inherits, and removing an entry
+that gated anything (its folders may fall to an entry or the defaults
+without the gate). Raising it, keeping it, or moving between `auto` and
+`off` stays open to an agent. A direct edit of `workspaces.json` is caught
+by the [seal](#the-seal).
+
 ## Merging
 
 `merge: true` and `merge: "verified"` both merge only a READY PR whose head
@@ -431,8 +447,18 @@ when grants are read instead, however the file was written.
 and their last sealed values: `name`, `glob`, entry order, `remotes`, the
 forge identity (`vcs.provider`, `vcs.account`, `vcs.tokenFile`, `vcs.host`),
 `autonomy`, legacy `autoApprove`, `defaultEndpoint`, `verification`,
-`youtrack.writes` and `youtrack.autoHosts`. `vcs.defaultTargetBranch`, roles, branch policy and checks
-are outside it.
+`youtrack.writes`, `youtrack.autoHosts`, and (from seal version 2)
+`releaseNotes` and each release track's `releaseNotes`. `vcs.defaultTargetBranch`,
+roles, branch policy, checks and the other release-track fields are outside it.
+
+A seal written before version 2 still checks only the fields it held, so it
+stays valid after the upgrade and your grants and `releaseNotes` read as
+before, with no step from you. It does not yet catch an edit that lowers
+`releaseNotes`: `workit workspace seal` offers to seal again and lists the
+release-notes fields it would add, and any write from your own terminal
+while the seal matches seals at version 2 by itself. A write from anywhere
+else keeps the seal at its version, so an agent never vouches for a
+`releaseNotes` you did not seal.
 
 `workit workspace seal`, in your own terminal, shows what changed since the
 last seal (the first time, every authority field) and writes the seal when
@@ -464,6 +490,11 @@ malformed or unreadable, nothing the change raised is honoured:
   default when the seal holds none), and so are `defaultEndpoint` (the lower)
   and `verification` (the stricter);
 - `youtrack.writes` falls back to `ask`;
+- `releaseNotes` stays `review` wherever it was sealed `review` (for the
+  workspace or the track), so `release finish` and `git push --release` keep
+  asking for approved notes; when the seal holds no `releaseNotes` to compare
+  (a version-1 or unreadable seal), it is `review` wherever a workspace
+  covers the folder;
 - every remote claim, current or sealed, caps the checkouts it claims;
 - where a sealed entry still covers the checkout, the forge identity must be
   the sealed one: a changed `vcs.provider`, `account`, `tokenFile` or `host`

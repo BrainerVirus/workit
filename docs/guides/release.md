@@ -103,6 +103,12 @@ authorizes a release is the `release` grant, which only you raise.
 `if-present` never accepts red, pending or unreadable CI, and a
 `changelogPath` the commit lacks is refused.
 
+`releaseNotes` is the exception: under `review` the release push waits for
+the notes you approved, so lowering it is yours alone. `workspace set` and
+`workspace rm` refuse it from an agent and ask you at your terminal, and the
+seal keeps `review` in force after a direct edit of `workspaces.json`
+([the release-notes gate](grants.md#the-release-notes-gate)).
+
 Workit never creates the forge release itself. The tag's release workflow
 does.
 

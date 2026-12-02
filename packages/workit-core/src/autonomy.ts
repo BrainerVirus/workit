@@ -196,7 +196,7 @@ const NO_SEAL_NOTE = `workspaces.json has no seal yet (${SEAL_COMMAND} has never
  */
 const sealNote = (seal: SealCheck = sealOf()): string | null =>
   seal.state === "broken"
-    ? `workspaces.json does not match its seal (${seal.reason}), so grants, endpoint, verification and youtrack.writes are the stricter of their current and last sealed values; ${SEAL_UNBLOCK}`
+    ? `workspaces.json does not match its seal (${seal.reason}), so grants, endpoint, verification and youtrack.writes are the stricter of their current and last sealed values, and a sealed releaseNotes review stays; ${SEAL_UNBLOCK}`
     : null;
 
 /**
