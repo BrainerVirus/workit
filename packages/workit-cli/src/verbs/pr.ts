@@ -890,7 +890,9 @@ async function create(argv: string[], io: Io, internal: CreateInternal = {}): Pr
   // explicit --base or a release track's target is never replaced.
   let baseNote: string | null = null;
   if (flags.values.base === undefined && !releaseTrack?.track) {
-    const present = presentBase(io.cwd, base, connected.data.baseRemote);
+    const found = presentBase(io.cwd, base, connected.data.baseRemote);
+    if (!found.ok) return forgeFail(io, found);
+    const present = found.data;
     if (present.fellBack) {
       baseNote = `${base} does not exist here (no ${connected.data.baseRemote}/${base}, no local ${base}); targeting the trunk ${present.name} (pass --base <b> for another)`;
       base = present.name;

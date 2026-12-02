@@ -100,6 +100,31 @@ test("Given an unborn protected branch in a repo whose other branch has commits,
   expect(spawnSync("git", ["rev-parse", "--verify", "-q", "HEAD"], { cwd }).status).not.toBe(0);
 });
 
+for (const [kind, keep] of [
+  ["a remote-tracking ref", ["update-ref", "refs/remotes/origin/main", "HEAD"]],
+  ["refs/stash", ["update-ref", "refs/stash", "HEAD"]],
+  ["a tag", ["tag", "v1"]],
+  ["git notes", ["notes", "add", "-m", "n"]],
+  ["only the HEAD reflog", null],
+] as const) {
+  test(`Given an unborn protected develop whose repo keeps history in ${kind}, When workit git commit runs, Then the root commit is refused`, async () => {
+    const cwd = unbornRepo();
+    git(cwd, "switch", "-q", "--orphan", "feature/old");
+    writeFileSync(path.join(cwd, "o.txt"), "o\n");
+    git(cwd, "add", "o.txt");
+    git(cwd, "commit", "-q", "-m", "chore: old");
+    if (keep) git(cwd, ...keep);
+    // No local branch is left: develop is unborn, the history lives elsewhere.
+    git(cwd, "symbolic-ref", "HEAD", "refs/heads/develop");
+    git(cwd, "branch", "-q", "-D", "feature/old");
+    git(cwd, "rm", "-q", "--cached", "o.txt");
+    const refused = await run(["git", "commit", "-m", "chore: scaffold", "--", "README.md"], cwd);
+    expect(refused.code).not.toBe(0);
+    expect(refused.out).toContain("protected_branch");
+    expect(spawnSync("git", ["rev-parse", "--verify", "-q", "HEAD"], { cwd }).status).not.toBe(0);
+  });
+}
+
 test("Given an unborn repo, When workit git branch names a --base that does not exist, Then it is refused and HEAD stays on the unborn branch", async () => {
   const cwd = unbornRepo();
   const refused = await run(["git", "branch", "feature/a", "--base", "release/9"], cwd);

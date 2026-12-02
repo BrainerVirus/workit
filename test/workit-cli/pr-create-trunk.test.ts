@@ -119,3 +119,12 @@ test("Given a git-flow repo that has develop, When pr create runs without --base
   expect(posted(runner.calls).map((call) => call.vars.base)).toEqual(["develop"]);
   expect(result.stderr).not.toContain("targeting the trunk");
 });
+
+test("Given develop is not in this clone and the remote cannot be asked, When pr create runs without --base, Then it is refused, not retargeted to main", async () => {
+  const { repo, runner } = setup();
+  repo.git("remote", "set-url", "origin", path.join(repo.root, "gone.git"));
+  const result = await run(["pr", "create", "--title", "feat: x", "--body", "Why: y"], repo.cwd);
+  expect(result.code).not.toBe(0);
+  expect(result.stdout + result.stderr).toContain("whether origin has it is unknown");
+  expect(posted(runner.calls)).toEqual([]);
+});

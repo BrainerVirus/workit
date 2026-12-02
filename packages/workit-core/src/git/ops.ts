@@ -355,27 +355,39 @@ function presentTrunk(cwd: string, remote: string | null): { name: string; ref: 
 /**
  * A configured base this clone really has, else the trunk `workit git branch`
  * falls back to (git-flow's develop in a main-only repo). The base counts as
- * present when the remote-tracking or local branch exists, or a fetch of it
- * from `remote` succeeds; `fellBack` is set only when the trunk replaced it.
+ * present when the remote-tracking or local branch exists, or `remote` lists
+ * it (then it is fetched). Only a remote that answers without it lets the
+ * trunk replace it (`fellBack`); a remote that cannot be asked is an error,
+ * never a silent retarget.
  */
 export function presentBase(
   cwd: string,
   base: string,
   remote: string | null,
-): { name: string; fellBack: boolean } {
+): ForgeResult<{ name: string; fellBack: boolean }> {
   const tracking = remote ? `refs/remotes/${remote}/${base}` : null;
-  const present = () =>
+  const present =
     (tracking !== null && resolveRef(cwd, tracking) !== null) ||
     resolveRef(cwd, `refs/heads/${base}`) !== null;
-  if (present()) return { name: base, fellBack: false };
+  if (present) return success({ name: base, fellBack: false });
   if (remote && tracking && validRefName(cwd, base)) {
-    fetchRefs(cwd, remote, [`+refs/heads/${base}:${tracking}`]);
-    if (present()) return { name: base, fellBack: false };
+    const listed = remoteRefTip(cwd, remote, `refs/heads/${base}`);
+    if (!listed.ok)
+      return failure(
+        "unavailable",
+        `${base} is not in this clone and ${listed.error}, so whether ${remote} has it is unknown; pass --base <branch>`,
+      );
+    if (listed.sha !== null) {
+      fetchRefs(cwd, remote, [`+refs/heads/${base}:${tracking}`]);
+      return success({ name: base, fellBack: false });
+    }
   }
   const trunk = presentTrunk(cwd, remote);
-  return trunk && trunk.name !== base
-    ? { name: trunk.name, fellBack: true }
-    : { name: base, fellBack: false };
+  return success(
+    trunk && trunk.name !== base
+      ? { name: trunk.name, fellBack: true }
+      : { name: base, fellBack: false },
+  );
 }
 
 export function gitBranch(cwd: string, input: BranchInput): ForgeResult<BranchOutcome> {
@@ -545,10 +557,16 @@ export function gitBranch(cwd: string, input: BranchInput): ForgeResult<BranchOu
   });
 }
 
-/** Some local branch has a commit (an unborn HEAD in a repository that has history elsewhere). */
-function hasLocalBranches(cwd: string): boolean {
-  const listed = git(cwd, ["for-each-ref", "--count=1", "--format=%(refname)", "refs/heads/"]);
-  return !listed.ok || listed.stdout.trim() !== "";
+/**
+ * The repository has any history: a ref of any kind (a branch, a
+ * remote-tracking ref, a tag, refs/stash, notes) or a commit some worktree's
+ * HEAD or reflog still reaches. Unreadable counts as history.
+ */
+function hasAnyHistory(cwd: string): boolean {
+  const refs = git(cwd, ["for-each-ref", "--count=1", "--format=%(refname)"]);
+  if (!refs.ok || refs.stdout.trim() !== "") return true;
+  const commits = git(cwd, ["rev-list", "--all", "--reflog", "--max-count=1"]);
+  return !commits.ok || commits.stdout.trim() !== "";
 }
 
 /** Points the unborn HEAD at `name`: the index and working tree stay as they are. */
@@ -1039,9 +1057,9 @@ export function gitCommit(
       "invalid_input",
       "HEAD is detached; commit on a branch (workit git branch <name>)",
     );
-  // An empty repository (no branch has a commit) has nothing to branch from:
-  // its protected branch takes the root commit, and only that one.
-  const rootOfEmpty = !headSha(cwd) && !hasLocalBranches(cwd);
+  // An empty repository (no ref, no reachable commit) has nothing to branch
+  // from: its protected branch takes the root commit, and only that one.
+  const rootOfEmpty = !headSha(cwd) && !hasAnyHistory(cwd);
   if (isProtectedTarget(cwd, branch) && !rootOfEmpty)
     return failure(
       "blocked",
@@ -1338,8 +1356,8 @@ export type PushPlan = {
   local: boolean;
   /**
    * A protected branch's first push: allowed only while the remote lacks the
-   * branch and either has no branch at all or already has every pushed commit
-   * (executePush checks both against the remote before pushing).
+   * branch and either has no refs at all or already holds the commit on a
+   * protected branch (or a tag); executePush checks the remote before pushing.
    */
   initial?: true;
 };
@@ -1403,11 +1421,39 @@ export function pushPreflight(
   });
 }
 
+/** The heads and (peeled) tags `git ls-remote` lists, or null when it fails. */
+function remoteHeadsAndTags(
+  cwd: string,
+  url: string,
+  timeoutMs: number,
+): { heads: Map<string, string>; tags: Map<string, string>; other: boolean } | null {
+  const listed = gitNetwork(cwd, ["ls-remote", url], timeoutMs);
+  if (!listed.ok) return null;
+  const heads = new Map<string, string>();
+  const tags = new Map<string, string>();
+  let other = false;
+  for (const row of listed.stdout.split(/\r?\n/u)) {
+    const [sha = "", ref = ""] = row.split(/\s+/u);
+    if (!SHA.test(sha) || !ref || ref === "HEAD") continue;
+    if (ref.startsWith("refs/heads/")) heads.set(ref.slice("refs/heads/".length), sha);
+    else if (ref.startsWith("refs/tags/")) {
+      // The peeled row (`v1^{}`) names the commit an annotated tag points at.
+      const name = ref.slice("refs/tags/".length);
+      if (name.endsWith("^{}")) tags.set(name.slice(0, -3), sha);
+      else if (!tags.has(name)) tags.set(name, sha);
+    } else other = true;
+  }
+  return { heads, tags, other };
+}
+
 /**
- * Why a protected branch's first push is refused, or null when it may go:
- * the remote must lack the branch, and either have no branch at all (a new,
- * empty repository) or already hold the pushed commit on another branch (a
- * git-flow develop started from the pushed main adds nothing unreviewed).
+ * Why a protected branch's first push is refused, or null when it may go.
+ * The remote must lack the branch under any letter case. A remote with no
+ * refs at all (a new, empty repository) takes it unconditionally; otherwise
+ * the pushed commit must already be reviewed history: an ancestor of (or
+ * equal to) the tip of a branch the policy protects, or, when the remote has
+ * no protected branch, of a tagged commit. An unprotected branch never
+ * counts, so a commit pushed on a feature branch cannot become develop.
  */
 function initialPushRefusal(
   cwd: string,
@@ -1427,27 +1473,37 @@ function initialPushRefusal(
     return protectedFailure(
       `${plan.remote}/${plan.branch} already exists, so workit git push never pushes to it (only its first push to a remote without it)`,
     );
-  const listed = gitNetwork(cwd, ["ls-remote", "--heads", plan.rawUrl], timeoutMs);
-  if (!listed.ok)
+  const listed = remoteHeadsAndTags(cwd, plan.rawUrl, timeoutMs);
+  if (!listed)
     return failure(
       "unavailable",
-      `git ls-remote --heads ${plan.url} failed, so the first push of ${plan.branch} cannot be checked`,
+      `git ls-remote ${plan.url} failed, so the first push of ${plan.branch} cannot be checked`,
     );
-  const tips = [
-    ...new Set(
-      listed.stdout
-        .split("\n")
-        .map((line) => line.split(/\s+/u)[0] ?? "")
-        .filter((sha) => SHA.test(sha)),
-    ),
-  ];
-  if (!tips.length) return null;
-  const known = tips.some((tip) => git(cwd, ["merge-base", "--is-ancestor", plan.sha, tip]).ok);
-  return known
-    ? null
-    : protectedFailure(
-        `its first push to ${plan.remote} would land commits no ${plan.remote} branch has, so it is refused (a first push goes to an empty remote, or points at commits ${plan.remote} already has)`,
-      );
+  const lower = plan.branch.toLowerCase();
+  const variant = [...listed.heads.keys()].find((name) => name.toLowerCase() === lower);
+  if (variant !== undefined)
+    return protectedFailure(
+      `${plan.remote}/${variant} already exists, so workit git push never pushes to it (only its first push to a remote without it)`,
+    );
+  if (!listed.heads.size && !listed.tags.size && !listed.other) return null;
+  const protectedTips = [...listed.heads]
+    .filter(([name]) => isProtectedTarget(cwd, name))
+    .map(([, sha]) => sha);
+  const anchors = protectedTips.length ? protectedTips : [...listed.tags.values()];
+  if (!anchors.length)
+    return protectedFailure(
+      `${plan.remote} has refs but no protected branch or tag to show its history was reviewed, so a first push there is refused`,
+    );
+  const reviewed = [...new Set(anchors)].some(
+    (tip) => git(cwd, ["merge-base", "--is-ancestor", plan.sha, tip]).ok,
+  );
+  if (reviewed) return null;
+  const against = protectedTips.length
+    ? `the tip of a protected ${plan.remote} branch`
+    : `a commit ${plan.remote} has tagged`;
+  return protectedFailure(
+    `${plan.remote} already has history, so a first push must point at ${against} or an ancestor of it, and ${plan.sha.slice(0, 12)} is neither (fetch first if that history is not local)`,
+  );
 }
 
 /**

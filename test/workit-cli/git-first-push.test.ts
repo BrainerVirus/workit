@@ -9,9 +9,9 @@ import { readLedger } from "@/packages/workit-core/src/ledger";
 import { useConfigHome, type ConfigHome } from "../shared/grant-home";
 
 // #1016: a brand-new repository bootstraps through workit. Under the push
-// grant, a protected branch's first push goes to a remote that lacks it (an
-// empty remote, or one that already has every pushed commit); a protected
-// branch the remote already has stays protected.
+// grant, a protected branch's first push goes to a remote that lacks it: an
+// empty remote (no refs), or one whose protected branch (else a tag) already
+// holds the commit. A protected branch the remote already has stays protected.
 
 setDefaultTimeout(60_000);
 
@@ -129,7 +129,7 @@ test("Given an empty remote, When the first push of a protected branch asks for 
   expect(repo.remoteTip("main")).toBeNull();
 });
 
-test("Given a remote that has another branch but not main, When main holds commits the remote lacks, Then its first push is refused", async () => {
+test("Given a remote that has only an unprotected branch, When main's first push runs, Then it is refused", async () => {
   const repo = fresh("github-flow", "main");
   // Someone else's unrelated history on the remote.
   const other = path.join(repo.root, "other");
@@ -142,7 +142,7 @@ test("Given a remote that has another branch but not main, When main holds commi
   git(other, "push", "-q", repo.bare, "feature/x");
   const refused = await run(["git", "push", "--json"], repo.cwd);
   expect(refused.code).toBe(3);
-  expect(refused.json().error).toContain("would land commits no origin branch has");
+  expect(refused.json().error).toContain("no protected branch or tag");
   expect(repo.remoteTip("main")).toBeNull();
 });
 
@@ -156,4 +156,86 @@ test("Given git-flow with develop pushed first, When main starts at the same com
   expect(pushed.json().data).toMatchObject({ branch: "main", initial: true, pushed: true });
   expect(repo.remoteTip("main")).toBe(sha);
   expect(repo.remoteTip("develop")).toBe(sha);
+});
+
+/** Commits `file` on the current branch and returns the new HEAD. */
+const commit = (cwd: string, file: string) => {
+  writeFileSync(path.join(cwd, file), `${file}\n`);
+  git(cwd, "add", "-A");
+  git(cwd, "commit", "-q", "-m", `feat: ${file}`);
+  return git(cwd, "rev-parse", "HEAD");
+};
+
+test("Given git-flow with main on the remote, When an agent pushes feature/x and then starts develop at that commit, Then develop's first push is refused", async () => {
+  const repo = fresh("gitflow", "main");
+  git(repo.cwd, "push", "-q", "origin", "main");
+  git(repo.cwd, "switch", "-q", "-c", "feature/x");
+  commit(repo.cwd, "unreviewed.txt");
+  expect((await run(["git", "push"], repo.cwd)).code).toBe(0);
+  git(repo.cwd, "switch", "-q", "-c", "develop");
+  const refused = await run(["git", "push", "--json"], repo.cwd);
+  expect(refused.code).toBe(3);
+  expect(refused.json().error).toContain("the tip of a protected origin branch");
+  expect(repo.remoteTip("develop")).toBeNull();
+});
+
+test("Given git-flow with main on the remote, When develop starts at main's tip, Then develop's first push goes through", async () => {
+  const repo = fresh("gitflow", "main");
+  const sha = git(repo.cwd, "rev-parse", "HEAD");
+  git(repo.cwd, "push", "-q", "origin", "main");
+  git(repo.cwd, "switch", "-q", "-c", "develop");
+  const pushed = await run(["git", "push", "--json"], repo.cwd);
+  expect(pushed.code, pushed.out).toBe(0);
+  expect(pushed.json().data).toMatchObject({ branch: "develop", initial: true, pushed: true });
+  expect(repo.remoteTip("develop")).toBe(sha);
+});
+
+test("Given main was deleted on the remote while feature/x holds an unreviewed commit, When main fast-forwards to it, Then main is not recreated", async () => {
+  const repo = fresh("github-flow", "main");
+  const reviewed = git(repo.cwd, "rev-parse", "HEAD");
+  git(repo.cwd, "push", "-q", "origin", "main");
+  git(repo.cwd, "switch", "-q", "-c", "feature/x");
+  commit(repo.cwd, "unreviewed.txt");
+  git(repo.cwd, "push", "-q", "origin", "feature/x");
+  git(repo.bare, "symbolic-ref", "HEAD", "refs/heads/feature/x");
+  git(repo.bare, "update-ref", "-d", "refs/heads/main", reviewed);
+  git(repo.cwd, "switch", "-q", "main");
+  git(repo.cwd, "merge", "-q", "--ff-only", "feature/x");
+  const refused = await run(["git", "push", "--json"], repo.cwd);
+  expect(refused.code).toBe(3);
+  expect(refused.json().error).toContain("protected_branch: main");
+  expect(repo.remoteTip("main")).toBeNull();
+});
+
+test("Given main on the remote, When a local Main (a case variant) is pushed, Then it is refused as already existing", async () => {
+  const repo = fresh("github-flow", "main");
+  git(repo.cwd, "push", "-q", "origin", "main");
+  git(repo.cwd, "switch", "-q", "-c", "Main");
+  const refused = await run(["git", "push", "--json"], repo.cwd);
+  expect(refused.code).toBe(3);
+  expect(refused.json().error).toContain("origin/main already exists");
+  expect(repo.remoteTip("Main")).toBeNull();
+});
+
+test("Given a remote with a tag and no branch, When main is an unrelated root, Then its first push is refused", async () => {
+  const repo = fresh("github-flow", "main");
+  git(repo.cwd, "tag", "v1");
+  git(repo.cwd, "push", "-q", "origin", "v1");
+  git(repo.cwd, "switch", "-q", "--orphan", "fresh");
+  commit(repo.cwd, "other.txt");
+  git(repo.cwd, "branch", "-q", "-M", "main");
+  const refused = await run(["git", "push", "--json"], repo.cwd);
+  expect(refused.code).toBe(3);
+  expect(refused.json().error).toContain("a commit origin has tagged");
+  expect(repo.remoteTip("main")).toBeNull();
+});
+
+test("Given a remote with a tag and no branch, When main points at the tagged commit, Then its first push goes through", async () => {
+  const repo = fresh("github-flow", "main");
+  const sha = git(repo.cwd, "rev-parse", "HEAD");
+  git(repo.cwd, "tag", "-a", "-m", "v1", "v1");
+  git(repo.cwd, "push", "-q", "origin", "v1");
+  const pushed = await run(["git", "push", "--json"], repo.cwd);
+  expect(pushed.code, pushed.out).toBe(0);
+  expect(repo.remoteTip("main")).toBe(sha);
 });
