@@ -14,18 +14,60 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.29.3] - 2026-12-02
+
+### Fixed
+
+- a raw `gh pr ready`, `gh pr merge` or `gh pr edit` (and glab's) is denied with the matching `workit pr` call as `Retry as:`, so an agent uses the granted verb instead of handing the command to the user; `gh api` / `glab api` writes that create, move or delete refs (REST git/refs, GraphQL createRef and similar) are denied like a raw push to that ref, and so are branch-protection, ruleset and default-branch writes; a GraphQL call whose document the hook cannot read (a file, a shell expansion) is denied in a workspace unless it provably only reads; a retry printed from the agent's words never turns a quoted `$(…)` into a live one; a raw first push or root commit names `workit git push` / `workit git commit` (#1014, #1027).
+
+## [2.29.2] - 2026-12-02
+
+### Fixed
+
+- an agent can no longer turn off the release-notes review, judged per release line: lowering `releaseNotes` (or a track's) from review, unsetting it, removing the entry that holds it, or remapping which line a tag resolves to where a line is review (a track's `tagNamespace` or branches, a release package's namespace, the tag prefix, a track or package added or removed, `defaultProfile`) is the user's, asked at their terminal; the grant seal (now version 2, after the user runs `workit workspace seal` once; existing version-1 seals keep working) covers all of it, so a direct file edit reads as review for every tag that was on a review line, and `WORKIT_WORKSPACE_NAME` takes the stricter of the named entry and the folder's own; `workit release tag` now waits for approved notes under review too, as release finish and `git push --release` do, refusing with nothing tagged until the user approves the draft (`--dry-run` reports the mode); all three hold a tag under a review track's `tagNamespace` at review whatever line it resolves to, so a tag prefix from `gitflow.prefix.versiontag`, `WORKIT_PROFILE` or a named entry cannot lower it, and a tag a review track without a `tagNamespace` shares with the workspace line takes the stricter review (#1030).
+
+## [2.29.1] - 2026-12-02
+
+### Fixed
+
+- a hook's `Retry as:` suggestion now does what the denied command did: it copies the command's words and leading env assignments as you wrote them (quotes, escapes, `~` and empty arguments kept), leaves out identity and state assignments the identity guard refuses, turns a leading cd into --cwd only when its dir is one certain word and every word plainly means the same from any directory (no `$`, glob, `<(…)`, `~+`, path-like assignment such as `NODE_OPTIONS=--require=./x.js` or relative command after `--`; otherwise the cd stays as written, and a cd in a subshell or the background never moves the call), gives no retry when a `<(…)` is glued to another word, carries a cd-wrapped YouTrack write's directory, and names the file an earlier step writes for the call to run that step first; an implementer's `PATH=… workit check --cwd <worktree>` is accepted as one plain call instead of a cd chain (#1020).
+
+## [2.29.0] - 2026-12-02
+
+### Fixed
+
+- a checkout no workspace glob covers (an agent's scratch clone, a renamed or moved repo) belongs to the workspace whose `remotes` list claims every URL of its origin (a whole-repository claim before `owner/*`), but gets that workspace's grants only for targets the same list claims (a push or forge repository elsewhere gets the defaults), and `grant show` says which rule matched. An action or read without a named target is judged by the remote a push from here uses, so a fork's fetch-only `upstream` caps nothing. A `remotes` pattern `owner/*` names that owner on the workspace's forge (`vcs.host`, else github.com or gitlab.com), where before it was invalid; `owner/repo` keeps naming the repository `repo` on the host `owner`, so write `github.com/owner/repo` for an exact repository. The user changes a workspace's glob with one command, `workit workspace set <ws> glob=<g>`, keeping its grants; a relative glob or one at the filesystem root or home folder is refused (#1018, #1017).
+
+## [2.28.0] - 2026-12-02
+
+### Fixed
+
+- under the push grant, `workit git push` makes the first push of a protected branch to a remote that lacks it (an empty remote, or one whose protected branch already holds the commit; never a commit only an unprotected branch or a tag has: a remote with refs but no protected branch refuses, and the user makes that first push with `git push -u origin <branch>`), only creating the branch; `workit git commit` makes the root commit of an empty repository (no refs, no commits) on a protected branch; and `pr create` without --base targets the trunk when the remote reports that the configured target (develop) does not exist, and refuses when the remote cannot be asked (#1016, #1012).
+- `workit release tag` works on trunk repos with a bare version tag scheme and no trunk CI: `releaseTagPrefix` (empty allowed) is a workspace setting, `trunkCi: if-present` tags a trunk with no CI while red or pending CI still refuses, the changelog refusal names the exact heading it looked for, and `release tag --wait` with no workflow that runs on the tag push refuses at once instead of waiting silently. `trunkCi` applies only to the workspace entry that sets it, its grace runs from when the tip was pushed (GitHub's activity feed) (#1010, #1006).
+
+## [2.27.13] - 2026-12-02
+
+### Fixed
+
+- a verdict refused for uncommitted tracked changes names the files (quoted when a name holds control characters); a refusal for a run on uncommitted changes says how to get a clean run; a head_moved after an unstamped (piped) check run says so and names the plain rerun; check names are validated before they appear in a suggested command; and a docs-only --self verdict no longer warns about a missing check test when the repo configures none (#999, #1012; refs #1007).
+
+## [2.27.12] - 2026-12-01
+
+### Fixed
+
+- an agent's `workit release --cwd <repo> notes approve <v>` (--cwd before or after the verb, or a cd-wrapped call's suggested retry) now gets the host's inline ask on Claude Code and Pi, and a refused approval names that plain in-agent retry first, with the outside terminal only as the last resort (#1019).
+
+## [2.27.11] - 2026-12-01
+
 ### Fixed
 
 - a PR head with no checks yet where CI runs on the PR, or where that cannot be read, reads pending (checks_not_registered), never ready: pr status, babysit, pr merge, stack land, the fanout board and ci wait (PR and --branch mode) wait for checks to register and fail at the bound instead of passing on an empty set. On GitHub the forge decides, 120 s after the PR's last update: an Actions run for the head, or only external statuses on the base tip, means CI still to report; no run reads none and says why (Actions started no run on this head, or no CI configured) (#1003).
+
+## [2.27.10] - 2026-11-26
+
+### Fixed
+
 - on Codex, a subagent's and a lead's workit check runs are each bound to their own thread (CODEX_THREAD_ID), so a verdict is held to and cleared by only its own thread's runs, and the Codex hooks now deny a command that changes an identity or state variable around a workit call (#994).
-- an agent's `workit release --cwd <repo> notes approve <v>` (--cwd before or after the verb, or a cd-wrapped call's suggested retry) now gets the host's inline ask on Claude Code and Pi, and a refused approval names that plain in-agent retry first, with the outside terminal only as the last resort (#1019).
-- a verdict refused for uncommitted tracked changes names the files (quoted when a name holds control characters); a refusal for a run on uncommitted changes says how to get a clean run; a head_moved after an unstamped (piped) check run says so and names the plain rerun; check names are validated before they appear in a suggested command; and a docs-only --self verdict no longer warns about a missing check test when the repo configures none (#999, #1012; refs #1007).
-- under the push grant, `workit git push` makes the first push of a protected branch to a remote that lacks it (an empty remote, or one whose protected branch already holds the commit; never a commit only an unprotected branch or a tag has: a remote with refs but no protected branch refuses, and the user makes that first push with `git push -u origin <branch>`), only creating the branch; `workit git commit` makes the root commit of an empty repository (no refs, no commits) on a protected branch; and `pr create` without --base targets the trunk when the remote reports that the configured target (develop) does not exist, and refuses when the remote cannot be asked (#1016, #1012).
-- `workit release tag` works on trunk repos with a bare version tag scheme and no trunk CI: `releaseTagPrefix` (empty allowed) is a workspace setting, `trunkCi: if-present` tags a trunk with no CI while red or pending CI still refuses, the changelog refusal names the exact heading it looked for, and `release tag --wait` with no workflow that runs on the tag push refuses at once instead of waiting silently. `trunkCi` applies only to the workspace entry that sets it, its grace runs from when the tip was pushed (GitHub's activity feed) (#1010, #1006).
-- a checkout no workspace glob covers (an agent's scratch clone, a renamed or moved repo) belongs to the workspace whose `remotes` list claims every URL of its origin (a whole-repository claim before `owner/*`), but gets that workspace's grants only for targets the same list claims (a push or forge repository elsewhere gets the defaults), and `grant show` says which rule matched. An action or read without a named target is judged by the remote a push from here uses, so a fork's fetch-only `upstream` caps nothing. A `remotes` pattern `owner/*` names that owner on the workspace's forge (`vcs.host`, else github.com or gitlab.com), where before it was invalid; `owner/repo` keeps naming the repository `repo` on the host `owner`, so write `github.com/owner/repo` for an exact repository. The user changes a workspace's glob with one command, `workit workspace set <ws> glob=<g>`, keeping its grants; a relative glob or one at the filesystem root or home folder is refused (#1018, #1017).
-- a hook's `Retry as:` suggestion now does what the denied command did: it copies the command's words and leading env assignments as you wrote them (quotes, escapes, `~` and empty arguments kept), leaves out identity and state assignments the identity guard refuses, turns a leading cd into --cwd only when its dir is one certain word and every word plainly means the same from any directory (no `$`, glob, `<(…)`, `~+`, path-like assignment such as `NODE_OPTIONS=--require=./x.js` or relative command after `--`; otherwise the cd stays as written, and a cd in a subshell or the background never moves the call), gives no retry when a `<(…)` is glued to another word, carries a cd-wrapped YouTrack write's directory, and names the file an earlier step writes for the call to run that step first; an implementer's `PATH=… workit check --cwd <worktree>` is accepted as one plain call instead of a cd chain (#1020).
-- an agent can no longer turn off the release-notes review, judged per release line: lowering `releaseNotes` (or a track's) from review, unsetting it, removing the entry that holds it, or remapping which line a tag resolves to where a line is review (a track's `tagNamespace` or branches, a release package's namespace, the tag prefix, a track or package added or removed, `defaultProfile`) is the user's, asked at their terminal; the grant seal (now version 2, after the user runs `workit workspace seal` once; existing version-1 seals keep working) covers all of it, so a direct file edit reads as review for every tag that was on a review line, and `WORKIT_WORKSPACE_NAME` takes the stricter of the named entry and the folder's own; `workit release tag` now waits for approved notes under review too, as release finish and `git push --release` do, refusing with nothing tagged until the user approves the draft (`--dry-run` reports the mode); all three hold a tag under a review track's `tagNamespace` at review whatever line it resolves to, so a tag prefix from `gitflow.prefix.versiontag`, `WORKIT_PROFILE` or a named entry cannot lower it, and a tag a review track without a `tagNamespace` shares with the workspace line takes the stricter review (#1030).
-- a raw `gh pr ready`, `gh pr merge` or `gh pr edit` (and glab's) is denied with the matching `workit pr` call as `Retry as:`, so an agent uses the granted verb instead of handing the command to the user; `gh api` / `glab api` writes that create, move or delete refs (REST git/refs, GraphQL createRef and similar) are denied like a raw push to that ref, and so are branch-protection, ruleset and default-branch writes; a GraphQL call whose document the hook cannot read (a file, a shell expansion) is denied in a workspace unless it provably only reads; a retry printed from the agent's words never turns a quoted `$(…)` into a live one; a raw first push or root commit names `workit git push` / `workit git commit` (#1014, #1027).
 
 ## [2.27.9] - 2026-11-26
 
@@ -2077,7 +2119,16 @@ acquire --actor <id>` binds a writer to a Codex session the hook matches,
 
 - Hardened workflow boundaries, repository mutations, changelog roots, branch contracts, handoff selection, runtime safety, and time-log validation.
 
-[Unreleased]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.27.9...HEAD
+[Unreleased]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.29.3...HEAD
+[2.29.3]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.29.2...workit-dev-v2.29.3
+[2.29.2]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.29.1...workit-dev-v2.29.2
+[2.29.1]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.29.0...workit-dev-v2.29.1
+[2.29.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.28.0...workit-dev-v2.29.0
+[2.28.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.27.13...workit-dev-v2.28.0
+[2.27.13]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.27.12...workit-dev-v2.27.13
+[2.27.12]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.27.11...workit-dev-v2.27.12
+[2.27.11]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.27.10...workit-dev-v2.27.11
+[2.27.10]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.27.9...workit-dev-v2.27.10
 [2.27.9]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.27.8...workit-dev-v2.27.9
 [2.27.8]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.27.7...workit-dev-v2.27.8
 [2.27.7]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.27.6...workit-dev-v2.27.7
