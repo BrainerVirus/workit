@@ -353,7 +353,7 @@ test("Given an agent shell or no terminal, When release notes approve runs, Then
   });
   expect(claude.code).toBe(3);
   expect(claude.json().unblock).toBe(
-    `retry it as its own plain call (no cd, chain, pipe or env prefix around it) so Claude Code asks the user on it with the draft: workit release --cwd ${repo.cwd} notes approve 1.0.0; only if no prompt shows the draft, ${terminal}`,
+    `retry it as its own plain call (no cd, chain, pipe or env prefix around it) so Claude Code asks the user on it with the draft: workit release notes approve --cwd ${repo.cwd} 1.0.0; only if no prompt shows the draft, ${terminal}`,
   );
   const plain = await approve(repo.cwd, "1.0.0", { interactive: false, env: userEnv() });
   expect(plain.code).toBe(3);
