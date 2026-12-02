@@ -457,10 +457,77 @@ test("Given forge REST calls on strict's repository (A4), When they merge, open 
     ["gh api repos/acme/strict/releases -f tag_name=v1", "release"],
     ["gh api -X DELETE repos/acme/strict/releases/7", "release"],
     ["glab api -X POST projects/acme%2Fstrict/merge_requests", "pr"],
+    // #1027: a ref write is a push of that ref.
+    ["gh api -X POST repos/acme/strict/git/refs -f ref=refs/heads/x -f sha=abc", "push"],
+    ["gh api -X POST repos/acme/strict/git/refs -f ref=refs/tags/v1 -f sha=abc", "release"],
+    ["gh api -X DELETE repos/acme/strict/git/refs/tags/v1", "release"],
+    ["glab api -X POST projects/acme%2Fstrict/repository/branches -f branch=x -f ref=main", "push"],
+    // Branch protection and the default branch need the push grant.
+    ["gh api -X PUT repos/acme/strict/branches/main/protection --input p.json", "push"],
+    ["gh api -X PATCH repos/acme/strict -f default_branch=dev", "push"],
+    ["gh api -X POST repositories/1/git/refs -f ref=refs/heads/x -f sha=abc", "push"],
   ])
     expect(denied(w.own, command), command).toContain(`${kind} grant`);
   notDenied(w.own, "gh api repos/acme/strict/pulls");
   notDenied(w.own, "gh api repos/acme/strict/releases/latest");
+  notDenied(w.own, "gh api repos/acme/strict/git/refs/heads/main");
+  notDenied(w.own, "gh api -X PUT repos/acme/strict/pulls/3/update-branch");
+});
+
+test("Given a GraphQL ref write by id or a document the hook cannot read, outside a Workit workspace, When one grant is missing, Then it is denied naming it; a createRef names its own grant and a provable read runs", () => {
+  const byId = [
+    `gh api graphql -f query='mutation { deleteRef(input: {refId: "B"}) { clientMutationId } } # refs/tags/v1'`,
+    `gh api graphql -f query='mutation { deleteRef(input: {refId: "B"}) { clientMutationId } }' -f note=refs/tags/v1`,
+    `gh api graphql -f query='mutation { a: createRef(input: {name: "refs/tags/v1", oid: "a", repositoryId: "r"}) { clientMutationId } b: deleteRef(input: {refId: "B"}) { clientMutationId } }'`,
+    String.raw`gh api graphql --input - <<< '{"query":"mutation { delete${String.fromCharCode(92)}u0052ef(input:{refId:\"X\"}) { clientMutationId } }"}'`,
+  ];
+  const unread = [
+    "gh api graphql --input q.json",
+    "gh api graphql -F query=@q.graphql",
+    `gh api graphql -f query="$Q"`,
+    `gh api graphql -f query="$(cat q)"`,
+  ];
+  const tagCreate = `gh api graphql -f query='mutation { createRef(input: {name: "refs/tags/v1", oid: "a", repositoryId: "r"}) { clientMutationId } }'`;
+  const branchCreate = `gh api graphql -f query='mutation { createRef(input: {name: "refs/heads/x", oid: "a", repositoryId: "r"}) { clientMutationId } }'`;
+  const read = `gh api graphql -f query="query { repository(owner: \\"$O\\", name: \\"r\\") { id } }"`;
+
+  // A folder outside every workspace naming a workspace's claimed repository: judged by its grants alone.
+  const named = (autonomy: Record<string, boolean>) => {
+    const base = path.join(root, `w${worlds++}`);
+    const plain = path.join(base, "plain");
+    mkdirSync(plain, { recursive: true });
+    writeFileSync(
+      path.join(configHome.configDir, "workspaces.json"),
+      JSON.stringify({
+        workspaces: [
+          {
+            name: "sel",
+            glob: `${base}/sel/**`,
+            vcs: { provider: "github", account: "me" },
+            autonomy: { pr: true, ...autonomy },
+            remotes: ["github.com/acme/sel"],
+          },
+        ],
+      }),
+    );
+    return (command: string) => [plain, `GH_REPO=acme/sel ${command}`] as const;
+  };
+
+  const noPush = named({ push: false, merge: true, release: true });
+  for (const command of [...byId, ...unread, branchCreate])
+    expect(denied(...noPush(command)), command).toContain("push grant");
+  notDenied(...noPush(tagCreate));
+  notDenied(...noPush(read));
+
+  const noRelease = named({ push: true, merge: true, release: false });
+  for (const command of [...byId, ...unread, tagCreate])
+    expect(denied(...noRelease(command)), command).toContain("release grant");
+  notDenied(...noRelease(branchCreate));
+
+  const noMerge = named({ push: true, merge: false, release: true });
+  for (const command of unread)
+    expect(denied(...noMerge(command)), command).toContain("merge grant");
+  for (const command of [...byId, tagCreate, branchCreate, read]) notDenied(...noMerge(command));
 });
 
 test("Given env set for a nested shell (A5), When it runs a raw push or PR, Then the nested command is judged with it, and strict does not move", () => {

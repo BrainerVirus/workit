@@ -63,6 +63,9 @@ export type RawInvocation = {
   /** Its standard input when the command line spells it out: a heredoc, a
    * here-string or a literal `echo …|`/`printf …|`. */
   stdin?: string;
+  /** gh/glab: the indexes into `args` of the words the shell expands (`"$Q"`,
+   * `$(cat q)`), or `all` when another command builds them (`xargs`, `find -exec`). */
+  expanded?: number[] | "all";
   /** The variable or option that moved git to a repository the hook cannot
    * read (`GIT_DIR=$X`, `--git-dir "$X"`): `dir` is then undefined. */
   redirect?: string;
@@ -738,7 +741,12 @@ function walk(
     for (const invocation of inside)
       found.push({ ...invocation, dir: rebase(dir, invocation.dir) });
   };
-  const visit = (input: string[], stdin: string | undefined, hops: number) => {
+  const visit = (
+    input: string[],
+    stdin: string | undefined,
+    hops: number,
+    expands: readonly number[] | "all" = "all",
+  ) => {
     // PowerShell `$x = git …`: the assignment runs the command.
     const line = /^\$[\w:]+$/.test(input[0] ?? "") && input[1] === "=" ? input.slice(2) : input;
     const split = splitString(line);
@@ -794,15 +802,20 @@ function walk(
     else if (name === "cmd") nested(cmdScript(words), "powershell");
     else if (name === "xargs" || name === "find")
       runs(name === "xargs" ? xargsCommands(words, stdin) : findCommands(words));
-    else if (name === "gh" || name === "glab")
+    else if (name === "gh" || name === "glab") {
+      // `words` is `input` past its prefixes: an index into `input` less that many, less the tool.
+      const shift = input.length - words.length + 1;
+      const expanded =
+        expands === "all" ? expands : expands.filter((at) => at >= shift).map((at) => at - shift);
       found.push({
         tool: name,
         dir,
         args: words.slice(1),
         ...(Object.keys({ ...exported, ...env }).length ? { env: { ...exported, ...env } } : {}),
         ...(stdin === undefined ? {} : { stdin }),
+        ...(expanded.length ? { expanded } : {}),
       });
-    else if (name === "git") {
+    } else if (name === "git") {
       const invocation = gitInvocation(
         words.slice(1),
         dir,
@@ -837,7 +850,8 @@ function walk(
       continue;
     }
     const stdin = stdinOf(segment, segments[index - 1]);
-    for (const line of substitute(segment.words, vars)) visit(line, stdin, 0);
+    for (const line of substitute(segment.words, vars))
+      visit(line, stdin, 0, segment.expands ?? []);
   }
   return found;
 }
@@ -1054,7 +1068,24 @@ export type RawAction =
       grant: "pr" | "release";
       repo?: string;
     }
-  | { kind: "pr-read"; forge: "gh" | "glab" };
+  | { kind: "pr-read"; forge: "gh" | "glab" }
+  /**
+   * `gh api`/`glab api` that creates, moves or deletes a ref on the forge (#1027):
+   * `git/refs`, a branch rename, a commit onto a branch, GraphQL `createRef`.
+   * `tag`/`branch`: what it may write (both when the call does not say); `ref` names it.
+   */
+  | {
+      kind: "ref-write";
+      forge: "gh" | "glab";
+      tag: boolean;
+      branch: boolean;
+      ref?: string;
+      repo?: string;
+      /** It changes branch protection, rulesets or the default branch, not a ref. */
+      setting?: true;
+      /** A GraphQL body the hook cannot read (a file, a shell expansion): any mutation. */
+      unread?: true;
+    };
 
 /** git push options that take the next word as their value. */
 const PUSH_VALUE_OPTIONS = new Set(["-o", "--push-option", "--receive-pack", "--exec", "--repo"]);
@@ -1242,63 +1273,335 @@ const API_SHORT_VALUES = "XHfFqtp";
 const API_FIELDS = new Set(["-f", "-F", "--raw-field", "--field"]);
 /** REST merges: a PR (`pulls/<n>/merge`), a branch into another (`merges`), an MR. */
 const API_MERGE = {
-  gh: /(?:^|\/)(?:pulls\/[^/?#]+\/merge|merges)\/?(?:[?#]|$)/i,
-  glab: /(?:^|\/)merge_requests\/[^/?#]+\/merge\/?(?:[?#]|$)/i,
+  gh: /(?:^|\/)(?:pulls\/[^/?#]+\/merge|merges)\/?$/i,
+  glab: /(?:^|\/)merge_requests\/[^/?#]+\/merge\/?$/i,
 };
 /** GraphQL mutations that merge. */
 const GRAPHQL_MERGE =
   /\b(?:mergePullRequest|enablePullRequestAutoMerge|mergeBranch|mergeRequestAccept)\b/;
 
+/** A GitHub repository in a REST path: `repos/OWNER/REPO` or `repositories/<id>`. */
+const GH_REPO_PATH = String.raw`(?:^|\/)(?:repos\/[^/]+\/[^/]+|repositories\/[^/]+)`;
+const ghPath = (rest: string) => new RegExp(`${GH_REPO_PATH}\\/${rest}(?:\\/|$)`, "i");
+
+type RefShape = "ref" | "branch" | "tag";
+/** A GraphQL field called with arguments: its name, then ignored tokens (spaces, commas, comments), then `(`. */
+const called = (names: string) =>
+  new RegExp(String.raw`\b(?:${names})(?:[\s,\uFEFF]|#[^\n\r]*[\n\r])*\(`);
 /**
- * `gh api`/`glab api` that merges: a write (any method but GET/HEAD; fields
- * or `--input` without `-X` make it a POST) to a merge endpoint, or a GraphQL
- * merge mutation. Options are read wherever they stand; a help flag does not
- * excuse a merge (it can be another option's value).
+ * GraphQL mutations (called with arguments, so a name in a string is not one)
+ * that write refs, by what they write: GitHub `createRef`, `updateRef(s)`,
+ * `deleteRef` (the ref they name), `createCommitOnBranch`, `createLinkedBranch`;
+ * GitLab `createBranch`, `branchDelete`, `commitCreate`, `tagCreate`, `tagDelete`.
  */
-const apiAction = (tool: "gh" | "glab", args: string[], stdin?: string): RawAction | null => {
-  const request = { method: null as string | null, body: false };
+const GRAPHQL_REF: Array<[RegExp, RefShape]> = [
+  [called("createRef|updateRefs?|deleteRef"), "ref"],
+  [
+    called("createCommitOnBranch|createLinkedBranch|createBranch|branchDelete|commitCreate"),
+    "branch",
+  ],
+  [called("tagCreate|tagDelete"), "tag"],
+];
+/** GraphQL mutations that change branch protection or rulesets (GitHub, GitLab). */
+const GRAPHQL_SETTING = called(
+  "(?:create|update|delete)(?:BranchProtectionRule|RepositoryRuleset)|branchRule(?:Create|Update|Delete)",
+);
+/**
+ * REST writes onto refs, with what they write: gh `git/refs[/<ref>]`, a
+ * branch rename, `merge-upstream` and `contents` (a commit onto a branch);
+ * glab `repository/branches|merged_branches|tags|files`, a new commit and a
+ * cherry-pick or revert onto a branch (`repository/commits[/<sha>/cherry_pick]`).
+ */
+const API_REF: Record<"gh" | "glab", Array<[RegExp, RefShape]>> = {
+  gh: [
+    [ghPath(String.raw`git\/refs?`), "ref"],
+    [ghPath(String.raw`(?:branches\/.+\/rename|merge-upstream|contents)`), "branch"],
+  ],
+  glab: [
+    [/(?:^|\/)repository\/tags(?:\/|$)/i, "tag"],
+    [/(?:^|\/)repository\/(?:branches|merged_branches|files|submodules)(?:\/|$)/i, "branch"],
+    [/(?:^|\/)repository\/commits(?:\/[^/]+\/(?:cherry_pick|revert))?\/?$/i, "branch"],
+  ],
+};
+/**
+ * REST writes onto branch protection (#1027): gh `branches/<b>/protection[/…]`,
+ * tag protection, rulesets and deployment branch policies; glab
+ * `protected_branches|protected_tags` (project or group) and the push rule.
+ */
+const API_SETTING: Record<"gh" | "glab", RegExp[]> = {
+  gh: [
+    ghPath(String.raw`(?:branches\/.+|tags)\/protection`),
+    ghPath("rulesets"),
+    ghPath(String.raw`environments\/[^/]+\/deployment-branch-policies`),
+    /(?:^|\/)orgs\/[^/]+\/rulesets(?:\/|$)/i,
+  ],
+  glab: [
+    /(?:^|\/)(?:projects|groups)\/[^/]+\/protected_(?:branches|tags)(?:\/|$)/i,
+    /(?:^|\/)projects\/[^/]+\/push_rule(?:\/|$)/i,
+  ],
+};
+/** The repository itself, whose `default_branch` a PATCH (gh) or PUT (glab) sets. */
+const API_REPOSITORY: Record<"gh" | "glab", RegExp> = {
+  gh: new RegExp(`${GH_REPO_PATH}\\/?$`, "i"),
+  glab: /(?:^|\/)projects\/[^/]+\/?$/i,
+};
+
+/** A ref named so plainly that it is the one written: no expansion, escape or encoding. */
+const PLAIN_REF = /^refs\/(?:heads|tags)\/(?!.*\.\.)[^\s$`\\%]+$/;
+
+/** The ref mutations that name a ref by id (`refId`), so no text says which they write. */
+const BY_ID = called("updateRefs?|deleteRef");
+
+/**
+ * The refs a GraphQL document's `createRef` calls name, each by the one
+ * string literal its `name:` argument holds; null when any call names it
+ * otherwise (a variable, none, several) or the text cannot be read plainly
+ * (an escape, a block string). Comments and strings are skipped, so a
+ * `refs/…` in a comment, another field or another call never counts.
+ */
+const createdRefs = (query: string): string[] | null => {
+  if (/[\\$]|"""/.test(query)) return null;
+  const tokens = query.match(/#[^\n\r]*|"[^"\n\r]*"|[_A-Za-z]\w*|[^\s,\uFEFF]/g) ?? [];
+  const named: string[] = [];
+  for (let at = 0; at < tokens.length; at++) {
+    if (tokens[at] !== "createRef") continue;
+    const args = tokens.slice(at + 1).filter((token) => !token.startsWith("#"));
+    if (args[0] !== "(") continue;
+    let depth = 0;
+    const names: string[] = [];
+    for (let index = 0; index < args.length; index++) {
+      const token = args[index];
+      if (token === "(" || token === "{" || token === "[") depth++;
+      else if (token === ")" || token === "}" || token === "]") {
+        if (--depth === 0) break;
+      } else if (token === "name" && args[index + 1] === ":") names.push(args[index + 2] ?? "");
+    }
+    if (depth !== 0 || names.length !== 1 || !names[0].startsWith('"')) return null;
+    named.push(names[0].slice(1, -1));
+  }
+  return named;
+};
+
+/**
+ * A GraphQL document that can only read, whatever a shell expansion in it
+ * holds: it opens with an anonymous query (`{` or `query (`/`query {`) and
+ * names no mutation or subscription. An anonymous operation must be the
+ * document's only one, so nothing expanded later in it can add a write.
+ */
+const provablyRead = (query: string): boolean =>
+  /^[\s,\uFEFF]*(?:\{|query[\s,\uFEFF]*[({])/.test(query) &&
+  !/\b(?:mutation|subscription)\b/.test(query);
+
+/**
+ * What a ref write may write. A `ref` shape writes the refs it names, read
+ * only when certain (`certain`): every `refs/heads/…` makes it a branch
+ * write, every `refs/tags/…` a tag write. Uncertain (an expansion, a file
+ * or stdin body, a ref of another kind), it is both. `ref` names it when certain.
+ */
+const refWrite = (
+  forge: "gh" | "glab",
+  shapes: ReadonlySet<RefShape>,
+  named: readonly string[],
+  certain: boolean,
+): Extract<RawAction, { kind: "ref-write" }> => {
+  const sure = certain && named.length > 0 && named.every((ref) => PLAIN_REF.test(ref));
+  const tags = !sure || named.some((ref) => ref.startsWith("refs/tags/"));
+  const heads = !sure || named.some((ref) => ref.startsWith("refs/heads/"));
+  const ref = shapes.has("ref");
+  return {
+    kind: "ref-write",
+    forge,
+    tag: shapes.has("tag") || (ref && tags),
+    branch: shapes.has("branch") || (ref && heads),
+    ...(ref && sure ? { ref: named[0] } : {}),
+  };
+};
+
+/** The ref a REST ref write names: in the path (`git/refs/heads/x`), else its one `ref=` field. */
+const restRef = (
+  route: string,
+  fields: readonly string[],
+  readable: boolean,
+): { named: string[]; certain: boolean } => {
+  const inPath = /\/git\/refs?\/(.+)$/i.exec(route)?.[1];
+  if (inPath) return { named: [`refs/${inPath}`], certain: true };
+  const refs = fields.filter((field) => field.startsWith("ref=")).map((field) => field.slice(4));
+  // One literal `ref=` and no other field naming a ref: anything else could hide the real one.
+  const mentions = fields.filter((field) => /refs\//.test(field)).length;
+  return { named: refs, certain: readable && refs.length === 1 && mentions === 1 };
+};
+
+/** An endpoint as the forge routes it: no query or fragment, unreserved `%XX` decoded. */
+const routeOf = (endpoint: string): string =>
+  endpoint
+    .replace(/(?<!:)\/{2,}/g, "/")
+    .replace(/[?#][\s\S]*$/, "")
+    .replace(/%([\da-f]{2})/gi, (escape, hex: string) => {
+      const char = String.fromCodePoint(Number.parseInt(hex, 16));
+      return /[\w.~-]/.test(char) ? char : escape;
+    });
+
+/**
+ * `gh api`/`glab api` that merges or writes refs: a write (any method but
+ * GET/HEAD; fields or `--input` without `-X` make it a POST) to a merge, ref
+ * or branch-protection endpoint, or a GraphQL mutation that does one. Options
+ * are read wherever they stand; a help flag does not excuse a write (it can be
+ * another option's value).
+ */
+const apiAction = (
+  tool: "gh" | "glab",
+  args: string[],
+  stdin?: string,
+  expanded: RawInvocation["expanded"] = [],
+): RawAction | null => {
+  const request = { method: null as string | null, body: false, input: false, unread: false };
   let endpoint: string | null = null;
+  let endpointAt = -1;
   const values: string[] = [];
-  const take = (name: string, value: string) => {
+  const fields: string[] = [];
+  /** GraphQL documents (`query` fields) and whether the hook reads them as they run. */
+  const queries: Array<{ text: string; read: boolean }> = [];
+  /**
+   * A field, as `key=value`: a `query` one is a GraphQL document, read only
+   * when nothing the shell expands can change it into a write. Words another
+   * command builds (`xargs -I{}`) can change any of it.
+   */
+  const field = (value: string, expands: boolean) => {
+    fields.push(value);
+    values.push(value);
+    if (!value.startsWith("query=")) return;
+    const text = value.slice(6);
+    const read = expanded !== "all" && (!(expands && /[$`]/.test(text)) || provablyRead(text));
+    queries.push({ text, read });
+  };
+  /**
+   * A body read from stdin: a JSON object (`--input -`, escapes decoded), else
+   * one field's raw text. Its quoting is unknown, so a `$` or backtick in it
+   * may be the shell's.
+   */
+  const fromStdin = (name: string, value: string, text: string) => {
+    if (name !== "--input") {
+      if (text.includes("\\")) request.unread = true;
+      return field(`${value.slice(0, value.indexOf("=") + 1)}${text}`, true);
+    }
+    values.push(text);
+    let body: unknown;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      request.unread = true;
+      return;
+    }
+    const strings = (each: unknown): string[] =>
+      typeof each === "string"
+        ? [each]
+        : each && typeof each === "object"
+          ? Object.entries(each).flatMap(([key, inner]) => [key, ...strings(inner)])
+          : [];
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      values.push(...strings(body));
+      return;
+    }
+    for (const [key, inner] of Object.entries(body)) {
+      if (typeof inner === "string") field(`${key}=${inner}`, true);
+      else values.push(key, ...strings(inner));
+    }
+  };
+  const take = (name: string, value: string, at: number) => {
+    const expands = expanded === "all" || expanded.includes(at);
     if (name === "-X" || name === "--method") request.method = value.toUpperCase();
     if (API_FIELDS.has(name) || name === "--input") request.body = true;
-    values.push(value);
+    if (name === "--input") request.input = true;
     // `-F query=@-`, `--input -`: the value is read from stdin.
-    const fromStdin = name === "--input" ? value === "-" : /^(?:[^=]*=)?@-$/.test(value);
-    if (fromStdin && stdin !== undefined) values.push(stdin);
+    const piped =
+      name === "--input"
+        ? value === "-"
+        : /^(?:-F|--field)$/.test(name) && /^[^=]*=@-$/.test(value);
+    if (piped && stdin !== undefined) {
+      values.push(value);
+      return fromStdin(name, value, stdin);
+    }
+    if (API_FIELDS.has(name)) field(value, expands);
+    else values.push(value);
+    // A body the hook cannot read: `--input <file>`, a typed field from a file, stdin it does not see.
+    const file = name === "--input" || (/^(?:-F|--field)$/.test(name) && /^[^=]*=@/.test(value));
+    if (file) request.unread = true;
   };
   for (let index = 1; index < args.length; index++) {
     const arg = args[index];
     if (arg === "--") {
-      endpoint ??= args[index + 1] ?? null;
+      if (endpoint === null) [endpoint, endpointAt] = [args[index + 1] ?? null, index + 1];
       break;
     }
     if (arg.startsWith("--")) {
       const eq = arg.indexOf("=");
       const name = eq > 0 ? arg.slice(0, eq) : arg;
-      if (API_VALUES.has(name)) take(name, eq > 0 ? arg.slice(eq + 1) : (args[++index] ?? ""));
+      if (API_VALUES.has(name))
+        take(name, eq > 0 ? arg.slice(eq + 1) : (args[++index] ?? ""), index);
     } else if (arg.startsWith("-") && arg.length > 1) {
       // A cluster of short flags; the first one that takes a value ends it.
       for (let at = 1; at < arg.length; at++) {
         if (!API_SHORT_VALUES.includes(arg[at])) continue;
-        take(`-${arg[at]}`, at + 1 < arg.length ? arg.slice(at + 1) : (args[++index] ?? ""));
+        take(`-${arg[at]}`, at + 1 < arg.length ? arg.slice(at + 1) : (args[++index] ?? ""), index);
         break;
       }
-    } else endpoint ??= arg;
+    } else if (endpoint === null) [endpoint, endpointAt] = [arg, index];
   }
   if (!endpoint) return null;
-  endpoint = endpoint.replace(/(?<!:)\/{2,}/g, "/");
+  // Query parameters are fields too (`repos/o/r?default_branch=dev`, `graphql?query=…`).
+  const atEndpoint = expanded === "all" || expanded.includes(endpointAt);
+  for (const pair of /[?]([^#]*)/.exec(endpoint)?.[1].split("&") ?? []) {
+    let decoded = pair;
+    try {
+      decoded = decodeURIComponent(pair.replaceAll("+", " "));
+    } catch {
+      request.unread = true;
+    }
+    field(decoded, atEndpoint);
+    // A ref named there could be the one written: the ref is not read plainly.
+    if (/refs\//i.test(decoded)) request.input = true;
+  }
+  const route = routeOf(endpoint);
   const merge = { kind: "merge" as const, forge: tool, via: "api" as const };
-  if (/(?:^|\/)graphql\/?$/i.test(endpoint))
-    return values.some((value) => GRAPHQL_MERGE.test(value)) ? merge : null;
+  const setting = {
+    kind: "ref-write" as const,
+    forge: tool,
+    tag: false,
+    branch: true,
+    setting: true as const,
+  };
+  if (/(?:^|\/)graphql\/?$/i.test(route)) {
+    // A document the hook cannot read may hold any mutation: a merge, a ref or a setting write.
+    if (request.unread || queries.some((query) => !query.read))
+      return { kind: "ref-write", forge: tool, tag: true, branch: true, unread: true };
+    if (values.some((value) => GRAPHQL_MERGE.test(value))) return merge;
+    if (values.some((value) => GRAPHQL_SETTING.test(value))) return setting;
+    const shapes = new Set(
+      GRAPHQL_REF.filter(([pattern]) => values.some((value) => pattern.test(value))).map(
+        ([, shape]) => shape,
+      ),
+    );
+    if (!shapes.size) return null;
+    // Only `createRef`'s own `name:` says what it writes; `deleteRef`/`updateRef` take an id.
+    const created = queries.map((query) => createdRefs(query.text));
+    const certain =
+      !values.some((value) => BY_ID.test(value)) && created.every((named) => named !== null);
+    return refWrite(
+      tool,
+      shapes,
+      created.flatMap((named) => named ?? []),
+      certain,
+    );
+  }
   const verb = request.method ?? (request.body ? "POST" : "GET");
   if (verb === "GET" || verb === "HEAD") return null;
-  // The repository the path names: gh `repos/OWNER/REPO/…` ({owner} placeholders
-  // are the checkout's), glab `projects/<url-encoded path or id>/…`.
+  // The repository the path names: gh `repos/OWNER/REPO` ({owner} placeholders
+  // are the checkout's; a `repositories/<id>` is unknown), glab `projects/<url-encoded path or id>`.
   const named =
     tool === "gh"
-      ? /(?:^|\/)repos\/([^/{]+\/[^/{]+)\//i.exec(endpoint)?.[1]
-      : /(?:^|\/)projects\/([^/]+)\//i.exec(endpoint)?.[1];
+      ? (/(?:^|\/)repos\/([^/{]+\/[^/{]+)(?:\/|$)/i.exec(route)?.[1] ??
+        (/(?:^|\/)repositories\/[^/]+(?:\/|$)/i.test(route) ? "?" : undefined))
+      : /(?:^|\/)projects\/([^/]+)(?:\/|$)/i.exec(route)?.[1];
   let repo: string | undefined;
   try {
     repo = named === undefined ? undefined : decodeURIComponent(named) || "?";
@@ -1306,13 +1609,21 @@ const apiAction = (tool: "gh" | "glab", args: string[], stdin?: string): RawActi
     repo = "?";
   }
   const at = repo === undefined ? {} : { repo };
-  if (API_MERGE[tool].test(endpoint)) return { ...merge, ...at };
-  const grant = /\/releases(?:\/|$|\?)/i.test(endpoint)
+  if (API_MERGE[tool].test(route)) return { ...merge, ...at };
+  // The default branch: named in the body, or a body the hook cannot read whole.
+  const defaultBranch =
+    API_REPOSITORY[tool].test(route) &&
+    (request.unread || values.some((value) => /default_branch/.test(value)));
+  if (defaultBranch || API_SETTING[tool].some((pattern) => pattern.test(route)))
+    return { ...setting, ...at };
+  const shape = API_REF[tool].find(([pattern]) => pattern.test(route))?.[1];
+  if (shape) {
+    const { named: refs, certain } = restRef(route, fields, !request.unread && !request.input);
+    return { ...refWrite(tool, new Set([shape]), refs, certain), ...at };
+  }
+  const grant = /\/releases(?:\/|$)/i.test(route)
     ? "release"
-    : (tool === "gh"
-          ? /\/pulls(?:\/\d+)?\/?(?:\?|$)/i
-          : /\/merge_requests(?:\/\d+)?\/?(?:\?|$)/i
-        ).test(endpoint)
+    : (tool === "gh" ? /\/pulls(?:\/\d+)?\/?$/i : /\/merge_requests(?:\/\d+)?\/?$/i).test(route)
       ? "pr"
       : null;
   return grant ? { kind: "forge", forge: tool, grant, ...at } : null;
@@ -1334,7 +1645,7 @@ const subtreePush = (args: string[]): RawAction | null => {
 export function rawAction(invocation: RawInvocation): RawAction | null {
   const args = invocation.args;
   if (invocation.tool !== "git" && args[0] === "api")
-    return apiAction(invocation.tool, args, invocation.stdin);
+    return apiAction(invocation.tool, args, invocation.stdin, invocation.expanded);
   if (asksHelp(invocation)) return null;
   const [first] = args;
   if (invocation.tool === "git") {
@@ -1745,6 +2056,285 @@ const refusal = (action: RawAction, branch: string | null, dir?: string): string
   return `workit: raw ${quote("git push")}${action.kind === "push" && action.blindForce ? " --force" : ""} onto ${branch}, a protected branch or the default target, bypasses workit's protected-branch check. Push your feature branch with ${quote("workit git push")} (${quote("workit git push --force-with-lease")} to rewrite it) and land it with ${quote("workit pr merge")}.`;
 };
 
+/** Text whose only expansions are `$NAME` and `${NAME}`: they run nothing. */
+const PLAIN_EXPANSION = /^(?:[^$`]|\$[A-Za-z_]\w*|\$\{[A-Za-z_]\w*\})*$/u;
+
+/**
+ * One word of a command line a hook prints: bare when plain, else
+ * single-quoted, a literal. A word the shell expanded as written (`expands`)
+ * whose only expansions are `$NAME`/`${NAME}` is double-quoted so it still
+ * expands; any other (`$(…)`, a backtick, `${x:-…}`) prints literally, so a
+ * retry never runs what the original did not.
+ */
+export const shellWord = (text: string, expands = false): string => {
+  if (/^[\w@%+=:,./-]+$/u.test(text)) return text;
+  if (expands && text.includes("$") && PLAIN_EXPANSION.test(text))
+    return `"${text.replaceAll(/["\\]/gu, "\\$&")}"`;
+  return `'${text.replaceAll("'", "'\\''")}'`;
+};
+
+/** The words `command` writes for the shell to expand, in nested scripts too (`bash -c '…'`). */
+const expandingWords = (
+  command: string,
+  dialect: ShellDialect,
+  found = new Set<string>(),
+  depth = 0,
+): Set<string> => {
+  for (const segment of segmentsOf(command, dialect))
+    segment.words.forEach((text, index) => {
+      if (segment.expands?.includes(index)) found.add(text);
+      else if (depth < MAX_DEPTH && /\s/u.test(text))
+        expandingWords(text, "posix", found, depth + 1);
+    });
+  return found;
+};
+
+/**
+ * shellWord for words taken from `command`: a word keeps a `$NAME` expandable
+ * only when `command` wrote it so (unquoted or double-quoted), never when it
+ * was single-quoted. Read lazily, once.
+ */
+export const wordsOf = (command: string, dialect: ShellDialect = "posix") => {
+  const expands = expandsIn(command, dialect);
+  return (text: string): string => shellWord(text, expands(text));
+};
+
+/** Whether `command` writes a word with this text for the shell to expand. Read lazily, once. */
+export const expandsIn = (command: string, dialect: ShellDialect = "posix") => {
+  let expanding: Set<string> | undefined;
+  return (text: string): boolean => (expanding ??= expandingWords(command, dialect)).has(text);
+};
+
+/**
+ * Whether `command` is one call to retry faithfully: a single command (past
+ * wrappers), or one after `cd <dir> &&` steps the retry's `--cwd` carries.
+ */
+const oneCall = (command: string, dialect: ShellDialect): boolean => {
+  const steps = /^(?:\s*cd\s+[^\s;&|<>()$`'"\\]+\s*&&)*([\s\S]*)$/u.exec(command);
+  return !!steps && !!simpleCommand(steps[1], dialect);
+};
+
+/** A flag and its value as the workit CLI reads it: a value starting with `-` joins with `=`. */
+const flagWord = (flag: string, value: string, asWritten: (text: string) => string): string[] =>
+  value.startsWith("-") ? [`${flag}=${asWritten(value)}`] : [flag, asWritten(value)];
+
+/**
+ * How a raw PR/MR write's flags map onto the workit verb: a boolean flag to
+ * its workit words, a value flag to its workit flag (`split`: a gh/glab
+ * comma list, one workit flag per item). A flag missing here has no workit
+ * equivalent, so the raw call has no faithful retry.
+ */
+type PrFlags = {
+  verb: "ready" | "merge" | "edit";
+  booleans: Record<string, string[]>;
+  values: Record<string, { flag: string; split?: true }>;
+};
+const PR_FLAGS: Record<string, PrFlags> = {
+  "gh ready": { verb: "ready", booleans: { "--undo": ["--undo"] }, values: {} },
+  "gh merge": {
+    verb: "merge",
+    booleans: {
+      "--squash": ["--squash"],
+      "-s": ["--squash"],
+      "--merge": ["--merge"],
+      "-m": ["--merge"],
+      "--rebase": ["--rebase"],
+      "-r": ["--rebase"],
+      "--delete-branch": ["--delete-branch"],
+      "-d": ["--delete-branch"],
+    },
+    values: {
+      "--subject": { flag: "--subject" },
+      "-t": { flag: "--subject" },
+      "--body": { flag: "--body" },
+      "-b": { flag: "--body" },
+      "--body-file": { flag: "--body-file" },
+      "-F": { flag: "--body-file" },
+    },
+  },
+  "gh edit": {
+    verb: "edit",
+    booleans: {},
+    values: {
+      "--title": { flag: "--title" },
+      "-t": { flag: "--title" },
+      "--body-file": { flag: "--body-file" },
+      "-F": { flag: "--body-file" },
+      "--add-label": { flag: "--add-label", split: true },
+      "--remove-label": { flag: "--remove-label", split: true },
+      "--add-reviewer": { flag: "--add-reviewer", split: true },
+      "--base": { flag: "--base" },
+      "-B": { flag: "--base" },
+    },
+  },
+  "glab merge": {
+    verb: "merge",
+    booleans: {
+      "--squash": ["--squash"],
+      "-s": ["--squash"],
+      "--rebase": ["--rebase"],
+      "-r": ["--rebase"],
+      "--remove-source-branch": ["--delete-branch"],
+      "-d": ["--delete-branch"],
+      "--yes": [],
+      "-y": [],
+    },
+    values: {},
+  },
+  "glab update": {
+    verb: "edit",
+    booleans: { "--ready": [], "-r": [], "--draft": ["--undo"], "--yes": [], "-y": [] },
+    values: {
+      "--title": { flag: "--title" },
+      "-t": { flag: "--title" },
+      "--label": { flag: "--add-label", split: true },
+      "-l": { flag: "--add-label", split: true },
+      "--unlabel": { flag: "--remove-label", split: true },
+      "-u": { flag: "--remove-label", split: true },
+      "--target-branch": { flag: "--base" },
+    },
+  },
+};
+
+type PrWrite = { raw: string; call: string };
+
+/**
+ * The `workit pr ready|merge|edit` call that does what a raw `gh pr
+ * ready|merge|edit` or `glab mr merge|update` does (#1014), or null when
+ * none does it faithfully: a flag workit lacks, a PR named by another
+ * branch, or another repository than the checkout's (`-R`, GH_REPO, a PR
+ * URL), which `workit pr` cannot reach from here.
+ */
+const prRetry = (
+  cwd: string,
+  repo: Repo,
+  invocation: RawInvocation,
+  cache: ConfigCache,
+  asWritten: (text: string) => string,
+): PrWrite | null => {
+  const forge = invocation.tool;
+  if (forge === "git") return null;
+  const values = VALUE_OPTIONS[forge];
+  const args = invocation.args;
+  let verb: string | undefined;
+  let at = 1;
+  // The verb stands after any options (`gh pr -R o/r ready 1`), as rawAction reads it.
+  for (; at < args.length; at++) {
+    if (!args[at].startsWith("-")) {
+      verb = args[at];
+      break;
+    }
+    if (values.has(args[at])) at++;
+  }
+  const table = PR_FLAGS[`${forge} ${verb}`];
+  if (!table) return null;
+  const words: string[] = [];
+  const repos: string[] = [];
+  let selector: string | undefined;
+  let ready = false;
+  const rest = [...args.slice(1, at), ...args.slice(at + 1)];
+  for (let index = 0; index < rest.length; index++) {
+    const arg = rest[index];
+    const eq = arg.startsWith("--") ? arg.indexOf("=") : -1;
+    const name = eq > 0 ? arg.slice(0, eq) : arg;
+    const value = () => (eq > 0 ? arg.slice(eq + 1) : rest[++index]);
+    if (name === "-R" || name === "--repo") {
+      const named = value();
+      if (named === undefined) return null;
+      repos.push(named);
+    } else if (/^-R./.test(arg)) repos.push(arg.slice(2).replace(/^=/, ""));
+    else if (eq < 0 && Object.hasOwn(table.booleans, arg)) {
+      if (forge === "glab" && (arg === "--ready" || arg === "-r" || arg === "--draft")) {
+        // Both `--ready` and `--draft`: which wins is glab's call, not one workit call.
+        if (ready && words.includes("--undo") !== (arg === "--draft")) return null;
+        ready = true;
+      }
+      words.push(...table.booleans[arg]);
+    } else if (Object.hasOwn(table.values, name)) {
+      const given = value();
+      if (given === undefined) return null;
+      const { flag, split } = table.values[name];
+      // A list the shell expands (`"$L"`) splits only after it runs.
+      if (split && given.includes(",") && /[$`]/.test(given)) return null;
+      for (const item of split ? given.split(",").filter(Boolean) : [given])
+        words.push(...flagWord(flag, item, asWritten));
+    } else if (arg.startsWith("-") || selector !== undefined) return null;
+    else selector = arg;
+  }
+  // glab `mr update --ready|--draft` is `workit pr ready`, and only alone.
+  const workitVerb = ready ? "ready" : table.verb;
+  if (ready && words.some((word) => word !== "--undo")) return null;
+  const pr: string[] = [];
+  if (selector !== undefined) {
+    const url =
+      /^(https?:\/\/[^/]+\/.+?)\/(?:-\/)?(?:pull|merge_requests)\/(\d+)(?:[/?#].*)?$/.exec(
+        selector,
+      );
+    const number = url?.[2] ?? /^[#!]?(\d+)$/.exec(selector)?.[1];
+    if (url) repos.push(url[1]);
+    if (number) pr.push("--pr", number);
+    else if (/\$[A-Za-z_{]/.test(selector)) pr.push("--pr", asWritten(selector));
+    else if (selector !== repo.branch) return null;
+  }
+  const env = invocation.env ?? {};
+  if (forge === "gh" && (env.GH_REPO ?? process.env.GH_REPO))
+    repos.push(env.GH_REPO ?? process.env.GH_REPO ?? "");
+  if (repos.length) {
+    const config = gitConfig(repo.dir, invocation, cache);
+    const { GH_REPO: _named, ...own } = env;
+    const key = (named: string, from: Record<string, string>) => {
+      const found = forgeRepo(forge === "gh", named, from, config, repo.branch, repo.dir);
+      return found instanceof Error ? null : (found.remotes[0]?.key.toLowerCase() ?? null);
+    };
+    const checkout = key("", own);
+    if (!checkout || repos.some((named) => /[$`]/.test(named) || key(named, own) !== checkout))
+      return null;
+  }
+  const dir = path.resolve(cwd, invocation.dir ?? ".");
+  const call = [
+    `workit pr ${workitVerb}`,
+    ...(dir === path.resolve(cwd) ? [] : ["--cwd", shellWord(dir)]),
+    ...pr,
+    ...words,
+  ].join(" ");
+  return { raw: `${forge} ${forge === "gh" ? "pr" : "mr"} ${verb}`, call };
+};
+
+/**
+ * Raw PR/MR writes with a faithful workit call: denied, each call named. A
+ * command that is that one call (`retry`) gets it as `Retry as:`; a chain or
+ * loop does more than the call, so it has none.
+ */
+const prWriteRefusal = (writes: PrWrite[], retry: boolean): string => {
+  const raws = [...new Set(writes.map((write) => quote(write.raw)))].join(", ");
+  const calls = writes.map((write) => quote(write.call)).join(", ");
+  const why = `workit: raw ${raws} changes the PR past workit's checks (the pr grant, and that the PR is this session's own).`;
+  if (retry && writes.length === 1)
+    return `${why} Run ${calls} instead.\nRetry as: ${writes[0].call}`;
+  return `${why} Run ${writes.length > 1 ? `each as its own call: ${calls}` : `${calls} as its own call`}, in place of the raw ${writes.length > 1 ? "ones" : "one"}; the rest of this command is yours to run apart.`;
+};
+
+/** A raw `gh api`/`glab api` ref write (#1027): denied like a raw push of that ref. */
+const refWriteRefusal = (action: Extract<RawAction, { kind: "ref-write" }>): string => {
+  if (action.unread)
+    return `workit: raw ${quote(`${action.forge} api graphql`)} sends a document the hook cannot read (a file, stdin it does not see, or a shell expansion), so it may merge, write a ref or change branch protection past workit's checks. Write the document inline in single quotes, run the change through ${quote("workit git push")}, ${quote("workit release tag <vX.Y.Z>")} or ${quote("workit pr merge")}, or ask the user to run it.`;
+  if (action.setting)
+    return `workit: raw ${quote(`${action.forge} api`)} changes branch protection, a ruleset or the default branch on the forge directly: that guards what ${quote("workit git push")} and ${quote("workit pr merge")} may do, and no agent call changes it. Ask the user to change it in the forge's settings.`;
+  const steers = [
+    ...(action.branch
+      ? [
+          `push a branch with ${quote("workit git push")} (it refuses protected branches and verifies the remote tip)`,
+        ]
+      : []),
+    ...(action.tag
+      ? [
+          `tag a release with ${quote("workit release tag <vX.Y.Z>")} or ${quote("workit git push --release <tag>")}, under the ${quote("release")} grant`,
+        ]
+      : []),
+  ];
+  return `workit: raw ${quote(`${action.forge} api`)} writes ${action.ref ?? (action.tag && !action.branch ? "a tag" : action.branch && !action.tag ? "a branch" : "a ref")} on the forge directly, past workit's protected-branch check${action.tag ? " and the release grant" : ""}. Instead, ${steers.join("; ")}.`;
+};
+
 type PushAction = Extract<RawAction, { kind: "push" }>;
 
 /** The local branches and tags, and the remote's branches as last fetched: one git call. */
@@ -1961,6 +2551,7 @@ const nudgeFor = (action: RawAction, host: HookInput["host"], session: string): 
     case "pr-read":
     case "forge":
     case "merge":
+    case "ref-write":
       return null;
   }
 };
@@ -1982,7 +2573,13 @@ const pushRefusal = (action: PushAction, repo: Repo, config: GitConfig): string 
   if (offPolicy) return offPolicy;
   for (const target of targets) {
     const guarded = guardedTarget(repo.dir, target ?? repo.branch ?? "");
-    if (guarded) return refusal(action, guarded, repo.dir);
+    if (!guarded) continue;
+    // No tracking ref: the remote may be new and empty, where `workit git push` makes the first push.
+    const first =
+      !action.blindForce && !action.deletes && !facts.remoteHeads.has(guarded)
+        ? ` ${remote} has no ${guarded} as last fetched: if it is a new, empty remote, ${quote("workit git push")} from ${guarded} makes that first push (it checks the remote first).`
+        : "";
+    return refusal(action, guarded, repo.dir) + first;
   }
   return (
     tagRefusal(pushed, facts, repo.dir) ??
@@ -2251,6 +2848,8 @@ const commitRefusal = (
     guarded =
       !!repo.branch && resolveBranchPolicyFor(repo.dir).protected.has(repo.branch.toLowerCase());
   } catch {}
+  if (guarded && !switches && noRefs(repo))
+    return `workit: raw ${quote("git commit")} on ${repo.branch}, a protected branch. This repository has no commit yet, so its root commit may go there: run ${quote("workit git commit -m '<msg>' [--all | -- <paths>]")} (it adds the Workit-Session trailer; later work goes on a branch).`;
   if (guarded && !switches)
     return `workit: raw ${quote("git commit")} on ${repo.branch}, a protected branch. Branch first: ${quote("workit git branch --kind feature --slug <slug>")} (uncommitted changes come along), then ${quote("workit git commit -m '<msg>' -- <paths>")}.`;
   const call =
@@ -2277,6 +2876,8 @@ export function rawGitPre(
     // tool's name from one (`g''it`, `pwsh -EncodedCommand`).
     const dialect = dialectOf(input);
     const nudges = new Map<string, string>();
+    const prWrites: PrWrite[] = [];
+    const asWritten = wordsOf(command, dialect);
     let store: string | null = null;
     const cache: ConfigCache = new Map();
     // A push git's environment sends to a repository the hook cannot read (#545).
@@ -2297,7 +2898,20 @@ export function rawGitPre(
     for (const { action, repo, invocation, workit } of located) {
       if (!workit) continue;
       store ??= repo.location.dir;
-      if (action.kind === "merge") return deny(refusal(action, null));
+      if (action.kind === "merge") {
+        const retry = prRetry(input.cwd, repo, invocation, cache, asWritten);
+        const named = !retry
+          ? ""
+          : oneCall(command, dialect)
+            ? `\nRetry as: ${retry.call}`
+            : ` Run ${quote(retry.call)} as its own call, in place of the raw one; the rest of this command is yours to run apart.`;
+        return deny(`${refusal(action, null)}${named}`);
+      }
+      if (action.kind === "ref-write") return deny(refWriteRefusal(action));
+      if (action.kind === "forge" && action.grant === "pr") {
+        const retry = prRetry(input.cwd, repo, invocation, cache, asWritten);
+        if (retry) prWrites.push(retry);
+      }
       if (action.kind === "push") {
         const refused = pushRefusal(action, repo, gitConfig(repo.dir, invocation, cache));
         if (refused) return deny(refused);
@@ -2305,6 +2919,7 @@ export function rawGitPre(
       const nudge = nudgeFor(action, input.host, input.session.id);
       if (nudge && !nudges.has(nudgeKind(action))) nudges.set(nudgeKind(action), nudge);
     }
+    if (prWrites.length) return deny(prWriteRefusal(prWrites, oneCall(command, dialect)));
     const pkill = options.nudge === false ? null : pkillSelfMatch(command, dialect);
     const pkillNote: HookDecision = pkill ? { kind: "context", text: pkill } : NONE;
     if (options.nudge === false || !store || nudges.size === 0) return pkillNote;
@@ -2475,12 +3090,38 @@ const grantRefusal = (
   } else if (action.kind === "merge") kinds.push("merge");
   else if (action.kind === "pr-create") kinds.push("pr");
   else if (action.kind === "forge") kinds.push(action.grant);
+  else if (action.kind === "ref-write")
+    kinds.push(
+      ...(action.branch ? ["push" as const] : []),
+      ...(action.tag ? ["release" as const] : []),
+      ...(action.unread ? ["merge" as const] : []),
+    );
   for (const kind of kinds) {
     const denied = rawGrantDenial(repo.dir, kind, target);
     if (denied)
       return `${action.kind === "merge" ? `${refusal(action, null)} ` : ""}workit: raw ${quote(invocation.tool)} here needs the ${kind} grant: ${denied.error}. ${denied.unblock}; meanwhile ${quote(kind === "push" ? "workit git push" : kind === "release" ? "workit git push --release" : `workit pr ${kind === "pr" ? "create" : kind}`)} says what is allowed.`;
   }
   return null;
+};
+
+/** A repository with no ref at all (a fresh `git init`), as `workit git commit` judges a root commit: read from the git dir. */
+const noRefs = (repo: Repo): boolean => {
+  const common = path.dirname(repo.location.dir);
+  const holds = (dir: string): boolean => {
+    try {
+      return fs
+        .readdirSync(dir, { withFileTypes: true })
+        .some(
+          (entry) => entry.isFile() || (entry.isDirectory() && holds(path.join(dir, entry.name))),
+        );
+    } catch {
+      return false;
+    }
+  };
+  try {
+    if (/ refs\//.test(fs.readFileSync(path.join(common, "packed-refs"), "utf8"))) return false;
+  } catch {}
+  return fs.existsSync(path.join(common, "refs")) && !holds(path.join(common, "refs"));
 };
 
 /** A local tag `name` (`git push origin v1.0` pushes the tag): read from the git dir. */

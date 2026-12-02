@@ -206,19 +206,28 @@ const HOOK_ENTRIES = [
 // calling thread (hooks/handle.ts stampKey) and the stamp layout shared with the Codex launcher
 // (hooks/stamp-hint.ts) take core run from 590,752 B to 591,297 B (+545 B; Claude Code 584,653 B,
 // Codex 572,977 B, Cursor 572,371 B). The ceiling is core run plus 2 KiB.
-// retry-as-faithful (#1020, 2026-12-02, Bun 1.4.5, on f5daa0fb): retries built from the command
-// as written (shell-words spans, hooks/cwd-normalize.ts writtenWord) that keep leading assignments
-// but identity ones and move a `cd` to --cwd only when nothing reads the cwd, the confinement
-// judging a plain `workit … --cwd <dir>` there, and YouTrack fixes carrying the cd and naming a
-// producer's file take core run from 591,297 B to 598,613 B (+7,316 B; Claude Code 592,021 B,
-// Codex 576,743 B, Cursor 576,194 B). The ceiling is core run plus 2 KiB.
-// Rebased onto main after workspace-origin-match (#1018) landed (2026-12-02, Bun 1.4.5): both
-// changes together take core run to 601,457 B. The ceiling is core run plus 2 KiB.
-// release-notes-gate (#1030, 2026-12-02, Bun 1.4.5), rebased onto main after retry-as (#1034):
-// the version-2 seal of releaseNotes and the per-line and tag-string release-notes floors in
-// workspaces.ts take core run to 603,638 B (Claude Code 597,046 B, Codex 581,845 B, Cursor
-// 581,296 B). The ceiling is core run plus 2 KiB.
-const BUDGET = 605_686;
+// workspace-origin-match (#1018, 2026-12-02, Bun 1.4.5, on f5daa0fb): a checkout no glob covers
+// resolves by its origin's `remotes` claim (whole repository before owner/*, host-less owner/* on
+// vcs.host or the provider's forge), and such a match caps every target its entry does not claim
+// at the defaults, judging an untargeted call by the remote a push uses; core run 592,885 B ->
+// 594,318 B (+1,433 B; Claude Code 587,731 B, Codex 574,427 B, Cursor 573,878 B). The ceiling is
+// core run plus 2 KiB.
+// steer-raw-gh (#1014, #1027, 2026-12-02, Bun 1.4.5, on 4c6f886c): raw `gh pr ready|merge|edit` and
+// `glab mr merge|update` denied with the faithful `workit pr` call (the flag map, the -R/URL repository
+// match), `gh api`/`glab api` ref writes denied like a push, and the first-push and root-commit hints
+// take core run from 594,318 B to 600,611 B (+6,293 B; Claude Code 594,022 B, Codex 580,718 B, Cursor 580,169 B). The ceiling
+// is core run plus 2 KiB. Its fix round (repositories/<id> and `graphql?…` endpoints, GitLab GraphQL ref
+// mutations, branch-protection and default-branch writes, the certain-ref rule, retries that keep only a
+// plain `$NAME` written expandable) takes core run to 603,585 B (+2,974 B; Claude Code 596,996 B, Codex 583,693 B, Cursor
+// 583,144 B); the ceiling is core run plus 2 KiB. Its recheck round (deleteRef/updateRef by id never
+// certain, `?default_branch=` parameters, JSON stdin bodies, unreadable GraphQL documents, more settings
+// paths) takes core run to 605,945 B (+2,360 B; Claude Code 599,356 B, Codex 586,053 B, Cursor 585,504 B);
+// the ceiling is core run plus 2 KiB.
+// Rebased onto main after retry-as-faithful (#1020) landed (2026-12-02, Bun 1.4.5): both changes
+// together take core run to 613,239 B. The ceiling is core run plus 2 KiB.
+// Rebased onto main after the release-notes gate (#1030) landed (2026-12-02, Bun 1.4.5): core run
+// 615,194 B. The ceiling is core run plus 2 KiB.
+const BUDGET = 617_242;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");

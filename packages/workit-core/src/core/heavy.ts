@@ -27,7 +27,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { stateDir as workitStateDir } from "./workit-paths.mjs";
-import { commandLines, simpleCommand } from "../hooks/raw-git";
+import { commandLines, simpleCommand, wordsOf } from "../hooks/raw-git";
 import type { ShellDialect } from "../hooks/shell-words";
 import { repoHeavyCommands } from "../check-config";
 import { gitTop, wrapAllowed, type RuleRead } from "./heavy-rules";
@@ -553,11 +553,9 @@ export type PlanOptions = HeavyOptions & {
   bypass?: boolean;
 };
 
-const quoteWord = (word: string): string =>
-  /^[\w@%+=:,./-]+$/u.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`;
-
-const leaseCommand = (words: readonly string[]) =>
-  `workit check --heavy -- ${words.map(quoteWord).join(" ")}`;
+// The words as the agent wrote them: a `$VAR` it left expandable stays so; a literal stays one.
+const leaseCommand = (words: readonly string[], word: (text: string) => string) =>
+  `workit check --heavy -- ${words.map(word).join(" ")}`;
 
 /**
  * What the shell hook does with `command` (ruling mvid5onk), after every
@@ -607,7 +605,8 @@ export function heavyPlan(command: string, options: PlanOptions): HeavyPlan {
       ? { kind: "rewrite", command: rewrite, reason: single.reason }
       : { kind: "none" };
   }
-  const parts = heavy.map((match) => leaseCommand(match.line));
+  const word = wordsOf(command, dialect);
+  const parts = heavy.map((match) => leaseCommand(match.line, word));
   return {
     kind: "split",
     reason: `heavy_command: \`${command.trim()}\` chains heavy work (${heavy.map((match) => match.reason).join("; ")}) with other commands, and a chain cannot run under the machine-wide heavy-check lease. Run the heavy part alone, now: \`${parts[0]}\`; then run the other parts as their own commands${parts.length > 1 ? ", each heavy one the same way" : ""}.`,
@@ -647,7 +646,7 @@ export function serverPlan(command: string, options: PlanOptions): HeavyPlan {
       ? { kind: "rewrite", command: rewrite, reason: single, server: true }
       : { kind: "none" };
   }
-  const start = `workit run --bg -- ${found.line.map(quoteWord).join(" ")}`;
+  const start = `workit run --bg -- ${found.line.map(wordsOf(command, dialect)).join(" ")}`;
   return {
     kind: "split",
     reason: `dev_server: \`${command.trim()}\` chains a dev server (${found.reason}) with other commands. Start it alone, now: \`${start}\`; then run the other parts as their own commands.`,

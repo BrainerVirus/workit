@@ -14,7 +14,7 @@ import { namesTicket, TICKET_DENY } from "../approvals/store";
 import { youTrackWritesPolicy } from "../autonomy";
 import { youTrackHostAllowed, youTrackHostKey } from "../core/youtrack-ytrack";
 import type { HookDecision } from "./protocol";
-import { commandLines, workitCheckTail } from "./raw-git";
+import { commandLines, expandsIn, shellWord, workitCheckTail } from "./raw-git";
 import { segmentsOf, type ShellDialect } from "./shell-words";
 import { namesYtrack } from "./ytrack-word";
 
@@ -518,12 +518,16 @@ const ytrackArgs = (
   depth: number,
   names: ReadonlyMap<string, string[]>,
   plain: boolean,
+  expands: (text: string) => boolean = () => false,
 ): boolean => {
   const inner = (script: string) =>
     void found.push(...ytrackWrites(script, "posix", depth + 1, plain));
   const tail = workitCheckTail(line);
   if (tail) {
-    inner("script" in tail ? tail.script : tail.argv.map(quote).join(" "));
+    // Read as the shell would run it: a word it expands keeps every expansion, a literal stays one.
+    const live = (text: string) =>
+      expands(text) && /[$`]/.test(text) ? `"${text.replaceAll(/["\\]/g, "\\$&")}"` : quote(text);
+    inner("script" in tail ? tail.script : tail.argv.map(live).join(" "));
     return true;
   }
   // Read one level per call, so nesting past commandLines' own depth is judged or refused.
@@ -562,8 +566,10 @@ const ytrackArgs = (
   const argv = [...(alias ?? []), ...line.slice(at + 1)];
   const write = classify(argv);
   if (write) {
+    // A plain call has no word the shell expands, so its `$` is literal; elsewhere a `$VAR` stays expandable.
+    const word = (text: string) => (plain ? quote(text) : shellWord(text, expands(text)));
     const one = {
-      command: ["ytrack", ...argv].map(quote).join(" "),
+      command: ["ytrack", ...argv].map(word).join(" "),
       ...write,
       ...hostsOf(argv),
       plain,
@@ -717,18 +723,21 @@ const ytrackWrites = (
   let found: YtrackWrite[] = [];
   const lines = plain ? plainLines(command, dialect) : null;
   const none = new Map<string, string[]>();
+  const expands = expandsIn(command, dialect);
   const plainFirst = lines ? ytrackArgs(lines.first, found, depth, none, true) : false;
   const joined = lines && plainFirst ? chained(found, lines.chain, depth) : null;
   if (joined) found = joined;
   if (
     !lines ||
     !plainFirst ||
-    !(joined ? [] : lines.chain).every((line) => ytrackArgs(line, found, depth, none, false)) ||
-    !lines.later.every((line) => ytrackArgs(line, found, depth, none, false))
+    !(joined ? [] : lines.chain).every((line) =>
+      ytrackArgs(line, found, depth, none, false, expands),
+    ) ||
+    !lines.later.every((line) => ytrackArgs(line, found, depth, none, false, expands))
   ) {
     found = [];
     for (const line of commandLines(command, dialect))
-      ytrackArgs(line, found, depth, aliases(command), false);
+      ytrackArgs(line, found, depth, aliases(command), false, expands);
     found = found.map(hinted);
   }
   READ.set(key, found);
@@ -759,6 +768,7 @@ const reachesOnly = (allowed: readonly string[], write: YtrackWrite): boolean =>
 const scopedGate = (
   allowed: readonly string[],
   command: string,
+  dialect: ShellDialect,
   writes: readonly YtrackWrite[],
 ): HookDecision | null => {
   const scope = `youtrack.autoHosts (${allowed.join(", ")})`;
@@ -782,8 +792,12 @@ const scopedGate = (
       : !write.hosts.length
         ? "it names no --host"
         : "it is not a plain command of its own";
-  const bare = unnamed.find((write) => write.bare)?.bare;
-  const retry = bare ? ["ytrack", "--host", first, ...bare].map(quote).join(" ") : null;
+  const hostless = unnamed.find((each) => each.bare);
+  const expands = expandsIn(command, dialect);
+  const word = (text: string) => (hostless?.plain ? quote(text) : shellWord(text, expands(text)));
+  const retry = hostless?.bare
+    ? ["ytrack", "--host", first, ...hostless.bare].map(word).join(" ")
+    : null;
   return {
     kind: "deny",
     reason: `${scope} posts to YouTrack unasked only from a plain ytrack call that names an allowed host with --host: ${unnamed.map((write) => `\`${write.command}\` (${why(write)})`).join(", ")}. Name the host, as its own plain call.${retry ? `\nRetry as: ${retry}` : ""}`,
@@ -831,7 +845,7 @@ export const ytrackGate = (
   if (policy.mode === "auto") {
     const hosts = policy.hosts;
     if (hosts === null) return null;
-    const scoped = scopedGate(hosts, command, writes);
+    const scoped = scopedGate(hosts, command, dialect, writes);
     if (scoped) return scoped;
     // Writes to another host fall to the ask path below.
     writes = writes.filter((write) => !reachesOnly(hosts, write));

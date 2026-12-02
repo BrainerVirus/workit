@@ -193,7 +193,48 @@ Code, Codex and Cursor through `handleHook`, OpenCode through
 gate bypasses only inside a Workit workspace, nudges routine raw mutations
 (commit, push, PR create; never a read-only `gh pr view` or `git status`), and
 records raw commits for the session (post-tool event; Cursor, which has none
-registered, settles a pending marker on the next shell command). Keep the
+registered, settles a pending marker on the next shell command). A raw
+`gh pr ready|merge|edit` or `glab mr merge|update` on the checkout's own
+repository is denied with the `workit pr …` call that does the same as
+`Retry as:` (`prRetry`: only a faithful mapping, so a flag workit lacks or
+another `-R` repository keeps the earlier decision; `gh pr merge` stays denied
+either way). A chain or loop around it names the call to run on its own and
+gives no `Retry as:`. A retry word keeps a `$NAME`/`${NAME}` expandable only
+when the agent wrote it unquoted or double-quoted (`wordsOf`); anything else,
+`$(…)` included, prints single-quoted, so a retry never runs what the original
+did not (the heavy gate's lease line and the ytrack guard's rerun too). A
+`gh api`/`glab api` call that writes a ref (`repos/O/R/` or `repositories/<id>/`
+`git/refs` and `contents`, GraphQL `createRef` or GitLab `createBranch`,
+`commitCreate`, `tagCreate`, `repository/branches|tags|files`, a commit,
+cherry-pick or revert onto a branch) is denied like a raw push of it, naming
+`workit git push` or `workit release tag`, and needs the push or release grant
+elsewhere: both, unless the path, one literal `ref=` field or `createRef`'s own
+`name:` string names the ref. `deleteRef`/`updateRef(s)` take a ref id, so no
+text names what they write: they always need both (a `refs/…` in a comment,
+another field or another alias never narrows a call). Branch protection, tag
+protection, rulesets, deployment branch policies, GitLab push rules and
+default-branch writes (REST, also as a `?default_branch=` query parameter, and
+GraphQL) are denied too and need the push grant elsewhere;
+`pulls/<n>/update-branch` runs. The route is read without its `?query` or
+`#fragment`, whose parameters count as fields. A body on stdin (`--input -`
+from a here-string, heredoc or literal pipe) is parsed as JSON, escapes
+decoded; one that does not parse is unread. Host limit, all five hosts: the
+hook cannot read a body from a file (`--input q.json`, `-F query=@q`), from
+stdin it does not see, or a GraphQL `query` the shell expands (`"$Q"`,
+`"$(cat q)"`; a stdin body's quoting is unknown, so a `$` there counts). Such a
+REST ref write needs both grants; such a GraphQL call may hold any mutation,
+so it is denied in a workspace (write the document inline or ask the user)
+and needs the push, release and merge grants elsewhere, unless the document
+provably reads (it opens with an anonymous `{` or `query (`/`query {`, so
+nothing expanded can add a second operation). These decisions read the command as written: a guard
+against a careless raw call, not a sandbox. (L) all five hosts, a command built to mislead the reader gets
+no decision: stdin the hook read that a later `< file`, fd or group redirect replaces (`echo '{…}' | gh api
+graphql -F query=@- < m.graphql`); a `printf` format with conversions (`merge%sPullRequest`); an
+outer-shell expansion inside a nested script's single quotes (`bash -c "gh api graphql -f query='$Q'"`); a
+whole field or argument from an expansion (`-f "$X"`, `$FLAGS`, `"$@"`) beside a readable document; and a
+tool the shell names indirectly or another client (`$(echo gh) api …`, a script file, `curl` with `gh auth
+token`). Raw `git push` has the same limit. Judging the argv and stdin that run is #1035. All five hosts run these
+decisions (`test/workit-core/raw-gh.test.ts`). Keep the
 classification string-only: hook latency is guarded by the bundle size test
 and the Codex entry-size test in `test/workit-core/hooks/bundle.test.ts`.
 `src/hooks/steering.ts` (`agentSteering`/`roleSteering`) is the one source
@@ -376,7 +417,7 @@ use yet), L = host limit (the host has no mechanism for it).
 | Skill prompt nudge | N `UserPromptSubmit` | N session context | N `UserPromptSubmit` | L: no per-prompt context hook | N `before_agent_start` |
 | Delivery (ship) nudge, skill-load recording | N | N | N (`SKILL.md` reads) | N (`SKILL.md` reads) | N |
 | Branch policy / raw git deny + nudge | N `PreToolUse` | P: deny via permission effect; L: the nudge rides the result | N `PreToolUse` | P: deny works; nudge via `agent_message` (unverified); X: `postToolUse` context | P: `tool_call` blocks; L: the nudge rides `tool_result` |
-| Raw delivery grant deny (#589: raw `git push`, tag push, `gh\|glab` PR/MR create/edit, release, merge against the target's grant; `hooks/raw-git.ts` `grantRefusal`) | N `PreToolUse` | N permission `evaluate` | N `PreToolUse` | N `beforeShellExecution` (deny) | N `tool_call` |
+| Raw delivery grant deny (#589: raw `git push`, tag push, `gh\|glab` PR/MR create/edit, release, merge, and `gh\|glab api` ref writes (#1027) against the target's grant; `hooks/raw-git.ts` `grantRefusal`) | N `PreToolUse` | N permission `evaluate` | N `PreToolUse` | N `beforeShellExecution` (deny) | N `tool_call` |
 | Before-write gate | N `Edit`/`Write`/`MultiEdit`/`NotebookEdit` and shell writes | N permission `evaluate` | N `PreToolUse` on `apply_patch` (files from the patch) and shell writes | P `preToolUse` (a write with no readable path is gated as code) | N `tool_call` |
 | Live-session guard (#274) | N `PreToolUse` (edits and shell); owner pid = the hook's parent process | N permission `evaluate` (edits and shell); owner pid = the server process, which runs every child session | N `PreToolUse` (`apply_patch` and shell); X: a per-command `workdir`, if the payload carries one, is not read | P `preToolUse` + `beforeShellExecution`; L: a subagent's tool events carry no parent conversation, so it is matched by the Cursor process | N `tool_call` (edits and bash); a worker's `WORKIT_SESSION_ID` names its lead |
 | Issued-registry guard (#292): agent writes under `<state>/issued*` and `<state>/approvals/` (host-approval requests and grants) | N `PreToolUse` on edit tools and shell writes (also under `workit check -- bash -c`) | N permission `evaluate` (edits and shell) | N `PreToolUse` on `apply_patch` and shell; L: `write_stdin` and specialized shell paths are not interceptable | P `preToolUse` + `beforeShellExecution`; a write with no readable path is not matched | N `tool_call` (edits and bash) | 
