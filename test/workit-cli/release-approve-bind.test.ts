@@ -164,7 +164,7 @@ test("Given a ticket minted for checkout A, When the CLI runs it in checkout B w
   // Same words, same session, same draft bytes: only the checkout differs.
   expect(inB.out.error).toContain("changed after the host showed it");
   expect(inB.out.unblock).toContain("as its own plain call");
-  expect(inB.out.unblock).toEndWith(`: workit release --cwd ${b} notes approve 1.0.0`);
+  expect(inB.out.unblock).toEndWith(`: workit release notes approve --cwd ${b} 1.0.0`);
   expect(await approvedIn(b)).toBe(false);
   const inA = await cli(["release", "--cwd", a, "notes", "approve", "1.0.0"], ticket);
   expect(inA.code, JSON.stringify(inA.out)).toBe(0);
