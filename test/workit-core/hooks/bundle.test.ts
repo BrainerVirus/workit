@@ -227,7 +227,11 @@ const HOOK_ENTRIES = [
 // together take core run to 613,239 B. The ceiling is core run plus 2 KiB.
 // Rebased onto main after the release-notes gate (#1030) landed (2026-12-02, Bun 1.4.5): core run
 // 615,194 B. The ceiling is core run plus 2 KiB.
-const BUDGET = 617_242;
+// auto-mode-cwd (#1013, 2026-12-02, Bun 1.4.5, on f66b93bc): a denied inline call's one plain
+// unblock (InlineCall `first`, sub-verb before --cwd, no cd chain) takes core run from 615,194 B to
+// 615,677 B (+483 B; Claude Code 609,085 B, Codex 593,651 B, Cursor 593,102 B). The ceiling is
+// core run plus 2 KiB.
+const BUDGET = 617_725;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");

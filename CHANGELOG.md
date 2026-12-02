@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- on Claude Code in auto mode, a granted Workit write is no longer handed to the user's terminal: `workit setup` and upgrade refresh the auto-mode line to also cover the granted verbs run with `--cwd <dir>` on another checkout a Workit workspace covers (the CLI applies that workspace's grants) and `workit ledger verdict` (the author's `--self` and a hook-issued verifier's or reviewer's; `ledger void` stays the user's); the session rules and the ship skill on every host say to retry a classifier-denied granted verb once as one plain verb-first call and then ask in chat, never to hand it to a terminal; and a denied wrapped `workit youtrack` write or `release notes approve` names one plain call, sub-verb before `--cwd`, never a `cd … &&` chain (#1013).
+
 ## [2.29.3] - 2026-12-02
 
 ### Fixed
