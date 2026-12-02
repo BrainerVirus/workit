@@ -6,7 +6,14 @@
 // filter may sit anywhere later in the pipeline (`| tee log | tail`), the call
 // inside a group (`(workit ci wait) | tail`); `set -o pipefail` first keeps
 // the exit code, so it is left alone.
-import { cwdFreeAssignment, readsCwd, writtenWord, writtenWords } from "./cwd-normalize";
+import {
+  cwdFreeAssignment,
+  cwdFreeTail,
+  cwdIndependent,
+  namesSet,
+  writtenWord,
+  writtenWords,
+} from "./cwd-normalize";
 import { identityEnvChange } from "./identity-env";
 import type { HookDecision } from "./protocol";
 import { segmentsOf, type Segment, type ShellDialect } from "./shell-words";
@@ -69,25 +76,32 @@ const setsPipefail = (words: readonly string[]): boolean =>
   words[0] === "set" &&
   words.some((word, at) => word === "pipefail" && /^-[a-z]*o$/u.test(words[at - 1] ?? ""));
 
-/** The `cd <dir>` segment right before the call: null for none, undefined for one it cannot carry. */
-type Found = Call & { cd: Segment | null | undefined };
+/**
+ * `cd`: the `cd <dir>` segment right before the call (null for none, undefined
+ * for one it cannot carry); `set`: the names earlier steps set.
+ */
+type Found = Call & { cd: Segment | null | undefined; set: ReadonlySet<string> };
+
+/** What the retry is: the command, or null with the variable an earlier step sets that the call reads. */
+type Retry = { retry: string | null; dropped: string[]; reads?: string };
 
 const range = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => from + i);
 
-/** Whether a `--cwd` value, as written, names the same directory from anywhere. */
+/** Whether a `--cwd` value, as written, names the same directory from anywhere (never `~+`/`~-`). */
 const absoluteCwd = (text: string, value: string) =>
-  !readsCwd(text) &&
-  (/^(?:\/|[A-Za-z]:[\\/])/u.test(value) ? !/^["']?\$/u.test(text) : text.startsWith("~"));
+  cwdIndependent(text) && (/^(?:\/|[A-Za-z]:[\\/])/u.test(value) || /^~(?:\/|$)/u.test(text));
 
 /**
  * The retry, built from the command as written (#1020): the call alone, its
  * leading assignments and words copied as typed (an identity assignment left
  * out), verb first. A `cd <dir>` before it becomes `--cwd <dir>`, the dir as
- * written, when nothing in the call reads the cwd; else the `cd <dir> &&`
- * stays. Null when a word cannot be carried.
+ * written, only when every word and assignment plainly means the same from
+ * any directory (cwdIndependent, no relative path after `--`); anything
+ * uncertain keeps the `cd <dir> &&` as written. Null when a word cannot be
+ * carried.
  */
-const retryOf = (command: string, found: Found): { retry: string | null; dropped: string[] } => {
-  const { segment, first, at, cd } = found;
+const retryOf = (command: string, found: Found): Retry => {
+  const { segment, first, at, cd, set } = found;
   const { words } = segment;
   const dropped: string[] = [];
   const env = range(first, at).filter((index) => {
@@ -99,6 +113,11 @@ const retryOf = (command: string, found: Found): { retry: string | null; dropped
   const envText = writtenWords(command, segment, env);
   const callText = writtenWords(command, segment, range(at + 1, words.length));
   if (!envText || !callText || cd === undefined) return { retry: null, dropped };
+  // A variable an earlier step sets (`X=v; workit … $X`) is unset in a call of its own.
+  const reads = [...envText, ...callText]
+    .flatMap((text) => [...text.matchAll(/\$\{?(\w+)/gu)].map((match) => match[1] ?? ""))
+    .find((name) => set.has(name));
+  if (reads) return { retry: null, dropped, reads };
   const call = words.slice(at + 1);
   const verbAt = call[0]?.startsWith("-") ? 0 : 1;
   const plain = (body: string[]) => [...envText, "workit", ...body].join(" ");
@@ -114,7 +133,10 @@ const retryOf = (command: string, found: Found): { retry: string | null; dropped
   const moves =
     !(cd.words[1] ?? "").startsWith("-") &&
     env.every((index, n) => cwdFreeAssignment(envText[n] ?? "", words[index])) &&
-    !callText.some(readsCwd) &&
+    callText.every((text) => cwdIndependent(text)) &&
+    // The tail after `--`, as written (a brace word is one text), names no relative path.
+    (!call.includes("--") ||
+      (callText.includes("--") && cwdFreeTail(callText.slice(callText.indexOf("--") + 1)))) &&
     cwds.every((index) => {
       const text = writtenWord(command, segment, index) ?? "";
       return absoluteCwd(text.replace(/^--cwd=/u, ""), words[index].replace(/^--cwd=/u, ""));
@@ -141,6 +163,7 @@ export function exitPipeGate(
   let carry: Found | null = null;
   let pipefail = false;
   let cd: Segment | null | undefined = null;
+  const seen: Segment[] = [];
   // `cd x || workit …` runs the call only where the cd failed: no cd to carry.
   const chained = !command.includes("||");
   for (const segment of segmentsOf(command, dialect, { spans: true })) {
@@ -170,16 +193,20 @@ export function exitPipeGate(
     if (setsPipefail(words)) pipefail = true;
     const filter = base(words[0]);
     if (carry && !pipefail && (filter === "tail" || filter === "head")) {
-      const { retry, dropped } = retryOf(command, carry);
+      const { retry, dropped, reads } = retryOf(command, carry);
       const verb = verbPath(carry.segment.words.slice(carry.at + 1)).join(" ");
+      const why = reads
+        ? `Why: an earlier step sets $${reads}, which the call reads: run the same command without the \`| ${filter}\`, that step kept.`
+        : `Why: run the same call without the \`| ${filter}\`, its words as you wrote them.`;
       return {
         kind: "deny",
-        reason: `workit exit-pipe: piping \`workit ${verb}\` into ${filter} hides its exit code.\n${retry ? `Retry as: ${retry}` : `Why: run the same call without the \`| ${filter}\`, its words as you wrote them.`}${identityWhy(dropped)}`,
+        reason: `workit exit-pipe: piping \`workit ${verb}\` into ${filter} hides its exit code.\n${retry ? `Retry as: ${retry}` : why}${identityWhy(dropped)}`,
         unblock: retry,
       };
     }
     const call = exitCall(segment, segment.words.length - words.length);
-    const found = call ? { ...call, cd } : null;
+    const found = call ? { ...call, cd, set: namesSet(seen) } : null;
+    seen.push(segment);
     if (found && groups.length) groups[groups.length - 1] = found;
     // The output flows on through `tee`, `grep` and the like.
     carry = segment.pipe ? (found ?? carry) : null;

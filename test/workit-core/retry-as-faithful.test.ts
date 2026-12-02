@@ -145,7 +145,7 @@ const STUB = [
   "  done",
   '  ( if [[ -n $d ]]; then cd "$d" || exit 9; fi',
   "    printf 'pwd=%s\\n' \"$PWD\"; printf '[%s]' \"${a[@]}\"; printf '\\n'",
-  '    for v in A B PATH JAVA_HOME CFG GIT_SHA; do printf \'%s=%s\\n\' "$v" "${!v-unset}"; done )',
+  '    for v in A B V PATH JAVA_HOME CFG GIT_SHA; do printf \'%s=%s\\n\' "$v" "${!v-unset}"; done )',
   "}",
   "X=xx; SUFFIX=sfx; B=bb; W=r; unset lit",
 ].join("\n");
@@ -255,11 +255,16 @@ test("Given a cd before the call, When exit-pipe names the retry, Then the cd be
   for (const [command, retry] of [
     ["cd r && workit check test | tail", "workit check --cwd r test"],
     [
-      "cd r && PATH=/bun:$PATH workit check test | tail",
-      "PATH=/bun:$PATH workit check --cwd r test",
+      "cd r && PATH=/bun:~/.bun/bin workit check test | tail",
+      "PATH=/bun:~/.bun/bin workit check --cwd r test",
     ],
     ["cd r && CI=1 workit ci wait | tail", "CI=1 workit ci --cwd r wait"],
-    // A substitution, $PWD, a glob, a relative assignment or --cwd reads the cwd: the cd stays.
+    // Any `$` (a relative PATH entry is looked up from the cwd), a substitution, a glob,
+    // a relative assignment or --cwd may read the cwd: the cd stays.
+    [
+      "cd r && PATH=/bun:$PATH workit check test | tail",
+      "cd r && PATH=/bun:$PATH workit check test",
+    ],
     [
       "cd r && GIT_SHA=$(cat VERSION) workit check build | tail",
       "cd r && GIT_SHA=$(cat VERSION) workit check build",
@@ -293,6 +298,75 @@ test("Given a cd before the call, When exit-pipe names the retry, Then the cd be
     expect(denied?.kind, command).toBe("deny");
     expect(denied?.kind === "deny" ? denied.unblock : "x", command).toBeNull();
   }
+});
+
+test("Given a cd and a word not plainly the same from any directory, When exit-pipe names the retry, Then the cd stays as written and the retry runs the same", () => {
+  for (const [command, retry] of [
+    // Process substitution, `~+`/`~-` (the cwd and the previous one) and any `$` keep the cd.
+    [
+      "cd r && workit check --name t -- diff <(cat VERSION) | tail",
+      "cd r && workit check --name t -- diff <(cat VERSION)",
+    ],
+    [
+      "cd r && workit check --name t -- rm -rf ~+/dist | tail",
+      "cd r && workit check --name t -- rm -rf ~+/dist",
+    ],
+    ["cd r && V=~+/x workit check build | tail", "cd r && V=~+/x workit check build"],
+    [
+      "cd r && workit check --name ~+/docs build | tail",
+      "cd r && workit check --name ~+/docs build",
+    ],
+    ["cd r && PATH=$PATH:~+ workit check build | tail", "cd r && PATH=$PATH:~+ workit check build"],
+    ["cd r && A=~- workit check build | tail", "cd r && A=~- workit check build"],
+    ["cd r && workit check --cwd ~+ build | tail", "cd r && workit check --cwd ~+ build"],
+    // A relative path in the command after `--` keeps the cd; a command on PATH with flags moves it.
+    [
+      "cd r && workit check --name t -- cat VERSION | tail",
+      "cd r && workit check --name t -- cat VERSION",
+    ],
+    [
+      "cd r && workit check --name t -- ./run.sh | tail",
+      "cd r && workit check --name t -- ./run.sh",
+    ],
+    ["cd r && workit check --name t -- ls -la | tail", "workit check --cwd r --name t -- ls -la"],
+    // `~` alone or `~/…` is the home directory from anywhere.
+    ["cd r && workit check --cwd ~ build | tail", "workit check --cwd ~ build"],
+  ] as const) {
+    const got = retryOf(command);
+    expect(got, command).toBe(retry);
+    sameRun(command, got);
+  }
+});
+
+test("Given a variable an earlier step sets, When exit-pipe denies the call, Then it names no retry that would run without it", () => {
+  const denied = exitPipeGate("X=changed; workit check --name $X -- true | tail");
+  expect(denied?.kind).toBe("deny");
+  expect(denied?.kind === "deny" ? denied.unblock : "x").toBeNull();
+  expect(denied?.kind === "deny" ? denied.reason : "").toContain(
+    "an earlier step sets $X, which the call reads",
+  );
+});
+
+test("Given a cd-wrapped YouTrack write with a word not plainly the same from any directory, When it is denied, Then the fix keeps the cd as written, or resolves a relative --cwd only when nothing else reads the cwd", () => {
+  for (const command of [
+    "cd r && workit youtrack note X-1 --cwd docs --file *.md",
+    "cd r && workit youtrack note X-1 --file <(cat VERSION)",
+    "cd r && workit youtrack note X-1 --file ~+/in-r.md",
+    "cd r && workit youtrack note X-1 --cwd ~+ --file in-r.md",
+  ]) {
+    const fix = fixOf(command)?.fix;
+    expect(fix, command).toBe(command);
+    expect(inlineCallDeny(fix ?? ""), command).toContain(
+      "Spell out each word the shell would expand",
+    );
+    sameRun(command, fix);
+  }
+  expect(fixOf("cd r && workit youtrack note X-1 --cwd docs --file x.md")?.fix).toBe(
+    "workit youtrack --cwd r/docs note X-1 --file x.md",
+  );
+  // A `~+` word without a cd still asks the agent to spell it out.
+  const tilde = fixOf("workit youtrack note X-1 --file ~+/in-r.md | tee log")?.fix ?? "";
+  expect(inlineCallDeny(tilde)).toContain("Spell out each word the shell would expand");
 });
 
 test("Given a cd-wrapped YouTrack write with a relative or ~ file, When it is denied, Then the plain call carries the cd dir as --cwd and its words as written", () => {

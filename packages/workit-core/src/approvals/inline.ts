@@ -14,7 +14,7 @@
 // the CLI takes `--cwd` out wherever it stands before `--`, and the last one is where it runs.
 import path from "node:path";
 import { youTrackWritesMode } from "../autonomy";
-import { readsCwd, writtenWord } from "../hooks/cwd-normalize";
+import { cwdIndependent, namesSet, writtenWord, writtenWords } from "../hooks/cwd-normalize";
 import { segmentsOf, type Segment, type ShellDialect } from "../hooks/shell-words";
 import { isWorkitWord, verbIndex } from "./call";
 import { isReleaseNotesApprove, releaseNotesAskAt } from "./release-notes-ask";
@@ -61,21 +61,6 @@ const asked = (words: readonly string[]): boolean =>
 const quote = (word: string, dialect: ShellDialect): string => {
   if (/^[\w@%+=:,./-]+$/u.test(word)) return word;
   return `'${word.replaceAll("'", dialect === "powershell" ? "''" : `'\\''`)}'`;
-};
-
-/** The names segments set for later ones: `NAME=…` alone, or after export/declare/local/readonly. */
-const namesSet = (segments: readonly Segment[]): Set<string> => {
-  const names = new Set<string>();
-  for (const { words } of segments) {
-    const at = /^(?:export|declare|typeset|local|readonly)$/u.test(words[0] ?? "") ? 1 : 0;
-    const assigns = words.slice(at).filter((word) => /^[A-Za-z_]\w*=/u.test(word));
-    // `A=1 cmd` sets A for cmd alone; only a segment of assignments sets it for later ones.
-    if (at === 1 || assigns.length === words.length)
-      for (const word of assigns) names.add(word.slice(0, word.indexOf("=")));
-    if (words[0] === "read" || words[0] === "mapfile")
-      for (const word of words.slice(1)) if (/^[A-Za-z_]\w*$/u.test(word)) names.add(word);
-  }
-  return names;
 };
 
 /**
@@ -354,10 +339,20 @@ export const inlineCallIn = (
       );
     }
     const [head = "", ...rest] = texts as string[];
-    // A word that reads the cwd (`$(…)`, `$PWD`, a glob) after a cd keeps the cd as written.
-    if (cd && cd !== DIR && verb.cwd === null && rest.some(readsCwd)) {
+    // After a literal cd, a word not plainly the same from any directory (`$…`, a glob,
+    // `<(…)`, `~+`), its `--cwd` included, keeps the cd and the call's words as written.
+    const cwdTexts = cwds.map((index) => writtenWord(command, segment, index));
+    const uncertain =
+      !rest.every((text) => cwdIndependent(text)) ||
+      cwdTexts.some((text) => text === null || !cwdIndependent(text.replace(/^--cwd=/u, "")));
+    if (cd && cd !== DIR && uncertain) {
       const dir = before[0] ? writtenWord(command, before[0], 1) : null;
-      if (dir !== null) return done(`cd ${dir} && workit ${texts.join(" ")}`);
+      const all = writtenWords(
+        command,
+        segment,
+        Array.from({ length: words.length - start - 1 }, (_, n) => start + 1 + n),
+      );
+      if (dir !== null && all) return done(`cd ${dir} && workit ${all.join(" ")}`);
     }
     // An earlier cd the fix cannot carry (`cd r && make; workit …`) leaves the directory to the agent.
     const cdLost =
@@ -399,7 +394,11 @@ export const inlineCallDeny = (fix: string, file?: string): string => {
     ? `An earlier step in this command writes ${showable(file) && !file.includes("\n") ? `\`${file}\`` : "the file the call reads"}; run that step as its own call first, then run ${run}`
     : `Run ${run}`;
   const segments = segmentsOf(fix.replace(/<[^>\n]*>/gu, "x"));
-  const expands = segments.length > 1 || segments.some((segment) => segment.expands?.length);
+  // A bare `~+`, `~-` or `~user` word expands too, though the tokenizer keeps it.
+  const expands =
+    segments.length > 1 ||
+    segments.some((segment) => segment.expands?.length) ||
+    /(?:^|\s)~[^/\s]/u.test(fix);
   return expands
     ? `${first} Spell out each word the shell would expand ($…, a glob, a cd): the host asks only on a call its text fixes.`
     : first;
