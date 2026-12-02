@@ -210,6 +210,9 @@ const scriptCheck = (pm: ReturnType<typeof packageManager>, name: string): Named
 
 const CHECK_NAME = /^[a-z0-9][a-z0-9:._-]{0,63}$/u;
 
+/** Whether `name` is a valid check name: safe to put in a suggested `workit check` command. */
+export const isCheckName = (name: string): boolean => CHECK_NAME.test(name);
+
 /** Built-in ecosystem defaults detected at `root` (see the header). */
 function detectedChecks(root: string): NamedCheck[] {
   const read = (file: string): string | null => {

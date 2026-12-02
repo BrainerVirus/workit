@@ -64,6 +64,7 @@ import path from "node:path";
 import { resolveStateDir } from "./core/logger";
 import { hostAwareLockTimeout } from "./core/store-lock";
 import { verdictDrift, type CarryRule, type Drift } from "./core/policy/carry";
+import { isCheckName } from "./check-config";
 import { defaultBase } from "./git/default-base";
 import { gitDirs, originUrl, withinCall } from "./git/facts";
 import { readBranchCommit } from "./git/refs-read";
@@ -76,6 +77,7 @@ import {
   patchId,
   patchIdOfDiff,
   sameOwnChange,
+  trackedChangedPaths,
   worktreeTree,
 } from "./git/rev";
 import { hostSessionFromEnv, issuedBinding, STAMPING_HOSTS } from "./host-session";
@@ -2549,12 +2551,6 @@ export function liftStop(
   return { ok: true, value: cleared };
 }
 
-/** Tracked files changed or staged in `cwd`'s worktree; null when git cannot say. */
-function trackedDirty(cwd: string): boolean | null {
-  const status = gitRun(cwd, ["status", "--porcelain", "--untracked-files=no"]);
-  return status.ok ? status.stdout.trim().length > 0 : null;
-}
-
 const MAX_UNTRACKED_LISTED = 20;
 
 /** Untracked, non-ignored files in `cwd`'s worktree: they never change the head a verdict judges. */
@@ -2564,24 +2560,27 @@ function untrackedFiles(cwd: string): string[] {
 }
 
 /**
- * Is `branch` checked out, with uncommitted changes, in another worktree of
- * this repository? (`codeKey` sees only the cwd's own worktree.)
+ * Tracked files with uncommitted changes in the checkout that holds `branch`:
+ * `cwd` itself when it has the branch checked out (`checkedOut`) or
+ * sits exactly on its head (a verifier's detached worktree judges what it
+ * holds), else the worktree that has the branch checked out, if any. Null
+ * when git cannot say.
  */
-function dirtyElsewhere(cwd: string, branch: string, head: string): boolean {
-  // A checkout of exactly the branch head (a verifier's detached worktree)
-  // judges what it holds: clean judges that head, whatever state another
-  // checkout of the branch is in; dirty (or unreadable) does not.
-  if (headSha(cwd) === head) return trackedDirty(cwd) !== false;
+function trackedDirtOf(
+  cwd: string,
+  branch: string,
+  head: string,
+  checkedOut: boolean,
+): string[] | null {
+  if (checkedOut || headSha(cwd) === head) return trackedChangedPaths(cwd);
   const list = git(cwd, ["worktree", "list", "--porcelain"]);
   let worktree: string | null = null;
   for (const line of (list ?? "").split("\n")) {
     if (line.startsWith("worktree ")) worktree = line.slice("worktree ".length);
-    else if (line === `branch refs/heads/${branch}` && worktree) {
-      const status = gitRun(worktree, ["status", "--porcelain", "--untracked-files=no"]);
-      return status.ok && status.stdout.trim().length > 0;
-    }
+    else if (line === `branch refs/heads/${branch}` && worktree)
+      return trackedChangedPaths(worktree) ?? [];
   }
-  return false;
+  return [];
 }
 
 const MAX_SIBLINGS = 200;
@@ -2762,7 +2761,8 @@ function sessionOwnsRun(session: string, row: ReadRow, stampBound: boolean): boo
  * head (or dirty) and no clean run of that name by the session is on `head`
  * (a run of a configured check is cleared only by a configured run). Names
  * in `ciCovered` are skipped: CI on the head covered them. A run its caller
- * stopped (`interrupted`) is no evidence either way.
+ * stopped (`interrupted`) is no evidence either way. A run on a dirty
+ * worktree is never evidence for the head, whatever its dirt (#1007).
  */
 function evidenceOffHead(
   rows: readonly ReadRow[],
@@ -2818,10 +2818,11 @@ function evidenceOffHead(
 
 /**
  * The first of `runs` whose head the verdict cannot carry to `to`: a run on a
- * dirty worktree, or a code change landed since it (core/policy/carry.ts, the
- * rules `pr status` reads as "carried"). A docs, changelog or bookkeeping
- * follow-up, tests only under a `unit` verdict, or a rebase with the patch
- * unchanged carries. A run keyed to another base is compared on the verdict's.
+ * dirty worktree, or a code change landed since it (core/policy/carry.ts,
+ * the rules `pr status` reads as "carried"). A docs, changelog or
+ * bookkeeping follow-up, tests only under a `unit` verdict, or a rebase with
+ * the patch unchanged carries. A run keyed to another base is compared on
+ * the verdict's.
  */
 function uncarriedRun(
   cwd: string,
@@ -2847,10 +2848,71 @@ function uncarriedRun(
   return null;
 }
 
+/** `text` as one shell word: bare when it holds only safe characters, else single-quoted. */
+const shellQuote = (text: string): string =>
+  /^[\w./:@%+=,-]+$/u.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`;
+
+/** A tracked path as one safe token: JSON-quoted when it holds a control, format or separator character, a comma or parenthesis. */
+const showPath = (file: string): string =>
+  /[\p{Cc}\p{Cf}\p{Zl}\p{Zp},()]/u.test(file) ? JSON.stringify(file) : file;
+
+const listPaths = (files: readonly string[]): string =>
+  `${files.slice(0, 8).map(showPath).join(", ")}${files.length > 8 ? ` and ${files.length - 8} more` : ""}`;
+
 /**
- * Record an agent-asserted verdict on a branch's committed head. Refused on a
- * dirty worktree (the head would not be what was judged), when its evidence
- * ran on another head (the branch moved after the checks), and, for an author
+ * The remedy for checks whose only runs on `head` were on uncommitted changes
+ * (#1007): a dirty run is never evidence for the head, so the check reruns on
+ * a clean tree, here or in a clean worktree of the head. `names` must be valid
+ * check names or `<name>`.
+ */
+export const dirtyRunRemedy = (head: string, names: readonly string[]): string =>
+  `a run on uncommitted changes is never evidence for the head: remove, commit or stash the uncommitted and untracked files and rerun ${names
+    .map((name) => `workit check ${name}`)
+    .join("; ")}, or ask the lead for a clean worktree of ${head.slice(0, 12)} and run ${names
+    .map((name) => `workit check --cwd <dir> ${name}`)
+    .join("; ")} there`;
+
+/**
+ * The session's run of `after`'s check on `head`, recorded after it, that a
+ * stamp-bound verdict could not count because no hook stamp named its agent
+ * (#999): a piped `workit check`, or one inside a script or a substitution,
+ * is recorded `agentFrom: "none"` under the lead's session.
+ */
+function unstampedRerun(
+  rows: readonly ReadRow[],
+  input: {
+    after: ReadRow;
+    branch: string;
+    head: string;
+    session: string;
+  },
+): ReadRow | null {
+  const name = str(input.after.name);
+  const colon = input.session.indexOf(":");
+  const lead = colon > 0 ? input.session.slice(0, colon) : input.session;
+  return (
+    rows.findLast(
+      (row) =>
+        row.seq > input.after.seq &&
+        row.type === "check" &&
+        row.observer === "workit_cli" &&
+        row.agentFrom !== "stamp" &&
+        row.result !== "interrupted" &&
+        name !== null &&
+        row.name === name &&
+        row.branch === input.branch &&
+        row.head === input.head &&
+        row.actor.session === lead &&
+        row.dirty !== true,
+    ) ?? null
+  );
+}
+
+/**
+ * Record an agent-asserted verdict on a branch's committed head. Refused on
+ * uncommitted changes to tracked files (the head would not be what was
+ * judged; untracked files are listed on the row), when its evidence ran on
+ * another head (the branch moved after the checks), and, for an author
  * session, unless `--self`. Without a session the verdict is recorded as
  * self: an unknown actor cannot be told apart from the author.
  */
@@ -2909,19 +2971,19 @@ export function recordVerdict(
   if (!ledger.ok) return ledger;
   const key = codeKey(context.cwd, { branch, base: context.base });
   if (!key.head) return err("not_found", `branch "${branch}" has no commit to judge`);
-  // Tracked changes only: an untracked probe file cannot change the head, and
-  // is recorded on the row instead.
-  const dirty =
-    key.dirty === null
-      ? dirtyElsewhere(context.cwd, branch, key.head)
-      : trackedDirty(context.cwd) !== false;
-  if (dirty)
+  // Tracked changes only: an untracked file cannot change the head and is
+  // recorded on the row instead. Any tracked dirt refuses, in the diff or not.
+  const dirt = trackedDirtOf(context.cwd, branch, key.head, key.dirty !== null);
+  if (dirt === null || dirt.length > 0)
     return err(
       "blocked",
-      `dirty_worktree: ${branch} has uncommitted changes to tracked files, so its head is not what was judged`,
+      `dirty_worktree: ${branch} has uncommitted changes to tracked files${dirt?.length ? ` (${listPaths(dirt)})` : ""}, so its head is not what was judged`,
       "commit or stash the changes, re-check, then record the verdict",
     );
   const session = context.actor.session;
+  const stampBound =
+    session !== null &&
+    (STAMPING_HOSTS.has(context.actor.host) || issuedBinding(context.cwd, session) !== null);
   // Only an independent verdict that claims the checks passed is held to
   // their head; failed and blocked always record, and a --self verdict (never
   // accepted) keeps its no-passing-test warning instead.
@@ -2931,10 +2993,7 @@ export function recordVerdict(
           branch,
           head: key.head,
           session,
-          stampBound:
-            session !== null &&
-            (STAMPING_HOSTS.has(context.actor.host) ||
-              issuedBinding(context.cwd, session) !== null),
+          stampBound,
           refs: input.evidenceRefs ?? [],
           ciCovered: new Set(
             (input.checkEvidence ?? [])
@@ -2951,10 +3010,27 @@ export function recordVerdict(
   });
   if (moved) {
     const from = String(moved.row.head).slice(0, 12);
+    const unbound =
+      stampBound && session
+        ? unstampedRerun(ledger.value.rows, {
+            after: moved.row,
+            branch,
+            head: key.head,
+            session,
+          })
+        : null;
+    const name = str(moved.row.name) ?? "check";
+    // A name from the ledger goes into a command only when it is a valid check name.
+    const rerun = isCheckName(name) ? name : "<name>";
+    const dirtyRun = moved.row.dirty === true && moved.row.head === key.head;
     return err(
       "blocked",
-      `head_moved: the check run ${moved.row.id} (${str(moved.row.name) ?? "check"}) ran on ${from}${moved.row.dirty === true ? " (dirty)" : ""}${moved.row.head === key.head ? `, ${branch}'s head,` : `, but ${branch} is now at ${key.head.slice(0, 12)}`} and ${moved.why}; a verdict is keyed to the head, so it would claim ${key.head.slice(0, 12)} was judged`,
-      `judge ${key.head.slice(0, 12)}: run the checks on it (workit check <name> in a clean checkout of it), then record again; to judge ${from}, record on a branch whose head it is`,
+      `head_moved: the check run ${moved.row.id} (${name}) ran on ${from}${moved.row.dirty === true ? " (dirty)" : ""}${moved.row.head === key.head ? `, ${branch}'s head,` : `, but ${branch} is now at ${key.head.slice(0, 12)}`} and ${moved.why}; a verdict is keyed to the head, so it would claim ${key.head.slice(0, 12)} was judged${unbound ? `. Your later run ${unbound.id} of ${name} at ${unbound.at} on ${key.head.slice(0, 12)} was unstamped (agentFrom: ${str(unbound.agentFrom) ?? "none"}): a piped call, or one inside a script or command substitution, is not bound to you, so it does not count` : ""}`,
+      unbound
+        ? `rerun it as a plain call, not piped or wrapped: workit check ${rerun} (from another directory: workit check --cwd ${shellQuote(context.cwd)} ${rerun}); then record again`
+        : dirtyRun
+          ? `${dirtyRunRemedy(key.head, [rerun])}; then record again`
+          : `judge ${key.head.slice(0, 12)}: run the checks on it (workit check <name> in a clean checkout of it), then record again; to judge ${from}, record on a branch whose head it is`,
     );
   }
   const selfReason: SelfReason | null =

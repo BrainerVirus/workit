@@ -81,6 +81,7 @@ import {
   unboundRecovery,
   verdictVoids,
   voidCommand,
+  dirtyRunRemedy,
   type LedgerRead,
   type LedgerResult,
   type ReadRow,
@@ -98,7 +99,14 @@ import {
   setSessionError,
 } from "@workit-dev/core/src/core/verdict-set";
 import { planLeads, readFanout, selectFanout, type FanoutFile } from "@workit-dev/core/src/fanout";
-import { currentBranch, headSha, resolveRef } from "@workit-dev/core/src/git/rev";
+import { isCheckName, loadCheckConfig } from "@workit-dev/core/src/check-config";
+import {
+  currentBranch,
+  diffRaw,
+  headSha,
+  mergeBase,
+  resolveRef,
+} from "@workit-dev/core/src/git/rev";
 import {
   foreignHostSessionRefusal,
   issuedTokenMatches,
@@ -106,6 +114,7 @@ import {
   sessionClaimRefusal,
 } from "@workit-dev/core/src/host-session";
 import {
+  localCheckRows,
   preExistingNote,
   verdictEvidence,
   type CheckEvidenceDoc,
@@ -334,6 +343,23 @@ const passedTestOn = (cwd: string, verdict: VerdictRow): boolean => {
         row.head === verdict.head,
     )
   );
+};
+
+/** Prose by extension, agent-instruction Markdown included: nothing a test check could exercise. */
+const PROSE = /\.(?:md|mdx|markdown|rst|adoc)$/iu;
+
+/**
+ * Whether a --self verdict should have a passing `workit check test` behind
+ * it (#1012): not when the repository configures no `test` check and the
+ * judged change is prose only. An unreadable config or change keeps the ask.
+ */
+const testCheckExpected = (cwd: string, verdict: VerdictRow): boolean => {
+  const config = loadCheckConfig(cwd);
+  if (config.error !== null || config.checks.some((check) => check.name === "test")) return true;
+  const fork =
+    verdict.baseSha && verdict.head ? mergeBase(cwd, verdict.baseSha, verdict.head) : null;
+  const files = fork && verdict.head ? diffRaw(cwd, fork, verdict.head) : null;
+  return !files?.length || !files.every((file) => PROSE.test(file.path));
 };
 
 const verdictLines = (check: CoveredCheck): string[] => {
@@ -737,7 +763,7 @@ export async function run(argv: string[], ioIn: Io): Promise<number> {
         "blocked",
         `check_failing: the configured check "${redCheck.name}" is failing on ${evidence?.head.slice(0, 12)} (${redCheck.via ?? "local"} run)${unknownBase ? `, and no run on the merge base ${unknownBase.slice(0, 12)} tells whether it was red there already` : ""}; a ${rest[0]} verdict cannot be recorded`,
         {
-          unblock: `${unknownBase ? `${baseRunCommand(unknownBase, redCheck.name)}, then record again (red there too is pre-existing and does not refuse); or ` : ""}fix it, then workit check ${redCheck.name} on this head, or record failed/blocked`,
+          unblock: `${unknownBase ? `${baseRunCommand(unknownBase, redCheck.name)}, then record again (red there too is pre-existing and does not refuse); or ` : ""}fix it, then workit check ${rerunName(redCheck.name)} on this head, or record failed/blocked${dirtyRunHint(evidence?.head, evidence?.dirtyRuns.has(redCheck.name) ? [redCheck.name] : [])}`,
         },
       ),
     );
@@ -753,7 +779,10 @@ export async function run(argv: string[], ioIn: Io): Promise<number> {
         "blocked",
         `check_missing: no fresh run on ${evidence?.head.slice(0, 12)} of the configured check${missingChecks.length === 1 ? "" : "s"} ${missingChecks.map((item) => item.name).join(", ")}, and CI on that head is ${ci?.state ?? "unreadable"}; a ${rest[0]} verdict cannot be recorded`,
         {
-          unblock: `${checkCommands(missingChecks.map((item) => item.name))} on this head, or wait for CI: ${ci?.pr ? `workit ci wait --pr ${ci.pr}` : "workit ci wait --pr <n>"}; then record again`,
+          unblock: `${checkCommands(missingChecks.map((item) => item.name))} on this head, or wait for CI: ${ci?.pr ? `workit ci wait --pr ${ci.pr}` : "workit ci wait --pr <n>"}; then record again${dirtyRunHint(
+            evidence?.head,
+            missingChecks.map((item) => item.name).filter((name) => evidence?.dirtyRuns.has(name)),
+          )}`,
         },
       ),
     );
@@ -791,7 +820,12 @@ export async function run(argv: string[], ioIn: Io): Promise<number> {
       },
     ),
   );
-  if (verdict.ok && verdict.value.selfReason === "flag" && !passedTestOn(io.cwd, verdict.value))
+  if (
+    verdict.ok &&
+    verdict.value.selfReason === "flag" &&
+    !passedTestOn(io.cwd, verdict.value) &&
+    testCheckExpected(io.cwd, verdict.value)
+  )
     io.stderr(
       `warning: no passing \`workit check test\` observed on ${(verdict.value.head ?? "this head").slice(0, 12)}; run it before a --self verdict\n`,
     );
@@ -1042,24 +1076,42 @@ async function voidVerdict(io: Io, values: Values, args: string[]): Promise<numb
  * disposable worktree. Raw git: no workit verb makes a detached worktree at a
  * commit (`fanout worktree create` makes a slice branch).
  */
+/** `name` as it goes into a suggested command: a valid check name, else a placeholder. */
+const rerunName = (name: string): string => (isCheckName(name) ? name : "<name>");
+
 const baseRunCommand = (sha: string, name: string): string =>
-  `run it on the merge base: git worktree add --detach <new dir> ${sha.slice(0, 12)}; workit check --cwd <new dir> ${name}; git worktree remove --force <new dir>`;
+  `run it on the merge base: git worktree add --detach <new dir> ${sha.slice(0, 12)}; workit check --cwd <new dir> ${rerunName(name)}; git worktree remove --force <new dir>`;
 
 /** The exact commands that run `names`, one `workit check` each. */
 const checkCommands = (names: readonly string[]): string =>
-  names.map((name) => `workit check ${name}`).join("; ");
+  names.map((name) => `workit check ${rerunName(name)}`).join("; ");
 
-/** The evidence of the target branch's head, or null when its head or the ledger cannot be read. */
+/**
+ * The evidence of the target branch's head, or null when its head or the
+ * ledger cannot be read. Only clean runs count (#1007); `dirtyRuns` names
+ * the checks with a run on uncommitted changes at the head, which only a
+ * rerun on a clean tree turns into evidence.
+ */
 function verdictCheckEvidence(
   cwd: string,
   branch: string | null,
   base: string | null,
-): CheckEvidenceDoc | null {
+): (CheckEvidenceDoc & { dirtyRuns: ReadonlySet<string> }) | null {
   const head = branch === null ? headSha(cwd) : resolveRef(cwd, branch);
   const ledger = readLedger(cwd);
   if (!head || !ledger.ok) return null;
-  return verdictEvidence(cwd, { head, base, rows: ledger.value.rows });
+  const rows = ledger.value.rows;
+  const dirtyRuns = new Set(
+    localCheckRows(rows)
+      .filter((row) => row.head === head && row.dirty)
+      .map((row) => row.name),
+  );
+  return { ...verdictEvidence(cwd, { head, base, rows }), dirtyRuns };
 }
+
+/** The remedy for checks whose only runs on `head` were on uncommitted changes. */
+const dirtyRunHint = (head: string | undefined, names: readonly string[]): string =>
+  head && names.length ? `; ${dirtyRunRemedy(head, names.map(rerunName))}` : "";
 
 type GateReading = {
   accepted: boolean;

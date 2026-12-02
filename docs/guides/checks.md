@@ -353,6 +353,19 @@ From a check's side:
   tests only under a `unit` verdict, a rebase with the patch unchanged) does
   not refuse, and `failed` or `blocked` always record. Run the checks on the
   new head, then record.
+
+  A check run on a dirty worktree (tracked edits or untracked files) is never
+  evidence for the head, whatever the dirt, and never displaces a clean run of
+  the same check on that head. Untracked files do not refuse the verdict
+  itself: they cannot change the head, and are listed on the verdict row
+  (`untracked`). Any uncommitted change to a tracked file refuses it
+  (`dirty_worktree`), whether the file is in the branch's diff or not and
+  whatever `--base` names. A refusal for a dirty run gives the remedy:
+  remove, commit or stash the uncommitted and untracked files and rerun `workit check <name>`,
+  or ask the lead for a clean worktree of the head and run
+  `workit check --cwd <dir> <name>` there. When `head_moved` follows a check run that was not
+  stamped (piped, or run inside a script or substitution), the refusal says so
+  and names the plain rerun: `workit check <name>`, unpiped.
 - **`workit lock status`** shows each holder's time left (`~9m left`, or
   `past its last 14m run`) and, for each waiter in serving order, its own
   check's last run and its estimated wait (`its last run took 8s, estimated

@@ -773,6 +773,27 @@ export function untrackedFiles(cwd: string): string[] {
 }
 
 /**
+ * Tracked files changed or staged in the working tree (repo-relative, no
+ * renames: both sides of a move are listed); null when git cannot say.
+ */
+export function trackedChangedPaths(cwd: string): string[] | null {
+  const run = git(cwd, [
+    "-c",
+    "core.quotePath=false",
+    "status",
+    "--porcelain=v1",
+    "-z",
+    "--untracked-files=no",
+    "--no-renames",
+  ]);
+  if (!run.ok) return null;
+  return run.stdout
+    .split("\0")
+    .filter((entry) => entry.length > 3)
+    .map((entry) => entry.slice(3));
+}
+
+/**
  * Commits `head` lacks from `base` (behind) and has on top of it (ahead), and
  * whether `base` is already an ancestor of `head`. Null when either side
  * does not resolve locally.
