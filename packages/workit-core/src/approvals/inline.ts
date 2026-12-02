@@ -251,11 +251,18 @@ const leadingCd = (before: readonly Segment[], command: string): string | null |
  * would run, never a relative directory that lands elsewhere from the host's
  * shell; DIR when the shell decides it; null for none (the host's cwd).
  */
-const fixDir = (cwd: string | null, literal: boolean, cd: string | null | undefined) => {
+const fixDir = (
+  cwd: string | null,
+  literal: boolean,
+  cd: string | null | undefined,
+  dialect: ShellDialect,
+) => {
   if (cwd === null) return cd ?? null;
   if (!literal) return DIR;
-  if (path.isAbsolute(cwd) || cd === null) return cwd;
-  return cd === undefined || cd === DIR ? DIR : path.join(cd, cwd);
+  // Join as the shell that runs the fix does: a POSIX shell (Git Bash on Windows too) takes `/`.
+  const paths = dialect === "powershell" ? path.win32 : path.posix;
+  if (paths.isAbsolute(cwd) || path.isAbsolute(cwd) || cd === null) return cwd;
+  return cd === undefined || cd === DIR ? DIR : paths.join(cd, cwd);
 };
 
 /** The fix for a release notes approval the host cannot read word for word (odd spacing, an unsafe character). */
@@ -366,7 +373,7 @@ export const inlineCallIn = (
     // An earlier cd the fix cannot carry (`cd r && make; workit …`) leaves the directory to the agent.
     const cdLost =
       cd === undefined && !command.includes("||") && before.some((step) => step.words[0] === "cd");
-    const cwd = cdLost && verb.cwd === null ? DIR : fixDir(verb.cwd, lastLiteral, cd);
+    const cwd = cdLost && verb.cwd === null ? DIR : fixDir(verb.cwd, lastLiteral, cd, dialect);
     const where = cwd === null ? [] : ["--cwd", cwd === DIR ? DIR : quote(cwd, dialect)];
     return done(["workit", head, ...where, ...rest].join(" "));
   }
