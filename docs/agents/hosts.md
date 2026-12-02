@@ -208,11 +208,26 @@ did not (the heavy gate's lease line and the ytrack guard's rerun too). A
 `commitCreate`, `tagCreate`, `repository/branches|tags|files`, a commit,
 cherry-pick or revert onto a branch) is denied like a raw push of it, naming
 `workit git push` or `workit release tag`, and needs the push or release grant
-elsewhere: both, unless one literal `ref=` field or the path names the ref.
-Branch protection, rulesets and default-branch writes (REST and GraphQL) are
-denied too and need the push grant elsewhere; `pulls/<n>/update-branch` runs.
-The endpoint is read without its `?query` or `#fragment`. All five hosts run
-these decisions (`test/workit-core/raw-gh.test.ts`). Keep the
+elsewhere: both, unless the path, one literal `ref=` field or `createRef`'s own
+`name:` string names the ref. `deleteRef`/`updateRef(s)` take a ref id, so no
+text names what they write: they always need both (a `refs/…` in a comment,
+another field or another alias never narrows a call). Branch protection, tag
+protection, rulesets, deployment branch policies, GitLab push rules and
+default-branch writes (REST, also as a `?default_branch=` query parameter, and
+GraphQL) are denied too and need the push grant elsewhere;
+`pulls/<n>/update-branch` runs. The route is read without its `?query` or
+`#fragment`, whose parameters count as fields. A body on stdin (`--input -`
+from a here-string, heredoc or literal pipe) is parsed as JSON, escapes
+decoded; one that does not parse is unread. Host limit, all five hosts: the
+hook cannot read a body from a file (`--input q.json`, `-F query=@q`), from
+stdin it does not see, or a GraphQL `query` the shell expands (`"$Q"`,
+`"$(cat q)"`; a stdin body's quoting is unknown, so a `$` there counts). Such a
+REST ref write needs both grants; such a GraphQL call may hold any mutation,
+so it is denied in a workspace (write the document inline or ask the user)
+and needs the push, release and merge grants elsewhere, unless the document
+provably reads (it opens with an anonymous `{` or `query (`/`query {`, so
+nothing expanded can add a second operation). All five hosts run these
+decisions (`test/workit-core/raw-gh.test.ts`). Keep the
 classification string-only: hook latency is guarded by the bundle size test
 and the Codex entry-size test in `test/workit-core/hooks/bundle.test.ts`.
 `src/hooks/steering.ts` (`agentSteering`/`roleSteering`) is the one source
