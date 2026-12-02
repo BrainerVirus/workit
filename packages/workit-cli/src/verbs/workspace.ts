@@ -21,9 +21,7 @@
 //   the entry's grants, so adding or removing one is the user's, like a
 //   grant: `set` changes it only at an interactive terminal outside an agent,
 //   with a y/N. `add` offers the folder's origin
-//   as the new entry's `remotes` there, and sets none headless. The release
-//   gate keys (#1010: trunkCi if-present, a laxer changelog, any move of
-//   changelogPath or releaseTagPrefix) are the user's the same way.
+//   as the new entry's `remotes` there, and sets none headless.
 // - `rm` (#453) hands the entry's directories to whichever entry or default
 //   resolves there next. Textual overlap is no bound on that (see above), so
 //   every other entry and the defaults count as a possible taker, and an
@@ -139,40 +137,6 @@ const autoWrites = (entry: Record<string, unknown>): boolean => {
 
 /** Keys that decide where an entry's grants apply. */
 const SCOPE_KEYS = new Set(["name", "glob"]);
-/**
- * The keys that set how strictly `workit release tag` gates a release
- * (#1010): trunkCi if-present tags a tip no CI reports on, the tag prefix
- * decides which tags are releases, and the changelog keys decide which
- * section a release needs and where it is read. Lowering one is the user's,
- * at their own terminal, like a grant raise.
- */
-const releaseGatesOf = (entry: Record<string, unknown>) => {
-  const policy = entry.branchPolicy;
-  return {
-    trunkCi: entry.trunkCi,
-    changelog: entry.changelog,
-    changelogPath: entry.changelogPath,
-    releaseTagPrefix: entry.releaseTagPrefix,
-    "branchPolicy.releaseTagPrefix":
-      typeof policy === "object" && policy !== null
-        ? (policy as Record<string, unknown>).releaseTagPrefix
-        : undefined,
-  };
-};
-type ReleaseGates = ReturnType<typeof releaseGatesOf>;
-/** An explicit changelog off is the least strict: unset still refuses a configured file the release lacks. */
-const changelogStrictness = (mode: unknown): number =>
-  mode === "create" ? 3 : mode === "update" ? 2 : mode === undefined ? 1 : 0;
-/** The release gates `after` lowers from `before`: trunkCi if-present, a laxer changelog, any prefix or path move. */
-const loweredGates = (before: ReleaseGates, after: ReleaseGates): string[] => [
-  ...(after.trunkCi === "if-present" && before.trunkCi !== "if-present" ? ["trunkCi"] : []),
-  ...(changelogStrictness(after.changelog) < changelogStrictness(before.changelog)
-    ? ["changelog"]
-    : []),
-  ...(["changelogPath", "releaseTagPrefix", "branchPolicy.releaseTagPrefix"] as const).filter(
-    (key) => JSON.stringify(before[key]) !== JSON.stringify(after[key]),
-  ),
-];
 /** The top-level keys `set` changes: the schema's non-grant, non-scope keys. */
 const SETTABLE_KEYS = new Set([
   "vcs",
@@ -874,7 +838,6 @@ async function set(rawArgv: string[], io: Io, deps: GrantDeps): Promise<number> 
       ),
     );
   const wasAuto = !global && autoWrites(entry);
-  const gatesBefore = releaseGatesOf(entry);
   const packageIssues = new Set(readReleasePackages(entry.releasePackages).issues);
   const moves: { key: string; from: unknown; to: unknown }[] = [];
   for (const change of changes) {
@@ -925,31 +888,6 @@ async function set(rawArgv: string[], io: Io, deps: GrantDeps): Promise<number> 
     if (answer === null) return cancelled(io);
     if (!answer)
       return emit(io, fail("blocked", "youtrack.writes change not confirmed; nothing was written"));
-  }
-  const lowered = global ? [] : loweredGates(gatesBefore, releaseGatesOf(entry));
-  if (lowered.length) {
-    const command = `workit workspace set ${name} ${specs.map((spec) => `'${spec}'`).join(" ")}`;
-    const agent = agentMarker(io.env);
-    if (!deps.interactive() || agent)
-      return emit(
-        io,
-        fail(
-          "blocked",
-          `grant_raise_refused: ${lowered.join(", ")} ${lowered.length === 1 ? "sets" : "set"} how strictly "${name}" gates a release (workit release tag: trunk CI, which tags are releases, the changelog section a release needs); lowering or moving ${lowered.length === 1 ? "it" : "them"} needs the user at an interactive terminal${agent ? ` (this shell belongs to an agent: ${agent} is set)` : ""}`,
-          {
-            unblock: `ask the user to run, in a terminal outside the agent host (not Claude Code's \`!\` prefix or an agent shell): ${command}`,
-          },
-        ),
-      );
-    const answer = await askOrCancel(io, () =>
-      confirmWith(
-        deps,
-        `Change the release gate of workspace "${name}" (${lowered.join(", ")}): ${specs.join(" ")}? An agent there may then tag a release under the laxer rule.`,
-      ),
-    );
-    if (answer === null) return cancelled(io);
-    if (!answer)
-      return emit(io, fail("blocked", "release gate change not confirmed; nothing was written"));
   }
   const result = save(current, entries, global ? topLevel : {}, atTerminal(io, deps));
   if (!result.ok) return emit(io, fail("invalid_input", result.error));

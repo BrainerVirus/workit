@@ -13,6 +13,7 @@ import os from "node:os";
 import path from "node:path";
 import { runDoctor } from "@/packages/workit-cli/src/admin/doctor";
 import { resolveAutonomy } from "@/packages/workit-core/src/autonomy";
+import { sealDigest, sealProjection } from "@/packages/workit-core/src/core/grant-seal";
 import type { Io } from "@/packages/workit-cli/src/output";
 import { runGrant, type GrantDeps } from "@/packages/workit-cli/src/verbs/grant";
 import { runWorkspace } from "@/packages/workit-cli/src/verbs/workspace";
@@ -860,9 +861,8 @@ test("Given workspace set changelog=create docs=when-user-facing, Then workspace
   stdout = "";
   expect(await runGrant(["show", "work"], io)).toBe(0);
   expect(stdout).toContain("  changelog: create (");
-  // null unsets: back to the default off. That lowers a release gate (#1010): the user's, at a terminal.
-  expect((await run(["set", "work", "changelog=null"])).code).toBe(3);
-  expect((await run(["set", "work", "changelog=null"], root, {}, terminal("y"))).code).toBe(0);
+  // null unsets: back to the default off.
+  expect((await run(["set", "work", "changelog=null"])).code).toBe(0);
   expect(byName("work").changelog).toBeUndefined();
 });
 
@@ -879,14 +879,7 @@ test("Given an invalid changelog or docs value, When workspace set runs, Then it
 
 test("Given workspace set changelogPath, Then a path or a JSON list is stored normalized, grant show names the file, and a path leaving the repo is refused", async () => {
   expect(
-    (
-      await run(
-        ["set", "work", "changelog=update", "changelogPath=./docs/CHANGELOG.md"],
-        root,
-        {},
-        terminal("y"),
-      )
-    ).code,
+    (await run(["set", "work", "changelog=update", "changelogPath=./docs/CHANGELOG.md"])).code,
   ).toBe(0);
   expect(byName("work").changelogPath).toBe("docs/CHANGELOG.md");
   let stdout = "";
@@ -900,9 +893,7 @@ test("Given workspace set changelogPath, Then a path or a JSON list is stored no
   expect(await runGrant(["show"], io)).toBe(0);
   expect(stdout).toContain("  changelog file: docs/CHANGELOG.md\n");
   const list = '["packages/a/CHANGELOG.md","packages/b/CHANGELOG.md"]';
-  expect((await run(["set", "work", `changelogPath=${list}`], root, {}, terminal("y"))).code).toBe(
-    0,
-  );
+  expect((await run(["set", "work", `changelogPath=${list}`])).code).toBe(0);
   expect(byName("work").changelogPath).toEqual([
     "packages/a/CHANGELOG.md",
     "packages/b/CHANGELOG.md",
@@ -914,7 +905,7 @@ test("Given workspace set changelogPath, Then a path or a JSON list is stored no
     expect(refused.json().error).toContain("changelogPath must be a repo-relative path");
   }
   expect(readFileSync(file(), "utf8")).toBe(before);
-  expect((await run(["set", "work", "changelogPath=null"], root, {}, terminal("y"))).code).toBe(0);
+  expect((await run(["set", "work", "changelogPath=null"])).code).toBe(0);
   expect(byName("work").changelogPath).toBeUndefined();
 });
 
@@ -933,14 +924,8 @@ test("Given a glob changelogPath in a monorepo checkout, When grant show runs, T
   git("add", "projects");
   git("commit", "-q", "-m", "init");
   expect(
-    (
-      await run(
-        ["set", "work", "changelog=update", 'changelogPath=["projects/*/CHANGELOG.md"]'],
-        root,
-        {},
-        terminal("y"),
-      )
-    ).code,
+    (await run(["set", "work", "changelog=update", 'changelogPath=["projects/*/CHANGELOG.md"]']))
+      .code,
   ).toBe(0);
   let stdout = "";
   const io: Io = {
@@ -1084,46 +1069,33 @@ test("add --from a parent with youtrack.writes=auto in an agent shell inherits a
   expect(result.json().data.notCopied).toEqual(["youtrack.writes"]);
 });
 
-// #1010: trunkCi if-present, a laxer changelog and any move of changelogPath
-// or releaseTagPrefix lower how strictly release tag gates a release, so they
-// are the user's, like a grant raise.
-test("Given the user at a terminal, When workspace set lowers a release gate, Then it asks and writes on y (the empty prefix included), and writes nothing on n", async () => {
-  const asked: string[] = [];
-  const done = await run(
-    ["set", "work", "trunkCi=if-present", "releaseTagPrefix="],
-    root,
-    {},
-    terminal("y", asked),
-  );
-  expect(done.code, done.stderr).toBe(0);
-  expect(asked.join("\n")).toContain(
-    'release gate of workspace "work" (trunkCi, releaseTagPrefix)',
-  );
-  expect(byName("work").trunkCi).toBe("if-present");
-  expect(byName("work").releaseTagPrefix).toBe("");
-  const before = readFileSync(file(), "utf8");
-  const declined = await run(["set", "work", "changelog=off"], root, {}, terminal("n"));
-  expect(declined.code).toBe(3);
-  expect(declined.json().error).toContain("release gate change not confirmed");
-  expect(readFileSync(file(), "utf8")).toBe(before);
-});
-
-test("Given an agent shell, even interactive, When workspace set lowers a release gate, Then it is refused naming the user's command and nothing is written", async () => {
-  const before = readFileSync(file(), "utf8");
-  for (const deps of [undefined, terminal("y")]) {
-    const refused = await run(["set", "work", "trunkCi=if-present"], root, AGENT_ENV, deps);
-    expect(refused.code).toBe(3);
-    expect(refused.json().error).toContain("grant_raise_refused: trunkCi sets how strictly");
-    expect(refused.json().error).toContain("this shell belongs to an agent");
-    expect(refused.json().unblock).toContain("workit workspace set work 'trunkCi=if-present'");
-  }
-  expect(readFileSync(file(), "utf8")).toBe(before);
-});
-
 test("Given a release tag prefix starting with -, When workspace set runs, Then it is refused as usage", async () => {
   for (const spec of ["releaseTagPrefix=-m", "branchPolicy.releaseTagPrefix=--delete="]) {
     const refused = await run(["set", "work", spec], root, {}, terminal("y"));
     expect(refused.code, spec).toBe(2);
     expect(refused.json().error).toContain('does not start with "-"');
   }
+});
+
+// #1010: the release tag settings are ordinary workspace settings: an agent
+// shell sets them, and they stay outside the grant seal.
+test("Given an agent shell with no terminal, When workspace set work gets the release tag settings, Then each is stored and the seal digest does not move", async () => {
+  const digest = () => sealDigest(sealProjection(doc().workspaces));
+  const before = digest();
+  for (const spec of [
+    "trunkCi=if-present",
+    "releaseTagPrefix=",
+    "changelog=off",
+    "changelogPath=docs/CHANGELOG.md",
+  ]) {
+    const done = await run(["set", "work", spec], root, AGENT_ENV);
+    expect(done.code, `${spec}: ${done.stderr}`).toBe(0);
+  }
+  expect(byName("work")).toMatchObject({
+    trunkCi: "if-present",
+    releaseTagPrefix: "",
+    changelog: "off",
+    changelogPath: "docs/CHANGELOG.md",
+  });
+  expect(digest()).toBe(before);
 });

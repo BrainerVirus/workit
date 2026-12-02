@@ -31,8 +31,8 @@ import {
 } from "./workspaces";
 
 const VERSION = /^\d[0-9A-Za-z._+-]{0,99}$/u;
-/** A bare (unprefixed) release tag: dotted numbers, then optional `-pre` / `+build` parts. */
-const BARE_VERSION = /^(?=.{1,100}$)\d+(?:\.\d+)+(?:[-+][0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)*$/u;
+/** A bare (unprefixed) release tag: it starts with dotted numbers (1.2.3, 8.4.28-1, 1.2.3.RELEASE). */
+const BARE_VERSION = /^(?=.{1,100}$)\d+\.\d[0-9A-Za-z._+-]*$/u;
 
 export type ReleaseTagPlan = {
   tag: string;
@@ -59,12 +59,13 @@ export function releaseTagVersion(
   tag: string,
 ): ForgeResult<{ version: string; tagPrefix: string; production: string }> {
   const line = releaseLinesOf(cwd)[0];
+  const ws = workspaceChangelog(cwd).workspace ?? "<workspace>";
   // A prefix git would read as an option is never a tag scheme.
   if (line.tagPrefix.startsWith("-"))
     return failure(
       "invalid_input",
       `the release tag prefix ${JSON.stringify(line.tagPrefix)} starts with "-", which git reads as an option; a release tag never starts with "-"`,
-      `ask the user to run, in their own terminal: workit workspace set <workspace> releaseTagPrefix=<prefix>  # or fix branchPolicy.releaseTagPrefix / git config gitflow.prefix.versiontag`,
+      `workit workspace set ${ws} releaseTagPrefix=<prefix>  # a prefix that does not start with "-" ('' for bare versions); when it comes from branchPolicy.releaseTagPrefix or git config gitflow.prefix.versiontag, fix it there`,
     );
   const version = tag.startsWith(line.tagPrefix) ? tag.slice(line.tagPrefix.length) : "";
   // A bare tag scheme (empty prefix) takes only dotted versions, so a commit
@@ -73,8 +74,8 @@ export function releaseTagVersion(
   if (!scheme.test(version) || version.includes("..") || version.endsWith(".lock"))
     return failure(
       "invalid_input",
-      `${JSON.stringify(tag)} is not a release tag of this repository (${line.tagPrefix}<version>, e.g. ${line.tagPrefix}1.2.3; the release tag prefix is ${JSON.stringify(line.tagPrefix)}${line.tagPrefix === "" ? ", so the version is dotted numbers with an optional -pre or +build suffix, such as 1.2.3 or 8.4.28-1" : ""})`,
-      `workit workspace set <workspace> releaseTagPrefix=<prefix>  # the workspace's tag prefix ('' for bare versions); branchPolicy.releaseTagPrefix or git config gitflow.prefix.versiontag set it too`,
+      `${JSON.stringify(tag)} is not a release tag of this repository (${line.tagPrefix}<version>, e.g. ${line.tagPrefix}1.2.3; the release tag prefix is ${JSON.stringify(line.tagPrefix)}${line.tagPrefix === "" ? ", so the version starts with dotted numbers, such as 1.2.3, 8.4.28-1 or 1.2.3.RELEASE" : ""})`,
+      `workit workspace set ${ws} releaseTagPrefix=<prefix>  # only when this repository's release tags use another prefix ('' for bare versions such as 1.2.3); branchPolicy.releaseTagPrefix or git config gitflow.prefix.versiontag set it too`,
     );
   if (!git(cwd, ["check-ref-format", `refs/tags/${tag}`]).ok)
     return failure("invalid_input", `${tag} is not a valid tag name`);
@@ -147,6 +148,7 @@ export function planReleaseTag(
       `tag the next version instead: workit release tag ${tagPrefix}<next version>`,
     );
   const settings = workspaceChangelog(cwd);
+  const ws = settings.workspace ?? "<workspace>";
   const configured = resolveChangelogPaths(cwd, settings.paths, target);
   // Only the files the target has: a repository without one keeps no changelog.
   const changelogFiles = configured.filter(
@@ -166,14 +168,16 @@ export function planReleaseTag(
     return failure(
       "blocked",
       `changelog_missing: the configured changelogPath ${missing.join(", ")} is not ${where}${fallback ? `, while ${DEFAULT_CHANGELOG_PATH} is there` : configured.includes(DEFAULT_CHANGELOG_PATH) ? "" : ` (nor is ${DEFAULT_CHANGELOG_PATH})`}; the release needs its ${heading} section (${mapping}) from the configured file`,
-      `ask the user to point changelogPath at the file that holds the release notes, in their own terminal: workit workspace set <workspace> changelogPath=${fallback ? DEFAULT_CHANGELOG_PATH : "<repo-relative file>"}  # or add ${missing[0]} with a "## [${version}] - <date>" section through a PR; a repository that keeps no changelog: workit workspace set <workspace> changelog=off`,
+      fallback
+        ? `workit workspace set ${ws} changelogPath=${DEFAULT_CHANGELOG_PATH}  # the file that holds the release notes; or add ${missing[0]} with a "## [${version}] - <date>" section through a PR, then rerun: workit release tag ${tag}`
+        : `add ${missing[0]} with a "## [${version}] - <date>" section through a PR, then rerun: workit release tag ${tag}  # or point changelogPath at the file that holds the release notes: workit workspace set ${ws} changelogPath=<repo-relative file>`,
     );
   }
   if (!changelogFiles.length && settings.changelog !== "off")
     return failure(
       "blocked",
       `changelog_missing: no ${configured.join(", ")} ${where}, and the workspace's changelog setting is ${JSON.stringify(settings.changelog)}, so the release needs its ${heading} section (${mapping})`,
-      `add ${configured[0] ?? "CHANGELOG.md"} with a "## [${version}] - <date>" section through a PR, then rerun: workit release tag ${tag}  # or, for a repository that keeps no changelog: workit workspace set <workspace> changelog=off`,
+      `add ${configured[0] ?? "CHANGELOG.md"} with a "## [${version}] - <date>" section through a PR, then rerun: workit release tag ${tag}  # or, for a repository that keeps no changelog at all: workit workspace set ${ws} changelog=off (this also turns off the PR changelog step)`,
     );
   const changelog = changelogFiles.length ? changelogSection(cwd, target, version) : null;
   if (changelogFiles.length && changelog === null)
@@ -226,7 +230,12 @@ export function releaseCiVerdict(
   checks: RefChecks,
   plan: Pick<ReleaseTagPlan, "tag" | "target" | "remote" | "production" | "at">,
   rerun = `workit release tag ${plan.tag}`,
-  trunk: { mode: TrunkCiMode; presence: CiPresence | null; releaseWorkflow?: boolean } = {
+  trunk: {
+    mode: TrunkCiMode;
+    presence: CiPresence | null;
+    releaseWorkflow?: boolean;
+    workspace?: string | null;
+  } = {
     mode: "required",
     presence: null,
   },
@@ -280,7 +289,7 @@ export function releaseCiVerdict(
     return {
       green: false,
       reason: "ci_unknown",
-      error: `ci_unknown: no CI has reported on ${where}; a release tag goes only on a green commit${checks.checks.length === 0 ? ` (a trunk with no CI: workit workspace set <workspace> trunkCi=if-present)` : ""}`,
+      error: `ci_unknown: no CI has reported on ${where}; a release tag goes only on a green commit${checks.checks.length === 0 ? ` (only for a trunk that runs no CI on push by design: workit workspace set ${trunk.workspace ?? "<workspace>"} trunkCi=if-present)` : ""}`,
       unblock: waits,
     };
   return { green: true, passing };
@@ -322,7 +331,10 @@ function githubTipPushedAt(
       at: null,
       why: `the latest push to ${branch} the forge reports is not ${tip}${typeof latest?.after === "string" ? ` (it brought ${latest.after.slice(0, 12)})` : ""}, so when ${tip} arrived is unknown`,
     };
-  const at = typeof latest.timestamp === "string" ? Date.parse(latest.timestamp) : Number.NaN;
+  const at =
+    typeof latest.timestamp === "string" && /^\d{4}-\d{2}-\d{2}T/u.test(latest.timestamp)
+      ? Date.parse(latest.timestamp)
+      : Number.NaN;
   return Number.isFinite(at)
     ? { at, why: "" }
     : { at: null, why: `the forge gave no time for the push of ${tip} to ${branch}` };

@@ -25,7 +25,7 @@ import {
   type ReleaseWorkflow,
   type WorkflowRun,
 } from "@workit-dev/core/src/core/release-tag";
-import { workspaceTrunkCi } from "@workit-dev/core/src/core/workspaces";
+import { workspaceChangelog, workspaceTrunkCi } from "@workit-dev/core/src/core/workspaces";
 import type { ResolvedForge } from "@workit-dev/core/src/forge/resolve";
 import { verifyReleased } from "@workit-dev/core/src/forge/verify";
 import { actorFromEnv, appendObserved } from "@workit-dev/core/src/ledger";
@@ -267,6 +267,7 @@ export async function releaseTag(argv: string[], io: Io, pushTag: TagPush): Prom
       mode: trunkCi,
       presence: read.data.presence,
       releaseWorkflow: workflow.present !== false,
+      workspace: workspaceChangelog(io.cwd).workspace,
     });
     if (!verdict.green)
       return emit(

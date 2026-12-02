@@ -779,7 +779,8 @@ test.skipIf(process.platform === "win32")(
       const { error, unblock } = result.json();
       expect(error).toContain("changelog_missing: the configured changelogPath docs/CHANGELOG.md");
       expect(error).toContain("while CHANGELOG.md is there");
-      expect(unblock).toContain("changelogPath=CHANGELOG.md");
+      expect(unblock).toContain("workit workspace set w changelogPath=CHANGELOG.md");
+      expect(unblock).not.toContain("ask the user");
     }
   },
 );
@@ -799,9 +800,24 @@ test.skipIf(process.platform === "win32")(
 );
 
 test.skipIf(process.platform === "win32")(
+  "Given the empty release tag prefix, When the tag starts with dotted numbers, Then it is a release tag",
+  async () => {
+    for (const tag of ["1.2.3.RELEASE", "1.2.3rc1", "1.0.post1", "8.4.28-1", "2026.12.02"]) {
+      const { repo, head } = tagRepo({ release: true }, tag, {
+        workspace: { releaseTagPrefix: "" },
+      });
+      forge({ "graphql branch-checks": () => trunkChecks(head, [checkRun("SUCCESS")]) });
+      const done = await run(["release", "tag", tag, "--dry-run", "--json"], repo.cwd);
+      expect(done.code, `${tag}: ${done.stdout}${done.stderr}`).toBe(0);
+      expect(done.json().data.version).toBe(tag);
+    }
+  },
+);
+
+test.skipIf(process.platform === "win32")(
   "Given the empty release tag prefix, When the tag is a commit id or a date, Then it is no release tag",
   async () => {
-    for (const tag of ["0deadbeef0deadbeef0deadbeef0deadbeef0000", "2026-12-02", "7"]) {
+    for (const tag of ["0deadbeef0deadbeef0deadbeef0deadbeef0000", "2026-12-02", "7", "20261202"]) {
       const { repo, head } = tagRepo({ release: true }, tag, {
         workspace: { releaseTagPrefix: "" },
       });
@@ -815,29 +831,61 @@ test.skipIf(process.platform === "win32")(
 );
 
 test.skipIf(process.platform === "win32")(
-  "Given an agent shell, When workspace set lowers a release gate, Then it is refused naming the command for the user; raising one still works",
+  "Given an agent on a trunk repo with bare tags and no CI (#1010), When it follows each unblock, Then workspace set clears the prefix and trunkCi, and the dry run passes with the no-CI note",
   async () => {
-    const { repo } = tagRepo({ release: true });
-    for (const spec of [
-      "trunkCi=if-present",
-      "releaseTagPrefix=",
-      "changelog=off",
-      "changelogPath=docs/CHANGELOG.md",
-      "branchPolicy.releaseTagPrefix=x",
-    ]) {
-      const refused = await run(["workspace", "set", "w", spec, "--json"], repo.cwd, {
-        CLAUDECODE: "1",
-      });
-      expect(refused.code, `${spec}: ${refused.stdout}`).toBe(3);
-      expect(refused.json().error).toContain("grant_raise_refused");
-      expect(refused.json().error).toContain("gates a release");
-      expect(refused.json().unblock).toContain(`workit workspace set w '${spec}'`);
-    }
-    for (const spec of ["trunkCi=required", "changelog=create"]) {
-      const raised = await run(["workspace", "set", "w", spec, "--json"], repo.cwd, {
-        CLAUDECODE: "1",
-      });
-      expect(raised.code, `${spec}: ${raised.stdout}`).toBe(0);
-    }
+    const agent = { CLAUDECODE: "1" };
+    const { repo, head } = tagRepo({ release: true }, "8.4.28-1", { workflow: null });
+    const now = Date.now();
+    forge({
+      "graphql branch-checks": () => trunkChecks(head, []),
+      [ACTIVITY]: pushed(head, now - 60 * 60_000),
+      [NO_RUNS(head)]: JSON.stringify({ workflow_runs: [] }),
+    });
+    forgeDeps.now = () => now;
+    const dryRun = () =>
+      run(["release", "tag", "8.4.28-1", "--dry-run", "--json"], repo.cwd, agent);
+    const notTag = await dryRun();
+    expect(notTag.code, notTag.stdout).toBe(2);
+    expect(notTag.json().unblock).toContain("workit workspace set w releaseTagPrefix=");
+    const prefix = await run(
+      ["workspace", "set", "w", "releaseTagPrefix=", "--json"],
+      repo.cwd,
+      agent,
+    );
+    expect(prefix.code, prefix.stdout + prefix.stderr).toBe(0);
+    const unknown = await dryRun();
+    expect(unknown.code, unknown.stdout).toBe(3);
+    expect(unknown.json().error).toContain("ci_unknown");
+    expect(unknown.json().error).toContain("workit workspace set w trunkCi=if-present");
+    const trunkCi = await run(
+      ["workspace", "set", "w", "trunkCi=if-present", "--json"],
+      repo.cwd,
+      agent,
+    );
+    expect(trunkCi.code, trunkCi.stdout + trunkCi.stderr).toBe(0);
+    const done = await dryRun();
+    expect(done.code, done.stdout + done.stderr).toBe(0);
+    expect(done.json().data.notes.join("\n")).toContain("no CI on main");
+    expect(remoteHasTag(repo, "8.4.28-1")).toBe(false);
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "Given trunkCi if-present and a push time that is no ISO timestamp, When workit release tag runs, Then it is refused ci_unknown and nothing is tagged",
+  async () => {
+    const { repo, head } = tagRepo({ release: true }, "1.2.3", {
+      workspace: { trunkCi: "if-present" },
+    });
+    forge({
+      "graphql branch-checks": () => trunkChecks(head, []),
+      [ACTIVITY]: JSON.stringify([{ after: head, timestamp: "0" }]),
+      [NO_RUNS(head)]: JSON.stringify({ workflow_runs: [] }),
+    });
+    forgeDeps.now = () => Date.now() + LATER;
+    const refused = await run(["release", "tag", "v1.2.3", "--json"], repo.cwd);
+    expect(refused.code, refused.stdout).toBe(3);
+    expect(refused.json().error).toContain("ci_unknown");
+    expect(refused.json().error).toContain("gave no time");
+    expect(remoteHasTag(repo, "v1.2.3")).toBe(false);
   },
 );
