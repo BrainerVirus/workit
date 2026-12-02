@@ -48,7 +48,8 @@ directory). A YouTrack write after a `cd` gets the same plain form, `workit
 youtrack --cwd <dir> note …`, so a relative `--file` still resolves in that
 directory. When a word after the `cd` may read the directory (a `$`, a glob,
 `<(…)`, `~+`), the named form keeps `cd <dir> &&` as written instead, and
-you spell those words out. The plain form copies each word as you wrote it, a multi-line
+you spell those words out; a `cd` dir that is not one certain word (`cd $D`,
+`cd r*`, `cd {a..b}`) is named as `--cwd <dir>` for you to fill in. The plain form copies each word as you wrote it, a multi-line
 `--markdown` included. When an earlier step in the command writes the file
 the call reads (`cat > $F <<EOF … EOF; workit youtrack note X-1 --file $F`),
 Workit names only that file and asks you to run that step as its own call
