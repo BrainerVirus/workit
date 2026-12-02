@@ -67,10 +67,28 @@ claims never exceeds its grants, wherever the folder is:
 { "name": "work", "glob": "/work/**", "remotes": ["git@github.com:acme/*", "https://gitlab.example/team/app"] }
 ```
 
+`remotes` also places a checkout that no workspace glob covers, such as an
+agent's scratch clone or a repository you moved or renamed: when every fetch
+and push URL of its `origin` is claimed by one workspace's `remotes`, the
+checkout belongs to that workspace and gets its grants. Only `origin` counts
+(a claimed URL on `upstream` or `origin2` places nothing), a glob match always
+wins over a remote match, an exact repository beats an owner pattern, and two
+workspaces claiming it equally place it in neither (the defaults apply). A
+workspace without `remotes` never places a checkout outside its glob.
+`workit grant show` says which rule matched (`matched by glob /work/**` or
+`matched by remote acme/repo (origin git@github.com:acme/repo.git, pattern
+acme/*)`), and `workit doctor` prints a note when the match is by remote.
+
 - The ssh, `git@host:owner/repo` and https forms of one repository compare
   equal; the host and the path compare case-insensitively, and a trailing
   `.git` is ignored. A pattern ending in `/*` claims everything under that
-  owner or group. A local path claims that repository.
+  owner or group. A local path claims that repository. A pattern without a
+  host (`acme/repo`, `acme/*`, `group/sub/repo`: the first part has no dot)
+  names that path on the workspace's forge host: `vcs.host`, else
+  `gitlab.com` for `vcs.provider: gitlab`, else `github.com`; so
+  `acme-evil/repo`, `acme/repo.evil` and `acme/repo` on another host do not
+  match `acme/*`. Write the host for a single-label host
+  (`https://gitlab/acme/*`).
 - Each action is matched by what it targets: `workit git push` (and
   `--release`, `release finish`, `publish`, `tag` and `package`, a stack push) by every push URL
   of the remote git pushes the branch to (`branch.<b>.pushRemote`,
@@ -353,7 +371,12 @@ version does not know is reported (`endpointIssue`) and read as `commit`;
 the rest of the file still applies.
 
 When workspace globs overlap, the match with the most literal path components
-wins; equally specific matches need an explicit workspace name.
+wins; equally specific matches need an explicit workspace name. A checkout no
+glob covers can still match by its origin ([remotes](#remotes)).
+After you move or rename a repository, `workit workspace set work
+glob=~/code/new/*` at your own terminal points the entry at the new folder and
+keeps its grants (a leading `~` is your home); like `remotes`, it asks
+a y/N and is refused from an agent or headless shell.
 `workit workspace list` shows which entry applies to the current directory and
 why; `workit workspace add|set` adds or edits an entry without the wizard and
 never raises a grant. `workit workspace rm` removes one; when another entry or
