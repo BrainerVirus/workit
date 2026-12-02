@@ -569,8 +569,9 @@ test("Given profiles with different tag prefixes and a review track, When WORKIT
     if (saved === undefined) delete process.env.WORKIT_PROFILE;
     else process.env.WORKIT_PROFILE = saved;
   }
-  const switched = [{ ...entry, defaultProfile: "b" }] as { name: string; glob: string }[];
-  expect(releaseNotesLowered([entry] as { name: string; glob: string }[], switched)).toEqual([
+  const switched: Entry[] = [{ ...entry, defaultProfile: "b" }];
+  const named = (list: Entry[]) => list as { name: string; glob: string }[];
+  expect(releaseNotesLowered(named([entry]), named(switched))).toEqual([
     "gated release lines (a tag or branch may move off a review line)",
   ]);
   expect(lowersOnly([entry], switched, 2)).toBe(false);
