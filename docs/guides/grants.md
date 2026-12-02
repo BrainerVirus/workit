@@ -70,26 +70,39 @@ claims never exceeds its grants, wherever the folder is:
 `remotes` also places a checkout that no workspace glob covers, such as an
 agent's scratch clone or a repository you moved or renamed: when every fetch
 and push URL of its `origin` is claimed by one workspace's `remotes`, the
-checkout belongs to that workspace and gets its grants. Only `origin` counts
-(a claimed URL on `upstream` or `origin2` places nothing, and neither does an
-origin whose push URL leaves the claim), a glob match always wins over a remote
-match, and a checkout two workspaces' `remotes` claim is placed in neither (the
-defaults apply; `WORKIT_WORKSPACE_NAME` can pick one of them). A workspace
-without `remotes` never places a checkout outside its glob. `workit grant show`
-says which rule matched (`matched by glob /work/**` or `matched by remote
-acme/repo (origin git@github.com:acme/repo.git, pattern acme/*)`), and
-`workit doctor` prints a note when the match is by remote.
+checkout belongs to that workspace. Only `origin` counts (a claimed URL on
+`upstream` or `origin2` places nothing, and neither does an origin whose push
+URL leaves the claim), and a glob match always wins over a remote match. When
+several workspaces claim the origin, one that lists the whole repository
+(`acme/repo`) beats one that claims its owner (`acme/*`); equal claims place
+the checkout in neither, and the defaults apply. `WORKIT_WORKSPACE_NAME` can
+pick one of the tied entries (its vcs settings and policies), but its grants
+then stay at the defaults, since the unnamed checkout resolves to none. A
+workspace without `remotes` never places a checkout outside its glob.
+
+Since anyone who can run git in the checkout can set its `origin`, a
+checkout placed by its origin gets the workspace's grants only for actions
+whose target that same workspace's `remotes` claim. An action that pushes to
+another remote (`remote.pushDefault`, `branch.<b>.pushRemote`) or acts on a
+forge repository the list does not claim gets the defaults instead (merge and
+release not granted), with a note naming the remote; an action without a
+named target counts every remote of the checkout. A glob match is unchanged.
+
+`workit grant show` says which rule matched (`matched by glob /work/**` or
+`matched by remote acme/repo (origin git@github.com:acme/repo.git, pattern
+acme/*)`), and `workit doctor` prints a note when the match is by remote.
 
 - The ssh, `git@host:owner/repo` and https forms of one repository compare
   equal; the host and the path compare case-insensitively, and a trailing
   `.git` is ignored. A pattern ending in `/*` claims everything under that
-  owner or group. A local path claims that repository. A pattern without a
-  host (`acme/repo`, `acme/*`, `group/sub/repo`: the first part has no dot)
-  names that path on the public forge: `gitlab.com` for `vcs.provider:
-  gitlab`, else `github.com`; so `acme-evil/repo`, `acme/repo.evil` and
-  `acme/repo` on another host do not match `acme/*`. A self-hosted or
-  single-label forge host is written out (`gitlab.example.com/acme/*`,
-  `https://gitlab/acme/*`).
+  owner or group. A local path claims that repository. A two-part pattern
+  without a host (`acme/repo` or `acme/*`, the owner without a dot) names that
+  path on the workspace's forge: its `vcs.host`, else `gitlab.com` for
+  `vcs.provider: gitlab`, else `github.com`; so `acme-evil/repo`,
+  `acme/repo.evil` and `acme/repo` on another host do not match `acme/*`. A
+  pattern of three or more parts names its host first, as it always has:
+  `gitlab/team/*` is the host `gitlab`, `group/sub/repo` the host `group`, so
+  a GitLab subgroup is written with its host (`gitlab.com/group/sub/*`).
 - Each action is matched by what it targets: `workit git push` (and
   `--release`, `release finish`, `publish`, `tag` and `package`, a stack push) by every push URL
   of the remote git pushes the branch to (`branch.<b>.pushRemote`,
@@ -377,7 +390,10 @@ glob covers can still match by its origin ([remotes](#remotes)).
 After you move or rename a repository, `workit workspace set work
 glob=~/code/new/*` at your own terminal points the entry at the new folder and
 keeps its grants (a leading `~` is your home); like `remotes`, it asks
-a y/N and is refused from an agent or headless shell.
+a y/N and is refused from an agent or headless shell. A glob that is not an
+absolute path (`**`, `relative/*`), has a `..` part, or starts at the
+filesystem root or your home folder itself (`/**`, `~`, `~/*`) is refused:
+name the folder the checkouts live in.
 `workit workspace list` shows which entry applies to the current directory and
 why; `workit workspace add|set` adds or edits an entry without the wizard and
 never raises a grant. `workit workspace rm` removes one; when another entry or
