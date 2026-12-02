@@ -132,7 +132,7 @@ test("Given `--cwd ~/repo` with a byte-identical decoy at <shell>/~/repo, When t
   const out = claude(command);
   expect(out.permissionDecision).toBe("deny");
   expect(out.permissionDecisionReason).toContain(
-    "`workit release --cwd <dir> notes approve 1.0.0`",
+    "`workit release notes approve --cwd <dir> 1.0.0`",
   );
   expect(out.permissionDecisionReason).not.toContain(draftIn(decoy));
   expect(out.updatedInput?.command ?? "").not.toContain(INLINE_TICKET_ENV);
@@ -213,7 +213,7 @@ test("Given Pi's TUI, When it asks on checkout A, Then its ticket is bound to A 
     input: { command: "workit release --cwd ~/pi-a notes approve 1.0.0" },
   };
   const blocked = (await enforceToolPolicy(tilde as never, context)) as { reason?: string };
-  expect(blocked.reason).toContain("`workit release --cwd <dir> notes approve 1.0.0`");
+  expect(blocked.reason).toContain("`workit release notes approve --cwd <dir> 1.0.0`");
   expect(shown).toHaveLength(1);
 });
 
