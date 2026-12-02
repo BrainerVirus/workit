@@ -198,11 +198,21 @@ registered, settles a pending marker on the next shell command). A raw
 repository is denied with the `workit pr …` call that does the same as
 `Retry as:` (`prRetry`: only a faithful mapping, so a flag workit lacks or
 another `-R` repository keeps the earlier decision; `gh pr merge` stays denied
-either way). A `gh api`/`glab api` call that writes a ref (`git/refs`, GraphQL
-`createRef`, `repository/branches|tags`, a commit onto a branch) is denied like
-a raw push of it, naming `workit git push` or `workit release tag`, and needs
-the push or release grant elsewhere. All five hosts run these decisions
-(`test/workit-core/raw-gh.test.ts`). Keep the
+either way). A chain or loop around it names the call to run on its own and
+gives no `Retry as:`. A retry word keeps a `$NAME`/`${NAME}` expandable only
+when the agent wrote it unquoted or double-quoted (`wordsOf`); anything else,
+`$(…)` included, prints single-quoted, so a retry never runs what the original
+did not (the heavy gate's lease line and the ytrack guard's rerun too). A
+`gh api`/`glab api` call that writes a ref (`repos/O/R/` or `repositories/<id>/`
+`git/refs` and `contents`, GraphQL `createRef` or GitLab `createBranch`,
+`commitCreate`, `tagCreate`, `repository/branches|tags|files`, a commit,
+cherry-pick or revert onto a branch) is denied like a raw push of it, naming
+`workit git push` or `workit release tag`, and needs the push or release grant
+elsewhere: both, unless one literal `ref=` field or the path names the ref.
+Branch protection, rulesets and default-branch writes (REST and GraphQL) are
+denied too and need the push grant elsewhere; `pulls/<n>/update-branch` runs.
+The endpoint is read without its `?query` or `#fragment`. All five hosts run
+these decisions (`test/workit-core/raw-gh.test.ts`). Keep the
 classification string-only: hook latency is guarded by the bundle size test
 and the Codex entry-size test in `test/workit-core/hooks/bundle.test.ts`.
 `src/hooks/steering.ts` (`agentSteering`/`roleSteering`) is the one source
