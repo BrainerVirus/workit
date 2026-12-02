@@ -189,6 +189,8 @@ test("Given a call the CLI would not run as one approval (extra words, --cwd wit
 test("Given --cwd after the verb inside something else, When the hook runs, Then it is denied with a plain fix that keeps the --cwd checkout", () => {
   writeDraft(repo, NOTES);
   const fix = `workit release --cwd ${R} notes approve 1.0.0`;
+  // The deny names one call, the sub-verb before --cwd (#1013).
+  const first = `workit release notes approve --cwd ${R} 1.0.0`;
   for (const command of [
     `cd ${sh(base)} && workit release --cwd ${R} notes approve 1.0.0`,
     `workit --cwd ${R} release notes approve 1.0.0 | cat`,
@@ -196,12 +198,12 @@ test("Given --cwd after the verb inside something else, When the hook runs, Then
     `bash -c "workit release --cwd ${R} notes approve 1.0.0"`,
   ]) {
     const call = inlineCallIn(command);
-    expect(call, command).toMatchObject({ plain: false, fix });
+    expect(call, command).toMatchObject({ plain: false, fix, first });
     const out = claude(command);
     expect(out.permissionDecision, command).toBe("deny");
-    expect(out.permissionDecisionReason, command).toContain(`\`${fix}\``);
-    // The fix is itself the plain call the host asks on.
-    expect(inlineCallIn(fix), command).toMatchObject({ plain: true, cwd: repo });
+    expect(out.permissionDecisionReason, command).toContain(`\`${first}\``);
+    // The unblock is itself the plain call the host asks on.
+    expect(inlineCallIn(first), command).toMatchObject({ plain: true, cwd: repo });
   }
   // A directory the shell expands is never quoted into a literal: the agent spells it out.
   for (const command of [

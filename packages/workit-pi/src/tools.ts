@@ -324,7 +324,7 @@ export const enforceToolPolicy = (
       return approveInDialog(approve.ids, event, ctx);
     const inline = typeof command === "string" ? inlineCallIn(command) : null;
     if (inline && !inline.plain)
-      return { block: true, reason: inlineCallDeny(inline.fix, inline.file) };
+      return { block: true, reason: inlineCallDeny(inline.first, inline.file) };
     if (inline?.plain && ctx.mode === "tui" && ctx.hasUI) {
       // The shared gates judge the call first; only a pass reaches the dialog.
       // `release notes approve` is user-only, so the dialog is its gate, as

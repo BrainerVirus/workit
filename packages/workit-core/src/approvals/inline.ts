@@ -38,9 +38,11 @@ export type InlineCall =
    * The call inside something else: the plain command to run instead, built
    * from the words as written (#1020), and the verb's words. `file`: an
    * earlier step in the command writes this file the call reads (as written),
-   * so that step runs first.
+   * so that step runs first. `first`: the one plain call the deny names as
+   * its unblock (#1013), verb and sub-verb before `--cwd` and no chain, even
+   * where `fix` keeps a leading `cd` as written.
    */
-  | { plain: false; fix: string; words: string[]; file?: string };
+  | { plain: false; fix: string; first: string; words: string[]; file?: string };
 
 /** What the host shows and binds for one call. */
 export type InlineAsk = {
@@ -267,11 +269,17 @@ const fixDir = (
 
 /** The fix for a release notes approval the host cannot read word for word (odd spacing, an unsafe character). */
 const OPAQUE_RELEASE_FIX = `workit release --cwd ${DIR} notes approve <version>`;
+const OPAQUE_RELEASE_FIRST = `workit release notes approve --cwd ${DIR} <version>`;
 
-/** The inline-asked Workit call `command` runs, or null when it runs none. */
+/**
+ * The inline-asked Workit call `command` runs, or null when it runs none.
+ * `wrapped`: the command is a shell's script word, so even a plain call in it
+ * is read as one inside something else.
+ */
 export const inlineCallIn = (
   command: string,
   dialect: ShellDialect = "posix",
+  wrapped = false,
 ): InlineCall | null => {
   if (!/\bworkit\b/u.test(command)) return null;
   const segments = segmentsOf(command, dialect, { spans: true });
@@ -282,7 +290,11 @@ export const inlineCallIn = (
     if ((words[0] ?? "").endsWith("sh"))
       for (const word of words.slice(1)) {
         const inner = /\s/u.test(word) ? inlineCallIn(word, dialect) : null;
-        if (inner?.plain) return { plain: false, fix: word.trim(), words: inner.words };
+        const own = inner?.plain ? inlineCallIn(word, dialect, true) : null;
+        if (inner?.plain) {
+          const first = own?.plain === false ? own.first : word.trim();
+          return { plain: false, fix: word.trim(), first, words: inner.words };
+        }
         if (inner) return inner;
       }
     const start = words.findIndex(isWorkitWord);
@@ -296,7 +308,7 @@ export const inlineCallIn = (
     // A release notes approval binds a checkout: the host asks only when the
     // text alone says which, word for word as bash splits it.
     if (release && (ODD_SPACE.test(command) || words.some((word) => UNSAFE_TEXT.test(word))))
-      return { plain: false, fix: OPAQUE_RELEASE_FIX, words: call };
+      return { plain: false, fix: OPAQUE_RELEASE_FIX, first: OPAQUE_RELEASE_FIRST, words: call };
     const cwds = cwdIndexes(words, start + 1, at);
     const literal = (index: number) =>
       literalDir(
@@ -304,6 +316,7 @@ export const inlineCallIn = (
         segment.expands?.includes(index) ?? false,
       );
     const plain =
+      !wrapped &&
       (segments.length === 1 || (position === 0 && onlyFiltersAfter(segments))) &&
       start === 0 &&
       words[0] === "workit" &&
@@ -341,18 +354,18 @@ export const inlineCallIn = (
       texts.push(local ? `<path of $${local[1]}>` : writtenWord(command, segment, index));
     }
     const file = producedFile(command, before, words) ?? undefined;
-    const done = (fix: string): InlineCall => ({
+    const done = (fix: string, first = fix): InlineCall => ({
       plain: false,
       fix,
+      first,
       words: call,
       ...(file && { file }),
     });
     if (texts.includes(null)) {
       // A word no fix can carry (a control character, a line continuation): the agent spells it.
       const verbs = call.slice(0, 2).join(" ");
-      return done(
-        release ? OPAQUE_RELEASE_FIX : `workit ${verbs} <its other words as you wrote them>`,
-      );
+      const opaque = `workit ${verbs} <its other words as you wrote them>`;
+      return release ? done(OPAQUE_RELEASE_FIX, OPAQUE_RELEASE_FIRST) : done(opaque);
     }
     const [head = "", ...rest] = texts as string[];
     // After a literal cd, a word not plainly the same from any directory (`$…`, a glob,
@@ -361,6 +374,14 @@ export const inlineCallIn = (
     const uncertain =
       !rest.every((text) => cwdIndependent(text)) ||
       cwdTexts.some((text) => text === null || !cwdIndependent(text.replace(/^--cwd=/u, "")));
+    // An earlier cd the fix cannot carry (`cd r && make; workit …`) leaves the directory to the agent.
+    const cdLost =
+      cd === undefined && !command.includes("||") && before.some((step) => step.words[0] === "cd");
+    const cwd = cdLost && verb.cwd === null ? DIR : fixDir(verb.cwd, lastLiteral, cd, dialect);
+    const where = cwd === null ? [] : ["--cwd", cwd === DIR ? DIR : quote(cwd, dialect)];
+    // The unblock (#1013): one call, the verb and its sub-verb words before `--cwd`.
+    const subs = release ? 3 : 2;
+    const first = ["workit", ...texts.slice(0, subs), ...where, ...texts.slice(subs)].join(" ");
     if (cd && cd !== DIR && uncertain) {
       const dir = before[0] ? writtenWord(command, before[0], 1) : null;
       const all = writtenWords(
@@ -368,14 +389,9 @@ export const inlineCallIn = (
         segment,
         Array.from({ length: words.length - start - 1 }, (_, n) => start + 1 + n),
       );
-      if (dir !== null && all) return done(`cd ${dir} && workit ${all.join(" ")}`);
+      if (dir !== null && all) return done(`cd ${dir} && workit ${all.join(" ")}`, first);
     }
-    // An earlier cd the fix cannot carry (`cd r && make; workit …`) leaves the directory to the agent.
-    const cdLost =
-      cd === undefined && !command.includes("||") && before.some((step) => step.words[0] === "cd");
-    const cwd = cdLost && verb.cwd === null ? DIR : fixDir(verb.cwd, lastLiteral, cd, dialect);
-    const where = cwd === null ? [] : ["--cwd", cwd === DIR ? DIR : quote(cwd, dialect)];
-    return done(["workit", head, ...where, ...rest].join(" "));
+    return done(["workit", head, ...where, ...rest].join(" "), first);
   }
   return null;
 };
@@ -413,7 +429,7 @@ export const inlineCallDeny = (fix: string, file?: string): string => {
   // A bare `~+`, `~-` or `~user` word expands too, though the tokenizer keeps it.
   const expands =
     segments.length > 1 ||
-    segments.some((segment) => segment.expands?.length) ||
+    segments.some((segment) => segment.expands?.length || segment.subs?.length) ||
     /(?:^|\s)~[^/\s]/u.test(fix);
   return expands
     ? `${first} Spell out each word the shell would expand ($…, a glob, a cd): the host asks only on a call its text fixes.`
