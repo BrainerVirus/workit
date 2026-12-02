@@ -68,6 +68,9 @@ const claude = (cwd: string, command: string) => {
   return { decision: out?.permissionDecision, reason: out?.permissionDecisionReason ?? "" };
 };
 
+/** A backslash escape in a JSON body (`esc("u0052")`), spelled so no tool decodes it first. */
+const esc = (code: string) => `${String.fromCharCode(92)}${code}`;
+
 const retryOf = (reason: string) => /\nRetry as: (.+)$/.exec(reason)?.[1] ?? null;
 
 test("Given gh pr ready, merge or edit in a Workit workspace, When the hook runs, Then each is denied with the faithful workit pr call as Retry as, and that call passes the hook", async () => {
@@ -188,12 +191,12 @@ test("classification: gh api and glab api ref writes are ref-write actions namin
     tag: true,
     branch: false,
   });
-  // Several refs, a branch and a tag: both.
-  expect(
-    action(
-      `gh api graphql -f query='mutation { updateRefs(input: {refUpdates: [{name: "refs/heads/x"}, {name: "refs/tags/v1"}]}) { clientMutationId } }'`,
-    ),
-  ).toMatchObject({ kind: "ref-write", tag: true, branch: true, ref: "refs/heads/x" });
+  // Several refs, a branch and a tag: both, and no one ref named.
+  const several = action(
+    `gh api graphql -f query='mutation { updateRefs(input: {refUpdates: [{name: "refs/heads/x"}, {name: "refs/tags/v1"}]}) { clientMutationId } }'`,
+  );
+  expect(several).toMatchObject({ kind: "ref-write", tag: true, branch: true });
+  expect(several).not.toHaveProperty("ref");
   // The ref comes from stdin: unknown, so both.
   expect(action("gh api repos/o/r/git/refs --input body.json")).toMatchObject({
     tag: true,
@@ -331,6 +334,135 @@ test("classification: a ref write whose ref is not read with certainty needs bot
   });
 });
 
+test("classification: deleteRef and updateRef take an id, so they write a branch or a tag whatever else the call names; only createRef's own name: narrows it", () => {
+  const action = (command: string) => rawInvocations(command).map(rawAction)[0] ?? null;
+  const both = { kind: "ref-write", tag: true, branch: true };
+  for (const command of [
+    `gh api graphql -f query='mutation { deleteRef(input: {refId: "X"}) { clientMutationId } }'`,
+    `gh api graphql -f query='mutation { deleteRef(input: {refId: "B"}) { clientMutationId } } # refs/tags/v1'`,
+    `gh api graphql -f query='mutation { deleteRef(input: {refId: "B"}) { clientMutationId } }' -f note=refs/tags/v1`,
+    `gh api graphql -f query='mutation { updateRef(input: {refId: "B", oid: "a", force: true}) { clientMutationId } } # refs/tags/v1'`,
+    `gh api graphql -f query='mutation { a: createRef(input: {name: "refs/tags/v1", oid: "a", repositoryId: "r"}) { clientMutationId } b: deleteRef(input: {refId: "B"}) { clientMutationId } }'`,
+    `gh api graphql -f query='mutation($v: String = "refs/tags/v1") { updateRef(input: {refId: "B", oid: "a"}) { clientMutationId } }'`,
+  ]) {
+    const found = action(command);
+    expect(found, command).toMatchObject(both);
+    expect(found, command).not.toHaveProperty("ref");
+  }
+  // createRef's own argument names it; a comment inside the call, another field or a sibling alias never does.
+  expect(
+    action(
+      `gh api graphql -f query=$'mutation { createRef(input: { # name: "refs/tags/v1"\n name: "refs/heads/x", oid: "a", repositoryId: "r"}) { ref { id } } }' -f note=refs/tags/v2`,
+    ),
+  ).toMatchObject({ tag: false, branch: true, ref: "refs/heads/x" });
+  expect(
+    action(
+      `gh api graphql -f query='mutation { a: createRef(input: {name: "refs/tags/v1", oid: "a", repositoryId: "r"}) { clientMutationId } b: createRef(input: {name: "refs/heads/x", oid: "a", repositoryId: "r"}) { clientMutationId } }'`,
+    ),
+  ).toMatchObject(both);
+  expect(
+    action(
+      `gh api graphql -f query='mutation { createRef(input: {name: "refs/tags/v1", name: "refs/heads/x", oid: "a"}) { clientMutationId } }'`,
+    ),
+  ).toMatchObject(both);
+});
+
+test("classification: default_branch in the endpoint's query parameters is a setting write", () => {
+  const action = (command: string) => rawInvocations(command).map(rawAction)[0] ?? null;
+  for (const command of [
+    "gh api -X PATCH 'repos/o/r?default_branch=dev'",
+    "gh api -X PATCH 'repos/o/r?x=1&default%5Fbranch=dev'",
+    "glab api -X PUT 'projects/7?default_branch=dev'",
+    "glab api -X PUT 'projects/o%2Fr?default_branch=dev'",
+  ])
+    expect(action(command), command).toMatchObject({ kind: "ref-write", setting: true });
+  expect(action("gh api 'repos/o/r?default_branch=dev'")).toBeNull();
+  expect(action("gh api -X PATCH 'repos/o/r?x=1' -f description=d")).toBeNull();
+});
+
+test("classification: a stdin body is read as JSON, escapes decoded; one the hook cannot parse is unread", () => {
+  const action = (command: string) => rawInvocations(command).map(rawAction)[0] ?? null;
+  const ref = { kind: "ref-write", tag: true, branch: true };
+  for (const command of [
+    String.raw`gh api graphql --input - <<< '{"query":"mutation { delete${esc("u0052")}ef(input:{refId:\"X\"}) { clientMutationId } }"}'`,
+    String.raw`gh api graphql --input - <<< '{"query":"mutation {\n deleteRef(input:{refId:\"X\"}) { clientMutationId } }"}'`,
+    String.raw`printf '%s' '{"query":"mutation { deleteRef(input:{refId:\"X\"}) { clientMutationId } }"}' | gh api graphql --input -`,
+  ]) {
+    const found = action(command);
+    expect(found, command).toMatchObject(ref);
+    expect(found, command).not.toHaveProperty("unread");
+  }
+  expect(
+    action(
+      String.raw`echo '{"query":"mutation { createRef(input:{name:\"refs/heads/x\",oid:\"a\"}) { clientMutationId } }"}' | gh api graphql --input -`,
+    ),
+  ).toEqual({ kind: "ref-write", forge: "gh", tag: false, branch: true, ref: "refs/heads/x" });
+  for (const command of [
+    `gh api graphql --input - <<'EOF'\n${String.raw`{"query":"mutation { updateBranchProtectionRule(input:{branchProtectionRuleId:\"x\"}) { clientMutationId } }"}`}\nEOF`,
+    String.raw`gh api graphql --input - <<< '{"query":"mutation { update${esc("u0042")}ranchProtectionRule(input:{branchProtectionRuleId:\"x\"}) { clientMutationId } }"}'`,
+    String.raw`gh api -X PATCH repos/o/r --input - <<< '{"default_${esc("u0062")}ranch":"dev"}'`,
+    `gh api -X PATCH repos/o/r --input - <<< '{"default_branch":"dev"}'`,
+    `gh api -X PATCH repos/o/r --input - <<< 'not json'`,
+  ])
+    expect(action(command), command).toMatchObject({ kind: "ref-write", setting: true });
+  expect(action(`gh api graphql --input - <<< 'not json'`)).toMatchObject({ ...ref, unread: true });
+  expect(action(`gh api -X PATCH repos/o/r --input - <<< '{"description":"x"}'`)).toBeNull();
+  expect(action(`gh api graphql --input - <<< '{"query":"{ viewer { login } }"}'`)).toBeNull();
+});
+
+test("classification: a GraphQL document the hook cannot read is an unread write; one that provably reads is not", () => {
+  const action = (command: string) => rawInvocations(command).map(rawAction)[0] ?? null;
+  const unread = { kind: "ref-write", tag: true, branch: true, unread: true };
+  for (const command of [
+    "gh api graphql --input q.json",
+    "gh api graphql -F query=@q.graphql",
+    `gh api graphql -f query="$Q"`,
+    `gh api graphql -f query="$(cat q)"`,
+    "gh api graphql -f query=`cat q`",
+    `gh api graphql -f query="query q { viewer { login } } $X"`,
+    `gh api graphql -f query="query $N { viewer { login } }"`,
+    `gh api graphql -f query="mutation { addComment(input: {body: \\"$B\\"}) { clientMutationId } }"`,
+    `gh api "graphql?query=$Q"`,
+    `glab api graphql -f query="$Q"`,
+    "gh api graphql --input -",
+    `xargs -I{} gh api graphql -f query={}`,
+  ])
+    expect(action(command), command).toMatchObject(unread);
+  for (const command of [
+    `gh api graphql -f query='{ viewer { login } }'`,
+    `gh api graphql -f query="query { repository(owner: \\"$O\\", name: \\"r\\") { id } }"`,
+    `gh api graphql -f query="{ repository(owner: \\"$O\\", name: \\"$R\\") { id } }"`,
+    `gh api graphql -f query='query($o: String!) { repository(owner: $o, name: "r") { id } }' -f o="$O"`,
+    `Q='{ viewer { login } }'; gh api graphql -f query="$Q"`,
+    `gh api graphql -f query='mutation($b: String!) { addComment(input: {subjectId: "x", body: $b}) { clientMutationId } }'`,
+  ])
+    expect(action(command), command).toBeNull();
+});
+
+test("classification: a singular git/ref path, tag protection, deployment branch policies, group protected branches and the push rule", () => {
+  const action = (command: string) => rawInvocations(command).map(rawAction)[0] ?? null;
+  expect(action("gh api -X DELETE repos/o/r/git/ref/heads/main")).toMatchObject({
+    kind: "ref-write",
+    branch: true,
+    tag: false,
+    ref: "refs/heads/main",
+  });
+  expect(action("gh api -X PATCH repos/o/r/git/ref/tags/v1 -f sha=a")).toMatchObject({
+    tag: true,
+    branch: false,
+  });
+  expect(action("gh api repos/o/r/git/ref/heads/main")).toBeNull();
+  for (const command of [
+    "gh api -X POST repos/o/r/tags/protection -f pattern=v*",
+    "gh api -X DELETE repos/o/r/tags/protection/3",
+    "gh api -X POST repos/o/r/environments/prod/deployment-branch-policies -f name=main",
+    "glab api -X POST groups/g/protected_branches -f name=main",
+    "glab api -X PUT projects/7/push_rule -f deny_delete_tag=false",
+  ])
+    expect(action(command), command).toMatchObject({ kind: "ref-write", setting: true });
+  expect(action("gh api repos/o/r/tags/protection")).toBeNull();
+});
+
 test("classification and hook: branch protection, rulesets and default-branch writes are setting writes, denied in a workspace; update-branch runs", async () => {
   const action = (command: string) => rawInvocations(command).map(rawAction)[0] ?? null;
   for (const command of [
@@ -395,6 +527,30 @@ test("Given a gh api ref write in a Workit workspace, When the hook runs, Then i
     expect(
       claude(root, "gh api repos/o/r/git/refs/heads/main --jq .object.sha").decision,
     ).toBeUndefined();
+    // By id, no text says which: both verbs, no guess.
+    const byId = claude(
+      root,
+      `gh api graphql -f query='mutation { deleteRef(input: {refId: "B"}) { clientMutationId } } # refs/tags/v1'`,
+    );
+    expect(byId.decision).toBe("deny");
+    expect(byId.reason).toContain("writes a ref");
+    expect(byId.reason).toContain("workit git push");
+    expect(byId.reason).toContain("workit release tag");
+    for (const command of [
+      "gh api graphql -F query=@q.graphql",
+      `gh api graphql -f query="$Q"`,
+      "gh api graphql --input q.json",
+    ]) {
+      const out = claude(root, command);
+      expect(out.decision, command).toBe("deny");
+      expect(out.reason, command).toContain("cannot read");
+      expect(out.reason, command).toContain("ask the user");
+    }
+    for (const command of [
+      `gh api graphql -f query="query { repository(owner: \\"$O\\", name: \\"r\\") { id } }"`,
+      `gh api graphql --input - <<< '{"query":"{ viewer { login } }"}'`,
+    ])
+      expect(claude(root, command).decision, command).toBeUndefined();
   });
 });
 
@@ -409,6 +565,14 @@ test("host parity: Codex, Cursor, OpenCode and Pi deny a raw gh pr ready, gh api
         "workit git push",
       ],
       ["gh api -X PUT repositories/1/branches/main/protection --input p.json", "branch protection"],
+      ["gh api -X PATCH 'repos/o/r?default_branch=dev'", "branch protection"],
+      ["glab api -X PUT 'projects/7?default_branch=dev'", "branch protection"],
+      [
+        String.raw`gh api graphql --input - <<< '{"query":"mutation { delete${esc("u0052")}ef(input:{refId:\"X\"}) { clientMutationId } }"}'`,
+        "workit release tag",
+      ],
+      ["gh api graphql -F query=@q.graphql", "cannot read"],
+      [`gh api graphql -f query="$(cat q)"`, "cannot read"],
     ];
     const codexRoot = workspace();
     const codex = (command: string) =>

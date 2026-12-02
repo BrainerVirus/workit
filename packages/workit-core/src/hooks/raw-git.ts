@@ -63,6 +63,9 @@ export type RawInvocation = {
   /** Its standard input when the command line spells it out: a heredoc, a
    * here-string or a literal `echo …|`/`printf …|`. */
   stdin?: string;
+  /** gh/glab: the indexes into `args` of the words the shell expands (`"$Q"`,
+   * `$(cat q)`), or `all` when another command builds them (`xargs`, `find -exec`). */
+  expanded?: number[] | "all";
   /** The variable or option that moved git to a repository the hook cannot
    * read (`GIT_DIR=$X`, `--git-dir "$X"`): `dir` is then undefined. */
   redirect?: string;
@@ -738,7 +741,12 @@ function walk(
     for (const invocation of inside)
       found.push({ ...invocation, dir: rebase(dir, invocation.dir) });
   };
-  const visit = (input: string[], stdin: string | undefined, hops: number) => {
+  const visit = (
+    input: string[],
+    stdin: string | undefined,
+    hops: number,
+    expands: readonly number[] | "all" = "all",
+  ) => {
     // PowerShell `$x = git …`: the assignment runs the command.
     const line = /^\$[\w:]+$/.test(input[0] ?? "") && input[1] === "=" ? input.slice(2) : input;
     const split = splitString(line);
@@ -794,15 +802,20 @@ function walk(
     else if (name === "cmd") nested(cmdScript(words), "powershell");
     else if (name === "xargs" || name === "find")
       runs(name === "xargs" ? xargsCommands(words, stdin) : findCommands(words));
-    else if (name === "gh" || name === "glab")
+    else if (name === "gh" || name === "glab") {
+      // `words` is `input` past its prefixes: an index into `input` less that many, less the tool.
+      const shift = input.length - words.length + 1;
+      const expanded =
+        expands === "all" ? expands : expands.filter((at) => at >= shift).map((at) => at - shift);
       found.push({
         tool: name,
         dir,
         args: words.slice(1),
         ...(Object.keys({ ...exported, ...env }).length ? { env: { ...exported, ...env } } : {}),
         ...(stdin === undefined ? {} : { stdin }),
+        ...(expanded.length ? { expanded } : {}),
       });
-    else if (name === "git") {
+    } else if (name === "git") {
       const invocation = gitInvocation(
         words.slice(1),
         dir,
@@ -837,7 +850,8 @@ function walk(
       continue;
     }
     const stdin = stdinOf(segment, segments[index - 1]);
-    for (const line of substitute(segment.words, vars)) visit(line, stdin, 0);
+    for (const line of substitute(segment.words, vars))
+      visit(line, stdin, 0, segment.expands ?? []);
   }
   return found;
 }
@@ -1069,6 +1083,8 @@ export type RawAction =
       repo?: string;
       /** It changes branch protection, rulesets or the default branch, not a ref. */
       setting?: true;
+      /** A GraphQL body the hook cannot read (a file, a shell expansion): any mutation. */
+      unread?: true;
     };
 
 /** git push options that take the next word as their value. */
@@ -1298,7 +1314,7 @@ const GRAPHQL_SETTING = called(
  */
 const API_REF: Record<"gh" | "glab", Array<[RegExp, RefShape]>> = {
   gh: [
-    [ghPath(String.raw`git\/refs`), "ref"],
+    [ghPath(String.raw`git\/refs?`), "ref"],
     [ghPath(String.raw`(?:branches\/.+\/rename|merge-upstream|contents)`), "branch"],
   ],
   glab: [
@@ -1308,16 +1324,21 @@ const API_REF: Record<"gh" | "glab", Array<[RegExp, RefShape]>> = {
   ],
 };
 /**
- * REST writes onto branch protection (#1027): gh `branches/<b>/protection[/…]`
- * and rulesets, glab `protected_branches|protected_tags`.
+ * REST writes onto branch protection (#1027): gh `branches/<b>/protection[/…]`,
+ * tag protection, rulesets and deployment branch policies; glab
+ * `protected_branches|protected_tags` (project or group) and the push rule.
  */
 const API_SETTING: Record<"gh" | "glab", RegExp[]> = {
   gh: [
-    ghPath(String.raw`branches\/.+\/protection`),
+    ghPath(String.raw`(?:branches\/.+|tags)\/protection`),
     ghPath("rulesets"),
+    ghPath(String.raw`environments\/[^/]+\/deployment-branch-policies`),
     /(?:^|\/)orgs\/[^/]+\/rulesets(?:\/|$)/i,
   ],
-  glab: [/(?:^|\/)projects\/[^/]+\/protected_(?:branches|tags)(?:\/|$)/i],
+  glab: [
+    /(?:^|\/)(?:projects|groups)\/[^/]+\/protected_(?:branches|tags)(?:\/|$)/i,
+    /(?:^|\/)projects\/[^/]+\/push_rule(?:\/|$)/i,
+  ],
 };
 /** The repository itself, whose `default_branch` a PATCH (gh) or PUT (glab) sets. */
 const API_REPOSITORY: Record<"gh" | "glab", RegExp> = {
@@ -1325,10 +1346,51 @@ const API_REPOSITORY: Record<"gh" | "glab", RegExp> = {
   glab: /(?:^|\/)projects\/[^/]+\/?$/i,
 };
 
-/** `refs/<kind>/<name>`, as a ref names it anywhere in a call. */
-const REF_NAME = /\brefs\/[^\s"'\\,}/]+\/[^\s"'\\,}]+/g;
 /** A ref named so plainly that it is the one written: no expansion, escape or encoding. */
 const PLAIN_REF = /^refs\/(?:heads|tags)\/(?!.*\.\.)[^\s$`\\%]+$/;
+
+/** The ref mutations that name a ref by id (`refId`), so no text says which they write. */
+const BY_ID = called("updateRefs?|deleteRef");
+
+/**
+ * The refs a GraphQL document's `createRef` calls name, each by the one
+ * string literal its `name:` argument holds; null when any call names it
+ * otherwise (a variable, none, several) or the text cannot be read plainly
+ * (an escape, a block string). Comments and strings are skipped, so a
+ * `refs/…` in a comment, another field or another call never counts.
+ */
+const createdRefs = (query: string): string[] | null => {
+  if (/[\\$]|"""/.test(query)) return null;
+  const tokens = query.match(/#[^\n\r]*|"[^"\n\r]*"|[_A-Za-z]\w*|[^\s,\uFEFF]/g) ?? [];
+  const named: string[] = [];
+  for (let at = 0; at < tokens.length; at++) {
+    if (tokens[at] !== "createRef") continue;
+    const args = tokens.slice(at + 1).filter((token) => !token.startsWith("#"));
+    if (args[0] !== "(") continue;
+    let depth = 0;
+    const names: string[] = [];
+    for (let index = 0; index < args.length; index++) {
+      const token = args[index];
+      if (token === "(" || token === "{" || token === "[") depth++;
+      else if (token === ")" || token === "}" || token === "]") {
+        if (--depth === 0) break;
+      } else if (token === "name" && args[index + 1] === ":") names.push(args[index + 2] ?? "");
+    }
+    if (depth !== 0 || names.length !== 1 || !names[0].startsWith('"')) return null;
+    named.push(names[0].slice(1, -1));
+  }
+  return named;
+};
+
+/**
+ * A GraphQL document that can only read, whatever a shell expansion in it
+ * holds: it opens with an anonymous query (`{` or `query (`/`query {`) and
+ * names no mutation or subscription. An anonymous operation must be the
+ * document's only one, so nothing expanded later in it can add a write.
+ */
+const provablyRead = (query: string): boolean =>
+  /^[\s,\uFEFF]*(?:\{|query[\s,\uFEFF]*[({])/.test(query) &&
+  !/\b(?:mutation|subscription)\b/.test(query);
 
 /**
  * What a ref write may write. A `ref` shape writes the refs it names, read
@@ -1361,7 +1423,7 @@ const restRef = (
   fields: readonly string[],
   readable: boolean,
 ): { named: string[]; certain: boolean } => {
-  const inPath = /\/git\/refs\/(.+)$/i.exec(route)?.[1];
+  const inPath = /\/git\/refs?\/(.+)$/i.exec(route)?.[1];
   if (inPath) return { named: [`refs/${inPath}`], certain: true };
   const refs = fields.filter((field) => field.startsWith("ref=")).map((field) => field.slice(4));
   // One literal `ref=` and no other field naming a ref: anything else could hide the real one.
@@ -1386,44 +1448,119 @@ const routeOf = (endpoint: string): string =>
  * are read wherever they stand; a help flag does not excuse a write (it can be
  * another option's value).
  */
-const apiAction = (tool: "gh" | "glab", args: string[], stdin?: string): RawAction | null => {
+const apiAction = (
+  tool: "gh" | "glab",
+  args: string[],
+  stdin?: string,
+  expanded: RawInvocation["expanded"] = [],
+): RawAction | null => {
   const request = { method: null as string | null, body: false, input: false, unread: false };
   let endpoint: string | null = null;
+  let endpointAt = -1;
   const values: string[] = [];
   const fields: string[] = [];
-  const take = (name: string, value: string) => {
+  /** GraphQL documents (`query` fields) and whether the hook reads them as they run. */
+  const queries: Array<{ text: string; read: boolean }> = [];
+  /**
+   * A field, as `key=value`: a `query` one is a GraphQL document, read only
+   * when nothing the shell expands can change it into a write. Words another
+   * command builds (`xargs -I{}`) can change any of it.
+   */
+  const field = (value: string, expands: boolean) => {
+    fields.push(value);
+    values.push(value);
+    if (!value.startsWith("query=")) return;
+    const text = value.slice(6);
+    const read = expanded !== "all" && (!(expands && /[$`]/.test(text)) || provablyRead(text));
+    queries.push({ text, read });
+  };
+  /**
+   * A body read from stdin: a JSON object (`--input -`, escapes decoded), else
+   * one field's raw text. Its quoting is unknown, so a `$` or backtick in it
+   * may be the shell's.
+   */
+  const fromStdin = (name: string, value: string, text: string) => {
+    if (name !== "--input") {
+      if (text.includes("\\")) request.unread = true;
+      return field(`${value.slice(0, value.indexOf("=") + 1)}${text}`, true);
+    }
+    values.push(text);
+    let body: unknown;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      request.unread = true;
+      return;
+    }
+    const strings = (each: unknown): string[] =>
+      typeof each === "string"
+        ? [each]
+        : each && typeof each === "object"
+          ? Object.entries(each).flatMap(([key, inner]) => [key, ...strings(inner)])
+          : [];
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      values.push(...strings(body));
+      return;
+    }
+    for (const [key, inner] of Object.entries(body)) {
+      if (typeof inner === "string") field(`${key}=${inner}`, true);
+      else values.push(key, ...strings(inner));
+    }
+  };
+  const take = (name: string, value: string, at: number) => {
+    const expands = expanded === "all" || expanded.includes(at);
     if (name === "-X" || name === "--method") request.method = value.toUpperCase();
     if (API_FIELDS.has(name) || name === "--input") request.body = true;
-    if (API_FIELDS.has(name)) fields.push(value);
-    values.push(value);
-    // `-F query=@-`, `--input -`: the value is read from stdin.
-    const fromStdin = name === "--input" ? value === "-" : /^(?:[^=]*=)?@-$/.test(value);
-    if (fromStdin && stdin !== undefined) values.push(stdin);
     if (name === "--input") request.input = true;
+    // `-F query=@-`, `--input -`: the value is read from stdin.
+    const piped =
+      name === "--input"
+        ? value === "-"
+        : /^(?:-F|--field)$/.test(name) && /^[^=]*=@-$/.test(value);
+    if (piped && stdin !== undefined) {
+      values.push(value);
+      return fromStdin(name, value, stdin);
+    }
+    if (API_FIELDS.has(name)) field(value, expands);
+    else values.push(value);
     // A body the hook cannot read: `--input <file>`, a typed field from a file, stdin it does not see.
     const file = name === "--input" || (/^(?:-F|--field)$/.test(name) && /^[^=]*=@/.test(value));
-    if (file && !(fromStdin && stdin !== undefined)) request.unread = true;
+    if (file) request.unread = true;
   };
   for (let index = 1; index < args.length; index++) {
     const arg = args[index];
     if (arg === "--") {
-      endpoint ??= args[index + 1] ?? null;
+      if (endpoint === null) [endpoint, endpointAt] = [args[index + 1] ?? null, index + 1];
       break;
     }
     if (arg.startsWith("--")) {
       const eq = arg.indexOf("=");
       const name = eq > 0 ? arg.slice(0, eq) : arg;
-      if (API_VALUES.has(name)) take(name, eq > 0 ? arg.slice(eq + 1) : (args[++index] ?? ""));
+      if (API_VALUES.has(name))
+        take(name, eq > 0 ? arg.slice(eq + 1) : (args[++index] ?? ""), index);
     } else if (arg.startsWith("-") && arg.length > 1) {
       // A cluster of short flags; the first one that takes a value ends it.
       for (let at = 1; at < arg.length; at++) {
         if (!API_SHORT_VALUES.includes(arg[at])) continue;
-        take(`-${arg[at]}`, at + 1 < arg.length ? arg.slice(at + 1) : (args[++index] ?? ""));
+        take(`-${arg[at]}`, at + 1 < arg.length ? arg.slice(at + 1) : (args[++index] ?? ""), index);
         break;
       }
-    } else endpoint ??= arg;
+    } else if (endpoint === null) [endpoint, endpointAt] = [arg, index];
   }
   if (!endpoint) return null;
+  // Query parameters are fields too (`repos/o/r?default_branch=dev`, `graphql?query=…`).
+  const atEndpoint = expanded === "all" || expanded.includes(endpointAt);
+  for (const pair of /[?]([^#]*)/.exec(endpoint)?.[1].split("&") ?? []) {
+    let decoded = pair;
+    try {
+      decoded = decodeURIComponent(pair.replaceAll("+", " "));
+    } catch {
+      request.unread = true;
+    }
+    field(decoded, atEndpoint);
+    // A ref named there could be the one written: the ref is not read plainly.
+    if (/refs\//i.test(decoded)) request.input = true;
+  }
   const route = routeOf(endpoint);
   const merge = { kind: "merge" as const, forge: tool, via: "api" as const };
   const setting = {
@@ -1434,6 +1571,9 @@ const apiAction = (tool: "gh" | "glab", args: string[], stdin?: string): RawActi
     setting: true as const,
   };
   if (/(?:^|\/)graphql\/?$/i.test(route)) {
+    // A document the hook cannot read may hold any mutation: a merge, a ref or a setting write.
+    if (request.unread || queries.some((query) => !query.read))
+      return { kind: "ref-write", forge: tool, tag: true, branch: true, unread: true };
     if (values.some((value) => GRAPHQL_MERGE.test(value))) return merge;
     if (values.some((value) => GRAPHQL_SETTING.test(value))) return setting;
     const shapes = new Set(
@@ -1442,13 +1582,15 @@ const apiAction = (tool: "gh" | "glab", args: string[], stdin?: string): RawActi
       ),
     );
     if (!shapes.size) return null;
-    // Literal names only: a variable (`$n`) or an escape (`\u002f`) can hide the ref written.
-    const named = values.flatMap((value) => value.match(REF_NAME) ?? []);
+    // Only `createRef`'s own `name:` says what it writes; `deleteRef`/`updateRef` take an id.
+    const created = queries.map((query) => createdRefs(query.text));
+    const certain =
+      !values.some((value) => BY_ID.test(value)) && created.every((named) => named !== null);
     return refWrite(
       tool,
       shapes,
-      named,
-      !request.unread && !values.some((value) => /[$\\]/.test(value)),
+      created.flatMap((named) => named ?? []),
+      certain,
     );
   }
   const verb = request.method ?? (request.body ? "POST" : "GET");
@@ -1503,7 +1645,7 @@ const subtreePush = (args: string[]): RawAction | null => {
 export function rawAction(invocation: RawInvocation): RawAction | null {
   const args = invocation.args;
   if (invocation.tool !== "git" && args[0] === "api")
-    return apiAction(invocation.tool, args, invocation.stdin);
+    return apiAction(invocation.tool, args, invocation.stdin, invocation.expanded);
   if (asksHelp(invocation)) return null;
   const [first] = args;
   if (invocation.tool === "git") {
@@ -2174,6 +2316,8 @@ const prWriteRefusal = (writes: PrWrite[], retry: boolean): string => {
 
 /** A raw `gh api`/`glab api` ref write (#1027): denied like a raw push of that ref. */
 const refWriteRefusal = (action: Extract<RawAction, { kind: "ref-write" }>): string => {
+  if (action.unread)
+    return `workit: raw ${quote(`${action.forge} api graphql`)} sends a document the hook cannot read (a file, stdin it does not see, or a shell expansion), so it may merge, write a ref or change branch protection past workit's checks. Write the document inline in single quotes, run the change through ${quote("workit git push")}, ${quote("workit release tag <vX.Y.Z>")} or ${quote("workit pr merge")}, or ask the user to run it.`;
   if (action.setting)
     return `workit: raw ${quote(`${action.forge} api`)} changes branch protection, a ruleset or the default branch on the forge directly: that guards what ${quote("workit git push")} and ${quote("workit pr merge")} may do, and no agent call changes it. Ask the user to change it in the forge's settings.`;
   const steers = [
@@ -2950,6 +3094,7 @@ const grantRefusal = (
     kinds.push(
       ...(action.branch ? ["push" as const] : []),
       ...(action.tag ? ["release" as const] : []),
+      ...(action.unread ? ["merge" as const] : []),
     );
   for (const kind of kinds) {
     const denied = rawGrantDenial(repo.dir, kind, target);

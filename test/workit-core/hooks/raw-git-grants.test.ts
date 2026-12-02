@@ -474,6 +474,62 @@ test("Given forge REST calls on strict's repository (A4), When they merge, open 
   notDenied(w.own, "gh api -X PUT repos/acme/strict/pulls/3/update-branch");
 });
 
+test("Given a GraphQL ref write by id or a document the hook cannot read, outside a Workit workspace, When one grant is missing, Then it is denied naming it; a createRef names its own grant and a provable read runs", () => {
+  const byId = [
+    `gh api graphql -f query='mutation { deleteRef(input: {refId: "B"}) { clientMutationId } } # refs/tags/v1'`,
+    `gh api graphql -f query='mutation { deleteRef(input: {refId: "B"}) { clientMutationId } }' -f note=refs/tags/v1`,
+    `gh api graphql -f query='mutation { a: createRef(input: {name: "refs/tags/v1", oid: "a", repositoryId: "r"}) { clientMutationId } b: deleteRef(input: {refId: "B"}) { clientMutationId } }'`,
+    String.raw`gh api graphql --input - <<< '{"query":"mutation { delete${String.fromCharCode(92)}u0052ef(input:{refId:\"X\"}) { clientMutationId } }"}'`,
+  ];
+  const unread = [
+    "gh api graphql --input q.json",
+    "gh api graphql -F query=@q.graphql",
+    `gh api graphql -f query="$Q"`,
+    `gh api graphql -f query="$(cat q)"`,
+  ];
+  const tagCreate = `gh api graphql -f query='mutation { createRef(input: {name: "refs/tags/v1", oid: "a", repositoryId: "r"}) { clientMutationId } }'`;
+  const branchCreate = `gh api graphql -f query='mutation { createRef(input: {name: "refs/heads/x", oid: "a", repositoryId: "r"}) { clientMutationId } }'`;
+  const read = `gh api graphql -f query="query { repository(owner: \\"$O\\", name: \\"r\\") { id } }"`;
+
+  // A folder outside every workspace naming a workspace's claimed repository: judged by its grants alone.
+  const named = (autonomy: Record<string, boolean>) => {
+    const base = path.join(root, `w${worlds++}`);
+    const plain = path.join(base, "plain");
+    mkdirSync(plain, { recursive: true });
+    writeFileSync(
+      path.join(configHome.configDir, "workspaces.json"),
+      JSON.stringify({
+        workspaces: [
+          {
+            name: "sel",
+            glob: `${base}/sel/**`,
+            vcs: { provider: "github", account: "me" },
+            autonomy: { pr: true, ...autonomy },
+            remotes: ["github.com/acme/sel"],
+          },
+        ],
+      }),
+    );
+    return (command: string) => [plain, `GH_REPO=acme/sel ${command}`] as const;
+  };
+
+  const noPush = named({ push: false, merge: true, release: true });
+  for (const command of [...byId, ...unread, branchCreate])
+    expect(denied(...noPush(command)), command).toContain("push grant");
+  notDenied(...noPush(tagCreate));
+  notDenied(...noPush(read));
+
+  const noRelease = named({ push: true, merge: true, release: false });
+  for (const command of [...byId, ...unread, tagCreate])
+    expect(denied(...noRelease(command)), command).toContain("release grant");
+  notDenied(...noRelease(branchCreate));
+
+  const noMerge = named({ push: true, merge: false, release: true });
+  for (const command of unread)
+    expect(denied(...noMerge(command)), command).toContain("merge grant");
+  for (const command of [...byId, tagCreate, branchCreate, read]) notDenied(...noMerge(command));
+});
+
 test("Given env set for a nested shell (A5), When it runs a raw push or PR, Then the nested command is judged with it, and strict does not move", () => {
   const w = world();
   for (const command of [

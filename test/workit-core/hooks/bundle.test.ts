@@ -219,8 +219,11 @@ const HOOK_ENTRIES = [
 // is core run plus 2 KiB. Its fix round (repositories/<id> and `graphql?…` endpoints, GitLab GraphQL ref
 // mutations, branch-protection and default-branch writes, the certain-ref rule, retries that keep only a
 // plain `$NAME` written expandable) takes core run to 603,585 B (+2,974 B; Claude Code 596,996 B, Codex 583,693 B, Cursor
-// 583,144 B); the ceiling is core run plus 2 KiB.
-const BUDGET = 605_633;
+// 583,144 B); the ceiling is core run plus 2 KiB. Its recheck round (deleteRef/updateRef by id never
+// certain, `?default_branch=` parameters, JSON stdin bodies, unreadable GraphQL documents, more settings
+// paths) takes core run to 605,945 B (+2,360 B; Claude Code 599,356 B, Codex 586,053 B, Cursor 585,504 B);
+// the ceiling is core run plus 2 KiB.
+const BUDGET = 607_993;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");
