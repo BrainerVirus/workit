@@ -16,7 +16,7 @@ import {
 } from "./config";
 import type { CommitFlavorPreset } from "./commit-flavors";
 import { repoBranchPreset } from "./branch-policy";
-import { remotePattern } from "./remotes";
+import { remoteKey, remoteMatches, remotePattern } from "./remotes";
 import { parseDuration } from "../duration";
 
 export type VcsProvider = "gitlab" | "github";
@@ -186,7 +186,7 @@ export const workspaceConfigSchema = z
       z.array(
         nonBlank.check(
           z.refine(
-            (pattern) => remotePattern(pattern) !== null,
+            (pattern) => isRemotePattern(pattern),
             "is not a remote URL (https://host/owner/repo, git@host:owner/repo, a path, or owner/*)",
           ),
         ),
@@ -908,7 +908,172 @@ const selectWorkspaceMatch = <T extends { name: string; glob: string }>(
   return mostSpecific[0];
 };
 
-/** Shared pure workspace matcher for draft previews and disk-backed resolution. */
+/**
+ * A host-less `remotes` pattern (#1018): `owner/repo`, `group/sub/repo` or
+ * `owner/*`, whose first segment has no dot (so it names no host). It means
+ * that path on the entry's forge host (forgeHostOf).
+ */
+const HOSTLESS_REMOTE = /^(?!localhost\/)[\w-]+(?:\/\w[\w.-]*)*\/(?:\w[\w.-]*|\*)$/u;
+
+/** The host a host-less pattern names: vcs.host, else the provider's public forge. */
+const forgeHostOf = (entry: { vcs?: unknown }): string => {
+  const vcs = (entry.vcs ?? {}) as { provider?: unknown; host?: unknown };
+  const host =
+    typeof vcs.host === "string"
+      ? vcs.host
+          .trim()
+          .toLowerCase()
+          .replace(/^https?:\/\//u, "")
+          .replace(/[/:].*$/u, "")
+      : "";
+  return host || (vcs.provider === "gitlab" ? "gitlab.com" : "github.com");
+};
+
+/** `pattern` as core/remotes.ts reads it: a host-less one gains the entry's forge host. */
+const expandRemotePattern = (entry: { vcs?: unknown }, pattern: string): string => {
+  const trimmed = pattern.trim();
+  return HOSTLESS_REMOTE.test(trimmed) ? `${forgeHostOf(entry)}/${trimmed}` : pattern;
+};
+
+/** Whether `pattern` is a `remotes` entry: a remote URL, a path, or a host-less owner/repo or owner/*. */
+export const isRemotePattern = (pattern: string): boolean =>
+  remotePattern(expandRemotePattern({}, pattern)) !== null;
+
+/** The pattern of `entry.remotes` that claims the remote whose key is `key`, if any. */
+export const remoteClaimOf = (
+  entry: { remotes?: unknown; vcs?: unknown },
+  key: string,
+): string | undefined =>
+  Array.isArray(entry.remotes)
+    ? (entry.remotes as unknown[]).find(
+        (pattern): pattern is string =>
+          typeof pattern === "string" && remoteMatches(expandRemotePattern(entry, pattern), key),
+      )
+    : undefined;
+
+/**
+ * Every fetch and push URL of the checkout's `origin` remote (insteadOf and
+ * pushurl applied), keyed as core/remotes.ts keys them. Null when cwd is in no
+ * work tree, has no origin, or one of its URLs cannot be read: no match.
+ */
+const originRemotes = (cwd: string): { url: string; key: string }[] | null => {
+  const probe = probeCheckout(cwd);
+  if (probe === null || probe instanceof Error) return null;
+  const env = { ...process.env };
+  for (const name of ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"])
+    delete env[name];
+  const git = (args: string[]) =>
+    spawnSync("git", args, { cwd, env, encoding: "utf8", timeout: 5000, windowsHide: true });
+  let top: string | undefined;
+  const base = (): string => {
+    if (top === undefined) {
+      const run = git(["rev-parse", "--show-toplevel"]);
+      top = run.status === 0 && run.stdout.trim() ? run.stdout.trim() : cwd;
+    }
+    return top;
+  };
+  const out: { url: string; key: string }[] = [];
+  for (const args of [["--all"], ["--push", "--all"]]) {
+    const run = git(["remote", "get-url", ...args, "origin"]);
+    if (run.status !== 0) return null;
+    for (const url of run.stdout
+      .split(/\r?\n/u)
+      .map((line) => line.trim())
+      .filter(Boolean)) {
+      const key = remoteKey(url, base);
+      if (key === null) return null;
+      if (!out.some((item) => item.key === key)) out.push({ url, key });
+    }
+  }
+  return out.length ? out : null;
+};
+
+/** How an entry came to match a checkout (grant show, doctor). */
+export type WorkspaceMatchRule =
+  | { rule: "glob"; glob: string }
+  | { rule: "remote"; remote: "origin"; url: string; repo: string; pattern: string };
+
+export type WorkspaceMatch<T> = { entry: T; by: WorkspaceMatchRule };
+
+type Matchable = { name: string; glob: string; remotes?: unknown; vcs?: unknown };
+
+/**
+ * The entries whose `remotes` claim every URL of cwd's origin (#1018), each
+ * ranked: 1 when only exact patterns claim it, 0 when an owner pattern does.
+ * Git is asked only when some entry lists remotes.
+ */
+const originMatches = <T extends Matchable>(
+  cwd: string,
+  entries: readonly T[],
+): { match: WorkspaceMatch<T>; rank: number }[] => {
+  const claiming = entries.filter(
+    (entry) => Array.isArray(entry.remotes) && entry.remotes.length > 0,
+  );
+  if (claiming.length === 0) return [];
+  const origin = originRemotes(cwd);
+  if (origin === null) return [];
+  return claiming.flatMap((entry) => {
+    const patterns = origin.map((remote) => remoteClaimOf(entry, remote.key));
+    if (patterns.some((pattern) => pattern === undefined)) return [];
+    const claimed = patterns as string[];
+    const key = origin[0].key;
+    const repo = key.startsWith("file:") ? key.slice("file:".length) : key.replace(/^[^/]+\//u, "");
+    return [
+      {
+        match: {
+          entry,
+          by: { rule: "remote", remote: "origin", url: origin[0].url, repo, pattern: claimed[0] },
+        },
+        rank: claimed.every((pattern) => !pattern.trim().endsWith("/*")) ? 1 : 0,
+      },
+    ];
+  });
+};
+
+/**
+ * The entry cwd resolves to and how: a glob match always wins (the most
+ * specific glob, as resolveWorkspaceFromEntries); with none, the entry whose
+ * `remotes` claim every URL of cwd's origin (#1018), an exact repository over
+ * an owner pattern. Entries that claim it equally match none (the defaults,
+ * never an error: such a checkout matched nothing before remotes matched).
+ * `workspaceName` (WORKIT_WORKSPACE_NAME) picks among the matches.
+ */
+export const matchWorkspaceFromEntries = <T extends Matchable>(
+  cwd: string,
+  entries: readonly T[],
+  workspaceName?: string,
+): WorkspaceMatch<T> | null => {
+  const globbed = matchingEntries(cwd, entries);
+  const remote = globbed.length === 0 ? originMatches(cwd, entries) : [];
+  if (remote.length === 0) {
+    const entry = selectWorkspaceMatch(globbed, cwd, workspaceName);
+    return entry ? { entry, by: { rule: "glob", glob: entry.glob } } : null;
+  }
+  if (workspaceName !== undefined) {
+    const named = remote.filter(({ match }) => match.entry.name === workspaceName);
+    if (named.length === 1) return named[0].match;
+    throw new WorkspaceConfigError(
+      `workspace ${JSON.stringify(workspaceName)} does not match ${cwd}; matching choices: ${remote.map(({ match }) => match.entry.name).join(", ")}`,
+    );
+  }
+  const best = Math.max(...remote.map(({ rank }) => rank));
+  const top = remote.filter(({ rank }) => rank === best);
+  return top.length === 1 ? top[0].match : null;
+};
+
+/** matchWorkspaceFromEntries against the workspaces.json under an explicit config dir. */
+export const matchWorkspaceFrom = (
+  cwd: string,
+  dir: string,
+  workspaceName?: string,
+): WorkspaceMatch<WorkspaceConfig> | null => {
+  const result = readWorkspacesResult(dir);
+  if (result.status === "malformed" || result.status === "invalid")
+    throw new WorkspaceConfigError(result.error);
+  return matchWorkspaceFromEntries(cwd, result.entries, workspaceName);
+};
+
+/** Glob-only workspace matcher for draft previews and setup writers (matchWorkspaceFromEntries also reads remotes). */
 export const resolveWorkspaceFromEntries = <T extends { name: string; glob: string }>(
   cwd: string,
   entries: readonly T[],
@@ -935,10 +1100,11 @@ export const resolveWorkspaceFrom = (
   return resolveWorkspaceFromEntries(cwd, result.entries, workspaceName);
 };
 
+/** The workspace cwd belongs to, by glob or by its origin's `remotes` claim (#1018). */
 export const resolveWorkspace = (
   cwd: string,
   workspaceName = process.env.WORKIT_WORKSPACE_NAME?.trim() || undefined,
-): WorkspaceConfig | null => resolveWorkspaceFrom(cwd, configDir(), workspaceName);
+): WorkspaceConfig | null => matchWorkspaceFrom(cwd, configDir(), workspaceName)?.entry ?? null;
 
 type RuntimeWorkspacePolicy = "branch" | "commit" | "vcs";
 type RuntimeWorkspaceCandidate = {
@@ -995,7 +1161,7 @@ const matchRuntimeWorkspace = (
 ): {
   file: string;
   selected: Record<string, unknown> & { name: string };
-  /** Every entry whose glob matches cwd, the selected one included. */
+  /** Every entry whose glob matches cwd, the selected one included (only it when matched by remote). */
   matches: Array<Record<string, unknown> & { name: string; glob: string }>;
 } | null => {
   const file = path.join(dir, "workspaces.json");
@@ -1027,10 +1193,12 @@ const matchRuntimeWorkspace = (
     const glob = validateWorkspaceGlob(entry.glob);
     if (!glob.ok) throw new WorkspaceConfigError(`${file} workspace ${entry.name}: ${glob.error}`);
   }
-  const matches = matchingEntries(cwd, entries ?? []);
   const workspaceName = process.env.WORKIT_WORKSPACE_NAME?.trim() || undefined;
-  const selected = selectWorkspaceMatch(matches, cwd, workspaceName);
-  return selected ? { file, selected, matches } : null;
+  const match = matchWorkspaceFromEntries(cwd, entries ?? [], workspaceName);
+  if (!match) return null;
+  // Matched by its origin (#1018): no glob covers cwd, so nothing encloses it.
+  const matches = match.by.rule === "glob" ? matchingEntries(cwd, entries ?? []) : [match.entry];
+  return { file, selected: match.entry, matches };
 };
 
 /**

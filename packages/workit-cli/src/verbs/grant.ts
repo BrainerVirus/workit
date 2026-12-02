@@ -41,6 +41,7 @@ import {
   endpointMismatch,
   isGrantKind,
   listGrants,
+  matchedByText,
   raises,
   raisesEndpoint,
   remoteFindings,
@@ -407,7 +408,7 @@ function show(argv: string[], io: Io): number {
   // Remote URLs another workspace claims (warning), or none claimed here (note, #549).
   const remotes = autonomy.note?.includes("grants are read only from")
     ? { warnings: [], notes: [] }
-    : remoteFindings(io.cwd);
+    : remoteFindings(io.cwd, undefined, { matchNote: false });
   const steps = workspaceChangelog(io.cwd);
   const prTemplate = workspacePrTemplate(io.cwd);
   const picked = resolvePrTemplate(io.cwd, prTemplate.setting);
@@ -438,7 +439,7 @@ function show(argv: string[], io: Io): number {
     ...releaseNotes.issues.map((issue) => `note: ${issue}`),
     ...remotes.warnings.map((warning) => `warning: ${warning}`),
     data.workspace
-      ? `workspace ${style.bold(data.workspace)} (${data.source === "default" ? "D4 defaults" : `from ${data.source}`})`
+      ? `workspace ${style.bold(data.workspace)} (${data.source === "default" ? "D4 defaults" : `from ${data.source}`})${data.matchedBy ? `, ${matchedByText(data.matchedBy)}` : ""}`
       : "no workspace matches this checkout: D4 defaults apply",
     ...describe(data.grants, data.configured, data, data.verification, style),
     `  ${style.bold("vcs.provider")}: ${data.vcs.provider ?? "none"} (${data.vcs.providerSource})`,

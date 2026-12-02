@@ -52,7 +52,6 @@ import {
 import { writeFileAtomic } from "./core/safe-write";
 import {
   checkoutRemotes,
-  remoteMatches,
   type CheckoutRemote,
   type GrantTarget,
   type LazyTarget,
@@ -60,12 +59,23 @@ import {
 import {
   checkoutsAbove,
   loadWorkspacesFrom,
+  matchWorkspaceFrom,
+  matchWorkspaceFromEntries,
   readWorkspacesResult,
-  resolveWorkspaceFrom,
-  resolveWorkspaceFromEntries,
+  remoteClaimOf,
   validateWorkspacesDocument,
   type WorkspaceConfig,
+  type WorkspaceMatch,
+  type WorkspaceMatchRule,
 } from "./core/workspaces";
+
+/**
+ * The entry `cwd` resolves to: by glob, or by its origin's `remotes` claim
+ * (#1018). Every authority read goes through it, so grants, policies and the
+ * identity check agree on one entry.
+ */
+const resolveWorkspaceFrom = (cwd: string, dir: string, name?: string): WorkspaceConfig | null =>
+  matchWorkspaceFrom(cwd, dir, name)?.entry ?? null;
 import { youTrackHostAllowed } from "./core/youtrack-ytrack";
 
 /**
@@ -148,19 +158,27 @@ const entriesIn = (dir: string | null): WorkspaceConfig[] =>
  * last sealed entries of a broken seal (core/grant-seal.ts).
  */
 type Source = {
+  match: (cwd: string, name?: string) => WorkspaceMatch<WorkspaceConfig> | null;
   resolve: (cwd: string, name?: string) => WorkspaceConfig | null;
   entries: () => WorkspaceConfig[];
 };
 
-const fileSource = (dir: string | null = accountDir()): Source => ({
-  resolve: (cwd, name) => (dir === null ? null : resolveWorkspaceFrom(cwd, dir, name)),
-  entries: () => entriesIn(dir),
-});
+const sourceOf = (
+  match: (cwd: string, name?: string) => WorkspaceMatch<WorkspaceConfig> | null,
+  entries: () => WorkspaceConfig[],
+): Source => ({ match, resolve: (cwd, name) => match(cwd, name)?.entry ?? null, entries });
 
-const sealedSource = (entries: WorkspaceConfig[]): Source => ({
-  resolve: (cwd, name) => resolveWorkspaceFromEntries(cwd, entries, name),
-  entries: () => entries,
-});
+const fileSource = (dir: string | null = accountDir()): Source =>
+  sourceOf(
+    (cwd, name) => (dir === null ? null : matchWorkspaceFrom(cwd, dir, name)),
+    () => entriesIn(dir),
+  );
+
+const sealedSource = (entries: WorkspaceConfig[]): Source =>
+  sourceOf(
+    (cwd, name) => matchWorkspaceFromEntries(cwd, entries, name),
+    () => entries,
+  );
 
 /** The account's seal (#819); none without an account home. */
 const sealOf = (): SealCheck => {
@@ -607,6 +625,8 @@ export type Autonomy = EndpointView & {
   world?: string;
   /** The unblock of each grant a cap lowered: it names the capping entry. */
   unblocks?: Partial<Record<GrantKind, string>>;
+  /** How the workspace matched this checkout: its glob, or its origin's `remotes` claim (#1018). */
+  matchedBy?: WorkspaceMatchRule;
 };
 
 export type GrantDecision =
@@ -819,8 +839,10 @@ function resolveWith(
 ): Autonomy {
   const name = process.env.WORKIT_WORKSPACE_NAME?.trim() || undefined;
   // A real entry always wins over a bench world.
-  const real = source.resolve(cwd, name);
+  const match = source.match(cwd, name);
+  const real = match?.entry ?? null;
   let autonomy = autonomyOf(real ?? world);
+  if (match) autonomy.matchedBy = match.by;
   if (!real && world) autonomy.world = evalWorld(cwd) ?? undefined;
   if (name)
     autonomy = capAt(
@@ -936,7 +958,7 @@ function capAtRemotes(
   let capped = autonomy;
   for (const remote of Array.isArray(remotes) ? remotes : remotes.remotes)
     for (const entry of claiming) {
-      const pattern = entry.remotes!.find((item) => remoteMatches(item, remote.key));
+      const pattern = remoteClaimOf(entry, remote.key);
       if (pattern)
         capped = capAt(
           source,
@@ -996,7 +1018,7 @@ function claimsIn(
   const claiming = entries.filter((entry) => entry.remotes?.length);
   return target.remotes.flatMap((remote) =>
     claiming.flatMap((entry) => {
-      const pattern = entry.remotes!.find((item) => remoteMatches(item, remote.key));
+      const pattern = remoteClaimOf(entry, remote.key);
       return pattern ? [{ url: remote.url, workspace: entry.name, pattern }] : [];
     }),
   );
@@ -1007,7 +1029,7 @@ const claimsOf = (remotes: CheckoutRemote[], dir: string | null) => {
   const claiming = entriesIn(dir).filter((entry) => entry.remotes?.length);
   return remotes.flatMap((remote) =>
     claiming.flatMap((entry) => {
-      const pattern = entry.remotes!.find((item) => remoteMatches(item, remote.key));
+      const pattern = remoteClaimOf(entry, remote.key);
       return pattern
         ? [{ remote: remote.name, url: remote.url, workspace: entry.name, pattern }]
         : [];
@@ -1025,6 +1047,12 @@ export function remoteClaims(
   return remotes instanceof Error ? remotes : claimsOf(remotes, dir);
 }
 
+/** `matched by glob <g>` or `matched by remote <owner/repo> (origin <url>, pattern <p>)`. */
+export const matchedByText = (by: WorkspaceMatchRule): string =>
+  by.rule === "glob"
+    ? `matched by glob ${by.glob}`
+    : `matched by remote ${by.repo} (${by.remote} ${by.url}, pattern ${by.pattern})`;
+
 /**
  * What `grant show` and doctor warn about remotes (#549): a remote of this
  * checkout another workspace claims (a warning: grants here are capped at
@@ -1036,15 +1064,24 @@ export function remoteClaims(
 export function remoteFindings(
   cwd: string,
   dir: string | null = accountDir(),
+  options: { matchNote?: boolean } = {},
 ): { warnings: string[]; notes: string[] } {
   let own: WorkspaceConfig | null = null;
+  let by: WorkspaceMatchRule | undefined;
   try {
-    own = dir === null ? null : resolveWorkspaceFrom(cwd, dir);
+    const match = dir === null ? null : matchWorkspaceFrom(cwd, dir);
+    own = match?.entry ?? null;
+    by = match?.by;
   } catch {
     return { warnings: [], notes: [] };
   }
+  // Doctor says when no glob covers this checkout and its origin picked the entry (#1018).
+  const matched =
+    options.matchNote !== false && own && by?.rule === "remote"
+      ? [`workspace ${own.name} ${matchedByText(by)}: no workspace glob covers this checkout`]
+      : [];
   const unclaimed = own !== null && !own.remotes?.length;
-  if (!unclaimed && !remotesClaimed(dir)) return { warnings: [], notes: [] };
+  if (!unclaimed && !remotesClaimed(dir)) return { warnings: [], notes: matched };
   const remotes = checkoutRemotes(cwd);
   if (remotes instanceof Error && remotesClaimed(dir))
     return { warnings: [`${remotes.message}: grants here are capped at nothing`], notes: [] };
@@ -1054,7 +1091,7 @@ export function remoteFindings(
     (claim) =>
       `remote ${claim.remote} ${claim.url} is claimed by workspace ${claim.workspace} (${claim.pattern}): an action that targets it never exceeds ${claim.workspace}'s grants`,
   );
-  const notes: string[] = [];
+  const notes: string[] = [...matched];
   if (own && unclaimed) {
     // Never suggest a remote another workspace already claims.
     const free = listed.filter((remote) => !others.some((claim) => claim.url === remote.url));
@@ -1531,7 +1568,7 @@ export function identityDenial(
   const name = process.env.WORKIT_WORKSPACE_NAME?.trim() || undefined;
   let sealed: WorkspaceConfig | null;
   try {
-    sealed = resolveWorkspaceFromEntries(cwd, seal.sealed, name);
+    sealed = matchWorkspaceFromEntries(cwd, seal.sealed, name)?.entry ?? null;
   } catch (error) {
     return `identity_unsealed: workspaces.json does not match its seal and the sealed entries do not resolve here (${error instanceof Error ? error.message : String(error)})`;
   }
