@@ -23,9 +23,16 @@ import {
 } from "../git/rev";
 import { resolveChangelogPaths } from "./changelog-gate";
 import { BLOCK_END, LEGACY_BLOCK_END, LEGACY_BLOCK_START, blockStart } from "./changelog-roll";
-import { workspaceChangelog, type TrunkCiMode } from "./workspaces";
+import {
+  DEFAULT_CHANGELOG_PATH,
+  workspaceChangelog,
+  workspaceChangelogExplicitlyOff,
+  type TrunkCiMode,
+} from "./workspaces";
 
 const VERSION = /^\d[0-9A-Za-z._+-]{0,99}$/u;
+/** A bare (unprefixed) release tag: dotted numbers, then optional `-pre` / `+build` parts. */
+const BARE_VERSION = /^(?=.{1,100}$)\d+(?:\.\d+)+(?:[-+][0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)*$/u;
 
 export type ReleaseTagPlan = {
   tag: string;
@@ -52,11 +59,21 @@ export function releaseTagVersion(
   tag: string,
 ): ForgeResult<{ version: string; tagPrefix: string; production: string }> {
   const line = releaseLinesOf(cwd)[0];
-  const version = tag.startsWith(line.tagPrefix) ? tag.slice(line.tagPrefix.length) : "";
-  if (!VERSION.test(version) || version.includes("..") || version.endsWith(".lock"))
+  // A prefix git would read as an option is never a tag scheme.
+  if (line.tagPrefix.startsWith("-"))
     return failure(
       "invalid_input",
-      `${JSON.stringify(tag)} is not a release tag of this repository (${line.tagPrefix}<version>, e.g. ${line.tagPrefix}1.2.3; the release tag prefix is ${JSON.stringify(line.tagPrefix)})`,
+      `the release tag prefix ${JSON.stringify(line.tagPrefix)} starts with "-", which git reads as an option; a release tag never starts with "-"`,
+      `ask the user to run, in their own terminal: workit workspace set <workspace> releaseTagPrefix=<prefix>  # or fix branchPolicy.releaseTagPrefix / git config gitflow.prefix.versiontag`,
+    );
+  const version = tag.startsWith(line.tagPrefix) ? tag.slice(line.tagPrefix.length) : "";
+  // A bare tag scheme (empty prefix) takes only dotted versions, so a commit
+  // id or a date is never read as a release tag.
+  const scheme = line.tagPrefix === "" ? BARE_VERSION : VERSION;
+  if (!scheme.test(version) || version.includes("..") || version.endsWith(".lock"))
+    return failure(
+      "invalid_input",
+      `${JSON.stringify(tag)} is not a release tag of this repository (${line.tagPrefix}<version>, e.g. ${line.tagPrefix}1.2.3; the release tag prefix is ${JSON.stringify(line.tagPrefix)}${line.tagPrefix === "" ? ", so the version is dotted numbers with an optional -pre or +build suffix, such as 1.2.3 or 8.4.28-1" : ""})`,
       `workit workspace set <workspace> releaseTagPrefix=<prefix>  # the workspace's tag prefix ('' for bare versions); branchPolicy.releaseTagPrefix or git config gitflow.prefix.versiontag set it too`,
     );
   if (!git(cwd, ["check-ref-format", `refs/tags/${tag}`]).ok)
@@ -138,6 +155,20 @@ export function planReleaseTag(
   const where = `at ${at} (${target.slice(0, 12)})`;
   const heading = `"## [${version}]"`;
   const mapping = `tag ${tag} minus the release tag prefix ${JSON.stringify(tagPrefix)}`;
+  // A configured changelogPath the target lacks is a misconfiguration, never
+  // "no changelog": only an explicit changelog off lets the tag go without it.
+  const missing = configured.filter((file) => !changelogFiles.includes(file));
+  const explicitlyOff = workspaceChangelogExplicitlyOff(cwd);
+  if (settings.pathConfigured && missing.length && !explicitlyOff) {
+    const fallback =
+      !configured.includes(DEFAULT_CHANGELOG_PATH) &&
+      git(cwd, ["cat-file", "-e", `${target}:${DEFAULT_CHANGELOG_PATH}`]).ok;
+    return failure(
+      "blocked",
+      `changelog_missing: the configured changelogPath ${missing.join(", ")} is not ${where}${fallback ? `, while ${DEFAULT_CHANGELOG_PATH} is there` : configured.includes(DEFAULT_CHANGELOG_PATH) ? "" : ` (nor is ${DEFAULT_CHANGELOG_PATH})`}; the release needs its ${heading} section (${mapping}) from the configured file`,
+      `ask the user to point changelogPath at the file that holds the release notes, in their own terminal: workit workspace set <workspace> changelogPath=${fallback ? DEFAULT_CHANGELOG_PATH : "<repo-relative file>"}  # or add ${missing[0]} with a "## [${version}] - <date>" section through a PR; a repository that keeps no changelog: workit workspace set <workspace> changelog=off`,
+    );
+  }
   if (!changelogFiles.length && settings.changelog !== "off")
     return failure(
       "blocked",
@@ -256,27 +287,83 @@ export function releaseCiVerdict(
 }
 
 /**
+ * When `sha` arrived on `branch` of a GitHub repository: the branch's latest
+ * push (its activity feed), which must have moved the branch to `sha`. Null,
+ * with why, when that cannot be read or the latest push brought another commit.
+ */
+function githubTipPushedAt(
+  resolved: ResolvedForge,
+  branch: string,
+  sha: string,
+): { at: number | null; why: string } {
+  const tip = sha.slice(0, 12);
+  const ref = `refs/heads/${branch.split("/").map(encodeURIComponent).join("/")}`;
+  type Activity = Array<{ after?: unknown; timestamp?: unknown }>;
+  let read: ForgeResult<Activity>;
+  try {
+    read = apiJson<Activity>(
+      resolved.runner,
+      "gh",
+      resolved.forge.apiHost,
+      ["api", `repos/${resolved.forge.repo}/activity?ref=${ref}&per_page=1`],
+      `${branch} push activity`,
+    );
+  } catch {
+    read = failure("failed", "the read threw");
+  }
+  if (!read.ok)
+    return {
+      at: null,
+      why: `when ${tip} was pushed to ${branch} could not be read (${read.error})`,
+    };
+  const latest = Array.isArray(read.data) ? read.data[0] : undefined;
+  if (!latest || latest.after !== sha)
+    return {
+      at: null,
+      why: `the latest push to ${branch} the forge reports is not ${tip}${typeof latest?.after === "string" ? ` (it brought ${latest.after.slice(0, 12)})` : ""}, so when ${tip} arrived is unknown`,
+    };
+  const at = typeof latest.timestamp === "string" ? Date.parse(latest.timestamp) : Number.NaN;
+  return Number.isFinite(at)
+    ? { at, why: "" }
+    : { at: null, why: `the forge gave no time for the push of ${tip} to ${branch}` };
+}
+
+/**
  * Whether CI runs on the plan's trunk tip, for an empty check set read once
- * (no --wait): unknown while the tip commit is younger than the no-checks
- * grace (the forge may not have registered its runs yet), then the same read
- * `ci wait --branch` makes (tipCi, #1003).
+ * (no --wait): unknown while the tip is younger than the no-checks grace (the
+ * forge may not have registered its runs yet), then the same read
+ * `ci wait --branch` makes (tipCi, #1003). On GitHub the grace runs from when
+ * the tip was pushed to the trunk (its push activity), never from its commit
+ * date: an old commit pushed just now is as fresh as a new one. GitLab reads
+ * `.gitlab-ci.yml` in the tip's tree, which no push timing changes; its grace
+ * keeps the commit date.
  */
 export function trunkCiPresence(
   cwd: string,
   resolved: ResolvedForge,
-  plan: Pick<ReleaseTagPlan, "target">,
+  plan: Pick<ReleaseTagPlan, "target" | "production">,
   now: number,
 ): CiPresence {
   const tip = plan.target.slice(0, 12);
-  const time = git(cwd, ["log", "-1", "--format=%ct", plan.target]);
-  const committed = time.ok ? Number(time.stdout.trim()) * 1000 : Number.NaN;
-  if (!Number.isFinite(committed) || committed <= 0)
-    return { configured: null, why: `when ${tip} was committed could not be read` };
-  const age = now - committed;
+  let since: number;
+  let event: string;
+  if (resolved.forge.kind === "github") {
+    const pushed = githubTipPushedAt(resolved, plan.production, plan.target);
+    if (pushed.at === null) return { configured: null, why: pushed.why };
+    since = pushed.at;
+    event = `pushed to ${plan.production}`;
+  } else {
+    const time = git(cwd, ["log", "-1", "--format=%ct", plan.target]);
+    since = time.ok ? Number(time.stdout.trim()) * 1000 : Number.NaN;
+    if (!Number.isFinite(since) || since <= 0)
+      return { configured: null, why: `when ${tip} was committed could not be read` };
+    event = "committed";
+  }
+  const age = now - since;
   if (age < NO_CHECKS_GRACE_MS)
     return {
       configured: null,
-      why: `${tip} was committed ${Math.max(0, Math.round(age / 1000))}s ago; an empty check set settles after ${NO_CHECKS_GRACE_MS / 1000}s`,
+      why: `${tip} was ${event} ${Math.max(0, Math.round(age / 1000))}s ago; an empty check set settles after ${NO_CHECKS_GRACE_MS / 1000}s`,
     };
   return tipCi(cwd, resolved, plan.target, [resolved.remote, resolved.baseRemote]);
 }
@@ -288,17 +375,58 @@ const YAML_KEY = /^(\s*)(["']?)([\w-]+)\2\s*:(.*)$/u;
 
 const indentOf = (line: string): number => line.length - line.trimStart().length;
 
-/** A YAML scalar list, inline (`[a, 'b']`) or as the `- a` items of `block`; null when unreadable. */
+/**
+ * A key's value with its YAML anchor (`&name`) dropped; null for an alias
+ * (`*name`) or an explicit tag (`!!seq`), which this reader does not follow.
+ */
+const anchorless = (value: string): string | null => {
+  const trimmed = value.trim();
+  if (trimmed.startsWith("*") || trimmed.startsWith("!")) return null;
+  return trimmed.replace(/^&\S*\s*/u, "");
+};
+
+/**
+ * The lines under the key at `lines[index]` (indented `indent`, value
+ * `value`): the rest of a flow list it opens and does not close, else every
+ * deeper line, plus `- ` items at the key's own indent when its value is empty
+ * (YAML lets a block list sit level with its key).
+ */
+function childLines(lines: string[], index: number, indent: number, value: string): string[] {
+  const out: string[] = [];
+  if (value.startsWith("[") && !value.endsWith("]")) {
+    for (let next = index + 1; next < lines.length; next++) {
+      out.push(lines[next]);
+      if (lines[next].trim().endsWith("]")) break;
+    }
+    return out;
+  }
+  for (let next = index + 1; next < lines.length; next++) {
+    const line = lines[next];
+    const depth = indentOf(line);
+    if (depth > indent || (!value && depth === indent && /^-(\s|$)/u.test(line.trimStart())))
+      out.push(line);
+    else break;
+  }
+  return out;
+}
+
+/**
+ * A YAML scalar list: inline (`[a, 'b']`, which may run on over `block`),
+ * a lone scalar, or the `- a` items of `block`; null when unreadable.
+ */
 function yamlList(inline: string, block: string[]): string[] | null {
   const unquote = (value: string) => value.trim().replace(/^(["'])(.*)\1$/u, "$2");
   if (inline) {
-    if (!inline.startsWith("[") || !inline.endsWith("]"))
-      return inline.startsWith("{") ? null : [unquote(inline)];
-    return inline.slice(1, -1).split(",").map(unquote).filter(Boolean);
+    if (inline.startsWith("{")) return null;
+    if (!inline.startsWith("[")) return [unquote(inline)];
+    const flow = inline.endsWith("]")
+      ? inline
+      : [inline, ...block.map((line) => line.trim())].join(" ");
+    if (!flow.endsWith("]")) return null;
+    return flow.slice(1, -1).split(",").map(unquote).filter(Boolean);
   }
-  const items = block.filter((line) => line.trim());
-  if (!items.every((line) => line.trimStart().startsWith("- "))) return null;
-  return items.map((line) => unquote(line.trimStart().slice(2)));
+  if (!block.every((line) => line.trimStart().startsWith("- "))) return null;
+  return block.map((line) => unquote(line.trimStart().slice(2)));
 }
 
 /** A GitHub Actions ref filter pattern as a regex: `*` stops at `/`, `**` does not. */
@@ -322,33 +450,30 @@ const filterMatches = (patterns: string[], tag: string): boolean => {
   return matched;
 };
 
-/**
- * Whether a GitHub Actions workflow runs on the push of `tag`, read from its
- * `on:` block: `push` with no ref filter, with a `tags` filter the tag
- * matches, or a `tags-ignore` it misses, and `create`. Null when the block is
- * a shape this reader does not follow (a flow mapping).
- */
-export function workflowRunsOnTag(text: string, tag: string): boolean | null {
-  const lines = text.split(/\r?\n/u).map((line) => line.replace(/(^|\s)#.*$/u, "").trimEnd());
+const takesTagPush = (events: string[]): boolean =>
+  events.includes("push") || events.includes("create");
+
+/** workflowRunsOnTag's reader; it may throw on a shape it does not follow. */
+function readWorkflowOn(text: string, tag: string): boolean | null {
+  const lines = text
+    .split(/\r?\n/u)
+    .map((line) => line.replace(/(^|\s)#.*$/u, "").trimEnd())
+    .filter((line) => line.trim() !== "");
   const start = lines.findIndex((line) => /^(?:on|"on"|'on'|true)\s*:/u.test(line));
   if (start < 0) return false;
-  const inline = lines[start].replace(/^[^:]*:/u, "").trim();
+  const inline = anchorless(lines[start].replace(/^[^:]*:/u, ""));
+  if (inline === null) return null;
+  const block = childLines(lines, start, 0, inline);
   if (inline) {
-    const events = yamlList(inline, []);
-    return events === null ? null : events.includes("push") || events.includes("create");
+    const events = yamlList(inline, block);
+    return events === null ? null : takesTagPush(events);
   }
-  const end = lines.findIndex(
-    (line, index) => index > start && line !== "" && indentOf(line) === 0,
-  );
-  const block = lines.slice(start + 1, end < 0 ? undefined : end).filter((line) => line !== "");
   if (!block.length) return false;
+  if (block.every((line) => line.trimStart().startsWith("- "))) {
+    const events = yamlList("", block);
+    return events === null ? null : takesTagPush(events);
+  }
   const depth = indentOf(block[0]);
-  const list = yamlList(
-    "",
-    block.filter((line) => indentOf(line) === depth),
-  );
-  if (list && block.every((line) => indentOf(line) === depth))
-    return list.includes("push") || list.includes("create");
   let unknown = false;
   for (let index = 0; index < block.length; index++) {
     const key = YAML_KEY.exec(block[index]);
@@ -356,24 +481,23 @@ export function workflowRunsOnTag(text: string, tag: string): boolean | null {
     const name = key[3];
     if (name === "create") return true;
     if (name !== "push") continue;
-    const rest = key[4].trim();
-    const body: string[] = [];
-    for (let next = index + 1; next < block.length && indentOf(block[next]) > depth; next++)
-      body.push(block[next]);
-    if (rest && !["null", "~", "{}"].includes(rest)) {
+    const rest = anchorless(key[4]);
+    if (rest === null || (rest && !["null", "~", "{}"].includes(rest))) {
       unknown = true;
       continue;
     }
+    const body = childLines(block, index, depth, rest);
     if (!body.length) return true;
     const inner = indentOf(body[0]);
     const filters = new Map<string, string[] | null>();
     for (let at = 0; at < body.length; at++) {
       const filter = YAML_KEY.exec(body[at]);
       if (!filter || filter[1].length !== inner) continue;
-      const items: string[] = [];
-      for (let next = at + 1; next < body.length && indentOf(body[next]) > inner; next++)
-        items.push(body[next]);
-      filters.set(filter[3], yamlList(filter[4].trim(), items));
+      const value = anchorless(filter[4]);
+      filters.set(
+        filter[3],
+        value === null ? null : yamlList(value, childLines(body, at, inner, value)),
+      );
     }
     const tags = filters.get("tags");
     const ignored = filters.get("tags-ignore");
@@ -393,6 +517,21 @@ export function workflowRunsOnTag(text: string, tag: string): boolean | null {
     if (!filters.has("branches") && !filters.has("branches-ignore")) return true;
   }
   return unknown ? null : false;
+}
+
+/**
+ * Whether a GitHub Actions workflow runs on the push of `tag`, read from its
+ * `on:` block: `push` with no ref filter, with a `tags` filter the tag
+ * matches, or a `tags-ignore` it misses, and `create`. Null when the block is
+ * a shape this reader does not follow (a flow mapping, an alias, a pattern
+ * that is no valid filter): total, it never throws.
+ */
+export function workflowRunsOnTag(text: string, tag: string): boolean | null {
+  try {
+    return readWorkflowOn(text, tag);
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -451,9 +590,10 @@ export function createReleaseTag(
     "tag",
     "-a",
     "--cleanup=verbatim",
-    plan.tag,
     "-m",
     plan.changelog ? `${plan.tag}\n\n${plan.changelog}` : `Release ${plan.tag}`,
+    "--",
+    plan.tag,
     plan.target,
   ]);
   if (!tagged.ok) return failure("failed", `git tag ${plan.tag} failed: ${gitError(tagged)}`);
@@ -478,7 +618,7 @@ export function dropReleaseTag(cwd: string, plan: ReleaseTagPlan): boolean {
     const tip = remoteRefTip(cwd, raw, `refs/tags/${plan.tag}`);
     if (!tip.ok || tip.sha) return false;
   }
-  return git(cwd, ["tag", "-d", plan.tag]).ok;
+  return git(cwd, ["tag", "-d", "--", plan.tag]).ok;
 }
 
 // ---------------------------------------------------------------------------

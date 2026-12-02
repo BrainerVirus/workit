@@ -1361,6 +1361,10 @@ export const workspaceChangelog = (
   };
 };
 
+/** Whether cwd's workspace sets `changelog: off` itself: unset (or unknown) reads as off, but is no explicit off. */
+export const workspaceChangelogExplicitlyOff = (cwd: string, dir?: string): boolean =>
+  inheritedSetting(cwd, dir, (entry) => entry.changelog !== undefined)?.source?.changelog === "off";
+
 export const PR_TEMPLATE_MODES = ["auto", "repo", "workit"] as const;
 export type PrTemplateMode = (typeof PR_TEMPLATE_MODES)[number];
 
@@ -1403,14 +1407,21 @@ export type TrunkCiMode = (typeof TRUNK_CI_MODES)[number];
 /**
  * How `workit release tag` treats a trunk tip no CI reports on (default
  * `required`: refused); `if-present` accepts a tip where provably no CI runs,
- * while red or pending CI is still refused. Inherited like `trailers`; a value
- * this version does not know reads as required and is named in `issues`.
+ * while red or pending CI is still refused. Read from the workspace entry
+ * selected for the checkout only, never inherited from an enclosing entry: it
+ * lowers a release gate, so it applies to the repositories its entry names. A
+ * value this version does not know reads as required and is named in `issues`.
  */
 export const workspaceTrunkCi = (
   cwd: string,
   dir?: string,
 ): { mode: TrunkCiMode; issues: string[] } => {
-  const source = inheritedSetting(cwd, dir, (entry) => entry.trunkCi !== undefined)?.source;
+  let source: RuntimeEntry | undefined;
+  try {
+    source = matchRuntimeWorkspace(cwd, dir)?.selected;
+  } catch {
+    source = undefined;
+  }
   const value = source?.trunkCi;
   if (value === undefined) return { mode: "required", issues: [] };
   if ((TRUNK_CI_MODES as readonly unknown[]).includes(value))
