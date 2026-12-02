@@ -226,7 +226,14 @@ REST ref write needs both grants; such a GraphQL call may hold any mutation,
 so it is denied in a workspace (write the document inline or ask the user)
 and needs the push, release and merge grants elsewhere, unless the document
 provably reads (it opens with an anonymous `{` or `query (`/`query {`, so
-nothing expanded can add a second operation). All five hosts run these
+nothing expanded can add a second operation). These decisions read the command as written: a guard
+against a careless raw call, not a sandbox. (L) all five hosts, a command built to mislead the reader gets
+no decision: stdin the hook read that a later `< file`, fd or group redirect replaces (`echo '{…}' | gh api
+graphql -F query=@- < m.graphql`); a `printf` format with conversions (`merge%sPullRequest`); an
+outer-shell expansion inside a nested script's single quotes (`bash -c "gh api graphql -f query='$Q'"`); a
+whole field or argument from an expansion (`-f "$X"`, `$FLAGS`, `"$@"`) beside a readable document; and a
+tool the shell names indirectly or another client (`$(echo gh) api …`, a script file, `curl` with `gh auth
+token`). Raw `git push` has the same limit. Judging the argv and stdin that run is #1035. All five hosts run these
 decisions (`test/workit-core/raw-gh.test.ts`). Keep the
 classification string-only: hook latency is guarded by the bundle size test
 and the Codex entry-size test in `test/workit-core/hooks/bundle.test.ts`.
