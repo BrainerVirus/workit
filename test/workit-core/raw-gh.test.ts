@@ -6,7 +6,7 @@
 // the agent's words keeps a `$VAR` expandable (heavy gate, ytrack guard too).
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, rmSync } from "node:fs";
 import path from "node:path";
 import { heavyPlan } from "@/packages/workit-core/src/core/heavy";
 import {
@@ -39,7 +39,7 @@ const git = (cwd: string, ...args: string[]) => {
 
 /** A Workit workspace on feature/x whose origin is github.com/o/r (or `origin`, or none). */
 const workspace = (options: { origin?: string | null; commit?: boolean; branch?: string } = {}) => {
-  const root = tempRoot("workit-raw-gh-");
+  const root = realpathSync(tempRoot("workit-raw-gh-"));
   roots.push(root);
   git(root, "init", "-q", "-b", "main");
   if (options.commit !== false) {
