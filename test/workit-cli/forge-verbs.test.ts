@@ -52,10 +52,11 @@ const STATUS = 'graphql status {"owner":"o","name":"r","number":"12"}';
 
 const setup = (
   status: Reply = fixture("github/pr-failing-thread.json"),
-  extra: Record<string, Reply> = {},
+  extra: Record<string, Reply> | ((repo: ForgeRepo) => Record<string, Reply>) = {},
 ) => {
   const repo = makeForgeRepo("github");
   repos.push(repo);
+  const more = typeof extra === "function" ? extra(repo) : extra;
   const runner = replayRunner(
     {
       "GET user": fixture("github/user.json"),
@@ -69,7 +70,7 @@ const setup = (
       [STATUS]: status,
       "GET repos/o/r/actions/jobs/102/logs": fixture("github/job-log.txt"),
       "POST repos/o/r/actions/runs/1/rerun-failed-jobs": "",
-      ...extra,
+      ...more,
     },
     repo.subs,
   );
@@ -540,11 +541,19 @@ test("G ci wait sees pending checks, W the session stops under endpoint green, T
   expect(stop()).toEqual({});
 });
 
-const noChecksDoc = (): string => {
+const noChecksDoc = (updatedAt?: string): string => {
   const doc = JSON.parse(fixture("github/pr-passing.json"));
   doc.data.repository.pullRequest.commits.nodes[0].commit.statusCheckRollup.contexts.nodes = [];
+  if (updatedAt) doc.data.repository.pullRequest.updatedAt = updatedAt;
   return JSON.stringify(doc);
 };
+
+// #1003: settled 10 minutes before the virtual clock (which starts at 0),
+// with no Actions run on the head, an empty set reads "no CI".
+const SETTLED = new Date(-600_000).toISOString();
+const noRuns = (repo: ForgeRepo): Record<string, Reply> => ({
+  [`GET repos/o/r/actions/runs?head_sha=${repo.head}&per_page=100`]: '{"workflow_runs":[]}',
+});
 
 test("ci wait: a fresh head with no check runs yet waits for registration, then for completion (#510)", async () => {
   let polls = 0;
@@ -565,9 +574,10 @@ test("ci wait: a head whose required checks never register is not done, exit 4 (
 });
 
 test("ci wait: a repo with no CI returns after the grace with a 'no CI configured' line (#510)", async () => {
-  const { repo } = setup(noChecksDoc(), {
+  const { repo } = setup(noChecksDoc(SETTLED), (forRepo) => ({
     "GET repos/o/r/branches/main": JSON.stringify({ name: "main", protected: false }),
-  });
+    ...noRuns(forRepo),
+  }));
   const result = await run(["ci", "wait"], repo.cwd);
   expect(result.code).toBe(0);
   expect(result.stdout).toContain("CI none: no CI configured");
@@ -632,10 +642,11 @@ test("ci wait: an expected check that never registers is named in the final line
 });
 
 test("ci wait: unreadable protection and an empty base list keep the 'CI none' path (#510)", async () => {
-  const { repo } = setup(noChecksDoc(), {
+  const { repo } = setup(noChecksDoc(SETTLED), (forRepo) => ({
     "GET repos/o/r/branches/main": unreadable,
     "graphql branch-checks": baseChecksReply([]),
-  });
+    ...noRuns(forRepo),
+  }));
   const result = await run(["ci", "wait"], repo.cwd);
   expect(result.code).toBe(0);
   expect(result.stdout).toContain("CI none: no CI configured");

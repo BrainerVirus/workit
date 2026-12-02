@@ -379,9 +379,13 @@ describe("S10 pr status", () => {
     expect(doc.blockers).toEqual(["changes_requested", "draft"]);
     expect(doc.next).toBe("ADDRESS_REVIEW");
     // No rollup and unreadable protection: never "ready" for lack of checks.
+    // A settled PR with no Actions run and no base check reads none (#1003).
     pr.data.repository.pullRequest.commits.nodes[0].commit.statusCheckRollup = null;
+    pr.data.repository.pullRequest.updatedAt = "2020-01-01T00:00:00Z";
     routes[GH_STATUS] = JSON.stringify(pr);
     routes["GET repos/o/r/rules/branches/main"] = replyError("gh: Not Found (HTTP 404)");
+    routes[`GET repos/o/r/actions/runs?head_sha=${repo.head}&per_page=100`] =
+      '{"workflow_runs":[]}';
     const bare = statusOf(repo, routes);
     expect(bare.checks).toMatchObject({ state: "none", missingRequired: null });
     expect(waitVerdict(bare, { elapsedMs: 100_000 })).toEqual({
