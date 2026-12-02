@@ -46,7 +46,10 @@ export type BranchPoll = {
   checks: RefChecks;
   state: BranchCiState;
   polls: number;
-  /** With `unregistered`: CI runs on the tip (true) or that is unknown (null), and why. */
+  /**
+   * With `unregistered`: CI runs on the tip (true) or that is unknown (null);
+   * with `no_checks` past the grace: no CI runs there (false); and why.
+   */
   ci?: CiPresence;
 };
 
@@ -67,9 +70,9 @@ export async function pollBranchChecks(
     /** Wait, within the no-checks grace, for required checks the forge has not reported yet (ci wait --branch). */
     requireAll?: boolean;
     /**
-     * The checkout CI presence is read against (ci wait --branch): past the
-     * grace, an empty set where CI runs on the tip, or where that is unknown,
-     * keeps waiting (#1003). Unset (release tag --wait): an empty set is none.
+     * The checkout CI presence is read against (ci wait --branch, release tag
+     * --wait): past the grace, an empty set where CI runs on the tip, or where
+     * that is unknown, keeps waiting (#1003). Unset: an empty set is none.
      */
     cwd?: string;
     onPoll?: (poll: BranchPoll) => void;
@@ -108,7 +111,7 @@ export async function pollBranchChecks(
         checks: read.data,
         state,
         polls,
-        ...(state === "unregistered" && ci ? { ci } : {}),
+        ...((state === "unregistered" || state === "no_checks") && ci ? { ci } : {}),
       };
       options.onPoll?.(last);
       const waits =

@@ -33,13 +33,36 @@ In order, it:
    and the tag goes on once it is green; red CI is still refused. Without
    `--wait`, the `ci_pending` refusal ends in `Retry as: workit release tag
    <vX.Y.Z> --wait` (with the `--at`, `--timeout` and `--interval` given). A push remote that is a local path has no forge, so CI is
-   not read there.
+   not read there. Past the two-minute grace, `--wait` reads an empty check
+   set the way `workit ci wait --branch` does: where CI runs on the tip (or
+   that is unknown) it keeps waiting.
+   A trunk that deliberately runs no CI on push sets `trunkCi: if-present`
+   on its own workspace entry (`workit workspace set <workspace>
+   trunkCi=if-present`). It applies only to
+   checkouts that entry selects, never to repositories of a narrower entry
+   inside it. An empty check set then passes when no CI runs on the tip (no
+   Actions run on it, or no `.gitlab-ci.yml`), and the tag's own workflow is
+   the gate. Red or pending CI is still refused. Without `--wait`, a tip that
+   reached the trunk less than two minutes ago is refused, since its CI may
+   not have registered yet. On GitHub that time is the trunk's latest push
+   in the repository's activity feed, never the commit date, so an old
+   commit pushed just now still waits. When the latest push moved the trunk
+   to another commit, or the feed cannot be read, the refusal is
+   `ci_unknown`. On GitLab the commit date counts. The default,
+   `trunkCi=required`, refuses an empty set (`ci_unknown`).
 4. Refuses a tag that already exists here or on the remote (`tag_exists`):
    a release tag never moves.
 5. When the repository keeps a changelog (`CHANGELOG.md` or the workspace's
    `changelogPath`), requires a `## [X.Y.Z]` section at that commit
-   (`changelog_section_missing`). To fix it, move the Unreleased entries into
-   that section on a branch, merge it through a PR, then rerun.
+   (`changelog_section_missing`, which names the heading it looked for: the
+   tag minus the release tag prefix). To fix it, move the Unreleased entries
+   into that section on a branch, merge it through a PR, then rerun. A
+   `changelogPath` the commit lacks is refused `changelog_missing`, naming
+   that path and whether `CHANGELOG.md` is there, unless the workspace sets
+   `changelog: off` itself. With no `changelogPath` and no `CHANGELOG.md`,
+   the tag goes on without a section when `changelog` is `off` or unset;
+   under `update` or `create` it is refused `changelog_missing`, naming the
+   file.
 6. Creates an annotated tag whose message is the changelog section. No local
    branch moves, so the checkout can be on any branch, even behind.
 7. Pushes the tag through `workit git push --release`, with the same grant,
@@ -47,8 +70,38 @@ In order, it:
    local tag it made so a rerun can tag again.
 8. With `--wait` (`--timeout`, default 30m, one deadline for the CI wait
    and this one; `--interval`, default 30s), it polls the workflow runs on the tag (GitHub Actions runs, GitLab tag
-   pipelines). It fails when one fails and succeeds once the forge release
-   exists. `--wait` can outlast a shell timeout, so run it in the background.
+   pipelines), showing each run and its state. It fails when one fails and
+   succeeds once the forge release exists. `--wait` can outlast a shell
+   timeout, so run it in the background. Before anything else, `--wait`
+   checks that a workflow runs on the tag push (on GitHub, a workflow under
+   `.github/workflows` whose `on:` takes the tag, filters included; on
+   GitLab, a `.gitlab-ci.yml`). A workflow whose `on:` block it cannot read
+   (a flow mapping, an alias, a pattern that is no valid filter) counts as
+   unknown, never as none, and never stops the command. With none it is
+   refused at once
+   (`no_release_workflow`) and nothing is tagged: tag without `--wait`, then
+   publish the forge release with `workit git push --release <tag>`.
+
+### The tag prefix
+
+The release tag prefix is `v` unless set: the branch policy's
+`releaseTagPrefix`, else the workspace's own (`workit workspace set
+<workspace> releaseTagPrefix=` for bare-version tags such as `8.4.28-1`),
+else git-flow's `gitflow.prefix.versiontag`. A tag without the prefix is
+refused with the prefix named. A prefix starting with `-` is refused, since
+git would read it as an option. With the empty prefix, a release tag
+starts with dotted numbers (`1.2.3`, `8.4.28-1`, `2026.12.02`,
+`1.2.3.RELEASE`), so a commit id, a date such as `2026-12-02` or a lone
+number is no release tag.
+
+### Release settings
+
+`trunkCi`, `releaseTagPrefix`, `changelog` and `changelogPath` are
+ordinary workspace settings that you or an agent set with `workit
+workspace set`. They shape the checks `workit release tag` runs. What
+authorizes a release is the `release` grant, which only you raise.
+`if-present` never accepts red, pending or unreadable CI, and a
+`changelogPath` the commit lacks is refused.
 
 Workit never creates the forge release itself. The tag's release workflow
 does.

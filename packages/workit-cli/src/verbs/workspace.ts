@@ -70,6 +70,7 @@ import {
   DOCS_MODES,
   PR_TEMPLATE_MODES,
   RELEASE_NOTES_MODES,
+  TRUNK_CI_MODES,
   WorkspaceConfigError,
   changelogPathsOf,
   prTemplateOf,
@@ -159,6 +160,8 @@ const SETTABLE_KEYS = new Set([
   "profiles",
   "releaseTracks",
   "releasePackages",
+  "releaseTagPrefix",
+  "trunkCi",
   "resources",
 ]);
 /** Keys whose value is one of a fixed set: anything else is refused, never written. */
@@ -166,6 +169,7 @@ const CHOICES: Record<string, readonly string[]> = {
   changelog: CHANGELOG_MODES,
   docs: DOCS_MODES,
   releaseNotes: RELEASE_NOTES_MODES,
+  trunkCi: TRUNK_CI_MODES,
 };
 const SEGMENT = /^[A-Za-z0-9_-]+$/u;
 const UNSAFE_SEGMENTS = new Set(["__proto__", "constructor", "prototype"]);
@@ -737,6 +741,14 @@ async function set(rawArgv: string[], io: Io, deps: GrantDeps): Promise<number> 
       return usage(
         io,
         `${spec}: releasePackages.<name> takes tagNamespace=<prefix> and changelogPath=<repo-relative path> (or null to unset)`,
+      );
+    const prefixKey =
+      (keyPath[0] === "releaseTagPrefix" && keyPath.length === 1) ||
+      (keyPath[0] === "branchPolicy" && keyPath[1] === "releaseTagPrefix" && keyPath.length === 2);
+    if (prefixKey && value !== null && (typeof value !== "string" || value.startsWith("-")))
+      return usage(
+        io,
+        `${spec}: releaseTagPrefix is a string that does not start with "-" (git reads that as an option), such as v or '' for bare versions, or null to unset`,
       );
     if (keyPath[0] === "changelogPath" && value !== null) {
       const paths = keyPath.length === 1 ? changelogPathsOf(value) : null;

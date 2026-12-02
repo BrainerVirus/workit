@@ -13,6 +13,7 @@ import os from "node:os";
 import path from "node:path";
 import { runDoctor } from "@/packages/workit-cli/src/admin/doctor";
 import { resolveAutonomy } from "@/packages/workit-core/src/autonomy";
+import { sealDigest, sealProjection } from "@/packages/workit-core/src/core/grant-seal";
 import type { Io } from "@/packages/workit-cli/src/output";
 import { runGrant, type GrantDeps } from "@/packages/workit-cli/src/verbs/grant";
 import { runWorkspace } from "@/packages/workit-cli/src/verbs/workspace";
@@ -1066,4 +1067,35 @@ test("add --from a parent with youtrack.writes=auto in an agent shell inherits a
   expect(result.code).toBe(0);
   expect(byName("kit").youtrack).toEqual({ baseUrl: "https://yt.example" });
   expect(result.json().data.notCopied).toEqual(["youtrack.writes"]);
+});
+
+test("Given a release tag prefix starting with -, When workspace set runs, Then it is refused as usage", async () => {
+  for (const spec of ["releaseTagPrefix=-m", "branchPolicy.releaseTagPrefix=--delete="]) {
+    const refused = await run(["set", "work", spec], root, {}, terminal("y"));
+    expect(refused.code, spec).toBe(2);
+    expect(refused.json().error).toContain('does not start with "-"');
+  }
+});
+
+// #1010: the release tag settings are ordinary workspace settings: an agent
+// shell sets them, and they stay outside the grant seal.
+test("Given an agent shell with no terminal, When workspace set work gets the release tag settings, Then each is stored and the seal digest does not move", async () => {
+  const digest = () => sealDigest(sealProjection(doc().workspaces));
+  const before = digest();
+  for (const spec of [
+    "trunkCi=if-present",
+    "releaseTagPrefix=",
+    "changelog=off",
+    "changelogPath=docs/CHANGELOG.md",
+  ]) {
+    const done = await run(["set", "work", spec], root, AGENT_ENV);
+    expect(done.code, `${spec}: ${done.stderr}`).toBe(0);
+  }
+  expect(byName("work")).toMatchObject({
+    trunkCi: "if-present",
+    releaseTagPrefix: "",
+    changelog: "off",
+    changelogPath: "docs/CHANGELOG.md",
+  });
+  expect(digest()).toBe(before);
 });
