@@ -109,12 +109,13 @@ test.each([
   ["workit check --cwd $W --list | head", "head", "workit check --cwd $W --list"],
   ['cd "$W" && workit check test | tail', "tail", 'workit check --cwd "$W" test'],
   ["cd ~/repo && workit check test | tail", "tail", "workit check --cwd ~/repo test"],
+  // An unquoted expanded dir may split or be empty: --cwd would take other words, so the cd stays.
   [
     "cd $(git rev-parse --show-toplevel) && workit check test | tail",
     "tail",
-    "workit check --cwd $(git rev-parse --show-toplevel) test",
+    "cd $(git rev-parse --show-toplevel) && workit check test",
   ],
-  ["cd `pwd` && workit check test | tail", "tail", "workit check --cwd `pwd` test"],
+  ["cd `pwd` && workit check test | tail", "tail", "cd `pwd` && workit check test"],
   ["cd /r && CI=1 workit check test | tail", "tail", "CI=1 workit check --cwd /r test"],
   ["cd /r && CFG=x.json workit check test | tail", "tail", "cd /r && CFG=x.json workit check test"],
   ["cd /tmp/wt && workit ci wait | tail -5", "tail", "workit ci --cwd /tmp/wt wait"],

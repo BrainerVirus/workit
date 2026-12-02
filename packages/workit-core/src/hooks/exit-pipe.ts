@@ -7,6 +7,7 @@
 // inside a group (`(workit ci wait) | tail`); `set -o pipefail` first keeps
 // the exit code, so it is left alone.
 import {
+  certainDir,
   cwdFreeAssignment,
   cwdFreeTail,
   cwdIndependent,
@@ -72,6 +73,12 @@ const exitCall = (segment: Segment, first: number): Call | null => {
     : null;
 };
 
+/** Whether `segment` ends at a single `&` (`cd r & workit …`): it ran in its own process. */
+const backgrounded = (command: string, segment: Segment): boolean => {
+  const ends = [...(segment.spans ?? []), ...(segment.redirectSpans ?? [])].map(([, end]) => end);
+  return /^[ \t]*&(?![&>])/u.test(command.slice(Math.max(0, ...ends)));
+};
+
 const setsPipefail = (words: readonly string[]): boolean =>
   words[0] === "set" &&
   words.some((word, at) => word === "pipefail" && /^-[a-z]*o$/u.test(words[at - 1] ?? ""));
@@ -95,10 +102,10 @@ const absoluteCwd = (text: string, value: string) =>
  * The retry, built from the command as written (#1020): the call alone, its
  * leading assignments and words copied as typed (an identity assignment left
  * out), verb first. A `cd <dir>` before it becomes `--cwd <dir>`, the dir as
- * written, only when every word and assignment plainly means the same from
- * any directory (cwdIndependent, no relative path after `--`); anything
- * uncertain keeps the `cd <dir> &&` as written. Null when a word cannot be
- * carried.
+ * written, only when the dir is one certain word (certainDir) and every
+ * word and assignment plainly means the same from any directory
+ * (cwdIndependent, cwdFreeTail after `--`); anything uncertain keeps the
+ * `cd <dir> &&` as written. Null when a word cannot be carried.
  */
 const retryOf = (command: string, found: Found): Retry => {
   const { segment, first, at, cd, set } = found;
@@ -112,9 +119,10 @@ const retryOf = (command: string, found: Found): Retry => {
   });
   const envText = writtenWords(command, segment, env);
   const callText = writtenWords(command, segment, range(at + 1, words.length));
-  if (!envText || !callText || cd === undefined) return { retry: null, dropped };
-  // A variable an earlier step sets (`X=v; workit … $X`) is unset in a call of its own.
-  const reads = [...envText, ...callText]
+  const dir = cd ? writtenWord(command, cd, 1) : "";
+  if (!envText || !callText || cd === undefined || dir === null) return { retry: null, dropped };
+  // A variable an earlier step sets (`X=v; workit … $X`, `W=r; cd "$W"`) is unset in a call of its own.
+  const reads = [dir, ...envText, ...callText]
     .flatMap((text) => [...text.matchAll(/\$\{?(\w+)/gu)].map((match) => match[1] ?? ""))
     .find((name) => set.has(name));
   if (reads) return { retry: null, dropped, reads };
@@ -122,8 +130,7 @@ const retryOf = (command: string, found: Found): Retry => {
   const verbAt = call[0]?.startsWith("-") ? 0 : 1;
   const plain = (body: string[]) => [...envText, "workit", ...body].join(" ");
   if (!cd) return { retry: plain(callText), dropped };
-  const dir = writtenWord(command, cd, 1);
-  if (dir === null) return { retry: null, dropped };
+  const check = verbPath(call)[0] === "check";
   // The `--cwd` values before `--`, as written: one relative resolves against the cd's dir.
   const cwds = range(at + 1, words.length).filter(
     (index) =>
@@ -131,12 +138,13 @@ const retryOf = (command: string, found: Found): Retry => {
       (words[index - 1] === "--cwd" || words[index].startsWith("--cwd=")),
   );
   const moves =
-    !(cd.words[1] ?? "").startsWith("-") &&
+    certainDir(dir, cd.words[1] ?? "") &&
     env.every((index, n) => cwdFreeAssignment(envText[n] ?? "", words[index])) &&
     callText.every((text) => cwdIndependent(text)) &&
     // The tail after `--`, as written (a brace word is one text), names no relative path.
     (!call.includes("--") ||
-      (callText.includes("--") && cwdFreeTail(callText.slice(callText.indexOf("--") + 1)))) &&
+      (callText.includes("--") &&
+        cwdFreeTail(callText.slice(callText.indexOf("--") + 1), check))) &&
     cwds.every((index) => {
       const text = writtenWord(command, segment, index) ?? "";
       return absoluteCwd(text.replace(/^--cwd=/u, ""), words[index].replace(/^--cwd=/u, ""));
@@ -183,6 +191,8 @@ export function exitPipeGate(
     }
     if (closes) {
       const inner = groups.pop() ?? null;
+      // A cd inside a subshell (`(cd r) && workit …`) never moved the call.
+      if (segment.group === "close" && cd) cd = undefined;
       // A call in a nested group is the enclosing group's call too: `( (workit …) ) | tail`.
       if (inner && groups.length) groups[groups.length - 1] = inner;
       carry = segment.pipe ? (inner ?? carry) : null;
@@ -212,7 +222,12 @@ export function exitPipeGate(
     carry = segment.pipe ? (found ?? carry) : null;
     // A `cd <dir>` (`&&` or `;`) right before the call is where it runs; an earlier cd
     // (`cd r && make; workit …`) or any other leaves it unknown.
-    const clean = chained && words === segment.words && words.length === 2 && !segment.pipe;
+    const clean =
+      chained &&
+      words === segment.words &&
+      words.length === 2 &&
+      !segment.pipe &&
+      !backgrounded(command, segment);
     if (words[0] === "cd") cd = clean && cd === null ? segment : undefined;
     else if (cd) cd = undefined;
   }

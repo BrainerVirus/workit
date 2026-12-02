@@ -34,6 +34,11 @@ const newlines = (text: string) => text.split("\n").length - 1;
 export const writtenWord = (command: string, segment: Segment, index: number): string | null => {
   const span = segment.spans?.[index];
   if (!span) return null;
+  // A `<(`/`>(` glued to a word (`--name=<(pwd)`, `"x"<(pwd)`) is read as its own word:
+  // copied with a space between, the retry would split one argument in two.
+  const glued = (other: [number, number] | undefined) =>
+    other !== undefined && other !== span && (other[1] === span[0] || other[0] === span[1]);
+  if (glued(segment.spans?.[index - 1]) || glued(segment.spans?.[index + 1])) return null;
   const text = command.slice(span[0], span[1]);
   const value = segment.words[index] ?? "";
   return UNSAFE.test(text) || newlines(text) !== newlines(value) ? null : text;
@@ -90,8 +95,12 @@ export const cwdIndependent = (text: string, colons = false): boolean => {
   return !quoted;
 };
 
-/** A value no reader takes for a path: a number, a flag word, an option, nothing. */
-const NOT_A_PATH = /^(?:\d*|true|false|yes|no|on|off|-.*)$/iu;
+/**
+ * A value no reader takes for a path: a number, a flag word, a bare option or
+ * one with a number (`--max-old-space-size=4096`), nothing. An option with any
+ * other value (`--require=./hook.js`) may name a relative path.
+ */
+const NOT_A_PATH = /^(?:\d*|true|false|yes|no|on|off|-[\w-]*(?:=\d+)?)$/iu;
 
 /**
  * Whether a leading assignment, as written, means the same from any
@@ -104,14 +113,30 @@ export const cwdFreeAssignment = (text: string, value: string): boolean => {
   const written = text.replace(/^[A-Za-z_]\w*=/u, "");
   if (!cwdIndependent(written, true)) return false;
   const quotes = /['"\\]/u.test(written);
-  return value
-    .replace(/^[A-Za-z_]\w*=/u, "")
-    .split(":")
-    .every(
-      (part) =>
-        part.startsWith("/") || (!quotes && /^~(?:\/|$)/u.test(part)) || NOT_A_PATH.test(part),
-    );
+  const parts = value.replace(/^[A-Za-z_]\w*=/u, "").split(":");
+  // An empty part among several (`PATH=/opt/bin:`, `:/x`, `/a::/b`) is the cwd in a search path.
+  return parts.every(
+    (part) =>
+      part.startsWith("/") ||
+      (!quotes && /^~(?:\/|$)/u.test(part)) ||
+      ((part !== "" || parts.length === 1) && NOT_A_PATH.test(part)),
+  );
 };
+
+/**
+ * Whether a `cd` directory, as written, is one certain word (#1020), so
+ * `--cwd <it>` names the directory the cd entered (both expand it in the
+ * start directory): wholly quoted (`"$W"`), or with no `$`, backtick, glob,
+ * `<(`, `~+`/`~-` (cwdIndependent) and no unquoted brace. An unquoted unset
+ * variable, or a glob or brace with several matches, could make `--cwd` take
+ * other words.
+ */
+export const certainDir = (text: string, value: string): boolean =>
+  value !== "" &&
+  !value.startsWith("-") &&
+  (/^(?:"(?:[^"\\]|\\.)*"|'[^']*')$/u.test(text) ||
+    (cwdIndependent(text) &&
+      !/[{}]/u.test(text.replaceAll(/'[^']*'|"(?:[^"\\]|\\.)*"|\\./gu, ""))));
 
 /** The names segments set for later ones: `NAME=…` alone, or after export/declare/local/readonly. */
 export const namesSet = (segments: readonly Segment[]): Set<string> => {
@@ -132,16 +157,19 @@ export const namesSet = (segments: readonly Segment[]): Set<string> => {
 const NO_PATH = /^(?:\d+|-[A-Za-z0-9-]*)$/u;
 
 /**
- * Whether the command after a call's `--`, its words as written, names no
- * relative path (#1020): its command found on PATH (no `/`, or absolute),
- * every other word a count, a bare flag, absolute or a bare leading `~/`. A
- * word that could be a relative path (`VERSION`, `src/a.ts`, `--out=x`, a
- * quoted word) keeps the cd: the tail may not run in the `--cwd` itself.
+ * Whether the command after a call's `--`, its words as written (each already
+ * cwdIndependent), runs the same after a cd moved to `--cwd` (#1020). Its
+ * command is found on PATH (no `/`) or absolute. For `workit check` the rest
+ * may be anything: an ad-hoc check spawns it in `--cwd` (main.ts resolves
+ * io.cwd from `--cwd`, verbs/check.ts runs it with `cwd: io.cwd`), the
+ * directory the cd entered, so a relative `VERSION` or `src/a.ts` names the
+ * same file. Another verb's tail keeps the old rule: each word a count, a bare
+ * flag, absolute or a bare leading `~/`.
  */
-export const cwdFreeTail = (texts: readonly string[]): boolean => {
+export const cwdFreeTail = (texts: readonly string[], check = false): boolean => {
   const [command = "", ...args] = texts;
   if (command.includes("/") && !command.startsWith("/")) return false;
-  return args.every((text) => NO_PATH.test(text) || /^(?:\/|~(?:\/|$))/u.test(text));
+  return check || args.every((text) => NO_PATH.test(text) || /^(?:\/|~(?:\/|$))/u.test(text));
 };
 
 // `workit` then `--json` / `--cwd <dir>` globals, then the verb.
