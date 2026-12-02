@@ -1054,7 +1054,20 @@ export type RawAction =
       grant: "pr" | "release";
       repo?: string;
     }
-  | { kind: "pr-read"; forge: "gh" | "glab" };
+  | { kind: "pr-read"; forge: "gh" | "glab" }
+  /**
+   * `gh api`/`glab api` that creates, moves or deletes a ref on the forge (#1027):
+   * `git/refs`, a branch rename, a commit onto a branch, GraphQL `createRef`.
+   * `tag`/`branch`: what it may write (both when the call does not say); `ref` names it.
+   */
+  | {
+      kind: "ref-write";
+      forge: "gh" | "glab";
+      tag: boolean;
+      branch: boolean;
+      ref?: string;
+      repo?: string;
+    };
 
 /** git push options that take the next word as their value. */
 const PUSH_VALUE_OPTIONS = new Set(["-o", "--push-option", "--receive-pack", "--exec", "--repo"]);
@@ -1249,6 +1262,43 @@ const API_MERGE = {
 const GRAPHQL_MERGE =
   /\b(?:mergePullRequest|enablePullRequestAutoMerge|mergeBranch|mergeRequestAccept)\b/;
 
+/** GraphQL mutations that create, move or delete a ref, or commit onto a branch. */
+const GRAPHQL_REF = /\b(?:createRef|updateRefs?|deleteRef|createCommitOnBranch)\b/;
+/**
+ * REST writes onto refs, with what they write: gh `git/refs[/<ref>]`, a
+ * branch rename, `merge-upstream` and `contents` (a commit onto a branch);
+ * glab `repository/branches|tags`, `repository/commits` and `repository/files`.
+ */
+const API_REF: Record<"gh" | "glab", Array<[RegExp, "ref" | "branch" | "tag"]>> = {
+  gh: [
+    [/(?:^|\/)repos\/[^/]+\/[^/]+\/git\/refs(?:\/|$)/i, "ref"],
+    [
+      /(?:^|\/)repos\/[^/]+\/[^/]+\/(?:branches\/.+\/rename|merge-upstream|contents)(?:\/|$)/i,
+      "branch",
+    ],
+  ],
+  glab: [
+    [/(?:^|\/)repository\/tags(?:\/|$)/i, "tag"],
+    [/(?:^|\/)repository\/(?:branches|commits|files)(?:\/|$)/i, "branch"],
+  ],
+};
+
+/** What a ref write names: `refs/tags/…` a tag, `refs/heads/…` (or a GraphQL branchName) a branch. */
+const refWrite = (
+  forge: "gh" | "glab",
+  texts: string[],
+  shape: "ref" | "branch" | "tag",
+): RawAction => {
+  const named = texts
+    .map((text) => /\brefs\/(?:heads|tags)\/[^\s"'\\,}]+/.exec(text)?.[0])
+    .find(Boolean);
+  const tag =
+    shape === "tag" || (shape === "ref" && (named ? named.startsWith("refs/tags/") : true));
+  const branch =
+    shape === "branch" || (shape === "ref" && (named ? named.startsWith("refs/heads/") : true));
+  return { kind: "ref-write", forge, tag, branch, ...(named ? { ref: named } : {}) };
+};
+
 /**
  * `gh api`/`glab api` that merges: a write (any method but GET/HEAD; fields
  * or `--input` without `-X` make it a POST) to a merge endpoint, or a GraphQL
@@ -1289,8 +1339,12 @@ const apiAction = (tool: "gh" | "glab", args: string[], stdin?: string): RawActi
   if (!endpoint) return null;
   endpoint = endpoint.replace(/(?<!:)\/{2,}/g, "/");
   const merge = { kind: "merge" as const, forge: tool, via: "api" as const };
-  if (/(?:^|\/)graphql\/?$/i.test(endpoint))
-    return values.some((value) => GRAPHQL_MERGE.test(value)) ? merge : null;
+  if (/(?:^|\/)graphql\/?$/i.test(endpoint)) {
+    if (values.some((value) => GRAPHQL_MERGE.test(value))) return merge;
+    if (!values.some((value) => GRAPHQL_REF.test(value))) return null;
+    const branchName = values.some((value) => /\bcreateCommitOnBranch\b/.test(value));
+    return refWrite(tool, values, branchName ? "branch" : "ref");
+  }
   const verb = request.method ?? (request.body ? "POST" : "GET");
   if (verb === "GET" || verb === "HEAD") return null;
   // The repository the path names: gh `repos/OWNER/REPO/…` ({owner} placeholders
@@ -1307,6 +1361,13 @@ const apiAction = (tool: "gh" | "glab", args: string[], stdin?: string): RawActi
   }
   const at = repo === undefined ? {} : { repo };
   if (API_MERGE[tool].test(endpoint)) return { ...merge, ...at };
+  const route = endpoint.replace(/[?#].*$/, "");
+  const ref = API_REF[tool].find(([pattern]) => pattern.test(route));
+  if (ref) {
+    // `git/refs/heads/main` names the ref in the path; a create names it in `ref=`.
+    const inPath = /\/git\/refs\/(.+)$/i.exec(route)?.[1];
+    return { ...refWrite(tool, [inPath ? `refs/${inPath}` : "", ...values], ref[1]), ...at };
+  }
   const grant = /\/releases(?:\/|$|\?)/i.test(endpoint)
     ? "release"
     : (tool === "gh"
@@ -1745,6 +1806,223 @@ const refusal = (action: RawAction, branch: string | null, dir?: string): string
   return `workit: raw ${quote("git push")}${action.kind === "push" && action.blindForce ? " --force" : ""} onto ${branch}, a protected branch or the default target, bypasses workit's protected-branch check. Push your feature branch with ${quote("workit git push")} (${quote("workit git push --force-with-lease")} to rewrite it) and land it with ${quote("workit pr merge")}.`;
 };
 
+/**
+ * One word of a command line a hook prints: bare when plain, else
+ * single-quoted; a word holding a shell variable (`$n`, `${org}/r`) is
+ * double-quoted so it still expands, as the agent wrote it. The shell reader
+ * keeps no quoting, so a word that held a literal `$NAME` comes out
+ * expandable too: the lesser wrong for a retry built from the agent's words.
+ */
+export const shellWord = (text: string): string => {
+  if (/^[\w@%+=:,./-]+$/u.test(text)) return text;
+  if (/\$(?:[A-Za-z_{(])/u.test(text)) return `"${text.replaceAll(/["\\`]/gu, "\\$&")}"`;
+  return `'${text.replaceAll("'", "'\\''")}'`;
+};
+
+/** A flag and its value as the workit CLI reads it: a value starting with `-` joins with `=`. */
+const flagWord = (flag: string, value: string): string[] =>
+  value.startsWith("-") ? [`${flag}=${shellWord(value)}`] : [flag, shellWord(value)];
+
+/**
+ * How a raw PR/MR write's flags map onto the workit verb: a boolean flag to
+ * its workit words, a value flag to its workit flag (`split`: a gh/glab
+ * comma list, one workit flag per item). A flag missing here has no workit
+ * equivalent, so the raw call has no faithful retry.
+ */
+type PrFlags = {
+  verb: "ready" | "merge" | "edit";
+  booleans: Record<string, string[]>;
+  values: Record<string, { flag: string; split?: true }>;
+};
+const PR_FLAGS: Record<string, PrFlags> = {
+  "gh ready": { verb: "ready", booleans: { "--undo": ["--undo"] }, values: {} },
+  "gh merge": {
+    verb: "merge",
+    booleans: {
+      "--squash": ["--squash"],
+      "-s": ["--squash"],
+      "--merge": ["--merge"],
+      "-m": ["--merge"],
+      "--rebase": ["--rebase"],
+      "-r": ["--rebase"],
+      "--delete-branch": ["--delete-branch"],
+      "-d": ["--delete-branch"],
+    },
+    values: {
+      "--subject": { flag: "--subject" },
+      "-t": { flag: "--subject" },
+      "--body": { flag: "--body" },
+      "-b": { flag: "--body" },
+      "--body-file": { flag: "--body-file" },
+      "-F": { flag: "--body-file" },
+    },
+  },
+  "gh edit": {
+    verb: "edit",
+    booleans: {},
+    values: {
+      "--title": { flag: "--title" },
+      "-t": { flag: "--title" },
+      "--body-file": { flag: "--body-file" },
+      "-F": { flag: "--body-file" },
+      "--add-label": { flag: "--add-label", split: true },
+      "--remove-label": { flag: "--remove-label", split: true },
+      "--add-reviewer": { flag: "--add-reviewer", split: true },
+      "--base": { flag: "--base" },
+      "-B": { flag: "--base" },
+    },
+  },
+  "glab merge": {
+    verb: "merge",
+    booleans: {
+      "--squash": ["--squash"],
+      "-s": ["--squash"],
+      "--rebase": ["--rebase"],
+      "-r": ["--rebase"],
+      "--remove-source-branch": ["--delete-branch"],
+      "-d": ["--delete-branch"],
+      "--yes": [],
+      "-y": [],
+    },
+    values: {},
+  },
+  "glab update": {
+    verb: "edit",
+    booleans: { "--ready": [], "-r": [], "--draft": ["--undo"], "--yes": [], "-y": [] },
+    values: {
+      "--title": { flag: "--title" },
+      "-t": { flag: "--title" },
+      "--label": { flag: "--add-label", split: true },
+      "-l": { flag: "--add-label", split: true },
+      "--unlabel": { flag: "--remove-label", split: true },
+      "-u": { flag: "--remove-label", split: true },
+      "--target-branch": { flag: "--base" },
+    },
+  },
+};
+
+type PrWrite = { raw: string; call: string };
+
+/**
+ * The `workit pr ready|merge|edit` call that does what a raw `gh pr
+ * ready|merge|edit` or `glab mr merge|update` does (#1014), or null when
+ * none does it faithfully: a flag workit lacks, a PR named by another
+ * branch, or another repository than the checkout's (`-R`, GH_REPO, a PR
+ * URL), which `workit pr` cannot reach from here.
+ */
+const prRetry = (
+  cwd: string,
+  repo: Repo,
+  invocation: RawInvocation,
+  cache: ConfigCache,
+): PrWrite | null => {
+  const forge = invocation.tool;
+  if (forge === "git") return null;
+  const values = VALUE_OPTIONS[forge];
+  const args = invocation.args;
+  let verb: string | undefined;
+  let at = 1;
+  // The verb stands after any options (`gh pr -R o/r ready 1`), as rawAction reads it.
+  for (; at < args.length; at++) {
+    if (!args[at].startsWith("-")) {
+      verb = args[at];
+      break;
+    }
+    if (values.has(args[at])) at++;
+  }
+  const table = PR_FLAGS[`${forge} ${verb}`];
+  if (!table) return null;
+  const words: string[] = [];
+  const repos: string[] = [];
+  let selector: string | undefined;
+  let ready = false;
+  const rest = [...args.slice(1, at), ...args.slice(at + 1)];
+  for (let index = 0; index < rest.length; index++) {
+    const arg = rest[index];
+    const eq = arg.startsWith("--") ? arg.indexOf("=") : -1;
+    const name = eq > 0 ? arg.slice(0, eq) : arg;
+    const value = () => (eq > 0 ? arg.slice(eq + 1) : rest[++index]);
+    if (name === "-R" || name === "--repo") {
+      const named = value();
+      if (named === undefined) return null;
+      repos.push(named);
+    } else if (/^-R./.test(arg)) repos.push(arg.slice(2).replace(/^=/, ""));
+    else if (eq < 0 && Object.hasOwn(table.booleans, arg)) {
+      if (forge === "glab" && (arg === "--ready" || arg === "-r" || arg === "--draft"))
+        ready = true;
+      words.push(...table.booleans[arg]);
+    } else if (Object.hasOwn(table.values, name)) {
+      const given = value();
+      if (given === undefined) return null;
+      const { flag, split } = table.values[name];
+      for (const item of split ? given.split(",").filter(Boolean) : [given])
+        words.push(...flagWord(flag, item));
+    } else if (arg.startsWith("-") || selector !== undefined) return null;
+    else selector = arg;
+  }
+  // glab `mr update --ready|--draft` is `workit pr ready`, and only alone.
+  const workitVerb = ready ? "ready" : table.verb;
+  if (ready && words.some((word) => word !== "--undo")) return null;
+  const pr: string[] = [];
+  if (selector !== undefined) {
+    const url =
+      /^(https?:\/\/[^/]+\/.+?)\/(?:-\/)?(?:pull|merge_requests)\/(\d+)(?:[/?#].*)?$/.exec(
+        selector,
+      );
+    const number = url?.[2] ?? /^[#!]?(\d+)$/.exec(selector)?.[1];
+    if (url) repos.push(url[1]);
+    if (number) pr.push("--pr", number);
+    else if (/\$[A-Za-z_{]/.test(selector)) pr.push("--pr", shellWord(selector));
+    else if (selector !== repo.branch) return null;
+  }
+  const env = invocation.env ?? {};
+  if (forge === "gh" && (env.GH_REPO ?? process.env.GH_REPO))
+    repos.push(env.GH_REPO ?? process.env.GH_REPO ?? "");
+  if (repos.length) {
+    const config = gitConfig(repo.dir, invocation, cache);
+    const { GH_REPO: _named, ...own } = env;
+    const key = (named: string, from: Record<string, string>) => {
+      const found = forgeRepo(forge === "gh", named, from, config, repo.branch, repo.dir);
+      return found instanceof Error ? null : (found.remotes[0]?.key.toLowerCase() ?? null);
+    };
+    const checkout = key("", own);
+    if (!checkout || repos.some((named) => /[$`]/.test(named) || key(named, own) !== checkout))
+      return null;
+  }
+  const dir = path.resolve(cwd, invocation.dir ?? ".");
+  const call = [
+    `workit pr ${workitVerb}`,
+    ...(dir === path.resolve(cwd) ? [] : ["--cwd", shellWord(dir)]),
+    ...pr,
+    ...words,
+  ].join(" ");
+  return { raw: `${forge} ${forge === "gh" ? "pr" : "mr"} ${verb}`, call };
+};
+
+/** Raw PR/MR writes with a faithful workit call: denied, each call named, the first as the retry. */
+const prWriteRefusal = (writes: PrWrite[]): string => {
+  const raws = [...new Set(writes.map((write) => quote(write.raw)))].join(", ");
+  const calls = writes.map((write) => quote(write.call)).join(", ");
+  return `workit: raw ${raws} changes the PR past workit's checks (the pr grant, and that the PR is this session's own). Run ${writes.length > 1 ? `each as its own call: ${calls}` : calls} instead.\nRetry as: ${writes[0].call}`;
+};
+
+/** A raw `gh api`/`glab api` ref write (#1027): denied like a raw push of that ref. */
+const refWriteRefusal = (action: Extract<RawAction, { kind: "ref-write" }>): string => {
+  const steers = [
+    ...(action.branch
+      ? [
+          `push a branch with ${quote("workit git push")} (it refuses protected branches and verifies the remote tip)`,
+        ]
+      : []),
+    ...(action.tag
+      ? [
+          `tag a release with ${quote("workit release tag <vX.Y.Z>")} or ${quote("workit git push --release <tag>")}, under the ${quote("release")} grant`,
+        ]
+      : []),
+  ];
+  return `workit: raw ${quote(`${action.forge} api`)} writes ${action.ref ?? (action.tag && !action.branch ? "a tag" : action.branch && !action.tag ? "a branch" : "a ref")} on the forge directly, past workit's protected-branch check${action.tag ? " and the release grant" : ""}. Instead, ${steers.join("; ")}.`;
+};
+
 type PushAction = Extract<RawAction, { kind: "push" }>;
 
 /** The local branches and tags, and the remote's branches as last fetched: one git call. */
@@ -1961,6 +2239,7 @@ const nudgeFor = (action: RawAction, host: HookInput["host"], session: string): 
     case "pr-read":
     case "forge":
     case "merge":
+    case "ref-write":
       return null;
   }
 };
@@ -1982,7 +2261,13 @@ const pushRefusal = (action: PushAction, repo: Repo, config: GitConfig): string 
   if (offPolicy) return offPolicy;
   for (const target of targets) {
     const guarded = guardedTarget(repo.dir, target ?? repo.branch ?? "");
-    if (guarded) return refusal(action, guarded, repo.dir);
+    if (!guarded) continue;
+    // No tracking ref: the remote may be new and empty, where `workit git push` makes the first push.
+    const first =
+      !action.blindForce && !action.deletes && !facts.remoteHeads.has(guarded)
+        ? ` ${remote} has no ${guarded} as last fetched: if it is a new, empty remote, ${quote("workit git push")} from ${guarded} makes that first push (it checks the remote first).`
+        : "";
+    return refusal(action, guarded, repo.dir) + first;
   }
   return (
     tagRefusal(pushed, facts, repo.dir) ??
@@ -2251,6 +2536,8 @@ const commitRefusal = (
     guarded =
       !!repo.branch && resolveBranchPolicyFor(repo.dir).protected.has(repo.branch.toLowerCase());
   } catch {}
+  if (guarded && !switches && noRefs(repo))
+    return `workit: raw ${quote("git commit")} on ${repo.branch}, a protected branch. This repository has no commit yet, so its root commit may go there: run ${quote("workit git commit -m '<msg>' [--all | -- <paths>]")} (it adds the Workit-Session trailer; later work goes on a branch).`;
   if (guarded && !switches)
     return `workit: raw ${quote("git commit")} on ${repo.branch}, a protected branch. Branch first: ${quote("workit git branch --kind feature --slug <slug>")} (uncommitted changes come along), then ${quote("workit git commit -m '<msg>' -- <paths>")}.`;
   const call =
@@ -2277,6 +2564,7 @@ export function rawGitPre(
     // tool's name from one (`g''it`, `pwsh -EncodedCommand`).
     const dialect = dialectOf(input);
     const nudges = new Map<string, string>();
+    const prWrites: PrWrite[] = [];
     let store: string | null = null;
     const cache: ConfigCache = new Map();
     // A push git's environment sends to a repository the hook cannot read (#545).
@@ -2297,7 +2585,15 @@ export function rawGitPre(
     for (const { action, repo, invocation, workit } of located) {
       if (!workit) continue;
       store ??= repo.location.dir;
-      if (action.kind === "merge") return deny(refusal(action, null));
+      if (action.kind === "merge") {
+        const retry = prRetry(input.cwd, repo, invocation, cache);
+        return deny(`${refusal(action, null)}${retry ? `\nRetry as: ${retry.call}` : ""}`);
+      }
+      if (action.kind === "ref-write") return deny(refWriteRefusal(action));
+      if (action.kind === "forge" && action.grant === "pr") {
+        const retry = prRetry(input.cwd, repo, invocation, cache);
+        if (retry) prWrites.push(retry);
+      }
       if (action.kind === "push") {
         const refused = pushRefusal(action, repo, gitConfig(repo.dir, invocation, cache));
         if (refused) return deny(refused);
@@ -2305,6 +2601,7 @@ export function rawGitPre(
       const nudge = nudgeFor(action, input.host, input.session.id);
       if (nudge && !nudges.has(nudgeKind(action))) nudges.set(nudgeKind(action), nudge);
     }
+    if (prWrites.length) return deny(prWriteRefusal(prWrites));
     const pkill = options.nudge === false ? null : pkillSelfMatch(command, dialect);
     const pkillNote: HookDecision = pkill ? { kind: "context", text: pkill } : NONE;
     if (options.nudge === false || !store || nudges.size === 0) return pkillNote;
@@ -2475,12 +2772,37 @@ const grantRefusal = (
   } else if (action.kind === "merge") kinds.push("merge");
   else if (action.kind === "pr-create") kinds.push("pr");
   else if (action.kind === "forge") kinds.push(action.grant);
+  else if (action.kind === "ref-write")
+    kinds.push(
+      ...(action.branch ? ["push" as const] : []),
+      ...(action.tag ? ["release" as const] : []),
+    );
   for (const kind of kinds) {
     const denied = rawGrantDenial(repo.dir, kind, target);
     if (denied)
       return `${action.kind === "merge" ? `${refusal(action, null)} ` : ""}workit: raw ${quote(invocation.tool)} here needs the ${kind} grant: ${denied.error}. ${denied.unblock}; meanwhile ${quote(kind === "push" ? "workit git push" : kind === "release" ? "workit git push --release" : `workit pr ${kind === "pr" ? "create" : kind}`)} says what is allowed.`;
   }
   return null;
+};
+
+/** A repository with no ref at all (a fresh `git init`), as `workit git commit` judges a root commit: read from the git dir. */
+const noRefs = (repo: Repo): boolean => {
+  const common = path.dirname(repo.location.dir);
+  const holds = (dir: string): boolean => {
+    try {
+      return fs
+        .readdirSync(dir, { withFileTypes: true })
+        .some(
+          (entry) => entry.isFile() || (entry.isDirectory() && holds(path.join(dir, entry.name))),
+        );
+    } catch {
+      return false;
+    }
+  };
+  try {
+    if (/ refs\//.test(fs.readFileSync(path.join(common, "packed-refs"), "utf8"))) return false;
+  } catch {}
+  return fs.existsSync(path.join(common, "refs")) && !holds(path.join(common, "refs"));
 };
 
 /** A local tag `name` (`git push origin v1.0` pushes the tag): read from the git dir. */

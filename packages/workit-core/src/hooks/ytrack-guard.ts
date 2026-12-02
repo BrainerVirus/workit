@@ -14,7 +14,7 @@ import { namesTicket, TICKET_DENY } from "../approvals/store";
 import { youTrackWritesPolicy } from "../autonomy";
 import { youTrackHostAllowed, youTrackHostKey } from "../core/youtrack-ytrack";
 import type { HookDecision } from "./protocol";
-import { commandLines, workitCheckTail } from "./raw-git";
+import { commandLines, shellWord, workitCheckTail } from "./raw-git";
 import { segmentsOf, type ShellDialect } from "./shell-words";
 import { namesYtrack } from "./ytrack-word";
 
@@ -523,7 +523,7 @@ const ytrackArgs = (
     void found.push(...ytrackWrites(script, "posix", depth + 1, plain));
   const tail = workitCheckTail(line);
   if (tail) {
-    inner("script" in tail ? tail.script : tail.argv.map(quote).join(" "));
+    inner("script" in tail ? tail.script : tail.argv.map(shellWord).join(" "));
     return true;
   }
   // Read one level per call, so nesting past commandLines' own depth is judged or refused.
@@ -562,8 +562,9 @@ const ytrackArgs = (
   const argv = [...(alias ?? []), ...line.slice(at + 1)];
   const write = classify(argv);
   if (write) {
+    // A plain call has no word the shell expands, so its `$` is literal; elsewhere a `$VAR` stays expandable.
     const one = {
-      command: ["ytrack", ...argv].map(quote).join(" "),
+      command: ["ytrack", ...argv].map(plain ? quote : shellWord).join(" "),
       ...write,
       ...hostsOf(argv),
       plain,
@@ -782,8 +783,12 @@ const scopedGate = (
       : !write.hosts.length
         ? "it names no --host"
         : "it is not a plain command of its own";
-  const bare = unnamed.find((write) => write.bare)?.bare;
-  const retry = bare ? ["ytrack", "--host", first, ...bare].map(quote).join(" ") : null;
+  const hostless = unnamed.find((each) => each.bare);
+  const retry = hostless?.bare
+    ? ["ytrack", "--host", first, ...hostless.bare]
+        .map(hostless.plain ? quote : shellWord)
+        .join(" ")
+    : null;
   return {
     kind: "deny",
     reason: `${scope} posts to YouTrack unasked only from a plain ytrack call that names an allowed host with --host: ${unnamed.map((write) => `\`${write.command}\` (${why(write)})`).join(", ")}. Name the host, as its own plain call.${retry ? `\nRetry as: ${retry}` : ""}`,

@@ -27,7 +27,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { stateDir as workitStateDir } from "./workit-paths.mjs";
-import { commandLines, simpleCommand } from "../hooks/raw-git";
+import { commandLines, shellWord, simpleCommand } from "../hooks/raw-git";
 import type { ShellDialect } from "../hooks/shell-words";
 import { repoHeavyCommands } from "../check-config";
 import { gitTop, wrapAllowed, type RuleRead } from "./heavy-rules";
@@ -553,11 +553,9 @@ export type PlanOptions = HeavyOptions & {
   bypass?: boolean;
 };
 
-const quoteWord = (word: string): string =>
-  /^[\w@%+=:,./-]+$/u.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`;
-
+// The words as the agent wrote them: a `$VAR` stays expandable, never a literal.
 const leaseCommand = (words: readonly string[]) =>
-  `workit check --heavy -- ${words.map(quoteWord).join(" ")}`;
+  `workit check --heavy -- ${words.map(shellWord).join(" ")}`;
 
 /**
  * What the shell hook does with `command` (ruling mvid5onk), after every
@@ -647,7 +645,7 @@ export function serverPlan(command: string, options: PlanOptions): HeavyPlan {
       ? { kind: "rewrite", command: rewrite, reason: single, server: true }
       : { kind: "none" };
   }
-  const start = `workit run --bg -- ${found.line.map(quoteWord).join(" ")}`;
+  const start = `workit run --bg -- ${found.line.map(shellWord).join(" ")}`;
   return {
     kind: "split",
     reason: `dev_server: \`${command.trim()}\` chains a dev server (${found.reason}) with other commands. Start it alone, now: \`${start}\`; then run the other parts as their own commands.`,
