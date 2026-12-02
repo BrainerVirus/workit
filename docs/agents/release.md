@@ -82,13 +82,17 @@ package it installs, and `workit-cli` goes last, so
 packages are not on the registry yet (v13.0.0 hit `ETARGET` for 1m40s). For
 each changed package, `publish-changed-packages.ts` checks a failed
 `npm publish` against the registry (`npm view <name>@<version> version`). A
-version already there counts as published. Otherwise it retries once, in a new
-process, which covers transient errors such as sigstore's
-`TLOG_CREATE_ENTRY_ERROR` (409). A package that still fails makes the job fail
-with a summary after the others are published. Packages that install it are
-held back, because their `^X` range could not resolve, and so is `workit-cli`
-after any failed package. Re-publish them by hand from the tag, in the same
-order.
+version already there counts as published. Otherwise it retries up to three
+times, each in a new process after a 10, 30 and 90 s pause, which covers
+transient errors such as sigstore's `TLOG_CREATE_ENTRY_ERROR` (409): v2.29.5
+lost codex and claude-code to it twice, 10 s apart. A package that still fails
+makes the job fail with a summary after the others are published. Packages
+that install it are held back, because their `^X` range could not resolve, and
+so is `workit-cli` after any failed package. Rerunning the failed job does not
+help: the tag exists, so semantic-release finds nothing to release. The next
+release ships every held-back package (see the registry baseline below), so
+merging any PR that releases (a `fix:` or `feat:`, or a commit that changes a
+package's payload) recovers it.
 
 A finished `npm publish` does not make a package visible: npm answers "Your
 package is being processed" and can serve it minutes later. In v1.9.1 the

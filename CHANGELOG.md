@@ -16,6 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- a release whose npm publish hits a transient sigstore TLOG_CREATE_ENTRY_ERROR (409) retries up to three times with growing pauses (10, 30, 90 s) instead of holding back the host packages and the CLI, as 2.29.5 did
+
+## [2.29.4] - 2026-12-02
+
+### Fixed
+
 - on Claude Code in auto mode, a granted Workit write is no longer handed to the user's terminal: `workit setup` and upgrade refresh the auto-mode line to also cover the granted verbs run with `--cwd <dir>` on another checkout (the CLI applies the grants of the workspace covering it, or its defaults: merge and release refused) and `workit ledger verdict` (the author's `--self` and a hook-issued verifier's or reviewer's; `ledger void` stays the user's), stating only what the CLI refuses; the session rules and the ship skill on every host say to rerun a classifier-denied chained granted verb once alone, verb first, and to ask in chat when a plain call is denied, never to hand it to a terminal; and a denied wrapped `workit youtrack` write or `release notes approve` (and the CLI's own approve refusal) names one plain call with the sub-verb before `--cwd`, keeping the `cd` only where a word reads the directory (#1013).
 
 ## [2.29.3] - 2026-12-02
@@ -2123,7 +2129,8 @@ acquire --actor <id>` binds a writer to a Codex session the hook matches,
 
 - Hardened workflow boundaries, repository mutations, changelog roots, branch contracts, handoff selection, runtime safety, and time-log validation.
 
-[Unreleased]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.29.3...HEAD
+[Unreleased]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.29.5...HEAD
+[2.29.4]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.29.3...workit-dev-v2.29.4
 [2.29.3]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.29.2...workit-dev-v2.29.3
 [2.29.2]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.29.1...workit-dev-v2.29.2
 [2.29.1]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.29.0...workit-dev-v2.29.1
