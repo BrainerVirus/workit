@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- a release whose npm publish hits a transient sigstore TLOG_CREATE_ENTRY_ERROR (409) retries up to three times with growing pauses (10, 30, 90 s) instead of holding back the host packages and the CLI, as 2.29.5 did
+
 ## [2.29.4] - 2026-12-02
 
 ### Fixed
