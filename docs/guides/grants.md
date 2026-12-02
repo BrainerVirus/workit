@@ -71,24 +71,25 @@ claims never exceeds its grants, wherever the folder is:
 agent's scratch clone or a repository you moved or renamed: when every fetch
 and push URL of its `origin` is claimed by one workspace's `remotes`, the
 checkout belongs to that workspace and gets its grants. Only `origin` counts
-(a claimed URL on `upstream` or `origin2` places nothing), a glob match always
-wins over a remote match, an exact repository beats an owner pattern, and two
-workspaces claiming it equally place it in neither (the defaults apply). A
-workspace without `remotes` never places a checkout outside its glob.
-`workit grant show` says which rule matched (`matched by glob /work/**` or
-`matched by remote acme/repo (origin git@github.com:acme/repo.git, pattern
-acme/*)`), and `workit doctor` prints a note when the match is by remote.
+(a claimed URL on `upstream` or `origin2` places nothing, and neither does an
+origin whose push URL leaves the claim), a glob match always wins over a remote
+match, and a checkout two workspaces' `remotes` claim is placed in neither (the
+defaults apply; `WORKIT_WORKSPACE_NAME` can pick one of them). A workspace
+without `remotes` never places a checkout outside its glob. `workit grant show`
+says which rule matched (`matched by glob /work/**` or `matched by remote
+acme/repo (origin git@github.com:acme/repo.git, pattern acme/*)`), and
+`workit doctor` prints a note when the match is by remote.
 
 - The ssh, `git@host:owner/repo` and https forms of one repository compare
   equal; the host and the path compare case-insensitively, and a trailing
   `.git` is ignored. A pattern ending in `/*` claims everything under that
   owner or group. A local path claims that repository. A pattern without a
   host (`acme/repo`, `acme/*`, `group/sub/repo`: the first part has no dot)
-  names that path on the workspace's forge host: `vcs.host`, else
-  `gitlab.com` for `vcs.provider: gitlab`, else `github.com`; so
-  `acme-evil/repo`, `acme/repo.evil` and `acme/repo` on another host do not
-  match `acme/*`. Write the host for a single-label host
-  (`https://gitlab/acme/*`).
+  names that path on the public forge: `gitlab.com` for `vcs.provider:
+  gitlab`, else `github.com`; so `acme-evil/repo`, `acme/repo.evil` and
+  `acme/repo` on another host do not match `acme/*`. A self-hosted or
+  single-label forge host is written out (`gitlab.example.com/acme/*`,
+  `https://gitlab/acme/*`).
 - Each action is matched by what it targets: `workit git push` (and
   `--release`, `release finish`, `publish`, `tag` and `package`, a stack push) by every push URL
   of the remote git pushes the branch to (`branch.<b>.pushRemote`,

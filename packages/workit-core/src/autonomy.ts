@@ -59,14 +59,15 @@ import {
 import {
   checkoutsAbove,
   loadWorkspacesFrom,
-  matchWorkspaceFrom,
-  matchWorkspaceFromEntries,
+  resolveWorkspaceFrom as resolveFrom,
+  resolveWorkspaceFromEntries,
+  workspaceMatches,
   readWorkspacesResult,
   remoteClaimOf,
+  remoteMatchOf,
   validateWorkspacesDocument,
+  type RemoteMatchRule,
   type WorkspaceConfig,
-  type WorkspaceMatch,
-  type WorkspaceMatchRule,
 } from "./core/workspaces";
 import { youTrackHostAllowed } from "./core/youtrack-ytrack";
 
@@ -76,7 +77,7 @@ import { youTrackHostAllowed } from "./core/youtrack-ytrack";
  * identity check agree on one entry.
  */
 const resolveWorkspaceFrom = (cwd: string, dir: string, name?: string): WorkspaceConfig | null =>
-  matchWorkspaceFrom(cwd, dir, name)?.entry ?? null;
+  resolveFrom(cwd, dir, name, true);
 
 /**
  * Grants are read only from the user's real config directory, the default
@@ -158,27 +159,19 @@ const entriesIn = (dir: string | null): WorkspaceConfig[] =>
  * last sealed entries of a broken seal (core/grant-seal.ts).
  */
 type Source = {
-  match: (cwd: string, name?: string) => WorkspaceMatch<WorkspaceConfig> | null;
   resolve: (cwd: string, name?: string) => WorkspaceConfig | null;
   entries: () => WorkspaceConfig[];
 };
 
-const sourceOf = (
-  match: (cwd: string, name?: string) => WorkspaceMatch<WorkspaceConfig> | null,
-  entries: () => WorkspaceConfig[],
-): Source => ({ match, resolve: (cwd, name) => match(cwd, name)?.entry ?? null, entries });
+const fileSource = (dir: string | null = accountDir()): Source => ({
+  resolve: (cwd, name) => (dir === null ? null : resolveWorkspaceFrom(cwd, dir, name)),
+  entries: () => entriesIn(dir),
+});
 
-const fileSource = (dir: string | null = accountDir()): Source =>
-  sourceOf(
-    (cwd, name) => (dir === null ? null : matchWorkspaceFrom(cwd, dir, name)),
-    () => entriesIn(dir),
-  );
-
-const sealedSource = (entries: WorkspaceConfig[]): Source =>
-  sourceOf(
-    (cwd, name) => matchWorkspaceFromEntries(cwd, entries, name),
-    () => entries,
-  );
+const sealedSource = (entries: WorkspaceConfig[]): Source => ({
+  resolve: (cwd, name) => resolveWorkspaceFromEntries(cwd, entries, name, true),
+  entries: () => entries,
+});
 
 /** The account's seal (#819); none without an account home. */
 const sealOf = (): SealCheck => {
@@ -625,8 +618,6 @@ export type Autonomy = EndpointView & {
   world?: string;
   /** The unblock of each grant a cap lowered: it names the capping entry. */
   unblocks?: Partial<Record<GrantKind, string>>;
-  /** How the workspace matched this checkout: its glob, or its origin's `remotes` claim (#1018). */
-  matchedBy?: WorkspaceMatchRule;
 };
 
 export type GrantDecision =
@@ -839,10 +830,8 @@ function resolveWith(
 ): Autonomy {
   const name = process.env.WORKIT_WORKSPACE_NAME?.trim() || undefined;
   // A real entry always wins over a bench world.
-  const match = source.match(cwd, name);
-  const real = match?.entry ?? null;
+  const real = source.resolve(cwd, name);
   let autonomy = autonomyOf(real ?? world);
-  if (match) autonomy.matchedBy = match.by;
   if (!real && world) autonomy.world = evalWorld(cwd) ?? undefined;
   if (name)
     autonomy = capAt(
@@ -1047,11 +1036,27 @@ export function remoteClaims(
   return remotes instanceof Error ? remotes : claimsOf(remotes, dir);
 }
 
-/** `matched by glob <g>` or `matched by remote <owner/repo> (origin <url>, pattern <p>)`. */
-export const matchedByText = (by: WorkspaceMatchRule): string =>
-  by.rule === "glob"
-    ? `matched by glob ${by.glob}`
-    : `matched by remote ${by.repo} (${by.remote} ${by.url}, pattern ${by.pattern})`;
+/** How cwd's workspace matched it by its origin (#1018), or null for a glob match or none (grant show, doctor). */
+export function matchedByRemote(
+  cwd: string,
+  dir: string | null = shownGrantsDir(),
+): (RemoteMatchRule & { workspace: string }) | null {
+  try {
+    const entry = dir === null ? null : resolveWorkspaceFrom(cwd, dir);
+    // No glob covers cwd, so its origin's claim picked the entry.
+    const rule =
+      entry && workspaceMatches(cwd, entriesIn(dir)).length === 0
+        ? remoteMatchOf(cwd, entry)
+        : null;
+    return rule && entry ? { ...rule, workspace: entry.name } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** `matched by remote <owner/repo> (origin <url>, pattern <p>)`. */
+export const matchedByText = (by: RemoteMatchRule): string =>
+  `matched by remote ${by.repo} (${by.remote} ${by.url}, pattern ${by.pattern})`;
 
 /**
  * What `grant show` and doctor warn about remotes (#549): a remote of this
@@ -1067,19 +1072,16 @@ export function remoteFindings(
   options: { matchNote?: boolean } = {},
 ): { warnings: string[]; notes: string[] } {
   let own: WorkspaceConfig | null = null;
-  let by: WorkspaceMatchRule | undefined;
   try {
-    const match = dir === null ? null : matchWorkspaceFrom(cwd, dir);
-    own = match?.entry ?? null;
-    by = match?.by;
+    own = dir === null ? null : resolveWorkspaceFrom(cwd, dir);
   } catch {
     return { warnings: [], notes: [] };
   }
   // Doctor says when no glob covers this checkout and its origin picked the entry (#1018).
-  const matched =
-    options.matchNote !== false && own && by?.rule === "remote"
-      ? [`workspace ${own.name} ${matchedByText(by)}: no workspace glob covers this checkout`]
-      : [];
+  const by = options.matchNote === false ? null : matchedByRemote(cwd, dir);
+  const matched = by
+    ? [`workspace ${by.workspace} ${matchedByText(by)}: no workspace glob covers this checkout`]
+    : [];
   const unclaimed = own !== null && !own.remotes?.length;
   if (!unclaimed && !remotesClaimed(dir)) return { warnings: [], notes: matched };
   const remotes = checkoutRemotes(cwd);
@@ -1568,7 +1570,7 @@ export function identityDenial(
   const name = process.env.WORKIT_WORKSPACE_NAME?.trim() || undefined;
   let sealed: WorkspaceConfig | null;
   try {
-    sealed = matchWorkspaceFromEntries(cwd, seal.sealed, name)?.entry ?? null;
+    sealed = resolveWorkspaceFromEntries(cwd, seal.sealed, name, true);
   } catch (error) {
     return `identity_unsealed: workspaces.json does not match its seal and the sealed entries do not resolve here (${error instanceof Error ? error.message : String(error)})`;
   }

@@ -41,6 +41,7 @@ import {
   endpointMismatch,
   isGrantKind,
   listGrants,
+  matchedByRemote,
   matchedByText,
   raises,
   raisesEndpoint,
@@ -409,6 +410,9 @@ function show(argv: string[], io: Io): number {
   const remotes = autonomy.note?.includes("grants are read only from")
     ? { warnings: [], notes: [] }
     : remoteFindings(io.cwd, undefined, { matchNote: false });
+  // How the workspace matched: by its origin's remotes when no glob covers this checkout (#1018).
+  const byRemote = matchedByRemote(io.cwd);
+  const matchedBy = byRemote?.workspace === autonomy.workspace ? byRemote : null;
   const steps = workspaceChangelog(io.cwd);
   const prTemplate = workspacePrTemplate(io.cwd);
   const picked = resolvePrTemplate(io.cwd, prTemplate.setting);
@@ -423,6 +427,7 @@ function show(argv: string[], io: Io): number {
     prTemplate: prTemplate.setting,
     releaseNotes: releaseNotes.mode,
     ...(Object.keys(releaseNotes.tracks).length ? { releaseNotesTracks: releaseNotes.tracks } : {}),
+    ...(matchedBy ? { matchedBy } : {}),
     ...(remotes.warnings.length ? { remoteWarnings: remotes.warnings } : {}),
     ...(pushView ? { pushTarget: pushView } : {}),
     ...(remotes.notes.length ? { remoteNotes: remotes.notes } : {}),
@@ -431,6 +436,9 @@ function show(argv: string[], io: Io): number {
     ...(tierModelIssues.length ? { tierModelIssues } : {}),
   };
   const style = createStyle({ stream: io.terminals?.stdout, env: io.env, json: io.json });
+  // The glob a workspace matched by (matchedBy is set only for a remote match, #1018).
+  const globOf = (name: string): string | undefined =>
+    readWorkspacesResult().entries.find((entry) => entry.name === name)?.glob;
   return emit(io, ok(shown), (data) => [
     ...(data.note ? [`note: ${data.note}`] : []),
     ...tierModelIssues.map((issue) => `note: ${issue}`),
@@ -439,7 +447,7 @@ function show(argv: string[], io: Io): number {
     ...releaseNotes.issues.map((issue) => `note: ${issue}`),
     ...remotes.warnings.map((warning) => `warning: ${warning}`),
     data.workspace
-      ? `workspace ${style.bold(data.workspace)} (${data.source === "default" ? "D4 defaults" : `from ${data.source}`})${data.matchedBy ? `, ${matchedByText(data.matchedBy)}` : ""}`
+      ? `workspace ${style.bold(data.workspace)} (${data.source === "default" ? "D4 defaults" : `from ${data.source}`})${data.matchedBy ? `, ${matchedByText(data.matchedBy)}` : globOf(data.workspace) ? `, matched by glob ${globOf(data.workspace)}` : ""}`
       : "no workspace matches this checkout: D4 defaults apply",
     ...describe(data.grants, data.configured, data, data.verification, style),
     `  ${style.bold("vcs.provider")}: ${data.vcs.provider ?? "none"} (${data.vcs.providerSource})`,

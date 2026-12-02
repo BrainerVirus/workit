@@ -80,7 +80,6 @@ import {
   globSpecificity,
   intersectingEntries,
   isRemotePattern,
-  matchWorkspaceFromEntries,
   readWorkspacesResult,
   resolveWorkspaceFromEntries,
   validateWorkspaceGlob,
@@ -410,11 +409,10 @@ function list(argv: string[], io: Io): number {
   let effective: string | null = null;
   let reason: string;
   try {
-    const match = matchWorkspaceFromEntries(io.cwd, entries);
-    effective = match?.entry.name ?? null;
+    effective = resolveWorkspaceFromEntries(io.cwd, entries, undefined, true)?.name ?? null;
     reason =
-      match?.by.rule === "remote"
-        ? `no glob matches this directory; its origin ${match.by.repo} is claimed by remotes pattern ${match.by.pattern}`
+      effective && matches.length === 0
+        ? `no glob matches this directory; ${effective}'s remotes claim its origin`
         : matches.length === 0
           ? "no glob matches this directory: the defaults apply"
           : matches.length === 1

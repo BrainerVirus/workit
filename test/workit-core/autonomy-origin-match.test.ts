@@ -6,11 +6,16 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { remoteFindings, requireGrant, resolveAutonomy } from "@/packages/workit-core/src/autonomy";
+import {
+  matchedByRemote,
+  remoteFindings,
+  requireGrant,
+  resolveAutonomy,
+} from "@/packages/workit-core/src/autonomy";
 import { sshSeam } from "@/packages/workit-core/src/core/remotes";
 import {
   isRemotePattern,
-  matchWorkspaceFromEntries,
+  resolveWorkspaceFromEntries,
   readWorkspacesResult,
   resolveRuntimeWorkspaceVcs,
 } from "@/packages/workit-core/src/core/workspaces";
@@ -81,8 +86,8 @@ test("Given work lists remotes acme/* and a clone outside every glob with origin
   const autonomy = resolveAutonomy(clone);
   expect(autonomy.workspace).toBe("work");
   expect(autonomy.grants.merge).toBe("verified");
-  expect(autonomy.matchedBy).toEqual({
-    rule: "remote",
+  expect(matchedByRemote(clone)).toEqual({
+    workspace: "work",
     remote: "origin",
     url: "git@github.com:acme/repo.git",
     repo: "acme/repo",
@@ -95,6 +100,9 @@ test("Given work lists remotes acme/* and a clone outside every glob with origin
   const shown = await show(clone);
   expect(shown.code).toBe(0);
   expect(shown.stdout).toContain("matched by remote acme/repo");
+  // A glob match says so too.
+  const inside = checkout(`${root}/work/repo`, "git@github.com:acme/repo.git");
+  expect((await show(inside)).stdout).toContain(`matched by glob ${root}/work/**`);
   // Doctor reads the same note.
   expect(remoteFindings(clone).notes.join("\n")).toContain("work matched by remote acme/repo");
 });
@@ -104,7 +112,7 @@ test("Given a workspace without remotes, When a clone of the same owner is outsi
   const clone = checkout(`${root}/plain`, "git@github.com:acme/repo.git");
   const autonomy = resolveAutonomy(clone);
   expect(autonomy.workspace).toBeNull();
-  expect(autonomy.matchedBy).toBeUndefined();
+  expect(matchedByRemote(clone)).toBeNull();
   expect(requireGrant(clone, "merge").allowed).toBe(false);
   expect((await show(clone)).stdout).toContain("no workspace matches this checkout");
 });
@@ -150,39 +158,40 @@ test("Given a checkout in A's glob whose origin B's remotes claim, When grants r
   const inA = checkout(`${root}/a/repo`, "git@github.com:acme/repo.git");
   const autonomy = resolveAutonomy(inA);
   expect(autonomy.workspace).toBe("a");
-  expect(autonomy.matchedBy).toEqual({ rule: "glob", glob: `${root}/a/**` });
+  expect(matchedByRemote(inA)).toBeNull();
   // b claims the remote and grants no merge: the cap still applies.
   expect(autonomy.grants.merge).toBe(false);
 });
 
-test("Given an exact claim and an owner claim, When a clone resolves, Then the exact repository wins; equal claims match none", () => {
+test("Given two workspaces whose remotes claim the origin, When a clone resolves, Then it matches neither unless WORKIT_WORKSPACE_NAME picks one of them", () => {
   const entries = [
     { name: "owner", glob: `${root}/o/**`, remotes: ["acme/*"] },
     { name: "exact", glob: `${root}/e/**`, remotes: ["github.com/acme/repo"] },
+    { name: "other", glob: `${root}/x/**`, remotes: ["other/*"] },
   ];
   const clone = checkout(`${root}/rank`, "https://github.com/acme/repo.git");
-  expect(matchWorkspaceFromEntries(clone, entries)?.entry.name).toBe("exact");
-  const tie = [entries[0], { name: "twin", glob: `${root}/t/**`, remotes: ["acme/*"] }];
-  expect(matchWorkspaceFromEntries(clone, tie)).toBeNull();
-  // WORKIT_WORKSPACE_NAME picks among the remote matches, never outside them.
-  expect(matchWorkspaceFromEntries(clone, tie, "twin")?.entry.name).toBe("twin");
-  expect(() => matchWorkspaceFromEntries(clone, tie, "exact")).toThrow("does not match");
+  expect(resolveWorkspaceFromEntries(clone, [entries[0], entries[2]], undefined, true)?.name).toBe(
+    "owner",
+  );
+  expect(resolveWorkspaceFromEntries(clone, entries, undefined, true)).toBeNull();
+  expect(resolveWorkspaceFromEntries(clone, entries, "exact", true)?.name).toBe("exact");
+  expect(() => resolveWorkspaceFromEntries(clone, entries, "other", true)).toThrow(
+    "does not match",
+  );
 });
 
-test("Given a host-less pattern, When the workspace's forge is GitLab or a vcs.host, Then it names that host", () => {
+test("Given a host-less pattern, When the workspace's forge is GitLab or self-hosted, Then it names gitlab.com, and a self-hosted forge needs its host written", () => {
   const gitlab = checkout(`${root}/gl`, "git@gitlab.com:group/sub/repo.git");
   const own = checkout(`${root}/own`, "https://git.example.com/group/repo.git");
-  const entries = [
+  const hostless = [
     { name: "gl", glob: `${root}/n1/**`, vcs: { provider: "gitlab" }, remotes: ["group/*"] },
-    {
-      name: "own",
-      glob: `${root}/n2/**`,
-      vcs: { provider: "gitlab", host: "https://git.example.com:8443/" },
-      remotes: ["group/repo"],
-    },
   ];
-  expect(matchWorkspaceFromEntries(gitlab, entries)?.entry.name).toBe("gl");
-  expect(matchWorkspaceFromEntries(own, entries)?.entry.name).toBe("own");
+  expect(resolveWorkspaceFromEntries(gitlab, hostless, undefined, true)?.name).toBe("gl");
+  expect(resolveWorkspaceFromEntries(own, hostless, undefined, true)).toBeNull();
+  const hosted = [{ name: "own", glob: `${root}/n2/**`, remotes: ["git.example.com/group/repo"] }];
+  expect(resolveWorkspaceFromEntries(own, hosted, undefined, true)?.name).toBe("own");
+  // Without the flag (draft previews, setup writers) only globs match.
+  expect(resolveWorkspaceFromEntries(own, hosted)).toBeNull();
 });
 
 test("Given remotes patterns, When workspaces.json is validated, Then host-less owner/repo and owner/* are accepted and junk is refused", () => {
