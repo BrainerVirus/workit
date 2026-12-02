@@ -851,7 +851,9 @@ function resolveWith(
       "a worktree or submodule never exceeds it",
       true,
     );
-  return capAtRemotes(source, autonomy, cwd, target);
+  // Matched by its origin (#1018): no glob covers cwd, so only what that entry claims gets its grants.
+  const own = real && workspaceMatches(cwd, source.entries()).length === 0 ? real : undefined;
+  return capAtRemotes(source, autonomy, cwd, target, own);
 }
 
 const needsAccount = (autonomy: Autonomy): boolean =>
@@ -921,13 +923,16 @@ function stricter(
  * its grants (#549): grants follow the folder, so a fresh repository whose
  * origin is a stricter workspace's remote would otherwise push there with the
  * folder's grants. Git is asked only when some entry claims remotes; a git
- * error or an unreadable URL caps at nothing.
+ * error or an unreadable URL caps at nothing. `own`, the entry cwd matched by
+ * its origin (#1018; origin is agent-writable): a URL it does not claim (a
+ * pushRemote, pushDefault or forge repository elsewhere) caps at the defaults.
  */
 function capAtRemotes(
   source: Source,
   autonomy: Autonomy,
   cwd: string,
   target?: LazyTarget,
+  own?: WorkspaceConfig,
 ): Autonomy {
   const claiming = source.entries().filter((entry) => entry.remotes?.length);
   if (claiming.length === 0) return autonomy;
@@ -945,7 +950,16 @@ function capAtRemotes(
       "a target that cannot be resolved never raises grants",
     );
   let capped = autonomy;
-  for (const remote of Array.isArray(remotes) ? remotes : remotes.remotes)
+  const listed = Array.isArray(remotes) ? remotes : remotes.remotes;
+  const unclaimed = own ? listed.filter((remote) => !remoteClaimOf(own, remote.key)) : [];
+  if (unclaimed.length)
+    capped = stricter(
+      capped,
+      autonomyOf(null),
+      `${unclaimed.map((remote) => `remote ${remote.name} ${remote.url}`).join(", ")}: not in workspace ${own!.name}'s remotes, which matched this checkout by its origin; grants capped at the defaults`,
+      `ask the user to add that repository to workspace ${own!.name}'s remotes, in their own terminal: workit workspace set ${own!.name} remotes=<patterns>`,
+    );
+  for (const remote of listed)
     for (const entry of claiming) {
       const pattern = remoteClaimOf(entry, remote.key);
       if (pattern)

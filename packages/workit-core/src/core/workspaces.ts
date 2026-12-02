@@ -909,31 +909,41 @@ const selectWorkspaceMatch = <T extends { name: string; glob: string }>(
 };
 
 /**
- * A host-less `remotes` pattern (#1018): `owner/repo`, `group/sub/repo` or
- * `owner/*`, whose first segment has no dot (so it names no host). It names
- * that path on the provider's public forge: gitlab.com for vcs.provider
- * gitlab, else github.com (a self-hosted forge writes its host).
+ * A host-less `remotes` pattern (#1018): exactly `owner/repo` or `owner/*`,
+ * the owner without a dot. It names that path on the entry's forge: vcs.host,
+ * else gitlab.com for vcs.provider gitlab, else github.com. Three or more
+ * segments read as before, the first naming the host (`gitlab/team/*`).
  */
-const HOSTLESS_REMOTE = /^[\w-]+(?:\/[\w.*-]+)+$/u;
+const HOSTLESS_REMOTE = /^[\w-]+\/(?:[\w.-]+|\*)$/u;
 
 /** `pattern` as core/remotes.ts reads it: a host-less one gains the entry's forge host. */
-const expandRemotePattern = (entry: { vcs?: unknown }, pattern: string): string =>
-  HOSTLESS_REMOTE.test(pattern)
-    ? `${(entry.vcs as { provider?: unknown } | undefined)?.provider === "gitlab" ? "gitlab" : "github"}.com/${pattern}`
-    : pattern;
+const expandRemotePattern = (entry: { vcs?: unknown }, pattern: string): string => {
+  if (!HOSTLESS_REMOTE.test(pattern.trim())) return pattern;
+  const vcs = (entry.vcs ?? {}) as { provider?: unknown; host?: unknown };
+  const host =
+    (typeof vcs.host === "string" && vcs.host.trim().replace(/^https?:\/\/|\/.*$/giu, "")) ||
+    `${vcs.provider === "gitlab" ? "gitlab" : "github"}.com`;
+  return `https://${host}/${pattern.trim()}`;
+};
 
 /** Whether `pattern` is a `remotes` entry: a remote URL, a path, or a host-less owner/repo or owner/*. */
 export const isRemotePattern = (pattern: string): boolean =>
   !!remotePattern(expandRemotePattern({}, pattern));
 
-/** The pattern of `entry.remotes` that claims the remote whose key is `key`, if any. */
+/**
+ * The pattern of `entry.remotes` that claims the remote whose key is `key`,
+ * if any; `exact`: only a whole-repository pattern (no `/*`).
+ */
 export const remoteClaimOf = (
   entry: { remotes?: unknown; vcs?: unknown },
   key: string,
+  exact = false,
 ): string | undefined =>
   (Array.isArray(entry.remotes) ? (entry.remotes as unknown[]) : []).find(
     (pattern): pattern is string =>
-      typeof pattern === "string" && remoteMatches(expandRemotePattern(entry, pattern), key),
+      typeof pattern === "string" &&
+      !(exact && pattern.trim().endsWith("/*")) &&
+      remoteMatches(expandRemotePattern(entry, pattern), key),
   );
 
 /** How `entry` claims cwd's origin (grant show, doctor). */
@@ -963,8 +973,9 @@ export const remoteMatchOf = (
  * glob (macOS/Windows tmpdir symlinks: both the logical and the real path of
  * each side are matched). With `remotes` (#1018) and no glob match, the one
  * entry whose `remotes` claim every URL of cwd's origin (checkoutRemotes, so
- * insteadOf and pushurl apply); several such entries match none (the
- * defaults, never an error: the checkout matched nothing before), and so does
+ * insteadOf and pushurl apply), a whole-repository claim before owner/*;
+ * equal claims match none (the defaults, never an error: the checkout matched
+ * nothing before), and so does
  * an origin git cannot read. Git is asked only then, and only when some entry
  * lists remotes. Draft previews and setup writers match globs only.
  * `workspaceName` (WORKIT_WORKSPACE_NAME) picks among the matches.
@@ -986,10 +997,20 @@ export const resolveWorkspaceFromEntries = <
   const hits = entries.filter(
     (entry) => origin.length && origin.every((item) => remoteClaimOf(entry, item.key)),
   );
-  // Several remote matches tie unless a name picks one; a glob tie throws as before.
-  return hits.length > 1 && workspaceName === undefined
-    ? null
-    : (selectWorkspaceMatch(hits.length ? hits : globbed, cwd, workspaceName) ?? null);
+  // A whole-repository claim beats an owner/* one.
+  const exact = hits.filter((entry) =>
+    origin.every((item) => remoteClaimOf(entry, item.key, true)),
+  );
+  const ranked = exact.length ? exact : hits;
+  // Equal remote matches tie unless a name picks one of them; a glob tie throws as before.
+  if (workspaceName === undefined && ranked.length > 1) return null;
+  return (
+    selectWorkspaceMatch(
+      hits.length ? (workspaceName ? hits : ranked) : globbed,
+      cwd,
+      workspaceName,
+    ) ?? null
+  );
 };
 
 /** Match a cwd against the workspaces.json under an explicit config dir (`remotes`: as above). */

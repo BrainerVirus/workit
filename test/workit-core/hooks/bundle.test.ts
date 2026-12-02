@@ -206,7 +206,12 @@ const HOOK_ENTRIES = [
 // calling thread (hooks/handle.ts stampKey) and the stamp layout shared with the Codex launcher
 // (hooks/stamp-hint.ts) take core run from 590,752 B to 591,297 B (+545 B; Claude Code 584,653 B,
 // Codex 572,977 B, Cursor 572,371 B). The ceiling is core run plus 2 KiB.
-const BUDGET = 593_345;
+// workspace-origin-match (#1018, 2026-12-02, Bun 1.4.5, on f5daa0fb): a checkout no glob covers
+// resolves by its origin's `remotes` claim (whole repository before owner/*, host-less owner/repo
+// on vcs.host or the provider's forge), and such a match caps every target its entry does not
+// claim at the defaults; core run 592,885 B -> 594,038 B (+1,153 B; Claude Code 587,451 B, Codex
+// 574,147 B, Cursor 573,598 B). The ceiling is core run plus 2 KiB.
+const BUDGET = 596_086;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");
