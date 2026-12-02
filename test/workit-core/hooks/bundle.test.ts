@@ -210,9 +210,9 @@ const HOOK_ENTRIES = [
 // as written (shell-words spans, hooks/cwd-normalize.ts writtenWord) that keep leading assignments
 // but identity ones and move a `cd` to --cwd only when nothing reads the cwd, the confinement
 // judging a plain `workit … --cwd <dir>` there, and YouTrack fixes carrying the cd and naming a
-// producer's file take core run from 591,297 B to 598,557 B (+7,260 B; Claude Code 591,966 B,
+// producer's file take core run from 591,297 B to 598,613 B (+7,316 B; Claude Code 592,021 B,
 // Codex 576,743 B, Cursor 576,194 B). The ceiling is core run plus 2 KiB.
-const BUDGET = 600_605;
+const BUDGET = 600_661;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");
