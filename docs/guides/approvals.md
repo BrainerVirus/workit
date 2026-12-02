@@ -46,7 +46,9 @@ denied and Workit names the plain form `workit release --cwd <dir> notes
 approve <v>` (a relative `--cwd` after the `cd` is resolved against that
 directory). A YouTrack write after a `cd` gets the same plain form, `workit
 youtrack --cwd <dir> note …`, so a relative `--file` still resolves in that
-directory. The plain form copies each word as you wrote it, a multi-line
+directory. When a word after the `cd` may read the directory (a `$`, a glob,
+`<(…)`, `~+`), the named form keeps `cd <dir> &&` as written instead, and
+you spell those words out. The plain form copies each word as you wrote it, a multi-line
 `--markdown` included. When an earlier step in the command writes the file
 the call reads (`cat > $F <<EOF … EOF; workit youtrack note X-1 --file $F`),
 Workit names only that file and asks you to run that step as its own call
