@@ -42,29 +42,39 @@ test("Given a compound call with --cwd before the sub-verb and an exit echo, Whe
   }
 });
 
-test("Given a cd-wrapped call whose words read the cwd, When it is denied, Then the unblock is one --cwd call, never the cd chain, and asks for the expanded words", () => {
-  for (const [command, first] of [
+test("Given a cd-wrapped call whose words read the cwd, When it is denied, Then the unblock keeps the cd as written, since --cwd would change what those words mean, and asks for the expanded words", () => {
+  for (const command of [
+    "cd r && workit youtrack note X-1 --file *.md",
+    "cd r && workit youtrack note X-1 --file <(cat VERSION)",
+    "cd /a && workit youtrack note X-1 --file ~+/n.md",
+    "cd /a && workit youtrack note X-1 --file $PWD/n.md",
+  ]) {
+    const call = denied(command);
+    expect(call.first, command).toBe(command);
+    const reason = inlineCallDeny(call.first, call.file);
+    expect(named(reason), command).toBe(command);
+    expect(reason, command).toContain("Spell out each word the shell would expand");
+  }
+  // A cwd-independent pipe still gets one --cwd call.
+  const piped = denied("cd /repo && workit release notes approve 1.0.0 | tee log");
+  expect(piped.first).toBe("workit release notes approve --cwd /repo 1.0.0");
+});
+
+test("Given sub-verb words that are not plain literals, When the call is denied, Then --cwd stays right after the verb so the reparse keeps the directory and the words", () => {
+  for (const [command, words] of [
     [
-      "cd r && workit youtrack note X-1 --file *.md",
-      "workit youtrack note --cwd r X-1 --file *.md",
+      "cd /a && workit youtrack {note,--} X-1 --markdown hi",
+      "workit youtrack --cwd /a {note,--} X-1 --markdown hi",
     ],
     [
-      "cd r && workit youtrack note X-1 --file <(cat VERSION)",
-      "workit youtrack note --cwd r X-1 --file <(cat VERSION)",
+      "cd /a && workit release notes {approve,--} 1.0.0",
+      "workit release --cwd /a notes {approve,--} 1.0.0",
     ],
     [
-      "cd /repo && workit release notes approve 1.0.0 | tee log",
-      "workit release notes approve --cwd /repo 1.0.0",
+      "cd /a && workit youtrack 'note' X-1 --markdown hi",
+      "workit youtrack --cwd /a 'note' X-1 --markdown hi",
     ],
   ] as const) {
-    const call = denied(command);
-    expect(call.first, command).toBe(first);
-    expect(call.first, command).not.toContain("&&");
-    expect(call.first, command).not.toStartWith("cd ");
-    const reason = inlineCallDeny(call.first, call.file);
-    expect(named(reason), command).toBe(first);
-    expect(reason.includes("Spell out each word the shell would expand"), command).toBe(
-      command.includes("*") || command.includes("<("),
-    );
+    expect(denied(command).first, command).toBe(words);
   }
 });

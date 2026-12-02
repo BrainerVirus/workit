@@ -38,9 +38,10 @@ export type InlineCall =
    * The call inside something else: the plain command to run instead, built
    * from the words as written (#1020), and the verb's words. `file`: an
    * earlier step in the command writes this file the call reads (as written),
-   * so that step runs first. `first`: the one plain call the deny names as
-   * its unblock (#1013), verb and sub-verb before `--cwd` and no chain, even
-   * where `fix` keeps a leading `cd` as written.
+   * so that step runs first. `first`: the call the deny names as its unblock
+   * (#1013): one plain call, the verb and its literal sub-verb words before
+   * `--cwd`; where a word reads the cwd (`$…`, a glob, `~+`) it keeps the
+   * leading `cd` as written, as `fix` does, since `--cwd` would change it.
    */
   | { plain: false; fix: string; first: string; words: string[]; file?: string };
 
@@ -269,6 +270,8 @@ const fixDir = (
 
 /** The fix for a release notes approval the host cannot read word for word (odd spacing, an unsafe character). */
 const OPAQUE_RELEASE_FIX = `workit release --cwd ${DIR} notes approve <version>`;
+/** A sub-verb word the unblock may move `--cwd` after: a bare lowercase verb. */
+const SUB_VERB = /^[a-z][a-z-]*$/u;
 const OPAQUE_RELEASE_FIRST = `workit release notes approve --cwd ${DIR} <version>`;
 
 /**
@@ -379,9 +382,15 @@ export const inlineCallIn = (
       cd === undefined && !command.includes("||") && before.some((step) => step.words[0] === "cd");
     const cwd = cdLost && verb.cwd === null ? DIR : fixDir(verb.cwd, lastLiteral, cd, dialect);
     const where = cwd === null ? [] : ["--cwd", cwd === DIR ? DIR : quote(cwd, dialect)];
-    // The unblock (#1013): one call, the verb and its sub-verb words before `--cwd`.
+    // The unblock (#1013): one call, the verb and its sub-verb words before `--cwd`, only when
+    // those words are plain literals (a brace, `--` or quote would move --cwd into the operands).
     const subs = release ? 3 : 2;
-    const first = ["workit", ...texts.slice(0, subs), ...where, ...texts.slice(subs)].join(" ");
+    const subWords = texts.slice(1, subs) as string[];
+    const literalSubs = subWords.length === subs - 1 && subWords.every((w) => SUB_VERB.test(w));
+    const first = literalSubs
+      ? ["workit", ...texts.slice(0, subs), ...where, ...texts.slice(subs)].join(" ")
+      : ["workit", head, ...where, ...rest].join(" ");
+    // Words that read the cwd keep the cd as written (#1020): --cwd would change what they mean.
     if (cd && cd !== DIR && uncertain) {
       const dir = before[0] ? writtenWord(command, before[0], 1) : null;
       const all = writtenWords(
@@ -389,7 +398,7 @@ export const inlineCallIn = (
         segment,
         Array.from({ length: words.length - start - 1 }, (_, n) => start + 1 + n),
       );
-      if (dir !== null && all) return done(`cd ${dir} && workit ${all.join(" ")}`, first);
+      if (dir !== null && all) return done(`cd ${dir} && workit ${all.join(" ")}`);
     }
     return done(["workit", head, ...where, ...rest].join(" "), first);
   }
