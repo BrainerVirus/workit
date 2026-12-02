@@ -17,6 +17,8 @@ import {
 import type { CommitFlavorPreset } from "./commit-flavors";
 import { repoBranchPreset } from "./branch-policy";
 import { checkoutRemotes, remoteMatches, remotePattern } from "./remotes";
+// A cycle by function only (grant-seal reads this module's readers at call time).
+import { checkSeal, SEAL_COMMAND } from "./grant-seal";
 import { parseDuration } from "../duration";
 
 export type VcsProvider = "gitlab" | "github";
@@ -1119,13 +1121,38 @@ const matchRuntimeWorkspace = (
     const glob = validateWorkspaceGlob(entry.glob);
     if (!glob.ok) throw new WorkspaceConfigError(`${file} workspace ${entry.name}: ${glob.error}`);
   }
+  const matched = matchAmong(cwd, entries ?? []);
+  return matched ? { file, ...matched } : null;
+};
+
+/**
+ * The entry selected for cwd among `entries` (WORKIT_WORKSPACE_NAME picks)
+ * and every entry whose glob matches cwd, the selected one included.
+ */
+const matchAmong = <T extends { name: string; glob: string; remotes?: unknown; vcs?: unknown }>(
+  cwd: string,
+  entries: readonly T[],
+): { selected: T; matches: T[] } | null => {
   const workspaceName = process.env.WORKIT_WORKSPACE_NAME?.trim() || undefined;
-  const selected = resolveWorkspaceFromEntries(cwd, entries ?? [], workspaceName, true);
+  const selected = resolveWorkspaceFromEntries(cwd, entries, workspaceName, true);
   if (!selected) return null;
   // Matched by its origin (#1018): no glob covers cwd, so nothing encloses it.
-  const matches = matchingEntries(cwd, entries ?? []);
-  return { file, selected, matches: matches.length ? matches : [selected] };
+  const matches = matchingEntries(cwd, entries);
+  return { selected, matches: matches.length ? matches : [selected] };
 };
+
+/** The selected entry, then each enclosing one that also matches cwd, most specific first. */
+const chainOf = <T>(
+  matched: { selected: T; matches: readonly (T & { glob: string })[] } | null,
+): T[] =>
+  matched
+    ? [
+        matched.selected,
+        ...matched.matches
+          .filter((entry) => entry !== matched.selected)
+          .toSorted((a, b) => globSpecificity(b.glob) - globSpecificity(a.glob)),
+      ]
+    : [];
 
 /**
  * The raw `releaseTracks` of the workspace matching cwd, unvalidated: the
@@ -1145,6 +1172,7 @@ export const resolveRuntimeReleaseTracks = (
 };
 
 type RuntimeEntry = Record<string, unknown> & { name: string };
+type GlobEntry = RuntimeEntry & { glob: string };
 
 /**
  * The workspace selected for cwd and the entry a setting comes from: the
@@ -1164,13 +1192,9 @@ const inheritedSetting = (
     return null;
   }
   if (!matched) return null;
-  const { selected, matches } = matched;
-  const enclosing = matches
-    .filter((entry) => entry !== selected)
-    .toSorted((a, b) => globSpecificity(b.glob) - globSpecificity(a.glob));
   return {
-    workspace: selected.name,
-    source: [selected, ...enclosing].find(has) ?? null,
+    workspace: matched.selected.name,
+    source: chainOf(matched).find(has) ?? null,
   };
 };
 
@@ -1551,11 +1575,90 @@ const tracksOf = (entry: RuntimeEntry): Record<string, Record<string, unknown>> 
     : {};
 };
 
+/** The release notes settings a chain of entries gives: each track's own, and the workspace's. */
+type ReleaseNotesSettings = {
+  tracks: Record<string, ReleaseNotesMode>;
+  own: ReleaseNotesMode | null;
+};
+
+/**
+ * The release notes settings of a chain (the selected entry, then the
+ * enclosing ones, most specific first): the tracks of the nearest entry with
+ * any, and the nearest `releaseNotes`. A value this version does not know is
+ * passed to `invalid` and reads as unset.
+ */
+const releaseNotesOfChain = (
+  chain: readonly RuntimeEntry[],
+  invalid: (value: unknown, where: string) => void = () => {},
+): ReleaseNotesSettings => {
+  const valid = (value: unknown, where: string): ReleaseNotesMode | null => {
+    if (isReleaseNotesMode(value)) return value;
+    invalid(value, where);
+    return null;
+  };
+  const trackSource = chain.find((entry) => Object.keys(tracksOf(entry)).length > 0);
+  const tracks: Record<string, ReleaseNotesMode> = {};
+  for (const [name, config] of Object.entries(trackSource ? tracksOf(trackSource) : {}))
+    if (config?.releaseNotes !== undefined) {
+      const mode = valid(
+        config.releaseNotes,
+        `release track ${name} of workspace ${trackSource?.name}`,
+      );
+      if (mode) tracks[name] = mode;
+    }
+  const source = chain.find((entry) => entry.releaseNotes !== undefined);
+  return { tracks, own: source ? valid(source.releaseNotes, `workspace ${source.name}`) : null };
+};
+
+const releaseNotesModeOf = (
+  settings: ReleaseNotesSettings,
+  track?: string | null,
+): { mode: ReleaseNotesMode; from: "track" | "workspace" | "default" } =>
+  track && settings.tracks[track]
+    ? { mode: settings.tracks[track], from: "track" }
+    : settings.own
+      ? { mode: settings.own, from: "workspace" }
+      : { mode: "auto", from: "default" };
+
+/** `review`, the human release gate, over any other mode; else `mode`. */
+const gated = (mode: ReleaseNotesMode, floor: ReleaseNotesMode): ReleaseNotesMode =>
+  floor === "review" ? floor : mode;
+
+/**
+ * What the account's seal still vouches for at cwd (#1030), or null when the
+ * file applies as written: no seal, a matching one (a matching version-1 seal
+ * never held releaseNotes), or no sealed entry here. A broken version-2 seal
+ * gives its last sealed settings; a broken seal without them (version 1, or a
+ * malformed seal) gives review wherever a workspace covers cwd.
+ */
+const sealedReleaseNotes = (
+  cwd: string,
+  dir: string,
+  covered: boolean,
+): { settings: ReleaseNotesSettings | "review"; reason: string } | null => {
+  const seal = checkSeal(dir);
+  if (seal.state !== "broken") return null;
+  let matched: { selected: GlobEntry; matches: GlobEntry[] } | null = null;
+  try {
+    matched = seal.sealed ? matchAmong(cwd, seal.sealed as GlobEntry[]) : null;
+  } catch {
+    // Sealed entries that tie here: the gate stays.
+    return covered ? { settings: "review", reason: seal.reason } : null;
+  }
+  if (seal.version === 2 && seal.sealed)
+    return matched
+      ? { settings: releaseNotesOfChain(chainOf(matched)), reason: seal.reason }
+      : null;
+  return covered || matched ? { settings: "review", reason: seal.reason } : null;
+};
+
 /**
  * The release notes mode for cwd (default `auto`), inherited like `trailers`:
  * the release track's own `releaseTracks.<track>.releaseNotes` wins over the
  * workspace's `releaseNotes`. A value this version does not know reads as
  * auto and is named in `issues`; `tracks` lists the tracks that override it.
+ * Under a seal the file no longer matches, `review` stays wherever it was
+ * sealed (sealedReleaseNotes): only the user's seal accepts a lowered gate.
  */
 export const workspaceReleaseNotes = (
   cwd: string,
@@ -1571,35 +1674,98 @@ export const workspaceReleaseNotes = (
   issues: string[];
 } => {
   const issues: string[] = [];
-  const valid = (value: unknown, where: string): ReleaseNotesMode | null => {
-    if (isReleaseNotesMode(value)) return value;
+  let matched: ReturnType<typeof matchRuntimeWorkspace> = null;
+  try {
+    matched = matchRuntimeWorkspace(cwd, dir);
+  } catch {
+    // Unreadable: no workspace.
+  }
+  const settings = releaseNotesOfChain(chainOf(matched), (value, where) =>
     issues.push(
       `releaseNotes ${JSON.stringify(value)} in ${where} is not ${RELEASE_NOTES_MODES.join("|")}; read as auto`,
-    );
-    return null;
-  };
-  const workspace = inheritedSetting(cwd, dir, () => true)?.workspace ?? null;
-  const trackSource = inheritedSetting(
-    cwd,
-    dir,
-    (entry) => Object.keys(tracksOf(entry)).length > 0,
-  )?.source;
+    ),
+  );
+  const workspace = matched?.selected.name ?? null;
+  const own = releaseNotesModeOf(settings, track);
+  const sealed = sealedReleaseNotes(cwd, dir ?? configDir(), matched !== null);
+  if (!sealed) return { ...own, workspace, tracks: settings.tracks, issues };
+  const floor = (name?: string | null): ReleaseNotesMode =>
+    sealed.settings === "review" ? "review" : releaseNotesModeOf(sealed.settings, name).mode;
   const tracks: Record<string, ReleaseNotesMode> = {};
-  for (const [name, config] of Object.entries(trackSource ? tracksOf(trackSource) : {}))
-    if (config?.releaseNotes !== undefined) {
-      const mode = valid(
-        config.releaseNotes,
-        `release track ${name} of workspace ${trackSource?.name}`,
-      );
-      if (mode) tracks[name] = mode;
+  const names = new Set([
+    ...Object.keys(settings.tracks),
+    ...(sealed.settings === "review" ? [] : Object.keys(sealed.settings.tracks)),
+  ]);
+  for (const name of names)
+    tracks[name] = gated(settings.tracks[name] ?? settings.own ?? "auto", floor(name));
+  const mode = gated(own.mode, floor(track));
+  if (mode === own.mode) return { ...own, workspace, tracks, issues };
+  issues.push(
+    `releaseNotes is review here: workspaces.json does not match its seal (${sealed.reason}) and ${sealed.settings === "review" ? "the seal holds no releaseNotes to compare" : "review was sealed"}, so the release-notes gate stays; if the user made this change, ask them to run, in their own terminal: ${SEAL_COMMAND}`,
+  );
+  const from =
+    sealed.settings === "review"
+      ? own.from === "default"
+        ? "workspace"
+        : own.from
+      : releaseNotesModeOf(sealed.settings, track).from;
+  return { mode, from, workspace, tracks, issues };
+};
+
+/**
+ * The entries an entry's folders may inherit from, as workspaceReleaseNotes
+ * reads them, judged on globs alone: the entry, then every less specific
+ * entry whose glob may share folders with it, most specific first.
+ */
+const enclosingChain = <T extends { name: string; glob: string }>(
+  entry: T,
+  entries: readonly T[],
+): T[] => {
+  const own = globSpecificity(entry.glob);
+  return [
+    entry,
+    ...intersectingEntries(entry.glob, entries)
+      .filter((other) => other !== entry && globSpecificity(other.glob) < own)
+      .toSorted((a, b) => globSpecificity(b.glob) - globSpecificity(a.glob)),
+  ];
+};
+
+/**
+ * Where `next` lowers the release-notes gate of `prev` (#1030): each entry
+ * of `prev` whose mode, for the workspace or a release track, was `review`
+ * and is not in `next` (an entry inherits like workspaceReleaseNotes, over
+ * enclosingChain). A removed entry that gated anything counts: its folders
+ * may fall to any entry or the defaults. Raising or keeping it is not listed.
+ */
+export const releaseNotesLowered = (
+  prev: readonly { name: string; glob: string }[],
+  next: readonly { name: string; glob: string }[],
+): string[] => {
+  const before = prev as readonly GlobEntry[];
+  const after = next as readonly GlobEntry[];
+  const names = [
+    ...new Set([...before, ...after].flatMap((entry) => Object.keys(tracksOf(entry)))),
+  ];
+  const byName = new Map(after.map((entry) => [entry.name, entry]));
+  const out: string[] = [];
+  for (const entry of before) {
+    const was = releaseNotesOfChain(enclosingChain(entry, before));
+    const kept = byName.get(entry.name);
+    const now = kept ? releaseNotesOfChain(enclosingChain(kept, after)) : null;
+    const lowered = (track: string | null) =>
+      releaseNotesModeOf(was, track).mode === "review" &&
+      (now === null || releaseNotesModeOf(now, track).mode !== "review");
+    if (now === null) {
+      if ([null, ...names].some(lowered)) out.push(`${entry.name} (removed)`);
+      continue;
     }
-  const source = inheritedSetting(cwd, dir, (entry) => entry.releaseNotes !== undefined)?.source;
-  const own = source ? valid(source.releaseNotes, `workspace ${source.name}`) : null;
-  if (track && tracks[track])
-    return { mode: tracks[track], from: "track", workspace, tracks, issues };
-  return own
-    ? { mode: own, from: "workspace", workspace, tracks, issues }
-    : { mode: "auto", from: "default", workspace, tracks, issues };
+    const workspace = lowered(null);
+    if (workspace) out.push(entry.name);
+    for (const track of names)
+      if (lowered(track) && (!workspace || releaseNotesModeOf(was, track).from === "track"))
+        out.push(`${entry.name} release track ${track}`);
+  }
+  return out;
 };
 
 /**

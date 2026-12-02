@@ -121,7 +121,7 @@ test("G a seal written before autoHosts existed (its projection holds only youtr
     sealedAt: "2026-11-01T00:00:00.000Z",
   };
   writeFileSync(path.join(configHome.configDir, SEAL_FILE), JSON.stringify(seal));
-  expect(checkSeal(configHome.configDir)).toEqual({ state: "valid" });
+  expect(checkSeal(configHome.configDir)).toEqual({ state: "valid", version: 1 });
   expect(youTrackWritesPolicy(`${root}/repo`)).toEqual({
     mode: "auto",
     hosts: null,

@@ -992,13 +992,19 @@ test("Given workspace set releaseNotes=review on the workspace and on a release 
     expect((await run(["set", "work", `releaseNotes=${value}`])).code, value).toBe(0);
     expect(byName("work").releaseNotes).toBe(value);
   }
-  const track = await run([
-    "set",
-    "work",
-    "releaseTracks.stable.productionBranch=main",
-    "releaseTracks.stable.integrationBranch=develop",
-    "releaseTracks.stable.releaseNotes=off",
-  ]);
+  // A track off under a review workspace lowers the gate: the user's, at their terminal (#1030).
+  const track = await run(
+    [
+      "set",
+      "work",
+      "releaseTracks.stable.productionBranch=main",
+      "releaseTracks.stable.integrationBranch=develop",
+      "releaseTracks.stable.releaseNotes=off",
+    ],
+    root,
+    {},
+    terminal("y"),
+  );
   expect(track.code, track.stderr).toBe(0);
   expect(byName("work").releaseTracks).toMatchObject({ stable: { releaseNotes: "off" } });
   expect(await runGrant(["show"], io)).toBe(0);
@@ -1015,7 +1021,7 @@ test("Given workspace set releaseNotes=review on the workspace and on a release 
     expect(refused.json().error).toContain("releaseNotes must be auto, off, review");
   }
   expect(readFileSync(file(), "utf8")).toBe(before);
-  expect((await run(["set", "work", "releaseNotes=null"])).code).toBe(0);
+  expect((await run(["set", "work", "releaseNotes=null"], root, {}, terminal("y"))).code).toBe(0);
   expect(byName("work").releaseNotes).toBeUndefined();
 });
 
