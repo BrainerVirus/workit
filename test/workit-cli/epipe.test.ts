@@ -95,7 +95,12 @@ const runCli = (argv: string[], reader: Reader): Promise<Run> =>
       if (reader === "first-line" && stdout.includes("\n")) child.stdout.destroy();
     });
     child.stderr.on("data", (chunk: string) => void (stderr += chunk));
-    child.on("close", (code) => resolve({ code, stdout, stderr }));
+    // A CLI that never exits is killed, so the test fails instead of hanging the run.
+    const timer = setTimeout(() => child.kill("SIGKILL"), 30_000);
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      resolve({ code, stdout, stderr });
+    });
   });
 
 const ledgerList = ["ledger", "list", "--last", String(LEDGER_ROWS)];

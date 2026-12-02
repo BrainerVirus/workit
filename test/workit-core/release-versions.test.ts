@@ -116,11 +116,19 @@ function publishDryRun(root: string) {
   return spawnSync("bun", [path.join(SCRIPTS, "publish-changed-packages.ts"), ""], {
     cwd: root,
     encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    // A synchronous spawn blocks the event loop, so the test timeout cannot end it.
+    timeout: 60_000,
     env: {
       ...process.env,
       PUBLISH_DRY_RUN: "1",
       npm_config_dry_run: "true",
       npm_config_registry: "http://127.0.0.1:9/",
+      // The closed port must fail at once, not after npm's fetch retries.
+      npm_config_fetch_retries: "0",
+      npm_config_fetch_retry_mintimeout: "1",
+      npm_config_fetch_retry_maxtimeout: "1",
+      npm_config_fetch_timeout: "2000",
     },
   });
 }

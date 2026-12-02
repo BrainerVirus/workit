@@ -46,8 +46,16 @@ import { upsertProc } from ${JSON.stringify(PROCS)};
 const [mode, dir, ...args] = process.argv.slice(2);
 const env = { WORKIT_STATE_DIR: dir };
 const pause = new Int32Array(new SharedArrayBuffer(4));
+// An orphaned worker (its test gone) gives up instead of waiting forever.
 const waitFor = (name) => {
-  while (!fs.existsSync(path.join(dir, name))) Atomics.wait(pause, 0, 0, 2);
+  const deadline = Date.now() + 30_000;
+  while (!fs.existsSync(path.join(dir, name))) {
+    if (Date.now() > deadline) {
+      console.error("worker gave up waiting for " + name);
+      process.exit(4);
+    }
+    Atomics.wait(pause, 0, 0, 2);
+  }
 };
 const signal = (name) => fs.writeFileSync(path.join(dir, name), "");
 

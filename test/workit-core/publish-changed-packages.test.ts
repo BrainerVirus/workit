@@ -6,12 +6,16 @@ import path from "node:path";
 import {
   changedPackages,
   cliOptions,
-  publishChanged,
+  publishChanged as publishChangedFor,
   publishOrder,
   registryBaseTag,
 } from "@/packages/workit-core/scripts/publish-changed-packages";
 import { npmName, RELEASE_PACKAGES } from "@/packages/workit-core/scripts/analyze-release-scope";
 import { REPO_ROOT } from "@/test/shared/helpers/packages";
+
+/** publishChanged that never sleeps: the default blocking pause would stall the run for minutes. */
+const publishChanged = (opts: Parameters<typeof publishChangedFor>[0]) =>
+  publishChangedFor({ pause: () => {}, ...opts });
 
 // The fixture packages declare no internal dependencies, so the publish order
 // is the release list with workit-cli moved last (W2.38).

@@ -30,23 +30,38 @@ const requestServer = async (entry: string, args: string[] = []) => {
     }
     buffer = buffer.slice(buffer.lastIndexOf("\n") + 1);
   });
+  // Every request is bounded and its timer cleared, so a silent server fails the test.
   const call = (method: string, params: unknown, id: number) =>
     new Promise<any>((resolve, reject) => {
-      pending.set(id, resolve);
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        reject(new Error(`MCP request timed out: ${method}\n${output}`));
+      }, 5000);
+      pending.set(id, (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      });
       child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
-      setTimeout(() => reject(new Error(`MCP request timed out: ${method}\n${output}`)), 5000);
     });
-  const initialized = new Promise<any>((resolve) => pending.set(1, resolve));
-  child.stdin.write(
-    `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } } })}\n`,
-  );
-  const initializedValue = await initialized;
-  child.stdin.write(
-    `${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized", params: {} })}\n`,
-  );
-  const listed = await call("tools/list", {}, 2);
-  child.stdin.end();
-  return { initialized: initializedValue, listed, output };
+  try {
+    const initialized = await call(
+      "initialize",
+      {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "test", version: "1" },
+      },
+      1,
+    );
+    child.stdin.write(
+      `${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized", params: {} })}\n`,
+    );
+    const listed = await call("tools/list", {}, 2);
+    child.stdin.end();
+    return { initialized, listed, output };
+  } finally {
+    child.kill();
+  }
 };
 
 test("run-server <workspace> from an unrelated cwd defaults omitted roots to the launcher workspace", async () => {

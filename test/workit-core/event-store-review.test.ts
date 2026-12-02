@@ -330,7 +330,12 @@ test("Given concurrent first recordings on one branch from two checkouts, Then e
         );
         let out = "";
         child.stdout.on("data", (chunk) => (out += chunk));
-        child.on("close", () => done(out));
+        // A racer that never exits is killed, so the test fails instead of hanging the run.
+        const timer = setTimeout(() => child.kill("SIGKILL"), 30_000);
+        child.on("close", () => {
+          clearTimeout(timer);
+          done(out);
+        });
       });
     const [a, b] = await Promise.all([run(root), run(sub)]);
     expect(a).toMatch(/^[0-9a-f-]{36}$/);

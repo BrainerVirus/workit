@@ -153,6 +153,9 @@ export function releaseVersionProblems(root: string, tag: string): string[] {
 type Run = (cmd: string, args: string[], o: { cwd: string }) => unknown;
 
 const RETRY_PAUSE_MS = 10_000;
+/** Bounds on one npm call: a lookup, and a publish (which signs provenance). */
+const VIEW_TIMEOUT_MS = 120_000;
+const PUBLISH_TIMEOUT_MS = 10 * 60_000;
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 // npm view prints the version only when that exact version is on the registry.
@@ -332,6 +335,8 @@ export function publishChanged(opts: {
         cwd: o.cwd,
         encoding: "utf8",
         stdio: ["ignore", "pipe", "inherit"],
+        // A hung npm (a dead registry, fetch retries) fails instead of blocking the release.
+        timeout: args[0] === "view" ? VIEW_TIMEOUT_MS : PUBLISH_TIMEOUT_MS,
       });
       if (args[0] !== "view") process.stdout.write(out);
       return out;

@@ -24,6 +24,16 @@ export function repoRoot(cwd: string): string {
 `,
   },
   {
+    rule: "test-spawn-timeout",
+    file: "test/workit-core/release-versions.test.ts",
+    line: 3,
+    // The publish dry run before it was bounded: npm view retried a closed port.
+    source: `import { spawnSync } from "node:child_process";
+export const publishDryRun = (cwd: string) =>
+  spawnSync("bun", ["publish-changed-packages.ts", ""], { cwd, encoding: "utf8" });
+`,
+  },
+  {
     rule: "spawn-env-path",
     file: "packages/workit-core/src/core/pr-env.ts",
     line: 2,
@@ -117,9 +127,14 @@ export async function run(code: number) {
 declare const cli: (cwd: string, argv: string[]) => Promise<unknown>;
 export const make = () => cli("/", ["fanout", "worktree", "create", "a"]);
 `,
-  // Outside a rule's paths: tests may spawn without a timeout, packages may time.
-  "test/workit-core/spawn-in-test.test.ts": `import { spawnSync } from "node:child_process";
-export const probe = spawnSync("git", ["--version"]);
+  "test/workit-core/release-versions-fixed.test.ts": `import { spawnSync } from "node:child_process";
+export const publishDryRun = (cwd: string) =>
+  spawnSync("bun", ["publish-changed-packages.ts", ""], {
+    cwd,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 60_000,
+  });
 `,
 };
 
@@ -159,7 +174,7 @@ test("Given each cited past mistake and an empty baseline, When the repo rules r
     expect(hit, `${entry.rule} on ${entry.file}:${entry.line}`).toContain(`workit/${entry.rule}: `);
     expect(hit).toContain(" Fix: ");
   }
-  expect(err).toContain("repo rules: 6 new hits.");
+  expect(err).toContain("repo rules: 7 new hits.");
 });
 
 test("Given the fixed shapes and files outside a rule's paths, When the repo rules run, Then none of them is reported", () => {
@@ -210,7 +225,7 @@ test("Given a baselined hit that was fixed, When the repo rules run, Then they p
 
   const shrunk = run("--write");
   expect(shrunk.code).toBe(0);
-  expect(shrunk.out).toBe("repo rules: baseline 9 -> 6 hits");
+  expect(shrunk.out).toBe("repo rules: baseline 10 -> 7 hits");
   expect(readBaseline()).toEqual({
     "exit-after-flush": { "packages/workit-cli/src/main.ts": 1 },
     "no-fixed-date-clock": { "test/workit-core/lease-wake.test.ts": 1 },
@@ -218,6 +233,7 @@ test("Given a baselined hit that was fixed, When the repo rules run, Then they p
     "spawn-env-path": { "packages/workit-core/src/core/pr-env.ts": 1 },
     "spawn-timeout": { "packages/workit-core/src/core/pr-create.ts": 1 },
     "test-own-state": { "test/workit-core/hooks/confine-shapes.test.ts": 1 },
+    "test-spawn-timeout": { "test/workit-core/release-versions.test.ts": 1 },
   });
 });
 
