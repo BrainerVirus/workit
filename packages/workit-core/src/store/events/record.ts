@@ -40,8 +40,9 @@ export type RunEvent = {
   /** The refusal reason: `data.reason`, else the error's `<reason>:` prefix. */
   reason: string | null;
   exit: number;
-  /** Where the run acted: hashed as its git repository and branch. */
+  /** Where the run started, and its `--cwd` (resolved against it): hashed as its git repository and branch. */
   cwd: string;
+  cwdFlag?: string | null;
   /** A recorded verdict's result (`ledger verdict`). */
   verdict?: string | null;
   /** `workit check`'s check name, hashed for each of `checks`. */
@@ -135,7 +136,7 @@ export const recordRun = (event: RunEvent, env: NodeJS.ProcessEnv = process.env)
   try {
     store = openEventsStore({ env, busyTimeoutMs: EVENT_BUSY_TIMEOUT_MS });
     spool = takeSpool(env);
-    const { repo, branch } = repoOf(event.cwd);
+    const { repo, branch } = repoOf(path.resolve(event.cwd, event.cwdFlag ?? "."));
     const reason = event.reason;
     store.write((db) => {
       const key = hashKey(store!);

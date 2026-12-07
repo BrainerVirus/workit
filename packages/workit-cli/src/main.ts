@@ -637,7 +637,8 @@ export async function recordRunEvent(
         code: envelope?.code ?? (exit === 0 ? "ok" : (CODE_FOR_EXIT[exit] ?? "failed")),
         reason,
         exit,
-        cwd: path.resolve(run.cwd, parsed.cwd ?? "."),
+        cwd: run.cwd,
+        cwdFlag: parsed.cwd,
         verdict:
           verb === "ledger" && sub?.name === "verdict" && envelope?.ok && typeof result === "string"
             ? result
