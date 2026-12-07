@@ -329,10 +329,14 @@ const cliAsync = async (argv: string[]) => {
   return { argv, code, stdout, stderr };
 };
 
+/** Workit's own event store and hook-denial spool record every run (docs/specs/events-db.md). */
+const EVENT_FILES = new Set(["workit.db", "workit.db-wal", "workit.db-shm", "hook-denials.spool"]);
+
 const snapshot = (dir: string): Map<string, string> => {
   const out = new Map<string, string>();
   const walk = (current: string) => {
     for (const name of readdirSync(current)) {
+      if (EVENT_FILES.has(name)) continue;
       const file = path.join(current, name);
       const rel = path.relative(dir, file);
       if (statSync(file).isDirectory()) {
