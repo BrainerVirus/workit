@@ -1,0 +1,13 @@
+{"v":1,"id":"a1","at":"2026-10-30T12:00:00.000Z","type":"pr.merged","branch":"fix/old","pr":9,"observer":"workit_cli"}
+{"v":1,"id":"a2","at":"2026-10-30T12:01:00.000Z","type":"check","name":"test","result":"passed","exitCode":0,"durationMs":900000,"observer":"workit_cli"}
+{"v":1,"id":"a3","at":"2026-11-02T00:00:00.000Z","type":"check","name":"test","result":"passed","exitCode":0,"durationMs":4000,"observer":"workit_cli"}
+{"v":1,"id":"a4","at":"2026-11-03T09:00:00.000Z","type":"ruling","what":"résumé of \"type\":\"check\" rows","why":"a ruling quoting a row type is not a row"}
+{"v":1,"id":"a5","at":"2026-11-03T10:00:00.000Z","type":"check","name":"lint","result":"failed","exitCode":1,"durationMs":1000,"observer":"workit_cli"}
+{"v":1,"id":"a6","at":"2026-11-03T10:30:00.000Z","type":"pr.merged","branch":"feature/a","pr":10,"observer":"workit_cli"}
+{"v":1,"id":"a7","at":"2026-11-04T08:00:00.000Z","type":"check","name":"typecheck","result":"passed","exitCode":0,"durationMs":30000,"observer":"workit_cli"}
+{"v":1,"id":"a8","at":"2026-11-04T08:05:00.000Z","type":"pr.merge.intent","pr":11,"observer":"workit_cli"}
+{"v":1,"id":"a9","at":"2026-11-05T15:00:00.000Z","type":"pr.merged","branch":"feature/b","pr":11,"observer":"workit_cli"}
+{"v":1,"id":"b1","at":"2026-11-08T23:59:59.000Z","type":"check","name":"test","result":"passed","exitCode":0,"durationMs":2000,"observer":"workit_cli"}
+{"v":1,"id":"b2","at":"2026-11-08T23:59:59.500Z","type":"check","name":"test","result":"passed","exitCode":0,"timedOut":true,"observer":"workit_cli"}
+{"v":1,"id":"b3","at":"2026-11-09T00:00:00.000Z","type":"pr.merged","branch":"feature/c","pr":12,"observer":"workit_cli"}
+{"v":1,"id":"b4","at":"2026-11-09T00:00:00.000Z","type":"check","name":"test","result":"passed","exitCode":0,"durationMs":700000,"observer":"workit_cli"}

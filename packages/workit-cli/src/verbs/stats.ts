@@ -1,0 +1,106 @@
+// `workit stats [--since <date>] [--until <date>]` (#1047 step 0,
+// docs/specs/stats.md): syncs index.db like `workit sessions list`, then
+// prints the baseline metrics of the window (default: the last 7 days), each
+// with its n. `--json` is one small envelope for agents.
+import { openIndexDb } from "@workit-dev/core/src/store/index-db/schema";
+import { listSessions, syncIndex } from "@workit-dev/core/src/store/index-db/sync";
+import { computeStats, type Stats, type StatsWindow } from "@workit-dev/core/src/stats/stats";
+import { emit, fail, ok, type Io } from "../output";
+
+const USAGE = "workit stats [--since YYYY-MM-DD] [--until YYYY-MM-DD]";
+const DAY_MS = 86_400_000;
+const DEFAULT_DAYS = 7;
+
+/** Midnight UTC of a `YYYY-MM-DD` day, or null. */
+const dayMs = (value: string): number | null => {
+  if (!/^\d{4}-\d{2}-\d{2}$/u.test(value)) return null;
+  const ms = Date.parse(`${value}T00:00:00Z`);
+  return Number.isNaN(ms) || new Date(ms).toISOString().slice(0, 10) !== value ? null : ms;
+};
+
+/**
+ * The window: `--since` from its UTC midnight, `--until` through the end of
+ * its UTC day. Without --since the window starts 7 days before its end; without
+ * --until it ends now.
+ */
+const parseArgs = (argv: string[], nowMs: number): StatsWindow | { bad: string } => {
+  const days: { since?: number; until?: number } = {};
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--json") continue;
+    const name =
+      arg === "--since" || arg.startsWith("--since=")
+        ? "since"
+        : arg === "--until" || arg.startsWith("--until=")
+          ? "until"
+          : null;
+    if (!name) return { bad: `unknown argument ${arg}` };
+    const value = arg.includes("=") ? arg.slice(arg.indexOf("=") + 1) : argv[++i];
+    const ms = value === undefined ? null : dayMs(value);
+    if (ms === null)
+      return { bad: `--${name} takes a date as YYYY-MM-DD (UTC), got ${value ?? "nothing"}` };
+    days[name] = ms;
+  }
+  const untilMs = days.until === undefined ? nowMs : days.until + DAY_MS;
+  const sinceMs = days.since ?? untilMs - DEFAULT_DAYS * DAY_MS;
+  if (sinceMs >= untilMs) return { bad: "--since must be before --until" };
+  return { sinceMs, untilMs };
+};
+
+const count = (value: number | null, unit = ""): string =>
+  value === null ? "-" : `${value.toLocaleString("en-US")}${unit}`;
+const seconds = (ms: number | null): string => (ms === null ? "-" : `${(ms / 1000).toFixed(1)}s`);
+
+const human = (data: Stats & { elapsedMs: number }): string[] => {
+  const { handoffs, hookDenials, tokens, checks } = data;
+  const { coverage } = tokens;
+  const denialLine = (name: string, side: Stats["hookDenials"]["lead"]) =>
+    `${name} ${count(side.per1k)} (${count(side.denials)} in ${count(side.toolCalls)} calls, n ${side.n})`;
+  const refusals = data.refusalRate.map(
+    (model) =>
+      `${model.model} ${model.rate === null ? "-" : `${(model.rate * 100).toFixed(1)}%`} (${model.refusals}/${model.workitCalls}, n ${model.n})`,
+  );
+  return [
+    `window ${data.window.since.slice(0, 10)}..${data.window.until.slice(0, 10)} (${data.window.days} days, until exclusive): ${data.sessions.lead} lead and ${data.sessions.subagent} subagent sessions`,
+    `hand-offs per week: ${count(handoffs.perWeek)} (${handoffs.total} over n ${handoffs.n} lead sessions; ${handoffs.limit})`,
+    `hook denials per 1k tool calls: ${denialLine("lead", hookDenials.lead)}, ${denialLine("subagent", hookDenials.subagent)}`,
+    `refusal rate by model (refusals / workit calls): ${refusals.join("; ") || "-"}`,
+    `per merged PR: ${count(tokens.weightedPerPr)} weighted tokens, ${count(tokens.rawPerPr)} raw (n ${tokens.prs} PRs)` +
+      (tokens.costSessions
+        ? `, ${count(tokens.costMicroPerPr)} micro-USD (${tokens.costSessions} sessions with a host cost)`
+        : ""),
+    `  coverage: ${coverage.sessionsCounted} sessions in ${coverage.reposWithLedger} repos with a Workit ledger; left out ${coverage.sessionsLeftOut} sessions (${coverage.reposWithoutLedger} repos without a ledger, the rest outside any clone)`,
+    ...tokens.repos.map(
+      (repo) =>
+        `  ${repo.repo}: ${count(repo.weightedPerPr)} weighted per PR (${repo.sessions} sessions, ${repo.prs} PRs)`,
+    ),
+    `check duration: p50 ${seconds(checks.p50Ms)}, p95 ${seconds(checks.p95Ms)} (n ${checks.n})`,
+    `took ${data.elapsedMs} ms`,
+  ];
+};
+
+export async function run(argv: string[], io: Io): Promise<number> {
+  const started = Date.now();
+  const window = parseArgs(argv, started);
+  if ("bad" in window) return emit(io, fail("invalid_input", `${window.bad}: ${USAGE}`));
+  let store;
+  try {
+    store = openIndexDb(io.env);
+  } catch (error) {
+    return emit(io, fail("unavailable", (error as Error).message));
+  }
+  try {
+    const warnings = syncIndex(store, io.env).flatMap((host) =>
+      host.warning ? [host.warning] : [],
+    );
+    for (const warning of warnings) io.stderr(`workit: warning: ${warning}\n`);
+    const stats = computeStats(listSessions(store), window);
+    const envelope = {
+      ...ok({ ...stats, elapsedMs: Date.now() - started }),
+      ...(warnings.length ? { warnings } : {}),
+    };
+    return emit(io, envelope, human);
+  } finally {
+    store.close();
+  }
+}
