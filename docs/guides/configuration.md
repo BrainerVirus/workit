@@ -163,7 +163,9 @@ that dir (permission denied), Workit reads it as no grants and no role models,
 which can only lower what an agent may do. Logs, the recorded hook Node, leases and upgrade backups live in
 the state dir, `~/.local/state/workit/` on Linux and macOS
 (`%LOCALAPPDATA%\workit\` on Windows), and so do the worktrees Workit manages
-(`worktrees/<repo>/<slice>`; see [cleanup](cleanup.md)); `$XDG_CONFIG_HOME`, `$XDG_STATE_HOME`,
+(`worktrees/<repo>/<slice>`; see [cleanup](cleanup.md)), and `workit.db`, which counts each
+`workit` run, check and hook deny as numbers and keyed hashes only, never your arguments, paths or
+output ([events spec](../specs/events-db.md)); `$XDG_CONFIG_HOME`, `$XDG_STATE_HOME`,
 `WORKIT_CONFIG` (or `WORKIT_CONFIG_DIR`) and `WORKIT_STATE_DIR` move them. macOS kept state in
 `~/Library/Application Support/workit` in older versions: the first `workit` run or
 hook run moves it, leaves a `workit.moved-<time>` note beside the old place,
