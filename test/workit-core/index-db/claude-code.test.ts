@@ -185,6 +185,24 @@ test("Given a transcript replaced by a shorter file, When the index syncs, Then 
   expect(lead.refusalCodes).toEqual({});
 });
 
+test("Given a transcript replaced in place by different lines of a larger or equal size, When the index syncs, Then the session is counted again from the start, not from the old watermark", () => {
+  const { env, transcript } = setup();
+  const first = byId(sync(env).sessions, LEAD);
+  const lines = readFileSync(transcript, "utf8").split("\n").filter(Boolean);
+  // Same inode (truncate and rewrite), different first bytes: its lines in reverse, then again.
+  const replaced = lines.toReversed();
+  writeFileSync(transcript, `${replaced.join("\n")}\n`);
+  const sameSize = byId(sync(env).sessions, LEAD);
+  expect(sameSize.tokens.total).toBe(first.tokens.total);
+  expect(sameSize.toolCalls).toBe(first.toolCalls);
+  // Then a larger rewrite that again starts differently: the original order, twice.
+  writeFileSync(transcript, `${[...lines, ...lines].join("\n")}\n`);
+  const larger = byId(sync(env).sessions, LEAD);
+  // Every message id repeats, so a parse from the start counts each once: the totals stay put.
+  expect(larger.tokens.total).toBe(first.tokens.total);
+  expect(larger.toolCalls).toBe(2 * first.toolCalls!);
+});
+
 test("Given a transcript holding a canary secret in user text, tool input and tool output, When it is indexed, Then index.db and its -wal and -shm never hold the canary", () => {
   const { env, transcript } = setup();
   const source = readFileSync(transcript, "utf8");

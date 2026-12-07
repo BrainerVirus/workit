@@ -89,6 +89,7 @@ const MIGRATIONS: readonly string[] = [
      inode INTEGER NOT NULL,
      size INTEGER NOT NULL,
      offset INTEGER NOT NULL,
+     head INTEGER,
      last_message INTEGER
    ) STRICT;
    CREATE TABLE marks (host INTEGER PRIMARY KEY, mark INTEGER NOT NULL) STRICT;`,

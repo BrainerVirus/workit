@@ -46,9 +46,11 @@ stored.
   code is the index (from 1) into the closed list `REFUSAL_CODES` in
   `store/index-db/schema.ts`; `other` counts a snake_case refusal code not on
   the list.
-- `sources (path_hash, session_id, inode, size, offset, last_message)`: the
-  Claude Code watermark per transcript. `path_hash` is the first 48 bits of the
-  path's SHA-256, so no path is stored.
+- `sources (path_hash, session_id, inode, size, offset, head, last_message)`:
+  the Claude Code watermark per transcript. `path_hash` is the first 48 bits of
+  the path's SHA-256, so no path is stored; `head` hashes the first 256 bytes
+  under the watermark, so a file replaced in place (a reused inode, a rewrite
+  of any size) is read again from the start instead of from the old offset.
 - `marks (host, mark)`: the Codex and OpenCode `updated` watermark.
 
 ## Readers

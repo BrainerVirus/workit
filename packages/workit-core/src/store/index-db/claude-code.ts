@@ -1,9 +1,10 @@
 // Claude Code: `<projects>/*/<session>.jsonl` and their
 // `<session>/subagents/*.jsonl`, append-only. Each file is keyed by a hash of
-// its path, with its inode, size and a byte-offset watermark: a sync parses
-// only the bytes appended since, up to the last full line (a torn last line
-// waits for the next sync). A new inode or a shorter file is parsed again
-// from the start. Only counters are kept: token kinds (one count per message
+// its path, with its inode, size, a hash of its first bytes and a byte-offset
+// watermark: a sync parses only the bytes appended since, up to the last full
+// line (a torn last line waits for the next sync). A new inode, a shorter
+// file or different first bytes (a file replaced in place, or a reused inode)
+// is parsed again from the start. Only counters are kept: token kinds (one count per message
 // id), tool calls, Workit calls, hook denials, refusal codes and hand-offs
 // (assistant text asking the person to run something themselves). No text from
 // a prompt, a tool input or a tool result is stored.
@@ -252,6 +253,20 @@ const readLine = (
 };
 
 const CHUNK = 8 * 1024 * 1024;
+/** How many leading bytes identify a transcript: its first line names the session. */
+const HEAD_BYTES = 256;
+
+/** A 48-bit hash of the file's first min(HEAD_BYTES, `upTo`) bytes: the same span on both sides of a compare. */
+const headHash = (file: string, upTo: number): number => {
+  const buffer = Buffer.alloc(Math.min(HEAD_BYTES, upTo));
+  const fd = fs.openSync(file, "r");
+  try {
+    const got = fs.readSync(fd, buffer, 0, buffer.length, 0);
+    return createHash("sha256").update(buffer.subarray(0, got)).digest().readUIntBE(0, 6);
+  } finally {
+    fs.closeSync(fd);
+  }
+};
 
 /** Parses `file` from `offset` to `size`; returns the delta and the offset after the last full line. */
 const readTail = (
@@ -363,14 +378,28 @@ export const syncClaudeCode = (store: ThreadsStore, env: NodeJS.ProcessEnv): Hos
     }
     const key = hash48(transcript.file);
     const known = store.db.get(
-      "SELECT inode, size, offset, last_message FROM sources WHERE path_hash = $key",
+      "SELECT inode, size, offset, head, last_message FROM sources WHERE path_hash = $key",
       { key },
     );
-    const fresh = !known || Number(known.inode) !== stat.ino || stat.size < Number(known.offset);
-    const offset = fresh ? 0 : Number(known.offset);
-    if (!fresh && stat.size === Number(known.size)) continue;
+    let fresh = !known || Number(known.inode) !== stat.ino || stat.size < Number(known.offset);
+    if (!fresh && known && known.head !== null && Number(known.offset) > 0) {
+      // The bytes under the watermark are no longer the ones read (replaced in place, inode reused).
+      try {
+        fresh = headHash(transcript.file, Number(known.offset)) !== Number(known.head);
+      } catch {
+        continue;
+      }
+    }
+    if (!fresh && known && stat.size === Number(known.size)) continue;
+    const offset = fresh || !known ? 0 : Number(known.offset);
     const lastMessage = fresh || known.last_message === null ? null : Number(known.last_message);
     const { delta, end } = readTail(transcript.file, offset, stat.size, lastMessage);
+    let head: number | null = null;
+    try {
+      head = end > 0 ? headHash(transcript.file, end) : null;
+    } catch {
+      // Gone since the read: the next sync starts it again.
+    }
     read += end - offset;
     store.write((db) => {
       const id = sessionRow(db, "claude-code", transcript.nativeId);
@@ -382,12 +411,20 @@ export const syncClaudeCode = (store: ThreadsStore, env: NodeJS.ProcessEnv): Hos
         });
       applyDelta(db, id, delta);
       db.run(
-        `INSERT INTO sources (path_hash, session_id, inode, size, offset, last_message)
-           VALUES ($key, $id, $inode, $size, $offset, $last)
+        `INSERT INTO sources (path_hash, session_id, inode, size, offset, head, last_message)
+           VALUES ($key, $id, $inode, $size, $offset, $head, $last)
          ON CONFLICT (path_hash) DO UPDATE SET session_id = excluded.session_id,
            inode = excluded.inode, size = excluded.size, offset = excluded.offset,
-           last_message = excluded.last_message`,
-        { key, id, inode: stat.ino, size: stat.size, offset: end, last: delta.lastMessage },
+           head = excluded.head, last_message = excluded.last_message`,
+        {
+          key,
+          id,
+          inode: stat.ino,
+          size: stat.size,
+          offset: end,
+          head,
+          last: delta.lastMessage,
+        },
       );
     });
   }
