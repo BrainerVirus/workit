@@ -81,6 +81,18 @@ if (import.meta.main) {
 `,
   },
   {
+    rule: "sqlite-text-column",
+    file: "packages/workit-core/src/store/index-db/schema.ts",
+    line: 4,
+    // #1047 step 0: a later migration copying a transcript title into index.db.
+    source: `export const MIGRATIONS: readonly string[] = [
+  \`CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+   CREATE TABLE sessions (id INTEGER PRIMARY KEY, native_id TEXT NOT NULL, model TEXT);\`,
+  "ALTER TABLE sessions ADD COLUMN title TEXT",
+];
+`,
+  },
+  {
     rule: "test-own-state",
     file: "test/workit-core/hooks/confine-shapes.test.ts",
     line: 6,
@@ -122,6 +134,13 @@ export async function run(code: number) {
   await flushStreams();
   process.exit(code);
 }
+`,
+  "packages/workit-core/src/store/workit-db/schema-fixed.ts": `export const MIGRATIONS = [
+  \`CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+   CREATE TABLE events (id INTEGER PRIMARY KEY, verb INTEGER NOT NULL CHECK (verb IN (1, 2)),
+     note BLOB, repo_hash INTEGER) STRICT;\`,
+  "ALTER TABLE events ADD COLUMN duration_ms INTEGER",
+];
 `,
   "test/workit-core/hooks/confine-shapes-fixed.test.ts": `import "@/test/shared/state-isolation";
 declare const cli: (cwd: string, argv: string[]) => Promise<unknown>;
@@ -174,7 +193,11 @@ test("Given each cited past mistake and an empty baseline, When the repo rules r
     expect(hit, `${entry.rule} on ${entry.file}:${entry.line}`).toContain(`workit/${entry.rule}: `);
     expect(hit).toContain(" Fix: ");
   }
-  expect(err).toContain("repo rules: 7 new hits.");
+  expect(err).toContain("repo rules: 8 new hits.");
+  // The TEXT column off the allow-list is named; the allowed ones stay quiet.
+  expect(err).toContain("TEXT column sessions.title is not on this file's allow-list");
+  expect(err).not.toContain("sessions.native_id");
+  expect(err).not.toContain("meta.key");
 });
 
 test("Given the fixed shapes and files outside a rule's paths, When the repo rules run, Then none of them is reported", () => {
@@ -225,13 +248,14 @@ test("Given a baselined hit that was fixed, When the repo rules run, Then they p
 
   const shrunk = run("--write");
   expect(shrunk.code).toBe(0);
-  expect(shrunk.out).toBe("repo rules: baseline 10 -> 7 hits");
+  expect(shrunk.out).toBe("repo rules: baseline 11 -> 8 hits");
   expect(readBaseline()).toEqual({
     "exit-after-flush": { "packages/workit-cli/src/main.ts": 1 },
     "no-fixed-date-clock": { "test/workit-core/lease-wake.test.ts": 1 },
     "no-wall-clock-assert": { "test/workit-core/revision-retry.test.ts": 1 },
     "spawn-env-path": { "packages/workit-core/src/core/pr-env.ts": 1 },
     "spawn-timeout": { "packages/workit-core/src/core/pr-create.ts": 1 },
+    "sqlite-text-column": { "packages/workit-core/src/store/index-db/schema.ts": 1 },
     "test-own-state": { "test/workit-core/hooks/confine-shapes.test.ts": 1 },
     "test-spawn-timeout": { "test/workit-core/release-versions.test.ts": 1 },
   });
