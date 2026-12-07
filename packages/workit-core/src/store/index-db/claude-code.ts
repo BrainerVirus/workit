@@ -392,7 +392,8 @@ export const syncClaudeCode = (store: ThreadsStore, env: NodeJS.ProcessEnv): Hos
     }
     if (!fresh && known && stat.size === Number(known.size)) continue;
     const offset = fresh || !known ? 0 : Number(known.offset);
-    const lastMessage = fresh || known.last_message === null ? null : Number(known.last_message);
+    const lastMessage =
+      fresh || !known || known.last_message === null ? null : Number(known.last_message);
     const { delta, end } = readTail(transcript.file, offset, stat.size, lastMessage);
     let head: number | null = null;
     try {
