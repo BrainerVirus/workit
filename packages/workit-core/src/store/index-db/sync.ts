@@ -17,15 +17,40 @@ const READERS: readonly [HostName, Reader][] = [
   ["opencode", syncOpencode],
 ];
 
+/**
+ * What the readers count and how. Bump it whenever a reader counts something
+ * differently: the rows are derived, so the next sync drops them and reads
+ * every host store again from the start instead of keeping old counts.
+ * 2: a hook-deny result is no longer also a refusal.
+ */
+export const READER_VERSION = 2;
+
+/** Drops every derived row when they were read by another reader version. */
+const resetStaleIndex = (store: ThreadsStore): void => {
+  const found = store.db.get("SELECT value FROM meta WHERE key = 'reader_version'");
+  if (found && Number(found.value) === READER_VERSION) return;
+  store.write((db) => {
+    for (const table of ["session_refusals", "sources", "marks", "sessions"])
+      db.exec(`DELETE FROM ${table}`);
+    db.run(
+      "INSERT INTO meta (key, value) VALUES ('reader_version', $version) " +
+        "ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+      { version: String(READER_VERSION) },
+    );
+  });
+};
+
 /** Syncs every host; a host whose store cannot be read is a warning, never a failure. */
-export const syncIndex = (store: ThreadsStore, env: NodeJS.ProcessEnv): HostSync[] =>
-  READERS.map(([host, reader]) => {
+export const syncIndex = (store: ThreadsStore, env: NodeJS.ProcessEnv): HostSync[] => {
+  resetStaleIndex(store);
+  return READERS.map(([host, reader]) => {
     try {
       return reader(store, env);
     } catch (error) {
       return { host, found: true, read: 0, warning: `${host}: ${(error as Error).message}` };
     }
   });
+};
 
 export type SessionSummary = {
   host: HostName | "unknown";

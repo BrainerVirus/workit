@@ -53,6 +53,14 @@ stored.
   of any size) is read again from the start instead of from the old offset.
 - `marks (host, mark)`: the Codex and OpenCode `updated` watermark.
 
+## Reader version
+
+`READER_VERSION` (`store/index-db/sync.ts`) names how the readers count; it is
+kept in `meta` as `reader_version`. The rows are derived, so a sync that finds
+another version (or none) first drops every session, refusal, source and mark
+row and reads each host store again from the start. A change to what a reader
+counts bumps it, so an existing index never mixes old and new counts.
+
 ## Readers
 
 Each host root has an override for tests: `WORKIT_CLAUDE_PROJECTS_DIR`,

@@ -273,6 +273,26 @@ test("Given a transcript still under 256 bytes, When it grows, Then the next syn
   expect(byId(grown.sessions, "33333333-3333-4333-8333-333333333333").tokens.total).toBe(10);
 });
 
+test("Given an index read by an older reader version, When it syncs, Then its derived rows are dropped and every transcript is read again from the start", () => {
+  const { env } = setup();
+  const first = sync(env);
+  const store = openIndexDb(env);
+  try {
+    // An older reader's counts: a doubled total and an older version mark.
+    store.write((db) => {
+      db.run("UPDATE sessions SET total_tokens = total_tokens * 2");
+      db.run("UPDATE meta SET value = '1' WHERE key = 'reader_version'");
+    });
+  } finally {
+    store.close();
+  }
+  const again = sync(env);
+  expect(again.read).toBe(first.read);
+  expect(byId(again.sessions, LEAD).tokens.total).toBe(byId(first.sessions, LEAD).tokens.total);
+  // Same version: nothing is read again.
+  expect(sync(env).read).toBe(0);
+});
+
 test("Given a transcript holding a canary secret in user text, tool input and tool output, When it is indexed, Then index.db and its -wal and -shm never hold the canary", () => {
   const { env, transcript } = setup();
   const source = readFileSync(transcript, "utf8");
