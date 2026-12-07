@@ -9,6 +9,7 @@ import { selectFanout } from "@workit-dev/core/src/fanout";
 import { currentBranch, worktreeTree } from "@workit-dev/core/src/git/rev";
 import { nativeWorkerFor, workerCoordinatorFor, type DirectChildren } from "../tools/workit";
 import { sameWorkspace } from "../shared/session";
+import { spoolDenial } from "@workit-dev/core/src/hooks/deny-spool";
 import { endSession, reapAtStart } from "@workit-dev/core/src/hooks/teardown";
 import { ambiguousLaunch, matchLaunch } from "./launch-match";
 
@@ -582,8 +583,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     return null;
   };
 
-  const executeBefore = async (event: V2ToolEvent): Promise<void> => {
-    if (event.tool !== "subagent") return;
+  const vetoLaunch = async (event: V2ToolEvent): Promise<void> => {
     const coordinator = event.sessionID;
     const continuation = record(event.input).sessionID;
     if (continuation !== undefined) {
@@ -659,6 +659,17 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     if (prepared === "unsettled") throw new Error(unsettledLaunch(coordinator));
     if (prepared === "unbound") throw new Error(unboundLaunch(coordinator));
     throw new Error(prepared.refused);
+  };
+
+  // A refused subagent launch is a hook denial (docs/specs/events-db.md#hook-denials).
+  const executeBefore = async (event: V2ToolEvent): Promise<void> => {
+    if (event.tool !== "subagent") return;
+    try {
+      await vetoLaunch(event);
+    } catch (error) {
+      spoolDenial("opencode", error instanceof Error ? error.message : String(error));
+      throw error;
+    }
   };
 
   const executeAfter = async (event: V2ToolAfterEvent): Promise<void> => {

@@ -106,8 +106,10 @@ deletes it; a write that fails appends the lines back for the next run.
 `test/workit-core/threads-store.test.ts` bundles every hook entry and fails
 if one reaches `store/threads/`, `store/events/` or a SQLite module.
 
-OpenCode denies from its plugin (`packages/workit-opencode/src/v2/permissions.ts`),
-not through `dispatchHook`, and spools each deny there itself. Host limit: Pi
+OpenCode denies from its plugin, not through `dispatchHook`, and spools each
+deny there itself: shell and write permissions
+(`packages/workit-opencode/src/v2/permissions.ts`) and refused subagent
+launches (`v2/lifecycle.ts`). Host limit: Pi
 denies from its extension and is not spooled
 ([host parity](../agents/hosts.md#host-parity)).
 

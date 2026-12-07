@@ -47,6 +47,7 @@ const DENY_RULES: readonly (readonly [name: string, pattern: RegExp])[] = [
   ["user-only verb", /^Only the user runs /u],
   ["one verb per call", /^Run one workit verb per call/u],
   ["hook failure", /^(?:workit: the shell hook could not analy|hook failure:)/u],
+  ["delegation lineage", /^delegation_lineage_denied:/u],
 ];
 
 const denyHostId = (host: string): number => {
