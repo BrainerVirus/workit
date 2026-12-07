@@ -10,7 +10,7 @@ import { readMark, sessionRow, writeMark } from "./schema";
 import type { HostSync } from "./sync";
 
 /** `WORKIT_OPENCODE_DATA_DIR`, else OpenCode's XDG data dir (`opencode debug paths` prints it). */
-export const opencodeDataDir = (env: NodeJS.ProcessEnv): string => {
+const opencodeDataDir = (env: NodeJS.ProcessEnv): string => {
   if (env.WORKIT_OPENCODE_DATA_DIR) return env.WORKIT_OPENCODE_DATA_DIR;
   const xdg = env.XDG_DATA_HOME;
   const base = xdg && path.isAbsolute(xdg) ? xdg : path.join(userHome(env), ".local", "share");

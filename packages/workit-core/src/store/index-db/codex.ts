@@ -11,7 +11,7 @@ import { readMark, sessionRow, writeMark } from "./schema";
 import type { HostSync } from "./sync";
 
 /** `WORKIT_CODEX_DIR`, else `CODEX_HOME`, else `~/.codex`. */
-export const codexDir = (env: NodeJS.ProcessEnv): string =>
+const codexDir = (env: NodeJS.ProcessEnv): string =>
   env.WORKIT_CODEX_DIR || env.CODEX_HOME || path.join(userHome(env), ".codex");
 
 /** The `state_<N>.sqlite` with the highest N, or undefined. */

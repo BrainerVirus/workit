@@ -16,7 +16,7 @@ import { REFUSAL_CODES, sessionRow, type RefusalCode } from "./schema";
 import type { HostSync } from "./sync";
 
 /** `WORKIT_CLAUDE_PROJECTS_DIR`, else `<CLAUDE_CONFIG_DIR or ~/.claude>/projects`. */
-export const claudeProjectsDir = (env: NodeJS.ProcessEnv): string =>
+const claudeProjectsDir = (env: NodeJS.ProcessEnv): string =>
   env.WORKIT_CLAUDE_PROJECTS_DIR ||
   path.join(env.CLAUDE_CONFIG_DIR || path.join(userHome(env), ".claude"), "projects");
 

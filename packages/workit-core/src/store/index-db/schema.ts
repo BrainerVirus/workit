@@ -11,12 +11,12 @@ import { stateDir } from "../../core/workit-paths.mjs";
 import type { SqlDb } from "../threads/sqlite";
 import { openSqliteStore, type ThreadsStore } from "../threads/store";
 
-export const INDEX_DB = "index.db";
+const INDEX_DB = "index.db";
 
 /** Host enum stored as an INTEGER. Append-only: a value is never reused. */
-export const HOSTS = ["claude-code", "codex", "opencode", "cursor", "pi"] as const;
+const HOSTS = ["claude-code", "codex", "opencode", "cursor", "pi"] as const;
 export type HostName = (typeof HOSTS)[number];
-export const hostId = (host: HostName): number => HOSTS.indexOf(host) + 1;
+const hostId = (host: HostName): number => HOSTS.indexOf(host) + 1;
 export const hostName = (id: number): HostName | "unknown" => HOSTS[id - 1] ?? "unknown";
 
 /**

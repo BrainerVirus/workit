@@ -4,7 +4,7 @@
 // the same built-in drivers with their read-only flag.
 import type { SqlParams, SqlRow } from "../threads/sqlite";
 
-export type ReadOnlyDb = {
+type ReadOnlyDb = {
   all(sql: string, params?: SqlParams): SqlRow[];
   close(): void;
 };
