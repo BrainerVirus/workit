@@ -650,7 +650,7 @@ export const VERBS: readonly VerbEntry[] = [
     subcommands: [
       {
         name: "list",
-        usage: "workit sessions list",
+        usage: "workit sessions list [--limit <n>]",
         summary:
           "Sync index.db from the hosts' own stores (read-only, only what changed), then list each session: host, id, lead, updated, model, tokens, cwd",
       },

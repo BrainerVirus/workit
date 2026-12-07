@@ -1,7 +1,8 @@
 // `workit sessions list` (#1047, docs/specs/index-db.md): syncs the per-user
 // session index (`<state>/index.db`) from the hosts' own stores (Claude Code
-// transcripts, Codex and OpenCode SQLite, read-only), then lists every
-// session: host, id, lead, updated, model, tokens, cwd.
+// transcripts, Codex and OpenCode SQLite, read-only), then lists the most
+// recently updated sessions (20 unless --limit; 0 lists all): host, id, lead,
+// updated, model, tokens, cwd.
 import { openIndexDb } from "@workit-dev/core/src/store/index-db/schema";
 import {
   listSessions,
@@ -10,7 +11,23 @@ import {
 } from "@workit-dev/core/src/store/index-db/sync";
 import { emit, fail, ok, type Io } from "../output";
 
-const USAGE = "workit sessions list";
+const USAGE = "workit sessions list [--limit <n>]";
+const DEFAULT_LIMIT = 20;
+
+/** `--limit <n>` / `--limit=<n>` (0 = all), or the bad word. */
+const parseArgs = (argv: string[]): { limit: number } | { bad: string } => {
+  let limit = DEFAULT_LIMIT;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--json") continue;
+    const value = arg === "--limit" ? argv[++i] : arg.startsWith("--limit=") ? arg.slice(8) : null;
+    if (value === null) return { bad: `unknown argument ${arg}` };
+    if (value === undefined || !/^\d+$/u.test(value))
+      return { bad: `--limit takes a whole number (0 lists all), got ${value ?? "nothing"}` };
+    limit = Number(value);
+  }
+  return { limit };
+};
 
 const line = (row: SessionSummary): string =>
   [
@@ -24,8 +41,8 @@ const line = (row: SessionSummary): string =>
   ].join("  ");
 
 const list = (argv: string[], io: Io): number => {
-  const unknown = argv.find((arg) => arg !== "--json");
-  if (unknown) return emit(io, fail("invalid_input", `unknown argument ${unknown}: ${USAGE}`));
+  const args = parseArgs(argv);
+  if ("bad" in args) return emit(io, fail("invalid_input", `${args.bad}: ${USAGE}`));
   let store;
   try {
     store = openIndexDb(io.env);
@@ -36,13 +53,19 @@ const list = (argv: string[], io: Io): number => {
     const sync = syncIndex(store, io.env);
     const warnings = sync.flatMap((host) => (host.warning ? [host.warning] : []));
     for (const warning of warnings) io.stderr(`workit: warning: ${warning}\n`);
+    const all = listSessions(store);
+    const sessions = args.limit === 0 ? all : all.slice(0, args.limit);
     const envelope = {
-      ...ok({ sessions: listSessions(store), sync }),
+      ...ok({ sessions, total: all.length, sync }),
       ...(warnings.length ? { warnings } : {}),
     };
-    return emit(io, envelope, (data) =>
-      data.sessions.length ? data.sessions.map(line) : ["no host sessions found"],
-    );
+    return emit(io, envelope, (data) => {
+      if (!data.sessions.length) return ["no host sessions found"];
+      const lines = data.sessions.map(line);
+      return data.total > data.sessions.length
+        ? [...lines, `${data.sessions.length} of ${data.total} sessions (--limit 0 lists all)`]
+        : lines;
+    });
   } finally {
     store.close();
   }

@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `workit sessions list [--json]` lists every Claude Code, Codex and OpenCode session from a new per-user index, `<state>/index.db`: host, id, lead, updated, model, token kinds (and cost where OpenCode records it), tool calls, Workit calls, hook denials and refusal codes. Each run first syncs only what changed (Claude Code transcripts from a byte watermark per file; the Codex and OpenCode databases read-only, never written). The index keeps numbers plus the native id, cwd, branch and model, never a title, prompt or tool input; a new repo rule (`sqlite-text-column`) refuses any other TEXT column in a Workit SQLite migration. Cursor and Pi sessions are not read yet (#1047).
+- `workit sessions list [--limit <n>] [--json]` lists the newest Claude Code, Codex and OpenCode sessions (20 by default) from a new per-user index, `<state>/index.db`: host, id, lead, updated, model, token kinds (and cost where OpenCode records it), tool calls, Workit calls, hook denials and refusal codes. Each run first syncs only what changed (Claude Code transcripts from a byte watermark per file; the Codex and OpenCode databases read-only, never written). The index keeps numbers plus the native id, cwd, branch and model, never a title, prompt or tool input; a new repo rule (`sqlite-text-column`) refuses any other TEXT column in a Workit SQLite migration. Cursor and Pi sessions are not read yet (#1047).
 
 ### Fixed
 

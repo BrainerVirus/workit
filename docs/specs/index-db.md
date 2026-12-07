@@ -86,10 +86,11 @@ failure.
 Codex and OpenCode rows hold absolute values, so a sync re-reads the rows at
 the watermark itself and overwrites them; Claude Code counters are added.
 
-## `workit sessions list [--json]`
+## `workit sessions list [--limit <n>] [--json]`
 
-Syncs, then lists every session with an `updated` time, newest first: host,
-id, lead, updated, model, total tokens, cwd (`--json`: every column, the
+Syncs, then lists the 20 most recently updated sessions (`--limit <n>`; `0`
+lists all), newest first: host, id, lead, updated, model, total tokens, cwd,
+and a last line saying how many were left out (`--json`: `total`, every column, the
 refusal codes by name, and `sync`, per host whether its store was found and
 how much was read: bytes for Claude Code, rows for Codex and OpenCode).
 

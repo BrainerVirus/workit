@@ -88,3 +88,19 @@ test("Given an unknown flag or subcommand, When `workit sessions` runs, Then it 
   expect(sub.code).toBe(2);
   expect(sub.stderr).toContain("workit sessions list");
 });
+
+test("Given three indexed sessions, When `workit sessions list --limit 1` runs, Then it prints the newest one and says how many it left out; --limit 0 lists all", async () => {
+  const { root, env } = setup();
+  const one = await cli(root, env, ["sessions", "list", "--limit", "1"]);
+  expect(one.code).toBe(0);
+  expect(one.stdout.trimEnd().split("\n")).toEqual([
+    "2026-12-02T09:00:02.000Z  claude-code  22222222-2222-4222-8222-222222222222  claude-opus-5-5  300 tokens  /home/dev/proj",
+    "1 of 3 sessions (--limit 0 lists all)",
+  ]);
+  const json = await cli(root, env, ["sessions", "list", "--limit=0", "--json"]);
+  const data = (JSON.parse(json.stdout) as { data: { sessions: Listed[]; total: number } }).data;
+  expect([data.sessions.length, data.total]).toEqual([3, 3]);
+  const bad = await cli(root, env, ["sessions", "list", "--limit", "few"]);
+  expect(bad.code).toBe(2);
+  expect(bad.stderr).toContain("--limit takes a whole number");
+});
