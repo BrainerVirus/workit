@@ -27,12 +27,7 @@ import {
   VERDICT_IDS,
   idOf,
 } from "@/packages/workit-core/src/store/events/enums";
-import {
-  EVENT_BUSY_TIMEOUT_MS,
-  recordRun,
-  repoOf,
-  type RunEvent,
-} from "@/packages/workit-core/src/store/events/record";
+import { recordRun, repoOf, type RunEvent } from "@/packages/workit-core/src/store/events/record";
 import { EVENTS_DB } from "@/packages/workit-core/src/store/events/store";
 
 setDefaultTimeout(30_000);
@@ -152,16 +147,14 @@ test("Given a checkout and a worktree of one repository, When runs are recorded 
   }
 });
 
-test("Given another connection holds workit.db's write lock, When a run is recorded, Then it gives up within the short busy timeout and writes nothing", () => {
+test("Given another connection holds workit.db's write lock, When a run is recorded, Then it gives up and writes nothing (the CLI test bounds the time a verb loses)", () => {
   const state = tempDir("wk-events-busy-");
   const env = { WORKIT_STATE_DIR: state };
   expect(recordRun(event(state), env)).toBe(true);
   const holder = new Database(path.join(state, EVENTS_DB));
   holder.exec("BEGIN IMMEDIATE");
   try {
-    const started = performance.now();
     expect(recordRun(event(state), env)).toBe(false);
-    expect(performance.now() - started).toBeLessThan(EVENT_BUSY_TIMEOUT_MS + 100);
   } finally {
     holder.exec("ROLLBACK");
     holder.close();

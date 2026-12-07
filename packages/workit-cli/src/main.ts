@@ -667,13 +667,14 @@ if (import.meta.main) {
   }
   const argv = process.argv.slice(2);
   const code = await main(argv, {}, { diagnostics: true });
-  // A piped stdout or stderr may still hold output: hand it over before exiting.
-  await flushStreams();
+  // The output is already written; the event write adds nothing to it.
   if (argv[0] !== "__complete")
     await recordRunEvent(argv, code, {
       at: Math.round(performance.timeOrigin),
       durationMs: performance.now(),
       cwd: startedCwd,
     });
+  // A piped stdout or stderr may still hold output: hand it over before exiting.
+  await flushStreams();
   process.exit(code);
 }

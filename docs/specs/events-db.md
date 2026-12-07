@@ -59,8 +59,9 @@ subcommand the list lacks.
 
 `emit()` only remembers the envelope it printed last (`lastEmitted()` in
 `packages/workit-cli/src/output.ts`); it writes nothing. After `main()`
-returns and the output is flushed, the CLI entry (`import.meta.main` in
-`packages/workit-cli/src/main.ts`) calls `recordRunEvent` once: one
+returns, its output written, the CLI entry (`import.meta.main` in
+`packages/workit-cli/src/main.ts`) calls `recordRunEvent` once, before it
+flushes the streams and exits: one
 transaction writes the run row, a verdict row for a recorded `ledger verdict`,
 a check row per check child the run started, and the hook denials the spool
 holds. Shell completion (`__complete`) records nothing; a verb called in

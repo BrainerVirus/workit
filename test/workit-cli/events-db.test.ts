@@ -212,7 +212,11 @@ test("Given argv, env and an error carrying a canary and a repo path, When the r
   const state = temp("wk-events-canary-state-");
   const repo = path.join(temp("wk-events-canary-"), `repo-${CANARY}`);
   mkdirSync(repo);
-  spawnSync("git", ["init", "-q", "-b", `feature/${CANARY}`], { cwd: repo });
+  spawnSync("git", ["init", "-q", "-b", `feature/${CANARY}`], {
+    cwd: repo,
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: spawnHeavyTimeout(),
+  });
   const env = envFor(state, { WORKIT_CANARY_SECRET: CANARY });
   const unknown = await cli([CANARY, "--cwd", repo], env);
   expect(unknown.stderr).toContain(CANARY);
@@ -268,7 +272,11 @@ test("Given workit.db is locked by another writer, When a verb runs, Then it exi
 
 test("Given `workit check <name>` runs a configured check, When it ends, Then a check row holds its duration, CPU ms and max RSS with the name as a keyed hash", async () => {
   const root = temp("wk-events-check-");
-  spawnSync("git", ["init", "-q", "-b", "feature/events"], { cwd: root });
+  spawnSync("git", ["init", "-q", "-b", "feature/events"], {
+    cwd: root,
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: spawnHeavyTimeout(),
+  });
   mkdirSync(path.join(root, ".workit"));
   const busy = [
     BUN,
