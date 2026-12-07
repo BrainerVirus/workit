@@ -203,6 +203,29 @@ test("Given a transcript replaced in place by different lines of a larger or equ
   expect(larger.toolCalls).toBe(2 * first.toolCalls!);
 });
 
+test("Given a transcript still under 256 bytes, When it grows, Then the next sync reads only the appended bytes (the first-bytes check compares the same span)", () => {
+  const { env, transcript } = setup();
+  const small = path.join(path.dirname(transcript), "33333333-3333-4333-8333-333333333333.jsonl");
+  const first = `${JSON.stringify({ type: "user", timestamp: "2026-12-03T00:00:00.000Z" })}\n`;
+  writeFileSync(small, first);
+  expect(first.length).toBeLessThan(256);
+  sync(env);
+  const appended = `${JSON.stringify({
+    type: "assistant",
+    timestamp: "2026-12-03T00:00:01.000Z",
+    message: {
+      id: "msg_C1",
+      model: "claude-opus-5-5",
+      content: [],
+      usage: { input_tokens: 7, output_tokens: 3 },
+    },
+  })}\n`;
+  appendFileSync(small, appended);
+  const grown = sync(env);
+  expect(grown.read).toBe(Buffer.byteLength(appended));
+  expect(byId(grown.sessions, "33333333-3333-4333-8333-333333333333").tokens.total).toBe(10);
+});
+
 test("Given a transcript holding a canary secret in user text, tool input and tool output, When it is indexed, Then index.db and its -wal and -shm never hold the canary", () => {
   const { env, transcript } = setup();
   const source = readFileSync(transcript, "utf8");
