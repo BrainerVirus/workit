@@ -224,7 +224,7 @@ test("Given 3 lead sessions with 2 hand-offs in a 1-week window, 1 outside, and 
     costMicroPerPr: null,
     costSessions: 0,
     coverage: { reposWithLedger: 1, reposWithoutLedger: 0, sessionsCounted: 4, sessionsLeftOut: 0 },
-    repos: [{ repo: "clone", sessions: 4, prs: 2, weightedPerPr: 385 }],
+    repos: [{ repo: `${path.basename(root)}/clone`, sessions: 4, prs: 2, weightedPerPr: 385 }],
   });
   // In-window durations 4000, 1000, 30000, 2000 (one row has none): nearest rank.
   expect(data.checks).toEqual({ p50Ms: 2000, p95Ms: 30000, n: 4 });

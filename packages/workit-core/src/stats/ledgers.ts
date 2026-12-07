@@ -46,9 +46,14 @@ const gitCommonDir = (cwd: string): string | null => {
 /** Where a session ran: no clone, a clone without a Workit ledger, or one with it. */
 export type Clone = { repo: string; ledger: string | null };
 
-/** The clone's display name: the work tree's folder, or a bare repo's own. */
-const repoName = (common: string): string =>
-  path.basename(path.basename(common) === ".git" ? path.dirname(common) : common);
+/**
+ * The clone's display name: the work tree's folder (a bare repo's own) and its
+ * parent, since folder names alone repeat (`timezone/mfe`, `herald/mfe`).
+ */
+const repoName = (common: string): string => {
+  const top = path.basename(common) === ".git" ? path.dirname(common) : common;
+  return `${path.basename(path.dirname(top))}/${path.basename(top)}`;
+};
 
 /** A cwd -> clone resolver, cached per cwd and per common dir for one run. */
 export const cloneResolver = (): ((cwd: string | null) => Clone | null) => {

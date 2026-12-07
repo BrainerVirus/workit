@@ -68,9 +68,12 @@ test("Given a clone, its linked worktree (relative gitdir), a git dir without a 
   mkdirSync(path.join(root, "plain"));
   const resolve = cloneResolver();
   const main = resolve(path.join(repo, "deleted", "subdir"));
-  expect(main).toEqual({ repo: "repo", ledger });
+  expect(main).toEqual({ repo: `${path.basename(root)}/repo`, ledger });
   expect(resolve(worktree)).toBe(main);
-  expect(resolve(path.join(root, "other"))).toEqual({ repo: "other", ledger: null });
+  expect(resolve(path.join(root, "other"))).toEqual({
+    repo: `${path.basename(root)}/other`,
+    ledger: null,
+  });
   expect(resolve(path.join(root, "plain"))).toBeNull();
   expect(resolve(null)).toBeNull();
 });

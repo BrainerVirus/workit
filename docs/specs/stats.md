@@ -44,13 +44,22 @@ the common dir; a file names a worktree's gitdir (`gitdir: <path>`), whose
 `commondir` file names the common dir (a gitdir without one is its own). A cwd
 that no longer exists resolves through its nearest existing ancestor clone.
 Results are cached per cwd and per common dir for the run; the repo's name is
-its work tree's folder.
+its work tree's parent and folder (`timezone/mfe`), since folder names alone repeat.
 
 ## Reading a ledger
 
 Each ledger is streamed once per run in 4 MiB chunks, split on bytes; only
 lines holding `"type":"pr.merged"` or `"type":"check"` are parsed. An
 unreadable ledger reads as empty.
+
+## Limits of the per-PR figure
+
+- A session run from a folder above several clones (or from a removed
+  worktree outside the clone) has no clone: its tokens are left out, while the
+  clones' merged PRs still count once any session ran in them. The aggregate
+  then reads low; the per-repo lines show where.
+- A repo whose PRs merge outside `workit pr merge` has sessions but 0 PRs: its
+  tokens raise the aggregate, and its own line shows no per-PR figure.
 
 ## Not in step 0
 
