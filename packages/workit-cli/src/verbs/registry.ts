@@ -644,6 +644,26 @@ export const VERBS: readonly VerbEntry[] = [
     load: () => import("./models"),
   }),
   withSubcommands({
+    name: "sessions",
+    group: "delivery",
+    summary:
+      "The per-user session index (index.db): host sessions read from Claude Code, Codex and OpenCode, numbers only",
+    subcommands: [
+      {
+        name: "list",
+        usage: "workit sessions list",
+        summary:
+          "Sync index.db from the hosts' own session stores (only what changed since the last run), then list every session: host, id, lead, updated, model, tokens, cwd",
+      },
+    ],
+    examples: ["workit sessions list", "workit sessions list --json"],
+    notes: [
+      "Read-only on the hosts: Claude Code transcripts are parsed from each file's byte watermark; the Codex `state_<N>.sqlite` threads table and the OpenCode `session_v2` table are opened read-only. index.db keeps counters, the native session id, cwd, git branch and model; never a title, prompt or tool input. Cursor and Pi are not read yet.",
+      "Host roots: WORKIT_CLAUDE_PROJECTS_DIR (else CLAUDE_CONFIG_DIR/projects, ~/.claude/projects), WORKIT_CODEX_DIR (else CODEX_HOME, ~/.codex), WORKIT_OPENCODE_DATA_DIR (else XDG_DATA_HOME/opencode, ~/.local/share/opencode).",
+    ],
+    load: () => import("./sessions"),
+  }),
+  withSubcommands({
     name: "pr",
     group: "delivery",
     subcommandGuesses: {

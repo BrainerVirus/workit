@@ -1,0 +1,103 @@
+// On-demand sync of every host reader into index.db, and the session list
+// read back from it (docs/specs/index-db.md). No watcher: `workit sessions
+// list` syncs first, so a second run reads only what changed.
+import type { ThreadsStore } from "../threads/store";
+import { syncClaudeCode } from "./claude-code";
+import { syncCodex } from "./codex";
+import { syncOpencode } from "./opencode";
+import { hostName, REFUSAL_CODES, type HostName, type RefusalCode } from "./schema";
+
+/** What one host's sync did: `read` counts bytes (Claude Code) or rows (Codex, OpenCode). */
+export type HostSync = { host: HostName; found: boolean; read: number; warning?: string };
+
+type Reader = (store: ThreadsStore, env: NodeJS.ProcessEnv) => HostSync;
+const READERS: readonly [HostName, Reader][] = [
+  ["claude-code", syncClaudeCode],
+  ["codex", syncCodex],
+  ["opencode", syncOpencode],
+];
+
+/** Syncs every host; a host whose store cannot be read is a warning, never a failure. */
+export const syncIndex = (store: ThreadsStore, env: NodeJS.ProcessEnv): HostSync[] =>
+  READERS.map(([host, reader]) => {
+    try {
+      return reader(store, env);
+    } catch (error) {
+      return { host, found: true, read: 0, warning: `${host}: ${(error as Error).message}` };
+    }
+  });
+
+export type SessionSummary = {
+  host: HostName | "unknown";
+  id: string;
+  lead: string | null;
+  subagent: boolean;
+  startedMs: number | null;
+  updatedMs: number | null;
+  model: string | null;
+  cwd: string | null;
+  branch: string | null;
+  tokens: {
+    input: number | null;
+    output: number | null;
+    reasoning: number | null;
+    cacheRead: number | null;
+    cacheWrite: number | null;
+    total: number;
+  };
+  costMicro: number | null;
+  toolCalls: number | null;
+  workitCalls: number | null;
+  hookDenials: number | null;
+  refusals: number | null;
+  refusalCodes: Partial<Record<RefusalCode, number>>;
+};
+
+const num = (value: unknown): number | null =>
+  value === null || value === undefined ? null : Number(value);
+const str = (value: unknown): string | null =>
+  value === null || value === undefined ? null : String(value);
+
+/** Every indexed session, most recently updated first. */
+export const listSessions = (store: ThreadsStore): SessionSummary[] => {
+  const codes = new Map<number, Partial<Record<RefusalCode, number>>>();
+  for (const row of store.db.all("SELECT session_id, code, count FROM session_refusals")) {
+    const code = REFUSAL_CODES[Number(row.code) - 1];
+    if (code === undefined) continue;
+    const forSession = codes.get(Number(row.session_id)) ?? {};
+    forSession[code] = Number(row.count);
+    codes.set(Number(row.session_id), forSession);
+  }
+  return store.db
+    .all(
+      `SELECT s.*, l.native_id AS lead_native FROM sessions s
+         LEFT JOIN sessions l ON l.id = s.lead_id
+       WHERE s.updated_ms IS NOT NULL
+       ORDER BY s.updated_ms DESC, s.id DESC`,
+    )
+    .map((row) => ({
+      host: hostName(Number(row.host)),
+      id: String(row.native_id),
+      lead: str(row.lead_native),
+      subagent: Number(row.is_subagent) === 1,
+      startedMs: num(row.started_ms),
+      updatedMs: num(row.updated_ms),
+      model: str(row.model),
+      cwd: str(row.cwd),
+      branch: str(row.git_branch),
+      tokens: {
+        input: num(row.input_tokens),
+        output: num(row.output_tokens),
+        reasoning: num(row.reasoning_tokens),
+        cacheRead: num(row.cache_read_tokens),
+        cacheWrite: num(row.cache_write_tokens),
+        total: Number(row.total_tokens),
+      },
+      costMicro: num(row.cost_micro),
+      toolCalls: num(row.tool_calls),
+      workitCalls: num(row.workit_calls),
+      hookDenials: num(row.hook_denials),
+      refusals: num(row.refusals),
+      refusalCodes: codes.get(Number(row.id)) ?? {},
+    }));
+};
