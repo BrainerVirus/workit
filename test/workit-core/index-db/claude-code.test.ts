@@ -115,8 +115,11 @@ test("Given two fixture sessions, one with a subagent, When the index syncs, The
     workitCalls: 1,
     hookDenials: 1,
     refusals: 1,
+    handoffs: 0,
     refusalCodes: { grant_required: 1 },
   });
+  // The other session's assistant asks the person to run a command in their terminal.
+  expect(byId(sessions, OTHER).handoffs).toBe(1);
 
   expect(byId(sessions, OTHER).tokens).toMatchObject({ input: 100, output: 200, total: 300 });
   expect(byId(sessions, "agent-a1")).toMatchObject({

@@ -73,6 +73,7 @@ const MIGRATIONS: readonly string[] = [
      workit_calls INTEGER,
      hook_denials INTEGER,
      refusals INTEGER,
+     handoffs INTEGER,
      UNIQUE (host, native_id)
    ) STRICT;
    CREATE INDEX sessions_updated ON sessions (updated_ms);

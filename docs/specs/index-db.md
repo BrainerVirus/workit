@@ -37,8 +37,11 @@ stored.
   `input_tokens`, `output_tokens`, `reasoning_tokens`, `cache_read_tokens`,
   `cache_write_tokens`, `total_tokens`, `cost_micro` (micro-USD, only when the
   host records a cost: OpenCode), and the transcript counters `tool_calls`,
-  `workit_calls`, `hook_denials`, `refusals`. A counter a host does not give is
-  NULL, never 0.
+  `workit_calls`, `hook_denials`, `refusals`, `handoffs` (assistant text that
+  asks the person to run something themselves, matched with the direction
+  review's pattern; Claude Code only, since OpenCode keeps message text in
+  `part`, which is never scanned). A counter a host does not give is NULL,
+  never 0.
 - `session_refusals (session_id, code, count)`: refusal counts per code. The
   code is the index (from 1) into the closed list `REFUSAL_CODES` in
   `store/index-db/schema.ts`; `other` counts a snake_case refusal code not on

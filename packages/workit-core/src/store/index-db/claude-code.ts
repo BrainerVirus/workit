@@ -4,7 +4,8 @@
 // only the bytes appended since, up to the last full line (a torn last line
 // waits for the next sync). A new inode or a shorter file is parsed again
 // from the start. Only counters are kept: token kinds (one count per message
-// id), tool calls, Workit calls, hook denials and refusal codes. No text from
+// id), tool calls, Workit calls, hook denials, refusal codes and hand-offs
+// (assistant text asking the person to run something themselves). No text from
 // a prompt, a tool input or a tool result is stored.
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -73,6 +74,7 @@ type Delta = {
   workitCalls: number;
   hookDenials: number;
   refusals: number;
+  handoffs: number;
   codes: Map<RefusalCode, number>;
   lastMessage: number | null;
 };
@@ -91,11 +93,15 @@ const emptyDelta = (lastMessage: number | null): Delta => ({
   workitCalls: 0,
   hookDenials: 0,
   refusals: 0,
+  handoffs: 0,
   codes: new Map(),
   lastMessage,
 });
 
 const WORKIT_COMMAND = /\bworkit\b/u;
+/** The direction review's hand-off test (2026-12-07): assistant text sending a command to the person. */
+const HANDOFF =
+  /(run (this|it|the following)? ?(command )?(in|from) your (own )?(terminal|shell)|outside the agent|in your (own )?terminal|^\s*!\s*\S|type `?!|run `?!|you(?:'ll| will)? need to run|please run|can you run|run this yourself|run it yourself)/imu;
 const HOOK_DENIAL = /hook error: workit [^:\n]+:/u;
 const CODE_PATTERN =
   /\b([a-z]+(?:_[a-z]+)*_(?:denied|refused|required|mismatch|moved|failed|conflict|unsatisfied|not_bound|input))\b/gu;
@@ -195,6 +201,11 @@ const readAssistant = (
   }
   if (!Array.isArray(message.content)) return;
   for (const block of message.content) {
+    if (isBlock(block) && block.type === "text") {
+      const said = text(block.text);
+      if (!said.startsWith("<") && HANDOFF.test(said)) delta.handoffs += 1;
+      continue;
+    }
     if (!isBlock(block) || block.type !== "tool_use") continue;
     delta.toolCalls += 1;
     const input = isBlock(block.input) ? block.input : {};
@@ -286,7 +297,7 @@ const resetSession = (db: SqlDb, id: number): void => {
     `UPDATE sessions SET started_ms = NULL, updated_ms = NULL, model = NULL, cwd = NULL,
        git_branch = NULL, input_tokens = 0, output_tokens = 0, cache_read_tokens = 0,
        cache_write_tokens = 0, total_tokens = 0, tool_calls = 0, workit_calls = 0,
-       hook_denials = 0, refusals = 0 WHERE id = $id`,
+       hook_denials = 0, refusals = 0, handoffs = 0 WHERE id = $id`,
     { id },
   );
   db.run("DELETE FROM session_refusals WHERE session_id = $id", { id });
@@ -308,7 +319,8 @@ const applyDelta = (db: SqlDb, id: number, delta: Delta): void => {
        tool_calls = COALESCE(tool_calls, 0) + $toolCalls,
        workit_calls = COALESCE(workit_calls, 0) + $workitCalls,
        hook_denials = COALESCE(hook_denials, 0) + $hookDenials,
-       refusals = COALESCE(refusals, 0) + $refusals
+       refusals = COALESCE(refusals, 0) + $refusals,
+       handoffs = COALESCE(handoffs, 0) + $handoffs
      WHERE id = $id`,
     {
       id,
@@ -326,6 +338,7 @@ const applyDelta = (db: SqlDb, id: number, delta: Delta): void => {
       workitCalls: delta.workitCalls,
       hookDenials: delta.hookDenials,
       refusals: delta.refusals,
+      handoffs: delta.handoffs,
     },
   );
   for (const [code, count] of delta.codes)

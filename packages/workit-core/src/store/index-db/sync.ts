@@ -50,6 +50,8 @@ export type SessionSummary = {
   workitCalls: number | null;
   hookDenials: number | null;
   refusals: number | null;
+  /** Assistant text asking the person to run something themselves (Claude Code only). */
+  handoffs: number | null;
   refusalCodes: Partial<Record<RefusalCode, number>>;
 };
 
@@ -98,6 +100,7 @@ export const listSessions = (store: ThreadsStore): SessionSummary[] => {
       workitCalls: num(row.workit_calls),
       hookDenials: num(row.hook_denials),
       refusals: num(row.refusals),
+      handoffs: num(row.handoffs),
       refusalCodes: codes.get(Number(row.id)) ?? {},
     }));
 };
