@@ -51,9 +51,10 @@ export class ThreadsSchemaError extends Error {
   constructor(
     readonly file: string,
     readonly found: number,
+    readonly known: number = SCHEMA_VERSION,
   ) {
     super(
-      `${file} is at schema v${found}, and this Workit knows only up to v${SCHEMA_VERSION}: ` +
+      `${file} is at schema v${found}, and this Workit knows only up to v${known}: ` +
         `it was written by a newer Workit. Upgrade Workit (\`workit upgrade\`) to open it; ` +
         `nothing was written.`,
     );
@@ -270,22 +271,22 @@ const transaction = <T>(db: SqlDb, file: string, waitMs: number, body: () => T):
   }
 };
 
-const migrate = (db: SqlDb, file: string, waitMs: number): void =>
+const migrate = (db: SqlDb, file: string, waitMs: number, migrations: readonly string[]): void =>
   transaction(db, file, waitMs, () => {
     // Read again under the write lock: another process may have migrated first.
     const found = schemaVersion(db);
-    if (found > SCHEMA_VERSION) throw new ThreadsSchemaError(file, found);
-    for (let version = found + 1; version <= SCHEMA_VERSION; version++)
-      db.exec(MIGRATIONS[version - 1]);
+    if (found > migrations.length) throw new ThreadsSchemaError(file, found, migrations.length);
+    for (let version = found + 1; version <= migrations.length; version++)
+      db.exec(migrations[version - 1]);
     db.run(
       "INSERT INTO meta (key, value) VALUES ('schema_version', $version) " +
         "ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-      { version: String(SCHEMA_VERSION) },
+      { version: String(migrations.length) },
     );
   });
 
 /**
- * Brings an open file to WAL at SCHEMA_VERSION, refusing a newer schema
+ * Brings an open file to WAL at its newest migration, refusing a newer schema
  * before the WAL switch (which would rewrite its header). Switching a
  * rollback-journal file to WAL needs every other connection gone, and SQLite
  * answers SQLITE_BUSY at once, without its busy handler, while another
@@ -293,17 +294,17 @@ const migrate = (db: SqlDb, file: string, waitMs: number): void =>
  * moment hit it every few runs. So the whole step retries, with backoff,
  * until the busy timeout's deadline.
  */
-const settle = (db: SqlDb, file: string, waitMs: number): void => {
+const settle = (db: SqlDb, file: string, waitMs: number, migrations: readonly string[]): void => {
   const deadline = Date.now() + waitMs;
   for (let attempt = 1; ; attempt++) {
     try {
       const found = schemaVersion(db);
-      if (found > SCHEMA_VERSION) throw new ThreadsSchemaError(file, found);
+      if (found > migrations.length) throw new ThreadsSchemaError(file, found, migrations.length);
       const mode = db.get("PRAGMA journal_mode = WAL");
       // SQLite may also decline the switch without an error, naming the old mode.
       if (String(mode?.journal_mode).toLowerCase() !== "wal")
         throw new ThreadsBusyError(file, waitMs);
-      if (found < SCHEMA_VERSION) migrate(db, file, waitMs);
+      if (found < migrations.length) migrate(db, file, waitMs, migrations);
       return;
     } catch (error) {
       if (!(error instanceof ThreadsBusyError) && !isBusy(error)) throw error;
@@ -317,21 +318,26 @@ const settle = (db: SqlDb, file: string, waitMs: number): void => {
 };
 
 /**
- * Opens (creating and migrating when needed) the threads store. Throws
- * ThreadsUnsafeError for a file it will not trust (checked before SQLite
- * opens it), ThreadsSchemaError for a file from a newer Workit, having
+ * Opens (creating and migrating when needed) a per-user SQLite store at
+ * `file` under the threads store's rules: 0600, WAL, sliced busy waits,
+ * forward-only `migrations` (index 0 makes v1, the first creating `meta`).
+ * Throws ThreadsUnsafeError for a file it will not trust (checked before
+ * SQLite opens it), ThreadsSchemaError for a file from a newer Workit, having
  * written nothing, and ThreadsBusyError when another process holds the write
  * lock too long.
  */
-export const openThreadsStore = (options: OpenOptions = {}): ThreadsStore => {
-  const file = threadsDbFile(options.env ?? process.env);
+export const openSqliteStore = (
+  file: string,
+  migrations: readonly string[],
+  options: Pick<OpenOptions, "busyTimeoutMs"> = {},
+): ThreadsStore => {
   const waitMs = options.busyTimeoutMs ?? BUSY_TIMEOUT_MS;
   createPrivate(file);
   checkStoreFiles(file);
   const db = openSqlite(file);
   try {
     db.exec(`PRAGMA busy_timeout = ${Math.max(0, Math.min(Math.trunc(waitMs), BUSY_SLICE_MS))}`);
-    settle(db, file, waitMs);
+    settle(db, file, waitMs, migrations);
   } catch (error) {
     db.close();
     if (isNotDatabase(error))
@@ -351,3 +357,7 @@ export const openThreadsStore = (options: OpenOptions = {}): ThreadsStore => {
     close: () => db.close(),
   };
 };
+
+/** Opens the threads store (`<state>/threads.db`); see openSqliteStore. */
+export const openThreadsStore = (options: OpenOptions = {}): ThreadsStore =>
+  openSqliteStore(threadsDbFile(options.env ?? process.env), MIGRATIONS, options);

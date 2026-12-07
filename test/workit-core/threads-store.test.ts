@@ -23,6 +23,7 @@ import { readProc, upsertProc } from "@/packages/workit-core/src/store/threads/p
 import type { SqlDb } from "@/packages/workit-core/src/store/threads/sqlite";
 import {
   beginWrite,
+  openSqliteStore,
   openThreadsStore,
   ThreadsBusyError,
   ThreadsSchemaError,
@@ -463,6 +464,31 @@ test("Given a DB at schema v2 and this build knowing v1, When it opens in proces
   expect((failure as Error).message).toMatch(REFUSAL);
   expect(sha(file)).toBe(before);
   expect(readdirSync(state)).toEqual(["threads.db"]);
+});
+
+test("Given another store file with its own migrations, When it opens and a newer one meets this build, Then it migrates to its own version and refuses the newer file naming its own known version", () => {
+  const state = tempDir("wk-sqlite-store-");
+  const file = path.join(state, "other.db");
+  const migrations = [
+    "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); CREATE TABLE a (n INTEGER) STRICT;",
+    "CREATE TABLE b (n INTEGER) STRICT;",
+  ];
+  const store = openSqliteStore(file, migrations);
+  expect(store.db.get("SELECT value FROM meta WHERE key = 'schema_version'")?.value).toBe("2");
+  expect(store.db.get("SELECT count(*) AS n FROM sqlite_master WHERE name = 'b'")?.n).toBe(1);
+  store.close();
+  expect(existsSync(path.join(state, "threads.db"))).toBe(false);
+
+  let failure: unknown;
+  try {
+    openSqliteStore(file, migrations.slice(0, 1));
+  } catch (error) {
+    failure = error;
+  }
+  expect(failure).toBeInstanceOf(ThreadsSchemaError);
+  expect((failure as Error).message).toContain(
+    "other.db is at schema v2, and this Workit knows only up to v1",
+  );
 });
 
 test.each(["bun", "node"] as const)(
