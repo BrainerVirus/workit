@@ -307,3 +307,24 @@ test("Given `workit check <name>` runs a configured check, When it ends, Then a 
     expect(Number(check.max_rss_kb)).toBeGreaterThanOrEqual(64 * 1024);
   }
 });
+
+test("Given `workit check <group>` runs two members, When it ends, Then each member has its own check row under its own keyed name", async () => {
+  const root = temp("wk-events-group-");
+  spawnSync("git", ["init", "-q", "-b", "feature/events"], {
+    cwd: root,
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: spawnHeavyTimeout(),
+  });
+  mkdirSync(path.join(root, ".workit"));
+  const quick = [BUN, "-e", "console.log(1)"];
+  writeFileSync(
+    path.join(root, ".workit", "checks.json"),
+    JSON.stringify({ checks: { one: quick, two: quick }, groups: { pair: ["one", "two"] } }),
+  );
+  const state = temp("wk-events-group-state-");
+  const result = await cli(["check", "pair", "--cwd", root], envFor(state));
+  expect(result.code).toBe(0);
+  const names = rows(state, "SELECT name FROM checks ORDER BY rowid").map((row) => row.name);
+  expect(names).toEqual([keyedHash(state, "one"), keyedHash(state, "two")]);
+  expect(rows(state, "SELECT count(*) AS n FROM runs")).toEqual([{ n: 1n }]);
+});

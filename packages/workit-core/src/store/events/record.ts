@@ -22,6 +22,8 @@ const EVENT_BUSY_TIMEOUT_MS = 50;
 
 /** One check child's measurements, taken when it ended (checks.ts). */
 export type CheckUsage = {
+  /** The check's own name (a group member's), when the caller gave one. */
+  name?: string | null;
   exitCode: number;
   durationMs: number;
   cpuMs: number | null;
@@ -45,7 +47,7 @@ export type RunEvent = {
   cwdFlag?: string | null;
   /** A recorded verdict's result (`ledger verdict`). */
   verdict?: string | null;
-  /** `workit check`'s check name, hashed for each of `checks`. */
+  /** `workit check`'s check name from argv: hashed for each of `checks` that has no name of its own. */
   checkName?: string | null;
   checks?: readonly CheckUsage[];
 };
@@ -170,7 +172,6 @@ export const recordRun = (event: RunEvent, env: NodeJS.ProcessEnv = process.env)
             branch: branchHash,
           },
         );
-      const name = keyedHash(key, event.checkName ?? "") ?? 0n;
       for (const check of event.checks ?? [])
         db.run(
           "INSERT INTO checks (run, at, name, exit, duration_ms, cpu_ms, max_rss_kb, repo) " +
@@ -178,7 +179,7 @@ export const recordRun = (event: RunEvent, env: NodeJS.ProcessEnv = process.env)
           {
             run,
             at: Math.trunc(event.at),
-            name,
+            name: keyedHash(key, check.name ?? event.checkName ?? "") ?? 0n,
             exit: Math.trunc(check.exitCode),
             duration: Math.max(0, Math.round(check.durationMs)),
             cpu: check.cpuMs === null ? null : Math.round(check.cpuMs),

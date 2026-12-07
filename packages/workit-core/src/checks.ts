@@ -164,6 +164,8 @@ export type CheckRun = {
 };
 
 export type RunOptions = {
+  /** The check's name, kept with its usage for the CLI's event write. */
+  name?: string;
   cwd: string;
   shell?: boolean;
   timeoutMs?: number;
@@ -412,6 +414,7 @@ export function runCheckCommand(argv: readonly string[], options: RunOptions): P
       const slot = globalThis as Record<symbol, unknown>;
       const usages = (slot[CHECK_USAGE_SLOT] ??= []) as unknown[];
       usages.push({
+        name: options.name ?? null,
         exitCode: run.exitCode,
         durationMs: run.durationMs,
         cpuMs: run.cpuMs,

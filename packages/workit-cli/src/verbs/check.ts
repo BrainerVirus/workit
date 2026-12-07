@@ -1169,6 +1169,8 @@ export async function run(argv: string[], io: Io): Promise<number> {
     const scoped = await runScoped(
       (wrapper, sinks) =>
         runCheckCommand(command, {
+          // Each group member's usage is recorded under its own name (docs/specs/events-db.md).
+          ...(name ? { name } : {}),
           cwd: runCwd,
           shell: options.shell,
           timeoutMs: runTimeoutMs,

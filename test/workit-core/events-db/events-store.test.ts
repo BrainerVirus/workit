@@ -274,6 +274,7 @@ test.skipIf(process.platform !== "linux")(
     expect(run.maxRssKb).toBeGreaterThanOrEqual(64 * 1024);
     expect((globalThis as Record<symbol, unknown>)[slot]).toEqual([
       {
+        name: null,
         exitCode: 0,
         durationMs: run.durationMs,
         cpuMs: run.cpuMs,

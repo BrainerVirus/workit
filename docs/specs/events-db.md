@@ -86,8 +86,9 @@ store. On Linux:
   200 ms; null for a run shorter than one sample.
 
 Elsewhere both are null: Node has no rusage for a child process. `name` is the
-keyed hash of `workit check`'s check name (`--name <n>`, else its first word);
-the members of a check group carry the group's name.
+keyed hash of the check's own name, which `workit check` passes to
+`runCheckCommand` (each member of a check group gets its own row); a run
+with no name falls back to argv (`--name <n>`, else the first word).
 
 ## Hook denials
 
