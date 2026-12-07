@@ -153,6 +153,53 @@ test("Given a synced fixture, When 3 lines are appended to one transcript, Then 
   expect(sync(env).read).toBe(0);
 });
 
+test("Given a hook-deny result of a Workit command that names a code and `Retry as`, When it is indexed, Then it adds 1 hook denial and 0 refusals", () => {
+  const { env, transcript } = setup();
+  const before = byId(sync(env).sessions, LEAD);
+  const base = { sessionId: LEAD, cwd: "/home/dev/proj", timestamp: "2026-12-01T11:00:00.000Z" };
+  const lines = [
+    {
+      ...base,
+      type: "assistant",
+      message: {
+        id: "msg_H1",
+        model: "claude-opus-5-5",
+        content: [
+          {
+            type: "tool_use",
+            id: "toolu_h",
+            name: "Bash",
+            input: { command: "workit check test | tail" },
+          },
+        ],
+        usage: { input_tokens: 1, output_tokens: 1 },
+      },
+    },
+    {
+      ...base,
+      type: "user",
+      message: {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "toolu_h",
+            content:
+              "PreToolUse:Bash hook error: workit exit-pipe: branch_policy_denied.\nRetry as: workit check test",
+            is_error: true,
+          },
+        ],
+      },
+    },
+  ];
+  appendFileSync(transcript, lines.map((line) => `${JSON.stringify(line)}\n`).join(""));
+  const after = byId(sync(env).sessions, LEAD);
+  expect(after.hookDenials).toBe((before.hookDenials ?? 0) + 1);
+  expect(after.refusals).toBe(before.refusals);
+  expect(after.refusalCodes).toEqual(before.refusalCodes);
+  expect(after.workitCalls).toBe((before.workitCalls ?? 0) + 1);
+});
+
 test("Given a torn last line, When the index syncs, Then it waits for the rest of the line and counts it once whole, and a repeat of the last message id is not counted twice", () => {
   const { env, transcript } = setup();
   const before = byId(sync(env).sessions, LEAD);

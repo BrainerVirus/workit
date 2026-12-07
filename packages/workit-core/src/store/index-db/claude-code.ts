@@ -150,10 +150,17 @@ const addCode = (delta: Delta, code: RefusalCode): void => {
   delta.codes.set(code, (delta.codes.get(code) ?? 0) + 1);
 };
 
-/** One tool result: a Workit hook denial, and a Workit refusal (counted once, with each code it names). */
+/**
+ * One tool result: a Workit hook denial, or else a Workit refusal (counted
+ * once, with each code it names). A hook denial is never also a refusal, even
+ * when its text names a code (`Retry as`).
+ */
 const readResult = (delta: Delta, block: Block, commands: Map<string, string>): void => {
   const content = resultText(block.content);
-  if (HOOK_DENIAL.test(content)) delta.hookDenials += 1;
+  if (HOOK_DENIAL.test(content)) {
+    delta.hookDenials += 1;
+    return;
+  }
   const hits = new Set<RefusalCode>();
   let other = false;
   for (const match of content.matchAll(CODE_PATTERN))

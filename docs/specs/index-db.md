@@ -72,8 +72,10 @@ failure.
   line per content block, each with the message's usage); the last id is kept
   across syncs. A subagent's id is its file stem (`agent-<id>`) and its lead
   the session directory it sits in. Counters: `tool_use` blocks, Bash commands
-  naming `workit`, tool results holding `hook error: workit <rule>:`, and
-  Workit refusals (a tool result of a Workit call naming a refusal code).
+  naming `workit`, tool results holding `hook error: workit <rule>:` (hook
+  denials), and Workit refusals (any other tool result of a Workit call naming
+  a refusal code). A hook denial is never also counted as a refusal, even when
+  its text names a code or says `Retry as`.
 - **Codex**: the `threads` table of the highest `state_<N>.sqlite` under
   `CODEX_HOME` (else `~/.codex`), opened read-only with `PRAGMA query_only`.
   Reads id, created/updated (ms when present, else seconds), `tokens_used`
@@ -101,5 +103,5 @@ how much was read: bytes for Claude Code, rows for Codex and OpenCode).
 
 ## Not in step 0
 
-Retention, rollups, a price table, `fs.watch`, Codex rollouts, Cursor and Pi
-readers, and `workit stats`.
+Retention, rollups, a price table, `fs.watch`, Codex rollouts, and Cursor and
+Pi readers. `workit stats` reads this index: [stats.md](stats.md).
