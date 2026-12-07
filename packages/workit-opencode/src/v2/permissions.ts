@@ -11,6 +11,7 @@ import { namesTicket, TICKET_DENY } from "@workit-dev/core/src/approvals/store";
 import { userOnlyWorkitCall } from "@workit-dev/core/src/hooks/delivery-verbs";
 import { ytrackGate } from "@workit-dev/core/src/hooks/ytrack-guard";
 import { exitPipeGate } from "@workit-dev/core/src/hooks/exit-pipe";
+import { spoolDenial } from "@workit-dev/core/src/hooks/deny-spool";
 
 export type PermissionEvaluationEvent = {
   sessionID?: string;
@@ -31,8 +32,10 @@ const WRITE_TOOLS = new Set(["write", "edit", "multiedit", "patch", "apply_patch
  * ticket on a call, so a file an agent writes naming one is refused (throws).
  */
 export const checkWriteArgs = (tool: string, input: unknown): void => {
-  if (WRITE_TOOLS.has(tool) && namesTicket(JSON.stringify(input ?? {})))
+  if (WRITE_TOOLS.has(tool) && namesTicket(JSON.stringify(input ?? {}))) {
+    spoolDenial("opencode", TICKET_DENY);
     throw new Error(TICKET_DENY);
+  }
 };
 
 /**
@@ -48,9 +51,11 @@ export const evaluateShellPermission = (
   workdirs: ReadonlyMap<string, string> = new Map(),
 ): void => {
   if (event.effect === "deny") return;
+  // Each deny also leaves its numeric line in the hook-denial spool (docs/specs/events-db.md).
   const deny = (reason: string) => {
     event.effect = "deny";
     event.message = reason;
+    spoolDenial("opencode", reason);
   };
   const resources = event.resources.filter(
     (resource): resource is string => typeof resource === "string",

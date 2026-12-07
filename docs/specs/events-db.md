@@ -105,8 +105,14 @@ deletes it; a write that fails appends the lines back for the next run.
 `test/workit-core/threads-store.test.ts` bundles every hook entry and fails
 if one reaches `store/threads/`, `store/events/` or a SQLite module.
 
-Host limit: OpenCode and Pi deny from their own plugin code, not through
-`dispatchHook`, so their denials are not spooled yet.
+OpenCode denies from its plugin (`packages/workit-opencode/src/v2/permissions.ts`),
+not through `dispatchHook`, and spools each deny there itself. Host limit: Pi
+denies from its extension and is not spooled
+([host parity](../agents/hosts.md#host-parity)).
+
+Only Workit writes these files: the write gate's ledger guard denies an
+agent's edit or shell write to `<state>/workit.db*` and
+`<state>/hook-denials.spool*`.
 
 ## Not in this slice
 
