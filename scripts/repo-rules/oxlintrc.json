@@ -11,6 +11,7 @@
     "workit/no-wall-clock-assert": "error",
     "workit/no-fixed-date-clock": "error",
     "workit/exit-after-flush": "error",
+    "workit/sqlite-text-column": "error",
     "workit/test-own-state": "error"
   }
 }

@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `workit sessions list [--limit <n>] [--json]` lists the newest Claude Code, Codex and OpenCode sessions (20 by default) from a new per-user index, `<state>/index.db`: host, id, lead, updated, model, token kinds (and cost where OpenCode records it), tool calls, Workit calls, hook denials, refusal codes and hand-offs (Claude Code). Each run first syncs only what changed (Claude Code transcripts from a byte watermark per file; the Codex and OpenCode databases read-only, never written). The index keeps numbers plus the native id, cwd, branch and model, never a title, prompt or tool input; a new repo rule (`sqlite-text-column`) refuses any other TEXT column in a Workit SQLite migration. Cursor and Pi sessions are not read yet (#1047).
+
 ### Fixed
 
 - a release whose npm publish hits a transient sigstore TLOG_CREATE_ENTRY_ERROR (409) retries up to three times with growing pauses (10, 30, 90 s) instead of holding back the host packages and the CLI, as 2.29.5 did

@@ -87,6 +87,9 @@
     "scripts/react-doctor.ts": 1,
     "scripts/test.ts": 1
   },
+  "sqlite-text-column": {
+    "packages/workit-core/src/store/threads/store.ts": 15
+  },
   "test-own-state": {
     "test/workit-cli/completion.test.ts": 1,
     "test/workit-cli/fanout-brief.test.ts": 7,

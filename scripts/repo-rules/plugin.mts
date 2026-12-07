@@ -19,7 +19,8 @@ type RepoRule = {
   only?: readonly string[];
   /** Paths the rule skips inside `only`. */
   skip?: RegExp;
-  visit: (report: (node: Node, what: string) => void) => Visitor;
+  /** `file` is the repo-relative POSIX path being linted. */
+  visit: (report: (node: Node, what: string) => void, file: string) => Visitor;
 };
 
 const PACKAGES = ["packages/"];
@@ -130,6 +131,85 @@ const unboundedSyncSpawns = (report: (node: Node, what: string) => void): Visito
   },
 });
 
+/**
+ * The TEXT columns each Workit SQLite store may keep, by the file holding its
+ * migrations. Everything else is a number, an integer enum or a hash, so a
+ * store never copies a prompt, a title, a path or a secret. Every store keeps
+ * `meta (key, value)`, the version row openSqliteStore writes.
+ */
+const TEXT_COLUMNS: Record<string, readonly string[]> = {
+  "packages/workit-core/src/store/index-db/schema.ts": [
+    "sessions.native_id",
+    "sessions.cwd",
+    "sessions.git_branch",
+    "sessions.model",
+  ],
+};
+const META_COLUMNS = ["meta.key", "meta.value"];
+
+/** SQLite's TEXT affinity: a declared type containing CHAR, CLOB or TEXT. */
+const TEXT_AFFINITY = /CHAR|CLOB|TEXT/iu;
+const CONSTRAINT = /^(?:PRIMARY|UNIQUE|CHECK|FOREIGN|CONSTRAINT)$/iu;
+const unquote = (word: string): string => word.replace(/[`"[\]]/gu, "");
+
+/** The comma-separated parts of a column list, outside parentheses and quotes. */
+const topLevelParts = (body: string): string[] => {
+  const parts: string[] = [];
+  let depth = 0;
+  let quoted = false;
+  let start = 0;
+  for (let index = 0; index < body.length; index += 1) {
+    const char = body[index];
+    if (char === "'") quoted = !quoted;
+    else if (quoted) continue;
+    else if (char === "(") depth += 1;
+    else if (char === ")") depth -= 1;
+    else if (char === "," && depth === 0) {
+      parts.push(body.slice(start, index));
+      start = index + 1;
+    }
+  }
+  parts.push(body.slice(start));
+  return parts;
+};
+
+/** `table.column` for each TEXT-affinity column a SQL text creates or adds. */
+const textColumns = (sql: string): string[] => {
+  const found: string[] = [];
+  for (const match of sql.matchAll(/CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([`"\w]+)\s*\(/giu)) {
+    const table = unquote(match[1] ?? "");
+    let depth = 1;
+    let end = (match.index ?? 0) + match[0].length;
+    const start = end;
+    for (; end < sql.length && depth > 0; end += 1)
+      if (sql[end] === "(") depth += 1;
+      else if (sql[end] === ")") depth -= 1;
+    for (const part of topLevelParts(sql.slice(start, end - 1))) {
+      const [column = "", type = ""] = part.trim().split(/\s+/u);
+      if (column === "" || CONSTRAINT.test(column)) continue;
+      if (TEXT_AFFINITY.test(type)) found.push(`${table}.${unquote(column)}`);
+    }
+  }
+  for (const match of sql.matchAll(
+    /ALTER\s+TABLE\s+([`"\w]+)\s+ADD\s+(?:COLUMN\s+)?([`"\w]+)\s+([\w]+)/giu,
+  ))
+    if (TEXT_AFFINITY.test(match[3] ?? ""))
+      found.push(`${unquote(match[1] ?? "")}.${unquote(match[2] ?? "")}`);
+  return found;
+};
+
+/** A string literal's or template's text, `?` standing in for each interpolation. */
+const literalText = (node: Node): string | null => {
+  if (node.type === "Literal") return typeof node.value === "string" ? node.value : null;
+  if (node.type !== "TemplateLiteral") return null;
+  return children(node, "quasis")
+    .map((quasi) => {
+      const value = quasi.value as { cooked?: string; raw?: string } | undefined;
+      return value?.cooked ?? value?.raw ?? "";
+    })
+    .join("?");
+};
+
 export const RULES: Record<string, RepoRule> = {
   "spawn-timeout": {
     cited: "#644/#660: pr create hung past the host timeout on an unbounded spawnSync",
@@ -237,6 +317,23 @@ export const RULES: Record<string, RepoRule> = {
       };
     },
   },
+  "sqlite-text-column": {
+    cited:
+      "#1047 step 0: index.db and workit.db hold numbers only; a title, prompt or path column would copy transcript text and secrets into a per-user store",
+    fix: "store a number, an integer enum or a keyed hash instead; a TEXT column the store truly needs goes on TEXT_COLUMNS for its file in scripts/repo-rules/plugin.mts, reviewed as a privacy change",
+    only: PACKAGES,
+    visit: (report, file) => {
+      const allowed = new Set([...META_COLUMNS, ...(TEXT_COLUMNS[file] ?? [])]);
+      const check = (node: Node): void => {
+        const sql = literalText(node);
+        if (sql === null || !/CREATE\s+TABLE|ADD\s+COLUMN|ALTER\s+TABLE/iu.test(sql)) return;
+        for (const column of textColumns(sql))
+          if (!allowed.has(column))
+            report(node, `TEXT column ${column} is not on this file's allow-list`);
+      };
+      return { Literal: check, TemplateLiteral: check };
+    },
+  },
   "exit-after-flush": {
     cited: "#535: `process.exit(await main(...))` cut off output piped to the host",
     fix: "`await flushStreams()` (packages/workit-cli/src/output.ts) right before process.exit, or set process.exitCode and return",
@@ -275,8 +372,10 @@ const plugin = {
         create(context: Context): Visitor {
           const file = posix(path.relative(context.cwd, context.filename));
           if (!covers(rule, file)) return {};
-          return rule.visit((node, what) =>
-            context.report({ node, message: `${what}. Fix: ${rule.fix}. (${rule.cited})` }),
+          return rule.visit(
+            (node, what) =>
+              context.report({ node, message: `${what}. Fix: ${rule.fix}. (${rule.cited})` }),
+            file,
           );
         },
       },

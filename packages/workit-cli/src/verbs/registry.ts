@@ -644,6 +644,24 @@ export const VERBS: readonly VerbEntry[] = [
     load: () => import("./models"),
   }),
   withSubcommands({
+    name: "sessions",
+    group: "delivery",
+    summary: "Host sessions (Claude Code, Codex, OpenCode) from the per-user index.db",
+    subcommands: [
+      {
+        name: "list",
+        usage: "workit sessions list [--limit <n>]",
+        summary:
+          "Sync index.db from the hosts' own stores (read-only, only what changed), then list each session: host, id, lead, updated, model, tokens, cwd",
+      },
+    ],
+    examples: ["workit sessions list --json"],
+    notes: [
+      "index.db keeps numbers plus the native id, cwd, branch and model; never a title, prompt or tool input. Cursor and Pi are not read yet (docs/specs/index-db.md).",
+    ],
+    load: () => import("./sessions"),
+  }),
+  withSubcommands({
     name: "pr",
     group: "delivery",
     subcommandGuesses: {

@@ -163,6 +163,11 @@ const ALLOW: Allow[] = [
     why: "OpenCode's config",
   },
   {
+    file: "packages/workit-core/src/store/index-db/opencode.ts",
+    match: "env.XDG_DATA_HOME",
+    why: "OpenCode's own data dir, where its session DB lives (read-only)",
+  },
+  {
     file: "packages/workit-core/src/core/heavy-scope.ts",
     match: "XDG_RUNTIME_DIR",
     why: "the systemd user manager's runtime dir",
