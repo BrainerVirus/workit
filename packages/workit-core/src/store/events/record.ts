@@ -18,7 +18,7 @@ import {
 import { hashKey, keyedHash, openEventsStore } from "./store";
 
 /** How long the writer waits for another writer's lock before it gives up. */
-export const EVENT_BUSY_TIMEOUT_MS = 50;
+const EVENT_BUSY_TIMEOUT_MS = 50;
 
 /** One check child's measurements, taken when it ended (checks.ts). */
 export type CheckUsage = {
@@ -56,7 +56,7 @@ export const reasonOf = (data: unknown, error: string | undefined): string | nul
   return (error && /^([a-z]+(?:_[a-z]+)+):/u.exec(error)?.[1]) || null;
 };
 
-export const isHandoff = (reason: string | null): boolean =>
+const isHandoff = (reason: string | null): boolean =>
   (HANDOFF_REASONS as readonly string[]).includes(reason ?? "");
 
 const readText = (file: string): string | null => {

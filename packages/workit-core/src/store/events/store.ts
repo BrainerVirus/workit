@@ -54,11 +54,8 @@ const MIGRATIONS: readonly string[] = [
    CREATE INDEX hook_denials_at ON hook_denials (at);`,
 ];
 
-/** The schema version this build writes and the newest it opens. */
-export const EVENTS_SCHEMA_VERSION = MIGRATIONS.length;
-
 /** `<state>/workit.db` for `env`. */
-export const eventsDbFile = (env: NodeJS.ProcessEnv = process.env): string =>
+const eventsDbFile = (env: NodeJS.ProcessEnv = process.env): string =>
   path.join(stateDir(env), EVENTS_DB);
 
 /**

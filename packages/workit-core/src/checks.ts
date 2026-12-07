@@ -282,7 +282,7 @@ const FORWARDED_SIGNALS: NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
 /** How often a running check's process tree has its resident memory summed (Linux). */
 const RSS_SAMPLE_MS = 200;
 /** Where each finished run leaves its usage for the CLI's end-of-run event write (store/events). */
-export const CHECK_USAGE_SLOT = Symbol.for("workit.checkUsage");
+const CHECK_USAGE_SLOT = Symbol.for("workit.checkUsage");
 
 /**
  * User plus system CPU, in ms, of the children this process has waited for:
@@ -290,7 +290,7 @@ export const CHECK_USAGE_SLOT = Symbol.for("workit.checkUsage");
  * descendants it reaped). Linux only (/proc/self/stat cutime + cstime, at
  * the kernel's 100 ticks a second); null elsewhere.
  */
-export const reapedChildCpuMs = (): number | null => {
+const reapedChildCpuMs = (): number | null => {
   if (process.platform !== "linux") return null;
   try {
     const stat = fs.readFileSync("/proc/self/stat", "utf8");
@@ -304,7 +304,7 @@ export const reapedChildCpuMs = (): number | null => {
 };
 
 /** Resident memory, in KiB, of `pid` and every descendant it still has (Linux); null when unreadable. */
-export const treeRssKb = (pid: number): number | null => {
+const treeRssKb = (pid: number): number | null => {
   let total = 0;
   let read = false;
   const seen = new Set<number>();

@@ -26,7 +26,7 @@ export const DENY_HOSTS = [
  * The gate a deny reason names, matched on the reason's first words; index =
  * id, append-only. 0: a reason none of these match. Only the id is stored.
  */
-export const DENY_RULES: readonly (readonly [name: string, pattern: RegExp])[] = [
+const DENY_RULES: readonly (readonly [name: string, pattern: RegExp])[] = [
   ["other", /$^/u],
   ["worktree confinement", /^workit worktree confinement:/u],
   ["scratch confinement", /^workit scratch confinement:/u],
@@ -49,7 +49,7 @@ export const DENY_RULES: readonly (readonly [name: string, pattern: RegExp])[] =
   ["hook failure", /^(?:workit: the shell hook could not analy|hook failure:)/u],
 ];
 
-export const denyHostId = (host: string): number => {
+const denyHostId = (host: string): number => {
   const id = (DENY_HOSTS as readonly string[]).indexOf(host);
   return id < 0 ? 0 : id;
 };
