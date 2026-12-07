@@ -169,3 +169,24 @@ test("Given five models with Workit calls, When stats are computed, Then the ref
   expect(stats.sessions).toEqual({ lead: 5, subagent: 0 });
   expect(stats.checks.n).toBe(0);
 });
+
+test("Given a subagent whose worktree was removed and a lead (updated after the window) whose cwd is the clone, When stats are computed, Then the subagent's tokens count for its lead's clone; a lead never borrows", () => {
+  const root = tempRoot();
+  const { repo } = clone(root);
+  const gone = path.join(root, "removed-worktree");
+  const tokens = { input: 70, output: 0, reasoning: null, cacheRead: 0, cacheWrite: 0, total: 70 };
+  const stats = computeStats(
+    [
+      session({ id: "lead", cwd: repo, updatedMs: UNTIL + 1, tokens }),
+      session({ id: "agent-x", lead: "lead", subagent: true, cwd: gone, tokens }),
+      session({ id: "other-lead", cwd: gone, tokens }),
+    ],
+    { sinceMs: SINCE, untilMs: UNTIL },
+  );
+  // Only agent-x is counted: 70 tokens over PRs 10 and 11.
+  expect(stats.tokens).toMatchObject({
+    prs: 2,
+    weightedPerPr: 35,
+    coverage: { reposWithLedger: 1, reposWithoutLedger: 0, sessionsCounted: 1, sessionsLeftOut: 1 },
+  });
+});

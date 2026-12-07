@@ -77,8 +77,16 @@ const refusalsByModel = (sessions: readonly SessionSummary[]): ModelRefusals[] =
 
 type RepoTotals = { repo: string; sessions: number; weighted: number; raw: number; prs: number };
 
-/** Tokens and cost per merged PR over the sessions whose clone has a ledger, and check durations from those ledgers. */
-const perMergedPr = (sessions: readonly SessionSummary[], window: StatsWindow) => {
+/**
+ * Tokens and cost per merged PR over the sessions whose clone has a ledger,
+ * and check durations from those ledgers. A subagent whose cwd is in no clone
+ * (a worktree removed since) takes its lead's clone; `leadCwd` names the lead's cwd.
+ */
+const perMergedPr = (
+  sessions: readonly SessionSummary[],
+  window: StatsWindow,
+  leadCwd: (session: SessionSummary) => string | null,
+) => {
   const resolve = cloneResolver();
   const repos = new Map<Clone, RepoTotals>();
   const without = new Set<Clone>();
@@ -86,7 +94,8 @@ const perMergedPr = (sessions: readonly SessionSummary[], window: StatsWindow) =
   let costMicro = 0;
   let costSessions = 0;
   for (const session of sessions) {
-    const clone = resolve(session.cwd);
+    const own = resolve(session.cwd);
+    const clone = own ?? (session.subagent ? resolve(leadCwd(session)) : null);
     if (!clone?.ledger) {
       leftOut += 1;
       if (clone) without.add(clone);
@@ -158,6 +167,10 @@ export const computeStats = (sessions: readonly SessionSummary[], window: StatsW
       session.updatedMs < window.untilMs,
   );
   const days = (window.untilMs - window.sinceMs) / DAY_MS;
+  // Every lead's cwd, in the window or not: a subagent may end before its lead does.
+  const cwds = new Map<string, string | null>(
+    sessions.map((session) => [`${session.host}:${session.id}`, session.cwd]),
+  );
   const leads = inWindow.filter((session) => !session.subagent);
   const counted = leads.filter(
     (session) => session.host === "claude-code" && session.handoffs !== null,
@@ -181,7 +194,9 @@ export const computeStats = (sessions: readonly SessionSummary[], window: StatsW
       subagent: denials(inWindow.filter((session) => session.subagent)),
     },
     refusalRate: refusalsByModel(inWindow),
-    ...perMergedPr(inWindow, window),
+    ...perMergedPr(inWindow, window, (session) =>
+      session.lead === null ? null : (cwds.get(`${session.host}:${session.lead}`) ?? null),
+    ),
   };
 };
 

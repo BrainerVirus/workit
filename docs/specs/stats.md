@@ -24,7 +24,7 @@ Every metric carries its n, so a reader sees the denominator:
 
 | Field | Definition |
 |---|---|
-| `handoffs` | `total` = sum of `handoffs` over Claude Code lead sessions (`is_subagent = 0`) in the window; `n` = those sessions; `perWeek` = total / (days / 7). OpenCode and Codex keep no hand-off counter (`limit` says so). |
+| `handoffs` | `total` = sum of `handoffs` over Claude Code lead sessions (`is_subagent = 0`) in the window; `n` = those sessions; `perWeek` = total / (days / 7). OpenCode and Codex keep no hand-off counter (`limit` says so). The counter is the direction review's loose pattern, one hit per matching text block: 198 on 2026-10-28..2026-12-07, where the review's strict pattern found 98. It stays loose so one instrument measures before and after. |
 | `hookDenials.lead`, `.subagent` | Over sessions with a non-null `hook_denials` (Claude Code): `denials`, `toolCalls`, `per1k` = denials × 1000 / tool calls, `n`. |
 | `refusalRate` | Per model, over sessions with Workit calls: `refusals`, `workitCalls`, `rate` = refusals / Workit calls, `n`. The three models with the most Workit calls. |
 | `tokens` | Over sessions whose cwd resolves to a clone with a ledger: `weightedPerPr` and `rawPerPr` = tokens / `prs`, where `prs` = distinct PR numbers of `pr.merged` rows in the window across those ledgers. `costMicroPerPr` = summed `cost_micro` / prs, over the `costSessions` that have one (OpenCode; no price table). `coverage`: repos with and without a ledger, sessions counted and left out (no clone or no ledger). `repos`: the three with the most weighted tokens, with their own per-PR figure. |
@@ -45,6 +45,8 @@ the common dir; a file names a worktree's gitdir (`gitdir: <path>`), whose
 that no longer exists resolves through its nearest existing ancestor clone.
 Results are cached per cwd and per common dir for the run; the repo's name is
 its work tree's parent and folder (`timezone/mfe`), since folder names alone repeat.
+A subagent whose cwd resolves to no clone (its worktree was removed) takes its
+lead's clone when the lead's cwd resolves; a lead never borrows.
 
 ## Reading a ledger
 
@@ -54,8 +56,8 @@ unreadable ledger reads as empty.
 
 ## Limits of the per-PR figure
 
-- A session run from a folder above several clones (or from a removed
-  worktree outside the clone) has no clone: its tokens are left out, while the
+- A lead session run from a folder above several clones (or from a removed
+  worktree outside the clone), and its subagents, have no clone: their tokens are left out, while the
   clones' merged PRs still count once any session ran in them. The aggregate
   then reads low; the per-repo lines show where.
 - A repo whose PRs merge outside `workit pr merge` has sessions but 0 PRs: its
