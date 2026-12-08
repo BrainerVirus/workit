@@ -1,6 +1,7 @@
-// `workit fanout brief <slice>`: the complete worker brief, rendered from the
-// plan, the standing orders in force for the fanout (`workit ledger standing`)
-// and the slice's scratch dir, so the lead passes it to the worker verbatim.
+// `workit fanout brief <slice>`: the complete worker brief, opening with the
+// worker orders (worker-orders.ts) and the standing orders in force for the
+// fanout (`workit ledger standing`), then the plan's slice and its scratch
+// dir, so the lead passes it to the worker verbatim.
 //
 // MODE is `resume` when the branch already exists with work on it (a retry
 // continues it), else `new`, also for a branch `fanout worktree create` made
@@ -52,6 +53,7 @@ import {
   isWorkerScratch,
   workerScratch,
 } from "./fanout-worktree";
+import { workerOrders } from "./worker-orders";
 import { frozenInstall, installCommand, linkedFrom } from "./worktree-deps";
 
 export type BriefMode = "new" | "resume";
@@ -179,10 +181,10 @@ const identityLines = (identity: BriefIdentity, session: string): string[] => {
 };
 
 /**
- * RULES. With the slice's worktree made (`worktree`), every git and check
- * command names it (`workit <verb> --cwd <worktree> …`, verb first so host
- * allow rules match, one verb per call) and it is already on the branch;
- * Workit's hooks keep an implementer inside it (#310).
+ * RULES: only what this slice adds to the worker orders. With the slice's
+ * worktree made (`worktree`) it is already on the branch, and the orders name
+ * its absolute path as every `--cwd`; Workit's hooks keep an implementer
+ * inside it (#310).
  */
 const rules = (
   mode: BriefMode,
@@ -192,23 +194,23 @@ const rules = (
   trailer: string | null,
   host: string | null,
 ): string[] => {
-  const workit = (verb: string) =>
-    worktree ? `workit ${verb} --cwd ${worktree}` : `workit ${verb}`;
-  let first = `  1. First command: \`workit git branch ${branch} --base ${base}\` (your worktree may start on another name).`;
+  let first = `First command: \`workit git branch ${branch} --base ${base}\` (your worktree may start on another name).`;
   if (worktree)
-    first = `  1. Work only in WORKTREE, already on ${branch}${mode === "resume" ? " at its head" : ""}: edit files under it and run each git and check command against it, one verb per call (\`${workit("git")} commit …\`, \`${workit("check")} <name>\`), never \`cd … &&\` chains or a shell variable in a path (paste the absolute path above). An implementer's change outside it is denied.`;
+    first = `WORKTREE is already on ${branch}${mode === "resume" ? " at its head" : ""}. An implementer's change outside it is denied.`;
   else if (mode === "resume")
-    first = `  1. First command: \`git switch ${branch}\`, then continue from its head.`;
-  return [
-    "RULES:",
+    first = `First command: \`git switch ${branch}\`, then continue from its head.`;
+  const items = [
     first,
-    '  2. Decide ambiguities yourself: `workit ledger ruling "<what>" --why "<why>" --cost-if-wrong "<cost>"`; stop only for an irreversible, security-sensitive or out-of-worktree action.',
-    `  3. Commit with \`${workit("git")} commit -m <msg>${trailer ? ` --trailer "${trailer}"` : ""} -- <paths in SCOPE>\`${trailer ? " (Co-Authored-By rides in the same commit, never an amend)" : ""}; push only if this brief says so.${familyOf(host) === "claude_code" ? " Only a Claude Code host-isolated worktree (`.claude/worktrees/agent-<id>`) takes plain git instead, as its SubagentStart text says: that isolation refuses a git wrapper." : ""}`,
-    "  4. Never record a verdict on your own work.",
-    "  5. Run tests, lint, typecheck and builds only through `workit check`: a named check (`workit check <name>`), or an ad-hoc light command (a formatter, one linter, one test file) as `workit check --name <n> -- <cmd>`, which takes no lease. `--heavy` is only for full suites, packaging, builds and knip: one machine-wide lease queues every agent, so never a hand-made flock; `workit lock status` shows who holds it.",
-    "  6. A failed review gets one fix round and one recheck. Still failing: stop and report the open finding, never a third round (the lead spawns a decider). A product choice is the user's: report it, do not decide it.",
-    "  7. Before your final report, wait for or stop every background command you started; never report with one still running.",
-  ];
+    trailer
+      ? `Add \`--trailer "${trailer}"\` to each commit: Co-Authored-By rides in the same commit, never an amend.`
+      : null,
+    familyOf(host) === "claude_code"
+      ? "Only a Claude Code host-isolated worktree (`.claude/worktrees/agent-<id>`) takes plain git instead, as its SubagentStart text says: that isolation refuses a git wrapper."
+      : null,
+    "A check is a configured one (`workit check <name>`) or an ad-hoc light command (a formatter, one linter, one test file) as `workit check --name <n> -- <cmd>`, which takes no lease. `--heavy` is only for full suites, packaging, builds and knip: one machine-wide lease queues every agent, so never a hand-made flock; `workit lock status` shows who holds it.",
+    "A failed review gets one fix round and one recheck. Still failing: stop and report the open finding, never a third round (the lead spawns a decider). A product choice is the user's: report it, do not decide it.",
+  ].filter((item): item is string => item !== null);
+  return ["RULES:", ...items.map((item, index) => `  ${index + 1}. ${item}`)];
 };
 
 /** This repository's skill gates, named only where all of them exist (retro W2.36). */
@@ -518,6 +520,11 @@ export function renderBrief(
         ];
 
   const lines = [
+    workerOrders(exists ? planned : null),
+    "STANDING:",
+    ...(standing.length
+      ? standing.map((order) => `  - ${order.what}`)
+      : ["  - none recorded beyond this brief"]),
     `MODE: ${mode}${input.attempt === null ? "" : `  (race attempt ${input.attempt}: the lead keeps the attempt with the best verdict)`}`,
     `WORKER: ${slice.id}${input.attempt === null ? "" : `+try${input.attempt}`}`,
     `GOAL: ${slice.goal}`,
@@ -566,10 +573,6 @@ export function renderBrief(
     `FORBIDDEN: ${slice.forbidden.join("; ")}`,
     ...fanIn,
     ...REPORT,
-    "STANDING:",
-    ...(standing.length
-      ? standing.map((order) => `  - ${order.what}`)
-      : ["  - none recorded beyond this brief"]),
     exists
       ? `WORKTREE: ${planned}  (made by \`workit fanout worktree create ${slice.id}\`; yours alone)`
       : `WORKTREE: ${planned}  (not made yet: the lead runs \`workit fanout worktree create ${slice.id}\` before spawning, then renders this brief again)`,
