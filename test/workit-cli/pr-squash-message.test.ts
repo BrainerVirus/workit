@@ -284,6 +284,31 @@ test("Given header-max-length 100 and a 96-char PR title, When pr merge --squash
   expect(subjected.code, subjected.stderr).toBe(0);
 });
 
+test("Given a 96-char title, When merging by merge commit on GitHub or squashing on GitLab, Then no suffix is added and it merges", async () => {
+  const title = `feat(x): ${"word ".repeat(16)}abcdefg`;
+  const onGithub = setup("github", titledGithub(title));
+  await verdict(onGithub.repo);
+  const merged = await run(["pr", "merge", "--method", "merge", "--json"], onGithub.repo.cwd);
+  expect(merged.code, merged.stderr).toBe(0);
+  expect(mergeCall(onGithub.runner.calls)?.vars).toMatchObject({ merge_method: "merge" });
+
+  const onGitlab = setup("gitlab", (repo) => {
+    writeFileSync(
+      path.join(repo.cwd, ".commitlintrc.json"),
+      JSON.stringify({ rules: { "header-max-length": [2, "always", 100] } }),
+    );
+    const routes = gitlab();
+    const get = routes[`GET ${GL}/merge_requests/12`] as () => string;
+    return {
+      ...routes,
+      [`GET ${GL}/merge_requests/12`]: () => JSON.stringify({ ...JSON.parse(get()), title }),
+    };
+  });
+  await verdict(onGitlab.repo);
+  const squashed = await run(["pr", "merge", "--squash", "--json"], onGitlab.repo.cwd);
+  expect(squashed.code, squashed.stderr).toBe(0);
+});
+
 test("Given a title that fits with the suffix, When pr merge --squash runs, Then it merges with the forge default as before", async () => {
   const { repo, runner, head } = setup("github", titledGithub("feat: the PR title"));
   await verdict(repo);
