@@ -1924,6 +1924,13 @@ const lineOfTag = (tag: string, lines: readonly ReleaseLine[]): ReleaseLine | nu
     .toSorted((a, b) => b.tagPrefix.length - a.tagPrefix.length)[0] ?? null;
 
 /**
+ * A floating alias's version (`1` of `v1`, `1.4` of `v1.4`): a major or minor
+ * with no patch. It never gets a forge release and moves only with
+ * `workit release tag <vX.Y.Z> --float-major` (#650, #1015).
+ */
+export const isAliasVersion = (version: string): boolean => /^\d+(\.\d+)?$/u.test(version);
+
+/**
  * What `workit git push --release` may push: the git-flow production and
  * develop branches (and a git-flow release track's production, integration
  * and merge-back branches) and release tags (the policy's tag prefix and a
@@ -1994,6 +2001,15 @@ export function releasePushPreflight(
           `release_push_refused: tag ${tagName} is not a release tag (${tagShapes})`,
           `git tag -a ${tagShape} -m <message>  # then: workit git push --release ${tagShape}`,
         );
+      const version = tagName.slice(line.tagPrefix.length);
+      if (isAliasVersion(version)) {
+        const major = `${line.tagPrefix}${version.split(".")[0]}`;
+        return failure(
+          "blocked",
+          `alias_tag: ${tagName} is a floating alias tag, not a release; git push --release never moves it or gives it a forge release`,
+          `workit release tag ${major}.<minor>.<patch> --float-major  # moves ${major} to that released version, no forge release`,
+        );
+      }
       refs.push({
         kind: "tag",
         name: tagName,
@@ -2001,7 +2017,7 @@ export function releasePushPreflight(
         sha: tag,
         production: line.track === null ? production : line.production,
         release: {
-          version: tagName.slice(line.tagPrefix.length),
+          version,
           track: line.track,
           tagPrefix: line.tagPrefix,
         },
@@ -2178,6 +2194,89 @@ export function executeReleasePush(
     refs,
     recorded: row.ok ? { id: String(row.value.id) } : { error: row.error },
   });
+}
+
+/** A remote tag's own value (`sha`: a tag object or a commit) and the commit it names; null when absent. */
+export function remoteTagValue(
+  cwd: string,
+  rawUrl: string,
+  tag: string,
+): ForgeResult<{ sha: string; commit: string } | null> {
+  const ref = `refs/tags/${tag}`;
+  if (rawUrl.startsWith("-") || tag.startsWith("-"))
+    return failure("invalid_input", "remote and tag must not start with -");
+  const listed = gitNetwork(cwd, ["ls-remote", rawUrl, ref, `${ref}^{}`], GIT_TIMEOUTS.network);
+  if (!listed.ok)
+    return failure(
+      "unavailable",
+      `git ls-remote ${redactRemote(rawUrl)} failed (unreachable or not authorized)`,
+    );
+  const rows = new Map(
+    listed.stdout
+      .split(/\r?\n/u)
+      .map((row) => row.split(/\s+/u))
+      .filter(([sha, name]) => sha && name)
+      .map(([sha, name]) => [name, sha]),
+  );
+  const sha = rows.get(ref);
+  return success(sha ? { sha, commit: rows.get(`${ref}^{}`) ?? sha } : null);
+}
+
+/**
+ * Move a floating alias tag (`v1`) on the remote to `target`, a released
+ * commit, as a lightweight tag: forced, but leased on `previous` (the value
+ * read when planning; null: the remote must not have it yet), so a
+ * concurrent move refuses. The only tag push that moves a tag; never a forge
+ * release. Verified afterwards, then the local alias follows the remote.
+ */
+export function moveAliasTag(
+  cwd: string,
+  input: {
+    remote: string;
+    rawUrl: string;
+    alias: string;
+    target: string;
+    previous: string | null;
+    timeoutMs?: number;
+  },
+): ForgeResult<void> {
+  const ref = `refs/tags/${input.alias}`;
+  if (!SHA.test(input.target) || (input.previous !== null && !SHA.test(input.previous)))
+    return failure("invalid_input", "the alias target and its lease must be full shas");
+  const run = gitNetwork(
+    cwd,
+    [
+      "push",
+      "--porcelain",
+      "--no-follow-tags",
+      "--recurse-submodules=no",
+      `--force-with-lease=${ref}:${input.previous ?? ""}`,
+      input.remote,
+      `${input.target}:${ref}`,
+    ],
+    input.timeoutMs ?? PUSH_TIMEOUT_MS,
+  );
+  if (!run.ok) {
+    if (run.timedOut) return failure("unavailable", `git push of ${ref} timed out`);
+    const text = gitOutput(run);
+    return /stale info|already exists|fetch first/iu.test(text)
+      ? failure(
+          "blocked",
+          `alias_moved: ${input.remote} ${input.alias} changed since it was read; nothing was moved`,
+          `rerun the same workit release tag --float-major  # reads ${input.alias} again`,
+        )
+      : failure("failed", `git push of ${ref} failed:\n${text}`);
+  }
+  const after = remoteTagValue(cwd, input.rawUrl, input.alias);
+  if (!after.ok) return failure(after.code, `push sent but not verified: ${after.error}`);
+  if (after.data?.commit !== input.target)
+    return failure(
+      "failed",
+      `push_unverified: ${input.remote} ${ref} is at ${after.data?.commit.slice(0, 12) ?? "(absent)"}, not ${input.target.slice(0, 12)}`,
+    );
+  // Best effort: a stale local alias would only make a later fetch of tags clash.
+  git(cwd, ["update-ref", ref, input.target]);
+  return success(undefined);
 }
 
 /**

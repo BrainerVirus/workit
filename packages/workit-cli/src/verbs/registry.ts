@@ -963,9 +963,9 @@ export const VERBS: readonly VerbEntry[] = [
       {
         name: "tag",
         usage:
-          "workit release tag <vX.Y.Z> [--at <ref>] [--wait [--timeout 30m] [--interval 30s]] [--dry-run]",
+          "workit release tag <vX.Y.Z> [--at <ref>] [--wait [--timeout 30m] [--interval 30s]] [--dry-run] | <vX.Y.Z> --float-major [--dry-run]",
         summary:
-          "Tag-driven release (goreleaser and similar): under the release grant, tag the fetched remote trunk (or --at a commit on it) once its CI is green, the tag is new and the changelog has the version's section; push it (remote tip verified) without moving a local branch; --wait first waits for pending CI on the trunk, then watches the release workflow and verifies the forge release",
+          "Tag-driven release (goreleaser and similar): under the release grant, tag the fetched remote trunk (or --at a commit on it) once its CI is green, the tag is new and the changelog has the version's section; push it (remote tip verified) without moving a local branch; --wait first waits for pending CI on the trunk, then watches the release workflow and verifies the forge release; --float-major instead moves only the floating major tag (v1) to the already released vX.Y.Z on the trunk, never with a forge release",
       },
     ],
     examples: [
@@ -976,6 +976,7 @@ export const VERBS: readonly VerbEntry[] = [
       "workit release finish",
       "workit release package pkg-a 0.1.0 --dry-run",
       "workit release tag v1.4.0 --dry-run",
+      "workit release tag v1.4.0 --float-major",
       "workit release notes edit v1.3.0 --from-changelog",
     ],
     load: () => import("./release"),
