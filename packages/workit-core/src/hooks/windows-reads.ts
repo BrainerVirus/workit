@@ -188,11 +188,11 @@ export const LOADER_ENV =
 /**
  * Names that point git or its pager at config or code Workit does not read:
  * a home dir's `.gitconfig` (`HOME`, `USERPROFILE`, `HOMEDRIVE`/`HOMEPATH`),
- * git/config under an `XDG_*` dir, `LESSOPEN`. A judge's git is denied after one.
+ * git/config under an `XDG_*` dir, `LESSOPEN`.
  */
-export const GIT_CONFIG_ENV = /^(?:HOME|USERPROFILE|HOMEDRIVE|HOMEPATH|XDG_\w+|LESS\w*)$/i;
+const GIT_CONFIG_ENV = /^(?:HOME|USERPROFILE|HOMEDRIVE|HOMEPATH|XDG_\w+|LESS\w*)$/i;
 
-/** An assignment word whose loader value runs nothing: no pager, no lock (worktree-confine.ts judgeGit). */
+/** An assignment word whose loader value runs nothing: no pager, no lock. */
 export const EXEMPT_LOADER = /^(?:(?:GIT_)?PAGER=cat|GIT_OPTIONAL_LOCKS=0)$/;
 
 /** A cmd variable reference: `%X%`, or `!X!` under delayed expansion. */
