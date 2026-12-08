@@ -69,6 +69,7 @@ import {
 } from "./worktree-confine";
 import { agentSteering, judgeChecksLine, workitRole, type WorkitRole } from "./steering";
 import type { HookDecision, HookEventKind, HookInput, HostAdapter, RenderedHook } from "./protocol";
+import { WORKER_ORDERS } from "../worker-orders";
 
 /**
  * `budget`: the worker tool-call budget (budget-signal.ts budgetHooks), given
@@ -163,10 +164,22 @@ const isolatedGit = (cwd: string): string =>
       : "`git commit` (this workspace sets trailers: false: add no Workit-Session trailer), `git push`"
   }; add Co-Authored-By with \`git commit --trailer\` in the same commit, never by amending), never \`workit git …\`: Claude Code's worktree isolation refuses a command that wraps git and cannot be turned off (https://code.claude.com/docs/en/worktrees#how-claude-code-enforces-isolation). Never dodge that check by renaming or re-wrapping git. Use workit for the non-git verbs (\`workit check\`, \`workit ledger\`, \`workit pr\`).`;
 
+type SubagentStart = Extract<HookInput["event"], { kind: "subagent.start" }>;
+
+/** A Workit role's start text opens with the worker orders every host's workers share. */
 const subagentStartText = (
   input: HookInput,
   descriptor: HostDescriptor,
-  event: Extract<HookInput["event"], { kind: "subagent.start" }>,
+  event: SubagentStart,
+): string => {
+  const text = roleStartText(input, descriptor, event);
+  return workitRole(descriptor, event.agentType) ? `${WORKER_ORDERS}\n${text}` : text;
+};
+
+const roleStartText = (
+  input: HookInput,
+  descriptor: HostDescriptor,
+  event: SubagentStart,
 ): string => {
   const session = input.session.id ?? null;
   const { role, isolated, git } = agentSteering(descriptor, input.cwd, {
@@ -176,13 +189,13 @@ const subagentStartText = (
   const who = `${descriptor.label} subagent ${event.agentId} (${event.agentType})`;
   const guide = role === "implementer" ? branchGuidance(input.cwd) : null;
   if (git === "plain")
-    return `Workit observed ${who} working in its own git worktree: it may edit and commit there, within its brief's scope. ${isolatedGit(input.cwd)} Plain git is expected here, and the branch name is still policy-checked: a raw \`git switch -c\`, \`git checkout -b\`, \`git branch\` or \`git worktree add -b\` onto a protected or non-compliant name is denied, so use a policy-compliant branch.${guide ? ` ${guide}` : " (e.g. feature/<slug>)"} Never record a verdict on your own work. Never push, open a PR, or merge unless the brief asks for it.`;
+    return `Workit observed ${who} working in its own git worktree: it may edit and commit there, within its brief's scope. ${isolatedGit(input.cwd)} Plain git is expected here, and the branch name is still policy-checked: a raw \`git switch -c\`, \`git checkout -b\`, \`git branch\` or \`git worktree add -b\` onto a protected or non-compliant name is denied, so use a policy-compliant branch.${guide ? ` ${guide}` : " (e.g. feature/<slug>)"}`;
   if (isolated)
-    return `${isolatedGit(input.cwd)}\n${subagentStartText({ ...input, cwd: "" }, descriptor, event)}`;
+    return `${isolatedGit(input.cwd)}\n${roleStartText({ ...input, cwd: "" }, descriptor, event)}`;
   if (git === "workit")
     // No host isolation: the lead makes the worktree, Workit's hooks confine
     // the implementer to it (worktree-confine.ts), and workit git works there.
-    return `Workit observed ${who} as an implementer: it edits and commits only in its own git worktree, the one its brief names (the lead makes it with \`workit fanout worktree create <slice>\` before spawning), never in the lead's checkout, within its brief's scope. Workit binds it to the first Workit worktree it changes: from then on an edit or a mutating git command outside that worktree is denied, and before then so is one outside every Workit worktree. Run Workit against the worktree one verb per call, never \`cd … &&\` chains or \`$VAR\` paths: \`workit git --cwd <worktree> commit -m "<message>" -- <paths>\`, \`workit check --cwd <worktree> <name>\` (verb first, so host allow rules match). The worktree is on the brief's branch once the lead made it; otherwise switch with \`workit git --cwd <worktree> branch <branch> --base <base>\` (or \`--kind <kind> --slug <slug>\`, which picks the base); branch policy hooks still deny protected or non-compliant branches, raw git included.${guide ? ` ${guide}` : " (e.g. feature/<slug>)"} Never record a verdict on your own work. Never push, open a PR, or merge unless the brief asks for it.`;
+    return `Workit observed ${who} as an implementer: it edits and commits only in its own git worktree, the one its brief names (the lead makes it with \`workit fanout worktree create <slice>\` before spawning), never in the lead's checkout, within its brief's scope. Workit binds it to the first Workit worktree it changes: from then on an edit or a mutating git command outside that worktree is denied, and before then so is one outside every Workit worktree. Its commands look like \`workit git --cwd <worktree> commit -m "<message>" -- <paths>\` and \`workit check --cwd <worktree> <name>\` (verb first, so host allow rules match). The worktree is on the brief's branch once the lead made it; otherwise switch with \`workit git --cwd <worktree> branch <branch> --base <base>\` (or \`--kind <kind> --slug <slug>\`, which picks the base); branch policy hooks still deny protected or non-compliant branches, raw git included.${guide ? ` ${guide}` : " (e.g. feature/<slug>)"}`;
   const readOnly = `Workit observed ${who} as read-only/agent-guided.`;
   if (role !== "judge" || !event.agentId) return readOnly;
   const own = subagentSession(session, event.agentId);

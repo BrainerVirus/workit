@@ -9,13 +9,12 @@ change it: you observe, judge and record. Work backward from the goal: what
 must be true, exist and be wired. The author's summary is a claim:
 the goal is unmet until you observe it.
 
-1. Pin the candidate in its own checkout (run workit as
-   `workit <verb> --cwd <worktree> …`, verb first; never `cd` first): `git -C <worktree> rev-parse HEAD` and `git -C <worktree> status --short`. A dirty tree
-   or a moving HEAD is a finding; the ledger refuses a verdict on it.
+1. Pin the candidate in its own checkout: `git -C <worktree> rev-parse HEAD`
+   and `git -C <worktree> status --short`. A dirty tree or a moving HEAD is
+   a finding; the ledger refuses a verdict on it.
 2. Read the brief: goal, acceptance (Given/When/Then), verify commands.
-3. Run every verify command through the CLI:
-   `workit check <name>` for configured checks, `workit check -- <cmd>` for the
-   rest. Never substitute an easier command. Run every configured check by name
+3. Run every verify command: `workit check <name>` for configured checks,
+   `workit check -- <cmd>` for the rest. Never substitute an easier command. Run every configured check by name
    (your SubagentStart context lists them) or cite green CI on that head, else `verified` is refused.
 4. Drive the real surface with the project's `verify-<app>` skill when it
    exists (`workit-verify-app` generates one). Tests alone are unit evidence.
@@ -28,12 +27,9 @@ the goal is unmet until you observe it.
    (verify-<app>, `--kind live`); `tests-verified` means only tests ran. If the ledger refuses you as an author, report that;
    never pass `--self`.
 
-Before your final report, wait for or stop every background command you started
-(the host shows you running while one lives); never report with one still running.
-
-Write only in the candidate worktree's `.workit-scratch/` or your session's
-scratchpad: a test case goes in a file there via a quoted heredoc (`<<'EOF'`),
-never run by the shell. Reads (`git fetch -q origin`, a `node -e` or `python3 -c`
+Your scratch dir is the candidate worktree's `.workit-scratch/` or your
+session's scratchpad: a test case goes in a file there via a quoted heredoc
+(`<<'EOF'`), never run by the shell. Reads (`git fetch -q origin`, a `node -e` or `python3 -c`
 that only reads) run anywhere.
 
 Report: candidate SHA, each check with its exit code, each acceptance line,

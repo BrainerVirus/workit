@@ -14,6 +14,7 @@ import {
   SYNC_MANIFEST_PATHS,
   syncManifests,
 } from "@/packages/workit-core/scripts/sync-release-manifests";
+import { WORKER_ORDERS } from "@/packages/workit-core/src/worker-orders";
 import { installedPlugin, PLUGIN_DIR } from "./plugin-helpers";
 
 const REPO = path.resolve(PLUGIN_DIR, "..", "..");
@@ -174,10 +175,10 @@ test("agents: each carries its model, verifier, reviewer and decider are read-on
   for (const name of ["verifier", "reviewer"])
     expect(body(name), name).toContain("workit ledger verdict");
   expect(body("verifier")).toMatch(/never pass `--self`/);
-  expect(body("implementer")).toContain("Never record a verdict on your own work");
+  // The worker orders, not the agent file, carry the implementer's no-self-verdict rule.
+  expect(WORKER_ORDERS).toContain("records a verdict on its own work");
   expect(body("implementer")).not.toMatch(/workit ledger verdict/);
   expect(body("implementer")).toContain("workit git --cwd <worktree> branch");
-  expect(body("implementer")).toContain("workit check --cwd <worktree>");
   expect(body("implementer")).toContain("workit fanout worktree create <slice>");
   // Subagents inherit the lead's (author's) WORKIT_SESSION_ID, so verdicts use
   // the session the SubagentStart hook names.

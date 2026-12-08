@@ -3,10 +3,10 @@
   "hook.session-start.claude-code": 4695,
   "hook.session-start.codex": 5149,
   "hook.session-start.cursor": 4681,
-  "hook.subagent-start.implementer": 1268,
-  "hook.subagent-start.implementer-isolated": 1319,
-  "hook.subagent-start.verifier": 826,
-  "hook.subagent-start.reviewer": 776,
+  "hook.subagent-start.implementer": 1965,
+  "hook.subagent-start.implementer-isolated": 2081,
+  "hook.subagent-start.verifier": 1691,
+  "hook.subagent-start.reviewer": 1641,
   "cli.help": 8629,
   "cli.handoff.lines": 6,
   "cli.check.lines": 64,
@@ -33,7 +33,7 @@
   "skill.workit-verify-app": 5563,
   "agent.babysitter": 1437,
   "agent.decider": 1482,
-  "agent.implementer": 3848,
-  "agent.reviewer": 2190,
-  "agent.verifier": 2849
+  "agent.implementer": 2879,
+  "agent.reviewer": 1997,
+  "agent.verifier": 2589
 }

@@ -8,6 +8,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
+import { WORKER_ORDERS } from "@/packages/workit-core/src/worker-orders";
 import { fixture, tempRoot } from "@/test/workit-core/hooks/hook-fixtures";
 
 const repoRoot = path.resolve(import.meta.dir, "../..");
@@ -53,18 +54,21 @@ const implementerStart = (cwd: string): string =>
 test("Given an implementer in a Workit worktree and one in a Claude Code host-isolated worktree, Then the hook, the implementer agent and every workit-implement copy state the same git rule per kind", () => {
   const root = repo();
   const workitTree = implementerStart(root);
-  expect(workitTree).toContain('`workit git --cwd <worktree> commit -m "<message>" -- <paths>`');
+  expect(workitTree).toStartWith(WORKER_ORDERS);
+  expect(workitTree).toContain("`workit git --cwd <worktree> commit -m <msg> -- <paths in SCOPE>`");
   expect(workitTree).not.toContain("Run git as plain");
   const isolated = path.join(root, ".claude", "worktrees", "agent-agent-1");
   spawnSync("git", ["worktree", "add", "-q", "--detach", isolated], { cwd: root });
   const hostIsolated = implementerStart(isolated);
   expect(hostIsolated).toContain("Run git as plain");
   expect(hostIsolated).toContain("never `workit git …`");
+  // The orders come first; the plain-git text after them overrides their `workit git`.
+  expect(hostIsolated.indexOf(WORKER_ORDERS)).toBe(0);
 
-  // The agent names both kinds and quotes the hook's isolated-worktree text.
+  // The agent defers to the orders for a Workit worktree and quotes the hook's isolated-worktree text.
   const agent = read("packages/workit-claude-code/agents/implementer.md");
-  expect(agent).toContain("In a Workit worktree (the default)");
-  expect(agent).toContain("`workit git --cwd <worktree> commit");
+  expect(agent).toContain("Your brief opens with the worker orders");
+  expect(agent).toContain("`workit git --cwd <worktree> branch");
   expect(agent).toContain("Claude Code host-isolated worktree (`.claude/worktrees/agent-<id>`");
   expect(agent).toContain('says "Run git as plain"');
   expect(agent).toContain("never `workit git …`");

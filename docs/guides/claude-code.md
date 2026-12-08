@@ -69,7 +69,7 @@ forces one runtime; `WORKIT_SHIM_TRACE=1 workit …` prints which entry ran.
 | `Stop` | Continues the main agent once when the ledger or git proves a delivery obligation unmet ([stop control](hosts.md)) |
 | `SessionEnd` | When the session really ends (not `clear` or `resume`), stops the processes and automation browsers it started, detached so Claude Code is not delayed; `SessionStart` also stops leftovers whose session is gone, at most once every 10 minutes ([processes](processes.md)) |
 | `SubagentStop` | Scans the finished subagent for a usage-limit stop and removes its tool-call budget file |
-| `SubagentStart` | Tells the `implementer` it works only in the worktree its lead made with `workit fanout worktree create`, through `workit <verb> --cwd <worktree> …`; tells other subagents they are read-only |
+| `SubagentStart` | Opens with the worker orders every Workit worker shares (the same block that opens `workit fanout brief`) for the `implementer`, `verifier` and `reviewer`; tells the `implementer` it works only in the worktree its lead made with `workit fanout worktree create`, through `workit <verb> --cwd <worktree> …`; tells other subagents they are read-only |
 
 Under auto mode, which refuses a call whose input a hook changed, Workit
 rewrites nothing: `cd <dir> && workit …`, a heavy command, a raw dev server

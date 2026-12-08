@@ -7,6 +7,7 @@ import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import { appendObserved } from "@/packages/workit-core/src/ledger";
 import { sessionClaimRefusal } from "@/packages/workit-core/src/host-session";
+import { WORKER_ORDERS } from "@/packages/workit-core/src/worker-orders";
 import {
   claudeCodeAdapter,
   codexAdapter,
@@ -143,6 +144,20 @@ test("Given SubagentStart fired again for an id already issued, When the judge s
   expect(replay).not.toContain("workit ledger verdict");
   expect(replay).toContain("unbound_session");
   expect(replay).toContain("spawn a fresh verifier");
+});
+
+test("Given a Workit implementer, verifier or reviewer on Claude Code or Codex, When SubagentStart fires, Then its context opens with the worker orders; an unrelated agent gets none", () => {
+  const root = repo();
+  for (const [start, prefix] of [
+    [claude, "workit:"],
+    [codex, "workit-"],
+  ] as const) {
+    for (const role of ["implementer", "verifier", "reviewer"])
+      expect(start(root, `${prefix}${role}`, `agent-${prefix}${role}`), role).toStartWith(
+        `${WORKER_ORDERS}\n`,
+      );
+    expect(start(root, "Explore", "agent-explore")).not.toContain(WORKER_ORDERS);
+  }
 });
 
 test("Given an implementer or an unrelated agent, When it starts, Then no verdict line is injected", () => {

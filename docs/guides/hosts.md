@@ -353,7 +353,9 @@ session start and after compaction. It also registers the
 `workit-implementer`, `workit-verifier`, `workit-reviewer`, `workit-decider`
 and `workit-babysitter` agents, each on its `models.roles` model for the
 project (none: the parent's), with edits denied for the judges and the
-decider; a model a spawn names still wins. Its shell hook denies direct, unquoted
+decider; a model a spawn names still wins. Every child session's system
+context opens its `<workit-standing>` part with the worker orders that also
+open `workit fanout brief`. Its shell hook denies direct, unquoted
 literal branch-creation commands that break the workspace naming policy and
 the raw git/forge gate bypasses above.
 
@@ -451,7 +453,8 @@ The hooks give Codex the session contract (`SessionStart`, also after
 compaction), the task context on each prompt when it changed since the last
 injection plus the skill nudge (`UserPromptSubmit`), the before-write gate on
 `apply_patch` and branch/raw-git steering (`PreToolUse`), raw-commit recording
-(`PostToolUse`), and subagent guidance (`SubagentStart`). A custom agent named
+(`PostToolUse`), and subagent guidance (`SubagentStart`, which opens with the
+worker orders that also open `workit fanout brief`). A custom agent named
 `workit-verifier` or `workit-reviewer` is told its own Workit session id for
 `workit ledger verdict --session`; one named `workit-implementer` is told to
 work only in its own worktree (`workit fanout worktree create <slice>`) on a
@@ -508,7 +511,8 @@ extension uses Pi's native session identity, exposes the seven families plus
 read-only `workit_context`, and bundles a coordinator that launches fresh
 reviewer/investigator processes and scoped implementers. Pi project trust
 still gates mutations; shell writes are agent-guided (an extension is not an
-OS sandbox).
+OS sandbox). Pi and Cursor workers read the worker orders only at the top of their
+`workit fanout brief`: neither host can add them to a subagent's context.
 
 `workit doctor` checks the extension (`pi_extension`) when Pi is installed. It
 reads the `packages` in `~/.pi/agent/settings.json` and `.pi/settings.json`

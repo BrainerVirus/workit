@@ -5,8 +5,12 @@ import { afterEach, expect, test } from "bun:test";
 import { observeBudget } from "@/packages/workit-opencode/src/v2/budget";
 import { injectAgentContext, type SystemPart } from "@/packages/workit-opencode/src/v2/injection";
 import { LEAD, cleanup, standingRepo } from "../workit-core/hooks/standing-fixture";
+import { WORKER_ORDERS } from "@/packages/workit-core/src/worker-orders";
 
 afterEach(cleanup);
+
+// A child's standing part always opens with the worker orders.
+const ordersOnly = `<workit-standing>${WORKER_ORDERS}</workit-standing>`;
 
 const standingPart = (root: string, child: string) => {
   const system: SystemPart[] = [];
@@ -35,7 +39,7 @@ test("Given a child spawned with a 3-call budget, When it makes its 3rd call, Th
   const read = { tool: "read", sessionID: "child-b", input: {} };
   observeBudget(root, read, children);
   observeBudget(root, read, children);
-  expect(standingPart(root, "child-b")).toBeNull();
+  expect(standingPart(root, "child-b")).toBe(ordersOnly);
   observeBudget(root, read, children);
   const line = standingPart(root, "child-b");
   expect(line).toContain(
@@ -50,5 +54,5 @@ test("Given a child spawned without a budget, When it calls tools, Then no budge
   observeBudget(root, { tool: "subagent", sessionID: LEAD, input: { prompt: "do x" } }, new Map());
   for (let i = 0; i < 4; i++)
     observeBudget(root, { tool: "read", sessionID: "child-c", input: {} }, children);
-  expect(standingPart(root, "child-c")).toBeNull();
+  expect(standingPart(root, "child-c")).toBe(ordersOnly);
 });

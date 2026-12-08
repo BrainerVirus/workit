@@ -16,6 +16,7 @@ import { checkFlags, firstWord } from "@/packages/workit-cli/src/help";
 import { main, parseGlobals } from "@/packages/workit-cli/src/main";
 import { findSubcommand, findVerb } from "@/packages/workit-cli/src/verbs/registry";
 import { briefHost, renderBrief } from "@/packages/workit-core/src/fanout-brief";
+import { WORKER_ORDERS } from "@/packages/workit-core/src/worker-orders";
 import { selectFanout } from "@/packages/workit-core/src/fanout";
 import { readLedger } from "@/packages/workit-core/src/ledger";
 import { stackFileName } from "@/packages/workit-core/src/stack";
@@ -233,6 +234,10 @@ test("fanout brief: given a planned slice, two standing orders and no worktree y
   });
   expect(data.text).toBe(
     [
+      WORKER_ORDERS,
+      "STANDING:",
+      "  - no new dependencies",
+      "  - ask nothing; record rulings",
       "MODE: new",
       "WORKER: a",
       "GOAL: GET /a answers 200",
@@ -253,19 +258,12 @@ test("fanout brief: given a planned slice, two standing orders and no worktree y
       "  each ACCEPTANCE line met / not met, rulings you made (`workit ledger ruling`),",
       "  anything out of scope as a follow-up, not a diff. Report heads when pushed; CI is waited on once, at the end.",
       "  A PR body goes through `--body-file -` (stdin), never a shared scratch path.",
-      "STANDING:",
-      "  - no new dependencies",
-      "  - ask nothing; record rulings",
       `WORKTREE: ${managedWt("a")}  (not made yet: the lead runs \`workit fanout worktree create a\` before spawning, then renders this brief again)`,
       "  export WORKIT_SESSION_ID=lead-1-w-a",
       "RULES:",
       "  1. First command: `workit git branch feature/a --base main` (your worktree may start on another name).",
-      '  2. Decide ambiguities yourself: `workit ledger ruling "<what>" --why "<why>" --cost-if-wrong "<cost>"`; stop only for an irreversible, security-sensitive or out-of-worktree action.',
-      "  3. Commit with `workit git commit -m <msg> -- <paths in SCOPE>`; push only if this brief says so.",
-      "  4. Never record a verdict on your own work.",
-      "  5. Run tests, lint, typecheck and builds only through `workit check`: a named check (`workit check <name>`), or an ad-hoc light command (a formatter, one linter, one test file) as `workit check --name <n> -- <cmd>`, which takes no lease. `--heavy` is only for full suites, packaging, builds and knip: one machine-wide lease queues every agent, so never a hand-made flock; `workit lock status` shows who holds it.",
-      "  6. A failed review gets one fix round and one recheck. Still failing: stop and report the open finding, never a third round (the lead spawns a decider). A product choice is the user's: report it, do not decide it.",
-      "  7. Before your final report, wait for or stop every background command you started; never report with one still running.",
+      "  2. A check is a configured one (`workit check <name>`) or an ad-hoc light command (a formatter, one linter, one test file) as `workit check --name <n> -- <cmd>`, which takes no lease. `--heavy` is only for full suites, packaging, builds and knip: one machine-wide lease queues every agent, so never a hand-made flock; `workit lock status` shows who holds it.",
+      "  3. A failed review gets one fix round and one recheck. Still failing: stop and report the open finding, never a third round (the lead spawns a decider). A product choice is the user's: report it, do not decide it.",
       "",
     ].join("\n"),
   );
@@ -302,11 +300,10 @@ test("fanout brief: given the slice's worktree made by fanout worktree create an
   expect(data.text).toContain(
     `WORKTREE: ${wt}  (made by \`workit fanout worktree create a\`; yours alone)`,
   );
+  expect(data.text).toContain("  1. WORKTREE is already on feature/a at its head.");
+  expect(data.text).toStartWith(WORKER_ORDERS.replaceAll("<worktree>", wt));
   expect(data.text).toContain(
-    `  1. Work only in WORKTREE, already on feature/a at its head: edit files under it and run each git and check command against it, one verb per call (\`workit git --cwd ${wt} commit …\`, \`workit check --cwd ${wt} <name>\`)`,
-  );
-  expect(data.text).toContain(
-    `  3. Commit with \`workit git --cwd ${wt} commit -m <msg> -- <paths in SCOPE>\``,
+    `  - An implementer commits with \`workit git --cwd ${wt} commit -m <msg> -- <paths in SCOPE>\``,
   );
   expect(data.text).toContain("  - none recorded beyond this brief");
 });
@@ -318,12 +315,12 @@ test("fanout brief: given a worktree fanout worktree create just made, with no c
   expect(created.code, created.stderr + created.stdout).toBe(0);
   const data = await brief(cwd, "a");
   expect(data.mode).toBe("new");
-  expect(data.text).toStartWith("MODE: new\n");
+  expect(data.text).toContain("\nMODE: new\n");
   expect(data.text).toContain(
     `SCRATCH: ${managedScratch("a")}  (yours alone, outside the repo; temp files go here, never a shared path)`,
   );
   expect(data.text).not.toContain("  resume:");
-  expect(data.text).toContain("already on feature/a: edit files under it");
+  expect(data.text).toContain("  1. WORKTREE is already on feature/a. An implementer's change");
   expect(data.text).not.toContain("INSTALL:");
 });
 
@@ -717,11 +714,11 @@ test("fanout brief: given a Claude Code lead, when a new brief is rendered, then
   expect(data.text).not.toContain("context names");
   expect(data.text).toContain("  1. First command: `workit git branch feature/a --base main`");
   expect(data.text).toContain(
-    '  3. Commit with `workit git commit -m <msg> --trailer "Co-Authored-By: Claude Haiku <noreply@anthropic.com>" -- <paths in SCOPE>`',
+    '  2. Add `--trailer "Co-Authored-By: Claude Haiku <noreply@anthropic.com>"` to each commit: Co-Authored-By rides in the same commit, never an amend.',
   );
   expect(data.text).not.toContain("plain `git commit");
   expect(data.text).not.toContain("git switch -c");
-  expect(data.text).toContain("  2. Decide ambiguities yourself: `workit ledger ruling");
+  expect(data.text.startsWith(`${WORKER_ORDERS}\nSTANDING:`)).toBe(true);
 });
 
 test("fanout brief: given a Claude Code lead, when the resume and race-attempt variants are rendered, then both keep workit git and export nothing", async () => {
@@ -730,7 +727,7 @@ test("fanout brief: given a Claude Code lead, when the resume and race-attempt v
   const resume = await briefOn(cwd, "claude_code", "a");
   expect(resume.text).toContain("MODE: resume");
   expect(resume.text).toContain("  1. First command: `git switch feature/a`");
-  expect(resume.text).toContain('`workit git commit -m <msg> --trailer "Co-Authored-By: Claude');
+  expect(resume.text).toContain('Add `--trailer "Co-Authored-By: Claude');
   expect(resume.text).not.toContain("export WORKIT_SESSION_ID");
   const attempt = await briefOn(cwd, "claude_code", "a", "--attempt", "2");
   expect(attempt.session).toBeNull();
@@ -750,7 +747,7 @@ test.each([["opencode"], ["pi"], ["codex_cli"], ["codex_desktop"]])(
       "  Session: your host already sets WORKIT_SESSION_ID in your shell; export nothing and never hand-mint one.",
     );
     expect(data.text).toContain("`workit git branch feature/a --base main`");
-    expect(data.text).toContain("`workit git commit -m <msg>");
+    expect(data.text).toContain("`workit git --cwd <worktree> commit -m <msg>");
     const retry = await briefOn(cwd, host, "a", "--attempt", "1");
     expect(retry.text).not.toContain("export WORKIT_SESSION_ID");
     expect(retry.text).toContain("`workit git branch feature/a-try1 --base main`");
@@ -765,7 +762,7 @@ test.each([["cursor"], ["cli"], [null]])(
     expect(data.session).toBe("lead-1-w-a");
     expect(data.text).toContain("  export WORKIT_SESSION_ID=lead-1-w-a");
     expect(data.text).toContain("`workit git branch feature/a --base main`");
-    expect(data.text).toContain("`workit git commit -m <msg>");
+    expect(data.text).toContain("`workit git --cwd <worktree> commit -m <msg>");
     const attempt = await briefOn(cwd, host, "a", "--attempt", "2");
     expect(attempt.session).toBe("lead-1-w-a+try2");
     expect(attempt.text).toContain("  export WORKIT_SESSION_ID=lead-1-w-a+try2");
@@ -773,16 +770,16 @@ test.each([["cursor"], ["cli"], [null]])(
     const resume = await briefOn(cwd, host, "a");
     expect(resume.text).toContain("  export WORKIT_SESSION_ID=lead-1-w-a");
     expect(resume.text).toContain("  1. First command: `git switch feature/a`");
-    expect(resume.text).toContain("`workit git commit -m <msg>");
+    expect(resume.text).toContain("`workit git --cwd <worktree> commit -m <msg>");
   },
 );
 
 test.each([["claude_code"], ["codex_cli"], ["opencode"], ["pi"], ["cursor"], [null]])(
-  "fanout brief: given a %s lead, when the new and resume briefs are rendered, then RULES tell the worker to stop its background commands before reporting",
+  "fanout brief: given a %s lead, when the new and resume briefs are rendered, then the worker orders tell the worker to stop its background commands before reporting",
   async (host) => {
     const cwd = await planned();
     const line =
-      "  7. Before your final report, wait for or stop every background command you started; never report with one still running.";
+      "  - Before you end with the REPORT, wait for or stop every background command you started.";
     expect((await briefOn(cwd, host, "a")).text).toContain(line);
     git(cwd, "branch", "feature/a");
     expect((await briefOn(cwd, host, "a")).text).toContain(line);
@@ -865,9 +862,7 @@ test("fanout brief: given a Claude Code lead rendering for host codex (--host co
     expect(result.data.model).toBe("gpt-5-codex");
     expect(result.data.text).toContain("  model: gpt-5-codex  (models.roles in workspace app)");
     expect(result.data.coAuthor).toBeNull();
-    expect(result.data.text).toContain(
-      "  3. Commit with `workit git commit -m <msg> -- <paths in SCOPE>`",
-    );
+    expect(result.data.text).not.toContain("--trailer");
     expect(result.data.text).toContain("your host already sets WORKIT_SESSION_ID");
     expect(result.data.text).not.toContain("Claude");
   } finally {
@@ -879,27 +874,25 @@ test.each([
   ["claude_code", "Co-Authored-By: Claude Haiku <noreply@anthropic.com>"],
   ["cursor", "Co-Authored-By: Cursor Agent <cursoragent@cursor.com>"],
 ])(
-  "fanout brief: given a %s lead, when rendered, then RULE 3 carries the host's concrete Co-Authored-By trailer, not a placeholder",
+  "fanout brief: given a %s lead, when rendered, then RULE 2 carries the host's concrete Co-Authored-By trailer, not a placeholder",
   async (host, trailer) => {
     const cwd = await planned();
     const data = await briefOn(cwd, host, "a");
-    expect(data.text).toContain(`--trailer "${trailer}" -- <paths in SCOPE>`);
+    expect(data.text).toContain(`  2. Add \`--trailer "${trailer}"\` to each commit`);
     expect(data.text).not.toContain("<host attribution>");
   },
 );
 
 test.each([["pi"], ["cli"], ["codex"], ["opencode"]])(
-  "fanout brief: given a %s lead (no attribution convention), when rendered, then RULE 3 adds no trailer",
+  "fanout brief: given a %s lead (no attribution convention), when rendered, then RULES add no trailer",
   async (host) => {
     const cwd = await planned();
     const data = await briefOn(cwd, host, "a");
-    expect(data.text).toContain(
-      "  3. Commit with `workit git commit -m <msg> -- <paths in SCOPE>`;",
-    );
+    expect(data.text).not.toContain("--trailer");
   },
 );
 
-test("fanout brief: given a made worktree, when rendered for Claude Code and for Codex, then Claude Code's RULE 3 names workit git --cwd for the Workit worktree and plain git only for a host-isolated one; Codex's names only workit git", async () => {
+test("fanout brief: given a made worktree, when rendered for Claude Code and for Codex, then Claude Code's RULES name workit git --cwd for the Workit worktree and plain git only for a host-isolated one; Codex's names only workit git", async () => {
   const { root, cwd } = repo();
   await plan(cwd, root, "usage", [slice("a", ["a.ts"])]);
   const created = await run(cwd, ["fanout", "worktree", "create", "a", "--json"]);
@@ -907,7 +900,7 @@ test("fanout brief: given a made worktree, when rendered for Claude Code and for
   const wt = managedWt("a");
   const claude = await briefOn(cwd, "claude_code", "a");
   expect(claude.text).toContain(
-    `  3. Commit with \`workit git --cwd ${wt} commit -m <msg> --trailer`,
+    `  - An implementer commits with \`workit git --cwd ${wt} commit -m <msg> -- <paths in SCOPE>\``,
   );
   expect(claude.text).toContain(
     "Only a Claude Code host-isolated worktree (`.claude/worktrees/agent-<id>`) takes plain git instead, as its SubagentStart text says: that isolation refuses a git wrapper.",
