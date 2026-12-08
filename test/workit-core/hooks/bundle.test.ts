@@ -231,7 +231,11 @@ const HOOK_ENTRIES = [
 // unblock (InlineCall `first`, sub-verb before --cwd, no cd chain) takes core run from 615,194 B to
 // 615,677 B (+483 B; Claude Code 609,085 B, Codex 593,651 B, Cursor 593,102 B). The ceiling is
 // core run plus 2 KiB.
-const BUDGET = 617_725;
+// confine-cut (#1048, 2026-12-08, Bun 1.4.4): confinement keeps only its incident-backed denies, so
+// the judge git allowlist (#864), the Windows read allowlists (#880), the loader placeholders and the
+// unknown-target retries leave the bundle. Core run 617,621 B -> 587,403 B (-30,218 B; Claude Code
+// 580,809 B, Codex 565,253 B, Cursor 564,704 B). The ceiling ratchets down to core run plus 2 KiB.
+const BUDGET = 589_500;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");
