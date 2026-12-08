@@ -5,7 +5,7 @@
   "hook.session-start.cursor": 4681,
   "hook.subagent-start.implementer": 1965,
   "hook.subagent-start.implementer-isolated": 2081,
-  "hook.subagent-start.verifier": 1691,
+  "hook.subagent-start.verifier": 1785,
   "hook.subagent-start.reviewer": 1641,
   "cli.help": 8639,
   "cli.handoff.lines": 6,
@@ -30,10 +30,10 @@
   "skill.workit-shape": 9312,
   "skill.workit-ship": 13811,
   "skill.workit-test-audit": 2629,
-  "skill.workit-verify-app": 5563,
+  "skill.workit-verify-app": 5692,
   "agent.babysitter": 1437,
   "agent.decider": 1482,
   "agent.implementer": 2879,
   "agent.reviewer": 1997,
-  "agent.verifier": 2589
+  "agent.verifier": 2827
 }

@@ -145,7 +145,7 @@ The ledger is a repo-wide, append-only record shared by all worktrees.
 ```bash
 workit ledger decision "Use SQLite for the cache" --why "single-process, no server"
 workit ledger ruling "Skip Windows for now" --why "no users" --cost-if-wrong "port later"
-workit ledger verdict verified --how "workit check test; drove the CLI" --kind live
+workit ledger verdict verified --how "workit check test; drove the CLI" --kind live --capture .workit-scratch/run.log
 workit ledger verdict              # current and accepted verdicts for this branch
 workit ledger check [--pr <n>]     # verified, self-reviewed or unreviewed?
 workit ledger decision "Keep the flag off" --by decider --why "reversible" --view "A: on" --view "B: off"  # a tie-breaker agent's call: never the user's answer, never a verdict
@@ -156,6 +156,23 @@ workit ledger verify-integrity     # rows the CLI did not write, or that changed
 Verdict results: `verified`, `tests-verified`, `type-check-only` (passing) and
 `blocked`, `failed`. Kinds: `unit`, `live`, `perf`, `review`.
 `type-check-only` never proves a behavior change and never satisfies a merge.
+
+**A live verdict carries its proof.** An independent `verified --kind live`
+names what was observed: `--capture <file>` (repeatable) stores a log,
+screenshot or HTTP transcript with the verdict, under
+`<store>/blobs/captures/<sha256><ext>` (a text capture is redacted like a check
+log; at most 5 MB per file), and the row lists each as
+`captures: [{digest, ref, name, bytes}]` keyed to its head. Or `--evidence
+<evidence id>` cites a passing `workit check` run on that head: the evidence id
+the check printed (`evidence <id> on task …`), recorded as the ledger check row
+it observed, or that row's id. With neither,
+the verdict is refused `capture_missing`. A relative `--capture` path is read
+from the `--cwd` checkout. `tests-verified`, `--kind unit` and `review`, and
+`failed` or `blocked`, need only the check evidence below. `workit gc` prunes
+captures with the check logs (newest 200, 30 days, 256 MB); the row keeps each
+digest. Every verified verdict also names, per configured check, the run it
+relied on: `checkEvidence: [{name, status, via, rowId, logDigest}]` (`rowId`
+and `logDigest` for a local run, none when green CI covered it).
 
 **What a judged task needs** (`workit policy assess --judge risk=… behavior=…
 product-choice=… plan=…`, or the flat `workit_policy` tool fields):
@@ -794,7 +811,9 @@ changes. Some of that state reaches beyond the branch:
   that task from the worker id whatever branch is checked out, so `--task` is
   optional. The rest of the request still goes in `--payload`
   (`{"reason": "…"}` or `{"report": …}`). If the command fails, the error
-  names the exact `--task <id>` command to retry with.
+  names the exact `--task <id>` command to retry with. An independent
+  verifier needs no worker report: the merge gate reads its verdict, and a
+  worker report is only possible while its task is open.
 - **Findings.** `workit finding list [--branch <b>] [--status open|resolved]`
   lists the task's findings with their ids. They are task records, not ledger
   rows, so `workit ledger list --type finding` prints a note pointing there,

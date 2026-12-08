@@ -188,12 +188,17 @@ test("Given the verdict line a Claude Code verifier received, When it runs it as
   const line = lineIn(claude(root, "workit:verifier"));
   expect(line).not.toBeNull();
   let stdout = "";
-  const code = await main([...argvOf(line ?? ""), "--how", "ran the suite", "--json"], {
-    cwd: root,
-    env: { ...process.env, WORKIT_HOST: "claude_code", WORKIT_SESSION_ID: "claude-session-1" },
-    stdout: (text) => void (stdout += text),
-    stderr: () => {},
-  });
+  const capture = path.join(tempRoot("workit-verdict-capture-"), "run.log");
+  writeFileSync(capture, "observed\n");
+  const code = await main(
+    [...argvOf(line ?? ""), "--how", "ran the suite", "--capture", capture, "--json"],
+    {
+      cwd: root,
+      env: { ...process.env, WORKIT_HOST: "claude_code", WORKIT_SESSION_ID: "claude-session-1" },
+      stdout: (text) => void (stdout += text),
+      stderr: () => {},
+    },
+  );
   expect(code, stdout).toBe(0);
   expect(JSON.parse(stdout).data).toMatchObject({
     branch: "feature/x",

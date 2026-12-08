@@ -720,7 +720,12 @@ const packagingRepo = (): string => {
   git(root, "commit", "-qm", "behavior change");
   return root;
 };
-const checkRow = (root: string, name: string, result: "passed" | "failed") =>
+const checkRow = (
+  root: string,
+  name: string,
+  result: "passed" | "failed",
+  extra: Record<string, unknown> = {},
+) =>
   appendObserved(root, {
     type: "check",
     actor: { host: "cli", session: "s-author", agentId: null },
@@ -728,6 +733,7 @@ const checkRow = (root: string, name: string, result: "passed" | "failed") =>
     head: git(root, "rev-parse", "HEAD"),
     name,
     result,
+    ...extra,
   });
 const verified = (root: string) =>
   run(root, ["ledger", "verdict", "verified", "--how", "x", "--json"]);
@@ -766,15 +772,27 @@ test("G packaging never run, T a `failed` verdict still records", async () => {
   expect(result.code).toBe(0);
 });
 
-test("G every configured check fresh on the head, T `verified` records without a check warning", async () => {
+const rowId = (recorded: ReturnType<typeof checkRow>): string => {
+  if (!recorded.ok) throw new Error(recorded.error);
+  return String(recorded.value.id);
+};
+
+test("G every configured check fresh on the head, T `verified` records without a check warning and names each run it relied on", async () => {
   const root = packagingRepo();
-  checkRow(root, "test", "passed");
-  checkRow(root, "packaging", "passed");
+  checkRow(root, "test", "failed", { logDigest: "sha256:old" });
+  const tests = rowId(checkRow(root, "test", "passed", { logDigest: "sha256:aa" }));
+  const packaging = rowId(checkRow(root, "packaging", "passed", { logDigest: "sha256:bb" }));
   const result = await verified(root);
   expect(result.code).toBe(0);
   expect(result.stderr).not.toContain("configured check");
   expect(result.json().data.checkEvidence).toEqual([
-    { name: "test", status: "fresh", via: "local" },
-    { name: "packaging", status: "fresh", via: "local" },
+    { name: "test", status: "fresh", via: "local", rowId: tests, logDigest: "sha256:aa" },
+    {
+      name: "packaging",
+      status: "fresh",
+      via: "local",
+      rowId: packaging,
+      logDigest: "sha256:bb",
+    },
   ]);
 });

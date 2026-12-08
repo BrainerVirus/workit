@@ -201,7 +201,10 @@ const roleStartText = (
   const own = subagentSession(session, event.agentId);
   const cwd = input.cwd || process.cwd();
   const judge = event.agentType.endsWith("reviewer") ? "reviewer" : "verifier";
-  const pick = judge === "verifier" ? ", --kind live when you drove the real surface" : "";
+  const pick =
+    judge === "verifier"
+      ? ", --kind live when you drove the real surface, with --capture <file> per log or screenshot (or --evidence <evidence id of a passing check>)"
+      : "";
   const branch = judgeBranch(cwd);
   // The hook's checkout, named on the verdict line (a judge's shell may sit elsewhere).
   const at = currentBranch(cwd) === null ? null : (worktreeTop(cwd) ?? null);

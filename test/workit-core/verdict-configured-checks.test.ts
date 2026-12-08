@@ -93,16 +93,22 @@ const verify = async (text: string, root: string) => {
     .slice(1);
   let stdout = "";
   let stderr = "";
-  const code = await main([...argv, "--how", "ran it", "--json"], {
-    cwd: root,
-    env: {
-      ...process.env,
-      WORKIT_HOST: "claude_code",
-      WORKIT_SESSION_ID: "claude-session-1",
+  const dir = tempRoot("workit-verdict-capture-");
+  roots.push(dir);
+  writeFileSync(path.join(dir, "run.log"), "observed\n");
+  const code = await main(
+    [...argv, "--how", "ran it", "--capture", path.join(dir, "run.log"), "--json"],
+    {
+      cwd: root,
+      env: {
+        ...process.env,
+        WORKIT_HOST: "claude_code",
+        WORKIT_SESSION_ID: "claude-session-1",
+      },
+      stdout: (out) => void (stdout += out),
+      stderr: (out) => void (stderr += out),
     },
-    stdout: (out) => void (stdout += out),
-    stderr: (out) => void (stderr += out),
-  });
+  );
   return { code, stderr, json: JSON.parse(stdout) };
 };
 
@@ -132,8 +138,8 @@ test("Given fresh passing runs of test and lint at the head, When the verifier r
   expect(result.code).toBe(0);
   expect(result.stderr).not.toContain("missing");
   expect(result.json.data.checkEvidence).toEqual([
-    { name: "test", status: "fresh", via: "local" },
-    { name: "lint", status: "fresh", via: "local" },
+    { name: "test", status: "fresh", via: "local", rowId: expect.any(String), logDigest: null },
+    { name: "lint", status: "fresh", via: "local", rowId: expect.any(String), logDigest: null },
   ]);
 });
 
@@ -161,7 +167,7 @@ test("Given green CI at the head but no local lint run, When the verifier record
   expect(result.code).toBe(0);
   expect(asked).toEqual([git(root, "rev-parse", "HEAD")]);
   expect(result.json.data.checkEvidence).toEqual([
-    { name: "test", status: "fresh", via: "local" },
+    { name: "test", status: "fresh", via: "local", rowId: expect.any(String), logDigest: null },
     { name: "lint", status: "fresh", via: "ci" },
   ]);
 });

@@ -28,8 +28,11 @@ the goal is unmet until you observe it.
    `WORKIT_SESSION_ID`, which authored the work) and pick its `--kind <live|unit>`:
    `workit ledger verdict verified|tests-verified|type-check-only|failed|blocked --cwd <candidate worktree> --kind <live|unit> --branch <b> --session <id> --token=<token> --how "<what you ran and saw>"`.
    `verified` means the change was seen working on its real surface
-   (verify-<app>, `--kind live`); `tests-verified` means only tests ran. If the ledger refuses you as an author, report that;
-   never pass `--self`.
+   (verify-<app>, `--kind live`); `tests-verified` means only tests ran.
+   A live `verified` carries proof: `--kind live --capture <file>` per log,
+   screenshot or HTTP transcript (at most 5 MB each), or `--evidence <evidence id>`
+   that a passing `workit check` printed on the head; else `capture_missing`.
+   If the ledger refuses you as an author, report that; never pass `--self`.
 
 Your scratch dir is the candidate worktree's `.workit-scratch/` or your
 session's scratchpad: a test case goes in a file there via a quoted heredoc

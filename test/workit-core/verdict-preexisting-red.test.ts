@@ -116,8 +116,15 @@ test("Given lint red on the merge base and on the head with a recorded run on bo
   const row = JSON.parse(recorded.stdout).data;
   expect(row.result).toBe("tests-verified");
   expect(row.checkEvidence).toEqual([
-    { name: "test", status: "fresh", via: "local" },
-    { name: "lint", status: "pre-existing", via: "local", base },
+    { name: "test", status: "fresh", via: "local", rowId: expect.any(String), logDigest: null },
+    {
+      name: "lint",
+      status: "pre-existing",
+      via: "local",
+      base,
+      rowId: expect.any(String),
+      logDigest: null,
+    },
   ]);
   const text = await testsVerified(root, false);
   expect(text.code).toBe(0);
