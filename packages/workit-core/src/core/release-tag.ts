@@ -992,8 +992,8 @@ export function findDraftRelease(resolved: ResolvedForge, tag: string): ForgeRes
     "releases",
   );
   if (!listed.ok) return listed;
-  const named = (Array.isArray(listed.data) ? listed.data : []).filter(
-    (entry) => entry.tag_name === tag && typeof entry.id === "number",
+  const named = (Array.isArray(listed.data) ? listed.data : []).flatMap(({ id, ...entry }) =>
+    entry.tag_name === tag && typeof id === "number" ? [{ ...entry, id }] : [],
   );
   const published = named.find((entry) => entry.draft !== true);
   if (published)
@@ -1014,7 +1014,7 @@ export function findDraftRelease(resolved: ResolvedForge, tag: string): ForgeRes
       `ambiguous_draft: ${named.length} draft releases name ${tag} (ids ${named.map((entry) => entry.id).join(", ")}); which one was tested is unknown`,
       `delete the drafts that were not tested on the forge, then rerun: workit release publish --draft ${tag}`,
     );
-  return success({ id: named[0].id as number, url: named[0].html_url ?? null });
+  return success({ id: named[0].id, url: named[0].html_url ?? null });
 }
 
 /** Publish a draft release (`draft: false`); Latest only when `latest`. Returns its published URL. */
