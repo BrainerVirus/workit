@@ -23,11 +23,8 @@
 // tags `<namespace><version>` on the workspace's release commit, pushes it
 // through `workit git push --release` and publishes its forge release from the
 // package's changelog, not Latest unless --latest.
-import { createHash } from "node:crypto";
-import { writeFileSync } from "node:fs";
 import { progressFor } from "../progress";
-import { languageName, withLanguageLine } from "@workit-dev/core/src/core/release-notes";
-import { workspaceReleaseNotesLocale } from "@workit-dev/core/src/core/workspaces";
+import { languageName } from "@workit-dev/core/src/core/release-notes";
 import { requireGrant } from "@workit-dev/core/src/autonomy";
 import { pushTarget } from "@workit-dev/core/src/core/remotes";
 import { verifyReleased } from "@workit-dev/core/src/forge/verify";
@@ -524,13 +521,6 @@ const draftMissing = (cwd: string, version: string, track: string | null): boole
   );
 };
 
-/** The written draft with its language line (releaseNotesLocale) on top, rewritten in place. */
-const withLocale = <T extends ReleaseNotesDraft>(draft: T, locale: string): T => {
-  const notes = withLanguageLine(draft.notes, locale);
-  writeFileSync(draft.path, notes);
-  return { ...draft, notes, sha256: createHash("sha256").update(notes).digest("hex") };
-};
-
 /** The draft, its path and the next steps: what an agent fills and the user approves. */
 async function notesVerb(argv: string[], io: Io, deps: GrantDeps): Promise<number> {
   const [action, ...rest] = argv;
@@ -600,14 +590,13 @@ async function notesVerb(argv: string[], io: Io, deps: GrantDeps): Promise<numbe
   const packageTag = context.data.package ? context.data.tag : null;
   // The last print of this draft, for the diff a revision shows (#864 drafts).
   const notesTarget = `release-notes:${context.data.tag}`;
-  const locale = workspaceReleaseNotesLocale(io.cwd);
+  const { locale } = context.data;
   const mode = `releaseNotes: ${context.data.mode}${context.data.modeFrom === "default" ? " (default)" : ` (${context.data.modeFrom})`}${locale ? `; language: ${languageName(locale)} (${locale})` : ""}`;
   if (action === "draft") {
-    const drafted = writeReleaseNotesDraft(io.cwd, context.data, {
+    const written = writeReleaseNotesDraft(io.cwd, context.data, {
       reset: flags.booleans.has("reset"),
     });
-    if (!drafted.ok) return forgeFail(io, drafted);
-    const written = locale ? { ...drafted, data: withLocale(drafted.data, locale) } : drafted;
+    if (!written.ok) return forgeFail(io, written);
     const shown = showDraft(notesTarget, written.data.notes);
     const missing = context.data.package
       ? missingSectionNote(context.data, context.data.package)

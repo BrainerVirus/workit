@@ -601,8 +601,14 @@ release notes are written in. `workit release notes draft` then opens the
 draft with one HTML comment naming it (`<!-- Write these release notes in
 Spanish (es). -->`, hidden on the published release), and `release notes
 draft` and `show` print it after the mode. Unset (the default), the draft has
-no language line. Set it in `workspaces.json`; a value that is not a locale
-reads as unset.
+no language line.
+
+```bash
+workit workspace set work releaseNotesLocale=es
+workit workspace set work releaseNotesLocale=null   # no language line
+```
+
+A value that is not a locale is refused.
 
 ### CI that never reports
 
