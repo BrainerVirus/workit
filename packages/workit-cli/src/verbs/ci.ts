@@ -7,12 +7,14 @@
 // instead of a sleep loop. A second wait on the same PR and head while one
 // is live (often moved to the background) reports that one and exits busy
 // instead of polling again (ci-waiter.ts). `--branch <b>` (or `--ref <b>`)
-// with no PR waits on the branch's push runs instead (ci-wait.ts, #912).
+// with no PR waits on the branch's push runs instead (ci-wait.ts, #912);
+// `--tag <t>` waits on the runs a pushed tag started (#773).
 //
 // rerun: reruns failed jobs (or named checks) once per (head, check), on the
 // PR head (`--pr`, `--branch`'s PR, or this branch's PR) or on the latest CI
-// run of a branch (`--ref`, e.g. a base gone red on a flake); a second rerun on the same
-// head is `blocked` unless `--force`.
+// run of a branch (`--ref`, e.g. a base gone red on a flake), or one named
+// workflow run (`--run <id>`, e.g. a tag's release run); a second rerun on
+// the same head is `blocked` unless `--force`.
 //
 // logs --failed: the failing checks of the PR head, each with only the tail
 // of its job log (LOG_LINES lines, at most the status document's few tails),
@@ -21,6 +23,7 @@ import {
   buildStatusDoc,
   executeBranchRerun,
   executeRerun,
+  executeRunRerun,
   pollDelay,
   recordPrStatus,
   selectPr,
@@ -52,12 +55,12 @@ import {
   renderStatus,
   usage,
 } from "./forge-common";
-import { waitOnBranch } from "./ci-wait";
+import { waitOnBranch, waitOnTag } from "./ci-wait";
 
 const WAIT_USAGE =
-  "workit ci wait [--pr <n> | --branch <b> | --ref <b>] [--head <sha>] [--timeout 20m] [--interval 30s] [--json]";
+  "workit ci wait [--pr <n> | --branch <b> | --ref <b> | --tag <t>] [--head <sha>] [--timeout 20m] [--interval 30s] [--json]";
 const RERUN_USAGE =
-  "workit ci rerun [--pr <n> | --branch <b> | --ref <branch>] [--check <name>… | --failed] --reason flake|infra [--force] [--json]";
+  "workit ci rerun [--pr <n> | --branch <b> | --ref <branch> | --run <id>] [--check <name>… | --failed] --reason flake|infra [--force] [--json]";
 
 const LOGS_USAGE = "workit ci logs --failed [--pr <n> | --branch <b>] [--json]";
 
@@ -151,6 +154,7 @@ async function wait(argv: string[], io: Io): Promise<number> {
     pr: "value",
     branch: "value",
     ref: "value",
+    tag: "value",
     head: "value",
     timeout: "value",
     interval: "value",
@@ -186,12 +190,21 @@ async function wait(argv: string[], io: Io): Promise<number> {
   const head = flags.values.head ?? null;
   if (head !== null && !/^[0-9a-f]{7,64}$/u.test(head))
     return usage(io, "--head must be a commit sha (7-64 hex chars)", WAIT_USAGE);
+  const tag = flags.values.tag;
+  if (tag !== undefined && (pr || flags.values.branch || head))
+    return usage(
+      io,
+      "pass --tag alone: it waits on the tag's runs, not a PR, branch or head",
+      WAIT_USAGE,
+    );
 
-  const target = pr
-    ? `PR #${pr}`
-    : flags.values.branch
-      ? `branch ${flags.values.branch}`
-      : "this branch's PR";
+  const target = tag
+    ? `tag ${tag}`
+    : pr
+      ? `PR #${pr}`
+      : flags.values.branch
+        ? `branch ${flags.values.branch}`
+        : "this branch's PR";
   announce(
     io,
     `ci wait: waiting on CI for ${target} for up to ${flags.values.timeout ?? "20m"} (--timeout <dur> sets it);${BACKGROUND_HINT}`,
@@ -206,6 +219,7 @@ async function wait(argv: string[], io: Io): Promise<number> {
   });
   if (!connected.ok) return forgeFail(io, connected);
   const resolved = connected.data;
+  if (tag) return waitOnTag(io, { resolved, tag, started, deadline, intervalMs, timeoutMs });
   const number = selectPr(io.cwd, resolved, { pr, branch: flags.values.branch ?? null });
   // A named branch with no PR (a trunk after a merge): its push runs.
   if (!number.ok && number.code === "not_found" && flags.values.branch)
@@ -438,6 +452,7 @@ async function rerun(argv: string[], io: Io): Promise<number> {
     pr: "value",
     branch: "value",
     ref: "value",
+    run: "value",
     check: "list",
     failed: "boolean",
     reason: "value",
@@ -448,16 +463,25 @@ async function rerun(argv: string[], io: Io): Promise<number> {
     return usage(io, `unexpected argument ${flags.positionals[0]}`, RERUN_USAGE);
   const pr = positiveInt(flags.values.pr, "--pr");
   if (typeof pr === "string") return usage(io, pr, RERUN_USAGE);
+  const runId = positiveInt(flags.values.run, "--run");
+  if (typeof runId === "string") return usage(io, runId, RERUN_USAGE);
   const names = flags.lists.check ?? [];
   const targets = [
     pr ? "--pr" : null,
     flags.values.branch ? "--branch" : null,
     flags.values.ref ? "--ref" : null,
+    runId ? "--run" : null,
   ].filter(Boolean);
   if (targets.length > 1)
     return usage(
       io,
-      `pass one of --pr, --branch or --ref, not ${targets.join(" and ")}`,
+      `pass one of --pr, --branch, --ref or --run, not ${targets.join(" and ")}`,
+      RERUN_USAGE,
+    );
+  if (runId && names.length)
+    return usage(
+      io,
+      "--run reruns the run's failed jobs: pass --failed or nothing, not --check",
       RERUN_USAGE,
     );
   if (names.length && flags.booleans.has("failed"))
@@ -495,6 +519,15 @@ async function rerun(argv: string[], io: Io): Promise<number> {
       fail("blocked", grant.error, { unblock: grant.unblock, data: { reason: grant.reason } }),
     );
   const options = { failed: names.length === 0, names, reason, force: flags.booleans.has("force") };
+  if (runId) {
+    const done = progressFor(io).runSync(
+      `Rerunning the failed jobs of run ${runId}`,
+      () => executeRunRerun(io.cwd, resolved, runId, options),
+      (r) => (r.ok ? "done" : "failed"),
+    );
+    if (!done.ok) return forgeFail(io, done);
+    return rerunReport(io, done.data, `run ${runId}`);
+  }
   const branch = flags.values.ref;
   if (branch) {
     const ref = progressFor(io).runSync(
@@ -543,9 +576,11 @@ function rerunReport(io: Io, outcome: RerunOutcome, target: string): number {
     ...(outcome.recorded
       ? []
       : ["warning: the rerun could not be recorded; the once-per-head guard will not see it"]),
-    outcome.branch === null
-      ? "next: workit ci wait"
-      : `next: workit pr merge, once ${outcome.branch} is green`,
+    outcome.branch !== null
+      ? `next: workit pr merge, once ${outcome.branch} is green`
+      : outcome.pr === null
+        ? "next: workit ci wait --tag <tag> (a tag's run), or watch the run"
+        : "next: workit ci wait",
   ]);
 }
 

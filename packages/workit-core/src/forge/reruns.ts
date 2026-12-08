@@ -16,7 +16,7 @@ export type RerunRow = {
   type: "ci.rerun";
   forge: string;
   repo: string;
-  /** The PR whose checks were rerun; null for a branch rerun (`--ref`). */
+  /** The PR whose checks were rerun; null for a branch (`--ref`) or run (`--run`) rerun. */
   pr: number | null;
   /** The branch whose latest run was rerun; null for a PR rerun. Absent on older rows. */
   branch?: string | null;
@@ -38,7 +38,9 @@ const isRow = (value: unknown): value is RerunRow => {
   return (
     !!row &&
     row.type === "ci.rerun" &&
-    (typeof row.pr === "number" || typeof row.branch === "string") &&
+    (typeof row.pr === "number" ||
+      typeof row.branch === "string" ||
+      typeof row.runId === "number") &&
     typeof row.head === "string" &&
     typeof row.check === "string" &&
     typeof row.repo === "string"
