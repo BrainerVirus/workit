@@ -37,6 +37,19 @@ Weighted tokens are input-equivalent billing units, the direction review's
 tokens (OpenCode) count as output. A host that records only a total (Codex)
 counts it at the input weight. Raw tokens are `total_tokens`.
 
+## Workit events
+
+`workit` in the output is what Workit recorded itself in `<state>/workit.db`
+([events spec](events-db.md)) for the same window, read by
+`packages/workit-core/src/stats/events.ts`: runs, the share refused (any
+envelope code but `ok`), hand-offs (runs whose reason only the user can
+clear) and per week, the top 3 refusal reasons, hook denials per host, and the
+p95 of check duration, CPU ms and max RSS. workit.db starts empty when this
+version is installed, so `since` names its first recorded run: a window
+before it reads 0 runs, not a zero rate. Transcript-derived numbers above and
+these do not mix: the same window measured two ways, the second exact from
+the step-0 release on. `null` means workit.db could not be opened.
+
 ## Resolving a cwd
 
 Without spawning git: walk up from the cwd to the first `.git`. A directory is

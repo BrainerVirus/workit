@@ -4,6 +4,7 @@
 // with its n. `--json` is one small envelope for agents.
 import { openIndexDb } from "@workit-dev/core/src/store/index-db/schema";
 import { listSessions, syncIndex } from "@workit-dev/core/src/store/index-db/sync";
+import { eventStats, type EventStats } from "@workit-dev/core/src/stats/events";
 import { computeStats, type Stats, type StatsWindow } from "@workit-dev/core/src/stats/stats";
 import { emit, fail, ok, type Io } from "../output";
 
@@ -51,7 +52,20 @@ const count = (value: number | null, unit = ""): string =>
   value === null ? "-" : `${value.toLocaleString("en-US")}${unit}`;
 const seconds = (ms: number | null): string => (ms === null ? "-" : `${(ms / 1000).toFixed(1)}s`);
 
-const human = (data: Stats & { elapsedMs: number }): string[] => {
+const eventLines = (events: EventStats | null): string[] => {
+  if (events === null) return ["workit.db: could not be read"];
+  if (events.runs === 0)
+    return [`workit.db: no runs in the window (first recorded run: ${events.since ?? "none yet"})`];
+  const reasons = events.reasons.map((entry) => `${entry.reason} ${entry.runs}`).join(", ");
+  const hosts = events.hookDenials.hosts.map((entry) => `${entry.host} ${entry.denials}`);
+  const { checks } = events;
+  return [
+    `workit.db (since ${events.since}): ${count(events.runs)} runs, ${events.refusalRate === null ? "-" : `${(events.refusalRate * 100).toFixed(1)}%`} refused (${reasons || "no named reason"}); ${events.handoffs} hand-offs (${count(events.handoffsPerWeek)} per week)`,
+    `  hook denials ${events.hookDenials.total}${hosts.length ? ` (${hosts.join(", ")})` : ""}; checks n ${checks.n}: p95 ${seconds(checks.p95Ms)}, CPU p95 ${seconds(checks.cpuP95Ms)}, max RSS p95 ${count(checks.rssP95Kb === null ? null : Math.round(checks.rssP95Kb / 1024), " MiB")}`,
+  ];
+};
+
+const human = (data: Stats & { workit: EventStats | null; elapsedMs: number }): string[] => {
   const { handoffs, hookDenials, tokens, checks } = data;
   const { coverage } = tokens;
   const denialLine = (name: string, side: Stats["hookDenials"]["lead"]) =>
@@ -75,6 +89,7 @@ const human = (data: Stats & { elapsedMs: number }): string[] => {
         `  ${repo.repo}: ${count(repo.weightedPerPr)} weighted per PR (${repo.sessions} sessions, ${repo.prs} PRs)`,
     ),
     `check duration: p50 ${seconds(checks.p50Ms)}, p95 ${seconds(checks.p95Ms)} (n ${checks.n})`,
+    ...eventLines(data.workit),
     `took ${data.elapsedMs} ms`,
   ];
 };
@@ -95,8 +110,9 @@ export async function run(argv: string[], io: Io): Promise<number> {
     );
     for (const warning of warnings) io.stderr(`workit: warning: ${warning}\n`);
     const stats = computeStats(listSessions(store), window);
+    const workit = eventStats(io.env, window);
     const envelope = {
-      ...ok({ ...stats, elapsedMs: Date.now() - started }),
+      ...ok({ ...stats, workit, elapsedMs: Date.now() - started }),
       ...(warnings.length ? { warnings } : {}),
     };
     return emit(io, envelope, human);

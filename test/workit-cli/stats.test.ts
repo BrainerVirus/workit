@@ -7,6 +7,8 @@ import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
+import { CODE_IDS, REASON_IDS } from "@/packages/workit-core/src/store/events/enums";
+import { openEventsStore } from "@/packages/workit-core/src/store/events/store";
 
 const LEDGER = path.resolve(import.meta.dir, "../fixtures/stats/ledger.jsonl");
 const WINDOW = ["--since", "2026-11-02", "--until", "2026-11-08"];
@@ -280,6 +282,70 @@ test("Given any window, When `workit stats --json` runs, Then stdout is one enve
     expect(Buffer.byteLength(run.stdout)).toBeLessThan(1500);
     expect((JSON.parse(run.stdout) as { ok: boolean }).ok).toBe(true);
   }
+});
+
+test("Given workit.db holds 4 runs, 2 hook denials and 2 checks in the window and 1 run before it, When `workit stats --json` runs, Then its workit part counts them, and the envelope stays under 1,500 bytes", async () => {
+  const { root, env } = setup();
+  const at = (day: string) => Date.parse(`${day}T12:00:00.000Z`);
+  const code = (name: string) => CODE_IDS.indexOf(name as (typeof CODE_IDS)[number]);
+  const reason = (name: string) => REASON_IDS.indexOf(name as (typeof REASON_IDS)[number]);
+  const store = openEventsStore({ env });
+  try {
+    store.write((db) => {
+      const run = (day: string, codeName: string, reasonId: number, handoff: number) =>
+        db.run(
+          `INSERT INTO runs (at, verb, sub, code, reason, handoff, exit, duration_ms)
+           VALUES ($at, 2, 0, $code, $reason, $handoff, 0, 10)`,
+          { at: at(day), code: code(codeName), reason: reasonId, handoff },
+        );
+      run("2026-10-30", "ok", 0, 0);
+      run("2026-11-03", "ok", 0, 0);
+      run("2026-11-04", "ok", 0, 0);
+      run("2026-11-05", "blocked", reason("grant_required"), 1);
+      run("2026-11-06", "invalid_input", 0, 0);
+      for (const host of [1, 2])
+        db.run("INSERT INTO hook_denials (at, host, rule) VALUES ($at, $host, 0)", {
+          at: at("2026-11-04"),
+          host,
+        });
+      for (const [ms, cpu, rss] of [
+        [1000, 500, 1024],
+        [3000, 700, 2048],
+      ])
+        db.run(
+          `INSERT INTO checks (run, at, name, exit, duration_ms, cpu_ms, max_rss_kb)
+           VALUES (2, $at, 7, 0, $ms, $cpu, $rss)`,
+          { at: at("2026-11-03"), ms, cpu, rss },
+        );
+    });
+  } finally {
+    store.close();
+  }
+  const run = await cli(root, env, ["stats", ...WINDOW, "--json"]);
+  expect(run.code).toBe(0);
+  expect(Buffer.byteLength(run.stdout)).toBeLessThan(1500);
+  const { data } = JSON.parse(run.stdout) as { data: { workit: unknown } };
+  // 4 runs in the 7-day window: 2 of them refused (blocked, invalid_input), 1 a hand-off.
+  expect(data.workit).toEqual({
+    since: "2026-10-30T12:00:00.000Z",
+    runs: 4,
+    refusalRate: 0.5,
+    handoffs: 1,
+    handoffsPerWeek: 1,
+    reasons: [{ reason: "grant_required", runs: 1 }],
+    hookDenials: {
+      total: 2,
+      hosts: [
+        { host: "claude_code", denials: 1 },
+        { host: "opencode", denials: 1 },
+      ],
+    },
+    checks: { n: 2, p95Ms: 3000, cpuP95Ms: 700, rssP95Kb: 2048 },
+  });
+  const human = await cli(root, env, ["stats", ...WINDOW]);
+  expect(human.stdout).toContain(
+    "workit.db (since 2026-10-30T12:00:00.000Z): 4 runs, 50.0% refused (grant_required 1); 1 hand-offs (1 per week)",
+  );
 });
 
 test("Given a bad date, When `workit stats --since yesterdayish` runs, Then it exits 2 naming the expected format", async () => {
