@@ -610,8 +610,25 @@ const checkNameOf = (args: readonly string[]): string | null => {
 export async function recordRunEvent(
   argv: readonly string[],
   exit: number,
-  run: { at: number; durationMs: number; cwd: string; env?: NodeJS.ProcessEnv },
+  run: RunTiming,
 ): Promise<boolean> {
+  try {
+    return writeRunEvent(await import("@workit-dev/core/src/store/events/record"), argv, exit, run);
+  } catch {
+    return false;
+  }
+}
+
+type RunTiming = { at: number; durationMs: number; cwd: string; env?: NodeJS.ProcessEnv };
+type EventsModule = typeof import("@workit-dev/core/src/store/events/record");
+
+/** recordRunEvent with the store module already loaded: synchronous, so an `exit` handler can run it. */
+function writeRunEvent(
+  events: EventsModule,
+  argv: readonly string[],
+  exit: number,
+  run: RunTiming,
+): boolean {
   try {
     const parsed = parseGlobals(argv);
     const [command, ...verbArgs] = parsed.rest;
@@ -624,7 +641,6 @@ export async function recordRunEvent(
         ? "version"
         : (entry?.name ?? "other");
     const envelope = lastEmitted();
-    const events = await import("@workit-dev/core/src/store/events/record");
     const reason = envelope && !envelope.ok ? events.reasonOf(envelope.data, envelope.error) : null;
     const result = (envelope?.data as { result?: unknown } | undefined)?.result;
     const slot = (globalThis as Record<symbol, unknown>)[Symbol.for("workit.checkUsage")];
@@ -667,14 +683,34 @@ if (import.meta.main) {
     process.exit(0);
   }
   const argv = process.argv.slice(2);
+  const timing = (): RunTiming => ({
+    at: Math.round(performance.timeOrigin),
+    durationMs: performance.now(),
+    cwd: startedCwd,
+  });
+  // One run row per run: after main() returns, or on exit when a verb calls
+  // process.exit inside it (the write is synchronous, so the module loads first).
+  let recorded = argv[0] === "__complete";
+  if (!recorded) {
+    let events: EventsModule | null = null;
+    void import("@workit-dev/core/src/store/events/record").then(
+      (loaded) => {
+        events = loaded;
+      },
+      () => undefined,
+    );
+    process.on("exit", (exitCode) => {
+      if (recorded || events === null) return;
+      recorded = true;
+      writeRunEvent(events, argv, exitCode, timing());
+    });
+  }
   const code = await main(argv, {}, { diagnostics: true });
   // The output is already written; the event write adds nothing to it.
-  if (argv[0] !== "__complete")
-    await recordRunEvent(argv, code, {
-      at: Math.round(performance.timeOrigin),
-      durationMs: performance.now(),
-      cwd: startedCwd,
-    });
+  if (!recorded) {
+    recorded = true;
+    await recordRunEvent(argv, code, timing());
+  }
   // A piped stdout or stderr may still hold output: hand it over before exiting.
   await flushStreams();
   process.exit(code);
