@@ -855,9 +855,9 @@ test("Given a title over commitlint's 100 characters, When pr create runs, Then 
   const title = `fix(cli): ${"a very long subject ".repeat(6).trim()}`;
   const result = await run(["pr", "create", "--base", "main", "--title", title], repo.cwd);
   expect(result.code).toBe(2);
-  expect(result.stderr).toContain("over the 100 allowed");
+  expect(result.stderr).toContain("over the 92 allowed (commitlint header-max-length 100");
   const retry = /Retry as: workit pr create --base main --title '([^']+)'/u.exec(result.stderr);
-  expect(retry?.[1].length).toBeLessThanOrEqual(100);
+  expect(retry?.[1].length).toBeLessThanOrEqual(92);
   expect(title.startsWith(retry?.[1] ?? "x")).toBe(true);
   expect(runner.calls).toEqual([]);
 });

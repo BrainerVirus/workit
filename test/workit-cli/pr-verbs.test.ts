@@ -1021,17 +1021,32 @@ const refused = (result: { stdout: string; stderr: string }) =>
   result.stdout.includes('"invalid_input"') && /commitlint/.test(result.stdout);
 const json = (body: unknown) => ({ name: ".commitlintrc.json", body: JSON.stringify(body) });
 
-test("pr create: a title of exactly 100 characters passes and 101 is refused naming the rule and length, before any forge call", async () => {
+test("pr create: a title that fits 100 with the squash suffix reserved passes and one more character is refused naming the rule and length, before any forge call", async () => {
   const { repo, runner } = lintRepo(json(CONVENTIONAL));
-  const at100 = `feat(x): ${"a".repeat(91)}`;
-  expect(at100).toHaveLength(100);
-  expect(refused(await titled(repo, at100))).toBe(false);
+  const fits = `feat(x): ${"a".repeat(83)}`;
+  expect(`${fits} (#9999)`).toHaveLength(100);
+  expect(refused(await titled(repo, fits))).toBe(false);
   const callsAfterPass = runner.calls.length;
-  const over = await titled(repo, `${at100}a`);
+  const over = await titled(repo, `${fits}a`);
   expect(refused(over)).toBe(true);
-  expect(over.stdout).toContain("101 characters, over the 100 allowed");
+  expect(over.stdout).toContain("93 characters, over the 92 allowed");
   expect(over.stdout).toContain("header-max-length");
   expect(runner.calls).toHaveLength(callsAfterPass);
+});
+
+test("Given a JS/TS commitlint config extending config-conventional, When pr create gets a 99-char title, Then it is refused with the squash suffix reserved", async () => {
+  for (const name of ["commitlint.config.js", "commitlint.config.ts"]) {
+    const { repo } = lintRepo({
+      name,
+      body: "export default { extends: ['@commitlint/config-conventional'] };",
+    });
+    const title = `feat(x): ${"a".repeat(90)}`;
+    expect(title).toHaveLength(99);
+    const result = await titled(repo, title);
+    expect(refused(result), name).toBe(true);
+    expect(result.stdout).toContain("over the 92 allowed");
+    expect(result.stdout).toContain("(#N)");
+  }
 });
 
 test("pr create: a type outside type-enum is refused, and valid titles (breaking mark, multi-scope) pass", async () => {
@@ -1060,11 +1075,12 @@ test("pr create: no commitlint config means no title check", async () => {
   expect(refused(await titled(repo, `whatever ${"a".repeat(200)}`))).toBe(false);
 });
 
-test("pr create: a JS or YAML commitlint config is not enforced and prints one note", async () => {
+test("pr create: a JS config not naming config-conventional, one setting header-max-length, or a YAML config is not enforced and prints one note", async () => {
   for (const config of [
+    { name: "commitlint.config.js", body: "export default { extends: ['@acme/commitlint'] };" },
     {
-      name: "commitlint.config.js",
-      body: "export default { extends: ['@commitlint/config-conventional'] };",
+      name: "commitlint.config.mjs",
+      body: "export default { extends: ['@commitlint/config-conventional'], rules: { 'header-max-length': [2, 'always', 200] } };",
     },
     { name: ".commitlintrc.yaml", body: "extends:\n  - '@commitlint/config-conventional'\n" },
   ]) {

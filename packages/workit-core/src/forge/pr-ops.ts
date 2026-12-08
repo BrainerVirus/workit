@@ -425,6 +425,11 @@ export type MergeInput = {
   subject?: string;
   body?: string;
   /**
+   * A GitHub squash without `subject` lands `<PR title> (#n)` (#939): the
+   * refusal when that header breaks the repo's commit rules, or null.
+   */
+  squashHeader?: (title: string, number: number) => { error: string; unblock: string } | null;
+  /**
    * The command that repeats this merge, printed after a changelog-only
    * conflict is rebased and pushed (#923); default `workit pr merge [--pr n] --method <m>`.
    */
@@ -562,7 +567,8 @@ export type MergeRefusal = {
     | "ledger_tampered"
     | "intent_unrecorded"
     | "head_unfetched"
-    | "rebased_pushed";
+    | "rebased_pushed"
+    | "title_too_long";
   next?: string;
   blockers?: string[];
   /** A conflict state: the paths git here reports conflicting with the base. */
@@ -1019,6 +1025,17 @@ export async function mergePullRequest(
     return refuse(`closed: ${label} is closed`, "reopen it on the forge first", {
       reason: "closed",
     });
+  if (
+    input.squashHeader &&
+    input.method === "squash" &&
+    input.subject === undefined &&
+    resolved.forge.kind === "github"
+  ) {
+    const meta = resolved.forge.prMeta(doc.number);
+    if (!meta.ok) return meta;
+    const long = input.squashHeader(meta.data.title, doc.number);
+    if (long) return refuse(long.error, long.unblock, { reason: "title_too_long" });
+  }
   // READY implies a ready reading (the blockers came from the same reducer);
   // the second test narrows `ready` to the head the merge call sends.
   let ready = prReadiness(doc);

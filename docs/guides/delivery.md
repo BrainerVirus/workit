@@ -544,9 +544,18 @@ workit verify-delivery [push|pr|merge|release] [--expect pushed|pr|merged|releas
   an empty type or subject, with commitlint's default ignores (merge, revert,
   fixup and version-bump titles). Only a JSON config (`.commitlintrc*`, or
   `commitlint` in `package.json`) that extends nothing but `config-conventional`
-  is read; a JS, TS or YAML config, custom `ignores` or another shareable config
-  is left to CI and a note says so. A level-2 rule refuses with a usage error
-  naming the rule broken; a level-1 rule only warns.
+  is read. A JS or TS config is never run: one that names `config-conventional`
+  and sets no `header-max-length` of its own is held to that preset's 100
+  characters, and nothing else. Any other JS or TS config, a YAML config, custom
+  `ignores` or another shareable config is left to CI and a note says so. A
+  level-2 rule refuses with a usage error naming the rule broken; a level-1 rule
+  only warns. The header limit keeps 8 characters free for the ` (#N)` a GitHub
+  squash merge appends, so a 100-character limit takes titles of at most 92.
+- `pr merge` on GitHub, squashing without `--subject`, checks the header that
+  lands, `<PR title> (#N)`, against a level-2 `header-max-length` and refuses
+  `title_too_long` naming its length, with a shortened
+  `workit pr edit --pr <n> --title …` to retry; `--subject` sets the header
+  instead.
 - A PR goes to the **base repository**: on GitHub, the remote `gh repo set-default`
   chose (`remote.<name>.gh-resolved` = `base` in the checkout's own git config;
   an older `owner/repo` value, a global or an included key is ignored), else an `upstream` remote on the same forge, else the parent
