@@ -843,6 +843,11 @@
             "type": "string",
             "enum": ["required", "if-present"],
             "description": "How `workit release tag` treats a trunk tip no CI reports on: `required` (default: refused) or `if-present` (tagged when provably no CI runs on the tip, so the tag's own workflow is the gate). Red or pending CI is refused either way."
+          },
+          "unreportedChecks": {
+            "type": "string",
+            "enum": ["ask", "allow"],
+            "description": "How `workit pr merge` treats a PR head whose CI never reported for 20 minutes (`workit ci wait`'s default): `ask` (default: only `--unreported-ok --reason <why>` merges, after the user's yes in the host's prompt) or `allow` (agents merge past it without asking). A failing or running check is never overridden, and every override is recorded in the ledger. Raising it to `allow` is the user's, at their own terminal, and holds only under a valid seal."
           }
         },
         "required": ["name", "glob"],

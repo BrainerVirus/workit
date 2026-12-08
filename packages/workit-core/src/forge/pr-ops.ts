@@ -13,6 +13,10 @@
 //      `merge: true` only, `--unverified --reason` bypasses it, and the bypass
 //      is recorded (`merge.unverified`) before the merge call;
 //   3. the `merge` grant (autonomy.ts `requireGrant`; S16 fills the defaults).
+// A head whose CI never reported (nothing failing or running) passes gate 1
+// only through `--unreported-ok --reason` with the user's yes, or the
+// workspace's `unreportedChecks: allow` (#1038), once CI was awaited
+// `ci wait`'s default; the override is recorded (`merge.unreported_ok`).
 // The merge call carries the head the ready verdict read (GitHub `sha=`,
 // GitLab `sha=`), so a head that moves after the gates refuses instead of
 // merging unverified code.
@@ -30,6 +34,7 @@ import {
 import { branchKindOf, flowRoute, gitFlowOf, isProtectedTarget } from "../core/branch";
 import { forgeTarget } from "../core/remotes";
 import { vcsConfig } from "../core/vcs-config";
+import { unreportedChecksMode } from "../core/grant-seal";
 import { workspaceTrailers } from "../core/workspaces";
 import { workspaceReleaseTracks } from "../core/release-tracks";
 import { deleteRemoteBranch, stripSessionTrailers } from "../git/ops";
@@ -68,9 +73,13 @@ import {
 } from "./merge-gate-base-red";
 import { rebaseChangelogConflict, type ChangelogRebased } from "./merge-rebase";
 import {
+  blockersOf,
   buildStatusDoc,
+  CI_WAIT_DEFAULT_MS,
   computeBehindBase,
+  mergeGateDeps,
   prReadiness,
+  recordPrStatus,
   selectPr,
   type PrStatusDoc,
 } from "./report";
@@ -404,6 +413,12 @@ export type MergeInput = {
   /** Merge a PR someone else authored (`--others-pr`); the reason is recorded. */
   othersPr?: { reason: string };
   /**
+   * Merge a head whose CI never reported (`--unreported-ok`, #1038); the
+   * reason is recorded. `consent` is the user's yes, asked only when the
+   * override is what the merge needs, right before it is recorded.
+   */
+  unreportedOk?: { reason: string; consent: () => UnreportedConsent };
+  /**
    * Squash commit subject and body (`--subject`, `--body`); unset parts use the
    * defaults. Squash only: any other method with either is refused.
    */
@@ -415,6 +430,11 @@ export type MergeInput = {
    */
   again?: string;
 };
+
+/** The user's yes to `--unreported-ok`: the host's prompt (`ask`) or the user's own terminal. */
+export type UnreportedConsent =
+  | { ok: true; via: "ask" | "terminal" }
+  | { ok: false; reason: "not_approved" | "approval_not_bound"; error: string; unblock: string };
 
 export type MergeOutcome = {
   number: number;
@@ -450,6 +470,18 @@ export type MergeOutcome = {
   unverified: { reason: string; recorded: string } | null;
   /** Set when `--others-pr` merged another author's PR: who, and the recorded reason. */
   othersPr: { author: string; login: string; reason: string } | null;
+  /**
+   * Set when CI never reported on the head and the merge overrode it (#1038):
+   * the required checks still missing (none: nothing registered), how long
+   * CI was awaited, how it was allowed, and its `merge.unreported_ok` row.
+   */
+  unreported: {
+    reason: string;
+    via: "ask" | "terminal" | "setting";
+    checks: string[];
+    waitedMs: number;
+    recorded: string;
+  } | null;
   /** The base branch's CI at its head: a one-line note when it was not green, and the override used. */
   /**
    * `fixes`: the red base checks this PR's head passes, so it merged without
@@ -516,6 +548,8 @@ export type MergeRefusal = {
     | "unverified_refused"
     | "failed_verdict"
     | "not_ready"
+    | "not_approved"
+    | "approval_not_bound"
     | "needs_verdict"
     | "head_mismatch"
     | "already_merged"
@@ -630,6 +664,48 @@ function borrowForgeHead(
   }
   return { ok: false, error: last || `the remote has no commit ${pr.head.slice(0, 12)}` };
 }
+
+/** `ms` as whole minutes, for a refusal or a ledger line. */
+const minutes = (ms: number): string => `${Math.floor(ms / 60_000)} min`;
+
+/** The doc's merge blockers with `ci` as the head's CI reading (the override's). */
+const blockersWith = (doc: PrStatusDoc, ci: ReturnType<typeof prReadiness>) =>
+  blockersOf({
+    forge: doc.forge,
+    state: doc.state,
+    draft: doc.draft,
+    conflicts: doc.conflicts,
+    rebaseRequired: doc.rebaseRequired,
+    mergeable: doc.mergeable,
+    mergeState: doc.mergeState,
+    inMergeQueue: doc.inMergeQueue,
+    reviewDecision: doc.reviews.decision,
+    threads: doc.reviews.unresolvedThreads.length,
+    ci,
+  });
+
+/**
+ * How long CI was awaited on the PR's head (#1038): since the first
+ * `pr.status` row the CLI recorded for this PR at this head (`ci wait`, `pr
+ * status`), with one recorded now when there is none, so a first merge
+ * starts the clock.
+ */
+const awaitedMs = (cwd: string, doc: PrStatusDoc, actor: LedgerActor): number => {
+  recordPrStatus(cwd, doc, actor);
+  const ledger = readLedger(cwd, { integrity: true });
+  if (!ledger.ok) return 0;
+  const first = ledger.value.rows.find(
+    (row) =>
+      row.type === "pr.status" &&
+      row.observer === "workit_cli" &&
+      row.integrity !== "unverified" &&
+      row.pr === doc.number &&
+      row.repo === doc.repo &&
+      row.head === doc.head.sha,
+  );
+  const at = first ? Date.parse(String(first.at)) : Number.NaN;
+  return Number.isFinite(at) ? Math.max(0, mergeGateDeps.now() - at) : 0;
+};
 
 const refuse = (error: string, unblock: string, refusal: MergeRefusal): MergeResult => ({
   ok: false,
@@ -917,6 +993,11 @@ export async function mergePullRequest(
       "invalid_input",
       "--base-red-ok needs --reason <why merging onto a red base is fine>",
     );
+  if (input.unreportedOk && !input.unreportedOk.reason.trim())
+    return failure(
+      "invalid_input",
+      "--unreported-ok needs --reason <why CI that never reported may be merged past>",
+    );
 
   const number = selectPr(cwd, resolved, { pr: input.pr });
   if (!number.ok) return number;
@@ -940,8 +1021,32 @@ export async function mergePullRequest(
     });
   // READY implies a ready reading (the blockers came from the same reducer);
   // the second test narrows `ready` to the head the merge call sends.
-  const ready = prReadiness(doc);
-  if (doc.next !== "READY" || ready.state !== "ready") {
+  let ready = prReadiness(doc);
+  // CI that never reported on the head (#1038): nothing failed or runs, yet
+  // nothing passed. Only the override reads it ready, and only once CI was
+  // awaited as long as `workit ci wait` waits by default.
+  const lifted = ready.state === "ready" ? null : prReadiness(doc, { unreported: "allow" });
+  const unreportable = lifted?.state === "ready" ? lifted : null;
+  const setting = unreportable ? unreportedChecksMode(cwd) : "ask";
+  let unreportedWait: { checks: string[]; waitedMs: number } | null = null;
+  if (
+    unreportable &&
+    (input.unreportedOk || setting === "allow") &&
+    !blockersWith(doc, unreportable).length
+  ) {
+    const waitedMs = awaitedMs(cwd, doc, input.actor);
+    if (waitedMs < CI_WAIT_DEFAULT_MS) {
+      const left = Math.ceil((CI_WAIT_DEFAULT_MS - waitedMs) / 60_000);
+      return refuse(
+        `not_ready: CI never reported on ${label}'s head ${doc.head.sha.slice(0, 12)}, but it was awaited only ${minutes(waitedMs)} of ${minutes(CI_WAIT_DEFAULT_MS)}; the override waits ${left} min more, in case CI is only slow`,
+        `workit ci wait${input.pr ? ` --pr ${doc.number}` : ""} --timeout ${left + 1}m  # then workit pr merge again`,
+        { reason: "not_ready", next: doc.next, blockers: doc.blockers },
+      );
+    }
+    ready = unreportable;
+    unreportedWait = { checks: doc.checks.missingRequired ?? [], waitedMs };
+  }
+  if ((doc.next !== "READY" && !unreportedWait) || ready.state !== "ready") {
     const notReady = `not_ready: ${label} is ${doc.next} (${doc.blockers.join(", ") || doc.next.toLowerCase()})`;
     const refusal: MergeRefusal = { reason: "not_ready", next: doc.next, blockers: doc.blockers };
     // A stack land (`expect`) syncs its own branches; only a plain merge rebases.
@@ -978,9 +1083,13 @@ export async function mergePullRequest(
         };
       return refuse(`${notReady}; ${settled.why}`, settled.unblock, { ...refusal, ...conflicts });
     }
+    const hint =
+      nextHint(doc.next, doc.number, `${resolved.baseRemote}/${doc.base}`) ?? "workit pr status";
     return refuse(
       notReady,
-      nextHint(doc.next, doc.number, `${resolved.baseRemote}/${doc.base}`) ?? "workit pr status",
+      doc.next === "WAITING_CI" && unreportable && setting !== "allow" && !input.unreportedOk
+        ? `${hint}; only if CI never reports on this head: workit pr merge${input.pr ? ` --pr ${doc.number}` : ""} --unreported-ok --reason "<why>" (the host asks the user; a failing or running check is never overridden)`
+        : hint,
       refusal,
     );
   }
@@ -1198,6 +1307,37 @@ export async function mergePullRequest(
 
   const squashMessage = squashMessageFor(cwd, resolved, input, doc);
   if (squashMessage && !squashMessage.ok) return squashMessage;
+  let unreported: MergeOutcome["unreported"] = null;
+  if (unreportedWait) {
+    // The user's yes is used here, once nothing else refuses; a setting needs none.
+    const consent = setting === "allow" ? null : (input.unreportedOk?.consent() ?? null);
+    if (consent && !consent.ok)
+      return refuse(consent.error, consent.unblock, { reason: consent.reason });
+    const via = consent?.via ?? "setting";
+    const reason = input.unreportedOk?.reason.trim() || "workspace unreportedChecks: allow";
+    const { checks, waitedMs } = unreportedWait;
+    // Recorded before the merge call: an override that cannot be audited never merges.
+    const row = appendObserved(cwd, {
+      type: "merge.unreported_ok",
+      actor: input.actor,
+      branch,
+      head,
+      pr: doc.number,
+      base: doc.base,
+      checks,
+      waitedMs,
+      ciReason: doc.checks.ciReason,
+      reason,
+      via,
+      what: `#${doc.number} merged although CI never reported on ${head.slice(0, 12)}${checks.length ? ` (missing ${checks.join(", ")})` : ""}, awaited ${minutes(waitedMs)} (${via}; reason: ${reason})`,
+    });
+    if (!row.ok)
+      return failure(
+        "failed",
+        `unreported_unrecorded: the --unreported-ok override could not be recorded (${row.error}); nothing was merged`,
+      );
+    unreported = { reason, via, checks, waitedMs, recorded: String(row.value.id) };
+  }
   // The intent goes in before the forge write: a merge call that errors after
   // the forge did merge still leaves a record `pr status` reads. A merge that
   // cannot be recorded never starts.
@@ -1217,6 +1357,7 @@ export async function mergePullRequest(
     ...(baseRedFixed ? { baseRedFixed } : {}),
     ...(baseRedFixed && baseRed ? { baseRedOkUnneeded: baseRed.reason } : {}),
     ...(othersPr ? { othersPr } : {}),
+    ...(unreported ? { unreportedOk: unreported.recorded } : {}),
     grant: grant.source,
   });
   if (!intent.ok)
@@ -1256,6 +1397,7 @@ export async function mergePullRequest(
     ...(baseRedFixed ? { baseRedFixed } : {}),
     ...(baseRedFixed && baseRed ? { baseRedOkUnneeded: baseRed.reason } : {}),
     ...(othersPr ? { othersPr } : {}),
+    ...(unreported ? { unreportedOk: unreported.recorded } : {}),
     grant: grant.source,
     intent: intentId,
     verified: false,
@@ -1329,6 +1471,7 @@ export async function mergePullRequest(
       verdict,
       unverified,
       othersPr,
+      unreported,
       baseCi: {
         note: baseRedFixed
           ? `base ${doc.base} CI is red (${baseRedFixed.join(", ")}); ${label}'s head passes it, so this merge fixes the red base check${baseRed ? `; --base-red-ok was not needed (reason recorded: ${baseRed.reason})` : ""}`

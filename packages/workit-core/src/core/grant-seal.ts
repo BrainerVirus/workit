@@ -17,12 +17,17 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { testRunWriteRefusal } from "./account-home";
+import { grantsHome, testRunWriteRefusal } from "./account-home";
+import { resolveConfigDir } from "./config";
+import { evalWorld } from "./eval-world";
 import { writeFileAtomic } from "./safe-write";
+import { configDir as workitConfigDir } from "./workit-paths.mjs";
 import {
   readWorkspacesResult,
   releaseLineMapping,
+  resolveWorkspaceFrom,
   validateWorkspacesDocument,
+  type UnreportedChecksMode,
   type WorkspaceConfig,
 } from "./workspaces";
 
@@ -64,6 +69,7 @@ const ENTRY_KEYS = [
   "defaultEndpoint",
   "verification",
   "youtrack",
+  "unreportedChecks",
 ] as const;
 
 /**
@@ -317,3 +323,28 @@ export function sealDiffLines(
   if (lines.length === 0 && order(before) !== order(after)) lines.push("~ entry order changed");
   return lines;
 }
+
+/**
+ * `unreportedChecks` for `cwd` (#1038): `allow` only from the account's own
+ * workspaces.json under a valid seal (never a redirected config dir or a
+ * bench world), and with WORKIT_WORKSPACE_NAME only when the named entry
+ * allows it too, as youtrack.writes is read. Anything else, a value this
+ * version does not know included, reads `ask`.
+ */
+export const unreportedChecksMode = (cwd: string): UnreportedChecksMode => {
+  try {
+    const home = grantsHome.resolve();
+    if (home === null || evalWorld(cwd)) return "ask";
+    // The account's own config dir (autonomy.ts accountHomeDir); a redirect is never authority.
+    const dir = workitConfigDir({ HOME: home });
+    if (path.resolve(resolveConfigDir()) !== path.resolve(dir)) return "ask";
+    if (checkSeal(dir).state !== "valid") return "ask";
+    const name = process.env.WORKIT_WORKSPACE_NAME?.trim() || undefined;
+    const folder = resolveWorkspaceFrom(cwd, dir);
+    const named = name ? resolveWorkspaceFrom(cwd, dir, name) : folder;
+    const allows = (entry: WorkspaceConfig | null) => entry?.unreportedChecks === "allow";
+    return allows(folder) && allows(named) ? "allow" : "ask";
+  } catch {
+    return "ask";
+  }
+};
