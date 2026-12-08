@@ -13,6 +13,7 @@ workit release tag v1.4.0 --dry-run    # the steps, CI verdict and grant, nothin
 workit release tag v1.4.0              # tag origin/main and push the tag
 workit release tag v1.4.0 --wait       # wait for trunk CI, tag, then wait for the release workflow and the forge release
 workit release tag v1.4.0 --float-major   # then move the floating major v1 to it, no forge release
+workit release publish --draft v1.4.0 --wait   # publish the tested draft release, wait for its release: published workflow
 workit release notes edit v1.3.0 --from-changelog   # backfill a published release's notes
 ```
 
@@ -71,7 +72,9 @@ In order, it:
    local tag it made so a rerun can tag again.
 8. With `--wait` (`--timeout`, default 30m, one deadline for the CI wait
    and this one; `--interval`, default 30s), it polls the workflow runs on the tag (GitHub Actions runs, GitLab tag
-   pipelines), showing each run and its state. It fails when one fails and
+   pipelines), showing each run and its state. It fails when one fails, and
+   the failure names `workit ci rerun --run <id> --reason flake` for a flake
+   or an infra error (read `workit ci logs --failed` first); it
    succeeds once the forge release exists. `--wait` can outlast a shell
    timeout, so run it in the background. Before anything else, `--wait`
    checks that a workflow runs on the tag push (on GitHub, a workflow under
@@ -163,6 +166,41 @@ release push and never gets a forge release. `--at`, `--wait`,
 
 A moved `vN` is a rewritten tag: a clone that already holds the old `vN` keeps it on a plain
 `git fetch --tags`. Consumers that pin `vN` locally refresh it with `git fetch --tags --force`.
+
+## `workit release publish --draft <tag>`
+
+Some repositories release in two steps, so that what ships is the build that
+was tested: the tag's workflow builds the files and makes a draft GitHub
+release, the files are tested, and then the draft is published. Publishing
+starts the workflows on `release: published` (for example, an upload to a
+package repository).
+
+```bash
+workit release publish --draft v1.4.0          # publish the draft, not as Latest
+workit release publish --draft v1.4.0 --latest # publish it and mark it Latest
+workit release publish --draft v1.4.0 --wait   # then wait for the release: published workflow
+```
+
+It needs the `release` grant. It refuses when the trunk's push remote has no
+tag `v1.4.0` (`not_tagged`), when the tag is not on the fetched trunk
+(`not_on_trunk`), when the forge has no draft release for the tag
+(`no_draft_release`), when the release is already published
+(`not_a_draft`), and when several drafts name the tag (`ambiguous_draft`).
+GitHub's by-tag lookup never returns a draft, so the verb reads the newest
+100 releases. It then publishes that draft (Latest only with `--latest`)
+and records one `release.draft_published` ledger row.
+
+With `--wait`, it waits for the workflow runs that publishing started (runs
+on the `release` event for the tag) and verifies the remote tag. A failed
+run ends the wait with `release_workflow_failed`; when `workit ci logs
+--failed` shows a flake or an infra error, `workit ci rerun --run <id>
+--reason flake` reruns it. When no run on the `release` event appears within
+two minutes, it ends `release_workflow_missing`: the release is published,
+but nothing runs on `release: published`. `--timeout` (default 30m) and
+`--interval` work as with `release tag --wait`.
+
+GitLab has no draft releases (a release is published when it is created),
+so on a GitLab repository the verb refuses `no_draft_releases`.
 
 ## `workit release finish` and a base behind its remote
 
