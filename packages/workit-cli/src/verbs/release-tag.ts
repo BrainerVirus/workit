@@ -5,14 +5,17 @@
 // identity and remote-tip checks apply unchanged. No forge release is
 // created here: the release workflow the tag starts publishes it, and
 // `--wait` first waits for pending CI on the trunk tip (#912), then watches
-// that workflow and verifies the release.
+// that workflow and verifies the release. `--float-major` moves only the
+// floating major (`v1`) to an already released tag (#1015, #650).
 import { requireGrant } from "@workit-dev/core/src/autonomy";
 import { pushTarget } from "@workit-dev/core/src/core/remotes";
+import { isAliasVersion, moveAliasTag } from "@workit-dev/core/src/git/ops";
 import {
   changelogBlock,
   createReleaseTag,
   dropReleaseTag,
   mergeReleaseBody,
+  planFloatMajor,
   planReleaseTag,
   readReleaseBody,
   releaseCiVerdict,
@@ -45,7 +48,7 @@ import {
 import { pollBranchChecks } from "./ci-wait";
 
 const TAG_USAGE =
-  "workit release tag <vX.Y.Z> [--at <ref>] [--wait [--timeout 30m] [--interval 30s]] [--dry-run] [--json]";
+  "workit release tag <vX.Y.Z> [--at <ref>] [--wait [--timeout 30m] [--interval 30s]] [--dry-run] [--json] | <vX.Y.Z> --float-major [--dry-run] [--json]";
 const NOTES_EDIT_USAGE = "workit release notes edit <tag> --from-changelog [--json]";
 
 const DEFAULT_TIMEOUT_MS = 30 * 60_000;
@@ -152,6 +155,7 @@ export async function releaseTag(argv: string[], io: Io, pushTag: TagPush): Prom
     timeout: "value",
     interval: "value",
     "dry-run": "boolean",
+    "float-major": "boolean",
   });
   if (typeof flags === "string") return usage(io, flags, TAG_USAGE);
   if (flags.positionals.length !== 1)
@@ -160,6 +164,16 @@ export async function releaseTag(argv: string[], io: Io, pushTag: TagPush): Prom
       flags.positionals.length ? `unexpected argument ${flags.positionals[1]}` : "missing <tag>",
       TAG_USAGE,
     );
+  if (flags.booleans.has("float-major")) {
+    const extra = ["at", "timeout", "interval"].find((name) => flags.values[name] !== undefined);
+    if (extra || flags.booleans.has("wait"))
+      return usage(
+        io,
+        `--float-major moves the major alias to a tag already released; --${extra ?? "wait"} does not apply`,
+        TAG_USAGE,
+      );
+    return floatMajor(io, flags.positionals[0], flags.booleans.has("dry-run"));
+  }
   const wait = flags.booleans.has("wait");
   if (!wait && (flags.values.timeout || flags.values.interval))
     return usage(io, "--timeout and --interval apply to --wait only", TAG_USAGE);
@@ -177,6 +191,17 @@ export async function releaseTag(argv: string[], io: Io, pushTag: TagPush): Prom
   // The grant first: nothing is fetched or read for a workspace that never allowed a release.
   const parsed = releaseTagVersion(io.cwd, tag);
   if (!parsed.ok) return forgeFail(io, parsed);
+  if (isAliasVersion(parsed.data.version))
+    return emit(
+      io,
+      fail(
+        "invalid_input",
+        `alias_tag: ${tag} is a floating alias, not a release; it moves to a released version with --float-major`,
+        {
+          unblock: `workit release tag ${parsed.data.tagPrefix}${parsed.data.version.split(".")[0]}.<minor>.<patch> --float-major`,
+        },
+      ),
+    );
   const release = requireGrant(io.cwd, "release");
   if (!release.allowed) return blocked(io, release, { tag });
   if (wait)
@@ -378,6 +403,65 @@ export async function releaseTag(argv: string[], io: Io, pushTag: TagPush): Prom
         ? []
         : [`next: the release workflow on ${tag} publishes the forge release (--wait watches it)`]),
     ...notes.map((note) => `note: ${note}`),
+  ]);
+}
+
+/**
+ * `workit release tag <vX.Y.Z> --float-major` (#1015, #650): under the
+ * release grant, move only the floating major (`v1`) on the trunk's push
+ * remote to the released vX.Y.Z, leased on its old value, verified and
+ * recorded as one `release.float_major` row. Never a forge release.
+ */
+function floatMajor(io: Io, tag: string, dryRun: boolean): number {
+  // The grant first: nothing is fetched or read for a workspace that never allowed a release.
+  const parsed = releaseTagVersion(io.cwd, tag);
+  if (!parsed.ok) return forgeFail(io, parsed);
+  const release = requireGrant(io.cwd, "release");
+  if (!release.allowed) return blocked(io, release, { tag });
+  const planned = progressFor(io).runSync(
+    `Checking that ${tag} is released on the trunk`,
+    () => planFloatMajor(io.cwd, { tag }),
+    (r) => (r.ok ? "done" : "failed"),
+  );
+  if (!planned.ok) return forgeFail(io, planned, { tag });
+  const { rawUrl, previous, ...plan } = planned.data;
+  const scoped = requireGrant(io.cwd, "release", { target: () => pushTarget(io.cwd, plan.remote) });
+  if (!scoped.allowed) return blocked(io, scoped, { tag });
+  const from = previous?.commit ?? null;
+  const data = { ...plan, from, to: plan.target, moved: from !== plan.target };
+  const was = from ? `from ${short(from)}` : "(new)";
+  if (dryRun || !data.moved)
+    return emit(io, ok({ ...data, moved: false, ...(dryRun ? { dryRun: true } : {}) }), () =>
+      data.moved
+        ? `release tag ${tag} --float-major: would move ${plan.alias} on ${plan.remote} ${was} to ${short(plan.target)}; no forge release`
+        : `${plan.alias} on ${plan.remote} is already at ${tag} (${short(plan.target)}); nothing moved`,
+    );
+  const moved = progressFor(io).runSync(
+    `Moving ${plan.alias} to ${tag}`,
+    () =>
+      moveAliasTag(io.cwd, {
+        remote: plan.remote,
+        rawUrl,
+        alias: plan.alias,
+        target: plan.target,
+        previous: previous?.sha ?? null,
+      }),
+    (r) => (r.ok ? "done" : "failed"),
+  );
+  if (!moved.ok) return forgeFail(io, moved, { tag, alias: plan.alias });
+  appendObserved(io.cwd, {
+    type: "release.float_major",
+    actor: actorFromEnv(io.env),
+    tag: plan.alias,
+    release: tag,
+    version: plan.version,
+    remote: plan.remote,
+    from,
+    to: plan.target,
+    grant: scoped.source,
+  });
+  return emit(io, ok(data), () => [
+    `moved ${plan.alias} on ${plan.remote} ${was} to ${tag} (${short(plan.target)}); remote tag verified; no forge release`,
   ]);
 }
 

@@ -11,7 +11,7 @@ import { NO_CHECKS_GRACE_MS, tipCi, type CiPresence } from "../forge/ci-presence
 import { apiJson, apiWrite } from "../forge/exec";
 import type { ResolvedForge } from "../forge/resolve";
 import { failure, success, type ForgeResult, type RefChecks } from "../forge/types";
-import { git, gitError, releaseLinesOf } from "../git/ops";
+import { git, gitError, releaseLinesOf, remoteTagValue } from "../git/ops";
 import { changelogSection, releaseNotesDecision, type ReleaseNotesDecision } from "../git/release";
 import {
   fetchRefs,
@@ -84,6 +84,86 @@ export function releaseTagVersion(
 
 const rollFix = (version: string, tag: string): string =>
   `roll the Unreleased entries into a "## [${version}] - <date>" section on a branch and merge it through a PR, then rerun: workit release tag ${tag}`;
+
+export type FloatMajorPlan = {
+  /** The released version tag the alias moves to (`v1.4.2`). */
+  tag: string;
+  version: string;
+  /** The floating major (`v1`). */
+  alias: string;
+  production: string;
+  remote: string;
+  rawUrl: string;
+  /** The commit `tag` names: the alias's new value. */
+  target: string;
+  /** The alias on the remote now: its own value (the lease) and its commit; null when absent. */
+  previous: { sha: string; commit: string } | null;
+};
+
+/**
+ * Preflight of `workit release tag <vX.Y.Z> --float-major`: the tag is a
+ * full release (no prerelease) that the remote has, on the fetched remote
+ * trunk; reads the alias's current value for the lease. Nothing changes here
+ * except the fetched trunk and the tag's objects.
+ */
+export function planFloatMajor(cwd: string, input: { tag: string }): ForgeResult<FloatMajorPlan> {
+  const tag = input.tag.trim();
+  const parsed = releaseTagVersion(cwd, tag);
+  if (!parsed.ok) return parsed;
+  const { version, tagPrefix, production } = parsed.data;
+  const major = /^(\d+)\.\d+\.\d+$/u.exec(version)?.[1];
+  if (!major)
+    return failure(
+      "invalid_input",
+      `--float-major moves ${tagPrefix}<major> to a full release ${tagPrefix}X.Y.Z, and ${tag} is not one (no prerelease or build suffix)`,
+      `workit release tag ${tagPrefix}<major>.<minor>.<patch> --float-major`,
+    );
+  const alias = `${tagPrefix}${major}`;
+  const remote = pushRemoteName(cwd, production);
+  const rawUrl = remote ? pushUrl(cwd, remote) : null;
+  if (!remote || !rawUrl)
+    return failure(
+      "not_found",
+      "no push remote with a single push URL is configured for this repository",
+      "git remote add origin <url>",
+    );
+  const released = remoteRefTip(cwd, rawUrl, `refs/tags/${tag}`);
+  if (!released.ok) return failure(released.code, released.error);
+  const target = released.sha;
+  if (!target)
+    return failure(
+      "blocked",
+      `not_released: ${remote} has no tag ${tag}; ${alias} floats only to a released version`,
+      `workit release tag ${tag}  # release it first, then: workit release tag ${tag} --float-major`,
+    );
+  // The tag's objects only (no local tag is written or clobbered), with the trunk.
+  const fetched = fetchRefs(cwd, remote, [
+    `+refs/heads/${production}:refs/remotes/${remote}/${production}`,
+    `refs/tags/${tag}`,
+  ]);
+  if (!fetched.ok) return failure(fetched.code, fetched.error);
+  const trunkTip = resolveRef(cwd, `refs/remotes/${remote}/${production}`);
+  if (!trunkTip)
+    return failure("not_found", `${remote}/${production} does not exist; push the trunk first`);
+  if (!git(cwd, ["merge-base", "--is-ancestor", target, trunkTip]).ok)
+    return failure(
+      "blocked",
+      `not_on_trunk: ${tag} (${target.slice(0, 12)}) is not on ${remote}/${production}; ${alias} floats only to a release on the trunk`,
+      `land the release on ${production} and tag it there: workit release tag ${tagPrefix}<next version>`,
+    );
+  const previous = remoteTagValue(cwd, rawUrl, alias);
+  if (!previous.ok) return previous;
+  return success({
+    tag,
+    version,
+    alias,
+    production,
+    remote,
+    rawUrl,
+    target,
+    previous: previous.data,
+  });
+}
 
 /**
  * Preflight of `workit release tag`: fetch the remote trunk, resolve the ref

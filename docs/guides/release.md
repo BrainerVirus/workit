@@ -12,6 +12,7 @@ permission prompt. The workspace's `release` grant decides whether it runs
 workit release tag v1.4.0 --dry-run    # the steps, CI verdict and grant, nothing changes
 workit release tag v1.4.0              # tag origin/main and push the tag
 workit release tag v1.4.0 --wait       # wait for trunk CI, tag, then wait for the release workflow and the forge release
+workit release tag v1.4.0 --float-major   # then move the floating major v1 to it, no forge release
 workit release notes edit v1.3.0 --from-changelog   # backfill a published release's notes
 ```
 
@@ -132,6 +133,36 @@ resolves it to a laxer line, and a tag that a `review` track without a
 
 Workit never creates the forge release itself. The tag's release workflow
 does.
+
+## `workit release tag <vX.Y.Z> --float-major`
+
+Moves the floating major tag (`v1` for `v1.4.2`) to a released version,
+the tag that consumers of a GitHub Action or reusable workflow pin
+(`@v1`). Run it once the release `vX.Y.Z` is out:
+
+```bash
+workit release tag v1.4.2 --float-major --dry-run   # where v1 is and where it would go
+workit release tag v1.4.2 --float-major             # move v1 on origin to v1.4.2
+```
+
+It needs the `release` grant, like the release itself, and asks nothing
+else. It refuses unless `vX.Y.Z` is a full release (no prerelease or build
+suffix) that the trunk's push remote already has (`not_released`) and the
+fetched trunk contains (`not_on_trunk`). Then it force-updates only
+`refs/tags/v1` on that remote, as a lightweight tag on the release's
+commit, leased on the value it read: when `v1` moved in between, it
+refuses `alias_moved` and nothing changes. It verifies the remote tag,
+moves the local `v1` to match and records one `release.float_major` ledger
+row with `from` and `to`. When `v1` is already there, nothing moves. It
+never creates a forge release, so `v1` never takes Latest.
+
+`workit git push --release v1` (or `v1.4`) refuses an alias tag
+(`alias_tag`) and names this command: an alias never moves through a
+release push and never gets a forge release. `--at`, `--wait`,
+`--timeout` and `--interval` do not apply with `--float-major`.
+
+A moved `vN` is a rewritten tag: a clone that already holds the old `vN` keeps it on a plain
+`git fetch --tags`. Consumers that pin `vN` locally refresh it with `git fetch --tags --force`.
 
 ## `workit release notes edit <tag> --from-changelog`
 
