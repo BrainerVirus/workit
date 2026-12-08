@@ -176,7 +176,7 @@ test("agents: each carries its model, verifier, reviewer and decider are read-on
     expect(body(name), name).toContain("workit ledger verdict");
   expect(body("verifier")).toMatch(/never pass `--self`/);
   // The worker orders, not the agent file, carry the implementer's no-self-verdict rule.
-  expect(WORKER_ORDERS).toContain("never record a verdict on your own work");
+  expect(WORKER_ORDERS).toContain("records a verdict on its own work");
   expect(body("implementer")).not.toMatch(/workit ledger verdict/);
   expect(body("implementer")).toContain("workit git --cwd <worktree> branch");
   expect(body("implementer")).toContain("workit fanout worktree create <slice>");

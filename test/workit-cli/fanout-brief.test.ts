@@ -303,7 +303,7 @@ test("fanout brief: given the slice's worktree made by fanout worktree create an
   expect(data.text).toContain("  1. WORKTREE is already on feature/a at its head.");
   expect(data.text).toStartWith(WORKER_ORDERS.replaceAll("<worktree>", wt));
   expect(data.text).toContain(
-    `  - Commit with \`workit git --cwd ${wt} commit -m <msg> -- <paths in SCOPE>\``,
+    `  - An implementer commits with \`workit git --cwd ${wt} commit -m <msg> -- <paths in SCOPE>\``,
   );
   expect(data.text).toContain("  - none recorded beyond this brief");
 });
@@ -900,7 +900,7 @@ test("fanout brief: given a made worktree, when rendered for Claude Code and for
   const wt = managedWt("a");
   const claude = await briefOn(cwd, "claude_code", "a");
   expect(claude.text).toContain(
-    `  - Commit with \`workit git --cwd ${wt} commit -m <msg> -- <paths in SCOPE>\``,
+    `  - An implementer commits with \`workit git --cwd ${wt} commit -m <msg> -- <paths in SCOPE>\``,
   );
   expect(claude.text).toContain(
     "Only a Claude Code host-isolated worktree (`.claude/worktrees/agent-<id>`) takes plain git instead, as its SubagentStart text says: that isolation refuses a git wrapper.",

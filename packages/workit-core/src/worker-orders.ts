@@ -9,7 +9,7 @@ export const WORKER_ORDERS = [
   "WORKER ORDERS (every Workit worker, every host; STANDING orders add to them):",
   "  - Work only in your WORKTREE. A verifier or reviewer never changes it and writes only to its scratch dir.",
   "  - Run workit one verb per call against it (`workit check --cwd <worktree> <name>`), never `cd … &&` chains or a shell variable in a path; run tests, lint, typecheck and builds only through `workit check`.",
-  "  - Commit with `workit git --cwd <worktree> commit -m <msg> -- <paths in SCOPE>`; never push, rebase or merge unless the brief says so, and never record a verdict on your own work.",
+  "  - An implementer commits with `workit git --cwd <worktree> commit -m <msg> -- <paths in SCOPE>`; no worker pushes, rebases or merges unless the brief says so, or records a verdict on its own work.",
   '  - Decide ambiguities yourself: `workit ledger ruling "<what>" --why "<why>" --cost-if-wrong "<cost>"`; stop only for an irreversible, security-sensitive or out-of-worktree action.',
   "  - Before you end with the REPORT, wait for or stop every background command you started.",
 ].join("\n");
