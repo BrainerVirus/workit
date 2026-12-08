@@ -122,7 +122,7 @@ test.skipIf(process.platform === "win32")(
     writeFileSync(path.join(root, ".git", "fast"), "");
     expect((await cli(root, ["check", "switched"], env).done).code).toBe(0);
     rmSync(path.join(root, ".git", "fast"));
-    const running = cli(root, ["check", "switched", "--full"], env);
+    const running = cli(root, ["check", "switched", "--full", "--force"], env);
     await until(() => running.stdout().includes("ready"));
     running.child.kill("SIGTERM");
     expect((await running.done).code).toBe(143);

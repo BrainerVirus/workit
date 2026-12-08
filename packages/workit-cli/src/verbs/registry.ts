@@ -508,7 +508,7 @@ export const VERBS: readonly VerbEntry[] = [
     name: "check",
     group: "delivery",
     usage:
-      'workit check <name> [--full] [--task <id>] [--base <ref>] [--wait <dur> | --no-wait] [--no-lease --reason "<why>"] | workit check [--name <n>] [--shell] [--full] [--timeout <s>] [--task <id>] [--base <ref>] [--heavy | --io [--wait <dur> | --no-wait]] [--no-lease --reason "<why>"] -- <cmd…> | workit check [--list]',
+      'workit check <name> [--full] [--force] [--task <id>] [--base <ref>] [--wait <dur> | --no-wait] [--no-lease --reason "<why>"] | workit check [--name <n>] [--shell] [--full] [--timeout <s>] [--task <id>] [--base <ref>] [--heavy | --io [--wait <dur> | --no-wait]] [--no-lease --reason "<why>"] -- <cmd…> | workit check [--list]',
     summary:
       "Run a configured or ad-hoc check and record CLI-observed evidence (exit = the command's); heavy checks wait for the heavy-check lease",
     examples: [
@@ -517,8 +517,12 @@ export const VERBS: readonly VerbEntry[] = [
       "workit check test --wait 45m",
       "workit check --name unit -- bun test test/unit",
       'workit check test --no-lease --reason "machine is idle, debugging a hang"',
+      "workit check test --force",
     ],
-    notes: LEASE_NOTES,
+    notes: [
+      "Reuse: `workit check <name>` on a clean tree whose exact tree and argv already passed (and did not fail since) spawns nothing: it prints `reused passing run <row id>` and records a row naming that run, with no duration. --force reruns; a dirty tree, a changed argv and an ad-hoc `-- <cmd>` always run.",
+      ...LEASE_NOTES,
+    ],
     load: () => import("./check"),
   },
   {
