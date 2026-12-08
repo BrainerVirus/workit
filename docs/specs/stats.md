@@ -106,10 +106,12 @@ row recorded and checks three facts of that verdict row. Each PR gets one class:
 | `unknown_pre_lane` | A row from before lanes (no `lane` field) whose verdict cannot be found: it may have been lane none. Not a miss. |
 | `no_verdict` | No `verdictId`, or no verdict row with that id (an `--unverified` merge). |
 | `self_only` | The verdict is the author's own (`self`), lane self included. |
-| `head_mismatch` | The verdict's head is not the head the forge reports. `carried` lists those whose `pr.merged` head is the forge's: the gate judged the merged head and accepted a verdict carried to it (a rebase or a small drift). |
-| covered | Otherwise. |
+| `head_mismatch` | The verdict's head is not the forge's, and neither is the `pr.merged` head: the PR merged a head the gate never read (a push after the gate). |
+| covered, `fresh` | The verdict's head is the forge's. |
+| covered, `carried` | The verdict's head is not the forge's, but the `pr.merged` head is: the gate judged the merged head and accepted a verdict carried to it (a rebase or a small drift). The gate held, so it counts as covered. |
 
-`rate` = covered / (covered + misses); exempt and unknown PRs stay out of it.
+`covered` is `{ total, fresh, carried }`. `rate` = covered.total /
+(covered.total + misses); exempt and unknown PRs stay out of it.
 `kinds` counts the covered verdicts by kind (`live`, `unit`, `review`,
 `perf`); `overrides` counts the override rows in the window. When the forge
 list is cut at its page cap, `truncated` is true.

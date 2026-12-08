@@ -79,31 +79,37 @@ test("Given merged PRs each with a pr.merged row and a non-author verdict at the
   const run = await audit(cwd, prs([1, "aaa"], [2, "bbb"]));
   expect(run.code).toBe(0);
   expect(run.stdout).toContain(
-    "100.0% carry a non-author verdict at the merged head (2/2 judged; n 2 merged on the forge)",
+    "100.0% carry a non-author verdict the gate accepted at the merged head (2/2 judged; n 2 merged on the forge)",
   );
   expect(run.stdout).toContain("verdict kinds: live 2");
 });
 
-test("Given a PR merged outside Workit, one with only a self verdict and one whose verdict head differs, When the audit runs, Then each is listed by class and the rate excludes them", async () => {
+test("Given a PR merged outside Workit, one with only a self verdict and one that merged a head the gate never read, When the audit runs, Then each is listed by class, the rate excludes them, and a verdict the gate carried to the merged head counts as covered", async () => {
   const cwd = clone([
     verdict("v1", "aaa"),
     verdict("v3", "ccc", { self: true }),
     verdict("v4", "old"),
+    verdict("v6", "pushed-before"),
     merged(1, "aaa", "v1"),
     merged(3, "ccc", "v3"),
+    // The gate judged ddd and accepted v4 carried to it.
     merged(4, "ddd", "v4"),
     merged(5, "eee", null, "none"),
+    // The gate read pushed-before; the forge merged fff.
+    merged(6, "pushed-before", "v6"),
   ]);
-  const run = await audit(cwd, prs([1, "aaa"], [2, "bbb"], [3, "ccc"], [4, "ddd"], [5, "eee"]));
+  const run = await audit(
+    cwd,
+    prs([1, "aaa"], [2, "bbb"], [3, "ccc"], [4, "ddd"], [5, "eee"], [6, "fff"]),
+  );
   expect(run.code).toBe(0);
   expect(run.stdout).toContain(
-    "25.0% carry a non-author verdict at the merged head (1/4 judged; n 5",
+    "40.0% carry a non-author verdict the gate accepted at the merged head (2/5 judged; n 6",
   );
   expect(run.stdout).toContain("  outside_workit 1: #2\n");
   expect(run.stdout).toContain("  self_only 1: #3\n");
-  expect(run.stdout).toContain(
-    "  head_mismatch 1: #4 (carried to the merged head by the gate: #4)\n",
-  );
+  expect(run.stdout).toContain("  head_mismatch 1: #6\n");
+  expect(run.stdout).toContain("  covered 2: fresh 1 (verdict on the merged head), carried 1");
   expect(run.stdout).toContain("  exempt (lane none) 1: #5\n");
   expect(run.stdout).toContain("  no_verdict 0\n");
 });
@@ -128,15 +134,17 @@ test("Given a busy week, When `workit stats --audit --json` runs, Then stdout is
     list.push([pr, head]);
     const slot = pr % 8;
     if (slot === 0) continue; // outside Workit
-    rows.push(verdict(`v${pr}`, slot === 1 ? "moved" : head, { self: slot === 2 }));
-    rows.push(merged(pr, head, slot === 3 ? null : `v${pr}`, slot === 4 ? "none" : "full"));
+    // Slot 1: the gate read and judged "moved", a head the forge did not merge.
+    const judged = slot === 1 ? "moved" : head;
+    rows.push(verdict(`v${pr}`, judged, { self: slot === 2 }));
+    rows.push(merged(pr, judged, slot === 3 ? null : `v${pr}`, slot === 4 ? "none" : "full"));
   }
   const run = await audit(clone(rows), prs(...list), true);
   expect(run.code).toBe(0);
   expect(run.stdout.trim().split("\n")).toHaveLength(1);
   const doc = JSON.parse(run.stdout);
   expect(doc.data.audit.n).toBe(80);
-  expect(doc.data.audit.misses.outside_workit).toHaveLength(10);
+  for (const miss of Object.values(doc.data.audit.misses)) expect(miss).toHaveLength(10);
   expect(Buffer.byteLength(run.stdout)).toBeLessThan(2000);
 });
 

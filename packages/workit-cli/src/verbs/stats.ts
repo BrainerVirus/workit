@@ -138,19 +138,17 @@ const auditLines = (data: AuditDoc): string[] => {
   const { audit } = data;
   const rate = audit.rate === null ? "-" : `${(audit.rate * 100).toFixed(1)}%`;
   const judged = audit.n - audit.exempt.length - audit.unknownPreLane.length;
+  const { covered } = audit;
   const head =
     audit.denominator === "forge"
-      ? `${rate} carry a non-author verdict at the merged head (${audit.covered}/${judged} judged; n ${audit.n} merged on the forge${audit.truncated ? ", list cut at the page cap" : ""})`
-      : `ledger-only rate ${rate} (${audit.covered}/${judged} judged over n ${audit.n} pr.merged rows); denominator unknown: the forge could not be read (${audit.forgeError})`;
+      ? `${rate} carry a non-author verdict the gate accepted at the merged head (${covered.total}/${judged} judged; n ${audit.n} merged on the forge${audit.truncated ? ", list cut at the page cap" : ""})`
+      : `ledger-only rate ${rate} (${covered.total}/${judged} judged over n ${audit.n} pr.merged rows); denominator unknown: the forge could not be read (${audit.forgeError})`;
   const kinds = Object.entries(audit.kinds).map(([kind, n]) => `${kind} ${n}`);
   return [
     `audit ${data.repo} ${data.window.since.slice(0, 10)}..${data.window.until.slice(0, 10)} (until exclusive): ${head}`,
+    `  covered ${covered.total}: fresh ${covered.fresh} (verdict on the merged head), carried ${covered.carried} (accepted by the gate on the merged head from an earlier one)`,
     ...MISS_CLASSES.map(
-      (miss) =>
-        `  ${miss} ${audit.misses[miss].length}${prList(audit.misses[miss])}` +
-        (miss === "head_mismatch" && audit.carried.length
-          ? ` (carried to the merged head by the gate${prList(audit.carried)})`
-          : ""),
+      (miss) => `  ${miss} ${audit.misses[miss].length}${prList(audit.misses[miss])}`,
     ),
     `  exempt (lane none) ${audit.exempt.length}${prList(audit.exempt)}`,
     `  unknown_pre_lane ${audit.unknownPreLane.length}${prList(audit.unknownPreLane)}`,

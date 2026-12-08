@@ -67,12 +67,17 @@ describe("computeAudit", () => {
       { prs: [forgePr(1, "aaa"), forgePr(2, "bbb")], truncated: false },
       WINDOW,
     );
-    expect(audit).toMatchObject({ denominator: "forge", n: 2, covered: 2, rate: 1 });
+    expect(audit).toMatchObject({
+      denominator: "forge",
+      n: 2,
+      covered: { total: 2, fresh: 2, carried: 0 },
+      rate: 1,
+    });
     expect(audit.kinds).toEqual({ unit: 1, live: 1 });
     expect(Object.values(audit.misses).flat()).toEqual([]);
   });
 
-  test("outside Workit, self only and a moved head are each listed by class and lower the rate", () => {
+  test("outside Workit, self only and a head the gate never read are misses; a verdict the gate carried to the merged head is covered", () => {
     const file = ledger([
       verdict("v1", "aaa"),
       verdict("v3", "ccc", { self: true }),
@@ -100,10 +105,9 @@ describe("computeAudit", () => {
       outside_workit: [2],
       no_verdict: [6],
       self_only: [3],
-      head_mismatch: [4, 5],
+      head_mismatch: [5],
     });
-    expect(audit.carried).toEqual([4]);
-    expect(audit).toMatchObject({ n: 6, covered: 1, rate: 0.167 });
+    expect(audit).toMatchObject({ n: 6, covered: { total: 2, fresh: 1, carried: 1 }, rate: 0.333 });
   });
 
   test("lane none is exempt and a pre-lane row without a verdict is unknown, neither a miss", () => {
@@ -121,7 +125,7 @@ describe("computeAudit", () => {
     expect(audit.exempt).toEqual([2]);
     expect(audit.unknownPreLane).toEqual([3]);
     expect(Object.values(audit.misses).flat()).toEqual([]);
-    expect(audit).toMatchObject({ n: 3, covered: 1, rate: 1 });
+    expect(audit).toMatchObject({ n: 3, covered: { total: 1 }, rate: 1 });
   });
 
   test("an unreadable forge leaves the ledger's rows in the window and an unknown denominator", () => {
@@ -136,7 +140,7 @@ describe("computeAudit", () => {
       denominator: "unknown",
       forgeError: "gh: not logged in",
       n: 2,
-      covered: 1,
+      covered: { total: 1 },
       rate: 0.5,
     });
     expect(audit.misses.no_verdict).toEqual([2]);

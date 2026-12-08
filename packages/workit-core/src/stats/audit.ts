@@ -84,7 +84,7 @@ export const scanAudit = (file: string | null, window: StatsWindow): AuditLedger
   return found;
 };
 
-type Outcome = Miss | "covered" | "exempt" | "unknown_pre_lane";
+type Outcome = Miss | "fresh" | "carried" | "exempt" | "unknown_pre_lane";
 
 const classify = (
   row: MergedRow | undefined,
@@ -97,7 +97,11 @@ const classify = (
   // A row from before lanes may have merged under what is now lane none.
   if (!verdict) return { outcome: row.lane === null ? "unknown_pre_lane" : "no_verdict" };
   if (verdict.self) return { outcome: "self_only", verdict };
-  return { outcome: verdict.head === head ? "covered" : "head_mismatch", verdict };
+  if (verdict.head === head) return { outcome: "fresh", verdict };
+  // The gate judged the head that merged and accepted a verdict carried to it
+  // (a rebase or a small drift): the gate held. Otherwise the PR merged a head
+  // the gate never read.
+  return { outcome: row.head === head ? "carried" : "head_mismatch", verdict };
 };
 
 /** The forge's merged PRs, or why they could not be read. */
@@ -122,33 +126,29 @@ export const computeAudit = (ledger: AuditLedger, forge: ForgeMerged, window: St
   >;
   const exempt: number[] = [];
   const unknownPreLane: number[] = [];
-  const carried: number[] = [];
+  const covered = { total: 0, fresh: 0, carried: 0 };
   const kinds: Record<string, number> = {};
-  let covered = 0;
   for (const subject of subjects.toSorted((a, b) => a.number - b.number)) {
     const row = ledger.merged.get(subject.number);
     const { outcome, verdict } = classify(row, subject.head, ledger.verdicts);
-    if (outcome === "covered") {
-      covered += 1;
+    if (outcome === "fresh" || outcome === "carried") {
+      covered.total += 1;
+      covered[outcome] += 1;
       if (verdict) kinds[verdict.kind] = (kinds[verdict.kind] ?? 0) + 1;
     } else if (outcome === "exempt") exempt.push(subject.number);
     else if (outcome === "unknown_pre_lane") unknownPreLane.push(subject.number);
-    else {
-      misses[outcome].push(subject.number);
-      // The gate judged the head that merged and accepted a verdict carried to it.
-      if (outcome === "head_mismatch" && row?.head === subject.head) carried.push(subject.number);
-    }
+    else misses[outcome].push(subject.number);
   }
-  const judged = covered + MISS_CLASSES.reduce((total, miss) => total + misses[miss].length, 0);
+  const judged =
+    covered.total + MISS_CLASSES.reduce((total, miss) => total + misses[miss].length, 0);
   return {
     denominator: known ? ("forge" as const) : ("unknown" as const),
     ...(known ? {} : { forgeError: forge.error }),
     ...(known && forge.truncated ? { truncated: true } : {}),
     n: subjects.length,
     covered,
-    rate: judged > 0 ? Math.round((covered / judged) * 1000) / 1000 : null,
+    rate: judged > 0 ? Math.round((covered.total / judged) * 1000) / 1000 : null,
     misses,
-    carried,
     exempt,
     unknownPreLane,
     kinds,
