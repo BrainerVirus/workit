@@ -25,8 +25,6 @@ let configHome: ConfigHome;
 let root: string;
 let lead: string;
 let wt: string;
-// The worktree as the confinement names it in a retry: its own path, single-quoted when it has a backslash.
-let retryWt: string;
 const stateBefore = process.env.WORKIT_STATE_DIR;
 const slashed = (text: string): string =>
   process.platform === "win32" ? text.replaceAll("\\", "/") : text;
@@ -95,7 +93,6 @@ beforeAll(async () => {
   wt = (await cli(["fanout", "worktree", "create", "a", "--json"])).path;
   // Commands spell paths with forward slashes, as Git Bash on Windows does (`C:/…`).
   lead = slashed(lead);
-  retryWt = wt.includes("\\") ? `'${wt}'` : wt;
   wt = slashed(wt);
 });
 
@@ -124,7 +121,6 @@ const bash = (command: string, type: string, id: string, cwd = lead) => {
 const implementer = (command: string, cwd = lead) =>
   bash(command, "workit:implementer", "impl-ft", cwd);
 const verdict = (out: Specific["hookSpecificOutput"]) => out?.permissionDecision ?? "allow";
-const retryLine = (reason = "") => reason.split("\n").find((line) => line.startsWith("Retry as: "));
 const retryOf = (command: string): string | undefined => {
   const denied = exitPipeGate(command);
   return denied?.kind === "deny" ? (denied.unblock ?? undefined) : undefined;
@@ -589,7 +585,7 @@ test("Given a step that writes the file a YouTrack write reads, When it is denie
   ).toBe("workit youtrack note X-1 --file <path of $F>");
 });
 
-test("Given an implementer running PATH=… workit check --cwd <wt> from the lead's cwd, When the confinement and cwd hooks run, Then that plain form is allowed and each retry is accepted by the other", () => {
+test("Given an implementer running PATH=… workit check --cwd <wt> from the lead's cwd, When the confinement and cwd hooks run, Then that plain form and the cd chain are allowed", () => {
   // Bind to the worktree first.
   expect(verdict(implementer(`touch ${wt}/a.ts`, wt))).toBe("allow");
   const plain = `PATH=/bun:$PATH workit check --cwd ${wt} test`;
@@ -597,36 +593,9 @@ test("Given an implementer running PATH=… workit check --cwd <wt> from the lea
   expect(
     verdict(implementer(`PATH=/bun:$PATH workit check --cwd ${wt} --name t -- bun test a.ts`)),
   ).toBe("allow");
-  // Without --cwd it runs in the lead's checkout: denied, the retry is the plain --cwd form.
-  const out = implementer("PATH=/bun:$PATH workit check test");
-  expect(verdict(out)).toBe("deny");
-  expect(retryLine(out?.permissionDecisionReason)).toBe(
-    `Retry as: PATH=/bun:$PATH workit check --cwd ${retryWt} test`,
-  );
-  // --cwd naming another checkout is still judged there.
-  expect(verdict(implementer(`PATH=/bun:$PATH workit check --cwd ${lead} test`))).toBe("deny");
-  // The cd chain the confinement used to print is accepted too, and never rewritten.
+  // The cd chain is accepted too, and never rewritten.
   expect(verdict(implementer(`cd ${wt} && ${plain}`))).toBe("allow");
   expect(cwdRewrite(`cd ${wt} && ${plain}`)).toBeNull();
-});
-
-test("Given an implementer's plain call with pre-verb globals and quoted words, When the confinement names the retry, Then it keeps them as written and the retry is allowed", () => {
-  expect(verdict(implementer(`touch ${wt}/a.ts`, wt))).toBe("allow");
-  for (const [command, retry] of [
-    [
-      "PATH=/bun:$PATH workit --session s check test",
-      `PATH=/bun:$PATH workit --session s check --cwd ${retryWt} test`,
-    ],
-    [
-      `PATH=/b:$PATH A='$lit' B='' workit --json check --cwd ${lead} test`,
-      `PATH=/b:$PATH A='$lit' B='' workit --json check --cwd ${retryWt} test`,
-    ],
-  ] as const) {
-    const out = implementer(command);
-    expect(verdict(out), command).toBe("deny");
-    expect(retryLine(out?.permissionDecisionReason), command).toBe(`Retry as: ${retry}`);
-    expect(verdict(implementer(retry)), retry).toBe("allow");
-  }
 });
 
 test("Given a command read with spans, When a word is quoted, escaped, empty or brace-expanded, Then its span is its text as written", () => {

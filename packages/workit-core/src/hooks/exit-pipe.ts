@@ -47,11 +47,11 @@ const verbPath = (words: readonly string[]): string[] => {
  * refuses a workit call that sets an identity, host or state variable
  * (WORKIT_SESSION_ID, CLAUDECODE, HOME…), so carrying it would be denied again.
  */
-export const identityAssignment = (name: string): boolean =>
+const identityAssignment = (name: string): boolean =>
   identityEnvChange(`${name}=x workit`) !== null;
 
 /** The `Why:` line for the assignments a retry left out, or "". */
-export const identityWhy = (names: readonly string[]): string =>
+const identityWhy = (names: readonly string[]): string =>
   names.length
     ? `\nWhy: the retry leaves out ${names.join(", ")}: the identity guard refuses a workit call that sets ${names.length === 1 ? "it" : "them"}.`
     : "";

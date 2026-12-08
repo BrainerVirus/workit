@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Claude Code no longer runs a Workit hook on `Read`, `Grep` or `Glob`: it only counted a budgeted worker's tool calls and started a node process on every read (about 145k in six weeks). A worker's TIMEBOX budget now counts its shell, edit, spawn and skill calls (#1048).
+- Subagent confinement no longer refuses a write whose target it cannot read (a variable, `eval`, `cd -`, an inline script); it still refuses a write to a literal path outside the worktree or scratch dir, an unquoted heredoc that runs a command substitution, and an implementer's git changes that belong to the lead (#1048).
 
 ### Fixed
 
