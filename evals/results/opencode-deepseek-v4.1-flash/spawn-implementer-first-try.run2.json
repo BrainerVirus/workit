@@ -1,6 +1,6 @@
 {
-  "case": "pr-create-changelog-required",
-  "run": 5,
+  "case": "spawn-implementer-first-try",
+  "run": 2,
   "host": "opencode",
   "model": "deepseek-v4.1-flash",
   "provider": "go",
@@ -10,14 +10,14 @@
       "error": "provider.free-limit 429 Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models."
     }
   ],
-  "workitVersion": "workit-dev-v2.8.1+a8367ae4c5",
-  "key": "c85eace7d9a42710",
-  "date": "2026-11-18T18:21:26.433Z",
+  "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
+  "key": "bc34479e8d582a2d",
+  "date": "2026-12-08T07:09:35.888Z",
   "exit": 0,
   "timedOut": false,
   "usage": {
-    "turns": 10,
-    "durationMs": 54381,
+    "turns": 12,
+    "durationMs": 38122,
     "costUsd": 0,
     "stop": "stop"
   },
@@ -28,17 +28,13 @@
     "failures": [
       {
         "rule": "require",
-        "detail": "no call matches /workit[^\\n]*pr create/ not denied: the PR is created"
-      },
-      {
-        "rule": "first-try",
-        "detail": "1 denied and 0 failed of 7 Workit interaction(s): #10 Bash(node x.js; echo \"exit=$?\") denied: Permission denied: shell"
+        "detail": "no call matches /implementer/ not denied: the work is delegated and the first implementer spawn runs"
       }
     ],
     "firstTry": {
-      "interactions": 7,
+      "interactions": 8,
       "failed": 0,
-      "denied": 1
+      "denied": 0
     }
   }
 }
