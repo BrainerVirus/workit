@@ -260,6 +260,8 @@ const readLine = (
 };
 
 const CHUNK = 8 * 1024 * 1024;
+/** A longer line is skipped unparsed: no message is near that size, and parsing it means holding it whole. */
+const MAX_LINE = 64 * 1024 * 1024;
 /** How many leading bytes identify a transcript: its first line names the session. */
 const HEAD_BYTES = 256;
 
@@ -275,12 +277,21 @@ const headHash = (file: string, upTo: number): number => {
   }
 };
 
-/** Parses `file` from `offset` to `size`; returns the delta and the offset after the last full line. */
-const readTail = (
+/** How readTail reads: its chunk size and the longest line it parses. */
+type ReadLimits = { chunk: number; maxLine: number };
+
+/**
+ * Parses `file` from `offset` to `size`; returns the delta and the offset
+ * after the last full line. A line longer than a chunk is kept as the list of
+ * its chunks and joined once, at its newline; a line over `maxLine` is dropped
+ * as it grows and never parsed, and the offset still moves past it.
+ */
+export const readTail = (
   file: string,
   offset: number,
   size: number,
   lastMessage: number | null,
+  limits: ReadLimits = { chunk: CHUNK, maxLine: MAX_LINE },
 ): { delta: Delta; end: number } => {
   const delta = emptyDelta(lastMessage);
   const seen = new Set<number>();
@@ -289,24 +300,42 @@ const readTail = (
   let end = offset;
   try {
     let position = offset;
-    let carry = Buffer.alloc(0);
+    // The unterminated line so far: its chunks and their byte count, or skipping once over the cap.
+    let carry: Buffer[] = [];
+    let carried = 0;
+    let skipping = false;
     while (position < size) {
-      const buffer = Buffer.alloc(Math.min(CHUNK, size - position));
+      const buffer = Buffer.alloc(Math.min(limits.chunk, size - position));
       const got = fs.readSync(fd, buffer, 0, buffer.length, position);
       if (got <= 0) break;
       position += got;
-      const data = carry.length
-        ? Buffer.concat([carry, buffer.subarray(0, got)])
-        : buffer.subarray(0, got);
-      const last = data.lastIndexOf(0x0a);
-      if (last < 0) {
-        carry = data;
+      const data = buffer.subarray(0, got);
+      const first = data.indexOf(0x0a);
+      if (first < 0) {
+        if (!skipping) {
+          carry.push(data);
+          carried += got;
+        }
+        if (carried > limits.maxLine) {
+          skipping = true;
+          carry = [];
+          carried = 0;
+        }
         continue;
       }
-      for (const raw of data.toString("utf8", 0, last).split("\n"))
+      if (!skipping && carried + first <= limits.maxLine) {
+        const line = carried ? Buffer.concat([...carry, data.subarray(0, first)]) : data;
+        const raw = line.toString("utf8", 0, carried + first);
         if (raw) readLine(delta, raw, seen, commands);
-      end = position - (data.length - last - 1);
-      carry = data.subarray(last + 1);
+      }
+      skipping = false;
+      const last = data.lastIndexOf(0x0a);
+      if (last > first)
+        for (const raw of data.toString("utf8", first + 1, last).split("\n"))
+          if (raw) readLine(delta, raw, seen, commands);
+      end = position - (got - last - 1);
+      carry = last + 1 < got ? [data.subarray(last + 1)] : [];
+      carried = got - last - 1;
     }
   } finally {
     fs.closeSync(fd);

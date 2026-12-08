@@ -62,10 +62,13 @@ const envFor = (state: string, extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv
 };
 
 /** The real CLI process: its import.meta.main block is what writes workit.db. */
-const cli = (argv: string[], env: NodeJS.ProcessEnv) =>
+const cli = (argv: string[], env: NodeJS.ProcessEnv, withMain = true) =>
   new Promise<{ code: number | null; stdout: string; stderr: string; ms: number }>((resolve) => {
     const began = performance.now();
-    const child = spawn(BUN, [MAIN, ...argv], { env, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(BUN, withMain ? [MAIN, ...argv] : argv, {
+      env,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (chunk) => void (stdout += String(chunk)));
@@ -132,6 +135,30 @@ test("Given a fresh state dir and a spooled hook denial, When `workit grant show
   ]);
   expect(existsSync(path.join(state, DENY_SPOOL_FILE))).toBe(false);
   expect(existsSync(path.join(state, "threads.db"))).toBe(false);
+});
+
+test("Given a verb that calls process.exit inside main, When the process exits, Then exactly one run row is written with that exit code", async () => {
+  // #1061: the run row used to be written only after main() returned.
+  const state = temp("wk-events-exit-");
+  const preload = path.join(temp("wk-events-preload-"), "exit-verb.ts");
+  const registry = path.resolve(import.meta.dir, "../../packages/workit-cli/src/verbs/registry.ts");
+  writeFileSync(
+    preload,
+    `import { VERBS } from ${JSON.stringify(registry)};
+const grant = VERBS.find((entry) => entry.name === "grant");
+if (!grant) throw new Error("no grant verb");
+grant.load = async () => ({ run: async () => process.exit(5) });
+`,
+  );
+  const result = await cli(
+    ["--preload", preload, MAIN, "grant", "show", "--json", "--cwd", temp("wk-events-cwd-")],
+    envFor(state),
+    false,
+  );
+  expect(result.code).toBe(5);
+  expect(rows(state, "SELECT verb, sub, exit FROM runs")).toEqual([
+    { verb: n(VERB_IDS.indexOf("grant")), sub: n(SUBCOMMAND_IDS.indexOf("show")), exit: 5n },
+  ]);
 });
 
 test("Given a push refused with data.reason grant_required, When its run is recorded, Then the row carries grant_required and the hand-off flag", async () => {

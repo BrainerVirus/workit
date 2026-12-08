@@ -377,7 +377,7 @@ const isConfigDir = (file: string): boolean =>
 /** Whether `file` is a config dir or a state registry root (`<state>/issued*`, `<state>/approvals`). */
 const isRoot = (file: string): boolean =>
   isConfigDir(file) ||
-  /^(?:issued[^\\/]*|approvals|verdicts|agent-stamps|workit\.db(?:-wal|-shm)?|hook-denials\.spool[^\\/]*)$/.test(
+  /^(?:issued[^\\/]*|approvals|verdicts|agent-stamps|(?:workit|threads|index)\.db(?:-wal|-shm)?|hook-denials\.spool[^\\/]*)$/.test(
     path.relative(canonical(resolveStateDir()), canonical(file)),
   );
 
@@ -2663,9 +2663,7 @@ const globbed = (cwd: string, target: string, state: string, configs: string[]):
   };
   let roots: string[] = [];
   try {
-    roots = readdirSync(state).filter((name) =>
-      /^(?:issued|approvals$|verdicts$|agent-stamps$|workit\.db|hook-denials\.spool)/.test(name),
-    );
+    roots = readdirSync(state).filter((name) => STATE_ROOT.test(name));
   } catch {
     // No state dir yet: no registry to hit.
   }
@@ -2676,6 +2674,10 @@ const globbed = (cwd: string, target: string, state: string, configs: string[]):
       .filter((file) => hit(file, false)),
   ];
 };
+
+/** A guarded name directly under `<state>`: a registry, or a Workit store and its -wal and -shm. */
+const STATE_ROOT =
+  /^(?:issued|approvals$|verdicts$|agent-stamps$|(?:workit|threads|index)\.db|hook-denials\.spool)/;
 
 /** The device and inode of each guarded file (the config files, files in the state registries), bounded. */
 const guardedInodes = (state: string, configs: string[]): Map<string, Registry> => {
@@ -2691,9 +2693,7 @@ const guardedInodes = (state: string, configs: string[]): Map<string, Registry> 
   try {
     for (const dir of configs) for (const name of CONFIG_FILES) add(path.join(dir, name), "grants");
     for (const name of readdirSync(state))
-      if (
-        /^(?:issued|approvals$|verdicts$|agent-stamps$|workit\.db|hook-denials\.spool)/.test(name)
-      )
+      if (STATE_ROOT.test(name))
         add(
           path.join(state, name),
           name === "approvals" ? "approvals" : name.startsWith("issued") ? "issued" : "ledger",
@@ -2931,8 +2931,13 @@ const partsUnder = (
   return relative.startsWith("..") || p.isAbsolute(relative) ? null : relative.split(p.sep);
 };
 
-/** `<state>/workit.db` with its -wal and -shm, and the hook-denial spool (also while the CLI drains it). */
-const EVENT_FILE = /^(?:workit\.db(?:-wal|-shm)?|hook-denials\.spool(?:\.\d+)?)$/;
+/**
+ * Workit's per-user stores, `<state>/workit.db`, `threads.db` and `index.db`
+ * with their -wal and -shm, and the hook-denial spool (also while a CLI drains
+ * it, or claims one a dead run left).
+ */
+const EVENT_FILE =
+  /^(?:(?:workit|threads|index)\.db(?:-wal|-shm)?|hook-denials\.spool(?:\.\d+){0,2})$/;
 
 /** Which state registry `target` is or is inside: `<state>/issued*` or `<state>/approvals`. */
 export const underRegistry = (
@@ -2946,7 +2951,7 @@ export const underRegistry = (
   const first = parts[0];
   if (first?.startsWith("issued")) return "issued";
   // The verdict store, or a non-git folder's ledger (<state>/folders/<slug>/ledger).
-  // Or Workit's event store and its hook-denial spool (docs/specs/events-db.md).
+  // Or Workit's stores and its hook-denial spool (docs/specs/events-db.md, threads.md, index-db.md).
   if (
     first === "verdicts" ||
     first === "agent-stamps" ||
@@ -3020,6 +3025,8 @@ export const unquotedWindowsRegistry = (
     at.includes(`${state}/verdicts`) ||
     at.includes(`${state}/agent-stamps`) ||
     at.includes(`${state}/workit.db`) ||
+    at.includes(`${state}/threads.db`) ||
+    at.includes(`${state}/index.db`) ||
     at.includes(`${state}/hook-denials.spool`) ||
     (named ? inRepoLedger(at) : /\/workit\/ledger(?:[/\s'"]|$)/.test(at)) ||
     at

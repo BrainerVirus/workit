@@ -21,14 +21,18 @@ the state dir, not the cache.
   only means the next sync reads those bytes again).
 - No hook loads it. `workit sessions list` syncs it on demand; there is no
   watcher.
+- Only Workit writes it: the write gate's ledger guard denies an agent's edit
+  or shell write to `<state>/index.db*` (as for `workit.db*`); reads pass.
 
 ## Schema (v1)
 
 All tables are `STRICT`. TEXT is allowed only where the repo rule
 `sqlite-text-column` (`scripts/repo-rules/plugin.mts`, `TEXT_COLUMNS`) lists
-it: `meta (key, value)`, and in `sessions` the native session id, cwd, git
-branch and model. No title, preview, prompt, tool input or tool output is
-stored.
+it: `meta (key, value)` (on a table named `meta` only), and in `sessions` the
+native session id, cwd, git branch and model. No title, preview, prompt, tool
+input or tool output is stored. The rule also counts a column typed `ANY`, an
+untyped one and one whose type it cannot read as able to hold text, and reads
+SQL built from template interpolations, same-file `const`s and `+` joins.
 
 - `sessions`: one row per host session. `host` is an integer enum
   (1 claude-code, 2 codex, 3 opencode, 4 cursor, 5 pi; append-only),
@@ -76,7 +80,10 @@ failure.
   `CLAUDE_CONFIG_DIR/projects`, else `~/.claude/projects`). Append-only, so
   each file keeps (inode, size, byte offset): a sync reads only the bytes after
   the offset, up to the last newline; a torn last line waits for the next
-  sync. A new inode or a file shorter than the offset resets the session and
+  sync. The file is read in 8 MiB chunks; a line longer than one is kept as
+  the list of its chunks and joined once, at its newline, and a line over
+  64 MiB is never parsed: its chunks are dropped as it grows and the offset
+  moves past it. A new inode or a file shorter than the offset resets the session and
   reads it again. Lines are only parsed when they can count (assistant lines,
   tool results mentioning Workit or a host denial); other lines give their
   timestamp. Tokens are counted once per message id (Claude Code writes one
