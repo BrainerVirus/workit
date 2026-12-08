@@ -271,7 +271,12 @@ const askInline = async (
     const ask = inlineAskFor(call.words, inlineCallCwd(call, ctx.cwd));
     if (!ask) return undefined;
     const choice = await ctx.ui.select(ask.text, [APPROVE, REJECT]);
-    const nothing = ask.kind === "release-notes" ? "nothing was approved" : "nothing was posted";
+    const nothing =
+      ask.kind === "release-notes"
+        ? "nothing was approved"
+        : ask.kind === "unreported-checks"
+          ? "nothing was merged"
+          : "nothing was posted";
     if (choice !== APPROVE)
       return {
         block: true,

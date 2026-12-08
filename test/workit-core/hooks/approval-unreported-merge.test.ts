@@ -80,6 +80,7 @@ test("Given Claude Code, When the agent runs pr merge --unreported-ok as a plain
   expect(command.startsWith(prefix) && command.endsWith(` ${CALL}`)).toBe(true);
   const ticket = command.slice(prefix.length, -CALL.length - 1);
   const ask = unreportedMergeAsk(ARGS, repo)!;
+  expect(ask.kind).toBe("unreported-checks");
   const use = () =>
     consumeInlineAsk({
       ticket,
@@ -91,6 +92,12 @@ test("Given Claude Code, When the agent runs pr merge --unreported-ok as a plain
     });
   expect(use().ok).toBe(true);
   expect(use()).toMatchObject({ ok: false });
+});
+
+test("Given a global option before the verb, When the agent runs pr merge --unreported-ok, Then the host still asks", () => {
+  const out = claude("workit --json pr merge --pr 12 --unreported-ok --reason x");
+  expect(out.permissionDecision).toBe("ask");
+  expect(out.permissionDecisionReason).toContain("CI never reported");
 });
 
 test("Given a yes on one merge call, When the verb checks it for other words, Then it does not bind", () => {

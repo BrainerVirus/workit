@@ -85,9 +85,8 @@ const sha256 = (text: string): string => createHash("sha256").update(text).diges
  * The ask for `workit pr merge <args>` with `--unreported-ok` in the checkout
  * of `cwd` (#1038), as the hook shows it and the verb binds its yes: the
  * call's words (`--json` aside) and the checkout's git common dir, so a yes
- * covers this one call in this repository. The `config` kind: the yes is a
- * one-call exception to the workspace's `unreportedChecks: ask`. Null when
- * the checkout cannot be read.
+ * covers this one call in this repository. Null when the checkout cannot be
+ * read.
  */
 export const unreportedMergeAsk = (args: readonly string[], cwd: string): InlineAsk | null => {
   const checkout = releaseNotesCheckout(cwd);
@@ -95,7 +94,7 @@ export const unreportedMergeAsk = (args: readonly string[], cwd: string): Inline
   const words = args.filter((word) => word !== "--json");
   const action = ["workit pr merge", ...words].join(" ");
   return {
-    kind: "config",
+    kind: "unreported-checks",
     action,
     text: `Yes lets this one call merge although CI never reported on the PR's head:\n\n  ${action}\n\nWorkit still refuses if any check failed or still runs, or if CI was awaited less than 20 minutes; the override and its reason are recorded in the ledger.`,
     argvHash: sha256(canonicalJson(words)),

@@ -21,7 +21,12 @@ import { run as runYouTrack } from "@/packages/workit-cli/src/verbs/youtrack";
 import { runGrant, type GrantDeps } from "@/packages/workit-cli/src/verbs/grant";
 import { runWorkspace } from "@/packages/workit-cli/src/verbs/workspace";
 import { requireGrant, resolveAutonomy } from "@/packages/workit-core/src/autonomy";
-import { checkSeal, SEAL_FILE, sealProjection } from "@/packages/workit-core/src/core/grant-seal";
+import {
+  checkSeal,
+  SEAL_FILE,
+  sealProjection,
+  unreportedChecksMode,
+} from "@/packages/workit-core/src/core/grant-seal";
 import type { YouTrackBackend } from "@/packages/workit-core/src/core/youtrack-backend";
 import { makeRemoteRepo, type RemoteRepo } from "@/test/shared/helpers/git-remote";
 import { sealConfig, useConfigHome, type ConfigHome } from "../shared/grant-home";
@@ -177,6 +182,42 @@ test("Given a matching seal, When an agent lowers a grant headless, Then it is r
   expect(writes.out).toContain("sealed: the authority fields above apply");
   expect(checkSeal(configHome.configDir).state).toBe("valid");
   expect(resolveAutonomy(cwd()).grants.push).toBe(false);
+});
+
+// #1038: unreportedChecks is sealed; an agent lowering allow keeps the seal
+// valid (a broken seal would drop every sealed grant), a raise stays the user's.
+test("Given a matching seal with unreportedChecks allow, When an agent lowers it headless, Then the seal stays valid, the grants hold and allow is gone; raising it back is refused", async () => {
+  seed(configHome.configDir, [
+    entry({ autonomy: { merge: "verified" }, unreportedChecks: "allow" }),
+  ]);
+  sealConfig(configHome.configDir);
+  const env = { CLAUDECODE: "1" };
+  for (const spec of ["unreportedChecks=ask", "unreportedChecks=null"]) {
+    const lowered = await workspace(["set", "w", spec], headless, env);
+    expect(lowered.code, spec).toBe(0);
+    expect(checkSeal(configHome.configDir).state, spec).toBe("valid");
+    expect(unreportedChecksMode(cwd()), spec).toBe("ask");
+    expect(resolveAutonomy(cwd()).grants.merge, spec).toBe("verified");
+    seed(configHome.configDir, [
+      entry({ autonomy: { merge: "verified" }, unreportedChecks: "allow" }),
+    ]);
+    sealConfig(configHome.configDir);
+  }
+  expect(unreportedChecksMode(cwd())).toBe("allow");
+  seed(configHome.configDir, [entry({ autonomy: { merge: "verified" }, unreportedChecks: "ask" })]);
+  sealConfig(configHome.configDir);
+  const raised = await workspace(["set", "w", "unreportedChecks=allow"], headless, env);
+  expect(raised.code).toBe(3);
+  expect(raised.out).toContain("grant_raise_refused");
+  expect(unreportedChecksMode(cwd())).toBe("ask");
+});
+
+test("Given a sealed unreportedChecks ask, When workspaces.json is hand-edited to allow, Then the seal breaks and the setting reads ask", () => {
+  seed(configHome.configDir, [entry({ unreportedChecks: "ask" })]);
+  sealConfig(configHome.configDir);
+  seed(configHome.configDir, [entry({ unreportedChecks: "allow" })]);
+  expect(checkSeal(configHome.configDir).state).toBe("broken");
+  expect(unreportedChecksMode(cwd())).toBe("ask");
 });
 
 test("Given workspace seal at a terminal, When workspaces.json changes while the user is asked, Then nothing is sealed and the output says to run it again", async () => {

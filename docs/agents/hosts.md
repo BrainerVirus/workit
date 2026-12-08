@@ -736,15 +736,13 @@ library passes it, and real unforgeability needs another OS principal.
   the verb refuses in the agent shell, so the agent uses the tag form
   (`pkg-a@0.1.0`). Merge override (#1038): a plain `workit pr merge …
   --unreported-ok --reason <why>` is asked on the same way (`approvals/inline.ts`
-  `unreportedMergeAsk`, kind `config`), its ticket bound to the call's words
-  and the checkout's git common dir; `pr merge` reaches the runtime through
-  the launcher's `WORKIT_DELIVERY` test. The verb uses the yes only once
+  `unreportedMergeAsk`, kind `unreported-checks`), its ticket bound to the
+  call's words and the checkout's git common dir; the launcher sends every
+  Workit call naming `--unreported-ok` to the runtime (`bin/workit-hook.mjs`
+  `mayAskUnreported`), a global option before the verb included. The verb uses the yes only once
   nothing else refuses the merge (a too-early refusal leaves it unused) and
   records `merge.unreported_ok` with `via: ask`. No ask is shown under
-  `unreportedChecks: allow` (sealed). L: the launcher sends `pr merge` to the
-  runtime only with `workit` right before it or a `--cwd` right after `workit`
-  (`WORKIT_DELIVERY`, `WORKIT_REORDER`); `workit --json pr merge …` gets no
-  ask and the verb refuses `not_approved` naming the plain call. L: the
+  `unreportedChecks: allow` (sealed). L: the
   grant's `asked` row (host `claude_code`) catches a hand edit, not a forger.
 - **OpenCode:** fallback-only, YouTrack writes included: the verb refuses with
   one short terminal command (`workit approve`). The user-only call is asked as
@@ -794,8 +792,8 @@ library passes it, and real unforgeability needs another OS principal.
   RPC fall back to the terminal line; release notes there are terminal-only
   (the shared gate denies the user-only call). A plain `workit pr merge …
   --unreported-ok` (#1038) shows the call in the same dialog and runs with its
-  ticket on Approve (`via: ask`). L: the dialog's reject text says "nothing
-  was posted" for it, the YouTrack wording.
+  ticket on Approve (`via: ask`); Reject or a dismissed dialog says nothing
+  was merged.
 
 ## Design background
 
