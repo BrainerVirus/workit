@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `workit workspace set <ws> releaseNotesLocale=es` (or `pt-BR`, `null` to unset) names the language of its release notes: `workit release notes draft` opens the draft with one hidden comment naming it, and `release notes draft` and `show` print it; unset, the draft is unchanged. `workit release finish` now prints a first line saying to run it in the background when the host's shell timeout is shorter, like the other long verbs (#773).
 
+### Fixed
+
+- `workit release start` holds the local release branch it creates, so the Stop hook no longer asks to push it before `release finish` (#773).
+
 ## [2.40.0] - 2026-12-08
 
 ### Added

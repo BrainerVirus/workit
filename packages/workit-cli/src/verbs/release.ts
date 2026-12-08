@@ -145,8 +145,18 @@ async function start(argv: string[], io: Io): Promise<number> {
     actor: actorFromEnv(io.env),
   });
   if (!result.ok) return forgeFail(io, result);
+  // The release branch is local by design until finish (or `release publish`)
+  // pushes it, so the Stop hook must not ask to push it (#773 C12). A push
+  // that moves the branch ends the hold, as for `workit git hold`.
+  appendObserved(io.cwd, {
+    type: "branch.hold",
+    actor: actorFromEnv(io.env),
+    branch: result.data.branch,
+    head: result.data.baseSha,
+    why: "the release branch stays local until `workit release finish`",
+  });
   return emit(io, ok(result.data), (data) => [
-    `started ${data.branch} from ${data.base} (${short(data.baseSha)}), local only; it will be tagged ${data.tag}`,
+    `started ${data.branch} from ${data.base} (${short(data.baseSha)}), local only (held: the Stop hook does not ask to push it); it will be tagged ${data.tag}`,
     `next: commit the version bump, changelog and docs on ${data.branch} (workit git commit), then: workit release finish`,
     ...data.notes.map((note) => `note: ${note}`),
   ]);

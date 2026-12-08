@@ -106,7 +106,9 @@ the branch to pass instead, and github-flow says any non-protected name works.
 `workit release` runs a git-flow release or hotfix without the git-flow
 binary, with `git flow release finish` semantics. The release branch stays
 local: the version bump, changelog, docs and late fixes are ordinary
-`workit git commit`s on it.
+`workit git commit`s on it. `release start` records a hold on the branch (as
+`workit git hold` does), so the Stop hook does not ask to push it; the push
+by `finish` or `publish` ends the hold.
 
 ```bash
 workit release start 1.4.0 [--hotfix] [--track <t>]   # release/1.4.0 from develop (hotfix/ from main), local only
