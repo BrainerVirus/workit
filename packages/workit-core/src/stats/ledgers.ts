@@ -105,19 +105,32 @@ export const eachLine = (file: string, onLine: (line: string) => void): void => 
   }
 };
 
-/** What one ledger holds for the window: merged PR numbers and check durations (ms). */
-export type LedgerWindow = { merged: Set<string>; checkMs: number[] };
+/**
+ * One timed `check` row: its name (`(ad hoc)` when the run had none), duration,
+ * the tree+argv it ran (null without a tree) and whether it passed.
+ */
+export type CheckRun = { name: string; ms: number; key: string | null; passed: boolean };
+
+/** What one ledger holds for the window: merged PR numbers and check runs in ledger order. */
+export type LedgerWindow = { merged: Set<string>; checks: CheckRun[] };
+
+const checkRun = (row: Record<string, unknown>, ms: number): CheckRun => ({
+  name: typeof row.name === "string" && row.name ? row.name : "(ad hoc)",
+  ms,
+  key: typeof row.tree === "string" ? `${row.tree} ${JSON.stringify(row.argv ?? null)}` : null,
+  passed: row.result === "passed",
+});
 
 const MERGED = '"type":"pr.merged"';
 const CHECK = '"type":"check"';
 
 /**
- * The `pr.merged` rows (one per PR number) and `check` row durations whose
+ * The `pr.merged` rows (one per PR number) and timed `check` rows whose
  * `at` falls in [sinceMs, untilMs). Other rows are skipped by a substring
  * test before any parse. An unreadable ledger reads as empty.
  */
 export const scanLedger = (file: string, sinceMs: number, untilMs: number): LedgerWindow => {
-  const found: LedgerWindow = { merged: new Set(), checkMs: [] };
+  const found: LedgerWindow = { merged: new Set(), checks: [] };
   const onLine = (line: string): void => {
     const merged = line.includes(MERGED);
     if (!merged && !line.includes(CHECK)) return;
@@ -131,12 +144,12 @@ export const scanLedger = (file: string, sinceMs: number, untilMs: number): Ledg
     if (!(at >= sinceMs && at < untilMs)) return;
     if (row.type === "pr.merged") found.merged.add(String(row.pr ?? row.id));
     else if (row.type === "check" && typeof row.durationMs === "number")
-      found.checkMs.push(row.durationMs);
+      found.checks.push(checkRun(row, row.durationMs));
   };
   try {
     eachLine(file, onLine);
   } catch {
-    return { merged: new Set(), checkMs: [] };
+    return { merged: new Set(), checks: [] };
   }
   return found;
 };
