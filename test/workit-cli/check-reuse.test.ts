@@ -124,7 +124,9 @@ test("G a clean tree where `workit check test` passed, W it runs again, T it spa
   // A reuse of a reuse names the run that actually ran.
   expect((await run(root, ["check", "test"])).stderr).toContain(`reused passing run ${first.id} `);
   // Stats count only the one real run's duration.
-  expect(scanLedger(ledger, 0, Date.now() + 60_000).checkMs).toEqual([first.durationMs as number]);
+  expect(scanLedger(ledger, 0, Date.now() + 60_000).checks.map((check) => check.ms)).toEqual([
+    first.durationMs as number,
+  ]);
 });
 
 test("G a passing run on this tree, W --force, T the command runs", async () => {
