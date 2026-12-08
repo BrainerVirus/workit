@@ -79,9 +79,9 @@ test("Given a spawn whose brief names 3 tool calls, When the subagent reads 6 ti
         hook_event_name: "PreToolUse",
         agent_id: "agent-b",
         agent_type: "general-purpose",
-        tool_name: "Read",
+        tool_name: "Bash",
         tool_use_id: `toolu_${i}`,
-        tool_input: { file_path: path.join(root, "README.md") },
+        tool_input: { command: "ls" },
       },
       env,
     );
@@ -150,9 +150,9 @@ test("Given an implementer spawn the gate denies, When an implementer later star
         hook_event_name: "PreToolUse",
         agent_id: "i-1",
         agent_type: "workit:implementer",
-        tool_name: "Read",
+        tool_name: "Bash",
         tool_use_id: `toolu_r${i}`,
-        tool_input: { file_path: path.join(root, "README.md") },
+        tool_input: { command: "ls" },
       },
       env,
     );
