@@ -273,9 +273,11 @@ test("Given a transcript still under 256 bytes, When it grows, Then the next syn
   expect(byId(grown.sessions, "33333333-3333-4333-8333-333333333333").tokens.total).toBe(10);
 });
 
-test("Given an index read by an older reader version, When it syncs, Then its derived rows are dropped and every transcript is read again from the start", () => {
-  const { env } = setup();
+test("Given an index read by an older reader version, When it syncs, Then every transcript still on disk is read again from the start, and a session whose transcript is gone keeps its row", () => {
+  const { env, transcript } = setup();
   const first = sync(env);
+  // The host pruned one transcript since: only the index remembers that session.
+  rmSync(path.join(path.dirname(transcript), `${OTHER}.jsonl`));
   const store = openIndexDb(env);
   try {
     // An older reader's counts: a doubled total and an older version mark.
@@ -287,8 +289,11 @@ test("Given an index read by an older reader version, When it syncs, Then its de
     store.close();
   }
   const again = sync(env);
-  expect(again.read).toBe(first.read);
+  expect(again.read).toBeGreaterThan(0);
   expect(byId(again.sessions, LEAD).tokens.total).toBe(byId(first.sessions, LEAD).tokens.total);
+  expect(byId(again.sessions, OTHER).tokens.total).toBe(
+    2 * byId(first.sessions, OTHER).tokens.total,
+  );
   // Same version: nothing is read again.
   expect(sync(env).read).toBe(0);
 });

@@ -56,10 +56,13 @@ stored.
 ## Reader version
 
 `READER_VERSION` (`store/index-db/sync.ts`) names how the readers count; it is
-kept in `meta` as `reader_version`. The rows are derived, so a sync that finds
-another version (or none) first drops every session, refusal, source and mark
-row and reads each host store again from the start. A change to what a reader
-counts bumps it, so an existing index never mixes old and new counts.
+kept in `meta` as `reader_version`. A sync that finds another version (or
+none) first drops the watermarks (`sources`, `marks`), so every source still on
+disk is read again from the start: a Claude Code session is reset before its
+re-read, and Codex and OpenCode rows are overwritten. A change to what a reader
+counts bumps it, so a session still on disk never mixes old and new counts. A
+session whose transcript the host has since pruned keeps its row, counted by
+the reader of its day: the index is the only record left of it.
 
 ## Readers
 

@@ -19,19 +19,24 @@ const READERS: readonly [HostName, Reader][] = [
 
 /**
  * What the readers count and how. Bump it whenever a reader counts something
- * differently: the rows are derived, so the next sync drops them and reads
- * every host store again from the start instead of keeping old counts.
- * 2: a hook-deny result is no longer also a refusal.
+ * differently: the next sync reads every host store again from the start
+ * instead of keeping old counts. 2: a hook-deny result is no longer also a
+ * refusal.
  */
 export const READER_VERSION = 2;
 
-/** Drops every derived row when they were read by another reader version. */
+/**
+ * Drops the watermarks when the rows were read by another reader version, so
+ * every source still on disk is read again from the start (a Claude Code
+ * session is reset before its re-read; Codex and OpenCode rows are
+ * overwritten). A session whose transcript the host has since pruned keeps
+ * its row: the index is the only record left of it.
+ */
 const resetStaleIndex = (store: ThreadsStore): void => {
   const found = store.db.get("SELECT value FROM meta WHERE key = 'reader_version'");
   if (found && Number(found.value) === READER_VERSION) return;
   store.write((db) => {
-    for (const table of ["session_refusals", "sources", "marks", "sessions"])
-      db.exec(`DELETE FROM ${table}`);
+    for (const table of ["sources", "marks"]) db.exec(`DELETE FROM ${table}`);
     db.run(
       "INSERT INTO meta (key, value) VALUES ('reader_version', $version) " +
         "ON CONFLICT (key) DO UPDATE SET value = excluded.value",
