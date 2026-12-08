@@ -20,7 +20,7 @@ beforeAll(() => {
   home = useConfigHome("workit-unreported-ask-");
   repo = path.join(home.home, "repo");
   mkdirSync(repo);
-  spawnSync("git", ["init", "-q", repo]);
+  spawnSync("git", ["init", "-q", repo], { timeout: 30_000, stdio: ["ignore", "pipe", "pipe"] });
 });
 beforeEach(() => {
   run += 1;
