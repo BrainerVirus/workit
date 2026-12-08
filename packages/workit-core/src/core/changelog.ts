@@ -141,18 +141,24 @@ function mergeSections(
   body: string,
   entries: Record<string, string[]>,
   normalizeOnly: boolean,
-): [string, Record<string, number>, Record<string, number> | null, string | null] {
+): [string, Record<string, number>, Record<string, number> | null, string | null, string | null] {
   const [preamble, sections] = splitSections(body);
-  const first: Record<string, { heading: string; body: string[] }> = {};
-  const rendered: Array<{ heading: string; body: string[] }> = [];
+  type Rendered = { heading: string; category: string | null; body: string[] };
+  const first: Record<string, Rendered> = {};
+  const rendered: Rendered[] = [];
+  const duplicates = new Set<string>();
   for (const section of sections) {
     if (section.category && section.category in first) {
-      first[section.category].body.push(...section.body);
-    } else {
-      const entry = { heading: section.heading, body: section.body };
-      rendered.push(entry);
-      if (section.category) first[section.category] = entry;
+      duplicates.add(section.category);
+      // Folding moves entries between sections: only --normalize-only does it.
+      if (normalizeOnly) {
+        first[section.category].body.push(...section.body);
+        continue;
+      }
     }
+    const entry = { heading: section.heading, category: section.category, body: section.body };
+    rendered.push(entry);
+    if (section.category && !(section.category in first)) first[section.category] = entry;
   }
 
   const added: Record<string, number> = {};
@@ -160,16 +166,21 @@ function mergeSections(
     for (const [rawCategory, bullets] of Object.entries(entries)) {
       const category = CATEGORIES.find((c) => c.toLowerCase() === rawCategory.toLowerCase());
       if (category === undefined) {
-        return ["", {}, {}, `invalid category: ${rawCategory}`];
+        return ["", {}, {}, `invalid category: ${rawCategory}`, null];
       }
       let section = first[category];
       if (section === undefined) {
-        section = { heading: `### ${category}\n`, body: ["\n"] };
+        section = { heading: `### ${category}\n`, category, body: ["\n"] };
         rendered.push(section);
         first[category] = section;
       }
 
       const seen = new Set<string>();
+      // An entry a later duplicate heading already holds is not added again.
+      const elsewhere = new Set<string>();
+      for (const other of rendered)
+        if (other !== section && other.category === category)
+          for (const [key] of bulletBlocks(other.body)) if (key !== null) elsewhere.add(key);
       const kept: string[] = [];
       for (const [key, block] of bulletBlocks(section.body)) {
         if (key !== null && seen.has(key)) continue;
@@ -180,7 +191,7 @@ function mergeSections(
       const fresh: string[] = [];
       for (const bullet of bullets ?? []) {
         const key = normalizeBullet(bullet).toLowerCase();
-        if (!key || seen.has(key)) continue;
+        if (!key || seen.has(key) || elsewhere.has(key)) continue;
         seen.add(key);
         fresh.push(formatBullet(bullet) + "\n");
       }
@@ -200,10 +211,17 @@ function mergeSections(
     output += section.heading + section.body.join("");
   }
   const counts: Record<string, number> = {};
-  for (const [category, section] of Object.entries(first)) {
-    counts[category] = bulletBlocks(section.body).filter(([key]) => key !== null).length;
+  for (const section of rendered) {
+    if (!section.category) continue;
+    counts[section.category] =
+      (counts[section.category] ?? 0) +
+      bulletBlocks(section.body).filter(([key]) => key !== null).length;
   }
-  return [output, counts, added, null];
+  const note =
+    !normalizeOnly && duplicates.size
+      ? `duplicate headings left in place (${[...duplicates].map((c) => `### ${c}`).join(", ")}); entries went under the first; run workit changelog apply --normalize-only to fold them`
+      : null;
+  return [output, counts, added, null, note];
 }
 
 export function hasUnreleasedHeading(text: string): boolean {
@@ -319,7 +337,7 @@ function renderChangelog(
   }
 
   const [before, body, after] = splitUnreleased(text);
-  const [newBody, counts, addedCounts, error] = mergeSections(body, entries, normalizeOnly);
+  const [newBody, counts, addedCounts, error, note] = mergeSections(body, entries, normalizeOnly);
   if (error) return { error };
   // before already includes "## [Unreleased]\n"; a blank line keeps the
   // next release heading off the last bullet.
@@ -328,7 +346,13 @@ function renderChangelog(
   return {
     // A CRLF changelog stays CRLF: the merged lines come back with bare LF.
     text: source.includes("\r\n") ? out.replace(/\r?\n/g, "\r\n") : out,
-    result: { ok: true, normalize_only: normalizeOnly, added: addedCounts, categories: counts },
+    result: {
+      ok: true,
+      normalize_only: normalizeOnly,
+      added: addedCounts,
+      categories: counts,
+      ...(note ? { note } : {}),
+    },
   };
 }
 

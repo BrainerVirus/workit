@@ -110,6 +110,8 @@ export async function run(argv: string[], io: Io): Promise<number> {
     const preview = changelogApplyPreview(input);
     if (preview.error) return emit(io, fail("invalid_input", String(preview.error)));
     warnRoll(io, preview.rolled);
+    // stdout is the would-be changelog, so the note goes to stderr.
+    if (preview.note && !io.json) io.stderr(`workit: note: ${String(preview.note)}\n`);
     const { after, ...summary } = preview;
     return emit(io, ok({ ...summary, after }), () => [String(after)]);
   }
@@ -118,6 +120,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
   warnRoll(io, applied.rolled);
   return emit(io, ok(applied), () => [
     `changelog updated: ${String(applied.path ?? "CHANGELOG.md")}${rolledNote(applied.rolled)}`,
+    ...(applied.note ? [`note: ${String(applied.note)}`] : []),
   ]);
 }
 

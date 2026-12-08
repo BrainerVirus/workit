@@ -255,6 +255,8 @@ export type FinishPlan = {
   tagPrefix: string;
   /** The changelog section of this version (the workspace's changelogPath), when there is one. */
   changelog: string | null;
+  /** Local branches strictly behind their remote: the finish fast-forwards them. */
+  behind: string[];
   notes: string[];
   /** Said before merging, never blocking (integration mode pr). */
   warnings: string[];
@@ -449,6 +451,7 @@ export function planReleaseFinish(
   if (!located.ok) return located;
   const { line, kind, version, branch } = located.data;
   const notes: string[] = [];
+  const behind: string[] = [];
   const dirty = git(cwd, ["status", "--porcelain", "--untracked-files=no"]).stdout.trim();
   if (dirty)
     return failure(
@@ -513,12 +516,20 @@ export function planReleaseFinish(
     if (!local)
       return failure("not_found", `${name} exists neither locally nor on ${remote ?? "a remote"}`);
     if (!tracked || name === openRelease) continue;
-    if (!isAncestor(cwd, tracked, local))
-      return failure(
+    if (!isAncestor(cwd, tracked, local)) {
+      const behindFailure = failure(
         "blocked",
         `branch_behind: local ${name} is behind or diverged from ${remote}/${name}; git-flow finishes only onto up-to-date branches`,
         `git switch ${name} && git merge --ff-only ${remote}/${name}  # then: workit release finish ${version}`,
       );
+      // Strictly behind (no local commit the remote lacks): fast-forward, as the
+      // manual `git merge --ff-only` would. Divergence still refuses.
+      if (!isAncestor(cwd, local, tracked)) return behindFailure;
+      // Planning never moves a branch: the finish fast-forwards after its gates pass.
+      behind.push(name);
+      notes.push(`local ${name} is behind ${remote}/${name}; the finish fast-forwards it`);
+      continue;
+    }
     // Published production commits arrive through the merge-back; not new.
     const productionTracked = remote
       ? resolveRef(cwd, `refs/remotes/${remote}/${line.production}`)
@@ -603,6 +614,7 @@ export function planReleaseFinish(
     state,
     tagPrefix: line.tagPrefix,
     changelog: changelogSection(cwd, branchTip ?? production, version),
+    behind,
     notes,
     warnings: integrationPrWarning(cwd, line.production),
   });
@@ -682,6 +694,23 @@ export function finishLocally(
   actor: LedgerActor,
 ): ForgeResult<LocalFinish> {
   const ran: string[] = [];
+  // The first effect of a finish, after every gate passed: a refused finish
+  // never moved a base. Strictly behind was checked at planning time.
+  for (const name of plan.behind) {
+    const tracked = plan.remote ? resolveRef(cwd, `refs/remotes/${plan.remote}/${name}`) : null;
+    if (!tracked) continue;
+    const advanced =
+      currentBranch(cwd) === name
+        ? git(cwd, ["merge", "--ff-only", tracked])
+        : git(cwd, ["fetch", ".", `${tracked}:refs/heads/${name}`]);
+    if (!advanced.ok)
+      return failure(
+        "blocked",
+        `branch_behind: local ${name} could not be fast-forwarded to ${plan.remote}/${name}: ${gitError(advanced)}`,
+        `git switch ${name} && git merge --ff-only ${plan.remote}/${name}  # then: workit release finish ${plan.version}`,
+      );
+    ran.push(`fast-forward ${name}`);
+  }
   const base = {
     version: plan.version,
     release: plan.branch,
