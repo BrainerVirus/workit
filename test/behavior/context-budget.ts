@@ -155,10 +155,14 @@ export const measureBudget = async (): Promise<Record<string, number>> => {
     sizes["cli.help"] = help.length;
     // Lines a verb prints (stdout and stderr, as the agent's shell tool reads
     // them): a 5000-line check and a fresh branch's handoff brief (#426).
+    // Measured as a hook-stamped agent call sees it: the caller's own host
+    // session (WORKIT_HOST, WORKIT_SESSION_ID) would add the unbound-run note.
+    const env = { ...process.env, WORKIT_HOST: undefined, WORKIT_SESSION_ID: undefined };
     const lines = async (argv: string[]): Promise<number> => {
       let out = "";
       await main(argv, {
         cwd: repo,
+        env,
         stdout: (text) => {
           out += text;
         },
