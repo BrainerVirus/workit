@@ -311,6 +311,9 @@ test("j) Given no Actions run on the branch tip, When ci wait --branch sees no c
   const result = await run(["ci", "wait", "--branch", "ci"], repo.cwd);
   expect(result.code, result.stdout + result.stderr).toBe(0);
   expect(result.stdout).toContain("CI none: no checks reported on ci");
+  const json = await run(["ci", "wait", "--branch", "ci", "--json"], repo.cwd);
+  expect(json.json().data).toMatchObject({ state: "ready", reason: "no_ci", checks: [] });
+  expect(json.json().data.elapsedMs).toBeGreaterThanOrEqual(120_000);
 });
 
 test("j) Given the tip's Actions runs cannot be read, When ci wait --branch sees no check, Then it waits to its bound and says CI is unknown, not that it runs", async () => {
@@ -324,4 +327,31 @@ test("j) Given the tip's Actions runs cannot be read, When ci wait --branch sees
   expect(result.text()).toContain(
     `whether CI runs on ${tip.slice(0, 12)} is unknown (its Actions runs could not be read)`,
   );
+});
+
+// #1050: two holes read an unsettled branch as green.
+test("j) Given no check on the branch tip and a timeout inside the grace, When ci wait --branch ends, Then it exits 4 not ready (the grace never ends green)", async () => {
+  const { repo } = setupBranch([[]], runsReply([]));
+  const result = await run(
+    ["ci", "wait", "--branch", "ci", "--timeout", "30s", "--json"],
+    repo.cwd,
+  );
+  expect(result.code, result.stdout + result.stderr).toBe(4);
+  expect(result.json().data).toMatchObject({ state: "in_progress", reason: "no_checks_yet" });
+});
+
+test("j) Given only skipped checks on the branch tip, When ci wait --branch runs, Then it waits to its bound and exits 4, never ready", async () => {
+  const skipped = { ...passingRun, conclusion: "SKIPPED" };
+  const { repo } = setupBranch([[skipped]], runsReply([]));
+  const result = await run(
+    ["ci", "wait", "--branch", "ci", "--timeout", "10m", "--json"],
+    repo.cwd,
+  );
+  expect(result.code, result.stdout + result.stderr).toBe(4);
+  expect(result.json().data).toMatchObject({
+    state: "in_progress",
+    reason: "checks_not_registered",
+    checks: [{ state: "skipped" }],
+  });
+  expect(result.text()).toContain("every check on ci");
 });

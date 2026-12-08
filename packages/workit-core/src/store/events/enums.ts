@@ -220,6 +220,7 @@ export const REASON_IDS = [
   "cancelled",
   "stale",
   "not_approved",
+  "no_ci",
 ] as const;
 
 /**

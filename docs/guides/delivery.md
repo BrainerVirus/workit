@@ -738,9 +738,13 @@ workit verify-delivery [push|pr|merge|release] [--expect pushed|pr|merged|releas
   alone.
 - `ci wait` ends with one summary line: `CI pass (<why>) after <n> polls`,
   `CI fail: <failing checks>` (exit 1) or `CI none: no CI configured for this
-  head` (exit 0: nothing registered within the grace window, so nothing can
-  fail). Before it reports a fresh head ready it expects the checks the base
-  branch ran; any that never registered are listed on the `pass` line.
+  head` (exit 0: the forge says no CI runs here, read after the 2-minute
+  grace; a wait that ends inside the grace exits 4, never `CI none`). A set
+  whose every check was skipped has passed nothing: it waits like an empty
+  set where CI runs. Before it reports a fresh head ready it expects the
+  checks the base branch ran; any that never registered are listed on the
+  `pass` line. The PR wait and the `--branch` wait decide ready, waiting or
+  failed through one rule.
 - An empty check set (0 failing, 0 pending, 0 passing) is never green where
   CI runs on the PR. With no check on the head, `pr status` (and `ci wait`,
   `pr merge`, `stack land`, `fanout status`) asks the forge whether CI runs
@@ -784,7 +788,9 @@ workit verify-delivery [push|pr|merge|release] [--expect pushed|pr|merged|releas
   `checks_not_registered` at the timeout, naming the run. When the runs
   cannot be read (or the GitLab tip cannot be read or fetched), the wait
   says whether CI runs is unknown and also exits 4. Only a tip with no run
-  (no pipeline file on GitLab) ends `CI none`.
+  (no pipeline file on GitLab) ends `CI none` (`--json`: `state: ready`,
+  `reason: no_ci`), and only past the grace. A tip whose only checks were
+  skipped waits to the bound and exits 4 with `checks_not_registered`.
 - Piping `ci wait`, `check`, `pr merge`, `release …` or `verify-delivery` into
   `tail` or `head` hides the exit code (the pipeline's status is the filter's),
   so the shell hook on every host denies it with the unpiped call. Their

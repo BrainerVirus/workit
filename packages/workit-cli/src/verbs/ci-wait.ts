@@ -4,6 +4,7 @@
 // polls with pollBranchChecks before it tags.
 import { tipCi, type CiPresence } from "@workit-dev/core/src/forge/ci-presence";
 import { NO_CHECKS_GRACE_MS, pollDelay } from "@workit-dev/core/src/forge/report";
+import { readiness, type Readiness } from "@workit-dev/core/src/forge/readiness";
 import type { ResolvedForge } from "@workit-dev/core/src/forge/resolve";
 import type { ForgeCheck, ForgeResult, RefChecks } from "@workit-dev/core/src/forge/types";
 import { emit, fail, ok, type Io } from "../output";
@@ -13,50 +14,24 @@ import { forgeDeps, forgeFail } from "./forge-common";
 /** Consecutive failed polls tolerated before a branch wait gives up. */
 const MAX_POLL_ERRORS = 3;
 
-/**
- * `unregistered`: no check on the tip after the grace, but push CI runs on
- * the branch, or whether it does is unknown (#1003).
- */
-type BranchCiState = "passed" | "failed" | "pending" | "no_checks" | "unregistered" | "moved";
-
 /** The failing checks: failed ones, and required ones the forge skipped. */
 const failingChecks = (checks: RefChecks): ForgeCheck[] =>
   checks.checks.filter(
     (check) => check.state === "failing" || (check.required === true && check.state === "skipped"),
   );
 
-/**
- * CI on a branch tip: `moved` when `sha` is set and the forge reports another
- * commit, then failed, pending, passed, or no checks at all.
- */
-function branchCiState(checks: RefChecks, sha: string | null, awaitMissing = false): BranchCiState {
-  if (sha && checks.sha && !checks.sha.startsWith(sha)) return "moved";
-  if (failingChecks(checks).length) return "failed";
-  // `awaitMissing`: a not-yet-reported required check is awaited only within the
-  // no-checks grace, as waitVerdict's expectedMissing; a PR-only check never reports on push.
-  if (
-    checks.checks.some((check) => check.state === "pending") ||
-    (awaitMissing && (checks.missingRequired?.length ?? 0) > 0)
-  )
-    return "pending";
-  return checks.checks.some((check) => check.state === "passing") ? "passed" : "no_checks";
-}
-
 export type BranchPoll = {
   checks: RefChecks;
-  state: BranchCiState;
+  verdict: Readiness;
   polls: number;
-  /**
-   * With `unregistered`: CI runs on the tip (true) or that is unknown (null);
-   * with `no_checks` past the grace: no CI runs there (false); and why.
-   */
+  /** Past the grace with no check on the tip: whether CI runs there, and why. */
   ci?: CiPresence;
 };
 
 /**
- * Poll the checks on `branch` while they are pending (or not yet reported,
- * within the no-checks grace) and `deadline` is ahead. A moved tip waits too
- * when `waitMoved` (ci wait --head: the push may not have landed yet).
+ * Poll the checks on `branch` while the readiness reducer says wait and
+ * `deadline` is ahead. A moved tip waits only when `waitMoved` (ci wait
+ * --head: the push may not have landed yet).
  */
 export async function pollBranchChecks(
   resolved: ResolvedForge,
@@ -69,57 +44,52 @@ export async function pollBranchChecks(
     waitMoved?: boolean;
     /** Wait, within the no-checks grace, for required checks the forge has not reported yet (ci wait --branch). */
     requireAll?: boolean;
-    /**
-     * The checkout CI presence is read against (ci wait --branch, release tag
-     * --wait): past the grace, an empty set where CI runs on the tip, or where
-     * that is unknown, keeps waiting (#1003). Unset: an empty set is none.
-     */
-    cwd?: string;
+    /** The checkout CI presence is read against when the tip has no check past the grace (#1003). */
+    cwd: string;
     onPoll?: (poll: BranchPoll) => void;
   },
 ): Promise<ForgeResult<BranchPoll>> {
   let polls = 0;
   let errors = 0;
   let last: BranchPoll | null = null;
-  const tipPresence = (checks: RefChecks, cwd: string): CiPresence => {
+  const tipPresence = (checks: RefChecks): CiPresence => {
     const rev = checks.sha ?? options.sha;
     if (!rev)
       return {
         configured: null,
         why: `whether CI runs on ${branch} is unknown (the forge reported no tip)`,
       };
-    return tipCi(cwd, resolved, rev, [resolved.remote, resolved.baseRemote]);
+    return tipCi(options.cwd, resolved, rev, [resolved.remote, resolved.baseRemote]);
   };
   for (;;) {
     const read = resolved.forge.branchChecks(branch);
     polls += 1;
     if (read.ok) {
       errors = 0;
+      const checks = read.data;
       const grace = forgeDeps.now() - options.started < NO_CHECKS_GRACE_MS;
-      let state = branchCiState(read.data, options.sha, options.requireAll === true && grace);
-      let ci: CiPresence | null = null;
-      if (
-        state === "no_checks" &&
-        !grace &&
-        read.data.checks.length === 0 &&
-        options.cwd !== undefined
-      ) {
-        ci = tipPresence(read.data, options.cwd);
-        if (ci.configured !== false) state = "unregistered";
-      }
-      last = {
-        checks: read.data,
-        state,
-        polls,
-        ...((state === "unregistered" || state === "no_checks") && ci ? { ci } : {}),
-      };
+      // A registered check, even a skipped one, means CI runs; an empty set past the grace asks the forge.
+      const ci = checks.checks.length === 0 && !grace ? tipPresence(checks) : null;
+      const verdict = readiness({
+        reported: {
+          failing: failingChecks(checks).length > 0,
+          pending: checks.checks.some((check) => check.state === "pending"),
+          passing: checks.checks.some((check) => check.state === "passing"),
+        },
+        // Awaited only within the grace: a PR-only required check never reports on a push.
+        missingRequired:
+          options.requireAll === true && grace && (checks.missingRequired?.length ?? 0) > 0,
+        ci: checks.checks.length > 0 ? true : (ci?.configured ?? null),
+        headPolled: options.sha,
+        headNow: checks.sha,
+        grace,
+        policy: { unreported: "wait" },
+      });
+      last = { checks, verdict, polls, ...(ci ? { ci } : {}) };
       options.onPoll?.(last);
-      const waits =
-        last.state === "pending" ||
-        last.state === "unregistered" ||
-        (last.state === "no_checks" && grace) ||
-        (last.state === "moved" && options.waitMoved === true);
-      if (!waits) return { ok: true, data: last };
+      if (verdict.state !== "waiting") return { ok: true, data: last };
+      if (verdict.reason === "head_mismatch" && options.waitMoved !== true)
+        return { ok: true, data: last };
     } else {
       errors += 1;
       if (read.code !== "unavailable" && read.code !== "failed") return read;
@@ -171,13 +141,14 @@ export async function waitOnBranch(
     waiting.end("failed");
     return forgeFail(io, polled, { branch });
   }
-  const { checks, state, polls } = polled.data;
-  waiting.end(state === "passed" || state === "no_checks" ? "done" : "failed");
+  const { checks, verdict, polls } = polled.data;
+  waiting.end(verdict.state === "ready" ? "done" : "failed");
   const sha = checks.sha;
   const at = sha ? ` at ${sha.slice(0, 12)}` : "";
   const missing = checks.missingRequired ?? [];
   const data = {
-    state: state === "passed" || state === "no_checks" ? "ready" : state,
+    state: verdict.state === "waiting" ? "in_progress" : verdict.state,
+    reason: verdict.reason,
     target: "branch",
     branch,
     sha,
@@ -195,16 +166,17 @@ export async function waitOnBranch(
     ? `; required checks that never reported on ${branch}: ${missing.join(", ")}`
     : "";
   const polledFor = `after ${polls} poll${polls === 1 ? "" : "s"}, ${seconds(elapsedMs)}`;
-  if (state === "passed" || state === "no_checks")
+  if (verdict.state === "ready")
     return emit(
       io,
       ok(data),
       () =>
-        (state === "passed"
-          ? `CI pass on ${branch}${at}: ${checks.checks.filter((check) => check.state === "passing").length} passing ${polledFor}`
-          : `CI none: no checks reported on ${branch}${at} within the grace ${polledFor}`) + never,
+        (verdict.reason === "no_ci"
+          ? `CI none: no checks reported on ${branch}${at} and ${polled.data.ci?.why ?? "no CI runs there"} ${polledFor}`
+          : `CI pass on ${branch}${at}: ${checks.checks.filter((check) => check.state === "passing").length} passing ${polledFor}`) +
+        never,
     );
-  if (state === "failed")
+  if (verdict.state === "failed")
     return emit(
       io,
       fail(
@@ -219,30 +191,33 @@ export async function waitOnBranch(
       ),
     );
   const retry = `workit ci wait --branch ${branch}${head ? ` --head ${head}` : ""}`;
-  if (state === "unregistered")
-    return emit(
-      io,
-      fail(
-        "pending",
-        `CI never registered a check on ${branch}${at} after ${seconds(elapsedMs)}: the check set is empty (0 failing, 0 pending, 0 passing), and ${
-          polled.data.ci?.why ?? `whether CI runs on ${branch} is unknown`
-        }, so the empty set is not a pass`,
-        {
-          data: { ...data, state: "in_progress", reason: "checks_not_registered" },
-          unblock: `check the CI triggers for ${branch} (a push that skipped CI needs a new push), then: ${retry}`,
-        },
-      ),
+  const triggers = `check the CI triggers for ${branch} (a push that skipped CI needs a new push), then: ${retry}`;
+  const after = seconds(elapsedMs);
+  const pending = (error: string, unblock = `Retry as: ${retry}`) =>
+    emit(io, fail("pending", error, { data, unblock }));
+  if (verdict.reason === "head_mismatch")
+    return pending(
+      `CI on ${branch} still reports ${sha?.slice(0, 12) ?? "another commit"}, not ${head}, after ${after}`,
     );
-  return emit(
-    io,
-    fail(
-      "pending",
-      state === "moved"
-        ? `CI on ${branch} still reports ${sha?.slice(0, 12) ?? "another commit"}, not ${head}, after ${seconds(elapsedMs)}`
-        : !checks.checks.some((check) => check.state === "pending") && missing.length
-          ? `CI on ${branch}${at}: required checks not reported yet (${missing.join(", ")}) after ${seconds(elapsedMs)}`
-          : `CI on ${branch}${at} still pending after ${seconds(elapsedMs)}`,
-      { data, unblock: `Retry as: ${retry}` },
-    ),
+  if (verdict.reason === "checks_pending")
+    return pending(
+      checks.checks.some((check) => check.state === "pending")
+        ? `CI on ${branch}${at} still pending after ${after}`
+        : `CI on ${branch}${at}: required checks not reported yet (${missing.join(", ")}) after ${after}`,
+    );
+  if (verdict.reason === "no_checks_yet")
+    return pending(
+      `CI on ${branch}${at}: no check registered yet after ${after}, inside the ${seconds(NO_CHECKS_GRACE_MS)} grace an empty set needs to settle`,
+    );
+  if (checks.checks.length === 0)
+    return pending(
+      `CI never registered a check on ${branch}${at} after ${after}: the check set is empty (0 failing, 0 pending, 0 passing), and ${
+        polled.data.ci?.why ?? `whether CI runs on ${branch} is unknown`
+      }, so the empty set is not a pass`,
+      triggers,
+    );
+  return pending(
+    `CI on ${branch}${at}: every check on ${branch} was skipped (${checks.checks.length}), so the set is not a pass after ${after}`,
+    triggers,
   );
 }
