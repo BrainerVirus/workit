@@ -22,7 +22,7 @@ test and switch back ([real-host tests](docs/agents/testing.md#real-host-tests))
 ## Workflow
 
 - One worktree per change, never on `main` and never next to the checkout: `git worktree add -b feature/<slug> ~/.local/state/workit/worktrees/workit/<slug> origin/main` (`workit fanout worktree create` uses the same root); `workit gc --worktrees --apply` removes merged ones, old `~/.cache/workit-wt` ones included.
-- The squash-merged PR title is the release note and picks the version: a Conventional Commit (CI lints it).
+- The squash-merged PR title is the release note and its bump counts toward the weekly release train: a Conventional Commit (CI lints it).
 - Check `gh api user --jq .login` before a GitHub remote mutation; `gh auth status` can disagree.
 - Host tiers: Claude Code and OpenCode get a feature through their native mechanism; Codex, Cursor and Pi get skills, the CLI and AGENTS.md, with each limit recorded in [hosts.md](docs/agents/hosts.md#host-parity).
 - Report verification through `workit check <name>`; a non-author session reviews. User-facing behavior updates the README or guide in the same PR.

@@ -5,14 +5,25 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # The release train (#1054): main releases weekly, Monday 06:17 UTC (off the
+  # hour, which GitHub delays), and by hand only when real work is blocked.
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+    inputs:
+      reason:
+        description: "Why this cannot wait for Monday's train: the real work it unblocks"
+        required: true
+        type: string
 
 permissions: {}
 
 concurrency:
-  # PRs: the newest push cancels the previous run. main: one group per commit,
-  # never cancelled, so every merge gets its own CI-gated release attempt
-  # (semantic-release skips a run whose commit is no longer the branch head).
-  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  # PRs: the newest push cancels the previous run. main: one group per event
+  # and commit, never cancelled, so a train run never queues behind the push
+  # run of the same commit (semantic-release skips a run whose commit is no
+  # longer the branch head).
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || format('{0}-{1}', github.event_name, github.sha) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Declared support matrix (RR-10/PT-11): single source of truth for the pinned
@@ -486,10 +497,12 @@ jobs:
           if [[ "$SHARDS" == skipped && "$DOCS_ONLY" == true ]]; then exit 0; fi
           exit 1
 
-  # Release only after every gate passed for this exact commit on main.
+  # Release only after every gate passed for this exact commit on main, and
+  # only on the train (schedule) or an urgent dispatch: a push to main runs CI
+  # only, and the next train releases everything merged since the last tag.
   release:
     needs: [fast, test, portability, windows]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     permissions:
       contents: write # GitHub Release
       issues: write # semantic-release success comments
