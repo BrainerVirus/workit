@@ -1515,6 +1515,7 @@ const SCOPE_FIELDS = new Set([
   "defaultEndpoint",
   "verification",
   "youtrack",
+  "unreportedChecks",
   "releaseNotes",
   "releaseTagPrefix",
   "branchPolicy",
@@ -1527,7 +1528,8 @@ const SCOPE_FIELDS = new Set([
 /**
  * Whether `next` keeps every entry of `sealed` in place (name, glob, remotes,
  * forge identity) and only lowers grants, endpoint, verification,
- * youtrack.writes and youtrack.autoHosts (youTrackLowers), or keeps them;
+ * youtrack.writes and youtrack.autoHosts (youTrackLowers) and
+ * unreportedChecks (#1038: anything but `allow` from `allow`), or keeps them;
  * under a version-2 seal (`version`), it never lowers the release-notes gate
  * (releaseNotesLowered: a review mode, or what maps a review line's tags and
  * branches; with no review line, release-line keys change freely). Anything else (an entry added, removed or moved, a
@@ -1564,7 +1566,8 @@ export function lowersOnly(
       VERIFICATION_STRICTNESS.indexOf(after.verification) <=
         VERIFICATION_STRICTNESS.indexOf(before.verification) &&
       !(needsAccount(before) && !needsAccount(after)) &&
-      youTrackLowers(sealed[at] as WorkspaceConfig, next[at] as WorkspaceConfig)
+      youTrackLowers(sealed[at] as WorkspaceConfig, next[at] as WorkspaceConfig) &&
+      unreportedLowers(sealed[at] as WorkspaceConfig, next[at] as WorkspaceConfig)
     );
   });
 }
@@ -1582,6 +1585,14 @@ const youTrackLowers = (sealed: WorkspaceConfig, next: WorkspaceConfig): boolean
   const [was, now] = [autoHostsOf(sealed), autoHostsOf(next)];
   return was === null || (now !== null && now.every((host) => youTrackHostAllowed(was, host)));
 };
+
+/**
+ * Whether `next`'s unreportedChecks lets no merge through unasked that
+ * `sealed`'s did not (#1038): only `allow` does, so anything else lowers or
+ * keeps it, and `allow` keeps it only from `allow`.
+ */
+const unreportedLowers = (sealed: WorkspaceConfig, next: WorkspaceConfig): boolean =>
+  next.unreportedChecks !== "allow" || sealed.unreportedChecks === "allow";
 
 /** The account's seal for doctor, `workspace seal` and the setup/upgrade offer. */
 export type SealStatus =

@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `workit pr merge --unreported-ok --reason <why>` merges a PR head whose CI never reported (external CI that posts no status, a required check that never registers) after the user's yes in the host's prompt on that call (Claude Code, Pi) or a run in their own terminal; workspace `unreportedChecks: allow`, which only the user sets in their own terminal, lets agents take it without asking. It never overrides a failing or running check, waits until CI was awaited 20 minutes (`ci wait`'s default) on that head, and records each override as a `merge.unreported_ok` ledger row with the missing checks, the wait and the reason (#1038).
+
 ### Fixed
 
 - a finding resolved as fixed no longer re-opens when the branch moves on; it re-opens only on failed evidence that names one of its refs, and closing accepts any current passing check recorded after the finding (#1005).

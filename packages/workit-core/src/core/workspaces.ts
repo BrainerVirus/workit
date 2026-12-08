@@ -246,6 +246,8 @@ export const workspaceConfigSchema = z
     releaseTagPrefix: z.optional(z.string()),
     // Read leniently (workspaceTrunkCi): an unknown value reads as required.
     trunkCi: z.optional(z.unknown()),
+    // Read leniently (grant-seal.ts unreportedChecksMode): an unknown value reads as ask.
+    unreportedChecks: z.optional(z.unknown()),
   })
   .check(
     z.superRefine((workspace, context) => {
@@ -1527,6 +1529,10 @@ export const workspacePrTemplate = (
 
 export const TRUNK_CI_MODES = ["required", "if-present"] as const;
 export type TrunkCiMode = (typeof TRUNK_CI_MODES)[number];
+
+/** `pr merge` on a head whose CI never reported (#1038): ask the user (default) or merge past it. */
+export const UNREPORTED_CHECKS_MODES = ["ask", "allow"] as const;
+export type UnreportedChecksMode = (typeof UNREPORTED_CHECKS_MODES)[number];
 
 /**
  * How `workit release tag` treats a trunk tip no CI reports on (default

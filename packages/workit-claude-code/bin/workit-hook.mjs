@@ -249,6 +249,12 @@ const mayBypass = (command) =>
   /\bworkit\b/.test(command) &&
   (/\$['"]/.test(command) ||
     /--unverified|--overwrite-unintegrated/.test(command.replace(/['"\\`]/g, "")));
+// `workit pr merge … --unreported-ok` is asked on the call itself (#1038,
+// workit-core approvals/inline.ts): every spelling (a global option before the
+// verb, `--cwd` after it, quotes) goes to the runtime, which asks or names
+// the plain call.
+const mayAskUnreported = (command) =>
+  /\bworkit\b/.test(command) && /--unreported-ok/.test(command.replace(/['"\\`]/g, ""));
 const MAYBE_GATED =
   /\b(?:git|gh|glab)\b|>|\b(?:tee|sponge|touch|mkdir|rm|rmdir|mv|cp|truncate|install|ln|patch|dd|sed|perl|set-content|add-content|out-file|new-item|ni|remove-item|del|copy-item|move-item)\b/i;
 // Redirects that write no file, as the write gate reads them (write-gate.ts
@@ -813,6 +819,7 @@ const fastAllow = (() => {
         WORKIT_REORDER.test(command) ||
         WORKIT_APPROVE.test(command) ||
         WORKIT_INLINE_ASK.test(command) ||
+        mayAskUnreported(command) ||
         mayBypass(command) ||
         namesYtrack(command) ||
         mayRunUserOnly(command)

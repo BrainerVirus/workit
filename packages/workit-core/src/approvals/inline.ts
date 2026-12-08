@@ -1,7 +1,8 @@
 // The calls a host asks about on the action itself (#864, decisions
 // mwf752f2 and mwf752sv): one prompt on the call, showing its full text, and
-// a yes runs it in that same call: the `workit youtrack` writes and
-// `workit release notes approve <v>`.
+// a yes runs it in that same call: the `workit youtrack` writes,
+// `workit release notes approve <v>` and `workit pr merge --unreported-ok`
+// (#1038: merging a head whose CI never reported).
 //
 // A host acts only on one plain call: anything around it (a chain, a pipe, a
 // redirect, a substitution, a variable, a leading cd, a shell's -c script)
@@ -12,8 +13,11 @@
 // `--session`) are the CLI's own and keep a call plain, and so is a `--cwd` after the verb
 // (`workit release --cwd <dir> notes approve <v>`, the spelling the cwd rewrite teaches, #1019):
 // the CLI takes `--cwd` out wherever it stands before `--`, and the last one is where it runs.
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { youTrackWritesMode } from "../autonomy";
+import { unreportedChecksMode } from "../core/grant-seal";
+import { canonicalJson } from "../core/task-contract";
 import {
   certainDir,
   cwdIndependent,
@@ -23,7 +27,11 @@ import {
 } from "../hooks/cwd-normalize";
 import { segmentsOf, type Segment, type ShellDialect } from "../hooks/shell-words";
 import { isWorkitWord, verbIndex } from "./call";
-import { isReleaseNotesApprove, releaseNotesAskAt } from "./release-notes-ask";
+import {
+  isReleaseNotesApprove,
+  releaseNotesAskAt,
+  releaseNotesCheckout,
+} from "./release-notes-ask";
 import type { ApprovalKind } from "./store";
 import { isYouTrackWriteVerb, youTrackAsk } from "./youtrack-ask";
 
@@ -58,9 +66,41 @@ export type InlineAsk = {
 export const isReleaseNotesCall = (words: readonly string[]): boolean =>
   words[0] === "release" && isReleaseNotesApprove(words.slice(1));
 
+/** `workit pr merge … --unreported-ok` (#1038): the user's yes to merge a head whose CI never reported. */
+export const isUnreportedMergeCall = (words: readonly string[]): boolean => {
+  if (words[0] !== "pr" || words[1] !== "merge") return false;
+  const end = words.indexOf("--");
+  return (end < 0 ? words : words.slice(0, end)).includes("--unreported-ok");
+};
+
 /** Whether `words` (past `workit`) is a call asked on itself. */
 const asked = (words: readonly string[]): boolean =>
-  (words[0] === "youtrack" && isYouTrackWriteVerb(words[1])) || isReleaseNotesCall(words);
+  (words[0] === "youtrack" && isYouTrackWriteVerb(words[1])) ||
+  isReleaseNotesCall(words) ||
+  isUnreportedMergeCall(words);
+
+const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
+
+/**
+ * The ask for `workit pr merge <args>` with `--unreported-ok` in the checkout
+ * of `cwd` (#1038), as the hook shows it and the verb binds its yes: the
+ * call's words (`--json` aside) and the checkout's git common dir, so a yes
+ * covers this one call in this repository. Null when the checkout cannot be
+ * read.
+ */
+export const unreportedMergeAsk = (args: readonly string[], cwd: string): InlineAsk | null => {
+  const checkout = releaseNotesCheckout(cwd);
+  if (!checkout) return null;
+  const words = args.filter((word) => word !== "--json");
+  const action = ["workit pr merge", ...words].join(" ");
+  return {
+    kind: "unreported-checks",
+    action,
+    text: `Yes lets this one call merge although CI never reported on the PR's head:\n\n  ${action}\n\nWorkit still refuses if any check failed or still runs, or if CI was awaited less than 20 minutes; the override and its reason are recorded in the ledger.`,
+    argvHash: sha256(canonicalJson(words)),
+    contentHash: sha256(canonicalJson({ args: words, checkout })),
+  };
+};
 
 /**
  * `word` as one literal word of `dialect`, so it reads back unchanged: single
@@ -407,11 +447,15 @@ export const inlineCallIn = (
 
 /**
  * The ask for a plain call's words, or null when nothing asks: the verb
- * refuses the call itself (no draft to show), or `youtrack.writes: auto`
- * keeps the WORKIT_YT_WRITE gate instead.
+ * refuses the call itself (no draft to show), `youtrack.writes: auto`
+ * keeps the WORKIT_YT_WRITE gate instead, or `unreportedChecks: allow`
+ * pre-authorized the merge override.
  */
 export const inlineAskFor = (words: readonly string[], cwd: string): InlineAsk | null => {
   if (isReleaseNotesCall(words)) return releaseNotesAskAt(words.slice(3), cwd);
+  // Pre-authorized (`unreportedChecks: allow`): the merge takes it without asking.
+  if (isUnreportedMergeCall(words))
+    return unreportedChecksMode(cwd) === "allow" ? null : unreportedMergeAsk(words.slice(2), cwd);
   return asked(words) && youTrackWritesMode(cwd) !== "auto"
     ? youTrackAsk(words.slice(1), cwd)
     : null;

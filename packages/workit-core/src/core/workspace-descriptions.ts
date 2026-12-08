@@ -168,6 +168,8 @@ const WORKSPACE: Doc = {
       'The release tag prefix (`v` in `v1.2.3`) when the branch policy names none; `""` means bare-version tags such as `1.2.3` or `8.4.28-1`. Unset: git-flow\'s `gitflow.prefix.versiontag`, else `v`.',
     trunkCi:
       "How `workit release tag` treats a trunk tip no CI reports on: `required` (default: refused) or `if-present` (tagged when provably no CI runs on the tip, so the tag's own workflow is the gate). Red or pending CI is refused either way.",
+    unreportedChecks:
+      "How `workit pr merge` treats a PR head whose CI never reported for 20 minutes (`workit ci wait`'s default): `ask` (default: only `--unreported-ok --reason <why>` merges, after the user's yes in the host's prompt) or `allow` (agents merge past it without asking). A failing or running check is never overridden, and every override is recorded in the ledger. Raising it to `allow` is the user's, at their own terminal, and holds only under a valid seal.",
   },
 };
 

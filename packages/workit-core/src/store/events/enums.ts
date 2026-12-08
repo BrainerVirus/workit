@@ -221,6 +221,7 @@ export const REASON_IDS = [
   "stale",
   "not_approved",
   "no_ci",
+  "unreported_override",
 ] as const;
 
 /**

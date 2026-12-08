@@ -7,6 +7,8 @@
 // merge: only when `pr status` reads READY, an accepted independent verdict
 // covers the head (S13) and the merge grant allows it; head-SHA guarded.
 // `--unverified --reason` (merge: true only) bypasses the verdict, recorded.
+// `--unreported-ok --reason` merges a head whose CI never reported, after the
+// user's yes (the host's prompt or their own terminal), recorded (#1038).
 // `--subject`/`--body` (squash only) set the squash commit message.
 // ready/edit/threads/reply: the lifecycle steps `next` names (audit M13).
 import { progressFor } from "../progress";
@@ -41,8 +43,17 @@ import {
   mergePullRequest,
   nextHint,
   type CreateOutcome,
+  type UnreportedConsent,
 } from "@workit-dev/core/src/forge/pr-ops";
 import { mergeGateForge, prStatusReport } from "@workit-dev/core/src/forge/report";
+import { inlineAskSession } from "@workit-dev/core/src/approvals/ask-session";
+import { unreportedMergeAsk } from "@workit-dev/core/src/approvals/inline";
+import {
+  consumeInlineAsk,
+  INLINE_TICKET_ENV,
+  INLINE_UNASKED_ENV,
+} from "@workit-dev/core/src/approvals/store";
+import { agentMarker } from "../upgrade/agent-marker";
 import { landedBaseGuard } from "@workit-dev/core/src/forge/merge-gate-merged-base";
 import type { MergeMethod } from "@workit-dev/core/src/forge/types";
 import { presentBase } from "@workit-dev/core/src/git/ops";
@@ -362,7 +373,7 @@ const PR_CREATE_BUDGET_MS = 90_000;
 const CREATE_USAGE =
   'workit pr create [--base <b> | --track <t>] (--title <t ≤100 chars> [--body <text> | --body-file <f|->] | --fill) [--issue <#n|ID|url>… [--refs]] [--label <l>]… [--reviewer <login>]… [--draft] [--changelog "<Section>: <entry>" | --no-changelog <reason>] [--json]';
 const MERGE_USAGE =
-  "workit pr merge [--pr <n>] [--squash|--merge|--rebase | --method squash|merge|rebase] [--subject <s>] [--body <b> | --body-file <f|->] [--delete-branch | --keep-branch] [--unverified --reason <why>] [--base-red-ok --reason <why>] [--others-pr --reason <why>] [--allow-failing <check>… --reason <why>] [--json]";
+  "workit pr merge [--pr <n>] [--squash|--merge|--rebase | --method squash|merge|rebase] [--subject <s>] [--body <b> | --body-file <f|->] [--delete-branch | --keep-branch] [--unverified --reason <why>] [--base-red-ok --reason <why>] [--others-pr --reason <why>] [--allow-failing <check>… --reason <why>] [--unreported-ok --reason <why>] [--json]";
 const READY_USAGE = "workit pr ready [--pr <n>] [--undo] [--others-pr --reason <why>] [--json]";
 const EDIT_USAGE =
   "workit pr edit [--pr <n>] [--title <t>] [--body-file <f|->] [--add-label <l>]… [--remove-label <l>]… [--add-reviewer <login>]… [--base <b>] [--others-pr --reason <why>] [--json]";
@@ -1408,6 +1419,68 @@ const waiverReason = (error: string): { reason?: string } => {
 
 const METHODS: ReadonlySet<string> = new Set<MergeMethod>(["squash", "merge", "rebase"]);
 
+/** Hosts whose prompt asks the user on a plain `--unreported-ok` call (approvals/inline.ts). */
+const ASKING_HOSTS: Readonly<Record<string, string>> = {
+  CLAUDECODE: "Claude Code",
+  PI_CODING_AGENT: "Pi",
+};
+
+/**
+ * The user's yes to `pr merge --unreported-ok` (#1038): the ticket the
+ * host's prompt put on this very call, used once, or the user at their own
+ * terminal outside an agent. Anything else refuses, naming how the user
+ * gives it: the host asks on a plain call, or `unreportedChecks: allow`
+ * pre-authorizes it.
+ */
+function unreportedConsent(io: Io, argv: readonly string[]): UnreportedConsent {
+  const call = `workit pr merge ${argv
+    .filter((arg) => arg !== "--json")
+    .map(shellQuote)
+    .join(" ")}`;
+  const setting =
+    "or the user pre-authorizes it in their own terminal: workit workspace set <workspace> unreportedChecks=allow";
+  const ticket = io.env[INLINE_TICKET_ENV];
+  if (ticket) {
+    const ask = unreportedMergeAsk(argv, io.cwd);
+    const used = ask
+      ? consumeInlineAsk({
+          ticket,
+          kind: ask.kind,
+          argvHash: ask.argvHash,
+          contentHash: ask.contentHash,
+          verb: "pr merge --unreported-ok",
+          session: inlineAskSession(io.env),
+        })
+      : { ok: false as const, reason: "its git checkout cannot be read" };
+    return used.ok
+      ? { ok: true, via: "ask" }
+      : {
+          ok: false,
+          reason: "approval_not_bound",
+          error: `approval_not_bound: nothing was merged; the yes from the host's prompt does not cover this call: ${used.reason}`,
+          unblock: `run it again as its own plain call (no cd, chain, pipe or env prefix around it) so the host asks the user again: ${call}`,
+        };
+  }
+  const agent = agentMarker(io.env);
+  const unasked = io.env[INLINE_UNASKED_ENV];
+  if (!unasked && !agent && process.stdin.isTTY === true && process.stdout.isTTY === true)
+    return { ok: true, via: "terminal" };
+  const why = unasked
+    ? `the host ran this call in ${unasked.startsWith("sdk") ? `the ${unasked} entrypoint` : `${unasked} mode`}, where no person sees a prompt`
+    : agent
+      ? `this shell belongs to an agent (${agent} is set) and no host prompt asked the user on this call`
+      : "there is no interactive terminal";
+  const host = unasked ? undefined : ASKING_HOSTS[agent ?? ""];
+  return {
+    ok: false,
+    reason: "not_approved",
+    error: `not_approved: nothing was merged; --unreported-ok needs the user's yes and ${why}`,
+    unblock: host
+      ? `run it as its own plain call so ${host} asks the user: ${call}; ${setting}`
+      : `this host has no prompt on the call: the user runs it in their own terminal, ${setting}`,
+  };
+}
+
 async function merge(argv: string[], io: Io): Promise<number> {
   const flags = parseFlags(argv, {
     pr: "value",
@@ -1421,6 +1494,7 @@ async function merge(argv: string[], io: Io): Promise<number> {
     "base-red-ok": "boolean",
     "others-pr": "boolean",
     "allow-failing": "list",
+    "unreported-ok": "boolean",
     reason: "value",
     subject: "value",
     body: "value",
@@ -1451,9 +1525,17 @@ async function merge(argv: string[], io: Io): Promise<number> {
       "--allow-failing needs --reason <why the failing optional check may be ignored>",
       MERGE_USAGE,
     );
-  // One --reason serves --unverified, --base-red-ok, --others-pr and --allow-failing, alone or together.
+  const unreportedOk = flags.booleans.has("unreported-ok");
+  if (unreportedOk && !baseRedReason)
+    return usage(
+      io,
+      "--unreported-ok needs --reason <why CI that never reported may be merged past>",
+      MERGE_USAGE,
+    );
+  // One --reason serves --unverified, --base-red-ok, --others-pr, --allow-failing and --unreported-ok, alone or together.
   const unverified =
-    (baseRedOk || othersPr || allowFailing.length) && !flags.booleans.has("unverified")
+    (baseRedOk || othersPr || allowFailing.length || unreportedOk) &&
+    !flags.booleans.has("unverified")
       ? null
       : unverifiedFlag(flags);
   if (typeof unverified === "string") return usage(io, unverified, MERGE_USAGE);
@@ -1520,6 +1602,14 @@ async function merge(argv: string[], io: Io): Promise<number> {
           ...(unverified ? { unverified } : {}),
           ...(baseRedOk && baseRedReason ? { baseRedOk: { reason: baseRedReason } } : {}),
           ...(othersPr && baseRedReason ? { othersPr: { reason: baseRedReason } } : {}),
+          ...(unreportedOk && baseRedReason
+            ? {
+                unreportedOk: {
+                  reason: baseRedReason,
+                  consent: () => unreportedConsent(io, argv),
+                },
+              }
+            : {}),
           ...(subject !== undefined ? { subject } : {}),
           ...(body !== undefined ? { body } : {}),
           again: `workit pr merge ${argv
@@ -1582,6 +1672,11 @@ async function merge(argv: string[], io: Io): Promise<number> {
         (entry) =>
           `WAIVED: failing optional check ${entry.check} (--allow-failing: ${baseRedReason ?? ""}); ${"recorded" in entry ? `ledger ${entry.recorded}` : `ledger: waiver not recorded (${entry.error})`}`,
       ),
+      ...(data.unreported
+        ? [
+            `UNREPORTED: merged although CI never reported on the head${data.unreported.checks.length ? ` (missing ${data.unreported.checks.join(", ")})` : ""}, awaited ${Math.floor(data.unreported.waitedMs / 60_000)} min (${data.unreported.via === "setting" ? "workspace unreportedChecks: allow" : `--unreported-ok: ${data.unreported.reason}`}); ledger ${data.unreported.recorded}`,
+          ]
+        : []),
       ...(data.baseCi.note ? [data.baseCi.note] : []),
       ...(data.mergeBack.length
         ? [

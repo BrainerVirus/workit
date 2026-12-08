@@ -21,6 +21,7 @@ import {
   PR_TEMPLATE_MODES,
   RELEASE_NOTES_MODES,
   TRUNK_CI_MODES,
+  UNREPORTED_CHECKS_MODES,
   branchPreset,
   commitPreset,
   modelRoles,
@@ -214,6 +215,7 @@ const EDITOR_DEFINITIONS = new Map<unknown, JsonSchema>([
   ],
   [entry.releaseNotes, enumOf(RELEASE_NOTES_MODES)],
   [entry.trunkCi, enumOf(TRUNK_CI_MODES)],
+  [entry.unreportedChecks, enumOf(UNREPORTED_CHECKS_MODES)],
   [
     entry.releasePackages,
     {

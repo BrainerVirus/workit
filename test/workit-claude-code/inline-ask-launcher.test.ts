@@ -60,3 +60,15 @@ test("Given text naming an approval ticket, When the launcher classifies a Bash,
     reached("Edit", { file_path: file, old_string: "a", new_string: 'WORKIT_APPROVAL_"TICKET"=1' }),
   ).toBe(true);
 }, 60_000);
+
+test("Given pr merge --unreported-ok in any spelling, When the launcher classifies PreToolUse, Then the call reaches the runtime (#1038)", () => {
+  for (const command of [
+    "workit pr merge --unreported-ok --reason 'external CI'",
+    "workit --json pr merge --pr 12 --unreported-ok --reason x",
+    "workit --cwd /tmp/r pr merge --unreported-ok --reason x",
+    "workit pr --cwd /tmp/r merge '--unreported-ok' --reason x",
+    "workit --session s pr merge --unreported-ok --reason x",
+  ])
+    expect(reached("Bash", { command }), command).toBe(true);
+  expect(reached("Bash", { command: "workit pr status --json" })).toBe(false);
+}, 60_000);

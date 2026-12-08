@@ -82,6 +82,7 @@ import {
   PR_TEMPLATE_MODES,
   RELEASE_NOTES_MODES,
   TRUNK_CI_MODES,
+  UNREPORTED_CHECKS_MODES,
   WorkspaceConfigError,
   changelogPathsOf,
   prTemplateOf,
@@ -148,6 +149,14 @@ const autoWrites = (entry: Record<string, unknown>): boolean => {
   );
 };
 
+/**
+ * `unreportedChecks: allow` lets an agent merge a head whose CI never
+ * reported without asking (#1038): raising it is the user's, at their own
+ * terminal, like youtrack.writes auto.
+ */
+const allowsUnreported = (entry: Record<string, unknown>): boolean =>
+  entry.unreportedChecks === "allow";
+
 /** The key that names an entry: grants, the seal and WORKIT_WORKSPACE_NAME follow it. */
 const SCOPE_KEYS = new Set(["name"]);
 /** Where an entry's grants apply (#1017): the user's, at their own terminal, like remotes. */
@@ -177,6 +186,7 @@ const SETTABLE_KEYS = new Set([
   "releasePackages",
   "releaseTagPrefix",
   "trunkCi",
+  "unreportedChecks",
   "resources",
 ]);
 /** Keys whose value is one of a fixed set: anything else is refused, never written. */
@@ -185,6 +195,7 @@ const CHOICES: Record<string, readonly string[]> = {
   docs: DOCS_MODES,
   releaseNotes: RELEASE_NOTES_MODES,
   trunkCi: TRUNK_CI_MODES,
+  unreportedChecks: UNREPORTED_CHECKS_MODES,
 };
 const SEGMENT = /^[A-Za-z0-9_-]+$/u;
 const UNSAFE_SEGMENTS = new Set(["__proto__", "constructor", "prototype"]);
@@ -952,6 +963,7 @@ async function set(rawArgv: string[], io: Io, deps: GrantDeps): Promise<number> 
       ),
     );
   const wasAuto = !global && autoWrites(entry);
+  const wasAllowed = !global && allowsUnreported(entry);
   const packageIssues = new Set(readReleasePackages(entry.releasePackages).issues);
   const moves: { key: string; from: unknown; to: unknown }[] = [];
   for (const change of changes) {
@@ -1011,6 +1023,33 @@ async function set(rawArgv: string[], io: Io, deps: GrantDeps): Promise<number> 
     if (answer === null) return cancelled(io);
     if (!answer)
       return emit(io, fail("blocked", "youtrack.writes change not confirmed; nothing was written"));
+  }
+  if (!global && !wasAllowed && allowsUnreported(entry)) {
+    const command = `workit workspace set ${name} ${specs.map((spec) => `'${spec}'`).join(" ")}`;
+    const agent = agentMarker(io.env);
+    if (!deps.interactive() || agent)
+      return emit(
+        io,
+        fail(
+          "blocked",
+          `grant_raise_refused: unreportedChecks=allow lets an agent merge a PR in "${name}" whose CI never reported without asking the user; turning it on needs the user at an interactive terminal${agent ? ` (this shell belongs to an agent: ${agent} is set)` : ""}`,
+          {
+            unblock: `ask the user to run, in a terminal outside the agent host (not Claude Code's \`!\` prefix or an agent shell): ${command}`,
+          },
+        ),
+      );
+    const answer = await askOrCancel(io, () =>
+      confirmWith(
+        deps,
+        `Let agents merge PRs in workspace "${name}" whose CI never reported, without asking you (unreportedChecks=allow)?`,
+      ),
+    );
+    if (answer === null) return cancelled(io);
+    if (!answer)
+      return emit(
+        io,
+        fail("blocked", "unreportedChecks change not confirmed; nothing was written"),
+      );
   }
   const result = save(current, entries, global ? topLevel : {}, atTerminal(io, deps));
   if (!result.ok) return emit(io, fail("invalid_input", result.error));

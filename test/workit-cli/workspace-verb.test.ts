@@ -1075,6 +1075,40 @@ test("add --from a parent with youtrack.writes=auto in an agent shell inherits a
   expect(result.json().data.notCopied).toEqual(["youtrack.writes"]);
 });
 
+// #1038: unreportedChecks=allow lets an agent merge a PR whose CI never
+// reported without asking, so raising it is the user's, like a grant.
+test("Given an agent shell or a headless run, When workspace set work unreportedChecks=allow, Then it is refused as user-only and nothing changes", async () => {
+  const before = readFileSync(file(), "utf8");
+  const asked: string[] = [];
+  const agent = await run(
+    ["set", "work", "unreportedChecks=allow"],
+    root,
+    AGENT_ENV,
+    terminal("y", asked),
+  );
+  expect(agent.json().code).toBe("blocked");
+  expect(agent.json().error).toContain("grant_raise_refused: unreportedChecks=allow");
+  expect(agent.json().unblock).toContain("in a terminal outside the agent host");
+  expect(asked).toEqual([]);
+  const headlessRun = await run(["set", "work", "unreportedChecks=allow"], root, {}, headless);
+  expect(headlessRun.json().error).toContain("grant_raise_refused");
+  expect(readFileSync(file(), "utf8")).toBe(before);
+});
+
+test("Given the user at their terminal, When workspace set work unreportedChecks=allow, Then a y stores it and an agent may lower it back to ask", async () => {
+  expect((await run(["set", "work", "unreportedChecks=allow"], root, {}, terminal("n"))).code).toBe(
+    3,
+  );
+  expect(byName("work").unreportedChecks).toBeUndefined();
+  expect((await run(["set", "work", "unreportedChecks=allow"], root, {}, terminal("y"))).code).toBe(
+    0,
+  );
+  expect(byName("work").unreportedChecks).toBe("allow");
+  expect((await run(["set", "work", "unreportedChecks=ask"], root, AGENT_ENV)).code).toBe(0);
+  expect(byName("work").unreportedChecks).toBe("ask");
+  expect((await run(["set", "work", "unreportedChecks=always"], root, AGENT_ENV)).code).toBe(2);
+});
+
 test("Given a release tag prefix starting with -, When workspace set runs, Then it is refused as usage", async () => {
   for (const spec of ["releaseTagPrefix=-m", "branchPolicy.releaseTagPrefix=--delete="]) {
     const refused = await run(["set", "work", spec], root, {}, terminal("y"));

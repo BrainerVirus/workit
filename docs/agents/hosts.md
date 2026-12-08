@@ -664,8 +664,8 @@ Heavy-check lease limits (#729, `core/resources.ts`), the same on every host:
 Host-approval channel limits ([host-approval.md](../workit-next/host-approval.md);
 #419, #649, #768, #774, #864). The registry, `workit approve`, the Claude
 Code and Pi recording and the consume API live in `approvals/store.ts`; the
-`workit youtrack` writes and `workit release notes approve <v>` use it, asked
-on the call itself where the host can (`approvals/inline.ts`, decisions
+`workit youtrack` writes, `workit release notes approve <v>` and `workit pr
+merge --unreported-ok` (#1038) use it, asked on the call itself where the host can (`approvals/inline.ts`, decisions
 mwf752f2 and mwf752sv). One live request per
 hash: a refusal reuses it. Every host keeps the terminal fallback: the user
 runs `workit approve` at a real TTY, with an id only when several requests
@@ -734,8 +734,16 @@ library passes it, and real unforgeability needs another OS principal.
   terminal command. L: a `--package <name>` call is not asked on (its tag
   needs the config, which the hook does not read); the user-only ask stays and
   the verb refuses in the agent shell, so the agent uses the tag form
-  (`pkg-a@0.1.0`). L: the grant's
-  `asked` row (host `claude_code`) catches a hand edit, not a forger.
+  (`pkg-a@0.1.0`). Merge override (#1038): a plain `workit pr merge …
+  --unreported-ok --reason <why>` is asked on the same way (`approvals/inline.ts`
+  `unreportedMergeAsk`, kind `unreported-checks`), its ticket bound to the
+  call's words and the checkout's git common dir; the launcher sends every
+  Workit call naming `--unreported-ok` to the runtime (`bin/workit-hook.mjs`
+  `mayAskUnreported`), a global option before the verb included. The verb uses the yes only once
+  nothing else refuses the merge (a too-early refusal leaves it unused) and
+  records `merge.unreported_ok` with `via: ask`. No ask is shown under
+  `unreportedChecks: allow` (sealed). L: the
+  grant's `asked` row (host `claude_code`) catches a hand edit, not a forger.
 - **OpenCode:** fallback-only, YouTrack writes included: the verb refuses with
   one short terminal command (`workit approve`). The user-only call is asked as
   before; the CLI records nothing in its shell. L: no hook can rewrite a call's
@@ -744,7 +752,10 @@ library passes it, and real unforgeability needs another OS principal.
   there, and a `subagent` spawn may not pass `permission.evaluate`. A grant
   naming `opencode` is refused. Release notes: terminal-only; `workit
   release notes approve <v>` stays user-only and the verb refuses in the
-  agent shell with one terminal command.
+  agent shell with one terminal command. Merge override (#1038): no ask on
+  `workit pr merge --unreported-ok`; the verb refuses `not_approved` in the
+  agent shell, the user runs the call in their own terminal (`via:
+  terminal`) or sets `unreportedChecks=allow` there.
 - **Codex:** fallback-only. The rules file prompts on `workit approve` and the
   `PreToolUse` hook denies it as a user-only call. L: the hook can deny but not
   ask; prompts come only from prefix rules. U: the `permission_mode` values
@@ -752,13 +763,17 @@ library passes it, and real unforgeability needs another OS principal.
   A grant naming `codex` is refused. L: no ask on the action itself (the hook
   cannot ask or rewrite); a YouTrack write refuses with `workit approve`, and
   release notes are terminal-only (the user runs `workit release notes
-  approve <v>` in their terminal).
+  approve <v>` in their terminal). Merge override (#1038): no ask on
+  `workit pr merge --unreported-ok`; the verb refuses `not_approved`, and the
+  user runs it in their terminal or sets `unreportedChecks=allow` there.
 - **Cursor:** fallback-only. `Shell(workit approve)` is a `permissions.deny`
   entry and `beforeShellExecution` denies it. `afterShellExecution` is offered
   but not registered (X). U: whether auto-run skips an `ask`. A grant naming
   `cursor` is refused. L: `beforeShellExecution` cannot rewrite a call, so no
   ask on the action itself; a YouTrack write refuses with `workit approve`,
-  and release notes are terminal-only.
+  and release notes are terminal-only. Merge override (#1038): as Codex,
+  `workit pr merge --unreported-ok` refuses `not_approved` in the agent
+  shell; the user's terminal or `unreportedChecks=allow` gives the yes.
 - **Pi:** N in the TUI: the `tool_call` hook shows `ctx.ui.select` (Approve once
   / Reject / Edit) with the stored request, writes the grant (or the rejection;
   Edit closes the request) and blocks the shell call with a result naming the
@@ -775,7 +790,10 @@ library passes it, and real unforgeability needs another OS principal.
   (as for `workit approve`), and the verb records the approval in that call;
   a `--package <name>` call is not asked on (denied as user-only). Print and
   RPC fall back to the terminal line; release notes there are terminal-only
-  (the shared gate denies the user-only call).
+  (the shared gate denies the user-only call). A plain `workit pr merge …
+  --unreported-ok` (#1038) shows the call in the same dialog and runs with its
+  ticket on Approve (`via: ask`); Reject or a dismissed dialog says nothing
+  was merged.
 
 ## Design background
 

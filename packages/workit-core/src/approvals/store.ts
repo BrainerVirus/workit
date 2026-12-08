@@ -32,6 +32,7 @@ export const APPROVAL_KINDS = [
   "discard-work",
   "secrets",
   "youtrack-write",
+  "unreported-checks",
 ] as const;
 export type ApprovalKind = (typeof APPROVAL_KINDS)[number];
 

@@ -602,6 +602,9 @@ export type WaitVerdict = { state: WaitState; reason: string; unblock?: string }
 
 export { NO_CHECKS_GRACE_MS };
 
+/** `workit ci wait`'s default timeout: how long a head waits for CI before `pr merge` may override it (#1038). */
+export const CI_WAIT_DEFAULT_MS = 20 * 60_000;
+
 /** No check of any kind on the head, and no required one missing: the empty set. */
 export function noneRegistered(doc: PrStatusDoc): boolean {
   const { checks } = doc;
@@ -633,6 +636,8 @@ export function prReadiness(
     anyPending?: boolean;
     /** Checks the base ran that this head lacks; awaited within the grace (#510). */
     expectedMissing?: readonly string[];
+    /** `allow`: a set that never reported reads ready (`pr merge`'s override, #1038). */
+    unreported?: "wait" | "allow";
   } = {},
 ): PrReadiness {
   const { checks } = doc;
@@ -660,7 +665,7 @@ export function prReadiness(
     headPolled: options.head ?? null,
     headNow: doc.head.sha,
     grace,
-    policy: { unreported: "wait" },
+    policy: { unreported: options.unreported ?? "wait" },
   });
   return verdict.state === "ready" ? { ...verdict, head: doc.head.sha } : verdict;
 }
@@ -1011,11 +1016,12 @@ export function waiveChecks(
 /** Waits between re-reads while the forge reports mergeability UNKNOWN (3.5 s in all). */
 export const MERGEABILITY_RETRY_MS: readonly number[] = [500, 1000, 2000];
 
-/** Tests replace `sleep` (the forge reads are synchronous). */
+/** Tests replace `sleep` (the forge reads are synchronous) and `now` (how long CI was awaited). */
 export const mergeGateDeps = {
   sleep: (ms: number): void => {
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
   },
+  now: (): number => Date.now(),
 };
 
 /**
