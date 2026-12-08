@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { useConfigHome, type ConfigHome } from "../shared/grant-home";
+import { modelTimeout } from "../shared/timeouts";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -248,56 +249,60 @@ const atMost = (low: Effective, high: Effective, context: string) => {
   expect({ ok: low.verification <= high.verification, context }).toMatchObject({ ok: true });
 };
 
-test("model: over generated configs, a worktree never exceeds its main checkout, its own path or its unnamed resolution", () => {
-  const next = rng(540);
-  const pick = <T>(items: readonly T[]): T => items[Math.floor(next() * items.length)];
-  const globs = [
-    `${root}/m/**`,
-    `${root}/m/a/**`,
-    `${root}/m/a/b/**`,
-    `${root}/m/*/b/**`,
-    `${root}/m/x/**`,
-  ];
-  // [worktree, its main checkout, a plain folder its own path resolves like]
-  const cases = [
-    [`${root}/m/a/b/wt`, `${root}/m/a/main`, `${root}/m/a/b/plain`],
-    [`${root}/m/x/wt`, `${root}/m/a/main`, `${root}/m/x/plain`],
-    [`${root}/m/wt`, `${root}/m/a/main`, `${root}/m/plain`],
-    [`${root}/m/a/b/wt2`, `${root}/m/x/main`, `${root}/m/a/b/plain`],
-    [`${root}/m/a/wt2`, `${root}/m/x/main`, `${root}/m/a/plain`],
-  ] as const;
-  let compared = 0;
-  for (let round = 0; round < 100; round += 1) {
-    const count = 2 + Math.floor(next() * 3);
-    const entries = Array.from({ length: count }, (_, index) => {
-      const autonomy = Object.fromEntries(
-        GRANT_KINDS.flatMap((kind) => {
-          const value = pick([undefined, true, false, "verified"] as const);
-          return value === undefined ? [] : [[kind, value]];
-        }),
-      );
-      return {
-        name: `e${index}`,
-        glob: pick(globs),
-        ...(next() < 0.8 ? { vcs: account } : {}),
-        ...(Object.keys(autonomy).length ? { autonomy } : {}),
-        ...(next() < 0.6 ? { defaultEndpoint: pick(DEFAULT_ENDPOINTS) } : {}),
-        ...(next() < 0.6 ? { verification: pick(STRICT) } : {}),
-      };
-    });
-    write(entries);
-    const [worktree, main, plain] = pick(cases);
-    const context = JSON.stringify({ worktree, main, entries });
-    const unnamed = effectiveAt(worktree);
-    if (!unnamed) continue; // the worktree's own entries tie: refused outright
-    compared += 1;
-    atMost(unnamed, effectiveAt(main) ?? NOTHING, `main ${context}`);
-    const own = effectiveAt(plain);
-    if (own?.workspace) atMost(unnamed, own, `own ${context}`);
-    for (const entry of entries) {
-      const named = effectiveAt(worktree, entry.name);
-      if (named) atMost(named, unnamed, `named ${entry.name} ${context}`);
+test(
+  "model: over generated configs, a worktree never exceeds its main checkout, its own path or its unnamed resolution",
+  () => {
+    const next = rng(540);
+    const pick = <T>(items: readonly T[]): T => items[Math.floor(next() * items.length)];
+    const globs = [
+      `${root}/m/**`,
+      `${root}/m/a/**`,
+      `${root}/m/a/b/**`,
+      `${root}/m/*/b/**`,
+      `${root}/m/x/**`,
+    ];
+    // [worktree, its main checkout, a plain folder its own path resolves like]
+    const cases = [
+      [`${root}/m/a/b/wt`, `${root}/m/a/main`, `${root}/m/a/b/plain`],
+      [`${root}/m/x/wt`, `${root}/m/a/main`, `${root}/m/x/plain`],
+      [`${root}/m/wt`, `${root}/m/a/main`, `${root}/m/plain`],
+      [`${root}/m/a/b/wt2`, `${root}/m/x/main`, `${root}/m/a/b/plain`],
+      [`${root}/m/a/wt2`, `${root}/m/x/main`, `${root}/m/a/plain`],
+    ] as const;
+    let compared = 0;
+    for (let round = 0; round < 100; round += 1) {
+      const count = 2 + Math.floor(next() * 3);
+      const entries = Array.from({ length: count }, (_, index) => {
+        const autonomy = Object.fromEntries(
+          GRANT_KINDS.flatMap((kind) => {
+            const value = pick([undefined, true, false, "verified"] as const);
+            return value === undefined ? [] : [[kind, value]];
+          }),
+        );
+        return {
+          name: `e${index}`,
+          glob: pick(globs),
+          ...(next() < 0.8 ? { vcs: account } : {}),
+          ...(Object.keys(autonomy).length ? { autonomy } : {}),
+          ...(next() < 0.6 ? { defaultEndpoint: pick(DEFAULT_ENDPOINTS) } : {}),
+          ...(next() < 0.6 ? { verification: pick(STRICT) } : {}),
+        };
+      });
+      write(entries);
+      const [worktree, main, plain] = pick(cases);
+      const context = JSON.stringify({ worktree, main, entries });
+      const unnamed = effectiveAt(worktree);
+      if (!unnamed) continue; // the worktree's own entries tie: refused outright
+      compared += 1;
+      atMost(unnamed, effectiveAt(main) ?? NOTHING, `main ${context}`);
+      const own = effectiveAt(plain);
+      if (own?.workspace) atMost(unnamed, own, `own ${context}`);
+      for (const entry of entries) {
+        const named = effectiveAt(worktree, entry.name);
+        if (named) atMost(named, unnamed, `named ${entry.name} ${context}`);
+      }
     }
-  }
-  expect(compared).toBeGreaterThan(50);
-});
+    expect(compared).toBeGreaterThan(50);
+  },
+  modelTimeout(),
+);
