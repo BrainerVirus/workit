@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import os from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
+import { TaskStore } from "@/packages/workit-core/src/core";
 import { readLedger } from "@/packages/workit-core/src/ledger";
 import { localCheckRows } from "@/packages/workit-core/src/core/policy/check-evidence";
 import { scanLedger } from "@/packages/workit-core/src/stats/ledgers";
@@ -121,8 +122,22 @@ test("G a clean tree where `workit check test` passed, W it runs again, T it spa
     passed: true,
     configured: true,
   });
-  // A reuse of a reuse names the run that actually ran.
-  expect((await run(root, ["check", "test"])).stderr).toContain(`reused passing run ${first.id} `);
+  // A reuse of a reuse names the run that actually ran, and the branch's task
+  // records it as evidence pointing at the reuse row.
+  const json = await run(root, ["check", "test", "--json"]);
+  const data = JSON.parse(json.stdout).data;
+  expect(data).toMatchObject({ reusedFrom: first.id, evidenceId: expect.any(String) });
+  const tasks = new TaskStore(root).listTasks();
+  if (!tasks.ok) throw new Error(tasks.error);
+  const evidence = tasks.data
+    .flatMap((task) => task.evidence)
+    .find((entry) => entry.data.observation?.ledgerRowId === data.ledgerRowId);
+  expect(evidence?.data.observation).toMatchObject({
+    durationMs: 0,
+    exitCode: 0,
+    ledgerRowId: data.ledgerRowId,
+    logTail: [`reused passing run ${first.id}`],
+  });
   // Stats count only the one real run's duration.
   expect(scanLedger(ledger, 0, Date.now() + 60_000).checks.map((check) => check.ms)).toEqual([
     first.durationMs as number,

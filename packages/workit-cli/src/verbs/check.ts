@@ -1128,14 +1128,26 @@ export async function run(argv: string[], io: Io): Promise<number> {
     ? { ...branchKey, tree: detached.key, dirty: detached.dirty }
     : branchKey;
   const signal = key.tree === null ? null : worktreeSignal(io.cwd);
+  const unblockFor = (dimension: string): string => {
+    const version = (pkg as { version: string }).version;
+    if (config.error) return `fix ${CHECKS_FILE}, then ${checkCommand("<name>", version)}`;
+    const names = gateCheckNames(config, dimension);
+    return names.length
+      ? checkCommand(names[0], version)
+      : `add ${CHECKS_FILE} (e.g. {"checks":{"test":"<your test command>"}}), then ${checkCommand("test", version)}`;
+  };
+  const storeDir = io.env.WORKIT_WORKSPACE_ROOT || top;
   // #1053: a configured check whose exact tree and argv already passed here
-  // spawns nothing; the new row names that run and carries no duration.
+  // spawns nothing; the new row names that run and carries no duration;
+  // the task records it as a zero-duration observation of that row.
   const prior =
     options.command === null && configured && !options.force && key.tree && key.dirty === false
       ? reusablePass(io.cwd, { name: label, argv: command, cwd: relCwd, tree: key.tree })
       : null;
   if (prior) {
     const reusedFrom = typeof prior.reusedFrom === "string" ? prior.reusedFrom : prior.id;
+    const logDigest = typeof prior.logDigest === "string" ? prior.logDigest : null;
+    const logRef = typeof prior.logRef === "string" ? prior.logRef : null;
     const appended = appendObserved(io.cwd, {
       type: "check",
       actor,
@@ -1152,19 +1164,57 @@ export async function run(argv: string[], io: Io): Promise<number> {
       timedOut: false,
       durationMs: null,
       reusedFrom,
-      logDigest: prior.logDigest ?? null,
-      logRef: prior.logRef ?? null,
+      logDigest,
+      logRef,
       attestation: null,
     });
     if (appended.ok) {
       const age = formatWait(Date.now() - Date.parse(prior.at));
       const line = `workit check ${label}: reused passing run ${reusedFrom} (same tree ${key.tree?.slice(0, 12)}, ${age} ago); --force reruns`;
+      const ledgerRowId = String(appended.value.id);
+      const task = await recordInTask(
+        io,
+        storeDir,
+        options.task,
+        {
+          observer: "workit_cli",
+          name,
+          configured,
+          argv: command,
+          shell: false,
+          cwd: relCwd,
+          exitCode: 0,
+          // The observation schema needs a number; the ledger row (ledgerRowId) says reusedFrom.
+          durationMs: 0,
+          timedOut: false,
+          head: key.head,
+          tree: key.tree,
+          dirty: key.dirty,
+          signal,
+          treeAfter: key.tree,
+          modifiedWorktree: false,
+          base: key.base,
+          patchId: key.patchId,
+          environment: environmentFingerprint(io.env),
+          logDigest,
+          logRef,
+          logTail: [`reused passing run ${reusedFrom}`],
+          ledgerRowId,
+          attestation: null,
+        },
+        unblockFor,
+      );
       if (io.json)
         io.stdout(
-          `${JSON.stringify({ ok: true, code: "ok", data: { name, argv: command, configured, exitCode: 0, reusedFrom, ledgerRowId: String(appended.value.id), checkout: top, head: key.head, tree: key.tree, dirty: key.dirty, durationMs: null } })}\n`,
+          `${JSON.stringify({ ok: !task.error, code: task.error?.code ?? "ok", data: { name, argv: command, configured, exitCode: 0, reusedFrom, ledgerRowId, evidenceId: task.evidenceId, task: task.task, satisfies: task.satisfies, stillUnsatisfied: task.stillUnsatisfied, checkout: top, head: key.head, tree: key.tree, dirty: key.dirty, durationMs: null }, ...(task.error ? { error: task.error.message } : {}) })}\n`,
         );
-      else io.stderr(`${line}\n`);
+      else {
+        io.stderr(`${line}\n`);
+        if (task.error) io.stderr(`workit: ${task.error.message}\n`);
+      }
       if (!grouped.has(io)) unboundNote(io, name);
+      if (task.error)
+        return task.error.code === "busy" ? 4 : task.error.code === "invalid_input" ? 2 : 5;
       return 0;
     }
   }
@@ -1377,15 +1427,6 @@ export async function run(argv: string[], io: Io): Promise<number> {
     ledgerRowId: ledger.ok ? String(ledger.value.id) : null,
     attestation: null,
   };
-  const unblockFor = (dimension: string): string => {
-    const version = (pkg as { version: string }).version;
-    if (config.error) return `fix ${CHECKS_FILE}, then ${checkCommand("<name>", version)}`;
-    const names = gateCheckNames(config, dimension);
-    return names.length
-      ? checkCommand(names[0], version)
-      : `add ${CHECKS_FILE} (e.g. {"checks":{"test":"<your test command>"}}), then ${checkCommand("test", version)}`;
-  };
-  const storeDir = io.env.WORKIT_WORKSPACE_ROOT || top;
   // An interrupted run is absent evidence: no task records it, pass or fail.
   const task: TaskOutcome = interruptedBy
     ? {

@@ -22,15 +22,18 @@ workit check test: reused passing run mxf3c5pp-bca6547fb46b (same tree 3f9c0a1b2
 The run is recorded as a new `check` row on the current head with
 `reusedFrom` naming the run that actually ran and no `durationMs`, so gates and
 verdicts see passing evidence for the head while `workit stats` counts no check
-hours for it. The prior run may come from any checkout of the repo: the tree
-key is the content of every tracked and untracked file, not the path.
+hours for it. The branch's task records it too, as a zero-duration observation
+whose log tail names the reused run, so `workit task` requirements see it. The
+prior run may come from any checkout of the repo: the tree key is the content
+of every tracked and untracked file, not the path.
 
 The command runs as before when:
 
 - `--force` is given;
 - the tree is dirty (uncommitted or untracked files);
 - the configured command (argv) changed since the passing run;
-- the last run on that tree failed, timed out or changed the worktree;
+- the last run on that tree failed, timed out or changed the worktree (an
+  interrupted run is skipped: a pass before it on the same tree is still reused);
 - the check is ad hoc (`workit check -- <cmd>` or `--name <n> -- <cmd>`).
 
 Inputs outside the tree (ignored files such as `node_modules`, environment
