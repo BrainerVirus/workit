@@ -83,6 +83,7 @@ const parseArgs = (argv: string[], nowMs: number): StatsWindow | { bad: string }
 
 const count = (value: number | null, unit = ""): string =>
   value === null ? "-" : `${value.toLocaleString("en-US")}${unit}`;
+const percent = (share: number): string => `${(share * 100).toFixed(1)}%`;
 const seconds = (ms: number | null): string => (ms === null ? "-" : `${(ms / 1000).toFixed(1)}s`);
 
 const eventLines = (events: EventStats | null): string[] => {
@@ -123,7 +124,9 @@ const human = (data: Stats & { workit: EventStats | null; elapsedMs: number }): 
       (repo) =>
         `  ${repo.repo}: ${count(repo.weightedPerPr)} weighted per PR (${repo.sessions} sessions, ${repo.prs} PRs)`,
     ),
+    `tokens by model (weighted): ${tokens.byModel.map((model) => `${model.model} ${percent(model.share)}`).join(", ") || "-"}; subagents ${percent(tokens.subagentShare)}`,
     `check duration: p50 ${seconds(checks.p50Ms)}, p95 ${seconds(checks.p95Ms)} (n ${checks.n})`,
+    `check time: ${count(checks.hours)} h (${checks.byName.map((check) => `${check.name} ${count(check.hours)} h`).join(", ") || "none"}); ${percent(checks.repeatGreenShare)} re-ran a tree+argv that had passed`,
     ...eventLines(data.workit),
     `took ${data.elapsedMs} ms`,
   ];

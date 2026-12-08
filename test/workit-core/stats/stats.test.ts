@@ -91,8 +91,8 @@ test("Given a ledger past one read chunk with multi-byte text, When it is scanne
   writeFileSync(file, rows.join(""));
   const found = scanLedger(file, SINCE, UNTIL);
   expect([...found.merged]).toEqual(["7"]);
-  expect(found.checkMs).toEqual([5]);
-  expect(scanLedger(path.join(root, "missing.jsonl"), SINCE, UNTIL).checkMs).toEqual([]);
+  expect(found.checks).toEqual([{ name: "(ad hoc)", ms: 5, key: null, passed: false }]);
+  expect(scanLedger(path.join(root, "missing.jsonl"), SINCE, UNTIL).checks).toEqual([]);
 });
 
 test("Given Codex (total only), OpenCode (kinds, reasoning and cost) and a session without a cwd, When stats are computed, Then Codex counts at the input weight, reasoning as output, cost sums over sessions that have one, and the cwd-less session is left out", () => {
@@ -199,4 +199,103 @@ test("Given sessions updated exactly at the window's start, 1 ms before its end,
     lead: 2,
     subagent: 0,
   });
+});
+
+const HOUR = 3_600_000;
+const round3 = (value: number): number => Math.round(value * 1000) / 1000;
+/** A `check` row at 2026-11-0<day>, run with `bun run <name>` on `tree`. */
+const checkRow = (day: string, name: string, hours: number, tree: string, result = "passed") =>
+  JSON.stringify({
+    v: 1,
+    at: `2026-11-0${day}`,
+    type: "check",
+    name,
+    tree,
+    argv: ["bun", "run", name],
+    result,
+    durationMs: hours * HOUR,
+  });
+
+test("Given check rows by name, a pass repeated on the same tree and argv, a failure after a pass and a pass on a new tree, When stats are computed, Then hours by name sum to the total and only runs after a pass of their tree+argv count as repeated", () => {
+  const { repo, ledger } = clone(tempRoot());
+  writeFileSync(
+    ledger,
+    [
+      checkRow("3T01:00:00Z", "test", 2, "t1"),
+      checkRow("3T02:00:00Z", "lint", 0.5, "t1", "failed"),
+      checkRow("3T03:00:00Z", "test", 2, "t1"),
+      checkRow("3T04:00:00Z", "lint", 0.5, "t1"),
+      checkRow("3T05:00:00Z", "lint", 0.5, "t1", "failed"),
+      checkRow("3T06:00:00Z", "test", 4, "t2"),
+      checkRow("1T06:00:00Z", "test", 9, "t3"),
+      JSON.stringify({ at: "2026-11-04T00:00:00Z", type: "pr.merged", pr: 1 }),
+    ].join("\n"),
+  );
+  const stats = computeStats([session({ cwd: repo })], { sinceMs: SINCE, untilMs: UNTIL });
+  expect(stats.checks).toMatchObject({
+    hours: 9.5,
+    byName: [
+      { name: "test", runs: 3, hours: 8 },
+      { name: "lint", runs: 3, hours: 1.5 },
+    ],
+  });
+  // The second test run (2 h) and the third lint run (0.5 h) follow a pass of their tree+argv.
+  expect(stats.checks.repeatGreenShare).toBe(round3(2.5 / 9.5));
+});
+
+test("Given more check names than the JSON names, When stats are computed, Then the rest fold into one (other) entry and the entries still sum to the total", () => {
+  const { repo, ledger } = clone(tempRoot());
+  const names = ["a", "b", "c", "d", "e", "f", "g"];
+  writeFileSync(
+    ledger,
+    names.map((name, i) => checkRow("3T01:00:00Z", name, i + 1, `t${i}`)).join("\n"),
+  );
+  const { checks } = computeStats([session({ cwd: repo })], { sinceMs: SINCE, untilMs: UNTIL });
+  expect(checks.byName.map((entry) => entry.name)).toEqual(["g", "f", "e", "d", "c", "(other)"]);
+  expect(checks.byName.at(-1)).toEqual({ name: "(other)", runs: 2, hours: 3 });
+  expect(checks.hours).toBe(28);
+  expect(checks.repeatGreenShare).toBe(0);
+});
+
+test("Given a clone whose ledger has no check rows, When stats are computed, Then the check hours and repeat share are zero and the lists empty, not missing", () => {
+  const { repo, ledger } = clone(tempRoot());
+  writeFileSync(ledger, "");
+  const stats = computeStats([session({ cwd: repo })], { sinceMs: SINCE, untilMs: UNTIL });
+  expect(stats.checks).toEqual({
+    p50Ms: null,
+    p95Ms: null,
+    n: 0,
+    hours: 0,
+    byName: [],
+    repeatGreenShare: 0,
+  });
+  expect(computeStats([], { sinceMs: SINCE, untilMs: UNTIL }).tokens).toMatchObject({
+    byModel: [],
+    subagentShare: 0,
+  });
+});
+
+test("Given lead and subagent sessions on two models outside any clone, When stats are computed, Then weighted tokens split by model with their shares, and the subagent share counts every in-window session", () => {
+  const tokens = (input: number) => ({
+    input,
+    output: 0,
+    reasoning: null,
+    cacheRead: 0,
+    cacheWrite: 0,
+    total: input,
+  });
+  const stats = computeStats(
+    [
+      session({ id: "lead", model: "opus", tokens: tokens(600) }),
+      session({ id: "a", lead: "lead", subagent: true, model: "sonnet", tokens: tokens(300) }),
+      session({ id: "b", lead: "lead", subagent: true, model: "opus", tokens: tokens(100) }),
+      session({ id: "late", model: "haiku", tokens: tokens(5000), updatedMs: UNTIL }),
+    ],
+    { sinceMs: SINCE, untilMs: UNTIL },
+  );
+  expect(stats.tokens.byModel).toEqual([
+    { model: "opus", weighted: 700, share: 0.7 },
+    { model: "sonnet", weighted: 300, share: 0.3 },
+  ]);
+  expect(stats.tokens.subagentShare).toBe(0.4);
 });

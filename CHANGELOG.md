@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `workit stats` reports check time and token cost by kind: `checks.hours`, `checks.byName[]` (runs and hours per check name, the top five and `(other)`) and `checks.repeatGreenShare` (the share of check hours that re-ran a tree and argv which had already passed), and `tokens.byModel[]` (weighted tokens and share per model) with `tokens.subagentShare`. The human output gains one line for each (#1053).
+
 - `workit workspace set <ws> releaseNotesLocale=es` (or `pt-BR`, `null` to unset) names the language of its release notes: `workit release notes draft` opens the draft with one hidden comment naming it, and `release notes draft` and `show` print it; unset, the draft is unchanged. `workit release finish` now prints a first line saying to run it in the background when the host's shell timeout is shorter, like the other long verbs (#773).
 
 ### Fixed

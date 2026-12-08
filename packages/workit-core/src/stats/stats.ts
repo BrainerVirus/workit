@@ -3,7 +3,7 @@
 // ledgers of the clones those sessions ran in. Each metric carries its n, so a
 // reader sees the denominator. Numbers only; no price table.
 import type { SessionSummary } from "../store/index-db/sync";
-import { cloneResolver, scanLedger, type Clone } from "./ledgers";
+import { cloneResolver, scanLedger, type CheckRun, type Clone } from "./ledgers";
 
 /** [sinceMs, untilMs) in epoch ms. */
 export type StatsWindow = { sinceMs: number; untilMs: number };
@@ -13,6 +13,9 @@ const DAY_MS = 86_400_000;
 const WEIGHTS = { input: 1, cacheWrite: 1.25, cacheRead: 0.1, output: 5 } as const;
 /** Models and repos the JSON names; the rest only count in the totals. */
 const TOP = 3;
+/** Check names the JSON names; the rest fold into one `(other)` entry. */
+const TOP_CHECKS = 5;
+const HOUR_MS = 3_600_000;
 /** The hosts the hand-off counter covers (OpenCode and Codex keep none). */
 const HANDOFF_LIMIT = "claude-code only";
 
@@ -76,6 +79,85 @@ const refusalsByModel = (sessions: readonly SessionSummary[]): ModelRefusals[] =
     .map((entry) => ({ ...entry, rate: ratio(entry.refusals, entry.workitCalls, 1, 3) }));
 };
 
+/**
+ * Weighted tokens by model (all of them, most first) with each one's share,
+ * and the share subagent sessions spent, over every session in the window.
+ */
+const tokenSplit = (sessions: readonly SessionSummary[]) => {
+  const byModel = new Map<string, number>();
+  let total = 0;
+  let subagent = 0;
+  for (const session of sessions) {
+    const spent = weighted(session);
+    total += spent;
+    if (session.subagent) subagent += spent;
+    const model = session.model ?? "unknown";
+    byModel.set(model, (byModel.get(model) ?? 0) + spent);
+  }
+  return {
+    byModel: [...byModel]
+      .toSorted((a, b) => b[1] - a[1])
+      .map(([model, spent]) => ({
+        model,
+        weighted: round(spent, 0),
+        share: ratio(spent, total, 1, 3) ?? 0,
+      })),
+    subagentShare: ratio(subagent, total, 1, 3) ?? 0,
+  };
+};
+
+/**
+ * Milliseconds of the runs (ledger order) whose tree+argv already passed
+ * earlier in the window: a pass or a failure after a pass both repeat it.
+ */
+const repeatedMs = (runs: readonly CheckRun[]): number => {
+  const passed = new Set<string>();
+  let ms = 0;
+  for (const run of runs) {
+    if (run.key === null) continue;
+    if (passed.has(run.key)) ms += run.ms;
+    else if (run.passed) passed.add(run.key);
+  }
+  return ms;
+};
+
+/**
+ * Check hours by name (the top names, the rest as `(other)`); the total is the
+ * sum of the rounded entries, so they always add up to it.
+ */
+const checkHours = (runs: readonly CheckRun[], repeatMs: number) => {
+  const byName = new Map<string, { name: string; runs: number; ms: number }>();
+  for (const run of runs) {
+    const entry = byName.get(run.name) ?? { name: run.name, runs: 0, ms: 0 };
+    entry.runs += 1;
+    entry.ms += run.ms;
+    byName.set(run.name, entry);
+  }
+  const sorted = [...byName.values()].toSorted((a, b) => b.ms - a.ms);
+  const shown = sorted.slice(0, TOP_CHECKS);
+  const rest = sorted.slice(TOP_CHECKS);
+  if (rest.length)
+    shown.push({
+      name: "(other)",
+      runs: rest.reduce((total, entry) => total + entry.runs, 0),
+      ms: rest.reduce((total, entry) => total + entry.ms, 0),
+    });
+  const entries = shown.map((entry) => ({
+    name: entry.name,
+    runs: entry.runs,
+    hours: round(entry.ms / HOUR_MS, 3),
+  }));
+  const totalMs = runs.reduce((total, run) => total + run.ms, 0);
+  return {
+    hours: round(
+      entries.reduce((total, entry) => total + entry.hours, 0),
+      3,
+    ),
+    byName: entries,
+    repeatGreenShare: ratio(repeatMs, totalMs, 1, 3) ?? 0,
+  };
+};
+
 type RepoTotals = { repo: string; sessions: number; weighted: number; raw: number; prs: number };
 
 /**
@@ -118,16 +200,18 @@ const perMergedPr = (
       costSessions += 1;
     }
   }
-  const checkMs: number[] = [];
+  const runs: CheckRun[] = [];
+  let repeatMs = 0;
   for (const [clone, totals] of repos) {
     const found = scanLedger(clone.ledger ?? "", window.sinceMs, window.untilMs);
     totals.prs = found.merged.size;
-    for (const ms of found.checkMs) checkMs.push(ms);
+    repeatMs += repeatedMs(found.checks);
+    runs.push(...found.checks);
   }
   const all = [...repos.values()];
   const prs = all.reduce((total, repo) => total + repo.prs, 0);
   const sum = (key: "weighted" | "raw") => all.reduce((total, repo) => total + repo[key], 0);
-  const sorted = checkMs.toSorted((a, b) => a - b);
+  const sorted = runs.map((run) => run.ms).toSorted((a, b) => a - b);
   return {
     tokens: {
       prs,
@@ -155,6 +239,7 @@ const perMergedPr = (
       p50Ms: percentile(sorted, 0.5),
       p95Ms: percentile(sorted, 0.95),
       n: sorted.length,
+      ...checkHours(runs, repeatMs),
     },
   };
 };
@@ -177,6 +262,9 @@ export const computeStats = (sessions: readonly SessionSummary[], window: StatsW
     (session) => session.host === "claude-code" && session.handoffs !== null,
   );
   const handoffs = counted.reduce((total, session) => total + (session.handoffs ?? 0), 0);
+  const { tokens, checks } = perMergedPr(inWindow, window, (session) =>
+    session.lead === null ? null : (cwds.get(`${session.host}:${session.lead}`) ?? null),
+  );
   return {
     window: {
       since: new Date(window.sinceMs).toISOString(),
@@ -195,9 +283,8 @@ export const computeStats = (sessions: readonly SessionSummary[], window: StatsW
       subagent: denials(inWindow.filter((session) => session.subagent)),
     },
     refusalRate: refusalsByModel(inWindow),
-    ...perMergedPr(inWindow, window, (session) =>
-      session.lead === null ? null : (cwds.get(`${session.host}:${session.lead}`) ?? null),
-    ),
+    tokens: { ...tokens, ...tokenSplit(inWindow) },
+    checks,
   };
 };
 

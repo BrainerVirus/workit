@@ -227,9 +227,34 @@ test("Given 3 lead sessions with 2 hand-offs in a 1-week window, 1 outside, and 
     costSessions: 0,
     coverage: { reposWithLedger: 1, reposWithoutLedger: 0, sessionsCounted: 4, sessionsLeftOut: 0 },
     repos: [{ repo: `${path.basename(root)}/clone`, sessions: 4, prs: 2, weightedPerPr: 385 }],
+    // Opus A 300 + B 300, sonnet S 20 + C 150; the subagent S spent 20 of 770.
+    byModel: [
+      { model: "claude-opus-5-5", weighted: 600, share: 0.779 },
+      { model: "claude-sonnet-5-5", weighted: 170, share: 0.221 },
+    ],
+    subagentShare: 0.026,
   });
   // In-window durations 4000, 1000, 30000, 2000 (one row has none): nearest rank.
-  expect(data.checks).toEqual({ p50Ms: 2000, p95Ms: 30000, n: 4 });
+  // Hours: typecheck 30 s, test 6 s, lint 1 s; the fixture rows carry no tree, so none repeat.
+  expect(data.checks).toEqual({
+    p50Ms: 2000,
+    p95Ms: 30000,
+    n: 4,
+    hours: 0.01,
+    byName: [
+      { name: "typecheck", runs: 1, hours: 0.008 },
+      { name: "test", runs: 2, hours: 0.002 },
+      { name: "lint", runs: 1, hours: 0 },
+    ],
+    repeatGreenShare: 0,
+  });
+  const human = await cli(root, env, ["stats", ...WINDOW]);
+  expect(human.stdout).toContain(
+    "tokens by model (weighted): claude-opus-5-5 77.9%, claude-sonnet-5-5 22.1%; subagents 2.6%",
+  );
+  expect(human.stdout).toContain(
+    "check time: 0.01 h (typecheck 0.008 h, test 0.002 h, lint 0 h); 0.0% re-ran a tree+argv that had passed",
+  );
 });
 
 test("Given sessions whose cwd has no Workit ledger, When stats runs, Then their tokens stay out of the per-PR figure and the coverage line counts them", async () => {
