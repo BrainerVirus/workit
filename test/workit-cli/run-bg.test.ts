@@ -207,7 +207,8 @@ test("Given `workit stop <id>`, Then the whole group is gone (the child ignoring
   const stopped = await run(root, ["stop", id, "--reason", "work delivered"], env);
   expect(stopped.code, stopped.stderr).toBe(0);
   expect(stopped.stdout).toContain(`stopped (SIGKILL) ${id}`);
-  expect(alive(-pid)).toBe(false);
+  // A SIGKILLed member stays signalable until it is reaped, so wait for the group to go.
+  expect(await waitFor(() => !alive(-pid))).toBe(true);
   const [row] = rows(env);
   expect(row.ended_at).not.toBeNull();
   expect(row.end_reason).toBe("work delivered");
@@ -263,7 +264,7 @@ test("Given `workit run --bg --restart <id>`, Then the old group is stopped and 
   groups.add(data.pid);
   expect(data.id).not.toBe(first.data.id);
   expect(data.port).toBe(4321);
-  expect(alive(-first.data.pid)).toBe(false);
+  expect(await waitFor(() => !alive(-first.data.pid))).toBe(true);
   const ended = rows(env).find((row) => row.id === first.data.id);
   expect(ended?.end_reason).toBe("restart");
 }, 20_000);
