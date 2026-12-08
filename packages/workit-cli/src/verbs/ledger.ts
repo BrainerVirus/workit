@@ -1152,8 +1152,10 @@ const EVIDENCE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 async function evidenceRows(io: Io, refs: string[] | undefined): Promise<string[] | undefined> {
   if (!refs?.some((ref) => EVIDENCE_UUID.test(ref))) return refs;
   // The task store pulls the engine; load it only for a printed evidence id.
-  const { TaskStore } = await import("@workit-dev/core/src/core/task-store");
-  const { workspaceRootFor } = await import("../task");
+  const [{ TaskStore }, { workspaceRootFor }] = await Promise.all([
+    import("@workit-dev/core/src/core/task-store"),
+    import("../task"),
+  ]);
   const tasks = new TaskStore(
     io.env.WORKIT_WORKSPACE_ROOT || workspaceRootFor({ cwd: io.cwd }),
   ).listTasks();
