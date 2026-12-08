@@ -615,8 +615,9 @@ workit workspace set work unreportedChecks=ask
 ```
 
 Raising it to `allow` is yours, like a grant: an agent or headless shell is
-refused (`grant_raise_refused`), and your terminal confirms with a y/N. The
-seal holds it, so `allow` applies only while the seal is valid; an unknown
+refused (`grant_raise_refused`), and your terminal confirms with a y/N.
+Lowering it to `ask`, or removing it, works from any shell and keeps the seal
+valid. The seal holds it, so `allow` applies only while the seal is valid; an unknown
 value reads as `ask`.
 
 ### Models per role
