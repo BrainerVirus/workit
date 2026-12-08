@@ -550,10 +550,16 @@ export function stackParentsOf(cwd: string, branch: string): string[] {
     const entry = stack.branches.find((item) => item.branch === branch && !item.merged);
     if (!entry || entry.parent === stack.trunk) continue;
     const parent = stack.branches.find((item) => item.branch === entry.parent);
-    if (!parent?.merged) parents.add(entry.parent);
+    if (!parent?.merged && branchKnown(cwd, entry.parent)) parents.add(entry.parent);
   }
   return [...parents];
 }
+
+/** `branch` exists locally or as origin's remote-tracking branch (a deleted parent is no base). */
+const branchKnown = (cwd: string, branch: string): boolean =>
+  [`refs/heads/${branch}`, `refs/remotes/origin/${branch}`].some(
+    (ref) => gitRun(cwd, ["rev-parse", "--verify", "--quiet", ref]).ok,
+  );
 
 /** The stack `name`, else the one holding the current branch, else the only one. */
 export function selectStack(cwd: string, name: string | null): StackResult<StackFile> {

@@ -850,7 +850,7 @@ async function create(argv: string[], io: Io, internal: CreateInternal = {}): Pr
       io,
       fail(
         "blocked",
-        `not_stack_parent: a recorded stack places ${branch} on ${parents.join(" and ")}, not ${base}; its PR targets that parent`,
+        `not_stack_parent: a recorded stack places ${branch} on ${parents.join(" and ")}, not ${base}; its PR targets that parent (if ${parents.join(" or ")} has merged, \`workit stack sync\` records it and the base falls back)`,
         {
           unblock: parents
             .map((parent) => `Retry as: ${withValue("create", argv, "--base", parent)}`)

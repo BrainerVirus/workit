@@ -174,3 +174,24 @@ test("Given the stack's bottom branch a (parent = trunk), When pr create runs wi
   expect(result.code, result.stderr).toBe(0);
   expect(posted(runner.calls).map((call) => call.vars.base)).toEqual(["main"]);
 });
+
+test("Given the same stack, When pr create --base=main (one word) runs on x, Then it is refused with a Retry as: --base feature/a", async () => {
+  const { repo, runner } = setup();
+  const result = await run(
+    ["pr", "create", "--base=main", "--title", "feat: x", "--body", "Why: y"],
+    repo.cwd,
+  );
+  expect(result.code).not.toBe(0);
+  expect(result.stdout + result.stderr).toContain("Retry as: workit pr create --base feature/a");
+  expect(result.stdout + result.stderr).toContain("workit stack sync");
+  expect(posted(runner.calls)).toEqual([]);
+});
+
+test("Given the recorded parent branch was deleted locally and on origin, When pr create runs on x without --base, Then it targets the workspace default", async () => {
+  const { repo, runner } = setup();
+  repo.git("branch", "-D", "feature/a");
+  repo.git("update-ref", "-d", "refs/remotes/origin/feature/a");
+  const result = await run(["pr", "create", "--title", "feat: x", "--body", "Why: y"], repo.cwd);
+  expect(result.code, result.stderr).toBe(0);
+  expect(posted(runner.calls).map((call) => call.vars.base)).toEqual(["main"]);
+});
