@@ -731,7 +731,7 @@ test("G no user systemd (no manager socket), T a heavy check runs unscoped and s
   expect(first.code, first.stderr).toBe(0);
   expect(first.json().data.scope).toMatchObject({ unit: null });
   expect(first.stderr).toContain("heavy checks run without a memory/CPU limit here");
-  const second = await runEnv(root, ["check", "test", "--json"], bare);
+  const second = await runEnv(root, ["check", "test", "--json", "--force"], bare);
   expect(second.json().data.scope).toMatchObject({ unit: null });
   expect(second.stderr).not.toContain("without a memory/CPU limit");
 });

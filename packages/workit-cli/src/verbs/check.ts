@@ -82,8 +82,10 @@ import {
   actorFromEnv,
   appendObserved,
   codeKey,
+  readLedger,
   storeRoot,
   type CodeKey,
+  type ReadRow,
 } from "@workit-dev/core/src/ledger";
 import { emit, fail, ok, type EnvelopeCode, type Io } from "../output";
 import { progressFor, type ProgressStep } from "../progress";
@@ -125,7 +127,7 @@ import { announce, BACKGROUND_HINT } from "./forge-common";
 import { configDir } from "@workit-dev/core/src/core/workit-paths.mjs";
 
 const USAGE =
-  'workit check [--list] | workit check <name> [--full] [--io] [--wait <dur> | --no-wait] [--no-lease --reason "<why>"] | workit check [--name <n>] [--shell] [--heavy | --io] [--full] [--wait <dur> | --no-wait] [--timeout <s>] [--task <id>] [--json] -- <cmd…>';
+  'workit check [--list] | workit check <name> [--full] [--force] [--io] [--wait <dur> | --no-wait] [--no-lease --reason "<why>"] | workit check [--name <n>] [--shell] [--heavy | --io] [--full] [--wait <dur> | --no-wait] [--timeout <s>] [--task <id>] [--json] -- <cmd…>';
 /**
  * Output lines a check prints by default: enough for a compiler error or a
  * failing test with its stack, far below a build log (#426). --full streams all.
@@ -189,6 +191,8 @@ type Options = {
   full: boolean;
   /** List the configured checks instead of running one. */
   list: boolean;
+  /** Run the command even when a passing run of the same tree and argv can be reused. */
+  force: boolean;
   noLease: boolean;
   /** Why the run skips the lease; required with --no-lease. */
   reason: string | null;
@@ -211,6 +215,7 @@ function parse(argv: readonly string[]): Options | Error {
     io: false,
     full: false,
     list: false,
+    force: false,
     noLease: false,
     reason: null,
     waitMs: null,
@@ -235,8 +240,9 @@ function parse(argv: readonly string[]): Options | Error {
       options.list = true;
       continue;
     }
-    if (flag === "--shell" || flag === "--full") {
+    if (flag === "--shell" || flag === "--full" || flag === "--force") {
       if (flag === "--shell") options.shell = true;
+      else if (flag === "--force") options.force = true;
       else options.full = true;
       continue;
     }
@@ -410,6 +416,39 @@ async function recordInTask(
       });
   }
   return outcome;
+}
+
+/**
+ * The run a configured check may reuse instead of spawning again (#1053): the
+ * last run of the same check, argv and directory on this exact tree, when it
+ * passed on a clean tree without changing it. A later failure on the tree wins.
+ */
+function reusablePass(
+  cwd: string,
+  want: { name: string; argv: readonly string[]; cwd: string; tree: string },
+): ReadRow | null {
+  const read = readLedger(cwd);
+  if (!read.ok) return null;
+  const argv = JSON.stringify(boundedArgv(want.argv).argv);
+  const last = read.value.rows.findLast(
+    (row) =>
+      row.type === "check" &&
+      row.observer === "workit_cli" &&
+      row.result !== "interrupted" &&
+      row.name === want.name &&
+      row.configured === true &&
+      row.shell !== true &&
+      row.cwd === want.cwd &&
+      row.tree === want.tree &&
+      JSON.stringify(row.argv) === argv,
+  );
+  return last?.result === "passed" &&
+    last.exitCode === 0 &&
+    last.timedOut !== true &&
+    last.dirty === false &&
+    last.modifiedWorktree !== true
+    ? last
+    : null;
 }
 
 /** Environment variables that change how checks run; recorded by name and value. */
@@ -1080,10 +1119,6 @@ export async function run(argv: string[], io: Io): Promise<number> {
   // The store is resolved once, before the run: re-resolving a checkout the
   // command removed would recreate it as a new per-directory store (#835).
   const store = storeRoot(io.cwd);
-  announce(
-    io,
-    `check ${label}: starting (${options.timeoutMs ? `timeout ${Math.ceil(options.timeoutMs / 1000)}s` : "no timeout; --timeout <s> sets one"}); the result prints when it ends, a status line every ${CHECK_STATUS_MS / 1000}s until then; ${BACKGROUND_HINT}`,
-  );
   const actor = actorFromEnv(io.env);
   const branchKey: CodeKey = codeKey(io.cwd, { base: options.base });
   // codeKey keys the tree only on a checked-out branch; a detached HEAD is
@@ -1093,6 +1128,100 @@ export async function run(argv: string[], io: Io): Promise<number> {
     ? { ...branchKey, tree: detached.key, dirty: detached.dirty }
     : branchKey;
   const signal = key.tree === null ? null : worktreeSignal(io.cwd);
+  const unblockFor = (dimension: string): string => {
+    const version = (pkg as { version: string }).version;
+    if (config.error) return `fix ${CHECKS_FILE}, then ${checkCommand("<name>", version)}`;
+    const names = gateCheckNames(config, dimension);
+    return names.length
+      ? checkCommand(names[0], version)
+      : `add ${CHECKS_FILE} (e.g. {"checks":{"test":"<your test command>"}}), then ${checkCommand("test", version)}`;
+  };
+  const storeDir = io.env.WORKIT_WORKSPACE_ROOT || top;
+  // #1053: a configured check whose exact tree and argv already passed here
+  // spawns nothing; the new row names that run and carries no duration;
+  // the task records it as a zero-duration observation of that row.
+  const prior =
+    options.command === null && configured && !options.force && key.tree && key.dirty === false
+      ? reusablePass(io.cwd, { name: label, argv: command, cwd: relCwd, tree: key.tree })
+      : null;
+  if (prior) {
+    const reusedFrom = typeof prior.reusedFrom === "string" ? prior.reusedFrom : prior.id;
+    const logDigest = typeof prior.logDigest === "string" ? prior.logDigest : null;
+    const logRef = typeof prior.logRef === "string" ? prior.logRef : null;
+    const appended = appendObserved(io.cwd, {
+      type: "check",
+      actor,
+      agentFrom: io.agentFrom ?? "env",
+      ...key,
+      name,
+      configured,
+      argv: boundedArgv(command).argv,
+      shell: false,
+      cwd: relCwd,
+      checkout: top,
+      result: "passed",
+      exitCode: 0,
+      timedOut: false,
+      durationMs: null,
+      reusedFrom,
+      logDigest,
+      logRef,
+      attestation: null,
+    });
+    if (appended.ok) {
+      const age = formatWait(Date.now() - Date.parse(prior.at));
+      const line = `workit check ${label}: reused passing run ${reusedFrom} (same tree ${key.tree?.slice(0, 12)}, ${age} ago); --force reruns`;
+      const ledgerRowId = String(appended.value.id);
+      const task = await recordInTask(
+        io,
+        storeDir,
+        options.task,
+        {
+          observer: "workit_cli",
+          name,
+          configured,
+          argv: command,
+          shell: false,
+          cwd: relCwd,
+          exitCode: 0,
+          // The observation schema needs a number; the ledger row (ledgerRowId) says reusedFrom.
+          durationMs: 0,
+          timedOut: false,
+          head: key.head,
+          tree: key.tree,
+          dirty: key.dirty,
+          signal,
+          treeAfter: key.tree,
+          modifiedWorktree: false,
+          base: key.base,
+          patchId: key.patchId,
+          environment: environmentFingerprint(io.env),
+          logDigest,
+          logRef,
+          logTail: [`reused passing run ${reusedFrom}`],
+          ledgerRowId,
+          attestation: null,
+        },
+        unblockFor,
+      );
+      if (io.json)
+        io.stdout(
+          `${JSON.stringify({ ok: !task.error, code: task.error?.code ?? "ok", data: { name, argv: command, configured, exitCode: 0, reusedFrom, ledgerRowId, evidenceId: task.evidenceId, task: task.task, satisfies: task.satisfies, stillUnsatisfied: task.stillUnsatisfied, checkout: top, head: key.head, tree: key.tree, dirty: key.dirty, durationMs: null }, ...(task.error ? { error: task.error.message } : {}) })}\n`,
+        );
+      else {
+        io.stderr(`${line}\n`);
+        if (task.error) io.stderr(`workit: ${task.error.message}\n`);
+      }
+      if (!grouped.has(io)) unboundNote(io, name);
+      if (task.error)
+        return task.error.code === "busy" ? 4 : task.error.code === "invalid_input" ? 2 : 5;
+      return 0;
+    }
+  }
+  announce(
+    io,
+    `check ${label}: starting (${options.timeoutMs ? `timeout ${Math.ceil(options.timeoutMs / 1000)}s` : "no timeout; --timeout <s> sets one"}); the result prints when it ends, a status line every ${CHECK_STATUS_MS / 1000}s until then; ${BACKGROUND_HINT}`,
+  );
 
   // Heavy checks queue for the machine lease and run in their own scope;
   // formatters and file-scoped linters never do, even with --heavy (#418).
@@ -1298,15 +1427,6 @@ export async function run(argv: string[], io: Io): Promise<number> {
     ledgerRowId: ledger.ok ? String(ledger.value.id) : null,
     attestation: null,
   };
-  const unblockFor = (dimension: string): string => {
-    const version = (pkg as { version: string }).version;
-    if (config.error) return `fix ${CHECKS_FILE}, then ${checkCommand("<name>", version)}`;
-    const names = gateCheckNames(config, dimension);
-    return names.length
-      ? checkCommand(names[0], version)
-      : `add ${CHECKS_FILE} (e.g. {"checks":{"test":"<your test command>"}}), then ${checkCommand("test", version)}`;
-  };
-  const storeDir = io.env.WORKIT_WORKSPACE_ROOT || top;
   // An interrupted run is absent evidence: no task records it, pass or fail.
   const task: TaskOutcome = interruptedBy
     ? {

@@ -9,6 +9,37 @@ check with its command, and each group, and exits 0. A name that is not
 configured fails and lists the configured ones, so a check name is never a
 guess.
 
+## Reusing a passing run
+
+`workit check <name>` on a clean tree spawns nothing when the last run of that
+check on the exact same tree, with the same configured command and directory,
+passed without changing the worktree. It prints one line and exits 0:
+
+```text
+workit check test: reused passing run mxf3c5pp-bca6547fb46b (same tree 3f9c0a1b2d4e, 12m ago); --force reruns
+```
+
+The run is recorded as a new `check` row on the current head with
+`reusedFrom` naming the run that actually ran and no `durationMs`, so gates and
+verdicts see passing evidence for the head while `workit stats` counts no check
+hours for it. The branch's task records it too, as a zero-duration observation
+whose log tail names the reused run, so `workit task` requirements see it. The
+prior run may come from any checkout of the repo: the tree key is the content
+of every tracked and untracked file, not the path.
+
+The command runs as before when:
+
+- `--force` is given;
+- the tree is dirty (uncommitted or untracked files);
+- the configured command (argv) changed since the passing run;
+- the last run on that tree failed, timed out or changed the worktree (an
+  interrupted run is skipped: a pass before it on the same tree is still reused);
+- the check is ad hoc (`workit check -- <cmd>` or `--name <n> -- <cmd>`).
+
+Inputs outside the tree (ignored files such as `node_modules`, environment
+variables, services) are not part of the key: pass `--force` after changing
+them.
+
 If the checked command removes the checkout it ran in (a worktree deleted while
 the check ran), nothing is recorded: Workit prints the path, says the result was
 not recorded, and exits with the command's own exit code. It never recreates the
