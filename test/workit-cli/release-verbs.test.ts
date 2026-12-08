@@ -4,7 +4,7 @@ import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import type { Io } from "@/packages/workit-cli/src/output";
 import { forgeDeps } from "@/packages/workit-cli/src/verbs/forge-common";
-import { readLedger } from "@/packages/workit-core/src/ledger";
+import { branchHold, readLedger } from "@/packages/workit-core/src/ledger";
 import { fixture, replayRunner, replyError, type Reply } from "@/test/shared/helpers/forge-replay";
 import {
   makeRemoteRepo,
@@ -102,7 +102,7 @@ const merges = (repo: RemoteRepo, ref: string) =>
 const remoteTag = (repo: RemoteRepo, tag: string) =>
   repo.git("ls-remote", "origin", `refs/tags/${tag}^{}`).split("\t")[0] || null;
 
-test("Given git-flow, When release start runs, Then release/<v> starts from develop locally, is never pushed, and a second release is refused", async () => {
+test("Given git-flow, When release start runs, Then release/<v> starts from develop locally, is never pushed and is held, and a second release is refused", async () => {
   const repo = flowRepo();
   workspace(repo, GRANTED);
   const develop = repo.git("rev-parse", "develop");
@@ -121,6 +121,10 @@ test("Given git-flow, When release start runs, Then release/<v> starts from deve
     version: "1.0.0",
     observer: "workit_cli",
   });
+  // The local-only branch is held, so the Stop hook does not ask to push it (#773 C12).
+  const ledger = readLedger(repo.cwd);
+  if (!ledger.ok) throw new Error(ledger.error);
+  expect(branchHold(ledger.value.rows, "release/1.0.0")?.why).toContain("release finish");
   const again = await run(["release", "start", "1.1.0", "--json"], repo.cwd);
   expect(again.code).toBe(3);
   expect(again.json().error).toContain("release_exists: release/1.0.0");
