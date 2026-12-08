@@ -85,3 +85,11 @@ workit deslop result --removed 42 --reshapes 3 --open 1
 `deslop result` records the line in the ledger as a `deslop.result` row keyed
 to the branch head (`workit ledger list` shows it). Without `--lane` it uses
 the lane the scan computes. `--removed 0` is a valid result.
+
+## Fixed findings stay fixed
+
+A finding resolved `fixed` keeps its disposition and resolution when later
+commits move the tree. It reopens only when failed evidence shares a ref with
+the finding. To close the task, a `check` or `review` that passes on the current
+tree and was recorded after the finding is still required. Re-running
+`workit check test` meets that, so the finding does not need a second resolve.

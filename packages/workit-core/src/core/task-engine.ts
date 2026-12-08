@@ -1173,32 +1173,17 @@ export class WorkitCore {
             if (finding.data.disposition === "open" || boundEvidence.result === "skipped")
               return finding;
             if (finding.data.disposition !== "fixed") return finding;
-            // A fix stands while its verification still passes on the current
-            // tree; it reopens only on lapse or direct contradiction. Judged
-            // dispositions never auto-reopen.
-            const withEntry = { ...current, candidates, evidence: [...current.evidence, entry] };
-            const statuses = new Map(
-              evaluateEvidence(
-                withEntry,
-                currentCandidate.data,
-                treeFreshness(this.store.root),
-              ).map((item) => [item.evidenceId, item.status]),
-            );
-            const verified = withEntry.evidence.some((item) =>
-              findingVerificationPasses(finding.data.candidateId, {
-                kind: item.data.kind,
-                candidateId: item.data.candidateId,
-                status: statuses.get(item.id) ?? "missing",
-              }),
-            );
+            // A fix is a fact about the branch: it stands when the tree moves
+            // and reopens only on failed evidence that names its refs (#1005).
+            // Close still demands a current passing check or review.
             const contradicted =
               boundEvidence.result === "failed" &&
               finding.data.refs.some((left: Ref) =>
                 boundEvidence.refs.some((right: Ref) => sameValue(left, right)),
               );
-            return verified && !contradicted
-              ? finding
-              : { ...finding, data: { ...finding.data, disposition: "open", resolution: null } };
+            return contradicted
+              ? { ...finding, data: { ...finding.data, disposition: "open", resolution: null } }
+              : finding;
           }),
         });
       },

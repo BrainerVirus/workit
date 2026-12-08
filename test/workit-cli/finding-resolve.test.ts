@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { runTaskCommand } from "@/packages/workit-cli/src/task";
@@ -163,4 +163,62 @@ test("Given the retro's wrong finding payloads, When the CLI refuses them, Then 
     if (action === "resolve")
       expect(example).toMatchObject({ disposition: "fixed", evidenceIds: ["<evidenceId>"] });
   }
+});
+
+// #1005: a fix is a fact about the branch, not about one tree hash.
+test("Given a finding resolved fixed with a passing check, When two more commits land and the check is re-recorded, Then it is not listed open and keeps its resolution", async () => {
+  const root = checkout();
+  const findingId = await recordFinding(root);
+  const check = { kind: "check", claim: "workit check test", exitCode: 0 };
+  const passed = async () => {
+    const recorded = await cli(root, [
+      "evidence",
+      "record",
+      ...payload({
+        evidence: {
+          ...check,
+          requirementIds: [],
+          candidateId: null,
+          result: "passed",
+          summary: "tests pass",
+          refs: [],
+          reviewContext: null,
+        },
+      }),
+    ]);
+    expect(recorded.code, JSON.stringify(recorded.json())).toBe(0);
+    return recorded.json().data.id as string;
+  };
+  const verified = await passed();
+  const resolved = await cli(root, [
+    "finding",
+    "resolve",
+    ...payload({
+      findingId,
+      disposition: "fixed",
+      reason: "the timeout now propagates",
+      evidenceIds: [verified],
+      decisionIds: [],
+    }),
+  ]);
+  expect(resolved.code, JSON.stringify(resolved.json())).toBe(0);
+  for (const step of ["one", "two"]) {
+    writeFileSync(path.join(root, "retry.ts"), `${step}\n`);
+    spawnSync("git", ["add", "retry.ts"], { cwd: root });
+    spawnSync("git", ["commit", "-q", "-m", step], { cwd: root });
+    // Any evidence after the move, such as a note, used to reopen it.
+    await recordEvidence(root, []);
+    await passed();
+  }
+  const open = await cli(root, ["finding", "list", "--status", "open"]);
+  expect(open.json().data.findings).toEqual([]);
+  const { taskId } = (await cli(root, ["finding", "list"])).json().data.findings[0];
+  const inspected = await cli(root, ["task", "inspect", "--task", taskId, "--view", "full"]);
+  const finding = inspected
+    .json()
+    .data.task.findings.find((entry: { id: string }) => entry.id === findingId);
+  expect(finding.data).toMatchObject({
+    disposition: "fixed",
+    resolution: { evidenceIds: [verified] },
+  });
 });
