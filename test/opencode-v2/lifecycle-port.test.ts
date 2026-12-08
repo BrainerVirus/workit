@@ -751,6 +751,48 @@ test("continuing a reported clean worker is refused with the exact resume-brief 
   }
 });
 
+test("an unexpected exception in the launch veto fails the launch but spools nothing; a deliberate refusal spools one line", async () => {
+  const value = fixture();
+  try {
+    const spool = join(stateDir(process.env), DENY_SPOOL_FILE);
+    const spooled = () =>
+      existsSync(spool) ? readFileSync(spool, "utf8").split("\n").filter(Boolean) : [];
+    const before = spooled().length;
+    // #1061: an internal failure (here the tool input itself throws) is no Workit denial.
+    const broken = {
+      get sessionID(): string {
+        throw new TypeError("internal: input unreadable");
+      },
+    };
+    await expect(
+      value.lifecycle.executeBefore({
+        tool: "subagent",
+        sessionID: "coordinator",
+        id: "call_broken",
+        input: broken,
+      }),
+    ).rejects.toThrow("internal: input unreadable");
+    expect(spooled().slice(before)).toEqual([]);
+
+    await expect(
+      value.lifecycle.executeBefore({
+        tool: "subagent",
+        sessionID: "coordinator",
+        id: "call_refused",
+        input: { sessionID: "ses_missing" },
+      }),
+    ).rejects.toThrow(/^delegation_lineage_denied: a continuation sessionID must name an existing/);
+    const added = spooled().slice(before);
+    expect(added).toHaveLength(1);
+    expect(added[0]?.split(" ").slice(1).map(Number)).toEqual([
+      (DENY_HOSTS as readonly string[]).indexOf("opencode"),
+      denyRuleId("delegation_lineage_denied: x"),
+    ]);
+  } finally {
+    value.cleanup();
+  }
+});
+
 const planSlice = (value: ReturnType<typeof fixture>, branch: string) =>
   planFanout(value.root, {
     raw: {

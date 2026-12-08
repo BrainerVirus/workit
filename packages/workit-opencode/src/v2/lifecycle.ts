@@ -72,6 +72,9 @@ export type V2Lifecycle = {
 const record = (value: unknown): Record<string, unknown> =>
   typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
 
+/** A subagent launch Workit refuses on purpose: the only throw the launch veto spools as a denial. */
+class LaunchRefused extends Error {}
+
 /** Session handles are opaque: only non-empty strings are accepted, and every
  * binding is proven by session observation and persisted worker state. */
 const sessionIDOf = (value: unknown): string | null =>
@@ -591,13 +594,13 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
       // or consumed, and the child must already be an exact direct child.
       const lead = await trustedLead(coordinator);
       if (!lead)
-        throw new Error(
+        throw new LaunchRefused(
           "delegation_lineage_denied: native subagent workers must be direct children of the coordinator",
         );
       const childID = sessionIDOf(continuation);
       const child = childID ? await readSession(childID) : null;
       if (!child || parentOf(child) !== coordinator)
-        throw new Error(
+        throw new LaunchRefused(
           "delegation_lineage_denied: a continuation sessionID must name an existing direct child of the coordinator",
         );
       const listed = new TaskStore(root).listTasks();
@@ -627,7 +630,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
         const dirty =
           reported && child.directory ? (worktreeTree(child.directory)?.dirty ?? null) : null;
         if (!reported || !holdsLiveState("stopped", dirty))
-          throw new Error(
+          throw new LaunchRefused(
             reported
               ? `delegation_lineage_denied: this worker already reported and holds no live state (no running process, no uncommitted changes); continue the slice with a fresh worker: ${resumeBriefCommand(root, child.directory)}`
               : "delegation_lineage_denied: a continuation sessionID must name a running Workit worker",
@@ -640,34 +643,35 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     if (!ownsActiveTask(coordinator)) {
       const lead = await trustedLead(coordinator);
       if (!lead)
-        throw new Error(
+        throw new LaunchRefused(
           "delegation_lineage_denied: native subagent workers must be direct children of the coordinator",
         );
       return;
     }
     await reconcilePending(coordinator);
     const veto = coordinatorVeto(coordinator);
-    if (veto) throw new Error(veto);
+    if (veto) throw new LaunchRefused(veto);
     const lead = await trustedLead(coordinator);
     if (!lead)
-      throw new Error(
+      throw new LaunchRefused(
         "delegation_lineage_denied: native subagent workers must be direct children of the coordinator",
       );
     // No await from here to the reservation: concurrent calls reserve in turn.
     const prepared = prepareDispatch(coordinator, event.id, event.input);
     if (prepared === "unmanaged" || prepared === "prepared") return;
-    if (prepared === "unsettled") throw new Error(unsettledLaunch(coordinator));
-    if (prepared === "unbound") throw new Error(unboundLaunch(coordinator));
-    throw new Error(prepared.refused);
+    if (prepared === "unsettled") throw new LaunchRefused(unsettledLaunch(coordinator));
+    if (prepared === "unbound") throw new LaunchRefused(unboundLaunch(coordinator));
+    throw new LaunchRefused(prepared.refused);
   };
 
-  // A refused subagent launch is a hook denial (docs/specs/events-db.md#hook-denials).
+  // A refused subagent launch is a hook denial (docs/specs/events-db.md#hook-denials);
+  // any other exception still fails the launch but is not counted as one.
   const executeBefore = async (event: V2ToolEvent): Promise<void> => {
     if (event.tool !== "subagent") return;
     try {
       await vetoLaunch(event);
     } catch (error) {
-      spoolDenial("opencode", error instanceof Error ? error.message : String(error));
+      if (error instanceof LaunchRefused) spoolDenial("opencode", error.message);
       throw error;
     }
   };
