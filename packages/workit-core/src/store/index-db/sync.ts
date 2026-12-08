@@ -17,15 +17,45 @@ const READERS: readonly [HostName, Reader][] = [
   ["opencode", syncOpencode],
 ];
 
+/**
+ * What the readers count and how. Bump it whenever a reader counts something
+ * differently: the next sync reads every host store again from the start
+ * instead of keeping old counts. 2: a hook-deny result is no longer also a
+ * refusal.
+ */
+export const READER_VERSION = 2;
+
+/**
+ * Drops the watermarks when the rows were read by another reader version, so
+ * every source still on disk is read again from the start (a Claude Code
+ * session is reset before its re-read; Codex and OpenCode rows are
+ * overwritten). A session whose transcript the host has since pruned keeps
+ * its row: the index is the only record left of it.
+ */
+const resetStaleIndex = (store: ThreadsStore): void => {
+  const found = store.db.get("SELECT value FROM meta WHERE key = 'reader_version'");
+  if (found && Number(found.value) === READER_VERSION) return;
+  store.write((db) => {
+    for (const table of ["sources", "marks"]) db.exec(`DELETE FROM ${table}`);
+    db.run(
+      "INSERT INTO meta (key, value) VALUES ('reader_version', $version) " +
+        "ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+      { version: String(READER_VERSION) },
+    );
+  });
+};
+
 /** Syncs every host; a host whose store cannot be read is a warning, never a failure. */
-export const syncIndex = (store: ThreadsStore, env: NodeJS.ProcessEnv): HostSync[] =>
-  READERS.map(([host, reader]) => {
+export const syncIndex = (store: ThreadsStore, env: NodeJS.ProcessEnv): HostSync[] => {
+  resetStaleIndex(store);
+  return READERS.map(([host, reader]) => {
     try {
       return reader(store, env);
     } catch (error) {
       return { host, found: true, read: 0, warning: `${host}: ${(error as Error).message}` };
     }
   });
+};
 
 export type SessionSummary = {
   host: HostName | "unknown";

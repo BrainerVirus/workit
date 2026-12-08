@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { ignoreBrokenPipes } from "@/packages/workit-cli/src/output";
 
 // A reader that closes early (`workit … | head -1`) must end the output
 // quietly: the released CLI runs on Node, where an EPIPE on stdout was an
@@ -137,4 +138,13 @@ test("a failing verb keeps its exit code whether its output is read or not", asy
   expect(closed.code).toBe(2);
   expect(closed.stderr).toContain("unknown option --bogus");
   expect(closed.stderr).not.toContain("EPIPE");
+});
+
+test("Given a stdout that is a socket whose reader reset it, When the write errors with ECONNRESET, Then ignoreBrokenPipes drops it like EPIPE, and another error still throws", () => {
+  const listeners: ((error: NodeJS.ErrnoException) => void)[] = [];
+  ignoreBrokenPipes([{ on: (_event, listener) => listeners.push(listener) }]);
+  const fail = (code: string) => Object.assign(new Error(code), { code });
+  for (const code of ["EPIPE", "ECONNRESET", "ERR_STREAM_DESTROYED"])
+    expect(() => listeners[0]?.(fail(code))).not.toThrow();
+  expect(() => listeners[0]?.(fail("EACCES"))).toThrow("EACCES");
 });

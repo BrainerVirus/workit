@@ -153,6 +153,53 @@ test("Given a synced fixture, When 3 lines are appended to one transcript, Then 
   expect(sync(env).read).toBe(0);
 });
 
+test("Given a hook-deny result of a Workit command that names a code and `Retry as`, When it is indexed, Then it adds 1 hook denial and 0 refusals", () => {
+  const { env, transcript } = setup();
+  const before = byId(sync(env).sessions, LEAD);
+  const base = { sessionId: LEAD, cwd: "/home/dev/proj", timestamp: "2026-12-01T11:00:00.000Z" };
+  const lines = [
+    {
+      ...base,
+      type: "assistant",
+      message: {
+        id: "msg_H1",
+        model: "claude-opus-5-5",
+        content: [
+          {
+            type: "tool_use",
+            id: "toolu_h",
+            name: "Bash",
+            input: { command: "workit check test | tail" },
+          },
+        ],
+        usage: { input_tokens: 1, output_tokens: 1 },
+      },
+    },
+    {
+      ...base,
+      type: "user",
+      message: {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "toolu_h",
+            content:
+              "PreToolUse:Bash hook error: workit exit-pipe: branch_policy_denied.\nRetry as: workit check test",
+            is_error: true,
+          },
+        ],
+      },
+    },
+  ];
+  appendFileSync(transcript, lines.map((line) => `${JSON.stringify(line)}\n`).join(""));
+  const after = byId(sync(env).sessions, LEAD);
+  expect(after.hookDenials).toBe((before.hookDenials ?? 0) + 1);
+  expect(after.refusals).toBe(before.refusals);
+  expect(after.refusalCodes).toEqual(before.refusalCodes);
+  expect(after.workitCalls).toBe((before.workitCalls ?? 0) + 1);
+});
+
 test("Given a torn last line, When the index syncs, Then it waits for the rest of the line and counts it once whole, and a repeat of the last message id is not counted twice", () => {
   const { env, transcript } = setup();
   const before = byId(sync(env).sessions, LEAD);
@@ -224,6 +271,31 @@ test("Given a transcript still under 256 bytes, When it grows, Then the next syn
   const grown = sync(env);
   expect(grown.read).toBe(Buffer.byteLength(appended));
   expect(byId(grown.sessions, "33333333-3333-4333-8333-333333333333").tokens.total).toBe(10);
+});
+
+test("Given an index read by an older reader version, When it syncs, Then every transcript still on disk is read again from the start, and a session whose transcript is gone keeps its row", () => {
+  const { env, transcript } = setup();
+  const first = sync(env);
+  // The host pruned one transcript since: only the index remembers that session.
+  rmSync(path.join(path.dirname(transcript), `${OTHER}.jsonl`));
+  const store = openIndexDb(env);
+  try {
+    // An older reader's counts: a doubled total and an older version mark.
+    store.write((db) => {
+      db.run("UPDATE sessions SET total_tokens = total_tokens * 2");
+      db.run("UPDATE meta SET value = '1' WHERE key = 'reader_version'");
+    });
+  } finally {
+    store.close();
+  }
+  const again = sync(env);
+  expect(again.read).toBeGreaterThan(0);
+  expect(byId(again.sessions, LEAD).tokens.total).toBe(byId(first.sessions, LEAD).tokens.total);
+  expect(byId(again.sessions, OTHER).tokens.total).toBe(
+    2 * byId(first.sessions, OTHER).tokens.total,
+  );
+  // Same version: nothing is read again.
+  expect(sync(env).read).toBe(0);
 });
 
 test("Given a transcript holding a canary secret in user text, tool input and tool output, When it is indexed, Then index.db and its -wal and -shm never hold the canary", () => {

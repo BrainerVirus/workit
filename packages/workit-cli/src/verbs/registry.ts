@@ -661,6 +661,15 @@ export const VERBS: readonly VerbEntry[] = [
     ],
     load: () => import("./sessions"),
   }),
+  {
+    name: "stats",
+    group: "delivery",
+    usage: "workit stats [--since YYYY-MM-DD] [--until YYYY-MM-DD]",
+    summary:
+      "Baseline metrics of a window (default: last 7 days), each with its n: hand-offs/week, hook denials per 1k tool calls, refusal rate by model, tokens per merged PR, check p50/p95",
+    examples: ["workit stats --json", "workit stats --since 2026-10-28 --until 2026-12-07"],
+    load: () => import("./stats"),
+  },
   withSubcommands({
     name: "pr",
     group: "delivery",

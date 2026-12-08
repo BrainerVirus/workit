@@ -17,6 +17,7 @@ import {
   DENY_HOSTS,
   DENY_SPOOL_FILE,
   denyRuleId,
+  spoolDenial,
 } from "@/packages/workit-core/src/hooks/deny-spool";
 import type { HostAdapter } from "@/packages/workit-core/src/hooks/protocol";
 import {
@@ -284,3 +285,23 @@ test.skipIf(process.platform !== "linux")(
     (globalThis as Record<symbol, unknown>)[slot] = [];
   },
 );
+
+test("Given a caller passing a partial env with no WORKIT_STATE_DIR but its own HOME, When a deny is spooled, Then the line lands in this process's state dir, never under that HOME", () => {
+  const home = mkdtempSync(path.join(os.tmpdir(), "wk-spool-home-"));
+  const state = mkdtempSync(path.join(os.tmpdir(), "wk-spool-state-"));
+  const saved = process.env.WORKIT_STATE_DIR;
+  process.env.WORKIT_STATE_DIR = state;
+  try {
+    spoolDenial("claude_code", "workit exit-pipe: piping", { HOME: home });
+    spoolDenial("claude_code", "workit exit-pipe: piping", {});
+    expect(
+      readFileSync(path.join(state, DENY_SPOOL_FILE), "utf8").split("\n").filter(Boolean),
+    ).toHaveLength(2);
+    expect(existsSync(path.join(home, ".local", "state", "workit", DENY_SPOOL_FILE))).toBe(false);
+  } finally {
+    if (saved === undefined) delete process.env.WORKIT_STATE_DIR;
+    else process.env.WORKIT_STATE_DIR = saved;
+    rmSync(home, { recursive: true, force: true });
+    rmSync(state, { recursive: true, force: true });
+  }
+});

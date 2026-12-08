@@ -53,6 +53,17 @@ stored.
   of any size) is read again from the start instead of from the old offset.
 - `marks (host, mark)`: the Codex and OpenCode `updated` watermark.
 
+## Reader version
+
+`READER_VERSION` (`store/index-db/sync.ts`) names how the readers count; it is
+kept in `meta` as `reader_version`. A sync that finds another version (or
+none) first drops the watermarks (`sources`, `marks`), so every source still on
+disk is read again from the start: a Claude Code session is reset before its
+re-read, and Codex and OpenCode rows are overwritten. A change to what a reader
+counts bumps it, so a session still on disk never mixes old and new counts. A
+session whose transcript the host has since pruned keeps its row, counted by
+the reader of its day: the index is the only record left of it.
+
 ## Readers
 
 Each host root has an override for tests: `WORKIT_CLAUDE_PROJECTS_DIR`,
@@ -72,8 +83,10 @@ failure.
   line per content block, each with the message's usage); the last id is kept
   across syncs. A subagent's id is its file stem (`agent-<id>`) and its lead
   the session directory it sits in. Counters: `tool_use` blocks, Bash commands
-  naming `workit`, tool results holding `hook error: workit <rule>:`, and
-  Workit refusals (a tool result of a Workit call naming a refusal code).
+  naming `workit`, tool results holding `hook error: workit <rule>:` (hook
+  denials), and Workit refusals (any other tool result of a Workit call naming
+  a refusal code). A hook denial is never also counted as a refusal, even when
+  its text names a code or says `Retry as`.
 - **Codex**: the `threads` table of the highest `state_<N>.sqlite` under
   `CODEX_HOME` (else `~/.codex`), opened read-only with `PRAGMA query_only`.
   Reads id, created/updated (ms when present, else seconds), `tokens_used`
@@ -101,5 +114,5 @@ how much was read: bytes for Claude Code, rows for Codex and OpenCode).
 
 ## Not in step 0
 
-Retention, rollups, a price table, `fs.watch`, Codex rollouts, Cursor and Pi
-readers, and `workit stats`.
+Retention, rollups, a price table, `fs.watch`, Codex rollouts, and Cursor and
+Pi readers. `workit stats` reads this index: [stats.md](stats.md).

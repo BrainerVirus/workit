@@ -1,0 +1,85 @@
+# Stats: the step-0 baseline
+
+Status: step 0 of #1047 (measure first). Decisions mxdsho0u and mxdshoc3
+(Settled Q5: the baseline is `workit stats --since --until --json`; Q6: merged
+PRs come from ledger `pr.merged` rows, with the coverage printed beside them).
+
+`workit stats` prints the numbers a later change is judged against. It reads
+two sources and writes neither host stores nor ledgers:
+
+- `<state>/index.db` ([index-db.md](index-db.md)), synced on demand first, as
+  `workit sessions list` does. A session belongs to the window when its
+  `updated_ms` does.
+- The Workit ledger of each git clone the window's sessions ran in:
+  `<git common dir>/workit/ledger/ledger.jsonl`.
+
+## `workit stats [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--json]`
+
+The window is `[since 00:00 UTC, until + 1 day 00:00 UTC)`: both days count.
+Without `--until` it ends now; without `--since` it starts 7 days before its
+end. A date that is not a real `YYYY-MM-DD`, an unknown flag, or `--since`
+after `--until` exits 2 (`invalid_input`) naming the format. `--json` is one
+envelope under 2 KB (1.4 KB on the step-0 baseline window): top-3 lists and
+name-to-count objects keep it short enough for an agent to read instead of
+parsing transcripts.
+
+Every metric carries its n, so a reader sees the denominator:
+
+| Field | Definition |
+|---|---|
+| `handoffs` | `total` = sum of `handoffs` over Claude Code lead sessions (`is_subagent = 0`) in the window; `n` = those sessions; `perWeek` = total / (days / 7). OpenCode and Codex keep no hand-off counter (`limit`: `claude-code only`). The counter is the direction review's loose pattern, one hit per matching text block: 198 on 2026-10-28..2026-12-07, where the review's strict pattern found 98. It stays loose so one instrument measures before and after. |
+| `hookDenials.lead`, `.subagent` | Over sessions with a non-null `hook_denials` (Claude Code): `denials`, `toolCalls`, `per1k` = denials × 1000 / tool calls, `n`. |
+| `refusalRate` | Per model, over sessions with Workit calls: `refusals`, `workitCalls`, `rate` = refusals / Workit calls, `n`. The three models with the most Workit calls. |
+| `tokens` | Over sessions whose cwd resolves to a clone with a ledger: `weightedPerPr` and `rawPerPr` = tokens / `prs`, where `prs` = distinct PR numbers of `pr.merged` rows in the window across those ledgers. `costMicroPerPr` = summed `cost_micro` / prs, over the `costSessions` that have one (OpenCode; no price table). `coverage`: repos with and without a ledger, sessions counted and left out (no clone or no ledger). `repos`: the three with the most weighted tokens, with their own per-PR figure. |
+| `checks` | `p50Ms`, `p95Ms` (nearest rank) of `durationMs` of ledger `check` rows in the window, from the same ledgers; `n`. |
+| `sessions` | Lead and subagent sessions in the window, every host. |
+| `elapsedMs` | Run time, sync included. |
+
+Weighted tokens are input-equivalent billing units, the direction review's
+(2026-12-07): input 1, cache write 1.25, cache read 0.1, output 5. Reasoning
+tokens (OpenCode) count as output. A host that records only a total (Codex)
+counts it at the input weight. Raw tokens are `total_tokens`.
+
+## Workit events
+
+`workit` in the output is what Workit recorded itself in `<state>/workit.db`
+([events spec](events-db.md)) for the same window, read by
+`packages/workit-core/src/stats/events.ts`: runs, the share refused (any
+envelope code but `ok`), hand-offs (runs whose reason only the user can
+clear) and per week, the top 3 refusal reasons, hook denials per host, and the
+p95 of check duration, CPU ms and max RSS. workit.db starts empty when this
+version is installed, so `since` names its first recorded run: a window
+before it reads 0 runs, not a zero rate. Transcript-derived numbers above and
+these do not mix: the same window measured two ways, the second exact from
+the step-0 release on. `null` means workit.db could not be opened.
+
+## Resolving a cwd
+
+Without spawning git: walk up from the cwd to the first `.git`. A directory is
+the common dir; a file names a worktree's gitdir (`gitdir: <path>`), whose
+`commondir` file names the common dir (a gitdir without one is its own). A cwd
+that no longer exists resolves through its nearest existing ancestor clone.
+Results are cached per cwd and per common dir for the run; the repo's name is
+its work tree's parent and folder (`timezone/mfe`), since folder names alone repeat.
+A subagent whose cwd resolves to no clone (its worktree was removed) takes its
+lead's clone when the lead's cwd resolves; a lead never borrows.
+
+## Reading a ledger
+
+Each ledger is streamed once per run in 4 MiB chunks, split on bytes; only
+lines holding `"type":"pr.merged"` or `"type":"check"` are parsed. An
+unreadable ledger reads as empty.
+
+## Limits of the per-PR figure
+
+- A lead session run from a folder above several clones (or from a removed
+  worktree outside the clone), and its subagents, have no clone: their tokens are left out, while the
+  clones' merged PRs still count once any session ran in them. The aggregate
+  then reads low; the per-repo lines show where.
+- A repo whose PRs merge outside `workit pr merge` has sessions but 0 PRs: its
+  tokens raise the aggregate, and its own line shows no per-PR figure.
+
+## Not in step 0
+
+Rollups, retention, a price table, watchers, Cursor and Pi sessions, and the
+workit.db event counters (S1 adds them to stats).
