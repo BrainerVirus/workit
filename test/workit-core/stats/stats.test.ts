@@ -190,3 +190,13 @@ test("Given a subagent whose worktree was removed and a lead (updated after the 
     coverage: { reposWithLedger: 1, reposWithoutLedger: 0, sessionsCounted: 1, sessionsLeftOut: 1 },
   });
 });
+
+test("Given sessions updated exactly at the window's start, 1 ms before its end, at its end and 1 ms before its start, When stats are computed, Then the window is [since, until): only the first two count", () => {
+  const sessions = [SINCE, UNTIL - 1, UNTIL, SINCE - 1].map((updatedMs, i) =>
+    session({ id: `edge${i}`, updatedMs }),
+  );
+  expect(computeStats(sessions, { sinceMs: SINCE, untilMs: UNTIL }).sessions).toEqual({
+    lead: 2,
+    subagent: 0,
+  });
+});
