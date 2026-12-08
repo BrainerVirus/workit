@@ -32,6 +32,9 @@ export type Readiness =
       reason: "head_mismatch" | "checks_pending" | "checks_not_registered" | "no_checks_yet";
     };
 
+/** A ready verdict that names the head it read: the only head a forge merge sends. */
+export type ReadyHead = Extract<Readiness, { state: "ready" }> & { head: string };
+
 export function readiness(input: ReadinessInput): Readiness {
   const { reported, missingRequired, ci, headPolled, headNow, grace } = input;
   if (headPolled && headNow && !headNow.startsWith(headPolled))

@@ -383,7 +383,7 @@ async function pollChecks(
       : "";
   if (verdict.state === "ready")
     return emit(io, ok(data), () => [
-      (verdict.reason === "no_checks"
+      (verdict.reason === "no_ci"
         ? `CI none: no CI configured for this head (no checks registered within the grace) after ${polls} poll${polls === 1 ? "" : "s"}, ${seconds(elapsedMs)}`
         : `CI pass (${verdict.reason}) after ${polls} poll${polls === 1 ? "" : "s"}, ${seconds(elapsedMs)}`) +
         never,

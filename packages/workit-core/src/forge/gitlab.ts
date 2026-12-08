@@ -657,7 +657,7 @@ export function createGitLabForge(options: {
             ? ["--input", "-"]
             : [
                 "-f",
-                `sha=${mergeOptions.sha}`,
+                `sha=${mergeOptions.ready.head}`,
                 "-F",
                 `squash=${mergeOptions.method === "squash" ? "true" : "false"}`,
               ]),
@@ -667,7 +667,7 @@ export function createGitLabForge(options: {
         // The squash message rides stdin: argv has a size limit (E2BIG).
         squash
           ? JSON.stringify({
-              sha: mergeOptions.sha,
+              sha: mergeOptions.ready.head,
               squash: true,
               squash_commit_message: squash.body
                 ? `${squash.subject}\n\n${squash.body}`

@@ -202,7 +202,7 @@ describe("#1003 an empty check set is not green (GitHub: the forge decides)", ()
     expect(waitVerdict(doc, { elapsedMs: 0 }).reason).toBe("no_checks_yet");
     expect(waitVerdict(doc, { elapsedMs: 130_000 })).toEqual({
       state: "ready",
-      reason: "no_checks",
+      reason: "no_ci",
     });
   });
 
@@ -317,7 +317,7 @@ describe("#1003 an empty check set is not green (GitHub: the forge decides)", ()
     expect(doc.next).toBe("READY");
     expect(waitVerdict(doc, { elapsedMs: 0 })).toEqual({
       state: "ready",
-      reason: "checks_passing",
+      reason: "passing",
     });
   });
 
@@ -418,6 +418,35 @@ describe("headChecksState (the fanout board's CI column)", () => {
       state: "passing",
       ci: null,
     });
+    expect(calls).toHaveLength(0);
+  });
+
+  test("a head whose every gating check was skipped and where nothing passed is pending; a passed check on the head passes it (#1050)", () => {
+    const { source: never, calls } = source(throwing("the runs"));
+    const checks = (...states: string[]) =>
+      states.map((state) => ({ state, required: null })) as unknown as ForgePrStatus["checks"];
+    // A skipped required check (a path filter) beside a passed optional one: GitHub counts it satisfied.
+    const filtered = [
+      { state: "skipped", required: true },
+      { state: "passing", required: false },
+    ] as unknown as ForgePrStatus["checks"];
+    expect(headChecksState("/", never, status(head, SETTLED, filtered), now).state).toBe("passing");
+    const nothingPassed = [
+      { state: "skipped", required: true },
+      { state: "skipped", required: false },
+    ] as unknown as ForgePrStatus["checks"];
+    expect(headChecksState("/", never, status(head, SETTLED, nothingPassed), now).state).toBe(
+      "pending",
+    );
+    expect(
+      headChecksState("/", never, status(head, SETTLED, checks("skipped", "skipped")), now),
+    ).toEqual({ state: "pending", ci: null });
+    expect(
+      headChecksState("/", never, status(head, SETTLED, checks("skipped", "passing")), now).state,
+    ).toBe("passing");
+    expect(
+      headChecksState("/", never, status(head, SETTLED, checks("skipped", "failing")), now).state,
+    ).toBe("failing");
     expect(calls).toHaveLength(0);
   });
 });

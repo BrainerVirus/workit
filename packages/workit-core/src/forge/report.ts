@@ -13,7 +13,7 @@ import {
   localCheckRows,
 } from "../core/policy/check-evidence";
 import { NO_CHECKS_GRACE_MS, ciPresence, type CiPresence, type CiSource } from "./ci-presence";
-import { readiness, type Readiness } from "./readiness";
+import { readiness, type Readiness, type ReadyHead } from "./readiness";
 import type { ResolvedForge } from "./resolve";
 import { rerunCounts, recordReruns, withRerunLock, type RerunRow } from "./reruns";
 import {
@@ -162,12 +162,21 @@ export function missingRequired(status: ForgePrStatus): string[] | null {
   return status.requiredContexts.filter((context) => !seen.has(context));
 }
 
+/**
+ * The gating checks' state. A set whose every check was skipped passes as
+ * GitHub counts it (a path-filtered required job), unless no check on the
+ * head passed at all (`headPassed` false): then CI has reported no pass, so
+ * it is pending, as the readiness reducer waits on it (#1050).
+ */
 export function checksState(
   checks: readonly ForgeCheck[],
   missing: readonly string[] | null = [],
+  headPassed = true,
 ): ChecksState {
   if (checks.some((check) => check.state === "failing")) return "failing";
   if (checks.some((check) => check.state === "pending") || (missing?.length ?? 0) > 0)
+    return "pending";
+  if (!headPassed && checks.length > 0 && checks.every((check) => check.state === "skipped"))
     return "pending";
   return checks.length > 0 ? "passing" : "none";
 }
@@ -186,7 +195,14 @@ export function headChecksState(
   now: number = Date.now(),
   known?: CiPresence,
 ): { state: ChecksState; ci: CiPresence | null } {
-  const state = checksState(gatingChecks(status).checks, missingRequired(status));
+  const state = checksState(
+    gatingChecks(status).checks,
+    missingRequired(status),
+    // A check the user waived (`pr merge --allow-failing`) is satisfied as if it passed.
+    status.checks.some(
+      (check) => check.state === "passing" || check.conclusion?.startsWith("waived_") === true,
+    ),
+  );
   if (state !== "none" || status.checks.length > 0) return { state, ci: null };
   const ci =
     known ??
@@ -217,11 +233,10 @@ export type NextInput = {
   inMergeQueue: boolean;
   reviewDecision: string | null;
   threads: number;
-  checks: ChecksState;
+  /** The readiness reducer's verdict on the head's CI (#1050). */
+  ci: Readiness;
   /** Branch protection names the gating checks (else every check gates). */
   checksRequired?: boolean;
-  /** False when CI runs here but no check has registered on the head yet (#1003). */
-  checksRegistered?: boolean;
 };
 
 /** The ordered merge blockers; the first one is `next`. */
@@ -234,20 +249,12 @@ export function blockersOf(input: NextInput): Array<{ next: NextAction; reason: 
   if (input.rebaseRequired) out.push({ next: "REBASE", reason: "behind_base_required" });
   if (input.threads > 0 || ms === "discussions_not_resolved")
     out.push({ next: "RESOLVE_THREADS", reason: "unresolved_threads" });
-  if (input.checks === "failing")
+  if (input.ci.state === "failed")
     out.push({
       next: "FIX_CI",
       reason: input.checksRequired ? "required_checks_failing" : "checks_failing",
     });
-  else if (
-    input.checks === "pending" ||
-    ms === "ci_still_running" ||
-    (ms === "ci_must_pass" && input.checks !== "passing")
-  )
-    out.push({
-      next: "WAITING_CI",
-      reason: input.checksRegistered === false ? "checks_not_registered" : "checks_pending",
-    });
+  else if (input.ci.state === "waiting") out.push({ next: "WAITING_CI", reason: input.ci.reason });
   if (input.reviewDecision === "changes_requested" || ms === "requested_changes")
     out.push({ next: "ADDRESS_REVIEW", reason: "changes_requested" });
   else if (input.reviewDecision === "review_required" || ms === "not_approved")
@@ -457,6 +464,15 @@ export function buildStatusDoc(
     behindBase = counted.data;
   }
   const { state, ci } = headChecksState(cwd, resolved, status, options.now, options.ci);
+  const checks: PrStatusDoc["checks"] = {
+    state,
+    failing: failingDocs,
+    pending: status.checks.filter((check) => check.state === "pending").map((check) => check.name),
+    passing: status.checks.filter((check) => check.state === "passing").length,
+    missingRequired: missing,
+    ciConfigured: ci ? ci.configured : true,
+    ciReason: ci?.why ?? null,
+  };
   const blockers = blockersOf({
     forge: forge.kind,
     state: status.state,
@@ -468,9 +484,8 @@ export function buildStatusDoc(
     inMergeQueue: status.inMergeQueue,
     reviewDecision: status.reviewDecision,
     threads: status.threads.length,
-    checks: state,
+    ci: prReadiness({ checks, mergeState: status.mergeState, head: status.head }),
     checksRequired: gating.protected,
-    checksRegistered: status.checks.length > 0 || (missing?.length ?? 0) > 0,
   });
   return success({
     forge: forge.kind,
@@ -493,17 +508,7 @@ export function buildStatusDoc(
     rebaseRequired: status.rebaseRequired,
     inMergeQueue: status.inMergeQueue,
     behindBase,
-    checks: {
-      state,
-      failing: failingDocs,
-      pending: status.checks
-        .filter((check) => check.state === "pending")
-        .map((check) => check.name),
-      passing: status.checks.filter((check) => check.state === "passing").length,
-      missingRequired: missing,
-      ciConfigured: ci ? ci.configured : true,
-      ciReason: ci?.why ?? null,
-    },
+    checks,
     evidence: evidenceFor(cwd, status),
     reviews: { decision: status.reviewDecision, unresolvedThreads: status.threads },
     blockers: status.state === "open" ? blockers.map((blocker) => blocker.reason) : [],
@@ -608,11 +613,57 @@ export function noneRegistered(doc: PrStatusDoc): boolean {
   );
 }
 
-/** The PR wait's established tokens for a ready head. */
-const PR_READY_REASON: Partial<Record<Readiness["reason"], string>> = {
-  passing: "checks_passing",
-  no_ci: "no_checks",
-};
+/** The reducer's verdict on a PR head; a ready one names the head it read. */
+type PrReadiness = ReadyHead | Exclude<Readiness, { state: "ready" }>;
+
+/**
+ * Whether a PR head's CI is ready (#1050): the readiness reducer over the
+ * status document, for `pr status`, `pr merge`, `stack land` and the PR wait
+ * alike. A forge that says CI still runs is pending. Only gating checks keep
+ * the merge gate waiting; the wait (`anyPending`) waits for any running
+ * check (#440). Outside a wait there is no grace: the settle window is
+ * already in `ciConfigured` (#1003).
+ */
+export function prReadiness(
+  doc: Pick<PrStatusDoc, "checks" | "mergeState"> & { head: { sha: string } },
+  options: {
+    /** The head the wait is for (ci wait --head); a moved head waits. */
+    head?: string | null;
+    grace?: boolean;
+    anyPending?: boolean;
+    /** Checks the base ran that this head lacks; awaited within the grace (#510). */
+    expectedMissing?: readonly string[];
+  } = {},
+): PrReadiness {
+  const { checks } = doc;
+  const grace = options.grace ?? false;
+  const verdict = readiness({
+    reported: {
+      failing: checks.state === "failing",
+      pending:
+        doc.mergeState === "ci_still_running" ||
+        (checks.pending.length > 0 && (options.anyPending === true || checks.state === "pending")),
+      // checksState decides when a skipped gating set passes (beside a passed
+      // or waived check); with none gating, a check that passed counts.
+      passing: checks.state === "passing" || (checks.state === "none" && checks.passing > 0),
+    },
+    // Small workflows pass in seconds while the main CI registers later: within
+    // the grace, a check the base ran that this head lacks is still missing.
+    missingRequired:
+      (checks.missingRequired?.length ?? 0) > 0 ||
+      (grace && (options.expectedMissing?.length ?? 0) > 0),
+    // A forge that holds the merge for CI runs CI here.
+    ci:
+      doc.mergeState === "ci_must_pass" || doc.mergeState === "ci_still_running"
+        ? true
+        : checks.ciConfigured,
+    headPolled: options.head ?? null,
+    headNow: doc.head.sha,
+    grace,
+    policy: { unreported: "wait" },
+  });
+  return verdict.state === "ready" ? { ...verdict, head: doc.head.sha } : verdict;
+}
 
 /**
  * CI verdict for the PR head: a closed or merged PR and a conflicting one
@@ -648,29 +699,13 @@ export function waitVerdict(
       reason: "conflicts",
       unblock: `rebase onto ${doc.base} and push; CI does not run on a conflicting PR`,
     };
-  const grace = options.elapsedMs < (options.noChecksGraceMs ?? NO_CHECKS_GRACE_MS);
-  const verdict = readiness({
-    reported: {
-      failing: checks === "failing",
-      pending: doc.checks.pending.length > 0,
-      passing: checks === "passing" && doc.checks.passing > 0,
-    },
-    // Small workflows pass in seconds while the main CI registers later: within
-    // the grace, a check the base ran that this head lacks is still missing.
-    missingRequired:
-      (doc.checks.missingRequired?.length ?? 0) > 0 ||
-      (grace && (options.expectedMissing?.length ?? 0) > 0),
-    // A forge that holds the merge for CI runs CI here.
-    ci:
-      doc.mergeState === "ci_must_pass" || doc.mergeState === "ci_still_running"
-        ? true
-        : doc.checks.ciConfigured,
-    headPolled: options.head ?? null,
-    headNow: doc.head.sha,
-    grace,
-    policy: { unreported: "wait" },
+  const verdict = prReadiness(doc, {
+    head: options.head ?? null,
+    grace: options.elapsedMs < (options.noChecksGraceMs ?? NO_CHECKS_GRACE_MS),
+    anyPending: true,
+    ...(options.expectedMissing ? { expectedMissing: options.expectedMissing } : {}),
   });
-  return { state: verdict.state, reason: PR_READY_REASON[verdict.reason] ?? verdict.reason };
+  return { state: verdict.state, reason: verdict.reason };
 }
 
 /**

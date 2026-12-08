@@ -151,7 +151,7 @@ test("a) Given a PR just updated whose workflows start no run, When ci wait, The
   });
   const result = await run(["ci", "wait", "--json"], repo.cwd);
   expect(result.code, result.stdout).toBe(0);
-  expect(result.json().data).toMatchObject({ state: "ready", reason: "no_checks" });
+  expect(result.json().data).toMatchObject({ state: "ready", reason: "no_ci" });
   expect(result.json().data.elapsedMs).toBeGreaterThanOrEqual(120_000);
   expect(runsCalls()).toBeGreaterThan(0);
 });
@@ -179,7 +179,7 @@ test("c) Given a settled PR, no Actions run on its head and only Actions checks 
   const { repo } = setup(emptyPr(), { base: [passingRun] });
   const wait = await run(["ci", "wait", "--json"], repo.cwd);
   expect(wait.code, wait.stdout).toBe(0);
-  expect(wait.json().data).toMatchObject({ state: "ready", reason: "no_checks" });
+  expect(wait.json().data).toMatchObject({ state: "ready", reason: "no_ci" });
   expect(wait.json().data.status.checks).toMatchObject({ state: "none", ciConfigured: false });
   const human = await run(["pr", "status"], repo.cwd);
   expect(human.stdout).toContain(
@@ -199,7 +199,7 @@ test("f) Given a repository with no CI at all, When ci wait and pr status, Then 
   const { repo } = setup(emptyPr());
   const result = await run(["ci", "wait", "--json"], repo.cwd);
   expect(result.code).toBe(0);
-  expect(result.json().data).toMatchObject({ state: "ready", reason: "no_checks" });
+  expect(result.json().data).toMatchObject({ state: "ready", reason: "no_ci" });
   expect(result.json().data.status.checks).toMatchObject({ state: "none", ciConfigured: false });
   const human = await run(["pr", "status"], repo.cwd);
   expect(human.stdout).toContain(
@@ -234,14 +234,14 @@ test("k) Given an Actions run on the head and checks that register late, When ci
   );
   const result = await run(["ci", "wait", "--json"], repo.cwd);
   expect(result.code).toBe(0);
-  expect(result.json().data).toMatchObject({ state: "ready", reason: "checks_passing", polls: 7 });
+  expect(result.json().data).toMatchObject({ state: "ready", reason: "passing", polls: 7 });
 });
 
 test("k) Given checks present and passing, When ci wait and pr status, Then both are unchanged (ready) and the runs are not asked for presence", async () => {
   const { repo, runsCalls } = setup(fixture("github/pr-passing.json"));
   const wait = await run(["ci", "wait", "--json"], repo.cwd);
   expect(wait.code).toBe(0);
-  expect(wait.json().data).toMatchObject({ state: "ready", reason: "checks_passing", polls: 1 });
+  expect(wait.json().data).toMatchObject({ state: "ready", reason: "passing", polls: 1 });
   const status = await run(["pr", "status", "--json"], repo.cwd);
   expect(status.json().data).toMatchObject({ checks: { state: "passing" }, next: "READY" });
   expect(runsCalls()).toBe(0);
