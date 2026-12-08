@@ -982,6 +982,8 @@ export type WorktreeSweep = {
   removed: string[];
   deletedBranches: string[];
   removedDirs: string[];
+  /** Empty legacy `<repo>-wt` dirs beside the project: removed with --apply, listed without. */
+  emptyLegacyDirs: string[];
   /** --apply only: the removed worktrees' out-of-tree worker scratch dirs that went with them. */
   removedScratch: string[];
   notes: string[];
@@ -1029,6 +1031,7 @@ export function sweepWorktrees(
     removed: [],
     deletedBranches: [],
     removedDirs: [],
+    emptyLegacyDirs: [],
     removedScratch: [],
     notes: [],
     recorded: null,
@@ -1133,7 +1136,21 @@ export function sweepWorktrees(
         reason: `remote branch gone, but not merged into ${trunk ?? trunkName}`,
       });
   }
-  if (!options.apply) return out;
+  const main = trees[0]?.path;
+  const legacyDir = main ? path.join(path.dirname(main), `${path.basename(main)}-wt`) : null;
+  const isEmptyDir = (dir: string): boolean => {
+    try {
+      return fs.statSync(dir).isDirectory() && fs.readdirSync(dir).length === 0;
+    } catch {
+      return false;
+    }
+  };
+  if (legacyDir && isEmptyDir(legacyDir)) out.emptyLegacyDirs.push(legacyDir);
+  if (!options.apply) {
+    for (const dir of out.emptyLegacyDirs)
+      out.notes.push(`would remove empty legacy dir ${dir} (--apply)`);
+    return out;
+  }
 
   let stale = false;
   const scratches = new Map(
@@ -1177,7 +1194,8 @@ export function sweepWorktrees(
     else out.notes.push(`git worktree prune failed: ${firstLine(pruned.stderr)}`);
   }
   for (const entry of out.goneBranches) deleteBranch(cwd, entry.name, out);
-  if (out.removed.length || out.deletedBranches.length) {
+  for (const dir of out.emptyLegacyDirs) if (removeIfEmpty(dir)) out.removedDirs.push(dir);
+  if (out.removed.length || out.deletedBranches.length || out.removedDirs.length) {
     const row = appendObserved(cwd, {
       type: "cleanup.removed",
       actor: options.actor,

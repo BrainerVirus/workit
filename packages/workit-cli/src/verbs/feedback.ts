@@ -416,6 +416,18 @@ function accountToken(runner: ForgeRunner, account: string): { token: string } |
   return token ? { token } : { error: `gh has no ${account} login on ${API_HOST}` };
 }
 
+/** The one github.com login gh holds (`gh auth status`), or null with none or several. */
+function soleLogin(runner: ForgeRunner): string | null {
+  const done = runner("gh", ["auth", "status", "--hostname", API_HOST], { timeoutMs: TIMEOUT_MS });
+  if (done.missing) return null;
+  const logins = new Set(
+    [...`${done.stdout}\n${done.stderr}`.matchAll(/Logged in to \S+ account (\S+)/gu)].map(
+      (found) => found[1],
+    ),
+  );
+  return logins.size === 1 ? ([...logins][0] ?? null) : null;
+}
+
 type Draft = {
   repo: string;
   title: string;
@@ -427,6 +439,8 @@ type Draft = {
   saved: string | null;
   saveError?: string;
   posted: { kind: "issue" | "comment"; number: number; url: string | null } | null;
+  /** The only gh login, used because none was configured. */
+  postAs?: string;
 };
 
 /** Redaction is pattern-based (#916): the header says who reads the draft before it goes. */
@@ -456,10 +470,13 @@ const human = (data: Draft): string[] => [
     : [
         "nothing posted",
         ...(data.saveError ? [`draft not saved: ${data.saveError}`] : []),
+        ...(data.postAs
+          ? [`ask the user: post as ${data.postAs}, the only github.com login gh holds?`]
+          : []),
         ...(data.saved
           ? [
               `draft saved: ${data.saved}`,
-              `after the user says yes: workit feedback ${quote(data.title)} --body-file ${quote(data.saved)} --post --account <login>${data.duplicates[0] ? ` [--comment ${data.duplicates[0].number}]` : ""}`,
+              `after the user says yes: workit feedback ${quote(data.title)} --body-file ${quote(data.saved)} --post --account ${data.postAs ?? "<login>"}${data.duplicates[0] ? ` [--comment ${data.duplicates[0].number}]` : ""}`,
             ]
           : []),
       ]),
@@ -533,9 +550,11 @@ export async function run(argv: string[], io: Io): Promise<number> {
   );
 
   const base = forgeDeps.runner ?? systemRunner("github", API_HOST, io.env);
-  const login = account ?? settings.account;
   // The lookup runs without GH_TOKEN and kin: gh would print those, not the login's token.
   const lookup = forgeDeps.runner ?? systemRunner("github", API_HOST, withoutTokenEnv(io.env));
+  const configured = account ?? settings.account;
+  // No login set: gh's only github.com login is used, and the ask names it (#1022).
+  const login = configured ?? soleLogin(lookup);
   const token = flags.booleans.has("post") && login ? accountToken(lookup, login) : null;
   const runner = token && "token" in token ? withToken(base, token.token) : base;
   const search = searchDuplicates(runner, repo, title);
@@ -550,6 +569,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
       : null,
     saved: null,
     posted: null,
+    ...(!configured && login ? { postAs: login } : {}),
   };
   /** The draft as saved under `workit dir retros` (a saved draft passed back is not saved twice). */
   const keep = (): Draft => {

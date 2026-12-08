@@ -70,8 +70,12 @@ const DUPLICATE = JSON.stringify({
   ],
 });
 
+const NO_LOGINS = "CLI auth status --hostname github.com";
+const status = (...logins: string[]) =>
+  logins.map((login) => `Logged in to github.com account ${login} (keyring)\n`).join("");
+
 const fake = (routes: Record<string, Reply>, stdin: string) => {
-  const runner = replayRunner(routes);
+  const runner = replayRunner({ [NO_LOGINS]: "\n", ...routes });
   Object.assign(forgeDeps, { runner, readStdin: () => stdin, now: () => Date.UTC(2026, 10, 19) });
   return runner;
 };
@@ -135,9 +139,10 @@ test('Given a failing verb in a work workspace, When `workit feedback "t" --body
   ]);
   expect(data.posted).toBeNull();
   expect(runner.calls.map((call) => `${call.method} ${call.endpoint}`)).toEqual([
+    "CLI auth status --hostname github.com",
     "GET search/issues",
   ]);
-  expect(runner.calls[0].vars.q).toStartWith("repo:BrainerVirus/workit is:issue is:open ");
+  expect(runner.calls[1].vars.q).toStartWith("repo:BrainerVirus/workit is:issue is:open ");
 });
 
 test("Given the user declines (no --post), Then the draft is saved under `workit dir retros` and the path printed", async () => {
@@ -167,8 +172,45 @@ test("Given --post without a configured feedback account and only a work account
   expect(result.stderr).toMatch(
     /Retry as: workit feedback "t" --body-file "[^"]+" --post --account <login>/u,
   );
-  expect(runner.calls.filter((call) => call.method !== "GET")).toEqual([]);
+  expect(runner.calls.filter((call) => call.method === "POST")).toEqual([]);
   expect(runner.calls.some((call) => call.endpoint.includes("acme-dev"))).toBe(false);
+});
+
+test("Given one github.com login and no configured feedback account, When the draft is made and then posted, Then the ask names that login and the post carries its token", async () => {
+  const root = workRepo();
+  workspaces(root);
+  const routes = {
+    [NO_LOGINS]: status("me-personal"),
+    "CLI auth token --hostname github.com --user me-personal": "gho_solo0000000000000000000000\n",
+    "GET search/issues": JSON.stringify({ items: [] }),
+    "POST repos/BrainerVirus/workit/issues": JSON.stringify({
+      number: 991,
+      html_url: "https://github.com/BrainerVirus/workit/issues/991",
+    }),
+  };
+  const runner = fake(routes, REPRO);
+  const draft = await run(["feedback", "t", "--body-file", "-"], root);
+  expect(draft.stdout).toContain("ask the user: post as me-personal");
+  expect(draft.stdout).toContain("--post --account me-personal");
+  const result = await run(["feedback", "t", "--body-file", "-", "--post"], root);
+  expect(result.code).toBe(0);
+  expect(result.stdout).toContain("posted issue #991");
+  expect(runner.calls.find((call) => call.method === "POST")?.token).toBe(
+    "gho_solo0000000000000000000000",
+  );
+});
+
+test("Given two github.com logins and no configured feedback account, When --post runs, Then it refuses naming the setting and posts nothing", async () => {
+  const root = workRepo();
+  workspaces(root);
+  const runner = fake(
+    { [NO_LOGINS]: status("me-personal", "acme-dev"), "GET search/issues": '{"items":[]}' },
+    REPRO,
+  );
+  const result = await run(["feedback", "t", "--body-file", "-", "--post"], root);
+  expect(result.code).not.toBe(0);
+  expect(result.stderr).toContain("feedback.account in workspaces.json");
+  expect(runner.calls.filter((call) => call.method === "POST")).toEqual([]);
 });
 
 test("Given feedback.account in workspaces.json, When --post runs, Then the issue is created with that login's token, which never reaches the output", async () => {

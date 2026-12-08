@@ -50,8 +50,10 @@ workit feedback "pr status fails outside a checkout" \
 
 `--post` creates the issue (or the comment) with the GitHub login from
 `--account`, else `feedback.account` in workspaces.json. A work workspace's
-own account is never used by default: with no login named, `--post` refuses
-and prints the `Retry as:` line with `--account <login>`. The token comes
+own account is never used by default. With no login named, `--post` uses
+the one github.com login gh holds, and the draft names it so the ask to you
+says "post as <login>". With none or several logins it refuses and prints the
+`Retry as:` line with `--account <login>`. The token comes
 from `gh auth token --user <login>` and is never printed, so the login must
 be signed in to gh (`gh auth login`) on github.com.
 

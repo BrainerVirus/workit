@@ -175,7 +175,9 @@ Registrations whose directory no longer exists are listed as `stale`, and
 With `--apply`, Workit removes each listed worktree with
 `git worktree remove`, deletes its local branch, and deletes the legacy `-wt`
 directory or managed `<repo>` directory if that leaves it empty (and the old
-`~/.cache/workit-wt/` root once nothing is left in it). It also
+`~/.cache/workit-wt/` root once nothing is left in it). An already empty
+`<repo>-wt/` directory beside the project is removed too (the dry run lists
+it); a non-empty one is never touched. It also
 deletes local branches whose remote branch is gone (`git fetch --prune`
 reports them as `[gone]`) and whose commits are on the trunk. A gone branch
 that is not merged, or that is long-lived (see

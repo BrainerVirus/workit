@@ -192,3 +192,35 @@ test("gc --worktrees --apply removes a merged fanout worktree with its out-of-tr
     home.restore();
   }
 });
+
+const bare = () => {
+  const root = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), "wk-gcwt-")));
+  roots.push(root);
+  const main = path.join(root, "proj");
+  execFileSync("git", ["init", "-q", "-b", "main", main]);
+  git(main, "config", "user.email", "t@t");
+  git(main, "config", "user.name", "t");
+  writeFileSync(path.join(main, "a.txt"), "a\n");
+  git(main, "add", "-A");
+  git(main, "commit", "-q", "-m", "base");
+  return { root, main, legacy: path.join(root, "proj-wt") };
+};
+
+test("Given an empty <repo>-wt sibling dir, When gc --worktrees --apply runs, Then it is removed and printed; the dry run only lists it", async () => {
+  const env = bare();
+  mkdirSync(env.legacy);
+  const dry = await run(["gc", "--worktrees"], env.main);
+  expect(dry.stdout).toContain(`would remove empty legacy dir ${env.legacy}`);
+  expect(existsSync(env.legacy)).toBe(true);
+  const applied = await run(["gc", "--worktrees", "--apply"], env.main);
+  expect(applied.stdout).toContain(`removed empty ${env.legacy}`);
+  expect(existsSync(env.legacy)).toBe(false);
+});
+
+test("Given a non-empty <repo>-wt sibling dir, When gc --worktrees --apply runs, Then it is kept", async () => {
+  const env = bare();
+  mkdirSync(path.join(env.legacy, "stray"), { recursive: true });
+  const applied = await run(["gc", "--worktrees", "--apply"], env.main);
+  expect(applied.stdout).not.toContain("removed empty");
+  expect(existsSync(path.join(env.legacy, "stray"))).toBe(true);
+});
