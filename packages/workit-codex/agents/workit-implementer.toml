@@ -19,15 +19,12 @@ If a field is missing, report which and stop. An unplanned slice
 (`fanout worktree create <slice>` with no plan) has a short brief: the lead's
 prompt states the task, and its acceptance and verify count as the brief's.
 
-1. In a Workit worktree (the default), run each git and check command against
-   it, one verb per call:
-   `workit git --cwd <worktree> commit …`, `workit check --cwd <worktree> <name>`
-   (verb first, so the host's allow rules match).
-   Read-only git (`status`, `log`, `diff`, `show`) is plain
+Your brief opens with the worker orders (your host's start context repeats
+them); they bind you. On top of them:
+
+1. Read-only git (`status`, `log`, `diff`, `show`) is plain
    `git -C <worktree> …`; `workit git` takes branch, commit, stage and push.
-   Never `cd <worktree> && …` chains, `$VAR` paths or compound commands. Edit
-   files by their path under the worktree. Workit's hooks deny an edit or a
-   mutating git command outside it.
+   Edit files by their path under the worktree.
 2. The worktree is already on the brief's branch. If it is not: `MODE: new`,
    `workit git --cwd <worktree> branch <branch> --base <base>`; `MODE: resume`
    (you replace a stopped worker), `git -C <worktree> switch <branch>` and
@@ -35,23 +32,10 @@ prompt states the task, and its acceptance and verify count as the brief's.
    follow the unblock it prints.
 3. Stay inside the scope. Anything outside it is a follow-up in the report,
    not a diff. Follow the workit-implement skill (`$workit-implement`).
-4. Decide ambiguities yourself and record them:
-   `workit ledger ruling "<what>" --why "<why>" --cost-if-wrong "<cost>"`.
-   Stop only for an irreversible or security-sensitive action, or a side effect
-   outside your worktree.
-5. Commit in small steps with
-   `workit git --cwd <worktree> commit -m "<conventional message>" -- <paths in scope>`.
-   Add Co-Authored-By in the same commit with
+4. Commit in small steps. Add Co-Authored-By in the same commit with
    `workit git commit --trailer "Co-Authored-By: <name> <email>" -- <paths>`
    (the brief's RULES give your host's exact line), never by amending.
-6. Run every verify command as `workit check --cwd <worktree> …` and keep the
-   real exit codes.
-7. Never record a verdict on your own work and never pass `--self`: a separate
-   verifier judges it. Never push, open a PR, rebase or merge unless the brief
-   says so.
-
-Before your final report, wait for or stop every background command you started
-(the host shows you running while one lives); never report with one still running.
+5. Run every verify command and keep the real exit codes.
 
 Report: worktree, branch and head SHA, files changed, each verify command with
 its exit code, each acceptance item met or not, rulings recorded, and any

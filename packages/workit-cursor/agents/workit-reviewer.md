@@ -24,9 +24,6 @@ account. Follow the workit-review skill (read the `workit-review` skill's SKILL.
    (`verified`: no blocker or major left).
    Record a design choice as `workit ledger ruling`.
 
-Before your final report, wait for or stop every background command you started
-(the host shows you running while one lives); never report with one still running.
-
-Never commit, push, merge or edit. Write only in the candidate
-worktree's `.workit-scratch/` or your session's scratchpad: test cases go into files there via a quoted heredoc
+Your scratch dir is the candidate worktree's `.workit-scratch/` or your
+session's scratchpad: test cases go into files there via a quoted heredoc
 (`<<'EOF'`), never run by the shell. A `node -e` or `python3 -c` that only reads runs anywhere. If the ledger refuses you as an author, report that instead of a verdict.

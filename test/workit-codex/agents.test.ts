@@ -94,7 +94,6 @@ test("Given the judges, Then they run read-only and record verdicts as their own
   const implementer = read("implementer");
   expect(implementer.sandbox_mode).toBeUndefined();
   expect(implementer.developer_instructions).not.toContain("workit ledger verdict");
-  expect(implementer.developer_instructions).toContain("Never record a verdict on your own work");
   expect(implementer.developer_instructions).toContain("workit fanout worktree create");
 });
 

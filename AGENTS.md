@@ -26,6 +26,7 @@ test and switch back ([real-host tests](docs/agents/testing.md#real-host-tests))
 - Check `gh api user --jq .login` before a GitHub remote mutation; `gh auth status` can disagree.
 - Host tiers: Claude Code and OpenCode get a feature through their native mechanism; Codex, Cursor and Pi get skills, the CLI and AGENTS.md, with each limit recorded in [hosts.md](docs/agents/hosts.md#host-parity).
 - Report verification through `workit check <name>`; a non-author session reviews. User-facing behavior updates the README or guide in the same PR.
+- A spawned worker follows the worker orders that open its `workit fanout brief` ([`worker-orders.ts`](packages/workit-core/src/worker-orders.ts)); Cursor and Pi workers get them from the brief alone.
 
 ## Read before
 
