@@ -96,7 +96,7 @@ export function selectTests(
   testFiles: readonly TestFile[],
   packageDirs: ReadonlyMap<string, string>,
 ): Selection {
-  if (changed.length === 0) return { kind: "none", note: "no change against origin/main" };
+  if (changed.length === 0) return { kind: "none", note: "no changed file" };
   const known = new Set(testFiles.map((test) => test.file));
   const selected = new Set<string>();
   for (const file of changed) {
@@ -140,10 +140,10 @@ const git = (root: string, args: string[]): string | null => {
 
 const lines = (text: string): string[] => text.split("\n").filter(Boolean);
 
-/** Changed paths against the merge base with origin/main, untracked included; a string is why none could be read. */
-function changedFiles(root: string): string[] | string {
-  const base = git(root, ["merge-base", "origin/main", "HEAD"])?.trim();
-  if (!base) return "no merge base with origin/main";
+/** Changed paths against the merge base with `against`, untracked included; a string is why none could be read. */
+function changedFiles(root: string, against: string): string[] | string {
+  const base = git(root, ["merge-base", against, "HEAD"])?.trim();
+  if (!base) return `no merge base with ${against}`;
   const diff = git(root, ["diff", "--name-only", base]);
   const untracked = git(root, ["ls-files", "--others", "--exclude-standard"]);
   if (diff === null || untracked === null) return "git could not list the changed files";
@@ -172,15 +172,19 @@ export function workspacePackages(root: string): Map<string, string> {
 
 if (import.meta.main) {
   const root = path.resolve(import.meta.dir, "..");
-  const rest = process.argv.slice(2);
-  const changed = changedFiles(root);
+  // `--base=<ref>` diffs against another ref (a stacked branch's parent);
+  // every other argument passes through to `bun test`.
+  const args = process.argv.slice(2);
+  const against = args.find((arg) => arg.startsWith("--base="))?.slice(7) ?? "origin/main";
+  const rest = args.filter((arg) => !arg.startsWith("--base="));
+  const changed = changedFiles(root, against);
   const tests = listTests(root, "test");
   const selection: Selection =
     typeof changed === "string"
       ? { kind: "full", reason: changed }
       : selectTests(changed, tests, workspacePackages(root));
   if (selection.kind === "none") {
-    console.log(`test-affected: nothing to run: ${selection.note}.`);
+    console.log(`test-affected: nothing to run against ${against}: ${selection.note}.`);
     process.exit(0);
   }
   if (selection.kind === "full") {

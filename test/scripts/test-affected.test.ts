@@ -102,7 +102,7 @@ describe("Given changed test files", () => {
   test("When there is no diff, Then nothing runs and the note says why", () => {
     expect(selectTests([], TESTS, PACKAGES)).toEqual({
       kind: "none",
-      note: "no change against origin/main",
+      note: "no changed file",
     });
   });
 });

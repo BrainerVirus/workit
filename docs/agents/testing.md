@@ -56,7 +56,8 @@ runs everything; `bun test <path>` runs one file.
   changed module or test helper. A change it cannot map (root config,
   `scripts/`, `bun.lock`, a package's `index` or `core.ts`, a fixture, or a
   module no test mirrors or imports) runs the whole unit tier and prints why;
-  no diff runs nothing and exits 0. Implementers run it while iterating, then
+  no diff runs nothing and exits 0. `--base=<ref>` diffs against another
+  ref, such as a stacked branch's parent. Implementers run it while iterating, then
   `workit check test` once before reporting; verifiers always run the full
   `test` check, since an import grep misses what a module reaches indirectly.
 - `bun run test:packaging` (slow): packs tarballs, runs npm and Pi installs and
