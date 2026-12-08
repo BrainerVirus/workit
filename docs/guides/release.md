@@ -188,10 +188,14 @@ tag `v1.4.0` (`not_tagged`), when the tag is not on the fetched trunk
 (`not_a_draft`), and when several drafts name the tag (`ambiguous_draft`).
 GitHub's by-tag lookup never returns a draft, so the verb reads the newest
 100 releases. It then publishes that draft (Latest only with `--latest`)
-and records one `release.draft_published` ledger row.
+and records one `release.draft_published` ledger row. Its next step,
+`workit verify-delivery release --tag v1.4.0 --published`, confirms from
+the forge that the release is published: the by-tag read must return it,
+and a draft does not count.
 
 With `--wait`, it waits for the workflow runs that publishing started (runs
-on the `release` event for the tag) and verifies the remote tag. A failed
+on the `release` event for the tag), then makes the same check as
+`verify-delivery --published`: the remote tag and the published release. A failed
 run ends the wait with `release_workflow_failed`; when `workit ci logs
 --failed` shows a flake or an infra error, `workit ci rerun --run <id>
 --reason flake` reruns it. When no run on the `release` event appears within

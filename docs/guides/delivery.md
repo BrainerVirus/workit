@@ -528,7 +528,8 @@ workit ci wait --tag v1.2.3            # the runs a pushed tag started (GitHub A
 workit ci rerun --run <id> --reason flake|infra   # the failed jobs of one workflow run (a tag's release run), once per head
 workit ci logs --failed                # each failing check of the PR head with its job log's last 60 lines
 workit pr merge [--pr <n>] [--squash | --merge | --rebase | --method squash|merge|rebase] [--subject <s>] [--body <b> | --body-file <f|->] [--delete-branch | --keep-branch] [--unverified --reason <why>] [--base-red-ok --reason <why>] [--others-pr --reason <why>] [--allow-failing <check>… --reason <why>] [--unreported-ok --reason <why>]
-workit verify-delivery [push|pr|merge|release] [--expect pushed|pr|merged|released] [--pr <n> | --branch <b>] [--sha <sha>] [--tag <t>] [--package <name[@version]>]  # exit 1 when it did not land
+workit verify-delivery [push|pr|merge|release] [--expect pushed|pr|merged|released] [--pr <n> | --branch <b>] [--sha <sha>] [--tag <t> [--published]] [--package <name[@version]>]  # exit 1 when it did not land
+workit verify-delivery release --tag v1.2.3 --published   # also the tag's forge release is published (a draft does not count)
 ```
 
 - `pr create` requires the branch to be pushed and checks the forge reports
@@ -745,7 +746,11 @@ workit verify-delivery [push|pr|merge|release] [--expect pushed|pr|merged|releas
   `--reason` serves it and `--unverified` together. `stack land` takes the
   same `--base-red-ok --reason` and passes it to every merge it makes.
 - `verify-delivery` answers "did it land?" from the remote, never from local
-  state. `verify-delivery merge` runs the same
+  state. `verify-delivery release --tag <t> --published` adds a
+  `forge_release` observation: the forge's release for the tag, read by tag,
+  must be published (a draft does not count; on GitLab, a release that exists).
+  A forge read that fails answers `unavailable`, not a failed observation.
+  Without `--published` no forge is read. `verify-delivery merge` runs the same
   [cleanup](cleanup.md) as `pr merge` once the merge is confirmed. A task whose branch the ledger shows merged (`pr.merged`) and
   verified (`delivery.verified`, `merged`) is closed by `verify-delivery
   merged` and swept again on the next `workit task` command, so a delivered
