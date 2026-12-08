@@ -48,6 +48,17 @@ runs everything; `bun test <path>` runs one file.
 - `bun run test`: the unit tier, everything not in `PACKAGING`, including
   `test/acceptance/` (`bun run test:acceptance` runs just
   `test/acceptance/deterministic.test.ts`).
+- `bun run test:affected` (`workit check test-affected`): the unit-tier files
+  a diff can affect (`scripts/test-affected.ts`). It reads the working tree
+  against its merge base with `origin/main`, untracked files included, and
+  runs each changed test file, the tests under `test/<pkg>/` that mirror a
+  changed `packages/<pkg>/src/` module, and every test file that imports a
+  changed module or test helper. A change it cannot map (root config,
+  `scripts/`, `bun.lock`, a package's `index` or `core.ts`, a fixture, or a
+  module no test mirrors or imports) runs the whole unit tier and prints why;
+  no diff runs nothing and exits 0. Implementers run it while iterating, then
+  `workit check test` once before reporting; verifiers always run the full
+  `test` check, since an import grep misses what a module reaches indirectly.
 - `bun run test:packaging` (slow): packs tarballs, runs npm and Pi installs and
   drives doctor against installed artifacts. Packing builds each adapter into
   a sandbox first (`packWorkspacePackages` in

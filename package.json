@@ -48,6 +48,7 @@
     "format": "oxfmt",
     "format:check": "oxfmt --check",
     "test": "bun scripts/test.ts unit",
+    "test:affected": "bun scripts/test-affected.ts",
     "test:packaging": "bun scripts/test.ts packaging",
     "typecheck": "tsc --noEmit",
     "check": "bun run build && bun run lint && bun run format:check && bun run test && bun run test:packaging && tsc --noEmit"

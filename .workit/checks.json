@@ -5,6 +5,7 @@
     "format": ["bun", "run", "format:check"],
     "typecheck": ["bun", "run", "typecheck"],
     "test": ["bun", "run", "test"],
+    "test-affected": ["bun", "run", "test:affected"],
     "knip": ["bun", "run", "knip"],
     "react-doctor": ["bun", "run", "doctor"],
     "packaging": ["bun", "run", "test:packaging"],

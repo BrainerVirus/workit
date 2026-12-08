@@ -10,7 +10,7 @@
 import { spawnSync } from "node:child_process";
 import { LOADED_TIMEOUT_MS } from "../test/shared/timeouts";
 
-const PACKAGING = [
+export const PACKAGING = [
   "test/artifacts/**",
   "test/opencode-v2/contract.test.ts",
   "test/opencode-v2/lifecycle.test.ts",
@@ -50,7 +50,7 @@ const LEGS = {
   windows: { select: ["./test/workit-core", "./test/artifacts"], parallel: false },
 } as const;
 
-const bunTest = (args: string[]): number =>
+export const bunTest = (args: string[]): number =>
   spawnSync("bun", ["test", ...args], { stdio: "inherit" }).status ?? 1;
 
 // bun picks this shard's files, balanced by the per-file durations in
@@ -73,14 +73,19 @@ export function ciShardArgs(leg: string | undefined, spec: string | undefined): 
   ];
 }
 
-/** The `bun test` arguments for a local tier; every file runs isolated unless the caller picked a mode. */
+/** The `bun test` arguments for a file selection; every file runs isolated unless the caller picked a mode. */
+export function runArgs(selection: readonly string[], rest: readonly string[]): string[] {
+  const chosen = rest.some((arg) => arg.startsWith("--parallel") || arg.endsWith("isolate"));
+  return [...selection, ...(chosen ? [] : ["--isolate"]), ...timeoutFlag(rest), ...rest];
+}
+
+/** The `bun test` arguments for a local tier. */
 export function tierArgs(tier: "unit" | "packaging", rest: readonly string[]): string[] {
   const selection =
     tier === "packaging"
       ? PACKAGING.map((pattern) => `./${pattern.replace(/\/\*\*$/, "")}`)
       : PACKAGING.map((pattern) => `--path-ignore-patterns=${pattern}`);
-  const chosen = rest.some((arg) => arg.startsWith("--parallel") || arg.endsWith("isolate"));
-  return [...selection, ...(chosen ? [] : ["--isolate"]), ...timeoutFlag(rest), ...rest];
+  return runArgs(selection, rest);
 }
 
 export const CI_LEGS = Object.keys(LEGS);
