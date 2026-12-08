@@ -234,6 +234,22 @@ every other case must not drop against the committed `summary.json`. Commit
 `evals/results/` with the release PR. A leg that ends `void (auth)` was not
 measured: re-login and rerun it.
 
+### Weekly verdict audit
+
+Once a week, and before a release, run from this checkout:
+
+```bash
+workit stats --audit            # the last 7 days; --since/--until for another window
+```
+
+It prints the share of the PRs merged in the window that carry an accepted
+non-author verdict at the merged head, and every miss by class
+([stats spec](../specs/stats.md#workit-stats---audit)). Read each miss: an
+`outside_workit`, `no_verdict`, `self_only` or `head_mismatch` PR that the
+`carried` list does not explain is a hole in the merge gate, so file an issue
+for it. A line that says the denominator is unknown means the forge could not
+be read: fix the login and run it again. Nothing schedules it.
+
 ## Branches and commits
 
 Branch prefixes: `feature/`, `bugfix/`, `chore/`, `docs/`, `ci/`. Commit

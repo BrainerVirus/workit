@@ -79,6 +79,51 @@ unreadable ledger reads as empty.
 - A repo whose PRs merge outside `workit pr merge` has sessions but 0 PRs: its
   tokens raise the aggregate, and its own line shows no per-PR figure.
 
+## `workit stats --audit`
+
+The weekly detective control over the merge gate (#1051; ledger decision
+mxem5lal items C and D). The ledger is local, so the forge cannot check it:
+this command reads both. It takes the same window flags, skips the index.db
+sync, and covers only the repository that holds the cwd
+(`packages/workit-core/src/stats/audit.ts`):
+
+1. The forge's PRs merged in the window, one list call (GitHub: a search on
+   `is:merged merged:<since>..<until>`; GitLab: merged MRs updated since the
+   start), each with its head. This list is the denominator `n`.
+2. The repo's ledger, streamed once: the last `pr.merged` row per PR (at any
+   time), every `verdict` row's head, self flag and kind, and the override
+   rows (`merge.unverified`, `merge.waived`, `merge.unreported_ok`) in the
+   window.
+
+Acceptance is not recomputed: after the merge the branch facts are gone and
+the gate already decided. The audit trusts the `verdictId` the `pr.merged`
+row recorded and checks three facts of that verdict row. Each PR gets one class:
+
+| Class | When |
+|---|---|
+| `outside_workit` | No `pr.merged` row: merged on the forge, not by `workit pr merge` or `stack land`. |
+| `exempt` | Lane `none`: no verdict was required. Not a miss. |
+| `unknown_pre_lane` | A row from before lanes (no `lane` field) whose verdict cannot be found: it may have been lane none. Not a miss. |
+| `no_verdict` | No `verdictId`, or no verdict row with that id (an `--unverified` merge). |
+| `self_only` | The verdict is the author's own (`self`), lane self included. |
+| `head_mismatch` | The verdict's head is not the head the forge reports. `carried` lists those whose `pr.merged` head is the forge's: the gate judged the merged head and accepted a verdict carried to it (a rebase or a small drift). |
+| covered | Otherwise. |
+
+`rate` = covered / (covered + misses); exempt and unknown PRs stay out of it.
+`kinds` counts the covered verdicts by kind (`live`, `unit`, `review`,
+`perf`); `overrides` counts the override rows in the window. When the forge
+list is cut at its page cap, `truncated` is true.
+
+When the forge cannot be read (no login, no network), the audit judges the
+ledger's own `pr.merged` rows in the window against the head each recorded,
+prints that ledger-only rate, and sets `denominator: "unknown"` with
+`forgeError`: PRs merged outside Workit cannot be seen then.
+
+`--json` is one envelope (`repo`, `window`, `audit`) that lists every miss as
+a bare PR number: 80 merged PRs with 40 misses stay under 2 KB. Run it weekly
+and before a release ([release.md](../agents/release.md#weekly-verdict-audit));
+nothing schedules it.
+
 ## Not in step 0
 
 Rollups, retention, a price table, watchers, Cursor and Pi sessions, and the
