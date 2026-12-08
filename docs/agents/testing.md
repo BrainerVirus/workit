@@ -53,6 +53,12 @@ runs everything; `bun test <path>` runs one file.
   a sandbox first (`packWorkspacePackages` in
   `test/shared/helpers/packages.ts`), so neither tier needs `bun run build`
   first.
+  The packed Claude Code plugin is validated with `claude plugin validate
+  --strict` (`WORKIT_CLAUDE_BIN`, else `claude` on PATH; CI pins the
+  support-matrix version). A newer Claude Code also warns that the claude.ai
+  plugin directory refuses a `bin/` folder; the test accepts that one warning,
+  because `bin/` is how Claude Code puts `workit` on the agent's PATH, and
+  fails on any other (#1060).
 
 ## Agent-behaviour eval
 
