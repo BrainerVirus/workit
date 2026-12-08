@@ -10,7 +10,11 @@
 //   workit ledger ruling   "<what>" --why "<why>" --cost-if-wrong "<…>" [--ref …]
 //   workit ledger verdict  <result> --how "<method/evidence>" [--kind unit|live|perf|review]
 //                          [--pr n|--branch b] [--base <ref>] [--surface ui|cli|api]
-//                          [--evidence <ref>…] [--self] [--session <id> [--token <t>] | --as <role>]
+//                          [--evidence <ref>…] [--capture <file>…] [--self]
+//                          [--session <id> [--token <t>] | --as <role>]
+//                          # an independent live verified verdict stores a
+//                          # --capture (≤5 MB each, blobs/captures) or cites a
+//                          # passing check run on the head with --evidence
 //                          [--set <name>]   # also a set verdict (#891): every PR on this
 //                                           # machine whose diff is the same accepts it
 //   workit ledger verdict  [<branch>]                 # current + accepted verdicts
@@ -206,6 +210,7 @@ const OPTIONS = {
   kind: { type: "string" },
   surface: { type: "string" },
   evidence: { type: "string", multiple: true },
+  capture: { type: "string", multiple: true },
   self: { type: "boolean" },
   set: { type: "string" },
   branch: { type: "string" },
@@ -237,6 +242,7 @@ type Values = {
   kind?: string;
   surface?: string;
   evidence?: string[];
+  capture?: string[];
   self?: boolean;
   set?: string;
   branch?: string;
@@ -806,14 +812,19 @@ export async function run(argv: string[], ioIn: Io): Promise<number> {
         surface: values.surface ?? null,
         self: values.self === true,
         evidenceRefs: values.evidence,
+        ...(values.capture?.length ? { captures: values.capture } : {}),
         ...(covered.length
           ? {
-              checkEvidence: covered.map(({ name, status, via, base }) => ({
-                name,
-                status,
-                via,
-                ...(status === "pre-existing" && base ? { base: base.sha } : {}),
-              })),
+              checkEvidence: covered.map(({ name, status, via, base }) => {
+                const relied = via === "local" ? evidence?.runs.get(name) : undefined;
+                return {
+                  name,
+                  status,
+                  via,
+                  ...(status === "pre-existing" && base ? { base: base.sha } : {}),
+                  ...(relied ? { rowId: relied.id, logDigest: relied.logDigest } : {}),
+                };
+              }),
             }
           : {}),
         ...("derivedFrom" in acting ? { derivedFrom: acting.derivedFrom } : {}),
@@ -1090,13 +1101,19 @@ const checkCommands = (names: readonly string[]): string =>
  * The evidence of the target branch's head, or null when its head or the
  * ledger cannot be read. Only clean runs count (#1007); `dirtyRuns` names
  * the checks with a run on uncommitted changes at the head, which only a
- * rerun on a clean tree turns into evidence.
+ * rerun on a clean tree turns into evidence. `runs` is each check's last
+ * clean run on the head (the one its local evidence reads), by name.
  */
 function verdictCheckEvidence(
   cwd: string,
   branch: string | null,
   base: string | null,
-): (CheckEvidenceDoc & { dirtyRuns: ReadonlySet<string> }) | null {
+):
+  | (CheckEvidenceDoc & {
+      dirtyRuns: ReadonlySet<string>;
+      runs: ReadonlyMap<string, { id: string; logDigest: string | null }>;
+    })
+  | null {
   const head = branch === null ? headSha(cwd) : resolveRef(cwd, branch);
   const ledger = readLedger(cwd);
   if (!head || !ledger.ok) return null;
@@ -1106,7 +1123,21 @@ function verdictCheckEvidence(
       .filter((row) => row.head === head && row.dirty)
       .map((row) => row.name),
   );
-  return { ...verdictEvidence(cwd, { head, base, rows }), dirtyRuns };
+  const runs = new Map<string, { id: string; logDigest: string | null }>();
+  for (const row of rows)
+    if (
+      row.type === "check" &&
+      row.observer === "workit_cli" &&
+      row.result !== "interrupted" &&
+      row.head === head &&
+      row.dirty !== true &&
+      typeof row.name === "string"
+    )
+      runs.set(row.name, {
+        id: row.id,
+        logDigest: typeof row.logDigest === "string" ? row.logDigest : null,
+      });
+  return { ...verdictEvidence(cwd, { head, base, rows }), dirtyRuns, runs };
 }
 
 /** The remedy for checks whose only runs on `head` were on uncommitted changes. */

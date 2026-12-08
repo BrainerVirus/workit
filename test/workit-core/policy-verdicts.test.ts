@@ -104,7 +104,9 @@ test("G high risk, W an independent verified verdict of kind review, T not enoug
   expect(status("verdict:verified")).toBe("unsatisfied");
   verdict("verifier-1", "verified", { kind: "review" });
   expect(status("verdict:verified")).toBe("unsatisfied");
-  verdict("verifier-1", "verified", { kind: "live" });
+  const shot = path.join(home.configDir, "shot.txt");
+  writeFileSync(shot, "observed\n");
+  verdict("verifier-1", "verified", { kind: "live", captures: [shot] });
   expect(status("verdict:verified")).toBe("satisfied");
   expect(review()).toBe("verified");
 });

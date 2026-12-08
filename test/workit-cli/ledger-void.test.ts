@@ -78,6 +78,15 @@ const voidVerdict = (cwd: string, args: string[], env: NodeJS.ProcessEnv) =>
 
 const reviewer = { ...process.env, WORKIT_SESSION_ID: "s-reviewer" };
 
+/** A live `verified` stores what it observed: a capture file outside the repo. */
+const shot = (result: string): string[] => {
+  if (result !== "verified") return [];
+  const dir = mkdtempSync(path.join(os.tmpdir(), "wk-capture-"));
+  dirs.push(dir);
+  writeFileSync(path.join(dir, "run.log"), "observed\n");
+  return ["--capture", path.join(dir, "run.log")];
+};
+
 /** A stray failed verdict on feature/x, by a non-author session: the gate reads failing_verdict. */
 const strayFailure = async (root: string): Promise<string> => {
   const recorded = await run(
@@ -199,7 +208,18 @@ test("voiding a superseding pass brings back the failure it retired", async () =
   const verdict = async (result: string, extra: string[] = []): Promise<string> => {
     const recorded = await run(
       root,
-      ["ledger", "verdict", result, "--kind", "live", "--how", "ran it", ...extra, "--json"],
+      [
+        "ledger",
+        "verdict",
+        result,
+        "--kind",
+        "live",
+        "--how",
+        "ran it",
+        ...shot(result),
+        ...extra,
+        "--json",
+      ],
       reviewer,
     );
     expect(recorded.code).toBe(0);
@@ -222,7 +242,18 @@ test("a supersede chain gates the same whatever order its rows arrive in", async
     (
       await run(
         root,
-        ["ledger", "verdict", result, "--kind", "live", "--how", "ran it", ...extra, "--json"],
+        [
+          "ledger",
+          "verdict",
+          result,
+          "--kind",
+          "live",
+          "--how",
+          "ran it",
+          ...shot(result),
+          ...extra,
+          "--json",
+        ],
         reviewer,
       )
     ).json().data.id as string;

@@ -66,6 +66,7 @@ import { resolveStateDir } from "./core/logger";
 import { hostAwareLockTimeout } from "./core/store-lock";
 import { verdictDrift, type CarryRule, type Drift } from "./core/policy/carry";
 import { isCheckName } from "./check-config";
+import { CAPTURE_MAX_BYTES, storeCapture, type StoredCapture } from "./checks";
 import { defaultBase } from "./git/default-base";
 import { gitDirs, originUrl, withinCall } from "./git/facts";
 import { readBranchCommit } from "./git/refs-read";
@@ -235,17 +236,23 @@ export type VerdictRow = RowCommon & {
   evidenceRefs: string[];
   /**
    * The configured checks' evidence on the head when an independent verified verdict was recorded (#509);
-   * `base` is the merge base a `pre-existing` red check also failed on (#771).
+   * `base` is the merge base a `pre-existing` red check also failed on (#771); `rowId` and
+   * `logDigest` name the local check run it relied on (none for CI).
    */
-  checkEvidence?: {
-    name: string;
-    status: string;
-    via: string | null;
-    base?: string;
-  }[];
+  checkEvidence?: CheckEvidenceItem[];
+  /** Files the verifier stored with the verdict (`--capture`), content addressed under blobs/captures. */
+  captures?: StoredCapture[];
   /** Untracked files in the judged worktree when the verdict was recorded (they do not block it). */
   untracked?: string[];
   untrackedCount?: number;
+};
+export type CheckEvidenceItem = {
+  name: string;
+  status: string;
+  via: string | null;
+  base?: string;
+  rowId?: string;
+  logDigest?: string | null;
 };
 export type HandoffRow = RowCommon & {
   type: "handoff";
@@ -2812,6 +2819,22 @@ function evidenceOffHead(
   return [...named, ...stale.filter((row) => !named.includes(row))];
 }
 
+/** Whether `refs` name a clean, passing `workit check` run on `head`. */
+const passingRunCited = (
+  rows: readonly ReadRow[],
+  head: string,
+  refs: readonly string[],
+): boolean =>
+  rows.some(
+    (row) =>
+      refs.includes(row.id) &&
+      row.type === "check" &&
+      row.observer === "workit_cli" &&
+      row.result === "passed" &&
+      row.head === head &&
+      row.dirty !== true,
+  );
+
 /**
  * The first of `runs` whose head the verdict cannot carry to `to`: a run on a
  * dirty worktree, or a code change landed since it (core/policy/carry.ts,
@@ -2908,9 +2931,11 @@ function unstampedRerun(
  * Record an agent-asserted verdict on a branch's committed head. Refused on
  * uncommitted changes to tracked files (the head would not be what was
  * judged; untracked files are listed on the row), when its evidence ran on
- * another head (the branch moved after the checks), and, for an author
- * session, unless `--self`. Without a session the verdict is recorded as
- * self: an unknown actor cannot be told apart from the author.
+ * another head (the branch moved after the checks), for an author session
+ * unless `--self`, and, for an independent live `verified`, unless it stores
+ * a capture or cites a passing check run on the head (capture_missing).
+ * Without a session the verdict is recorded as self: an unknown actor cannot
+ * be told apart from the author.
  */
 export function recordVerdict(
   context: RecordContext,
@@ -2921,12 +2946,9 @@ export function recordVerdict(
     surface?: string | null;
     self?: boolean;
     evidenceRefs?: string[];
-    checkEvidence?: {
-      name: string;
-      status: string;
-      via: string | null;
-      base?: string;
-    }[];
+    checkEvidence?: CheckEvidenceItem[];
+    /** Files to store with the verdict (`--capture`), relative to `context.cwd`. */
+    captures?: string[];
     /**
      * A role id derived from another session (`--as`): the session it was
      * derived from. `null` means it was derived from no session, which makes
@@ -3048,8 +3070,38 @@ export function recordVerdict(
         ? `have a non-author session record the verdict: spawn a verifier subagent, which gets its own host-derived session (${HOST_DERIVED_SESSIONS}); or, as the author, pass --self (self-reviewed, never accepted)`
         : `run the verifier as a separate session: spawn a verifier subagent, which gets its own host-derived session (${HOST_DERIVED_SESSIONS})`,
     );
+  const captureFiles = input.captures ?? [];
+  if (
+    input.result === "verified" &&
+    kind === "live" &&
+    !self &&
+    captureFiles.length === 0 &&
+    !passingRunCited(ledger.value.rows, key.head, input.evidenceRefs ?? [])
+  )
+    return err(
+      "blocked",
+      `capture_missing: a live verified verdict on ${key.head.slice(0, 12)} records what was observed, and this one names no capture and no passing check run on that head`,
+      `attach what you saw: --capture <file> per log, screenshot or HTTP transcript (repeatable, at most ${CAPTURE_MAX_BYTES / 1024 / 1024} MB each); or cite a passing check run on this head: --evidence <check row id> (workit ledger list --type check --branch ${branch}); or record --kind unit when only tests ran`,
+    );
   const link = checkSupersede(context, "verdict", { self, kind, branch });
   if (!link.ok) return link;
+  const captures: StoredCapture[] = [];
+  if (captureFiles.length) {
+    const store = storeRoot(context.cwd);
+    if (!store.ok) return store;
+    for (const file of captureFiles) {
+      const stored = storeCapture(store.value.root, path.resolve(context.cwd, file));
+      if (stored instanceof Error)
+        return err(
+          "invalid_input",
+          stored.message,
+          stored.message.startsWith("capture_too_large")
+            ? `attach a smaller file (at most ${CAPTURE_MAX_BYTES / 1024 / 1024} MB): trim the log or transcript to what was observed`
+            : "pass --capture <file> for a file that exists (a relative path is read from the checkout)",
+        );
+      captures.push(stored);
+    }
+  }
   const recorded = appendRow<VerdictRow>(
     context.cwd,
     {
@@ -3066,6 +3118,7 @@ export function recordVerdict(
       ...(context.sessionBound === true ? { sessionBound: true } : {}),
       evidenceRefs: input.evidenceRefs ?? [],
       ...(input.checkEvidence?.length ? { checkEvidence: input.checkEvidence } : {}),
+      ...(captures.length ? { captures } : {}),
       ...untrackedField(context.cwd),
     },
     { now: context.now },

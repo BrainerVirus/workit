@@ -525,30 +525,81 @@ export function runCheckCommand(argv: readonly string[], options: RunOptions): P
   });
 }
 
-/** Content address of a stored log: `sha256:<hex>`. */
-export const logDigest = (log: string): string =>
-  `sha256:${createHash("sha256").update(log).digest("hex")}`;
-
 /**
- * Store a redacted log under `<storeRoot>/blobs/logs/<hex>.log` (content
- * addressed, so concurrent writers of the same log agree). Returns the path
+ * Store `content` under `<storeRoot>/blobs/<dir>/<hex><ext>` (content
+ * addressed, so concurrent writers of the same blob agree). Returns the path
  * relative to the store root, or null when the write fails.
  */
-export function storeLog(storeRoot: string, log: string): { digest: string; ref: string } | null {
-  const digest = logDigest(log);
-  const ref = `blobs/logs/${digest.slice("sha256:".length)}.log`;
+function storeBlob(
+  storeRoot: string,
+  dir: "logs" | "captures",
+  content: string | Buffer,
+  ext: string,
+): { digest: string; ref: string } | null {
+  const digest = `sha256:${createHash("sha256").update(content).digest("hex")}`;
+  const ref = `blobs/${dir}/${digest.slice("sha256:".length)}${ext}`;
   const file = path.join(storeRoot, ref);
   try {
     if (!fs.existsSync(file)) {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
-      fs.writeFileSync(temp, log, { mode: 0o600 });
+      fs.writeFileSync(temp, content, { mode: 0o600 });
       fs.renameSync(temp, file);
     }
     return { digest, ref };
   } catch {
     return null;
   }
+}
+
+/** Store a redacted log under `<storeRoot>/blobs/logs/<hex>.log`. */
+export const storeLog = (storeRoot: string, log: string): { digest: string; ref: string } | null =>
+  storeBlob(storeRoot, "logs", log, ".log");
+
+/** The largest capture file a verdict stores (`--capture`). */
+export const CAPTURE_MAX_BYTES = 5 * 1024 * 1024;
+
+export type StoredCapture = { digest: string; ref: string; name: string; bytes: number };
+
+/**
+ * Store a verifier's capture (a log, screenshot or HTTP transcript) under
+ * `<storeRoot>/blobs/captures/<hex><ext>`. A text capture is redacted like a
+ * check log first; a binary one is stored as is. Refused when the file is
+ * missing, not a regular file or over CAPTURE_MAX_BYTES.
+ */
+export function storeCapture(storeRoot: string, file: string): StoredCapture | Error {
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(file);
+  } catch {
+    return new Error(`--capture ${file}: no such file`);
+  }
+  if (!stat.isFile()) return new Error(`--capture ${file}: not a regular file`);
+  if (stat.size > CAPTURE_MAX_BYTES)
+    return new Error(
+      `capture_too_large: --capture ${file} is ${stat.size} bytes, over the ${CAPTURE_MAX_BYTES} byte cap`,
+    );
+  let content: string | Buffer;
+  try {
+    content = fs.readFileSync(file);
+  } catch (error) {
+    return new Error(`--capture ${file}: ${(error as Error).message}`);
+  }
+  if (!content.includes(0))
+    try {
+      content = redactText(new TextDecoder("utf-8", { fatal: true }).decode(content));
+    } catch {
+      // Not UTF-8: a binary capture is stored as is.
+    }
+  const ext = path.extname(file).toLowerCase();
+  const stored = storeBlob(
+    storeRoot,
+    "captures",
+    content,
+    /^\.[a-z0-9]{1,10}$/u.test(ext) ? ext : "",
+  );
+  if (!stored) return new Error(`--capture ${file}: could not write it to the store`);
+  return { ...stored, name: path.basename(file), bytes: Buffer.byteLength(content) };
 }
 
 export type LogPruneReport = { removed: number; removedBytes: number; kept: number };
@@ -560,18 +611,30 @@ export const LOG_RETENTION = {
   maxBytes: 256 * 1024 * 1024,
 };
 
+type PruneOptions = {
+  dryRun?: boolean;
+  now?: number;
+  retention?: Partial<typeof LOG_RETENTION>;
+};
+
 /**
  * Prune `<storeRoot>/blobs/logs`: keep the newest logs within the count, age
  * and size caps, and drop leftover temp files. Evidence keeps its logDigest
  * when its blob is pruned. `dryRun` only reports.
  */
-export function pruneCheckLogs(
-  storeRoot: string,
-  options: { dryRun?: boolean; now?: number; retention?: Partial<typeof LOG_RETENTION> } = {},
-): LogPruneReport {
+export const pruneCheckLogs = (storeRoot: string, options: PruneOptions = {}): LogPruneReport =>
+  pruneBlobs(path.join(storeRoot, "blobs", "logs"), options);
+
+/**
+ * Prune `<storeRoot>/blobs/captures` (verdict captures) under the same caps as
+ * check logs; a verdict keeps each capture's digest when its blob is pruned.
+ */
+export const pruneCaptures = (storeRoot: string, options: PruneOptions = {}): LogPruneReport =>
+  pruneBlobs(path.join(storeRoot, "blobs", "captures"), options);
+
+function pruneBlobs(dir: string, options: PruneOptions): LogPruneReport {
   const limits = { ...LOG_RETENTION, ...options.retention };
   const now = options.now ?? Date.now();
-  const dir = path.join(storeRoot, "blobs", "logs");
   const report: LogPruneReport = { removed: 0, removedBytes: 0, kept: 0 };
   let names: string[];
   try {
