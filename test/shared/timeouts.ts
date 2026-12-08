@@ -22,3 +22,10 @@ export const windowsScaled = (ms: number): number =>
  * third argument to `test`, or to `setDefaultTimeout` for a file of them.
  */
 export const spawnHeavyTimeout = (): number => windowsScaled(LOADED_TIMEOUT_MS);
+
+/**
+ * The budget for a generated-model test (a fixed-seed loop of ~100 config
+ * writes and resolutions): about 1-2 s on a dev machine, past 15 s on a loaded
+ * macOS CI runner (three red runs on 2026-12-08). 60 s, 180 s on Windows.
+ */
+export const modelTimeout = (): number => windowsScaled(60_000);

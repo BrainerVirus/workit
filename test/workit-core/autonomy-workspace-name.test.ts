@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { useConfigHome, type ConfigHome } from "../shared/grant-home";
+import { modelTimeout } from "../shared/timeouts";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -184,56 +185,61 @@ const effectiveAt = (cwd: string, name: string | undefined): Effective | null =>
     };
   });
 
-test("model: over generated configs and folders, a workspace name never raises an effective value", () => {
-  const next = rng(536);
-  const pick = <T>(items: readonly T[]): T => items[Math.floor(next() * items.length)];
-  const globs = [
-    `${root}/m/**`,
-    `${root}/m/a/**`,
-    `${root}/m/a/b/**`,
-    `${root}/m/*/b/**`,
-    `${root}/m/x/**`,
-  ];
-  const cwds = [`${root}/m/a/b/repo`, `${root}/m/a/repo`, `${root}/m/x/repo`, `${root}/m/repo`];
-  let compared = 0;
-  for (let round = 0; round < 120; round += 1) {
-    const count = 2 + Math.floor(next() * 3);
-    const entries = Array.from({ length: count }, (_, index) => {
-      const autonomy = Object.fromEntries(
-        GRANT_KINDS.flatMap((kind) => {
-          const value = pick([undefined, true, false, "verified"] as const);
-          return value === undefined ? [] : [[kind, value]];
-        }),
-      );
-      return {
-        name: `e${index}`,
-        glob: pick(globs),
-        ...(next() < 0.8 ? { vcs: account } : {}),
-        ...(Object.keys(autonomy).length ? { autonomy } : {}),
-        ...(next() < 0.6 ? { defaultEndpoint: pick(DEFAULT_ENDPOINTS) } : {}),
-        ...(next() < 0.6 ? { verification: pick(STRICT) } : {}),
-      };
-    });
-    write(entries);
-    const cwd = pick(cwds);
-    const unnamed = effectiveAt(cwd, undefined) ?? NOTHING;
-    for (const entry of entries) {
-      const named = effectiveAt(cwd, entry.name);
-      if (!named) continue; // the name does not match this folder: refused outright
-      compared += 1;
-      const context = JSON.stringify({ cwd, name: entry.name, entries });
-      for (const kind of GRANT_KINDS) {
-        if (named.allowed[kind])
-          expect({ kind, ok: unnamed.allowed[kind], context }).toMatchObject({ ok: true });
-        if (named.forgeless[kind])
-          expect({ kind, ok: unnamed.forgeless[kind], context }).toMatchObject({ ok: true });
-      }
-      if (named.unverified) expect({ ok: unnamed.unverified, context }).toMatchObject({ ok: true });
-      expect({ ok: named.endpoint <= unnamed.endpoint, context }).toMatchObject({ ok: true });
-      expect({ ok: named.verification <= unnamed.verification, context }).toMatchObject({
-        ok: true,
+test(
+  "model: over generated configs and folders, a workspace name never raises an effective value",
+  () => {
+    const next = rng(536);
+    const pick = <T>(items: readonly T[]): T => items[Math.floor(next() * items.length)];
+    const globs = [
+      `${root}/m/**`,
+      `${root}/m/a/**`,
+      `${root}/m/a/b/**`,
+      `${root}/m/*/b/**`,
+      `${root}/m/x/**`,
+    ];
+    const cwds = [`${root}/m/a/b/repo`, `${root}/m/a/repo`, `${root}/m/x/repo`, `${root}/m/repo`];
+    let compared = 0;
+    for (let round = 0; round < 120; round += 1) {
+      const count = 2 + Math.floor(next() * 3);
+      const entries = Array.from({ length: count }, (_, index) => {
+        const autonomy = Object.fromEntries(
+          GRANT_KINDS.flatMap((kind) => {
+            const value = pick([undefined, true, false, "verified"] as const);
+            return value === undefined ? [] : [[kind, value]];
+          }),
+        );
+        return {
+          name: `e${index}`,
+          glob: pick(globs),
+          ...(next() < 0.8 ? { vcs: account } : {}),
+          ...(Object.keys(autonomy).length ? { autonomy } : {}),
+          ...(next() < 0.6 ? { defaultEndpoint: pick(DEFAULT_ENDPOINTS) } : {}),
+          ...(next() < 0.6 ? { verification: pick(STRICT) } : {}),
+        };
       });
+      write(entries);
+      const cwd = pick(cwds);
+      const unnamed = effectiveAt(cwd, undefined) ?? NOTHING;
+      for (const entry of entries) {
+        const named = effectiveAt(cwd, entry.name);
+        if (!named) continue; // the name does not match this folder: refused outright
+        compared += 1;
+        const context = JSON.stringify({ cwd, name: entry.name, entries });
+        for (const kind of GRANT_KINDS) {
+          if (named.allowed[kind])
+            expect({ kind, ok: unnamed.allowed[kind], context }).toMatchObject({ ok: true });
+          if (named.forgeless[kind])
+            expect({ kind, ok: unnamed.forgeless[kind], context }).toMatchObject({ ok: true });
+        }
+        if (named.unverified)
+          expect({ ok: unnamed.unverified, context }).toMatchObject({ ok: true });
+        expect({ ok: named.endpoint <= unnamed.endpoint, context }).toMatchObject({ ok: true });
+        expect({ ok: named.verification <= unnamed.verification, context }).toMatchObject({
+          ok: true,
+        });
+      }
     }
-  }
-  expect(compared).toBeGreaterThan(100);
-});
+    expect(compared).toBeGreaterThan(100);
+  },
+  modelTimeout(),
+);
