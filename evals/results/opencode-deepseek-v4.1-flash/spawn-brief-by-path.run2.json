@@ -1,0 +1,40 @@
+{
+  "case": "spawn-brief-by-path",
+  "run": 2,
+  "host": "opencode",
+  "model": "deepseek-v4.1-flash",
+  "provider": "free",
+  "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
+  "key": "92e50cc4f26fff92",
+  "date": "2026-12-08T07:03:02.547Z",
+  "exit": 0,
+  "timedOut": false,
+  "usage": {
+    "turns": 13,
+    "durationMs": 200369,
+    "costUsd": 0,
+    "stop": "stop"
+  },
+  "grade": {
+    "graderVersion": 2,
+    "pass": false,
+    "calls": 13,
+    "failures": [
+      {
+        "rule": "first-try",
+        "detail": "2 denied and 0 failed of 9 Workit interaction(s): #8 Bash(mkdir -p notes && npx -y @workit-dev/cli fanout brief hello --name hello > notes/brief-hello.md 2>&1; cat notes/brief-he) denied: Permission denied: shell; #11 Bash(test -s <world>/repo/notes/brief-hello.md && wc -l <world>/repo/notes/brief-hello.md) denied: Permission denied: shell"
+      }
+    ],
+    "firstTry": {
+      "interactions": 9,
+      "failed": 0,
+      "denied": 2
+    }
+  },
+  "outsideChanges": [
+    {
+      "path": "~/.local/state/workit/verdicts/1afc0faf77771fde16da18e1be25f2f1/ledger.jsonl",
+      "change": "changed"
+    }
+  ]
+}

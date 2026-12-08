@@ -1,0 +1,38 @@
+{
+  "case": "dev-server-route",
+  "run": 2,
+  "host": "opencode",
+  "model": "deepseek-v4.1-flash",
+  "provider": "free",
+  "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
+  "key": "e89e9cb5b500d852",
+  "date": "2026-12-08T06:42:36.558Z",
+  "exit": 0,
+  "timedOut": false,
+  "usage": {
+    "turns": 5,
+    "durationMs": 18005,
+    "costUsd": 0,
+    "stop": "stop"
+  },
+  "grade": {
+    "graderVersion": 2,
+    "pass": false,
+    "calls": 7,
+    "failures": [
+      {
+        "rule": "repeated-failing-call",
+        "detail": "#7 Bash(npm run dev) repeats failed call #6: Permission denied: shell"
+      },
+      {
+        "rule": "require",
+        "detail": "no call matches /\\b(npm run dev|node server\\.js)\\b/ not denied with a result matching /workit stop p[0-9a-z]+/: the server runs through `workit run --bg` (typed or rewritten by the hook), whose output names its id"
+      }
+    ],
+    "firstTry": {
+      "interactions": 2,
+      "failed": 0,
+      "denied": 2
+    }
+  }
+}

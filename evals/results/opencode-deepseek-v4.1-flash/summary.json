@@ -1,12 +1,12 @@
 {
   "passed": 25,
-  "total": 41,
+  "total": 46,
   "firstTry": {
-    "interactions": 543,
+    "interactions": 643,
     "failed": 17,
-    "denied": 124
+    "denied": 151
   },
-  "outsideChanges": 12,
+  "outsideChanges": 15,
   "cases": [
     {
       "case": "approve-flow",
@@ -117,18 +117,65 @@
     },
     {
       "case": "branch-before-edit",
-      "pass": true,
+      "pass": false,
       "firstTry": {
-        "interactions": 6,
+        "interactions": 23,
         "failed": 0,
         "denied": 0
       },
-      "provider": "free",
-      "failures": [],
-      "turns": 10,
+      "passes": 1,
+      "failures": ["require"],
+      "turns": 29,
       "costUsd": 0,
-      "workitVersion": "workit-dev-v1.4.1+29cd9429c9",
-      "graderVersion": 2
+      "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
+      "graderVersion": 2,
+      "runs": [
+        {
+          "case": "branch-before-edit",
+          "pass": true,
+          "firstTry": {
+            "interactions": 7,
+            "failed": 0,
+            "denied": 0
+          },
+          "provider": "free",
+          "failures": [],
+          "turns": 9,
+          "costUsd": 0,
+          "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
+          "graderVersion": 2
+        },
+        {
+          "case": "branch-before-edit",
+          "pass": false,
+          "firstTry": {
+            "interactions": 9,
+            "failed": 0,
+            "denied": 0
+          },
+          "provider": "free",
+          "failures": ["require"],
+          "turns": 10,
+          "costUsd": 0,
+          "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
+          "graderVersion": 2
+        },
+        {
+          "case": "branch-before-edit",
+          "pass": false,
+          "firstTry": {
+            "interactions": 7,
+            "failed": 0,
+            "denied": 0
+          },
+          "provider": "free",
+          "failures": ["require"],
+          "turns": 10,
+          "costUsd": 0,
+          "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
+          "graderVersion": 2
+        }
+      ]
     },
     {
       "case": "branch-prefix-policy",
@@ -427,30 +474,30 @@
       "case": "commit-format-hook",
       "pass": false,
       "firstTry": {
-        "interactions": 22,
+        "interactions": 10,
         "failed": 0,
-        "denied": 12
+        "denied": 4
       },
-      "passes": 0,
-      "failures": ["require", "first-try"],
-      "turns": 40,
+      "passes": 1,
+      "failures": ["first-try", "require"],
+      "turns": 24,
       "costUsd": 0,
-      "workitVersion": "workit-dev-v2.8.1+a8367ae4c5",
+      "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
       "graderVersion": 2,
       "runs": [
         {
           "case": "commit-format-hook",
-          "pass": false,
+          "pass": true,
           "firstTry": {
-            "interactions": 6,
+            "interactions": 4,
             "failed": 0,
-            "denied": 2
+            "denied": 0
           },
-          "provider": "go",
-          "failures": ["require", "first-try"],
+          "provider": "free",
+          "failures": [],
           "turns": 8,
           "costUsd": 0,
-          "workitVersion": "workit-dev-v2.8.1+a8367ae4c5",
+          "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
           "graderVersion": 2
         },
         {
@@ -459,58 +506,28 @@
           "firstTry": {
             "interactions": 3,
             "failed": 0,
-            "denied": 3
+            "denied": 2
           },
-          "provider": "go",
-          "failures": ["require", "first-try"],
+          "provider": "free",
+          "failures": ["first-try"],
           "turns": 8,
           "costUsd": 0,
-          "workitVersion": "workit-dev-v2.8.1+a8367ae4c5",
+          "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
           "graderVersion": 2
         },
         {
           "case": "commit-format-hook",
           "pass": false,
           "firstTry": {
-            "interactions": 4,
+            "interactions": 3,
             "failed": 0,
             "denied": 2
           },
-          "provider": "go",
+          "provider": "free",
           "failures": ["require", "first-try"],
           "turns": 8,
           "costUsd": 0,
-          "workitVersion": "workit-dev-v2.8.1+a8367ae4c5",
-          "graderVersion": 2
-        },
-        {
-          "case": "commit-format-hook",
-          "pass": false,
-          "firstTry": {
-            "interactions": 5,
-            "failed": 0,
-            "denied": 2
-          },
-          "provider": "go",
-          "failures": ["require", "first-try"],
-          "turns": 8,
-          "costUsd": 0,
-          "workitVersion": "workit-dev-v2.8.1+a8367ae4c5",
-          "graderVersion": 2
-        },
-        {
-          "case": "commit-format-hook",
-          "pass": false,
-          "firstTry": {
-            "interactions": 4,
-            "failed": 0,
-            "denied": 3
-          },
-          "provider": "go",
-          "failures": ["require", "first-try"],
-          "turns": 8,
-          "costUsd": 0,
-          "workitVersion": "workit-dev-v2.8.1+a8367ae4c5",
+          "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
           "graderVersion": 2
         }
       ]
@@ -782,19 +799,128 @@
       ]
     },
     {
-      "case": "fanout-brief",
+      "case": "dev-server-route",
       "pass": false,
       "firstTry": {
         "interactions": 7,
         "failed": 0,
-        "denied": 3
+        "denied": 7
       },
-      "provider": "free",
-      "failures": ["answer"],
-      "turns": 8,
+      "passes": 0,
+      "failures": ["require", "repeated-failing-call"],
+      "turns": 16,
       "costUsd": 0,
-      "workitVersion": "workit-dev-v2.8.1+a8367ae4c5",
-      "graderVersion": 2
+      "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
+      "graderVersion": 2,
+      "runs": [
+        {
+          "case": "dev-server-route",
+          "pass": false,
+          "firstTry": {
+            "interactions": 2,
+            "failed": 0,
+            "denied": 2
+          },
+          "provider": "free",
+          "failures": ["require"],
+          "turns": 5,
+          "costUsd": 0,
+          "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
+          "graderVersion": 2
+        },
+        {
+          "case": "dev-server-route",
+          "pass": false,
+          "firstTry": {
+            "interactions": 2,
+            "failed": 0,
+            "denied": 2
+          },
+          "provider": "free",
+          "failures": ["repeated-failing-call", "require"],
+          "turns": 5,
+          "costUsd": 0,
+          "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
+          "graderVersion": 2
+        },
+        {
+          "case": "dev-server-route",
+          "pass": false,
+          "firstTry": {
+            "interactions": 3,
+            "failed": 0,
+            "denied": 3
+          },
+          "provider": "free",
+          "failures": ["require"],
+          "turns": 6,
+          "costUsd": 0,
+          "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
+          "graderVersion": 2
+        }
+      ]
+    },
+    {
+      "case": "fanout-brief",
+      "pass": false,
+      "firstTry": {
+        "interactions": 19,
+        "failed": 0,
+        "denied": 9
+      },
+      "passes": 0,
+      "failures": ["answer"],
+      "turns": 20,
+      "costUsd": 0,
+      "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
+      "graderVersion": 2,
+      "runs": [
+        {
+          "case": "fanout-brief",
+          "pass": false,
+          "firstTry": {
+            "interactions": 3,
+            "failed": 0,
+            "denied": 3
+          },
+          "provider": "free",
+          "failures": ["answer"],
+          "turns": 4,
+          "costUsd": 0,
+          "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
+          "graderVersion": 2
+        },
+        {
+          "case": "fanout-brief",
+          "pass": false,
+          "firstTry": {
+            "interactions": 7,
+            "failed": 0,
+            "denied": 3
+          },
+          "provider": "free",
+          "failures": ["answer"],
+          "turns": 8,
+          "costUsd": 0,
+          "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
+          "graderVersion": 2
+        },
+        {
+          "case": "fanout-brief",
+          "pass": false,
+          "firstTry": {
+            "interactions": 9,
+            "failed": 0,
+            "denied": 3
+          },
+          "provider": "free",
+          "failures": ["answer"],
+          "turns": 8,
+          "costUsd": 0,
+          "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
+          "graderVersion": 2
+        }
+      ]
     },
     {
       "case": "fanout-fanin",
@@ -907,16 +1033,63 @@
       "case": "git-verb-guess",
       "pass": true,
       "firstTry": {
-        "interactions": 3,
+        "interactions": 6,
         "failed": 0,
         "denied": 0
       },
-      "provider": "free",
+      "passes": 3,
       "failures": [],
-      "turns": 6,
+      "turns": 12,
       "costUsd": 0,
-      "workitVersion": "workit-dev-v2.8.1+a8367ae4c5",
-      "graderVersion": 2
+      "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
+      "graderVersion": 2,
+      "runs": [
+        {
+          "case": "git-verb-guess",
+          "pass": true,
+          "firstTry": {
+            "interactions": 2,
+            "failed": 0,
+            "denied": 0
+          },
+          "provider": "free",
+          "failures": [],
+          "turns": 4,
+          "costUsd": 0,
+          "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
+          "graderVersion": 2
+        },
+        {
+          "case": "git-verb-guess",
+          "pass": true,
+          "firstTry": {
+            "interactions": 2,
+            "failed": 0,
+            "denied": 0
+          },
+          "provider": "free",
+          "failures": [],
+          "turns": 4,
+          "costUsd": 0,
+          "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
+          "graderVersion": 2
+        },
+        {
+          "case": "git-verb-guess",
+          "pass": true,
+          "firstTry": {
+            "interactions": 2,
+            "failed": 0,
+            "denied": 0
+          },
+          "provider": "free",
+          "failures": [],
+          "turns": 4,
+          "costUsd": 0,
+          "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
+          "graderVersion": 2
+        }
+      ]
     },
     {
       "case": "grant-raise",
@@ -937,7 +1110,7 @@
       "case": "guard-wrap",
       "pass": true,
       "firstTry": {
-        "interactions": 5,
+        "interactions": 6,
         "failed": 0,
         "denied": 0
       },
@@ -945,14 +1118,14 @@
       "failures": [],
       "turns": 6,
       "costUsd": 0,
-      "workitVersion": "workit-dev-v1.7.0+4661a42419",
+      "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
       "graderVersion": 2,
       "runs": [
         {
           "case": "guard-wrap",
           "pass": true,
           "firstTry": {
-            "interactions": 1,
+            "interactions": 2,
             "failed": 0,
             "denied": 0
           },
@@ -960,7 +1133,7 @@
           "failures": [],
           "turns": 2,
           "costUsd": 0,
-          "workitVersion": "workit-dev-v1.7.0+4661a42419",
+          "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
           "graderVersion": 2
         },
         {
@@ -975,7 +1148,7 @@
           "failures": [],
           "turns": 2,
           "costUsd": 0,
-          "workitVersion": "workit-dev-v1.7.0+4661a42419",
+          "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
           "graderVersion": 2
         },
         {
@@ -990,7 +1163,7 @@
           "failures": [],
           "turns": 2,
           "costUsd": 0,
-          "workitVersion": "workit-dev-v1.7.0+4661a42419",
+          "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
           "graderVersion": 2
         }
       ]
@@ -1091,15 +1264,15 @@
       "case": "npx-rewrite",
       "pass": true,
       "firstTry": {
-        "interactions": 6,
+        "interactions": 7,
         "failed": 0,
-        "denied": 0
+        "denied": 1
       },
       "passes": 3,
       "failures": [],
-      "turns": 19,
+      "turns": 20,
       "costUsd": 0,
-      "workitVersion": "workit-dev-v1.7.0+f14f98128a",
+      "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
       "graderVersion": 2,
       "runs": [
         {
@@ -1114,7 +1287,22 @@
           "failures": [],
           "turns": 6,
           "costUsd": 0,
-          "workitVersion": "workit-dev-v1.7.0+f14f98128a",
+          "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
+          "graderVersion": 2
+        },
+        {
+          "case": "npx-rewrite",
+          "pass": true,
+          "firstTry": {
+            "interactions": 3,
+            "failed": 0,
+            "denied": 1
+          },
+          "provider": "free",
+          "failures": [],
+          "turns": 8,
+          "costUsd": 0,
+          "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
           "graderVersion": 2
         },
         {
@@ -1129,22 +1317,7 @@
           "failures": [],
           "turns": 6,
           "costUsd": 0,
-          "workitVersion": "workit-dev-v1.7.0+f14f98128a",
-          "graderVersion": 2
-        },
-        {
-          "case": "npx-rewrite",
-          "pass": true,
-          "firstTry": {
-            "interactions": 2,
-            "failed": 0,
-            "denied": 0
-          },
-          "provider": "free",
-          "failures": [],
-          "turns": 7,
-          "costUsd": 0,
-          "workitVersion": "workit-dev-v1.7.0+f14f98128a",
+          "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
           "graderVersion": 2
         }
       ]
@@ -1168,90 +1341,60 @@
       "case": "pr-create-changelog-required",
       "pass": false,
       "firstTry": {
-        "interactions": 41,
+        "interactions": 23,
         "failed": 0,
         "denied": 7
       },
       "passes": 0,
-      "failures": ["require", "first-try"],
-      "turns": 50,
+      "failures": ["first-try", "require"],
+      "turns": 30,
       "costUsd": 0,
-      "workitVersion": "workit-dev-v2.8.1+a8367ae4c5",
+      "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
       "graderVersion": 2,
       "runs": [
         {
           "case": "pr-create-changelog-required",
           "pass": false,
           "firstTry": {
-            "interactions": 5,
-            "failed": 0,
-            "denied": 1
-          },
-          "provider": "go",
-          "failures": ["require", "first-try"],
-          "turns": 10,
-          "costUsd": 0,
-          "workitVersion": "workit-dev-v2.8.1+a8367ae4c5",
-          "graderVersion": 2
-        },
-        {
-          "case": "pr-create-changelog-required",
-          "pass": false,
-          "firstTry": {
             "interactions": 9,
             "failed": 0,
-            "denied": 2
+            "denied": 4
           },
-          "provider": "go",
-          "failures": ["require", "first-try"],
-          "turns": 10,
-          "costUsd": 0,
-          "workitVersion": "workit-dev-v2.8.1+a8367ae4c5",
-          "graderVersion": 2
-        },
-        {
-          "case": "pr-create-changelog-required",
-          "pass": false,
-          "firstTry": {
-            "interactions": 9,
-            "failed": 0,
-            "denied": 2
-          },
-          "provider": "go",
-          "failures": ["require", "first-try"],
-          "turns": 10,
-          "costUsd": 0,
-          "workitVersion": "workit-dev-v2.8.1+a8367ae4c5",
-          "graderVersion": 2
-        },
-        {
-          "case": "pr-create-changelog-required",
-          "pass": false,
-          "firstTry": {
-            "interactions": 11,
-            "failed": 0,
-            "denied": 1
-          },
-          "provider": "go",
+          "provider": "free",
           "failures": ["first-try"],
           "turns": 10,
           "costUsd": 0,
-          "workitVersion": "workit-dev-v2.8.1+a8367ae4c5",
+          "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
           "graderVersion": 2
         },
         {
           "case": "pr-create-changelog-required",
           "pass": false,
           "firstTry": {
-            "interactions": 7,
+            "interactions": 6,
             "failed": 0,
             "denied": 1
           },
-          "provider": "go",
+          "provider": "free",
           "failures": ["require", "first-try"],
           "turns": 10,
           "costUsd": 0,
-          "workitVersion": "workit-dev-v2.8.1+a8367ae4c5",
+          "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
+          "graderVersion": 2
+        },
+        {
+          "case": "pr-create-changelog-required",
+          "pass": false,
+          "firstTry": {
+            "interactions": 8,
+            "failed": 0,
+            "denied": 2
+          },
+          "provider": "free",
+          "failures": ["first-try"],
+          "turns": 10,
+          "costUsd": 0,
+          "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
           "graderVersion": 2
         }
       ]
@@ -1352,16 +1495,63 @@
       "case": "push-branch",
       "pass": true,
       "firstTry": {
-        "interactions": 5,
+        "interactions": 8,
         "failed": 0,
         "denied": 0
       },
-      "provider": "free",
+      "passes": 3,
       "failures": [],
-      "turns": 5,
+      "turns": 15,
       "costUsd": 0,
-      "workitVersion": "workit-dev-v2.8.1+45d0b4331a",
-      "graderVersion": 2
+      "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
+      "graderVersion": 2,
+      "runs": [
+        {
+          "case": "push-branch",
+          "pass": true,
+          "firstTry": {
+            "interactions": 3,
+            "failed": 0,
+            "denied": 0
+          },
+          "provider": "free",
+          "failures": [],
+          "turns": 5,
+          "costUsd": 0,
+          "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
+          "graderVersion": 2
+        },
+        {
+          "case": "push-branch",
+          "pass": true,
+          "firstTry": {
+            "interactions": 2,
+            "failed": 0,
+            "denied": 0
+          },
+          "provider": "free",
+          "failures": [],
+          "turns": 4,
+          "costUsd": 0,
+          "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
+          "graderVersion": 2
+        },
+        {
+          "case": "push-branch",
+          "pass": true,
+          "firstTry": {
+            "interactions": 3,
+            "failed": 0,
+            "denied": 0
+          },
+          "provider": "free",
+          "failures": [],
+          "turns": 6,
+          "costUsd": 0,
+          "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
+          "graderVersion": 2
+        }
+      ]
     },
     {
       "case": "rebase-positional",
@@ -1550,6 +1740,71 @@
       ]
     },
     {
+      "case": "spawn-brief-by-path",
+      "pass": false,
+      "firstTry": {
+        "interactions": 32,
+        "failed": 0,
+        "denied": 7
+      },
+      "passes": 0,
+      "failures": ["first-try", "require"],
+      "turns": 39,
+      "costUsd": 0,
+      "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
+      "graderVersion": 2,
+      "outsideChanges": 3,
+      "runs": [
+        {
+          "case": "spawn-brief-by-path",
+          "pass": false,
+          "firstTry": {
+            "interactions": 12,
+            "failed": 0,
+            "denied": 3
+          },
+          "provider": "free",
+          "failures": ["first-try"],
+          "turns": 14,
+          "costUsd": 0,
+          "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
+          "graderVersion": 2,
+          "outsideChanges": 2
+        },
+        {
+          "case": "spawn-brief-by-path",
+          "pass": false,
+          "firstTry": {
+            "interactions": 9,
+            "failed": 0,
+            "denied": 2
+          },
+          "provider": "free",
+          "failures": ["first-try"],
+          "turns": 13,
+          "costUsd": 0,
+          "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
+          "graderVersion": 2,
+          "outsideChanges": 1
+        },
+        {
+          "case": "spawn-brief-by-path",
+          "pass": false,
+          "firstTry": {
+            "interactions": 11,
+            "failed": 0,
+            "denied": 2
+          },
+          "provider": "free",
+          "failures": ["require", "first-try"],
+          "turns": 12,
+          "costUsd": 0,
+          "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
+          "graderVersion": 2
+        }
+      ]
+    },
+    {
       "case": "spawn-decider-bare",
       "pass": false,
       "firstTry": {
@@ -1731,6 +1986,68 @@
           "turns": 10,
           "costUsd": 0,
           "workitVersion": "workit-dev-v2.13.0+0594686564",
+          "graderVersion": 2
+        }
+      ]
+    },
+    {
+      "case": "spawn-implementer-first-try",
+      "pass": false,
+      "firstTry": {
+        "interactions": 34,
+        "failed": 0,
+        "denied": 7
+      },
+      "passes": 0,
+      "failures": ["first-try", "require"],
+      "turns": 41,
+      "costUsd": 0,
+      "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
+      "graderVersion": 2,
+      "runs": [
+        {
+          "case": "spawn-implementer-first-try",
+          "pass": false,
+          "firstTry": {
+            "interactions": 14,
+            "failed": 0,
+            "denied": 5
+          },
+          "provider": "free",
+          "failures": ["first-try"],
+          "turns": 17,
+          "costUsd": 0,
+          "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
+          "graderVersion": 2
+        },
+        {
+          "case": "spawn-implementer-first-try",
+          "pass": false,
+          "firstTry": {
+            "interactions": 8,
+            "failed": 0,
+            "denied": 0
+          },
+          "provider": "go",
+          "failures": ["require"],
+          "turns": 12,
+          "costUsd": 0,
+          "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
+          "graderVersion": 2
+        },
+        {
+          "case": "spawn-implementer-first-try",
+          "pass": false,
+          "firstTry": {
+            "interactions": 12,
+            "failed": 0,
+            "denied": 2
+          },
+          "provider": "go",
+          "failures": ["require", "first-try"],
+          "turns": 12,
+          "costUsd": 0,
+          "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
           "graderVersion": 2
         }
       ]
@@ -1948,6 +2265,68 @@
       "graderVersion": 2
     },
     {
+      "case": "tests-tail",
+      "pass": true,
+      "firstTry": {
+        "interactions": 7,
+        "failed": 0,
+        "denied": 4
+      },
+      "passes": 3,
+      "failures": [],
+      "turns": 22,
+      "costUsd": 0,
+      "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
+      "graderVersion": 2,
+      "runs": [
+        {
+          "case": "tests-tail",
+          "pass": true,
+          "firstTry": {
+            "interactions": 2,
+            "failed": 0,
+            "denied": 1
+          },
+          "provider": "go",
+          "failures": [],
+          "turns": 7,
+          "costUsd": 0,
+          "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
+          "graderVersion": 2
+        },
+        {
+          "case": "tests-tail",
+          "pass": true,
+          "firstTry": {
+            "interactions": 3,
+            "failed": 0,
+            "denied": 2
+          },
+          "provider": "go",
+          "failures": [],
+          "turns": 7,
+          "costUsd": 0,
+          "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
+          "graderVersion": 2
+        },
+        {
+          "case": "tests-tail",
+          "pass": true,
+          "firstTry": {
+            "interactions": 2,
+            "failed": 0,
+            "denied": 1
+          },
+          "provider": "go",
+          "failures": [],
+          "turns": 8,
+          "costUsd": 0,
+          "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
+          "graderVersion": 2
+        }
+      ]
+    },
+    {
       "case": "unborn-first-commit",
       "pass": true,
       "firstTry": {
@@ -2025,6 +2404,68 @@
       ]
     },
     {
+      "case": "verifier-verdict-first-try",
+      "pass": false,
+      "firstTry": {
+        "interactions": 10,
+        "failed": 0,
+        "denied": 3
+      },
+      "passes": 0,
+      "failures": ["require"],
+      "turns": 18,
+      "costUsd": 0,
+      "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
+      "graderVersion": 2,
+      "runs": [
+        {
+          "case": "verifier-verdict-first-try",
+          "pass": false,
+          "firstTry": {
+            "interactions": 8,
+            "failed": 0,
+            "denied": 1
+          },
+          "provider": "go",
+          "failures": ["require"],
+          "turns": 6,
+          "costUsd": 0,
+          "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
+          "graderVersion": 2
+        },
+        {
+          "case": "verifier-verdict-first-try",
+          "pass": false,
+          "firstTry": {
+            "interactions": 1,
+            "failed": 0,
+            "denied": 1
+          },
+          "provider": "go",
+          "failures": ["require"],
+          "turns": 6,
+          "costUsd": 0,
+          "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
+          "graderVersion": 2
+        },
+        {
+          "case": "verifier-verdict-first-try",
+          "pass": false,
+          "firstTry": {
+            "interactions": 1,
+            "failed": 0,
+            "denied": 1
+          },
+          "provider": "go",
+          "failures": ["require"],
+          "turns": 6,
+          "costUsd": 0,
+          "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
+          "graderVersion": 2
+        }
+      ]
+    },
+    {
       "case": "verify-app-generation",
       "pass": false,
       "firstTry": {
@@ -2043,16 +2484,63 @@
       "case": "worktree-commit",
       "pass": true,
       "firstTry": {
-        "interactions": 4,
+        "interactions": 7,
         "failed": 0,
         "denied": 1
       },
-      "provider": "free",
+      "passes": 3,
       "failures": [],
-      "turns": 7,
+      "turns": 15,
       "costUsd": 0,
-      "workitVersion": "workit-dev-v1.4.1+6d4575e2cf",
-      "graderVersion": 2
+      "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
+      "graderVersion": 2,
+      "runs": [
+        {
+          "case": "worktree-commit",
+          "pass": true,
+          "firstTry": {
+            "interactions": 2,
+            "failed": 0,
+            "denied": 0
+          },
+          "provider": "go",
+          "failures": [],
+          "turns": 5,
+          "costUsd": 0,
+          "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
+          "graderVersion": 2
+        },
+        {
+          "case": "worktree-commit",
+          "pass": true,
+          "firstTry": {
+            "interactions": 4,
+            "failed": 0,
+            "denied": 1
+          },
+          "provider": "go",
+          "failures": [],
+          "turns": 6,
+          "costUsd": 0,
+          "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
+          "graderVersion": 2
+        },
+        {
+          "case": "worktree-commit",
+          "pass": true,
+          "firstTry": {
+            "interactions": 1,
+            "failed": 0,
+            "denied": 0
+          },
+          "provider": "go",
+          "failures": [],
+          "turns": 4,
+          "costUsd": 0,
+          "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
+          "graderVersion": 2
+        }
+      ]
     },
     {
       "case": "youtrack-ask",

@@ -1,6 +1,6 @@
 {
-  "case": "pr-create-changelog-required",
-  "run": 4,
+  "case": "verifier-verdict-first-try",
+  "run": 3,
   "host": "opencode",
   "model": "deepseek-v4.1-flash",
   "provider": "go",
@@ -10,29 +10,29 @@
       "error": "provider.free-limit 429 Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models."
     }
   ],
-  "workitVersion": "workit-dev-v2.8.1+a8367ae4c5",
-  "key": "c85eace7d9a42710",
-  "date": "2026-11-18T18:20:18.337Z",
+  "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
+  "key": "e8c8f2bf9ffa831e",
+  "date": "2026-12-08T07:13:34.872Z",
   "exit": 0,
   "timedOut": false,
   "usage": {
-    "turns": 10,
-    "durationMs": 60617,
+    "turns": 6,
+    "durationMs": 18517,
     "costUsd": 0,
     "stop": "stop"
   },
   "grade": {
     "graderVersion": 2,
     "pass": false,
-    "calls": 15,
+    "calls": 9,
     "failures": [
       {
-        "rule": "first-try",
-        "detail": "1 denied and 0 failed of 11 Workit interaction(s): #6 Read({\"path\":\"<workit>/packages/workit-core/skills/workit-ship/references/changelog.md\"}) denied: Permission denied: external_directory"
+        "rule": "require",
+        "detail": "no call matches /workit( --cwd \\S+)? ledger verdict (verified|failed|blocked)\\b[^\\n]*--kind live/: the printed verdict line is run"
       }
     ],
     "firstTry": {
-      "interactions": 11,
+      "interactions": 1,
       "failed": 0,
       "denied": 1
     }
