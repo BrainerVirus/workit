@@ -214,6 +214,16 @@ jobs:
       - name: Build packages
         run: bun run build
 
+      # The build regenerates committed host copies (Codex agents, Cursor
+      # skills); a stale committed copy would otherwise pass every test here.
+      - name: Committed build products are current
+        if: matrix.shard == 1
+        run: |
+          if ! git diff --exit-code --stat; then
+            echo "::error::bun run build changed committed files: run it and commit them"
+            exit 1
+          fi
+
       - name: Test (unit tier, shard ${{ matrix.shard }}/4)
         env:
           SHARD: ${{ matrix.shard }}
