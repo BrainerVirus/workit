@@ -1,8 +1,9 @@
 // Retro 2026-11-17 C1+C2: judges (verifiers, reviewers) and implementers were
 // refused read-only work: an inline script that only reads, a plain fetch,
 // the host's session scratchpad, a read-only workit verb, a Workit worktree of
-// another repository. Each now passes, while every write outside a scratch dir
-// stays refused. These tests only dispatch the hook: no command below is run.
+// another repository. Each now passes, while a write to a known path outside a
+// scratch dir stays refused. These tests only dispatch the hook: no command
+// below is run.
 import "@/test/shared/state-isolation";
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
