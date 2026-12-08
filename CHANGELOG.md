@@ -16,18 +16,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `workit workspace set <ws> releaseNotesLocale=es` (or `pt-BR`, `null` to unset) names the language of its release notes: `workit release notes draft` opens the draft with one hidden comment naming it, and `release notes draft` and `show` print it; unset, the draft is unchanged. `workit release finish` now prints a first line saying to run it in the background when the host's shell timeout is shorter, like the other long verbs (#773).
+
+## [2.40.0] - 2026-12-08
+
+### Added
+
 - `workit release publish --draft <tag> [--latest] [--wait]` publishes a tested draft GitHub release under the release grant: it refuses unless the forge release for the tag is a draft (`not_a_draft`, `no_draft_release`, `ambiguous_draft`) and the tag is on the remote trunk (`not_tagged`, `not_on_trunk`), publishes it (Latest only with `--latest`), records one `release.draft_published` ledger row and, with `--wait`, waits for the workflow runs on the `release` event and verifies the tag and the published release. GitLab has no draft releases, so it refuses `no_draft_releases` there. `workit verify-delivery release --tag <tag> --published` confirms the publish from the forge (a `forge_release` observation; a draft does not count, a failed forge read answers `unavailable`), and `release publish --draft` names it as its next step. A failed release workflow under `release tag --wait` now names `workit ci rerun --run <id> --reason flake` (#1011).
 
-- `workit ci wait --tag <tag>` waits on the CI runs a pushed tag started and says at once when no workflow runs on tag pushes; `workit ci rerun --run <id> --reason flake|infra` reruns the failed jobs of one workflow run (a tag's release run), under the same grant, record and once-per-head rule (#1052).
-- A live `verified` verdict by a non-author carries recorded proof: `workit ledger verdict verified --kind live --capture <file>` (repeatable, at most 5 MB each) stores each log, screenshot or HTTP transcript under the store's `blobs/captures/` by sha256 and lists them on the row (`captures`); `--evidence <evidence id>` naming a passing check run on the head (the id `workit check` printed, or its ledger row id) stands in. With neither the verdict is refused `capture_missing`. Every verified verdict's `checkEvidence` now names the check run it relied on (`rowId`, `logDigest`). `workit gc` prunes captures with the check logs. The verifier agent, the verify-app skill and the verifier's SubagentStart text show how to attach one (#1051).
-- `workit workspace set <ws> releaseNotesLocale=es` (or `pt-BR`, `null` to unset) names the language of its release notes: `workit release notes draft` opens the draft with one hidden comment naming it, and `release notes draft` and `show` print it; unset, the draft is unchanged. `workit release finish` now prints a first line saying to run it in the background when the host's shell timeout is shorter, like the other long verbs (#773).
-- `workit release tag vX.Y.Z --float-major` moves the floating major tag (`v1`) to an already released vX.Y.Z on the trunk under the release grant: it updates only `refs/tags/v1` with a lease, verifies the remote tag, records a `release.float_major` ledger row and never creates a forge release; `workit git push --release v1` (or `v1.4`) and a raw `git push origin v1` now refuse an alias tag and name this command (#650, #1015).
+## [2.39.3] - 2026-12-08
+
+### Fixed
+
+- `workit changelog apply` no longer folds duplicate `###` category headings (an entry goes under the first matching heading, later duplicates stay, and a note names `--normalize-only`, which still folds them); `workit release finish` fast-forwards a local base branch strictly behind its remote and says so, a diverged branch is still refused, and `--dry-run` moves nothing (#1009, #773).
+
+## [2.39.2] - 2026-12-08
+
+### Fixed
+
+- A squash merge can no longer land a commit header over the repo's commitlint `header-max-length` because of the ` (#N)` GitHub appends: `workit pr merge` on GitHub without `--subject` checks `<PR title> (#N)` and refuses `title_too_long` with a shortened `workit pr edit --title …` to retry (`workit stack land` refuses it in its pre-flight, before any PR merges), `pr create` and `pr edit --title` keep 8 characters of the limit free for the suffix, and a JS or TS commitlint config naming `config-conventional` (without its own `header-max-length`) is now held to 100 characters instead of left unchecked (#939).
+
+## [2.39.1] - 2026-12-08
 
 ### Fixed
 
 - `workit feedback --post` no longer needs a configured login when gh holds exactly one github.com account (the ask names it and the post uses it), and `workit gc --worktrees --apply` removes an already empty legacy `<repo>-wt` directory beside the project (#1022).
-- A squash merge can no longer land a commit header over the repo's commitlint `header-max-length` because of the ` (#N)` GitHub appends: `workit pr merge` on GitHub without `--subject` checks `<PR title> (#N)` and refuses `title_too_long` with a shortened `workit pr edit --title …` to retry (`workit stack land` refuses it in its pre-flight, before any PR merges), `pr create` and `pr edit --title` keep 8 characters of the limit free for the suffix, and a JS or TS commitlint config naming `config-conventional` (without its own `header-max-length`) is now held to 100 characters instead of left unchecked (#939).
-- `workit changelog apply` no longer folds duplicate `###` category headings (an entry goes under the first matching heading, later duplicates stay, and a note names `--normalize-only`, which still folds them); `workit release finish` fast-forwards a local base branch strictly behind its remote and says so, a diverged branch is still refused, and `--dry-run` moves nothing (#1009, #773).
+
+## [2.39.0] - 2026-12-08
+
+### Added
+
+- `workit release tag vX.Y.Z --float-major` moves the floating major tag (`v1`) to an already released vX.Y.Z on the trunk under the release grant: it updates only `refs/tags/v1` with a lease, verifies the remote tag, records a `release.float_major` ledger row and never creates a forge release; `workit git push --release v1` (or `v1.4`) and a raw `git push origin v1` now refuse an alias tag and name this command (#650, #1015).
+
+## [2.38.0] - 2026-12-08
+
+### Added
+
+- `workit ci wait --tag <tag>` waits on the CI runs a pushed tag started and says at once when no workflow runs on tag pushes; `workit ci rerun --run <id> --reason flake|infra` reruns the failed jobs of one workflow run (a tag's release run), under the same grant, record and once-per-head rule (#1052).
+
+## [2.37.0] - 2026-12-08
+
+### Added
+
+- A live `verified` verdict by a non-author carries recorded proof: `workit ledger verdict verified --kind live --capture <file>` (repeatable, at most 5 MB each) stores each log, screenshot or HTTP transcript under the store's `blobs/captures/` by sha256 and lists them on the row (`captures`); `--evidence <evidence id>` naming a passing check run on the head (the id `workit check` printed, or its ledger row id) stands in. With neither the verdict is refused `capture_missing`. Every verified verdict's `checkEvidence` now names the check run it relied on (`rowId`, `logDigest`). `workit gc` prunes captures with the check logs. The verifier agent, the verify-app skill and the verifier's SubagentStart text show how to attach one (#1051).
 
 ## [2.36.0] - 2026-12-08
 
@@ -2231,7 +2262,14 @@ acquire --actor <id>` binds a writer to a Codex session the hook matches,
 
 - Hardened workflow boundaries, repository mutations, changelog roots, branch contracts, handoff selection, runtime safety, and time-log validation.
 
-[Unreleased]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.36.0...HEAD
+[Unreleased]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.40.0...HEAD
+[2.40.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.39.3...workit-dev-v2.40.0
+[2.39.3]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.39.2...workit-dev-v2.39.3
+[2.39.2]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.39.1...workit-dev-v2.39.2
+[2.39.1]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.39.0...workit-dev-v2.39.1
+[2.39.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.38.0...workit-dev-v2.39.0
+[2.38.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.37.0...workit-dev-v2.38.0
+[2.37.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.36.0...workit-dev-v2.37.0
 [2.36.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.35.0...workit-dev-v2.36.0
 [2.35.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.34.3...workit-dev-v2.35.0
 [2.34.3]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.34.2...workit-dev-v2.34.3
