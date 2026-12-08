@@ -229,6 +229,7 @@ async function finish(argv: string[], io: Io): Promise<number> {
   const planned = planReleaseFinish(io.cwd, {
     version: flags.positionals[0] ?? null,
     track: flags.values.track ?? null,
+    fastForward: !dryRun,
   });
   if (!planned.ok) return forgeFail(io, planned);
   const plan = planned.data;

@@ -288,6 +288,18 @@ test("Given local main strictly behind origin/main, When finish runs, Then it fa
   expect(repo.git("merge-base", "--is-ancestor", upstream, "main")).toBe("");
 });
 
+test("Given local main strictly behind origin/main, When finish --dry-run runs, Then no branch moves", async () => {
+  const repo = flowRepo();
+  workspace(repo, GRANTED);
+  await run(["release", "start", "1.0.0"], repo.cwd);
+  bump(repo, "1.0.0");
+  repo.pushFromElsewhere("main");
+  const before = repo.git("rev-parse", "main");
+  const dry = await run(["release", "finish", "--dry-run", "--json"], repo.cwd);
+  expect(dry.code, dry.stdout + dry.stderr).toBe(0);
+  expect(repo.git("rev-parse", "main")).toBe(before);
+});
+
 test("Given local main diverged from origin/main, When finish runs, Then it is refused before any merge", async () => {
   const repo = flowRepo();
   workspace(repo, GRANTED);

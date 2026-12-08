@@ -447,3 +447,12 @@ test.skipIf(process.platform === "win32")(
     );
   },
 );
+
+test("Given two ### Fixed headings, When apply --preview runs in text mode, Then the note naming --normalize-only is printed and nothing is written", async () => {
+  const dup = `# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n- one\n\n### Fixed\n\n- two\n`;
+  const r = repo([{ text: dup }]);
+  const out = io(r.dir);
+  expect(await run([...ADD_FIXED, "--preview"], out)).toBe(0);
+  expect(out.err).toContain("--normalize-only");
+  expect(r.read()).toBe(dup);
+});
