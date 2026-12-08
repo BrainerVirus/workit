@@ -544,23 +544,36 @@ export async function publishDraft(
     latest: options.latest,
     grant: scoped.source,
   });
-  const data = { ...plan, url: published.data.url, latest: options.latest };
+  const next = `workit verify-delivery release --tag ${tag} --published`;
+  const data = { ...plan, url: published.data.url, latest: options.latest, next };
   const said = `published the draft release ${tag} (${short(plan.sha)} on ${plan.remote}/${plan.production})${options.latest ? " as Latest" : ""}${published.data.url ? `: ${published.data.url}` : ""}`;
-  if (!options.wait) return emit(io, ok(data), () => [said]);
+  if (!options.wait) return emit(io, ok(data), () => [said, `next: ${next}`]);
   const waited = await waitForRelease(io, resolved, tag, deadline, options.intervalMs, true);
   if (!waited.ok) return emit(io, waited.envelope);
+  // What verify-delivery --published observes: the tag on the remote and its published release.
   const verified = verifyReleased(
     io.cwd,
-    { tag, sha: plan.sha, remote: plan.remote, actor },
+    {
+      tag,
+      sha: plan.sha,
+      remote: plan.remote,
+      release: (name) => readReleaseBody(resolved, name),
+      actor,
+    },
     forgeDeps.npm,
   );
   if (!verified.ok) return forgeFail(io, verified, { tag, step: "verify" });
   if (!verified.data.delivered)
     return emit(
       io,
-      fail("failed", `release_unverified: ${tag} is not on ${plan.remote} at ${short(plan.sha)}`, {
-        data: { tag, step: "verify", report: verified.data },
-      }),
+      fail(
+        "failed",
+        `release_unverified: ${verified.data.observations
+          .filter((entry) => !entry.ok)
+          .map((entry) => entry.note ?? `${entry.kind} is ${entry.observed ?? "absent"}`)
+          .join("; ")}`,
+        { data: { tag, step: "verify", report: verified.data } },
+      ),
     );
   return emit(io, ok({ ...data, runs: waited.runs }), () => [
     said,

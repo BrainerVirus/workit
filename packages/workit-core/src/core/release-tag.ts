@@ -881,7 +881,8 @@ export function tagWorkflowRuns(
   );
 }
 
-export type ReleaseBody = { id: number | null; body: string; url: string | null };
+/** `draft`: GitHub says so (its by-tag read never returns one); a GitLab release is never a draft. */
+export type ReleaseBody = { id: number | null; body: string; url: string | null; draft: boolean };
 
 /** A published release's body (GitHub body, GitLab description), or null when none exists. */
 export function readReleaseBody(
@@ -911,12 +912,14 @@ export function readReleaseBody(
     body?: string | null;
     description?: string | null;
     html_url?: string | null;
+    draft?: boolean;
     _links?: { self?: string };
   };
   return success({
     id: data.id ?? null,
     body: data.body ?? data.description ?? "",
     url: data.html_url ?? data["_links"]?.self ?? null,
+    draft: data.draft === true,
   });
 }
 

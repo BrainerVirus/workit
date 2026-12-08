@@ -296,7 +296,7 @@ const LEASE_NOTES = [
 ];
 
 const VERIFY_OPTIONS =
-  "[--expect pushed|pr|merged|released] [--pr <n> | --branch <b>] [--sha <sha>] [--tag <t>] [--package <name[@version]>]";
+  "[--expect pushed|pr|merged|released] [--pr <n> | --branch <b>] [--sha <sha>] [--tag <t> [--published]] [--package <name[@version]>]";
 
 const LEDGER_ACTOR =
   "[--branch <b> | --pr <n>] [--supersedes <id>] [--session <id> [--token <t>] | --as <role>]";

@@ -173,6 +173,7 @@ test.skipIf(process.platform === "win32")(
       sha: head,
       url: PUBLISHED_URL,
       latest: false,
+      next: "workit verify-delivery release --tag v1.2.0 --published",
     });
     expect(rows(repo.cwd, "release.draft_published")).toEqual([
       expect.objectContaining({ tag: "v1.2.0", version: "1.2.0", sha: head, url: PUBLISHED_URL }),
@@ -362,6 +363,81 @@ test.skipIf(process.platform === "win32")(
     expect(done.code).not.toBe(0);
     expect(done.json().error).toContain("GitLab has no draft releases");
     expect(writes(replay.calls)).toEqual([]);
+  },
+);
+
+// `workit verify-delivery release --tag <t> --published` (#1011): the forge's
+// by-tag read, which never returns a draft, confirms the publish.
+const VERIFY = ["verify-delivery", "release", "--tag", "v1.2.0", "--published", "--json"];
+const forgeRelease = (out: { data: { observations: Array<{ kind: string }> } }) =>
+  out.data.observations.find((entry) => entry.kind === "forge_release");
+
+test.skipIf(process.platform === "win32")(
+  "Given the release v1.2.0 is published, When verify-delivery release --tag v1.2.0 --published runs, Then the forge_release observation holds and it exits 0",
+  async () => {
+    const { repo } = draftRepo({ release: true });
+    github({
+      [BY_TAG]: JSON.stringify({
+        id: 55,
+        tag_name: "v1.2.0",
+        draft: false,
+        html_url: PUBLISHED_URL,
+      }),
+    });
+    const done = await run(VERIFY, repo.cwd);
+    expect(done.code, done.stdout + done.stderr).toBe(0);
+    expect(forgeRelease(done.json())).toMatchObject({ ok: true, observed: PUBLISHED_URL });
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "Given v1.2.0 is still a draft (the by-tag read 404s), When verify-delivery --published runs, Then it exits 1 noting that a draft does not count",
+  async () => {
+    const { repo } = draftRepo({ release: true });
+    github({ [BY_TAG]: () => replyError("gh: Not Found (HTTP 404)") });
+    const done = await run(VERIFY, repo.cwd);
+    expect(done.code).toBe(1);
+    const out = done.json();
+    expect(forgeRelease(out)).toMatchObject({
+      ok: false,
+      note: "no published release v1.2.0 (a draft does not count)",
+    });
+    expect(out.error).toContain("a draft does not count");
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "Given the forge fails the release read, When verify-delivery --published runs, Then it answers unavailable, not a failed observation",
+  async () => {
+    const { repo } = draftRepo({ release: true });
+    github({ [BY_TAG]: () => replyError("gh: HTTP 502: Bad Gateway") });
+    const done = await run(VERIFY, repo.cwd);
+    expect(done.code).not.toBe(0);
+    expect(done.json().code).toBe("unavailable");
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "Given --published without --tag, When verify-delivery release runs, Then it is invalid_input before any forge call",
+  async () => {
+    const { repo } = draftRepo({ release: true });
+    const forge = github({});
+    const done = await run(["verify-delivery", "release", "--published", "--json"], repo.cwd);
+    expect(done.json().code).toBe("invalid_input");
+    expect(done.json().error).toContain("--tag");
+    expect(forge.calls).toEqual([]);
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "Given no --published, When verify-delivery release --tag runs, Then it observes only the tag and calls no forge",
+  async () => {
+    const { repo } = draftRepo({ release: true });
+    const forge = github({});
+    const done = await run(["verify-delivery", "release", "--tag", "v1.2.0", "--json"], repo.cwd);
+    expect(done.code, done.stdout + done.stderr).toBe(0);
+    expect(forgeRelease(done.json())).toBeUndefined();
+    expect(forge.calls).toEqual([]);
   },
 );
 
