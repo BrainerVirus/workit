@@ -346,9 +346,12 @@ validated worker.
 
 ## Host parity
 
-Every workit feature ships for all five hosts (Claude Code, OpenCode, Codex,
-Cursor, Pi) through each host's native mechanism, or records a host limit in
-this table. Check host capabilities against the installed host package or its
+Hosts are tiered by real use (2026-12-07 direction review). Claude Code and
+OpenCode get every workit feature through their native mechanism, TUI and
+desktop. Codex, Cursor and Pi get skills, the CLI and AGENTS.md; a feature
+that needs more records its limit in this table. A host moves up at about 10
+real sessions a month. What a hook may deny is set by the
+[threat model](../specs/threat-model.md). Check host capabilities against the installed host package or its
 docs, never against workit's own descriptors.
 
 A descriptor's `events` say what workit **registers** on that host. An event

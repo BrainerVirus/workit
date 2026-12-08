@@ -1,0 +1,80 @@
+# Threat model: the agent errs, it is not an adversary
+
+Status: roadmap step 1 (#1048, tracker #1046). Ledger decisions of the
+2026-12-07 direction review, and mxe80i79, mxe80iih and mxe80lja (2026-12-08).
+
+## What Workit protects against
+
+An agent makes mistakes: it pipes a red check into `tail`, writes a file in the
+wrong checkout, runs `git push` where `workit git push` was meant, or reports
+green on a red run. Workit protects against those with cheap, deterministic
+refusals and with proof that is recorded and checked at the gate.
+
+Workit does not defend against an agent that tries to defeat it. A shell the
+agent controls cannot be sealed from inside that shell, on five hosts that run
+hooks differently, and two months of trying produced a bug stream: identity
+hardening alone took 33 issues and 32 PRs. So:
+
+- No new anti-forgery or identity hardening. The existing guards
+  (`identity-env.ts`, `hook-entry.ts`, the approval-ticket deny) are frozen;
+  `hook-entry.ts` is the first to go once step 1's A/B closes.
+- A bypass shown by Workit's own reviewers is recorded and closed, not fixed.
+  A fix needs a failure observed in real work.
+
+## Where the gate is
+
+Nothing reaches `main` or a release without recorded proof. The gate is held
+by the forge where it can be, and by the CLI's own refusal where it cannot:
+
+- **Forge:** required checks and branch protection on `main`, plus a weekly
+  audit that every merged PR has a verdict at its merged SHA (step 4).
+- **CLI:** `workit pr merge`, `workit release …`, `workit verify-delivery`
+  refuse at the point of effect, the same on every host.
+- **Hooks steer, they do not fence.** A hook adds guidance or denies one of the
+  few concrete mistakes listed below; it never denies a command because it
+  cannot read it.
+
+### Gaps with no forge gate
+
+There the CLI refusal is the gate, and a raw command that skips the CLI skips
+it. These stay denied in the hook for every role:
+
+| Gap | Why the forge does not hold it | What holds it |
+|---|---|---|
+| GitLab work repositories | Workit does not configure their protection, and the account may not own it | `workit pr merge`, raw `glab mr merge` deny |
+| Repositories without admin rights | Branch protection and required checks cannot be set | `workit pr merge`, raw `gh pr merge` deny |
+| Tag pushes that publish a release | A pushed tag runs the release workflow; no PR or check stands before it | `workit release …`, raw tag-push deny |
+| YouTrack writes | No forge; the tracker is written directly | `ytrack-guard.ts`, the sealed `youtrack.autoHosts` list |
+
+## The denies that stay
+
+Each one answers a mistake seen in real work:
+
+| Deny | Incident |
+|---|---|
+| Raw gate bypasses: `gh pr merge`, `glab mr merge`, a push onto a protected branch or of a release tag, a forge API ref write (routine `git push` and `gh pr create` get a nudge toward the `workit` verb) | deepseek ran `env -u GH_TOKEN gh pr create`; 135 raw writes passed OpenCode's advisory hook. Kept on every role, not only weak-model roles: `raw-git.ts` has no role branch, and the lead's rate is 3.35 denials per 1k tool calls. |
+| A subagent's write to a literal path outside its worktree (implementer) or scratch dir (verifier, reviewer) | An implementer edits the lead's checkout. |
+| An unquoted heredoc whose body runs a command substitution, from a verifier or reviewer | 2026-11-10: a verifier's heredoc in `$HOME` ran `sed -i` over eight of the user's files; one could not be restored. |
+| An implementer's lead-owned git operations (`git worktree remove`, `branch -D`, `update-ref`, a delete push) | The lead owns topology; a worker that removes a worktree loses work. |
+
+Everything else a confinement hook used to deny (a `$VAR` or `eval` target,
+`cd -`, a fetch) passes: the subagent is told its boundary once, at
+`SubagentStart`. A failing exit-code verb prints its failure on stderr, so a
+pipe into `tail` no longer hides it, and the exit-pipe deny is gone.
+
+## Measured as a one-week A/B
+
+Before/after at a release, with `workit stats --since --until --json`:
+
+- **A:** 2026-12-01..2026-12-07 (pre-cut): subagent hook denials 63.76 per 1k
+  tool calls, lead 3.35; hand-offs 61 per week; refusal rate opus 3.8%,
+  sonnet 1.4%, fable 8.3%; 15.9M weighted tokens per merged PR; check p95
+  861 s.
+- **B:** the seven whole UTC days after the cut release is installed (install
+  day excluded).
+- **Pass:** subagent hook denials per 1k fall by half or more, with no rise in
+  hand-offs per week.
+- **Revert:** any subagent write outside its worktree or scratch dir seen
+  in B.
+
+The result and both outputs are posted on #1048 when B closes.
