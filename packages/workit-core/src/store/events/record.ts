@@ -1,7 +1,8 @@
 // The once-per-run event write (docs/specs/events-db.md#the-run-write): the
-// CLI calls recordRun after main() returns. One transaction holds the run row,
-// its verdict and check rows, and the hook denials the spool collected since
-// the last run. Best effort: a short busy timeout, and every failure is
+// CLI calls recordRun after main() returns (or on exit, when a verb exits
+// inside it). One transaction holds the run row, its verdict and check rows,
+// and the hook denials the spool collected since the last run, with those of
+// a run killed before its commit. Best effort: a short busy timeout, and every failure is
 // swallowed, so a run's exit code and output never depend on workit.db.
 import fs from "node:fs";
 import path from "node:path";
@@ -103,32 +104,92 @@ export const repoOf = (cwd: string): { repo: string | null; branch: string | nul
 
 type Denial = { at: number; host: number; rule: number };
 
-/** Moves the spool aside (atomic: a hook appending later starts a new one) and parses its lines. */
-const takeSpool = (env: NodeJS.ProcessEnv): { file: string; denials: Denial[] } | null => {
-  const spool = denySpoolFile(env);
-  const taken = `${spool}.${process.pid}`;
+/** Whether process `pid` still runs: signal 0 reaches it, or it runs as another user. */
+const isAlive = (pid: number): boolean => {
   try {
-    fs.renameSync(spool, taken);
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+};
+
+/** A taken spool's suffix after `hook-denials.spool`: `.<pid>` or `.<pid>.<n>`, `<pid>` its taker. */
+const TAKEN = /^\.(\d+)(?:\.\d+)?$/u;
+
+/**
+ * Takes the spool lines for this run: claims each spool a run took and never
+ * drained (its taker is gone: killed between taking and committing), then
+ * moves the spool aside (atomic: a hook appending later starts a new one).
+ * A claim is a rename to this run's own `<spool>.<pid>.<n>`, so two runs
+ * sweeping at once never both read one file. A file already under this pid
+ * (an earlier run with the same pid, or this one's failed cleanup) is this run's.
+ */
+const takeSpool = (env: NodeJS.ProcessEnv): { files: string[]; denials: Denial[] } | null => {
+  const spool = denySpoolFile(env);
+  const dir = path.dirname(spool);
+  const base = path.basename(spool);
+  let names: string[];
+  try {
+    names = fs.readdirSync(dir);
   } catch {
     return null;
   }
-  const denials: Denial[] = [];
-  for (const line of (readText(taken) ?? "").split("\n")) {
-    const fields = line.split(" ").map(Number);
-    if (fields.length === 3 && fields.every((value) => Number.isSafeInteger(value) && value >= 0))
-      denials.push({ at: fields[0], host: fields[1], rule: fields[2] });
+  const files: string[] = [];
+  let next = 0;
+  const claim = (name: string): void => {
+    let to = "";
+    do {
+      next += 1;
+      to = `${base}.${process.pid}.${next}`;
+    } while (names.includes(to));
+    try {
+      fs.renameSync(path.join(dir, name), path.join(dir, to));
+      files.push(path.join(dir, to));
+    } catch {
+      // Gone: another run claimed it first, or no hook has spooled since the last run.
+    }
+  };
+  for (const name of names) {
+    const taker = name.startsWith(base) ? TAKEN.exec(name.slice(base.length))?.[1] : undefined;
+    if (taker === undefined) continue;
+    if (Number(taker) === process.pid) files.push(path.join(dir, name));
+    else if (!isAlive(Number(taker))) claim(name);
   }
-  return { file: taken, denials };
+  claim(base);
+  if (files.length === 0) return null;
+  const denials: Denial[] = [];
+  for (const file of files)
+    for (const line of (readText(file) ?? "").split("\n")) {
+      const fields = line.split(" ").map(Number);
+      if (fields.length === 3 && fields.every((value) => Number.isSafeInteger(value) && value >= 0))
+        denials.push({ at: fields[0], host: fields[1], rule: fields[2] });
+    }
+  return { files, denials };
+};
+
+/** Removes a taken spool, else empties it, so no later sweep reads its lines a second time. */
+const discard = (file: string): void => {
+  try {
+    fs.rmSync(file, { force: true });
+  } catch {
+    try {
+      fs.truncateSync(file, 0);
+    } catch {
+      // Neither: the next run with this pid, or the first sweep after it, reads it again.
+    }
+  }
 };
 
 /** A write that failed puts the taken lines back for the next run. */
-const returnSpool = (taken: string, env: NodeJS.ProcessEnv): void => {
-  try {
-    fs.appendFileSync(denySpoolFile(env), readText(taken) ?? "", { mode: 0o600 });
-    fs.rmSync(taken, { force: true });
-  } catch {
-    // Lost: only counts.
-  }
+const returnSpool = (files: readonly string[], env: NodeJS.ProcessEnv): void => {
+  for (const file of files)
+    try {
+      fs.appendFileSync(denySpoolFile(env), readText(file) ?? "", { mode: 0o600 });
+      discard(file);
+    } catch {
+      // Kept under this pid: the next run that finds it claims it.
+    }
 };
 
 /** Writes one run; never throws. Returns whether the write committed. */
@@ -190,10 +251,10 @@ export const recordRun = (event: RunEvent, env: NodeJS.ProcessEnv = process.env)
       for (const denial of spool?.denials ?? [])
         db.run("INSERT INTO hook_denials (at, host, rule) VALUES ($at, $host, $rule)", denial);
     });
-    if (spool) fs.rmSync(spool.file, { force: true });
+    for (const file of spool?.files ?? []) discard(file);
     return true;
   } catch {
-    if (spool) returnSpool(spool.file, env);
+    if (spool) returnSpool(spool.files, env);
     return false;
   } finally {
     try {

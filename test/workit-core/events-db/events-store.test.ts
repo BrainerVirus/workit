@@ -1,9 +1,18 @@
 // docs/specs/events-db.md: Workit's own events in `<state>/workit.db`, the
 // hook-denial spool, and the check child's usage.
-import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { createHmac } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import fs, {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { runCheckCommand } from "@/packages/workit-core/src/checks";
@@ -257,6 +266,64 @@ test("Given spooled hook denials, When the next run is recorded, Then they move 
   expect(read(state, "SELECT at, host, rule FROM hook_denials ORDER BY at")).toEqual([
     { at: 1_765_000_000_001, host: 1, rule: 12 },
     { at: 1_765_000_000_002, host: 5, rule: 3 },
+  ]);
+  expect(readdirSync(state).filter((name) => name.startsWith(DENY_SPOOL_FILE))).toEqual([]);
+});
+
+/** A pid no process holds: a child that already ended. */
+const deadPid = (): number => {
+  const child = spawnSync(process.execPath, ["-e", ""], {
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 20_000,
+  });
+  return child.pid;
+};
+
+test("Given a spool a run took and was killed before committing (its pid is gone), When the next run is recorded, Then its lines land in hook_denials once and the file is gone; a live taker's file is left alone", () => {
+  const state = tempDir("wk-events-orphan-");
+  const env = { WORKIT_STATE_DIR: state };
+  expect(recordRun(event(state), env)).toBe(true);
+  const dead = path.join(state, `${DENY_SPOOL_FILE}.${deadPid()}`);
+  const live = path.join(state, `${DENY_SPOOL_FILE}.${process.ppid}`);
+  writeFileSync(dead, "1765000000011 1 4\n1765000000012 2 5\n");
+  writeFileSync(live, "1765000000021 1 6\n");
+  writeFileSync(path.join(state, DENY_SPOOL_FILE), "1765000000031 3 7\n");
+
+  expect(recordRun(event(state), env)).toBe(true);
+  expect(recordRun(event(state), env)).toBe(true);
+  expect(read(state, "SELECT at, host, rule FROM hook_denials ORDER BY at")).toEqual([
+    { at: 1_765_000_000_011, host: 1, rule: 4 },
+    { at: 1_765_000_000_012, host: 2, rule: 5 },
+    { at: 1_765_000_000_031, host: 3, rule: 7 },
+  ]);
+  expect(readdirSync(state).filter((name) => name.startsWith(DENY_SPOOL_FILE))).toEqual([
+    path.basename(live),
+  ]);
+  expect(readFileSync(live, "utf8")).toBe("1765000000021 1 6\n");
+});
+
+test("Given a committed drain whose taken spool cannot be removed, When the drain ends, Then the file is left empty and a later run adds nothing from it", () => {
+  const state = tempDir("wk-events-stuck-");
+  const env = { WORKIT_STATE_DIR: state };
+  expect(recordRun(event(state), env)).toBe(true);
+  writeFileSync(path.join(state, DENY_SPOOL_FILE), "1765000000041 1 8\n");
+  const rm = fs.rmSync;
+  const stuck = spyOn(fs, "rmSync").mockImplementation((file, options) => {
+    if (String(file).includes(`${DENY_SPOOL_FILE}.`)) throw new Error("EBUSY: cannot remove");
+    rm(file, options);
+  });
+  try {
+    expect(recordRun(event(state), env)).toBe(true);
+  } finally {
+    stuck.mockRestore();
+  }
+  const left = readdirSync(state).filter((name) => name.startsWith(DENY_SPOOL_FILE));
+  expect(left).toHaveLength(1);
+  expect(readFileSync(path.join(state, left[0] ?? ""), "utf8")).toBe("");
+
+  expect(recordRun(event(state), env)).toBe(true);
+  expect(read(state, "SELECT at, host, rule FROM hook_denials")).toEqual([
+    { at: 1_765_000_000_041, host: 1, rule: 8 },
   ]);
 });
 
