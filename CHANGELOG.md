@@ -16,7 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `workit stats [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--json]` prints a window's baseline (default: the last 7 days), each metric with its n: hand-offs per week, hook denials per 1k tool calls, refusal rate by model, weighted and raw tokens per merged PR (from the Workit ledgers of the repos the sessions ran in, with coverage), check p50/p95, and what Workit recorded itself in workit.db; `--json` is one envelope under 2 KB. index.db now rereads every host store when its readers count differently, and a hook denial is no longer also counted as a refusal (#1047).
 - Workit now records its own events in a per-user `<state>/workit.db` (mode 0600): one row per CLI run (verb, envelope code, refusal reason, a hand-off flag for refusals only the user can clear, exit code, duration), verdict results, each check run's duration with CPU and max RSS (Linux), and hook denials from every host but Pi. Numbers and keyed hashes only: no argv, environment, error text, path or branch name is stored. Recording is best effort and never changes a run's output or exit code (#1047).
+
+## [2.30.0] - 2026-12-07
+
+### Added
+
 - `workit sessions list [--limit <n>] [--json]` lists the newest Claude Code, Codex and OpenCode sessions (20 by default) from a new per-user index, `<state>/index.db`: host, id, lead, updated, model, token kinds (and cost where OpenCode records it), tool calls, Workit calls, hook denials, refusal codes and hand-offs (Claude Code). Each run first syncs only what changed (Claude Code transcripts from a byte watermark per file; the Codex and OpenCode databases read-only, never written). The index keeps numbers plus the native id, cwd, branch and model, never a title, prompt or tool input; a new repo rule (`sqlite-text-column`) refuses any other TEXT column in a Workit SQLite migration. Cursor and Pi sessions are not read yet (#1047).
 
 ## [2.29.6] - 2026-12-02
@@ -2136,7 +2142,8 @@ acquire --actor <id>` binds a writer to a Codex session the hook matches,
 
 - Hardened workflow boundaries, repository mutations, changelog roots, branch contracts, handoff selection, runtime safety, and time-log validation.
 
-[Unreleased]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.29.6...HEAD
+[Unreleased]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.30.0...HEAD
+[2.30.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.29.7...workit-dev-v2.30.0
 [2.29.6]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.29.5...workit-dev-v2.29.6
 [2.29.4]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.29.3...workit-dev-v2.29.4
 [2.29.3]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.29.2...workit-dev-v2.29.3
