@@ -262,11 +262,16 @@ type ErrorSource = {
   on: (event: "error", listener: (error: NodeJS.ErrnoException) => void) => unknown;
 };
 
-const BROKEN_PIPE = new Set(["EPIPE", "ERR_STREAM_DESTROYED"]);
+/**
+ * A reader gone: EPIPE on a pipe; ECONNRESET when the stream is a socket (a
+ * Node or Bun parent's stdio pipe is a UNIX socket pair on Linux, and a
+ * reader that closes it mid-write resets it).
+ */
+const BROKEN_PIPE = new Set(["EPIPE", "ECONNRESET", "ERR_STREAM_DESTROYED"]);
 
 /**
  * A reader that goes away (`workit … | head -1`) ends the output, not the
- * verb: an EPIPE on stdout or stderr is dropped instead of crashing the
+ * verb: an EPIPE (or a socket's ECONNRESET) on stdout or stderr is dropped instead of crashing the
  * process or logging an uncaught failure, later writes go nowhere, and the
  * verb still finishes with its own exit code. Any other stream error throws
  * as it did without a listener.
