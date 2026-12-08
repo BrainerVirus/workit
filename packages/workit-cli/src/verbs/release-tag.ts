@@ -412,7 +412,7 @@ export async function releaseTag(argv: string[], io: Io, pushTag: TagPush): Prom
  * remote to the released vX.Y.Z, leased on its old value, verified and
  * recorded as one `release.float_major` row. Never a forge release.
  */
-async function floatMajor(io: Io, tag: string, dryRun: boolean): Promise<number> {
+function floatMajor(io: Io, tag: string, dryRun: boolean): number {
   // The grant first: nothing is fetched or read for a workspace that never allowed a release.
   const parsed = releaseTagVersion(io.cwd, tag);
   if (!parsed.ok) return forgeFail(io, parsed);

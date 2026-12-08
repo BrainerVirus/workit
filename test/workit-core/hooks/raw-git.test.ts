@@ -601,7 +601,9 @@ test("each host renders the deny on its own channel and the nudge without granti
  */
 const pushWorkspace = () => {
   const root = repo({ branch: "feature/x" });
-  git(root, "tag", "v1.0");
+  git(root, "tag", "v1.0.0");
+  git(root, "tag", "v1");
+  git(root, "tag", "v1.4");
   const origin = path.join(root, "origin.git");
   git(root, "init", "-q", "--bare", origin);
   git(root, "remote", "add", "origin", origin);
@@ -666,8 +668,14 @@ for (const host of ["claude_code", "codex", "cursor", "opencode", "pi"] as const
         expect(reason, command).toContain('allowed_pattern: branch "chore/x"');
         expect(reason, command).toContain('use "feature/x"');
       }
-      for (const command of ["git push origin v1.0", "git push origin refs/tags/v1.0"])
-        expect(denial(command), command).toContain("workit git push --release v1.0");
+      for (const command of ["git push origin v1.0.0", "git push origin refs/tags/v1.0.0"])
+        expect(denial(command), command).toContain("workit git push --release v1.0.0");
+      // A floating alias names the verb that moves it, never git push --release.
+      for (const command of ["git push origin v1", "git push origin refs/tags/v1.4"]) {
+        const reason = denial(command);
+        expect(reason, command).toContain("workit release tag v1.<minor>.<patch> --float-major");
+        expect(reason, command).not.toContain("git push --release");
+      }
       expect(denial("git push --tags")).toContain("workit git push --release v<version>");
       // --all and --branches expand to the local branches new on the remote.
       git(root, "branch", "chore/local");

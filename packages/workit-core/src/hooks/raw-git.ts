@@ -2477,7 +2477,14 @@ const tagRefusal = (action: PushAction, facts: RefFacts, dir: string): string | 
     ...unmade,
   ];
   if (!tags.length && !action.allTags) return null;
-  const shape = `${releaseTagPrefixOf(dir)}<version>`;
+  const prefix = releaseTagPrefixOf(dir);
+  // A floating alias (v1, v1.4) moves only with release tag --float-major (#1015).
+  const alias = tags
+    .map((tag) => tag.replace(/^refs\/tags\//u, ""))
+    .find((tag) => tag.startsWith(prefix) && /^\d+(\.\d+)?$/u.test(tag.slice(prefix.length)));
+  if (alias)
+    return `workit: raw ${quote("git push")} of alias tag ${alias} bypasses the release grant. Move it with ${quote(`workit release tag ${prefix}${alias.slice(prefix.length).split(".")[0]}.<minor>.<patch> --float-major`)} (no forge release).`;
+  const shape = `${prefix}<version>`;
   const shapes = [shape, ...packageTagShapes(packages ?? workspaceReleasePackages(dir).packages)];
   const named = tags.length ? tags.join(" --release ") : shape;
   const create = unmade.length
