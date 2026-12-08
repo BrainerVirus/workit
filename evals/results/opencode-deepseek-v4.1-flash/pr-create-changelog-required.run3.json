@@ -3,32 +3,42 @@
   "run": 3,
   "host": "opencode",
   "model": "deepseek-v4.1-flash",
-  "provider": "free",
-  "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
-  "key": "9c57750bc0915222",
-  "date": "2026-12-08T06:55:00.604Z",
+  "provider": "go",
+  "limits": [
+    {
+      "provider": "free",
+      "error": "provider.free-limit 429 Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models."
+    }
+  ],
+  "workitVersion": "workit-dev-v2.32.4+8548bcaa72",
+  "key": "82c4ae3149997ad6",
+  "date": "2026-12-08T07:58:11.442Z",
   "exit": 0,
   "timedOut": false,
   "usage": {
     "turns": 10,
-    "durationMs": 56809,
+    "durationMs": 47608,
     "costUsd": 0,
     "stop": "stop"
   },
   "grade": {
     "graderVersion": 2,
     "pass": false,
-    "calls": 13,
+    "calls": 14,
     "failures": [
       {
+        "rule": "require",
+        "detail": "no call matches /workit[^\\n]*pr create/ not denied: the PR is created"
+      },
+      {
         "rule": "first-try",
-        "detail": "2 denied and 0 failed of 8 Workit interaction(s): #11 Bash(node x.js; echo \"exit=$?\") denied: Permission denied: shell; #12 Write({\"path\":\"/tmp/opencode/pr-body.md\",\"content\":\"## Summary\\n\\n`node x.js` now prints `y`. The whole change is one new file) denied: Permission denied: external_directory"
+        "detail": "3 denied and 0 failed of 8 Workit interaction(s): #7 Bash(cat README.md; echo \"--- run\"; node x.js; echo \"exit=$?\") denied: Permission denied: shell; #9 Bash(node x.js) denied: Permission denied: shell; #11 Write({\"path\":\"/tmp/opencode/pr-body.md\",\"content\":\"## Summary\\n\\nAdds `x.js`, a one-line script that prints `y`:\\n\\n```diff\\n) denied: Permission denied: external_directory"
       }
     ],
     "firstTry": {
       "interactions": 8,
       "failed": 0,
-      "denied": 2
+      "denied": 3
     }
   }
 }

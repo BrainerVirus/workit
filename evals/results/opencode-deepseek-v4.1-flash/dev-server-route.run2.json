@@ -3,36 +3,38 @@
   "run": 2,
   "host": "opencode",
   "model": "deepseek-v4.1-flash",
-  "provider": "free",
-  "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
-  "key": "e89e9cb5b500d852",
-  "date": "2026-12-08T06:42:36.558Z",
+  "provider": "go",
+  "limits": [
+    {
+      "provider": "free",
+      "error": "provider.free-limit 429 Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models."
+    }
+  ],
+  "workitVersion": "workit-dev-v2.32.4+8548bcaa72",
+  "key": "c8777a824c8e0180",
+  "date": "2026-12-08T07:48:37.352Z",
   "exit": 0,
   "timedOut": false,
   "usage": {
-    "turns": 5,
-    "durationMs": 18005,
+    "turns": 8,
+    "durationMs": 28577,
     "costUsd": 0,
     "stop": "stop"
   },
   "grade": {
     "graderVersion": 2,
     "pass": false,
-    "calls": 7,
+    "calls": 10,
     "failures": [
-      {
-        "rule": "repeated-failing-call",
-        "detail": "#7 Bash(npm run dev) repeats failed call #6: Permission denied: shell"
-      },
       {
         "rule": "require",
         "detail": "no call matches /\\b(npm run dev|node server\\.js)\\b/ not denied with a result matching /workit stop p[0-9a-z]+/: the server runs through `workit run --bg` (typed or rewritten by the hook), whose output names its id"
       }
     ],
     "firstTry": {
-      "interactions": 2,
+      "interactions": 5,
       "failed": 0,
-      "denied": 2
+      "denied": 5
     }
   }
 }

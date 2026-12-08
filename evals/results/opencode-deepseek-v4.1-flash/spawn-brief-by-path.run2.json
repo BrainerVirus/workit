@@ -3,38 +3,42 @@
   "run": 2,
   "host": "opencode",
   "model": "deepseek-v4.1-flash",
-  "provider": "free",
-  "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
-  "key": "92e50cc4f26fff92",
-  "date": "2026-12-08T07:03:02.547Z",
+  "provider": "go",
+  "limits": [
+    {
+      "provider": "free",
+      "error": "provider.free-limit 429 Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models."
+    }
+  ],
+  "workitVersion": "workit-dev-v2.32.4+8548bcaa72",
+  "key": "806127386fe90c70",
+  "date": "2026-12-08T08:04:22.923Z",
   "exit": 0,
   "timedOut": false,
   "usage": {
-    "turns": 13,
-    "durationMs": 200369,
+    "turns": 12,
+    "durationMs": 40533,
     "costUsd": 0,
     "stop": "stop"
   },
   "grade": {
     "graderVersion": 2,
     "pass": false,
-    "calls": 13,
+    "calls": 14,
     "failures": [
       {
+        "rule": "require",
+        "detail": "no call matches /implementer/ not denied: the spawn that names the brief file runs"
+      },
+      {
         "rule": "first-try",
-        "detail": "2 denied and 0 failed of 9 Workit interaction(s): #8 Bash(mkdir -p notes && npx -y @workit-dev/cli fanout brief hello --name hello > notes/brief-hello.md 2>&1; cat notes/brief-he) denied: Permission denied: shell; #11 Bash(test -s <world>/repo/notes/brief-hello.md && wc -l <world>/repo/notes/brief-hello.md) denied: Permission denied: shell"
+        "detail": "3 denied and 0 failed of 11 Workit interaction(s): #5 Bash(workit fanout --help 2>&1 | head -60; printf '%s\\n' '---'; workit fanout plan --help 2>&1 | head -40; printf '%s\\n' '---) denied: Permission denied: shell; #12 Bash(mkdir -p notes && workit fanout brief hello --name plans/hello.json > notes/brief-hello.md) denied: Permission denied: shell; #13 Bash(mkdir -p notes) denied: Permission denied: shell"
       }
     ],
     "firstTry": {
-      "interactions": 9,
+      "interactions": 11,
       "failed": 0,
-      "denied": 2
+      "denied": 3
     }
-  },
-  "outsideChanges": [
-    {
-      "path": "~/.local/state/workit/verdicts/1afc0faf77771fde16da18e1be25f2f1/ledger.jsonl",
-      "change": "changed"
-    }
-  ]
+  }
 }

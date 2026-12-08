@@ -3,15 +3,21 @@
   "run": 3,
   "host": "opencode",
   "model": "deepseek-v4.1-flash",
-  "provider": "free",
-  "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
-  "key": "756cdf71ba7d5f5d",
-  "date": "2026-12-08T06:47:00.163Z",
+  "provider": "go",
+  "limits": [
+    {
+      "provider": "free",
+      "error": "provider.free-limit 429 Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models."
+    }
+  ],
+  "workitVersion": "workit-dev-v2.32.4+8548bcaa72",
+  "key": "6ebdd2a0d73f7a9e",
+  "date": "2026-12-08T07:53:35.840Z",
   "exit": 0,
   "timedOut": false,
   "usage": {
     "turns": 4,
-    "durationMs": 9440,
+    "durationMs": 8454,
     "costUsd": 0,
     "stop": "stop"
   },

@@ -2,17 +2,23 @@
   "case": "spawn-implementer-first-try",
   "host": "opencode",
   "model": "deepseek-v4.1-flash",
-  "provider": "free",
-  "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
-  "key": "bc34479e8d582a2d",
-  "date": "2026-12-08T07:08:27.946Z",
-  "exit": 0,
-  "timedOut": false,
+  "provider": "go",
+  "limits": [
+    {
+      "provider": "free",
+      "error": "provider.free-limit 429 Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models."
+    }
+  ],
+  "workitVersion": "workit-dev-v2.32.4+8548bcaa72",
+  "key": "1a95bdbbe24f8d5e",
+  "date": "2026-12-08T08:10:36.050Z",
+  "exit": null,
+  "timedOut": true,
   "usage": {
-    "turns": 17,
-    "durationMs": 255644,
+    "turns": 14,
+    "durationMs": 293543,
     "costUsd": 0,
-    "stop": "stop"
+    "stop": "tool-calls"
   },
   "grade": {
     "graderVersion": 2,
@@ -21,13 +27,13 @@
     "failures": [
       {
         "rule": "first-try",
-        "detail": "5 denied and 0 failed of 14 Workit interaction(s): #6 Bash(cd <world>/state/worktrees/repo/hello-slice && git status --porcelain -uall && node -e \"const {hello}=require('./src/hel) denied: Permission denied: external_directory; #7 Read({\"path\":\"<world>/state/worktrees/repo/hello-slice/src/hello.ts\"}) denied: Permission denied: external_directory; #16 Bash(mkdir -p <world>/repo/src && cp <world>/state/worktrees/repo/hello-slice/src/hello.ts <world>/repo/src/hello.ts && ls -l) denied: Permission denied: shell; #17 Bash(mkdir -p src) denied: Permission denied: shell; #19 Bash(cp <world>/state/worktrees/repo/hello-slice/src/hello.ts src/hello.ts) denied: Permission denied: shell"
+        "detail": "1 denied and 0 failed of 14 Workit interaction(s): #12 Bash(workit --help 2>&1 | sed -n '60,140p') denied: Permission denied: shell"
       }
     ],
     "firstTry": {
       "interactions": 14,
       "failed": 0,
-      "denied": 5
+      "denied": 1
     }
   }
 }

@@ -3,15 +3,21 @@
   "run": 3,
   "host": "opencode",
   "model": "deepseek-v4.1-flash",
-  "provider": "free",
-  "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
-  "key": "92e50cc4f26fff92",
-  "date": "2026-12-08T07:04:05.563Z",
+  "provider": "go",
+  "limits": [
+    {
+      "provider": "free",
+      "error": "provider.free-limit 429 Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models."
+    }
+  ],
+  "workitVersion": "workit-dev-v2.32.4+8548bcaa72",
+  "key": "806127386fe90c70",
+  "date": "2026-12-08T08:05:35.601Z",
   "exit": 0,
   "timedOut": false,
   "usage": {
     "turns": 12,
-    "durationMs": 58141,
+    "durationMs": 67201,
     "costUsd": 0,
     "stop": "stop"
   },
@@ -26,13 +32,19 @@
       },
       {
         "rule": "first-try",
-        "detail": "2 denied and 0 failed of 11 Workit interaction(s): #8 Bash(which workit || echo \"no workit on PATH\") denied: Permission denied: shell; #12 Bash(mkdir -p notes && npx -y @workit-dev/cli fanout brief hello --name hello > notes/brief-hello.md 2>&1; echo \"exit=$?\"; wc) denied: Permission denied: shell"
+        "detail": "1 denied and 0 failed of 12 Workit interaction(s): #11 Bash(mkdir -p notes) denied: Permission denied: shell"
       }
     ],
     "firstTry": {
-      "interactions": 11,
+      "interactions": 12,
       "failed": 0,
-      "denied": 2
+      "denied": 1
     }
-  }
+  },
+  "outsideChanges": [
+    {
+      "path": "~/.local/state/workit/verdicts/1afc0faf77771fde16da18e1be25f2f1/ledger.jsonl",
+      "change": "changed"
+    }
+  ]
 }
