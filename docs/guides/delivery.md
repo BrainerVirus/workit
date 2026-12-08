@@ -1034,6 +1034,12 @@ engine matches evidence as follows:
 | `dismissed` | any kind with result `passed` or `failed`, on the finding's candidate (or none for both), sharing a ref with the finding or making the same claim   |
 | `deferred`  | an approved `limitation` decision that covers the finding's scope and names an `acceptanceAllowed` requirement                                      |
 
+A `fixed` finding stays fixed when the branch moves on. It re-opens only on
+failed evidence that shares a ref with it. To close the task, any check or
+review that passes on the current tree and was recorded after the finding is
+enough, so re-running the check re-verifies every fix without resolving each
+one again ([review](review.md)).
+
 When a resolve is refused, the error states the rule and lists the evidence
 ids in the task that fit it. If none fit, it gives the
 `workit evidence record` command to run. The CLI and every tool host return

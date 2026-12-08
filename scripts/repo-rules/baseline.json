@@ -186,7 +186,6 @@
     "test/workit-cli/fanout-verbs.test.ts": 1,
     "test/workit-cli/fanout-worktree-spawn.test.ts": 1,
     "test/workit-cli/feedback/feedback-verb.test.ts": 1,
-    "test/workit-cli/finding-resolve.test.ts": 3,
     "test/workit-cli/first-call-cwd.test.ts": 1,
     "test/workit-cli/first-call-errors.test.ts": 2,
     "test/workit-cli/foreign-host-var.test.ts": 1,
