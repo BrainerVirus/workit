@@ -159,9 +159,10 @@ for a downgrade:
 
 ## Hooks
 
-No hook loads the store in part 1: per-turn hooks must stay fast. The
-procs-route slice (wave 9, decider ruling 7) adds `<state>/threads.db*` to the
-write gate's guard on `<state>/issued*`, so an agent may not write the files. `test/workit-core/threads-store.test.ts` bundles every hook entry
+No hook loads the store in part 1: per-turn hooks must stay fast. The write
+gate's ledger guard denies an agent's edit or shell write to
+`<state>/threads.db*` (with `-wal` and `-shm`), as for `workit.db*` (#1061;
+`test/workit-core/index-db/store-guard.test.ts`); reads pass. `test/workit-core/threads-store.test.ts` bundles every hook entry
 and fails if one reaches the store or a SQLite module. A later part that wants
 a hook to read the store measures the hook's start-up cost first (#329 target:
 under 10 ms for open plus one SELECT).

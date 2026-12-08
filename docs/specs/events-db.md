@@ -64,8 +64,13 @@ returns, its output written, the CLI entry (`import.meta.main` in
 flushes the streams and exits: one
 transaction writes the run row, a verdict row for a recorded `ledger verdict`,
 a check row per check child the run started, and the hook denials the spool
-holds. Shell completion (`__complete`) records nothing; a verb called in
-process (tests, `main()` from another module) records nothing.
+holds. A verb that calls `process.exit` inside `main()` (a signal handler, an
+uncaught exception) never returns to it: a `process.on("exit")` handler then
+makes the same write synchronously, with the exit code, so the run still
+gets its one row. The entry starts loading the store module before `main()`
+for that; an exit before it loads writes nothing. Shell completion
+(`__complete`) records nothing; a verb called in process (tests, `main()` from
+another module) records nothing.
 
 Best effort: the writer waits at most 50 ms for another writer's lock, and
 any failure (busy, unsafe file, newer schema, read-only state dir) is
@@ -100,22 +105,31 @@ appends one line `<epoch ms> <host id> <rule id>` to
 rule id comes from the deny reason's first words matched against
 `DENY_RULES`; an unmatched reason is 0.
 
-The run write moves the spool aside (a rename, so a hook appending meanwhile
-starts a new file), inserts its well-formed lines into `hook_denials`, and
-deletes it; a write that fails appends the lines back for the next run.
+The run write moves the spool aside to `hook-denials.spool.<pid>.<n>` (a
+rename, so a hook appending meanwhile starts a new file), inserts its
+well-formed lines into `hook_denials`, and deletes it; a write that fails
+appends the lines back for the next run. A taken spool whose `<pid>` no longer
+runs (`process.kill(pid, 0)` fails with ESRCH: the run was killed between the
+rename and the commit) is claimed by the next run the same way, renamed to
+that run's own pid first so two runs never both read it, and drained in the
+same transaction. A drained file that cannot be removed is truncated, so no
+later sweep counts its lines again.
 `test/workit-core/threads-store.test.ts` bundles every hook entry and fails
 if one reaches `store/threads/`, `store/events/` or a SQLite module.
 
 OpenCode denies from its plugin, not through `dispatchHook`, and spools each
 deny there itself: shell and write permissions
 (`packages/workit-opencode/src/v2/permissions.ts`) and refused subagent
-launches (`v2/lifecycle.ts`). Host limit: Pi
+launches (`v2/lifecycle.ts`; only a deliberate refusal, a `LaunchRefused`
+throw, is spooled: an unexpected exception still fails the launch but is not
+counted). Host limit: Pi
 denies from its extension and is not spooled
 ([host parity](../agents/hosts.md#host-parity)).
 
 Only Workit writes these files: the write gate's ledger guard denies an
 agent's edit or shell write to `<state>/workit.db*` and
-`<state>/hook-denials.spool*`.
+`<state>/hook-denials.spool*` (and to the other per-user stores,
+`<state>/threads.db*` and `<state>/index.db*`).
 
 ## Not in this slice
 
