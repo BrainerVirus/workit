@@ -34,6 +34,24 @@ by the forge where it can be, and by the CLI's own refusal where it cannot:
   few concrete mistakes listed below; it never denies a command because it
   cannot read it.
 
+### Refusals at the point of effect
+
+Each delivery effect is refused in the CLI verb that performs it, so the
+refusal is the same on every host (step 2, #1049):
+
+| Effect | Refused when | Where | Pinned by |
+|---|---|---|---|
+| Open a PR | the base is not the branch's recorded stack parent, or not the git-flow target | `pr create` (`packages/workit-cli/src/verbs/pr.ts`, `stackParentsOf` in `stack.ts`) | `test/workit-cli/pr-create-stack.test.ts`, `pr-gitflow.test.ts` |
+| Push | the target is a protected branch that already exists on the remote (only its first push, of the root, is allowed) | `pushPreflight` (`packages/workit-core/src/git/ops.ts`) | `test/workit-cli/git-first-push.test.ts`, `verify-delivery-protected.test.ts` |
+| Merge | the PR's lane needs a verdict and none is accepted at the PR head SHA, or CI is not green | `mergePullRequest`, `prLaneGate` (`packages/workit-core/src/forge/pr-ops.ts`) | `test/workit-cli/pr-merge-lanes.test.ts`, `test/workit-core/forge/merge-gate.test.ts` |
+| Release | the release grant is missing, the notes are not approved, or the verdict is missing | `releaseTag` (`verbs/release-tag.ts`), `releasePushPreflight` (`git/ops.ts`) | `test/workit-cli/release-push.test.ts`, `release-tag-notes.test.ts` |
+
+No git pre-push hook backs these (decision mxebebd3): the raw-push deny is
+native on all five hosts, branch protection and the weekly audit catch the
+rest, and a pre-push hook is skipped by `--no-verify` and would write into
+user repositories. It is reconsidered if `workit stats` or the audit shows a
+raw push to a protected branch or of a release tag that landed.
+
 ### Gaps with no forge gate
 
 There the CLI refusal is the gate, and a raw command that skips the CLI skips

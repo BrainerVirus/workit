@@ -82,11 +82,14 @@ The world gets its own `XDG_CONFIG_HOME/opencode/opencode.json`. It holds the
 `file://` plugin pin, `agents.build.steps` from `maxTurns`, and `permissions`
 (deny everything, then allow the Workit tools and the case's tools, mapped from
 the Claude names: `Bash(x *)` becomes `shell` on `x *`, `Agent` becomes
-`subagent`). Your OpenCode login stays (OpenCode's data dir). Your config,
+`subagent`). The world has its own `XDG_DATA_HOME`: its `opencode.db` holds
+only the credential, kv and migration rows, read (read-only) from yours
+(`scripts/eval/isolation.ts` `seedOpencodeDb`), so the run signs in and writes
+nothing to your OpenCode data. Your config,
 plugins, MCP servers, Claude Code skills and `OPENCODE_*` variables do not.
 `PWD` is the world repo, and `WORKIT_INSTALL_ROOT` points inside the world, so
 `workit` is this checkout's CLI and not an installed one. Sessions are created
-archived in your OpenCode database. `permissionMode` does not apply.
+archived in the world's database. `permissionMode` does not apply.
 
 The model gets the same closed `<workit-contract>` block on both hosts
 (maintainer decision on #793), so a case such as `session-context` asks the
