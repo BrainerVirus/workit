@@ -284,7 +284,7 @@ test("Given local main strictly behind origin/main, When finish runs, Then it fa
   const upstream = repo.pushFromElsewhere("main");
   const finished = await run(["release", "finish", "--json"], repo.cwd);
   expect(finished.code, finished.stdout + finished.stderr).toBe(0);
-  expect(finished.stdout).toContain("fast-forwarded local main");
+  expect(finished.stdout).toContain("fast-forward main");
   expect(repo.git("merge-base", "--is-ancestor", upstream, "main")).toBe("");
 });
 
@@ -298,6 +298,30 @@ test("Given local main strictly behind origin/main, When finish --dry-run runs, 
   const dry = await run(["release", "finish", "--dry-run", "--json"], repo.cwd);
   expect(dry.code, dry.stdout + dry.stderr).toBe(0);
   expect(repo.git("rev-parse", "main")).toBe(before);
+});
+
+test("Given local main strictly behind origin/main and no release grant, When finish runs, Then it is refused and main has not moved", async () => {
+  const repo = flowRepo();
+  await run(["release", "start", "1.0.0"], repo.cwd);
+  bump(repo, "1.0.0");
+  repo.pushFromElsewhere("main");
+  const before = repo.git("rev-parse", "main");
+  const refused = await run(["release", "finish", "--json"], repo.cwd);
+  expect(refused.code).toBe(3);
+  expect(refused.json().unblock).toContain("release=true");
+  expect(repo.git("rev-parse", "main")).toBe(before);
+});
+
+test("Given main checked out and strictly behind origin/main, When finish runs, Then it fast-forwards the checked-out main", async () => {
+  const repo = flowRepo();
+  workspace(repo, GRANTED);
+  await run(["release", "start", "1.0.0"], repo.cwd);
+  bump(repo, "1.0.0");
+  const upstream = repo.pushFromElsewhere("main");
+  repo.git("switch", "-q", "main");
+  const finished = await run(["release", "finish", "1.0.0", "--json"], repo.cwd);
+  expect(finished.code, finished.stdout + finished.stderr).toBe(0);
+  expect(repo.git("merge-base", "--is-ancestor", upstream, "main")).toBe("");
 });
 
 test("Given local main diverged from origin/main, When finish runs, Then it is refused before any merge", async () => {

@@ -62,3 +62,16 @@ test("Given --normalize-only, When it runs, Then duplicate headings fold into th
   expect(text.indexOf("- second fix")).toBeLessThan(text.indexOf("### Added"));
   expect(result.note).toBeUndefined();
 });
+
+test("Given duplicate headings under a released version, When apply adds an entry, Then the released section is untouched", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "wk-changelog-dups-"));
+  dirs.push(dir);
+  const released = `## [1.0.0] - 2026-01-01\n\n### Fixed\n\n- old one\n\n### Fixed\n\n- old two\n`;
+  writeFileSync(path.join(dir, "CHANGELOG.md"), `# Changelog\n\n## [Unreleased]\n\n${released}`);
+  const result = changelogApply({ workspace_root: dir, entries: { Fixed: ["new fix"] } });
+  expect(result.error).toBeUndefined();
+  const text = readFileSync(path.join(dir, "CHANGELOG.md"), "utf8");
+  expect(text.endsWith(released)).toBe(true);
+  expect(text).toContain("### Fixed\n\n- new fix\n");
+  expect(result.note).toBeUndefined();
+});
