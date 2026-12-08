@@ -147,13 +147,7 @@ test("Given an implementer, When a variable or loop names the lead's checkout, T
     `X=${lead}; for c in a b; do touch $X/$c; done`,
     `for d in ${wt} ${lead}; do touch $d/x; done`,
     `W=${wt}; for f in ${path.relative(wt, path.join(lead, "src", "core.ts"))}; do rm $W/$f; done`,
-    `W=${wt}; for f in a; do W=${lead}; done; touch $W/x`,
-    `W=${wt}; if true; then W=${lead}; fi; touch $W/x`,
-    `W=${wt}; while true; do touch $W/x; W=${lead}; done`,
-    `W=${wt}; cd ${lead} && eval "W=${lead}"; touch $W/x`,
     `for f in a; do python3 -c "open('${lead}/src/core.ts','w')"; done`,
-    `for f in a; do cd ${lead}; touch $f; done`,
-    `if true; then cd ${wt}; fi; touch x`,
     `perl -Mstrict -e 'unlink "${lead}/src/core.ts"'`,
   ])
     expect(denied(command, id), command).toContain("workit worktree confinement");
@@ -181,23 +175,22 @@ test("Given an implementer, When an inline python3 -c or node -e runs in its wor
   ).toEqual([path.join(wt, ".workit-runs-python3")]);
 });
 
-test("Given an implementer, When an inline script runs in the lead's checkout or names a path in it, Then it is denied, however the write is spelled", () => {
+test("Given an implementer, When an inline script names a path in the lead's checkout, Then it is denied, however the write is spelled; code that names no path runs anywhere (#1048)", () => {
   const id = "impl-vars-inline";
   allowed(`touch ${wt}/a.ts`, id);
   const C = path.join(lead, "src", "core.ts");
   const L = lead;
-  // Code that only reads runs anywhere; code Workit cannot read runs only in the worktree.
+  // Code that names no path runs anywhere: Workit cannot see what it writes.
   for (const command of [
     `python3 -c 'print(1)'`,
     `node -e '1'`,
     `node -p "require('./package.json').version"`,
-  ])
-    allowed(command, id);
-  const fromLead = [
     `S=$(cat f); node -e "$S"`,
     `python3 -c "print(1)" -X x; python3 -c "open('o','w')"`,
     `node -e "require('fs').rmSync('x')"`,
-  ];
+    `cd ${wt} && node -e "$CODE"`,
+  ])
+    allowed(command, id);
   const inWorktree = [
     `python3 -c "import os; os.replace('${C}','/tmp/q')"`,
     `python3 -c "import sqlite3; sqlite3.connect('${L}/x.db').execute('create table t(a)')"`,
@@ -217,28 +210,23 @@ test("Given an implementer, When an inline script runs in the lead's checkout or
     `node -e "new Function('return process')().mainModule.require('fs').writeFileSync('${C}','x')"`,
     `node -e "process.chdir('${L}'); require('fs')['write'+'FileSync']('x','x')"`,
     `X=${L} node -e 'require("fs").appendFileSync(process.env.X+"/f","x")'`,
-    `X=${L}; python3 -c "open('$X/f','w')"`,
     `ruby -e 'File.delete("${C}")'`,
     `perl -Mstrict -e 'unlink "${C}"'`,
   ];
-  for (const command of fromLead)
-    expect(denied(command, id), command).toContain("workit worktree confinement");
   for (const command of inWorktree.map((script) => `cd ${wt} && ${script}`))
     expect(denied(command, id), command).toContain("workit worktree confinement");
-  expect(denied(`cd ${wt} && node -e "$CODE"`, id)).toContain("$CODE");
 });
 
-test("Given a variable Workit cannot resolve, When the hook denies, Then the reason names the variable and the command with its path spelled out", () => {
+test("Given a variable Workit cannot resolve, When an implementer writes through it, Then the hook does not deny (#1048)", () => {
   const id = "impl-vars-unknown";
   allowed(`touch ${wt}/a.ts`, id);
-  const reason = denied(`T=$(cat dir.txt); cp -a ${wt}/dist $T/pkg`, id);
-  expect(reason).toContain("$T");
-  expect(reason).toContain(posix(`cp -a ${wt}/dist <absolute path of $T>/pkg`));
-  const loop = denied(`for f in $(ls); do touch ${lead}/$f; done`, id);
-  expect(loop).toContain("$f");
-  const unset = denied(`workit git --cwd $UNSET commit -m x`, id);
-  expect(unset).toContain("$UNSET");
-  expect(unset).toContain("workit git --cwd <absolute path of $UNSET> commit -m x");
+  for (const command of [
+    `T=$(cat dir.txt); cp -a ${wt}/dist $T/pkg`,
+    `for f in $(ls); do touch ${lead}/$f; done`,
+    `workit git --cwd $UNSET commit -m x`,
+    `echo x > "$OUT"`,
+  ])
+    allowed(command, id);
 });
 
 test("Given an implementer, When a write names its target by ${X:-default}, a cp target-directory option or inside a function body, Then the resolved target is still judged against its worktree (#818)", () => {

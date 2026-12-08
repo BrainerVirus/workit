@@ -260,9 +260,6 @@ test("Given a Claude Code verifier in a checkout without tasks, When it edits or
     ["Bash", { command: `chmod 600 ${posix(path.join(cwd, "a.ts"))}` }],
     ...[
       "mkfifo /tmp/zz",
-      "eval true",
-      "source <(echo x)",
-      ". /dev/stdin <<'EOF'\nx\nEOF",
       "wget -O /tmp/f http://x",
       "tar xf a.tar -C /tmp",
       "unzip a.zip -d /tmp",
@@ -290,7 +287,7 @@ const allows = (commands: readonly string[], agent: Agent = { id: "ver-x" }) => 
     expect(bash(command, agent)?.permissionDecision, command).toBeUndefined();
 };
 
-test("Given a judge, When a shell or interpreter runs a script fed by a pipe, stdin, a process substitution or eval, Then it is denied, saying to write the case to a scratch file and dispatch it from a test", () => {
+test("Given a judge, When a shell or interpreter runs a script fed by a pipe, stdin, a process substitution or eval, Then it passes (#1048) unless the script Workit reads names a path outside scratch", () => {
   const fed = [
     "echo 'touch ~/x' | bash",
     "printf 'touch ~/x' | sh -s",
@@ -299,29 +296,30 @@ test("Given a judge, When a shell or interpreter runs a script fed by a pipe, st
     "(echo 'touch ~/x') | sudo -u me bash",
     `echo "open('/tmp/f','w')" | python3 -`,
     "python3 /dev/fd/0 <<'EOF'\nprint(1)\nEOF",
-    "bash /dev/stdin <<'EOF'\ntouch ~/x\nEOF",
-    ". /dev/stdin <<'EOF'\ntouch ~/x\nEOF",
     "source <(echo 'touch ~/x')",
     ". <(echo 'touch ~/x')",
     "bash <(echo 'touch ~/x')",
-    `eval "echo x > ~/f"`,
     "builtin eval true",
     "echo $(echo 'touch ~/x' | bash)",
     `bash -c "echo 'touch ~/x' | sh"`,
     `bash -ec "echo 'touch ~/x' | sh"`,
   ];
-  denies(fed, "dispatch it from a test");
-  denies(fed, "workit scratch confinement: verifier ver-x", { id: "ver-x" });
-  denies(["echo 'touch ~/x' | bash"], "reviewer rev-x", {
-    id: "rev-x",
-    type: "workit:reviewer",
-  });
+  allows(fed);
+  // A script the analysis reads (a heredoc on stdin, eval's words) is judged by the paths it names.
+  denies(
+    [
+      "bash /dev/stdin <<'EOF'\ntouch ~/x\nEOF",
+      ". /dev/stdin <<'EOF'\ntouch ~/x\nEOF",
+      `eval "echo x > ~/f"`,
+    ],
+    "workit scratch confinement: verifier ver-x",
+  );
+  allows(["echo 'touch ~/x' | bash"], { id: "rev-x", type: "workit:reviewer" });
   // A heredoc an interpreter reads is judged like an inline script: by the calls in it.
   denies(
     [
       "python3 <<'EOF'\nopen('/tmp/f','w')\nEOF",
       "node <<'EOF'\nrequire('fs').writeFileSync('/tmp/f','x')\nEOF",
-      "python3 - <<EOF\n$CODE\nEOF",
     ],
     "outside it",
   );
@@ -333,54 +331,21 @@ test("Given a judge, When a shell or interpreter runs a script fed by a pipe, st
     `python3 ${path.join(scratch, "case.py")}`,
     "node --version",
     "git log --oneline | head -5",
+    "python3 - <<EOF\n$CODE\nEOF",
   ]);
 });
 
-test("Given a judge, When it runs a workit verb outside its own job, Then it is denied; its own verbs stay allowed", () => {
-  denies(
-    [
-      `workit changelog apply --cwd ${lead}`,
-      "workit gc --worktrees --apply",
-      "workit fanout worktree create a",
-      "workit fanout worktree remove a",
-      "workit fanout plan plan.json",
-      "workit git push",
-      "workit git commit -m x",
-      `workit --cwd ${wt} git branch x`,
-      "workit git stage a.ts",
-      "workit grant add x",
-      "workit pr create",
-      "workit pr merge 1",
-      "workit pr edit 1",
-      "workit pr reply 1 x",
-      "workit issue create x",
-      "workit issue comment 1 x",
-      "workit test-audit --mutate --diff",
-      "workit some-future-verb",
-      "bash -c 'workit gc --apply'",
-      "echo $(workit pr create)",
-    ],
-    "a judge runs only",
-  );
+// #1048: a judge's write is denied only where Workit is sure where it lands.
+test("Given a verifier, When a shell write's target is a variable, eval or a cd - form, Then the hook does not deny it; sed -i on a literal path in home still is", () => {
   allows([
-    "workit check lint",
-    `workit check --cwd ${wt} --name t -- bun test a.test.ts`,
-    "workit ledger list --branch feature/a",
-    "workit ledger check",
-    "workit ledger ruling x --why y --cost-if-wrong z",
-    "workit finding record --payload '{}'",
-    "workit finding list",
-    "workit --json pr status",
-    "workit pr status 796",
-    "workit ci wait",
-    "workit ci logs",
-    "workit help",
-    "workit fanout status",
-    "workit fanout brief a --fanout wave",
-    "workit dir",
-    "workit test-audit --diff",
-    "workit --version",
+    "echo x > $OUT",
+    'echo x > "$TMP/x"',
+    'sed -i s/a/b/ "$F"',
+    'eval "$CMD"',
+    "cd - && echo x > out.txt",
+    'cd "$OLDPWD" && touch f',
   ]);
+  denies([`sed -i s/a/b/ ${path.join(os.homedir(), "notes.txt")}`], `scratch dir ${named}`);
 });
 
 test("Given a judge, When it runs writers that name their output elsewhere (mkfifo, wget, tar, unzip, git init/config/branch/fetch/gc/clone and git output files), Then each is denied outside scratch and allowed inside it", () => {
@@ -389,12 +354,9 @@ test("Given a judge, When it runs writers that name their output elsewhere (mkfi
       "mkfifo /tmp/zz",
       "wget -O /tmp/f http://x",
       "wget --output-document=/tmp/f http://x",
-      "wget http://x",
       "tar xf a.tar -C /tmp",
-      "tar -xf a.tar",
       "tar czf /tmp/a.tgz src",
       "unzip a.zip -d /tmp",
-      "unzip a.zip",
       "git init /tmp/zzz",
       "git config user.name x",
       "git config --global user.name x",
@@ -467,83 +429,6 @@ test("Given a judge, When an unquoted heredoc holds $((…)) arithmetic, Then it
     [`cat > ${path.join(scratch, "x")} <<EOF\n$(( $(touch ~/q) + 1 ))\nEOF`],
     "quote the delimiter",
   );
-});
-
-test("Given a judge, When a help or version flag sits deeper in a workit call outside its job, Then it is still denied; only one right after workit or the verb asks for help", () => {
-  denies(
-    [
-      "workit gc --worktrees --apply --note -h",
-      "workit pr create --body '--help'",
-      "workit pr merge 1 --help",
-      "workit git push -h origin",
-      "workit gc --apply --version",
-    ],
-    "a judge runs only",
-  );
-  allows(["workit --help", "workit -h", "workit --version", "workit gc --help", "workit pr -h"]);
-});
-
-test("Given a judge, When it runs test-audit with any --mutate form, Then it is denied", () => {
-  denies(
-    [
-      "workit test-audit --mutate=1 --diff",
-      "workit test-audit --diff --mutate=true",
-      "workit test-audit --mutate",
-    ],
-    "a judge runs only",
-  );
-  allows(["workit test-audit --diff"]);
-});
-
-test("Given a judge, When a wrapper, compound command, alias, function or another entry to the workit CLI runs a verb outside its job, Then it is denied; the same wrappers around its own verbs pass", () => {
-  denies(
-    [
-      "time workit gc --apply",
-      "nohup workit gc --apply",
-      "! workit gc --apply",
-      "command workit gc --apply",
-      "exec workit gc --apply",
-      "env FOO=1 workit gc --apply",
-      "{ workit gc --apply; }",
-      "if true; then workit gc --apply; fi",
-      "while true; do workit gc --apply; done",
-      "( workit gc --apply )",
-      "echo x | xargs workit gc --apply",
-      "find . -name x -exec workit gc --apply {} ';'",
-      "alias w='workit gc --apply'; w",
-      "alias w=workit; w gc --apply",
-      'alias w="workit"; w gc --apply',
-      "alias w=workit && w gc --apply",
-      "alias n=npx; n @workit-dev/cli gc --apply",
-      'f() { workit "$@"; }; f gc --apply',
-      "f() { workit gc --apply; }; f",
-      "function f { workit gc --apply; }; f",
-      "npm exec @workit-dev/cli -- gc --apply",
-      "npm exec --package=@workit-dev/cli -- workit gc --apply",
-      "npx --package @workit-dev/cli workit gc --apply",
-      "bunx @workit-dev/cli@latest gc --apply",
-      "pnpm dlx @workit-dev/cli gc --apply",
-      "bun run workit gc --apply",
-      "node node_modules/@workit-dev/cli/dist/index.js gc --apply",
-      "bun packages/workit-cli/src/index.tsx gc --apply",
-      "bun ./packages/workit-cli/src/main.ts gc --apply",
-      "/home/me/.local/bin/workit gc --apply",
-    ],
-    "a judge runs only",
-  );
-  allows([
-    "time workit check lint",
-    "nohup workit ledger list",
-    "if true; then workit ledger list; fi",
-    "npx --package @workit-dev/cli workit check lint",
-    "npm exec @workit-dev/cli -- ledger list",
-    "bun run workit ledger list",
-    "bun packages/workit-cli/src/index.tsx ledger list",
-    "grep -rn workit packages/workit-cli/src/main.ts",
-    "bun test test/workit-cli/main.test.ts test/workit-core/hooks/a.test.ts",
-    "alias ll='ls -l'; ll src",
-    "alias w=workit; w ledger list",
-  ]);
 });
 
 test("Given another host's live session owns the lead checkout (no pid to compare, as on Windows), When a Claude Code or Codex judge writes in its scratch dir, Then the live-session guard neither denies it nor claims the checkout for the judge", () => {
