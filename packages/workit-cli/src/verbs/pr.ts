@@ -340,7 +340,7 @@ const SQUASH_SUFFIX_RESERVE = " (#9999)".length;
  * repo's level-2 header-max-length (#939): the refusal with a shortened
  * `pr edit` retry, or null. Undefined when the repo sets no such limit.
  */
-function squashHeaderCheck(cwd: string): MergeInput["squashHeader"] {
+export function squashHeaderCheck(cwd: string): MergeInput["squashHeader"] {
   const { rules } = titleRules(cwd);
   const max = rules?.maxHeader;
   if (!rules || !max || max.level < 2) return undefined;

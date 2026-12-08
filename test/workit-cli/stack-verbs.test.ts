@@ -2015,3 +2015,45 @@ test("stack sync (#752): a child branch without any PR is restacked onto main an
   expect(sync.stdout).toContain("feature/b on main: restacked");
   expect(sync.stdout).toContain("no PR to retarget");
 });
+
+test("stack land (#939): given header-max-length 100 and PR 13's 96-char title, then the pre-flight refuses the 102-char squash header with a pr edit retry and nothing merges", async () => {
+  const forge = setup("github", undefined, STACK3);
+  await run(["stack", "plan", ...STACK3, "--json"], forge.cwd);
+  for (const branch of STACK3) expect((await verdict(forge, branch)).code).toBe(0);
+  writeFileSync(
+    path.join(forge.cwd, ".commitlintrc.json"),
+    JSON.stringify({ rules: { "header-max-length": [2, "always", 100] } }),
+  );
+  const long = `feat(x): ${"word ".repeat(16)}abcdefg`;
+  expect(long).toHaveLength(96);
+  const inner = forge.runner;
+  forge.runner = (bin, args, options) => {
+    const result = inner(bin, args, options);
+    const pull = args.map((arg) => /^repos\/o\/r\/pulls\/(\d+)$/u.exec(arg)).find(Boolean);
+    if (!pull) return result;
+    try {
+      const doc = JSON.parse(result.stdout) as Record<string, unknown>;
+      return {
+        ...result,
+        stdout: JSON.stringify({ ...doc, title: pull[1] === "13" ? long : "feat: fits" }),
+      };
+    } catch {
+      return result;
+    }
+  };
+  Object.assign(forgeDeps, { runner: forge.runner });
+  const result = await run(["stack", "land", "--json"], forge.cwd);
+  expect(result.code, result.stderr + result.stdout).toBe(0);
+  const data = result.json().data;
+  expect(data.landed).toEqual([]);
+  expect(data.preflight.map(PreflightRow)).toEqual([
+    [11, "ok"],
+    [12, "ok"],
+    [13, "merge_refused"],
+  ]);
+  expect(data.preflight[2].refused.detail).toContain(
+    `title_too_long: the squash commit header "${long} (#13)" is 102 characters`,
+  );
+  expect(data.preflight[2].refused.unblock).toMatch(/^workit pr edit --pr 13 --title '/u);
+  expect(forge.writes).toEqual([]);
+});

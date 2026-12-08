@@ -555,7 +555,8 @@ workit verify-delivery [push|pr|merge|release] [--expect pushed|pr|merged|releas
   lands, `<PR title> (#N)`, against a level-2 `header-max-length` and refuses
   `title_too_long` naming its length, with a shortened
   `workit pr edit --pr <n> --title …` to retry; `--subject` sets the header
-  instead.
+  instead. `stack land` judges the same header for every PR in its pre-flight,
+  so an over-long one stops the land before any PR merges.
 - A PR goes to the **base repository**: on GitHub, the remote `gh repo set-default`
   chose (`remote.<name>.gh-resolved` = `base` in the checkout's own git config;
   an older `owner/repo` value, a global or an included key is ignored), else an `upstream` remote on the same forge, else the parent
