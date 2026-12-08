@@ -388,14 +388,21 @@ describe("S10 redaction and verdicts", () => {
           state: checks,
           failing: [],
           pending: [],
-          passing: 0,
+          passing: checks === "passing" ? 1 : 0,
           missingRequired: [],
+          ciConfigured: checks !== "none",
         },
         ...extra,
       }) as PrStatusDoc;
     expect(waitVerdict(doc("passing"), { elapsedMs: 0 })).toEqual({
       state: "ready",
       reason: "checks_passing",
+    });
+    // Every gating check skipped (#1050): nothing passed, so CI has not reported a pass.
+    const skipped = doc("passing", { checks: { ...doc("passing").checks, passing: 0 } });
+    expect(waitVerdict(skipped, { elapsedMs: 6 * 3_600_000 })).toEqual({
+      state: "waiting",
+      reason: "checks_not_registered",
     });
     expect(waitVerdict(doc("failing"), { elapsedMs: 0 }).state).toBe("failed");
     // Fail-fast is pinned: a failing gating check ends the wait with others still running.

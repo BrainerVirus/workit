@@ -13,6 +13,7 @@ import {
   localCheckRows,
 } from "../core/policy/check-evidence";
 import { NO_CHECKS_GRACE_MS, ciPresence, type CiPresence, type CiSource } from "./ci-presence";
+import { readiness, type Readiness } from "./readiness";
 import type { ResolvedForge } from "./resolve";
 import { rerunCounts, recordReruns, withRerunLock, type RerunRow } from "./reruns";
 import {
@@ -607,11 +608,17 @@ export function noneRegistered(doc: PrStatusDoc): boolean {
   );
 }
 
+/** The PR wait's established tokens for a ready head. */
+const PR_READY_REASON: Partial<Record<Readiness["reason"], string>> = {
+  passing: "checks_passing",
+  no_ci: "no_checks",
+};
+
 /**
- * CI verdict for the PR head. Only gating checks count; a closed or merged
- * PR is never "ready". No checks at all is ready only in a repository with
- * no CI (`checks.state` "none"), after the grace, and only when the forge
- * says nothing is required; where CI runs, an empty set waits (#1003).
+ * CI verdict for the PR head: a closed or merged PR and a conflicting one
+ * are this function's; the rest is the readiness reducer's (#1050). Only
+ * gating checks fail the wait, while any running check keeps it waiting
+ * (#440); an empty or skipped-only set is never ready where CI runs (#1003).
  */
 export function waitVerdict(
   doc: PrStatusDoc,
@@ -632,41 +639,38 @@ export function waitVerdict(
       reason: `pr_${doc.state}`,
       unblock: `the ${doc.forge === "github" ? "PR" : "MR"} is ${doc.state}; nothing to wait for`,
     };
-  if (options.head && !doc.head.sha.startsWith(options.head))
-    return { state: "waiting", reason: "head_mismatch" };
   const checks = doc.checks.state;
-  // Fail-fast on purpose: a failing gating check ends the wait even while
-  // other checks still run (`checks.pending` in the payload lists them).
-  if (checks === "failing") return { state: "failed", reason: "checks_failing" };
-  // Before "pending": CI never runs on a conflicting PR, so waiting cannot help (M8).
-  if (doc.conflicts && checks !== "passing")
+  const moved = options.head ? !doc.head.sha.startsWith(options.head) : false;
+  // CI never runs on a conflicting PR, so waiting cannot help (M8).
+  if (doc.conflicts && !moved && (checks === "pending" || checks === "none"))
     return {
       state: "blocked",
       reason: "conflicts",
       unblock: `rebase onto ${doc.base} and push; CI does not run on a conflicting PR`,
     };
-  // CI runs here but the head has no check at all yet: keep waiting up to the
-  // bound, never green on an empty set (#1003).
-  if (checks === "pending" && noneRegistered(doc))
-    return { state: "waiting", reason: "checks_not_registered" };
-  if (checks === "pending") return { state: "waiting", reason: "checks_pending" };
-  // Gating checks passed but another check on the head is still queued or
-  // running (a non-required workflow): never green while anything runs (#440).
-  if (doc.checks.pending.length > 0) return { state: "waiting", reason: "checks_pending" };
-  // Small workflows register and pass in seconds while the main CI registers
-  // later: a head still missing a check the base ran is not done within the grace.
-  const grace = options.noChecksGraceMs ?? NO_CHECKS_GRACE_MS;
-  if ((options.expectedMissing?.length ?? 0) > 0 && options.elapsedMs < grace)
-    return { state: "waiting", reason: "checks_not_registered" };
-  if (checks === "passing") return { state: "ready", reason: "checks_passing" };
-  // Unknown protection (null) is not "required": the grace bounds the wait.
-  const ciRequired =
-    (doc.checks.missingRequired?.length ?? 0) > 0 ||
-    doc.mergeState === "ci_must_pass" ||
-    doc.mergeState === "ci_still_running";
-  if (ciRequired) return { state: "waiting", reason: "no_checks_yet" };
-  if (options.elapsedMs < grace) return { state: "waiting", reason: "no_checks_yet" };
-  return { state: "ready", reason: "no_checks" };
+  const grace = options.elapsedMs < (options.noChecksGraceMs ?? NO_CHECKS_GRACE_MS);
+  const verdict = readiness({
+    reported: {
+      failing: checks === "failing",
+      pending: doc.checks.pending.length > 0,
+      passing: checks === "passing" && doc.checks.passing > 0,
+    },
+    // Small workflows pass in seconds while the main CI registers later: within
+    // the grace, a check the base ran that this head lacks is still missing.
+    missingRequired:
+      (doc.checks.missingRequired?.length ?? 0) > 0 ||
+      (grace && (options.expectedMissing?.length ?? 0) > 0),
+    // A forge that holds the merge for CI runs CI here.
+    ci:
+      doc.mergeState === "ci_must_pass" || doc.mergeState === "ci_still_running"
+        ? true
+        : doc.checks.ciConfigured,
+    headPolled: options.head ?? null,
+    headNow: doc.head.sha,
+    grace,
+    policy: { unreported: "wait" },
+  });
+  return { state: verdict.state, reason: PR_READY_REASON[verdict.reason] ?? verdict.reason };
 }
 
 /**

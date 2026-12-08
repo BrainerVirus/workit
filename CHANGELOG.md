@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - a finding resolved as fixed no longer re-opens when the branch moves on; it re-opens only on failed evidence that names one of its refs, and closing accepts any current passing check recorded after the finding (#1005).
+- `workit ci wait --branch <b>` no longer reports a tip green when nothing passed: a wait that ends inside the 2-minute grace with no check on the tip now exits 4 instead of `CI none`, and a tip whose only checks were skipped (on a branch or a PR head) waits like an empty set instead of reading ready. The PR and branch waits now decide through one readiness rule; a branch with no CI still ends `CI none` (`reason: no_ci`) after the grace (#1050).
 
 ## [2.34.0] - 2026-12-08
 

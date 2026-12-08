@@ -46,5 +46,7 @@ export function readiness(input: ReadinessInput): Readiness {
   if (!grace && empty && ci === false) return { state: "ready", head, reason: "no_ci" };
   if (!grace && ci !== false && input.policy.unreported === "allow")
     return { state: "ready", head, reason: "unreported_override" };
-  return { state: "waiting", reason: grace && empty ? "no_checks_yet" : "checks_not_registered" };
+  // A required check still to report is pending; an empty set is still to register.
+  if (!empty) return { state: "waiting", reason: "checks_pending" };
+  return { state: "waiting", reason: grace ? "no_checks_yet" : "checks_not_registered" };
 }
