@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Claude Code no longer runs a Workit hook on `Read`, `Grep` or `Glob`: it only counted a budgeted worker's tool calls and started a node process on every read (about 145k in six weeks). A worker's TIMEBOX budget now counts its shell, edit, spawn and skill calls (#1048).
+
 ### Fixed
 
 - Step 0 stores, hardened (#1061): the session index reads a huge transcript line in linear memory and skips a line over 64 MiB; the hook-denial drain picks up spool files a killed CLI left behind and never counts a line twice; a verb that calls process.exit still records its run; an internal OpenCode launch error is no longer counted as a hook denial; the write gate now guards threads.db and index.db like workit.db; and the sqlite-text-column repo rule also catches ANY, untyped and interpolated columns.

@@ -354,7 +354,6 @@ const maybeHeavy = (command, cwd) => {
   }
 };
 const EDITS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
-const READS = new Set(["Read", "Grep", "Glob"]);
 
 // A copy of workit-core hooks/write-reach.ts between its markers, types removed
 // (test/workit-core/hooks/write-reach.test.ts holds them equal).
@@ -856,8 +855,6 @@ const fastAllow = (() => {
         typeof spawn.model === "string" && spawn.model.trim() !== "" && !roleModelsConfigured()
       );
     }
-    // Read, Grep and Glob reach this hook only to be counted against a budget.
-    if (READS.has(value.tool_name)) return true;
     // An edit goes to the runtime with a task store, for a confined agent, on
     // Windows, or when its file may reach a guarded path (a name the check
     // above missed, a symlink, a hard link).
