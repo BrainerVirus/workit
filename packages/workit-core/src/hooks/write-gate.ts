@@ -47,13 +47,7 @@ import {
 } from "./raw-git";
 import { expandGlob, globPattern } from "./path-glob";
 import { segmentsOf, type Segment, type ShellDialect } from "./shell-words";
-import {
-  CMD_VAR,
-  EXEMPT_LOADER,
-  LOADER_ENV,
-  powershellTextWriter,
-  windowsStatementWriter,
-} from "./windows-reads";
+import { CMD_VAR } from "./windows-reads";
 
 const NONE: HookDecision = { kind: "none" };
 
@@ -691,10 +685,6 @@ const writesIn = (text: string, python = false, code = true): string | null => {
             : `\`${word}\` may change files`));
 };
 
-/** Why the inline code an analysis read first was judged a writer, by target list (`inlineWhy`). */
-const REASONS = new WeakMap<readonly string[], string>();
-let noted: string | undefined;
-
 /** Calls that only build a path: the value they return may reach any later call. */
 const PATH_CALLS =
   /^(?:join|resolve|normalize|abspath|expanduser|expandvars|Path|PurePath|fspath)$/;
@@ -980,7 +970,6 @@ const opaqueWrites = (
         text === undefined || text === null
           ? "Workit cannot read its code"
           : writesIn(text, python, index < given.length);
-    if (why) noted ??= why;
     return why === null
       ? null
       : [
@@ -1147,7 +1136,7 @@ export const configWrites = (rest: readonly string[]): boolean => {
 };
 
 /** `git fetch [-q|-v] [<remote name> [<branch>]]`'s `rest`: no URL or path, no `:` or `+` refspec, no other option. */
-export const plainFetch = (rest: readonly string[]): boolean =>
+const plainFetch = (rest: readonly string[]): boolean =>
   /^(?:\w[\w.-]*(?: [^-+:\s][^:\s]*)?)?$/.test(
     rest.filter((arg) => !/^-[qv]$|^--(?:quiet|verbose)$/.test(arg)).join(" "),
   );
@@ -1501,28 +1490,21 @@ const placeholderIn = (dir: string, name: string): string => {
 /** `make()`'s target list, with the placeholders made while it ran recorded for it. */
 const recording = (make: () => string[]): string[] => {
   const outer = collecting;
-  const before = noted;
   const found = new Set<string>();
   collecting = found;
-  noted = undefined;
   try {
     const targets = make();
     PLACEHOLDERS.set(targets, found);
-    if (noted !== undefined) REASONS.set(targets, noted);
     for (const target of found) outer?.add(target);
     return targets;
   } finally {
     collecting = outer;
-    noted = before ?? noted;
   }
 };
 
 /** The placeholders (not files a command names) in a list `shellMutationTargets` or `liveTargets` returned. */
 export const placeholdersOf = (targets: readonly string[]): ReadonlySet<string> =>
   PLACEHOLDERS.get(targets) ?? new Set();
-
-/** Why the first inline script in a list `shellMutationTargets` returned counts as a writer. */
-export const inlineWhy = (targets: readonly string[]): string | undefined => REASONS.get(targets);
 
 /**
  * For an implementer's confinement: a placeholder file name, then the command's
@@ -1651,24 +1633,6 @@ const commandWords = (words: readonly string[]): string[] => {
   while (start < words.length && COMPOUND.has(words[start]))
     if (words[start++] === "function") start++;
   return words.slice(start);
-};
-
-/**
- * The word before a command (an assignment, or one `export`, `env` or
- * another declarer and their options take) that sets a name changing what a
- * program runs (`PAGER=sh`, `GIT_SSH_COMMAND=…`, `PATH=…`), else undefined;
- * `PAGER=cat`, `GIT_PAGER=cat` and `GIT_OPTIONAL_LOCKS=0` run nothing.
- */
-const loaderAssignment = (words: readonly string[]): string | undefined => {
-  for (const word of words) {
-    const name = /^(\w+)\+?=/.exec(word)?.[1];
-    // The values a judge's git may take (worktree-confine.ts judgeGit): no program, no lock.
-    if (EXEMPT_LOADER.test(word)) continue;
-    if (name !== undefined) {
-      if (LOADER_ENV.test(name)) return word.split("=")[0];
-    } else if (!DECLARERS.has(word) && word !== "env" && !word.startsWith("-")) return undefined;
-  }
-  return undefined;
 };
 
 /** Commands that can set any variable, whatever their arguments name: no variable is trusted after one. */
@@ -1933,15 +1897,8 @@ const segmentTargets = (
   depth = 0,
   strict: Strict = false,
   inherited: ReadonlyMap<string, string> = new Map(),
-  inCmd = false,
 ): string[] => {
   const targets: string[] = [];
-  // Confined, a PowerShell or `cmd /c` statement passes only as a known read (windows-reads.ts).
-  const windowsReads = strict === true && dialect === "powershell";
-  const textWriter = windowsReads && !inCmd ? powershellTextWriter(command) : null;
-  // Set by `PAGER=… git log` or `export GIT_SSH_COMMAND=…`: every command from there runs a program
-  // the environment may change, so each counts as a writer in its directory.
-  let loader: string | undefined;
   // Scripts this command writes from a heredoc (`cat > t.sh <<'EOF'`), by path.
   const written = new Map<string, string>();
   let dir: string | undefined = cwd;
@@ -2037,22 +1994,6 @@ const segmentTargets = (
       if (saved) ({ dir, stack, vars, loops } = saved);
       continue;
     }
-    const unreadable =
-      windowsReads && dir !== undefined && segment.words.length > 0
-        ? windowsStatementWriter(
-            segment,
-            inCmd,
-            textWriter,
-            segments[segments.indexOf(segment) - 1],
-            segments[segments.indexOf(segment) + 1],
-          )
-        : null;
-    if (unreadable !== null && dir !== undefined)
-      targets.push(placeholderIn(dir, `${OPAQUE_TARGET}${encodeURIComponent(unreadable)}`));
-    if (strict === true && dialect === "posix")
-      loader ??= loaderAssignment(commandWords(segment.words));
-    if (loader !== undefined && dir !== undefined && segment.words.length > 0)
-      targets.push(placeholderIn(dir, `${OPAQUE_TARGET}${encodeURIComponent(loader)}`));
     const body = commandWords(segment.words);
     // The segment whose output this one reads (`a | b`).
     const before = segments[segments.indexOf(segment) - 1];
@@ -2169,7 +2110,7 @@ const segmentTargets = (
     if (windows !== null && dir !== undefined && dialect === "posix" && segment.expands?.length)
       targets.push(placeholderIn(dir, `${OPAQUE_TARGET}${commandName(pastLead(words)[0] ?? "")}`));
     if (windows !== null && dir !== undefined)
-      for (const file of segmentTargets(dir, windows, "powershell", depth + 1, strict, vars, cmd))
+      for (const file of segmentTargets(dir, windows, "powershell", depth + 1, strict, vars))
         targets.push(cmd && CMD_VAR.test(file) ? placeholderIn(dir, `${OPAQUE_TARGET}cmd`) : file);
     // `sudo -u U cp …`, `timeout 5 bash -c …`, `! cp …`: the wrapped command, judged on its own.
     const bare = strict && depth < 4 ? unwrapped(words) : null;

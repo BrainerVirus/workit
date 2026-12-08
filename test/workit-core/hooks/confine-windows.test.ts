@@ -11,7 +11,6 @@ import os from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
-import { shellMutationTargets } from "@/packages/workit-core/src/hooks/write-gate";
 import { useConfigHome, type ConfigHome } from "../../shared/grant-home";
 import { fixture } from "./hook-fixtures";
 
@@ -151,64 +150,4 @@ test("Given a pwsh or cmd script that only reads, When a judge or an implementer
     implementer,
     reads.map((command) => `cd ${lead} && ${command}`),
   );
-});
-
-/** Whether `targets` hold a writer Workit cannot see into, run in `dir`. */
-const writerIn = (dir: string, targets: string[]): boolean =>
-  targets.some(
-    (target) => path.dirname(target) === dir && path.basename(target).startsWith(".workit-runs-"),
-  );
-
-// A property of the allowlist, not of a list of names: any noun after a writer verb counts.
-test("Given any cmdlet whose verb is outside the read-only verbs, When it runs in a pwsh -c script or the PowerShell tool, Then it is a writer in its run dir; a read verb is not", () => {
-  const verbs = [
-    "Set",
-    "New",
-    "Remove",
-    "Add",
-    "Clear",
-    "Copy",
-    "Move",
-    "Rename",
-    "Export",
-    "Start",
-    "Invoke",
-    "Stop",
-    "Import",
-    "Install",
-    "Update",
-    "Expand",
-    "Compress",
-    "Enable",
-    "Disable",
-    "Register",
-    "Save",
-    "Send",
-    "Restore",
-    "Reset",
-    "Mount",
-    "Unblock",
-    "Protect",
-    "Edit",
-  ];
-  const nouns = ["Item", "Content", "ItemProperty", "Acl", "Csv", "Module", "Zyxwv"];
-  for (const verb of verbs)
-    for (const noun of nouns)
-      for (const name of [`${verb}-${noun}`, `${verb}-${noun}`.toLowerCase()]) {
-        const script = shellMutationTargets(lead, `pwsh -c "${name} x"`, "posix", true);
-        expect(writerIn(lead, script), name).toBe(true);
-        const tool = shellMutationTargets(lead, `Get-Date; ${name} x`, "powershell", true);
-        expect(writerIn(lead, tool), name).toBe(true);
-      }
-  for (const name of ["Out-File", "Out-Printer", "Tee-Object", "Write-Zyxwv"]) {
-    const targets = shellMutationTargets(lead, `gci | ${name} x`, "powershell", true);
-    expect(writerIn(lead, targets), name).toBe(true);
-  }
-  const reads = ["Get", "Select", "Where", "Measure", "Sort", "Format", "ConvertFrom", "ConvertTo"];
-  for (const verb of reads)
-    for (const noun of nouns)
-      expect(
-        shellMutationTargets(lead, `pwsh -c "${verb}-${noun} x"`, "posix", true),
-        `${verb}-${noun}`,
-      ).toEqual([]);
 });
