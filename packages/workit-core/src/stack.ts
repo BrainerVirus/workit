@@ -44,7 +44,14 @@ import { requireGrant, type GrantDecision } from "./autonomy";
 import { pushTarget } from "./core/remotes";
 import { isProtectedTarget } from "./core/branch";
 import { classifyLockOwner, localLockHost, processStartOf } from "./core/store-lock";
-import { baseTarget, forgeLogin, mergePullRequest, otherAuthor, type Sleep } from "./forge/pr-ops";
+import {
+  baseTarget,
+  forgeLogin,
+  mergePullRequest,
+  otherAuthor,
+  type MergeInput,
+  type Sleep,
+} from "./forge/pr-ops";
 import {
   buildStatusDoc,
   mergeGateForge,
@@ -2184,6 +2191,8 @@ export type LandOptions = {
    * `merge.waived` rows.
    */
   allowFailing?: CheckWaiver | null;
+  /** `pr merge`'s check of a GitHub squash header `<title> (#n)` (#939), judged in the pre-flight too. */
+  squashHeader?: MergeInput["squashHeader"];
   /** How long to wait for CI on a PR that was just restacked. */
   timeoutMs: number;
   intervalMs: number;
@@ -2200,6 +2209,25 @@ export type LandStop = {
   /** The forge, not the PR, must move first (mergeability still UNKNOWN after the re-reads). */
   babysit?: "wait-forge";
 };
+
+/**
+ * The pre-flight's `title_too_long` (#939): a GitHub squash lands
+ * `<PR title> (#n)` as the commit header, so an over-long one stops the land
+ * before any PR merges. Null when there is no check or the header fits.
+ */
+function squashHeaderStop(
+  ctx: Ctx,
+  options: LandOptions,
+  pr: number,
+): { detail: string; unblock: string } | null {
+  if (!options.squashHeader || options.method !== "squash" || ctx.resolved.forge.kind !== "github")
+    return null;
+  const meta = ctx.resolved.forge.prMeta(pr);
+  if (!meta.ok)
+    return { detail: meta.error, unblock: meta.unblock ?? `workit pr status --pr ${pr}` };
+  const long = options.squashHeader(meta.data.title, pr);
+  return long ? { detail: long.error, unblock: long.unblock } : null;
+}
 
 /**
  * One PR in the pre-flight: `refused` is why it would not land (null: it
@@ -2422,6 +2450,7 @@ export async function landStack(
         ...(bypass && !verdict.satisfied ? { unverified: bypass } : {}),
         ...(options.baseRedOk ? { baseRedOk: options.baseRedOk } : {}),
         ...(options.othersPr ? { othersPr: options.othersPr } : {}),
+        ...(options.squashHeader ? { squashHeader: options.squashHeader } : {}),
       },
       ctx.sleep,
     );
@@ -2633,7 +2662,7 @@ function preflightLand(
       continue;
     }
     const pr = entry.pr as number;
-    const foreign = others?.(pr) ?? null;
+    const foreign = others?.(pr) ?? squashHeaderStop(ctx, options, pr);
     judged(
       foreign
         ? {

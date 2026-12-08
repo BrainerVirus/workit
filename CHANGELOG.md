@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `workit feedback --post` no longer needs a configured login when gh holds exactly one github.com account (the ask names it and the post uses it), and `workit gc --worktrees --apply` removes an already empty legacy `<repo>-wt` directory beside the project (#1022).
+- A squash merge can no longer land a commit header over the repo's commitlint `header-max-length` because of the ` (#N)` GitHub appends: `workit pr merge` on GitHub without `--subject` checks `<PR title> (#N)` and refuses `title_too_long` with a shortened `workit pr edit --title …` to retry (`workit stack land` refuses it in its pre-flight, before any PR merges), `pr create` and `pr edit --title` keep 8 characters of the limit free for the suffix, and a JS or TS commitlint config naming `config-conventional` (without its own `header-max-length`) is now held to 100 characters instead of left unchecked (#939).
 
 ## [2.36.0] - 2026-12-08
 

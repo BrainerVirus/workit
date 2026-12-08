@@ -32,6 +32,7 @@ import {
   type SyncOutcome,
 } from "@workit-dev/core/src/stack";
 import { emit, fail, ok, type Io } from "../output";
+import { squashHeaderCheck } from "./pr";
 import {
   connect,
   forgeDeps,
@@ -353,6 +354,7 @@ async function land(argv: string[], io: Io): Promise<number> {
   const connected = connect(io, selected.data.branches[0]?.branch ?? null);
   if (!connected.ok) return forgeFail(io, connected);
   const name = selected.data.name;
+  const squashHeader = squashHeaderCheck(io.cwd);
   const result = await progressFor(io).run(
     `Landing ${name}`,
     () =>
@@ -380,6 +382,7 @@ async function land(argv: string[], io: Io): Promise<number> {
               allowFailing.length && baseRedReason
                 ? { checks: allowFailing, reason: baseRedReason }
                 : null,
+            ...(squashHeader ? { squashHeader } : {}),
           },
         );
       }),

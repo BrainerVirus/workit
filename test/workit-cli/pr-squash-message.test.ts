@@ -251,6 +251,72 @@ test("Given a workspace with trailers: false (GitLab), When squash-merging, Then
   });
 });
 
+/** GitHub routes whose PR #12 carries `title`, in a repo whose commitlint caps headers at 100. */
+const titledGithub = (title: string) => (repo: ForgeRepo) => {
+  writeFileSync(
+    path.join(repo.cwd, ".commitlintrc.json"),
+    JSON.stringify({ rules: { "header-max-length": [2, "always", 100] } }),
+  );
+  const routes = github();
+  const pr = JSON.parse(String(routes["GET repos/o/r/pulls/12"])) as Record<string, unknown>;
+  return { ...routes, "GET repos/o/r/pulls/12": JSON.stringify({ ...pr, title }) };
+};
+
+test("Given header-max-length 100 and a 96-char PR title, When pr merge --squash runs on GitHub, Then it refuses naming the 102-char header and a pr edit retry, and nothing is merged", async () => {
+  const title = `feat(x): ${"word ".repeat(16)}abcdefg`;
+  expect(title).toHaveLength(96);
+  const { repo, runner } = setup("github", titledGithub(title));
+  await verdict(repo);
+  const result = await run(["pr", "merge", "--squash", "--json"], repo.cwd);
+  expect(result.code).not.toBe(0);
+  const out = result.json();
+  expect(out.error).toContain(`"${title} (#12)" is 102 characters, over the 100`);
+  const retry = /^workit pr edit --pr 12 --title '([^']+)'/u.exec(String(out.unblock));
+  expect(retry?.[1] && `${retry[1]} (#12)`.length).toBeLessThanOrEqual(100);
+  expect(title.startsWith(retry?.[1] ?? "x")).toBe(true);
+  expect(mergeCall(runner.calls)).toBeUndefined();
+
+  // --subject sets the header itself, so the PR title is not what lands.
+  const subjected = await run(
+    ["pr", "merge", "--squash", "--subject", "feat: short", "--json"],
+    repo.cwd,
+  );
+  expect(subjected.code, subjected.stderr).toBe(0);
+});
+
+test("Given a 96-char title, When merging by merge commit on GitHub or squashing on GitLab, Then no suffix is added and it merges", async () => {
+  const title = `feat(x): ${"word ".repeat(16)}abcdefg`;
+  const onGithub = setup("github", titledGithub(title));
+  await verdict(onGithub.repo);
+  const merged = await run(["pr", "merge", "--method", "merge", "--json"], onGithub.repo.cwd);
+  expect(merged.code, merged.stderr).toBe(0);
+  expect(mergeCall(onGithub.runner.calls)?.vars).toMatchObject({ merge_method: "merge" });
+
+  const onGitlab = setup("gitlab", (repo) => {
+    writeFileSync(
+      path.join(repo.cwd, ".commitlintrc.json"),
+      JSON.stringify({ rules: { "header-max-length": [2, "always", 100] } }),
+    );
+    const routes = gitlab();
+    const get = routes[`GET ${GL}/merge_requests/12`] as () => string;
+    return {
+      ...routes,
+      [`GET ${GL}/merge_requests/12`]: () => JSON.stringify({ ...JSON.parse(get()), title }),
+    };
+  });
+  await verdict(onGitlab.repo);
+  const squashed = await run(["pr", "merge", "--squash", "--json"], onGitlab.repo.cwd);
+  expect(squashed.code, squashed.stderr).toBe(0);
+});
+
+test("Given a title that fits with the suffix, When pr merge --squash runs, Then it merges with the forge default as before", async () => {
+  const { repo, runner, head } = setup("github", titledGithub("feat: the PR title"));
+  await verdict(repo);
+  const result = await run(["pr", "merge", "--squash", "--json"], repo.cwd);
+  expect(result.code, result.stderr).toBe(0);
+  expect(mergeCall(runner.calls)?.vars).toEqual({ sha: head, merge_method: "squash" });
+});
+
 test("pr merge: --subject/--body with a non-squash method, or a multi-line subject, is a usage error and nothing is called", async () => {
   const { repo, runner } = setup("github", github);
   for (const [argv, error] of [

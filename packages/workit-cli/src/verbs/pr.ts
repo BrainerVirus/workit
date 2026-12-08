@@ -43,6 +43,7 @@ import {
   mergePullRequest,
   nextHint,
   type CreateOutcome,
+  type MergeInput,
   type UnreportedConsent,
 } from "@workit-dev/core/src/forge/pr-ops";
 import { mergeGateForge, prStatusReport } from "@workit-dev/core/src/forge/report";
@@ -206,9 +207,10 @@ const readRule = (
 };
 
 /**
- * The title rules of the repo's commitlint config. Only JSON configs are read
- * (extending nothing but config-conventional); any other form is left to CI
- * with a note, so the check never refuses a title commitlint accepts.
+ * The title rules of the repo's commitlint config. JSON configs are read
+ * (extending nothing but config-conventional), a JS/TS one only for
+ * config-conventional's header length; any other form is left to CI with a
+ * note, so the check never refuses a title commitlint accepts.
  */
 function titleRules(cwd: string): TitleRead {
   let root: string;
@@ -237,7 +239,16 @@ function titleRules(cwd: string): TitleRead {
       return { rules: null, note: null };
     }
   }
-  if (/\.[cm]?[jt]s$/u.test(name)) return UNCHECKED("JS/TS");
+  if (/\.[cm]?[jt]s$/u.test(name)) {
+    // #939: never executed; one naming config-conventional and setting no
+    // header-max-length of its own gets that preset's 100, and nothing else.
+    if (!/config-conventional/u.test(text) || /header-max-length/u.test(text))
+      return UNCHECKED("JS/TS");
+    return {
+      rules: { types: null, maxHeader: { level: 2, value: 100 }, format: 0, defaultIgnores: true },
+      note: null,
+    };
+  }
   let config: Record<string, unknown>;
   try {
     const parsed = JSON.parse(text) as unknown;
@@ -306,18 +317,43 @@ export function checkPrTitle(
       level: rules.types.level,
       message: `PR title type "${parsed[1]}" is not allowed (commitlint type-enum: ${rules.types.values.join(", ")})`,
     });
-  if (rules.maxHeader && header.length > rules.maxHeader.value)
+  const limit = rules.maxHeader ? Math.max(1, rules.maxHeader.value - SQUASH_SUFFIX_RESERVE) : 0;
+  const tooLong = rules.maxHeader !== null && header.length > limit;
+  if (rules.maxHeader && tooLong)
     problems.push({
       level: rules.maxHeader.level,
-      message: `PR title is ${header.length} characters, over the ${rules.maxHeader.value} allowed (commitlint header-max-length); shorten it by ${header.length - rules.maxHeader.value}`,
+      message: `PR title is ${header.length} characters, over the ${limit} allowed (commitlint header-max-length ${rules.maxHeader.value}, less ${SQUASH_SUFFIX_RESERVE} kept for the " (#N)" a GitHub squash merge appends); shorten it by ${header.length - limit}`,
     });
   const refused = problems.filter((problem) => problem.level >= 2);
-  const tooLong =
-    rules.maxHeader && rules.maxHeader.level >= 2 && header.length > rules.maxHeader.value;
   return {
     error: refused.length ? refused.map((problem) => problem.message).join("; ") : null,
     notes: problems.filter((problem) => problem.level < 2).map((p) => `warning: ${p.message}`),
-    ...(tooLong && rules.maxHeader ? { maxHeader: rules.maxHeader.value } : {}),
+    ...(tooLong && rules.maxHeader && rules.maxHeader.level >= 2 ? { maxHeader: limit } : {}),
+  };
+}
+
+/** What create and edit keep free in the header for GitHub's squash suffix " (#n)", up to #9999 (#939). */
+const SQUASH_SUFFIX_RESERVE = " (#9999)".length;
+
+/**
+ * pr merge's check of the GitHub squash header `<title> (#n)` against the
+ * repo's level-2 header-max-length (#939): the refusal with a shortened
+ * `pr edit` retry, or null. Undefined when the repo sets no such limit.
+ */
+export function squashHeaderCheck(cwd: string): MergeInput["squashHeader"] {
+  const { rules } = titleRules(cwd);
+  const max = rules?.maxHeader;
+  if (!rules || !max || max.level < 2) return undefined;
+  return (title, number) => {
+    const header = `${title.split("\n", 1)[0] ?? ""} (#${number})`;
+    if (header.length <= max.value) return null;
+    if (rules.defaultIgnores && DEFAULT_IGNORES.some((pattern) => pattern.test(header)))
+      return null;
+    const shorter = shortenTitle(title, max.value - ` (#${number})`.length);
+    return {
+      error: `title_too_long: the squash commit header ${JSON.stringify(header)} is ${header.length} characters, over the ${max.value} allowed (commitlint header-max-length); GitHub appends " (#${number})" to the PR title`,
+      unblock: `workit pr edit --pr ${number} --title ${shellQuote(shorter)}  # then workit pr merge again; or --subject <header of at most ${max.value} characters>`,
+    };
   };
 }
 
@@ -1587,6 +1623,7 @@ async function merge(argv: string[], io: Io): Promise<number> {
     }),
   };
   const landedBase = landedBaseGuard(gated.forge, connected.data, io.cwd);
+  const squashHeader = squashHeaderCheck(io.cwd);
   const result = await progressFor(io).run(
     `Merging PR #${pr}`,
     () =>
@@ -1612,6 +1649,7 @@ async function merge(argv: string[], io: Io): Promise<number> {
             : {}),
           ...(subject !== undefined ? { subject } : {}),
           ...(body !== undefined ? { body } : {}),
+          ...(squashHeader ? { squashHeader } : {}),
           again: `workit pr merge ${argv
             .filter((arg) => arg !== "--json")
             .map(shellQuote)
