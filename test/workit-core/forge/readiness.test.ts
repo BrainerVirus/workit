@@ -23,28 +23,40 @@ for (const failing of [false, true])
           for (const [headCase, head] of Object.entries(heads))
             for (const grace of [false, true])
               for (const unreported of ["wait", "allow"] as const)
-                rows.push({
-                  label: JSON.stringify({
-                    failing,
-                    pending,
-                    passing,
+                for (const forgeSettling of [false, true])
+                  rows.push({
+                    label: JSON.stringify({
+                      failing,
+                      pending,
+                      passing,
+                      missingRequired,
+                      ci,
+                      headCase,
+                      grace,
+                      unreported,
+                      forgeSettling,
+                    }),
+                    moved: headCase === "moved",
+                    reported: { failing, pending, passing },
                     missingRequired,
                     ci,
-                    headCase,
+                    ...head,
                     grace,
-                    unreported,
-                  }),
-                  moved: headCase === "moved",
-                  reported: { failing, pending, passing },
-                  missingRequired,
-                  ci,
-                  ...head,
-                  grace,
-                  policy: { unreported },
-                });
+                    policy: { unreported },
+                    forgeSettling,
+                  });
 
 /** The rule: what each row must read, by state and (when ready) reason. */
 function expected(row: Row): { state: string; reason?: string } {
+  // A head the forge is still settling (merge queue, mergeability unknown) is
+  // never ready, whatever the checks say; the ci wait path alone sets it.
+  const base = expectedChecks(row);
+  return row.forgeSettling && base.state === "ready"
+    ? { state: "waiting", reason: "forge_settling" }
+    : base;
+}
+
+function expectedChecks(row: Row): { state: string; reason?: string } {
   const { failing, pending, passing } = row.reported;
   if (row.moved) return { state: "waiting" };
   if (failing) return { state: "failed" };
@@ -60,7 +72,7 @@ function expected(row: Row): { state: string; reason?: string } {
 
 describe("readiness: every input combination", () => {
   test("Given every combination, When the reducer reads it, Then each row matches the rule", () => {
-    expect(rows).toHaveLength(576);
+    expect(rows).toHaveLength(1152);
     const mismatches = rows.flatMap((row) => {
       const got = readiness(row);
       const want = expected(row);
