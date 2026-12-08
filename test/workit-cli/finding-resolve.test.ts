@@ -16,6 +16,9 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
+const git = (root: string, args: string[]) =>
+  spawnSync("git", args, { cwd: root, timeout: 10_000, stdio: ["ignore", "pipe", "pipe"] });
+
 const checkout = (): string => {
   const root = mkdtempSync(path.join(os.tmpdir(), "wk-finding-resolve-"));
   roots.push(root);
@@ -25,7 +28,7 @@ const checkout = (): string => {
     ["config", "user.name", "T"],
     ["commit", "-q", "--allow-empty", "-m", "base"],
   ])
-    spawnSync("git", args, { cwd: root });
+    git(root, args);
   return root;
 };
 
@@ -134,10 +137,10 @@ test("Given no evidence, When the finding is resolved, Then the error names the 
 
 test("Given a finding in another branch's task of the checkout, When resolved without --task, Then it is routed to that task", async () => {
   const root = checkout();
-  spawnSync("git", ["switch", "-q", "-c", "helper"], { cwd: root });
+  git(root, ["switch", "-q", "-c", "helper"]);
   const findingId = await recordFinding(root);
   const evidenceId = await recordEvidence(root, [ref]);
-  spawnSync("git", ["switch", "-q", "feature/x"], { cwd: root });
+  git(root, ["switch", "-q", "feature/x"]);
   // feature/x's own task, the implicit one here, holds another finding.
   await recordFinding(root, { claim: "branch task finding" });
   const resolved = await resolve(root, findingId, [evidenceId]);
@@ -204,8 +207,8 @@ test("Given a finding resolved fixed with a passing check, When two more commits
   expect(resolved.code, JSON.stringify(resolved.json())).toBe(0);
   for (const step of ["one", "two"]) {
     writeFileSync(path.join(root, "retry.ts"), `${step}\n`);
-    spawnSync("git", ["add", "retry.ts"], { cwd: root });
-    spawnSync("git", ["commit", "-q", "-m", step], { cwd: root });
+    git(root, ["add", "retry.ts"]);
+    git(root, ["commit", "-q", "-m", step]);
     // Any evidence after the move, such as a note, used to reopen it.
     await recordEvidence(root, []);
     await passed();
