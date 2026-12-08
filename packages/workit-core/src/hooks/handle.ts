@@ -203,7 +203,7 @@ const roleStartText = (
   const judge = event.agentType.endsWith("reviewer") ? "reviewer" : "verifier";
   const pick =
     judge === "verifier"
-      ? ", --kind live when you drove the real surface, adding --capture <file> per log, screenshot or HTTP transcript you took (or --evidence <a passing check run id on the head>)"
+      ? ", --kind live when you drove the real surface, with --capture <file> per log or screenshot (or --evidence <passing check row id>)"
       : "";
   const branch = judgeBranch(cwd);
   // The hook's checkout, named on the verdict line (a judge's shell may sit elsewhere).
