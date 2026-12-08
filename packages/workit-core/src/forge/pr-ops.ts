@@ -7,14 +7,15 @@
 // `pr.created` ledger row is what `ledger check --pr` resolves through (S13).
 //
 // merge: three independent gates, all required:
-//   1. the S10 status document reads READY (required checks green, no
-//      conflicts, threads, review or draft blockers);
+//   1. the S10 status document reads READY (the readiness reducer says the
+//      head's CI is ready; no conflicts, threads, review or draft blockers);
 //   2. an accepted S13 verdict for that exact head (fresh or carried). Under
 //      `merge: true` only, `--unverified --reason` bypasses it, and the bypass
 //      is recorded (`merge.unverified`) before the merge call;
 //   3. the `merge` grant (autonomy.ts `requireGrant`; S16 fills the defaults).
-// The merge call carries the head SHA (GitHub `sha=`, GitLab `sha=`), so a
-// head that moves after the gates refuses instead of merging unverified code.
+// The merge call carries the head the ready verdict read (GitHub `sha=`,
+// GitLab `sha=`), so a head that moves after the gates refuses instead of
+// merging unverified code.
 // --delete-branch deletes with a lease on that same SHA.
 // A squash with --subject/--body, or in a workspace with `trailers: false`,
 // sends its own message (the PR title and the branch's commits by default,
@@ -66,7 +67,13 @@ import {
   type BaseRedCause,
 } from "./merge-gate-base-red";
 import { rebaseChangelogConflict, type ChangelogRebased } from "./merge-rebase";
-import { buildStatusDoc, computeBehindBase, selectPr, type PrStatusDoc } from "./report";
+import {
+  buildStatusDoc,
+  computeBehindBase,
+  prReadiness,
+  selectPr,
+  type PrStatusDoc,
+} from "./report";
 import type { ResolvedForge } from "./resolve";
 import {
   failure,
@@ -931,7 +938,8 @@ export async function mergePullRequest(
     return refuse(`closed: ${label} is closed`, "reopen it on the forge first", {
       reason: "closed",
     });
-  if (doc.next !== "READY") {
+  const ready = prReadiness(doc);
+  if (doc.next !== "READY" || ready.state !== "ready") {
     const notReady = `not_ready: ${label} is ${doc.next} (${doc.blockers.join(", ") || doc.next.toLowerCase()})`;
     const refusal: MergeRefusal = { reason: "not_ready", next: doc.next, blockers: doc.blockers };
     // A stack land (`expect`) syncs its own branches; only a plain merge rebases.
@@ -982,7 +990,7 @@ export async function mergePullRequest(
       { reason: "base_mismatch" },
     );
   const branch = doc.head.branch;
-  const head = doc.head.sha;
+  const head = ready.head;
   // --delete-branch never deletes a protected branch, the base, or the
   // default target (a develop -> main release PR must keep develop). Refused
   // before merging, so the caller decides without a half-done delivery.
@@ -1217,7 +1225,7 @@ export async function mergePullRequest(
     );
   const intentId = String(intent.value.id);
   const merged = resolved.forge.merge(doc.number, {
-    sha: head,
+    ready,
     method: input.method,
     ...(squashMessage ? { squashMessage: squashMessage.data } : {}),
   });

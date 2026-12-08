@@ -625,14 +625,19 @@ export function createGitHubForge(options: {
           `repos/${repo}/pulls/${number}/merge`,
           ...(squash
             ? ["--input", "-"]
-            : ["-f", `sha=${mergeOptions.sha}`, "-f", `merge_method=${mergeOptions.method}`]),
+            : [
+                "-f",
+                `sha=${mergeOptions.ready.head}`,
+                "-f",
+                `merge_method=${mergeOptions.method}`,
+              ]),
         ],
         `merge of pull request #${number}`,
         undefined,
         // The squash message rides stdin: argv has a size limit (E2BIG).
         squash
           ? JSON.stringify({
-              sha: mergeOptions.sha,
+              sha: mergeOptions.ready.head,
               merge_method: mergeOptions.method,
               commit_title: squash.subject,
               commit_message: squash.body,

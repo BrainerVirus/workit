@@ -7,6 +7,7 @@ import { requireGrant, resolveAutonomy } from "@/packages/workit-core/src/autono
 import { buildBody, prBodyFor } from "@/packages/workit-core/src/forge/pr-body";
 import { createGitHubForge } from "@/packages/workit-core/src/forge/github";
 import { createGitLabForge } from "@/packages/workit-core/src/forge/gitlab";
+import type { ReadyHead } from "@/packages/workit-core/src/forge/readiness";
 import { parsePackageSpec, systemNpm } from "@/packages/workit-core/src/forge/verify";
 import { deleteRemoteBranch, lintCommitMessage } from "@/packages/workit-core/src/git/ops";
 import { remoteRefTip } from "@/packages/workit-core/src/git/rev";
@@ -28,6 +29,7 @@ afterAll(() => {
   configHome.restore();
 });
 const repos: RemoteRepo[] = [];
+const readyAt = (head: string): ReadyHead => ({ state: "ready", head, reason: "passing" });
 afterEach(() => {
   rmSync(path.join(configDir, "workspaces.json"), { force: true });
   for (const repo of repos.splice(0)) repo.cleanup();
@@ -250,7 +252,7 @@ test("GitHub createPr/merge/updateBase send the documented REST calls; a fork he
     body: "@body is literal",
     draft: "true",
   });
-  expect(forge.merge(5, { sha: "a".repeat(40), method: "rebase" })).toEqual({
+  expect(forge.merge(5, { ready: readyAt("a".repeat(40)), method: "rebase" })).toEqual({
     ok: true,
     data: { mergeSha: "b".repeat(40) },
   });
@@ -276,13 +278,13 @@ test("forge writes: 409 is head_moved, 405/422 are forge refusals, auth is unava
       }),
     });
   const moved = forgeWith(replyError("gh: Head branch was modified. (HTTP 409)")).merge(5, {
-    sha: "a".repeat(40),
+    ready: readyAt("a".repeat(40)),
     method: "squash",
   });
   expect(moved).toMatchObject({ ok: false, code: "blocked" });
   expect(!moved.ok && moved.error).toContain("head_moved");
   const refused = forgeWith(replyError("gh: Pull Request is not mergeable (HTTP 405)")).merge(5, {
-    sha: "a".repeat(40),
+    ready: readyAt("a".repeat(40)),
     method: "squash",
   });
   expect(refused).toMatchObject({ ok: false, code: "blocked" });
@@ -302,7 +304,7 @@ test("forge writes: 409 is head_moved, 405/422 are forge refusals, auth is unava
   expect(exists).toMatchObject({ ok: false, code: "blocked" });
   expect(!exists.ok && exists.error).not.toContain("ghp_abcdefghijklmnopqrstuvwxyz");
   const auth = forgeWith(replyError("HTTP 401: Bad credentials")).merge(5, {
-    sha: "a".repeat(40),
+    ready: readyAt("a".repeat(40)),
     method: "squash",
   });
   expect(auth).toMatchObject({ ok: false, code: "unavailable" });

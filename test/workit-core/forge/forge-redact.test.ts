@@ -2,8 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { logTail, redactText, shortBody } from "@/packages/workit-core/src/forge/redact";
 import {
   babysitAction,
+  blockersOf,
   nextAction,
   pollDelay,
+  prReadiness,
   waitVerdict,
   type PrStatusDoc,
 } from "@/packages/workit-core/src/forge/report";
@@ -290,6 +292,8 @@ describe("S10 redaction and verdicts", () => {
   });
 
   test("next follows the pstack priority: conflicts > rebase > threads > CI", () => {
+    const failed = { state: "failed", reason: "checks_failing" } as const;
+    const ready = { state: "ready", head: "abc", reason: "passing" } as const;
     const base = {
       forge: "github" as const,
       state: "open" as const,
@@ -308,7 +312,7 @@ describe("S10 redaction and verdicts", () => {
         conflicts: true,
         rebaseRequired: true,
         threads: 2,
-        checks: "failing",
+        ci: failed,
       }),
     ).toBe("RESOLVE_CONFLICTS");
     expect(
@@ -316,23 +320,25 @@ describe("S10 redaction and verdicts", () => {
         ...base,
         rebaseRequired: true,
         threads: 2,
-        checks: "failing",
+        ci: failed,
       }),
     ).toBe("REBASE");
-    expect(nextAction({ ...base, threads: 1, checks: "failing" })).toBe("RESOLVE_THREADS");
-    expect(nextAction({ ...base, checks: "failing" })).toBe("FIX_CI");
-    expect(nextAction({ ...base, checks: "pending" })).toBe("WAITING_CI");
-    expect(nextAction({ ...base, checks: "none" })).toBe("READY");
+    expect(nextAction({ ...base, threads: 1, ci: failed })).toBe("RESOLVE_THREADS");
+    expect(nextAction({ ...base, ci: failed })).toBe("FIX_CI");
+    expect(
+      blockersOf({ ...base, ci: { state: "waiting", reason: "checks_not_registered" } }),
+    ).toEqual([{ next: "WAITING_CI", reason: "checks_not_registered" }]);
+    expect(nextAction({ ...base, ci: { ...ready, reason: "no_ci" } })).toBe("READY");
     expect(
       nextAction({
         ...base,
         state: "merged",
         conflicts: true,
-        checks: "failing",
+        ci: failed,
       }),
     ).toBe("MERGED");
-    expect(nextAction({ ...base, state: "closed", checks: "passing" })).toBe("CLOSED");
-    const green = { ...base, checks: "passing" as const };
+    expect(nextAction({ ...base, state: "closed", ci: ready })).toBe("CLOSED");
+    const green = { ...base, ci: ready };
     expect(
       nextAction({
         ...green,
@@ -350,9 +356,44 @@ describe("S10 redaction and verdicts", () => {
     expect(nextAction({ ...gl, mergeState: "mergeable" })).toBe("READY");
     expect(nextAction({ ...gl, mergeState: "not_approved" })).toBe("REVIEW");
     expect(nextAction({ ...gl, mergeState: "discussions_not_resolved" })).toBe("RESOLVE_THREADS");
-    expect(nextAction({ ...gl, checks: "none", mergeState: "ci_must_pass" })).toBe("WAITING_CI");
     expect(nextAction({ ...gl, mergeState: "draft_status" })).toBe("MARK_READY");
     expect(nextAction({ ...gl, mergeState: "jira_association_missing" })).toBe("NOT_MERGEABLE");
+  });
+
+  test("prReadiness: a forge that holds the merge for CI runs CI; one still running is pending; the gate counts only gating checks", () => {
+    const checks = (
+      state: PrStatusDoc["checks"]["state"],
+      extra: Partial<PrStatusDoc["checks"]> = {},
+    ): PrStatusDoc["checks"] => ({
+      state,
+      failing: [],
+      pending: [],
+      passing: state === "passing" ? 1 : 0,
+      missingRequired: [],
+      ciConfigured: state !== "none",
+      ciReason: null,
+      ...extra,
+    });
+    const head = { sha: "abc123" };
+    // GitLab "pipelines must succeed" with no job on the head: CI runs, nothing registered.
+    expect(prReadiness({ checks: checks("none"), mergeState: "ci_must_pass", head })).toEqual({
+      state: "waiting",
+      reason: "checks_not_registered",
+    });
+    expect(prReadiness({ checks: checks("none"), mergeState: "clean", head })).toEqual({
+      state: "ready",
+      head: "abc123",
+      reason: "no_ci",
+    });
+    expect(
+      prReadiness({ checks: checks("passing"), mergeState: "ci_still_running", head }),
+    ).toEqual({ state: "waiting", reason: "checks_pending" });
+    // An optional check still running holds the wait (#440), not the merge gate.
+    const optional = checks("passing", { pending: ["slow"] });
+    expect(prReadiness({ checks: optional, mergeState: "clean", head }).state).toBe("ready");
+    expect(
+      prReadiness({ checks: optional, mergeState: "clean", head }, { anyPending: true }),
+    ).toEqual({ state: "waiting", reason: "checks_pending" });
   });
 
   test("babysit maps next to one step; only a forge-required update rewrites the branch", () => {
@@ -396,7 +437,7 @@ describe("S10 redaction and verdicts", () => {
       }) as PrStatusDoc;
     expect(waitVerdict(doc("passing"), { elapsedMs: 0 })).toEqual({
       state: "ready",
-      reason: "checks_passing",
+      reason: "passing",
     });
     // Every gating check skipped (#1050): nothing passed, so CI has not reported a pass.
     const skipped = doc("passing", { checks: { ...doc("passing").checks, passing: 0 } });
@@ -437,7 +478,7 @@ describe("S10 redaction and verdicts", () => {
     expect(waitVerdict(doc("none"), { elapsedMs: 0 }).reason).toBe("no_checks_yet");
     expect(waitVerdict(doc("none"), { elapsedMs: 130_000 })).toEqual({
       state: "ready",
-      reason: "no_checks",
+      reason: "no_ci",
     });
     expect(waitVerdict(doc("none", { conflicts: true }), { elapsedMs: 0 }).state).toBe("blocked");
     expect(waitVerdict(doc("passing", { state: "closed" }), { elapsedMs: 0 })).toMatchObject({

@@ -592,8 +592,10 @@ workit verify-delivery [push|pr|merge|release] [--expect pushed|pr|merged|releas
   that head (`workit ledger check`: an independent one, or on the `self` lane
   the author's `--self` verdict, which for a dependency bump also needs green
   CI on the head), and the `merge` grant
-  allows it, under `merge: true` and `merge: "verified"` alike. The merge call
-  carries the head SHA, so a moved head is refused. Only `merge: true` accepts
+  allows it, under `merge: true` and `merge: "verified"` alike. Its CI is
+  ready by the same rule `ci wait` uses: a skipped-only or empty check set
+  where CI runs is `WAITING_CI`, never READY. The merge call carries the head
+  that ready read named, so a head that moves after the read is refused. Only `merge: true` accepts
   `--unverified --reason "<why>"`, which merges without a verdict and records
   a `merge.unverified` ledger row, but never over a current independent
   failed verdict ([grants](grants.md#merging)). `type-check-only` never
@@ -743,8 +745,9 @@ workit verify-delivery [push|pr|merge|release] [--expect pushed|pr|merged|releas
   whose every check was skipped has passed nothing: it waits like an empty
   set where CI runs. Before it reports a fresh head ready it expects the
   checks the base branch ran; any that never registered are listed on the
-  `pass` line. The PR wait and the `--branch` wait decide ready, waiting or
-  failed through one rule.
+  `pass` line. The PR wait, the `--branch` wait, `pr status`, `pr merge` and
+  `stack land` decide ready, waiting or failed through one rule, and a ready
+  `--json` wait names it as `reason: passing` or `reason: no_ci`.
 - An empty check set (0 failing, 0 pending, 0 passing) is never green where
   CI runs on the PR. With no check on the head, `pr status` (and `ci wait`,
   `pr merge`, `stack land`, `fanout status`) asks the forge whether CI runs

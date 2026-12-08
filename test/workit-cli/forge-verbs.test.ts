@@ -166,7 +166,7 @@ test("ci wait: a flaky check that turns green exits 0 after a backoff poll", asy
     ok: true,
     data: {
       state: "ready",
-      reason: "checks_passing",
+      reason: "passing",
       polls: 2,
       status: { checks: { state: "passing" } },
     },
@@ -563,7 +563,7 @@ test("ci wait: a fresh head with no check runs yet waits for registration, then 
   });
   const result = await run(["ci", "wait", "--json"], repo.cwd);
   expect(result.code).toBe(0);
-  expect(result.json().data).toMatchObject({ state: "ready", reason: "checks_passing", polls: 4 });
+  expect(result.json().data).toMatchObject({ state: "ready", reason: "passing", polls: 4 });
 });
 
 test("ci wait: a head whose required checks never register is not done, exit 4 (#510)", async () => {

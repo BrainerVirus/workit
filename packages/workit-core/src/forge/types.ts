@@ -1,6 +1,7 @@
 // Forge-neutral shapes for the GitHub and GitLab adapters (design §2.0, S10).
 // Plain TS: the CLI verbs load this on their path.
 import type { ForgeKind } from "../git/rev";
+import type { ReadyHead } from "./readiness";
 
 export type { ForgeKind };
 
@@ -161,7 +162,8 @@ export type CreatePrInput = {
 };
 
 export type MergeOptions = {
-  sha: string;
+  /** The ready verdict the gate read; the forge merges only its head. */
+  ready: ReadyHead;
   method: MergeMethod;
   /** Squash only: the commit message the forge writes instead of its default. */
   squashMessage?: { subject: string; body: string };
@@ -234,7 +236,7 @@ export interface Forge {
   createPr(input: CreatePrInput): ForgeResult<PrRef>;
   /**
    * Merge with the head guard: the forge refuses (`blocked`, head_moved) when
-   * the PR head is no longer `sha`.
+   * the PR head is no longer `ready.head`.
    */
   merge(n: number, options: MergeOptions): ForgeResult<MergeResult>;
   /** Retarget a PR/MR to another base branch (S12 stacks). */

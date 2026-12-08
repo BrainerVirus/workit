@@ -202,7 +202,7 @@ describe("#1003 an empty check set is not green (GitHub: the forge decides)", ()
     expect(waitVerdict(doc, { elapsedMs: 0 }).reason).toBe("no_checks_yet");
     expect(waitVerdict(doc, { elapsedMs: 130_000 })).toEqual({
       state: "ready",
-      reason: "no_checks",
+      reason: "no_ci",
     });
   });
 
@@ -317,7 +317,7 @@ describe("#1003 an empty check set is not green (GitHub: the forge decides)", ()
     expect(doc.next).toBe("READY");
     expect(waitVerdict(doc, { elapsedMs: 0 })).toEqual({
       state: "ready",
-      reason: "checks_passing",
+      reason: "passing",
     });
   });
 
