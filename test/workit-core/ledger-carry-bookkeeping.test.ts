@@ -106,9 +106,22 @@ const verdict = (root: string, kind: VerdictKind = "unit", result: VerdictResult
   value(
     recordVerdict(
       { cwd: root, actor: { host: "cli", session: "reviewer-2", agentId: null } },
-      { result, how: "exercised it", kind },
+      {
+        result,
+        how: "exercised it",
+        kind,
+        ...(kind === "live" ? { captures: [capture()] } : {}),
+      },
     ),
   );
+
+/** A capture file outside the repo, so no commit picks it up. */
+const capture = (): string => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "wk-capture-"));
+  dirs.push(dir);
+  writeFileSync(path.join(dir, "run.log"), "observed\n");
+  return path.join(dir, "run.log");
+};
 
 const check = (root: string) =>
   checkVerdicts(root, "feature/x", value(readLedger(root, { integrity: true })).rows);
