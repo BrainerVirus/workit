@@ -460,8 +460,10 @@ test.if(ON_WINDOWS)(
     expect(answeredAlone.codex(codex, pre("apply_patch", { command: "*** Begin Patch" }))).toBe(
       false,
     );
-    // A read stays with the launcher, so the probe can tell the two apart.
-    expect(answeredAlone.claude(pre("Read", { file_path: file }))).toBe(true);
+    // A PostToolUse without `commit` stays with the launcher, so the probe can tell the two apart.
+    expect(
+      answeredAlone.claude({ ...pre("Bash", { command: "ls" }), hook_event_name: "PostToolUse" }),
+    ).toBe(true);
   },
   600_000,
 );
