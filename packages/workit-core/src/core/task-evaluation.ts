@@ -976,15 +976,17 @@ export function evaluateClosure(
     const evidenceById = new Map(view.evidence.map((entry) => [entry.evidenceId, entry.status]));
     for (const entry of view.task.findings) {
       if (entry.data.disposition === "fixed") {
-        const verified = entry.data.resolution?.evidenceIds.some((id) => {
-          const evidence = view.task.evidence.find((item) => item.id === id);
-          if (!evidence) return false;
-          return findingVerificationPasses(entry.data.candidateId, {
-            kind: evidence.data.kind,
-            candidateId: evidence.data.candidateId,
-            status: evidenceById.get(id) ?? "missing",
-          });
-        });
+        // Any current passing check or review recorded after the finding
+        // re-verifies it, so a re-run check needs no re-resolve (#1005).
+        const verified = view.task.evidence.some(
+          (evidence) =>
+            evidence.recordedAt >= entry.recordedAt &&
+            findingVerificationPasses(entry.data.candidateId, {
+              kind: evidence.data.kind,
+              candidateId: evidence.data.candidateId,
+              status: evidenceById.get(evidence.id) ?? "missing",
+            }),
+        );
         if (!verified)
           return failure("requirements_unsatisfied", "fixed findings require current verification");
       }

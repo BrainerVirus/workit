@@ -21,6 +21,7 @@ import {
   evaluateClosure,
   evaluateEvidence,
   newId,
+  POLICY_VERSION,
   success,
   type OperationContext,
 } from "@/packages/workit-core/src/core";
@@ -1247,7 +1248,7 @@ test("unrelated evidence keeps a verified fix fixed", () => {
   expect(findingDisposition(store, taskId, finding.id)).toBe("fixed");
 });
 
-test("evidence after a tree move reopens a fix whose verification lapsed", () => {
+test("Given a fix verified by a passing check, When the tree moves and checks are re-recorded, Then it stays fixed with its resolution (#1005)", () => {
   const root = mkdtempSync(join(tmpdir(), "workit-engine-reopen-lapse-"));
   const store = new TaskStore(root);
   const core = new WorkitCore(store, context(root));
@@ -1273,27 +1274,82 @@ test("evidence after a tree move reopens a fix whose verification lapsed", () =>
   task = store.readTask(taskId);
   if (!task.ok) throw new Error(task.error);
   resolveFixed(core, taskId, task.data.revision, finding.id, check.id);
-  writeFileSync(join(root, "src", "a.ts"), "v2\n");
+  for (const version of ["v2\n", "v3\n"]) {
+    writeFileSync(join(root, "src", "a.ts"), version);
+    task = store.readTask(taskId);
+    if (!task.ok) throw new Error(task.error);
+    const noted = core.evidence({
+      schemaVersion: 1,
+      action: "record",
+      taskId,
+      expectedRevision: task.data.revision,
+      evidence: {
+        kind: "artifact",
+        claim: "note after the tree moved",
+        requirementIds: [],
+        result: "passed",
+        summary: "unrelated artifact",
+        refs: [],
+        exitCode: null,
+        reviewContext: null,
+      },
+    });
+    expect(noted.ok).toBe(true);
+    task = store.readTask(taskId);
+    if (!task.ok) throw new Error(task.error);
+    recordCheck(core, taskId, task.data.revision, "test re-run");
+  }
   task = store.readTask(taskId);
   if (!task.ok) throw new Error(task.error);
-  const noted = core.evidence({
-    schemaVersion: 1,
-    action: "record",
-    taskId,
-    expectedRevision: task.data.revision,
-    evidence: {
-      kind: "artifact",
-      claim: "note after the tree moved",
-      requirementIds: [],
-      result: "passed",
-      summary: "unrelated artifact",
-      refs: [],
-      exitCode: null,
-      reviewContext: null,
-    },
+  expect(task.data.findings.find((entry) => entry.id === finding.id)?.data).toMatchObject({
+    disposition: "fixed",
+    resolution: { evidenceIds: [check.id] },
   });
-  expect(noted.ok).toBe(true);
-  expect(findingDisposition(store, taskId, finding.id)).toBe("open");
+});
+
+const fixedFindingView = (evidence: Array<{ id: string; recordedAt: string; status: string }>) =>
+  ({
+    task: {
+      policy: { policyVersion: POLICY_VERSION, requirements: [] },
+      findings: [
+        {
+          id: "finding",
+          recordedAt: "2026-01-02T00:00:00.000Z",
+          data: {
+            disposition: "fixed",
+            candidateId: null,
+            resolution: { evidenceIds: ["own"], decisionIds: [] },
+          },
+        },
+      ],
+      evidence: evidence.map((item) => ({
+        id: item.id,
+        recordedAt: item.recordedAt,
+        data: { kind: "check", candidateId: null },
+      })),
+    },
+    evidence: evidence.map((item) => ({ evidenceId: item.id, status: item.status })),
+    requirements: [],
+  }) as any;
+
+test("Given a fix whose own evidence is stale, When a current passing check was recorded after the finding, Then close is allowed", () => {
+  const view = fixedFindingView([
+    { id: "own", recordedAt: "2026-01-03T00:00:00.000Z", status: "stale" },
+    { id: "rerun", recordedAt: "2026-01-04T00:00:00.000Z", status: "passed" },
+  ]);
+  expect(evaluateClosure("verified", view)).toMatchObject({ ok: true });
+});
+
+test("Given a fix whose own evidence is stale, When no current passing check follows the finding, Then close is refused", () => {
+  const view = fixedFindingView([
+    { id: "earlier", recordedAt: "2026-01-01T00:00:00.000Z", status: "passed" },
+    { id: "own", recordedAt: "2026-01-03T00:00:00.000Z", status: "stale" },
+  ]);
+  expect(evaluateClosure("verified", view)).toMatchObject({
+    ok: false,
+    code: "requirements_unsatisfied",
+    error: "fixed findings require current verification",
+  });
 });
 
 test("an unsupported stored policy version fails verified closure even with no requirements", () => {
