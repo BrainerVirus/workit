@@ -71,7 +71,10 @@ export const spoolDenial = (
   now: number = Date.now(),
 ): void => {
   try {
-    const file = denySpoolFile(env);
+    // `env` layered over the process's own: a caller passing a partial env (no
+    // WORKIT_STATE_DIR) still spools where this process's state dir is, never
+    // into another one its HOME would resolve. A host passes process.env itself.
+    const file = denySpoolFile({ ...process.env, ...env });
     mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     appendFileSync(file, `${Math.trunc(now)} ${denyHostId(host)} ${denyRuleId(reason)}\n`, {
       mode: 0o600,
