@@ -61,7 +61,7 @@ const setup = (polls: PrFields[]) => {
     },
     repo.subs,
   );
-  let clock = Date.parse("2026-06-01T12:00:00Z");
+  let clock = Date.now();
   Object.assign(forgeDeps, {
     runner,
     now: () => clock,
