@@ -164,6 +164,19 @@ release push and never gets a forge release. `--at`, `--wait`,
 A moved `vN` is a rewritten tag: a clone that already holds the old `vN` keeps it on a plain
 `git fetch --tags`. Consumers that pin `vN` locally refresh it with `git fetch --tags --force`.
 
+## `workit release finish` and a base behind its remote
+
+When a local production or merge-back branch (for example `develop`) is strictly
+behind its remote, `workit release finish` fast-forwards it and says so. A local
+branch that has commits its remote lacks (diverged) is still refused with
+`branch_behind`.
+
+## `workit changelog apply` and duplicate headings
+
+Two `### Fixed` headings under `[Unreleased]` are left in place: a new entry
+goes under the first, and the apply prints a note. `workit changelog apply
+--normalize-only` folds the duplicates into one.
+
 ## `workit release notes edit <tag> --from-changelog`
 
 Puts the version's changelog section at the top of a published release's

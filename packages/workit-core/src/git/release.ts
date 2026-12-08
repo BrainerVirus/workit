@@ -441,7 +441,7 @@ export function packageChangelogSection(
 /** Preflight and state of a finish: nothing changes here except fetched remote-tracking refs. */
 export function planReleaseFinish(
   cwd: string,
-  input: { version?: string | null; track?: string | null },
+  input: { version?: string | null; track?: string | null; fastForward?: boolean },
 ): ForgeResult<FinishPlan> {
   const progress = operationInProgress(cwd);
   if (progress) return inProgressFailure(progress.operation, "finish the release");
@@ -513,12 +513,27 @@ export function planReleaseFinish(
     if (!local)
       return failure("not_found", `${name} exists neither locally nor on ${remote ?? "a remote"}`);
     if (!tracked || name === openRelease) continue;
-    if (!isAncestor(cwd, tracked, local))
-      return failure(
+    if (!isAncestor(cwd, tracked, local)) {
+      const behindFailure = failure(
         "blocked",
         `branch_behind: local ${name} is behind or diverged from ${remote}/${name}; git-flow finishes only onto up-to-date branches`,
         `git switch ${name} && git merge --ff-only ${remote}/${name}  # then: workit release finish ${version}`,
       );
+      // Strictly behind (no local commit the remote lacks): fast-forward, as the
+      // manual `git merge --ff-only` would. Divergence still refuses.
+      if (!isAncestor(cwd, local, tracked)) return behindFailure;
+      if (input.fastForward === false) {
+        notes.push(`local ${name} is behind ${remote}/${name}; the finish fast-forwards it`);
+        continue;
+      }
+      const advanced =
+        currentBranch(cwd) === name
+          ? git(cwd, ["merge", "--ff-only", tracked])
+          : git(cwd, ["fetch", ".", `${tracked}:refs/heads/${name}`]);
+      if (!advanced.ok) return behindFailure;
+      notes.push(`fast-forwarded local ${name} to ${remote}/${name}`);
+      continue;
+    }
     // Published production commits arrive through the merge-back; not new.
     const productionTracked = remote
       ? resolveRef(cwd, `refs/remotes/${remote}/${line.production}`)

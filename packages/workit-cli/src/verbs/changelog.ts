@@ -118,6 +118,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
   warnRoll(io, applied.rolled);
   return emit(io, ok(applied), () => [
     `changelog updated: ${String(applied.path ?? "CHANGELOG.md")}${rolledNote(applied.rolled)}`,
+    ...(applied.note ? [`note: ${String(applied.note)}`] : []),
   ]);
 }
 
