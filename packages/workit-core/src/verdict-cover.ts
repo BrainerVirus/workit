@@ -31,7 +31,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { branchLane } from "./core/policy/lane";
 import { recordedCi } from "./core/policy/pr-lane";
-import { findSetCover, type SetCover } from "./core/verdict-set";
+import { acceptedAt } from "./accepted-at";
+import { findSetCover, type SetCover, type SetReading } from "./core/verdict-set";
 import { commitPatchIds, diffRaw, mergeBase } from "./git/rev";
 import {
   authorSessions,
@@ -40,6 +41,7 @@ import {
   defaultBase,
   resolveCommit,
   storeRoot,
+  verdictsAt,
   type ReadRow,
   type VerdictCheck,
 } from "./ledger";
@@ -141,47 +143,55 @@ export function checkVerdictsCovered(
   rows: readonly ReadRow[],
   options: { ci?: string | null } = {},
 ): CoveredCheck {
-  const check = checkVerdicts(cwd, branch, rows);
-  const blocked = check.accepted.reasons.some(
-    (reason) => reason === "failing_verdict" || reason === "ledger_tampered",
-  );
-  if (check.accepted.accepted || blocked || !check.head)
-    return { ...check, cover: null, set: null, setNote: null };
-  let authors: Set<string> | null = null;
-  for (const chain of chainsAbove(cwd, branch))
-    for (const upper of chain.above) {
-      const verdict = checkVerdicts(cwd, upper, rows).accepted;
-      const row = verdict.accepted ? verdict.verdict : null;
-      const session = row?.actor.session;
-      if (!row?.head || !session || typeof row.id !== "string") continue;
-      authors ??= authorSessions(cwd, rows, branch, { base: defaultBase(cwd), head: check.head });
-      if (authoredBy(authors, session)) continue;
-      if (!covers(cwd, chain.trunk, check.head, row.head)) continue;
-      return {
-        ...check,
-        accepted: { accepted: true, verdict: row, reasons: [] },
-        review: "verified",
-        selfVerdict: null,
-        cover: { stack: chain.name, branch: upper, verdictId: row.id, head: row.head },
-        set: null,
-        setNote: null,
-      };
-    }
-  const reading = findSetCover(cwd, {
-    base: check.base ?? defaultBase(cwd),
-    head: check.head,
-    authors: new Set(check.authors),
-    ci: options.ci === undefined ? recordedCi(cwd, check.head) : options.ci,
+  const { check, own } = verdictsAt(cwd, branch, rows);
+  const { head } = check;
+  let stack = null as { cover: StackCover; row: ReadRow } | null;
+  let reading = null as SetReading | null;
+  const at = acceptedAt({
+    ...own,
+    blocked: check.accepted.reasons.some(
+      (reason) => reason === "failing_verdict" || reason === "ledger_tampered",
+    ),
+    stackCovers: () => {
+      if (!head) return false;
+      let authors: Set<string> | null = null;
+      for (const chain of chainsAbove(cwd, branch))
+        for (const upper of chain.above) {
+          const verdict = checkVerdicts(cwd, upper, rows).accepted;
+          const row = verdict.accepted ? verdict.verdict : null;
+          const session = row?.actor.session;
+          if (!row?.head || !session || typeof row.id !== "string") continue;
+          authors ??= authorSessions(cwd, rows, branch, { base: defaultBase(cwd), head });
+          if (authoredBy(authors, session)) continue;
+          if (!covers(cwd, chain.trunk, head, row.head)) continue;
+          const cover = { stack: chain.name, branch: upper, verdictId: row.id, head: row.head };
+          stack = { cover, row };
+          return true;
+        }
+      return false;
+    },
+    setCovers: () => {
+      if (!head) return false;
+      reading = findSetCover(cwd, {
+        base: check.base ?? defaultBase(cwd),
+        head,
+        authors: new Set(check.authors),
+        ci: options.ci === undefined ? recordedCi(cwd, head) : options.ci,
+      });
+      return reading.cover !== null && reading.row !== null;
+    },
   });
-  if (reading.cover && reading.row)
-    return {
-      ...check,
-      accepted: { accepted: true, verdict: reading.row, reasons: [] },
-      review: "verified",
-      selfVerdict: null,
-      cover: null,
-      set: reading.cover,
-      setNote: null,
-    };
-  return { ...check, cover: null, set: null, setNote: reading.note };
+  const route = "route" in at ? at.route : null;
+  if (route === "stack" && stack)
+    return { ...check, ...coveredBy(stack.row), cover: stack.cover, set: null };
+  if (route === "set" && reading?.cover && reading.row)
+    return { ...check, ...coveredBy(reading.row), cover: null, set: reading.cover };
+  return { ...check, cover: null, set: null, setNote: reading?.note ?? null };
 }
+
+const coveredBy = (row: ReadRow) => ({
+  accepted: { accepted: true, verdict: row, reasons: [] },
+  review: "verified" as const,
+  selfVerdict: null,
+  setNote: null,
+});
