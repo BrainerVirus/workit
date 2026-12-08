@@ -197,7 +197,8 @@ const bare = () => {
   const root = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), "wk-gcwt-")));
   roots.push(root);
   const main = path.join(root, "proj");
-  execFileSync("git", ["init", "-q", "-b", "main", main]);
+  mkdirSync(main);
+  git(main, "init", "-q", "-b", "main");
   git(main, "config", "user.email", "t@t");
   git(main, "config", "user.name", "t");
   writeFileSync(path.join(main, "a.txt"), "a\n");
