@@ -809,16 +809,16 @@ export const VERBS: readonly VerbEntry[] = [
       {
         name: "wait",
         usage:
-          "workit ci wait [--pr <n> | --branch <b> | --ref <b>] [--head <sha>] [--timeout 20m] [--interval 30s]",
+          "workit ci wait [--pr <n> | --branch <b> | --ref <b> | --tag <t>] [--head <sha>] [--timeout 20m] [--interval 30s]",
         summary:
-          "Wait for CI on the PR head, or on a branch's push runs when it has no PR (a trunk after a merge); exit 0 green, 1 red, 3 blocked, 4 still pending",
+          "Wait for CI on the PR head, on a branch's push runs when it has no PR (a trunk after a merge), or on the runs a pushed tag started (--tag); exit 0 green, 1 red, 3 blocked, 4 still pending",
       },
       {
         name: "rerun",
         usage:
-          "workit ci rerun [--pr <n> | --branch <b> | --ref <branch>] [--check <name>… | --failed] --reason flake|infra [--force]",
+          "workit ci rerun [--pr <n> | --branch <b> | --ref <branch> | --run <id>] [--check <name>… | --failed] --reason flake|infra [--force]",
         summary:
-          "Rerun failed jobs once per head, with a recorded reason: the PR's (--pr, --branch, default this branch's) or a branch's latest run (--ref, e.g. a red main)",
+          "Rerun failed jobs once per head, with a recorded reason: the PR's (--pr, --branch, default this branch's), a branch's latest run (--ref, e.g. a red main) or one workflow run (--run, e.g. a tag's release run)",
       },
       {
         name: "logs",
@@ -829,9 +829,11 @@ export const VERBS: readonly VerbEntry[] = [
     examples: [
       "workit ci wait --timeout 30m",
       "workit ci wait --branch main",
+      "workit ci wait --tag v1.2.3",
       "workit ci logs --failed",
       "workit ci rerun --failed --reason flake",
       "workit ci rerun --ref main --failed --reason flake",
+      "workit ci rerun --run 123456 --reason flake",
     ],
     load: () => import("./ci"),
   }),

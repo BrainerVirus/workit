@@ -15,6 +15,7 @@ import {
 import { NO_CHECKS_GRACE_MS, ciPresence, type CiPresence, type CiSource } from "./ci-presence";
 import { readiness, type Readiness, type ReadyHead } from "./readiness";
 import type { ResolvedForge } from "./resolve";
+import { apiJson } from "./exec";
 import { rerunCounts, recordReruns, withRerunLock, type RerunRow } from "./reruns";
 import {
   failure,
@@ -861,6 +862,93 @@ export function executeBranchRerun(
   const plan = planRerunChecks(ref.checks, ref.sha, options);
   if (!plan.ok) return plan;
   return lockedRerun(cwd, resolved, { pr: null, branch, head: ref.sha }, plan.data, options);
+}
+
+const FAILED_RUN = new Set([
+  "failure",
+  "cancelled",
+  "timed_out",
+  "startup_failure",
+  "failed",
+  "canceled",
+]);
+
+/**
+ * `ci rerun --run <id>`: the same rule for one named workflow run (GitLab: a
+ * pipeline), e.g. a tag's release run, which no PR or branch reaches. Its
+ * failed jobs are rerun; the run's name is the check the record keys on.
+ */
+export function executeRunRerun(
+  cwd: string,
+  resolved: ResolvedForge,
+  runId: number,
+  options: RerunOptions,
+): ForgeResult<RerunOutcome> {
+  const { forge, runner } = resolved;
+  type Run = {
+    name?: string | null;
+    head_sha?: string | null;
+    sha?: string | null;
+    status?: string | null;
+    conclusion?: string | null;
+    html_url?: string | null;
+    web_url?: string | null;
+  };
+  const read =
+    forge.kind === "github"
+      ? apiJson<Run>(
+          runner,
+          "gh",
+          forge.apiHost,
+          ["api", `repos/${forge.repo}/actions/runs/${runId}`],
+          `workflow run ${runId}`,
+        )
+      : apiJson<Run>(
+          runner,
+          "glab",
+          forge.apiHost,
+          ["api", `projects/${encodeURIComponent(forge.repo)}/pipelines/${runId}`],
+          `pipeline ${runId}`,
+        );
+  if (!read.ok) return read;
+  const head = read.data.head_sha ?? read.data.sha ?? null;
+  if (!head) return failure("unavailable", `the forge did not report the commit of run ${runId}`);
+  const name = read.data.name ?? `run ${runId}`;
+  // GitHub: status is the lifecycle and conclusion the verdict; GitLab: status is both.
+  const verdict = forge.kind === "github" ? read.data.conclusion : read.data.status;
+  const done =
+    forge.kind === "github"
+      ? read.data.status === "completed"
+      : verdict !== "running" && verdict !== "pending" && verdict !== "created";
+  if (!done)
+    return failure(
+      "busy",
+      `run ${runId} (${name}) is still in progress`,
+      "workit ci wait, then rerun",
+    );
+  if (!FAILED_RUN.has(verdict ?? ""))
+    return failure(
+      "not_found",
+      `run ${runId} (${name}) did not fail (${verdict ?? "no conclusion"}): nothing to rerun`,
+    );
+  const check: ForgeCheck = {
+    name,
+    context: name,
+    state: "failing",
+    conclusion: verdict ?? null,
+    url: read.data.html_url ?? read.data.web_url ?? null,
+    runId,
+    jobId: null,
+    scope: null,
+    required: null,
+  };
+  return lockedRerun(
+    cwd,
+    resolved,
+    { pr: null, branch: null, head },
+    { checks: [check], targets: [{ kind: "failed_in_run", runId, scope: null }], skipped: [] },
+    options,
+  );
 }
 
 function lockedRerun(

@@ -1,8 +1,15 @@
 // `workit ci wait --branch <b>` with no PR (#912): waits on the push runs of
 // the branch's remote tip (a trunk right after a merge), through the forge's
 // branch checks, the same read `release tag` gates on. `release tag --wait`
-// polls with pollBranchChecks before it tags.
+// polls with pollBranchChecks before it tags. `--tag <t>` waits on the runs
+// the tag push started (#773), the read `release tag --wait` polls.
 import { tipCi, type CiPresence } from "@workit-dev/core/src/forge/ci-presence";
+import {
+  releaseWorkflowOn,
+  tagWorkflowRuns,
+  type WorkflowRun,
+} from "@workit-dev/core/src/core/release-tag";
+import { resolveRef } from "@workit-dev/core/src/git/rev";
 import { NO_CHECKS_GRACE_MS, pollDelay } from "@workit-dev/core/src/forge/report";
 import { readiness, type Readiness } from "@workit-dev/core/src/forge/readiness";
 import type { ResolvedForge } from "@workit-dev/core/src/forge/resolve";
@@ -219,5 +226,108 @@ export async function waitOnBranch(
   return pending(
     `CI on ${branch}${at}: every check on ${branch} was skipped (${checks.checks.length}), so the set is not a pass after ${after}`,
     triggers,
+  );
+}
+
+/** `workit ci wait --tag <t>`: the workflow runs (GitLab: pipelines) its push started. */
+export async function waitOnTag(
+  io: Io,
+  target: {
+    resolved: ResolvedForge;
+    tag: string;
+    started: number;
+    deadline: number;
+    intervalMs: number;
+    timeoutMs: number;
+  },
+): Promise<number> {
+  const { resolved, tag, started, deadline, intervalMs, timeoutMs } = target;
+  const sha = resolveRef(io.cwd, `refs/tags/${tag}`);
+  // Whether a workflow at the tag runs on its push, read as `release tag --wait` does.
+  const presence = sha
+    ? releaseWorkflowOn(io.cwd, resolved.forge.kind, sha, tag)
+    : { present: null, why: `${tag} is not a local tag, so its workflows were not read` };
+  const waiting = progressFor(io).start(`Waiting for CI on tag ${tag}`);
+  let polls = 0;
+  let errors = 0;
+  let runs: WorkflowRun[] = [];
+  let state: "ready" | "failed" | "in_progress" = "in_progress";
+  let reason = "runs_pending";
+  for (;;) {
+    const read = tagWorkflowRuns(resolved, tag);
+    polls += 1;
+    if (read.ok) {
+      errors = 0;
+      runs = read.data;
+      if (runs.some((entry) => entry.state === "failing"))
+        [state, reason] = ["failed", "run_failed"];
+      else if (runs.length && runs.every((entry) => entry.state === "passing"))
+        [state, reason] = ["ready", "runs_passed"];
+      // No run, and no workflow at the tag runs on a tag push: nothing will come.
+      else if (!runs.length && presence.present === false) [state, reason] = ["ready", "no_ci"];
+      else reason = runs.length ? "runs_pending" : "no_runs_yet";
+      if (state !== "in_progress") break;
+      waiting.label(
+        runs.length
+          ? `Waiting for CI on tag ${tag}: ${runs.map((entry) => `${entry.name} (run ${entry.id}) ${entry.state}`).join(", ")}`
+          : `Waiting for CI on tag ${tag}: no run yet`,
+      );
+    } else {
+      errors += 1;
+      if ((read.code !== "unavailable" && read.code !== "failed") || errors >= MAX_POLL_ERRORS) {
+        waiting.end("failed");
+        return forgeFail(io, read, { tag });
+      }
+    }
+    const remaining = deadline - forgeDeps.now();
+    if (remaining <= 0) break;
+    await forgeDeps.sleep(Math.min(pollDelay(intervalMs, polls - 1), remaining));
+  }
+  waiting.end(state === "ready" ? "done" : "failed");
+  const elapsedMs = forgeDeps.now() - started;
+  const at = sha ? ` at ${sha.slice(0, 12)}` : "";
+  const data = {
+    state,
+    reason,
+    target: "tag",
+    tag,
+    sha,
+    runs,
+    workflow: presence,
+    polls,
+    elapsedMs,
+    timeoutMs,
+  };
+  const polledFor = `after ${polls} poll${polls === 1 ? "" : "s"}, ${seconds(elapsedMs)}`;
+  const named = (entry: WorkflowRun) =>
+    `${entry.name} (run ${entry.id}${entry.url ? ` ${entry.url}` : ""})`;
+  if (state === "ready")
+    return emit(io, ok(data), () =>
+      reason === "no_ci"
+        ? `CI none on tag ${tag}${at}: no run, and ${presence.why}`
+        : `CI pass on tag ${tag}${at}: ${runs.map(named).join(", ")} ${polledFor}`,
+    );
+  if (state === "failed") {
+    const failing = runs.filter((entry) => entry.state === "failing");
+    return emit(
+      io,
+      fail("failed", `CI fail on tag ${tag}${at}: ${failing.map(named).join(", ")}`, {
+        data,
+        unblock: `workit ci rerun --run ${failing[0].id} --reason flake  # when it is a flake; else fix it and tag again`,
+      }),
+    );
+  }
+  return emit(
+    io,
+    fail(
+      "pending",
+      runs.length
+        ? `CI on tag ${tag}${at} still running ${polledFor}: ${runs
+            .filter((entry) => entry.state === "pending")
+            .map(named)
+            .join(", ")}`
+        : `CI on tag ${tag}${at}: no run registered ${polledFor} (${presence.why})`,
+      { data, unblock: `Retry as: workit ci wait --tag ${tag}` },
+    ),
   );
 }

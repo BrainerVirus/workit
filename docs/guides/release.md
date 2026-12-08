@@ -81,6 +81,9 @@ In order, it:
    refused at once
    (`no_release_workflow`) and nothing is tagged: tag without `--wait`, then
    publish the forge release with `workit git push --release <tag>`.
+   A tag pushed another way (`workit git push --release`, or a tag made
+   without `--wait`) is waited on with `workit ci wait --tag <tag>`; a failed
+   run on it is rerun with `workit ci rerun --run <id> --reason flake`.
 
 ### The tag prefix
 

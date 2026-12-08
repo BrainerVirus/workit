@@ -520,10 +520,12 @@ workit pr ready [--undo] [--others-pr --reason <why>]   # mark the draft ready (
 workit pr edit [--title <t>] [--body-file <f|->] [--add-label <l>]… [--remove-label <l>]… [--add-reviewer <login>]… [--base <b>] [--others-pr --reason <why>]
 workit pr threads                      # unresolved review threads, one line each with its id
 workit pr reply --thread <id> [--body-file <f|->] [--resolve]
-workit ci wait [--pr <n> | --branch <b> | --ref <b>] [--head <sha>] [--timeout 20m] [--interval 30s]   # exit 0 green, 1 red, 3 conflicts/closed, 4 still pending or another wait in flight
+workit ci wait [--pr <n> | --branch <b> | --ref <b> | --tag <t>] [--head <sha>] [--timeout 20m] [--interval 30s]   # exit 0 green, 1 red, 3 conflicts/closed, 4 still pending or another wait in flight
 workit ci wait --branch main           # a branch with no PR (the trunk after a merge): its push runs; --ref main is the same
 workit ci rerun [--check <name>… | --failed] --reason flake|infra [--force]   # once per PR head without --force
 workit ci rerun --ref <b> --failed --reason flake|infra   # the failed jobs of branch <b>'s latest run (a red base), once per head
+workit ci wait --tag v1.2.3            # the runs a pushed tag started (GitHub Actions runs, GitLab tag pipelines)
+workit ci rerun --run <id> --reason flake|infra   # the failed jobs of one workflow run (a tag's release run), once per head
 workit ci logs --failed                # each failing check of the PR head with its job log's last 60 lines
 workit pr merge [--pr <n>] [--squash | --merge | --rebase | --method squash|merge|rebase] [--subject <s>] [--body <b> | --body-file <f|->] [--delete-branch | --keep-branch] [--unverified --reason <why>] [--base-red-ok --reason <why>] [--others-pr --reason <why>] [--allow-failing <check>… --reason <why>] [--unreported-ok --reason <why>]
 workit verify-delivery [push|pr|merge|release] [--expect pushed|pr|merged|released] [--pr <n> | --branch <b>] [--sha <sha>] [--tag <t>] [--package <name[@version]>]  # exit 1 when it did not land
@@ -797,6 +799,18 @@ workit verify-delivery [push|pr|merge|release] [--expect pushed|pr|merged|releas
   (no pipeline file on GitLab) ends `CI none` (`--json`: `state: ready`,
   `reason: no_ci`), and only past the grace. A tip whose only checks were
   skipped waits to the bound and exits 4 with `checks_not_registered`.
+- `ci wait --tag <t>` waits on the runs the push of tag `<t>` started (the
+  read `release tag --wait` polls): exit 0 once every run passed, 1 as soon
+  as one fails (naming it, with the `ci rerun --run <id>` fix), 4 at the
+  timeout with runs still going or none registered. When no run shows and
+  no workflow at the tag's commit runs on a tag push (read as `release tag
+  --wait` reads it; GitLab: no `.gitlab-ci.yml`), it says so at once and
+  exits 0 (`--json`: `state: ready`, `reason: no_ci`). A tag that is not
+  local, or a workflow trigger the reader cannot settle, keeps waiting.
+- `ci rerun --run <id>` reruns the failed jobs of that one workflow run
+  (GitLab: retries that pipeline), with the same `--reason`, `rerun` grant,
+  record and once-per-head rule as the other forms. A run that passed is
+  `not_found`, one still running `busy`; `--check` does not combine with it.
 - Piping `ci wait`, `check`, `pr merge`, `release …` or `verify-delivery` into
   `tail` or `head` hides the exit code (the pipeline's status is the filter's),
   so the shell hook on every host denies it with the unpiped call. Their
