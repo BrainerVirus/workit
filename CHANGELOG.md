@@ -16,13 +16,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `workit stats --audit [--since --until] [--json]` reports the share of merged PRs in the window that carry an accepted non-author verdict at the merged head (fresh or carried by the merge gate), lists each miss by class (outside Workit, no verdict, self only, unread head) with the verdict kind mix and overrides used, and is the weekly verdict audit in the release checklist (#1051).
 - `workit pr merge --unreported-ok --reason <why>` merges a PR head whose CI never reported (external CI that posts no status, a required check that never registers) after the user's yes in the host's prompt on that call (Claude Code, Pi) or a run in their own terminal; workspace `unreportedChecks: allow`, which only the user sets in their own terminal, lets agents take it without asking. It never overrides a failing or running check, waits until CI was awaited 20 minutes (`ci wait`'s default) on that head, and records each override as a `merge.unreported_ok` ledger row with the missing checks, the wait and the reason (#1038).
+
+## [2.34.3] - 2026-12-08
+
+### Fixed
+
+- `workit pr merge`, `workit stack land` and `pr status` now decide CI readiness through the same rule as `ci wait`: a PR head where every check was skipped and none passed reads checks `pending` and `WAITING_CI` (`checks_not_registered`) instead of passing and READY, and is not merged (a skipped required check beside a passed one still counts as satisfied), and the forge merge carries the head that ready read named. A ready PR wait now reports `reason: passing` or `reason: no_ci` (was `checks_passing` / `no_checks`), the branch wait's names (#1050).
+
+## [2.34.2] - 2026-12-08
 
 ### Fixed
 
 - a finding resolved as fixed no longer re-opens when the branch moves on; it re-opens only on failed evidence that names one of its refs, and closing accepts any current passing check recorded after the finding (#1005).
 - `workit ci wait --branch <b>` no longer reports a tip green when nothing passed: a wait that ends inside the 2-minute grace with no check on the tip now exits 4 instead of `CI none`, and a tip whose only checks were skipped (on a branch or a PR head) waits like an empty set instead of reading ready. The PR and branch waits now decide through one readiness rule; a branch with no CI still ends `CI none` (`reason: no_ci`) after the grace (#1050).
-- `workit pr merge`, `workit stack land` and `pr status` now decide CI readiness through the same rule as `ci wait`: a PR head where every check was skipped and none passed reads checks `pending` and `WAITING_CI` (`checks_not_registered`) instead of passing and READY, and is not merged (a skipped required check beside a passed one still counts as satisfied), and the forge merge carries the head that ready read named. A ready PR wait now reports `reason: passing` or `reason: no_ci` (was `checks_passing` / `no_checks`), the branch wait's names (#1050).
 
 ## [2.34.0] - 2026-12-08
 
@@ -2201,7 +2209,9 @@ acquire --actor <id>` binds a writer to a Codex session the hook matches,
 
 - Hardened workflow boundaries, repository mutations, changelog roots, branch contracts, handoff selection, runtime safety, and time-log validation.
 
-[Unreleased]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.34.0...HEAD
+[Unreleased]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.34.3...HEAD
+[2.34.3]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.34.2...workit-dev-v2.34.3
+[2.34.2]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.34.1...workit-dev-v2.34.2
 [2.34.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.33.1...workit-dev-v2.34.0
 [2.33.1]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.33.0...workit-dev-v2.33.1
 [2.33.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.32.4...workit-dev-v2.33.0
