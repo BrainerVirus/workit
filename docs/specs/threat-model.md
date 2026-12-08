@@ -52,7 +52,7 @@ Each one answers a mistake seen in real work:
 
 | Deny | Incident |
 |---|---|
-| Raw gate bypasses: `gh pr merge`, `glab mr merge`, a push onto a protected branch or of a release tag, a forge API ref write (routine `git push` and `gh pr create` get a nudge toward the `workit` verb) | deepseek ran `env -u GH_TOKEN gh pr create`; 135 raw writes passed OpenCode's advisory hook. Kept on every role, not only weak-model roles: `raw-git.ts` has no role branch, and the lead's rate is 3.35 denials per 1k tool calls. |
+| Raw gate bypasses: `gh pr merge`, `glab mr merge`, a push onto a protected branch or of a release tag, a forge API ref write (a routine `git push` or `gh pr create` gets a nudge toward the `workit` verb, or a deny when the workspace lacks the push or pr grant) | deepseek ran `env -u GH_TOKEN gh pr create`; 135 raw writes passed OpenCode's advisory hook. Kept on every role, not only weak-model roles: `raw-git.ts` has no role branch, and the lead's rate is 3.35 denials per 1k tool calls. |
 | A subagent's write to a literal path outside its worktree (implementer) or scratch dir (verifier, reviewer) | An implementer edits the lead's checkout. |
 | An unquoted heredoc whose body runs a command substitution, from a verifier or reviewer | 2026-11-10: a verifier's heredoc in `$HOME` ran `sed -i` over eight of the user's files; one could not be restored. |
 | An implementer's lead-owned git operations (`git worktree remove`, `branch -D`, `update-ref`, a delete push) | The lead owns topology; a worker that removes a worktree loses work. |
