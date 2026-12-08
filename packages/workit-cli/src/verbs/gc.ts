@@ -127,7 +127,9 @@ const sweepLines = (data: WorktreeSweep): string[] => {
   const deleted = new Set(data.deletedBranches);
   return [
     `workit gc --worktrees${data.apply ? "" : " (dry run; --apply removes)"}`,
-    ...(data.removable.length || data.goneBranches.length ? [] : ["nothing to remove"]),
+    ...(data.removable.length || data.goneBranches.length || data.emptyLegacyDirs.length
+      ? []
+      : ["nothing to remove"]),
     ...data.removable.map(
       (entry) =>
         `${data.apply && !done.has(entry.path) ? "not removed" : verb} ${entry.path}${entry.branch ? ` [${entry.branch}]` : ""}: ${entry.reason}, ${megabytes(entry.bytes)} MB`,
