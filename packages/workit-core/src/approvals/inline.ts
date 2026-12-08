@@ -243,7 +243,7 @@ const leadingCd = (before: readonly Segment[], command: string): string | null |
   if (cd.pipe || cd.conditional || command.includes("||")) return undefined;
   const dir = cd.words[1] ?? "";
   const clean = !cd.redirects.length && !cd.subs?.length && !dir.startsWith("-");
-  // One certain word, as exit-pipe asks (#1020): an unquoted brace (`cd {a..b}`) or a glob is not.
+  // One certain word (#1020): an unquoted brace (`cd {a..b}`) or a glob is not.
   const written = writtenWord(command, cd, 1);
   const certain = written !== null && certainDir(written, dir);
   return clean && certain && literalDir(dir, Boolean(cd.expands?.length)) ? dir : DIR;

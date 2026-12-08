@@ -590,7 +590,7 @@ export function heavyPlan(command: string, options: PlanOptions): HeavyPlan {
     }
   if (single) {
     // A trailing `[2>&1] | tail|head …` is dropped (#912): piped, `workit check`'s
-    // exit code would be the filter's (the exit-pipe gate denies it), and its output is bounded.
+    // exit code would be the filter's, and its output is bounded.
     // A file the filter wrote to stays on the unpiped call (#913): `bun test > out.txt`.
     const rewrite = leaseRewrite(
       command.trim().replace(TAIL_FILTER, (_, merged = "", redirects = "") => {
