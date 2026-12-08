@@ -61,6 +61,7 @@ import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { NO_VERDICT, ownMatch, type OwnFacts } from "./accepted-at";
 import { resolveStateDir } from "./core/logger";
 import { hostAwareLockTimeout } from "./core/store-lock";
 import { verdictDrift, type CarryRule, type Drift } from "./core/policy/carry";
@@ -1739,14 +1740,15 @@ export function checkVerdicts(
   branch: string,
   ledgerRows: readonly ReadRow[],
 ): VerdictCheck {
-  return withinCall(() => checkVerdictsOnce(cwd, branch, ledgerRows));
+  return verdictsAt(cwd, branch, ledgerRows).check;
 }
 
-function checkVerdictsOnce(
-  cwd: string,
-  branch: string,
-  ledgerRows: readonly ReadRow[],
-): VerdictCheck {
+/** `checkVerdicts`, and the facts `acceptedAt` reads of its accepted (or failing) verdict. */
+export const verdictsAt = (cwd: string, branch: string, rows: readonly ReadRow[]): Verdicts =>
+  withinCall(() => checkVerdictsOnce(cwd, branch, rows));
+
+type Verdicts = { check: VerdictCheck; own: OwnFacts & { trusted: boolean } };
+function checkVerdictsOnce(cwd: string, branch: string, ledgerRows: readonly ReadRow[]): Verdicts {
   // Verdicts recorded in another clone of the same remote (#311).
   const imported = importMirroredVerdicts(cwd, branch);
   const rows = withIntegrity(cwd, imported.length ? [...ledgerRows, ...imported] : ledgerRows);
@@ -1821,38 +1823,30 @@ function checkVerdictsOnce(
     }
     return exact;
   };
-  const exactCarry = (row: ReadRow): boolean =>
-    FAILING.has(String(row.result)) || exactMatch(row) !== null;
-  const keyBasis = (row: ReadRow): Exclude<VerdictBasis, "none"> => {
-    const basis = verdictBasis(row, {
-      head,
-      ...keyFor(row.base ?? fallbackBase),
-    });
-    return basis === "carried" && !exactCarry(row) ? "stale" : basis;
-  };
-  /** A pass the exact keys carry only through a clean rebase (the base also edited a branch file). */
-  const rebaseNote = (row: ReadRow): CarryNote | null =>
-    row.head &&
-    head &&
-    row.head !== head &&
-    !FAILING.has(String(row.result)) &&
-    keyBasis(row) === "carried" &&
-    exactMatch(row) === "rebase"
-      ? { rule: "rebase", since: row.head, files: [] }
-      : null;
-  const restacked = (row: ReadRow): boolean =>
-    restackCarries(FAILING.has(String(row.result)) ? null : cwd, rows, branch, row.head, head);
-  /** The follow-up carry of a verdict the exact keys and restacks do not carry. */
-  const carryOf = (row: ReadRow): CarryNote | null => {
-    if (keyBasis(row) !== "stale") return null;
-    if (restacked(row)) return null;
-    const drift = driftOf(row);
-    return drift?.carries ? { rule: drift.rule, since: drift.since, files: drift.files } : null;
+  /** The facts `ownMatch` reads for `row` at the head: git runs only for those it reaches. */
+  const factsOf = (row: ReadRow): OwnFacts => {
+    const failing = FAILING.has(String(row.result));
+    return {
+      sameHead: Boolean(row.head && row.head === head),
+      keysEqual: () =>
+        verdictBasis(row, { head: null, ...keyFor(row.base ?? fallbackBase) }) === "carried",
+      exact: () => exactMatch(row) !== null,
+      restacked: () => restackCarries(failing ? null : cwd, rows, branch, row.head, head),
+      driftCarries: () => driftOf(row)?.carries === true,
+      failing,
+    };
   };
   const basisOf = (row: ReadRow): Exclude<VerdictBasis, "none"> => {
-    const basis = keyBasis(row);
-    if (basis !== "stale") return basis;
-    return restacked(row) || carryOf(row) ? "carried" : basis;
+    const own = ownMatch(factsOf(row));
+    return own === null ? "stale" : own === "fresh" ? "fresh" : "carried";
+  };
+  /** A pass its keys carry only through a clean rebase (the base also edited a branch file), or a drift's carry. */
+  const carryOf = (row: ReadRow): CarryNote | null => {
+    const own = ownMatch(factsOf(row));
+    if (own === "keys" && row.head && !FAILING.has(String(row.result)))
+      return exactMatch(row) === "rebase" ? { rule: "rebase", since: row.head, files: [] } : null;
+    const drift = own === "drift" ? driftOf(row) : null;
+    return drift?.carries ? { rule: drift.rule, since: drift.since, files: drift.files } : null;
   };
   // A newer row is judged under the failure's own base, so a row recorded
   // with a different --base cannot make unchanged code look changed. When
@@ -1958,7 +1952,7 @@ function checkVerdictsOnce(
       independent: independence.length === 0,
       accepted: reasons.length === 0,
       reasons,
-      carry: basis === "carried" ? (rebaseNote(row) ?? carryOf(row)) : null,
+      carry: carryOf(row),
       verdict: row,
     });
     // The author's own failure never displaces an independent pass, but it
@@ -2051,7 +2045,7 @@ function checkVerdictsOnce(
     drift && !drift.carries && drift.focused && drift.files
       ? { scope: "focused", since: drift.since, files: drift.files }
       : null;
-  return {
+  const check: VerdictCheck = {
     branch,
     head,
     review: accepted.accepted ? "verified" : selfEntry ? "self-reviewed" : "unreviewed",
@@ -2069,6 +2063,8 @@ function checkVerdictsOnce(
     authors: [...authors].toSorted(),
     warnings,
   };
+  const own = accepted.verdict ? factsOf(accepted.verdict) : NO_VERDICT;
+  return { check, own: { ...own, trusted: accepted.accepted } };
 }
 
 // ---------------------------------------------------------------------------
