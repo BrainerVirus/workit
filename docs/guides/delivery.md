@@ -525,7 +525,7 @@ workit ci wait --branch main           # a branch with no PR (the trunk after a 
 workit ci rerun [--check <name>… | --failed] --reason flake|infra [--force]   # once per PR head without --force
 workit ci rerun --ref <b> --failed --reason flake|infra   # the failed jobs of branch <b>'s latest run (a red base), once per head
 workit ci logs --failed                # each failing check of the PR head with its job log's last 60 lines
-workit pr merge [--pr <n>] [--squash | --merge | --rebase | --method squash|merge|rebase] [--subject <s>] [--body <b> | --body-file <f|->] [--delete-branch | --keep-branch] [--unverified --reason <why>] [--base-red-ok --reason <why>] [--others-pr --reason <why>] [--allow-failing <check>… --reason <why>]
+workit pr merge [--pr <n>] [--squash | --merge | --rebase | --method squash|merge|rebase] [--subject <s>] [--body <b> | --body-file <f|->] [--delete-branch | --keep-branch] [--unverified --reason <why>] [--base-red-ok --reason <why>] [--others-pr --reason <why>] [--allow-failing <check>… --reason <why>] [--unreported-ok --reason <why>]
 workit verify-delivery [push|pr|merge|release] [--expect pushed|pr|merged|released] [--pr <n> | --branch <b>] [--sha <sha>] [--tag <t>] [--package <name[@version]>]  # exit 1 when it did not land
 ```
 
@@ -829,6 +829,23 @@ workit verify-delivery [push|pr|merge|release] [--expect pushed|pr|merged|releas
   (`waiver_refused`, exit 3) and names it, and so is a check whose required
   flag the forge cannot read. A name that matches no check on the head is
   refused (`unknown_check`). A waiver never covers a missing verdict.
+- `pr merge --unreported-ok --reason "<why>"` merges a head whose CI never
+  reported: external CI that posts no status, or a required check that never
+  registers. Nothing may have failed or still run: a failing or running check
+  is never overridden. CI must have been awaited `workit ci wait`'s default
+  (20 minutes) on that head, counted from the first `pr.status` row Workit
+  recorded for it (`ci wait`, `pr status`, or this merge's first try);
+  earlier, it is refused naming the minutes left. The user says yes once, in
+  the host's own prompt on that call (Claude Code, Pi); an agent shell
+  without that prompt is refused (`not_approved`), and the user may run the
+  call in their own terminal. Workspace `unreportedChecks: allow` (default
+  `ask`; [configuration](configuration.md#ci-that-never-reports)) lets agents
+  take the override without asking, flag or not. Each override is recorded
+  before the merge call as a `merge.unreported_ok` ledger row with the
+  checks still missing, how long CI was awaited, the forge's reason, the
+  `--reason` and how it was allowed (`via`: `ask`, `terminal` or `setting`),
+  and printed as an `UNREPORTED:` line (`unreported` in `--json`). A
+  `not_ready` refusal on such a head names the flag.
 - When the forge still computes mergeability (GitHub `UNKNOWN`, GitLab
   `checking`/`unchecked`), `pr merge` reads the PR again after 0.5, 1 and 2
   seconds. Still unknown after that, it is refused with `babysit:

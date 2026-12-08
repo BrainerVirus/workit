@@ -232,7 +232,7 @@ with `workit grant set` in your own terminal. Each write keeps the previous file
 `workspaces.json.seal`, beside it in the account's config dir, holds the
 authority fields you last accepted with `workit workspace seal` in your own
 terminal (grants, `defaultEndpoint`, `verification`, `youtrack.writes`,
-`youtrack.autoHosts`, `name`, `glob`, entry order, `remotes`,
+`youtrack.autoHosts`, `unreportedChecks`, `name`, `glob`, entry order, `remotes`,
 `externalRepos` and the forge identity). While it is missing or does not match, Workit applies the stricter
 of the file and the last seal: [the seal](grants.md#the-seal) has the full
 rules.
@@ -595,6 +595,29 @@ Another word is refused. `workit grant show` prints the mode and each track
 that overrides it, and `workit init`'s advanced workspace settings offer auto,
 off and review. An unknown value hand-written in `workspaces.json` reads as
 auto, with a note.
+
+### CI that never reports
+
+`unreportedChecks` decides what `workit pr merge` does with a PR head whose
+CI never reported (external CI that posts no status, a required check that
+never registers) once it was awaited 20 minutes, `workit ci wait`'s default
+([delivery](delivery.md#pull-requests-and-ci)). A failing or running check is never
+overridden, and every override is a `merge.unreported_ok` ledger row.
+
+- `ask` (default): only `workit pr merge --unreported-ok --reason "<why>"`
+  merges it, after your yes in the host's prompt on that call (Claude Code,
+  Pi) or when you run it in your own terminal.
+- `allow`: agents merge past it without asking, with or without the flag.
+
+```bash
+workit workspace set work unreportedChecks=allow   # your own terminal only
+workit workspace set work unreportedChecks=ask
+```
+
+Raising it to `allow` is yours, like a grant: an agent or headless shell is
+refused (`grant_raise_refused`), and your terminal confirms with a y/N. The
+seal holds it, so `allow` applies only while the seal is valid; an unknown
+value reads as `ask`.
 
 ### Models per role
 
