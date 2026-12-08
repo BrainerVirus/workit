@@ -16,9 +16,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `workit stats --audit [--since --until] [--json]` reports the share of merged PRs in the window that carry an accepted non-author verdict at the merged head (fresh or carried by the merge gate), lists each miss by class (outside Workit, no verdict, self only, unread head) with the verdict kind mix and overrides used, and is the weekly verdict audit in the release checklist (#1051).
-- `workit pr merge --unreported-ok --reason <why>` merges a PR head whose CI never reported (external CI that posts no status, a required check that never registers) after the user's yes in the host's prompt on that call (Claude Code, Pi) or a run in their own terminal; workspace `unreportedChecks: allow`, which only the user sets in their own terminal, lets agents take it without asking. It never overrides a failing or running check, waits until CI was awaited 20 minutes (`ci wait`'s default) on that head, and records each override as a `merge.unreported_ok` ledger row with the missing checks, the wait and the reason (#1038).
+- `workit ci wait --tag <tag>` waits on the CI runs a pushed tag started and says at once when no workflow runs on tag pushes; `workit ci rerun --run <id> --reason flake|infra` reruns the failed jobs of one workflow run (a tag's release run), under the same grant, record and once-per-head rule (#1052).
 - A live `verified` verdict by a non-author carries recorded proof: `workit ledger verdict verified --kind live --capture <file>` (repeatable, at most 5 MB each) stores each log, screenshot or HTTP transcript under the store's `blobs/captures/` by sha256 and lists them on the row (`captures`); `--evidence <evidence id>` naming a passing check run on the head (the id `workit check` printed, or its ledger row id) stands in. With neither the verdict is refused `capture_missing`. Every verified verdict's `checkEvidence` now names the check run it relied on (`rowId`, `logDigest`). `workit gc` prunes captures with the check logs. The verifier agent, the verify-app skill and the verifier's SubagentStart text show how to attach one (#1051).
+
+## [2.36.0] - 2026-12-08
+
+### Added
+
+- `workit stats --audit [--since --until] [--json]` reports the share of merged PRs in the window that carry an accepted non-author verdict at the merged head (fresh or carried by the merge gate), lists each miss by class (outside Workit, no verdict, self only, unread head) with the verdict kind mix and overrides used, and is the weekly verdict audit in the release checklist (#1051).
+
+## [2.35.0] - 2026-12-08
+
+### Added
+
+- `workit pr merge --unreported-ok --reason <why>` merges a PR head whose CI never reported (external CI that posts no status, a required check that never registers) after the user's yes in the host's prompt on that call (Claude Code, Pi) or a run in their own terminal; workspace `unreportedChecks: allow`, which only the user sets in their own terminal, lets agents take it without asking. It never overrides a failing or running check, waits until CI was awaited 20 minutes (`ci wait`'s default) on that head, and records each override as a `merge.unreported_ok` ledger row with the missing checks, the wait and the reason (#1038).
 
 ## [2.34.3] - 2026-12-08
 
@@ -2210,7 +2221,9 @@ acquire --actor <id>` binds a writer to a Codex session the hook matches,
 
 - Hardened workflow boundaries, repository mutations, changelog roots, branch contracts, handoff selection, runtime safety, and time-log validation.
 
-[Unreleased]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.34.3...HEAD
+[Unreleased]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.36.0...HEAD
+[2.36.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.35.0...workit-dev-v2.36.0
+[2.35.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.34.3...workit-dev-v2.35.0
 [2.34.3]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.34.2...workit-dev-v2.34.3
 [2.34.2]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.34.1...workit-dev-v2.34.2
 [2.34.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.33.1...workit-dev-v2.34.0
