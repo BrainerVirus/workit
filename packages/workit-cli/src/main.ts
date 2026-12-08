@@ -377,9 +377,12 @@ export async function main(
       if (left !== null) returnTo(left);
     }
   };
-  if (io.json) return route(io);
   const verbWord = firstWord(verbArgs);
-  const outcome = verbWord ? OUTCOMES[`${entry.name} ${verbWord}`] : undefined;
+  const answer = exitAnswer(entry.name, verbWord);
+  // A verb whose exit code is its answer ends on that stderr line under --json
+  // too: stdout keeps its one JSON document.
+  if (io.json && !answer) return route(io);
+  const outcome = answer ?? (verbWord ? OUTCOMES[`${entry.name} ${verbWord}`] : undefined);
   return withFailureLine(io, command, route, outcome);
 }
 
@@ -419,6 +422,20 @@ const OUTCOMES: Record<string, string> = {
   "pr create": "PR not created",
   "stack land": "stack not landed",
   "git push": "not pushed",
+};
+
+/**
+ * What a verb whose exit code is its answer did not do, or undefined. Its
+ * last line goes to stderr, so `| tail` or `| head` on stdout cannot hide a
+ * red or refused call (#912) and no hook has to deny the pipe.
+ */
+const exitAnswer = (name: string, word: string | undefined): string | undefined => {
+  if (name === "check") return "check did not pass";
+  if (name === "verify-delivery") return "delivery not verified";
+  if (name === "ci" && word === "wait") return "ci wait did not end green";
+  if (name === "pr" && word === "merge") return OUTCOMES["pr merge"];
+  if (name === "release" && word) return `release ${word} not done`;
+  return undefined;
 };
 
 /**
