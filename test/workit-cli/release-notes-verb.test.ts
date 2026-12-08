@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import type { Io } from "@/packages/workit-cli/src/output";
-import { forgeDeps } from "@/packages/workit-cli/src/verbs/forge-common";
+import { BACKGROUND_HINT, forgeDeps } from "@/packages/workit-cli/src/verbs/forge-common";
 import { runRelease } from "@/packages/workit-cli/src/verbs/release";
 import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
 import { readLedger } from "@/packages/workit-core/src/ledger";
@@ -231,6 +231,9 @@ test.skipIf(process.platform === "win32")(
     const finished = await finish(repo);
     expect(finished.code, finished.stdout + finished.stderr).toBe(0);
     expect(replay.bodies).toEqual([EXPECTED_BODY]);
+    // A finish can outlast a host's shell timeout: its start line says how to background it.
+    expect(finished.stderr).toContain(`workit: release finish 1.0.0: `);
+    expect(finished.stderr).toContain(BACKGROUND_HINT);
     // The tag message stays the changelog section.
     expect(repo.git("tag", "-l", "--format=%(contents)", "v1.0.0")).toContain("### Removed");
     expect(repo.git("tag", "-l", "--format=%(contents)", "v1.0.0")).not.toContain("Full changelog");
@@ -425,6 +428,28 @@ test("Given a GitLab remote, When the draft is written, Then its compare link is
   expect(drafted.json().data.notes).toContain(
     "**Full changelog**: https://gitlab.com/g/sub/p/-/compare/v0.9.0...v1.0.0",
   );
+});
+
+test("Given releaseNotesLocale es, When the draft is written, Then its first line names Spanish as the language and show reports it", async () => {
+  const repo = forgeRepo();
+  workspace(repo, { releaseNotesLocale: "es" });
+  await started(repo);
+  const drafted = await withHome(configHome.home, () =>
+    run(["release", "notes", "draft", "1.0.0", "--json"], repo.cwd),
+  );
+  expect(drafted.code, drafted.stdout).toBe(0);
+  const header = "<!-- Write these release notes in Spanish (es). -->";
+  expect(drafted.json().data).toMatchObject({
+    locale: "es",
+    notes: `${header}\n\n${EXPECTED_BODY}`,
+  });
+  expect(readFileSync(draftPath(repo), "utf8")).toBe(`${header}\n\n${EXPECTED_BODY}`);
+  const again = await withHome(configHome.home, () =>
+    run(["release", "notes", "draft", "1.0.0", "--json"], repo.cwd),
+  );
+  expect(again.json().data.notes).toBe(`${header}\n\n${EXPECTED_BODY}`);
+  const shown = await run(["release", "notes", "show", "1.0.0"], repo.cwd);
+  expect(shown.stdout).toContain("language: Spanish (es)");
 });
 
 // #864: the one-click path. Claude Code's PreToolUse asks on the plain call

@@ -23,7 +23,11 @@
 // tags `<namespace><version>` on the workspace's release commit, pushes it
 // through `workit git push --release` and publishes its forge release from the
 // package's changelog, not Latest unless --latest.
+import { createHash } from "node:crypto";
+import { writeFileSync } from "node:fs";
 import { progressFor } from "../progress";
+import { languageName, withLanguageLine } from "@workit-dev/core/src/core/release-notes";
+import { workspaceReleaseNotesLocale } from "@workit-dev/core/src/core/workspaces";
 import { requireGrant } from "@workit-dev/core/src/autonomy";
 import { pushTarget } from "@workit-dev/core/src/core/remotes";
 import { verifyReleased } from "@workit-dev/core/src/forge/verify";
@@ -68,6 +72,8 @@ import { shellQuote } from "../install/paths";
 import { askLine, askOrCancel, cancelled } from "../prompt";
 import { agentMarker, type GrantDeps } from "./grant";
 import {
+  announce,
+  BACKGROUND_HINT,
   connect,
   forgeDeps,
   forgeFail,
@@ -295,6 +301,10 @@ async function finish(argv: string[], io: Io): Promise<number> {
   }
   if (!release.allowed) return blocked(io, release);
   if (!push.allowed) return blocked(io, push);
+  announce(
+    io,
+    `release finish ${plan.version}: merging, tagging, pushing and publishing ${plan.tag}; ${BACKGROUND_HINT}`,
+  );
   const resume = `workit release finish ${plan.version}${plan.track ? ` --track ${plan.track}` : ""}`;
   const merged = progressFor(io).runSync(
     `Merging release ${plan.version} locally`,
@@ -514,6 +524,13 @@ const draftMissing = (cwd: string, version: string, track: string | null): boole
   );
 };
 
+/** The written draft with its language line (releaseNotesLocale) on top, rewritten in place. */
+const withLocale = <T extends ReleaseNotesDraft>(draft: T, locale: string): T => {
+  const notes = withLanguageLine(draft.notes, locale);
+  writeFileSync(draft.path, notes);
+  return { ...draft, notes, sha256: createHash("sha256").update(notes).digest("hex") };
+};
+
 /** The draft, its path and the next steps: what an agent fills and the user approves. */
 async function notesVerb(argv: string[], io: Io, deps: GrantDeps): Promise<number> {
   const [action, ...rest] = argv;
@@ -583,12 +600,14 @@ async function notesVerb(argv: string[], io: Io, deps: GrantDeps): Promise<numbe
   const packageTag = context.data.package ? context.data.tag : null;
   // The last print of this draft, for the diff a revision shows (#864 drafts).
   const notesTarget = `release-notes:${context.data.tag}`;
-  const mode = `releaseNotes: ${context.data.mode}${context.data.modeFrom === "default" ? " (default)" : ` (${context.data.modeFrom})`}`;
+  const locale = workspaceReleaseNotesLocale(io.cwd);
+  const mode = `releaseNotes: ${context.data.mode}${context.data.modeFrom === "default" ? " (default)" : ` (${context.data.modeFrom})`}${locale ? `; language: ${languageName(locale)} (${locale})` : ""}`;
   if (action === "draft") {
-    const written = writeReleaseNotesDraft(io.cwd, context.data, {
+    const drafted = writeReleaseNotesDraft(io.cwd, context.data, {
       reset: flags.booleans.has("reset"),
     });
-    if (!written.ok) return forgeFail(io, written);
+    if (!drafted.ok) return forgeFail(io, drafted);
+    const written = locale ? { ...drafted, data: withLocale(drafted.data, locale) } : drafted;
     const shown = showDraft(notesTarget, written.data.notes);
     const missing = context.data.package
       ? missingSectionNote(context.data, context.data.package)
@@ -601,6 +620,7 @@ async function notesVerb(argv: string[], io: Io, deps: GrantDeps): Promise<numbe
         tag: context.data.tag,
         package: context.data.package,
         mode: context.data.mode,
+        ...(locale ? { locale } : {}),
         ...(missing ? { note: missing } : {}),
         diff: shown.diff,
       }),
@@ -635,7 +655,14 @@ async function notesVerb(argv: string[], io: Io, deps: GrantDeps): Promise<numbe
     const shown = showDraft(notesTarget, draft.notes);
     return emit(
       io,
-      ok({ ...draft, version, mode: context.data.mode, approved, diff: shown.diff }),
+      ok({
+        ...draft,
+        version,
+        mode: context.data.mode,
+        ...(locale ? { locale } : {}),
+        approved,
+        diff: shown.diff,
+      }),
       (data) => [
         `release notes draft for ${version}: ${data.path} (${mode}; ${approved ? "approved" : approval ? "changed since approved" : "not approved"})`,
         "",

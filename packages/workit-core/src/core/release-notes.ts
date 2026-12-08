@@ -195,3 +195,26 @@ export function renderReleaseNotes(input: {
   if (input.compare) blocks.push(`**Full changelog**: ${input.compare}`);
   return `${blocks.join("\n\n")}\n`;
 }
+
+const LANGUAGE_LINE = /^<!-- Write these release notes in .*? -->\n\n/u;
+
+/** A locale's English name (`es` -> Spanish), or the locale itself when Intl does not know it. */
+export const languageName = (locale: string): string => {
+  try {
+    return new Intl.DisplayNames(["en"], { type: "language" }).of(locale) ?? locale;
+  } catch {
+    return locale;
+  }
+};
+
+/**
+ * The draft with one first line naming the language to write it in (the
+ * workspace's `releaseNotesLocale`), replacing any earlier one; null drops
+ * it. An HTML comment, so a published body hides it.
+ */
+export function withLanguageLine(notes: string, locale: string | null): string {
+  const body = notes.replace(LANGUAGE_LINE, "");
+  return locale
+    ? `<!-- Write these release notes in ${languageName(locale)} (${locale}). -->\n\n${body}`
+    : body;
+}

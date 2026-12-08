@@ -596,6 +596,14 @@ that overrides it, and `workit init`'s advanced workspace settings offer auto,
 off and review. An unknown value hand-written in `workspaces.json` reads as
 auto, with a note.
 
+`releaseNotesLocale` (for example `es` or `pt-BR`) names the language the
+release notes are written in. `workit release notes draft` then opens the
+draft with one HTML comment naming it (`<!-- Write these release notes in
+Spanish (es). -->`, hidden on the published release), and `release notes
+draft` and `show` print it after the mode. Unset (the default), the draft has
+no language line. Set it in `workspaces.json`; a value that is not a locale
+reads as unset.
+
 ### CI that never reports
 
 `unreportedChecks` decides what `workit pr merge` does with a PR head whose
