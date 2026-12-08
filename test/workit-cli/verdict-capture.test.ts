@@ -234,3 +234,16 @@ test("Given captures older than the retention, When gc prunes captures, Then the
   expect(existsSync(path.join(dir, "old.png"))).toBe(false);
   expect(existsSync(path.join(dir, "new.png"))).toBe(true);
 });
+
+test("Given the verifier agent file and verify-app skill, When read, Then they show how to attach a capture to a live verdict", () => {
+  const repoRoot = path.resolve(import.meta.dir, "../..");
+  for (const file of [
+    "packages/workit-claude-code/agents/verifier.md",
+    "packages/workit-core/skills/workit-verify-app/SKILL.md",
+  ]) {
+    const text = readFileSync(path.join(repoRoot, file), "utf8").replaceAll(/\s+/gu, " ");
+    expect(text, file).toMatch(/`[^`]*--kind live --capture [^`]*`/u);
+    expect(text, file).toContain("--evidence <check row id>");
+    expect(text, file).toContain("capture_missing");
+  }
+});

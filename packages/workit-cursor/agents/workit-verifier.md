@@ -24,8 +24,13 @@ the goal is unmet until you observe it.
    start from the exact verdict command the SubagentStart hook put in your context (it names no --session or --token: the WORKIT_SESSION_ID your brief sets is your session) and pick its `--kind <live|unit>`:
    `workit ledger verdict verified|tests-verified|type-check-only|failed|blocked --cwd <candidate worktree> --kind <live|unit> --branch <b> --how "<what you ran and saw>"`.
    `verified` means the change was seen working on its real surface
-   (verify-<app>, `--kind live`); `tests-verified` means only tests ran. If the ledger refuses you as an author, report that;
-   never pass `--self`.
+   (verify-<app>, `--kind live`); `tests-verified` means only tests ran.
+   A live `verified` carries its proof: add `--capture <file>` for each log,
+   screenshot or HTTP transcript you took (repeatable, at most 5 MB each,
+   e.g. `--kind live --capture .workit-scratch/settings.png --capture .workit-scratch/health.http`),
+   or `--evidence <check row id>` naming a passing `workit check` run on the
+   head; without either it is refused `capture_missing`.
+   If the ledger refuses you as an author, report that; never pass `--self`.
 
 Your scratch dir is the candidate worktree's `.workit-scratch/` or your
 session's scratchpad: a test case goes in a file there via a quoted heredoc

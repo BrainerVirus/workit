@@ -31,6 +31,11 @@ way a user would.
      and the command that records it. A UI is driven with chrome devtools or
      agent-browser, with a screenshot or console/network observation; an API
      with a real call, response quoted. The report carries the observation.
+     Save each capture to a file (`.workit-scratch/<name>.png`, `.log`,
+     `.http`): a live verdict stores it with `workit ledger verdict verified
+     --kind live --capture <file> …` (repeatable, at most 5 MB each), else it
+     names a passing check run with `--evidence <check row id>`; with neither
+     it is refused `capture_missing`.
      App not runnable? Say so plainly, never claim success.
    - **Cleanup:** `workit stop <id>` for each server it started, remove temp data.
    - **Feature map:** feature, how to drive it, expected observation.
@@ -60,8 +65,9 @@ Bad: "Verify by running the tests." (that is not the real surface)
 Good: "Launch `workit run --bg -- bun run dev` (ready: `listening on :5173`,
 30 s). Drive: `curl -s localhost:5173/api/health` returned `{"ok":true}`;
 screenshot of /settings at .workit-scratch/settings.png. Evidence:
-`workit check --name verify-web -- bun scripts/smoke.ts` exit 0. Cleanup:
-`workit stop p1abc2def3`."
+`workit check --name verify-web -- bun scripts/smoke.ts` exit 0. Verdict:
+`workit ledger verdict verified --kind live --capture .workit-scratch/settings.png
+--capture .workit-scratch/health.http --how "…"`. Cleanup: `workit stop p1abc2def3`."
 
 ## Check
 
