@@ -216,6 +216,9 @@ export type CreateReleaseInput = {
   latest?: boolean;
 };
 
+/** A merged PR/MR as the forge reports it: its number and head commit. */
+export type MergedPr = { number: number; head: string | null; mergedAt: string };
+
 /** A repository as the forge sees it: id and the repo it was forked from. */
 export type RepoInfo = { id: number | null; parent: string | null };
 
@@ -245,6 +248,8 @@ export interface Forge {
   prMeta(n: number): ForgeResult<PrMeta>;
   /** Numbers of the open PRs/MRs that target `branch` as their base (stack children). */
   openPrsInto(branch: string): ForgeResult<number[]>;
+  /** PRs/MRs merged in [since, until) (ISO times), up to the page cap (`truncated`). */
+  mergedPrs(since: string, until: string): ForgeResult<{ prs: MergedPr[]; truncated: boolean }>;
   /** Mark a draft ready (`draft: false`) or convert it back to a draft. */
   setDraft(n: number, draft: boolean): ForgeResult<void>;
   editPr(n: number, edit: PrEdit): ForgeResult<void>;

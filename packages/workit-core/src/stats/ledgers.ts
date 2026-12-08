@@ -81,7 +81,7 @@ export const cloneResolver = (): ((cwd: string | null) => Clone | null) => {
 const CHUNK = 4 * 1024 * 1024;
 
 /** Calls `onLine` with every full line of `file`, read in chunks (ledgers run to tens of MB). */
-const eachLine = (file: string, onLine: (line: string) => void): void => {
+export const eachLine = (file: string, onLine: (line: string) => void): void => {
   const fd = fs.openSync(file, "r");
   try {
     const buffer = Buffer.alloc(CHUNK);

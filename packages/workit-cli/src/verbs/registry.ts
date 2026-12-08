@@ -664,7 +664,7 @@ export const VERBS: readonly VerbEntry[] = [
   {
     name: "stats",
     group: "delivery",
-    usage: "workit stats [--since YYYY-MM-DD] [--until YYYY-MM-DD]",
+    usage: "workit stats [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--audit]",
     summary:
       "Baseline metrics of a window (default: last 7 days), each with its n: hand-offs/week, hook denials per 1k tool calls, refusal rate by model, tokens per merged PR, check p50/p95",
     examples: ["workit stats --json", "workit stats --since 2026-10-28 --until 2026-12-07"],

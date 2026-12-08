@@ -20,6 +20,7 @@ import {
   type ForgePrStatus,
   type ForgeResult,
   type ForgeThread,
+  type MergedPr,
   type PrMeta,
   type PrRef,
   type PrState,
@@ -38,6 +39,8 @@ const CONTEXTS = `contexts(first: 100, after: $contexts) { pageInfo { hasNextPag
 export const PR_STATUS_QUERY = `query($owner: String!, $name: String!, $number: Int!, $threads: String, $contexts: String) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { ${PR_FIELDS} ${THREADS} commits(last: 1) { nodes { commit { oid statusCheckRollup { state ${CONTEXTS} } } } } } } }`;
 
 export const FIND_PR_QUERY = `query($owner: String!, $name: String!, $head: String!, $after: String) { repository(owner: $owner, name: $name) { pullRequests(headRefName: $head, first: 20, after: $after, orderBy: { field: CREATED_AT, direction: DESC }) { pageInfo { hasNextPage endCursor } nodes { number url state baseRefName headRefName headRefOid headRepositoryOwner { login } } } } }`;
+
+export const MERGED_PRS_QUERY = `query($q: String!, $after: String) { search(query: $q, type: ISSUE, first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { ... on PullRequest { number headRefOid mergedAt } } } }`;
 
 export const BRANCH_CHECKS_QUERY = `query($owner: String!, $name: String!, $ref: String!, $contexts: String) { repository(owner: $owner, name: $name) { object(expression: $ref) { ... on Commit { oid statusCheckRollup { contexts(first: 100, after: $contexts) { pageInfo { hasNextPage endCursor } nodes { __typename ... on CheckRun { name status conclusion detailsUrl databaseId checkSuite { workflowRun { databaseId workflow { databaseId name } } } } ... on StatusContext { context state targetUrl } } } } } } } }`;
 
@@ -695,6 +698,40 @@ export function createGitHubForge(options: {
       if (!list.ok) return list;
       if (!Array.isArray(list.data)) return failure("failed", "pull request list is not a list");
       return success(list.data.flatMap((pr) => (typeof pr.number === "number" ? [pr.number] : [])));
+    },
+
+    mergedPrs(since, until) {
+      type Node = { number?: number; headRefOid?: string | null; mergedAt?: string | null };
+      type SearchPage = {
+        search: { pageInfo?: { hasNextPage: boolean; endCursor: string | null }; nodes: Node[] };
+      };
+      // Search takes whole seconds and an inclusive range; the exact window is applied here.
+      const second = (iso: string) => `${iso.slice(0, 19)}Z`;
+      const q = `repo:${repo} is:pr is:merged merged:${second(since)}..${second(until)}`;
+      const [from, to] = [Date.parse(since), Date.parse(until)];
+      const prs: MergedPr[] = [];
+      let after: string | null = null;
+      for (let page = 0; page < maxPages; page += 1) {
+        const data: ForgeResult<SearchPage> = graphql<SearchPage>(
+          MERGED_PRS_QUERY,
+          { q, after },
+          `pull requests merged ${since}..${until}`,
+        );
+        if (!data.ok) return data;
+        for (const node of data.data.search.nodes) {
+          const at = node.mergedAt ? Date.parse(node.mergedAt) : Number.NaN;
+          if (typeof node.number === "number" && node.mergedAt && at >= from && at < to)
+            prs.push({
+              number: node.number,
+              head: node.headRefOid ?? null,
+              mergedAt: node.mergedAt,
+            });
+        }
+        const info: SearchPage["search"]["pageInfo"] = data.data.search.pageInfo;
+        if (!info?.hasNextPage || !info.endCursor) return success({ prs, truncated: false });
+        after = info.endCursor;
+      }
+      return success({ prs, truncated: true });
     },
 
     setDraft(number, draft) {

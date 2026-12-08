@@ -1,16 +1,49 @@
 // `workit stats [--since <date>] [--until <date>]` (#1047 step 0,
 // docs/specs/stats.md): syncs index.db like `workit sessions list`, then
 // prints the baseline metrics of the window (default: the last 7 days), each
-// with its n. `--json` is one small envelope for agents.
+// with its n. `--json` is one small envelope for agents. `--audit` (#1051)
+// prints instead the share of this repository's merged PRs that carry a
+// non-author verdict at the merged head, with every miss by class.
 import { openIndexDb } from "@workit-dev/core/src/store/index-db/schema";
 import { listSessions, syncIndex } from "@workit-dev/core/src/store/index-db/sync";
 import { eventStats, type EventStats } from "@workit-dev/core/src/stats/events";
 import { computeStats, type Stats, type StatsWindow } from "@workit-dev/core/src/stats/stats";
+import {
+  computeAudit,
+  MISS_CLASSES,
+  scanAudit,
+  type Audit,
+  type ForgeMerged,
+} from "@workit-dev/core/src/stats/audit";
+import { cloneResolver } from "@workit-dev/core/src/stats/ledgers";
+import { resolveForge } from "@workit-dev/core/src/forge/resolve";
 import { emit, fail, ok, type Io } from "../output";
+import { announceResolution, forgeDeps } from "./forge-common";
 
-const USAGE = "workit stats [--since YYYY-MM-DD] [--until YYYY-MM-DD]";
+const USAGE = "workit stats [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--audit]";
 const DAY_MS = 86_400_000;
 const DEFAULT_DAYS = 7;
+/** Bound on reaching the forge for the merged-PR list. */
+const FORGE_BUDGET_MS = 30_000;
+
+/** How `stats --audit` lists merged PRs; tests swap it for a fake. */
+export const statsDeps = {
+  merged: (io: Io, window: StatsWindow): ForgeMerged => {
+    const resolved = resolveForge(io.cwd, {
+      env: io.env,
+      runner: forgeDeps.runner,
+      now: forgeDeps.now,
+      deadline: forgeDeps.now() + FORGE_BUDGET_MS,
+    });
+    if (!resolved.ok) return { error: resolved.error };
+    announceResolution(io, resolved.data);
+    const list = resolved.data.forge.mergedPrs(
+      new Date(window.sinceMs).toISOString(),
+      new Date(window.untilMs).toISOString(),
+    );
+    return list.ok ? list.data : { error: list.error };
+  },
+};
 
 /** Midnight UTC of a `YYYY-MM-DD` day, or null. */
 const dayMs = (value: string): number | null => {
@@ -28,7 +61,7 @@ const parseArgs = (argv: string[], nowMs: number): StatsWindow | { bad: string }
   const days: { since?: number; until?: number } = {};
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === "--json") continue;
+    if (arg === "--json" || arg === "--audit") continue;
     const name =
       arg === "--since" || arg.startsWith("--since=")
         ? "since"
@@ -96,10 +129,61 @@ const human = (data: Stats & { workit: EventStats | null; elapsedMs: number }): 
   ];
 };
 
+const prList = (numbers: readonly number[]): string =>
+  numbers.length ? `: ${numbers.map((pr) => `#${pr}`).join(", ")}` : "";
+
+type AuditDoc = { repo: string; window: { since: string; until: string }; audit: Audit };
+
+const auditLines = (data: AuditDoc): string[] => {
+  const { audit } = data;
+  const rate = audit.rate === null ? "-" : `${(audit.rate * 100).toFixed(1)}%`;
+  const judged = audit.n - audit.exempt.length - audit.unknownPreLane.length;
+  const head =
+    audit.denominator === "forge"
+      ? `${rate} carry a non-author verdict at the merged head (${audit.covered}/${judged} judged; n ${audit.n} merged on the forge${audit.truncated ? ", list cut at the page cap" : ""})`
+      : `ledger-only rate ${rate} (${audit.covered}/${judged} judged over n ${audit.n} pr.merged rows); denominator unknown: the forge could not be read (${audit.forgeError})`;
+  const kinds = Object.entries(audit.kinds).map(([kind, n]) => `${kind} ${n}`);
+  return [
+    `audit ${data.repo} ${data.window.since.slice(0, 10)}..${data.window.until.slice(0, 10)} (until exclusive): ${head}`,
+    ...MISS_CLASSES.map(
+      (miss) =>
+        `  ${miss} ${audit.misses[miss].length}${prList(audit.misses[miss])}` +
+        (miss === "head_mismatch" && audit.carried.length
+          ? ` (carried to the merged head by the gate${prList(audit.carried)})`
+          : ""),
+    ),
+    `  exempt (lane none) ${audit.exempt.length}${prList(audit.exempt)}`,
+    `  unknown_pre_lane ${audit.unknownPreLane.length}${prList(audit.unknownPreLane)}`,
+    `verdict kinds: ${kinds.join(", ") || "-"}`,
+    `overrides: ${Object.entries(audit.overrides)
+      .map(([type, n]) => `${type} ${n}`)
+      .join(", ")}`,
+  ];
+};
+
+/** `--audit`: no index.db sync; one forge list call and one ledger scan. */
+const runAudit = (io: Io, window: StatsWindow): number => {
+  const clone = cloneResolver()(io.cwd);
+  if (!clone)
+    return emit(
+      io,
+      fail("invalid_input", `${io.cwd} is not inside a git clone: ${USAGE}`, {
+        unblock: "run it from the repository to audit, or pass --cwd <checkout>",
+      }),
+    );
+  const audit = computeAudit(scanAudit(clone.ledger, window), statsDeps.merged(io, window), window);
+  const shown = {
+    since: new Date(window.sinceMs).toISOString(),
+    until: new Date(window.untilMs).toISOString(),
+  };
+  return emit(io, ok<AuditDoc>({ repo: clone.repo, window: shown, audit }), auditLines);
+};
+
 export async function run(argv: string[], io: Io): Promise<number> {
   const started = Date.now();
   const window = parseArgs(argv, started);
   if ("bad" in window) return emit(io, fail("invalid_input", `${window.bad}: ${USAGE}`));
+  if (argv.includes("--audit")) return runAudit(io, window);
   let store;
   try {
     store = openIndexDb(io.env);
