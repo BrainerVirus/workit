@@ -1,6 +1,6 @@
 {
   "id": "cc-judge-literal-assignment",
-  "source": "first-try research 2026-11-18 class 1: 20 verifier denials on W=<path>; git -C $W …; the deny now names the call with the literal spelled in",
+  "source": "first-try research 2026-11-18 class 1: 20 verifier denials on W=<path>; git -C $W …; since #1048 a judge's read through a variable passes",
   "repo": { "branch": "feature/x" },
   "hook": {
     "host": "claude-code",
@@ -11,9 +11,5 @@
       "tool_input": { "command": "W=.; git -C $W rev-parse HEAD; git -C $W status --short" }
     }
   },
-  "expect": {
-    "kind": ["deny"],
-    "require": ["\nRetry as: git -C . rev-parse HEAD; git -C . status --short"],
-    "maxLines": 3
-  }
+  "expect": { "kind": ["none", "context"] }
 }
