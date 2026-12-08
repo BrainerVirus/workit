@@ -36,6 +36,7 @@ type GlMr = {
   target_branch: string;
   source_branch: string;
   sha: string;
+  merged_at?: string | null;
   diff_refs?: { base_sha?: string | null } | null;
   source_project_id?: number;
   target_project_id?: number;
@@ -727,6 +728,23 @@ export function createGitLabForge(options: {
       if (!list.ok) return list;
       if (!Array.isArray(list.data)) return failure("failed", "merge request list is not a list");
       return success(list.data.map((mr) => mr.iid));
+    },
+
+    mergedPrs(since, until) {
+      // updated_at is never before merged_at, so this list holds every MR merged in the window.
+      const list = pages(
+        `${project}/merge_requests?state=merged&updated_after=${encodeURIComponent(since)}`,
+        `merge requests merged ${since}..${until}`,
+      );
+      if (!list.ok) return list;
+      const [from, to] = [Date.parse(since), Date.parse(until)];
+      const prs = (list.data.items as GlMr[]).flatMap((mr) => {
+        const at = mr.merged_at ? Date.parse(mr.merged_at) : Number.NaN;
+        return mr.merged_at && at >= from && at < to
+          ? [{ number: mr.iid, head: mr.sha ?? null, mergedAt: mr.merged_at }]
+          : [];
+      });
+      return success({ prs, truncated: list.data.truncated });
     },
 
     setDraft(iid, draft) {
