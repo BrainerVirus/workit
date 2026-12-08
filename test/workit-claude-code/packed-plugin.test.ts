@@ -135,6 +135,8 @@ const warningLines = (output: string): string[] => {
 const expectStrictValid = (run: { status: number | null; stdout: string; stderr: string }) => {
   const output = run.stdout + run.stderr;
   if (run.status === 0) return;
+  // An error is never accepted, whatever warnings print beside it.
+  expect(/\bFound \d+ errors?\b|^\s*(?:✘\s*)?Error\b/imu.test(output), output).toBe(false);
   const warnings = warningLines(output);
   expect(warnings.length, output).toBeGreaterThan(0);
   expect(
@@ -156,6 +158,8 @@ test("given validator output, only the accepted bin/ warning is tolerated and an
   expect(() =>
     expectStrictValid({ status: 1, stdout: "✘ Validation failed", stderr: "" }),
   ).toThrow();
+  const withError = `✘ Found 1 error:\n  ❯ plugin.json: name: Required\n\n${bin}`;
+  expect(() => expectStrictValid({ status: 1, stdout: withError, stderr: "" })).toThrow();
 });
 
 test("given the Claude Code plugin, it ships a square PNG icon the plugin directory accepts", () => {
