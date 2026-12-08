@@ -14,16 +14,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.44.0] - 2026-12-08
+
+### Added
+
+- `workit check <name>` on a clean tree whose exact tree and configured argv already passed (and has not failed since) reuses that run instead of spawning the command: it prints `reused passing run <row id> (same tree <short>, <age> ago); --force reruns`, exits 0 and records a row naming the reused run with no duration (and a zero-duration task observation), so gates and task requirements see passing evidence on the head and `workit stats` counts no hours for it; an interrupted run does not block reuse. `--force` reruns; a dirty tree, a changed argv, a failed last run and an ad-hoc `-- <cmd>` always run (#1053).
+
+## [2.43.0] - 2026-12-08
+
+### Added
+
+- `workit ci wait` on a PR keeps polling after CI passes while the forge still settles it (`babysit: wait-forge`: mergeability computing, or the PR in a merge queue), then exits 0 once it settles (`reason: merged` when the queue lands it); past `--timeout` it exits 4 with `reason: forge_settling`, naming `wait-forge`. The ship skill and babysitter agent run one background `workit ci wait` on `wait-forge` instead of a `sleep` and `pr status` backoff loop (#1053).
+
+## [2.42.0] - 2026-12-08
+
 ### Added
 
 - `workit stats` reports check time and token cost by kind: `checks.hours`, `checks.byName[]` (runs and hours per check name, the top three and `(other)`) and `checks.repeatGreenShare` (the share of check hours that re-ran a tree and argv which had already passed), and `tokens.byModel[]` (weighted tokens and share per model, the top three and `(other)`) with `tokens.subagentShare`. The human output gains one line for each (#1053).
-- `workit workspace set <ws> releaseNotesLocale=es` (or `pt-BR`, `null` to unset) names the language of its release notes: `workit release notes draft` opens the draft with one hidden comment naming it, and `release notes draft` and `show` print it; unset, the draft is unchanged. `workit release finish` now prints a first line saying to run it in the background when the host's shell timeout is shorter, like the other long verbs (#773).
-- `workit ci wait` on a PR keeps polling after CI passes while the forge still settles it (`babysit: wait-forge`: mergeability computing, or the PR in a merge queue), then exits 0 once it settles (`reason: merged` when the queue lands it); past `--timeout` it exits 4 with `reason: forge_settling`, naming `wait-forge`. The ship skill and babysitter agent run one background `workit ci wait` on `wait-forge` instead of a `sleep` and `pr status` backoff loop (#1053).
-- `workit check <name>` on a clean tree whose exact tree and configured argv already passed (and has not failed since) reuses that run instead of spawning the command: it prints `reused passing run <row id> (same tree <short>, <age> ago); --force reruns`, exits 0 and records a row naming the reused run with no duration (and a zero-duration task observation), so gates and task requirements see passing evidence on the head and `workit stats` counts no hours for it; an interrupted run does not block reuse. `--force` reruns; a dirty tree, a changed argv, a failed last run and an ad-hoc `-- <cmd>` always run (#1053).
+
+## [2.41.1] - 2026-12-08
 
 ### Fixed
 
 - `workit release start` holds the local release branch it creates, so the Stop hook no longer asks to push it before `release finish` (#773).
+
+## [2.41.0] - 2026-12-08
+
+### Added
+
+- `workit workspace set <ws> releaseNotesLocale=es` (or `pt-BR`, `null` to unset) names the language of its release notes: `workit release notes draft` opens the draft with one hidden comment naming it, and `release notes draft` and `show` print it; unset, the draft is unchanged. `workit release finish` now prints a first line saying to run it in the background when the host's shell timeout is shorter, like the other long verbs (#773).
 
 ## [2.40.0] - 2026-12-08
 
@@ -2269,7 +2288,12 @@ acquire --actor <id>` binds a writer to a Codex session the hook matches,
 
 - Hardened workflow boundaries, repository mutations, changelog roots, branch contracts, handoff selection, runtime safety, and time-log validation.
 
-[Unreleased]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.40.0...HEAD
+[Unreleased]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.44.0...HEAD
+[2.44.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.43.0...workit-dev-v2.44.0
+[2.43.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.42.0...workit-dev-v2.43.0
+[2.42.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.41.1...workit-dev-v2.42.0
+[2.41.1]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.41.0...workit-dev-v2.41.1
+[2.41.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.40.0...workit-dev-v2.41.0
 [2.40.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.39.3...workit-dev-v2.40.0
 [2.39.3]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.39.2...workit-dev-v2.39.3
 [2.39.2]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.39.1...workit-dev-v2.39.2
