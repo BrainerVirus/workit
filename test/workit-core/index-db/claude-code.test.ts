@@ -1,7 +1,7 @@
 // #1047 step 0: the Claude Code reader of index.db (docs/specs/index-db.md).
 // A fixture projects dir (test/fixtures/index-db/claude-projects) with two
 // sessions, one with a subagent transcript, copied per test so appends stay local.
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import {
   appendFileSync,
   cpSync,
@@ -14,6 +14,7 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { readTail } from "@/packages/workit-core/src/store/index-db/claude-code";
 import { indexDbFile, openIndexDb } from "@/packages/workit-core/src/store/index-db/schema";
 import {
   listSessions,
@@ -321,4 +322,56 @@ test("Given a transcript holding a canary secret in user text, tool input and to
   }
   for (const name of files)
     if (existsSync(name)) expect(readFileSync(name).includes(CANARY), name).toBe(false);
+});
+
+// #1061: one line spanning many read chunks, read with a 1 KiB chunk.
+const bigLine = (id: string, usage: number, bytes: number) => {
+  const line = assistantLine(id, 2, usage);
+  return line.replace('"text":"more"', `"text":"${"x".repeat(bytes - line.length + 4)}"`);
+};
+const writeTranscript = (lines: string[]) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "wk-index-cc-big-"));
+  dirs.push(dir);
+  const file = path.join(dir, `${LEAD}.jsonl`);
+  writeFileSync(file, lines.join(""));
+  return { file, size: statSync(file).size };
+};
+
+test("Given a line 20 read chunks long, When it is indexed, Then its chunks are joined once (bytes copied stay linear in the line) and it counts", () => {
+  const big = bigLine("msg_big", 1000, 20 * 1024);
+  expect(Buffer.byteLength(big)).toBe(20 * 1024);
+  const { file, size } = writeTranscript([
+    assistantLine("msg_a", 1, 10),
+    big,
+    assistantLine("msg_c", 3, 7),
+  ]);
+  let copied = 0;
+  const concat = Buffer.concat;
+  const spy = spyOn(Buffer, "concat").mockImplementation((list, length) => {
+    const joined = concat(list, length);
+    copied += joined.length;
+    return joined;
+  });
+  try {
+    const { delta, end } = readTail(file, 0, size, null, { chunk: 1024, maxLine: 64 * 1024 });
+    expect(end).toBe(size);
+    expect(delta.input).toBe(1017);
+  } finally {
+    spy.mockRestore();
+  }
+  // Joined once at its newline: the line's bytes, never a re-copy per chunk (~210 KiB).
+  expect(copied).toBeLessThanOrEqual(20 * 1024);
+  expect(copied).toBeGreaterThan(19 * 1024);
+});
+
+test("Given a line over the line cap, When it is indexed, Then it is skipped unparsed, the offset moves past it and the lines after it still count", () => {
+  const { file, size } = writeTranscript([
+    assistantLine("msg_a", 1, 10),
+    bigLine("msg_big", 1000, 20 * 1024),
+    assistantLine("msg_c", 3, 7),
+  ]);
+  const { delta, end } = readTail(file, 0, size, null, { chunk: 1024, maxLine: 8 * 1024 });
+  expect(end).toBe(size);
+  expect(delta.input).toBe(17);
+  expect(delta.updated).toBe(Date.parse("2026-12-01T11:03:00.000Z"));
 });
