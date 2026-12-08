@@ -32,6 +32,7 @@ import {
   fail,
   flushStreams,
   ignoreBrokenPipes,
+  lastEmitted,
   trackWrites,
   ok,
   withFailureLine,
@@ -39,6 +40,7 @@ import {
   type Io,
 } from "./output";
 import { createStyle } from "./style";
+import type { CheckUsage } from "@workit-dev/core/src/store/events/record";
 import {
   TASK_FAMILY_NAMES,
   VERBS,
@@ -586,7 +588,77 @@ const unknown = (io: Io, command: string): number =>
     }),
   );
 
+const HELP_WORDS: ReadonlySet<string | undefined> = new Set([undefined, "help", "--help", "-h"]);
+const VERSION_WORDS: ReadonlySet<string> = new Set(["version", "--version", "-v"]);
+
+/** `workit check`'s check name: `--name <n>`, else its first word. */
+const checkNameOf = (args: readonly string[]): string | null => {
+  const end = args.indexOf("--");
+  const options = end < 0 ? args : args.slice(0, end);
+  for (let index = 0; index < options.length; index += 1) {
+    if (options[index] === "--name") return options[index + 1] ?? null;
+    if (options[index].startsWith("--name=")) return options[index].slice("--name=".length);
+  }
+  return firstWord(options) ?? null;
+};
+
+/**
+ * The end-of-run event write (docs/specs/events-db.md): one row for this run
+ * in `<state>/workit.db`, after its output. Best effort: a busy or broken
+ * store is skipped and never changes the exit code or output.
+ */
+export async function recordRunEvent(
+  argv: readonly string[],
+  exit: number,
+  run: { at: number; durationMs: number; cwd: string; env?: NodeJS.ProcessEnv },
+): Promise<boolean> {
+  try {
+    const parsed = parseGlobals(argv);
+    const [command, ...verbArgs] = parsed.rest;
+    const entry = command === undefined ? undefined : findVerb(command);
+    const word = firstWord(verbArgs);
+    const sub = entry && word !== undefined ? findSubcommand(entry, word) : undefined;
+    const verb = HELP_WORDS.has(command)
+      ? "help"
+      : VERSION_WORDS.has(command)
+        ? "version"
+        : (entry?.name ?? "other");
+    const envelope = lastEmitted();
+    const events = await import("@workit-dev/core/src/store/events/record");
+    const reason = envelope && !envelope.ok ? events.reasonOf(envelope.data, envelope.error) : null;
+    const result = (envelope?.data as { result?: unknown } | undefined)?.result;
+    const slot = (globalThis as Record<symbol, unknown>)[Symbol.for("workit.checkUsage")];
+    return events.recordRun(
+      {
+        at: run.at,
+        durationMs: run.durationMs,
+        verb,
+        sub: sub?.name ?? (entry?.subcommands?.length && word !== undefined ? "other" : null),
+        code: envelope?.code ?? (exit === 0 ? "ok" : (CODE_FOR_EXIT[exit] ?? "failed")),
+        reason,
+        exit,
+        cwd: run.cwd,
+        cwdFlag: parsed.cwd,
+        verdict:
+          verb === "ledger" && sub?.name === "verdict" && envelope?.ok && typeof result === "string"
+            ? result
+            : null,
+        ...(verb === "check"
+          ? {
+              checkName: checkNameOf(verbArgs),
+              checks: Array.isArray(slot) ? (slot as CheckUsage[]) : [],
+            }
+          : {}),
+      },
+      run.env,
+    );
+  } catch {
+    return false;
+  }
+}
+
 if (import.meta.main) {
+  const startedCwd = process.cwd();
   trackWrites();
   ignoreBrokenPipes();
   // The detached child update-check.ts starts: refresh the version cache, print nothing.
@@ -594,7 +666,15 @@ if (import.meta.main) {
     (await import("./update-check")).refreshUpdateCache(process.env);
     process.exit(0);
   }
-  const code = await main(process.argv.slice(2), {}, { diagnostics: true });
+  const argv = process.argv.slice(2);
+  const code = await main(argv, {}, { diagnostics: true });
+  // The output is already written; the event write adds nothing to it.
+  if (argv[0] !== "__complete")
+    await recordRunEvent(argv, code, {
+      at: Math.round(performance.timeOrigin),
+      durationMs: performance.now(),
+      cwd: startedCwd,
+    });
   // A piped stdout or stderr may still hold output: hand it over before exiting.
   await flushStreams();
   process.exit(code);

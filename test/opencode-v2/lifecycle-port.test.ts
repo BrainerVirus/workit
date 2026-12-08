@@ -1,11 +1,17 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TaskStore, WorkitCore } from "@/packages/workit-core/src/core";
 import { scope, taskStartRequest } from "@/test/workit-core/task-fixtures";
 import { planFanout } from "@/packages/workit-core/src/fanout";
+import { stateDir } from "@/packages/workit-core/src/core/workit-paths.mjs";
+import {
+  DENY_HOSTS,
+  DENY_SPOOL_FILE,
+  denyRuleId,
+} from "@/packages/workit-core/src/hooks/deny-spool";
 import { createV2Lifecycle, type V2SessionInfo } from "@/packages/workit-opencode/src/v2/lifecycle";
 
 const git = (cwd: string, args: string[]) => spawnSync("git", args, { cwd });
@@ -726,9 +732,20 @@ test("continuing a reported clean worker is refused with the exact resume-brief 
     });
     expect(planned).toMatchObject({ ok: true });
     await reportedChild(value);
+    const spool = join(stateDir(process.env), DENY_SPOOL_FILE);
+    const spooled = () =>
+      existsSync(spool) ? readFileSync(spool, "utf8").split("\n").filter(Boolean) : [];
+    const before = spooled().length;
     await expect(continueChild(value)).rejects.toThrow(
       /delegation_lineage_denied: .*holds no live state.*: workit fanout brief slice-a --mode resume$/,
     );
+    // The refused launch is spooled as one OpenCode delegation-lineage denial.
+    const added = spooled().slice(before);
+    expect(added).toHaveLength(1);
+    expect(added[0]?.split(" ").slice(1).map(Number)).toEqual([
+      (DENY_HOSTS as readonly string[]).indexOf("opencode"),
+      denyRuleId("delegation_lineage_denied: x"),
+    ]);
   } finally {
     value.cleanup();
   }

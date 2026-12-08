@@ -157,9 +157,15 @@ export type CheckRun = {
   truncated: boolean;
   /** Set when the command could not be started. */
   spawnError: string | null;
+  /** User plus system CPU of the command's reaped process tree (Linux; else null). */
+  cpuMs: number | null;
+  /** The command tree's peak resident memory, sampled every 200 ms (Linux; else null). */
+  maxRssKb: number | null;
 };
 
 export type RunOptions = {
+  /** The check's name, kept with its usage for the CLI's event write. */
+  name?: string;
   cwd: string;
   shell?: boolean;
   timeoutMs?: number;
@@ -275,6 +281,55 @@ const DRAIN_MS = 250;
 /** Once both pipes closed without an `exit` event, how often the child's own status is read. */
 const STATUS_POLL_MS = 100;
 const FORWARDED_SIGNALS: NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
+/** How often a running check's process tree has its resident memory summed (Linux). */
+const RSS_SAMPLE_MS = 200;
+/** Where each finished run leaves its usage for the CLI's end-of-run event write (store/events). */
+const CHECK_USAGE_SLOT = Symbol.for("workit.checkUsage");
+
+/**
+ * User plus system CPU, in ms, of the children this process has waited for:
+ * a check child's whole tree once it is reaped (each process counts the
+ * descendants it reaped). Linux only (/proc/self/stat cutime + cstime, at
+ * the kernel's 100 ticks a second); null elsewhere.
+ */
+const reapedChildCpuMs = (): number | null => {
+  if (process.platform !== "linux") return null;
+  try {
+    const stat = fs.readFileSync("/proc/self/stat", "utf8");
+    // Fields after the parenthesised name start at field 3; cutime is 16, cstime 17.
+    const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+    const ticks = Number(fields[13]) + Number(fields[14]);
+    return Number.isFinite(ticks) ? ticks * 10 : null;
+  } catch {
+    return null;
+  }
+};
+
+/** Resident memory, in KiB, of `pid` and every descendant it still has (Linux); null when unreadable. */
+const treeRssKb = (pid: number): number | null => {
+  let total = 0;
+  let read = false;
+  const seen = new Set<number>();
+  const stack = [pid];
+  while (stack.length && seen.size < 1024) {
+    const next = stack.pop()!;
+    if (seen.has(next)) continue;
+    seen.add(next);
+    try {
+      const status = fs.readFileSync(`/proc/${next}/status`, "utf8");
+      total += Number(/^VmRSS:\s+(\d+)/mu.exec(status)?.[1] ?? 0);
+      read = true;
+      for (const task of fs.readdirSync(`/proc/${next}/task`))
+        for (const child of fs
+          .readFileSync(`/proc/${next}/task/${task}/children`, "utf8")
+          .split(" "))
+          if (child.trim()) stack.push(Number(child));
+    } catch {
+      // Gone meanwhile.
+    }
+  }
+  return read ? total : null;
+};
 
 /**
  * Run one command, streaming its output to the callbacks while a redacted,
@@ -288,6 +343,7 @@ const FORWARDED_SIGNALS: NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
  */
 export function runCheckCommand(argv: readonly string[], options: RunOptions): Promise<CheckRun> {
   const started = Date.now();
+  const cpuBefore = reapedChildCpuMs();
   const platform = options.platform ?? process.platform;
   const windows = process.platform === "win32";
   const buffer = new TailBuffer(MAX_LOG_BYTES);
@@ -309,6 +365,8 @@ export function runCheckCommand(argv: readonly string[], options: RunOptions): P
     let timer: NodeJS.Timeout | null = null;
     let poll: NodeJS.Timeout | null = null;
     let exited = false;
+    let sampler: NodeJS.Timeout | null = null;
+    let maxRssKb: number | null = null;
     const killTree = () => {
       if (!child?.pid) return;
       if (windows)
@@ -330,12 +388,14 @@ export function runCheckCommand(argv: readonly string[], options: RunOptions): P
       if (timer) clearTimeout(timer);
       if (drain) clearTimeout(drain);
       if (poll) clearInterval(poll);
+      if (sampler) clearInterval(sampler);
       for (const [name, handler] of forwarders) process.off(name, handler);
       child?.stdout?.destroy();
       child?.stderr?.destroy();
       if (spawnError) redactor.write("workit", `workit: cannot start ${argv[0]}: ${spawnError}\n`);
       redactor.end();
-      resolve({
+      const cpuAfter = reapedChildCpuMs();
+      const run: CheckRun = {
         exitCode: spawnError
           ? 127
           : code !== null
@@ -348,7 +408,19 @@ export function runCheckCommand(argv: readonly string[], options: RunOptions): P
         outputBytes: buffer.total,
         truncated: buffer.total > MAX_LOG_BYTES,
         spawnError: spawnError ?? null,
+        cpuMs: cpuBefore === null || cpuAfter === null ? null : Math.max(0, cpuAfter - cpuBefore),
+        maxRssKb,
+      };
+      const slot = globalThis as Record<symbol, unknown>;
+      const usages = (slot[CHECK_USAGE_SLOT] ??= []) as unknown[];
+      usages.push({
+        name: options.name ?? null,
+        exitCode: run.exitCode,
+        durationMs: run.durationMs,
+        cpuMs: run.cpuMs,
+        maxRssKb: run.maxRssKb,
       });
+      resolve(run);
     };
     const spawnOptions = {
       cwd: options.cwd,
@@ -366,6 +438,14 @@ export function runCheckCommand(argv: readonly string[], options: RunOptions): P
       return;
     }
     if (child.pid) options.onSpawn?.(child.pid);
+    if (child.pid && process.platform === "linux") {
+      const pid = child.pid;
+      sampler = setInterval(() => {
+        const rss = treeRssKb(pid);
+        if (rss !== null) maxRssKb = Math.max(maxRssKb ?? 0, rss);
+      }, RSS_SAMPLE_MS);
+      sampler.unref?.();
+    }
     if (!windows)
       for (const name of FORWARDED_SIGNALS) {
         const handler = () => {

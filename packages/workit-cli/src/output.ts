@@ -94,6 +94,11 @@ export const fail = <T = Record<string, unknown>>(
   ...(extra.unblock ? { unblock: extra.unblock } : {}),
 });
 
+let lastEnvelope: Envelope<unknown> | null = null;
+
+/** The envelope this process emitted last, for the CLI's end-of-run event write (main.ts). */
+export const lastEmitted = (): Envelope<unknown> | null => lastEnvelope;
+
 /**
  * Print an envelope and return its exit code. `--json` prints the envelope as
  * one JSON document on stdout. Human mode prints `human(data)` on success and
@@ -104,6 +109,7 @@ export function emit<T>(
   envelope: Envelope<T>,
   human?: (data: T) => string | readonly string[],
 ): number {
+  lastEnvelope = envelope;
   if (io.json) {
     io.stdout(`${JSON.stringify(envelope)}\n`);
   } else if (envelope.ok) {

@@ -58,6 +58,7 @@ import { liveOwner } from "../core/live-session";
 import { liveTargets, shellGate, writeGate } from "./write-gate";
 import { ytrackGate } from "./ytrack-guard";
 import { exitPipeGate } from "./exit-pipe";
+import { spoolDenial } from "./deny-spool";
 import { dropAgentStamps, noteAgentStamps } from "../agent-stamp";
 import { hookEntryDeny, hookEntryRun } from "./hook-entry";
 import { identityEnvChange, identityEnvDeny } from "./identity-env";
@@ -599,6 +600,22 @@ export const failureDecision = (
   return NONE;
 };
 
+/**
+ * Renders `decision`; a deny also appends its numeric line to the denial
+ * spool (deny-spool.ts). Any other decision writes nothing.
+ */
+const rendered = (
+  adapter: HostAdapter,
+  host: string,
+  decision: HookDecision,
+  native: string | null,
+  env: NodeJS.ProcessEnv,
+): RenderedHook => {
+  const out = adapter.render(decision, native);
+  if (decision.kind === "deny") spoolDenial(host, decision.reason, env);
+  return out;
+};
+
 /** Parse, handle, and render one native payload. `error` is set on any failure. */
 export const dispatchHook = (
   adapter: HostAdapter & { budget?: BudgetHooks },
@@ -608,9 +625,12 @@ export const dispatchHook = (
   const parsed = adapter.parse(raw, env);
   if (!parsed.ok)
     return {
-      ...adapter.render(
+      ...rendered(
+        adapter,
+        adapter.descriptor.host,
         failureDecision(adapter.descriptor, parsed.event, parsed.error),
         parsed.native,
+        env,
       ),
       error: parsed.error,
     };
@@ -621,13 +641,16 @@ export const dispatchHook = (
       addendum: adapter.addendum?.(parsed.input) ?? null,
       budget: adapter.budget,
     });
-    return { ...adapter.render(decision, parsed.native), error: null };
+    return { ...rendered(adapter, descriptor.host, decision, parsed.native, env), error: null };
   } catch (error) {
     const message = `hook failure: ${String(error)}`;
     return {
-      ...adapter.render(
+      ...rendered(
+        adapter,
+        descriptor.host,
         failureDecision(descriptor, parsed.input.event.kind, message),
         parsed.native,
+        env,
       ),
       error: message,
     };

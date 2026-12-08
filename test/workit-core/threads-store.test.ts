@@ -524,7 +524,7 @@ const HOOK_ENTRIES = [
 ];
 
 test.each(HOOK_ENTRIES)(
-  "Given the hook entry %s, When bundled, Then it reaches neither the threads store nor SQLite",
+  "Given the hook entry %s, When bundled, Then it reaches neither the threads store, the events store nor SQLite",
   async (entry) => {
     const out = tempDir("wk-threads-hook-");
     const built = await Bun.build({
@@ -537,8 +537,14 @@ test.each(HOOK_ENTRIES)(
     const inputs = Object.keys(built.metafile?.inputs ?? {});
     expect(inputs.length).toBeGreaterThan(0);
     expect(
-      inputs.filter((input) => input.split(path.sep).join("/").includes("store/threads/")),
+      inputs.filter((input) =>
+        /store\/(?:threads|events)\//u.test(input.split(path.sep).join("/")),
+      ),
     ).toEqual([]);
+    // The deny path's spool writer is in, and it reaches no store (docs/specs/events-db.md).
+    expect(
+      inputs.some((input) => input.split(path.sep).join("/").endsWith("hooks/deny-spool.ts")),
+    ).toBe(true);
     const code = built.outputs.map((output) => readFileSync(output.path, "utf8")).join("\n");
     expect(code).not.toMatch(/(?:node|bun):sqlite/u);
   },
