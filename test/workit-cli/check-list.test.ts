@@ -94,10 +94,12 @@ test("G a guessed name, W `workit check test`, T it still fails naming the confi
   expect(result.stderr).toContain("workit check unit|types");
 });
 
-test("Given a repo that configures only test, When `workit check lint` runs, Then the error lists test and ends with the ad-hoc Retry as", async () => {
+test("Given a repo that configures only test, When `workit check lint` runs, Then the error lists test, names the ad-hoc Retry as and ends with the exit line", async () => {
   const result = await run(repo({ checks: { test: "true" } }), ["check", "lint"]);
 
   expect(result.code).not.toBe(0);
   expect(result.stderr).toContain('no configured check named "lint"; configured: test');
-  expect(result.stderr.trimEnd()).toEndWith("Retry as: workit check --name lint -- <command>");
+  const lines = result.stderr.trimEnd().split("\n");
+  expect(lines.at(-2)).toEndWith("Retry as: workit check --name lint -- <command>");
+  expect(lines.at(-1)).toBe(`workit: error: check did not pass (failed, exit ${result.code})`);
 });

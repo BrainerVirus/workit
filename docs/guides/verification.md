@@ -113,11 +113,12 @@ next poll.
   storybook, `docker compose up` without `-d`) are routed the same way to
   `workit run --bg -- <cmd>` ([background processes](processes.md)), or
   denied naming that command where the host cannot rewrite.
-- **Exit codes are never piped away.** A Workit verb whose exit code is its
-  answer (`check`, `ci wait`, `pr merge`, `release …`, `verify-delivery`)
-  piped into `tail` or `head`, anywhere later in the pipeline or from a
-  group, is denied on every host with `Retry as: <the unpiped call>`;
-  `set -o pipefail` before it leaves it alone.
+- **A failure survives a pipe.** A Workit verb whose exit code is its answer
+  (`check`, `ci wait`, `pr merge`, `release …`, `verify-delivery`) ends a
+  non-zero exit with one stderr line naming the verb and the code
+  (`workit: error: ci wait did not end green (failed, exit 1)`), `--json`
+  included, so `| tail` or `| head` on stdout cannot hide a red or refused
+  call. The pipe itself is not denied.
 - **Not gated:** watch modes (`--watch`, `tsc -w`) and any command outside a
   git checkout.
 

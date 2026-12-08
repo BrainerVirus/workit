@@ -217,7 +217,7 @@ const PAYLOADS: [string, HostAdapter, (cwd: string, command: string) => unknown]
   ],
 ];
 
-const DENIED = "workit check test | tail -3";
+const DENIED = "cd /tmp && workit pr status || git push";
 
 test.each(PAYLOADS)(
   "Given a hook deny on the %s adapter, When dispatchHook renders it, Then one numeric spool line is appended; an allow appends nothing",
@@ -232,13 +232,13 @@ test.each(PAYLOADS)(
 
     const before = Date.now();
     const denied = dispatchHook(adapter, payload(cwd, DENIED), env);
-    expect(JSON.stringify(denied.json)).toContain("exit-pipe");
+    expect(JSON.stringify(denied.json)).toContain("Run one workit verb per call");
     const lines = readFileSync(spool, "utf8").split("\n").filter(Boolean);
     expect(lines).toHaveLength(1);
     const [at, hostId, rule] = lines[0].split(" ").map(Number);
     expect(at).toBeGreaterThanOrEqual(before);
     expect(hostId).toBe((DENY_HOSTS as readonly string[]).indexOf(host));
-    expect(rule).toBe(denyRuleId("workit exit-pipe: piping"));
+    expect(rule).toBe(denyRuleId("Run one workit verb per call"));
     expect(rule).toBeGreaterThan(0);
     expect(lines[0]).toMatch(/^\d+ \d+ \d+$/u);
   },

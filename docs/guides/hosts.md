@@ -43,9 +43,10 @@ workspace (a repository with a Workit store, or one `workspaces.json` matches):
 - `--help`, `git push --dry-run` and a push to a remote other than the one
   workit pushes to (a fork) are never denied.
 - A Workit verb whose exit code is its answer (`workit ci wait`, `check`,
-  `pr merge`, `release …`, `verify-delivery`) piped into `tail` or `head` is
-  denied on every host with the unpiped call: the pipeline's status would be
-  the filter's. `set -o pipefail` first leaves it alone.
+  `pr merge`, `release …`, `verify-delivery`) may be piped into `tail` or
+  `head`: when it fails or is refused, its last line, on stderr, names the
+  verb and the exit code (`workit: error: check did not pass (failed, exit
+  1)`), so the filter on stdout cannot hide it. No hook denies the pipe.
 
 Commands are parsed as text (chains, `cd x &&`, `( … )` subshells,
 `pushd`/`popd`, `git -C`, env prefixes, `bash -c '…'`, and PowerShell quoting

@@ -235,7 +235,10 @@ const HOOK_ENTRIES = [
 // the judge git allowlist (#864), the Windows read allowlists (#880), the loader placeholders and the
 // unknown-target retries leave the bundle. Core run 617,621 B -> 587,403 B (-30,218 B; Claude Code
 // 580,809 B, Codex 565,253 B, Cursor 564,704 B). The ceiling ratchets down to core run plus 2 KiB.
-const BUDGET = 589_500;
+// exit-status (#1048, 2026-12-08, Bun 1.4.4): the exit-pipe deny (#912) leaves every hook bundle; the
+// exit-code verbs' last stderr line replaces it. Core run 587,403 B -> 583,456 B (-3,947 B; Claude
+// Code 576,862 B, Codex 559,807 B, Cursor 559,258 B). The ceiling ratchets down to core run plus 2 KiB.
+const BUDGET = 585_500;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");

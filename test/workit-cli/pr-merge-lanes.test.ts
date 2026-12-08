@@ -483,12 +483,20 @@ test.each([
   },
 );
 
-test("given a delivery verb refused before it runs under --json, then stdout is the envelope alone", async () => {
+test("given pr merge refused before it runs under --json, then stdout is the envelope alone and stderr ends with the outcome line", async () => {
   const { repo } = setup(DOCS);
   const result = await run(["pr", "merge", "--bogus", "--json"], repo.cwd);
   expect(result.code).toBe(2);
   expect(result.json()).toMatchObject({ ok: false, code: "invalid_input" });
-  expect(result.stderr).not.toContain("not merged");
+  expect(lastLine(result.stderr)).toBe("workit: error: PR not merged (invalid_input, exit 2)");
+});
+
+test("given a delivery verb whose exit code is not its answer refused under --json, then stdout is the envelope alone", async () => {
+  const { repo } = setup(DOCS);
+  const result = await run(["pr", "create", "--bogus", "--json"], repo.cwd);
+  expect(result.code).toBe(2);
+  expect(result.json()).toMatchObject({ ok: false, code: "invalid_input" });
+  expect(result.stderr).not.toContain("not created");
 });
 
 test("given an in-verb refusal of pr merge, then the outcome line is printed once", async () => {
