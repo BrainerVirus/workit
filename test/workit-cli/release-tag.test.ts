@@ -209,6 +209,33 @@ test.skipIf(process.platform === "win32")(
 );
 
 test.skipIf(process.platform === "win32")(
+  "Given release tag --wait and a release workflow run that fails, When it ends, Then it exits non-zero and the unblock names workit ci rerun --run <id> --reason flake",
+  async () => {
+    const { repo, head } = tagRepo({ release: true });
+    forge({
+      "graphql branch-checks": () => trunkChecks(head, [checkRun("SUCCESS")]),
+      [RUNS]: JSON.stringify({
+        workflow_runs: [
+          {
+            id: 9,
+            name: "release",
+            head_branch: "v1.2.3",
+            status: "completed",
+            conclusion: "failure",
+            html_url: "https://github.com/o/r/actions/runs/9",
+          },
+        ],
+      }),
+    });
+    const done = await run(["release", "tag", "v1.2.3", "--wait", "--json"], repo.cwd);
+    expect(done.code).not.toBe(0);
+    expect(done.json().error).toContain("release_workflow_failed");
+    expect(done.json().error).toContain("the tag is pushed");
+    expect(done.json().unblock).toContain("workit ci rerun --run 9 --reason flake");
+  },
+);
+
+test.skipIf(process.platform === "win32")(
   "Given no release grant, When workit release tag runs, Then it is refused naming the release grant before anything is fetched or tagged",
   async () => {
     const { repo } = tagRepo({});

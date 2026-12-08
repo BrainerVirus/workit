@@ -10,7 +10,9 @@
 //             a base that already landed elsewhere (a squash-merged stack
 //             parent) must have carried the change on to that trunk
 //   released  the tag exists on the remote (pointing at --sha when given),
-//             and the npm version is published (gitHead == the tag's commit)
+//             and the npm version is published (gitHead == the tag's commit);
+//             with --published, the forge release of the tag is published
+//             (a draft does not count)
 //
 // Read-only on the repository (fetches by object id move no ref). A delivered
 // answer is appended to the ledger as an observed `delivery.verified` row.
@@ -46,7 +48,8 @@ export type Observation = {
     | "merge_on_trunk"
     | "tag"
     | "npm_version"
-    | "npm_git_head";
+    | "npm_git_head"
+    | "forge_release";
   expected: string | null;
   observed: string | null;
   ok: boolean;
@@ -404,12 +407,16 @@ export function verifyReleased(
     sha?: string | null;
     /** The remote the tag was pushed to; default origin, else the push remote. */
     remote?: string | null;
+    /** `--published` (#1011): reads the tag's forge release by tag; null when the forge has none. */
+    release?: ((tag: string) => ForgeResult<{ url: string | null; draft: boolean } | null>) | null;
     actor: LedgerActor;
   },
   npm: NpmRunner = systemNpm,
 ): ForgeResult<DeliveryReport> {
   if (!input.tag && !input.pkg)
     return failure("invalid_input", "released needs --tag <tag> and/or --package <name[@version]>");
+  if (input.release && !input.tag)
+    return failure("invalid_input", "--published needs --tag <tag>: it reads the tag's release");
   if (input.tag && (input.tag.startsWith("-") || !/^[0-9A-Za-z._/+@-]+$/u.test(input.tag)))
     return failure("invalid_input", "--tag must be a plain tag name");
   const observations: Observation[] = [];
@@ -429,6 +436,25 @@ export function verifyReleased(
       ok: tip.sha !== null && (expected === null || tip.sha.startsWith(expected)),
       ...(tip.sha === null ? { note: `tag ${input.tag} is not on ${remote}` } : {}),
     });
+    if (input.release) {
+      const read = input.release(input.tag);
+      if (!read.ok)
+        return failure(
+          "unavailable",
+          `the forge release ${input.tag} could not be read: ${read.error}`,
+          read.unblock,
+        );
+      const published = read.data !== null && !read.data.draft;
+      observations.push({
+        kind: "forge_release",
+        expected: `published release ${input.tag}`,
+        observed: read.data ? (read.data.draft ? "draft" : (read.data.url ?? input.tag)) : null,
+        ok: published,
+        ...(published
+          ? {}
+          : { note: `no published release ${input.tag} (a draft does not count)` }),
+      });
+    }
   }
   if (input.pkg) {
     const spec = parsePackageSpec(input.pkg);

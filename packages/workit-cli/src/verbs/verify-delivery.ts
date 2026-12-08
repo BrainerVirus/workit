@@ -4,7 +4,7 @@
 //
 //   workit verify-delivery [push|pr|merge|release] [--expect pushed|pr|merged|released]
 //                          [--branch <b>] [--pr <n>] [--sha <sha>]
-//                          [--tag <tag>] [--package <name>[@<version>]] [--json]
+//                          [--tag <tag> [--published]] [--package <name>[@<version>]] [--json]
 //
 // Exit 0 when every observation holds (delivered), 1 when one does not, with
 // the observations in `data` either way.
@@ -17,6 +17,7 @@ import {
   type DeliveryEndpoint,
   type DeliveryReport,
 } from "@workit-dev/core/src/forge/verify";
+import { readReleaseBody } from "@workit-dev/core/src/core/release-tag";
 import { TaskStore } from "@workit-dev/core/src/core/task-store";
 import { closeDeliveredTasks } from "@workit-dev/core/src/core/task-delivery";
 import {
@@ -32,7 +33,7 @@ import { emit, fail, ok, type Io } from "../output";
 import { connect, forgeDeps, forgeFail, parseFlags, positiveInt, usage } from "./forge-common";
 
 const USAGE =
-  "workit verify-delivery [push|pr|merge|release] [--expect pushed|pr|merged|released] [--branch <b>] [--pr <n>] [--sha <sha>] [--tag <t>] [--package <name[@version]>] [--json]";
+  "workit verify-delivery [push|pr|merge|release] [--expect pushed|pr|merged|released] [--branch <b>] [--pr <n>] [--sha <sha>] [--tag <t> [--published]] [--package <name[@version]>] [--json]";
 
 const ENDPOINTS: Record<string, DeliveryEndpoint> = {
   push: "pushed",
@@ -76,6 +77,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
     sha: "value",
     tag: "value",
     package: "value",
+    published: "boolean",
   });
   if (typeof flags === "string") return usage(io, flags, USAGE);
   if (flags.positionals.length > 1)
@@ -97,6 +99,13 @@ export async function run(argv: string[], io: Io): Promise<number> {
   const sha = flags.values.sha ?? null;
   if (sha !== null && !/^[0-9a-f]{7,64}$/u.test(sha))
     return usage(io, "--sha must be a commit sha (7-64 hex chars)", USAGE);
+  const published = flags.booleans.has("published");
+  if (published && (expect !== "released" || !flags.values.tag))
+    return usage(
+      io,
+      "--published needs release --tag <tag>: it reads the tag's forge release",
+      USAGE,
+    );
   const actor = actorFromEnv(io.env);
   const branch = flags.values.branch ?? null;
 
@@ -109,6 +118,13 @@ export async function run(argv: string[], io: Io): Promise<number> {
       (r) => (r.ok ? "done" : "failed"),
     );
   } else if (expect === "released") {
+    // --published (#1011): the forge's by-tag read, which never returns a draft.
+    let release: ((tag: string) => ReturnType<typeof readReleaseBody>) | null = null;
+    if (published) {
+      const connected = connect(io, branch);
+      if (!connected.ok) return forgeFail(io, connected);
+      release = (tag) => readReleaseBody(connected.data, tag);
+    }
     result = progressFor(io).runSync(
       "Checking the release",
       () =>
@@ -118,6 +134,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
             tag: flags.values.tag ?? null,
             pkg: flags.values.package ?? null,
             sha,
+            release,
             actor,
           },
           forgeDeps.npm,
@@ -223,7 +240,9 @@ export async function run(argv: string[], io: Io): Promise<number> {
                 ? `the change is not on ${report.trunk}: land it there with a PR into ${report.trunk} (a branch carrying it, then workit pr create --base ${report.trunk})`
                 : expect === "merged"
                   ? "workit pr status  # then workit pr merge when READY and granted"
-                  : "check the release workflow; the tag/package is not published",
+                  : failed.some((entry) => entry.kind === "forge_release")
+                    ? `a tested draft is published with: workit release publish --draft ${flags.values.tag}`
+                    : "check the release workflow; the tag/package is not published",
       },
     ),
   );

@@ -14,9 +14,12 @@ import {
   changelogBlock,
   createReleaseTag,
   dropReleaseTag,
+  findDraftRelease,
   mergeReleaseBody,
   planFloatMajor,
+  planPublishDraft,
   planReleaseTag,
+  publishDraftRelease,
   readReleaseBody,
   releaseCiVerdict,
   releaseTagNotes,
@@ -30,6 +33,7 @@ import {
   type WorkflowRun,
 } from "@workit-dev/core/src/core/release-tag";
 import { workspaceChangelog, workspaceTrunkCi } from "@workit-dev/core/src/core/workspaces";
+import { NO_CHECKS_GRACE_MS } from "@workit-dev/core/src/forge/ci-presence";
 import type { ResolvedForge } from "@workit-dev/core/src/forge/resolve";
 import { verifyReleased } from "@workit-dev/core/src/forge/verify";
 import { actorFromEnv, appendObserved } from "@workit-dev/core/src/ledger";
@@ -79,15 +83,22 @@ type Waited =
   | { ok: true; runs: WorkflowRun[]; release: { url: string | null } }
   | { ok: false; envelope: Envelope };
 
-/** Poll the tag's workflow runs until they pass and the forge release exists, one fails, or time runs out. */
+/**
+ * Poll the tag's workflow runs until they pass and the forge release exists,
+ * one fails, or time runs out. `published` (release publish --draft): the
+ * runs publishing the release started, the release exists already, and no
+ * run within the grace means none is coming.
+ */
 async function waitForRelease(
   io: Io,
   resolved: ResolvedForge,
   tag: string,
   deadline: number,
   intervalMs: number,
+  published = false,
 ): Promise<Waited> {
   const started = forgeDeps.now();
+  const done = published ? "the draft is published" : "the tag is pushed";
   const unblock = `workit verify-delivery release --tag ${tag}  # the tag; the forge release appears when the workflow on ${tag} finishes`;
   const waiting = progressFor(io).start(`Waiting for the release workflow on ${tag}`);
   const settle = (result: Waited): Waited => {
@@ -96,7 +107,7 @@ async function waitForRelease(
   };
   let runs: WorkflowRun[] = [];
   for (;;) {
-    const read = tagWorkflowRuns(resolved, tag);
+    const read = tagWorkflowRuns(resolved, tag, published ? "release" : "push");
     if (!read.ok)
       return settle({ ok: false, envelope: fail(read.code, read.error, { data: { tag } }) });
     runs = read.data;
@@ -112,14 +123,26 @@ async function waitForRelease(
         ok: false,
         envelope: fail(
           "failed",
-          `release_workflow_failed: ${failing.map((entry) => `${entry.name}${entry.url ? ` (${entry.url})` : ""}`).join(", ")} failed on ${tag}; the tag is pushed`,
+          `release_workflow_failed: ${failing.map((entry) => `${entry.name}${entry.url ? ` (${entry.url})` : ""}`).join(", ")} failed on ${tag}; ${done}`,
           {
-            unblock: `workit ci logs --failed  # read why; a rerun of the workflow on ${tag} publishes the release`,
+            unblock: `workit ci rerun --run ${failing[0].id} --reason flake  # only after workit ci logs --failed shows a flake or an infra error; a real failure needs a fix and a new release`,
             data: { tag, runs },
           },
         ),
       });
-    if (!runs.some((entry) => entry.state === "pending")) {
+    if (published && !runs.length && forgeDeps.now() - started >= NO_CHECKS_GRACE_MS)
+      return settle({
+        ok: false,
+        envelope: fail(
+          "pending",
+          `release_workflow_missing: no workflow run on the release event for ${tag} after ${elapsed}s; ${done}, so nothing ran on release: published`,
+          {
+            unblock: `workit verify-delivery release --tag ${tag}  # the release is published; --wait applies only when a workflow runs on release: published`,
+            data: { tag, runs },
+          },
+        ),
+      });
+    if (!runs.some((entry) => entry.state === "pending") && (!published || runs.length)) {
       const found = resolved.forge.findRelease(tag);
       if (!found.ok)
         return settle({
@@ -133,7 +156,7 @@ async function waitForRelease(
         ok: false,
         envelope: fail(
           "pending",
-          `release_pending: ${runs.length ? `the release workflow on ${tag} ${runs.some((entry) => entry.state === "pending") ? "is still running" : "passed"}` : `no workflow run on ${tag} yet`} and the forge has no release ${tag} after ${Math.round((forgeDeps.now() - started) / 1000)}s (the --timeout covers the CI wait too); the tag is pushed`,
+          `release_pending: ${runs.length ? `the release workflow on ${tag} ${runs.some((entry) => entry.state === "pending") ? "is still running" : "passed"}` : `no workflow run on ${tag} yet`}${published ? "" : ` and the forge has no release ${tag}`} after ${Math.round((forgeDeps.now() - started) / 1000)}s${published ? "" : " (the --timeout covers the CI wait too)"}; ${done}`,
           { unblock, data: { tag, runs } },
         ),
       });
@@ -462,6 +485,99 @@ function floatMajor(io: Io, tag: string, dryRun: boolean): number {
   });
   return emit(io, ok(data), () => [
     `moved ${plan.alias} on ${plan.remote} ${was} to ${tag} (${short(plan.target)}); remote tag verified; no forge release`,
+  ]);
+}
+
+/**
+ * `workit release publish --draft <tag> [--latest] [--wait]` (#1011): under
+ * the release grant, publish the tested draft forge release of a tag on the
+ * remote trunk (Latest only with --latest), recorded as one
+ * `release.draft_published` row; --wait watches the workflow publishing
+ * starts (`on: release`) and verifies the tag. GitHub only.
+ */
+export async function publishDraft(
+  io: Io,
+  tag: string,
+  options: { latest: boolean; wait: boolean; timeoutMs: number; intervalMs: number },
+): Promise<number> {
+  // The grant first: nothing is fetched or read for a workspace that never allowed a release.
+  const parsed = releaseTagVersion(io.cwd, tag);
+  if (!parsed.ok) return forgeFail(io, parsed);
+  const release = requireGrant(io.cwd, "release");
+  if (!release.allowed) return blocked(io, release, { tag });
+  const deadline = forgeDeps.now() + options.timeoutMs;
+  if (options.wait)
+    announce(
+      io,
+      `release publish --draft ${tag} --wait waits for the workflow publishing starts, up to ${Math.round(options.timeoutMs / 60_000)}m; ${BACKGROUND_HINT}`,
+    );
+  // The forge of the trunk's push remote: the one the tag is read from.
+  const connected = connect(io, parsed.data.production);
+  if (!connected.ok) return forgeFail(io, connected, { tag });
+  const resolved = connected.data;
+  const scoped = requireGrant(io.cwd, "release", {
+    target: () => pushTarget(io.cwd, resolved.remote),
+  });
+  if (!scoped.allowed) return blocked(io, scoped, { tag });
+  const planned = progressFor(io).runSync(
+    `Checking that ${tag} is on the trunk and its release is a draft`,
+    () => {
+      const plan = planPublishDraft(io.cwd, tag);
+      if (!plan.ok) return plan;
+      const draft = findDraftRelease(resolved, tag);
+      return draft.ok ? { ok: true as const, data: { plan: plan.data, draft: draft.data } } : draft;
+    },
+    (r) => (r.ok ? "done" : "failed"),
+  );
+  if (!planned.ok) return forgeFail(io, planned, { tag });
+  const { plan, draft } = planned.data;
+  const published = publishDraftRelease(resolved, tag, draft, options.latest);
+  if (!published.ok) return forgeFail(io, published, { tag, step: "publish" });
+  const actor = actorFromEnv(io.env);
+  appendObserved(io.cwd, {
+    type: "release.draft_published",
+    actor,
+    version: plan.version,
+    tag,
+    sha: plan.sha,
+    url: published.data.url,
+    latest: options.latest,
+    grant: scoped.source,
+  });
+  const next = `workit verify-delivery release --tag ${tag} --published`;
+  const data = { ...plan, url: published.data.url, latest: options.latest, next };
+  const said = `published the draft release ${tag} (${short(plan.sha)} on ${plan.remote}/${plan.production})${options.latest ? " as Latest" : ""}${published.data.url ? `: ${published.data.url}` : ""}`;
+  if (!options.wait) return emit(io, ok(data), () => [said, `next: ${next}`]);
+  const waited = await waitForRelease(io, resolved, tag, deadline, options.intervalMs, true);
+  if (!waited.ok) return emit(io, waited.envelope);
+  // What verify-delivery --published observes: the tag on the remote and its published release.
+  const verified = verifyReleased(
+    io.cwd,
+    {
+      tag,
+      sha: plan.sha,
+      remote: plan.remote,
+      release: (name) => readReleaseBody(resolved, name),
+      actor,
+    },
+    forgeDeps.npm,
+  );
+  if (!verified.ok) return forgeFail(io, verified, { tag, step: "verify" });
+  if (!verified.data.delivered)
+    return emit(
+      io,
+      fail(
+        "failed",
+        `release_unverified: ${verified.data.observations
+          .filter((entry) => !entry.ok)
+          .map((entry) => entry.note ?? `${entry.kind} is ${entry.observed ?? "absent"}`)
+          .join("; ")}`,
+        { data: { tag, step: "verify", report: verified.data } },
+      ),
+    );
+  return emit(io, ok({ ...data, runs: waited.runs }), () => [
+    said,
+    `the workflow publishing started passed: ${waited.runs.map((entry) => `${entry.name} (run ${entry.id})`).join(", ")}`,
   ]);
 }
 
