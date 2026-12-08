@@ -439,8 +439,9 @@ describe("S10 redaction and verdicts", () => {
       state: "ready",
       reason: "passing",
     });
-    // Every gating check skipped (#1050): nothing passed, so CI has not reported a pass.
-    const skipped = doc("passing", { checks: { ...doc("passing").checks, passing: 0 } });
+    // Every gating check skipped and nothing passed (#1050): checksState reads it pending,
+    // and with no check running CI has not reported a pass.
+    const skipped = doc("pending", { checks: { ...doc("pending").checks, ciConfigured: true } });
     expect(waitVerdict(skipped, { elapsedMs: 6 * 3_600_000 })).toEqual({
       state: "waiting",
       reason: "checks_not_registered",

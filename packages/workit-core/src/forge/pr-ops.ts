@@ -938,6 +938,8 @@ export async function mergePullRequest(
     return refuse(`closed: ${label} is closed`, "reopen it on the forge first", {
       reason: "closed",
     });
+  // READY implies a ready reading (the blockers came from the same reducer);
+  // the second test narrows `ready` to the head the merge call sends.
   const ready = prReadiness(doc);
   if (doc.next !== "READY" || ready.state !== "ready") {
     const notReady = `not_ready: ${label} is ${doc.next} (${doc.blockers.join(", ") || doc.next.toLowerCase()})`;

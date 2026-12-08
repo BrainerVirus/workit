@@ -198,7 +198,10 @@ export function headChecksState(
   const state = checksState(
     gatingChecks(status).checks,
     missingRequired(status),
-    status.checks.some((check) => check.state === "passing"),
+    // A check the user waived (`pr merge --allow-failing`) is satisfied as if it passed.
+    status.checks.some(
+      (check) => check.state === "passing" || check.conclusion?.startsWith("waived_") === true,
+    ),
   );
   if (state !== "none" || status.checks.length > 0) return { state, ci: null };
   const ci =
@@ -640,11 +643,9 @@ export function prReadiness(
       pending:
         doc.mergeState === "ci_still_running" ||
         (checks.pending.length > 0 && (options.anyPending === true || checks.state === "pending")),
-      // A pass needs a check on the head that passed: a skipped-only head
-      // reports nothing. Skipped gating checks pass beside any passed check
-      // (GitHub counts a skipped required check as satisfied), as does a set
-      // with none gating (protection gates no check that ran).
-      passing: (checks.state === "passing" || checks.state === "none") && checks.passing > 0,
+      // checksState decides when a skipped gating set passes (beside a passed
+      // or waived check); with none gating, a check that passed counts.
+      passing: checks.state === "passing" || (checks.state === "none" && checks.passing > 0),
     },
     // Small workflows pass in seconds while the main CI registers later: within
     // the grace, a check the base ran that this head lacks is still missing.

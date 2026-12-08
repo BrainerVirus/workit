@@ -319,3 +319,53 @@ test("Given a waived check, When the merge succeeds, Then exactly one waiver row
   const order = ledger.value.rows.map((row) => row.type);
   expect(order.indexOf("merge.waived")).toBeGreaterThan(order.indexOf("pr.merge.intent"));
 });
+
+/** A PR head whose only checks are `codeql` failing and `others`, on an unprotected main. */
+const onlyCodeql = (others: Array<Record<string, unknown>> = []): string => {
+  const doc = JSON.parse(prStatus({})) as { data: { repository: { pullRequest: Pr } } };
+  const contexts =
+    doc.data.repository.pullRequest.commits.nodes[0].commit.statusCheckRollup.contexts;
+  contexts.nodes = [...contexts.nodes.filter((node) => node.name === "codeql"), ...others];
+  return JSON.stringify(doc);
+};
+const lint = (status: string, conclusion: string | null) => ({
+  __typename: "CheckRun",
+  name: "lint",
+  status,
+  conclusion,
+  detailsUrl: null,
+  databaseId: 104,
+  checkSuite: { workflowRun: { databaseId: 1, workflow: { name: "CI" } } },
+  isRequired: false,
+});
+const waive = ["pr", "merge", "--keep-branch", "--allow-failing", "CI / codeql", "--reason", "r"];
+
+test("Given a single failing check and nothing else on the head, When pr merge --allow-failing waives it, Then the waiver counts as satisfied and it merges", async () => {
+  const { repo, runner } = setup({ status: onlyCodeql() });
+  const result = await run([...waive, "--json"], repo.cwd);
+  expect(result.code, result.stdout + result.stderr).toBe(0);
+  expect(merges(runner.calls)).toHaveLength(1);
+  expect(rows(repo.cwd, "merge.waived")).toEqual([
+    expect.objectContaining({ check: "CI / codeql", pr: 12 }),
+  ]);
+});
+
+test("Given a waived check beside another failing one, When pr merge --allow-failing runs, Then the other failure still refuses it as FIX_CI", async () => {
+  const { repo, runner } = setup({ status: onlyCodeql([lint("COMPLETED", "FAILURE")]) });
+  const result = await run([...waive, "--json"], repo.cwd);
+  expect(result.code).toBe(3);
+  expect(result.json().data).toMatchObject({ reason: "not_ready", next: "FIX_CI" });
+  expect(merges(runner.calls)).toEqual([]);
+});
+
+test("Given a waived check beside a still-running one, When pr merge --allow-failing runs, Then it waits on CI and nothing merges", async () => {
+  const { repo, runner } = setup({ status: onlyCodeql([lint("IN_PROGRESS", null)]) });
+  const result = await run([...waive, "--json"], repo.cwd);
+  expect(result.code).toBe(3);
+  expect(result.json().data).toMatchObject({
+    reason: "not_ready",
+    next: "WAITING_CI",
+    blockers: ["checks_pending"],
+  });
+  expect(merges(runner.calls)).toEqual([]);
+});
