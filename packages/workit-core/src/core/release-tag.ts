@@ -119,38 +119,18 @@ export function planFloatMajor(cwd: string, input: { tag: string }): ForgeResult
       `workit release tag ${tagPrefix}<major>.<minor>.<patch> --float-major`,
     );
   const alias = `${tagPrefix}${major}`;
-  const remote = pushRemoteName(cwd, production);
-  const rawUrl = remote ? pushUrl(cwd, remote) : null;
-  if (!remote || !rawUrl)
-    return failure(
-      "not_found",
-      "no push remote with a single push URL is configured for this repository",
-      "git remote add origin <url>",
-    );
-  const released = remoteRefTip(cwd, rawUrl, `refs/tags/${tag}`);
-  if (!released.ok) return failure(released.code, released.error);
-  const target = released.sha;
-  if (!target)
-    return failure(
-      "blocked",
+  const onTrunk = remoteTagOnTrunk(cwd, tag, production, {
+    missing: (remote) => [
       `not_released: ${remote} has no tag ${tag}; ${alias} floats only to a released version`,
       `workit release tag ${tag}  # release it first, then: workit release tag ${tag} --float-major`,
-    );
-  // The tag's objects only (no local tag is written or clobbered), with the trunk.
-  const fetched = fetchRefs(cwd, remote, [
-    `+refs/heads/${production}:refs/remotes/${remote}/${production}`,
-    `refs/tags/${tag}`,
-  ]);
-  if (!fetched.ok) return failure(fetched.code, fetched.error);
-  const trunkTip = resolveRef(cwd, `refs/remotes/${remote}/${production}`);
-  if (!trunkTip)
-    return failure("not_found", `${remote}/${production} does not exist; push the trunk first`);
-  if (!git(cwd, ["merge-base", "--is-ancestor", target, trunkTip]).ok)
-    return failure(
-      "blocked",
-      `not_on_trunk: ${tag} (${target.slice(0, 12)}) is not on ${remote}/${production}; ${alias} floats only to a release on the trunk`,
+    ],
+    offTrunk: [
+      `${alias} floats only to a release on the trunk`,
       `land the release on ${production} and tag it there: workit release tag ${tagPrefix}<next version>`,
-    );
+    ],
+  });
+  if (!onTrunk.ok) return onTrunk;
+  const { remote, rawUrl, target } = onTrunk.data;
   const previous = remoteTagValue(cwd, rawUrl, alias);
   if (!previous.ok) return previous;
   return success({
@@ -162,6 +142,90 @@ export function planFloatMajor(cwd: string, input: { tag: string }): ForgeResult
     rawUrl,
     target,
     previous: previous.data,
+  });
+}
+
+/**
+ * The commit `tag` names on the trunk's push remote, refused (each refusal's
+ * error and unblock from `refuse`) when the remote has no such tag or the
+ * commit is not on the fetched remote trunk. Only the trunk and the tag's
+ * objects are fetched: no local tag is written or clobbered.
+ */
+function remoteTagOnTrunk(
+  cwd: string,
+  tag: string,
+  production: string,
+  refuse: {
+    missing: (remote: string) => [string, string];
+    offTrunk: [string, string];
+  },
+): ForgeResult<{ remote: string; rawUrl: string; target: string }> {
+  const remote = pushRemoteName(cwd, production);
+  const rawUrl = remote ? pushUrl(cwd, remote) : null;
+  if (!remote || !rawUrl)
+    return failure(
+      "not_found",
+      "no push remote with a single push URL is configured for this repository",
+      "git remote add origin <url>",
+    );
+  const released = remoteRefTip(cwd, rawUrl, `refs/tags/${tag}`);
+  if (!released.ok) return failure(released.code, released.error);
+  const target = released.sha;
+  if (!target) return failure("blocked", ...refuse.missing(remote));
+  const fetched = fetchRefs(cwd, remote, [
+    `+refs/heads/${production}:refs/remotes/${remote}/${production}`,
+    `refs/tags/${tag}`,
+  ]);
+  if (!fetched.ok) return failure(fetched.code, fetched.error);
+  const trunk = `${remote}/${production}`;
+  const trunkTip = resolveRef(cwd, `refs/remotes/${trunk}`);
+  if (!trunkTip) return failure("not_found", `${trunk} does not exist; push the trunk first`);
+  if (!git(cwd, ["merge-base", "--is-ancestor", target, trunkTip]).ok) {
+    const [why, unblock] = refuse.offTrunk;
+    return failure(
+      "blocked",
+      `not_on_trunk: ${tag} (${target.slice(0, 12)}) is not on ${trunk}; ${why}`,
+      unblock,
+    );
+  }
+  return success({ remote, rawUrl, target });
+}
+
+export type DraftPublishPlan = {
+  tag: string;
+  version: string;
+  production: string;
+  remote: string;
+  /** The commit the tag names on the remote, on its trunk. */
+  sha: string;
+};
+
+/**
+ * Preflight of `workit release publish --draft <tag>` (#1011): the tag is a
+ * release tag of this repository that the trunk's push remote has, on the
+ * fetched remote trunk. The forge release is read separately.
+ */
+export function planPublishDraft(cwd: string, tag: string): ForgeResult<DraftPublishPlan> {
+  const parsed = releaseTagVersion(cwd, tag);
+  if (!parsed.ok) return parsed;
+  const { version, production } = parsed.data;
+  const onTrunk = remoteTagOnTrunk(cwd, tag, production, {
+    missing: (remote) => [
+      `not_tagged: ${remote} has no tag ${tag}; a draft is published only for a tag the trunk carries`,
+      `workit release tag ${tag}  # the tag's CI builds the draft; publish it once tested`,
+    ],
+    offTrunk: [
+      "a draft is published only for a tag on the trunk",
+      `land the release on ${production}, tag it there and test its draft: workit release tag <vX.Y.Z>`,
+    ],
+  });
+  if (!onTrunk.ok) return onTrunk;
+  return success({
+    tag,
+    version,
+    production,
+    remote: onTrunk.data.remote,
+    sha: onTrunk.data.target,
   });
 }
 
@@ -746,8 +810,16 @@ const PASSED_PIPELINE = new Set(["success", "skipped", "manual"]);
 const project = (repo: string): string => `projects/${encodeURIComponent(repo)}`;
 const encodeRef = (ref: string): string => ref.split("/").map(encodeURIComponent).join("/");
 
-/** The CI runs the tag push started: GitHub Actions runs on the tag, GitLab tag pipelines. */
-export function tagWorkflowRuns(resolved: ResolvedForge, tag: string): ForgeResult<WorkflowRun[]> {
+/**
+ * The CI runs the tag push started: GitHub Actions runs on the tag, GitLab
+ * tag pipelines. With `event: "release"`, GitHub's runs that publishing the
+ * tag's release started (`on: release`), which tag-push runs never include.
+ */
+export function tagWorkflowRuns(
+  resolved: ResolvedForge,
+  tag: string,
+  event: "push" | "release" = "push",
+): ForgeResult<WorkflowRun[]> {
   const { forge, runner } = resolved;
   if (forge.kind === "github") {
     type Runs = {
@@ -766,7 +838,7 @@ export function tagWorkflowRuns(resolved: ResolvedForge, tag: string): ForgeResu
       forge.apiHost,
       [
         "api",
-        `repos/${forge.repo}/actions/runs?branch=${encodeURIComponent(tag)}&event=push&per_page=20`,
+        `repos/${forge.repo}/actions/runs?branch=${encodeURIComponent(tag)}&event=${event}&per_page=20`,
       ],
       `workflow runs on ${tag}`,
     );
@@ -886,6 +958,84 @@ export function writeReleaseBody(
           JSON.stringify({ description: body }),
         );
   return written.ok ? success(undefined) : written;
+}
+
+// ---------------------------------------------------------------------------
+// release publish --draft
+
+/** Releases GitHub lists per page; a draft is recent, so the first page holds it. */
+const RELEASES_PAGE = 100;
+
+export type DraftRelease = { id: number; url: string | null };
+
+/**
+ * The draft forge release for `tag` (#1011), refused when there is none, it
+ * is already published, or several drafts name the tag. GitHub only: its
+ * by-tag endpoint never returns a draft, so the releases list is read.
+ * GitLab has no draft releases.
+ */
+export function findDraftRelease(resolved: ResolvedForge, tag: string): ForgeResult<DraftRelease> {
+  const { forge, runner } = resolved;
+  if (forge.kind !== "github")
+    return failure(
+      "blocked",
+      `no_draft_releases: GitLab has no draft releases, so there is no draft ${tag} to publish`,
+      `a GitLab release is published when it is created: workit git push --release ${tag}`,
+    );
+  const listed = apiJson<
+    Array<{ id?: number; tag_name?: string; draft?: boolean; html_url?: string | null }>
+  >(
+    runner,
+    "gh",
+    forge.apiHost,
+    ["api", `repos/${forge.repo}/releases?per_page=${RELEASES_PAGE}`],
+    "releases",
+  );
+  if (!listed.ok) return listed;
+  const named = (Array.isArray(listed.data) ? listed.data : []).filter(
+    (entry) => entry.tag_name === tag && typeof entry.id === "number",
+  );
+  const published = named.find((entry) => entry.draft !== true);
+  if (published)
+    return failure(
+      "blocked",
+      `not_a_draft: the forge release ${tag} is already published${published.html_url ? ` (${published.html_url})` : ""}; nothing to publish`,
+      `workit verify-delivery release --tag ${tag}`,
+    );
+  if (!named.length)
+    return failure(
+      "not_found",
+      `no_draft_release: the forge has no draft release ${tag} (among the newest ${RELEASES_PAGE} releases)`,
+      `the tag's release workflow makes the draft; check it ran: workit ci wait --tag ${tag}`,
+    );
+  if (named.length > 1)
+    return failure(
+      "blocked",
+      `ambiguous_draft: ${named.length} draft releases name ${tag} (ids ${named.map((entry) => entry.id).join(", ")}); which one was tested is unknown`,
+      `delete the drafts that were not tested on the forge, then rerun: workit release publish --draft ${tag}`,
+    );
+  return success({ id: named[0].id as number, url: named[0].html_url ?? null });
+}
+
+/** Publish a draft release (`draft: false`); Latest only when `latest`. Returns its published URL. */
+export function publishDraftRelease(
+  resolved: ResolvedForge,
+  tag: string,
+  release: DraftRelease,
+  latest: boolean,
+): ForgeResult<{ url: string | null }> {
+  const { forge, runner } = resolved;
+  const published = apiWrite<{ html_url?: string | null }>(
+    runner,
+    "gh",
+    forge.apiHost,
+    ["api", "-X", "PATCH", `repos/${forge.repo}/releases/${release.id}`, "--input", "-"],
+    `release ${tag}`,
+    undefined,
+    JSON.stringify({ draft: false, make_latest: latest ? "true" : "false" }),
+  );
+  if (!published.ok) return published;
+  return success({ url: published.data.html_url ?? release.url });
 }
 
 // ---------------------------------------------------------------------------

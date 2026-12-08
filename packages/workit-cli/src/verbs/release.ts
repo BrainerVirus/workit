@@ -5,7 +5,7 @@
 //
 //   workit release start <version> [--hotfix] [--track <t>]
 //   workit release finish [<version>] [--track <t>] [--dry-run]
-//   workit release publish [<version>]
+//   workit release publish [<version>] | --draft <tag> [--latest] [--wait]
 //   workit release notes draft|show|approve <version>|<pkg-tag> [--package <name>] [--track <t>]
 //   workit release package <name> <version> [--at <ref>] [--latest] [--dry-run]
 //   workit release tag <vX.Y.Z> [--at <ref>] [--wait] [--dry-run]
@@ -67,12 +67,21 @@ import { emit, fail, ok, type Envelope, type Io } from "../output";
 import { shellQuote } from "../install/paths";
 import { askLine, askOrCancel, cancelled } from "../prompt";
 import { agentMarker, type GrantDeps } from "./grant";
-import { connect, forgeDeps, forgeFail, parseFlags, pushIdentity, usage } from "./forge-common";
-import { notesEdit, releaseTag } from "./release-tag";
+import {
+  connect,
+  forgeDeps,
+  forgeFail,
+  parseDuration,
+  parseFlags,
+  pushIdentity,
+  usage,
+} from "./forge-common";
+import { notesEdit, publishDraft, releaseTag } from "./release-tag";
 
 const START_USAGE = "workit release start <version> [--hotfix] [--track <t>] [--json]";
 const FINISH_USAGE = "workit release finish [<version>] [--track <t>] [--dry-run] [--json]";
-const PUBLISH_USAGE = "workit release publish [<version>] [--json]";
+const PUBLISH_USAGE =
+  "workit release publish [<version>] [--json] | --draft <tag> [--latest] [--wait [--timeout 30m] [--interval 30s]] [--json]";
 const NOTES_USAGE =
   "workit release notes draft <version> [--reset] | notes show <version> | notes approve <version>  [--package <name>] [--track <t>] | notes edit <tag> --from-changelog [--json]";
 const PACKAGE_USAGE =
@@ -396,10 +405,45 @@ async function finish(argv: string[], io: Io): Promise<number> {
   );
 }
 
-/** The one path that pushes a release branch: only when the user asks for it. */
+/**
+ * The one path that pushes a release branch: only when the user asks for it.
+ * With --draft <tag>, it publishes the tested draft forge release instead (#1011).
+ */
 async function publish(argv: string[], io: Io): Promise<number> {
-  const flags = parseFlags(argv, {});
+  const flags = parseFlags(argv, {
+    draft: "value",
+    latest: "boolean",
+    wait: "boolean",
+    timeout: "value",
+    interval: "value",
+  });
   if (typeof flags === "string") return usage(io, flags, PUBLISH_USAGE);
+  const tag = flags.values.draft;
+  if (tag !== undefined) {
+    if (flags.positionals.length)
+      return usage(io, `unexpected argument ${flags.positionals[0]}`, PUBLISH_USAGE);
+    const wait = flags.booleans.has("wait");
+    if (!wait && (flags.values.timeout || flags.values.interval))
+      return usage(io, "--timeout and --interval apply to --wait only", PUBLISH_USAGE);
+    const timeoutMs = flags.values.timeout ? parseDuration(flags.values.timeout) : 30 * 60_000;
+    const intervalMs = flags.values.interval ? parseDuration(flags.values.interval) : 30_000;
+    if (timeoutMs === null || intervalMs === null || intervalMs <= 0)
+      return usage(io, "--timeout and --interval take a duration (30s, 20m)", PUBLISH_USAGE);
+    return publishDraft(io, tag, {
+      latest: flags.booleans.has("latest"),
+      wait,
+      timeoutMs,
+      intervalMs,
+    });
+  }
+  const stray = ["latest", "wait"].find((name) => flags.booleans.has(name));
+  const strayValue = ["timeout", "interval"].find((name) => flags.values[name] !== undefined);
+  if (stray || strayValue)
+    return usage(
+      io,
+      `--${stray ?? strayValue} applies to publishing a draft forge release: --draft <tag>`,
+      PUBLISH_USAGE,
+    );
   if (flags.positionals.length > 1)
     return usage(io, `unexpected argument ${flags.positionals[1]}`, PUBLISH_USAGE);
   const located = releaseToPublish(io.cwd, flags.positionals[0] ?? null);

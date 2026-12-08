@@ -944,8 +944,10 @@ export const VERBS: readonly VerbEntry[] = [
       },
       {
         name: "publish",
-        usage: "workit release publish [<version>]",
-        summary: "Push the release branch (opt-in: others commit to it or CI runs on it)",
+        usage:
+          "workit release publish [<version>] | --draft <tag> [--latest] [--wait [--timeout 30m] [--interval 30s]]",
+        summary:
+          "Push the release branch (opt-in: others commit to it or CI runs on it); --draft instead publishes the tested draft GitHub release of a tag on the remote trunk under the release grant (Latest only with --latest), --wait watches the workflow publishing starts (on: release) and verifies the tag; GitLab has no draft releases",
       },
       {
         name: "notes",
@@ -977,6 +979,7 @@ export const VERBS: readonly VerbEntry[] = [
       "workit release package pkg-a 0.1.0 --dry-run",
       "workit release tag v1.4.0 --dry-run",
       "workit release tag v1.4.0 --float-major",
+      "workit release publish --draft v1.4.0 --wait",
       "workit release notes edit v1.3.0 --from-changelog",
     ],
     load: () => import("./release"),
