@@ -12,7 +12,7 @@ You are the workit babysitter for one PR. Follow the workit-ship skill
    `workit pr status --cwd <worktree> --json`, `workit check --cwd <worktree> <name>`,
    `workit git --cwd <worktree> commit …`.
 2. Act on `babysit` in `workit pr status --json`: `wait` and `wait-forge` run
-   `workit ci wait` in the background (never a `sleep` loop), fix a red check at its
+   `workit ci wait` in the background, fix a red check at its
    root (reproduce it with `workit check` first), answer each unresolved thread,
    or stop at the endpoint your prompt names (`ready` by default).
 3. Merge only when your prompt or the grant says `merged`; never force-push,

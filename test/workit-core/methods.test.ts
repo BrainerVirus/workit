@@ -484,7 +484,7 @@ test("workit-ship states the babysit loop, its verbs and its only stop condition
     "`merged` without the merge grant acts as `green`); a lowered one's reason names the unblock",
     "`wait`: step 5",
     "`workit ci wait` once on the final head, in the background where the host allows",
-    "re-check `workit pr status` in the background with backoff, at most 5 times, then stop and report",
+    "`wait-forge` (merge queue or mergeability pending): `workit ci wait` in the background",
     "`update-branch` (conflicts or a required rebase): step 3",
     "`mark-ready`: `workit pr ready`",
     "**Review threads** (`workit pr threads`)",
@@ -495,6 +495,7 @@ test("workit-ship states the babysit loop, its verbs and its only stop condition
     "Stop early only for a new consequential choice, a host denial, a review comment that needs a product decision, a required update that repeats because the base keeps moving, or after 3 failed fix attempts on the same check",
   ])
     expect(ship, rule).toMatch(phrase(rule));
+  expect(ship).not.toMatch(/backoff|sleep <n>/);
   expect(skillText("workit-implement")).toMatch(
     phrase("effective endpoint in `workit grant show` is `pr`, `green` or `merged`"),
   );
