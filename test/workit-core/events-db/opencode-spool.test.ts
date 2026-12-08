@@ -38,11 +38,11 @@ test("G the OpenCode plugin, W it allows a shell call, T nothing is spooled; W i
   expect(shell("ls")).toBe("allow");
   expect(lines()).toEqual([]);
 
-  expect(shell("workit check test | tail -3")).toBe("deny");
+  expect(shell("ytrack issue create X --summary y")).toBe("deny");
   const [line] = lines();
   expect(lines()).toHaveLength(1);
   const [, host, rule] = line.split(" ").map(Number);
   expect(line).toMatch(/^\d+ \d+ \d+$/u);
   expect(host).toBe((DENY_HOSTS as readonly string[]).indexOf("opencode"));
-  expect(rule).toBe(denyRuleId("workit exit-pipe: piping"));
+  expect(rule).toBe(denyRuleId("A raw ytrack write"));
 });

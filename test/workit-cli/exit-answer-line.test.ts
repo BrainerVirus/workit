@@ -8,6 +8,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
+import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
+import { evaluateShellPermission } from "@/packages/workit-opencode/src/v2/permissions";
 
 const BUN = process.execPath;
 const dirs: string[] = [];
@@ -88,4 +90,26 @@ test("Given a verb whose exit code is not its answer, When --json and it fails, 
   expect(code).not.toBe(0);
   expect(JSON.parse(stdout).ok).toBe(false);
   expect(stderr).not.toContain("workit: error:");
+});
+
+test("Given an agent pipes ci wait into tail in Claude Code or OpenCode, When the hook sees it, Then it is not denied", () => {
+  const { root, env } = setup();
+  const command = "workit ci wait | tail -5";
+  const event = { action: "shell", resources: [command], effect: "allow", message: undefined };
+  evaluateShellPermission(root, event);
+  expect(event.effect).toBe("allow");
+  const payload = {
+    hook_event_name: "PreToolUse",
+    session_id: "s-exit-line",
+    cwd: root,
+    transcript_path: null,
+    permission_mode: "default",
+    tool_name: "Bash",
+    tool_input: { command },
+    tool_use_id: "toolu_1",
+  };
+  const out = dispatchHook(claudeCodeAdapter, payload, env).json as {
+    hookSpecificOutput?: { permissionDecision?: string };
+  };
+  expect(out.hookSpecificOutput?.permissionDecision ?? "allow").not.toBe("deny");
 });

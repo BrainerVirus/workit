@@ -71,10 +71,9 @@ export const writtenWords = (
  * an allowlist, so a `cd <dir>` before it may become `--cwd <dir>`. Outside
  * single quotes and escapes it holds no `$` or backtick of any kind; outside
  * any quotes no `<(`/`>(`, no glob character, and a `~` only as a bare
- * leading `~` or `~/…` (after a `:` too, with `colons`, as in an assignment
- * value), never `~+`, `~-` or `~user`. Anything else keeps the cd.
+ * leading `~` or `~/…`, never `~+`, `~-` or `~user`. Anything else keeps the cd.
  */
-export const cwdIndependent = (text: string, colons = false): boolean => {
+export const cwdIndependent = (text: string): boolean => {
   let quoted = false;
   for (let index = 0; index < text.length; index += 1) {
     const char = text[index] ?? "";
@@ -88,39 +87,10 @@ export const cwdIndependent = (text: string, colons = false): boolean => {
     else if (quoted) continue;
     else if (/[*?[]/u.test(char) || (/[<>]/u.test(char) && text[index + 1] === "(")) return false;
     else if (char === "~") {
-      const start = index === 0 || (colons && text[index - 1] === ":");
-      if (!start || !/^(?:\/|:|$)/u.test(text.slice(index + 1, index + 2))) return false;
+      if (index !== 0 || !/^(?:\/|:|$)/u.test(text.slice(index + 1, index + 2))) return false;
     }
   }
   return !quoted;
-};
-
-/**
- * A value no reader takes for a path: a number, a flag word, a bare option or
- * one with a number (`--max-old-space-size=4096`), nothing. An option with any
- * other value (`--require=./hook.js`) may name a relative path.
- */
-const NOT_A_PATH = /^(?:\d*|true|false|yes|no|on|off|-[\w-]*(?:=\d+)?)$/iu;
-
-/**
- * Whether a leading assignment, as written, means the same from any
- * directory, so a `cd <dir> &&` before the call may become its `--cwd`
- * (#1020): cwdIndependent (so no variable), and each `:`-part absolute, a
- * bare `~`/`~/…`, or a value that is clearly no path (`CI=1`). A bare word
- * such as `CFG=x` may be a relative path: not cwd-free.
- */
-export const cwdFreeAssignment = (text: string, value: string): boolean => {
-  const written = text.replace(/^[A-Za-z_]\w*=/u, "");
-  if (!cwdIndependent(written, true)) return false;
-  const quotes = /['"\\]/u.test(written);
-  const parts = value.replace(/^[A-Za-z_]\w*=/u, "").split(":");
-  // An empty part among several (`PATH=/opt/bin:`, `:/x`, `/a::/b`) is the cwd in a search path.
-  return parts.every(
-    (part) =>
-      part.startsWith("/") ||
-      (!quotes && /^~(?:\/|$)/u.test(part)) ||
-      ((part !== "" || parts.length === 1) && NOT_A_PATH.test(part)),
-  );
 };
 
 /**
@@ -160,25 +130,6 @@ export const namesSet = (segments: readonly Segment[]): Set<string> => {
       for (const word of words.slice(1)) if (/^[A-Za-z_]\w*$/u.test(word)) names.add(word);
   }
   return names;
-};
-
-/** A tail word plainly no path: a count, or a bare flag with no value in it. */
-const NO_PATH = /^(?:\d+|-[A-Za-z0-9-]*)$/u;
-
-/**
- * Whether the command after a call's `--`, its words as written (each already
- * cwdIndependent), runs the same after a cd moved to `--cwd` (#1020). Its
- * command is found on PATH (no `/`) or absolute. For `workit check` the rest
- * may be anything: an ad-hoc check spawns it in `--cwd` (main.ts resolves
- * io.cwd from `--cwd`, verbs/check.ts runs it with `cwd: io.cwd`), the
- * directory the cd entered, so a relative `VERSION` or `src/a.ts` names the
- * same file. Another verb's tail keeps the old rule: each word a count, a bare
- * flag, absolute or a bare leading `~/`.
- */
-export const cwdFreeTail = (texts: readonly string[], check = false): boolean => {
-  const [command = "", ...args] = texts;
-  if (command.includes("/") && !command.startsWith("/")) return false;
-  return check || args.every((text) => NO_PATH.test(text) || /^(?:\/|~(?:\/|$))/u.test(text));
 };
 
 // `workit` then `--json` / `--cwd <dir>` globals, then the verb.

@@ -13,7 +13,6 @@ import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import { inlineCallDeny, inlineCallIn } from "@/packages/workit-core/src/approvals/inline";
 import { cwdRewrite } from "@/packages/workit-core/src/hooks/cwd-normalize";
-import { exitPipeGate } from "@/packages/workit-core/src/hooks/exit-pipe";
 import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
 import { useConfigHome, type ConfigHome } from "@/test/shared/grant-home";
 import { segmentsOf } from "@/packages/workit-core/src/hooks/shell-words";
@@ -121,10 +120,6 @@ const bash = (command: string, type: string, id: string, cwd = lead) => {
 const implementer = (command: string, cwd = lead) =>
   bash(command, "workit:implementer", "impl-ft", cwd);
 const verdict = (out: Specific["hookSpecificOutput"]) => out?.permissionDecision ?? "allow";
-const retryOf = (command: string): string | undefined => {
-  const denied = exitPipeGate(command);
-  return denied?.kind === "deny" ? (denied.unblock ?? undefined) : undefined;
-};
 const fixOf = (command: string) => {
   const call = inlineCallIn(command);
   return call?.plain === false ? call : undefined;
@@ -174,241 +169,13 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(box, { recursive: true, force: true }));
 
-test("Given an env-prefixed exit-code call piped into tail, When exit-pipe denies it, Then the retry keeps the assignment and drops only the pipe", () => {
-  expect(retryOf("JAVA_HOME=/x workit check build | tail")).toBe("JAVA_HOME=/x workit check build");
-  expect(
-    retryOf("JAVA_HOME=/x MAVEN_OPTS=-Xmx2g workit check --heavy -- mvn verify 2>&1 | tail -30"),
-  ).toBe("JAVA_HOME=/x MAVEN_OPTS=-Xmx2g workit check --heavy -- mvn verify");
-  sameRun(
-    "JAVA_HOME=/x workit check build | tail",
-    retryOf("JAVA_HOME=/x workit check build | tail"),
-  );
-});
-
-test("Given words the shell reads as quoted, escaped or empty, When exit-pipe names the retry, Then each is copied as written and the retry runs the same", () => {
-  for (const [command, retry] of [
-    // An escaped substitution stays escaped: the retry never runs `ls` in the host's cwd.
-    [
-      String.raw`workit check --name t -- bash -c "for f in \$(ls); do echo \$f $X; done" | tail`,
-      String.raw`workit check --name t -- bash -c "for f in \$(ls); do echo \$f $X; done"`,
-    ],
-    // A single-quoted `$1` stays literal beside an expanding part.
-    [
-      `workit check --name t -- awk '{print $1}'"$SUFFIX" | tail`,
-      `workit check --name t -- awk '{print $1}'"$SUFFIX"`,
-    ],
-    ["A='$lit'$B workit check test | tail", "A='$lit'$B workit check test"],
-    // An empty argument stays one.
-    ["workit check --name '' -- true | tail", "workit check --name '' -- true"],
-    ['workit check --name "" -- true | tail', 'workit check --name "" -- true'],
-    // `~` stays as written: quoted literal, bare expanded, after a colon in an assignment.
-    ["workit check --name t -- grep '~' f | tail", "workit check --name t -- grep '~' f"],
-    ["PATH=/opt/b:~/.bun/bin workit check test | tail", "PATH=/opt/b:~/.bun/bin workit check test"],
-    ["workit check --name t -- ls ~/x | head", "workit check --name t -- ls ~/x"],
-    // A newline inside quotes is kept whole.
-    ["workit check --name 'a\nb' -- true | tail", "workit check --name 'a\nb' -- true"],
-    ['workit check test --cwd "$PWD" | tail', 'workit check test --cwd "$PWD"'],
-    ["workit check --cwd $W --list | head", "workit check --cwd $W --list"],
-  ] as const) {
-    const got = retryOf(command);
-    expect(got, command).toBe(retry);
-    expect(got, command).not.toMatch(/'\$(?:PWD|W)'/u);
-    sameRun(command, got);
-  }
-});
-
-test("Given a word with a control character or a line continuation, When exit-pipe denies it, Then the retry falls back to the words as written", () => {
-  for (const command of [
-    "workit check --name 'a\tb' -- true | tail",
-    "workit check te\\\nst | tail",
-  ]) {
-    const denied = exitPipeGate(command);
-    expect(denied?.kind, command).toBe("deny");
-    expect(denied?.kind === "deny" ? denied.unblock : "x", command).toBeNull();
-    expect(denied?.kind === "deny" ? denied.reason : "", command).toContain(
-      "its words as you wrote them",
-    );
-  }
-});
-
-test("Given identity or state assignments before the call, When exit-pipe names the retry, Then it leaves them out and says the identity guard refuses them", () => {
-  const denied = exitPipeGate(
-    "WORKIT_SESSION_ID=evil CLAUDECODE= HOME=/tmp/h JAVA_HOME=/x workit check test | tail",
-  );
-  expect(denied?.kind).toBe("deny");
-  expect(denied?.kind === "deny" ? denied.unblock : "").toBe("JAVA_HOME=/x workit check test");
-  const why = denied?.kind === "deny" ? (denied.reason.split("\n").at(-1) ?? "") : "";
-  expect(why).toStartWith("Why: the retry leaves out WORKIT_SESSION_ID, CLAUDECODE, HOME:");
-  expect(why).toContain("identity guard refuses");
-  for (const name of [
-    "WORKIT_AGENT_ID",
-    "WORKIT_SESSION_TOKEN",
-    "WORKIT_STATE_DIR",
-    "XDG_STATE_HOME",
-    "CODEX_THREAD_ID",
-  ])
-    expect(retryOf(`${name}=x workit ci wait | tail`), name).toBe("workit ci wait");
-});
-
-test("Given a cd before the call, When exit-pipe names the retry, Then the cd becomes --cwd only when nothing in the call reads the cwd, and the retry runs the same", () => {
-  for (const [command, retry] of [
-    ["cd r && workit check test | tail", "workit check --cwd r test"],
-    [
-      "cd r && PATH=/bun:~/.bun/bin workit check test | tail",
-      "PATH=/bun:~/.bun/bin workit check --cwd r test",
-    ],
-    ["cd r && CI=1 workit ci wait | tail", "CI=1 workit ci --cwd r wait"],
-    // Any `$` (a relative PATH entry is looked up from the cwd), a substitution, a glob,
-    // a relative assignment or --cwd may read the cwd: the cd stays.
-    [
-      "cd r && PATH=/bun:$PATH workit check test | tail",
-      "cd r && PATH=/bun:$PATH workit check test",
-    ],
-    [
-      "cd r && GIT_SHA=$(cat VERSION) workit check build | tail",
-      "cd r && GIT_SHA=$(cat VERSION) workit check build",
-    ],
-    ["cd r && workit check --name t -- ls *.md | tail", "cd r && workit check --name t -- ls *.md"],
-    [
-      'cd r && workit check --name "$PWD" -- true | tail',
-      'cd r && workit check --name "$PWD" -- true',
-    ],
-    ["cd r && CFG=x.json workit check test | tail", "cd r && CFG=x.json workit check test"],
-    ["cd r && CFG=docs workit check test | tail", "cd r && CFG=docs workit check test"],
-    ["cd r && workit check --cwd docs test | tail", "cd r && workit check --cwd docs test"],
-    // Quoted, the glob and the substitution are text: the cd moves.
-    [
-      "cd r && workit check --name '*.md' -- true | tail",
-      "workit check --cwd r --name '*.md' -- true",
-    ],
-  ] as const) {
-    const got = retryOf(command);
-    expect(got, command).toBe(retry);
-    sameRun(command, got);
-  }
-  // A cd the retry cannot carry (`||`, a brace group, an earlier step) leaves the words as written.
-  for (const command of [
-    "cd r || workit check test | tail",
-    "{ cd r; workit check test; } | tail",
-    "cd r && rm -f x; workit check test | tail",
-    "cd r && cd docs && workit check test | tail",
-  ]) {
-    const denied = exitPipeGate(command);
-    expect(denied?.kind, command).toBe("deny");
-    expect(denied?.kind === "deny" ? denied.unblock : "x", command).toBeNull();
-  }
-});
-
-test("Given a cd and a word not plainly the same from any directory, When exit-pipe names the retry, Then the cd stays as written and the retry runs the same", () => {
-  for (const [command, retry] of [
-    // Process substitution, `~+`/`~-` (the cwd and the previous one) and any `$` keep the cd.
-    [
-      "cd r && workit check --name t -- diff <(cat VERSION) | tail",
-      "cd r && workit check --name t -- diff <(cat VERSION)",
-    ],
-    [
-      "cd r && workit check --name t -- rm -rf ~+/dist | tail",
-      "cd r && workit check --name t -- rm -rf ~+/dist",
-    ],
-    ["cd r && V=~+/x workit check build | tail", "cd r && V=~+/x workit check build"],
-    [
-      "cd r && workit check --name ~+/docs build | tail",
-      "cd r && workit check --name ~+/docs build",
-    ],
-    ["cd r && PATH=$PATH:~+ workit check build | tail", "cd r && PATH=$PATH:~+ workit check build"],
-    ["cd r && A=~- workit check build | tail", "cd r && A=~- workit check build"],
-    ["cd r && workit check --cwd ~+ build | tail", "cd r && workit check --cwd ~+ build"],
-    // A relative command after `--` keeps the cd; a command on PATH moves it, its relative
-    // words included: an ad-hoc check runs its command in --cwd, where the cd went.
-    [
-      "cd r && workit check --name t -- cat VERSION | tail",
-      "workit check --cwd r --name t -- cat VERSION",
-    ],
-    [
-      "cd r && workit check --name t -- ./run.sh | tail",
-      "cd r && workit check --name t -- ./run.sh",
-    ],
-    ["cd r && workit check --name t -- ls -la | tail", "workit check --cwd r --name t -- ls -la"],
-    // `~` alone or `~/…` is the home directory from anywhere.
-    ["cd r && workit check --cwd ~ build | tail", "workit check --cwd ~ build"],
-  ] as const) {
-    const got = retryOf(command);
-    expect(got, command).toBe(retry);
-    sameRun(command, got);
-  }
-});
-
-test("Given a variable an earlier step sets, When exit-pipe denies the call, Then it names no retry that would run without it", () => {
-  const denied = exitPipeGate("X=changed; workit check --name $X -- true | tail");
-  expect(denied?.kind).toBe("deny");
-  expect(denied?.kind === "deny" ? denied.unblock : "x").toBeNull();
-  expect(denied?.kind === "deny" ? denied.reason : "").toContain(
-    "an earlier step sets $X, which the call reads",
-  );
-  // The cd's own dir counts: `W=r; cd "$W"` is unset in a call of its own.
-  const cdReads = exitPipeGate('W=r; cd "$W" && workit check test | tail');
-  expect(cdReads?.kind === "deny" ? cdReads.unblock : "x").toBeNull();
-  expect(cdReads?.kind === "deny" ? cdReads.reason : "").toContain("an earlier step sets $W");
-});
-
-const noRetry = (command: string): void => {
-  const denied = exitPipeGate(command);
-  expect(denied?.kind, command).toBe("deny");
-  expect(denied?.kind === "deny" ? denied.unblock : "x", command).toBeNull();
-  expect(denied?.kind === "deny" ? denied.reason : "", command).toContain(
-    "its words as you wrote them",
-  );
-};
-
-test("Given a process substitution glued to another word, When a hook names the retry, Then it names none, since copying the words apart would split one argument", () => {
-  for (const command of [
-    "workit check --name=<(pwd) -- true | tail",
-    "workit check --name x<(pwd) -- true | tail",
-    'workit check --name "x"<(pwd)"y" -- true | tail',
-    "workit check --name=>(cat) -- true | tail",
-    "workit check --name <(pwd)<(pwd) -- true | tail",
-    "cd r && workit check --name=<(pwd) -- true | tail",
-  ])
-    noRetry(command);
-  // Standing apart, or with only text after it, it is one word copied whole.
-  for (const command of [
-    "workit check --name <(pwd) -- true | tail",
-    "workit check --name <(pwd)x -- true | tail",
-  ])
-    sameRun(command, retryOf(command));
+test("Given a process substitution glued to another word, When a YouTrack write is denied, Then the fix names its other words, since copying the words apart would split one argument", () => {
   expect(fixOf("cd r && workit youtrack note X-1 --file=<(cat in-r.md)")?.fix).toBe(
     "workit youtrack note <its other words as you wrote them>",
   );
 });
 
-test("Given a cd whose dir is not one certain word, When a hook names the retry, Then the cd stays as written (exit-pipe) or the fix names <dir> (inline)", () => {
-  for (const command of [
-    "cd $U && workit check test | tail",
-    "cd r* && workit check test | tail",
-    "cd {r..r} && workit check test | tail",
-    "cd $(echo r) && workit check test | tail",
-    // "$@" and "${a[@]}" can expand to no word, so --cwd would take the next one.
-    'cd "$@" && workit check test | tail',
-    'cd "${a[@]}" && workit check test | tail',
-    'cd "${@:2}" && workit check test | tail',
-    'cd "${a[@]:1}" && workit check test | tail',
-    'cd "${@%x}" && workit check test | tail',
-    'cd "${a[@]/x/y}" && workit check test | tail',
-    'cd "${!p@}" && workit check test | tail',
-    'cd "$(echo r)" && workit check test | tail',
-  ]) {
-    const got = retryOf(command);
-    expect(got, command).toBe(command.replace(" | tail", ""));
-    sameRun(command, got);
-  }
-  // Quoted, it is one word whatever it expands to: the cd moves.
-  for (const [command, retry] of [
-    ['cd "r" && workit check test | tail', 'workit check --cwd "r" test'],
-    ['cd "$W" && workit check test | tail', 'workit check --cwd "$W" test'],
-  ] as const) {
-    expect(retryOf(command), command).toBe(retry);
-    sameRun(command, retry);
-  }
+test("Given a cd whose dir is not one certain word, When a YouTrack write is denied, Then the fix names <dir>", () => {
   for (const command of [
     "cd {r..r} && workit youtrack note X-1 --file in-r.md",
     "cd r* && workit youtrack note X-1 --file in-r.md",
@@ -416,63 +183,6 @@ test("Given a cd whose dir is not one certain word, When a hook names the retry,
     expect(fixOf(command)?.fix, command).toBe(
       "workit youtrack --cwd <dir> note X-1 --file in-r.md",
     );
-});
-
-test("Given an assignment whose value may name a relative path, When exit-pipe names the retry after a cd, Then the cd stays", () => {
-  for (const command of [
-    "cd r && NODE_OPTIONS=--require=./hook.js workit check test | tail",
-    "cd r && BUN_OPTIONS=--preload=./x.ts workit check test | tail",
-    "cd r && OUT=--out=docs workit check test | tail",
-    // An empty search-path part is the cwd.
-    "cd r && PATH=/opt/bin: workit check test | tail",
-    "cd r && PATH=:/opt/bin workit check test | tail",
-    "cd r && PATH=/a::/b workit check test | tail",
-  ]) {
-    const got = retryOf(command);
-    expect(got, command).toBe(command.replace(" | tail", ""));
-    sameRun(command, got);
-  }
-  for (const [command, retry] of [
-    [
-      "cd r && NODE_OPTIONS=--max-old-space-size=4096 workit check test | tail",
-      "NODE_OPTIONS=--max-old-space-size=4096 workit check --cwd r test",
-    ],
-    ["cd r && CI= workit check test | tail", "CI= workit check --cwd r test"],
-  ] as const) {
-    expect(retryOf(command), command).toBe(retry);
-    sameRun(command, retry);
-  }
-});
-
-test("Given a cd in a subshell or in the background, When exit-pipe denies the call after it, Then it never moves the call there", () => {
-  for (const command of [
-    "(cd r) && workit check test | tail",
-    "(cd r); workit check test | tail",
-    "cd r & workit check test | tail",
-  ])
-    noRetry(command);
-  // A cd in the same subshell as the call is where it runs.
-  const inside = "(cd r && workit check test) | tail";
-  expect(retryOf(inside)).toBe("workit check --cwd r test");
-  sameRun(inside, retryOf(inside));
-});
-
-test("Given a cd before an ad-hoc check whose command is on PATH, When exit-pipe names the retry, Then the cd moves to --cwd, where the check runs its command", () => {
-  for (const tail of ["bun test", "npm test", "make test", 'npx vitest run -t "my case"']) {
-    expect(retryOf(`cd /repo && workit check --name t -- ${tail} | tail`), tail).toBe(
-      `workit check --cwd /repo --name t -- ${tail}`,
-    );
-    const command = `cd r && workit check --name t -- ${tail} | tail`;
-    sameRun(command, retryOf(command));
-  }
-  // The outer shell still expands a glob, `$` or `<(` in the host's cwd: the cd stays.
-  for (const command of [
-    "cd r && workit check --name t -- cat *.md | tail",
-    "cd r && workit check --name t -- cat $F | tail",
-    // Another verb's tail keeps the stricter rule.
-    "cd r && workit ci wait -- cat VERSION | tail",
-  ])
-    expect(retryOf(command), command).toBe(command.replace(" | tail", ""));
 });
 
 test("Given a cd-wrapped YouTrack write with a word not plainly the same from any directory, When it is denied, Then the fix keeps the cd as written, or resolves a relative --cwd only when nothing else reads the cwd", () => {
