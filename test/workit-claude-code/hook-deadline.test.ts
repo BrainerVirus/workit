@@ -89,7 +89,7 @@ test("Given the shipped hooks.json, When Claude reads it, Then prompt, tool and 
     // Above the 8 s default deadline; Claude waits max(1.5 s, this) at exit (2.1.327).
     SessionEnd: [10],
     UserPromptSubmit: [15],
-    PreToolUse: [15, 15, 15, 15, 15, 15],
+    PreToolUse: [15, 15, 15, 15, 15],
     PostToolUse: [15],
     Stop: [20],
     SubagentStart: [15],
