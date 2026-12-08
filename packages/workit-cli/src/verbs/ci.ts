@@ -6,7 +6,9 @@
 // `pr status` document. On Claude, run it with `run_in_background: true`
 // instead of a sleep loop. A second wait on the same PR and head while one
 // is live (often moved to the background) reports that one and exits busy
-// instead of polling again (ci-waiter.ts). `--branch <b>` (or `--ref <b>`)
+// instead of polling again (ci-waiter.ts). Passed CI on a PR the forge still
+// settles (`babysit: wait-forge`: merge queue, mergeability computing) keeps
+// the wait polling until it settles or the timeout passes (#1053). `--branch <b>` (or `--ref <b>`)
 // with no PR waits on the branch's push runs instead (ci-wait.ts, #912);
 // `--tag <t>` waits on the runs a pushed tag started (#773).
 //
@@ -328,7 +330,10 @@ async function pollChecks(
       }
       const seen = new Set(status.checks.map((check) => check.context));
       expectedMissing = (baseContexts ?? []).filter((context) => !seen.has(context));
+      const settled = verdict.reason === "forge_settling";
       verdict = waitVerdict(doc.data, { head, elapsedMs, expectedMissing });
+      // A merge queue that lands the PR ends the forge's settling: nothing is left to wait for.
+      if (settled && verdict.reason === "pr_merged") verdict = { state: "ready", reason: "merged" };
       if (verdict.state === "waiting" && verdict.reason === "checks_pending") {
         headRuns = headRunsPassed(resolved, status, {
           required: doc.data.checks.missingRequired,
@@ -341,9 +346,12 @@ async function pollChecks(
       }
       if (verdict.state !== "waiting") break;
       const pending = doc.data.checks.pending;
-      waiting.label(
-        `Waiting for CI: ${pending.length} check${pending.length === 1 ? "" : "s"} pending${pending.length ? ` (${pending.slice(0, 3).join(", ")}${pending.length > 3 ? ", …" : ""})` : ""}`,
-      );
+      if (verdict.reason === "forge_settling")
+        waiting.label(`Waiting for the forge: ${settling(doc.data)}`);
+      else
+        waiting.label(
+          `Waiting for CI: ${pending.length} check${pending.length === 1 ? "" : "s"} pending${pending.length ? ` (${pending.slice(0, 3).join(", ")}${pending.length > 3 ? ", …" : ""})` : ""}`,
+        );
     } else {
       errors += 1;
       if (read.code !== "unavailable" && read.code !== "failed") return abort(read);
@@ -426,6 +434,15 @@ async function pollChecks(
       fail("blocked", `CI wait blocked: ${verdict.reason}`, { data, unblock: verdict.unblock }),
     );
   const retry = `workit ci wait --pr ${doc.number}${head ? ` --head ${head}` : ""}`;
+  if (verdict.reason === "forge_settling")
+    return emit(
+      io,
+      fail(
+        "pending",
+        `CI passed, but the forge is still settling after ${seconds(elapsedMs)} (wait-forge: ${settling(doc)})`,
+        { data, unblock: `Retry as: ${retry}` },
+      ),
+    );
   if (verdict.reason === "checks_not_registered")
     return emit(
       io,
@@ -446,6 +463,10 @@ async function pollChecks(
     }),
   );
 }
+
+/** What the forge is still deciding on a `wait-forge` PR. */
+const settling = (doc: PrStatusDoc): string =>
+  doc.inMergeQueue ? "the PR is in the merge queue" : "mergeability is still computing";
 
 async function rerun(argv: string[], io: Io): Promise<number> {
   const flags = parseFlags(argv, {

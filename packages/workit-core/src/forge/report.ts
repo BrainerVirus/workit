@@ -639,6 +639,8 @@ export function prReadiness(
     expectedMissing?: readonly string[];
     /** `allow`: a set that never reported reads ready (`pr merge`'s override, #1038). */
     unreported?: "wait" | "allow";
+    /** The forge still settles (`babysit: wait-forge`): a ready head waits (ci wait). */
+    forgeSettling?: boolean;
   } = {},
 ): PrReadiness {
   const { checks } = doc;
@@ -667,6 +669,7 @@ export function prReadiness(
     headNow: doc.head.sha,
     grace,
     policy: { unreported: options.unreported ?? "wait" },
+    forgeSettling: options.forgeSettling === true,
   });
   return verdict.state === "ready" ? { ...verdict, head: doc.head.sha } : verdict;
 }
@@ -676,6 +679,8 @@ export function prReadiness(
  * are this function's; the rest is the readiness reducer's (#1050). Only
  * gating checks fail the wait, while any running check keeps it waiting
  * (#440); an empty or skipped-only set is never ready where CI runs (#1003).
+ * Passed CI on a PR the forge still settles (`babysit: wait-forge`: merge
+ * queue, mergeability computing) keeps waiting (#1053).
  */
 export function waitVerdict(
   doc: PrStatusDoc,
@@ -709,6 +714,7 @@ export function waitVerdict(
     head: options.head ?? null,
     grace: options.elapsedMs < (options.noChecksGraceMs ?? NO_CHECKS_GRACE_MS),
     anyPending: true,
+    forgeSettling: doc.babysit === "wait-forge",
     ...(options.expectedMissing ? { expectedMissing: options.expectedMissing } : {}),
   });
   return { state: verdict.state, reason: verdict.reason };

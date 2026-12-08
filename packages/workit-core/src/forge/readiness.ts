@@ -18,6 +18,8 @@ export type ReadinessInput = {
   grace: boolean;
   /** `allow`: past the grace, a set that never reported reads ready. */
   policy: { unreported: "wait" | "allow" };
+  /** CI is done but the forge still decides (merge queue, mergeability computing): a ready head waits (ci wait). */
+  forgeSettling?: boolean;
 };
 
 export type Readiness =
@@ -29,13 +31,25 @@ export type Readiness =
   | { state: "failed"; reason: "checks_failing" }
   | {
       state: "waiting";
-      reason: "head_mismatch" | "checks_pending" | "checks_not_registered" | "no_checks_yet";
+      reason:
+        | "head_mismatch"
+        | "checks_pending"
+        | "checks_not_registered"
+        | "no_checks_yet"
+        | "forge_settling";
     };
 
 /** A ready verdict that names the head it read: the only head a forge merge sends. */
 export type ReadyHead = Extract<Readiness, { state: "ready" }> & { head: string };
 
 export function readiness(input: ReadinessInput): Readiness {
+  const verdict = ciReadiness(input);
+  return verdict.state === "ready" && input.forgeSettling === true
+    ? { state: "waiting", reason: "forge_settling" }
+    : verdict;
+}
+
+function ciReadiness(input: ReadinessInput): Readiness {
   const { reported, missingRequired, ci, headPolled, headNow, grace } = input;
   if (headPolled && headNow && !headNow.startsWith(headPolled))
     return { state: "waiting", reason: "head_mismatch" };
