@@ -29,8 +29,10 @@ export type EventStats = {
   refusalRate: number | null;
   handoffs: number;
   handoffsPerWeek: number | null;
-  reasons: { reason: string; runs: number }[];
-  hookDenials: { total: number; hosts: { host: string; denials: number }[] };
+  /** The top refusal reasons: name -> runs. */
+  reasons: Record<string, number>;
+  /** `hosts`: the top hosts by denials: name -> denials. */
+  hookDenials: { total: number; hosts: Record<string, number> };
   checks: { n: number; p95Ms: number | null; cpuP95Ms: number | null; rssP95Kb: number | null };
 };
 
@@ -62,20 +64,20 @@ export const eventStats = (env: NodeJS.ProcessEnv, window: StatsWindow): EventSt
          GROUP BY reason ORDER BY runs DESC, reason LIMIT ${TOP}`,
         range,
       )
-      .map((row) => ({
-        reason: REASON_IDS[Number(row.reason)] ?? "other",
-        runs: Number(row.runs),
-      }));
+      .map((row): [string, number] => [
+        REASON_IDS[Number(row.reason)] ?? "other",
+        Number(row.runs),
+      ]);
     const hosts = db
       .all(
         `SELECT host, count(*) AS denials FROM hook_denials
          WHERE at >= $since AND at < $until GROUP BY host ORDER BY denials DESC, host`,
         range,
       )
-      .map((row) => ({
-        host: DENY_HOSTS[Number(row.host)] ?? "other",
-        denials: Number(row.denials),
-      }));
+      .map((row): [string, number] => [
+        DENY_HOSTS[Number(row.host)] ?? "other",
+        Number(row.denials),
+      ]);
     const checks = db.all(
       "SELECT duration_ms, cpu_ms, max_rss_kb FROM checks WHERE at >= $since AND at < $until",
       range,
@@ -91,8 +93,11 @@ export const eventStats = (env: NodeJS.ProcessEnv, window: StatsWindow): EventSt
       refusalRate: runs > 0 ? round(Number(totals?.refused ?? 0) / runs, 3) : null,
       handoffs,
       handoffsPerWeek: runs > 0 && days > 0 ? round((handoffs * 7) / days, 2) : null,
-      reasons,
-      hookDenials: { total: hosts.reduce((sum, host) => sum + host.denials, 0), hosts },
+      reasons: Object.fromEntries(reasons),
+      hookDenials: {
+        total: hosts.reduce((sum, [, denials]) => sum + denials, 0),
+        hosts: Object.fromEntries(hosts.slice(0, TOP)),
+      },
       checks: {
         n: checks.length,
         p95Ms: p95(column("duration_ms")),

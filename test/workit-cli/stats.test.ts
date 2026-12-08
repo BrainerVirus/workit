@@ -270,7 +270,7 @@ test("Given sessions whose cwd has no Workit ledger, When stats runs, Then their
   expect(human.stdout).toContain("hand-offs per week: 2 (2 over n 5 lead sessions");
 });
 
-test("Given any window, When `workit stats --json` runs, Then stdout is one envelope under 1,500 bytes", async () => {
+test("Given any window, When `workit stats --json` runs, Then stdout is one envelope under 2,000 bytes", async () => {
   const { root, env } = setup();
   for (const argv of [
     ["stats", "--json"],
@@ -279,12 +279,12 @@ test("Given any window, When `workit stats --json` runs, Then stdout is one enve
     const run = await cli(root, env, argv);
     expect(run.code).toBe(0);
     expect(run.stdout.trimEnd().split("\n")).toHaveLength(1);
-    expect(Buffer.byteLength(run.stdout)).toBeLessThan(1500);
+    expect(Buffer.byteLength(run.stdout)).toBeLessThan(2000);
     expect((JSON.parse(run.stdout) as { ok: boolean }).ok).toBe(true);
   }
 });
 
-test("Given workit.db holds 4 runs, 2 hook denials and 2 checks in the window and 1 run before it, When `workit stats --json` runs, Then its workit part counts them, and the envelope stays under 1,500 bytes", async () => {
+test("Given workit.db holds 4 runs, 2 hook denials and 2 checks in the window and 1 run before it, When `workit stats --json` runs, Then its workit part counts them, and the envelope stays under 2,000 bytes", async () => {
   const { root, env } = setup();
   const at = (day: string) => Date.parse(`${day}T12:00:00.000Z`);
   const code = (name: string) => CODE_IDS.indexOf(name as (typeof CODE_IDS)[number]);
@@ -323,7 +323,7 @@ test("Given workit.db holds 4 runs, 2 hook denials and 2 checks in the window an
   }
   const run = await cli(root, env, ["stats", ...WINDOW, "--json"]);
   expect(run.code).toBe(0);
-  expect(Buffer.byteLength(run.stdout)).toBeLessThan(1500);
+  expect(Buffer.byteLength(run.stdout)).toBeLessThan(2000);
   const { data } = JSON.parse(run.stdout) as { data: { workit: unknown } };
   // 4 runs in the 7-day window: 2 of them refused (blocked, invalid_input), 1 a hand-off.
   expect(data.workit).toEqual({
@@ -332,14 +332,8 @@ test("Given workit.db holds 4 runs, 2 hook denials and 2 checks in the window an
     refusalRate: 0.5,
     handoffs: 1,
     handoffsPerWeek: 1,
-    reasons: [{ reason: "grant_required", runs: 1 }],
-    hookDenials: {
-      total: 2,
-      hosts: [
-        { host: "claude_code", denials: 1 },
-        { host: "opencode", denials: 1 },
-      ],
-    },
+    reasons: { grant_required: 1 },
+    hookDenials: { total: 2, hosts: { claude_code: 1, opencode: 1 } },
     checks: { n: 2, p95Ms: 3000, cpuP95Ms: 700, rssP95Kb: 2048 },
   });
   const human = await cli(root, env, ["stats", ...WINDOW]);

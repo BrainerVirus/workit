@@ -13,7 +13,8 @@ const DAY_MS = 86_400_000;
 const WEIGHTS = { input: 1, cacheWrite: 1.25, cacheRead: 0.1, output: 5 } as const;
 /** Models and repos the JSON names; the rest only count in the totals. */
 const TOP = 3;
-const HANDOFF_LIMIT = "Claude Code only: OpenCode and Codex keep no hand-off counter";
+/** The hosts the hand-off counter covers (OpenCode and Codex keep none). */
+const HANDOFF_LIMIT = "claude-code only";
 
 const round = (value: number, digits: number): number => {
   const scale = 10 ** digits;

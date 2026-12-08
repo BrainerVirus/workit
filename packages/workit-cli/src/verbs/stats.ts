@@ -56,8 +56,10 @@ const eventLines = (events: EventStats | null): string[] => {
   if (events === null) return ["workit.db: could not be read"];
   if (events.runs === 0)
     return [`workit.db: no runs in the window (first recorded run: ${events.since ?? "none yet"})`];
-  const reasons = events.reasons.map((entry) => `${entry.reason} ${entry.runs}`).join(", ");
-  const hosts = events.hookDenials.hosts.map((entry) => `${entry.host} ${entry.denials}`);
+  const reasons = Object.entries(events.reasons)
+    .map(([reason, runs]) => `${reason} ${runs}`)
+    .join(", ");
+  const hosts = Object.entries(events.hookDenials.hosts).map(([host, n]) => `${host} ${n}`);
   const { checks } = events;
   return [
     `workit.db (since ${events.since}): ${count(events.runs)} runs, ${events.refusalRate === null ? "-" : `${(events.refusalRate * 100).toFixed(1)}%`} refused (${reasons || "no named reason"}); ${events.handoffs} hand-offs (${count(events.handoffsPerWeek)} per week)`,
@@ -76,7 +78,7 @@ const human = (data: Stats & { workit: EventStats | null; elapsedMs: number }): 
   );
   return [
     `window ${data.window.since.slice(0, 10)}..${data.window.until.slice(0, 10)} (${data.window.days} days, until exclusive): ${data.sessions.lead} lead and ${data.sessions.subagent} subagent sessions`,
-    `hand-offs per week: ${count(handoffs.perWeek)} (${handoffs.total} over n ${handoffs.n} lead sessions; ${handoffs.limit})`,
+    `hand-offs per week: ${count(handoffs.perWeek)} (${handoffs.total} over n ${handoffs.n} lead sessions; Claude Code only: OpenCode and Codex keep no hand-off counter)`,
     `hook denials per 1k tool calls: ${denialLine("lead", hookDenials.lead)}, ${denialLine("subagent", hookDenials.subagent)}`,
     `refusal rate by model (refusals / workit calls): ${refusals.join("; ") || "-"}`,
     `per merged PR: ${count(tokens.weightedPerPr)} weighted tokens, ${count(tokens.rawPerPr)} raw (n ${tokens.prs} PRs)` +

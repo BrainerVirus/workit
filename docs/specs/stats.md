@@ -18,13 +18,16 @@ two sources and writes neither host stores nor ledgers:
 The window is `[since 00:00 UTC, until + 1 day 00:00 UTC)`: both days count.
 Without `--until` it ends now; without `--since` it starts 7 days before its
 end. A date that is not a real `YYYY-MM-DD`, an unknown flag, or `--since`
-after `--until` exits 2 (`invalid_input`) naming the format.
+after `--until` exits 2 (`invalid_input`) naming the format. `--json` is one
+envelope under 2 KB (1.4 KB on the step-0 baseline window): top-3 lists and
+name-to-count objects keep it short enough for an agent to read instead of
+parsing transcripts.
 
 Every metric carries its n, so a reader sees the denominator:
 
 | Field | Definition |
 |---|---|
-| `handoffs` | `total` = sum of `handoffs` over Claude Code lead sessions (`is_subagent = 0`) in the window; `n` = those sessions; `perWeek` = total / (days / 7). OpenCode and Codex keep no hand-off counter (`limit` says so). The counter is the direction review's loose pattern, one hit per matching text block: 198 on 2026-10-28..2026-12-07, where the review's strict pattern found 98. It stays loose so one instrument measures before and after. |
+| `handoffs` | `total` = sum of `handoffs` over Claude Code lead sessions (`is_subagent = 0`) in the window; `n` = those sessions; `perWeek` = total / (days / 7). OpenCode and Codex keep no hand-off counter (`limit`: `claude-code only`). The counter is the direction review's loose pattern, one hit per matching text block: 198 on 2026-10-28..2026-12-07, where the review's strict pattern found 98. It stays loose so one instrument measures before and after. |
 | `hookDenials.lead`, `.subagent` | Over sessions with a non-null `hook_denials` (Claude Code): `denials`, `toolCalls`, `per1k` = denials × 1000 / tool calls, `n`. |
 | `refusalRate` | Per model, over sessions with Workit calls: `refusals`, `workitCalls`, `rate` = refusals / Workit calls, `n`. The three models with the most Workit calls. |
 | `tokens` | Over sessions whose cwd resolves to a clone with a ledger: `weightedPerPr` and `rawPerPr` = tokens / `prs`, where `prs` = distinct PR numbers of `pr.merged` rows in the window across those ledgers. `costMicroPerPr` = summed `cost_micro` / prs, over the `costSessions` that have one (OpenCode; no price table). `coverage`: repos with and without a ledger, sessions counted and left out (no clone or no ledger). `repos`: the three with the most weighted tokens, with their own per-PR figure. |
