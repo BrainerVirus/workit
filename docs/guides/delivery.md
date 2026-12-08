@@ -1114,6 +1114,10 @@ workit stack land [--name <n>] [--dry-run] [--max <n>] [--method squash|merge|re
 
 - The order is stored in `<git common dir>/workit/stacks/`, shared by every
   worktree. One command at a time may change a stack; a second answers `busy`.
+- `pr create` on a branch a recorded stack places on an open parent opens the
+  PR against that parent when `--base` is absent, and refuses another `--base`
+  with `not_stack_parent` and a `Retry as:` naming the parent. The stack's
+  bottom branch, and a branch in no stack, choose their base as before.
 - `sync` restacks each remaining branch onto its parent after a merge (squash
   merges always need this), in the worktree that has it checked out or a
   temporary one, never moving your checkout. A restacked branch must carry the

@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `workit pr create` on a branch a recorded stack places on a parent now opens the PR against that parent when `--base` is absent, and refuses an explicit `--base` elsewhere (such as `main`) with a `Retry as:` naming the parent, so a stacked child no longer opens against the trunk by mistake (#1049).
 - Step 0 stores, hardened (#1061): the session index reads a huge transcript line in linear memory and skips a line over 64 MiB; the hook-denial drain picks up spool files a killed CLI left behind and never counts a line twice; a verb that calls process.exit still records its run; an internal OpenCode launch error is no longer counted as a hook denial; the write gate now guards threads.db and index.db like workit.db; and the sqlite-text-column repo rule also catches ANY, untyped and interpolated columns.
 - the Claude Code plugin ships its icon (the existing Workit mark), so Claude Code 2.1.339's strict plugin validation no longer fails on ICON_MISSING (#1060).
 

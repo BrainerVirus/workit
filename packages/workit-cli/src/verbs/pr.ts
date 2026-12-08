@@ -99,6 +99,7 @@ import {
   type ReadRow,
 } from "@workit-dev/core/src/ledger";
 import { checkVerdictsCovered, type StackCover } from "@workit-dev/core/src/verdict-cover";
+import { stackParentsOf } from "@workit-dev/core/src/stack";
 import { gateStands, setCoverLabel, type SetCover } from "@workit-dev/core/src/core/verdict-set";
 import {
   DEPENDENCY_BUMP_EVIDENCE,
@@ -338,19 +339,21 @@ export function shortenTitle(title: string, max: number): string {
   return (space > max / 2 ? cut.slice(0, space) : header.slice(0, max)).replace(/[\s,;:.-]+$/u, "");
 }
 
-/** `workit pr <sub> <argv>` with `--title` set to `title`, quoted for a POSIX shell. */
-const withTitle = (sub: string, argv: readonly string[], title: string): string => {
+/** `workit pr <sub> <argv>` with `--<flag>` set to `value`, quoted for a POSIX shell. */
+const withValue = (sub: string, argv: readonly string[], flag: string, value: string): string => {
   const out: string[] = [];
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
-    if (arg === "--title") {
-      out.push("--title", title);
+    if (arg === flag) {
+      out.push(flag, value);
       index += 1;
-    } else if (arg.startsWith("--title=")) out.push("--title", title);
+    } else if (arg.startsWith(`${flag}=`)) out.push(flag, value);
     else out.push(arg);
   }
   return `workit pr ${sub} ${out.map(shellQuote).join(" ")}`;
 };
+const withTitle = (sub: string, argv: readonly string[], title: string): string =>
+  withValue(sub, argv, "--title", title);
 
 const STATUS_USAGE = "workit pr status [--pr <n> | --branch <b>] [--log-lines 60] [--json]";
 /** Every forge call of one `pr create` together, under a typical 120 s host shell timeout (#644). */
@@ -838,7 +841,32 @@ async function create(argv: string[], io: Io, internal: CreateInternal = {}): Pr
   // feature/bugfix -> develop), else the workspace default.
   let releaseTrack: ResolvedReleaseTrack | null = null;
   let route: FlowRoute | null = null;
-  if (base) {
+  // A recorded stack's parent comes first, so a stacked child never opens on
+  // the trunk; an explicit --base elsewhere is refused (#1049).
+  const parents = branch && flags.values.track === undefined ? stackParentsOf(io.cwd, branch) : [];
+  const stacked = parents.length > 0 && (base === null || parents.includes(base));
+  if (parents.length > 0 && !stacked)
+    return emit(
+      io,
+      fail(
+        "blocked",
+        `not_stack_parent: a recorded stack places ${branch} on ${parents.join(" and ")}, not ${base}; its PR targets that parent (if ${parents.join(" or ")} has merged, \`workit stack sync\` records it and the base falls back)`,
+        {
+          unblock: parents
+            .map((parent) => `Retry as: ${withValue("create", argv, "--base", parent)}`)
+            .join("\n"),
+        },
+      ),
+    );
+  if (stacked) {
+    if (base === null && parents.length > 1)
+      return usage(
+        io,
+        `recorded stacks place ${branch} on ${parents.join(" and ")}; pass --base <parent>`,
+        CREATE_USAGE,
+      );
+    base ??= parents[0];
+  } else if (base) {
     const flow = gitFlowOf(io.cwd);
     const mismatch = flowMismatch(flow, kind, base, "target");
     if (mismatch && flow && kind)
@@ -887,9 +915,9 @@ async function create(argv: string[], io: Io, internal: CreateInternal = {}): Pr
   if (!connected.ok) return forgeFail(io, connected);
   // A configured target this repo does not have (git-flow's develop in a
   // trunk-only repo) gives way to the trunk, as `workit git branch` does; an
-  // explicit --base or a release track's target is never replaced.
+  // explicit --base, a stack parent or a release track's target is never replaced.
   let baseNote: string | null = null;
-  if (flags.values.base === undefined && !releaseTrack?.track) {
+  if (flags.values.base === undefined && !releaseTrack?.track && !stacked) {
     const found = presentBase(io.cwd, base, connected.data.baseRemote);
     if (!found.ok) return forgeFail(io, found);
     const present = found.data;

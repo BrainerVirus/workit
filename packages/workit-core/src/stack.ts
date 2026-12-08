@@ -537,6 +537,30 @@ export function listStacks(cwd: string): StackResult<StackFile[]> {
   };
 }
 
+/**
+ * The open branches recorded stacks place `branch` on, for `pr create`'s base.
+ * Empty when no stack holds it, it is a stack's bottom (parent = trunk), or its
+ * parent has merged: then the base is chosen as for any branch.
+ */
+export function stackParentsOf(cwd: string, branch: string): string[] {
+  const stacks = listStacks(cwd);
+  if (!stacks.ok) return [];
+  const parents = new Set<string>();
+  for (const stack of stacks.data) {
+    const entry = stack.branches.find((item) => item.branch === branch && !item.merged);
+    if (!entry || entry.parent === stack.trunk) continue;
+    const parent = stack.branches.find((item) => item.branch === entry.parent);
+    if (!parent?.merged && branchKnown(cwd, entry.parent)) parents.add(entry.parent);
+  }
+  return [...parents];
+}
+
+/** `branch` exists locally or as origin's remote-tracking branch (a deleted parent is no base). */
+const branchKnown = (cwd: string, branch: string): boolean =>
+  [`refs/heads/${branch}`, `refs/remotes/origin/${branch}`].some(
+    (ref) => gitRun(cwd, ["rev-parse", "--verify", "--quiet", ref]).ok,
+  );
+
 /** The stack `name`, else the one holding the current branch, else the only one. */
 export function selectStack(cwd: string, name: string | null): StackResult<StackFile> {
   if (name !== null && !validName(name))
