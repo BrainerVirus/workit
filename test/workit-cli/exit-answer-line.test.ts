@@ -24,7 +24,11 @@ const temp = (prefix: string) => {
 
 const setup = () => {
   const root = temp("wk-exit-line-");
-  spawnSync("git", ["init", "-q", "-b", "feature/exit-line"], { cwd: root });
+  spawnSync("git", ["init", "-q", "-b", "feature/exit-line"], {
+    cwd: root,
+    timeout: 10_000,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
   mkdirSync(path.join(root, ".workit"));
   writeFileSync(
     path.join(root, ".workit", "checks.json"),

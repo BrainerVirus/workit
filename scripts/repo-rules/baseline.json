@@ -313,7 +313,6 @@
     "test/workit-core/hooks/confine-vars.test.ts": 1,
     "test/workit-core/hooks/cwd-fallback.test.ts": 1,
     "test/workit-core/hooks/delivery-verbs-ledger-void.test.ts": 1,
-    "test/workit-core/hooks/exit-pipe.test.ts": 1,
     "test/workit-core/hooks/fail-loud.test.ts": 5,
     "test/workit-core/hooks/guard-shapes.test.ts": 1,
     "test/workit-core/hooks/heavy-gate.test.ts": 1,
