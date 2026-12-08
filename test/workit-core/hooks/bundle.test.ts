@@ -238,7 +238,10 @@ const HOOK_ENTRIES = [
 // exit-status (#1048, 2026-12-08, Bun 1.4.4): the exit-pipe deny (#912) leaves every hook bundle; the
 // exit-code verbs' last stderr line replaces it. Core run 587,403 B -> 583,456 B (-3,947 B; Claude
 // Code 576,862 B, Codex 559,807 B, Cursor 559,258 B). The ceiling ratchets down to core run plus 2 KiB.
-const BUDGET = 585_500;
+// Step 3 (#1050, 2026-12-08, Bun 1.4.5 in CI): the readiness reducer (#1082), the merge gate on it
+// (#1085) and the never-reported-checks override with its inline ask (#1086) take core run to
+// 585,767 B. The ceiling is core run plus 2 KiB.
+const BUDGET = 587_800;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");
