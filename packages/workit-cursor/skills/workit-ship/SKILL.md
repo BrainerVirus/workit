@@ -20,9 +20,7 @@ until CI is green, every thread is resolved and the verification gate is met;
 `green` never merges. Act on the effective endpoint (`merged` without the merge
 grant acts as `green`); a lowered one's reason names the unblock. Loop on
 `workit pr status --json` `babysit`: `wait`: step 5. `wait-forge` (merge queue or mergeability pending):
-re-check `workit pr status` in the background with backoff, at most 5 times,
-then stop and report; each is one `sleep <n> && workit pr status --json`, n
-doubling from 30 s. `fix-ci`: step 5. `address-threads`: step 4.
+`workit ci wait` in the background. `fix-ci`: step 5. `address-threads`: step 4.
 `update-branch` (conflicts or a required rebase): step 3. `mark-ready`:
 `workit pr ready`. `ready`: under `green`, stop; under `merged`, run step 6
 once the verdict is accepted. `merged`: step 7. `null` (closed, not merged):
