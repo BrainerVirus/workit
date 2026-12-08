@@ -200,6 +200,54 @@ test("Given each cited past mistake and an empty baseline, When the repo rules r
   expect(err).not.toContain("meta.key");
 });
 
+test("Given migrations whose text columns hide in ANY, no type, template expressions, consts or `+` joins, When the repo rules run, Then sqlite-text-column names each column once; meta's columns pass only on a table named meta", () => {
+  // #1061: the rule only saw one literal holding the whole statement.
+  const file = "packages/workit-core/src/store/workit-db/schema-gaps.ts";
+  write(
+    file,
+    `const TABLE = "runs";
+const NOTE = "note TEXT";
+const PROMPT_TYPE = "TEXT" as const;
+export const MIGRATIONS = [
+  \`CREATE TABLE \${TABLE} (id INTEGER PRIMARY KEY, payload ANY, \${NOTE}) STRICT\`,
+  "ALTER TABLE runs " + "ADD COLUMN title TEXT",
+  \`ALTER TABLE \${TABLE} ADD COLUMN prompt \${PROMPT_TYPE}\`,
+  "CREATE TABLE extra (id INTEGER PRIMARY KEY, raw, kind INTEGER NOT NULL)",
+  "CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+  \`CREATE TABLE \${TABLE}_copy (id INTEGER PRIMARY KEY, body \${String(1)})\`,
+  "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+  \`CREATE TABLE again (note TEXT)\`,
+  \`CREATE TABLE again (note TEXT)\`,
+];
+`,
+  );
+  try {
+    setBaseline({});
+    const { code, err } = run();
+    expect(code).toBe(1);
+    const hits = err
+      .split("\n")
+      .filter((line) => line.startsWith(`${file}:`))
+      .map((line) => /workit\/sqlite-text-column: (\S+ column \S+)/u.exec(line)?.[1]);
+    expect(hits).toHaveLength(9);
+    expect(new Set(hits)).toEqual(
+      new Set([
+        "ANY column runs.payload",
+        "TEXT column again.note",
+        "TEXT column runs.note",
+        "TEXT column runs.prompt",
+        "TEXT column runs.title",
+        "TEXT column settings.key",
+        "TEXT column settings.value",
+        "untyped column extra.raw",
+        "unread-type column runs_copy.body",
+      ]),
+    );
+  } finally {
+    rmSync(path.join(root, file));
+  }
+});
+
 test("Given the fixed shapes and files outside a rule's paths, When the repo rules run, Then none of them is reported", () => {
   setBaseline({});
   const { err } = run();

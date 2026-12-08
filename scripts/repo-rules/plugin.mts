@@ -147,7 +147,7 @@ const TEXT_COLUMNS: Record<string, readonly string[]> = {
 };
 const META_COLUMNS = ["meta.key", "meta.value"];
 
-/** SQLite's TEXT affinity: a declared type containing CHAR, CLOB or TEXT. */
+/** SQLite's TEXT affinity: a declared type containing CHAR, CLOB or TEXT (ANY and no type: textKind). */
 const TEXT_AFFINITY = /CHAR|CLOB|TEXT/iu;
 const CONSTRAINT = /^(?:PRIMARY|UNIQUE|CHECK|FOREIGN|CONSTRAINT)$/iu;
 const unquote = (word: string): string => word.replace(/[`"[\]]/gu, "");
@@ -173,10 +173,28 @@ const topLevelParts = (body: string): string[] => {
   return parts;
 };
 
-/** `table.column` for each TEXT-affinity column a SQL text creates or adds. */
-const textColumns = (sql: string): string[] => {
-  const found: string[] = [];
-  for (const match of sql.matchAll(/CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([`"\w]+)\s*\(/giu)) {
+/** A column-constraint word where a type would be: the column has no declared type. */
+const COLUMN_CONSTRAINT =
+  /^(?:NOT|NULL|DEFAULT|PRIMARY|UNIQUE|CHECK|REFERENCES|COLLATE|GENERATED|AS|CONSTRAINT)$/iu;
+
+/**
+ * How a declared type can hold text, or null when it cannot: TEXT affinity,
+ * `ANY` (a STRICT table keeps text in it as text), no type at all (any value,
+ * text included), or a type the rule cannot read (`?`, an interpolation).
+ */
+const textKind = (type: string): string | null => {
+  if (type === "" || COLUMN_CONSTRAINT.test(type)) return "untyped";
+  if (type.includes("?")) return "unread-type";
+  if (/^ANY$/iu.test(type)) return "ANY";
+  return TEXT_AFFINITY.test(type) ? "TEXT" : null;
+};
+
+/** `table.column` and how it holds text, for each column a SQL text creates or adds that can. */
+const textColumns = (sql: string): { column: string; kind: string }[] => {
+  const found: { column: string; kind: string }[] = [];
+  for (const match of sql.matchAll(
+    /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([`"\w?]+)\s*\(/giu,
+  )) {
     const table = unquote(match[1] ?? "");
     let depth = 1;
     let end = (match.index ?? 0) + match[0].length;
@@ -187,27 +205,67 @@ const textColumns = (sql: string): string[] => {
     for (const part of topLevelParts(sql.slice(start, end - 1))) {
       const [column = "", type = ""] = part.trim().split(/\s+/u);
       if (column === "" || CONSTRAINT.test(column)) continue;
-      if (TEXT_AFFINITY.test(type)) found.push(`${table}.${unquote(column)}`);
+      const kind = textKind(type);
+      if (kind !== null) found.push({ column: `${table}.${unquote(column)}`, kind });
     }
   }
   for (const match of sql.matchAll(
-    /ALTER\s+TABLE\s+([`"\w]+)\s+ADD\s+(?:COLUMN\s+)?([`"\w]+)\s+([\w]+)/giu,
-  ))
-    if (TEXT_AFFINITY.test(match[3] ?? ""))
-      found.push(`${unquote(match[1] ?? "")}.${unquote(match[2] ?? "")}`);
+    /ALTER\s+TABLE\s+([`"\w?]+)\s+ADD\s+(?:COLUMN\s+)?([`"\w?]+)(?:\s+([\w?]+))?/giu,
+  )) {
+    const kind = textKind(match[3] ?? "");
+    if (kind !== null)
+      found.push({ column: `${unquote(match[1] ?? "")}.${unquote(match[2] ?? "")}`, kind });
+  }
   return found;
 };
 
-/** A string literal's or template's text, `?` standing in for each interpolation. */
-const literalText = (node: Node): string | null => {
-  if (node.type === "Literal") return typeof node.value === "string" ? node.value : null;
-  if (node.type !== "TemplateLiteral") return null;
-  return children(node, "quasis")
-    .map((quasi) => {
-      const value = quasi.value as { cooked?: string; raw?: string } | undefined;
-      return value?.cooked ?? value?.raw ?? "";
-    })
-    .join("?");
+const cooked = (quasi: Node): string => {
+  const value = quasi.value as { cooked?: string; raw?: string } | undefined;
+  return value?.cooked ?? value?.raw ?? "";
+};
+
+/**
+ * The text a string expression builds: literals, templates and `+` joins, a
+ * same-file `const` read through its initializer; `?` for any other value.
+ */
+const stringText = (node: Node, consts: ReadonlyMap<string, Node>, depth = 0): string => {
+  if (depth > 16) return "?";
+  const next = (inner: Node | null): string =>
+    inner === null ? "?" : stringText(inner, consts, depth + 1);
+  switch (node.type) {
+    case "Literal":
+      return typeof node.value === "string" ? node.value : "?";
+    case "TemplateLiteral": {
+      const expressions = children(node, "expressions");
+      return children(node, "quasis")
+        .map(
+          (quasi, index) =>
+            cooked(quasi) + (index < expressions.length ? next(expressions[index]) : ""),
+        )
+        .join("");
+    }
+    case "BinaryExpression":
+      return node.operator === "+" ? next(child(node, "left")) + next(child(node, "right")) : "?";
+    case "Identifier": {
+      const init = consts.get(String(node.name));
+      return init === undefined ? "?" : next(init);
+    }
+    case "ParenthesizedExpression":
+    case "TSAsExpression":
+    case "TSSatisfiesExpression":
+      return next(child(node, "expression"));
+    default:
+      return "?";
+  }
+};
+
+/** Whether a string piece is read as part of a larger one: a `+` operand or a template's interpolation. */
+const isPiece = (node: Node): boolean => {
+  const parent = child(node, "parent");
+  return (
+    (parent?.type === "BinaryExpression" && parent.operator === "+") ||
+    parent?.type === "TemplateLiteral"
+  );
 };
 
 export const RULES: Record<string, RepoRule> = {
@@ -324,14 +382,44 @@ export const RULES: Record<string, RepoRule> = {
     only: PACKAGES,
     visit: (report, file) => {
       const allowed = new Set([...META_COLUMNS, ...(TEXT_COLUMNS[file] ?? [])]);
-      const check = (node: Node): void => {
-        const sql = literalText(node);
-        if (sql === null || !/CREATE\s+TABLE|ADD\s+COLUMN|ALTER\s+TABLE/iu.test(sql)) return;
-        for (const column of textColumns(sql))
-          if (!allowed.has(column))
-            report(node, `TEXT column ${column} is not on this file's allow-list`);
+      // Whole string expressions, read once every same-file `const` is known.
+      const roots: Node[] = [];
+      const consts = new Map<string, Node>();
+      const collect = (node: Node): void => {
+        if (!isPiece(node)) roots.push(node);
       };
-      return { Literal: check, TemplateLiteral: check };
+      return {
+        Literal: collect,
+        TemplateLiteral: collect,
+        BinaryExpression(node) {
+          if (node.operator === "+") collect(node);
+        },
+        VariableDeclarator(declarator) {
+          const id = child(declarator, "id");
+          const init = child(declarator, "init");
+          if (
+            id?.type === "Identifier" &&
+            init !== null &&
+            child(declarator, "parent")?.kind === "const"
+          )
+            consts.set(String(id.name), init);
+        },
+        "Program:exit"() {
+          const reported = new Set<string>();
+          for (const node of roots) {
+            const sql = stringText(node, consts);
+            if (!/CREATE\s+TABLE|ADD\s+COLUMN|ALTER\s+TABLE/iu.test(sql)) continue;
+            for (const { column, kind } of textColumns(sql)) {
+              if (allowed.has(column) || reported.has(column)) continue;
+              reported.add(column);
+              report(
+                node,
+                `${kind} column ${column} is not on this file's allow-list (it can hold text)`,
+              );
+            }
+          }
+        },
+      };
     },
   },
   "exit-after-flush": {
