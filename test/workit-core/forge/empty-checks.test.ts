@@ -420,6 +420,22 @@ describe("headChecksState (the fanout board's CI column)", () => {
     });
     expect(calls).toHaveLength(0);
   });
+
+  test("a head whose every gating check was skipped is pending, not passing; one passed check among skipped ones passes (#1050)", () => {
+    const { source: never, calls } = source(throwing("the runs"));
+    const checks = (...states: string[]) =>
+      states.map((state) => ({ state, required: null })) as unknown as ForgePrStatus["checks"];
+    expect(
+      headChecksState("/", never, status(head, SETTLED, checks("skipped", "skipped")), now),
+    ).toEqual({ state: "pending", ci: null });
+    expect(
+      headChecksState("/", never, status(head, SETTLED, checks("skipped", "passing")), now).state,
+    ).toBe("passing");
+    expect(
+      headChecksState("/", never, status(head, SETTLED, checks("skipped", "failing")), now).state,
+    ).toBe("failing");
+    expect(calls).toHaveLength(0);
+  });
 });
 
 describe("tipCi (ci wait --branch)", () => {

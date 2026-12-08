@@ -162,6 +162,11 @@ export function missingRequired(status: ForgePrStatus): string[] | null {
   return status.requiredContexts.filter((context) => !seen.has(context));
 }
 
+/**
+ * The gating checks' state. A set whose every check was skipped passed
+ * nothing: CI runs but has not reported a pass, so it is pending, as the
+ * readiness reducer waits on it (#1050).
+ */
 export function checksState(
   checks: readonly ForgeCheck[],
   missing: readonly string[] | null = [],
@@ -169,6 +174,7 @@ export function checksState(
   if (checks.some((check) => check.state === "failing")) return "failing";
   if (checks.some((check) => check.state === "pending") || (missing?.length ?? 0) > 0)
     return "pending";
+  if (checks.length > 0 && checks.every((check) => check.state === "skipped")) return "pending";
   return checks.length > 0 ? "passing" : "none";
 }
 

@@ -198,9 +198,13 @@ test("Given a green PR head, When pr merge runs, Then it merges with sha= the re
   expect(rows(forge.cwd, "pr.merged").map((row) => row.head)).toEqual([head]);
 });
 
-test("Given a skipped-only check set on a PR, When pr merge runs, Then it is waiting on CI, not ready", async () => {
+test("Given a skipped-only check set on a PR, When pr status and pr merge run, Then checks read pending and the merge waits on CI", async () => {
   const forge = await setup(["feature/a"]);
   rollup(forge, 11, [skipped("test", 0), skipped("lint", 1)]);
+  const status = await run(["pr", "status", "--pr", "11", "--json"], forge.cwd);
+  expect(status.json().data.checks).toMatchObject({ state: "pending", passing: 0 });
+  expect(status.json().data).toMatchObject({ next: "WAITING_CI", babysit: "wait" });
+  expect(rows(forge.cwd, "pr.status").at(-1)).toMatchObject({ pr: 11, checks: "pending" });
   const result = await run(["pr", "merge", "--pr", "11", "--json"], forge.cwd);
   expect(result.code, result.stdout).not.toBe(0);
   expect(result.json().data).toMatchObject({
