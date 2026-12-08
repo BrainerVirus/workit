@@ -133,16 +133,17 @@ const requireTest = (forge: StackForge) =>
       : reply(),
   );
 
-const skipped = (name: string, index: number) => ({
+const checkRun = (name: string, index: number, conclusion: string, isRequired = false) => ({
   __typename: "CheckRun",
   name,
   status: "COMPLETED",
-  conclusion: "SKIPPED",
+  conclusion,
   detailsUrl: null,
   databaseId: 70 + index,
   checkSuite: null,
-  isRequired: false,
+  isRequired,
 });
+const skipped = (name: string, index: number) => checkRun(name, index, "SKIPPED");
 
 const mergeCalls = (forge: StackForge) =>
   forge.calls.filter((call) => call.method === "PUT" && call.endpoint.endsWith("/merge"));
@@ -227,4 +228,18 @@ test("Given stack land on a stack whose top's CI is skipped-only, When it runs, 
   expect(data.landed).toEqual([]);
   expect(mergeCalls(forge)).toEqual([]);
   expect(forge.prs.get(12)?.state).toBe("open");
+});
+
+test("Given a skipped required check (a path filter) and a passed optional one, When pr status and pr merge run, Then checks pass and it merges the ready head", async () => {
+  const forge = await setup(["feature/a"]);
+  requireTest(forge);
+  rollup(forge, 11, [checkRun("test", 0, "SKIPPED", true), checkRun("lint", 1, "SUCCESS")]);
+  const head = forge.tip("feature/a") as string;
+  const status = await run(["pr", "status", "--pr", "11", "--json"], forge.cwd);
+  expect(status.json().data.checks).toMatchObject({ state: "passing", passing: 1 });
+  expect(status.json().data.next).toBe("READY");
+  const result = await run(["pr", "merge", "--pr", "11", "--keep-branch", "--json"], forge.cwd);
+  expect(result.code, result.stderr + result.stdout).toBe(0);
+  expect(mergeCalls(forge).map((call) => call.vars.sha)).toEqual([head]);
+  expect(forge.writes).toEqual(["merge 11"]);
 });

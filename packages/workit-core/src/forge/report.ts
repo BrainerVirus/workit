@@ -163,18 +163,21 @@ export function missingRequired(status: ForgePrStatus): string[] | null {
 }
 
 /**
- * The gating checks' state. A set whose every check was skipped passed
- * nothing: CI runs but has not reported a pass, so it is pending, as the
- * readiness reducer waits on it (#1050).
+ * The gating checks' state. A set whose every check was skipped passes as
+ * GitHub counts it (a path-filtered required job), unless no check on the
+ * head passed at all (`headPassed` false): then CI has reported no pass, so
+ * it is pending, as the readiness reducer waits on it (#1050).
  */
 export function checksState(
   checks: readonly ForgeCheck[],
   missing: readonly string[] | null = [],
+  headPassed = true,
 ): ChecksState {
   if (checks.some((check) => check.state === "failing")) return "failing";
   if (checks.some((check) => check.state === "pending") || (missing?.length ?? 0) > 0)
     return "pending";
-  if (checks.length > 0 && checks.every((check) => check.state === "skipped")) return "pending";
+  if (!headPassed && checks.length > 0 && checks.every((check) => check.state === "skipped"))
+    return "pending";
   return checks.length > 0 ? "passing" : "none";
 }
 
@@ -192,7 +195,11 @@ export function headChecksState(
   now: number = Date.now(),
   known?: CiPresence,
 ): { state: ChecksState; ci: CiPresence | null } {
-  const state = checksState(gatingChecks(status).checks, missingRequired(status));
+  const state = checksState(
+    gatingChecks(status).checks,
+    missingRequired(status),
+    status.checks.some((check) => check.state === "passing"),
+  );
   if (state !== "none" || status.checks.length > 0) return { state, ci: null };
   const ci =
     known ??
@@ -633,8 +640,10 @@ export function prReadiness(
       pending:
         doc.mergeState === "ci_still_running" ||
         (checks.pending.length > 0 && (options.anyPending === true || checks.state === "pending")),
-      // A pass needs a check that passed: a skipped-only set reports nothing. With
-      // none gating (protection gates no check that ran), a passed check counts.
+      // A pass needs a check on the head that passed: a skipped-only head
+      // reports nothing. Skipped gating checks pass beside any passed check
+      // (GitHub counts a skipped required check as satisfied), as does a set
+      // with none gating (protection gates no check that ran).
       passing: (checks.state === "passing" || checks.state === "none") && checks.passing > 0,
     },
     // Small workflows pass in seconds while the main CI registers later: within

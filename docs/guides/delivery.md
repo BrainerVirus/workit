@@ -594,8 +594,10 @@ workit verify-delivery [push|pr|merge|release] [--expect pushed|pr|merged|releas
   CI on the head), and the `merge` grant
   allows it, under `merge: true` and `merge: "verified"` alike. Its CI is
   ready by the same rule `ci wait` uses: a skipped-only or empty check set
-  where CI runs is `WAITING_CI`, never READY (a gating set whose every check
-  was skipped reads checks `pending` in `pr status` and `fanout status`). The merge call carries the head
+  where CI runs is `WAITING_CI`, never READY: a head where no check passed
+  reads checks `pending` in `pr status` and `fanout status`. A skipped
+  required check beside any passed check (a path-filtered job) counts as
+  satisfied, as GitHub counts it. The merge call carries the head
   that ready read named, so a head that moves after the read is refused. Only `merge: true` accepts
   `--unverified --reason "<why>"`, which merges without a verdict and records
   a `merge.unverified` ledger row, but never over a current independent

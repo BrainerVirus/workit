@@ -421,10 +421,23 @@ describe("headChecksState (the fanout board's CI column)", () => {
     expect(calls).toHaveLength(0);
   });
 
-  test("a head whose every gating check was skipped is pending, not passing; one passed check among skipped ones passes (#1050)", () => {
+  test("a head whose every gating check was skipped and where nothing passed is pending; a passed check on the head passes it (#1050)", () => {
     const { source: never, calls } = source(throwing("the runs"));
     const checks = (...states: string[]) =>
       states.map((state) => ({ state, required: null })) as unknown as ForgePrStatus["checks"];
+    // A skipped required check (a path filter) beside a passed optional one: GitHub counts it satisfied.
+    const filtered = [
+      { state: "skipped", required: true },
+      { state: "passing", required: false },
+    ] as unknown as ForgePrStatus["checks"];
+    expect(headChecksState("/", never, status(head, SETTLED, filtered), now).state).toBe("passing");
+    const nothingPassed = [
+      { state: "skipped", required: true },
+      { state: "skipped", required: false },
+    ] as unknown as ForgePrStatus["checks"];
+    expect(headChecksState("/", never, status(head, SETTLED, nothingPassed), now).state).toBe(
+      "pending",
+    );
     expect(
       headChecksState("/", never, status(head, SETTLED, checks("skipped", "skipped")), now),
     ).toEqual({ state: "pending", ci: null });
