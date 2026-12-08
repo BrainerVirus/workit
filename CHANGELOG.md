@@ -16,14 +16,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Claude Code no longer runs a Workit hook on `Read`, `Grep` or `Glob`: it only counted a budgeted worker's tool calls and started a node process on every read (about 145k in six weeks). A worker's TIMEBOX budget now counts its shell, edit, spawn and skill calls (#1048).
-- Subagent confinement no longer refuses a write whose target it cannot read (a variable, `eval`, `cd -`, an inline script); it still refuses a write to a literal path outside the worktree or scratch dir, an unquoted heredoc that runs a command substitution, and an implementer's git changes that belong to the lead (#1048).
+- Every spawned Workit worker now reads one short set of worker orders first: at the top of `workit fanout brief`, at the start of the SubagentStart text on Claude Code and Codex, and in OpenCode's `<workit-standing>` part; the agent files and the brief's RULES no longer repeat them (#1049).
 - A Workit verb whose exit code is its answer (`check`, `ci wait`, `pr merge`, `release …`, `verify-delivery`) now ends a failed or refused run with one stderr line naming the verb and the exit code (`workit: error: check did not pass (failed, exit 1)`), `--json` included, so `| tail` or `| head` on stdout can no longer hide it; the hook that denied piping these verbs into `tail` or `head` is gone (#912, #1048).
 
 ### Fixed
 
 - `workit pr create` on a branch a recorded stack places on a parent now opens the PR against that parent when `--base` is absent, and refuses an explicit `--base` elsewhere (such as `main`) with a `Retry as:` naming the parent, so a stacked child no longer opens against the trunk by mistake (#1049).
+
+## [2.32.4] - 2026-12-08
+
+### Changed
+
+- Subagent confinement no longer refuses a write whose target it cannot read (a variable, `eval`, `cd -`, an inline script); it still refuses a write to a literal path outside the worktree or scratch dir, an unquoted heredoc that runs a command substitution, and an implementer's git changes that belong to the lead (#1048).
+
+## [2.32.3] - 2026-12-08
+
+### Changed
+
+- Claude Code no longer runs a Workit hook on `Read`, `Grep` or `Glob`: it only counted a budgeted worker's tool calls and started a node process on every read (about 145k in six weeks). A worker's TIMEBOX budget now counts its shell, edit, spawn and skill calls (#1048).
+
+## [2.32.2] - 2026-12-08
+
+### Fixed
+
 - Step 0 stores, hardened (#1061): the session index reads a huge transcript line in linear memory and skips a line over 64 MiB; the hook-denial drain picks up spool files a killed CLI left behind and never counts a line twice; a verb that calls process.exit still records its run; an internal OpenCode launch error is no longer counted as a hook denial; the write gate now guards threads.db and index.db like workit.db; and the sqlite-text-column repo rule also catches ANY, untyped and interpolated columns.
+
+## [2.32.1] - 2026-12-08
+
+### Fixed
+
 - the Claude Code plugin ships its icon (the existing Workit mark), so Claude Code 2.1.339's strict plugin validation no longer fails on ICON_MISSING (#1060).
 
 ## [2.32.0] - 2026-12-07
@@ -2161,7 +2182,11 @@ acquire --actor <id>` binds a writer to a Codex session the hook matches,
 
 - Hardened workflow boundaries, repository mutations, changelog roots, branch contracts, handoff selection, runtime safety, and time-log validation.
 
-[Unreleased]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.32.0...HEAD
+[Unreleased]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.32.4...HEAD
+[2.32.4]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.32.3...workit-dev-v2.32.4
+[2.32.3]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.32.2...workit-dev-v2.32.3
+[2.32.2]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.32.1...workit-dev-v2.32.2
+[2.32.1]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.32.0...workit-dev-v2.32.1
 [2.32.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.31.0...workit-dev-v2.32.0
 [2.31.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.30.0...workit-dev-v2.31.0
 [2.30.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.29.7...workit-dev-v2.30.0
