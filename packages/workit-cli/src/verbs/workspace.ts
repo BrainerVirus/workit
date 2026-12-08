@@ -98,7 +98,7 @@ import {
   workspaceMatches,
   type WorkspacesResult,
 } from "@workit-dev/core/src/core/workspaces";
-import { configFilePath } from "@workit-dev/core/src/core/config";
+import { configFilePath, LOCALE_RE } from "@workit-dev/core/src/core/config";
 import { configDir as workitConfigDir } from "@workit-dev/core/src/core/workit-paths.mjs";
 import { withSchemaRef } from "@workit-dev/core/src/core/config-schemas";
 import { readReleasePackages } from "@workit-dev/core/src/core/release-packages";
@@ -180,6 +180,7 @@ const SETTABLE_KEYS = new Set([
   "changelogPath",
   "prTemplate",
   "releaseNotes",
+  "releaseNotesLocale",
   "defaultProfile",
   "profiles",
   "releaseTracks",
@@ -880,6 +881,14 @@ async function set(rawArgv: string[], io: Io, deps: GrantDeps): Promise<number> 
       });
       continue;
     }
+    if (
+      keyPath[0] === "releaseNotesLocale" &&
+      (keyPath.length > 1 || (value !== null && !LOCALE_RE.test(String(value))))
+    )
+      return usage(
+        io,
+        `${spec}: releaseNotesLocale must be a locale such as es, pt-BR or es-419 (or null to unset)`,
+      );
     if (keyPath[0] === "prTemplate" && value !== null) {
       const chosen = keyPath.length === 1 ? prTemplateOf(value) : null;
       if (!chosen)

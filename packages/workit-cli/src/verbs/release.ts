@@ -24,6 +24,7 @@
 // through `workit git push --release` and publishes its forge release from the
 // package's changelog, not Latest unless --latest.
 import { progressFor } from "../progress";
+import { languageName } from "@workit-dev/core/src/core/release-notes";
 import { requireGrant } from "@workit-dev/core/src/autonomy";
 import { pushTarget } from "@workit-dev/core/src/core/remotes";
 import { verifyReleased } from "@workit-dev/core/src/forge/verify";
@@ -68,6 +69,8 @@ import { shellQuote } from "../install/paths";
 import { askLine, askOrCancel, cancelled } from "../prompt";
 import { agentMarker, type GrantDeps } from "./grant";
 import {
+  announce,
+  BACKGROUND_HINT,
   connect,
   forgeDeps,
   forgeFail,
@@ -295,6 +298,10 @@ async function finish(argv: string[], io: Io): Promise<number> {
   }
   if (!release.allowed) return blocked(io, release);
   if (!push.allowed) return blocked(io, push);
+  announce(
+    io,
+    `release finish ${plan.version}: merging, tagging, pushing and publishing ${plan.tag}; ${BACKGROUND_HINT}`,
+  );
   const resume = `workit release finish ${plan.version}${plan.track ? ` --track ${plan.track}` : ""}`;
   const merged = progressFor(io).runSync(
     `Merging release ${plan.version} locally`,
@@ -583,7 +590,8 @@ async function notesVerb(argv: string[], io: Io, deps: GrantDeps): Promise<numbe
   const packageTag = context.data.package ? context.data.tag : null;
   // The last print of this draft, for the diff a revision shows (#864 drafts).
   const notesTarget = `release-notes:${context.data.tag}`;
-  const mode = `releaseNotes: ${context.data.mode}${context.data.modeFrom === "default" ? " (default)" : ` (${context.data.modeFrom})`}`;
+  const { locale } = context.data;
+  const mode = `releaseNotes: ${context.data.mode}${context.data.modeFrom === "default" ? " (default)" : ` (${context.data.modeFrom})`}${locale ? `; language: ${languageName(locale)} (${locale})` : ""}`;
   if (action === "draft") {
     const written = writeReleaseNotesDraft(io.cwd, context.data, {
       reset: flags.booleans.has("reset"),
@@ -601,6 +609,7 @@ async function notesVerb(argv: string[], io: Io, deps: GrantDeps): Promise<numbe
         tag: context.data.tag,
         package: context.data.package,
         mode: context.data.mode,
+        ...(locale ? { locale } : {}),
         ...(missing ? { note: missing } : {}),
         diff: shown.diff,
       }),
@@ -635,7 +644,14 @@ async function notesVerb(argv: string[], io: Io, deps: GrantDeps): Promise<numbe
     const shown = showDraft(notesTarget, draft.notes);
     return emit(
       io,
-      ok({ ...draft, version, mode: context.data.mode, approved, diff: shown.diff }),
+      ok({
+        ...draft,
+        version,
+        mode: context.data.mode,
+        ...(locale ? { locale } : {}),
+        approved,
+        diff: shown.diff,
+      }),
       (data) => [
         `release notes draft for ${version}: ${data.path} (${mode}; ${approved ? "approved" : approval ? "changed since approved" : "not approved"})`,
         "",

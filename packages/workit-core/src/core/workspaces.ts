@@ -20,6 +20,7 @@ import { checkoutRemotes, remoteMatches, remotePattern } from "./remotes";
 // A cycle by function only (grant-seal reads this module's readers at call time).
 import { canonical as canonicalJson, checkSeal, SEAL_COMMAND } from "./grant-seal";
 import { parseDuration } from "../duration";
+import { LOCALE_RE } from "./config";
 
 export type VcsProvider = "gitlab" | "github";
 
@@ -163,6 +164,8 @@ export const workspaceConfigSchema = z
     prTemplate: z.optional(z.unknown()),
     // Read leniently (workspaceReleaseNotes): an unknown value reads as auto.
     releaseNotes: z.optional(z.unknown()),
+    // Read leniently (workspaceReleaseNotesLocale): a value that is no locale reads as unset.
+    releaseNotesLocale: z.optional(z.unknown()),
     trailers: z.optional(z.boolean()),
     deleteBranch: z.optional(z.boolean()),
     // Read leniently (workspaceCleanup): an unknown value reads as keep.
@@ -1218,6 +1221,13 @@ export const resolveRuntimeReleasePackages = (
   return found?.source
     ? { workspace: found.source.name, releasePackages: found.source.releasePackages }
     : null;
+};
+
+/** The language release notes drafts are written in (`releaseNotesLocale`, e.g. es, pt-BR), or null when unset or not a locale. */
+export const workspaceReleaseNotesLocale = (cwd: string, dir?: string): string | null => {
+  const value = inheritedSetting(cwd, dir, (entry) => entry.releaseNotesLocale !== undefined)
+    ?.source?.releaseNotesLocale;
+  return typeof value === "string" && LOCALE_RE.test(value) ? value : null;
 };
 
 /** Whether `pr merge` deletes the head branch by default: true unless a covering entry sets `deleteBranch: false`. */

@@ -214,6 +214,7 @@ const EDITOR_DEFINITIONS = new Map<unknown, JsonSchema>([
     },
   ],
   [entry.releaseNotes, enumOf(RELEASE_NOTES_MODES)],
+  [entry.releaseNotesLocale, { type: "string", pattern: LOCALE_RE.source }],
   [entry.trunkCi, enumOf(TRUNK_CI_MODES)],
   [entry.unreportedChecks, enumOf(UNREPORTED_CHECKS_MODES)],
   [

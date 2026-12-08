@@ -62,6 +62,8 @@ const WORKSPACE: Doc = {
       "Which template a PR description fills: `auto` (default: the repo's GitHub/GitLab template, else Workit's), `repo` (the repo's, refused when it has none), `workit` (Workit's Summary/Evidence/Merge danger) or a repo-relative path to one `.md` file.",
     releaseNotes:
       "The release notes `workit release finish` publishes on the forge release: `auto` (default: the draft when there is one, else the notes built from the version's changelog section), `off` (no forge release) or `review` (finish refuses until `workit release notes approve`). A release track overrides it.",
+    releaseNotesLocale:
+      "The language `workit release notes draft` asks the notes to be written in (e.g. `es`, `pt-BR`): the draft opens with a comment naming it. Unset: no language line.",
     trailers:
       "Whether commits get the `Workit-Session:` trailer (default true). With false, authorship lives in the ledger only.",
     deleteBranch:

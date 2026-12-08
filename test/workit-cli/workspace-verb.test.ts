@@ -1023,6 +1023,24 @@ test("Given workspace set prTemplate=workit, auto, repo or a repo-relative path,
   expect(byName("work").prTemplate).toBeUndefined();
 });
 
+test("Given workspace set releaseNotesLocale=es or pt-BR, Then workspaces.json stores it; a non-locale is refused and null unsets it", async () => {
+  for (const value of ["es", "pt-BR"]) {
+    expect((await run(["set", "work", `releaseNotesLocale=${value}`])).code, value).toBe(0);
+    expect(byName("work").releaseNotesLocale).toBe(value);
+  }
+  const before = readFileSync(file(), "utf8");
+  for (const bad of ["Spanish", "es_ES", "pt-br"]) {
+    const refused = await run(["set", "work", `releaseNotesLocale=${bad}`]);
+    expect(refused.code, bad).toBe(2);
+    expect(refused.json().error).toContain(
+      "releaseNotesLocale must be a locale such as es, pt-BR or es-419",
+    );
+  }
+  expect(readFileSync(file(), "utf8")).toBe(before);
+  expect((await run(["set", "work", "releaseNotesLocale=null"])).code).toBe(0);
+  expect(byName("work").releaseNotesLocale).toBeUndefined();
+});
+
 test("Given workspace set releaseNotes=review on the workspace and on a release track, Then workspaces.json stores both and grant show prints them; another word is refused", async () => {
   let stdout = "";
   const io: Io = {

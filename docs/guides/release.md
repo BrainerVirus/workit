@@ -213,6 +213,10 @@ behind its remote, `workit release finish` fast-forwards it and says so. A local
 branch that has commits its remote lacks (diverged) is still refused with
 `branch_behind`.
 
+A finish merges, tags, pushes and publishes, which can outlast a host's shell
+timeout: its first line (on stderr) says to run it in the background, like
+the other long verbs.
+
 ## `workit changelog apply` and duplicate headings
 
 Two `### Fixed` headings under `[Unreleased]` are left in place: a new entry

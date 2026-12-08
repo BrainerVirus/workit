@@ -31,9 +31,16 @@ import {
   resolveRuntimeWorkspacePolicy,
   workspaceChangelog,
   workspaceReleaseNotes,
+  workspaceReleaseNotesLocale,
   type ReleaseNotesMode,
 } from "../core/workspaces";
-import { compareUrl, highlightsOf, previousTag, renderReleaseNotes } from "../core/release-notes";
+import {
+  compareUrl,
+  highlightsOf,
+  previousTag,
+  renderReleaseNotes,
+  withLanguageLine,
+} from "../core/release-notes";
 import {
   git,
   gitBranch,
@@ -868,6 +875,8 @@ export type ReleaseNotesContext = {
   /** Where the mode comes from (`track`, `workspace` or `default`). */
   modeFrom: "track" | "workspace" | "default";
   changelog: string | null;
+  /** The language the notes are written in (the workspace's releaseNotesLocale), or null. */
+  locale: string | null;
   /** A release package's changelog file (packageChangelogFile), null when none resolved. */
   changelogFile?: string | null;
   /** The compare link from the previous tag, or null. */
@@ -933,6 +942,7 @@ function packageNotesContext(
     package: pkg.name,
     mode: mode.mode,
     modeFrom: mode.from,
+    locale: workspaceReleaseNotesLocale(cwd),
     changelog: packageChangelogSection(cwd, ref, version, pkg),
     changelogFile: packageChangelogFile(cwd, ref, pkg),
     ...compareLink(cwd, line.production, pkg.tagNamespace, version, tag),
@@ -993,6 +1003,7 @@ export function releaseNotesContext(
     package: null,
     mode: mode.mode,
     modeFrom: mode.from,
+    locale: workspaceReleaseNotesLocale(cwd),
     changelog: changelogSection(cwd, ref, version),
     ...compareLink(cwd, line.production, line.tagPrefix, version, tag),
   });
@@ -1050,12 +1061,15 @@ export function writeReleaseNotesDraft(
   if (!file) return failure("invalid_input", "not a git repository: nowhere to keep the draft");
   const existing = options.reset ? null : readReleaseNotesDraft(cwd, context.version, packageTag);
   const highlights = existing ? highlightsOf(existing.notes) : null;
-  const notes = renderReleaseNotes({
-    version: packageTag ?? context.version,
-    changelog: context.changelog,
-    highlights,
-    compare: context.compare,
-  });
+  const notes = withLanguageLine(
+    renderReleaseNotes({
+      version: packageTag ?? context.version,
+      changelog: context.changelog,
+      highlights,
+      compare: context.compare,
+    }),
+    context.locale,
+  );
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, notes);
   return success({
