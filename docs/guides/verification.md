@@ -163,7 +163,9 @@ screenshot or HTTP transcript with the verdict, under
 `<store>/blobs/captures/<sha256><ext>` (a text capture is redacted like a check
 log; at most 5 MB per file), and the row lists each as
 `captures: [{digest, ref, name, bytes}]` keyed to its head. Or `--evidence
-<check row id>` cites a passing `workit check` run on that head. With neither,
+<evidence id>` cites a passing `workit check` run on that head: the evidence id
+the check printed (`evidence <id> on task …`), recorded as the ledger check row
+it observed, or that row's id. With neither,
 the verdict is refused `capture_missing`. A relative `--capture` path is read
 from the `--cwd` checkout. `tests-verified`, `--kind unit` and `review`, and
 `failed` or `blocked`, need only the check evidence below. `workit gc` prunes

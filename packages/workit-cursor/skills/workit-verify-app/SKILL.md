@@ -31,7 +31,7 @@ way a user would.
      screenshot) and the command that records it. A UI is driven with chrome
      devtools or agent-browser; an API with a real call, response quoted. A live
      verdict stores each file: `--kind live --capture <file>` (at most 5 MB), or
-     cites a passing run, `--evidence <check row id>`; else `capture_missing`.
+     cites a passing run, `--evidence <evidence id>`; else `capture_missing`.
      App not runnable? Say so plainly, never claim success.
    - **Cleanup:** `workit stop <id>` for each server it started, remove temp data.
    - **Feature map:** feature, how to drive it, expected observation.

@@ -97,7 +97,7 @@ test("Given a non-author verifier, When it records `verified --kind live` with n
   expect(refused.code).toBe(3);
   expect(refused.json.error).toStartWith("capture_missing:");
   expect(refused.json.unblock).toContain("--capture <file>");
-  expect(refused.json.unblock).toContain("--evidence <check row id>");
+  expect(refused.json.unblock).toContain("--evidence <the evidence id workit check printed>");
   expect(verdicts(root)).toEqual([]);
 });
 
@@ -248,7 +248,48 @@ test("Given the verifier agent file and verify-app skill, When read, Then they s
   ]) {
     const text = readFileSync(path.join(repoRoot, file), "utf8").replaceAll(/\s+/gu, " ");
     expect(text, file).toMatch(/`[^`]*--kind live --capture [^`]*`/u);
-    expect(text, file).toContain("--evidence <check row id>");
+    expect(text, file).toContain("--evidence <evidence id>");
     expect(text, file).toContain("capture_missing");
   }
+});
+
+test("Given a passing `workit check` on the head, When its printed evidence id is passed to --evidence on a live verdict, Then it is accepted and cites the check's ledger row", async () => {
+  const root = featureRepo();
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    WORKIT_SESSION_ID: "s-author",
+    WORKIT_WORKSPACE_ROOT: "",
+    WORKIT_STATE_DIR: temp("wk-capture-state-"),
+    WORKIT_LEASE: "",
+  };
+  for (const key of ["CLAUDECODE", "OPENCODE", "OPENCODE_SESSION_ID"]) delete env[key];
+  let printed = "";
+  const checked = await main(["check", "--name", "smoke", "--", "true"], {
+    cwd: root,
+    env,
+    stdout: (text) => void (printed += text),
+    stderr: (text) => void (printed += text),
+  });
+  expect(checked, printed).toBe(0);
+  const evidenceId = /evidence ([0-9a-f-]{36}) on task/u.exec(printed)?.[1];
+  expect(evidenceId, printed).toBeDefined();
+  const recorded = await run(root, [
+    "verified",
+    "--kind",
+    "live",
+    "--how",
+    "ran the smoke check",
+    "--evidence",
+    evidenceId ?? "",
+  ]);
+  expect(recorded.code, JSON.stringify(recorded.json)).toBe(0);
+  const row = verdicts(root)
+    .map((item) => item.evidenceRefs)
+    .at(-1);
+  const ledger = readLedger(root);
+  if (!ledger.ok) throw new Error(ledger.error);
+  const smoke = ledger.value.rows.findLast(
+    (item) => item.type === "check" && item.name === "smoke",
+  );
+  expect(row).toEqual([smoke?.id]);
 });

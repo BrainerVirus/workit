@@ -26,8 +26,8 @@ the goal is unmet until you observe it.
    `verified` means the change was seen working on its real surface
    (verify-<app>, `--kind live`); `tests-verified` means only tests ran.
    A live `verified` carries proof: `--kind live --capture <file>` per log,
-   screenshot or HTTP transcript (at most 5 MB each), or `--evidence <check row id>`
-   of a passing `workit check` run on the head; else `capture_missing`.
+   screenshot or HTTP transcript (at most 5 MB each), or `--evidence <evidence id>`
+   that a passing `workit check` printed on the head; else `capture_missing`.
    If the ledger refuses you as an author, report that; never pass `--self`.
 
 Your scratch dir is the candidate worktree's `.workit-scratch/` or your

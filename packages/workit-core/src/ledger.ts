@@ -3081,7 +3081,7 @@ export function recordVerdict(
     return err(
       "blocked",
       `capture_missing: a live verified verdict on ${key.head.slice(0, 12)} records what was observed, and this one names no capture and no passing check run on that head`,
-      `attach what you saw: --capture <file> per log, screenshot or HTTP transcript (repeatable, at most ${CAPTURE_MAX_BYTES / 1024 / 1024} MB each); or cite a passing check run on this head: --evidence <check row id> (workit ledger list --type check --branch ${branch}); or record --kind unit when only tests ran`,
+      `attach what you saw: --capture <file> per log, screenshot or HTTP transcript (repeatable, at most ${CAPTURE_MAX_BYTES / 1024 / 1024} MB each); or cite a passing check run on this head: --evidence <the evidence id workit check printed> (its ledger row id also works); or record --kind unit when only tests ran`,
     );
   const link = checkSupersede(context, "verdict", { self, kind, branch });
   if (!link.ok) return link;
