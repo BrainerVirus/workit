@@ -455,7 +455,13 @@ test("concurrent checks on one task all record (omitted revisions retry, never r
         new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve) => {
           const child = spawn(
             BUN,
-            [path.join(ROOT, "packages/workit-cli/src/main.ts"), "check", "test", "--json"],
+            [
+              path.join(ROOT, "packages/workit-cli/src/main.ts"),
+              "check",
+              "test",
+              "--force",
+              "--json",
+            ],
             { cwd: root, env: { ...process.env, WORKIT_WORKSPACE_ROOT: "" } },
           );
           let stdout = "";
