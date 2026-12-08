@@ -251,8 +251,8 @@ test("Given more check names than the JSON names, When stats are computed, Then 
     names.map((name, i) => checkRow("3T01:00:00Z", name, i + 1, `t${i}`)).join("\n"),
   );
   const { checks } = computeStats([session({ cwd: repo })], { sinceMs: SINCE, untilMs: UNTIL });
-  expect(checks.byName.map((entry) => entry.name)).toEqual(["g", "f", "e", "d", "c", "(other)"]);
-  expect(checks.byName.at(-1)).toEqual({ name: "(other)", runs: 2, hours: 3 });
+  expect(checks.byName.map((entry) => entry.name)).toEqual(["g", "f", "e", "(other)"]);
+  expect(checks.byName.at(-1)).toEqual({ name: "(other)", runs: 4, hours: 10 });
   expect(checks.hours).toBe(28);
   expect(checks.repeatGreenShare).toBe(0);
 });
@@ -275,7 +275,7 @@ test("Given a clone whose ledger has no check rows, When stats are computed, The
   });
 });
 
-test("Given lead and subagent sessions on two models outside any clone, When stats are computed, Then weighted tokens split by model with their shares, and the subagent share counts every in-window session", () => {
+test("Given lead and subagent sessions on two models outside any clone, When stats are computed, Then weighted tokens split by model (the top three, the rest as (other)) with their shares, and the subagent share counts every in-window session", () => {
   const tokens = (input: number) => ({
     input,
     output: 0,
@@ -298,4 +298,13 @@ test("Given lead and subagent sessions on two models outside any clone, When sta
     { model: "sonnet", weighted: 300, share: 0.3 },
   ]);
   expect(stats.tokens.subagentShare).toBe(0.4);
+  const five = computeStats(
+    [500, 400, 300, 200, 100].map((input, i) =>
+      session({ id: `m${i}`, model: `m${i}`, tokens: tokens(input) }),
+    ),
+    { sinceMs: SINCE, untilMs: UNTIL },
+  );
+  // The three largest by name, the rest as one entry; shares still sum to 1.
+  expect(five.tokens.byModel.at(-1)).toEqual({ model: "(other)", weighted: 300, share: 0.2 });
+  expect(five.tokens.byModel.map((entry) => entry.model)).toEqual(["m0", "m1", "m2", "(other)"]);
 });

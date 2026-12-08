@@ -11,10 +11,8 @@ export type StatsWindow = { sinceMs: number; untilMs: number };
 const DAY_MS = 86_400_000;
 /** Input-equivalent billing units (the direction review's: tokens-resources.md). */
 const WEIGHTS = { input: 1, cacheWrite: 1.25, cacheRead: 0.1, output: 5 } as const;
-/** Models and repos the JSON names; the rest only count in the totals. */
+/** Models, repos and check names the JSON names; the rest count in the totals or `(other)`. */
 const TOP = 3;
-/** Check names the JSON names; the rest fold into one `(other)` entry. */
-const TOP_CHECKS = 5;
 const HOUR_MS = 3_600_000;
 /** The hosts the hand-off counter covers (OpenCode and Codex keep none). */
 const HANDOFF_LIMIT = "claude-code only";
@@ -80,7 +78,7 @@ const refusalsByModel = (sessions: readonly SessionSummary[]): ModelRefusals[] =
 };
 
 /**
- * Weighted tokens by model (all of them, most first) with each one's share,
+ * Weighted tokens by model (the top ones, the rest as `(other)`) with each one's share,
  * and the share subagent sessions spent, over every session in the window.
  */
 const tokenSplit = (sessions: readonly SessionSummary[]) => {
@@ -94,14 +92,16 @@ const tokenSplit = (sessions: readonly SessionSummary[]) => {
     const model = session.model ?? "unknown";
     byModel.set(model, (byModel.get(model) ?? 0) + spent);
   }
+  const sorted = [...byModel].toSorted((a, b) => b[1] - a[1]);
+  const shown = sorted.slice(0, TOP);
+  const rest = sorted.slice(TOP);
+  if (rest.length) shown.push(["(other)", rest.reduce((sum, [, spent]) => sum + spent, 0)]);
   return {
-    byModel: [...byModel]
-      .toSorted((a, b) => b[1] - a[1])
-      .map(([model, spent]) => ({
-        model,
-        weighted: round(spent, 0),
-        share: ratio(spent, total, 1, 3) ?? 0,
-      })),
+    byModel: shown.map(([model, spent]) => ({
+      model,
+      weighted: round(spent, 0),
+      share: ratio(spent, total, 1, 3) ?? 0,
+    })),
     subagentShare: ratio(subagent, total, 1, 3) ?? 0,
   };
 };
@@ -134,8 +134,8 @@ const checkHours = (runs: readonly CheckRun[], repeatMs: number) => {
     byName.set(run.name, entry);
   }
   const sorted = [...byName.values()].toSorted((a, b) => b.ms - a.ms);
-  const shown = sorted.slice(0, TOP_CHECKS);
-  const rest = sorted.slice(TOP_CHECKS);
+  const shown = sorted.slice(0, TOP);
+  const rest = sorted.slice(TOP);
   if (rest.length)
     shown.push({
       name: "(other)",
