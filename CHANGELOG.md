@@ -14,14 +14,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- a finding resolved as fixed no longer re-opens when the branch moves on; it re-opens only on failed evidence that names one of its refs, and closing accepts any current passing check recorded after the finding (#1005).
+
+## [2.34.0] - 2026-12-08
+
 ### Changed
 
 - Every spawned Workit worker now reads one short set of worker orders first: at the top of `workit fanout brief`, at the start of the SubagentStart text on Claude Code and Codex, and in OpenCode's `<workit-standing>` part; the agent files and the brief's RULES no longer repeat them (#1049).
-- A Workit verb whose exit code is its answer (`check`, `ci wait`, `pr merge`, `release …`, `verify-delivery`) now ends a failed or refused run with one stderr line naming the verb and the exit code (`workit: error: check did not pass (failed, exit 1)`), `--json` included, so `| tail` or `| head` on stdout can no longer hide it; the hook that denied piping these verbs into `tail` or `head` is gone (#912, #1048).
+
+## [2.33.1] - 2026-12-08
 
 ### Fixed
 
 - `workit pr create` on a branch a recorded stack places on a parent now opens the PR against that parent when `--base` is absent, and refuses an explicit `--base` elsewhere (such as `main`) with a `Retry as:` naming the parent, so a stacked child no longer opens against the trunk by mistake (#1049).
+
+## [2.33.0] - 2026-12-08
+
+### Changed
+
+- A Workit verb whose exit code is its answer (`check`, `ci wait`, `pr merge`, `release …`, `verify-delivery`) now ends a failed or refused run with one stderr line naming the verb and the exit code (`workit: error: check did not pass (failed, exit 1)`), `--json` included, so `| tail` or `| head` on stdout can no longer hide it; the hook that denied piping these verbs into `tail` or `head` is gone (#912, #1048).
 
 ## [2.32.4] - 2026-12-08
 
@@ -2182,7 +2195,10 @@ acquire --actor <id>` binds a writer to a Codex session the hook matches,
 
 - Hardened workflow boundaries, repository mutations, changelog roots, branch contracts, handoff selection, runtime safety, and time-log validation.
 
-[Unreleased]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.32.4...HEAD
+[Unreleased]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.34.0...HEAD
+[2.34.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.33.1...workit-dev-v2.34.0
+[2.33.1]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.33.0...workit-dev-v2.33.1
+[2.33.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.32.4...workit-dev-v2.33.0
 [2.32.4]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.32.3...workit-dev-v2.32.4
 [2.32.3]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.32.2...workit-dev-v2.32.3
 [2.32.2]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.32.1...workit-dev-v2.32.2
