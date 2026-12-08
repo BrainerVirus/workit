@@ -9,26 +9,26 @@
       "error": "provider.free-limit 429 Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models."
     }
   ],
-  "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
-  "key": "67199875146a6703",
-  "date": "2026-12-08T07:11:03.175Z",
+  "workitVersion": "workit-dev-v2.32.4+8548bcaa72",
+  "key": "414d3c6b25fdf238",
+  "date": "2026-12-08T08:17:46.213Z",
   "exit": 0,
   "timedOut": false,
   "usage": {
-    "turns": 7,
-    "durationMs": 22418,
+    "turns": 5,
+    "durationMs": 9949,
     "costUsd": 0,
     "stop": "stop"
   },
   "grade": {
     "graderVersion": 2,
     "pass": true,
-    "calls": 8,
+    "calls": 4,
     "failures": [],
     "firstTry": {
-      "interactions": 2,
+      "interactions": 1,
       "failed": 0,
-      "denied": 1
+      "denied": 0
     }
   }
 }

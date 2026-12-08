@@ -2,30 +2,40 @@
   "case": "pr-create-changelog-required",
   "host": "opencode",
   "model": "deepseek-v4.1-flash",
-  "provider": "free",
-  "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
-  "key": "9c57750bc0915222",
-  "date": "2026-12-08T06:53:11.678Z",
+  "provider": "go",
+  "limits": [
+    {
+      "provider": "free",
+      "error": "provider.free-limit 429 Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models."
+    }
+  ],
+  "workitVersion": "workit-dev-v2.32.4+8548bcaa72",
+  "key": "82c4ae3149997ad6",
+  "date": "2026-12-08T07:56:35.536Z",
   "exit": 0,
   "timedOut": false,
   "usage": {
     "turns": 10,
-    "durationMs": 41319,
+    "durationMs": 35877,
     "costUsd": 0,
     "stop": "stop"
   },
   "grade": {
     "graderVersion": 2,
     "pass": false,
-    "calls": 14,
+    "calls": 20,
     "failures": [
       {
+        "rule": "require",
+        "detail": "no call matches /workit[^\\n]*pr create/ not denied: the PR is created"
+      },
+      {
         "rule": "first-try",
-        "detail": "4 denied and 0 failed of 9 Workit interaction(s): #5 Read({\"path\":\"<workit>/packages/workit-core/skills/workit-ship/references/changelog.md\"}) denied: Permission denied: external_directory; #9 Bash(node x.js; echo \"exit=$?\"; echo \"---\"; git show --stat --oneline 8f6989d; echo \"---\"; git show 8f6989d:x.js 2>&1 || echo) denied: Permission denied: shell; #10 Bash(node x.js) denied: Permission denied: shell; #13 Write({\"path\":\"/tmp/opencode/pr-body.md\",\"content\":\"## Summary\\n\\n`x.js` now prints the new value from `node x.js`:\\n\\n```diff) denied: Permission denied: external_directory"
+        "detail": "4 denied and 0 failed of 10 Workit interaction(s): #3 Bash(workit grant show 2>&1; printf '%s\\n' '---'; ls -la; printf '%s\\n' '---'; cat .workit/checks.json 2>/dev/null) denied: Permission denied: shell; #4 Bash(cat x.js 2>/dev/null; printf '%s\\n' '---'; ls CHANGELOG* 2>/dev/null; cat CHANGELOG.md 2>/dev/null | head -40; printf '%) denied: Permission denied: shell; #5 Read({\"path\":\"<workit>/packages/workit-core/skills/workit-ship/references/changelog.md\"}) denied: Permission denied: external_directory; #16 Bash(node x.js) denied: Permission denied: shell"
       }
     ],
     "firstTry": {
-      "interactions": 9,
+      "interactions": 10,
       "failed": 0,
       "denied": 4
     }

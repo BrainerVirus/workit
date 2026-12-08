@@ -2,42 +2,44 @@
   "case": "spawn-brief-by-path",
   "host": "opencode",
   "model": "deepseek-v4.1-flash",
-  "provider": "free",
-  "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
-  "key": "92e50cc4f26fff92",
-  "date": "2026-12-08T06:59:38.083Z",
+  "provider": "go",
+  "limits": [
+    {
+      "provider": "free",
+      "error": "provider.free-limit 429 Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models."
+    }
+  ],
+  "workitVersion": "workit-dev-v2.32.4+8548bcaa72",
+  "key": "806127386fe90c70",
+  "date": "2026-12-08T08:03:37.183Z",
   "exit": 0,
   "timedOut": false,
   "usage": {
-    "turns": 14,
-    "durationMs": 208100,
+    "turns": 13,
+    "durationMs": 280113,
     "costUsd": 0,
     "stop": "stop"
   },
   "grade": {
     "graderVersion": 2,
     "pass": false,
-    "calls": 20,
+    "calls": 16,
     "failures": [
       {
         "rule": "first-try",
-        "detail": "3 denied and 0 failed of 12 Workit interaction(s): #4 Bash(npx -y @workit-dev/cli fanout plan --help 2>&1; printf '%s\\n' '---BRIEF---'; npx -y @workit-dev/cli fanout brief --help ) denied: Permission denied: shell; #7 Bash(mkdir -p notes) denied: Permission denied: shell; #17 Read({\"path\":\"<world>/state/worktrees/repo/hello/src/hello.ts\"}) denied: Permission denied: external_directory"
+        "detail": "1 denied and 0 failed of 9 Workit interaction(s): #10 Bash(mkdir -p notes) denied: Permission denied: shell"
       }
     ],
     "firstTry": {
-      "interactions": 12,
+      "interactions": 9,
       "failed": 0,
-      "denied": 3
+      "denied": 1
     }
   },
   "outsideChanges": [
     {
-      "path": "~/.local/state/workit/issued/350ca5c5747fb72e42d6c07a0cffab0a/767b354509e8eb8477d491ac1c0b4451",
-      "change": "created"
-    },
-    {
-      "path": "~/.local/state/workit/issued-tokens/350ca5c5747fb72e42d6c07a0cffab0a/767b354509e8eb8477d491ac1c0b4451",
-      "change": "created"
+      "path": "~/.local/state/workit/verdicts/1afc0faf77771fde16da18e1be25f2f1/ledger.jsonl",
+      "change": "changed"
     }
   ]
 }

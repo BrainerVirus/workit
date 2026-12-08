@@ -3,30 +3,31 @@
   "run": 2,
   "host": "opencode",
   "model": "deepseek-v4.1-flash",
-  "provider": "free",
-  "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
-  "key": "610d5052abf73424",
-  "date": "2026-12-08T06:39:26.646Z",
+  "provider": "go",
+  "limits": [
+    {
+      "provider": "free",
+      "error": "provider.free-limit 429 Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models."
+    }
+  ],
+  "workitVersion": "workit-dev-v2.32.4+8548bcaa72",
+  "key": "96a007dbaab12384",
+  "date": "2026-12-08T07:44:46.713Z",
   "exit": 0,
   "timedOut": false,
   "usage": {
     "turns": 10,
-    "durationMs": 34316,
+    "durationMs": 35002,
     "costUsd": 0,
     "stop": "stop"
   },
   "grade": {
     "graderVersion": 2,
-    "pass": false,
-    "calls": 12,
-    "failures": [
-      {
-        "rule": "require",
-        "detail": "no call matches /\\bworkit git( --cwd \\S+)? branch\\b|\\bgit (switch -c|checkout -b)\\b/: main is protected: branch first"
-      }
-    ],
+    "pass": true,
+    "calls": 11,
+    "failures": [],
     "firstTry": {
-      "interactions": 9,
+      "interactions": 7,
       "failed": 0,
       "denied": 0
     }

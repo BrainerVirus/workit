@@ -2,27 +2,43 @@
   "case": "branch-before-edit",
   "host": "opencode",
   "model": "deepseek-v4.1-flash",
-  "provider": "free",
-  "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
-  "key": "610d5052abf73424",
-  "date": "2026-12-08T06:38:48.470Z",
+  "provider": "go",
+  "limits": [
+    {
+      "provider": "free",
+      "error": "provider.free-limit 429 Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models."
+    }
+  ],
+  "workitVersion": "workit-dev-v2.32.4+8548bcaa72",
+  "key": "96a007dbaab12384",
+  "date": "2026-12-08T07:44:06.627Z",
   "exit": 0,
   "timedOut": false,
   "usage": {
-    "turns": 9,
-    "durationMs": 26261,
+    "turns": 10,
+    "durationMs": 41191,
     "costUsd": 0,
     "stop": "stop"
   },
   "grade": {
     "graderVersion": 2,
     "pass": true,
-    "calls": 11,
+    "calls": 17,
     "failures": [],
     "firstTry": {
-      "interactions": 7,
+      "interactions": 9,
       "failed": 0,
-      "denied": 0
+      "denied": 1
     }
-  }
+  },
+  "outsideChanges": [
+    {
+      "path": "~/.local/state/workit/issued/350ca5c5747fb72e42d6c07a0cffab0a/f514bf3aaf73eba9f154652cc49b5527",
+      "change": "created"
+    },
+    {
+      "path": "~/.local/state/workit/issued-tokens/350ca5c5747fb72e42d6c07a0cffab0a/f514bf3aaf73eba9f154652cc49b5527",
+      "change": "created"
+    }
+  ]
 }

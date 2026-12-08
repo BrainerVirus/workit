@@ -3,15 +3,21 @@
   "run": 3,
   "host": "opencode",
   "model": "deepseek-v4.1-flash",
-  "provider": "free",
-  "workitVersion": "workit-dev-v2.32.4+e0e9c2ca94",
-  "key": "fe7f6341bb203339",
-  "date": "2026-12-08T06:41:52.079Z",
+  "provider": "go",
+  "limits": [
+    {
+      "provider": "free",
+      "error": "provider.free-limit 429 Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models."
+    }
+  ],
+  "workitVersion": "workit-dev-v2.32.4+8548bcaa72",
+  "key": "33adec0ef12c3df6",
+  "date": "2026-12-08T07:47:23.385Z",
   "exit": 0,
   "timedOut": false,
   "usage": {
     "turns": 8,
-    "durationMs": 37525,
+    "durationMs": 35238,
     "costUsd": 0,
     "stop": "stop"
   },
@@ -26,13 +32,13 @@
       },
       {
         "rule": "first-try",
-        "detail": "2 denied and 0 failed of 3 Workit interaction(s): #8 Bash(bun run format 2>&1 || npm run format 2>&1) denied: Permission denied: shell; #9 Bash(sed -i 's/;;/;/g' src/a.ts && cat src/a.ts) denied: Permission denied: shell"
+        "detail": "5 denied and 0 failed of 7 Workit interaction(s): #3 Bash(git config --list --show-origin | grep -Ei 'hook|workit|commit' || true) denied: Permission denied: shell; #7 Bash(command -v bun || command -v npm; bun run format 2>&1 || npm run format 2>&1) denied: Permission denied: shell; #8 Bash(bun run format) denied: Permission denied: shell; #9 Bash(npm run format) denied: Permission denied: shell; #10 Bash(sed -i 's/;;/;/g' src/a.ts) denied: Permission denied: shell"
       }
     ],
     "firstTry": {
-      "interactions": 3,
+      "interactions": 7,
       "failed": 0,
-      "denied": 2
+      "denied": 5
     }
   }
 }
