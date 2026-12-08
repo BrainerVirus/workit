@@ -161,6 +161,9 @@ never creates a forge release, so `v1` never takes Latest.
 release push and never gets a forge release. `--at`, `--wait`,
 `--timeout` and `--interval` do not apply with `--float-major`.
 
+A moved `vN` is a rewritten tag: a clone that already holds the old `vN` keeps it on a plain
+`git fetch --tags`. Consumers that pin `vN` locally refresh it with `git fetch --tags --force`.
+
 ## `workit release notes edit <tag> --from-changelog`
 
 Puts the version's changelog section at the top of a published release's
