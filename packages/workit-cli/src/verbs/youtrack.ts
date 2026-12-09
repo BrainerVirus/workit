@@ -66,7 +66,7 @@ import {
   INLINE_UNASKED_ENV,
   type ApprovalFields,
 } from "@workit-dev/core/src/approvals/store";
-import { youTrackAsk } from "@workit-dev/core/src/approvals/youtrack-ask";
+import { youTrackAsk, type YouTrackAsk } from "@workit-dev/core/src/approvals/youtrack-ask";
 import { inlineAskSession } from "@workit-dev/core/src/approvals/ask-session";
 import { actorFromEnv, appendObserved } from "@workit-dev/core/src/ledger";
 import {
@@ -674,7 +674,7 @@ async function runPlan(
       }),
       `youtrack ${plan.verb}`,
       { issueId, steps: results, earlier },
-      argv,
+      () => youTrackAsk(argv, io.cwd, (full) => load(io, full)),
     );
     if (asked !== null) return asked;
   }
@@ -816,17 +816,17 @@ const recordConsumed = (io: Io, row: Record<string, unknown>): void => {
  * `approval_needed`, `approval_stale` or `approval_consumed` with the one
  * request for this text. null when the write may go ahead.
  */
-function askFirst(
+export function askFirst(
   io: Io,
   fields: ApprovalFields,
   verb: string,
   data: Record<string, unknown>,
-  argv: readonly string[],
+  inlineAsk: () => YouTrackAsk | null,
 ): number | null {
   const session = io.env.WORKIT_SESSION_ID || null;
   const ticket = io.env[INLINE_TICKET_ENV];
   if (ticket) {
-    const ask = youTrackAsk(argv, io.cwd, (full) => load(io, full));
+    const ask = inlineAsk();
     const used = ask
       ? consumeInlineAsk({
           ticket,
@@ -879,7 +879,7 @@ function askFirst(
   const why = unasked
     ? ` The host ran this call in ${unasked.startsWith("sdk") ? `the ${unasked} entrypoint` : `${unasked} mode`}, where no person sees a prompt, so nothing was approved.`
     : io.env.CLAUDECODE
-      ? " Claude Code asks the user only on a plain `workit youtrack …` call it sees: run it as its own call (no script, bash -c, pipe or redirect) and the host shows the user the text."
+      ? " Claude Code asks the user only on a plain `workit youtrack …` or `workit sessions time … --log` call it sees: run it as its own call (no script, bash -c, pipe or redirect) and the host shows the user the text."
       : "";
   return emit(
     io,
@@ -1022,7 +1022,7 @@ async function create(
       }),
       "youtrack create",
       { project },
-      words,
+      () => youTrackAsk(words, io.cwd, (full) => load(io, full)),
     );
     if (asked !== null) return asked;
   }

@@ -144,6 +144,14 @@ const TEXT_COLUMNS: Record<string, readonly string[]> = {
     "sessions.git_branch",
     "sessions.model",
   ],
+  // threads.db v2: a native session id, a YouTrack issue id and the work item id ytrack returned.
+  "packages/workit-core/src/store/threads/store.ts": [
+    "session_links.session",
+    "session_links.issue",
+    "time_entries.session",
+    "time_entries.issue",
+    "time_entries.remote_id",
+  ],
   // CLI state (docs/specs/events-db.md#cli-state): the last failure's verb and
   // output, raw at 0600 as its file under <state>/last-failure/ held them.
   "packages/workit-core/src/store/events/store.ts": ["last_failures.verb", "last_failures.text"],

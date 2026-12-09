@@ -143,6 +143,7 @@ export const SUBCOMMAND_IDS = [
   "driver",
   "search",
   "continue-in",
+  "link",
   "ask",
 ] as const;
 

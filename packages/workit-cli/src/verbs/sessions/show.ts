@@ -1,9 +1,9 @@
 // `workit sessions show <id|prefix>`: one indexed session in full, with its
 // title read from the host's own store at display time (never kept).
-import { matchPrefix, sessionTitle } from "@workit-dev/core/src/store/index-db/query";
+import { sessionTitle } from "@workit-dev/core/src/store/index-db/query";
 import type { SessionSummary } from "@workit-dev/core/src/store/index-db/sync";
 import { emit, fail, ok, type Io } from "../../output";
-import { timeOf, withIndex, withWarnings, type SessionsArgs } from "./shared";
+import { findSession, timeOf, withWarnings, type SessionsArgs } from "./shared";
 
 export const USAGE = "workit sessions show <id|prefix>";
 
@@ -35,32 +35,9 @@ export const show = (args: SessionsArgs, io: Io): number => {
   const [prefix, ...extra] = args.words;
   if (!prefix || extra.length)
     return emit(io, fail("invalid_input", `show takes one session id or prefix: ${USAGE}`));
-  return withIndex(io, ({ sessions, warnings }) => {
-    const found = matchPrefix(sessions, prefix);
-    if (found.length === 0)
-      return emit(
-        io,
-        fail("invalid_input", `no indexed session id starts with ${prefix}`, {
-          unblock: "workit sessions list (or search) shows the indexed ids",
-        }),
-      );
-    if (found.length > 1) {
-      const candidates = found.map(({ host, id, updatedMs, cwd }) => ({
-        host,
-        id,
-        updatedMs,
-        cwd,
-      }));
-      return emit(
-        io,
-        fail(
-          "invalid_input",
-          `${prefix} matches ${found.length} sessions: ${candidates.map((c) => `${c.host} ${c.id}`).join(", ")}`,
-          { data: { candidates }, unblock: "give more of the id" },
-        ),
-      );
-    }
-    const session = { ...found[0], title: sessionTitle(io.env, found[0].host, found[0].id) };
-    return emit(io, withWarnings(ok({ session }), warnings), (data) => detail(data.session));
-  });
+  const found = findSession(io, prefix);
+  if (typeof found === "number") return found;
+  const { host, id } = found.session;
+  const session = { ...found.session, title: sessionTitle(io.env, host, id) };
+  return emit(io, withWarnings(ok({ session }), found.warnings), (data) => detail(data.session));
 };
