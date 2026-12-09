@@ -1,9 +1,11 @@
 // Which assigned worker a native `subagent` launch is for (#640). A launch
 // never takes the oldest assignment by default: it binds the worker its
-// prompt names (the worker id), else the one whose objective or scope paths
-// the prompt carries, else the one its role picks. A launch that fits several
-// assignments equally is refused before anything is recorded, naming each
-// worker so the lead can put `WORKER: <id>` in the prompt.
+// prompt names (the worker id), else the one its `WORKER: <slice>` line names
+// (the line `workit fanout worktree create` prints, matched as a whole word of
+// the assignment's objective, stopping condition or scope paths), else the
+// one whose objective or scope paths the prompt carries, else the one its role
+// picks. A launch that fits several assignments equally is refused before
+// anything is recorded, naming each worker's exact `WORKER: <id>` line.
 import { roleForAgentType } from "@workit-dev/core/src/core/role-models";
 import type { TaskRecord } from "@workit-dev/core/src/core";
 
@@ -12,7 +14,8 @@ type LaunchCandidate = { task: TaskRecord; entry: Worker };
 
 type LaunchMatch =
   | { kind: "bound"; item: LaunchCandidate }
-  | { kind: "ambiguous"; items: LaunchCandidate[] }
+  /** `named`: the prompt's `WORKER:` name when it matched none of `items`. */
+  | { kind: "ambiguous"; items: LaunchCandidate[]; named: string | null }
   | { kind: "named_elsewhere"; workerId: string };
 
 const normalize = (value: string): string => value.toLowerCase().replace(/\s+/gu, " ").trim();
@@ -45,6 +48,30 @@ const mentions = (text: string, item: string): boolean => {
   const bound = "[\\s,;:'\"`()\\[\\]]";
   const escaped = item.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
   return new RegExp(`(?:^|${bound})${escaped}(?:$|${bound})`, "u").test(text);
+};
+
+/**
+ * The slice names a launch prompt gives: its `WORKER: <name>` line (a race
+ * attempt's `<slice>+try<n>` also as `<slice>`) and a `fanout brief <name>`.
+ */
+const sliceNames = (text: string): string[] => {
+  const names = [
+    /^[ \t]*WORKER:[ \t]*(\S+)/mu.exec(text)?.[1],
+    /\bfanout brief[ \t]+([a-z0-9][\w.+-]*)/iu.exec(text)?.[1],
+  ].filter((name): name is string => Boolean(name));
+  return [...new Set(names.flatMap((name) => [name, name.replace(/\+try\d+$/u, "")]))];
+};
+
+/** `name` as a whole word of `text`: `w5-a` is not part of `w5-ab` or `x.w5-a`. */
+const namesWord = (text: string, name: string): boolean => {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  return new RegExp(`(?<![\\w.+-])${escaped}(?![\\w+-]|\\.\\w)`, "iu").test(text);
+};
+
+/** Whether the assignment names slice `name` in its objective, stopping condition or scope paths. */
+const namesSlice = (entry: Worker, name: string): boolean => {
+  const { objective, stoppingCondition, scope } = entry.data.assignment;
+  return [objective, stoppingCondition, ...scope.paths].some((text) => namesWord(text, name));
 };
 
 /** How strongly the launch text carries this assignment: objective and scope paths. */
@@ -88,9 +115,19 @@ export const matchLaunch = (
   const { text: raw, agent, prompt } = launchText(input);
   const named = free.filter(({ entry }) => raw.includes(entry.id));
   if (named.length === 1) return { kind: "bound", item: named[0] };
-  if (named.length > 1) return { kind: "ambiguous", items: named };
+  if (named.length > 1) return { kind: "ambiguous", items: named, named: null };
   const elsewhere = taken.find((id) => raw.includes(id));
   if (elsewhere) return { kind: "named_elsewhere", workerId: elsewhere };
+  // The fanout pointer's `WORKER: <slice>` names the slice, not the worker id.
+  const slices = sliceNames(typeof prompt === "string" ? prompt : raw);
+  for (const name of slices) {
+    const bySlice = free.filter(({ entry }) => namesSlice(entry, name));
+    if (bySlice.length === 1) return { kind: "bound", item: bySlice[0] };
+    if (bySlice.length > 1 && new Set(bySlice.map(({ entry }) => signature(entry))).size === 1)
+      return { kind: "bound", item: newest(bySlice) };
+    if (bySlice.length > 1) return { kind: "ambiguous", items: bySlice, named: null };
+  }
+  const unmatched = slices[0] ?? null;
   if (free.length === 1) return { kind: "bound", item: free[0] };
   if (new Set(free.map(({ entry }) => signature(entry))).size === 1)
     return { kind: "bound", item: newest(free) };
@@ -108,14 +145,17 @@ export const matchLaunch = (
   if (top.length === 1) return { kind: "bound", item: top[0] };
   if (best > 0 && new Set(top.map(({ entry }) => signature(entry))).size === 1)
     return { kind: "bound", item: newest(top) };
-  return { kind: "ambiguous", items: top };
+  return { kind: "ambiguous", items: top, named: unmatched };
 };
 
-/** The refusal for a launch that fits several assignments: each worker, and how to name one. */
-export const ambiguousLaunch = (items: LaunchCandidate[]): string =>
-  `recovery_required: this native subagent launch fits ${items.length} assigned Workit workers and names none of them; put the worker's id in the subagent prompt as a \`WORKER: <id>\` line (or include its objective or scope paths) and launch again: ${items
+/**
+ * The refusal for a launch that fits several assignments: the exact line that
+ * names each worker, and the prompt's own `WORKER:` name when it matched none.
+ */
+export const ambiguousLaunch = (items: LaunchCandidate[], named: string | null = null): string =>
+  `recovery_required: this native subagent launch fits ${items.length} assigned Workit workers${named ? ` and its \`WORKER: ${named}\` names none of them (no worker id, and no objective, stopping condition or scope path holds that word)` : " and names none of them"}; add the line of the one it is for to the subagent prompt and launch again: ${items
     .map(
       ({ entry }) =>
-        `${entry.id} (${entry.data.assignment.role}: ${entry.data.assignment.objective}; ${entry.data.assignment.scope.paths.join(", ")})`,
+        `\`WORKER: ${entry.id}\` for ${entry.data.assignment.role}: ${entry.data.assignment.objective} (${entry.data.assignment.scope.paths.join(", ")})`,
     )
     .join("; ")}`;

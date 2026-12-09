@@ -255,7 +255,7 @@ test("Given two assignments and a launch that names neither, Then it is refused 
     const a = value.assign("reviewer", "review docs", ["docs/**"]);
     const b = value.assign("reviewer", "review src", ["src/**"]);
     const refused = value.launch("call_1", { prompt: "please review" });
-    await expect(refused).rejects.toThrow(/fits 2 assigned Workit workers.*WORKER: <id>/);
+    await expect(refused).rejects.toThrow(/fits 2 assigned Workit workers/);
     await expect(refused).rejects.toThrow(new RegExp(`${a}.*${b}`));
     expect(value.lifecycle.pendingLaunch("lead")).toBe(false);
     expect(value.worker(a).state).toBe("assigned");
@@ -292,6 +292,62 @@ test("Given a worker already being launched, When a second call names it, Then t
     await value.launch("call_3", { prompt: `WORKER: ${b}` });
     await value.completed("call_3", "ses_b");
     expect(value.worker(b).session).toMatchObject({ handle: "ses_b" });
+  } finally {
+    value.cleanup();
+  }
+});
+
+/** The prompt `workit fanout worktree create <slice>` prints for a slice. */
+const pointer = (slice: string) =>
+  [
+    `WORKTREE: /home/u/.local/state/workit/worktrees/repo/${slice}`,
+    `WORKER: ${slice}`,
+    "TIER: standard",
+    "TIMEBOX: 30 minutes, 120 tool calls",
+    `Run \`workit fanout brief ${slice} --name wave5\` and follow it exactly.`,
+  ].join("\n");
+
+test("Given fanout slices w5-a and w5-b assigned on OpenCode, When a launch prompt carries `WORKER: w5-a`, Then it binds w5-a and is not refused as ambiguous", async () => {
+  const value = fixture();
+  try {
+    const a = value.assign("implementer", "w5-a: build the departments page", ["src/a/**"]);
+    const b = value.assign("implementer", "w5-b: build the employees page", ["src/b/**"]);
+    await value.launch("call_b", { description: "w5-b", prompt: pointer("w5-b") });
+    await value.launch("call_a", { description: "w5-a", prompt: pointer("w5-a") });
+    await value.completed("call_a", "ses_a");
+    await value.completed("call_b", "ses_b");
+    expect(value.worker(a).session).toMatchObject({ handle: "ses_a" });
+    expect(value.worker(b).session).toMatchObject({ handle: "ses_b" });
+  } finally {
+    value.cleanup();
+  }
+});
+
+test("Given slices w5-a and w5-ab, When a launch names `WORKER: w5-a`, Then the longer name does not count as a match", async () => {
+  const value = fixture();
+  try {
+    const a = value.assign("implementer", "slice w5-a: departments", ["src/a/**"]);
+    const ab = value.assign("implementer", "slice w5-ab: employees", ["src/ab/**"]);
+    await value.launch("call_a", { prompt: pointer("w5-a") });
+    await value.completed("call_a", "ses_a");
+    expect(value.worker(a).session).toMatchObject({ handle: "ses_a" });
+    expect(value.worker(ab).state).toBe("assigned");
+  } finally {
+    value.cleanup();
+  }
+});
+
+test("Given an ambiguous launch whose WORKER line names no assignment, Then the refusal names the exact `WORKER: <id>` line for each candidate and the name it could not match", async () => {
+  const value = fixture();
+  try {
+    const a = value.assign("implementer", "build the departments page", ["src/a/**"]);
+    const b = value.assign("implementer", "build the employees page", ["src/b/**"]);
+    const refused = value.launch("call_1", { prompt: pointer("w5-z") });
+    await expect(refused).rejects.toThrow(`\`WORKER: ${a}\``);
+    await expect(refused).rejects.toThrow(`\`WORKER: ${b}\``);
+    await expect(refused).rejects.toThrow("`WORKER: w5-z` names none of them");
+    expect(value.worker(a).state).toBe("assigned");
+    expect(value.worker(b).state).toBe("assigned");
   } finally {
     value.cleanup();
   }
