@@ -23,17 +23,21 @@ import { timeOf, withIndex, withWarnings, type SessionsArgs } from "./shared";
 export const RESUME_USAGE = "workit sessions resume <id|prefix> [--print]";
 export const CONTINUE_USAGE = "workit sessions continue-in <id|prefix> --host <host> [--print]";
 
-/** `host` runs `argv` in `cwd`; `from` is the source host when it continues another host's session. */
-type Launch = {
+/**
+ * `host` runs `argv` in `cwd`; `from` is the source host when it continues or
+ * asks about another host's session; `prompt` is ask's headless prompt.
+ */
+export type Launch = {
   host: HostName;
   id: string;
   cwd: string;
   argv: string[];
   from?: HostName;
   brief?: string;
+  prompt?: string;
 };
 
-type Picked = SessionSummary & { host: HostName; cwd: string };
+export type Picked = SessionSummary & { host: HostName; cwd: string };
 
 /** The one session `prefix` names, its runnable cwd, or the refusal to emit. */
 const pick = (
@@ -80,12 +84,20 @@ const pick = (
   return { session: { ...session, host: session.host, cwd } };
 };
 
-/** The resume brief: the source pointers first, then the git and ledger state of its cwd, cut to MAX_BRIEF_BYTES. */
-const resumeBrief = (io: Io, session: Picked): string => {
+/**
+ * The resume brief: `opening` (continue the work, unless ask names its own),
+ * the source pointers, then the git and ledger state of its cwd, cut to
+ * MAX_BRIEF_BYTES.
+ */
+export const resumeBrief = (
+  io: Io,
+  session: Picked,
+  opening = `Continue the work of ${session.host} session ${session.id}`,
+): string => {
   const title = sessionTitle(io.env, session.host, session.id);
   const transcript = transcriptPointer(io.env, session.host, session.id);
   const head = [
-    `Continue the work of ${session.host} session ${session.id}${title ? ` ("${title.slice(0, 200)}")` : ""}.`,
+    `${opening}${title ? ` ("${title.slice(0, 200)}")` : ""}.`,
     `source: ${session.host} session ${session.id}, last active ${timeOf(session.updatedMs)}`,
     `transcript: ${transcript ?? "not found on this machine"} (read it for detail; never edit it)`,
     `cwd: ${session.cwd}${session.branch ? `, branch ${session.branch}` : ""}`,
@@ -153,12 +165,16 @@ const exec = (io: Io, data: Launch): Promise<number> =>
     child.on("exit", (code) => resolve(code ?? 1));
   });
 
-/** Picks the session inside the synced index, then prints or runs `build`'s launch once the index is closed. */
-const launchFrom = async (
+/**
+ * Picks the session inside the synced index, then prints or runs `build`'s
+ * launch once the index is closed; `notice` goes to stderr just before a run.
+ */
+export const launchFrom = async (
   io: Io,
   args: SessionsArgs,
   prefix: string,
   build: (session: Picked) => Launch,
+  notice?: (data: Launch) => string,
 ): Promise<number> => {
   let pending: Launch | undefined;
   const code = withIndex(io, ({ sessions, warnings }) => {
@@ -169,7 +185,9 @@ const launchFrom = async (
     pending = data;
     return 0;
   });
-  return pending === undefined ? code : exec(io, pending);
+  if (pending === undefined) return code;
+  if (notice) io.stderr(`workit: ${notice(pending)}\n`);
+  return exec(io, pending);
 };
 
 export const resume = (args: SessionsArgs, io: Io): Promise<number> | number => {
