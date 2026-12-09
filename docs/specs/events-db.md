@@ -15,8 +15,8 @@ numbers, so a later `workit stats` can compare releases.
 - Opened with the threads store's rules (`openSqliteStore` in
   `packages/workit-core/src/store/threads/store.ts`): mode 0600, the unsafe-file
   refusals, WAL, sliced busy waits, forward-only migrations in `BEGIN
-  IMMEDIATE`, and a schema newer than this build refused before any write
-  ([threads spec](threads.md#the-file)).
+  IMMEDIATE`, and a newer schema with a breaking change this build lacks
+  refused before any write ([threads spec](threads.md#migrations)).
 - Events are numbers and keyed hashes only. Every column is `INTEGER` or
   `REAL` in a `STRICT` table, except `meta(key, value)` and the
   [CLI state](#cli-state) table. No argv, environment, error text,
@@ -31,10 +31,13 @@ numbers, so a later `workit stats` can compare releases.
 ## Schema v2
 
 v1 made the event tables; v2 added `last_failures` ([CLI state](#cli-state)).
+v2 is additive, so `compat_version` is 1: a v1 build that knows
+`compat_version` keeps recording runs in a v2 file
+([migrations](threads.md#migrations)). 2.44 predates the rule and refuses it.
 
 | Table | Columns |
 | --- | --- |
-| `meta` | `key`, `value` (`schema_version`, `hash_salt`) |
+| `meta` | `key`, `value` (`schema_version`, `compat_version`, `hash_salt`) |
 | `runs` | `id`, `at` (epoch ms the run started), `verb`, `sub`, `code`, `reason`, `handoff` (0/1), `exit`, `duration_ms` (process start to the write), `repo`, `branch` |
 | `verdicts` | `run`, `at`, `result`, `repo`, `branch` |
 | `checks` | `run`, `at`, `name`, `exit`, `duration_ms`, `cpu_ms`, `max_rss_kb`, `repo` |

@@ -16,8 +16,9 @@ the state dir, not the cache.
   [file-locations.md](../agents/file-locations.md)).
 - Opened with `openSqliteStore` from `store/threads/store.ts`: the same rules as
   [threads.db](threads.md) (0600, link and owner checks, WAL, sliced busy
-  waits, forward-only migrations, a newer schema refused before any write),
-  plus `PRAGMA synchronous = NORMAL` (losing the last commits on a power cut
+  waits, forward-only migrations, a newer schema with a breaking change this
+  build lacks refused before any write;
+  [migrations](threads.md#migrations)), plus `PRAGMA synchronous = NORMAL` (losing the last commits on a power cut
   only means the next sync reads those bytes again).
 - No hook loads it. `workit sessions list` syncs it on demand; there is no
   watcher.
