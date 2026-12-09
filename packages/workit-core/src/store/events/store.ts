@@ -9,13 +9,15 @@
 import { createHmac, randomBytes } from "node:crypto";
 import path from "node:path";
 import { stateDir } from "../../core/workit-paths.mjs";
-import { openSqliteStore, type ThreadsStore } from "../threads/store";
+import { type Migration, openSqliteStore, type ThreadsStore } from "../threads/store";
 
 export const EVENTS_DB = "workit.db";
 
 /** Each entry migrates from the version before it; index 0 makes v1. Forward-only. */
-const MIGRATIONS: readonly string[] = [
-  `CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+const MIGRATIONS: readonly Migration[] = [
+  {
+    change: "breaking",
+    sql: `CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
    CREATE TABLE runs (
      id INTEGER PRIMARY KEY,
      at INTEGER NOT NULL,
@@ -53,14 +55,19 @@ const MIGRATIONS: readonly string[] = [
    ) STRICT;
    CREATE INDEX runs_at ON runs (at);
    CREATE INDEX hook_denials_at ON hook_denials (at);`,
+  },
   // v2: CLI state (docs/specs/events-db.md#cli-state); session is a keyed hash.
-  `CREATE TABLE last_failures (
+  // Additive: a v1 build never reads last_failures (compat_version 1).
+  {
+    change: "additive",
+    sql: `CREATE TABLE last_failures (
      session INTEGER PRIMARY KEY,
      at INTEGER NOT NULL,
      verb TEXT NOT NULL,
      exit INTEGER NOT NULL,
      text TEXT NOT NULL
    ) STRICT;`,
+  },
 ];
 
 /** `<state>/workit.db` for `env`. */

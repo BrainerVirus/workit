@@ -23,6 +23,7 @@ import { readProc, upsertProc } from "@/packages/workit-core/src/store/threads/p
 import type { SqlDb } from "@/packages/workit-core/src/store/threads/sqlite";
 import {
   beginWrite,
+  type Migration,
   openSqliteStore,
   openThreadsStore,
   ThreadsBusyError,
@@ -432,13 +433,20 @@ test.each(["bun", "node"] as const)(
   },
 );
 
-/** A file a newer Workit wrote: schema v3, still in rollback-journal mode. */
-const newerDb = (state: string): string => {
+/**
+ * A file a newer Workit wrote: schema v3, still in rollback-journal mode. With
+ * `compat`, it is this build's v2 file plus an additive v3 and that compat_version;
+ * without, a bare v3 file with no compat_version key (as before #1057).
+ */
+const newerDb = (state: string, compat?: number): string => {
   const file = path.join(state, "threads.db");
+  if (compat !== undefined) openThreadsStore({ env: { WORKIT_STATE_DIR: state } }).close();
   const db = new Database(file, { create: true });
   db.exec("PRAGMA journal_mode = DELETE");
-  db.exec("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
-  db.exec("INSERT INTO meta VALUES ('schema_version', '3')");
+  db.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  db.exec("INSERT OR REPLACE INTO meta VALUES ('schema_version', '3')");
+  if (compat !== undefined)
+    db.run("INSERT OR REPLACE INTO meta VALUES ('compat_version', ?)", [String(compat)]);
   db.exec("CREATE TABLE future (id TEXT PRIMARY KEY)");
   db.close();
   // A newer Workit makes its file private too.
@@ -469,9 +477,12 @@ test("Given a DB at schema v3 and this build knowing v2, When it opens in proces
 test("Given another store file with its own migrations, When it opens and a newer one meets this build, Then it migrates to its own version and refuses the newer file naming its own known version", () => {
   const state = tempDir("wk-sqlite-store-");
   const file = path.join(state, "other.db");
-  const migrations = [
-    "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); CREATE TABLE a (n INTEGER) STRICT;",
-    "CREATE TABLE b (n INTEGER) STRICT;",
+  const migrations: Migration[] = [
+    {
+      change: "breaking",
+      sql: "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); CREATE TABLE a (n INTEGER) STRICT;",
+    },
+    { change: "breaking", sql: "CREATE TABLE b (n INTEGER) STRICT;" },
   ];
   const store = openSqliteStore(file, migrations);
   expect(store.db.get("SELECT value FROM meta WHERE key = 'schema_version'")?.value).toBe("2");
@@ -490,6 +501,110 @@ test("Given another store file with its own migrations, When it opens and a newe
     "other.db is at schema v2, and this Workit knows only up to v1",
   );
 });
+
+// #1057: an older build kept refusing a file whose newer schema only added a table.
+const V1: Migration = {
+  change: "breaking",
+  sql: "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); CREATE TABLE a (n INTEGER) STRICT;",
+};
+const ADD_B: Migration = { change: "additive", sql: "CREATE TABLE b (n INTEGER) STRICT;" };
+const ADD_C: Migration = { change: "additive", sql: "ALTER TABLE a ADD COLUMN m INTEGER;" };
+const meta = (store: { db: SqlDb }, key: string): unknown =>
+  store.db.get("SELECT value FROM meta WHERE key = $key", { key })?.value;
+
+test("Given a DB at schema v3 whose v2 and v3 migrations are additive, When a build knowing v1 or v2 opens it, Then it reads and writes, and schema_version stays 3 with compat_version 1", () => {
+  const file = path.join(tempDir("wk-sqlite-additive-"), "other.db");
+  const newest = openSqliteStore(file, [V1, ADD_B, ADD_C]);
+  expect(meta(newest, "schema_version")).toBe("3");
+  expect(meta(newest, "compat_version")).toBe("1");
+  newest.close();
+
+  for (const known of [1, 2]) {
+    const older = openSqliteStore(file, [V1, ADD_B, ADD_C].slice(0, known));
+    older.write((db) => db.run("INSERT INTO a (n) VALUES ($n)", { n: known }));
+    expect(older.db.all("SELECT n FROM a ORDER BY n")).toEqual(
+      Array.from({ length: known }, (_, index) => ({ n: index + 1 })),
+    );
+    older.close();
+  }
+
+  const reopened = openSqliteStore(file, [V1, ADD_B, ADD_C]);
+  expect(meta(reopened, "schema_version")).toBe("3");
+  expect(meta(reopened, "compat_version")).toBe("1");
+  expect(reopened.db.get("SELECT count(*) AS n FROM a WHERE m IS NULL")?.n).toBe(2);
+  reopened.close();
+});
+
+test("Given a DB at schema v3 whose v2 migration is breaking (compat_version 2), When a build knowing v1 opens it, Then it is refused with the upgrade message and the bytes are unchanged; a build knowing v2 opens it", () => {
+  const state = tempDir("wk-sqlite-breaking-");
+  const file = path.join(state, "other.db");
+  const migrations: Migration[] = [V1, { change: "breaking", sql: ADD_B.sql }, ADD_C];
+  const newest = openSqliteStore(file, migrations);
+  expect(meta(newest, "compat_version")).toBe("2");
+  newest.close();
+  const before = sha(file);
+
+  let failure: unknown;
+  try {
+    openSqliteStore(file, migrations.slice(0, 1));
+  } catch (error) {
+    failure = error;
+  }
+  expect(failure).toBeInstanceOf(ThreadsSchemaError);
+  expect((failure as Error).message).toBe(
+    `${file} is at schema v3, and this Workit knows only up to v1: it was written by a newer Workit. ` +
+      "Upgrade Workit (`workit upgrade`) to open it; nothing was written.",
+  );
+  expect(sha(file)).toBe(before);
+
+  const v2 = openSqliteStore(file, migrations.slice(0, 2));
+  v2.write((db) => db.run("INSERT INTO b (n) VALUES (1)"));
+  expect(meta(v2, "schema_version")).toBe("3");
+  v2.close();
+});
+
+test("Given a DB at v1 with no compat_version key, When a build with an additive v2 migrates it, Then it writes schema_version 2 and compat_version 1", () => {
+  const file = path.join(tempDir("wk-sqlite-nocompat-"), "other.db");
+  openSqliteStore(file, [V1]).close();
+  const db = new Database(file);
+  db.exec("DELETE FROM meta WHERE key = 'compat_version'");
+  db.close();
+
+  const store = openSqliteStore(file, [V1, ADD_B]);
+  expect(meta(store, "schema_version")).toBe("2");
+  expect(meta(store, "compat_version")).toBe("1");
+  store.close();
+});
+
+test("Given threads.db at schema v3 with compat_version 1 (an additive v3), When this build opens it in process, Then it writes and reads a proc and schema_version stays 3", () => {
+  const state = tempDir("wk-threads-additive-");
+  newerDb(state, 1);
+  const store = openThreadsStore({ env: { WORKIT_STATE_DIR: state } });
+  try {
+    upsertProc(store, "p1", () => ({
+      cwd: "/w",
+      cmd: "vite",
+      kind: "server",
+      startedAt: "2026-12-09T00:00:00Z",
+    }));
+    expect(readProc(store, "p1")?.cmd).toBe("vite");
+    expect(meta(store, "schema_version")).toBe("3");
+    expect(meta(store, "compat_version")).toBe("1");
+  } finally {
+    store.close();
+  }
+});
+
+test.each(["bun", "node"] as const)(
+  "Given threads.db at schema v3 with compat_version 1 (an additive v3), When a %s process of this build opens it, Then it opens and schema_version stays 3",
+  async (runtime) => {
+    const state = tempDir("wk-threads-additive-");
+    const file = newerDb(state, 1);
+    const opened = await worker(runtime, "open", state);
+    expect(opened.stderr).toBe("");
+    expect(JSON.parse(opened.stdout)).toEqual({ file, version: "3" });
+  },
+);
 
 test.each(["bun", "node"] as const)(
   "Given a DB at schema v3, When a %s process opens it, Then it exits refusing and the bytes are unchanged",

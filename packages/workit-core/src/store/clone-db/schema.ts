@@ -6,7 +6,7 @@
 //
 // No hook loads this module: the write gate guards the file like the ledger.
 import path from "node:path";
-import { openSqliteStore, type ThreadsStore } from "../threads/store";
+import { type Migration, openSqliteStore, type ThreadsStore } from "../threads/store";
 
 const STORE_DB = "store.db";
 
@@ -16,8 +16,10 @@ const STORE_DB = "store.db";
  * `digest`, the zstd-compressed bytes, the raw size and when it was last
  * stored (epoch ms).
  */
-const MIGRATIONS: readonly string[] = [
-  `CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+const MIGRATIONS: readonly Migration[] = [
+  {
+    change: "breaking",
+    sql: `CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
    CREATE TABLE blob (
      digest BLOB PRIMARY KEY,
      bytes BLOB NOT NULL,
@@ -25,6 +27,7 @@ const MIGRATIONS: readonly string[] = [
      created_at INTEGER NOT NULL
    ) STRICT;
    CREATE INDEX blob_created ON blob (created_at);`,
+  },
 ];
 
 /** `<storeRoot>/store.db`. */

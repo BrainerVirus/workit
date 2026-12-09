@@ -41,6 +41,8 @@ test("Given a v1 threads.db with a process row, When this build opens it, Then i
   const store = openThreadsStore({ env: { WORKIT_STATE_DIR: state } });
   try {
     expect(store.db.get("SELECT value FROM meta WHERE key = 'schema_version'")?.value).toBe("2");
+    // v2 only adds tables, so an older build that knows v1 keeps opening the file.
+    expect(store.db.get("SELECT value FROM meta WHERE key = 'compat_version'")?.value).toBe("1");
     expect(store.db.get("SELECT cmd FROM procs WHERE id = 'p1'")?.cmd).toBe("bun dev");
 
     const key = { host: "claude-code" as const, session: "s1" };

@@ -70,10 +70,30 @@ Forward-only migrations, one per version, each run inside `BEGIN IMMEDIATE`
 (the version is read again inside the transaction, so two processes opening a
 fresh file migrate it once). There is no down-migration.
 
-A DB whose `schema_version` is above what this build knows is refused before
-anything is written (no WAL switch, no migration): the error names both
-versions and says to upgrade Workit. An older Workit never rewrites a newer
-file.
+### Migrations
+
+Each migration declares its `change` (`Migration` in `store.ts`):
+
+- `additive`: it only adds tables, columns or indexes that a build without it
+  never reads, so that build still reads and writes the file correctly. A new
+  column needs a default or must be nullable, since an older build's
+  `INSERT` leaves it out.
+- `breaking`: anything else (a changed meaning, a dropped or renamed column, a
+  rewrite of existing rows). The first migration is always the floor.
+
+`meta` keeps two versions: `schema_version`, the newest migration applied, and
+`compat_version`, the lowest schema version that still reads and writes the
+file correctly: the version of its last breaking migration. A build writes
+both whenever it migrates.
+
+A build whose newest migration is `N` opens a file at `schema_version` above
+`N` when its `compat_version` is at most `N`: it runs no migration and never
+lowers either version. A file whose `compat_version` is above `N` is refused
+before anything is written (no WAL switch, no migration): the error names both
+schema versions and says to upgrade Workit. A file with no `compat_version`
+(written before #1057) counts as `compat_version = schema_version`, so only
+an exact or newer build opens it. Releases before this rule (2.44 and older)
+refuse every newer file whatever it declares.
 
 ### v1
 
@@ -81,8 +101,8 @@ file.
 
 | Column | Type | Notes |
 | --- | --- | --- |
-| `key` | TEXT PRIMARY KEY | `schema_version` |
-| `value` | TEXT NOT NULL | `1` |
+| `key` | TEXT PRIMARY KEY | `schema_version`, `compat_version` |
+| `value` | TEXT NOT NULL | `1` for both |
 
 `procs`: the process registry (#328). One row per long-running process an
 agent started through Workit (a dev server, a container, a browser).
@@ -148,7 +168,9 @@ file: the supervisor polls it without opening the store.
 
 ### v2
 
-Session links and logged time (#1057 step 10, absorbs #330). A person
+Session links and logged time (#1057 step 10, absorbs #330); an additive
+migration ([Migrations](#migrations)), so `compat_version` stays 1 and an older
+build that knows v1 keeps using the procs registry. A person
 confirms both, so they are authoritative and live here, not in the rebuildable
 `index.db` ([index-db.md](index-db.md)). Both tables are `STRICT`; a session is
 keyed by its host (`1` claude-code, `2` codex, `3` opencode, `4` cursor, `5` pi:
