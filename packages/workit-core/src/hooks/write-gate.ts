@@ -2850,8 +2850,14 @@ const registryTarget = (
     const file = homeExpanded(target);
     if (path.basename(file).startsWith(REMOVED_SOURCE)) {
       const source = path.dirname(path.resolve(cwd, file));
-      // An unreadable marker counts as reaching the ledger: its source is named as resolved.
-      const removal = removalOf(path.basename(file)) ?? { verb: "removes", written: source };
+      const removal = removalOf(path.basename(file));
+      // A marker Workit cannot read counts as reaching the ledger, unchecked.
+      if (!removal)
+        return {
+          file: path.join(source, REMOVED_SOURCE),
+          registry: "removes",
+          removal: { verb: "removes", written: source, gone: source, holds: "the Workit ledger" },
+        };
       // A glob is expanded as the shell would before the command runs (`.git/w*`, `.[!.]*`).
       for (const gone of expandGlob(source)) {
         const holds = removal.find

@@ -100,3 +100,13 @@ test("Given a dir that holds a nested repository's ledger, When mv moves it, The
     expect(reason, command).not.toContain("Remove the files you made");
   }
 });
+
+test("Given a target named like a removal marker Workit cannot read, When the hook reads it, Then the ledger guard still refuses it, unchecked", () => {
+  for (const command of [
+    "echo x > sub/.workit-removed-source~not-json",
+    "touch sub/.workit-removed-source~%7Bbroken",
+  ]) {
+    const reason = refusal(repo, command) ?? "";
+    expect(reason, command).toContain("the Workit ledger");
+  }
+});
