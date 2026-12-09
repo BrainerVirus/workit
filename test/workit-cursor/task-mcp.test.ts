@@ -23,6 +23,8 @@ test("Cursor uses the shared MCP transport with truthful native capabilities", a
       "workit_task",
       "workit_policy",
       "workit_state",
+      "sessions_list",
+      "sessions_show",
     ]);
   } finally {
     await client.close();

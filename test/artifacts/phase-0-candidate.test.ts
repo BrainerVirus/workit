@@ -226,7 +226,13 @@ test("Cursor MCP launcher starts the server from the extracted package, repo-fre
       const names = ((listed.result as { tools?: { name: string }[] })?.tools ?? []).map(
         (t) => t.name,
       );
-      expect(names).toEqual(["workit_task", "workit_policy", "workit_state"]);
+      expect(names).toEqual([
+        "workit_task",
+        "workit_policy",
+        "workit_state",
+        "sessions_list",
+        "sessions_show",
+      ]);
     } finally {
       // win32 keeps deleted files/dirs locked until the child fully exits, so
       // wait for the kill to land before the outer finally rmSync's the tree.
