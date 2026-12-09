@@ -1,4 +1,4 @@
-// `workit sessions <list|show|search|resume|continue-in|link|time>` (#1047, #1057, docs/specs/index-db.md):
+// `workit sessions <list|show|search|resume|continue-in|ask|link|time>` (#1047, #1057, docs/specs/index-db.md):
 // each subcommand syncs the per-user session index (`<state>/index.db`) from
 // the hosts' own stores (Claude Code transcripts, Codex and OpenCode SQLite,
 // read-only) first. One parser reads every subcommand's flags; the router has
@@ -7,6 +7,7 @@
 import path from "node:path";
 import { HOSTS, type HostName } from "@workit-dev/core/src/store/index-db/schema";
 import { emit, fail, type Io } from "../output";
+import { ask, USAGE as ASK_USAGE } from "./sessions/ask";
 import { link, USAGE as LINK_USAGE } from "./sessions/link";
 import { list, USAGE as LIST_USAGE } from "./sessions/list";
 import { CONTINUE_USAGE, continueIn, resume, RESUME_USAGE } from "./sessions/resume";
@@ -26,6 +27,7 @@ const SUBCOMMANDS: Record<
   time: { run: time, usage: TIME_USAGE },
   resume: { run: resume, usage: RESUME_USAGE },
   "continue-in": { run: continueIn, usage: CONTINUE_USAGE },
+  ask: { run: ask, usage: ASK_USAGE },
 };
 const USAGE = Object.values(SUBCOMMANDS)
   .map((sub) => sub.usage)

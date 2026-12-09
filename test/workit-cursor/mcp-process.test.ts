@@ -71,6 +71,8 @@ test("run-server <workspace> from an unrelated cwd defaults omitted roots to the
     "workit_task",
     "workit_policy",
     "workit_state",
+    "sessions_list",
+    "sessions_show",
   ]);
 });
 

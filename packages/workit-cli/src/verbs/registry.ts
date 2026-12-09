@@ -697,6 +697,12 @@ export const VERBS: readonly VerbEntry[] = [
         summary:
           "Start a new session in another host from the session's cwd, its first prompt a resume brief (<= 4 KB) naming the source host, id and transcript path plus the cwd's git and ledger state",
       },
+      {
+        name: "ask",
+        usage: "workit sessions ask <id|prefix> <question> [--host <host>] [--print]",
+        summary:
+          "Ask a host run headless (claude -p, codex exec, opencode run, agent -p, pi -p; default the session's own host) a question about the session from its cwd, the prompt the question plus the resume brief and transcript path; --print prints the command instead",
+      },
     ],
     examples: [
       "workit sessions list --json",
@@ -706,12 +712,14 @@ export const VERBS: readonly VerbEntry[] = [
       "workit sessions time 3f2a --log --issue APP-123 --minutes 45 --date 2026-12-08",
       "workit sessions resume 3f2a --print",
       "workit sessions continue-in 3f2a --host codex",
+      'workit sessions ask 3f2a "what failed?" --print',
     ],
     notes: [
       "index.db keeps numbers plus the native id, cwd, branch and model; never a title, prompt or tool input. Cursor and Pi are not read yet (docs/specs/index-db.md).",
       "time prints a draft only. --log asks the user first like every workit youtrack write (the host's prompt on Claude Code and Pi, else `workit approve` in a terminal; WORKIT_YT_WRITE=1 where youtrack.writes is auto). A logged entry's work item id stays in threads.db, so logging the same session again posts nothing. Only Claude Code sessions have an event timeline to estimate from today.",
-      "resume and continue-in refuse a subagent (resume its lead) and a session whose cwd no longer exists. continue-in never writes the other host's session format: the brief points at the source transcript instead.",
-      "--host is claude-code, codex, opencode, cursor or pi (continue-in: the host to start); --repo keeps sessions whose cwd is that directory or under it; --since keeps sessions updated from that UTC day on. A host whose store cannot be read is a warning; the others still list.",
+      "resume, continue-in and ask refuse a subagent (name its lead) and a session whose cwd no longer exists. continue-in and ask never write a host's session format: the brief points at the source transcript instead.",
+      "ask sends the question and the brief (never the transcript itself) to the host it runs, which uses its own configured model; nothing else leaves the machine.",
+      "--host is claude-code, codex, opencode, cursor or pi (continue-in and ask: the host to start); --repo keeps sessions whose cwd is that directory or under it; --since keeps sessions updated from that UTC day on. A host whose store cannot be read is a warning; the others still list.",
     ],
     load: () => import("./sessions"),
   }),

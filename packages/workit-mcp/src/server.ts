@@ -26,6 +26,7 @@ import { briefInspectResult } from "@workit-dev/core/src/core/task-evaluation";
 import { escalateToolFailure, type FailureMemo } from "@workit-dev/core/src/hooks/repeat-failure";
 import { redactSecrets } from "@workit-dev/core/src/core/logger";
 import { readExternalContext } from "@workit-dev/core/src/core/context-read";
+import { isSessionTool, runSessionTool, SESSION_TOOLS } from "./sessions";
 
 export type McpHost = Extract<Host, "cursor" | "codex_cli" | "codex_desktop">;
 export type NativeContextProvider = { current(): Promise<OperationContext> };
@@ -190,7 +191,12 @@ const thrownResult = (tool: string, error: unknown, workspaceRoot?: string): Cal
   return resultForClient(result, workspaceRoot);
 };
 
-export function createMcpServer(host: McpHost, contextProvider: NativeContextProvider): Server {
+/** `env` locates the session index and the hosts' stores for the read-only session tools. */
+export function createMcpServer(
+  host: McpHost,
+  contextProvider: NativeContextProvider,
+  env: NodeJS.ProcessEnv = process.env,
+): Server {
   assertMcpHost(host);
   // Long-lived MCP servers load core once; warn once (never block) when the
   // checkout sources move underneath, mirroring the OpenCode plugin guard.
@@ -218,7 +224,7 @@ export function createMcpServer(host: McpHost, contextProvider: NativeContextPro
     } catch {
       attested = false;
     }
-    return { tools: advertisedToolSchemas(attested) };
+    return { tools: [...advertisedToolSchemas(attested), ...SESSION_TOOLS] };
   });
 
   server.setRequestHandler(ListResourcesRequestSchema, async () => ({
@@ -326,6 +332,13 @@ export function createMcpServer(host: McpHost, contextProvider: NativeContextPro
     const toolName = request.params.name;
     let workspaceRoot: string | undefined;
     try {
+      if (isSessionTool(toolName)) {
+        workspaceRoot = (await contextProvider.current()).root;
+        return resultForClient(
+          runSessionTool(toolName, request.params.arguments, workspaceRoot, env),
+          workspaceRoot,
+        );
+      }
       const family = OPERATION_FAMILIES.find((candidate) => toolName === `workit_${candidate}`);
       if (!family) {
         return resultForClient({

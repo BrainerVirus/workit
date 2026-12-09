@@ -120,6 +120,8 @@ test("packed Codex launcher uses the shipped node command and lists read-only fa
       "workit_task",
       "workit_policy",
       "workit_state",
+      "sessions_list",
+      "sessions_show",
     ]);
     expect(Object.keys(launcher.responses)).toEqual(["1", "2"]);
     expect(launcher.getStderr()).toBe("");

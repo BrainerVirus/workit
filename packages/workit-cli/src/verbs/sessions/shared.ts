@@ -18,7 +18,7 @@ export type SessionsArgs = {
   words: string[];
   /** How many sessions to print; 0 prints all. */
   limit: number;
-  /** list, show, search: the filters; continue-in: `filter.host` is the target host. */
+  /** list, show, search: the filters; continue-in, ask: `filter.host` is the target host. */
   filter: Omit<SessionFilter, "query">;
   /** link's and time's `--issue`. */
   issue?: string;
@@ -28,7 +28,7 @@ export type SessionsArgs = {
   date?: string;
   /** The words past `sessions` as the router passed them: what the host's ask hashed. */
   raw: readonly string[];
-  /** resume, continue-in: print the command instead of running it. */
+  /** resume, continue-in, ask: print the command instead of running it. */
   print: boolean;
 };
 
