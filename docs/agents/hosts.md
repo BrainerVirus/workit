@@ -59,7 +59,7 @@ untouched); `test/workit-core/youtrack-no-token.test.ts` scans shipped source
 so no token read comes back. Every write asks the user first (#780, #864):
 with `youtrack.writes` ask (the default) a plain `workit youtrack
 note|time|meeting|update|create` call is asked on the call itself where the
-host can (Claude Code `PreToolUse`; see the host-approval
+host can (Claude Code `PreToolUse`, OpenCode's permission prompt; see the host-approval
 limits below) and posts in that call; otherwise the verb and `ytrackWrite`
 (`defaultOperations`, which PR backlinks use) consume a terminal
 `youtrack-write` approval (`consumeApproval`), else record one request per
@@ -437,7 +437,7 @@ use yet), L = host limit (the host has no mechanism for it).
 | Session id without an env prefix | N: none needed | N: shell env set by the host | N: `CODEX_THREAD_ID` |
 | Raw commit recording | N `PostToolUse` | N `execute.after` | N `PostToolUse` |
 | Branch-scoped worker assignment gate (#316) | L: no launch gate; a subagent is not tied to a worker assignment | N `execute.before` binds a native launch to the current branch's task; one unlaunched worker left on another task is rebound to it (assigned there, cancelled with a reason naming both tasks); anything ambiguous is denied with a branch-scoped hint | L: no launch gate |
-| Launch-to-assignment binding and concurrent launches (#640) | L: no launch gate; a subagent is not tied to a worker assignment | N: several `subagent` calls in one turn run concurrently (OpenCode 2.2.5 runs them in parallel; `test/opencode-v2` "concurrent subagent calls complete in one turn"). `execute.before` reserves, per call id, the free assigned worker the prompt is for (`v2/launch-match.ts`): a worker id in the prompt (`WORKER: <id>`), else the assignment whose objective or scope paths the prompt carries (the same brief assigned twice: the newer one), else the one its role (`ROLE:` line or agent type) picks; a launch that fits several equally is refused before anything is recorded, naming each worker, and a prompt naming a worker another call is launching is refused. The child binds by its call's result, or at `session.created` by its title (OpenCode 2.2.5 titles the child with the call's `description`; a duplicate description among open launches gets ` [<worker id>]` appended) | L: no launch gate |
+| Launch-to-assignment binding and concurrent launches (#640) | L: no launch gate; a subagent is not tied to a worker assignment | N: several `subagent` calls in one turn run concurrently (OpenCode 2.2.5 runs them in parallel; `test/opencode-v2` "concurrent subagent calls complete in one turn"). `execute.before` reserves, per call id, the free assigned worker the prompt is for (`v2/launch-match.ts`): a worker id in the prompt (`WORKER: <id>`), else the assignment whose objective, stopping condition or a scope path holds the prompt's `WORKER: <slice>` name (the line `workit fanout worktree create` prints; also `fanout brief <slice>`, and a race attempt's `<slice>+try<n>` as `<slice>`) as a whole word (`w5-a` never matches `w5-ab`), else the assignment whose objective or scope paths the prompt carries (the same brief assigned twice: the newer one), else the one its role (`ROLE:` line or agent type) picks; a launch that fits several equally is refused before anything is recorded, naming each worker's exact `WORKER: <id>` line to add (and the prompt's own `WORKER:` name when it matched none), and a prompt naming a worker another call is launching is refused. The child binds by its call's result, or at `session.created` by its title (OpenCode 2.2.5 titles the child with the call's `description`; a duplicate description among open launches gets ` [<worker id>]` appended) | L: no launch gate |
 | Verifier/reviewer own session | N `SubagentStart` (`workit:verifier`, `workit:reviewer`) | N: child shell gets `WORKIT_SESSION_ID=<lead>:<child>` (`shell.hook("create.before")`), and a child without a worker records evidence and findings under it; native parent binding; X: `agent.transform` definitions | N `SubagentStart` (`workit-verifier`, `workit-reviewer` agent types); P: shipped read-only (`sandbox_mode`) agents the MCP launcher copies into `$CODEX_HOME/agents/` (L: codex-cli 0.160.1 plugins cannot register agents) |
 | Real session for verdicts (`forged_session` refusal) | P: subagent `<lead>:<agent id>` accepted only when SubagentStart issued it, with the token it handed that subagent (each id issued once; binding sticky per lead); L: the token sits in the subagent transcript on disk; L: anyone who can run the hook bundle can mint a new id and token; L: the lead's own id is the declared `WORKIT_SESSION_ID` (no host-set id in the shell; `CLAUDE_CODE_SESSION_ID` unused), so an inline colon-less id such as `<lead>-v<n>` is still declared; L: the issued-id record is per-user state files a deliberate write can forge | N `OPENCODE_SESSION_ID` (set by the shell tool); children `<lead>:<child>`; `WORKIT_HOST=opencode` without it is refused; L: removing both reads as a plain terminal | P `CODEX_THREAD_ID` for the thread; a subagent's shell carries its own thread id (measured, codex-cli 0.171), so it acts as that session and nothing is issued; `<lead>:<agent id>` is refused (`forged_session`); `WORKIT_HOST=codex_*` without it is refused; L: the issued-id record is forgeable by a deliberate write |
 | Exact verdict line at judge start (#271 S2a, `verdictCommand`) | N `SubagentStart` for `workit:verifier`/`workit:reviewer` (L: Claude Code subagents share the lead's environment, so no per-agent env var or file can carry the token; it stays on the line, #427): `workit ledger verdict <verified\|failed\|blocked> --kind <live\|unit> --branch <b> --session <lead>:<agent id> --token=<t> --how "…"` (`--kind review` for a reviewer); an id SubagentStart already issued gets no command, only "spawn a fresh verifier"; `--branch` is the checkout's branch, or `<branch>` on a protected branch or detached HEAD (ruling mvij5l86); a sentence after it says to add `--cwd <candidate worktree>` when the shell is elsewhere (the verifier and reviewer agents and the brief's verifier SPAWN line carry it inline); implementers get none | N `<workit-verdict-line>` in the child's `session.hook("context")` system parts, for any child but an implementer worker (no Workit agent types name a judge, ruling mvij5le6); no `--session`/`--token`: the child shell already acts as `<lead>:<child>` | N `SubagentStart` for `workit-verifier`/`workit-reviewer`: the same line with no `--session` and no `--token` (the child's `CODEX_THREAD_ID` is its own id (measured, codex-cli 0.171); nothing is issued, #427), and the same `--cwd` sentence |
@@ -675,7 +675,7 @@ A host acts only on one plain `workit approve <id>…` call (`approvals/call.ts`
 a chain, substitution, leading `cd`, env prefix, redirect or `--cwd` is denied
 with the plain form (Claude Code; Codex and OpenCode deny or ask on
 the user-only call as before). `consumeApproval` accepts only a terminal grant
-(`host: terminal`, no `toolUseId` or `observer`) or a Claude Code grant
+(`host: terminal`, no `toolUseId` or `observer`) or a Claude Code or OpenCode grant
 whose `asked` row names the same host and hash. L (D18): the `asked` row is a
 hand-edit check, not proof; a forger who writes both files or calls the store
 library passes it, and real unforgeability needs another OS principal.
@@ -744,18 +744,42 @@ library passes it, and real unforgeability needs another OS principal.
   records `merge.unreported_ok` with `via: ask`. No ask is shown under
   `unreportedChecks: allow` (sealed). L: the
   grant's `asked` row (host `claude_code`) catches a hand edit, not a forger.
-- **OpenCode:** fallback-only, YouTrack writes included: the verb refuses with
-  one short terminal command (`workit approve`). The user-only call is asked as
-  before; the CLI records nothing in its shell. L: no hook can rewrite a call's
-  input with an ask, so there is no ask on the action itself. U: `permission.asked`/`permission.replied` are
-  in the installed types but unused by Workit, `question` has no reply event
-  there, and a `subagent` spawn may not pass `permission.evaluate`. A grant
-  naming `opencode` is refused. Release notes: terminal-only; `workit
-  release notes approve <v>` stays user-only and the verb refuses in the
-  agent shell with one terminal command. Merge override (#1038): no ask on
-  `workit pr merge --unreported-ok`; the verb refuses `not_approved` in the
-  agent shell, the user runs the call in their own terminal (`via:
-  terminal`) or sets `unreportedChecks=allow` there.
+- **OpenCode:** N, on the action itself, in the server plugin, so the TUI and
+  the desktop app alike (the desktop app loads the server plugin, not
+  `./tui`): Workit never sends the user to a terminal where OpenCode's own
+  prompt can ask. `tool.execute.before` (it runs before OpenCode evaluates
+  the shell call's permission, as the heavy rewrite already relies on) sees
+  a plain `workit youtrack …` write, `workit sessions time … --log`, `workit
+  release notes approve <v>` or `workit pr merge … --unreported-ok`
+  (`inlineAskFor`), records the inline ask (host `opencode`, the calling
+  session, the call id) and keeps the ticket in the plugin process
+  (`v2/approvals.ts`); `permission.evaluate` on that very shell call sets
+  `effect: "ask"` with the full text as `message`, whatever the user's rules
+  say, so "always" never skips it; only a call the user let run creates its
+  shell, and `shell.create.before` puts the ticket variable
+  (`INLINE_TICKET_ENV`) in that one shell's env, never in the command, which
+  the ticket deny reads; the verb consumes it once from the same
+  `OPENCODE_SESSION_ID`. A reject creates no shell, so the ticket dies with
+  the tool call (`execute.after`). A plain `workit approve <id>…` writes the
+  `asked` row (host `opencode`) in `execute.before`, asks with the rendered
+  requests, and `execute.after` of a call that completed (and sent no
+  non-zero exit) writes one grant per id, as Claude Code's `PostToolUse`
+  does. Ledger void (#1130, OpenCode only): a plain `workit [--cwd <dir>]
+  ledger void <id> --reason <why>` (`approvals/void-ask.ts`) is asked the
+  same way, its ticket (kind `verdict-void`) bound to the id, the reason and
+  the checkout's git common dir; the verb uses only a ticket an OpenCode ask
+  recorded, records `approval.consumed` and voids that one verdict; an
+  OpenCode shell without one refuses `void_refused` naming the plain call,
+  not a terminal. L: no hook observes the reply itself, so, as on Claude
+  Code, a grant or a used ticket proves the call ran after an ask, not who
+  answered. U: that the prompt renders `message` (inferred from the
+  `message` field of @opencode/schema 2.3.2's permission `Request`; not
+  driven in the app). L: a V2 build with no shell domain asks nothing (no
+  hook could pass the ticket) and the verb refuses with the terminal line; a
+  command run concurrently from two sessions passes no ticket (the shell
+  correlation gives no session). U: a `subagent` spawn may not pass
+  `permission.evaluate`. A `--package` release-notes call is not asked on
+  (as on Claude Code).
 - **Codex:** fallback-only. The rules file prompts on `workit approve` and the
   `PreToolUse` hook denies it as a user-only call. L: the hook can deny but not
   ask; prompts come only from prefix rules. U: the `permission_mode` values

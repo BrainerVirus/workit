@@ -35,6 +35,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - An older Workit keeps reading and writing a SQLite store (`workit.db`, `threads.db`, `index.db`, a clone's `store.db`) that a newer one changed only by adding tables, columns or indexes, instead of refusing it as written by a newer Workit and silently dropping run and hook-denial telemetry. Each store now records `compat_version`, the lowest schema version that can still write it, and a build refuses only a file whose `compat_version` is above what it knows; `workit.db`'s v2 (`last_failures`) is additive, so its `compat_version` is 1. This protects releases from this one on: 2.44 and older still refuse any newer file (#1057).
+- On OpenCode a native subagent launch whose prompt carries the `WORKER: <slice>` line `workit fanout worktree create` prints binds the assigned worker whose objective, stopping condition or scope names that slice, instead of being refused as ambiguous; a refused launch now names the exact `WORKER: <id>` line to add for each candidate.
+- On OpenCode (TUI and desktop app) Workit approvals use OpenCode's own permission prompt instead of sending you to `workit approve` in a terminal: a YouTrack write, `workit sessions time … --log`, `workit release notes approve <v>` and `workit pr merge --unreported-ok` show their full text in the prompt on the agent's call, and your Allow runs that one call (once, two minutes, same records as Claude Code's prompt); Reject runs nothing. An agent's `workit approve <id>` is asked the same way and records your answer.
+- On OpenCode `workit ledger void <id> --reason "<why>"` is asked in OpenCode's permission prompt, showing the verdict, checkout and reason; your Allow voids that one verdict, Reject voids nothing, and a shell no prompt asked still refuses. Claude Code and Codex keep the terminal-only rule (#1130).
 
 ## [2.45.0] - 2026-12-08
 

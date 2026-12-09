@@ -702,7 +702,10 @@ another repo's PR, or on the wrong branch) is voided by the user, never an
 agent: `workit ledger void <id|#n> --reason "<why>"` from their own terminal.
 It is a user-only call, like `grant set` and `release notes approve`: the CLI
 refuses a non-interactive shell or one with an agent marker set
-(`void_refused`), Claude Code asks, and Codex denies it. The gates
+(`void_refused`), Claude Code asks, and Codex denies it. On OpenCode the
+agent runs it as its own plain call and OpenCode's permission prompt asks you
+(TUI and desktop app); your Allow voids that one verdict
+([approvals](approvals.md#voiding-a-verdict-on-opencode)). The gates
 stop counting the voided verdict; `ledger list` still shows it, as
 `(voided: <reason>)`. A `pr merge --unverified` or `stack land --unverified`
 refused over a failed verdict names this command with the verdict's id, and so

@@ -3,6 +3,10 @@
 Some Workit actions need your yes even when an agent runs them. A yes typed in
 the chat never counts: your host's prompt or your own terminal records it.
 
+Workit never makes you run a CLI command by hand where your host offers a
+native prompt, desktop apps included: the host asks you on the agent's own
+call. Only hosts with no prompt Workit can use fall back to a terminal.
+
 ## One click on the action itself
 
 A YouTrack write (`workit youtrack note`, `time`, `meeting`, `update`,
@@ -13,6 +17,10 @@ A YouTrack write (`workit youtrack note`, `time`, `meeting`, `update`,
   permission prompt on the `workit youtrack …` call shows the whole text it
   will post (a long one ends with "N more lines"). Yes posts it in that call,
   once. There is no id and nothing to type.
+- **OpenCode** (TUI and desktop app): OpenCode's own permission prompt on the
+  `workit youtrack …` call shows the whole text, whatever your permission
+  rules say ("always" does not skip it). Allow runs that one call and posts
+  it; Reject runs nothing.
 
 Your yes covers that one call with exactly that text and those files. It is
 used once and lasts two minutes. In `bypassPermissions`, `dontAsk`,
@@ -62,8 +70,8 @@ prompt only appears when the command's own text names the directory: a
 whitespace or control characters is denied, and Workit names the plain form
 with `<dir>` for the agent to spell out as a full path.
 
-If `workit release notes approve` still refuses in a Claude Code agent
-shell (`approval_refused`: no host prompt asked you), its unblock names the
+If `workit release notes approve` still refuses in a Claude Code or OpenCode
+agent shell (`approval_refused`: no host prompt asked you), its unblock names the
 plain retry first: the same call as its own command,
 `workit release notes approve --cwd <repo> <v>`, so the host asks you with
 the draft. When the checkout has no draft for that version yet, it says to
@@ -72,10 +80,22 @@ does it fall back to asking you to run the call in a terminal outside the
 agent. A `--package` call, a mode where nobody sees a prompt, and the other
 hosts go straight to the terminal.
 
+## Voiding a verdict on OpenCode
+
+`workit ledger void <id> --reason "<why>"` is your act, never an agent's. On
+OpenCode (TUI and desktop app) the agent may run it as its own plain call:
+OpenCode's permission prompt shows the verdict id, the checkout and the
+reason, and your Allow voids that one verdict in that call (it is used once
+and lasts two minutes); Reject voids nothing. A changed reason or another
+checkout needs a new yes (`approval_not_bound`). An OpenCode shell no prompt
+asked still refuses (`void_refused`) and names the plain call to run instead.
+Claude Code and Codex keep the terminal-only rule: you run the void in your
+own terminal.
+
 ## Hosts with no prompt on the action
 
-On OpenCode and Codex, the call records one
-request for that text and refuses:
+On Codex, and an OpenCode build without the shell plugin hook, the call
+records one request for that text and refuses:
 
 ```text
 approval_needed: nothing was posted. approve: ask the user to run `workit approve` in a terminal (it shows the full text and asks y/N), then run this call again
@@ -97,9 +117,10 @@ records nothing.
 ## Other approvals
 
 A Workit verb that decides inside its run writes a request and refuses the
-same way. On Claude Code the agent may run `workit approve <id>`
-itself: the host asks you on that call and records your answer (also in auto
-mode). Grant raises, lowering `releaseNotes` from `review`
+same way. On Claude Code and OpenCode the agent may run `workit approve
+<id>` itself: the host asks you on that call and records your answer (on
+Claude Code also in auto mode; on OpenCode in its permission prompt, TUI and
+desktop app). Grant raises, lowering `releaseNotes` from `review`
 ([the release-notes gate](grants.md#the-release-notes-gate)) and the
 workspace seal stay a terminal step.
 
