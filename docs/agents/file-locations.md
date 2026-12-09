@@ -56,7 +56,7 @@ imported once on the CLI's first open and deleted
 | `stale-plugin/` | Claude Code hooks | file | `workit gc`: 7 days |
 | `hook-runs/`, `cursor-hook-last-run` | written by hooks, read by `workit doctor` | file | none needed: one per host and event |
 | `last-failure/` | CLI only (`workit feedback`) | `workit.db` `last_failures` | rows older than a day go on each write |
-| `drafts-shown/` | CLI only (`youtrack`, `release` drafts) | file, until it moves to `workit.db` | `workit gc`: 30 days |
+| `drafts-shown/` | CLI only (`youtrack`, `release` drafts) | file: each holds a draft's full text, and `workit.db` takes a new free-text column only through a privacy-reviewed `TEXT_COLUMNS` entry (`scripts/repo-rules/plugin.mts`) | `workit gc`: 30 days |
 | `clean-checks/`, `config-cleanup/` | nothing (an older Workit) | file | left alone: `config-cleanup/` holds config backups |
 
 ### The account home (grants)
