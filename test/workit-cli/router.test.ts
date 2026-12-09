@@ -316,6 +316,7 @@ const JSON_ERROR_PATHS: Record<string, string[][]> = {
   ps: [["--bogus"], ["extra"]],
   sessions: [[], ["bogus"], ["list", "--bogus"]],
   stats: [["--bogus"], ["--since", "yesterdayish"]],
+  dashboard: [["--bogus"], ["--port", "x"]],
   stop: [[], ["pnosuchproc0"], ["--within"]],
   pr: [["status"]],
   issue: [["view"], ["close", "1"]],
