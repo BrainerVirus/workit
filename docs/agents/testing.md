@@ -18,6 +18,12 @@ it: they replace bundles the host has loaded. Run lint, format, typecheck and
 tests directly, work in a separate worktree, or build into an external target
 directory (`bun packages/<pkg>/scripts/build.ts <target-dir>`).
 
+A CLI built from a branch or `main` (`node <wt>/packages/workit-cli/dist/index.js`)
+runs only against a throwaway state dir (`WORKIT_STATE_DIR`, or a temp `HOME`):
+it may migrate the user's per-user stores (`threads.db`, `workit.db`,
+`index.db`) to a schema the released CLI refuses, and only the user can undo
+that, since agents may not write those files. Copy in the data the test needs.
+
 ## Real-host tests
 
 Day to day, every host runs the released npm packages, unpinned, so
