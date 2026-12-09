@@ -17,7 +17,10 @@ export type SessionsArgs = {
   words: string[];
   /** How many sessions to print; 0 prints all. */
   limit: number;
+  /** list, show, search: the filters; continue-in: `filter.host` is the target host. */
   filter: Omit<SessionFilter, "query">;
+  /** resume, continue-in: print the command instead of running it. */
+  print: boolean;
 };
 
 export type Indexed = { sessions: SessionSummary[]; sync: HostSync[]; warnings: string[] };
