@@ -73,7 +73,7 @@ const read = (state: string, sql: string) => {
   }
 };
 
-test("Given a fresh state dir, When a run is recorded, Then workit.db holds it as integers and the schema has no TEXT column outside meta", () => {
+test("Given a fresh state dir, When a run is recorded, Then workit.db holds it as integers and the schema has no TEXT column outside meta and the CLI state table", () => {
   const state = tempDir("wk-events-");
   expect(recordRun(event(state), { WORKIT_STATE_DIR: state })).toBe(true);
   expect(
@@ -100,7 +100,8 @@ test("Given a fresh state dir, When a run is recorded, Then workit.db holds it a
       .filter((column) => !["INTEGER", "REAL"].includes(String(column.type)))
       .map((column) => `${table}.${column.name}`),
   );
-  expect(text).toEqual(["meta.key", "meta.value"]);
+  // CLI state (docs/specs/events-db.md#cli-state): a session's failing verb and exit text.
+  expect(text).toEqual(["meta.key", "meta.value", "last_failures.verb", "last_failures.text"]);
 });
 
 test("Given unknown tokens, When they map to ids, Then each is the list's other id and never text", () => {

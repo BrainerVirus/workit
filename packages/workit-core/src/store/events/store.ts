@@ -1,7 +1,8 @@
 // Workit's own events (docs/specs/events-db.md): `<state>/workit.db`, opened
 // under the threads store's rules (0600, WAL, sliced busy waits, forward-only
-// migrations, a newer schema refused before any write). Numbers and keyed
-// hashes only: every column is INTEGER or REAL except meta(key, value).
+// migrations, a newer schema refused before any write). Events are numbers and
+// keyed hashes only: every column is INTEGER or REAL except meta(key, value)
+// and the CLI state table last_failures, whose text only the CLI reads.
 //
 // No hook loads this module (docs/specs/threads.md#hooks): hooks append to
 // the denial spool (hooks/deny-spool.ts) and the CLI moves it in here.
@@ -52,6 +53,14 @@ const MIGRATIONS: readonly string[] = [
    ) STRICT;
    CREATE INDEX runs_at ON runs (at);
    CREATE INDEX hook_denials_at ON hook_denials (at);`,
+  // v2: CLI state (docs/specs/events-db.md#cli-state); session is a keyed hash.
+  `CREATE TABLE last_failures (
+     session INTEGER PRIMARY KEY,
+     at INTEGER NOT NULL,
+     verb TEXT NOT NULL,
+     exit INTEGER NOT NULL,
+     text TEXT NOT NULL
+   ) STRICT;`,
 ];
 
 /** `<state>/workit.db` for `env`. */
