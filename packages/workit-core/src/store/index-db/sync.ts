@@ -27,6 +27,8 @@ const READERS: readonly [HostName, Reader][] = [
   ["codex", syncCodex],
   ["opencode", syncOpencode],
 ];
+/** The hosts syncIndex has a reader for: the sources a person can turn off. */
+export const INDEXED_HOSTS: readonly HostName[] = READERS.map(([host]) => host);
 
 /**
  * What the readers count and how. Bump it whenever a reader counts something
