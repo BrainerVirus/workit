@@ -7,6 +7,7 @@
 // No hook loads this module: the write gate guards the file like the ledger.
 import path from "node:path";
 import { type Migration, openSqliteStore, type ThreadsStore } from "../threads/store";
+import { setStoreDbOpener } from "./tasks";
 
 const STORE_DB = "store.db";
 
@@ -15,6 +16,10 @@ const STORE_DB = "store.db";
  * v1: `blob` holds content-addressed blobs (check logs): the raw sha256 as
  * `digest`, the zstd-compressed bytes, the raw size and when it was last
  * stored (epoch ms).
+ * v2: tasks (#1057), mirrored from `tasks/<id>/events.jsonl` (clone-db/tasks.ts):
+ * `task` holds each imported task's reduced state after its last stored
+ * event and where that event starts in the file; `task_event` holds each
+ * event once, zstd-compressed JSON keyed by (task, seq).
  */
 const MIGRATIONS: readonly Migration[] = [
   {
@@ -28,6 +33,25 @@ const MIGRATIONS: readonly Migration[] = [
    ) STRICT;
    CREATE INDEX blob_created ON blob (created_at);`,
   },
+  {
+    // v2: the CLI's copy of tasks (docs/specs/store-db.md#tasks). Additive: new
+    // tables only, so a build that knows v1 keeps reading and writing blobs.
+    change: "additive",
+    sql: `CREATE TABLE task (
+     id BLOB PRIMARY KEY,
+     seq INTEGER NOT NULL,
+     last_id BLOB NOT NULL,
+     log_start INTEGER NOT NULL,
+     snapshot_seq INTEGER NOT NULL,
+     state BLOB NOT NULL
+   ) STRICT;
+   CREATE TABLE task_event (
+     task BLOB NOT NULL,
+     seq INTEGER NOT NULL,
+     body BLOB NOT NULL,
+     PRIMARY KEY (task, seq)
+   ) STRICT, WITHOUT ROWID;`,
+  },
 ];
 
 /** `<storeRoot>/store.db`. */
@@ -40,3 +64,6 @@ export const openStoreDb = (storeRoot: string): ThreadsStore => {
   store.db.exec("PRAGMA synchronous = NORMAL");
   return store;
 };
+
+// TaskStore opens store.db through this, never by import (clone-db/tasks.ts).
+setStoreDbOpener(openStoreDb);

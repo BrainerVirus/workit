@@ -10,6 +10,7 @@
 //   tasks/<id>/events.jsonl          the task's append-only event log
 //   tasks/<id>/snapshot.json         rebuildable cache of the reduced state
 //   tasks/<id>/lock                  task lock: one append at a time
+//   store.db (task, task_event)      the CLI's copy of each task it touched
 //   task-index.json                  rebuildable listing cache for hooks
 //   blobs/candidates/<sha256>.json   stored candidates, written once by content
 //   legacy/<slug>/v2/                backup of a migrated 2.x `.workit` store
@@ -33,6 +34,12 @@
 //
 // TaskStore extends TaskReader (task-read.ts), which holds the reads, the
 // layout, record parsing and locks; this file holds the write side.
+//
+// In the CLI (option storeDb) a task is also kept in store.db
+// (store/clone-db/tasks.ts): imported from its files on first touch, then
+// read from its stored state plus any events its log gained since, and each
+// event this store appends is stored once. The files stay complete: hooks and
+// in-process hosts never load SQLite, and an older Workit reads them.
 
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
@@ -82,6 +89,14 @@ import {
 } from "../store/reduce";
 import { migrationReporterInstalled, reportMigration } from "../store/notes";
 import {
+  dropTask,
+  readTaskRow,
+  saveTask,
+  withStoreDb,
+  type TaskRow,
+} from "../store/clone-db/tasks";
+import type { ThreadsStore } from "../store/threads/store";
+import {
   STORE_FORMAT,
   STORE_MIN_RUNTIME,
   TOMBSTONE,
@@ -94,6 +109,7 @@ import {
   validId,
   type Loaded,
   type Snapshot,
+  type TaskIndexEntry,
   type TaskReaderOptions,
 } from "./task-read";
 
@@ -135,6 +151,10 @@ export type TaskStoreOptions = TaskReaderOptions & {
   /** Migrate a pending 2.x store on reads too (default: only when a host
    * installed a migration reporter, i.e. the CLI; writes always migrate). */
   migrateOnRead?: boolean;
+  /** Keep tasks in store.db too (default: only when a host installed a
+   * migration reporter, i.e. the CLI; hooks and in-process hosts never load
+   * SQLite). Needs store/clone-db/schema.ts loaded in the process. */
+  storeDb?: boolean;
 };
 
 export type MutationContext = { now: Utc; revision: Revision };
@@ -295,6 +315,7 @@ const envActor = (): EventActor => {
 export class TaskStore extends TaskReader {
   private readonly actor: EventActor;
   private readonly migrateOnRead: boolean | undefined;
+  private readonly storeDb: boolean | undefined;
   /** Task logs past AUTO_COMPACT_BYTES, folded after the writing lock is released. */
   private readonly compactDue = new Set<Id>();
 
@@ -302,6 +323,7 @@ export class TaskStore extends TaskReader {
     super(root, options);
     this.actor = options.actor ?? envActor();
     this.migrateOnRead = options.migrateOnRead;
+    this.storeDb = options.storeDb;
   }
 
   // -------------------------------------------------------------------------
@@ -762,6 +784,115 @@ export class TaskStore extends TaskReader {
   // -------------------------------------------------------------------------
   // internals: the write side (reads, layout, parsing and locks: TaskReader)
 
+  // store.db: every failure falls back to the files, which stay complete.
+
+  /** Runs `body` with store.db held open for it (null: files only); the outermost call closes it. */
+  private withTaskDb<T>(body: (db: ThreadsStore | null) => T): T {
+    if (!(this.storeDb ?? migrationReporterInstalled()) || !this.location().ok) return body(null);
+    return withStoreDb(this.paths().dir, body);
+  }
+
+  // Bulk reads load many tasks: one connection for the whole call.
+  override listStoreIndex(): Result<TaskIndexEntry[]> {
+    return this.withTaskDb(() => super.listStoreIndex());
+  }
+  override listTasks(): Result<TaskRecord[]> {
+    return this.withTaskDb(() => super.listTasks());
+  }
+  override taskForWorker(workerId: unknown): Result<Id | null> {
+    return this.withTaskDb(() => super.taskForWorker(workerId));
+  }
+
+  /** A task's state from store.db plus the events its log gained since; null: read the files. */
+  private loadStored(db: ThreadsStore, taskId: Id): Result<Loaded | null> | null {
+    const row = readTaskRow(db, taskId);
+    if (!row) return null;
+    // The log must still hold the last stored event where it was (gc rewrites it).
+    const tail = readLog(this.eventsPath(taskId), row.logStart, row.seq);
+    if (!tail || tail.events[0]?.id !== row.lastId) return null;
+    const gained = tail.events.slice(1);
+    let state = row.state as ReducedTask;
+    const blobs = this.blobStore();
+    for (const event of gained) state = reduce(state, event, blobs)!;
+    const parsed = this.parseTask(state.record, taskId);
+    if (!parsed.ok) return parsed;
+    const last = tail.events.at(-1)!;
+    if (gained.length > 0)
+      this.storeEvents(taskId, row.seq, gained, {
+        ...state,
+        seq: last.seq,
+        lastId: last.id,
+        logStart: tail.lastStart,
+        snapshotSeq: row.snapshotSeq,
+      });
+    return success(null, null, {
+      record: parsed.data,
+      key: state.key,
+      legacy: state.legacy,
+      seq: last.seq,
+      lastId: last.id,
+      lastStart: tail.lastStart,
+      end: tail.end,
+      size: tail.size,
+      snapshotSeq: row.snapshotSeq,
+    });
+  }
+
+  /** Imports a task read from its files: every event of its log, in order. */
+  private importStored(db: ThreadsStore, taskId: Id, loaded: Loaded) {
+    const log = readLog(this.eventsPath(taskId), 0, null);
+    // A writer appended since the read: the next touch imports it.
+    if (log?.events.at(-1)?.id !== loaded.lastId) return;
+    saveTask(db, taskId, "replace", log.events, {
+      seq: loaded.seq,
+      lastId: loaded.lastId,
+      logStart: loaded.lastStart,
+      snapshotSeq: loaded.snapshotSeq,
+      state: { record: loaded.record, key: loaded.key, legacy: loaded.legacy },
+    });
+  }
+
+  protected override load(taskId: Id): Result<Loaded | null> {
+    return this.withTaskDb((db) => {
+      if (!db) return super.load(taskId);
+      try {
+        const stored = this.loadStored(db, taskId);
+        if (stored) return stored;
+      } catch {}
+      const loaded = super.load(taskId);
+      if (loaded.ok && loaded.data)
+        try {
+          this.importStored(db, taskId, loaded.data);
+        } catch {}
+      return loaded;
+    });
+  }
+
+  /** Stores `events`, appended after `after` (null: the opening event); a lagging copy catches up on its next read. */
+  private storeEvents(
+    taskId: Id,
+    after: number | null,
+    events: StoreEvent[],
+    state: Omit<TaskRow, "state"> & ReducedTask,
+  ) {
+    const { record, key, legacy, ...row } = state;
+    this.withTaskDb((db) => {
+      if (!db) return;
+      try {
+        saveTask(db, taskId, after, events, { ...row, state: { record, key, legacy } });
+      } catch {}
+    });
+  }
+
+  private forgetStored(taskId: Id) {
+    this.withTaskDb((db) => {
+      if (!db) return;
+      try {
+        dropTask(db, taskId);
+      } catch {}
+    });
+  }
+
   private taskLockPath(taskId: Id) {
     return path.join(this.paths().tasks, taskId, "lock");
   }
@@ -899,12 +1030,20 @@ export class TaskStore extends TaskReader {
         lastStart: start,
         end,
       };
-      if (
+      const snapshot =
         event.seq - loaded.snapshotSeq >= SNAPSHOT_EVERY ||
         next.status !== loaded.record.status ||
-        loaded.snapshotSeq === 0
-      )
-        this.writeSnapshot(taskId, state);
+        loaded.snapshotSeq === 0;
+      if (snapshot) this.writeSnapshot(taskId, state);
+      this.storeEvents(taskId, loaded.seq, [event], {
+        record: next,
+        key,
+        legacy: state.legacy,
+        seq: event.seq,
+        lastId: event.id,
+        logStart: start,
+        snapshotSeq: snapshot ? event.seq : loaded.snapshotSeq,
+      });
       // Bounded without a gc run: a log past the watermark is folded once
       // this write releases its lock (see compactDue).
       if (end > AUTO_COMPACT_BYTES) this.compactDue.add(taskId);
@@ -938,6 +1077,15 @@ export class TaskStore extends TaskReader {
     if (existing && existing.events.length > 0)
       throw new Error(`task ${record.id} already has a log`);
     appendEvent(file, event, 0);
+    this.storeEvents(record.id, null, [event], {
+      record,
+      key: bound,
+      legacy,
+      seq: event.seq,
+      lastId: event.id,
+      logStart: 0,
+      snapshotSeq: 0,
+    });
     this.indexTask(record, bound, legacy !== null);
   }
 
@@ -988,10 +1136,11 @@ export class TaskStore extends TaskReader {
         const appended = fs.readFileSync(file).subarray(log.end, latest.end);
         const bytes = Buffer.concat([Buffer.from(prefix, "utf8"), appended]);
         replaceFile(file, bytes.toString("utf8"), true);
-        // Re-anchor the snapshot on the rewritten log.
+        // Re-anchor the snapshot on the rewritten log; store.db imports it again.
         try {
           fs.rmSync(this.snapshotPath(taskId), { force: true });
         } catch {}
+        this.forgetStored(taskId);
         const reloaded = this.load(taskId);
         if (reloaded.ok && reloaded.data) this.writeSnapshot(taskId, reloaded.data);
         return success(null, null, { folded: cut, bytes: bytes.length });

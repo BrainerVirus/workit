@@ -1,6 +1,6 @@
 # Store: the per-clone store.db
 
-Status: roadmap step 10 (#1057, tracker #1046), first slice: blobs.
+Status: roadmap step 10 (#1057, tracker #1046): blobs (v1), tasks (v2, additive: compat_version stays 1).
 
 The per-clone store (`<git-common-dir>/workit`) keeps evidence beside the
 repository, shared by every worktree of the clone. Today it is many small
@@ -41,7 +41,48 @@ All tables are `STRICT`; no TEXT column outside `meta`
   (`node:zlib`, in Bun and Node 24), its raw size, and when it was last
   stored (epoch ms; storing it again moves the time).
 
-## Writes and reads
+## Schema (v2): tasks
+
+- `task (id BLOB PRIMARY KEY, seq, last_id BLOB, log_start, snapshot_seq, state BLOB)`:
+  per imported task, the seq and id of its last stored event, the byte
+  offset where that event starts in `events.jsonl`, the seq its
+  `snapshot.json` was last written at, and its reduced state after that
+  event (zstd JSON, the shape `snapshot.json` holds). The id is the task
+  id's UTF-8 bytes.
+- `task_event (task BLOB, seq INTEGER, body BLOB, PRIMARY KEY (task, seq))`,
+  `WITHOUT ROWID`: each event once, zstd JSON of its `events.jsonl` line.
+
+## Tasks
+
+Code: `store/clone-db/tasks.ts`, wired in `core/task-store.ts`.
+
+- Who: only a `TaskStore` with the `storeDb` option, which defaults to on
+  when a migration reporter is installed (the CLI router) and off elsewhere.
+  `TaskReader` (every hook) and the in-process hosts (OpenCode, Pi) read and
+  write files only. `TaskStore` opens `store.db` through an opener that
+  `clone-db/schema.ts` registers as it loads, never by import: a Cursor hook
+  loads `TaskStore`, and the hook bundling test keeps SQLite out of it. The
+  CLI router (`packages/workit-cli/src/main.ts`) loads `schema.ts` where it
+  installs the migration reporter; a process that has not loaded it keeps
+  tasks in files only.
+- Import on first touch: a read of a task with no `task` row reads its files
+  as before, then stores every event of its log, in order, and its state.
+- Reads: the stored state, then `events.jsonl` from `log_start`; the events
+  after the last stored one (appended by a files-only writer) are reduced and
+  stored. When the log no longer holds the last stored event there (`workit
+  gc` compacted it, or it was rewritten), the task is read from its files and
+  imported again. `gc` compaction also drops the stored copy at once.
+- Writes: an event is appended to `events.jsonl` first, as before, then
+  stored under the row it extends (`seq` must match); otherwise nothing is
+  stored and the next read catches up.
+- The files stay complete for every task, imported or not: hooks, the
+  in-process hosts and an older Workit read them, and `task-index.json` is
+  kept as before. A `store.db` that fails to open or write never fails a task
+  operation; that process reads files only.
+- TaskStore opens store.db for a call and closes it as the call ends; no
+  connection outlives a call.
+
+## Check logs: writes and reads
 
 - `workit check` stores each redacted log in `store.db` and, as before, as
   `blobs/logs/<hex>.log`: the summary line prints that file's path, and
