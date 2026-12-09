@@ -29,6 +29,7 @@ import {
   resolveAutonomy,
   type AutonomySource,
   type DefaultEndpoint,
+  type GrantDecision,
   type VerificationMode,
 } from "../autonomy";
 import { branchKindOf, flowRoute, gitFlowOf, isProtectedTarget } from "../core/branch";
@@ -419,6 +420,13 @@ export type MergeInput = {
    */
   unreportedOk?: { reason: string; consent: () => UnreportedConsent };
   /**
+   * The user's yes for this one merge when the workspace does not grant merge
+   * (#1149: OpenCode's own prompt, approvals/merge-grant-ask.ts), asked only
+   * when the grant is what stops it; null keeps the grant's own refusal. The
+   * yes never stands in for `merge: true`: `--unverified` stays refused.
+   */
+  grantConsent?: (workspace: string | null) => MergeGrantConsent | null;
+  /**
    * Squash commit subject and body (`--subject`, `--body`); unset parts use the
    * defaults. Squash only: any other method with either is refused.
    */
@@ -435,6 +443,16 @@ export type MergeInput = {
    */
   again?: string;
 };
+
+/** The user's yes to one merge the workspace does not grant, from the host's prompt. */
+export type MergeGrantConsent =
+  | { ok: true }
+  | { ok: false; reason: "grant_required" | "approval_not_bound"; error: string; unblock: string };
+
+/** A merge grant: the workspace's, or the user's yes from the host's prompt for this one call. */
+type MergeGrant =
+  | GrantDecision
+  | { allowed: true; source: "ask"; allowUnverified: false; workspace: string | null };
 
 /** The user's yes to `--unreported-ok`: the host's prompt (`ask`) or the user's own terminal. */
 export type UnreportedConsent =
@@ -498,7 +516,8 @@ export type MergeOutcome = {
     fixes?: string[];
     unneeded?: { reason: string };
   };
-  grant: { source: AutonomySource };
+  /** `ask`: the user's yes from the host's prompt for this one merge (#1149). */
+  grant: { source: AutonomySource | "ask" };
   /** `skipped`: the implicit default found a reason to keep the branch; the merge is unaffected. */
   deletedBranch: boolean | { error: string } | { skipped: string };
   recorded: { id: string } | { error: string };
@@ -981,8 +1000,14 @@ export async function mergePullRequest(
       `--subject and --body set a squash commit message; a ${input.method} merge takes the forge's own message`,
       "merge with --method squash, or drop --subject/--body",
     );
-  const grant = requireGrant(cwd, "merge", { target: baseTarget(resolved) });
-  if (!grant.allowed) return refuse(grant.error, grant.unblock, { reason: "grant_required" });
+  let grant: MergeGrant = requireGrant(cwd, "merge", { target: baseTarget(resolved) });
+  if (!grant.allowed) {
+    const consent =
+      grant.reason === "grant_required" ? (input.grantConsent?.(grant.workspace) ?? null) : null;
+    if (!consent) return refuse(grant.error, grant.unblock, { reason: "grant_required" });
+    if (!consent.ok) return refuse(consent.error, consent.unblock, { reason: consent.reason });
+    grant = { allowed: true, source: "ask", allowUnverified: false, workspace: grant.workspace };
+  }
   const bypass = input.unverified ?? null;
   if (bypass && !bypass.reason.trim())
     return failure("invalid_input", "--unverified needs --reason <why the user asked for it>");

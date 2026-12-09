@@ -43,9 +43,14 @@ import {
   mergePullRequest,
   nextHint,
   type CreateOutcome,
+  type MergeGrantConsent,
   type MergeInput,
   type UnreportedConsent,
 } from "@workit-dev/core/src/forge/pr-ops";
+import {
+  MERGE_GRANT_ASK_HOST,
+  mergeGrantAsk,
+} from "@workit-dev/core/src/approvals/merge-grant-ask";
 import { mergeGateForge, prStatusReport } from "@workit-dev/core/src/forge/report";
 import { inlineAskSession } from "@workit-dev/core/src/approvals/ask-session";
 import { unreportedMergeAsk } from "@workit-dev/core/src/approvals/inline";
@@ -1517,6 +1522,83 @@ function unreportedConsent(io: Io, argv: readonly string[]): UnreportedConsent {
   };
 }
 
+/**
+ * The user's yes, from OpenCode's own prompt on this very call (#1149), to
+ * one merge the workspace does not grant: its ticket, minted only by the
+ * OpenCode plugin, bound to this call, checkout and branch, used once. On
+ * OpenCode without a ticket, the refusal names the plain call OpenCode asks
+ * on; every other host keeps the grant's own refusal (null).
+ */
+function mergeGrantConsent(
+  io: Io,
+  argv: readonly string[],
+  workspace: string | null,
+): MergeGrantConsent | null {
+  const call = `workit pr merge ${argv
+    .filter((arg) => arg !== "--json")
+    .map(shellQuote)
+    .join(" ")}`.trimEnd();
+  const ticket = io.env[INLINE_TICKET_ENV];
+  const openCode = agentMarker(io.env) === "OPENCODE" && Boolean(io.env.OPENCODE_SESSION_ID);
+  const granted = `merge is not granted for ${workspace ? `workspace "${workspace}"` : "this checkout"}`;
+  if (argv.includes("--unreported-ok"))
+    return openCode
+      ? {
+          ok: false,
+          reason: "grant_required",
+          error: `grant_required: nothing was merged; ${granted}, and OpenCode asks to allow one merge only on a call without --unreported-ok`,
+          unblock: `drop --unreported-ok and run it as its own plain call so OpenCode asks the user to allow this one merge: ${call.replace(/ --unreported-ok\b/u, "")}`,
+        }
+      : null;
+  if (ticket) {
+    const ask = mergeGrantAsk(argv, io.cwd, workspace);
+    const used = ask
+      ? consumeInlineAsk({
+          ticket,
+          kind: ask.kind,
+          argvHash: ask.argvHash,
+          contentHash: ask.contentHash,
+          verb: "pr merge",
+          session: inlineAskSession(io.env),
+        })
+      : { ok: false as const, reason: "its git checkout cannot be read" };
+    if (used.ok && used.asked.host === MERGE_GRANT_ASK_HOST) {
+      try {
+        appendObserved(io.cwd, {
+          type: "approval.consumed",
+          actor: actorFromEnv(io.env),
+          kind: used.asked.kind,
+          verb: "pr merge",
+          via: "inline",
+          host: used.asked.host,
+          contentHash: used.asked.contentHash,
+          session: io.env.WORKIT_SESSION_ID || null,
+          askSession: used.asked.session,
+        });
+      } catch {
+        // The yes is used either way; the store keeps the consumed record.
+      }
+      return { ok: true };
+    }
+    const why = used.ok
+      ? `only OpenCode's prompt allows a merge the workspace does not grant, not ${used.asked.host}'s`
+      : used.reason;
+    return {
+      ok: false,
+      reason: "approval_not_bound",
+      error: `approval_not_bound: nothing was merged; ${granted} and the yes from the host's prompt does not cover this call: ${why}`,
+      unblock: `run it again as its own plain call (no cd, chain, pipe or env prefix around it) so OpenCode asks the user again: ${call}`,
+    };
+  }
+  if (!openCode) return null;
+  return {
+    ok: false,
+    reason: "grant_required",
+    error: `grant_required: nothing was merged; ${granted}, and OpenCode did not ask the user on this call`,
+    unblock: `run it as its own plain call (no cd, chain, pipe or env prefix around it; a --cwd goes before pr) so OpenCode asks the user to allow this one merge: ${call}`,
+  };
+}
+
 async function merge(argv: string[], io: Io): Promise<number> {
   const flags = parseFlags(argv, {
     pr: "value",
@@ -1647,6 +1729,7 @@ async function merge(argv: string[], io: Io): Promise<number> {
                 },
               }
             : {}),
+          grantConsent: (workspace) => mergeGrantConsent(io, argv, workspace),
           ...(subject !== undefined ? { subject } : {}),
           ...(body !== undefined ? { body } : {}),
           ...(squashHeader ? { squashHeader } : {}),

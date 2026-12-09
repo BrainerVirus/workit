@@ -4,7 +4,8 @@
 //     permission) sees a plain call asked on the action itself (`workit
 //     youtrack note|…`, `workit sessions time … --log`, `workit release notes
 //     approve <v>`, `workit pr merge … --unreported-ok`, and on OpenCode only
-//     `workit ledger void <id> --reason <why>`, #1130), records the ask in the
+//     `workit ledger void <id> --reason <why>`, #1130, and a `workit pr merge`
+//     the workspace does not grant, for that one merge, #1149), records the ask in the
 //     store and keeps its ticket in this process; for a plain `workit approve
 //     <id>…` it writes the `asked` row for that tool call;
 //   - `permission.evaluate` on that very shell call answers `ask` with the
@@ -29,6 +30,12 @@ import {
   renderApprovalRequest,
 } from "@workit-dev/core/src/approvals/store";
 import { ledgerVoidCallIn, verdictVoidAsk } from "@workit-dev/core/src/approvals/void-ask";
+import {
+  mergeCallIn,
+  mergeGrantAsk,
+  mergeNeedsGrant,
+} from "@workit-dev/core/src/approvals/merge-grant-ask";
+import { requireGrant } from "@workit-dev/core/src/autonomy";
 
 /** One shell call OpenCode is about to ask the user about. */
 type PendingAsk = {
@@ -80,12 +87,18 @@ export const prepareShellApproval = (
     const cwd = shell.workdir ? path.resolve(root, shell.workdir) : root;
     const inline = inlineCallIn(shell.command);
     const voided = inline ? null : ledgerVoidCallIn(shell.command);
-    if (inline?.plain || voided) {
+    const merged = inline || voided ? null : mergeCallIn(shell.command);
+    const mergeCwd = merged?.cwd ? path.resolve(cwd, merged.cwd) : cwd;
+    // A merge the workspace grants needs no ask: its own gates decide.
+    const ungranted = merged && mergeNeedsGrant(mergeCwd) ? merged : null;
+    if (inline?.plain || voided || ungranted) {
       const ask = voided
         ? verdictVoidAsk(voided.id, voided.reason, voided.cwd ? path.resolve(cwd, voided.cwd) : cwd)
-        : inline?.plain
-          ? inlineAskFor(inline.words, inlineCallCwd(inline, cwd))
-          : null;
+        : ungranted
+          ? mergeGrantAsk(ungranted.words, mergeCwd, requireGrant(mergeCwd, "merge").workspace)
+          : inline?.plain
+            ? inlineAskFor(inline.words, inlineCallCwd(inline, cwd))
+            : null;
       if (!ask) return;
       const { ticket } = recordInlineAsk({
         kind: ask.kind,
