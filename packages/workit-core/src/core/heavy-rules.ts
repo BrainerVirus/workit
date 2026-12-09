@@ -15,9 +15,7 @@
 //     `shell` and every agents.*.permissions, and the deprecated V1
 //     permission.bash / permission.shell and every agent.*.permission;
 //   - Codex: ~/.codex/rules/*.rules and <project>/.codex/rules/*.rules
-//     (`prefix_rule(pattern=[…], decision=…)`);
-//   - Cursor: ~/.cursor/cli-config.json and <project>/.cursor/cli.json,
-//     permissions.deny/allow `Shell(x)`.
+//     (`prefix_rule(pattern=[…], decision=…)`).
 // Hook-safe: node built-ins only.
 import fs from "node:fs";
 import os from "node:os";

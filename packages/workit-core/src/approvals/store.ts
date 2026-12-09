@@ -510,8 +510,8 @@ export const namesTicket = (text: string): boolean =>
 export const TICKET_DENY = "Only the host's prompt adds an approval ticket.";
 
 /**
- * A host prompt that showed one call's full text (Claude Code PreToolUse,
- * Pi's dialog). The ticket itself is never stored: only its sha256, so the
+ * A host prompt that showed one call's full text (Claude Code
+ * PreToolUse). The ticket itself is never stored: only its sha256, so the
  * row on disk cannot be replayed (D18: a reader of the host's own transcript
  * can, until the row is used, expires or a newer ask replaces it).
  */

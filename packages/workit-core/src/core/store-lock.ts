@@ -40,7 +40,7 @@ export const UNREADABLE_LOCK_TTL_MS = 30_000;
 export const RECLAIM_GUARD_TTL_MS = 30_000;
 /**
  * Total time a mutation waits for a live holder before returning `busy`. The
- * wait blocks the calling thread, so in-process hosts (OpenCode, MCP, Pi) keep
+ * wait blocks the calling thread, so in-process hosts (OpenCode, MCP) keep
  * the short default; the CLI raises it for its own process.
  */
 export const IN_PROCESS_LOCK_TIMEOUT_MS = 250;
