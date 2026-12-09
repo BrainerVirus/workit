@@ -15,7 +15,7 @@ A YouTrack write (`workit youtrack note`, `time`, `meeting`, `update`,
 
 - **Claude Code** (`default`, `acceptEdits`, `plan` and auto mode): the
   permission prompt on the `workit youtrack …` call shows the whole text it
-  will post (a long one ends with "N more lines"). Yes posts it in that call,
+  will post, every line of it. Yes posts it in that call,
   once. There is no id and nothing to type.
 - **OpenCode** (TUI and desktop app): OpenCode's own permission prompt on the
   `workit youtrack …` call shows the whole text, whatever your permission

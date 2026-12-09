@@ -252,16 +252,15 @@ export const pendingApprovalRequests = (
     })
     .toSorted((a, b) => a.created.localeCompare(b.created));
 
-/** Lines past this are summed up as "N more lines": the prompt stays readable. */
-export const SHOWN_LINES = 60;
-
-/** `text` indented, cut after SHOWN_LINES lines with how many more there are. */
-export const shownText = (text: string, indent = "    "): string[] => {
-  const lines = text.trimEnd().split(/\r?\n/u);
-  const more = lines.length - SHOWN_LINES;
-  if (more > 0) lines.splice(SHOWN_LINES, more, `… ${more} more lines`);
-  return lines.map((line) => indent + line);
-};
+/**
+ * `text` indented, every line of it: a prompt never cuts the text its yes
+ * covers, or an agent could put what matters past the cut (#1156).
+ */
+export const shownText = (text: string, indent = "    "): string[] =>
+  text
+    .trimEnd()
+    .split(/\r?\n/u)
+    .map((line) => indent + line);
 
 /** Each subject field; a text of several lines is shown in full, below its name. */
 const subjectLines = (subject: Record<string, unknown>): string[] =>
