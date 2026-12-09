@@ -94,6 +94,48 @@ export const guardRealState = (env: NodeJS.ProcessEnv = process.env): void => {
   });
 };
 
+const inside = (root: string, file: string): boolean => {
+  const rel = path.relative(root, file);
+  return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+};
+
+/**
+ * Throws unless every way a test can reach a state dir lands in this run's
+ * temp dirs: the run's env gives `stateDir`, and an empty env (which falls
+ * back to os.homedir()) or, off Windows, one that dropped WORKIT_STATE_DIR
+ * resolves under the run's `home` (#1132). Windows keeps the runner's
+ * %LOCALAPPDATA% (package caches live there), so a dropped variable still
+ * reaches it there. The state-isolation preload calls this once its env is
+ * set, so a regression fails every file, not a later audit.
+ */
+export const assertIsolatedState = (
+  stateDir: string,
+  home: string,
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): void => {
+  const underHome = (dir: string) => inside(home, dir);
+  const checks: [string, string, (dir: string) => boolean][] = [
+    ["the run's env", workitDir("state", env, platform), (dir) => dir === stateDir],
+    ["an empty env", workitDir("state", {}, platform), underHome],
+  ];
+  if (platform !== "win32")
+    checks.push([
+      "an env without WORKIT_STATE_DIR",
+      workitDir("state", { ...env, WORKIT_STATE_DIR: undefined }, platform),
+      underHome,
+    ]);
+  const failed = checks.filter(([, dir, ok]) => !ok(dir));
+  if (failed.length === 0) return;
+  throw new Error(
+    [
+      "Test state isolation is broken: a Workit state dir resolves outside this run's temp dirs:",
+      ...failed.map(([label, dir]) => `  ${label}: ${dir}`),
+      `Expected ${stateDir}, or a dir under the run's home ${home} (test/shared/state-isolation.ts).`,
+    ].join("\n"),
+  );
+};
+
 /**
  * The files under the account's home a test must never change: its grants
  * and seal, and the host settings setup and upgrade write (#859).

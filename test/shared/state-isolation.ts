@@ -5,10 +5,10 @@
 // WORKIT_STATE_DIR (or HOME/XDG_STATE_HOME after clearing it) themselves.
 import { afterAll, afterEach } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import os, { tmpdir } from "node:os";
 import path from "node:path";
 import { TEST_RUN_ENV, grantsHome } from "@/packages/workit-core/src/core/account-home";
-import { guardRealHome, guardRealState } from "./real-state-guard";
+import { assertIsolatedState, guardRealHome, guardRealState } from "./real-state-guard";
 import { TEST_RUN_REFUSALS } from "@/packages/workit-core/src/store/folder-store";
 
 // Fail the run if a test left a worktree in the real state dir (a child given
@@ -65,6 +65,30 @@ process.env.WORKIT_NO_YTRACK = "1";
 // the pressure gate's tests inject their own reading.
 process.env.WORKIT_NO_PRESSURE_GATE = "1";
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+// Workit falls back to $HOME, else os.homedir(), for a state dir when an env
+// has no WORKIT_STATE_DIR: a test that hands a hook an empty env
+// (`dispatchHook(adapter, payload, {})`) or spawns a child with one that drops
+// it wrote the developer's real ~/.local/state/workit (hook-runs counts a
+// doctor then read as live hosts, #1132). Give both fallbacks a run-scoped
+// home: children inherit HOME, and in-process callers read os.homedir(), which
+// bun caches at startup, so it is replaced too. Tests that need a home of their
+// own still set HOME (or spy os.homedir) themselves. Package caches stay where
+// they were, so installs in a child do not refetch everything.
+const realHome = os.homedir();
+// The account's own home, for tests that check nothing lands there: on Windows
+// os.userInfo() reads USERPROFILE, which is moved below.
+process.env.WORKIT_TEST_ACCOUNT_HOME = realHome;
+process.env.BUN_INSTALL_CACHE_DIR ??= process.env.BUN_INSTALL
+  ? path.join(process.env.BUN_INSTALL, "install", "cache")
+  : path.join(realHome, ".bun", "install", "cache");
+if (process.platform !== "win32") process.env.npm_config_cache ??= path.join(realHome, ".npm");
+const home = mkdtempSync(path.join(tmpdir(), "wk-test-home-"));
+process.env.HOME = home;
+if (process.platform === "win32") process.env.USERPROFILE = home;
+os.homedir = () => home;
+afterAll(() => rmSync(home, { recursive: true, force: true }));
+assertIsolatedState(dir, home);
 
 // A test (or a hook or CLI child it spawned) that resolved a folder store at
 // the temp dir itself, a parent of it, or a folder outside it holding a
