@@ -202,3 +202,108 @@ test("Given deslop result without --removed, Then it refuses with the usage", as
   expect(result.code).not.toBe(0);
   expect(result.stderr).toContain("--removed <n> is required");
 });
+
+const standingRepo = (): { root: string; env: Record<string, string> } => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "wk-deslop-standing-"));
+  dirs.push(root);
+  git(root, "init", "-q", "-b", "main");
+  write(root, {
+    "src/calc.ts": NARRATION,
+    "src/todo.ts": "// TODO: drop this\nexport const two = 2;\n",
+    "src/clean.ts": "export const three = 3;\n",
+    "src/notes.json": '{ "note": "not code" }\n',
+    "docs/readme.ts": "// say hello\nexport const hi = 1;\n",
+  });
+  git(root, "add", ".");
+  const env = {
+    ...process.env,
+    HOME: root,
+    WORKIT_STATE_DIR: path.join(root, ".state-workit"),
+    WORKIT_CONFIG: path.join(root, ".config-workit"),
+    WORKIT_SESSION_ID: "s-agent",
+    WORKIT_WORKSPACE_ROOT: "",
+  };
+  return { root, env };
+};
+
+const runIn = async (cwd: string, env: Record<string, string | undefined>, argv: string[]) => {
+  let stdout = "";
+  let stderr = "";
+  const code = await main(argv, {
+    cwd,
+    env,
+    stdout: (text) => void (stdout += text),
+    stderr: (text) => void (stderr += text),
+  });
+  return { code, stdout, stderr, json: () => JSON.parse(stdout) };
+};
+
+type FileReport = {
+  file: string;
+  total: number;
+  counts: Record<string, number>;
+  findings: { line: number; class: string }[];
+};
+
+test("Given a repo with narration comments, When deslop scan src/ --json runs, Then each file lists its findings by class with no diff needed", async () => {
+  const { root, env } = standingRepo();
+  const result = await runIn(root, env, ["deslop", "scan", "src/", "--json"]);
+  expect(result.code, result.stderr).toBe(0);
+  const data = result.json().data;
+  expect(data.files.map((file: FileReport) => [file.file, file.counts])).toEqual([
+    ["src/calc.ts", expect.objectContaining({ narration: 2, marker: 0 })],
+    ["src/todo.ts", expect.objectContaining({ narration: 0, marker: 1 })],
+  ]);
+  expect(
+    data.files[0].findings.map((finding: { line: number; class: string }) => [
+      finding.line,
+      finding.class,
+    ]),
+  ).toEqual([
+    [3, "narration"],
+    [5, "narration"],
+  ]);
+  expect(data.counts).toMatchObject({ narration: 2, marker: 1 });
+  expect(data.scanned).toBe(3);
+  expect(data.skipped).toBe(1);
+  expect(data.advisory).toContain("false positives");
+});
+
+test("Given a missing path and a non-code file, When deslop scan names them, Then they are skipped silently and counted", async () => {
+  const { root, env } = standingRepo();
+  const result = await runIn(root, env, [
+    "deslop",
+    "scan",
+    "nope.ts",
+    "src/notes.json",
+    "src/calc.ts",
+    "--json",
+  ]);
+  expect(result.code, result.stderr).toBe(0);
+  const data = result.json().data;
+  expect(data.skipped).toBe(2);
+  expect(data.files.map((file: FileReport) => file.file)).toEqual(["src/calc.ts"]);
+});
+
+test("Given --all and --limit 1, When deslop scan runs, Then it walks every tracked code file and lists only the top-ranked file", async () => {
+  const { root, env } = standingRepo();
+  const all = (await runIn(root, env, ["deslop", "scan", "--all", "--json"])).json().data;
+  expect(all.scanned).toBe(4);
+  expect(all.files.map((file: FileReport) => file.file)).toEqual([
+    "src/calc.ts",
+    "docs/readme.ts",
+    "src/todo.ts",
+  ]);
+  const result = await runIn(root, env, ["deslop", "scan", "--all", "--limit", "1"]);
+  expect(result.code, result.stderr).toBe(0);
+  expect(result.stdout).toContain("src/calc.ts  2 narration");
+  expect(result.stdout).not.toContain("src/todo.ts");
+  expect(result.stdout).toContain("advisory");
+});
+
+test("Given paths and --diff together, When deslop scan runs, Then it refuses with the usage", async () => {
+  const { root, env } = standingRepo();
+  const result = await runIn(root, env, ["deslop", "scan", "--all", "--diff", "main"]);
+  expect(result.code).not.toBe(0);
+  expect(result.stderr).toContain("usage:");
+});
