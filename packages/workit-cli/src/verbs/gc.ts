@@ -181,7 +181,13 @@ const storeDbLines = (data: StoreDbGc): string[] => {
     title,
     `store.db blobs: ${verb} ${data.blobs.removed} unreferenced older than 30 days (${megabytes(data.blobs.removedBytes)} MB), kept ${data.blobs.kept}`,
     `store.db tasks: ${verb} ${data.tasks.removed} whose task dir is gone, kept ${data.tasks.kept}`,
-    ...(data.apply ? [`store.db vacuumed: ${megabytes(data.reclaimedBytes)} MB reclaimed`] : []),
+    ...(data.apply
+      ? [
+          data.vacuumError
+            ? `store.db not vacuumed: ${data.vacuumError}`
+            : `store.db vacuumed: ${megabytes(data.reclaimedBytes)} MB reclaimed`,
+        ]
+      : []),
   ];
 };
 

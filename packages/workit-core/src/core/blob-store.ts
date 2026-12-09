@@ -101,6 +101,8 @@ export type StoreDbGcReport = {
   tasks: TaskPruneReport;
   /** How much smaller store.db (with its WAL) is after VACUUM; 0 on a dry run. */
   reclaimedBytes: number;
+  /** Why VACUUM failed, when it did; the prunes before it are committed either way. */
+  vacuumError?: string;
 };
 
 const fileSize = (file: string): number => {
@@ -127,20 +129,23 @@ export const gcStoreDb = (
   if (!fs.existsSync(storeDbFile(storeRoot))) return null;
   const before = storeDbBytes(storeRoot);
   const store = openStoreDb(storeRoot);
+  const tasksDir = path.join(storeRoot, "tasks");
   let report: Omit<StoreDbGcReport, "reclaimedBytes">;
   try {
     report = {
       blobs: pruneBlobs(store, { referenced, ...options }),
-      tasks: pruneTasks(
-        store,
-        (taskId) => fs.existsSync(path.join(storeRoot, "tasks", taskId)),
-        options.dryRun,
-      ),
+      // No tasks/ directory at all reads as unknown, not as every task gone.
+      tasks: fs.existsSync(tasksDir)
+        ? pruneTasks(store, (taskId) => fs.existsSync(path.join(tasksDir, taskId)), options.dryRun)
+        : { removed: 0, kept: 0 },
     };
-    if (!options.dryRun) {
-      store.db.exec("VACUUM");
-      store.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
-    }
+    if (!options.dryRun)
+      try {
+        store.db.exec("VACUUM");
+        store.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+      } catch (error) {
+        report.vacuumError = error instanceof Error ? error.message : String(error);
+      }
   } finally {
     store.close();
   }

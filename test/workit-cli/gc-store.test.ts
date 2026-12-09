@@ -180,3 +180,36 @@ test("G an old unreferenced 2 MB blob and task rows with and without a task dir,
     after.close();
   }
 });
+
+test("G task rows in store.db and no tasks/ directory at all, W `workit gc --store --apply`, T no task row is dropped, since a missing tasks/ says nothing about which tasks are gone", async () => {
+  const root = repo();
+  const store = storeRoot(root);
+  if (!store.ok) throw new Error(store.error);
+  const dir = store.value.root;
+  mkdirSync(dir, { recursive: true });
+  const db = openStoreDb(dir);
+  try {
+    expect(
+      saveTask(db, "some-task", null, [], {
+        seq: 1,
+        lastId: "e1",
+        logStart: 0,
+        snapshotSeq: 0,
+        state: { record: null, key: null, legacy: null },
+      }),
+    ).toBe(true);
+  } finally {
+    db.close();
+  }
+  expect(existsSync(path.join(dir, "tasks"))).toBe(false);
+
+  const applied = await run(root, ["gc", "--store", "--apply"]);
+  expect(applied.code).toBe(0);
+  expect(applied.envelope.data).toMatchObject({ tasks: { removed: 0, kept: 0 } });
+  const after = openStoreDb(dir);
+  try {
+    expect(readTaskRow(after, "some-task")?.seq).toBe(1);
+  } finally {
+    after.close();
+  }
+});
