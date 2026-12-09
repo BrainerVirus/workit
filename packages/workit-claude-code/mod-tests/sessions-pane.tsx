@@ -1,5 +1,6 @@
-// Run by `claude plugin test` from sessions-pane.test.ts, copied into a temp
-// copy of the plugin as hooks/sessions-pane.test.tsx: the engine's own test kit.
+// The mod's engine test, run by test/workit-claude-code/sessions-pane.test.ts
+// through `claude plugin test` on a temp copy of the plugin, where it is named
+// hooks/sessions-pane.test.tsx (not that name here: bun and tsc would load it).
 import { expect, test } from "claude-code/testing";
 
 const SESSIONS = JSON.stringify({
