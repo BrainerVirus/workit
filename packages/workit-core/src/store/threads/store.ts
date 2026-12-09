@@ -1,6 +1,7 @@
 // The per-user threads store (docs/specs/threads.md): `<state>/threads.db`,
 // mode 0600, WAL, a busy timeout, forward-only migrations in BEGIN IMMEDIATE,
-// and a refusal (before any write) of a schema newer than this build knows.
+// and a refusal (before any write) of a schema newer than this build can write
+// (docs/specs/threads.md#migrations).
 //
 // No hook loads this module (docs/specs/threads.md#hooks).
 import fs from "node:fs";
@@ -13,9 +14,21 @@ export const THREADS_DB = "threads.db";
 /** How long a writer waits for another process's write lock by default. */
 export const BUSY_TIMEOUT_MS = 5000;
 
+/**
+ * One forward-only migration and what it does to an older build. `additive`
+ * only adds tables, columns or indexes a build without it never reads, so
+ * that build still reads and writes the file correctly; `breaking` is
+ * anything else (a changed meaning, a dropped or renamed column, a new NOT
+ * NULL column without a default an older INSERT leaves out). The first
+ * migration is always the floor, whatever it declares.
+ */
+export type Migration = { readonly change: "additive" | "breaking"; readonly sql: string };
+
 /** Each entry migrates from the version before it; index 0 makes v1. Forward-only. */
-const MIGRATIONS: readonly string[] = [
-  `CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+const MIGRATIONS: readonly Migration[] = [
+  {
+    change: "breaking",
+    sql: `CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
    CREATE TABLE procs (
      id TEXT PRIMARY KEY,
      session TEXT,
@@ -41,12 +54,13 @@ const MIGRATIONS: readonly string[] = [
    );
    CREATE INDEX procs_session ON procs (session);
    CREATE INDEX procs_repo ON procs (repo);`,
+  },
 ];
 
-/** The schema version this build writes and the newest it opens. */
+/** The schema version this build writes; a newer file opens when its compat_version allows. */
 export const SCHEMA_VERSION = MIGRATIONS.length;
 
-/** A DB from a newer Workit: refused before anything is written. */
+/** A DB a newer Workit changed in a way this build cannot write: refused before anything is written. */
 export class ThreadsSchemaError extends Error {
   constructor(
     readonly file: string,
@@ -180,12 +194,44 @@ const checkStoreFiles = (file: string): void => {
   checkSafe(`${file}-shm`, false);
 };
 
-/** The file's schema version: 0 before the first migration. */
-const schemaVersion = (db: SqlDb): number => {
+/**
+ * The lowest schema version that still reads and writes a file at the newest
+ * of `migrations`: the last breaking one, or 1.
+ */
+const compatVersion = (migrations: readonly Migration[]): number =>
+  migrations.reduce(
+    (compat, migration, index) => (migration.change === "breaking" ? index + 1 : compat),
+    Math.min(1, migrations.length),
+  );
+
+/**
+ * The file's schema version (0 before the first migration) and its compat
+ * version: the `compat_version` row, or the schema version when it has none
+ * (a file from before #1057, which only an exact build may write).
+ */
+const fileVersions = (db: SqlDb): { schema: number; compat: number } => {
   const meta = db.get("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'");
-  if (!meta) return 0;
-  const row = db.get("SELECT value FROM meta WHERE key = 'schema_version'");
-  return row ? Number(row.value) : 0;
+  if (!meta) return { schema: 0, compat: 0 };
+  const read = (key: string): number | undefined => {
+    const row = db.get("SELECT value FROM meta WHERE key = $key", { key });
+    return row ? Number(row.value) : undefined;
+  };
+  const schema = read("schema_version") ?? 0;
+  return { schema, compat: read("compat_version") ?? schema };
+};
+
+/**
+ * Throws ThreadsSchemaError unless a build knowing `known` migrations may
+ * write the file: its schema is not newer, or every newer migration was
+ * additive. A compat version that is not a number refuses too.
+ */
+const checkWritable = (
+  file: string,
+  found: { schema: number; compat: number },
+  known: number,
+): void => {
+  if (found.schema > known && !(found.compat <= known))
+    throw new ThreadsSchemaError(file, found.schema, known);
 };
 
 /** One wait inside SQLite's busy handler, between checks for another writer's progress. */
@@ -271,40 +317,52 @@ const transaction = <T>(db: SqlDb, file: string, waitMs: number, body: () => T):
   }
 };
 
-const migrate = (db: SqlDb, file: string, waitMs: number, migrations: readonly string[]): void =>
+const setMeta = (db: SqlDb, key: string, value: number): void => {
+  db.run(
+    "INSERT INTO meta (key, value) VALUES ($key, $value) " +
+      "ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+    { key, value: String(value) },
+  );
+};
+
+const migrate = (db: SqlDb, file: string, waitMs: number, migrations: readonly Migration[]): void =>
   transaction(db, file, waitMs, () => {
     // Read again under the write lock: another process may have migrated first.
-    const found = schemaVersion(db);
-    if (found > migrations.length) throw new ThreadsSchemaError(file, found, migrations.length);
-    for (let version = found + 1; version <= migrations.length; version++)
-      db.exec(migrations[version - 1]);
-    db.run(
-      "INSERT INTO meta (key, value) VALUES ('schema_version', $version) " +
-        "ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-      { version: String(migrations.length) },
-    );
+    const found = fileVersions(db);
+    checkWritable(file, found, migrations.length);
+    // A newer, still writable file keeps its versions: never lowered.
+    if (found.schema > migrations.length) return;
+    for (let version = found.schema + 1; version <= migrations.length; version++)
+      db.exec(migrations[version - 1].sql);
+    setMeta(db, "schema_version", migrations.length);
+    setMeta(db, "compat_version", compatVersion(migrations));
   });
 
 /**
  * Brings an open file to WAL at its newest migration, refusing a newer schema
- * before the WAL switch (which would rewrite its header). Switching a
- * rollback-journal file to WAL needs every other connection gone, and SQLite
- * answers SQLITE_BUSY at once, without its busy handler, while another
- * process has the file open: two processes opening a fresh file at the same
- * moment hit it every few runs. So the whole step retries, with backoff,
- * until the busy timeout's deadline.
+ * this build cannot write before the WAL switch (which would rewrite its
+ * header). Switching a rollback-journal file to WAL needs every other
+ * connection gone, and SQLite answers SQLITE_BUSY at once, without its busy
+ * handler, while another process has the file open: two processes opening a
+ * fresh file at the same moment hit it every few runs. So the whole step
+ * retries, with backoff, until the busy timeout's deadline.
  */
-const settle = (db: SqlDb, file: string, waitMs: number, migrations: readonly string[]): void => {
+const settle = (
+  db: SqlDb,
+  file: string,
+  waitMs: number,
+  migrations: readonly Migration[],
+): void => {
   const deadline = Date.now() + waitMs;
   for (let attempt = 1; ; attempt++) {
     try {
-      const found = schemaVersion(db);
-      if (found > migrations.length) throw new ThreadsSchemaError(file, found, migrations.length);
+      const found = fileVersions(db);
+      checkWritable(file, found, migrations.length);
       const mode = db.get("PRAGMA journal_mode = WAL");
       // SQLite may also decline the switch without an error, naming the old mode.
       if (String(mode?.journal_mode).toLowerCase() !== "wal")
         throw new ThreadsBusyError(file, waitMs);
-      if (found < migrations.length) migrate(db, file, waitMs, migrations);
+      if (found.schema < migrations.length) migrate(db, file, waitMs, migrations);
       return;
     } catch (error) {
       if (!(error instanceof ThreadsBusyError) && !isBusy(error)) throw error;
@@ -321,14 +379,15 @@ const settle = (db: SqlDb, file: string, waitMs: number, migrations: readonly st
  * Opens (creating and migrating when needed) a per-user SQLite store at
  * `file` under the threads store's rules: 0600, WAL, sliced busy waits,
  * forward-only `migrations` (index 0 makes v1, the first creating `meta`).
+ * A file a newer Workit migrated only additively past them opens as it is.
  * Throws ThreadsUnsafeError for a file it will not trust (checked before
- * SQLite opens it), ThreadsSchemaError for a file from a newer Workit, having
- * written nothing, and ThreadsBusyError when another process holds the write
- * lock too long.
+ * SQLite opens it), ThreadsSchemaError for a file a newer Workit changed in a
+ * breaking way, having written nothing, and ThreadsBusyError when another
+ * process holds the write lock too long.
  */
 export const openSqliteStore = (
   file: string,
-  migrations: readonly string[],
+  migrations: readonly Migration[],
   options: Pick<OpenOptions, "busyTimeoutMs"> = {},
 ): ThreadsStore => {
   const waitMs = options.busyTimeoutMs ?? BUSY_TIMEOUT_MS;

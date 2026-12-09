@@ -14,10 +14,13 @@ time. This slice moves `workit check` logs into it.
   ([file-locations.md](../agents/file-locations.md)).
 - Opened with `openSqliteStore` from `store/threads/store.ts`: the same rules
   as [threads.db](threads.md) (0600, link and owner checks, WAL, sliced busy
-  waits, forward-only migrations, a newer schema refused before any write),
-  plus `PRAGMA synchronous = NORMAL`.
+  waits, forward-only migrations, a newer schema with a breaking change this
+  build lacks refused before any write), plus `PRAGMA synchronous = NORMAL`.
 - Migrations live in `packages/workit-core/src/store/clone-db/schema.ts`.
-  Later slices append to its list; a released migration is never edited.
+  Later slices append to its list; a released migration is never edited. Each
+  declares itself `additive` or `breaking`
+  ([migrations](threads.md#migrations)); an additive one leaves
+  `compat_version` alone, so an older build keeps using the file.
 - No hook loads it: `ledger.ts` is on every hook's path, so it takes verdict
   captures from `core/blob-file.ts` (node built-ins only), and only the CLI
   reaches `core/blob-store.ts` and `store/clone-db/`. The hook bundling test in
@@ -32,7 +35,7 @@ time. This slice moves `workit check` logs into it.
 All tables are `STRICT`; no TEXT column outside `meta`
 (`sqlite-text-column`).
 
-- `meta (key, value)`: `schema_version`.
+- `meta (key, value)`: `schema_version`, `compat_version` (1).
 - `blob (digest BLOB PRIMARY KEY, bytes BLOB, size INTEGER, created_at INTEGER)`:
   the raw 32-byte sha256 of the content, the content zstd-compressed
   (`node:zlib`, in Bun and Node 24), its raw size, and when it was last

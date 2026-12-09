@@ -9,7 +9,7 @@
 import path from "node:path";
 import { stateDir } from "../../core/workit-paths.mjs";
 import type { SqlDb } from "../threads/sqlite";
-import { openSqliteStore, type ThreadsStore } from "../threads/store";
+import { type Migration, openSqliteStore, type ThreadsStore } from "../threads/store";
 
 const INDEX_DB = "index.db";
 
@@ -49,8 +49,10 @@ export const REFUSAL_CODES = [
 export type RefusalCode = (typeof REFUSAL_CODES)[number];
 
 /** Each entry migrates from the version before it; index 0 makes v1. Forward-only. */
-const MIGRATIONS: readonly string[] = [
-  `CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+const MIGRATIONS: readonly Migration[] = [
+  {
+    change: "breaking",
+    sql: `CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
    CREATE TABLE sessions (
      id INTEGER PRIMARY KEY,
      host INTEGER NOT NULL,
@@ -93,6 +95,7 @@ const MIGRATIONS: readonly string[] = [
      last_message INTEGER
    ) STRICT;
    CREATE TABLE marks (host INTEGER PRIMARY KEY, mark INTEGER NOT NULL) STRICT;`,
+  },
 ];
 
 /** `<state>/index.db` for `env`. */
