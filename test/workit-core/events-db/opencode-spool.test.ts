@@ -38,7 +38,8 @@ test("G the OpenCode plugin, W it allows a shell call, T nothing is spooled; W i
   expect(shell("ls")).toBe("allow");
   expect(lines()).toEqual([]);
 
-  expect(shell("ytrack issue create X --summary y")).toBe("deny");
+  // A write a workit youtrack call carries is denied naming it (an unmapped one is asked, #1149).
+  expect(shell("ytrack issue comment X-1 --body hi")).toBe("deny");
   const [line] = lines();
   expect(lines()).toHaveLength(1);
   const [, host, rule] = line.split(" ").map(Number);

@@ -12,8 +12,7 @@ import {
   ytrackRunner,
   type YtrackRun,
 } from "./youtrack-ytrack";
-
-const ISSUE_RE = /^[A-Z][A-Z0-9_]*-\d+$/;
+import { ISSUE_ID, ISSUE_IN_TEXT, ISSUE_RE } from "./youtrack-id";
 
 // Port of scripts/youtrack/config.sh chain: WORKIT_YOUTRACK_CONFIG ->
 // configDir() (XDG_CONFIG_HOME / HOME .config + workit).
@@ -203,12 +202,12 @@ export function parseIssueRef(
     return { issueId: trimmed, source: "id" };
   }
 
-  const fromPath = trimmed.match(/\/(?:issue|issues)\/([A-Z][A-Z0-9_]*-\d+)/i);
+  const fromPath = trimmed.match(new RegExp(`/(?:issue|issues)/(${ISSUE_ID})`, "iu"));
   if (fromPath && ISSUE_RE.test(fromPath[1])) {
     return { issueId: fromPath[1], source: "url" };
   }
 
-  const anywhere = trimmed.match(/([A-Z][A-Z0-9_]*-\d+)/);
+  const anywhere = trimmed.match(new RegExp(`(?<![\\w-])(${ISSUE_IN_TEXT})`, "u"));
   if (anywhere && ISSUE_RE.test(anywhere[1])) {
     return { issueId: anywhere[1], source: "url" };
   }
@@ -241,7 +240,7 @@ function resolveYouTrackFromPaths(
     }
     if (!fs.existsSync(full)) continue;
     const text = fs.readFileSync(full, "utf8");
-    const m = text.match(/^\*\*YouTrack:\*\*\s*`?([A-Z]+-\d+)`?/m);
+    const m = text.match(new RegExp(`^\\*\\*YouTrack:\\*\\*\\s*\`?(${ISSUE_ID})\`?`, "mu"));
     if (m) return m[1];
   }
   return null;

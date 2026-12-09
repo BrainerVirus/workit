@@ -12,6 +12,7 @@
 // hook cannot see an inherited YTRACK_HOST, and `ytrack api <URL>` keeps its host.
 import { namesTicket, TICKET_DENY } from "../approvals/store";
 import { youTrackWritesPolicy } from "../autonomy";
+import { ISSUE_ID, ISSUE_RE } from "../core/youtrack-id";
 import { youTrackHostAllowed, youTrackHostKey } from "../core/youtrack-ytrack";
 import type { HookDecision } from "./protocol";
 import { commandLines, expandsIn, shellWord, workitCheckTail } from "./raw-git";
@@ -132,7 +133,6 @@ type Mapped =
   | { workit: null; effect?: undefined; gap: string };
 const gap = (part: string): Mapped => ({ workit: null, gap: part });
 
-const ISSUE = /^[A-Z][A-Z0-9_]*-\d+$/;
 /** A word the shell or the reader would change: a variable, a substitution, a glob, a leading `~`. */
 const EXPANDS = /[$`*?[\]]|^~/;
 
@@ -253,7 +253,7 @@ const mapWrite = (verb: keyof typeof CARRIES, args: readonly string[]): Mapped =
         .join(" "),
     };
   }
-  if (issue === undefined || more.length || !ISSUE.test(issue))
+  if (issue === undefined || more.length || !ISSUE_RE.test(issue))
     return gap("the issue, which must be one id like ABC-123");
   if (verb === "note") {
     if ((v.body === undefined) === (v.file === undefined))
@@ -297,7 +297,7 @@ const mapIssueWrite = (verb: "attach" | "command", args: readonly string[]): Map
     if (eq < 0 && VALUE.has(flag)) at++;
   }
   const [issue, ...rest] = operands.slice(2);
-  if (issue === undefined || !ISSUE.test(issue))
+  if (issue === undefined || !ISSUE_RE.test(issue))
     return gap("the issue, which must be one id like ABC-123");
   if (verb === "attach") {
     if (!rest.length) return gap("an attach with no file");
@@ -319,10 +319,10 @@ const mapIssueWrite = (verb: "attach" | "command", args: readonly string[]): Map
  * API write is no verb's.
  */
 const mapApi = (args: readonly string[], target: string): Mapped | null => {
-  const where =
-    /^\/?(?:api\/)?issues\/([A-Z][A-Z0-9_]*-\d+)\/(comments|attachments)\/?(?:\?.*)?$/u.exec(
-      target,
-    );
+  const where = new RegExp(
+    `^/?(?:api/)?issues/(${ISSUE_ID})/(comments|attachments)/?(?:\\?.*)?$`,
+    "u",
+  ).exec(target);
   if (!where) return null;
   const [, issue, kind] = where;
   const fields: Array<{ typed: boolean; key: string; value: string }> = [];
@@ -413,7 +413,17 @@ const judge = (args: readonly string[], words: readonly string[]): Mapped | null
   if (group === "work-item" && /^(?:add|create)$/.test(verb)) return mapWrite("time", args);
   if (group === "work-item") return /^(?:edit|update|delete|rm)$/.test(verb) ? UNCOVERED : null;
   if (group !== "issue") return null;
-  if (verb === "comment") return mapWrite("note", args);
+  if (verb === "comment") {
+    // `issue comment <id>` is `issue comment add <id>` (ytrack's own help); `list` only reads.
+    const sub = words[2] ?? "";
+    if (sub === "list") return null;
+    if (/^(?:edit|update|delete|rm)$/.test(sub)) return UNCOVERED;
+    const add =
+      sub === "add"
+        ? args.findIndex((arg, at) => arg === "add" && !VALUE.has(args[at - 1] ?? ""))
+        : -1;
+    return mapWrite("note", add < 0 ? args : args.toSpliced(add, 1));
+  }
   if (verb === "create") return mapWrite("create", args);
   if (verb === "command")
     return flagged(args, /^--dry-run$/) ? null : mapIssueWrite("command", args);

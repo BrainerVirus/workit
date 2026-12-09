@@ -34,6 +34,7 @@ export const APPROVAL_KINDS = [
   "youtrack-write",
   "unreported-checks",
   "verdict-void",
+  "merge-grant",
 ] as const;
 export type ApprovalKind = (typeof APPROVAL_KINDS)[number];
 

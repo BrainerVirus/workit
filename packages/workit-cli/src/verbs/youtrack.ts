@@ -33,10 +33,10 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { youTrackTarget, youTrackWorkDateMs } from "@workit-dev/core/src/core/youtrack";
+import { ISSUE_RE } from "@workit-dev/core/src/core/youtrack-id";
 import {
   draftLines,
   forgetDraft,
-  ISSUE_RE,
   showDraft,
   type ShownDraft,
 } from "@workit-dev/core/src/core/youtrack-tools";

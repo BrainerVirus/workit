@@ -391,15 +391,22 @@ const TASK_SCOPED_ACTIONS: ReadonlySet<string> = new Set([
 const ONLY_OWN_REPORT = "workers can submit only their own report";
 const NO_HELPER_CONTROL = "helpers cannot cancel or control workers";
 const WORKER_ADDRESSED_ACTIONS: ReadonlySet<string> = new Set(["worker.cancel", "worker.report"]);
+/** `word` as one POSIX shell word. */
+const shellWord = (word: string): string =>
+  /^[\w@%+=:,./-]+$/u.test(word) ? word : `'${word.replace(/'/gu, "'\\''")}'`;
+
 /**
  * The exact CLI command that runs worker `request` (cancel or report, with a
- * valid workerId) on `taskId`, so a retry never depends on the branch.
+ * valid workerId) on `taskId`, so a retry never depends on the branch, nor on
+ * the directory it runs from: `checkout` is the task's checkout (#1150), so a
+ * shell in another worktree of the repository reaches the same task.
  */
-const workerCommand = (taskId: string, request: unknown): string => {
+const workerCommand = (taskId: string, request: unknown, checkout?: string): string => {
   const { action, workerId, reason, report } = request as Record<string, unknown>;
   const rest = JSON.stringify({ reason, report });
   const payload = rest === "{}" ? "" : ` --payload '${rest.replace(/'/gu, "'\\''")}'`;
-  return `workit worker ${String(action)} ${String(workerId)} --task ${taskId}${payload}`;
+  const cwd = checkout ? ` --cwd ${shellWord(checkout)}` : "";
+  return `workit${cwd} worker ${String(action)} ${String(workerId)} --task ${taskId}${payload}`;
 };
 /** Recording actions that create the implicit task on first use. */
 const CREATING_ACTIONS: ReadonlySet<string> = new Set([
@@ -1672,7 +1679,10 @@ export class WorkitCore {
       typeof taskId !== "string" ||
       !WORKER_ADDRESSED_ACTIONS.has(`worker.${String(action)}`)
       ? result
-      : { ...result, error: `${result.error}; run \`${workerCommand(taskId, value)}\`` };
+      : {
+          ...result,
+          error: `${result.error}; run \`${workerCommand(taskId, value, this.store.root)}\``,
+        };
   }
 
   private workerOnce(request: unknown): Result<Entry<Worker>> {

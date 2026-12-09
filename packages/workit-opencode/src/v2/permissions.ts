@@ -10,6 +10,7 @@ import {
 import { namesTicket, TICKET_DENY } from "@workit-dev/core/src/approvals/store";
 import { userOnlyWorkitCall } from "@workit-dev/core/src/hooks/delivery-verbs";
 import { ytrackGate } from "@workit-dev/core/src/hooks/ytrack-guard";
+import { ytrackAsk } from "@workit-dev/core/src/hooks/ytrack-ask-text";
 import { spoolDenial } from "@workit-dev/core/src/hooks/deny-spool";
 import { pendingApproval, type ApprovalAsks } from "./approvals";
 
@@ -72,15 +73,23 @@ export const evaluateShellPermission = (
     return;
   }
   if (event.action !== "shell") return;
+  let ytrackAskText: string | null = null;
   for (const resource of resources) {
     // The shell tool's workdir, noted by execute.before for this session; its
     // shell is bash (POSIX), like the other hosts' Bash tools.
     const cwd = (event.sessionID && workdirs.get(event.sessionID)) || root;
     const decision = shellPolicy(cwd, resource, "posix");
     if (decision.kind === "deny") return deny(decision.reason);
-    // A raw ytrack write asks the user first (#780): OpenCode's hook denies it with the workit call.
-    const ytrack = ytrackGate(cwd, resource, "posix", false);
+    // A raw ytrack write asks the user first (#780): one a workit youtrack call
+    // carries is denied naming that call; one none carries is asked in
+    // OpenCode's own prompt with its resolved text (#1149), never handed to a terminal.
+    const ytrack = ytrackGate(cwd, resource, "posix", true);
     if (ytrack?.kind === "deny") return deny(ytrack.reason);
+    if (ytrack?.kind === "ask") {
+      const ask = ytrackAsk(cwd, resource, ytrack.reason);
+      if (ask.kind === "deny") return deny(ask.reason);
+      ytrackAskText ??= ask.text;
+    }
     const raw = rawGitPre(
       {
         host: "opencode",
@@ -112,6 +121,11 @@ export const evaluateShellPermission = (
   if (asked) {
     event.effect = "ask";
     event.message = asked.text;
+    return;
+  }
+  if (ytrackAskText !== null) {
+    event.effect = "ask";
+    event.message = ytrackAskText;
     return;
   }
   // Only the user runs these (#615): an allow from the user's config becomes

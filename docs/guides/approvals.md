@@ -92,6 +92,20 @@ asked still refuses (`void_refused`) and names the plain call to run instead.
 Claude Code and Codex keep the terminal-only rule: you run the void in your
 own terminal.
 
+## One merge the workspace does not grant, on OpenCode
+
+When a workspace does not grant `merge`, `workit pr merge` on OpenCode (TUI
+and desktop app) is asked in OpenCode's own permission prompt when the agent
+runs it as its own plain call: the prompt names the workspace, the PR (or
+the branch whose PR it merges), the checkout and the call. Your Allow merges
+that one PR in that call; Reject merges nothing. The yes stands in for the
+grant only: CI, review threads and the verdict still gate the merge,
+`--unverified` stays refused, nothing is written to `workspaces.json`, and
+the next merge asks again. The use is a ledger row (`approval.consumed`,
+kind `merge-grant`). To let every merge through, you still run `workit
+grant set <ws> merge=verified` in your own terminal ([grants](grants.md)).
+Claude Code and Codex keep the grant's refusal.
+
 ## Hosts with no prompt on the action
 
 On Codex, and an OpenCode build without the shell plugin hook, the call

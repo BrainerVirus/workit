@@ -3,6 +3,7 @@
 // these until S16) and `workit pr create` (S11), which passes typed input
 // instead of environment variables.
 import { vcsConfig } from "../core/vcs-config";
+import { PROJECT_IN_TEXT } from "../core/youtrack-id";
 
 export function parseGhRepo(remote: string): string | null {
   remote = (remote || "").trim().replace(/\/+$/, "");
@@ -36,7 +37,7 @@ export function deriveGhIssueFromBranch(branch: string): string {
 
 /** A YouTrack id in the branch (feature/IRPT-740-x); anchored, 3+ digits so POSTGRES-16 or HTTP-3 never link. */
 export function deriveYouTrackIssueFromBranch(branch: string): string {
-  return /(?:^|\/|-)([A-Z][A-Z0-9_]+-\d{3,})\b/.exec(branch)?.[1] ?? "";
+  return new RegExp(`(?:^|/|-)(${PROJECT_IN_TEXT}-\\d{3,})\\b`, "u").exec(branch)?.[1] ?? "";
 }
 
 export function buildBody(

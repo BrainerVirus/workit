@@ -1,7 +1,7 @@
 // `workit sessions link <id|prefix> [--issue <ISSUE>]`: ties a host session
 // to a YouTrack issue in threads.db (docs/specs/threads.md#v2). Without
 // --issue the issue comes from the session's branch (feature/APP-123-x).
-import { ISSUE_RE } from "@workit-dev/core/src/core/youtrack-tools";
+import { ISSUE_RE } from "@workit-dev/core/src/core/youtrack-id";
 import { deriveYouTrackIssueFromBranch } from "@workit-dev/core/src/forge/pr-body";
 import type { SessionSummary } from "@workit-dev/core/src/store/index-db/sync";
 import { linkSession, type LinkSource } from "@workit-dev/core/src/store/threads/session-links";

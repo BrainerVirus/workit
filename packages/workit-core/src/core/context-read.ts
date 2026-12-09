@@ -97,17 +97,22 @@ export const readExternalContext = async (
         ...(payload.issueRef ? { issue_ref: payload.issueRef } : {}),
         ...(payload.mode ? { mode: payload.mode } : {}),
       });
+      // The cause rides along (#1148): an agent fixes a bad id, never guesses.
       if (value && typeof value === "object" && "error" in value)
-        return failure("capability_unavailable", "YouTrack context is unavailable", {
-          capability: "youtrack",
-        });
+        return failure(
+          "capability_unavailable",
+          `YouTrack context is unavailable: ${String(value.error)}`,
+          { capability: "youtrack", guidance: String(value.error) },
+        );
       if (value.requiresMeetingChoice || !value.issueId)
         return success(null, null, { kind: payload.kind, context: value });
       const body = await fetchYouTrackIssueBody(value.issueId);
       if ("error" in body && body.kind === "request")
-        return failure("capability_unavailable", "YouTrack issue body is unavailable", {
-          capability: "youtrack",
-        });
+        return failure(
+          "capability_unavailable",
+          `YouTrack issue body is unavailable: ${body.error}`,
+          { capability: "youtrack", guidance: body.error },
+        );
       return success(null, null, {
         kind: payload.kind,
         context: {

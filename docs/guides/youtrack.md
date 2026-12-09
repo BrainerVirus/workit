@@ -186,10 +186,15 @@ so you answer one ask for the whole update. For a write no verb covers:
 | Host | What happens |
 | --- | --- |
 | Claude Code | The permission prompt on the call: you decide it there. |
-| Codex, OpenCode | The call is refused; the agent asks you, and you run the command in a terminal if you agree. |
+| OpenCode (TUI and desktop app) | OpenCode's own permission prompt on the call: it shows the whole command with each `$(workit dir <kind>)` resolved to its directory, the text of each file it posts (`--body-file`, `--description-file` or `-F <file>`, and `ytrack api`'s `--input` and `-F <key>=@<file>`), and each attachment by name and size. Allow runs that one call; Reject runs nothing. The prompt asks only on a call it can read in full: one plain `ytrack …` command with each option written as its own word (`-F notes.md`, `-X POST`). A chain, pipe, redirect, wrapper, variable, other substitution, `--editor`, stdin or a missing file is refused, and the agent reruns the call alone. |
+| Codex | The call is refused; the agent asks you, and you run the command in a terminal if you agree. |
 
-Reads (`ytrack issue view`, `ytrack work-item list`, `ytrack api` GET) are
-never stopped.
+Reads (`ytrack issue view`, `ytrack issue comment list`, `ytrack work-item
+list`, `ytrack api` GET) are never stopped. Issue ids follow YouTrack's
+project short names, mixed case included (`brCLAROdevops-1362`), in every
+`workit youtrack` verb, the hook and `workit_context`; `ytrack issue comment
+add <id>` is read as the comment it is, and a `--duration` such as `7h30m`
+maps to `--minutes 450`.
 
 ### Writes without asking
 

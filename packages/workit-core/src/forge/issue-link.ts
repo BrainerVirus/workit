@@ -12,7 +12,8 @@
 // across forges and gets `Related to: <issue URL>`.
 import { vcsConfig, type IssueTracker } from "../core/vcs-config";
 import { youTrackBaseUrl } from "../core/youtrack";
-import { defaultOperations, ISSUE_RE, unwrap } from "../core/youtrack-tools";
+import { defaultOperations, unwrap } from "../core/youtrack-tools";
+import { ISSUE_ID, ISSUE_RE } from "../core/youtrack-id";
 import { youTrackBackend } from "../core/youtrack-backend";
 import { ytrackHostName } from "../core/youtrack-ytrack";
 import {
@@ -101,7 +102,7 @@ export function parseIssueRef(
   if (url) {
     const pathname = url.pathname.replace(/\/+$/u, "");
     // `/issue/APP-1[/slug]` and `/projects/<P>/issues/APP-1`, under any path prefix.
-    const youtrack = /\/issues?\/([A-Z][A-Z0-9_]*-\d+)(?:\/|$)/u.exec(pathname);
+    const youtrack = new RegExp(`/issues?/(${ISSUE_ID})(?:/|$)`, "u").exec(pathname);
     if (youtrack && ISSUE_RE.test(youtrack[1]))
       return {
         ok: true,
