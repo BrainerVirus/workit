@@ -405,7 +405,13 @@ That check keeps a cooperating agent out; it is a deterrent, not a boundary, bec
 agent could hide its markers and fake a terminal. The host's prompt is what stops a
 determined one. `workit setup` writes it for you: Claude Code `ask` rules (also in auto
 mode) and Codex `prompt` rules for `workit grant set|raise` and
-`workit release notes approve`. OpenCode asks, since its plugin never auto-allows these calls.
+`workit release notes approve`. OpenCode asks, since its plugin never auto-allows these calls;
+a yes there still meets the CLI's own refusal, so a grant changes only from your terminal.
+
+On OpenCode a merge the workspace does not grant needs no grant change: the
+agent runs `workit pr merge` as its own plain call, and OpenCode's prompt
+asks you to allow that one merge ([approvals](approvals.md#one-merge-the-workspace-does-not-grant-on-opencode)).
+The yes writes no grant, and every other merge gate still applies.
 
 ## Default endpoint
 
