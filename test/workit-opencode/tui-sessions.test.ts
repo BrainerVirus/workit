@@ -87,7 +87,7 @@ test("the dialog selects a session and names its resume command", async () => {
   const shown: { kind: string; value: unknown }[] = [];
   const ui = {
     dialog: {
-      select: async (options: { options: { value: string }[] }) => {
+      select: async (options: { options: readonly { value: string }[] }) => {
         shown.push({ kind: "select", value: options.options.map((option) => option.value) });
         return options.options[0]?.value;
       },
@@ -131,7 +131,11 @@ test("a failed load or an empty index shows an alert, not an empty picker", asyn
 test("the build ships dist/tui.js as the package's ./tui export, free of host imports", () => {
   const out = mkdtempSync(path.join(os.tmpdir(), "wk-oc-tui-"));
   try {
-    const build = spawnSync("bun", [path.join(PKG, "scripts/build.ts"), out], { encoding: "utf8" });
+    const build = spawnSync("bun", [path.join(PKG, "scripts/build.ts"), out], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 60_000,
+    });
     expect(build.status, build.stderr).toBe(0);
     const pkg = JSON.parse(readFileSync(path.join(PKG, "package.json"), "utf8"));
     expect(pkg.exports["./tui"]).toBe("./dist/tui.js");
