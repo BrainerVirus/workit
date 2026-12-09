@@ -37,10 +37,8 @@ const build = (entry: string, dir: string, split: boolean): string => {
 };
 
 let codexDist = "";
-let cursorDist = "";
 beforeAll(() => {
   codexDist = build("packages/workit-codex/hooks/launcher.ts", "codex", true);
-  cursorDist = build("packages/workit-cursor/hooks/workit-hook.ts", "cursor", false);
 });
 afterAll(() => {
   cleanup();
@@ -133,19 +131,3 @@ for (const entry of ["source", "dist"] as const)
     expect(JSON.stringify(run())).toContain(ORDER);
     expect(run()).toEqual({ hookSpecificOutput: { hookEventName: "PreToolUse" } });
   }, 60_000);
-
-test("[Cursor dist] Given a session on a slice branch, When the lead adds an order, Then its next beforeShellExecution carries it as agent_message once", () => {
-  const { root, slice } = standingRepo();
-  const payload = {
-    hook_event_name: "beforeShellExecution",
-    conversation_id: "cursor-worker-1",
-    workspace_roots: [slice],
-    cwd: slice,
-    command: "ls",
-  };
-  addOrder(root, "close every browser tab you opened before reporting");
-  const first = node(cursorDist, payload);
-  expect(first.permission).toBeUndefined();
-  expect(String(first.agent_message)).toContain(ORDER);
-  expect(node(cursorDist, payload)).toEqual({});
-}, 60_000);

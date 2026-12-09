@@ -561,11 +561,11 @@ test("readSetupState and buildSetupPreview never write (no pre-Apply write, CA-1
   }
 });
 
-test("preview plans host registration and adapter copy mutations (AR-09)", () => {
+test("preview plans host registration mutations (AR-09)", () => {
   const dir = tempDir();
   const home = tempDir();
   try {
-    const preview = buildSetupPreview(values({ platforms: ["opencode", "cursor"] }), {
+    const preview = buildSetupPreview(values({ platforms: ["opencode"] }), {
       dir,
       cwd: dir,
       env: {},
@@ -573,13 +573,10 @@ test("preview plans host registration and adapter copy mutations (AR-09)", () =>
     });
     expect(preview.ok).toBe(true);
     const platformPaths = preview.mutations
-      .filter((m) => m.type === "register-platform" || m.type === "install-adapter")
-      .map((m) => (m.type === "register-platform" ? `${m.platform}:${m.path}` : `copy:${m.path}`));
+      .filter((m) => m.type === "register-platform")
+      .map((m) => `${m.platform}:${m.path}`);
     expect(platformPaths).toEqual([
       `opencode:${path.join(home, ".config", "opencode", "opencode.json")}`,
-      `copy:${path.join(home, ".cursor", "plugins", "local", "workit")}`,
-      `cursor:${path.join(home, ".cursor", "settings.json")}`,
-      `cursor:${path.join(home, ".cursor", "mcp.json")}`,
     ]);
   } finally {
     clean(dir);
@@ -1069,7 +1066,7 @@ class ExitSentinel extends Error {
 
 // CA-07 end-to-end: runInit resolves Apply's cwd from the base path. A hermetic
 // detected OpenCode executable makes the host choice available while keeping
-// the fixture independent of the developer's installed Codex/Pi apps.
+// the fixture independent of the developer's installed Codex app.
 test("runInit apply resolves its cwd from the base path, never the process cwd", async () => {
   const base = realpathSync(mkdtempSync(path.join(os.tmpdir(), "wk-t6-drive-")));
   // The base path is a subdirectory of a repository: project files land at
@@ -1214,21 +1211,16 @@ test("platform options show all hosts and detection state without external-insta
   const detection: Record<HostId, HostDetection> = {
     ...emptyDetection(),
     opencode: { detected: true, configured: true },
-    cursor: { detected: true, configured: false },
     codex: { detected: true, configured: false },
   };
   expect(platformOptions(detection)).toEqual([
     { label: "OpenCode · already configured", value: "opencode" },
-    { label: "Cursor · detected", value: "cursor" },
     { label: "Codex · detected", value: "codex" },
-    { label: "Pi · unavailable", value: "pi" },
     { label: "Claude Code · unavailable", value: "claude-code" },
   ]);
   expect(platformOptions(emptyDetection())).toEqual([
     { label: "OpenCode · unavailable", value: "opencode" },
-    { label: "Cursor · unavailable", value: "cursor" },
     { label: "Codex · unavailable", value: "codex" },
-    { label: "Pi · unavailable", value: "pi" },
     { label: "Claude Code · unavailable", value: "claude-code" },
   ]);
   expect(externalHostGuidance(detection)).toEqual([]);
@@ -1236,26 +1228,25 @@ test("platform options show all hosts and detection state without external-insta
 });
 
 test("createInitialDraft seeds platforms from detection; empty by default", () => {
-  expect(createInitialDraft(config(), { platforms: ["cursor"] }).values.platforms).toEqual([
-    "cursor",
+  expect(createInitialDraft(config(), { platforms: ["codex"] }).values.platforms).toEqual([
+    "codex",
   ]);
   expect(createInitialDraft(config()).values.platforms).toEqual([]);
 });
 
-test("detected hosts across all four platforms are preselected", () => {
+test("detected hosts across all platforms are preselected", () => {
   const detection: Record<HostId, HostDetection> = {
     ...emptyDetection(),
-    cursor: { detected: true, configured: false },
+    opencode: { detected: true, configured: false },
     codex: { detected: true, configured: false },
-    pi: { detected: true, configured: false },
   };
   expect(externalHostGuidance(detection)).toEqual([]);
   detection.codex.configured = true;
-  detection.pi.configured = true;
+  detection.opencode.configured = true;
   expect(externalHostGuidance(detection).every((line) => line.includes("already configured"))).toBe(
     true,
   );
-  expect(preselectedPlatforms(detection)).toEqual(["cursor", "codex", "pi"]);
+  expect(preselectedPlatforms(detection)).toEqual(["opencode", "codex"]);
 });
 
 // #819: the wizard's workspaces.json write settles the account's seal. At the

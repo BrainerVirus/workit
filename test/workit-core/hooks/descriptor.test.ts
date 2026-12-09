@@ -2,9 +2,7 @@ import { expect, test } from "bun:test";
 import {
   CLAUDE_CODE_DESCRIPTOR,
   CODEX_DESCRIPTOR,
-  CURSOR_DESCRIPTOR,
   OPENCODE_DESCRIPTOR,
-  PI_DESCRIPTOR,
   capabilitiesFor,
   support,
   type Axis,
@@ -12,13 +10,7 @@ import {
   type Support,
 } from "@/packages/workit-core/src/hooks/index";
 
-const DESCRIPTORS = [
-  CLAUDE_CODE_DESCRIPTOR,
-  CODEX_DESCRIPTOR,
-  CURSOR_DESCRIPTOR,
-  OPENCODE_DESCRIPTOR,
-  PI_DESCRIPTOR,
-];
+const DESCRIPTORS = [CLAUDE_CODE_DESCRIPTOR, CODEX_DESCRIPTOR, OPENCODE_DESCRIPTOR];
 
 /** Every runtime observation any rule can ask for, all granted. */
 const allObserved = (descriptor: HostDescriptor) =>

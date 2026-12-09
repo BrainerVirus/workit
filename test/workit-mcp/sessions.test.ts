@@ -1,4 +1,4 @@
-// #1057 step 10: tier-2 hosts (Codex, Cursor) reach the session index through
+// #1057 step 10: tier-2 hosts (Codex) reach the session index through
 // the MCP server's read-only `sessions_list` and `sessions_show` tools, which
 // return the same rows as `workit sessions list|show --json`.
 import { afterEach, expect, test } from "bun:test";

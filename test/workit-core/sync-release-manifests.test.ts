@@ -10,11 +10,8 @@ const manifestPaths = [
   "packages/workit-mcp/package.json",
   "packages/workit-cli/package.json",
   "packages/workit-opencode/package.json",
-  "packages/workit-cursor/package.json",
   "packages/workit-codex/package.json",
-  "packages/workit-pi/package.json",
   "packages/workit-claude-code/package.json",
-  "packages/workit-cursor/.cursor-plugin/plugin.json",
   "packages/workit-codex/.codex-plugin/plugin.json",
   "packages/workit-claude-code/.claude-plugin/plugin.json",
 ];
@@ -75,11 +72,8 @@ describe("syncManifests", () => {
         "packages/workit-core/package.json",
         "packages/workit-mcp/package.json",
         "packages/workit-opencode/package.json",
-        "packages/workit-cursor/package.json",
         "packages/workit-codex/package.json",
-        "packages/workit-pi/package.json",
         "packages/workit-claude-code/package.json",
-        "packages/workit-cursor/.cursor-plugin/plugin.json",
         "packages/workit-codex/.codex-plugin/plugin.json",
         "packages/workit-claude-code/.claude-plugin/plugin.json",
       ]);

@@ -10,7 +10,6 @@ import {
   asksUser,
   claudeCodeAdapter,
   codexAdapter,
-  cursorAdapter,
   dispatchHook,
 } from "@/packages/workit-core/src/hooks/index";
 import {
@@ -592,49 +591,6 @@ test("G Codex Stop, W an unmet obligation, T decision block; stop_hook_active al
   });
   expect(stop({ stop_hook_active: true })).toEqual({});
   expect(stop({ last_assistant_message: "Want me to push?" })).toEqual({});
-});
-
-test("G Cursor stop, W an unmet obligation and a transcript, T followup_message once; loop_count, a question or no transcript allow", () => {
-  const root = repo("pr");
-  commit(root, "a.txt", "cursor-conv-1");
-  const transcript = path.join(path.dirname(root), "transcript.jsonl");
-  const say = (text: string) =>
-    writeFileSync(
-      transcript,
-      [
-        JSON.stringify({
-          role: "user",
-          message: { content: [{ type: "text", text: "go" }] },
-        }),
-        JSON.stringify({
-          role: "assistant",
-          message: { content: [{ type: "text", text }] },
-        }),
-        JSON.stringify({ type: "turn_ended", status: "success" }),
-      ].join("\n"),
-    );
-  const stop = (extra: Record<string, unknown> = {}) =>
-    dispatchHook(
-      cursorAdapter,
-      fixture("cursor", "stop", root, {
-        transcript_path: transcript,
-        ...extra,
-      }),
-    ).json;
-  say("Committed the change.");
-  expect(stop()).toEqual({
-    followup_message: expect.stringContaining("workit git push"),
-  });
-  expect(stop({ loop_count: 1 })).toEqual({});
-  expect(stop({ status: "aborted" })).toEqual({});
-  expect(stop({ transcript_path: null })).toEqual({});
-  // A missing or unreadable transcript may hide a question: allowed.
-  expect(stop({ transcript_path: path.join(path.dirname(root), "gone.jsonl") })).toEqual({});
-  expect(stop({ transcript_path: path.dirname(root) })).toEqual({});
-  writeFileSync(transcript, "not json\n{also not json");
-  expect(stop()).toEqual({});
-  say("Committed. Shall I push it?");
-  expect(stop()).toEqual({});
 });
 
 const judgeEvent = (root: string, kind: "SubagentStart" | "SubagentStop", agentId: string) =>

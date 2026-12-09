@@ -20,6 +20,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import type { Io } from "@/packages/workit-cli/src/output";
+import { CURSOR_ALLOW, CURSOR_DENY } from "@/packages/workit-cli/src/admin/host-permissions";
 import { run as setup } from "@/packages/workit-cli/src/verbs/setup";
 import { run as uninstall } from "@/packages/workit-cli/src/verbs/uninstall";
 
@@ -68,13 +69,41 @@ test("D4: Given --hosts twice and a duplicate, Then the hosts merge in first-giv
   expect(lastJson(preview.out()).data.hosts).toEqual(["cursor", "pi"]);
 });
 
-/** Cursor with Workit's plugin dir, settings, MCP entry and (via setup) permission block. */
+/**
+ * The permission block and ownership record an older Workit wrote for Cursor,
+ * which setup no longer writes: `~/.cursor/cli-config.json` and its entry in
+ * the host-permissions record.
+ */
+const legacyCursorBlock = (home: string) => {
+  const file = path.join(home, ".cursor/cli-config.json");
+  write(
+    file,
+    `${JSON.stringify({ permissions: { allow: [...CURSOR_ALLOW], deny: [...CURSOR_DENY] } }, null, 2)}\n`,
+  );
+  const record = path.join(home, ".local/state/workit/host-permissions.json");
+  const existing = existsSync(record)
+    ? JSON.parse(readFileSync(record, "utf8"))
+    : { version: 1, hosts: {} };
+  existing.hosts.cursor = {
+    file,
+    owned: {
+      lists: { "permissions.allow": [...CURSOR_ALLOW], "permissions.deny": [...CURSOR_DENY] },
+      created: ["permissions", "permissions.allow", "permissions.deny"],
+      env: {},
+    },
+  };
+  write(record, `${JSON.stringify(existing, null, 2)}\n`);
+};
+
+/** Cursor with Workit's plugin dir, settings, MCP entry and legacy permission block. */
 async function cursorHome(name: string, codex = false): Promise<string> {
   const home = path.join(scratch, name);
   mkdirSync(path.join(home, ".cursor"), { recursive: true });
-  if (codex) mkdirSync(path.join(home, ".codex"), { recursive: true });
-  const hosts = codex ? "cursor,codex" : "cursor";
-  expect(await setup([`--hosts=${hosts}`, "--no-shell", "--yes"], io(home).io)).toBe(0);
+  if (codex) {
+    mkdirSync(path.join(home, ".codex"), { recursive: true });
+    expect(await setup(["--hosts=codex", "--no-shell", "--yes"], io(home).io)).toBe(0);
+  }
+  legacyCursorBlock(home);
   write(path.join(home, ".cursor/plugins/local/workit/plugin.json"), "{}\n");
   write(
     path.join(home, ".cursor/settings.json"),
@@ -347,7 +376,8 @@ test("V1: Given a Codex rules file with a line the user added, When --preview th
 test("V2: Given Claude Code and Cursor whose only trace is the permission record, When each is previewed then removed, Then its record entry is listed and cleared", async () => {
   const home = path.join(scratch, "record-only");
   for (const dir of [".claude", ".cursor"]) mkdirSync(path.join(home, dir), { recursive: true });
-  expect(await setup(["--hosts=claude-code,cursor", "--no-shell", "--yes"], io(home).io)).toBe(0);
+  expect(await setup(["--hosts=claude-code", "--no-shell", "--yes"], io(home).io)).toBe(0);
+  legacyCursorBlock(home);
   // One file deleted by hand, the other cleaned by hand.
   rmSync(path.join(home, ".claude/settings.json"));
   writeFileSync(path.join(home, ".cursor/cli-config.json"), '{"mine":true}\n');
@@ -394,7 +424,7 @@ test("V4: Given Cursor with an invalid mcp.json, When --preview and --yes run, T
   expect(run.all()).toContain(`${mcp}: not valid JSON; fix or restore it, then run again`);
 });
 
-test("P1: Given Workit on all five hosts, When each host is previewed then removed, Then the preview rows are exactly the outcomes --yes reports", async () => {
+test("P1: Given Workit on every host it can remove, When each host is previewed then removed, Then the preview rows are exactly the outcomes --yes reports", async () => {
   if (process.platform === "win32") return; // the fake host is a POSIX shell script
   const home = await cursorHome("every-host", true);
   mkdirSync(path.join(home, ".claude"), { recursive: true });

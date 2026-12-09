@@ -5,7 +5,6 @@ import path from "node:path";
 const CORE = path.join(import.meta.dir, "../../packages/workit-core/src/core");
 const ADAPTERS = [
   path.join(import.meta.dir, "../../packages/workit-opencode/src"),
-  path.join(import.meta.dir, "../../packages/workit-cursor"),
   path.join(import.meta.dir, "../../packages/workit-cli/src"),
 ];
 

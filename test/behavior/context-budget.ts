@@ -22,7 +22,6 @@ import { OPERATION_FAMILIES } from "@/packages/workit-core/src/core/task-contrac
 import {
   claudeCodeAdapter,
   codexAdapter,
-  cursorAdapter,
   handleHook,
   type HookDecision,
 } from "@/packages/workit-core/src/hooks/index";
@@ -43,7 +42,7 @@ const bytesUnder = (dir: string): number =>
 /** Hook text with the machine-specific checkout path replaced, so sizes are stable. */
 const hookText = (
   adapter: typeof claudeCodeAdapter,
-  host: "claude-code" | "codex" | "cursor",
+  host: "claude-code" | "codex",
   name: string,
   cwd: string,
   overrides: Record<string, unknown> = {},
@@ -130,7 +129,6 @@ export const measureBudget = async (): Promise<Record<string, number>> => {
       repo,
     );
     sizes["hook.session-start.codex"] = hookText(codexAdapter, "codex", "session-start", repo);
-    sizes["hook.session-start.cursor"] = hookText(cursorAdapter, "cursor", "session-start", repo);
     const start = (agentType: string, cwd: string, agentId: string) =>
       hookText(claudeCodeAdapter, "claude-code", "subagent-start", cwd, {
         agent_type: agentType,

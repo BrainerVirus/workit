@@ -34,9 +34,7 @@ const BUILD_ENTRIES: Record<Exclude<(typeof RELEASE_PACKAGES)[number], "workit-c
   "workit-mcp": ["src/index.ts"],
   "workit-cli": ["src/main.ts"],
   "workit-opencode": ["src/index.ts"],
-  "workit-cursor": ["mcp/run-server.ts", "hooks/session-start.ts", "hooks/workit-hook.ts"],
   "workit-codex": ["hooks/workit-hook.ts", "scripts/launch-mcp.ts"],
-  "workit-pi": ["extensions/workit.ts", "src/worker.ts"],
   "workit-claude-code": ["src/hook.ts", "../workit-cli/src/main.ts"],
 };
 

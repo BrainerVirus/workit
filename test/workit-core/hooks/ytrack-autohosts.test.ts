@@ -10,9 +10,7 @@ import { grantsHome } from "@/packages/workit-core/src/autonomy";
 import { configDir } from "@/packages/workit-core/src/core/workit-paths.mjs";
 import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
 import { codexAdapter } from "@/packages/workit-core/src/hooks/hosts/codex";
-import { cursorAdapter } from "@/packages/workit-core/src/hooks/hosts/cursor";
 import { ytrackGate } from "@/packages/workit-core/src/hooks/ytrack-guard";
-import { enforceToolPolicy } from "@/packages/workit-pi/src/tools";
 import { fixture, tempRoot } from "./hook-fixtures";
 import { sealConfig } from "../../shared/grant-home";
 
@@ -75,23 +73,7 @@ const codex = (command: string): Kind =>
   ).hookSpecificOutput?.permissionDecision === "deny"
     ? "deny"
     : "pass";
-const cursor = (command: string): Kind => {
-  const permission = (
-    dispatchHook(cursorAdapter, fixture("cursor", "before-shell-execution", root, { command }))
-      .json as { permission?: string }
-  ).permission;
-  return permission === "deny" ? "deny" : permission === "ask" ? "ask" : "pass";
-};
-const pi = (command: string): Kind =>
-  (
-    enforceToolPolicy(
-      { toolName: "bash", input: { command } } as never,
-      { cwd: root, isProjectTrusted: () => true } as never,
-    ) as { block?: boolean } | undefined
-  )?.block
-    ? "deny"
-    : "pass";
-const HOSTS = { claude, codex, cursor, pi };
+const HOSTS = { claude, codex };
 
 test("G sealed auto with autoHosts [sandbox], W a raw write names the work host, T it is no longer let through: Claude Code asks, the rest deny", () => {
   sealed({ writes: "auto", autoHosts: [SANDBOX] });

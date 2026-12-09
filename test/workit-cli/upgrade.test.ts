@@ -43,25 +43,47 @@ const fixture = () => {
     }),
   );
   const calls: string[][] = [];
-  const piSettings = path.join(home, ".pi/agent/settings.json");
-  const piRoot = path.join(home, "pi-resolved");
-  mkdirSync(path.dirname(piSettings), { recursive: true });
-  mkdirSync(piRoot);
-  writeFileSync(piSettings, JSON.stringify({ packages: ["npm:@workit-dev/pi"] }));
+  // Claude Code at 2.0.2 in user scope; its own update moves the registry to 2.1.0.
+  const claudePlugin = path.join(home, ".claude/plugins/cache/workit/workit/2.0.2");
+  const claudeRegistry = (version: string) => {
+    mkdirSync(path.dirname(claudePlugin), { recursive: true });
+    writeFileSync(
+      path.join(home, ".claude/plugins/installed_plugins.json"),
+      JSON.stringify({
+        version: 2,
+        plugins: {
+          "workit@workit": [{ installPath: claudePlugin, version, scope: "user" }],
+        },
+      }),
+    );
+  };
+  mkdirSync(path.join(claudePlugin, ".claude-plugin"), { recursive: true });
   writeFileSync(
-    path.join(piRoot, "package.json"),
-    JSON.stringify({ name: "@workit-dev/pi", version: "2.0.2" }),
+    path.join(claudePlugin, ".claude-plugin/plugin.json"),
+    JSON.stringify({ name: "workit", repository: "https://github.com/BrainerVirus/workit" }),
   );
+  claudeRegistry("2.0.2");
+  // Codex at 2.0.2; `plugin add` moves its inventory to 2.1.0.
+  const codexCache = path.join(home, ".codex/plugins/cache/workit/workit/2.1.0/dist");
+  mkdirSync(codexCache, { recursive: true });
+  writeFileSync(path.join(codexCache, "launch-mcp.js"), "");
+  let codexVersion = "2.0.2";
   const run = (command: string, args: string[]) => {
     calls.push([command, ...args]);
     if (command === "npm") return { status: 0, stdout: "2.1.0\n" };
-    if (command === "pi" && args[0] === "update")
-      writeFileSync(
-        path.join(piRoot, "package.json"),
-        JSON.stringify({ name: "@workit-dev/pi", version: "2.1.0" }),
-      );
-    if (command === "pi" && args[0] === "list")
-      return { status: 0, stdout: `npm:@workit-dev/pi\n  ${piRoot}\n` };
+    if (command === "claude" && args[1] === "update") claudeRegistry("2.1.0");
+    if (command === "codex") {
+      const answer = codexInventoryAnswer(args, [
+        {
+          name: "workit",
+          marketplaceName: "workit",
+          version: codexVersion,
+          source: { source: "npm", package: "@workit-dev/codex" },
+        },
+      ]);
+      if (answer) return answer;
+      if (args[0] === "plugin" && args[1] === "add") codexVersion = "2.1.0";
+    }
     return { status: 0, stdout: "" };
   };
   return {
@@ -78,20 +100,21 @@ test("upgrade previews without writes, applies one scoped native update and pres
   const f = fixture();
   try {
     const before = readFileSync(f.host, "utf8");
-    const plan = previewUpgrade(["pi"], f.deps);
+    const plan = previewUpgrade(["claude-code"], f.deps);
     expect(plan.ok).toBe(true);
     expect(f.calls.some((call) => call[0] === "opencode")).toBe(false);
     expect(JSON.parse(readFileSync(f.config, "utf8")).trustedPaths).toEqual(["/old"]);
     expect(plan.entries[0]?.commands).toEqual([
-      { command: "pi", args: ["update", "--extension", "npm:@workit-dev/pi"] },
+      { command: "claude", args: ["plugin", "marketplace", "update", "workit"] },
+      { command: "claude", args: ["plugin", "update", "workit@workit"] },
     ]);
     expect((await applyUpgrade(plan, f.deps)).ok).toBe(true);
     expect(readFileSync(f.host, "utf8")).toBe(before);
     const after = JSON.parse(readFileSync(f.config, "utf8"));
     expect(after.trustedPaths).toBeUndefined();
     expect(after.custom).toEqual({ keep: true });
-    expect(previewUpgrade(["pi"], f.deps).migrations).toEqual([]);
-    expect(previewUpgrade(["pi"], f.deps).entries).toEqual([]);
+    expect(previewUpgrade(["claude-code"], f.deps).migrations).toEqual([]);
+    expect(previewUpgrade(["claude-code"], f.deps).entries).toEqual([]);
   } finally {
     f.cleanup();
   }
@@ -107,18 +130,18 @@ test("local and exact pins stay unchanged; stale previews and running hosts bloc
       expect(plan.skipped).toHaveLength(1);
     }
     writeFileSync(f.host, JSON.stringify({ plugins: ["@workit-dev/opencode"] }));
-    const plan = previewUpgrade(["pi"], f.deps);
+    const plan = previewUpgrade(["codex"], f.deps);
     const open = await applyUpgrade(plan, {
       ...f.deps,
-      processes: () => [{ pid: 42, state: "S+", args: "pi --session" }],
+      processes: () => [{ pid: 42, state: "S+", args: "codex --session" }],
     });
     expect(open.hosts).toContainEqual({
-      host: "pi",
+      host: "codex",
       status: "skipped",
-      reason: "close pi (pid 42: pi --session), then rerun",
-      fix: "workit upgrade --hosts=pi",
+      reason: "close codex (pid 42: codex --session), then rerun",
+      fix: "workit upgrade --hosts=codex",
     });
-    expect(f.calls.some((call) => call[0] === "pi" && call[1] === "update")).toBe(false);
+    expect(f.calls.some((call) => call[0] === "codex" && call[2] === "add")).toBe(false);
     writeFileSync(f.host, JSON.stringify({ plugins: ["@workit-dev/opencode"], model: "changed" }));
     expect((await applyUpgrade(plan, f.deps)).error).toContain("configuration changed");
   } finally {
@@ -135,26 +158,30 @@ test("failed updates stop before launch; offline registry permits unchanged laun
         command === "npm" ? { status: 1, stdout: "" } : f.deps.run(command, args),
       out: { write: () => {} },
     };
-    expect(await runLaunchCommand(["pi", "--auto-upgrade", "--", "--version"], offline)).toBe(0);
-    expect(f.calls.at(-1)).toEqual(["pi", "--version"]);
+    expect(await runLaunchCommand(["codex", "--auto-upgrade", "--", "--version"], offline)).toBe(0);
+    expect(f.calls.at(-1)).toEqual(["codex", "--version"]);
     f.calls.length = 0;
     const failed = {
       ...f.deps,
       run: (command: string, args: string[]) =>
-        args[0] === "update" ? { status: 1, stdout: "" } : f.deps.run(command, args),
+        command === "codex" && args[1] === "add"
+          ? { status: 1, stdout: "" }
+          : f.deps.run(command, args),
       out: { write: () => {} },
     };
-    expect(await runLaunchCommand(["pi", "--auto-upgrade"], failed)).toBe(1);
-    expect(f.calls.some((call) => call.length === 1 && call[0] === "pi")).toBe(false);
+    expect(await runLaunchCommand(["codex", "--auto-upgrade"], failed)).toBe(1);
+    expect(f.calls.some((call) => call.length === 1 && call[0] === "codex")).toBe(false);
     f.calls.length = 0;
     expect(
-      await runLaunchCommand(["pi", "--auto-upgrade", "--", "--version"], {
+      await runLaunchCommand(["codex", "--auto-upgrade", "--", "--version"], {
         ...f.deps,
         out: { write: () => {} },
       }),
     ).toBe(0);
-    expect(f.calls.at(-1)).toEqual(["pi", "--version"]);
-    expect(f.calls.findIndex((call) => call[1] === "update")).toBeLessThan(f.calls.length - 1);
+    expect(f.calls.at(-1)).toEqual(["codex", "--version"]);
+    expect(f.calls.findIndex((call) => call[0] === "codex" && call[2] === "add")).toBeLessThan(
+      f.calls.length - 1,
+    );
   } finally {
     f.cleanup();
   }
@@ -169,44 +196,6 @@ test("upgrade command rejects unreviewed apply and unknown hosts without mutatio
     expect(await runUpgradeCommand(["--hosts=unknown"], deps)).toBe(2);
     expect(readFileSync(f.config, "utf8")).toBe(before);
     expect(f.calls.some((call) => call[2] === "update")).toBe(false);
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("Pi verification rejects a source-only listing and requires the resolved package version", async () => {
-  const f = fixture();
-  try {
-    const settings = path.join(f.home, ".pi/agent/settings.json");
-    const resolved = path.join(f.home, "pi-package");
-    mkdirSync(path.dirname(settings), { recursive: true });
-    mkdirSync(resolved);
-    writeFileSync(
-      settings,
-      JSON.stringify({ packages: ["npm:@workit-dev/pi", "npm:other-workit-pi"] }),
-    );
-    writeFileSync(
-      path.join(resolved, "package.json"),
-      JSON.stringify({ name: "@workit-dev/pi", version: "2.0.2" }),
-    );
-    let updated = false;
-    const deps = {
-      ...f.deps,
-      run: (command: string, args: string[]) => {
-        if (command !== "pi") return f.deps.run(command, args);
-        if (args[0] === "update") {
-          updated = true;
-          return { status: 0, stdout: "" };
-        }
-        return {
-          status: 0,
-          stdout: updated ? "npm:@workit-dev/pi" : `npm:@workit-dev/pi\n  ${resolved}\n`,
-        };
-      },
-    };
-    const plan = previewUpgrade(["pi"], deps);
-    expect(plan.entries).toHaveLength(1);
-    expect((await applyUpgrade(plan, deps)).error).toContain("package version");
   } finally {
     f.cleanup();
   }
@@ -376,20 +365,6 @@ test("env-only HOME isolates inherited roots and Codex inventory failure blocks 
   }
 });
 
-test("Cursor package drift rejects a reviewed plan before installation", async () => {
-  const f = fixture();
-  try {
-    const pkg = path.join(f.home, ".cursor/plugins/local/workit/package.json");
-    mkdirSync(path.dirname(pkg), { recursive: true });
-    writeFileSync(pkg, JSON.stringify({ name: "@workit-dev/cursor", version: "2.0.2" }));
-    const plan = previewUpgrade([], f.deps);
-    writeFileSync(pkg, JSON.stringify({ name: "@workit-dev/cursor", version: "2.0.3" }));
-    expect((await applyUpgrade(plan, f.deps)).error).toContain("configuration changed");
-  } finally {
-    f.cleanup();
-  }
-});
-
 test("Given an owned 2.0.2, When the 2.1.0 install fails, Then current still points to 2.0.2, no staging is left and the CLI row fails", async () => {
   const f = fixture();
   try {
@@ -521,12 +496,12 @@ test("--preview is the explicit name of the default preview and refuses --apply"
   try {
     const out: string[] = [];
     const deps = { ...f.deps, out: { write: (text: string) => out.push(text) } };
-    expect(await runUpgradeCommand(["--hosts=pi", "--preview"], deps)).toBe(0);
-    expect(out.join("")).toContain("pi          update 2.0.2 -> 2.1.0");
+    expect(await runUpgradeCommand(["--hosts=claude-code", "--preview"], deps)).toBe(0);
+    expect(out.join("")).toContain("claude-code update 2.0.2 -> 2.1.0");
     expect(out.join("")).toEndWith(
-      "preview only; nothing changed. Apply with: workit upgrade --hosts=pi --yes\n",
+      "preview only; nothing changed. Apply with: workit upgrade --hosts=claude-code --yes\n",
     );
-    expect(f.calls.some((call) => call[0] === "pi" && call[1] === "update")).toBe(false);
+    expect(f.calls.some((call) => call[0] === "claude" && call[2] === "update")).toBe(false);
     out.length = 0;
     expect(await runUpgradeCommand(["--preview", "--apply", "--confirm"], deps)).toBe(2);
     expect(await runUpgradeCommand(["--preview", "--yes"], deps)).toBe(2);
@@ -588,16 +563,16 @@ test("upgrade shows a step per host and action on a TTY and nothing for --json o
       f.cleanup();
     }
   };
-  const tty = await stepsFor(["--hosts=pi", "--yes"], true);
+  const tty = await stepsFor(["--hosts=claude-code", "--yes"], true);
   expect(tty.code).toBe(0);
   expect(tty.writes).toEqual([
     "✓ Checking 1 host\n",
-    "✓ Updating pi\n",
+    "✓ Updating claude-code\n",
     "✓ Checking the result with workit doctor\n",
   ]);
   expect(tty.out).toContain("Verified: workit doctor is clean");
-  expect((await stepsFor(["--hosts=pi", "--yes"], false)).writes).toEqual([]);
-  expect((await stepsFor(["--hosts=pi", "--yes", "--json"], true)).writes).toEqual([]);
+  expect((await stepsFor(["--hosts=claude-code", "--yes"], false)).writes).toEqual([]);
+  expect((await stepsFor(["--hosts=claude-code", "--yes", "--json"], true)).writes).toEqual([]);
 });
 
 test("upgrade keeps the spinner ticking while a host command runs asynchronously", async () => {
@@ -613,7 +588,7 @@ test("upgrade keeps the spinner ticking while a host command runs asynchronously
     });
     const sync = f.deps.run;
     let during = 0;
-    const code = await runUpgradeCommand(["--hosts=pi", "--yes"], {
+    const code = await runUpgradeCommand(["--hosts=claude-code", "--yes"], {
       ...f.deps,
       progress,
       out: { write: () => {} },
@@ -628,7 +603,7 @@ test("upgrade keeps the spinner ticking while a host command runs asynchronously
     });
     expect(code).toBe(0);
     expect(during).toBeGreaterThan(0);
-    expect(writes.some((text) => text.includes("Updating pi (0s)"))).toBe(true);
+    expect(writes.some((text) => text.includes("Updating claude-code (0s)"))).toBe(true);
   } finally {
     f.cleanup();
   }

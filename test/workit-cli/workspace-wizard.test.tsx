@@ -67,7 +67,6 @@ const noop = () => {};
 const availableHosts = {
   ...emptyDetection(),
   opencode: { detected: true, configured: false },
-  cursor: { detected: true, configured: false },
 };
 
 const seedConfig: ToolkitConfig = {
@@ -673,23 +672,25 @@ test("host picker disables absent hosts and supports all, clear, and manual sele
   const dir = tmp("wk-host-picker-cfg-");
   const detection: Record<HostId, { detected: boolean; configured: boolean }> = {
     ...emptyDetection(),
-    cursor: { detected: true, configured: false },
-    pi: { detected: true, configured: false },
+    "claude-code": { detected: true, configured: false },
   };
   try {
     withConfigDir(dir, []);
     const tty = await renderInk(<Wizard onExit={noop} detection={detection} />);
     expect(tty.lastFrame()).toContain("OpenCode · unavailable");
     expect(tty.lastFrame()).toContain("Codex · unavailable");
-    expect(tty.lastFrame()).toContain("[✓] Cursor · detected");
-    // Select all available, then clear all and manually choose Cursor. Codex
-    // is highlighted below but Space cannot select an unavailable host.
+    expect(tty.lastFrame()).toContain("[✓] Claude Code · detected");
+    // Select all available, then clear all. OpenCode and Codex are highlighted
+    // next but Space cannot select an unavailable host; Claude Code can be chosen.
     await tty.keys(SPACE);
     await tty.keys(DOWN, SPACE);
-    await tty.keys(DOWN, DOWN, SPACE);
+    expect(tty.lastFrame()).toContain("[ ] Claude Code · detected");
     await tty.keys(DOWN, SPACE);
-    expect(tty.lastFrame()).toContain("[✓] Cursor · detected");
-    expect(tty.lastFrame()).toContain("[ ] Pi · detected");
+    await tty.keys(DOWN, SPACE);
+    expect(tty.lastFrame()).not.toContain("[✓] OpenCode");
+    expect(tty.lastFrame()).not.toContain("[✓] Codex");
+    await tty.keys(DOWN, SPACE);
+    expect(tty.lastFrame()).toContain("[✓] Claude Code · detected");
     await tty.keys(ENTER);
     expect(tty.lastFrame()).toContain("Step 2 — Global config · Locale");
     tty.unmount();

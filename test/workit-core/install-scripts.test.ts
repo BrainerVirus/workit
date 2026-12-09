@@ -19,15 +19,6 @@ import { envWithSupportedNode, stripsWorkitKey } from "@/test/shared/helpers/env
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
-const writeJson = (p: string, value: unknown) =>
-  writeFileSync(p, JSON.stringify(value, null, 2) + "\n");
-
-// A stale plugin dir mirrors the CA-01 failure shape: old package.json version,
-// legacy exact npx pin in the plugin's own mcp.json, and a local-dist hook.
-// The legacy pin is assembled at runtime so the tracked-file selector scan
-// (test/artifacts/manifests.test.ts) never trips on the fixture bytes.
-const LEGACY_PIN = ["@workit-dev/cursor@", "0.8.0"].join("");
-
 // The installers end in a full offline doctor, which spawns every host CLI and
 // npm/npx it finds on PATH (a hook run and a launcher probe each fall back to
 // `npx --offline`). On a developer PATH that started the user's real npx, npm,
@@ -46,7 +37,6 @@ const FAKE_TOOLS: Record<string, string> = {
   opencode: "opencode: not installed in the install-scripts fixture",
   codex: "codex: not installed in the install-scripts fixture",
   claude: "claude: not installed in the install-scripts fixture",
-  pi: "pi: not installed in the install-scripts fixture",
 };
 let fakeToolsDir: string | null = null;
 const fakeTools = (): string => {
@@ -67,7 +57,7 @@ afterAll(() => {
 // Variables that would point a fixture run at the user's real config, state,
 // host homes or forge credentials.
 const REAL_HOME_ENV =
-  /^(WORKIT_|XDG_(CONFIG|DATA|STATE|CACHE)_HOME$|CODEX_HOME$|PI_CODING_AGENT_DIR$|CLAUDE_CONFIG_DIR$|CLAUDE_ENV_FILE$|GH_|GITHUB_TOKEN$|GLAB_|GITLAB_TOKEN$)/;
+  /^(WORKIT_|XDG_(CONFIG|DATA|STATE|CACHE)_HOME$|CODEX_HOME$|CLAUDE_CONFIG_DIR$|CLAUDE_ENV_FILE$|GH_|GITHUB_TOKEN$|GLAB_|GITLAB_TOKEN$)/;
 
 /** The fixture env: a fixture HOME, the supported-node shim, Bun, the fakes, then the caller's PATH. */
 const fixtureEnv = (home: string, extra: Record<string, string> = {}) => {
@@ -80,197 +70,6 @@ const fixtureEnv = (home: string, extra: Record<string, string> = {}) => {
 };
 const installEnv = (home: string, stub: string, extra: Record<string, string> = {}) =>
   fixtureEnv(home, { WORKIT_DEV: stub, ...extra });
-function makeStaleCursorHome(home: string, pluginDir: string) {
-  mkdirSync(path.join(pluginDir, "dist"), { recursive: true });
-  mkdirSync(path.join(pluginDir, "hooks"), { recursive: true });
-  writeJson(path.join(pluginDir, "package.json"), {
-    name: "@workit-dev/cursor",
-    version: "0.4.0",
-  });
-  writeJson(path.join(pluginDir, "mcp.json"), {
-    mcpServers: {
-      workit: {
-        command: "npx",
-        args: [
-          "-y",
-          "--prefer-online",
-          `--package=${LEGACY_PIN}`,
-          "workit-cursor-mcp",
-          "${workspaceFolder}",
-        ],
-      },
-    },
-  });
-  writeJson(path.join(pluginDir, "hooks", "hooks-cursor.json"), {
-    version: 1,
-    hooks: {
-      sessionStart: [{ command: `node ${pluginDir}/dist/cursor-session-start.js` }],
-    },
-  });
-  writeFileSync(path.join(pluginDir, "dist", "mcp-server.js"), "#!/usr/bin/env node\n// stale\n");
-  writeFileSync(
-    path.join(pluginDir, "dist", "cursor-session-start.js"),
-    "#!/usr/bin/env node\n// stale hook\n",
-  );
-  mkdirSync(path.join(home, ".cursor"), { recursive: true });
-  writeJson(path.join(home, ".cursor", "mcp.json"), {
-    mcpServers: {
-      "unrelated-mcp": { command: "echo", args: ["keep-me"] },
-      workit: {
-        command: "node",
-        args: [`${pluginDir}/dist/mcp-server.js`, "${workspaceFolder}"],
-      },
-    },
-  });
-  writeJson(path.join(home, ".cursor", "settings.json"), {
-    enabled_plugins: { workit: true },
-    plugin_dirs: [pluginDir],
-  });
-}
-
-test(
-  "installer self-heals a stale plugin dir: refresh + canonical re-registration, unrelated MCP preserved",
-  () => {
-    if (!bashAvailable()) return;
-    const fixture = makeCursorStub();
-    const pluginDir = path.join(fixture.home, ".cursor", "plugins", "local", "workit");
-    try {
-      makeStaleCursorHome(fixture.home, pluginDir);
-      // Make the refresh observable: a stale flag inside the refreshed dir would
-      // survive only if the sync skipped files; the refresh is a full rsync
-      // --delete, so the flag must be gone after the installer runs.
-      const flags = path.join(pluginDir, "flags");
-      mkdirSync(flags, { recursive: true });
-      writeFileSync(path.join(flags, "stale"), "yes");
-
-      const installed = spawnSync(
-        "bash",
-        ["packages/workit-core/scripts/install-cursor-plugin.sh"],
-        {
-          cwd: fixture.stub,
-          env: installEnv(fixture.home, fixture.stub),
-          encoding: "utf8",
-        },
-      );
-      expect(installed.status, installed.stderr).toBe(0);
-
-      // The plugin dir is refreshed from the checkout root (stub sync re-ran) and
-      // the legacy pin is gone — canonical @latest + --prefer-online. The stale
-      // flag written before install is wiped by the refresh (rsync --delete).
-      expect(existsSync(path.join(flags, "stale"))).toBe(false);
-      expect(readFileSync(path.join(fixture.home, "sync-dev"), "utf8")).toBe(
-        realpathSync(fixture.stub),
-      );
-      const pluginMcp = JSON.parse(readFileSync(path.join(pluginDir, "mcp.json"), "utf8"));
-      expect(pluginMcp.mcpServers.workit).toEqual({
-        command: "npx",
-        args: [
-          "-y",
-          "--prefer-online",
-          "--min-release-age=0",
-          "--package=@workit-dev/cursor@latest",
-          "workit-cursor-mcp",
-          "${workspaceFolder}",
-        ],
-      });
-      const userMcp = JSON.parse(
-        readFileSync(path.join(fixture.home, ".cursor", "mcp.json"), "utf8"),
-      );
-      expect(userMcp.mcpServers.workit).toEqual({
-        command: "npx",
-        args: [
-          "-y",
-          "--prefer-online",
-          "--min-release-age=0",
-          "--package=@workit-dev/cursor@latest",
-          "workit-cursor-mcp",
-          "${workspaceFolder}",
-        ],
-      });
-      // Unrelated MCP servers survive byte-identical.
-      expect(userMcp.mcpServers["unrelated-mcp"]).toEqual({
-        command: "echo",
-        args: ["keep-me"],
-      });
-
-      // The stale→repaired transition ends with a healthy doctor.
-      const doctor = spawnSync(
-        "bash",
-        [
-          "-c",
-          `bun "${path.join(fixture.stub, "packages/workit-cli/scripts/doctor-check.ts")}" cursor`,
-        ],
-        {
-          cwd: fixture.stub,
-          env: installEnv(fixture.home, fixture.stub),
-          encoding: "utf8",
-        },
-      );
-      expect(doctor.status, doctor.stderr).toBe(0);
-    } finally {
-      rmSync(fixture.stub, { recursive: true, force: true });
-      rmSync(fixture.home, { recursive: true, force: true });
-    }
-  },
-  { timeout: 60_000 },
-);
-
-test(
-  "installer leaves a healthy canonical install untouched (no rewrite, doctor healthy)",
-  () => {
-    if (!bashAvailable()) return;
-    const fixture = makeCursorStub();
-    const pluginDir = path.join(fixture.home, ".cursor", "plugins", "local", "workit");
-    try {
-      const install = () =>
-        spawnSync("bash", ["packages/workit-core/scripts/install-cursor-plugin.sh"], {
-          cwd: fixture.stub,
-          env: installEnv(fixture.home, fixture.stub),
-          encoding: "utf8",
-        });
-      const hooksFile = path.join(pluginDir, "hooks", "hooks-cursor.json");
-      const first = install();
-      expect(first.status, first.stderr).toBe(0);
-      // A local install addresses the launcher by absolute path in every
-      // event, so it never depends on Cursor expanding ${CURSOR_PLUGIN_ROOT}.
-      const launcher = `node "${path.join(pluginDir, "hooks", "launch.mjs")}"`;
-      const hooks = JSON.parse(readFileSync(hooksFile, "utf8")).hooks as Record<
-        string,
-        { command: string; loop_limit?: number; failClosed?: boolean }[]
-      >;
-      // sessionStart, sessionEnd (#328) and the six enforcement events, stop control included.
-      expect(Object.keys(hooks)).toHaveLength(8);
-      expect(hooks.stop).toEqual([
-        { command: `${launcher} workit-cursor-hook`, loop_limit: 1, failClosed: false },
-      ]);
-      for (const [event, [entry]] of Object.entries(hooks))
-        expect(entry.command, event).toStartWith(`${launcher} workit-cursor-`);
-      // A second run over the healthy install rewrites nothing.
-      const hookBytes = readFileSync(hooksFile);
-      const second = install();
-      expect(second.status, second.stderr).toBe(0);
-      expect(readFileSync(hooksFile)).toEqual(hookBytes);
-      const doctor = spawnSync(
-        "bash",
-        [
-          "-c",
-          `bun "${path.join(fixture.stub, "packages/workit-cli/scripts/doctor-check.ts")}" cursor`,
-        ],
-        {
-          cwd: fixture.stub,
-          env: installEnv(fixture.home, fixture.stub),
-          encoding: "utf8",
-        },
-      );
-      expect(doctor.status, doctor.stderr).toBe(0);
-    } finally {
-      rmSync(fixture.stub, { recursive: true, force: true });
-      rmSync(fixture.home, { recursive: true, force: true });
-    }
-  },
-  { timeout: 60_000 },
-);
-
 function bashAvailable(): boolean {
   if (process.platform === "win32") return false;
   return spawnSync("bash", ["--version"], { encoding: "utf8" }).status === 0;
@@ -410,130 +209,6 @@ function makeNestedStub() {
   return { stub, home };
 }
 
-// Stub checkout for the cursor installer: needs a .cursor-plugin dir (the
-// LOCAL_ROOT guard on line 25), a stub sync-runtime.sh that mirrors the real
-// plugin-dir refresh (rsync --delete of the cursor package into
-// ~/.cursor/plugins/local/workit) and records the ROOT it was run against, and
-// a .cursor home so the registration merge has a writable target.
-function makeCursorStub() {
-  const stub = mkdtempSync(path.join(os.tmpdir(), "wk-install-cursor-stub-"));
-  const home = mkdtempSync(path.join(os.tmpdir(), "wk-install-cursor-home-"));
-  spawnSync("git", ["init", "-q"], { cwd: stub });
-  mkdirSync(path.join(stub, "packages/workit-core/scripts/lib"), {
-    recursive: true,
-  });
-  cpSync(
-    path.join(repoRoot, "packages/workit-core/scripts/lib/config-dir.sh"),
-    path.join(stub, "packages/workit-core/scripts/lib/config-dir.sh"),
-  );
-  mkdirSync(path.join(stub, "packages/workit-core/src/core"), {
-    recursive: true,
-  });
-  mkdirSync(path.join(stub, "packages/workit-cursor/.cursor-plugin"), {
-    recursive: true,
-  });
-  cpSync(
-    path.join(repoRoot, "packages/workit-core/scripts/install-cursor-plugin.sh"),
-    path.join(stub, "packages/workit-core/scripts/install-cursor-plugin.sh"),
-  );
-  copyCoreSources(stub);
-  writeFileSync(
-    path.join(stub, "packages/workit-core/scripts/sync-runtime.sh"),
-    `#!/usr/bin/env bash
-printf "%s" "$WORKIT_DEV" > "$HOME/sync-dev"
-mkdir -p "$HOME/.cursor/plugins/local/workit"
-rsync -a --delete "$WORKIT_DEV/packages/workit-cursor/" "$HOME/.cursor/plugins/local/workit/"
-`,
-    { mode: 0o755 },
-  );
-  // Mirror the synced cursor package layout (what a real sync-runtime copies
-  // into the plugin dir: assets, manifests, hooks, dist, skills, vendor).
-  const cursorPkg = path.join(stub, "packages/workit-cursor");
-  mkdirSync(path.join(cursorPkg, "assets/templates"), { recursive: true });
-  writeFileSync(path.join(cursorPkg, "assets/templates/workit-contract.md"), "# contract\n");
-  writeFileSync(
-    path.join(cursorPkg, "mcp.json"),
-    JSON.stringify({
-      mcpServers: {
-        workit: {
-          command: "npx",
-          args: [
-            "-y",
-            "--prefer-online",
-            "--min-release-age=0",
-            "--package=@workit-dev/cursor@latest",
-            "workit-cursor-mcp",
-            "${workspaceFolder}",
-          ],
-        },
-      },
-    }),
-  );
-  writeFileSync(
-    path.join(cursorPkg, "marketplace.json"),
-    JSON.stringify({ name: "workit", version: "0.4.0" }),
-  );
-  writeFileSync(
-    path.join(cursorPkg, "package.json"),
-    JSON.stringify({ name: "@workit-dev/cursor", version: "0.4.0" }),
-  );
-  mkdirSync(path.join(cursorPkg, "mcp"), { recursive: true });
-  mkdirSync(path.join(cursorPkg, "hooks"), { recursive: true });
-  // The committed hook manifest and launcher, as the real package ships them.
-  for (const file of [
-    "hooks-cursor.json",
-    "launch.mjs",
-    "launch-runtime.mjs",
-    "node-resolve.mjs",
-    "workit-paths.mjs",
-  ])
-    cpSync(
-      path.join(repoRoot, "packages/workit-cursor/hooks", file),
-      path.join(cursorPkg, "hooks", file),
-    );
-  mkdirSync(path.join(cursorPkg, "dist"), { recursive: true });
-  writeFileSync(path.join(cursorPkg, "dist/mcp-server.js"), "#!/usr/bin/env node\n// bundle\n");
-  writeFileSync(
-    path.join(cursorPkg, "dist/cursor-session-start.js"),
-    "#!/usr/bin/env node\n// hook bundle\n",
-  );
-  mkdirSync(path.join(stub, "packages/workit-opencode/assets/skills/workit-shape"), {
-    recursive: true,
-  });
-  writeFileSync(
-    path.join(stub, "packages/workit-opencode/assets/skills/workit-shape/SKILL.md"),
-    "# skill\n",
-  );
-  const pluginDir = path.join(home, ".cursor/plugins/local/workit");
-  for (const skill of WORKIT_METHOD_SKILLS) {
-    const dir = path.join(cursorPkg, "skills", skill);
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(path.join(dir, "SKILL.md"), "# skill\n");
-  }
-  for (const [root, skills] of [["skills", WORKIT_METHOD_SKILLS]] as const) {
-    for (const skill of skills) {
-      const dir = path.join(pluginDir, root, skill);
-      mkdirSync(dir, { recursive: true });
-      writeFileSync(path.join(dir, "SKILL.md"), "# skill\n");
-    }
-  }
-  mkdirSync(path.join(pluginDir, "dist"), { recursive: true });
-  mkdirSync(path.join(pluginDir, "hooks"), { recursive: true });
-  cpSync(
-    path.join(cursorPkg, "dist", "mcp-server.js"),
-    path.join(pluginDir, "dist", "mcp-server.js"),
-  );
-  cpSync(
-    path.join(cursorPkg, "dist", "cursor-session-start.js"),
-    path.join(pluginDir, "dist", "cursor-session-start.js"),
-  );
-  cpSync(path.join(cursorPkg, "hooks"), path.join(pluginDir, "hooks"), { recursive: true });
-  cpSync(path.join(cursorPkg, "mcp.json"), path.join(pluginDir, "mcp.json"));
-  cpSync(path.join(cursorPkg, "package.json"), path.join(pluginDir, "package.json"));
-  mkdirSync(path.join(home, ".cursor"), { recursive: true });
-  return { stub, home };
-}
-
 test(
   "install-opencode-plugin.sh writes a file:// pin and fails loudly on an empty pinned entry",
   () => {
@@ -641,146 +316,10 @@ test(
 test(
   "installers clone from the public HTTPS URL, never SSH (RR-05)",
   () => {
-    for (const name of [
-      "install-cursor-plugin.sh",
-      "install-opencode-plugin.sh",
-      "sync-runtime.sh",
-    ]) {
+    for (const name of ["install-opencode-plugin.sh", "sync-runtime.sh"]) {
       const src = readFileSync(path.join(repoRoot, "packages/workit-core/scripts", name), "utf8");
       expect(src, name).not.toMatch(/git@github\.com:/);
       expect(src, name).toMatch(/https:\/\/github\.com\//);
-    }
-  },
-  { timeout: 60_000 },
-);
-
-test(
-  "install-cursor-plugin.sh resolves the local checkout root and never falls back to GitHub",
-  () => {
-    if (!bashAvailable()) return;
-    const fixture = makeCursorStub();
-    try {
-      // A share clone with a dead remote makes the FROM_GITHUB fallback
-      // deterministically fail offline (no network). A green run therefore proves
-      // the installer used the local checkout tree, and sync-dev records which
-      // ROOT it synced from.
-      const share = path.join(fixture.home, ".local/share/workit");
-      mkdirSync(path.join(share, ".git"), { recursive: true });
-      spawnSync("git", ["init", "-q"], { cwd: share });
-      spawnSync("git", ["remote", "add", "origin", "https://127.0.0.1:1/workit.git"], {
-        cwd: share,
-      });
-
-      const installed = spawnSync(
-        "bash",
-        ["packages/workit-core/scripts/install-cursor-plugin.sh"],
-        {
-          cwd: fixture.stub,
-          env: installEnv(fixture.home, fixture.stub),
-          encoding: "utf8",
-        },
-      );
-      expect(installed.status, installed.stderr).toBe(0);
-      expect(readFileSync(path.join(fixture.home, "sync-dev"), "utf8")).toBe(
-        realpathSync(fixture.stub),
-      );
-    } finally {
-      rmSync(fixture.stub, { recursive: true, force: true });
-      rmSync(fixture.home, { recursive: true, force: true });
-    }
-  },
-  { timeout: 60_000 },
-);
-
-test(
-  "install-cursor-plugin.sh --local-dist registers node-form launchers against the installed dist",
-  () => {
-    if (!bashAvailable()) return;
-    const fixture = makeCursorStub();
-    try {
-      const installed = spawnSync(
-        "bash",
-        ["packages/workit-core/scripts/install-cursor-plugin.sh", "--local-dist"],
-        {
-          cwd: fixture.stub,
-          env: installEnv(fixture.home, fixture.stub),
-          encoding: "utf8",
-        },
-      );
-      expect(installed.status, installed.stderr).toBe(0);
-
-      const pluginDir = path.join(fixture.home, ".cursor", "plugins", "local", "workit");
-      const mcp = JSON.parse(readFileSync(path.join(fixture.home, ".cursor", "mcp.json"), "utf8"));
-      const server = mcp.mcpServers.workit;
-      expect(server.command).toBe("node");
-      expect(server.args[0]).toBe(path.join(pluginDir, "dist", "mcp-server.js"));
-      expect(server.args[1]).toBe("${workspaceFolder}");
-      expect(JSON.stringify(mcp)).not.toContain("@workit-dev/cursor@0.8.5");
-
-      const hooks = JSON.parse(
-        readFileSync(path.join(pluginDir, "hooks", "hooks-cursor.json"), "utf8"),
-      );
-      expect(hooks.hooks.sessionStart[0].command).toBe(
-        `node ${path.join(pluginDir, "dist", "cursor-session-start.js")}`,
-      );
-    } finally {
-      rmSync(fixture.stub, { recursive: true, force: true });
-      rmSync(fixture.home, { recursive: true, force: true });
-    }
-  },
-  { timeout: 60_000 },
-);
-
-test(
-  "installer fails open when the registry is unreachable: no stale repair, install succeeds (CA-04)",
-  () => {
-    if (!bashAvailable()) return;
-    const fixture = makeCursorStub();
-    const pluginDir = path.join(fixture.home, ".cursor", "plugins", "local", "workit");
-    try {
-      // A local-dist install (node hook, no mcp.json selector) is the only shape
-      // that consults the registry; a canonical @latest install never probes.
-      makeStaleCursorHome(fixture.home, pluginDir);
-      rmSync(path.join(pluginDir, "mcp.json"), { force: true });
-      writeJson(path.join(pluginDir, "hooks", "hooks-cursor.json"), {
-        version: 1,
-        hooks: { sessionStart: [{ command: `node ${pluginDir}/dist/cursor-session-start.js` }] },
-      });
-
-      const installed = spawnSync(
-        "bash",
-        ["packages/workit-core/scripts/install-cursor-plugin.sh"],
-        {
-          cwd: fixture.stub,
-          env: installEnv(fixture.home, fixture.stub, {
-            WORKIT_DOCTOR_STALE_REGISTRY_CMD: path.join(
-              fixture.stub,
-              "no-registry-bin",
-              "npm-fail",
-            ),
-          }),
-          encoding: "utf8",
-        },
-      );
-      expect(installed.status, installed.stderr).toBe(0);
-      const userMcp = JSON.parse(
-        readFileSync(path.join(fixture.home, ".cursor", "mcp.json"), "utf8"),
-      );
-      expect(userMcp.mcpServers["unrelated-mcp"]).toEqual({ command: "echo", args: ["keep-me"] });
-      expect(userMcp.mcpServers.workit).toEqual({
-        command: "npx",
-        args: [
-          "-y",
-          "--prefer-online",
-          "--min-release-age=0",
-          "--package=@workit-dev/cursor@latest",
-          "workit-cursor-mcp",
-          "${workspaceFolder}",
-        ],
-      });
-    } finally {
-      rmSync(fixture.stub, { recursive: true, force: true });
-      rmSync(fixture.home, { recursive: true, force: true });
     }
   },
   { timeout: 60_000 },
@@ -820,7 +359,7 @@ function makeDependencyFreeCheckout() {
   for (const file of ["package.json", "bun.lock"]) {
     cpSync(path.join(repoRoot, file), path.join(checkout, file));
   }
-  for (const pkg of ["workit-core", "workit-cursor", "workit-opencode", "workit-mcp"]) {
+  for (const pkg of ["workit-core", "workit-opencode", "workit-mcp"]) {
     cpSync(path.join(repoRoot, "packages", pkg), path.join(checkout, "packages", pkg), {
       recursive: true,
       filter: (src) =>
@@ -835,26 +374,7 @@ function makeDependencyFreeCheckout() {
       recursive: true,
     });
   }
-  const dist = path.join(checkout, "packages/workit-cursor/dist");
-  mkdirSync(dist, { recursive: true });
-  for (const entry of ["mcp-server.js", "cursor-session-start.js"]) {
-    writeFileSync(path.join(dist, entry), "stale\n");
-  }
   return checkout;
-}
-
-// The bun wrapper's fake build copies the checkout's built Cursor bundles, so a
-// test that rebuilds through it needs a prior `bun run build`: say so at once
-// rather than fail on a cp error deep in sync-runtime.
-function requireBuiltCursorDist() {
-  const dist = path.join(repoRoot, "packages/workit-cursor/dist");
-  const missing = ["mcp-server.js", "cursor-session-start.js"].filter(
-    (entry) => !existsSync(path.join(dist, entry)),
-  );
-  if (missing.length > 0)
-    throw new Error(
-      `${dist} has no ${missing.join(", ")}: run \`bun run build\` in ${repoRoot} first`,
-    );
 }
 
 function writeOfflineBunWrapper(binDir: string, name = "selected-runtime") {
@@ -876,15 +396,13 @@ if [ "\${1:-}" = "install" ]; then
   exit 0
 fi
 case "\${1:-}" in
-  */packages/workit-mcp/scripts/build.ts|*/packages/workit-cursor/scripts/build.ts)
+  */packages/workit-mcp/scripts/build.ts)
     grep -qx install "$BUN_LOG" 2>/dev/null || printf 'install\n' >> "$BUN_LOG"
     printf 'build\n' >> "$BUN_LOG"
     [ "\${FAIL_BUILD:-0}" = "0" ] || exit 44
     SRC_ROOT="$(dirname "$REAL_NODE_MODULES")"
-    mkdir -p "$PWD/packages/workit-mcp/dist" "$PWD/packages/workit-cursor/dist"
+    mkdir -p "$PWD/packages/workit-mcp/dist"
     cp "$SRC_ROOT/packages/workit-mcp/dist/"*.js "$PWD/packages/workit-mcp/dist/" 2>/dev/null || true
-    cp "$SRC_ROOT/packages/workit-cursor/dist/"*.js "$PWD/packages/workit-cursor/dist/"
-    if [ "\${BAD_OUTPUT:-0}" = "1" ]; then printf '#!/usr/bin/env bun\n' > "$PWD/packages/workit-cursor/dist/mcp-server.js"; fi
     exit 0
     ;;
 esac
@@ -978,10 +496,9 @@ test(
 );
 
 test(
-  "sync-runtime installs frozen dependencies before rebuilding and replacing stale Cursor dist",
+  "sync-runtime installs frozen dependencies before building the shared MCP server",
   () => {
     if (!bashAvailable() || !flockAvailable()) return;
-    requireBuiltCursorDist();
     const home = mkdtempSync(path.join(os.tmpdir(), "wk-sync-home-"));
     const runtimeDir = mkdtempSync(path.join(os.tmpdir(), "wk-sync-xdg-"));
     const binDir = mkdtempSync(path.join(os.tmpdir(), "wk-sync-bin-"));
@@ -999,13 +516,7 @@ test(
       });
       const r = runSyncScript(env);
       expect(r.status, r.stderr).toBe(0);
-      expect(readFileSync(log, "utf8")).toBe("install\nbuild\nbuild\n");
-      for (const entry of ["mcp-server.js", "cursor-session-start.js"]) {
-        const installed = path.join(home, ".cursor/plugins/local/workit/dist", entry);
-        expect(existsSync(installed), entry).toBe(true);
-        expect(readFileSync(installed, "utf8")).toStartWith("#!/usr/bin/env node");
-        expect(readFileSync(installed, "utf8")).not.toBe("stale\n");
-      }
+      expect(readFileSync(log, "utf8")).toBe("install\nbuild\n");
     } finally {
       rmSync(home, { recursive: true, force: true });
       rmSync(runtimeDir, { recursive: true, force: true });
@@ -1017,7 +528,7 @@ test(
 );
 
 test(
-  "sync-runtime fails loudly when a dist-less Cursor adapter cannot find Bun",
+  "sync-runtime fails loudly when Bun cannot be found",
   () => {
     if (!bashAvailable() || !flockAvailable()) return;
     const home = mkdtempSync(path.join(os.tmpdir(), "wk-sync-home-"));
@@ -1036,17 +547,10 @@ test(
       mkdirSync(path.join(dev, "packages/workit-opencode/src"), {
         recursive: true,
       });
-      mkdirSync(path.join(dev, "packages/workit-cursor/.cursor-plugin"), {
-        recursive: true,
-      });
-      mkdirSync(path.join(dev, "packages/workit-cursor/scripts"), {
-        recursive: true,
-      });
       writeFileSync(
         path.join(dev, "packages/workit-opencode/src/plugin.ts"),
         "export default {};\n",
       );
-      writeFileSync(path.join(dev, "packages/workit-cursor/scripts/build.ts"), "// build entry\n");
 
       const r = runSyncScript(syncEnv(home, runtimeDir, { WORKIT_DEV: dev, PATH: binDir }));
       expect(r.status, r.stderr).not.toBe(0);

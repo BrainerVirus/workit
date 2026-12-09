@@ -3,14 +3,12 @@ import { mkdtempSync, readFileSync, readdirSync, utimesSync, writeFileSync } fro
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { resolveWorkspaceRoot } from "@/packages/workit-core/src/core/scripts";
 import {
   changedSourcesSinceLoad,
   markSourcesLoaded,
 } from "@/packages/workit-core/src/core/boundary";
 const REPO_ROOT = path.resolve(import.meta.dir, "..", "..");
 const CORE_SRC = path.join(REPO_ROOT, "packages", "workit-core", "src");
-const CURSOR_SERVER = path.join(REPO_ROOT, "packages", "workit-cursor", "mcp", "run-server.ts");
 
 const FORBIDDEN = ["@opencode-ai", "@modelcontextprotocol", "ink", "react"];
 
@@ -65,31 +63,12 @@ test("root tsconfig typechecks every maintained TS surface", () => {
     "packages/workit-core/src/**/*.ts",
     "packages/workit-opencode/src/**/*.ts",
     "packages/workit-cli/src/**/*.tsx",
-    "packages/workit-cursor/mcp/**/*.ts",
   ]) {
     expect(tsconfig.include).toContain(entry);
   }
 });
 
-test("cursor delegates workspace root context to the shared transport", () => {
-  const server = readFileSync(CURSOR_SERVER, "utf8");
-  expect(server).toContain("@workit-dev/mcp");
-  expect(server).toContain("cursorContextProvider");
-  expect(resolveWorkspaceRoot(undefined)).toBe(process.cwd());
-  expect(resolveWorkspaceRoot("/workspace")).toBe("/workspace");
-});
-
-test("cursor does not duplicate legacy flow registrations", () => {
-  const server = readFileSync(CURSOR_SERVER, "utf8");
-  expect(server).not.toContain("resolveCanonicalLayout");
-  expect(server).not.toContain("readFlowState");
-  expect(server).not.toContain("registerTool");
-  expect(server).not.toContain("flow-state");
-});
-
-test("Cursor publishes only the shared seven operation families", async () => {
-  const server = readFileSync(CURSOR_SERVER, "utf8");
-  expect(server).toContain("runStdioServer");
+test("hosts publish only the shared seven operation families", async () => {
   const { OPERATION_FAMILIES } = await import("@/packages/workit-core/src/core");
   expect(OPERATION_FAMILIES).toHaveLength(7);
 });

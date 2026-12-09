@@ -6,8 +6,6 @@ import path from "node:path";
 import { userOnlyWorkitCall } from "@/packages/workit-core/src/hooks/delivery-verbs";
 import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
 import { handleCodexHook } from "@/packages/workit-codex/hooks/workit-hook";
-import { handleCursorHook } from "@/packages/workit-cursor/hooks/workit-hook";
-import { enforceToolPolicy } from "@/packages/workit-pi/src/tools";
 
 const dirs: string[] = [];
 afterAll(() => {
@@ -53,21 +51,6 @@ const codex = (root: string, command: string) =>
     tool_input: { command },
   }).hookSpecificOutput as { permissionDecision?: string; permissionDecisionReason?: string };
 
-const cursor = (root: string, command: string) =>
-  handleCursorHook({
-    hook_event_name: "beforeShellExecution",
-    conversation_id: "session-1",
-    workspace_roots: [root],
-    cwd: root,
-    command,
-  }) as { permission?: string; agent_message?: string };
-
-const pi = (root: string, command: string) =>
-  enforceToolPolicy(
-    { toolName: "bash", toolCallId: "call-1", input: { command } } as never,
-    { cwd: root, isProjectTrusted: () => true } as never,
-  ) as { block?: boolean; reason?: string } | undefined;
-
 test.each([
   ["workit grant set ws merge=true", ["grant", "set"]],
   ["workit --cwd /x grant set ws merge=true", ["grant", "set"]],
@@ -75,7 +58,7 @@ test.each([
   ["workit --json release notes approve 1.0.0", ["release", "notes", "approve"]],
   ["workit --session s1 --json grant set ws merge=true", ["grant", "set"]],
   ["cd /x && /usr/bin/workit --cwd /x grant raise ws", ["grant", "raise"]],
-  ["workit install --help --hosts=cursor", ["install"]],
+  ["workit install --help --hosts=opencode", ["install"]],
   ["workit install --yes --help", ["install"]],
 ])("Given `%s`, When read, Then it is a user-only call", (command, words) => {
   expect(userOnlyWorkitCall(command)).toEqual(words);
@@ -95,13 +78,6 @@ test.each([
   expect(userOnlyWorkitCall(command)).toBeNull();
 });
 
-test("Given a user-only call with a global option first on Cursor, When the hook runs, Then it denies", () => {
-  const out = cursor(repo(), "workit --cwd /x grant set ws merge=true");
-  expect(out.permission).toBe("deny");
-  expect(out.agent_message).toContain("run it in your own terminal");
-  expect(out.agent_message).toContain("`workit help grant set`");
-});
-
 test("Given a user-only call on Claude Code, When PreToolUse runs, Then it asks", () => {
   const out = claude(repo(), "workit --json release notes approve 1.0.0");
   expect(out?.permissionDecision).toBe("ask");
@@ -119,12 +95,11 @@ test.each([
   },
 );
 
-test("Given workit grant raise on Codex and Pi, When the hook runs, Then it denies", () => {
+test("Given workit grant raise on Codex, When the hook runs, Then it denies", () => {
   const root = repo();
   const out = codex(root, "workit grant raise ws");
   expect(out.permissionDecision).toBe("deny");
   expect(out.permissionDecisionReason).toContain("run it in your own terminal");
-  expect(pi(root, "workit --cwd /x grant raise ws")?.block).toBe(true);
 });
 
 test.each([
@@ -136,19 +111,17 @@ test.each([
 ])("Given `%s`, When the hooks run, Then this gate does not deny or ask", (command) => {
   const root = repo();
   expect(claude(root, command)?.permissionDecision).toBeUndefined();
-  expect(cursor(root, command).permission).not.toBe("deny");
   expect(codex(root, command)?.permissionDecision).toBeUndefined();
-  expect(pi(root, command)?.block).toBeUndefined();
 });
 
 // Whole-verb user-only calls (round 2 user decision): setup, uninstall,
 // install and workspace seal, behind every wrapper an agent reaches for, in a
 // repo with no task store, through each host's real entry point: Claude Code's
-// and Codex's launchers as processes, Cursor's and Pi's hook handlers.
+// and Codex's launchers as processes.
 const WHOLE_VERBS = [
   ["workit setup --yes", ["setup"]],
   ["workit uninstall --hosts=cursor --yes", ["uninstall"]],
-  ["workit install --hosts=cursor --yes", ["install"]],
+  ["workit install --hosts=opencode --yes", ["install"]],
   ["workit workspace seal", ["workspace", "seal"]],
 ] as const;
 const WRAPPED = (command: string): string[] => {
@@ -217,7 +190,7 @@ const codexLauncher = (root: string, command: string) =>
     tool_input: { command },
   });
 
-test("G setup, uninstall, install and workspace seal behind any wrapper or global option, W an agent runs one in a repo with no task store, T Claude Code asks, Codex, Cursor and Pi deny naming the user's terminal", () => {
+test("G setup, uninstall, install and workspace seal behind any wrapper or global option, W an agent runs one in a repo with no task store, T Claude Code asks, Codex denies naming the user's terminal", () => {
   const root = noStore();
   for (const [call, words] of WHOLE_VERBS)
     for (const command of WRAPPED(call)) {
@@ -229,12 +202,6 @@ test("G setup, uninstall, install and workspace seal behind any wrapper or globa
       const denied = codexLauncher(root, command);
       expect(denied?.permissionDecision, command).toBe("deny");
       expect(denied?.permissionDecisionReason, command).toContain("run it in your own terminal");
-      const out = cursor(root, command);
-      expect(out.permission, command).toBe("deny");
-      expect(out.agent_message, command).toContain("run it in your own terminal");
-      const blocked = pi(root, command);
-      expect(blocked?.block, command).toBe(true);
-      expect(blocked?.reason, command).toContain("run it in your own terminal");
     }
 }, 600_000);
 
@@ -251,8 +218,6 @@ test.each([
     expect(userOnlyWorkitCall(command)).toEqual(words);
     expect(claudeLauncher(root, command)?.permissionDecision).toBe("ask");
     expect(codexLauncher(root, command)?.permissionDecision).toBe("deny");
-    expect(cursor(root, command).permission).toBe("deny");
-    expect(pi(root, command)?.block).toBe(true);
   },
   120_000,
 );
@@ -268,8 +233,6 @@ test.each([
     expect(userOnlyWorkitCall(command)).toBeNull();
     expect(claudeLauncher(root, command)?.permissionDecision).toBeUndefined();
     expect(codexLauncher(root, command)?.permissionDecision).toBeUndefined();
-    expect(cursor(root, command).permission).not.toBe("deny");
-    expect(pi(root, command)?.block).toBeUndefined();
   },
   120_000,
 );

@@ -55,11 +55,8 @@ const retryIn = (unblock: string): string | null =>
     unblock,
   )?.[1] ?? null;
 
-test("Given a Claude Code or Pi agent shell, When approve is refused, Then the unblock names the plain in-agent retry first and the outside terminal last", async () => {
-  for (const [marker, host] of [
-    ["CLAUDECODE", "Claude Code"],
-    ["PI_CODING_AGENT", "Pi"],
-  ] as const) {
+test("Given a Claude Code agent shell, When approve is refused, Then the unblock names the plain in-agent retry first and the outside terminal last", async () => {
+  for (const [marker, host] of [["CLAUDECODE", "Claude Code"]] as const) {
     const out = await refused(base, shell({ [marker]: "1" }));
     expect(out.code, marker).toBe(3);
     expect(out.error, marker).toContain("approval_refused");

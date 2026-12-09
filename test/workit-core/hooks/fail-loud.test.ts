@@ -2,7 +2,7 @@
 // open silently (~4000 runs, `{}` and exit 0), verifiers got no session and
 // doctor said healthy. A hook that cannot load or crashes now tells the user
 // and the agent on the events the host shows (Claude Code and Codex:
-// systemMessage + additionalContext; Cursor: sessionStart additional_context)
+// systemMessage + additionalContext)
 // and records a hook-runs failure row that `workit doctor` reads.
 import { expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
@@ -18,7 +18,6 @@ const HOOK_CWD = mkdtempSync(path.join(tmpdir(), "wk-hook-cwd-"));
 
 const REPO = path.resolve(import.meta.dir, "../../..");
 const CLAUDE = path.join(REPO, "packages/workit-claude-code");
-const CURSOR_HOOKS = path.join(REPO, "packages/workit-cursor/hooks");
 const CODEX_LAUNCHER = path.join(REPO, "packages/workit-codex/hooks/launcher.ts");
 const NODE = spawnSync("node", ["-p", "process.execPath"], { encoding: "utf8" }).stdout.trim();
 
@@ -114,55 +113,6 @@ test("Given a Claude Code runtime that crashes while answering, When UserPromptS
   expect(child.status).toBe(0);
   expect(JSON.parse(child.stdout).systemMessage).toContain("runtime fell over");
   expect(failures(env)[0].failure).toContain("crashed (runtime fell over)");
-});
-
-/** A Cursor plugin layout with the real launcher and no runtime to run. */
-const cursorPlugin = (engines?: string) => {
-  const root = scratchDir("wk-cursor-loud-");
-  mkdirSync(path.join(root, "hooks"));
-  for (const file of ["launch.mjs", "launch-runtime.mjs", "node-resolve.mjs", "workit-paths.mjs"])
-    copyFileSync(path.join(CURSOR_HOOKS, file), path.join(root, "hooks", file));
-  writeFileSync(
-    path.join(root, "package.json"),
-    JSON.stringify({
-      name: "@workit-dev/cursor",
-      version: "1.2.3",
-      ...(engines ? { engines: { node: engines } } : {}),
-    }),
-  );
-  return path.join(root, "hooks", "launch.mjs");
-};
-
-test("Given Node 22, When Cursor's sessionStart fires, Then additional_context names the cause and a failure row is recorded", () => {
-  const env = bareNodeEnv({ WORKIT_HOOK_NODE_VERSION: "22.1.0", PATH: "/usr/bin:/bin" });
-  const child = spawnSync(NODE, [cursorPlugin(">=24"), "workit-cursor-session-start"], {
-    input: JSON.stringify({ hook_event_name: "sessionStart" }),
-    encoding: "utf8",
-    env,
-  });
-  expect(child.status).toBe(0);
-  expect(JSON.parse(child.stdout).additional_context).toContain("Workit hooks are off");
-  expect(failures(env)).toEqual([
-    expect.objectContaining({
-      host: "cursor",
-      event: "sessionStart",
-      failure: "needs Node >=24, found 22.1.0",
-    }),
-  ]);
-});
-
-test("Given a Cursor plugin with nothing to run, When sessionStart fires, Then additional_context names the cause and the fix", () => {
-  const env = bareNodeEnv({ PATH: "" });
-  const child = spawnSync(NODE, [cursorPlugin(), "workit-cursor-session-start"], {
-    input: JSON.stringify({ hook_event_name: "sessionStart" }),
-    encoding: "utf8",
-    env,
-  });
-  expect(child.status).toBe(0);
-  const context = JSON.parse(child.stdout).additional_context;
-  expect(context).toContain("no local workit-cursor runtime");
-  expect(context).toContain("workit doctor");
-  expect(failures(env)[0]).toEqual(expect.objectContaining({ host: "cursor" }));
 });
 
 test("Given Node 22, When Codex runs SessionStart, Then the systemMessage and additionalContext name the cause and a failure row is recorded", () => {

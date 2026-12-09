@@ -31,10 +31,7 @@ const context = (host: Host, workspaceRoot = root, attested = false): OperationC
   now: "2026-01-01T00:00:00Z",
 });
 
-const connect = async (
-  host: "cursor" | "codex_cli" | "codex_desktop",
-  provider: NativeContextProvider,
-) => {
+const connect = async (host: "codex_cli" | "codex_desktop", provider: NativeContextProvider) => {
   const server = createMcpServer(host, provider);
   const client = new Client({ name: "workit-test", version: "1.0.0" });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -43,8 +40,8 @@ const connect = async (
 };
 
 test("MCP exposes exactly the eight family tools with core-derived 2020-12 schemas, then the two session tools", async () => {
-  const { client, server } = await connect("cursor", {
-    current: async () => context("cursor", root, true),
+  const { client, server } = await connect("codex_cli", {
+    current: async () => context("codex_cli", root, true),
   });
   try {
     const listed = await client.listTools();
@@ -81,7 +78,9 @@ const propertyDepth = (node: unknown): number => {
 };
 
 test("omitted caller attestation fails closed for mutations", async () => {
-  const { client, server } = await connect("cursor", { current: async () => context("cursor") });
+  const { client, server } = await connect("codex_cli", {
+    current: async () => context("codex_cli"),
+  });
   try {
     const start = await client.callTool({
       name: "workit_task",
@@ -96,7 +95,9 @@ test("omitted caller attestation fails closed for mutations", async () => {
 });
 
 test("unattested MCP callers see only read-only actions", async () => {
-  const { client, server } = await connect("cursor", { current: async () => context("cursor") });
+  const { client, server } = await connect("codex_cli", {
+    current: async () => context("codex_cli"),
+  });
   try {
     const listed = await client.listTools();
     expect(listed.tools.map((tool) => tool.name)).toEqual([
@@ -125,8 +126,8 @@ test("MCP exposes a read-only context resource without adding an eighth tool", a
   writeFileSync(path.join(workspaceRoot, "fixture.txt"), "fixture\n");
   spawnSync("git", ["add", "fixture.txt"], { cwd: workspaceRoot });
   spawnSync("git", ["commit", "-qm", "fixture"], { cwd: workspaceRoot });
-  const { client, server } = await connect("cursor", {
-    current: async () => context("cursor", workspaceRoot, true),
+  const { client, server } = await connect("codex_cli", {
+    current: async () => context("codex_cli", workspaceRoot, true),
   });
   try {
     const listed = await client.listTools();
@@ -152,7 +153,7 @@ test("MCP exposes a read-only context resource without adding an eighth tool", a
 });
 
 test("MCP resource failures use a sanitized structured envelope", async () => {
-  const { client, server } = await connect("cursor", {
+  const { client, server } = await connect("codex_cli", {
     current: async () => {
       throw new Error("Bearer super-secret /home/private/workspace-secret/context.ts:1:2");
     },
@@ -176,7 +177,7 @@ test("MCP resource failures use a sanitized structured envelope", async () => {
 });
 
 test("MCP resource capability failures use an allowlisted capability name", async () => {
-  const { client, server } = await connect("cursor", {
+  const { client, server } = await connect("codex_cli", {
     current: async () => {
       throw new McpCapabilityUnavailableError("Bearer TOPSECRET /tmp/secret");
     },
@@ -200,7 +201,9 @@ test("MCP resource capability failures use an allowlisted capability name", asyn
 });
 
 test("MCP context resources advertise and validate their query selectors", async () => {
-  const { client, server } = await connect("cursor", { current: async () => context("cursor") });
+  const { client, server } = await connect("codex_cli", {
+    current: async () => context("codex_cli"),
+  });
   try {
     const templates = await client.listResourceTemplates();
     expect(templates.resourceTemplates[0]?.uriTemplate).toBe(
@@ -218,7 +221,9 @@ test("MCP context resources advertise and validate their query selectors", async
 });
 
 test("MCP rejects caller-supplied provenance and workspace roots through strict schemas", async () => {
-  const { client, server } = await connect("cursor", { current: async () => context("cursor") });
+  const { client, server } = await connect("codex_cli", {
+    current: async () => context("codex_cli"),
+  });
   try {
     const result = await client.callTool({
       name: "workit_task",
@@ -238,8 +243,8 @@ test("MCP rejects caller-supplied provenance and workspace roots through strict 
 
 test("MCP maps exact core results and marks domain failures as errors", async () => {
   const workspaceRoot = mkdtempSync(path.join(os.tmpdir(), "workit-mcp-server-"));
-  const { client, server } = await connect("cursor", {
-    current: async () => context("cursor", workspaceRoot, true),
+  const { client, server } = await connect("codex_cli", {
+    current: async () => context("codex_cli", workspaceRoot, true),
   });
   try {
     const start = await client.callTool({
@@ -270,8 +275,8 @@ test("MCP redacts secrets and the trusted workspace root only in failure envelop
   const tempRoot = mkdtempSync(path.join(os.tmpdir(), "workit-mcp-failure-"));
   const workspaceRoot = path.join(tempRoot, "workspace-secret-SUPERSECRET");
   writeFileSync(workspaceRoot, "not a directory");
-  const { client, server } = await connect("cursor", {
-    current: async () => context("cursor", workspaceRoot),
+  const { client, server } = await connect("codex_cli", {
+    current: async () => context("codex_cli", workspaceRoot),
   });
   try {
     const result = await client.callTool({
@@ -306,8 +311,8 @@ test("startup transport diagnostics use bounded secret and workspace-root saniti
 test("MCP resolves the trusted provider root and leaves read-only task listing bytes unchanged", async () => {
   const workspaceRoot = mkdtempSync(path.join(os.tmpdir(), "workit-mcp-readonly-"));
   const beforeBytes = readdirSync(workspaceRoot);
-  const current = async () => context("cursor", workspaceRoot);
-  const { client, server } = await connect("cursor", { current });
+  const current = async () => context("codex_cli", workspaceRoot);
+  const { client, server } = await connect("codex_cli", { current });
   try {
     const before = await client.callTool({
       name: "workit_task",
@@ -334,8 +339,8 @@ test("MCP publishes every core action in every family without a second action ta
     actions.add(action);
     families.set(fixture.family, actions);
   }
-  const { client, server } = await connect("cursor", {
-    current: async () => context("cursor", root, true),
+  const { client, server } = await connect("codex_cli", {
+    current: async () => context("codex_cli", root, true),
   });
   try {
     const listed = await client.listTools();
@@ -352,7 +357,7 @@ test("MCP publishes every core action in every family without a second action ta
 });
 
 test("MCP contains thrown context errors without secrets or stacks", async () => {
-  const { client, server } = await connect("cursor", {
+  const { client, server } = await connect("codex_cli", {
     current: async () => {
       throw new Error("Bearer super-secret stack: /home/private/file.ts:1:2");
     },
@@ -401,9 +406,9 @@ test("MCP reports unavailable context as a structured capability result", async 
 
 test("MCP contains thrown core errors without exposing the original message", async () => {
   const workspaceRoot = mkdtempSync(path.join(os.tmpdir(), "workit-mcp-core-error-"));
-  const { client, server } = await connect("cursor", {
+  const { client, server } = await connect("codex_cli", {
     current: async () => ({
-      ...context("cursor", workspaceRoot),
+      ...context("codex_cli", workspaceRoot),
       now: () => {
         throw new Error("password=secret-value at /home/private/source.ts:9:4");
       },
@@ -428,8 +433,8 @@ test("MCP contains thrown core errors without exposing the original message", as
 test("MCP gives an unattested caller the bounded task summary, and an attested one the full summary", async () => {
   const workspaceRoot = mkdtempSync(path.join(os.tmpdir(), "workit-mcp-brief-"));
   let attested = true;
-  const { client, server } = await connect("cursor", {
-    current: async () => context("cursor", workspaceRoot, attested),
+  const { client, server } = await connect("codex_cli", {
+    current: async () => context("codex_cli", workspaceRoot, attested),
   });
   try {
     const started = await client.callTool({ name: "workit_task", arguments: taskStartRequest() });
@@ -477,13 +482,13 @@ test("MCP gives an unattested caller the bounded task summary, and an attested o
 
 test("MCP validates the executable host allowlist", () => {
   expect(() =>
-    createMcpServer("workit_cli" as never, { current: async () => context("cursor") }),
+    createMcpServer("workit_cli" as never, { current: async () => context("codex_cli") }),
   ).toThrow(/host/i);
 });
 
 test("MCP: a second identical failing call ends with the Same call failed twice line", async () => {
-  const { client, server } = await connect("cursor", {
-    current: async () => context("cursor", root, true),
+  const { client, server } = await connect("codex_cli", {
+    current: async () => context("codex_cli", root, true),
   });
   try {
     const bad = { name: "workit_finding", arguments: { schemaVersion: 1, action: "record" } };

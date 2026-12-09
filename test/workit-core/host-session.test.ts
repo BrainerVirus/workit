@@ -1,5 +1,5 @@
 // Audit M5: each host's own shell session id stands in for WORKIT_SESSION_ID,
-// so commits and verdicts made from Codex, OpenCode and Pi shells carry the
+// so commits and verdicts made from Codex and OpenCode shells carry the
 // session their hooks see.
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
@@ -54,22 +54,20 @@ test("the acting session: WORKIT_SESSION_ID when set (even empty), else the host
       { host: null, session: null },
     ],
     [{ OPENCODE_SESSION_ID: "ses_1" }, { host: "opencode", session: "ses_1" }],
-    [{ PI_SESSION_ID: "pi-1" }, { host: "pi", session: "pi-1" }],
     [{ CODEX_THREAD_ID: "t-1" }, { host: "codex_cli", session: "t-1" }],
     [
       { CODEX_THREAD_ID: "t-2", CODEX_INTERNAL_ORIGINATOR_OVERRIDE: "Codex Desktop" },
       { host: "codex_desktop", session: "t-2" },
     ],
-    [{ CURSOR_TRACE_ID: "x" }, { host: null, session: null }],
     // Codex started from Claude Code's Bash inherits Claude's pair: Codex's own id wins.
     [
       { WORKIT_HOST: "claude_code", WORKIT_SESSION_ID: "claude-1", CODEX_THREAD_ID: "t-3" },
       { host: "codex_cli", session: "t-3" },
     ],
-    // A pair naming the same host is deliberate (a Pi worker, a lead-assigned verifier id).
+    // A pair naming the same host is deliberate (an OpenCode child, a lead-assigned verifier id).
     [
-      { WORKIT_HOST: "pi", WORKIT_SESSION_ID: "pi-w-1", PI_SESSION_ID: "pi-child" },
-      { host: "pi", session: "pi-w-1" },
+      { WORKIT_HOST: "opencode", WORKIT_SESSION_ID: "ses_l:ses_c", OPENCODE_SESSION_ID: "ses_c" },
+      { host: "opencode", session: "ses_l:ses_c" },
     ],
     [
       { WORKIT_HOST: "codex_cli", WORKIT_SESSION_ID: "t-3-v1", CODEX_THREAD_ID: "t-3" },
@@ -101,7 +99,7 @@ test("the real host session: the host's own shell variable beats an exported WOR
     session: "c-1",
     kind: "declared",
   });
-  // No host at all (CI, a plain terminal, Cursor's prefixed commands).
+  // No host at all (CI, a plain terminal).
   expect(realHostSession({ WORKIT_SESSION_ID: "ci-1" }).kind).toBe("none");
   expect(realHostSession({}).kind).toBe("none");
 });
@@ -125,7 +123,6 @@ test("a verdict session claim: the real session, a child naming its own host ses
     const accepted: Array<[NodeJS.ProcessEnv, string]> = [
       [{ OPENCODE_SESSION_ID: "ses_c" }, "ses_c"],
       [{ OPENCODE_SESSION_ID: "ses_c" }, "ses_l:ses_c"],
-      [{ PI_SESSION_ID: "w1" }, "lead:w1"],
       // Hook-issued subagent ids on hosts whose subagents share the lead's shell.
       [{ WORKIT_HOST: "claude_code", WORKIT_SESSION_ID: "lead" }, "lead:agent-7"],
       [{ WORKIT_HOST: "claude_code", WORKIT_SESSION_ID: "lead:agent-7" }, "lead:agent-7"],
@@ -151,9 +148,8 @@ test("a verdict session claim: the real session, a child naming its own host ses
       ).toContain("unbound_session");
     const refused: Array<[NodeJS.ProcessEnv, string]> = [
       [{ OPENCODE_SESSION_ID: "ses_l" }, "ses_l-v61"],
-      // OpenCode and Pi children have their own shell: a lead never mints one.
+      // OpenCode children have their own shell: a lead never mints one.
       [{ OPENCODE_SESSION_ID: "ses_l" }, "ses_l:ses_c"],
-      [{ PI_SESSION_ID: "lead" }, "lead:w1"],
       // A lead inventing a child id: never issued by its SubagentStart hook.
       [{ WORKIT_HOST: "claude_code", WORKIT_SESSION_ID: "lead" }, "lead:v1"],
       [{ WORKIT_HOST: "claude_code", WORKIT_SESSION_ID: "lead:v1" }, "lead:v1"],
@@ -190,7 +186,6 @@ test("Given a Claude Code shell, When another host's session variable names the 
   for (const shell of claude)
     for (const [key, claimed] of [
       ["OPENCODE_SESSION_ID", "nobody-7"],
-      ["PI_SESSION_ID", "lead:nobody-7"],
       ["CODEX_THREAD_ID", "nobody-7"],
     ] as const)
       expect(
@@ -202,7 +197,6 @@ test("Given a Claude Code shell, When another host's session variable names the 
 // #986: each real host's own shell, as its adapter sets it up.
 const REAL_SHELLS: ReadonlyArray<readonly [string, NodeJS.ProcessEnv, string]> = [
   ["OpenCode", { WORKIT_HOST: "opencode", OPENCODE_SESSION_ID: "ses_l" }, "OPENCODE_SESSION_ID"],
-  ["Pi", { PI_SESSION_ID: "pi-lead" }, "PI_SESSION_ID"],
   ["Codex CLI", { CODEX_THREAD_ID: "t-1" }, "CODEX_THREAD_ID"],
   [
     "Codex Desktop",
@@ -210,9 +204,9 @@ const REAL_SHELLS: ReadonlyArray<readonly [string, NodeJS.ProcessEnv, string]> =
     "CODEX_THREAD_ID",
   ],
 ];
-const HOST_VARS = ["OPENCODE_SESSION_ID", "PI_SESSION_ID", "CODEX_THREAD_ID"] as const;
+const HOST_VARS = ["OPENCODE_SESSION_ID", "CODEX_THREAD_ID"] as const;
 
-test("Given a real OpenCode, Pi or Codex shell, When another host's session variable is added, Then any claim, its own session included, is refused as foreign (#986)", () => {
+test("Given a real OpenCode or Codex shell, When another host's session variable is added, Then any claim, its own session included, is refused as foreign (#986)", () => {
   for (const [label, shell, own] of REAL_SHELLS)
     for (const key of HOST_VARS.filter((name) => name !== own)) {
       const env = { ...shell, [key]: "nobody-7" };
@@ -226,13 +220,11 @@ test("Given a real OpenCode, Pi or Codex shell, When another host's session vari
     }
 });
 
-test("Given WORKIT_HOST or a Cursor shell's own mark, When a host session variable names another host, Then the claim is refused as foreign (#986)", () => {
+test("Given WORKIT_HOST, When a host session variable names another host, Then the claim is refused as foreign (#986)", () => {
   const cases: ReadonlyArray<readonly [NodeJS.ProcessEnv, string]> = [
     [{ WORKIT_HOST: "codex_cli", OPENCODE_SESSION_ID: "nobody-7" }, "OPENCODE_SESSION_ID"],
-    [{ WORKIT_HOST: "opencode", PI_SESSION_ID: "nobody-7" }, "PI_SESSION_ID"],
-    [{ WORKIT_HOST: "pi", CODEX_THREAD_ID: "nobody-7" }, "CODEX_THREAD_ID"],
-    ...HOST_VARS.map((key) => [{ WORKIT_HOST: "cursor", [key]: "nobody-7" }, key] as const),
-    ...HOST_VARS.map((key) => [{ CURSOR_AGENT: "1", [key]: "nobody-7" }, key] as const),
+    [{ WORKIT_HOST: "opencode", CODEX_THREAD_ID: "nobody-7" }, "CODEX_THREAD_ID"],
+    ...HOST_VARS.map((key) => [{ WORKIT_HOST: "claude_code", [key]: "nobody-7" }, key] as const),
   ];
   for (const [env, key] of cases)
     expect(sessionClaimRefusal(env, "nobody-7")?.error, JSON.stringify(env)).toStartWith(
@@ -240,15 +232,10 @@ test("Given WORKIT_HOST or a Cursor shell's own mark, When a host session variab
     );
 });
 
-test("Given a Cursor or Claude Code shell's own mark, When WORKIT_HOST is set to agree with a foreign host variable, Then the mark still refuses it (#986)", () => {
-  for (const mark of [
-    { CURSOR_AGENT: "1" },
-    { CLAUDECODE: "1" },
-    { CLAUDE_CODE_ENTRYPOINT: "cli" },
-  ])
+test("Given a Claude Code shell's own mark, When WORKIT_HOST is set to agree with a foreign host variable, Then the mark still refuses it (#986)", () => {
+  for (const mark of [{ CLAUDECODE: "1" }, { CLAUDE_CODE_ENTRYPOINT: "cli" }])
     for (const [workitHost, key] of [
       ["opencode", "OPENCODE_SESSION_ID"],
-      ["pi", "PI_SESSION_ID"],
       ["codex_cli", "CODEX_THREAD_ID"],
     ] as const) {
       const env = { ...mark, WORKIT_HOST: workitHost, [key]: "x" };
@@ -263,12 +250,10 @@ test("Given a Cursor or Claude Code shell's own mark, When WORKIT_HOST is set to
 
 test("Given a host's own mark, When WORKIT_HOST names another host, Then the claim is refused as foreign even with no host session variable (#986)", () => {
   const cases: ReadonlyArray<NodeJS.ProcessEnv> = [
-    { CURSOR_AGENT: "1", WORKIT_HOST: "claude_code", WORKIT_SESSION_ID: "lead" },
-    { CLAUDECODE: "1", WORKIT_HOST: "cursor", WORKIT_SESSION_ID: "lead" },
-    { CLAUDECODE: "1", CURSOR_AGENT: "1" },
-    // A set CODEX_THREAD_ID or PI_SESSION_ID is its own host's mark.
-    { CODEX_THREAD_ID: "t-1", WORKIT_HOST: "pi" },
-    { PI_SESSION_ID: "pi-1", WORKIT_HOST: "claude_code", WORKIT_SESSION_ID: "lead" },
+    { CLAUDECODE: "1", WORKIT_HOST: "codex_cli", WORKIT_SESSION_ID: "lead" },
+    // A set CODEX_THREAD_ID or OPENCODE_SESSION_ID is its own host's mark.
+    { CODEX_THREAD_ID: "t-1", WORKIT_HOST: "opencode" },
+    { OPENCODE_SESSION_ID: "ses_1", WORKIT_HOST: "claude_code", WORKIT_SESSION_ID: "lead" },
   ];
   for (const env of cases)
     expect(sessionClaimRefusal(env, "lead")?.error, JSON.stringify(env)).toStartWith(
@@ -276,18 +261,14 @@ test("Given a host's own mark, When WORKIT_HOST names another host, Then the cla
     );
 });
 
-test("Given each real host's own shell (an OpenCode child and a Pi worker naming their lead in WORKIT_SESSION_ID), Then nothing is foreign and its own session is claimed (#986)", () => {
+test("Given each real host's own shell (an OpenCode child naming its lead in WORKIT_SESSION_ID), Then nothing is foreign and its own session is claimed (#986)", () => {
   const own: ReadonlyArray<readonly [NodeJS.ProcessEnv, string]> = [
     ...REAL_SHELLS.map(([, shell, key]) => [shell, shell[key]!] as const),
     [
       { WORKIT_HOST: "opencode", OPENCODE_SESSION_ID: "ses_c", WORKIT_SESSION_ID: "ses_l:ses_c" },
       "ses_l:ses_c",
     ],
-    [{ WORKIT_HOST: "pi", PI_SESSION_ID: "w1", WORKIT_SESSION_ID: "pi-lead:w1" }, "pi-lead:w1"],
     [{ WORKIT_HOST: "codex_desktop", CODEX_THREAD_ID: "t-1" }, "t-1"],
-    // Cursor's shell carries no session variable: its id is declared (`--session`).
-    [{ CURSOR_AGENT: "1" }, "cursor-conv-1"],
-    [{ CURSOR_AGENT: "1", WORKIT_HOST: "cursor" }, "cursor-conv-1"],
     [
       {
         WORKIT_HOST: "claude_code",
@@ -350,7 +331,6 @@ test("a host that always sets its own variable, named by WORKIT_HOST without it,
     { WORKIT_HOST: "opencode" },
     { WORKIT_HOST: "codex_cli", WORKIT_SESSION_ID: "t-1-v1" },
     { WORKIT_HOST: "codex_desktop" },
-    { WORKIT_HOST: "pi", WORKIT_SESSION_ID: "pi-lead-v1" },
   ])
     expect(sessionClaimRefusal(env, "anyone")?.error, JSON.stringify(env)).toContain(
       "forged_session",
@@ -372,7 +352,6 @@ test("Given a token-bound issued id, When it is claimed with the host variables 
       { WORKIT_SESSION_ID: "lead:rev-1" },
       // A host named without its session id (WORKIT_SESSION_ID unset).
       { WORKIT_HOST: "claude_code" },
-      { WORKIT_HOST: "cursor", WORKIT_SESSION_ID: "" },
     ];
     for (const env of cleared) {
       for (const given of [null, "guessed"])
@@ -386,7 +365,7 @@ test("Given a token-bound issued id, When it is claimed with the host variables 
         JSON.stringify(env),
       ).toBeNull();
     }
-    // Never issued: CI, a plain terminal and Cursor's declared verifier ids stay declarations.
+    // Never issued: CI and a plain terminal's declared verifier ids stay declarations.
     for (const claimed of ["ci-verifier", "lead:verifier-ab12", "other-lead:rev-1"])
       expect(sessionClaimRefusal({}, claimed, cwd), claimed).toBeNull();
     // A legacy record (a hook older than tokens) has no token to present.

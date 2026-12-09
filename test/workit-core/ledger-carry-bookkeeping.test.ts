@@ -51,7 +51,7 @@ const commit = (root: string, files: Record<string, string>, message: string): s
 };
 
 const BUDGET = "docs/qualification/context-budget.json";
-const CURSOR = "packages/workit-cursor/package.json";
+const CODEX_PKG = "packages/workit-codex/package.json";
 const ROOT_MANIFEST = JSON.stringify(
   { name: "repo", private: true, scripts: { "write:budget": "bun scripts/write-budget.ts" } },
   null,
@@ -61,8 +61,8 @@ const WRITER = `// Rewrites ${BUDGET} from the current sources.\nexport {};\n`;
 const changelog = (...entries: string[]) =>
   `# Changelog\n\n## Unreleased\n\n${entries.map((entry) => `- ${entry}\n`).join("")}\n## 1.0.0\n\n- first\n`;
 const budget = (skills: number) => `${JSON.stringify({ skills, tokens: skills * 100 }, null, 2)}\n`;
-const cursorManifest = (version: string, files: string[]) =>
-  `${JSON.stringify({ name: "@x/cursor", version, files }, null, 2)}\n`;
+const codexManifest = (version: string, files: string[]) =>
+  `${JSON.stringify({ name: "@x/codex", version, files }, null, 2)}\n`;
 const APP = "export function add(a: number, b: number): number {\n  return a + b;\n}\n";
 const SKILL = "# Fanout\n\nStep 5: stop background commands.\n";
 
@@ -82,7 +82,7 @@ const repo = () => {
       "scripts/write-budget.ts": WRITER,
       "CHANGELOG.md": changelog(),
       [BUDGET]: budget(1),
-      [CURSOR]: cursorManifest("1.0.0", ["skills"]),
+      [CODEX_PKG]: codexManifest("1.0.0", ["skills"]),
       "skills/fanout/SKILL.md": "# Fanout\n",
     },
     "base",
@@ -95,7 +95,7 @@ const repo = () => {
       "skills/fanout/SKILL.md": SKILL,
       "CHANGELOG.md": changelog("agents stop background commands (#692)"),
       [BUDGET]: budget(2),
-      [CURSOR]: cursorManifest("1.0.0", ["skills", "hooks/paths.mjs"]),
+      [CODEX_PKG]: codexManifest("1.0.0", ["skills", "hooks/paths.mjs"]),
     },
     "feature",
   );
@@ -128,7 +128,7 @@ const check = (root: string) =>
 
 /**
  * main lands another PR (its CHANGELOG entry, a regenerated budget, a new
- * file) and a release sync bumps the cursor version; feature/x is then
+ * file) and a release sync bumps the codex version; feature/x is then
  * rebuilt on main with the branch's own files as given (a rebase whose
  * conflicts were resolved by hand).
  */
@@ -143,7 +143,11 @@ const trunkMovesAndRebase = (root: string, own: Record<string, string> = {}) => 
     },
     "feat(ci): rerun --ref (#693)",
   );
-  commit(root, { [CURSOR]: cursorManifest("2.0.0", ["skills"]) }, "chore(release): sync to 2.0.0");
+  commit(
+    root,
+    { [CODEX_PKG]: codexManifest("2.0.0", ["skills"]) },
+    "chore(release): sync to 2.0.0",
+  );
   git(root, "checkout", "-q", "-B", "feature/x", "main");
   commit(
     root,
@@ -152,7 +156,7 @@ const trunkMovesAndRebase = (root: string, own: Record<string, string> = {}) => 
       "skills/fanout/SKILL.md": SKILL,
       "CHANGELOG.md": changelog("agents stop background commands (#692)", "ci rerun --ref (#693)"),
       [BUDGET]: budget(4),
-      [CURSOR]: cursorManifest("2.0.0", ["skills", "hooks/paths.mjs"]),
+      [CODEX_PKG]: codexManifest("2.0.0", ["skills", "hooks/paths.mjs"]),
       ...own,
     },
     "feature (rebased)",
@@ -229,7 +233,7 @@ test("Given a verified head, When a push changes only CHANGELOG.md, the regenera
     {
       "CHANGELOG.md": changelog("agents stop background commands (#692)", "and say so"),
       [BUDGET]: budget(5),
-      [CURSOR]: cursorManifest("1.0.1", ["skills", "hooks/paths.mjs"]),
+      [CODEX_PKG]: codexManifest("1.0.1", ["skills", "hooks/paths.mjs"]),
     },
     "chore: bookkeeping",
   );
@@ -238,17 +242,17 @@ test("Given a verified head, When a push changes only CHANGELOG.md, the regenera
   expect(result.carry).toEqual({
     rule: "lane-none",
     since: judged.head as string,
-    files: ["CHANGELOG.md", BUDGET, CURSOR],
+    files: ["CHANGELOG.md", BUDGET, CODEX_PKG],
   });
 });
 
 test("Given a verified head, When a manifest changes more than its version, Then the verdict is stale", () => {
   const root = repo();
   verdict(root);
-  commit(root, { [CURSOR]: cursorManifest("1.0.1", ["skills"]) }, "chore: drop a file");
+  commit(root, { [CODEX_PKG]: codexManifest("1.0.1", ["skills"]) }, "chore: drop a file");
   const result = check(root);
   expect(result.accepted).toMatchObject({ accepted: false, reasons: ["stale"] });
-  expect(result.reverify?.files).toEqual([CURSOR]);
+  expect(result.reverify?.files).toEqual([CODEX_PKG]);
 });
 
 test("Given a verified head, When a json file that no write script at the base regenerates changes, Then the verdict is stale (a branch cannot mark its own file)", () => {

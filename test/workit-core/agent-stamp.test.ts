@@ -13,7 +13,6 @@ import { PLUGIN_DIR, runHook } from "@/test/workit-claude-code/plugin-helpers";
 import {
   CLAUDE_CODE_DESCRIPTOR,
   CODEX_DESCRIPTOR,
-  CURSOR_DESCRIPTOR,
   handleHook,
   OPENCODE_DESCRIPTOR,
   type HookInput,
@@ -135,7 +134,6 @@ test("Given a stamp older than its lifetime, Then it is not claimed", () => {
 
 test.each([
   ["Codex (filed under the subagent's own thread)", CODEX_DESCRIPTOR, "codex_cli"],
-  ["Cursor (no subagent id on tool hooks)", CURSOR_DESCRIPTOR, "cursor"],
   ["OpenCode (the child's shell carries its own session)", OPENCODE_DESCRIPTOR, "opencode"],
 ] as const)("%s: the lead's session claims no subagent stamp", (_name, descriptor, host) => {
   const session = newSession();

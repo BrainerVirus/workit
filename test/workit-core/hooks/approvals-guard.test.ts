@@ -8,9 +8,7 @@ import path from "node:path";
 import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
 import { underRegistry } from "@/packages/workit-core/src/hooks/write-gate";
 import { handleCodexHook } from "@/packages/workit-codex/hooks/workit-hook";
-import { handleCursorHook } from "@/packages/workit-cursor/hooks/workit-hook";
 import { evaluateShellPermission } from "@/packages/workit-opencode/src/v2/permissions";
-import { enforceToolPolicy } from "@/packages/workit-pi/src/tools";
 import { fixture, tempRoot } from "./hook-fixtures";
 
 const base = mkdtempSync(path.join(tmpdir(), "workit-approvals-guard-"));
@@ -75,7 +73,7 @@ test("Given shell writes into the approvals registry, When Claude Code runs them
   expect(claude("Bash", { command: `cat ${grant}` })).toBeUndefined();
 });
 
-test("Given a redirect into the approvals registry, When Codex, Cursor, OpenCode and Pi gate it, Then each denies", () => {
+test("Given a redirect into the approvals registry, When Codex and OpenCode gate it, Then each denies", () => {
   const command = `echo '{}' > ${grant}`;
   const codex = handleCodexHook({
     session_id: "session-1",
@@ -90,14 +88,6 @@ test("Given a redirect into the approvals registry, When Codex, Cursor, OpenCode
     tool_input: { command },
   }).hookSpecificOutput as { permissionDecision?: string };
   expect(codex.permissionDecision).toBe("deny");
-  const cursor = handleCursorHook({
-    hook_event_name: "beforeShellExecution",
-    conversation_id: "session-1",
-    workspace_roots: [root],
-    cwd: root,
-    command,
-  }) as { permission?: string };
-  expect(cursor.permission).toBe("deny");
   const shell = {
     action: "shell",
     resources: [command],
@@ -114,16 +104,6 @@ test("Given a redirect into the approvals registry, When Codex, Cursor, OpenCode
   };
   evaluateShellPermission(root, edit);
   expect(edit.effect).toBe("deny");
-  const ctx = { cwd: root, isProjectTrusted: () => true } as never;
-  expect(
-    enforceToolPolicy({ toolName: "write", input: { path: grant } } as never, ctx),
-  ).toMatchObject({
-    block: true,
-    reason: expect.stringContaining("approvals guard"),
-  });
-  expect(
-    enforceToolPolicy({ toolName: "bash", input: { command: `tee ${grant}` } } as never, ctx),
-  ).toMatchObject({ block: true });
 });
 
 test("Given Windows-shaped paths, When matched on any OS, Then the approvals dir is found and its siblings are not", () => {

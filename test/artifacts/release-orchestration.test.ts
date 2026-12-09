@@ -18,9 +18,7 @@ const json = <T>(rel: string) => JSON.parse(read(rel)) as T;
 const ADAPTERS = [
   "workit-mcp",
   "workit-opencode",
-  "workit-cursor",
   "workit-codex",
-  "workit-pi",
   "workit-cli",
   "workit-claude-code",
 ] as const;
@@ -267,9 +265,9 @@ test(
       if (nameOf(p) !== "@semantic-release/exec") continue;
       for (const key of Object.keys(opts(p))) expect(execKeys.has(key)).toBe(true);
     }
-    // bumpers only: exactly four @semantic-release/npm entries, none publishing.
+    // bumpers only: one @semantic-release/npm entry per release package, none publishing.
     const npmEntries = cfg.plugins.filter(isNpm);
-    expect(npmEntries).toHaveLength(8);
+    expect(npmEntries).toHaveLength(6);
     for (const entry of npmEntries) expect(opts(entry).npmPublish).toBe(false);
     // selective publish lands after the bumpers (AR-16). The GitHub release
     // plugin is listed before it: a partial npm failure must still leave a

@@ -19,7 +19,6 @@ import path from "node:path";
 import {
   claudeCodeAdapter,
   codexAdapter,
-  cursorAdapter,
   dispatchHook,
 } from "@/packages/workit-core/src/hooks/index";
 import {
@@ -201,20 +200,6 @@ test("Given Claude Code SessionEnd for S with two servers by S and one by T, The
   expect(out).not.toContain(theirs.id);
 });
 
-test("Given a Cursor session end, Then a detached stop for its session runs and answers {}", () => {
-  const cwd = temp("wk-teardown-repo-");
-  const answer = dispatchHook(cursorAdapter, fixture("cursor", "session-end", cwd), {});
-  expect(answer.error).toBeNull();
-  expect(answer.json).toEqual({});
-  expect(spawned.map(verbArgs)).toEqual([
-    ["stop", "--session", "cursor-conv-1", "--reason", "session-end"],
-  ]);
-  expect(spawned[0].env).toMatchObject({
-    WORKIT_SESSION_ID: "cursor-conv-1",
-    WORKIT_HOST: "cursor",
-  });
-});
-
 test("Given a Codex SessionEnd (no worker id: a subagent's end looks like the lead's), Then it is not mapped and nothing stops", () => {
   const cwd = temp("wk-teardown-repo-");
   const payload = {
@@ -239,12 +224,6 @@ test.each([
   ["claude_code", "resume", false],
   ["claude_code", "some_future_reason", false],
   ["claude_code", null, false],
-  ["cursor", "completed", true],
-  ["cursor", "user_close", true],
-  ["cursor", "some_future_reason", false],
-  ["pi", "quit", true],
-  ["pi", "new", false],
-  ["pi", "some_future_reason", false],
   ["opencode", "deleted", true],
   ["opencode", null, false],
   ["some_new_host", "other", false],
@@ -286,9 +265,6 @@ test("Given a worker's session end, Then nothing is spawned, so the lead's proce
   expect(endSession({ ...end, session: "lead-1:child-1" })).toBe(false);
   expect(endSession({ ...end, session: "lead-1-w-abc" })).toBe(false);
   expect(endSession({ ...end, session: "lead-1", agentId: "agent-1" })).toBe(false);
-  expect(
-    endSession({ ...end, session: "own-1" }, { ...process.env, WORKIT_PI_WORKER_SESSION: "1" }),
-  ).toBe(false);
   expect(
     endSession({ ...end, session: "own-1" }, { ...process.env, WORKIT_SESSION_ID: "lead-1:own-1" }),
   ).toBe(false);

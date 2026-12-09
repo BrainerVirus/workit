@@ -3,12 +3,9 @@ import { rmSync } from "node:fs";
 import {
   CLAUDE_CODE_DESCRIPTOR,
   CODEX_DESCRIPTOR,
-  CURSOR_DESCRIPTOR,
   OPENCODE_DESCRIPTOR,
-  PI_DESCRIPTOR,
   claudeCodeAdapter,
   codexAdapter,
-  cursorAdapter,
   dispatchHook,
   handleHook,
   type HookEventKind,
@@ -34,7 +31,7 @@ afterEach(() => {
 // null means workit registers no native hook for the event (the host may
 // have one: docs/agents/hosts.md, Host parity, records it).
 const PARITY: Record<
-  "claude_code" | "codex" | "cursor" | "opencode" | "pi",
+  "claude_code" | "codex" | "opencode",
   Partial<Record<HookEventKind, string | null>>
 > = {
   claude_code: {
@@ -61,17 +58,6 @@ const PARITY: Record<
     "compact.pre": null,
     stop: "Stop",
   },
-  cursor: {
-    "session.start": "sessionStart",
-    "context.turn": null,
-    "shell.pre": "beforeShellExecution",
-    "write.pre": "preToolUse",
-    "shell.post": null,
-    "subagent.start": "subagentStart",
-    "subagent.stop": "subagentStop",
-    "compact.pre": "preCompact",
-    stop: "stop",
-  },
   opencode: {
     "session.start": null,
     "context.turn": 'session.hook("context")',
@@ -83,31 +69,16 @@ const PARITY: Record<
     "compact.pre": 'session.hook("compaction")',
     stop: 'event("session.idle")',
   },
-  pi: {
-    "session.start": "session_start",
-    "context.turn": "before_agent_start",
-    "shell.pre": "tool_call",
-    "write.pre": "tool_call",
-    "shell.post": "tool_result",
-    "subagent.start": null,
-    "subagent.stop": null,
-    "compact.pre": "session_before_compact",
-    stop: "agent_end",
-  },
 };
 
 const DESCRIPTORS: Record<keyof typeof PARITY, HostDescriptor> = {
   claude_code: CLAUDE_CODE_DESCRIPTOR,
   codex: CODEX_DESCRIPTOR,
-  cursor: CURSOR_DESCRIPTOR,
   opencode: OPENCODE_DESCRIPTOR,
-  pi: PI_DESCRIPTOR,
 };
 
 // Native fixture → the protocol event its adapter must produce.
-const FIXTURE_EVENTS: Array<
-  [HostAdapter, "claude-code" | "codex" | "cursor", string, HookEventKind]
-> = [
+const FIXTURE_EVENTS: Array<[HostAdapter, "claude-code" | "codex", string, HookEventKind]> = [
   [claudeCodeAdapter, "claude-code", "session-start-compact", "session.start"],
   [claudeCodeAdapter, "claude-code", "user-prompt-submit", "context.turn"],
   [claudeCodeAdapter, "claude-code", "pre-tool-use-bash", "shell.pre"],
@@ -125,13 +96,6 @@ const FIXTURE_EVENTS: Array<
   [codexAdapter, "codex", "subagent-start", "subagent.start"],
   [codexAdapter, "codex", "subagent-stop", "subagent.stop"],
   [codexAdapter, "codex", "stop", "stop"],
-  [cursorAdapter, "cursor", "session-start", "session.start"],
-  [cursorAdapter, "cursor", "before-shell-execution", "shell.pre"],
-  [cursorAdapter, "cursor", "pre-tool-use", "write.pre"],
-  [cursorAdapter, "cursor", "subagent-start", "subagent.start"],
-  [cursorAdapter, "cursor", "subagent-stop", "subagent.stop"],
-  [cursorAdapter, "cursor", "pre-compact", "compact.pre"],
-  [cursorAdapter, "cursor", "stop", "stop"],
 ];
 
 test("every host maps the same protocol events onto its documented native hooks", () => {
@@ -317,17 +281,6 @@ test("fail policy: pre-tool parse errors deny only on fail-closed hosts; start e
       hookSpecificOutput: { hookEventName: "PreToolUse" },
     });
     expect(codex.exitCode).toBe(0);
-    // Cursor fails open too (audit N7): the same failure defers to Cursor (#635).
-    const cursor = dispatchHook(
-      cursorAdapter,
-      fixture("cursor", "before-shell-execution", root, {
-        workspace_roots: [],
-      }),
-      {},
-    );
-    expect(cursor.error).toBe("a workspace root is required");
-    expect(cursor.json).toEqual({});
-    expect(cursor.exitCode).toBe(0);
     // Claude is not fail-closed and never emits allow.
     const claude = dispatchHook(
       claudeCodeAdapter,
@@ -352,31 +305,6 @@ test("fail policy: pre-tool parse errors deny only on fail-closed hosts; start e
     );
     expect(unknownSource.error).toBeNull();
     expect(JSON.stringify(unknownSource.json)).toContain("<workit-contract>");
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("Given a Cursor shell command or tool call Workit does not decide, When the hook answers, Then it carries no permission so Cursor's own settings decide (#635)", () => {
-  const root = tempRoot();
-  try {
-    for (const command of ["ls", "git status", "echo hi"]) {
-      const shell = dispatchHook(
-        cursorAdapter,
-        fixture("cursor", "before-shell-execution", root, { command }),
-        {},
-      );
-      expect(shell.json, command).not.toHaveProperty("permission");
-      expect(shell.exitCode, command).toBe(0);
-    }
-    expect(cursorAdapter.render({ kind: "none" }, "preToolUse").json).toEqual({});
-    expect(cursorAdapter.render({ kind: "none" }, "subagentStart").json).toEqual({});
-    expect(
-      cursorAdapter.render({ kind: "context", text: "nudge" }, "beforeShellExecution").json,
-    ).toEqual({ agent_message: "nudge" });
-    expect(
-      cursorAdapter.render({ kind: "ask", reason: "why" }, "beforeShellExecution").json,
-    ).toEqual({ permission: "ask", user_message: "why", agent_message: "why" });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

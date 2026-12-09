@@ -36,9 +36,7 @@ const WORKSPACE_PACKAGES = [
   "workit-mcp",
   "workit-cli",
   "workit-opencode",
-  "workit-cursor",
   "workit-codex",
-  "workit-pi",
   "workit-claude-code",
 ] as const;
 
@@ -111,9 +109,7 @@ export function packWorkspacePackages(options: { force?: boolean } = {}): Packed
     for (const pkg of [
       "workit-mcp",
       "workit-opencode",
-      "workit-cursor",
       "workit-codex",
-      "workit-pi",
       "workit-cli",
       "workit-claude-code",
     ]) {
@@ -281,16 +277,9 @@ export function copyHoistedDeps(nodeModulesDir: string, roots: string[]): void {
 }
 
 // Script-specific path overrides the packed scripts read from the environment
-// (install-opencode-plugin.sh: CONFIG_PATH/PIN_PATH; sync-runtime.sh: PKG_PATH;
-// install-cursor-plugin.sh: CURSOR_MCP/CURSOR_SETTINGS). Forwarded from a dev
+// (install-opencode-plugin.sh: CONFIG_PATH/PIN_PATH; sync-runtime.sh: PKG_PATH). Forwarded from a dev
 // shell they re-point a script at the repository, defeating isolation.
-const STRIPPED_ENV_VARS = new Set([
-  "CONFIG_PATH",
-  "PIN_PATH",
-  "PKG_PATH",
-  "CURSOR_MCP",
-  "CURSOR_SETTINGS",
-]);
+const STRIPPED_ENV_VARS = new Set(["CONFIG_PATH", "PIN_PATH", "PKG_PATH"]);
 
 // Env for isolated runs: HOME points at a temp dir and every WORKIT_* /
 // XDG_* override plus the script-specific path overrides above is stripped so

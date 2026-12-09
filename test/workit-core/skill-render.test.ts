@@ -21,7 +21,7 @@ test("Given a canonical skill reference, When rendered for each host, Then it na
   expect(renderSkillText(text, "opencode")).toBe(
     "see a test fail first (call the skill tool with `workit-bdd`).",
   );
-  for (const host of ["cursor", "codex", "pi"] as const)
+  for (const host of ["codex"] as const)
     expect(renderSkillText(text, host), host).toBe(
       "see a test fail first (read the `workit-bdd` skill's SKILL.md and follow it).",
     );

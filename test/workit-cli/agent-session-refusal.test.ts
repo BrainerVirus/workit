@@ -69,19 +69,19 @@ for (const [host, marker] of Object.entries(MARKERS)) {
     expect(envelope.unblock).toBe("workit uninstall --hosts=cursor --yes");
   });
 
-  test(`Given ${marker} (${host}), When setup --hosts=cursor --yes runs, Then it is refused naming the terminal command`, async () => {
+  test(`Given ${marker} (${host}), When setup --hosts=codex --yes runs, Then it is refused naming the terminal command`, async () => {
     const home = path.join(scratch, `setup-${host}`);
-    mkdirSync(path.join(home, ".cursor"), { recursive: true });
+    mkdirSync(path.join(home, ".codex"), { recursive: true });
     const { code, envelope } = await run(
       setup,
-      ["--hosts=cursor", "--no-shell", "--yes"],
+      ["--hosts=codex", "--no-shell", "--yes"],
       home,
       marker,
     );
     expect(code).toBe(3);
     expect(envelope.code).toBe("blocked");
     expect(envelope.error).toContain(`${marker} is set`);
-    expect(envelope.error).toContain("workit setup --hosts=cursor");
+    expect(envelope.error).toContain("workit setup --hosts=codex");
   });
 
   test(`Given ${marker} (${host}), When the bare uninstall picker runs, Then it is refused before any terminal check`, async () => {

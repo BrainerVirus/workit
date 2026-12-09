@@ -221,11 +221,6 @@ for (const [label, argv, env] of [
       WORKIT_SESSION_ID: "lead-O:child-9",
     },
   ],
-  [
-    "a Pi worker (its own shell)",
-    () => [],
-    { WORKIT_HOST: "pi", PI_SESSION_ID: "w-1", WORKIT_SESSION_ID: "lead-P:w-1" },
-  ],
   ["a Cursor verifier (declared id)", () => [], { WORKIT_SESSION_ID: "lead-C:verifier-ab12" }],
   ["CI --session (no host)", () => ["--session", "ci-verifier"], {}],
 ] as const)

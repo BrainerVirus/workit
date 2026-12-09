@@ -51,8 +51,8 @@ test("Given the default (ask), When pr create backlinks a YouTrack issue, Then i
   expect(outcome.note).toContain("re-run workit pr create to post it once");
 });
 
-test("Given Claude Code or Pi, When the backlink is pending, Then the note names one plain workit youtrack call whose host ask shows the full backlink text, with no id", async () => {
-  for (const host of [{ CLAUDECODE: "1" }, { PI_CODING_AGENT: "1" }]) {
+test("Given Claude Code, When the backlink is pending, Then the note names one plain workit youtrack call whose host ask shows the full backlink text, with no id", async () => {
+  for (const host of [{ CLAUDECODE: "1" }]) {
     const [outcome] = await postBacklinks(dir, resolved, PR, [LINK], { env: { ...env, ...host } });
     expect(outcome).toMatchObject({ issue: "IRPT-74", status: "pending" });
     const call = /`(workit youtrack note [^`]+)`/u.exec(outcome.note ?? "")?.[1] ?? "";

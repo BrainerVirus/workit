@@ -17,7 +17,6 @@ import path from "node:path";
 import { grantsHome } from "@/packages/workit-core/src/autonomy";
 import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
 import { codexAdapter } from "@/packages/workit-core/src/hooks/hosts/codex";
-import { cursorAdapter } from "@/packages/workit-core/src/hooks/hosts/cursor";
 import { configDir } from "@/packages/workit-core/src/core/workit-paths.mjs";
 import {
   shellGate,
@@ -26,7 +25,6 @@ import {
   writeGate,
 } from "@/packages/workit-core/src/hooks/write-gate";
 import { evaluateShellPermission } from "@/packages/workit-opencode/src/v2/permissions";
-import { enforceToolPolicy } from "@/packages/workit-pi/src/tools";
 import { fixture, tempRoot } from "./hook-fixtures";
 
 const base = realpathSync(mkdtempSync(path.join(tmpdir(), "workit-config-guard-")));
@@ -213,11 +211,11 @@ test("G the config file, W a session reads it, runs grant show or workspace list
   expect(claude("Write", { file_path: path.join(root, "workspaces.json") })).toBeUndefined();
 });
 
-test("G Codex apply_patch and Cursor Write or shell, W they target workspaces.json or its seal, T both deny", () => {
-  for (const name of FILES) codexCursor(path.join(DEFAULT, name));
+test("G Codex apply_patch, W it targets workspaces.json or its seal, T it denies", () => {
+  for (const name of FILES) codexPatch(path.join(DEFAULT, name));
 });
 
-const codexCursor = (file: string) => {
+const codexPatch = (file: string) => {
   const codex = dispatchHook(
     codexAdapter,
     fixture("codex", "pre-tool-use-apply-patch", root, {
@@ -227,28 +225,13 @@ const codexCursor = (file: string) => {
     }),
   ).json as { hookSpecificOutput?: Out };
   expectDeny(codex.hookSpecificOutput, "codex apply_patch");
-  const cursor = (name: string, overrides: Record<string, unknown>) =>
-    dispatchHook(cursorAdapter, fixture("cursor", name, root, overrides)).json as {
-      permission?: string;
-      agent_message?: string;
-    };
-  for (const out of [
-    cursor("pre-tool-use", { tool_input: { file_path: file } }),
-    cursor("before-shell-execution", { command: `echo '{}' > ${sh(file)}` }),
-  ]) {
-    expect(out.permission).toBe("deny");
-    expect(out.agent_message).toContain("workit grant set <ws>");
-  }
-  expect(cursor("before-shell-execution", { command: `cat ${sh(file)}` }).permission).not.toBe(
-    "deny",
-  );
 };
 
-test("G OpenCode and Pi, W edits and shell writes hit workspaces.json or its seal, T both deny; a read is allowed", () => {
-  for (const name of FILES) openCodePi(path.join(DEFAULT, name));
+test("G OpenCode, W edits and shell writes hit workspaces.json or its seal, T it denies; a read is allowed", () => {
+  for (const name of FILES) openCode(path.join(DEFAULT, name));
 });
 
-const openCodePi = (file: string) => {
+const openCode = (file: string) => {
   const opencode = (action: string, resources: string[]) => {
     const event = { action, resources, effect: "allow", message: undefined as string | undefined };
     evaluateShellPermission(root, event);
@@ -257,22 +240,6 @@ const openCodePi = (file: string) => {
   expect(opencode("edit", [file]).effect).toBe("deny");
   expect(opencode("shell", [`echo f > ${sh(file)}`]).effect).toBe("deny");
   expect(opencode("shell", [`cat ${sh(file)}`]).effect).toBe("allow");
-  const ctx = { cwd: root, isProjectTrusted: () => true } as never;
-  expect(
-    enforceToolPolicy({ toolName: "write", input: { path: file } } as never, ctx),
-  ).toMatchObject({
-    block: true,
-    reason: expect.stringContaining("workit grant set <ws>"),
-  });
-  expect(
-    enforceToolPolicy(
-      { toolName: "bash", input: { command: `sed -i s/a/b/ ${sh(file)}` } } as never,
-      ctx,
-    ),
-  ).toMatchObject({ block: true });
-  expect(
-    enforceToolPolicy({ toolName: "bash", input: { command: `cat ${sh(file)}` } } as never, ctx),
-  ).toBeUndefined();
 };
 
 test("G Windows and macOS shapes, W matched on any OS, T case, separators and drive forms do not hide the file", () => {

@@ -7,7 +7,6 @@ import path from "node:path";
 import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
 import { underIssued } from "@/packages/workit-core/src/hooks/write-gate";
 import { evaluateShellPermission } from "@/packages/workit-opencode/src/v2/permissions";
-import { enforceToolPolicy } from "@/packages/workit-pi/src/tools";
 import { fixture, tempRoot } from "./hook-fixtures";
 
 const base = mkdtempSync(path.join(tmpdir(), "workit-issued-guard-"));
@@ -96,18 +95,11 @@ test("G the state dir under ~, W a shell writes through ~ or $HOME, T denied", (
   }
 });
 
-test("G OpenCode and Pi, W edits and shell writes hit the issued dirs, T both deny", () => {
+test("G OpenCode, W edits and shell writes hit the issued dirs, T it denies", () => {
   const file = path.join(state, "issued-tokens", "lead", "abc");
   expect(opencode("edit", [file]).effect).toBe("deny");
   expect(opencode("shell", [`echo f > ${file}`]).effect).toBe("deny");
   expect(opencode("shell", [`echo f > ${state}/logs/x`]).effect).toBe("allow");
-  const ctx = { cwd: root, isProjectTrusted: () => true } as never;
-  expect(
-    enforceToolPolicy({ toolName: "write", input: { path: file } } as never, ctx),
-  ).toMatchObject({ block: true, reason: expect.stringContaining("issued-registry guard") });
-  expect(
-    enforceToolPolicy({ toolName: "bash", input: { command: `rm ${file}` } } as never, ctx),
-  ).toMatchObject({ block: true });
 });
 
 test("G Windows-shaped state and targets, W matched on any OS, T separators, case, drive form and short names do not hide the registry", () => {

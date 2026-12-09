@@ -3,7 +3,6 @@
 import { afterEach, expect, test } from "bun:test";
 import {
   chmodSync,
-  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -38,12 +37,10 @@ const world = (extraEnv: Record<string, string> = {}) => {
   const home = mkdtempSync(path.join(os.tmpdir(), "wk-host-plan-"));
   homes.push(home);
   const bin = path.join(home, "bin");
-  for (const tool of ["node", "npm", "claude", "codex", "pi"]) {
+  for (const tool of ["node", "npm", "claude", "codex"]) {
     write(path.join(bin, tool), "#!/bin/sh\nexit 0\n");
     chmodSync(path.join(bin, tool), 0o755);
   }
-  // Cursor's download runs npm through node: the npm CLI script the planner resolves.
-  write(path.join(bin, "node_modules/npm/bin/npm-cli.js"), "");
   const configDir = path.join(home, ".config/workit");
   write(path.join(configDir, "config.json"), { locale: "en" });
   write(path.join(configDir, "workspaces.json"), { version: 1, workspaces: [] });
@@ -95,10 +92,6 @@ const otherHosts = (home: string) => {
     CANONICAL,
   );
   write(path.join(home, ".codex/config.toml"), '[plugins."workit@workit"]\nenabled = true\n');
-  write(path.join(home, ".pi/agent/settings.json"), { packages: ["npm:@workit-dev/pi"] });
-  const pi = path.join(home, ".pi/agent/npm/node_modules/@workit-dev/pi");
-  write(path.join(pi, "package.json"), { name: "@workit-dev/pi", version: "1.0.0" });
-  write(path.join(pi, "dist/workit.js"), "");
   write(path.join(home, ".config/opencode/opencode.json"), {
     plugins: ["@workit-dev/opencode"],
     theme: "keep",
@@ -233,88 +226,6 @@ test("Given a healthy Codex install, Then its plan is empty", () => {
   expect(w.plan("codex").preview.mutations).toEqual([]);
 });
 
-// --- Pi ---
-
-test("Given Pi without Workit, Then the plan installs the npm package in personal settings", () => {
-  const w = world();
-  const plan = w.plan("pi", { packageVersion: "2.0.0" });
-  onlyHost(plan);
-  expect(plan.diff.files).toEqual([path.join(w.home, ".pi/agent/settings.json")]);
-  expect(commandLines(plan).slice(1)).toEqual(["install npm:@workit-dev/pi@2.0.0"]);
-});
-
-test("Given Pi lists Workit but never installed it, Then the plan reinstalls the listed source", () => {
-  const w = world();
-  write(path.join(w.home, ".pi/agent/settings.json"), { packages: ["npm:@workit-dev/pi"] });
-  const plan = w.plan("pi");
-  onlyHost(plan);
-  expect(commandLines(plan).slice(1)).toEqual(["install npm:@workit-dev/pi"]);
-});
-
-test("Given Pi's Workit package lost its extension, Then the plan removes and reinstalls it", () => {
-  const w = world();
-  write(path.join(w.home, ".pi/agent/settings.json"), { packages: ["npm:@workit-dev/pi"] });
-  write(path.join(w.home, ".pi/agent/npm/node_modules/@workit-dev/pi/package.json"), {
-    name: "@workit-dev/pi",
-    version: "1.0.0",
-  });
-  expect(commandLines(w.plan("pi")).slice(1)).toEqual([
-    "remove npm:@workit-dev/pi",
-    "install npm:@workit-dev/pi",
-  ]);
-});
-
-test("Given `pi list` names the package root, Then the planner reads that root", () => {
-  const w = world();
-  write(path.join(w.home, ".pi/agent/settings.json"), { packages: ["npm:@workit-dev/pi"] });
-  const listed = path.join(w.home, "pi-resolved");
-  write(path.join(listed, "package.json"), { name: "@workit-dev/pi", version: "1.0.0" });
-  write(path.join(listed, "dist/workit.js"), "");
-  expect(w.plan("pi", { piPackageRoot: listed }).preview.mutations).toEqual([]);
-});
-
-test("Given Pi lists a local checkout that does not load, Then nothing is planned and the note says to build it", () => {
-  const w = world();
-  const checkout = path.join(w.home, "src/workit/packages/workit-pi");
-  write(path.join(checkout, "package.json"), { name: "@workit-dev/pi", version: "1.0.0" });
-  write(path.join(w.home, ".pi/agent/settings.json"), { packages: [checkout] });
-  const plan = w.plan("pi");
-  expect(plan.preview.mutations).toEqual([]);
-  expect(plan.notes.join("\n")).toContain(`local checkout ${checkout}`);
-});
-
-test("Given a healthy Pi install, Then its plan is empty", () => {
-  const w = world();
-  otherHosts(w.home);
-  expect(w.plan("pi").preview.mutations).toEqual([]);
-});
-
-test("Given Pi lists Workit but never installed it, When the repair is applied, Then every other file under HOME is byte-identical and Pi is healthy", () => {
-  const w = world();
-  otherHosts(w.home);
-  const root = path.join(w.home, ".pi/agent/npm/node_modules/@workit-dev/pi");
-  rmSync(root, { recursive: true });
-  const before = snapshot(w.home, [
-    path.join(w.home, ".pi/agent/npm"),
-    path.join(w.home, ".local/state"),
-  ]);
-  const calls: string[] = [];
-  const result = applySetupPreview(w.plan("pi").preview, {
-    ...w.options,
-    runHostCommand: fakeRunner(calls, (args) => {
-      if (args[0] !== "install") return;
-      write(path.join(root, "package.json"), { name: "@workit-dev/pi", version: "2.0.0" });
-      write(path.join(root, "dist/workit.js"), "");
-    }),
-  });
-  expect(result.ok, JSON.stringify(result.entries)).toBe(true);
-  expect(calls.at(-1)).toBe("pi install npm:@workit-dev/pi");
-  expect(
-    snapshot(w.home, [path.join(w.home, ".pi/agent/npm"), path.join(w.home, ".local/state")]),
-  ).toEqual(before);
-  expect(w.plan("pi").preview.mutations).toEqual([]);
-});
-
 // --- OpenCode ---
 
 test("Given OpenCode registers Workit under the deprecated plugin key, Then the plan moves it, naming both keys", () => {
@@ -356,53 +267,11 @@ test("Given OpenCode under the deprecated key, When the repair is applied, Then 
   expect(w.plan("opencode").preview.mutations).toEqual([]);
 });
 
-// --- Cursor ---
-
-test("Given Cursor registered with an empty plugin dir and no local adapter, Then the plan downloads the requested version and rewrites only Cursor's files", () => {
-  const dev = mkdtempSync(path.join(os.tmpdir(), "wk-host-plan-dev-"));
-  homes.push(dev);
-  // An empty dev checkout: no local adapter, so the package is downloaded.
-  const w = world({ WORKIT_DEV: dev });
-  mkdirSync(path.join(w.home, ".cursor/plugins/local/workit"), { recursive: true });
-  write(path.join(w.home, ".cursor/settings.json"), {
-    plugin_dirs: ["~/.cursor/plugins/local/workit"],
-  });
-  const plan = w.plan("cursor", { packageVersion: "2.0.0" });
-  onlyHost(plan);
-  expect(plan.preview.mutations.map((mutation) => mutation.type)).toEqual([
-    "install-host",
-    "install-adapter",
-    "register-platform",
-    "register-platform",
-  ]);
-  expect(plan.diff.commands.at(-1)).toEndWith("@workit-dev/cursor@2.0.0");
-  expect(plan.diff.files).toContain(path.join(w.home, ".cursor/plugins/local/workit"));
-  expect(plan.diff.keys).toContain(`${path.join(w.home, ".cursor/mcp.json")}: mcpServers`);
-});
-
-test("Given Cursor without Workit, When its install is applied twice, Then the second plan is empty and nothing outside Cursor changed", () => {
-  const w = world();
-  otherHosts(w.home);
-  const cursor = path.join(w.home, ".cursor");
-  const before = snapshot(w.home, [cursor, path.join(w.home, ".local/state")]);
-  const plan = w.plan("cursor");
-  onlyHost(plan);
-  expect(plan.preview.mutations.map((mutation) => mutation.type)).toEqual([
-    "install-adapter",
-    "register-platform",
-    "register-platform",
-  ]);
-  applySetupPreview(plan.preview, w.options);
-  expect(existsSync(path.join(cursor, "plugins/local/workit/package.json"))).toBe(true);
-  expect(snapshot(w.home, [cursor, path.join(w.home, ".local/state")])).toEqual(before);
-  expect(w.plan("cursor").preview.mutations).toEqual([]);
-});
-
 // --- Host ids ---
 
 test("Given a host id the planner does not know, Then it refuses with an error naming the valid ids", () => {
   const w = world();
-  for (const id of ["Claude-Code", "PI", "nope"]) {
+  for (const id of ["Claude-Code", "PI", "pi", "cursor", "nope"]) {
     let error: unknown;
     try {
       w.plan(id as HostId);
@@ -412,7 +281,7 @@ test("Given a host id the planner does not know, Then it refuses with an error n
     expect(error, id).toBeInstanceOf(Error);
     expect((error as Error).name).toBe("UnknownHostError");
     expect((error as Error).message).toBe(
-      `unknown host "${id}"; valid hosts: claude-code, opencode, codex, cursor, pi`,
+      `unknown host "${id}"; valid hosts: claude-code, opencode, codex`,
     );
   }
 });
@@ -434,26 +303,6 @@ test("Given Claude Code's plugin registry cannot be read, Then nothing is planne
     const plan = w.plan("claude-code");
     expect(plan.preview.mutations, why).toEqual([]);
     expect(plan.notes).toContain(`cannot read ${registry(w.home)}: ${why}: not repaired`);
-  }
-});
-
-test("Given Pi's settings cannot be read, Then nothing is planned and a note names the file", () => {
-  const w = world();
-  const settings = path.join(w.home, ".pi/agent/settings.json");
-  write(settings, JSON.stringify({ packages: "npm:@workit-dev/pi" }));
-  const plan = w.plan("pi");
-  expect(plan.preview.mutations).toEqual([]);
-  expect(plan.notes).toContain(`cannot read ${settings}: \`packages\` is not a list: not repaired`);
-});
-
-test("Given Cursor's settings or mcp.json cannot be read, Then nothing is planned and a note names the file", () => {
-  for (const name of ["settings.json", "mcp.json"]) {
-    const w = world();
-    const file = path.join(w.home, ".cursor", name);
-    write(file, "{not json");
-    const plan = w.plan("cursor");
-    expect(plan.preview.mutations, name).toEqual([]);
-    expect(plan.notes).toContain(`cannot read ${file}: not valid JSON: not repaired`);
   }
 });
 

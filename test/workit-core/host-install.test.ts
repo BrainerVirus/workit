@@ -1,19 +1,10 @@
 import { expect, test } from "bun:test";
-import {
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
   installedHostApp,
   isCodexWorkitInstalled,
-  isPiWorkitInstalled,
   planHostInstall,
   resolveWindowsShimEntry,
   runHostCommand,
@@ -108,27 +99,6 @@ test("Codex setup moves an install registered under the old marketplace name to 
   }
 });
 
-test("Pi install preserves an existing canonical package pin, not similarly named packages", () => {
-  const home = temp("workit-pi-install-home-");
-  const bin = temp("workit-pi-install-bin-");
-  const settings = path.join(home, ".pi", "agent", "settings.json");
-  try {
-    executable(path.join(bin, "node"));
-    executable(path.join(bin, "pi"));
-    mkdirSync(path.dirname(settings), { recursive: true });
-    writeFileSync(settings, JSON.stringify({ packages: ["npm:@workit-dev/pi-extra@2.0.2"] }));
-    const options = { home, cwd: home, env: { HOME: home, PATH: bin } };
-    expect(planHostInstall("pi", options).some((command) => command.args.includes("install"))).toBe(
-      true,
-    );
-    writeFileSync(settings, JSON.stringify({ packages: ["npm:@workit-dev/pi@2.0.1"] }));
-    expect(planHostInstall("pi", options)).toEqual([]);
-  } finally {
-    rmSync(home, { recursive: true, force: true });
-    rmSync(bin, { recursive: true, force: true });
-  }
-});
-
 test("OpenCode keeps native setup but refuses an unqualified scoped upgrade", () => {
   expect(planHostInstall("opencode")).toEqual([]);
   expect(() => planHostInstall("opencode", { mode: "upgrade" })).toThrow(
@@ -162,44 +132,38 @@ test("desktop detection checks installed app paths without treating config direc
   expect(seen).toContain("/Applications/Codex.app");
 
   const windows = installedHostApp(
-    "cursor",
+    "opencode",
     "C:\\Users\\example",
     {
       LOCALAPPDATA: "C:\\Users\\example\\AppData\\Local",
     },
     "win32",
-    (candidate) => candidate === "C:\\Users\\example\\AppData\\Local\\Programs\\Cursor\\Cursor.exe",
+    (candidate) =>
+      candidate === "C:\\Users\\example\\AppData\\Local\\Programs\\OpenCode\\OpenCode.exe",
   );
   expect(windows).toBe(true);
 });
 
 test("Windows npm shims resolve a known JavaScript entrypoint without invoking cmd.exe", () => {
-  const shim = "C:\\Users\\example\\AppData\\Roaming\\npm\\pi.cmd";
+  const shim = "C:\\Users\\example\\AppData\\Roaming\\npm\\codex.cmd";
   const expected =
-    "C:\\Users\\example\\AppData\\Roaming\\npm\\node_modules\\@earendil-works\\pi-coding-agent\\dist\\cli.js";
-  const source = `@echo off\r\n"%~dp0%\\node_modules\\@earendil-works\\pi-coding-agent\\dist\\cli.js" %*\r\n`;
+    "C:\\Users\\example\\AppData\\Roaming\\npm\\node_modules\\@openai\\codex\\bin\\codex.js";
+  const source = `@echo off\r\n"%~dp0%\\node_modules\\@openai\\codex\\bin\\codex.js" %*\r\n`;
   const entry = resolveWindowsShimEntry(source, shim, (candidate) => candidate === expected);
   expect(entry).toBe(expected);
 });
 
-test("native registration verification follows Codex version caches and Pi object sources", () => {
+test("native registration verification follows Codex version caches", () => {
   const home = temp("workit-host-verify-home-");
   const codexHome = path.join(home, ".codex");
   const codexPackage = path.join(codexHome, "plugins", "cache", "workit", "workit", "2.0.2");
-  const piSettings = path.join(home, ".pi", "agent", "settings.json");
   try {
     mkdirSync(path.join(codexPackage, ".codex-plugin"), { recursive: true });
     writeFileSync(
       path.join(codexPackage, ".codex-plugin", "plugin.json"),
       JSON.stringify({ name: "workit", repository: "https://github.com/BrainerVirus/workit" }),
     );
-    mkdirSync(path.dirname(piSettings), { recursive: true });
-    writeFileSync(
-      piSettings,
-      JSON.stringify({ packages: [{ source: "npm:@workit-dev/pi@2.0.1" }] }),
-    );
     expect(isCodexWorkitInstalled(home, { CODEX_HOME: codexHome })).toBe(true);
-    expect(isPiWorkitInstalled(home, { PI_CODING_AGENT_DIR: path.dirname(piSettings) })).toBe(true);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
@@ -230,31 +194,3 @@ test("native command context routes HOME and host data directories into the inje
     rmSync(home, { recursive: true, force: true });
   }
 });
-
-// Symlinks need privileges on Windows; the layout is the POSIX package-bin one.
-test.skipIf(process.platform === "win32")(
-  "Cursor setup resolves npm-cli.js through a node_modules/.bin/npm symlink",
-  () => {
-    const home = temp("workit-cursor-npm-home-");
-    const project = temp("workit-cursor-npm-project-");
-    try {
-      const nodeBin = path.join(project, "bin");
-      executable(path.join(nodeBin, "node"));
-      const npmCli = path.join(project, "node_modules", "npm", "bin", "npm-cli.js");
-      executable(npmCli);
-      const dotBin = path.join(project, "node_modules", ".bin");
-      mkdirSync(dotBin, { recursive: true });
-      symlinkSync("../npm/bin/npm-cli.js", path.join(dotBin, "npm"));
-      const commands = planHostInstall("cursor", {
-        home,
-        cwd: home,
-        env: { HOME: home, PATH: [dotBin, nodeBin].join(path.delimiter) },
-      });
-      const install = commands.find((command) => command.args.includes("install"));
-      expect(install?.args[0]).toBe(realpathSync(npmCli));
-    } finally {
-      rmSync(home, { recursive: true, force: true });
-      rmSync(project, { recursive: true, force: true });
-    }
-  },
-);

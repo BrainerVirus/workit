@@ -1,14 +1,6 @@
 import { expect, test } from "bun:test";
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -27,19 +19,16 @@ import {
 
 // Phase 0 corrective-candidate gate (RR-11, CA-30): pack every package WITHOUT
 // publishing and verify the candidate installs and starts in isolation — packed
-// metadata, entry files, dependency ranges, package-local Cursor MCP startup,
-// preserved credentials, and installers that fail loudly on required failures.
+// metadata, entry files, dependency ranges, // preserved credentials, and installers that fail loudly on required failures.
 // Pack-only: no publish, tag, or marketplace operation anywhere in this gate.
 
 const CORE = "@workit-dev/core";
 const MCP = "@workit-dev/mcp";
 const OPENCODE = "@workit-dev/opencode";
-const CURSOR = "@workit-dev/cursor";
 const CODEX = "@workit-dev/codex";
-const PI = "@workit-dev/pi";
 const CLI = "@workit-dev/cli";
 const CLAUDE_CODE = "@workit-dev/claude-code";
-const V1_PACKAGES = [CORE, MCP, CLI, OPENCODE, CURSOR, CODEX, PI, CLAUDE_CODE];
+const V1_PACKAGES = [CORE, MCP, CLI, OPENCODE, CODEX, CLAUDE_CODE];
 
 // The isolated npm-install gate fetches third-party runtime deps (ink/react/
 // @inkjs/ui) from the public registry, so an offline/registry-outage CI run
@@ -63,15 +52,7 @@ test(
   "isolatedEnv strips script-specific path overrides that could re-point at the repo",
   () => {
     const home = tmp("wk-env-home-");
-    const names = [
-      "CONFIG_PATH",
-      "PIN_PATH",
-      "PKG_PATH",
-      "CURSOR_MCP",
-      "CURSOR_SETTINGS",
-      "WORKIT_DEV",
-      "XDG_CONFIG_HOME",
-    ];
+    const names = ["CONFIG_PATH", "PIN_PATH", "PKG_PATH", "WORKIT_DEV", "XDG_CONFIG_HOME"];
     const saved = new Map(names.map((n) => [n, process.env[n]]));
     for (const name of names) process.env[name] = `/repo/${name}`;
     try {
@@ -123,131 +104,6 @@ test(
   },
   { timeout: 60_000 },
 );
-
-type McpClient = {
-  child: ChildProcess;
-  request: (method: string, params: unknown) => Promise<{ result?: unknown; error?: unknown }>;
-};
-
-function startMcpServer(
-  cursorDir: string,
-  env: Record<string, string>,
-): McpClient & { workspace: string } {
-  const workspace = tmp("wk-mcp-ws-");
-  const child = spawn("node", ["dist/mcp-server.js", workspace], {
-    cwd: cursorDir,
-    env,
-    stdio: ["pipe", "pipe", "pipe"],
-  });
-  let buffer = "";
-  const pending = new Map<number, (value: { result?: unknown; error?: unknown }) => void>();
-  child.stdout.setEncoding("utf8");
-  child.stdout.on("data", (chunk: string) => {
-    buffer += chunk;
-    let newline = buffer.indexOf("\n");
-    while (newline >= 0) {
-      const line = buffer.slice(0, newline).trim();
-      buffer = buffer.slice(newline + 1);
-      if (!line) continue;
-      let msg: { id: number; result?: unknown; error?: unknown };
-      try {
-        msg = JSON.parse(line);
-      } catch {
-        continue;
-      }
-      const resolve = pending.get(msg.id);
-      if (resolve) {
-        pending.delete(msg.id);
-        resolve(msg);
-      }
-      newline = buffer.indexOf("\n");
-    }
-  });
-  child.stderr.on("data", () => {});
-  const nextId = { id: 0 };
-  const request = (method: string, params: unknown) => {
-    const id = ++nextId.id;
-    child.stdin?.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
-    return new Promise<{ result?: unknown; error?: unknown }>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        pending.delete(id);
-        reject(new Error(`timeout waiting for ${method}`));
-      }, 15000);
-      pending.set(id, (msg) => {
-        clearTimeout(timer);
-        resolve(msg);
-      });
-    });
-  };
-  return { child, request, workspace };
-}
-
-test("Cursor MCP launcher starts the server from the extracted package, repo-free (CA-05)", async () => {
-  const packs = packWorkspacePackages();
-  const cursor = packs.find((p) => p.packageName === CURSOR)!;
-  const core = packs.find((p) => p.packageName === CORE)!;
-  const install = tmp("wk-cursor-install-");
-  const home = tmp("wk-cursor-home-");
-  try {
-    const nm = path.join(install, "node_modules");
-    mkdirSync(nm, { recursive: true });
-    installPackedPackage(nm, core);
-    const cursorDir = installPackedPackage(nm, cursor);
-    // Static: the packed manifest launches the published package via npx
-    // (CA-17), never a repo-relative dist/sh path.
-    const mcpJson = JSON.parse(readFileSync(path.join(cursorDir, "mcp.json"), "utf8"));
-    const server = mcpJson.mcpServers.workit;
-    expect(server.command).toBe("npx");
-    expect(server.args).toEqual([
-      "-y",
-      "--prefer-online",
-      "--min-release-age=0",
-      "--package=@workit-dev/cursor@latest",
-      "workit-cursor-mcp",
-      "${workspaceFolder}",
-    ]);
-    expect(server.args.join(" ")).not.toContain("$HOME");
-
-    // Runtime: with a temp HOME and every WORKIT_* var stripped, the launcher
-    // must resolve the installed core copy (not the repo) and serve MCP.
-    const env = isolatedEnv(home, { BUN: process.execPath });
-    const { child, request, workspace } = startMcpServer(cursorDir, env);
-    try {
-      const init = await request("initialize", {
-        protocolVersion: "2024-11-05",
-        capabilities: {},
-        clientInfo: { name: "phase-0-test", version: "1.0" },
-      });
-      expect((init.result as { serverInfo?: { name?: string } })?.serverInfo?.name).toBe("workit");
-      child.stdin?.write(
-        `${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`,
-      );
-      const listed = await request("tools/list", {});
-      const names = ((listed.result as { tools?: { name: string }[] })?.tools ?? []).map(
-        (t) => t.name,
-      );
-      expect(names).toEqual([
-        "workit_task",
-        "workit_policy",
-        "workit_state",
-        "sessions_list",
-        "sessions_show",
-      ]);
-    } finally {
-      // win32 keeps deleted files/dirs locked until the child fully exits, so
-      // wait for the kill to land before the outer finally rmSync's the tree.
-      child.kill();
-      await Promise.race([
-        new Promise((resolve) => child.once("exit", resolve)),
-        new Promise((resolve) => setTimeout(resolve, 5000)),
-      ]);
-      rmSync(workspace, { recursive: true, force: true });
-    }
-  } finally {
-    rmSync(install, { recursive: true, force: true });
-    rmSync(home, { recursive: true, force: true });
-  }
-}, 30_000);
 
 const SCAFFOLD_RUNNER = `
 import { readFileSync } from "node:fs";
@@ -331,24 +187,8 @@ test(
         path.join(stub, "packages", "workit-opencode", "src", "plugin.ts"),
         "export default {};\n",
       );
-      mkdirSync(path.join(stub, "packages", "workit-cursor", ".cursor-plugin"), {
-        recursive: true,
-      });
-      mkdirSync(path.join(stub, "packages", "workit-cursor", "mcp"), { recursive: true });
-      mkdirSync(path.join(stub, "packages", "workit-cursor", "scripts"), { recursive: true });
-      mkdirSync(path.join(stub, "packages", "workit-cursor", "dist"), { recursive: true });
       for (const dependency of ["@workit-dev/core", "@modelcontextprotocol/sdk", "zod"]) {
         mkdirSync(path.join(stub, "node_modules", dependency), { recursive: true });
-      }
-      writeFileSync(
-        path.join(stub, "packages", "workit-cursor", "scripts", "build.ts"),
-        "// build\n",
-      );
-      for (const entry of ["mcp-server.js", "cursor-session-start.js", "workit-hook.js"]) {
-        writeFileSync(
-          path.join(stub, "packages", "workit-cursor", "dist", entry),
-          "#!/usr/bin/env node\n",
-        );
       }
       spawnSync("git", ["init", "-q"], { cwd: stub, stdio: "ignore" });
       writeFileSync(path.join(stub, "bun.lock"), "# stub\n");
@@ -413,7 +253,6 @@ test.skipIf(!npmRegistryOk)(
             },
             overrides: {
               "@workit-dev/core": tarballSpec(install, byName(CORE)),
-              "@workit-dev/cursor": tarballSpec(install, byName(CURSOR)),
               "@workit-dev/opencode": tarballSpec(install, byName(OPENCODE)),
               "@workit-dev/mcp": tarballSpec(install, byName(MCP)),
             },

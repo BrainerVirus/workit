@@ -12,10 +12,8 @@ import { grantsHome } from "@/packages/workit-core/src/autonomy";
 import { configDir } from "@/packages/workit-core/src/core/workit-paths.mjs";
 import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
 import { codexAdapter } from "@/packages/workit-core/src/hooks/hosts/codex";
-import { cursorAdapter } from "@/packages/workit-core/src/hooks/hosts/cursor";
 import { shellGate, shellWrites, writeGate } from "@/packages/workit-core/src/hooks/write-gate";
 import { evaluateShellPermission } from "@/packages/workit-opencode/src/v2/permissions";
-import { enforceToolPolicy } from "@/packages/workit-pi/src/tools";
 import { fixture } from "./hook-fixtures";
 
 const base = realpathSync(mkdtempSync(path.join(tmpdir(), "workit-guard-gaps-")));
@@ -92,13 +90,6 @@ const codexOut = (name: string, toolInput: Record<string, unknown>): Verdict => 
     reason: out?.permissionDecisionReason ?? "",
   };
 };
-const cursorOut = (name: string, overrides: Record<string, unknown>): Verdict => {
-  const out = dispatchHook(cursorAdapter, fixture("cursor", name, root, overrides)).json as {
-    permission?: string;
-    agent_message?: string;
-  };
-  return { deny: out.permission === "deny", reason: out.agent_message ?? "" };
-};
 const openCodeOut = (action: string, resource: string): Verdict => {
   const event = {
     action,
@@ -109,21 +100,11 @@ const openCodeOut = (action: string, resource: string): Verdict => {
   evaluateShellPermission(root, event);
   return { deny: event.effect === "deny", reason: event.message ?? "" };
 };
-const piOut = (toolName: string, input: Record<string, unknown>): Verdict => {
-  const ctx = { cwd: root, isProjectTrusted: () => true } as never;
-  const out = enforceToolPolicy({ toolName, input } as never, ctx) as
-    | { block?: boolean; reason?: string }
-    | undefined;
-  return { deny: Boolean(out?.block), reason: out?.reason ?? "" };
-};
-
 /** Each host's entry for a shell command. */
 const SHELLS: Record<string, (command: string) => Verdict> = {
   "Claude Code": (command) => claudeOut("Bash", { command }),
   Codex: (command) => codexOut("pre-tool-use-bash", { command }),
-  Cursor: (command) => cursorOut("before-shell-execution", { command }),
   OpenCode: (command) => openCodeOut("shell", command),
-  Pi: (command) => piOut("bash", { command }),
 };
 /** Each host's entry for a file edit. */
 const EDITS: Record<string, (file: string) => Verdict> = {
@@ -133,9 +114,7 @@ const EDITS: Record<string, (file: string) => Verdict> = {
     codexOut("pre-tool-use-apply-patch", {
       command: `*** Begin Patch\n*** Update File: ${file}\n@@\n-{}\n+{"x":1}\n*** End Patch\n`,
     }),
-  "Cursor Write": (file) => cursorOut("pre-tool-use", { tool_input: { file_path: file } }),
   "OpenCode edit": (file) => openCodeOut("edit", file),
-  "Pi write": (file) => piOut("write", { path: file }),
 };
 
 const everyShell = (command: string, deny: boolean) => {

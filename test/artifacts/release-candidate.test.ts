@@ -22,13 +22,11 @@ import { RELEASE_PACKAGES } from "@/packages/workit-core/scripts/analyze-release
 const CORE = "@workit-dev/core";
 const MCP = "@workit-dev/mcp";
 const OPENCODE = "@workit-dev/opencode";
-const CURSOR = "@workit-dev/cursor";
 const CODEX = "@workit-dev/codex";
-const PI = "@workit-dev/pi";
 const CLI = "@workit-dev/cli";
 
 const CLAUDE_CODE = "@workit-dev/claude-code";
-const V1_PACKAGES = [CORE, MCP, CLI, OPENCODE, CURSOR, CODEX, PI, CLAUDE_CODE];
+const V1_PACKAGES = [CORE, MCP, CLI, OPENCODE, CODEX, CLAUDE_CODE];
 
 const packedFiles = () => {
   const files: string[] = [];
@@ -55,7 +53,6 @@ const PACK_FLOW_SOURCES = [
   path.join("scripts", "verify-release-candidate.ts"),
   path.join("packages", "workit-core", "scripts", "rewrite-workspace-deps.ts"),
   path.join("packages", "workit-opencode", "scripts", "build.ts"),
-  path.join("packages", "workit-cursor", "scripts", "build.ts"),
   path.join("packages", "workit-cli", "scripts", "build.ts"),
 ];
 
@@ -99,11 +96,8 @@ test(
       }
     };
     for (const pkg of RELEASE_PACKAGES) walk(path.join(REPO_ROOT, "packages", pkg, "src"));
-    walk(path.join(REPO_ROOT, "packages/workit-cursor/mcp"));
     walk(path.join(REPO_ROOT, "packages/workit-codex/hooks"));
     walk(path.join(REPO_ROOT, "packages/workit-codex/scripts"));
-    walk(path.join(REPO_ROOT, "packages/workit-pi/src"));
-    walk(path.join(REPO_ROOT, "packages/workit-pi/extensions"));
     expect(offenders).toEqual([]);
   },
   SLOW_TEST_TIMEOUT_MS,
@@ -116,7 +110,7 @@ test(
     const coreVersion = JSON.parse(
       readTarballFile(byName(packs, CORE).tarball, "package.json"),
     ).version;
-    for (const name of [MCP, OPENCODE, CURSOR, CODEX, CLI]) {
+    for (const name of [MCP, OPENCODE, CODEX, CLI]) {
       const pkg = JSON.parse(readTarballFile(byName(packs, name).tarball, "package.json"));
       // N19: only workit-mcp loads core at runtime (it exports src/); the
       // adapters bundle it into dist/ and declare it for the build only.
@@ -136,32 +130,16 @@ test(
 );
 
 test(
-  "Cursor and Codex plugin manifests match the core release version",
+  "The Codex plugin manifest matches the core release version",
   () => {
     const packs = packReleaseCandidate();
     const coreVersion = JSON.parse(
       readTarballFile(byName(packs, CORE).tarball, "package.json"),
     ).version;
-    const cursor = JSON.parse(
-      readTarballFile(byName(packs, CURSOR).tarball, ".cursor-plugin/plugin.json"),
-    );
     const codex = JSON.parse(
       readTarballFile(byName(packs, CODEX).tarball, ".codex-plugin/plugin.json"),
     );
-    expect(cursor.version).toBe(coreVersion);
     expect(codex.version).toBe(coreVersion);
-  },
-  SLOW_TEST_TIMEOUT_MS,
-);
-
-test(
-  "Pi declares its package resources in the packed manifest",
-  () => {
-    const pkg = JSON.parse(
-      readTarballFile(byName(packReleaseCandidate(), PI).tarball, "package.json"),
-    );
-    expect(pkg.pi?.extensions).toEqual(["./dist/workit.js"]);
-    expect(pkg.pi?.skills).toEqual(["./skills"]);
   },
   SLOW_TEST_TIMEOUT_MS,
 );
@@ -174,9 +152,7 @@ test(
       "workit-mcp",
       "workit-cli",
       "workit-opencode",
-      "workit-cursor",
       "workit-codex",
-      "workit-pi",
       "workit-claude-code",
     ]);
   },
@@ -215,19 +191,15 @@ test(
   SLOW_TEST_TIMEOUT_MS,
 );
 
-// The packed CLI manifest declares the Cursor adapter (init copies its files)
-// at the release version. OpenCode installs workit-opencode itself from the
-// pin, so the CLI does not carry it (N19).
+// OpenCode installs workit-opencode itself from the pin, so the CLI does not
+// carry it (N19).
 test(
-  "packed CLI manifest declares the Cursor adapter at the core release version",
+  "packed CLI manifest declares no host adapter and no workspace: range",
   () => {
     const packs = packReleaseCandidate();
-    const coreVersion = JSON.parse(
-      readTarballFile(byName(packs, CORE).tarball, "package.json"),
-    ).version;
     const cli = JSON.parse(readTarballFile(byName(packs, CLI).tarball, "package.json"));
     expect(cli.dependencies["@workit-dev/opencode"]).toBeUndefined();
-    expect(cli.dependencies["@workit-dev/cursor"]).toBe(`^${coreVersion}`);
+    expect(cli.dependencies["@workit-dev/cursor"]).toBeUndefined();
     expect(JSON.stringify(cli.dependencies)).not.toContain("workspace:");
   },
   SLOW_TEST_TIMEOUT_MS,

@@ -65,8 +65,6 @@ export function buildReliabilityReport(options: ReliabilityReportOptions = {}): 
         dev: fixture.dev,
         cwd: fixture.cwd,
         opencodeConfig: fixture.opencodeConfig,
-        cursorSettings: fixture.cursorSettings,
-        cursorMcp: fixture.cursorMcp,
         env: isolatedEnv(fixture.home, { PATH: bin }),
       },
     );

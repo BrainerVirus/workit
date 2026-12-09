@@ -1,6 +1,6 @@
 // #1019: `workit release --cwd <repo> notes approve <v>`, the spelling Workit's
 // own cwd rewrite teaches, gets the same inline host ask as the plain call on
-// Claude Code and Pi, bound to the checkout the CLI runs in (the last --cwd,
+// Claude Code, bound to the checkout the CLI runs in (the last --cwd,
 // wherever it stands before `--`), and nothing else widens what one yes covers.
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
@@ -14,7 +14,6 @@ import {
 } from "@/packages/workit-core/src/approvals/release-notes-ask";
 import { consumeInlineAsk, INLINE_TICKET_ENV } from "@/packages/workit-core/src/approvals/store";
 import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
-import { enforceToolPolicy } from "@/packages/workit-pi/src/tools";
 
 const base = realpathSync.native(mkdtempSync(path.join(tmpdir(), "workit-rn-cwd-")));
 const repo = path.join(base, "repo");
@@ -214,31 +213,6 @@ test("Given --cwd after the verb inside something else, When the hook runs, Then
       plain: false,
       fix: "workit release --cwd <dir> notes approve 1.0.0",
     });
-  dropDrafts();
-});
-
-test("Given Pi's TUI and --cwd after the verb, When the agent runs approve, Then the dialog shows that checkout's draft and the call carries its ticket", async () => {
-  writeDraft(repo, NOTES);
-  const command = `workit release --cwd ${R} notes approve 1.0.0`;
-  const shown: string[] = [];
-  const context = {
-    cwd: base,
-    mode: "tui",
-    hasUI: true,
-    isProjectTrusted: () => true,
-    sessionManager: { getSessionId: () => "pi-session" },
-    ui: {
-      select: async (title: string) => {
-        shown.push(title);
-        return "Approve once";
-      },
-    },
-  } as never;
-  const event = { toolName: "bash", toolCallId: "call-1", input: { command } };
-  expect(await enforceToolPolicy(event as never, context)).toBeUndefined();
-  expect(shown[0]).toContain("- Faster startup");
-  const ticket = ticketOn(event.input.command, command)!;
-  expect(consume(ticket, repo, "pi-session").ok).toBe(true);
   dropDrafts();
 });
 

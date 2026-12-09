@@ -1,6 +1,6 @@
 // Issue #328, hook side: a raw dev server is routed to `workit run --bg -- <cmd>`
-// on all five hosts the way heavy commands are routed to the lease (rewritten on
-// Claude Code, OpenCode and Pi; denied with the exact call on Codex and Cursor;
+// on every host the way heavy commands are routed to the lease (rewritten on
+// Claude Code and OpenCode; denied with the exact call on Codex;
 // a chain denied with the split), and a background process's RSS notice reaches
 // its owner session once, on that host's channel.
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
@@ -20,8 +20,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
 import { handleCodexHook } from "@/packages/workit-codex/hooks/workit-hook";
-import { handleCursorHook } from "@/packages/workit-cursor/hooks/workit-hook";
-import { enforceToolPolicy } from "@/packages/workit-pi/src/tools";
 import { observeShellBefore, observeShellResult } from "@/packages/workit-opencode/src/v2/shell";
 import { evaluateShellPermission } from "@/packages/workit-opencode/src/v2/permissions";
 import { noticeFile } from "@/packages/workit-core/src/core/procs";
@@ -144,24 +142,6 @@ const codex = (root: string, command: string, session = "session-1") =>
     additionalContext?: string;
   };
 
-const cursor = (root: string, command: string, session = "session-1") =>
-  handleCursorHook({
-    hook_event_name: "beforeShellExecution",
-    conversation_id: session,
-    workspace_roots: [root],
-    cwd: root,
-    command,
-  }) as { permission?: string; agent_message?: string };
-
-const pi = (root: string, command: string) => {
-  const input = { command };
-  const result = enforceToolPolicy(
-    { toolName: "bash", toolCallId: "call-1", input } as never,
-    { cwd: root, isProjectTrusted: () => true } as never,
-  ) as { block?: boolean; reason?: string } | undefined;
-  return { result, command: input.command };
-};
-
 const opencode = (root: string, command: string) => {
   const input = { command };
   observeShellBefore(root, { tool: "shell", sessionID: "ses_1", id: "call-1", input }, new Map());
@@ -185,24 +165,20 @@ test("Given `ng serve --port 4200` on Claude Code, When PreToolUse runs, Then up
   expect(output?.additionalContext).toContain("workit stop <id>");
 });
 
-test("Given the same on Codex and Cursor, When the hook runs, Then it is denied naming that exact call", () => {
+test("Given the same on Codex, When the hook runs, Then it is denied naming that exact call", () => {
   const root = repo();
   const codexOutput = codex(root, "ng serve --port 4200");
   expect(codexOutput.permissionDecision).toBe("deny");
   expect(codexOutput.permissionDecisionReason).toContain(`run exactly: ${ROUTED}`);
-  const cursorOutput = cursor(root, "ng serve --port 4200");
-  expect(cursorOutput.permission).toBe("deny");
-  expect(cursorOutput.agent_message).toContain(`run exactly: ${ROUTED}`);
 });
 
-test("Given the same on OpenCode and Pi, When the shell hook runs, Then the command is rewritten in place and nothing is denied", () => {
+test("Given the same on OpenCode, When the shell hook runs, Then the command is rewritten in place and nothing is denied", () => {
   const root = repo();
   expect(opencode(root, "ng serve --port 4200")).toEqual({
     command: ROUTED,
     effect: "allow",
     message: undefined,
   });
-  expect(pi(root, "ng serve --port 4200")).toEqual({ result: undefined, command: ROUTED });
 });
 
 test("Given `npm run dev && echo x`, When each host's hook runs, Then it is denied with the split naming workit run --bg, as heavy chains are", () => {
@@ -211,15 +187,11 @@ test("Given `npm run dev && echo x`, When each host's hook runs, Then it is deni
   const claudeOutput = claude(repo(), command);
   expect(claudeOutput?.permissionDecision).toBe("deny");
   expect(claudeOutput?.updatedInput).toBeUndefined();
-  const piRun = pi(repo(), command);
-  expect(piRun).toMatchObject({ command, result: { block: true } });
   const oc = opencode(repo(), command);
   expect(oc).toMatchObject({ command, effect: "deny" });
   for (const reason of [
     claudeOutput?.permissionDecisionReason,
     codex(repo(), command).permissionDecisionReason,
-    cursor(repo(), command).agent_message,
-    piRun.result?.reason,
     oc.message,
   ])
     expect(reason).toContain(split);
@@ -245,8 +217,6 @@ test("Given the routed command, When any host's hook sees it, Then it passes unc
   const root = repo();
   expect(claude(root, ROUTED)?.updatedInput).toBeUndefined();
   expect(codex(root, ROUTED).permissionDecision).toBeUndefined();
-  expect(cursor(root, ROUTED).permission).not.toBe("deny");
-  expect(pi(root, ROUTED)).toEqual({ result: undefined, command: ROUTED });
   expect(opencode(root, ROUTED).command).toBe(ROUTED);
 });
 
@@ -316,7 +286,7 @@ test("Given a notice file for another session, When this session's hook runs, Th
   expect(existsSync(file)).toBe(true);
 });
 
-test("Given a notice file for the session, When the next Claude Code, Codex or Cursor hook runs, Then it delivers the notice once", () => {
+test("Given a notice file for the session, When the next Claude Code or Codex hook runs, Then it delivers the notice once", () => {
   const root = repo();
   writeNotice("session-1");
   expect(claude(root, "ls")?.additionalContext).toContain("workit run --bg --restart p1abc");
@@ -324,9 +294,6 @@ test("Given a notice file for the session, When the next Claude Code, Codex or C
   writeNotice("session-1", "p2codex");
   expect(codex(root, "ls").additionalContext).toContain("workit run --bg --restart p2codex");
   expect(codex(root, "ls").additionalContext ?? "").not.toContain("p2codex");
-  writeNotice("session-1", "p3cursor");
-  expect(cursor(root, "ls").agent_message).toContain("workit run --bg --restart p3cursor");
-  expect(cursor(root, "ls").agent_message ?? "").not.toContain("p3cursor");
 });
 
 test("Given a denied call, When the notice is pending, Then it waits for a call that runs", () => {
@@ -378,8 +345,6 @@ test("Given a gate bypass after `workit run --bg --`, When each host's hook runs
   const command = "workit run --bg -- gh pr merge 1";
   expect(claude(root, command)?.permissionDecision).toBe("deny");
   expect(codex(root, command).permissionDecision).toBe("deny");
-  expect(cursor(root, command).permission).toBe("deny");
-  expect(pi(root, command).result?.block).toBe(true);
   expect(opencode(root, command).effect).toBe("deny");
   const branch = claude(root, "workit run --bg -- git checkout -b x");
   expect(branch?.permissionDecisionReason).toContain("branch_policy_denied");
@@ -401,8 +366,6 @@ test("Given an open product choice, When a write runs after `workit run --bg --`
     "workit run --bg -- bash -c 'echo x > src/a.ts'",
   ]) {
     expect(claude(root, command)?.permissionDecisionReason, command).toContain("before-write gate");
-    expect(cursor(root, command).permission, command).toBe("deny");
-    expect(pi(root, command).result?.block, command).toBe(true);
     expect(opencode(root, command).effect, command).toBe("deny");
   }
 });
@@ -410,6 +373,6 @@ test("Given an open product choice, When a write runs after `workit run --bg --`
 test("Given `workit run --bg -- <heavy or server cmd>`, When the heavy gate plans it, Then it is left alone (the registry runs it, never a second wrap)", () => {
   const root = repo();
   for (const command of ["workit run --bg -- npm test", "workit run --bg -- npm run dev"])
-    for (const host of ["claude_code", "codex_cli", "cursor", "opencode", "pi"] as const)
+    for (const host of ["claude_code", "codex_cli", "opencode"] as const)
       expect(heavyGate(root, command, { host }).kind, `${host}: ${command}`).toBe("none");
 });

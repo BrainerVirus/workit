@@ -19,11 +19,6 @@ import {
 } from "@/packages/workit-core/src/hooks/skill-nudge";
 import { readLedger, summarizeRow } from "@/packages/workit-core/src/ledger";
 import { injectSkillNudge, observeSkillLoad } from "@/packages/workit-opencode/src/v2/skills";
-import {
-  enforceToolPolicy,
-  observeToolResult,
-  skillPromptNudge,
-} from "@/packages/workit-pi/src/tools";
 import { tempRoot, withProtectedMain } from "./hook-fixtures";
 
 const roots: string[] = [];
@@ -188,7 +183,7 @@ test("G a directory Workit does not manage (plain repo or no git), T no nudge an
   });
 });
 
-test("G a prompt that loads its skill (slash, OpenCode's /wk-* rewrite, Pi's /skill:), T recorded, never nudged; G a subagent, T no nudge", async () => {
+test("G a prompt that loads its skill (slash, OpenCode's /wk-* rewrite), T recorded, never nudged; G a subagent, T no nudge", async () => {
   await withProtectedMain(() => {
     const root = repo();
     expect(prompt(root, "/wk-debug the build is broken")).not.toContain("Workit: this request");
@@ -325,7 +320,7 @@ test("OpenCode: a new user message gets the nudge as a system line; a tool step 
   });
 });
 
-test("hosts that load skills as files: a SKILL.md read is the load (Codex shell, Pi read tool, Pi's expanded /skill:); a Pi worker gets no ship line", async () => {
+test("hosts that load skills as files: a SKILL.md read is the load (Codex shell)", async () => {
   await withProtectedMain(() => {
     const root = repo();
     dispatchHook(codexAdapter, {
@@ -335,53 +330,8 @@ test("hosts that load skills as files: a SKILL.md read is the load (Codex shell,
       tool_name: "Bash",
       tool_input: { command: "sed -n 1,80p ~/.codex/skills/workit-debug/SKILL.md" },
     });
-    const ctx = {
-      cwd: root,
-      sessionManager: { getSessionId: () => "pi-1" },
-      isProjectTrusted: () => true,
-    } as never;
-    void enforceToolPolicy(
-      { toolName: "read", input: { path: "/x/skills/workit-review/SKILL.md" } } as never,
-      ctx,
-    );
-    expect(
-      skillPromptNudge('<skill name="workit-bdd" location="/x">\nGiven/When/Then…</skill>', ctx),
-    ).toBeNull();
-    expect(skillPromptNudge("review the parser change", ctx)).toBeNull();
-    expect(skillPromptNudge("the parser is flaky", ctx)).toContain(
-      "read the `workit-debug` skill's SKILL.md and follow it",
-    );
     expect(skillRows(root).map((row) => [row.skill, row.via, row.actor.host])).toEqual([
       ["workit-debug", "read", "codex_cli"],
-      ["workit-review", "read", "pi"],
-      ["workit-bdd", "slash", "pi"],
     ]);
-    const result = (env: string | undefined) => {
-      const previous = process.env.WORKIT_PI_WORKER_SESSION;
-      if (env === undefined) delete process.env.WORKIT_PI_WORKER_SESSION;
-      else process.env.WORKIT_PI_WORKER_SESSION = env;
-      try {
-        const out = observeToolResult(
-          {
-            toolName: "bash",
-            isError: false,
-            input: { command: "git push -u origin feature/x" },
-            content: [],
-            toolCallId: "c1",
-          } as never,
-          {
-            ...(ctx as object),
-            sessionManager: { getSessionId: () => (env ? "pi-worker" : "pi-2") },
-          } as never,
-        );
-        return JSON.stringify(out ?? {});
-      } finally {
-        if (previous === undefined) delete process.env.WORKIT_PI_WORKER_SESSION;
-        else process.env.WORKIT_PI_WORKER_SESSION = previous;
-      }
-    };
-    expect(result("pi-worker")).toContain("workit git push");
-    expect(result("pi-worker")).not.toContain("workit-ship");
-    expect(result(undefined)).toContain("workit-ship");
   });
 });

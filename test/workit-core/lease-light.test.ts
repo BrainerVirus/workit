@@ -87,7 +87,7 @@ test("Given a file-scoped linter, When the shell gate plans it, Then it runs as 
   writeFileSync(path.join(bin, "workit"), "#!/bin/sh\nexit 0\n");
   chmodSync(path.join(bin, "workit"), 0o755);
   const env = { PATH: `${bin}${path.delimiter}${process.env.PATH}`, WORKIT_STATE_DIR: temp("s-") };
-  for (const host of ["claude_code", "opencode", "codex_cli", "cursor", "pi"] as const) {
+  for (const host of ["claude_code", "opencode", "codex_cli"] as const) {
     expect(heavyGate(root, "npx eslint src/a.ts", { host, env }), host).toEqual({ kind: "none" });
     expect(heavyGate(root, "npx eslint src", { host, env }).kind, host).not.toBe("none");
   }

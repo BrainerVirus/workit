@@ -1,5 +1,5 @@
 // The release guard against bundles that inline a registry copy of a
-// workspace package (8.0.0 shipped 7.7.0's core in every adapter but pi).
+// workspace package (8.0.0 shipped 7.7.0's core in every adapter but one).
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -68,7 +68,7 @@ test("given Windows-style module headers, the guard still tells a registry copy 
 test("given bundles that inline workspace core, the guard passes", () => {
   const root = fixture({
     "packages/workit-cli/dist/index.js": `${CORE_BUNDLE}// node_modules/ink/build/index.js\n`,
-    "packages/workit-cursor/dist/hooks/workit-hook.js": CORE_BUNDLE,
+    "packages/workit-codex/dist/hooks/workit-hook.js": CORE_BUNDLE,
   });
   const run = guard(root);
   expect(run.stderr).toBe("");

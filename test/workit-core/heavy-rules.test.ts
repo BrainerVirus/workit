@@ -10,7 +10,6 @@ import {
   claudeRules,
   claudeSettingsFiles,
   codexRules,
-  cursorRules,
   names,
   opencodeRules,
   wrapAllowed,
@@ -201,17 +200,4 @@ test("Given Codex .rules files, When read, Then forbidden and prompt rules deny,
     'prefix_rule(pattern=[["npm", "pnpm"], "test"], decision="forbidden")',
   );
   expect(codexRules(repo, env)).toBe("unreadable");
-});
-
-test("Given Cursor CLI configs, When read, Then Shell(x) deny and allow entries count", () => {
-  const { repo, home, env } = setup();
-  write(
-    path.join(home, ".cursor", "cli-config.json"),
-    JSON.stringify({ permissions: { allow: ["Shell(ls)", "Read(**)"] } }),
-  );
-  write(
-    path.join(repo, ".cursor", "cli.json"),
-    JSON.stringify({ permissions: { deny: ["Shell(npx)"] } }),
-  );
-  expect(cursorRules(repo, env)).toEqual({ deny: ["npx"], allow: ["ls"] });
 });

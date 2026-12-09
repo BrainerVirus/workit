@@ -8,7 +8,7 @@ const FIXTURES = path.resolve(import.meta.dir, "../../fixtures/hooks");
 
 /** A native payload from test/fixtures/hooks/<host>/<name>.json, bound to `cwd`. */
 export const fixture = (
-  host: "claude-code" | "codex" | "cursor",
+  host: "claude-code" | "codex",
   name: string,
   cwd: string,
   overrides: Record<string, unknown> = {},

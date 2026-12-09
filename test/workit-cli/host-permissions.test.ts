@@ -33,7 +33,6 @@ import {
 } from "@/packages/workit-core/src/hooks/delivery-verbs";
 import { evaluateShellPermission } from "@/packages/workit-opencode/src/v2/permissions";
 import { runDoctor } from "@/packages/workit-cli/src/admin/doctor";
-import { runUpgradeCommand } from "@/packages/workit-cli/src/upgrade";
 
 // Issue #297: `workit setup` writes a Workit-owned, reversible permission
 // block per host after one consent. Every test runs against a scratch HOME and
@@ -210,25 +209,6 @@ test("Given a reviewed plan, When the file changes before apply, Then apply refu
   expect(readFileSync(settings, "utf8")).toBe('{"model":"sonnet"}\n');
 });
 
-test("Given Cursor CLI config with user allows, When setup and uninstall run, Then Workit's Shell entries come and go exactly", async () => {
-  const { env, home } = sandbox();
-  const cliConfig = path.join(home, ".cursor", "cli-config.json");
-  mkdirSync(path.dirname(cliConfig), { recursive: true });
-  const original = {
-    version: 1,
-    permissions: { allow: ["Shell(ls)"], deny: [] },
-    editor: { vimMode: false },
-  };
-  writeFileSync(cliConfig, JSON.stringify(original));
-  expect((await cli(["setup", "--hosts=cursor", "--yes"], env)).code).toBe(0);
-  const value = JSON.parse(readFileSync(cliConfig, "utf8"));
-  expect(value.permissions.allow[0]).toBe("Shell(ls)");
-  expect(value.permissions.allow).toContain("Shell(workit pr)");
-  expect(value.editor).toEqual({ vimMode: false });
-  applyUninstall(planUninstall({ home, env }), { home, env });
-  expect(JSON.parse(readFileSync(cliConfig, "utf8"))).toEqual(original);
-});
-
 test("Given a Codex home, When setup and uninstall run, Then Workit's rules file is written, parsed flat by the heavy gate, and removed", async () => {
   const { env, home } = sandbox();
   mkdirSync(path.join(home, ".codex"), { recursive: true });
@@ -257,13 +237,11 @@ test("Given a Codex home, When setup and uninstall run, Then Workit's rules file
   expect(existsSync(file)).toBe(false);
 });
 
-test("Given hosts without a permission layer or not installed, When setup runs, Then each gets a note and nothing is written", async () => {
+test("Given OpenCode, which has no permission layer, When setup runs, Then it gets a note and nothing is written", async () => {
   const { env, home } = sandbox();
-  const run = await cli(["setup", "--hosts=opencode,pi,cursor", "--yes"], env);
+  const run = await cli(["setup", "--hosts=opencode", "--yes"], env);
   expect(run.code).toBe(0);
   expect(run.stdout).toContain("opencode: not installed");
-  expect(run.stdout).toContain("pi: nothing to write");
-  expect(run.stdout).toContain("cursor: not installed");
   expect(existsSync(path.join(home, ".cursor"))).toBe(false);
 });
 
@@ -501,54 +479,6 @@ test("Given the upgrade refresh, When no block was written, Then nothing is plan
   });
   expect(plan.changes[0]?.after).not.toContain("Bash(workit ci *)");
   expect(plan.changes[0]?.after).not.toContain("CLAUDE_CODE_SHELL");
-});
-
-test("Given a Cursor block an older Workit wrote, When `workit upgrade --apply --confirm` runs, Then it adds only the new entry and prints the diff it applied", async () => {
-  const { env, home } = sandbox();
-  const cliConfig = path.join(home, ".cursor", "cli-config.json");
-  mkdirSync(path.dirname(cliConfig), { recursive: true });
-  writeFileSync(cliConfig, JSON.stringify({ permissions: { allow: ["Shell(ls)"] } }));
-  expect((await cli(["setup", "--hosts=cursor", "--yes"], env)).code).toBe(0);
-  const value = JSON.parse(readFileSync(cliConfig, "utf8"));
-  value.permissions.allow = value.permissions.allow.filter(
-    (e: string) => e !== "Shell(workit ci)" && e !== "Shell(workit ledger)",
-  );
-  writeFileSync(cliConfig, JSON.stringify(value, null, 2) + "\n");
-  editRecord(env, (record) => {
-    const cursor = record.hosts.cursor;
-    for (const lists of [cursor.offered, cursor.owned.lists])
-      lists["permissions.allow"] = lists["permissions.allow"].filter(
-        (e: string) => e !== "Shell(workit ci)",
-      );
-  });
-  let stdout = "";
-  const code = await runUpgradeCommand(["--hosts=cursor", "--apply", "--confirm"], {
-    home,
-    // No agent session in this test, whatever runs it.
-    env: {
-      ...env,
-      CLAUDECODE: "",
-      WORKIT_SESSION_ID: "",
-      CODEX_THREAD_ID: "",
-      OPENCODE_SESSION_ID: "",
-      PI_SESSION_ID: "",
-      CURSOR_AGENT: "",
-    },
-    run: () => ({ status: 1, stdout: "" }),
-    activeHosts: () => [],
-    // The closing doctor is not under test here; never run the real subset.
-    doctor: () => ({ checks: [] }),
-    out: { write: (text) => void (stdout += text) },
-  });
-  expect(code, stdout).toBe(0);
-  const allow = JSON.parse(readFileSync(cliConfig, "utf8")).permissions.allow;
-  expect(allow).toContain("Shell(workit ci)");
-  expect(allow).not.toContain("Shell(workit ledger)");
-  const report = JSON.parse(stdout);
-  expect(report.permissions.written).toEqual([
-    { host: "cursor", file: cliConfig, status: "written" },
-  ]);
-  expect(report.permissions.changes[0].diff).toMatch(/^\+ +"Shell\(workit ci\)",?$/mu);
 });
 
 test("Given a tampered ownership record, When uninstall runs, Then only Workit-shaped entries go and the user's deny rule and env survive", async () => {
@@ -985,23 +915,6 @@ test("Given a deny rule Workit wrote for a guarded path that moved and the user'
   expect(JSON.parse(readFileSync(settings, "utf8")).permissions.deny).toEqual([user]);
 });
 
-test("Given Cursor CLI config with the user's deny rule, When setup and uninstall run, Then Write(<abs>) rules for every guarded path come and go and the file is restored byte for byte", async () => {
-  const { env, home } = sandbox();
-  const file = path.join(home, ".cursor", "cli-config.json");
-  mkdirSync(path.dirname(file), { recursive: true });
-  const original =
-    JSON.stringify({ permissions: { allow: [], deny: ["Shell(rm)"] } }, null, 2) + "\n";
-  writeFileSync(file, original);
-  expect((await cli(["setup", "--hosts=cursor", "--yes"], env)).code).toBe(0);
-  const deny = JSON.parse(readFileSync(file, "utf8")).permissions.deny as string[];
-  expect(deny[0]).toBe("Shell(rm)");
-  for (const rule of CURSOR_DENY) expect(deny).toContain(rule);
-  for (const tail of [...guardedTails, "state/approvals/*", ".config/workit/workspaces.json.seal"])
-    expect(deny).toContain(`Write(${realHome(home)}/${tail})`);
-  expect(applyUninstall(planUninstall({ home, env }), { home, env }).ok).toBe(true);
-  expect(readFileSync(file, "utf8")).toBe(original);
-});
-
 // OpenCode V2 (#869, measured on opencode 2.3.0): ordered `permissions` rules
 // {action, resource, effect}; the last match wins.
 const OPENCODE_USER = {
@@ -1218,33 +1131,25 @@ test.skipIf(process.platform === "win32")(
   },
 );
 
-test("Given a home whose path holds parentheses, When setup writes Claude Code's rules, Then each parenthesis is spelled [(] or [)] and Cursor's rule keeps it as is", async () => {
+test("Given a home whose path holds parentheses, When setup writes Claude Code's rules, Then each parenthesis is spelled [(] or [)]", async () => {
   const { env, home } = sandbox();
   const odd = path.join(home, "Work (x86)");
   mkdirSync(path.join(odd, ".claude"), { recursive: true });
-  mkdirSync(path.join(odd, ".cursor"), { recursive: true });
   const oddEnv = { ...env, HOME: odd, WORKIT_STATE_DIR: path.join(odd, "state") };
-  expect((await cli(["setup", "--hosts=claude-code,cursor", "--yes"], oddEnv)).code).toBe(0);
+  expect((await cli(["setup", "--hosts=claude-code", "--yes"], oddEnv)).code).toBe(0);
   const root = realHome(odd);
   const claude = JSON.parse(readFileSync(path.join(odd, ".claude", "settings.json"), "utf8"));
   expect(claude.permissions.deny).toContain(
     `Edit(//${root.replace(/^\/+/u, "").replace("(x86)", "[(]x86[)]")}/state/issued*)`,
   );
-  const cursor = JSON.parse(readFileSync(path.join(odd, ".cursor", "cli-config.json"), "utf8"));
-  expect(cursor.permissions.deny).toContain(`Write(${root}/state/issued*)`);
 });
 
 test("Given `workit setup` in a fixture home, Then every host's allow rules cover `workit ps` and `workit stop` but never `workit run --bg -- <cmd>` (decider ruling A)", async () => {
   const { env, home, settings } = sandbox();
   writeFileSync(settings, "{}\n");
   mkdirSync(path.join(home, ".codex"), { recursive: true });
-  mkdirSync(path.join(home, ".cursor"), { recursive: true });
-  writeFileSync(path.join(home, ".cursor", "cli-config.json"), JSON.stringify({ version: 1 }));
-  expect((await cli(["setup", "--hosts=claude-code,codex,cursor", "--yes"], env)).code).toBe(0);
+  expect((await cli(["setup", "--hosts=claude-code,codex", "--yes"], env)).code).toBe(0);
   const claudeAllow: string[] = JSON.parse(readFileSync(settings, "utf8")).permissions.allow;
-  const cursorAllow: string[] = JSON.parse(
-    readFileSync(path.join(home, ".cursor", "cli-config.json"), "utf8"),
-  ).permissions.allow;
   const codexAllow = [
     ...readFileSync(path.join(home, ".codex", "rules", "workit.rules"), "utf8").matchAll(
       /pattern = \[([^\]]*)\],\n\s*decision = "allow"/gu,
@@ -1254,15 +1159,14 @@ test("Given `workit setup` in a fixture home, Then every host's allow rules cove
     const words = command.split(" ");
     return [
       claudeAllow.some((rule) => claudeMatches(rule, command)),
-      cursorAllow.some((rule) => cursorMatches(rule, command)),
       codexAllow.some((p) => p.every((w, i) => words[i] === w)),
       isAllowedWorkitCall(words),
     ];
   };
   for (const command of ["workit ps", "workit ps --json", "workit stop p1abc2def3"])
-    expect(allowed(command), command).toEqual([true, true, true, true]);
+    expect(allowed(command), command).toEqual([true, true, true]);
   for (const command of ["workit run --bg -- x", "workit run --bg --restart p1abc2def3"])
-    expect(allowed(command), command).toEqual([false, false, false, false]);
+    expect(allowed(command), command).toEqual([false, false, false]);
   // OpenCode needs no block: its plugin turns an ask into an allow for the same verbs only.
   const opencode = (command: string) => {
     const event = {

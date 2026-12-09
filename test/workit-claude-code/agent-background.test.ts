@@ -23,10 +23,7 @@ test.each([
   },
 );
 
-test.each([
-  ["packages/workit-core/skills/workit-fanout/SKILL.md"],
-  ["packages/workit-cursor/skills/workit-fanout/SKILL.md"],
-])(
+test.each([["packages/workit-core/skills/workit-fanout/SKILL.md"]])(
   "Given the fanout skill %s, When step 5 is read, Then it tells the lead to stop a worker whose final report arrived",
   (file) => {
     const text = readFileSync(path.join(ROOT, file), "utf8");

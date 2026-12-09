@@ -736,7 +736,7 @@ test("fanout brief: given a Claude Code lead, when the resume and race-attempt v
   expect(attempt.text).not.toContain("export WORKIT_SESSION_ID");
 });
 
-test.each([["opencode"], ["pi"], ["codex_cli"], ["codex_desktop"]])(
+test.each([["opencode"], ["codex_cli"], ["codex_desktop"]])(
   "fanout brief: given a %s lead, when rendered, then the worker exports no id (its host derives it) and RULES keep workit git",
   async (host) => {
     const cwd = await planned();
@@ -754,7 +754,7 @@ test.each([["opencode"], ["pi"], ["codex_cli"], ["codex_desktop"]])(
   },
 );
 
-test.each([["cursor"], ["cli"], [null]])(
+test.each([["cli"], [null]])(
   "fanout brief: given a %s lead (no host-issued ids), when rendered, then the worker declares <lead>-w-<slice> (+try<n> for an attempt) and RULES keep workit git",
   async (host) => {
     const cwd = await planned();
@@ -774,7 +774,7 @@ test.each([["cursor"], ["cli"], [null]])(
   },
 );
 
-test.each([["claude_code"], ["codex_cli"], ["opencode"], ["pi"], ["cursor"], [null]])(
+test.each([["claude_code"], ["codex_cli"], ["opencode"], [null]])(
   "fanout brief: given a %s lead, when the new and resume briefs are rendered, then the worker orders tell the worker to stop its background commands before reporting",
   async (host) => {
     const cwd = await planned();
@@ -800,7 +800,7 @@ const rawBrief = async (cwd: string, host: string | null, ...args: string[]) => 
   return { code, stderr, data: code === 0 ? JSON.parse(stdout).data : null };
 };
 
-const VALID_HOSTS = "claude_code, codex, opencode, cursor, pi";
+const VALID_HOSTS = "claude_code, codex, opencode";
 
 test.each([["cli"], ["claud_code"], [null]])(
   "fanout brief: given WORKIT_HOST %s and no --host, when rendered, then stderr warns and names the valid hosts",
@@ -823,8 +823,8 @@ test("briefHost: given --host spellings, then known hosts normalize (codex is Co
   expect(briefHost("codex")).toBe("codex_cli");
   expect(briefHost("claude-code")).toBe("claude_code");
   expect(briefHost("codex_desktop")).toBe("codex_desktop");
-  expect(briefHost("Pi")).toBe("pi");
-  for (const bad of ["cli", "", "codx", null]) expect(briefHost(bad), String(bad)).toBeNull();
+  for (const bad of ["cli", "", "codx", "pi", "cursor", null])
+    expect(briefHost(bad), String(bad)).toBeNull();
 });
 
 test("fanout brief: given a Claude Code lead rendering for host codex (--host codex), when rendered, then the brief follows Codex: its model, derived identity and Co-Authored-By trailer, no Claude Code rules", async () => {
@@ -870,10 +870,7 @@ test("fanout brief: given a Claude Code lead rendering for host codex (--host co
   }
 });
 
-test.each([
-  ["claude_code", "Co-Authored-By: Claude Haiku <noreply@anthropic.com>"],
-  ["cursor", "Co-Authored-By: Cursor Agent <cursoragent@cursor.com>"],
-])(
+test.each([["claude_code", "Co-Authored-By: Claude Haiku <noreply@anthropic.com>"]])(
   "fanout brief: given a %s lead, when rendered, then RULE 2 carries the host's concrete Co-Authored-By trailer, not a placeholder",
   async (host, trailer) => {
     const cwd = await planned();
@@ -883,7 +880,7 @@ test.each([
   },
 );
 
-test.each([["pi"], ["cli"], ["codex"], ["opencode"]])(
+test.each([["cli"], ["codex"], ["opencode"]])(
   "fanout brief: given a %s lead (no attribution convention), when rendered, then RULES add no trailer",
   async (host) => {
     const cwd = await planned();
@@ -1211,10 +1208,6 @@ test.each([
   ["codex_cli", "integration"],
   ["opencode", "prs"],
   ["opencode", "integration"],
-  ["cursor", "prs"],
-  ["cursor", "integration"],
-  ["pi", "prs"],
-  ["pi", "integration"],
 ])(
   "fanout brief: given a %s lead and %s fan-in, when the brief is rendered before and after its worktree exists and on resume, then every workit command in it parses against the verb table and none is a raw git merge",
   async (host, fanIn) => {

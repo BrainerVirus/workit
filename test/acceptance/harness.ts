@@ -6,9 +6,7 @@ import { codexQualification } from "@/packages/workit-codex/scripts/launch-mcp";
 import { OPERATION_FAMILIES, operationJsonSchema } from "@/packages/workit-core/src/core";
 import { operationSchemas, parseOperation } from "@/packages/workit-core/src/core/operations";
 import { codexCapabilities } from "@/packages/workit-codex/hooks/workit-hook";
-import { cursorCapabilities } from "@/packages/workit-cursor/hooks/workit-hook";
 import { opencodeCapabilities } from "@/packages/workit-opencode/src/tools/workit";
-import { piCapabilities } from "@/packages/workit-pi/src/context";
 import { operationCorpus } from "@/test/workit-core/task-fixtures";
 import type { Capability } from "@/packages/workit-core/src/core/task-contract";
 import {
@@ -19,15 +17,9 @@ import {
   type EvaluationScenarioId,
 } from "./scenarios";
 
-export type CodingHost = "opencode" | "cursor" | "codex_cli" | "codex_desktop" | "pi";
+export type CodingHost = "opencode" | "codex_cli" | "codex_desktop";
 
-export const CODING_HOSTS: CodingHost[] = [
-  "opencode",
-  "cursor",
-  "codex_cli",
-  "codex_desktop",
-  "pi",
-];
+export const CODING_HOSTS: CodingHost[] = ["opencode", "codex_cli", "codex_desktop"];
 
 export type EvaluationAuthorization = {
   models: Partial<Record<CodingHost, string>>;
@@ -123,12 +115,10 @@ export const buildEvaluationPlan = (_authorization?: EvaluationAuthorization): E
 export const authorizedBudget = (): EvaluationAuthorization => ({
   models: {
     opencode: "authorized-fixture-model",
-    cursor: "authorized-fixture-model",
     codex_cli: "authorized-fixture-model",
     codex_desktop: "authorized-fixture-model",
-    pi: "authorized-fixture-model",
   },
-  maxRuns: 90,
+  maxRuns: 54,
   wallTimeMs: 6 * 60 * 60 * 1000,
   usageCeiling: { unit: "usd", value: 50 },
   externalWrites: false,
@@ -243,21 +233,12 @@ export const hostVersionIsProbed = (version: string): boolean =>
 
 const probeHostVersions = (): Record<CodingHost, string> => {
   const opencodePkg = readPkgJson("workit-opencode");
-  const cursorPkg = readPkgJson("workit-cursor");
-  const piPkg = readPkgJson("workit-pi");
   const codexCli = codexQualification("codex_cli");
   const codexDesktop = codexQualification("codex_desktop");
-  const rootPkg = JSON.parse(readFileSync(path.join(REPO_ROOT, "package.json"), "utf8"));
-  const piVersion =
-    rootPkg.devDependencies?.["@earendil-works/pi-coding-agent"] ??
-    piPkg.devDependencies?.["@earendil-works/pi-coding-agent"] ??
-    piPkg.peerDependencies?.["@earendil-works/pi-coding-agent"];
   return {
     opencode: `@opencode/plugin@${opencodePkg.devDependencies["@opencode/plugin"]}`,
-    cursor: `@workit-dev/cursor@${cursorPkg.version}`,
     codex_cli: `codex-cli@${codexCli.cli}`,
     codex_desktop: `codex-desktop@${codexDesktop.desktopPackage};bundled-cli@${codexDesktop.bundledCodexCli}`,
-    pi: `@earendil-works/pi-coding-agent@${piVersion}`,
   };
 };
 
@@ -292,13 +273,6 @@ const adapterCapabilities = (host: CodingHost): Capability[] => {
   switch (host) {
     case "opencode":
       return opencodeCapabilities();
-    case "cursor":
-      return cursorCapabilities({
-        preToolUse: true,
-        subagentStart: true,
-        subagentStop: true,
-        sessionStart: true,
-      });
     case "codex_cli":
       return codexCapabilities("codex_cli", {
         preToolUse: true,
@@ -313,8 +287,6 @@ const adapterCapabilities = (host: CodingHost): Capability[] => {
         subagentStop: true,
         sessionStart: true,
       });
-    case "pi":
-      return piCapabilities({ hasUI: true });
   }
 };
 
@@ -436,7 +408,7 @@ export const verifyCompiledSchemaParity = (): string[] => {
   return failures;
 };
 
-/** CA-31/CA-32 release-candidate slice only; live 90-run qualification is separate. */
+/** CA-31/CA-32 release-candidate slice only; live 54-run qualification is separate. */
 export const verifyReleaseCandidateDeterministicSlice = (): GateResult => {
   assertFixturesFrozen();
   const deterministicFailures = [...verifyMcpSchemaDialect(), ...verifyCompiledSchemaParity()];
@@ -447,7 +419,7 @@ export const verifyReleaseCandidateDeterministicSlice = (): GateResult => {
     deterministicFailures.push("capability_matrix_untested");
   }
   const plan = buildEvaluationPlan(authorizedBudget());
-  if (plan.runs.length !== 90) {
+  if (plan.runs.length !== 54) {
     deterministicFailures.push("evaluation_plan_size");
   }
   const gate = stableReleaseGate(

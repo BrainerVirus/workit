@@ -6,7 +6,6 @@ import { afterAll, expect, test } from "bun:test";
 import {
   chmodSync,
   cpSync,
-  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -14,12 +13,10 @@ import {
   realpathSync,
   rmSync,
   statSync,
-  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { runDoctor } from "@/packages/workit-cli/src/admin/doctor";
 import type { Io } from "@/packages/workit-cli/src/output";
 import { run as install } from "@/packages/workit-cli/src/verbs/install";
 import { run as uninstall } from "@/packages/workit-cli/src/verbs/uninstall";
@@ -58,25 +55,16 @@ if [ "$1 $2" = "plugin add" ]; then
   printf '[plugins."workit@workit"]\\nenabled = true\\n' > "$HOME/.codex/config.toml"
 fi
 exit 0`,
-  pi: `
-if [ "$1" = "install" ]; then
-  dir="$HOME/.pi/agent/npm/node_modules/@workit-dev/pi"
-  mkdir -p "$dir/dist" "$HOME/.pi/agent"
-  printf '{"name":"@workit-dev/pi","version":"2.0.0"}' > "$dir/package.json"
-  : > "$dir/dist/workit.js"
-  printf '{"packages":["npm:@workit-dev/pi"]}' > "$HOME/.pi/agent/settings.json"
-fi
-exit 0`,
 };
 
 let homes = 0;
 /** A temp HOME with Workit config and fake host CLIs on PATH (all but `missing`). */
 const world = (missing: string[] = []) => {
   const home = path.join(scratch, `home-${(homes += 1)}`);
-  // The Cursor and OpenCode adapters come from a fixture dev checkout: this
-  // repo's packages and skills with Cursor's built launchers stubbed, so no build is needed.
+  // The OpenCode adapter comes from a fixture dev checkout: this repo's
+  // packages and skills, so no build is needed.
   const dev = path.join(home, "fake-bin/dev");
-  for (const adapter of ["workit-cursor", "workit-opencode", "workit-core/skills"])
+  for (const adapter of ["workit-opencode", "workit-core/skills"])
     cpSync(
       path.join(import.meta.dir, "../../packages", adapter),
       path.join(dev, "packages", adapter),
@@ -85,18 +73,15 @@ const world = (missing: string[] = []) => {
         filter: (source) => !source.includes(`${path.sep}node_modules`),
       },
     );
-  for (const file of ["mcp-server.js", "cursor-session-start.js", "workit-hook.js"])
-    write(path.join(dev, "packages/workit-cursor/dist", file), "#!/usr/bin/env node\n");
   const bin = path.join(home, "fake-bin");
   for (const [tool, body] of Object.entries(FAKES)) {
     if (missing.includes(tool)) continue;
     write(path.join(bin, tool), `#!/bin/sh\n${body}\n`);
     chmodSync(path.join(bin, tool), 0o755);
   }
-  write(path.join(bin, "node_modules/npm/bin/npm-cli.js"), "");
   write(path.join(home, ".config/workit/config.json"), { locale: "en" });
   write(path.join(home, ".config/workit/workspaces.json"), { version: 1, workspaces: [] });
-  for (const dir of [".claude/plugins", ".codex", ".cursor", ".pi/agent", ".config/opencode"])
+  for (const dir of [".claude/plugins", ".codex", ".config/opencode"])
     mkdirSync(path.join(home, dir), { recursive: true });
   const env: NodeJS.ProcessEnv = {
     // The running bun: doctor asks a dev checkout for one.
@@ -146,7 +131,7 @@ const snapshot = (home: string, skip: string[] = []): Map<string, string> => {
   return files;
 };
 
-/** Healthy installs of every host but Cursor, so their bytes can be compared. */
+/** Healthy installs of the hosts, so their bytes can be compared. */
 const otherHostsHealthy = (home: string) => {
   const claude = path.join(home, ".claude/plugins/cache/workit/workit/1.0.0");
   write(path.join(claude, ".claude-plugin/plugin.json"), CANONICAL);
@@ -159,116 +144,13 @@ const otherHostsHealthy = (home: string) => {
     CANONICAL,
   );
   write(path.join(home, ".codex/config.toml"), '[plugins."workit@workit"]\nenabled = true\n');
-  write(path.join(home, ".pi/agent/settings.json"), { packages: ["npm:@workit-dev/pi"] });
-  const pi = path.join(home, ".pi/agent/npm/node_modules/@workit-dev/pi");
-  write(path.join(pi, "package.json"), { name: "@workit-dev/pi", version: "1.0.0" });
-  write(path.join(pi, "dist/workit.js"), "");
   write(path.join(home, ".config/opencode/opencode.json"), {
     plugins: ["@workit-dev/opencode"],
     theme: "keep",
   });
 };
 
-test("Given Cursor registered with an empty plugin dir, When `workit install --hosts=cursor --yes` runs, Then Cursor's plugin, MCP and hooks are restored and every other file is byte-identical", async () => {
-  const w = world();
-  otherHostsHealthy(w.home);
-  const cursor = path.join(w.home, ".cursor");
-  const pluginDir = path.join(cursor, "plugins/local/workit");
-  mkdirSync(pluginDir, { recursive: true });
-  write(path.join(cursor, "settings.json"), { plugin_dirs: [pluginDir] });
-  const before = snapshot(w.home, [cursor]);
-
-  const { code, text } = await runIn(install, w, ["--hosts=cursor", "--yes"]);
-
-  expect(code, text).toBe(0);
-  expect(text).toContain("Installed Workit on cursor.");
-  expect(existsSync(path.join(pluginDir, "package.json"))).toBe(true);
-  expect(existsSync(path.join(pluginDir, "hooks/hooks-cursor.json"))).toBe(true);
-  const mcp = JSON.parse(readFileSync(path.join(cursor, "mcp.json"), "utf8"));
-  expect(Object.keys(mcp.mcpServers)).toContain("workit");
-  // The other hosts and the Workit config (under .config/workit) did not change.
-  expect(snapshot(w.home, [cursor])).toEqual(before);
-});
-
-/** Doctor's duplicate_registration row for Cursor in this home. */
-const duplicateRow = (w: ReturnType<typeof world>) =>
-  runDoctor({ host: "cursor", home: w.home, env: w.env, cwd: w.home }).checks.find(
-    (check) => check.id === "duplicate_registration",
-  )?.status;
-
-// Each spelling of Cursor's plugin_dirs: what is there before, and the one list
-// both setup's merge and doctor's duplicate row accept after.
-const SPELLINGS: [string, (home: string) => string[], (home: string) => string[]][] = [
-  ["~/…", () => ["~/.cursor/plugins/local/workit"], () => ["~/.cursor/plugins/local/workit"]],
-  [
-    "a symlink to the dir",
-    (h) => {
-      symlinkSync(path.join(h, ".cursor/plugins/local/workit"), path.join(h, "link-to-workit"));
-      return [path.join(h, "link-to-workit")];
-    },
-    (h) => [path.join(h, "link-to-workit")],
-  ],
-  [
-    "a path through a symlinked parent",
-    (h) => {
-      symlinkSync(path.join(h, ".cursor/plugins"), path.join(h, "plugins-link"));
-      return [path.join(h, "plugins-link/local/workit")];
-    },
-    (h) => [path.join(h, "plugins-link/local/workit")],
-  ],
-  [
-    "another user's ~other/…",
-    () => ["~other/.cursor/plugins/local/workit"],
-    (h) => ["~other/.cursor/plugins/local/workit", path.join(h, ".cursor/plugins/local/workit")],
-  ],
-  [
-    "a duplicate (~/… and the absolute path)",
-    (h) => ["~/.cursor/plugins/local/workit/", path.join(h, ".cursor/plugins/local/workit")],
-    () => ["~/.cursor/plugins/local/workit/"],
-  ],
-];
-
-for (const [name, before, after] of SPELLINGS) {
-  test(`Given Cursor's plugin_dirs holds ${name}, When install runs twice, Then one entry names the dir, in the user's spelling, doctor's duplicate row passes, and the second run changes nothing`, async () => {
-    const w = world();
-    const settings = path.join(w.home, ".cursor/settings.json");
-    mkdirSync(path.join(w.home, ".cursor/plugins/local/workit"), { recursive: true });
-    write(settings, { plugin_dirs: before(w.home) });
-
-    const first = await runIn(install, w, ["--hosts=cursor", "--yes"]);
-    expect(first.code, first.text).toBe(0);
-    expect(JSON.parse(readFileSync(settings, "utf8")).plugin_dirs).toEqual(after(w.home));
-    expect(duplicateRow(w)).toBe("pass");
-    const between = snapshot(w.home);
-
-    const second = await runIn(install, w, ["--hosts=cursor", "--yes"]);
-    expect(second.code, second.text).toBe(0);
-    expect(second.text).toContain("Workit is already installed on cursor: nothing to change.");
-    expect(snapshot(w.home)).toEqual(between);
-  });
-}
-
-test("Given a healthy Cursor install with a duplicate plugin_dirs entry, Then install plans its repair instead of reporting nothing to change", async () => {
-  const w = world();
-  expect((await runIn(install, w, ["--hosts=cursor", "--yes"])).code).toBe(0);
-  const settings = path.join(w.home, ".cursor/settings.json");
-  const record = JSON.parse(readFileSync(settings, "utf8"));
-  record.plugin_dirs = ["~/.cursor/plugins/local/workit", ...record.plugin_dirs];
-  write(settings, record);
-  expect(duplicateRow(w)).toBe("fail");
-
-  const preview = await runIn(install, w, ["--hosts=cursor", "--preview"]);
-  expect(preview.text).toContain(`+ ${settings}: plugin_dirs`);
-  const repaired = await runIn(install, w, ["--hosts=cursor", "--yes"]);
-
-  expect(repaired.code, repaired.text).toBe(0);
-  expect(JSON.parse(readFileSync(settings, "utf8")).plugin_dirs).toEqual([
-    "~/.cursor/plugins/local/workit",
-  ]);
-  expect(duplicateRow(w)).toBe("pass");
-});
-
-for (const host of ["claude-code", "codex", "cursor", "opencode", "pi"]) {
+for (const host of ["claude-code", "codex", "opencode"]) {
   test(`Given ${host} without Workit, When install runs twice, Then the second run plans and changes nothing and says so`, async () => {
     const w = world();
     const first = await runIn(install, w, [`--hosts=${host}`, "--yes"]);
@@ -289,28 +171,23 @@ test("Given --preview, Then it prints the files, config keys, host commands and 
   const w = world();
   const before = snapshot(w.home);
 
-  const { code, text } = await runIn(install, w, [
-    "--hosts=claude-code,cursor,opencode",
-    "--preview",
-  ]);
+  const { code, text } = await runIn(install, w, ["--hosts=claude-code,opencode", "--preview"]);
 
   expect(code, text).toBe(0);
-  expect(text).toContain(`cursor write ${path.join(w.home, ".cursor/plugins/local/workit")}`);
-  expect(text).toContain(`+ ${path.join(w.home, ".cursor/mcp.json")}: mcpServers`);
   expect(text).toContain("claude-code run ");
   expect(text).toContain("plugin install workit@workit --scope user");
   expect(text).toContain("opencode note: OpenCode downloads");
   expect(text).toContain(
-    "Preview: nothing changed. `workit install --hosts=claude-code,cursor,opencode --yes` installs it",
+    "Preview: nothing changed. `workit install --hosts=claude-code,opencode --yes` installs it",
   );
   expect(snapshot(w.home)).toEqual(before);
 });
 
 test("Given a bad argument list, Then install refuses it naming the valid hosts and plans nothing", async () => {
   const w = world();
-  const hosts = "hosts: claude-code, codex, cursor, opencode, pi";
+  const hosts = "hosts: claude-code, codex, opencode";
   for (const [argv, message] of [
-    [["--hosts=cursor", "--preview", "--yes"], "--preview and --yes cannot be combined"],
+    [["--hosts=opencode", "--preview", "--yes"], "--preview and --yes cannot be combined"],
     [["--hosts=vim"], `unknown host vim; ${hosts}`],
     [["--hosts="], `--hosts needs a value; ${hosts}`],
     [["--yes"], `--hosts=<h,…> names the hosts to install; ${hosts}`],
@@ -327,11 +204,11 @@ test("Given an agent session marker, When --yes is passed, Then install is refus
   const run = io(w.home, { ...w.env, CLAUDECODE: "1" });
   const before = snapshot(w.home);
 
-  const code = await install(["--hosts=cursor,pi", "--yes"], run.io);
+  const code = await install(["--hosts=opencode,codex", "--yes"], run.io);
 
   expect(code).toBe(3);
   expect(run.text()).toBe(
-    "workit: an agent cannot run this (CLAUDECODE is set): hand the user `workit install --hosts=cursor,pi --yes` to run in their own terminal\n",
+    "workit: an agent cannot run this (CLAUDECODE is set): hand the user `workit install --hosts=opencode,codex --yes` to run in their own terminal\n",
   );
   expect(snapshot(w.home)).toEqual(before);
 });
@@ -339,7 +216,7 @@ test("Given an agent session marker, When --yes is passed, Then install is refus
 test("Given no --yes and no terminal, Then install shows the plan and asks for the user's consent, changing nothing", async () => {
   const w = world();
   const before = snapshot(w.home);
-  const { code, text } = await runIn(install, w, ["--hosts=cursor"]);
+  const { code, text } = await runIn(install, w, ["--hosts=opencode"]);
   expect(code).toBe(3);
   expect(text).toContain("installing Workit on these hosts needs your consent");
   expect(snapshot(w.home)).toEqual(before);
@@ -351,7 +228,6 @@ const NOT_ON_PATH = (name: string) =>
 for (const [host, binary] of [
   ["claude-code", "claude"],
   ["codex", "codex"],
-  ["pi", "pi"],
 ] as const) {
   test(`Given ${binary} missing from PATH, Then install's preview and apply show the same blocked row and apply reports no step of ${host} done`, async () => {
     const w = world([binary]);

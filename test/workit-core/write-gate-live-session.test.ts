@@ -7,12 +7,10 @@ import { hostPid, markerFile, type LiveMarker } from "@/packages/workit-core/src
 import {
   claudeCodeAdapter,
   codexAdapter,
-  cursorAdapter,
   dispatchHook,
 } from "@/packages/workit-core/src/hooks/index";
 import { readLedger } from "@/packages/workit-core/src/ledger";
 import { evaluateShellPermission } from "@/packages/workit-opencode/src/v2/permissions";
-import { enforceToolPolicy } from "@/packages/workit-pi/src/tools";
 import { fixture } from "./hooks/hook-fixtures";
 
 // #274: the live-session guard on every host. Another live agent session
@@ -146,7 +144,7 @@ test("G another live session owns the checkout, W a Claude Code session edits or
   );
 });
 
-test("G another live session owns the checkout, W Codex, Cursor, OpenCode and Pi sessions edit or commit there, T each host's own hook denies it", () => {
+test("G another live session owns the checkout, W Codex and OpenCode sessions edit or commit there, T each host's own hook denies it", () => {
   const root = repo();
   own(root, { host: "claude_code", session: "claude-lead", leads: ["claude-lead"] });
 
@@ -166,15 +164,6 @@ test("G another live session owns the checkout, W Codex, Cursor, OpenCode and Pi
   ).json as ReturnType<typeof claudeShell>;
   expect(codexShell.hookSpecificOutput?.permissionDecision).toBe("deny");
 
-  const cursorWrite = dispatchHook(cursorAdapter, fixture("cursor", "pre-tool-use", root));
-  expect(cursorWrite.exitCode).toBe(2);
-  expect(JSON.stringify(cursorWrite.json)).toContain("workit live-session guard");
-  const cursorShell = dispatchHook(
-    cursorAdapter,
-    fixture("cursor", "before-shell-execution", root, { command: "git merge main" }),
-  );
-  expect(cursorShell.exitCode).toBe(2);
-
   const opencode = (action: string, resource: string) => {
     const event = { sessionID: "ses_1", action, resources: [resource], effect: "allow" } as {
       sessionID: string;
@@ -192,27 +181,6 @@ test("G another live session owns the checkout, W Codex, Cursor, OpenCode and Pi
   });
   expect(opencode("shell", "git rebase main").effect).toBe("deny");
   expect(opencode("shell", "git status").effect).toBe("allow");
-
-  const ctx = {
-    cwd: root,
-    isProjectTrusted: () => true,
-    sessionManager: { getSessionId: () => "pi-1" },
-  };
-  expect(
-    enforceToolPolicy(
-      { toolName: "write", input: { path: "src/a.ts", content: "x" } } as never,
-      ctx as never,
-    ),
-  ).toEqual({ block: true, reason: expect.stringContaining("workit live-session guard") });
-  expect(
-    enforceToolPolicy(
-      { toolName: "bash", input: { command: "git commit -m x" } } as never,
-      ctx as never,
-    ),
-  ).toEqual({ block: true, reason: expect.stringContaining("workit live-session guard") });
-  expect(
-    enforceToolPolicy({ toolName: "bash", input: { command: "git log" } } as never, ctx as never),
-  ).toBeUndefined();
 });
 
 test("G a session owns the checkout, W it, its subagents or a fanout worker of its lead write, T never denied", () => {
@@ -220,22 +188,23 @@ test("G a session owns the checkout, W it, its subagents or a fanout worker of i
   own(root, { host: "claude_code", session: "lead-7", leads: ["lead-7"] });
   for (const session of ["lead-7", "lead-7:agent-3", "lead-7-w-api"])
     expect(decisionOf(claudeShell(root, "git commit -m x", session)), session).not.toBe("deny");
-  // A subagent whose tool events carry another id (Cursor, Codex, OpenCode
+  // A subagent whose tool events carry another id (Codex, OpenCode
   // children) runs in its lead's host process: same pid, same owner.
   own(root, {
-    host: "cursor",
+    host: "codex_cli",
     session: "conv-lead",
     leads: ["conv-lead"],
     pid: hostPid("hook-process"),
   });
   const sub = dispatchHook(
-    cursorAdapter,
-    fixture("cursor", "before-shell-execution", root, {
-      conversation_id: "conv-sub",
-      command: "git commit -m x",
+    codexAdapter,
+    fixture("codex", "pre-tool-use-bash", root, {
+      session_id: "conv-sub",
+      tool_input: { command: "git commit -m x" },
     }),
-  );
-  expect(sub.exitCode).toBe(0);
+    {},
+  ).json as ReturnType<typeof claudeShell>;
+  expect(sub.hookSpecificOutput?.permissionDecision).not.toBe("deny");
 });
 
 test("G the owner's process is gone or its heartbeat expired, W another session writes, T allowed and it becomes the owner", () => {

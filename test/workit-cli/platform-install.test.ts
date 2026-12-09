@@ -2,7 +2,6 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
-  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -112,255 +111,32 @@ test("selected OpenCode applies, registers package-native assets, doctor verifie
   }
 });
 
-test("selected OpenCode + Cursor configure idempotently; second apply changes nothing (WZ-14)", () => {
+test("selected OpenCode configures idempotently; second apply changes nothing (WZ-14)", () => {
   const home = tempDir("workit-install-home-");
   const dir = tempDir("workit-install-cfg-");
   try {
-    const first = apply(dir, home, { platforms: ["opencode", "cursor"] });
+    const first = apply(dir, home, { platforms: ["opencode"] });
     expect(first.ok, JSON.stringify(first.entries)).toBe(true);
     expect(first.exitCode).toBe(0);
 
     const files = [
       path.join(dir, "config.json"),
       path.join(home, ".config", "opencode", "opencode.json"),
-      path.join(home, ".cursor", "settings.json"),
-      path.join(home, ".cursor", "mcp.json"),
     ];
     const before: Record<string, string> = Object.fromEntries(
       files.map((f) => [f, readFileSync(f, "utf8")]),
     );
 
-    const second = apply(dir, home, { platforms: ["opencode", "cursor"] });
+    const second = apply(dir, home, { platforms: ["opencode"] });
     expect(second.ok, JSON.stringify(second.entries)).toBe(true);
     expect(second.entries.some((e) => e.status === "Failed")).toBe(false);
     for (const file of files) {
       expect(statusOf(second, file)).toBe("Skipped");
       expect(readFileSync(file, "utf8")).toBe(before[file]); // byte-for-byte
     }
-    // the plugin package is re-synced from the same source → Skipped too
-    const pluginDir = path.join(home, ".cursor", "plugins", "local", "workit");
-    expect(statusOf(second, pluginDir)).toBe("Skipped");
   } finally {
     clean(home);
     clean(dir);
-  }
-});
-
-test("reapplying the same Cursor source removes stale package files and preserves compiled rules", () => {
-  const home = tempDir("workit-install-refresh-home-");
-  const dir = tempDir("workit-install-refresh-cfg-");
-  const dev = tempDir("workit-install-refresh-dev-");
-  const source = path.join(dev, "packages", "workit-cursor");
-  const pluginDir = path.join(home, ".cursor", "plugins", "local", "workit");
-  const staleVendor = path.join("vendor", "legacy", "start-server.sh");
-  const compiledRule = path.join("rules", "user-managed.mdc");
-  try {
-    mkdirSync(path.dirname(source), { recursive: true });
-    cpSync(path.join(repoRoot, "packages", "workit-cursor"), source, {
-      recursive: true,
-      filter: (src) => !src.split(path.sep).includes("node_modules"),
-    });
-    mkdirSync(path.dirname(path.join(source, staleVendor)), { recursive: true });
-    writeFileSync(path.join(source, staleVendor), "#!/usr/bin/env bash\n", { mode: 0o755 });
-    const applyCursor = () => {
-      const preview = buildSetupPreview(values({ platforms: ["cursor"] }), {
-        dir,
-        cwd: dir,
-        env: {},
-        home,
-      });
-      return applySetupPreview(preview, opts(home, dir, { dev }));
-    };
-
-    const first = applyCursor();
-    expect(first.ok, JSON.stringify(first.entries)).toBe(true);
-    writeFileSync(path.join(pluginDir, compiledRule), "---\nalwaysApply: true\n---\n# User rule\n");
-    rmSync(path.join(source, staleVendor));
-
-    const refreshed = applyCursor();
-    expect(statusOf(refreshed, pluginDir)).toBe("Configured");
-    expect(existsSync(path.join(pluginDir, staleVendor))).toBe(false);
-    expect(readFileSync(path.join(pluginDir, compiledRule), "utf8")).toContain("# User rule");
-
-    expect(statusOf(applyCursor(), pluginDir)).toBe("Skipped");
-  } finally {
-    clean(home);
-    clean(dir);
-    clean(dev);
-  }
-});
-
-test("Cursor refresh staging failure keeps the prior live install and returns Failed", () => {
-  if (
-    process.platform === "win32" ||
-    (typeof process.getuid === "function" && process.getuid() === 0)
-  ) {
-    return;
-  }
-  const home = tempDir("workit-install-atomic-home-");
-  const dir = tempDir("workit-install-atomic-cfg-");
-  const dev = tempDir("workit-install-atomic-dev-");
-  const source = path.join(dev, "packages", "workit-cursor");
-  const pluginDir = path.join(home, ".cursor", "plugins", "local", "workit");
-  const skill = path.join("skills", "workit-shape", "SKILL.md");
-  const sourceSkill = path.join(source, skill);
-  try {
-    mkdirSync(path.dirname(source), { recursive: true });
-    cpSync(path.join(repoRoot, "packages", "workit-cursor"), source, {
-      recursive: true,
-      filter: (src) => !src.split(path.sep).includes("node_modules"),
-    });
-    const applyCursor = () => {
-      const preview = buildSetupPreview(values({ platforms: ["cursor"] }), {
-        dir,
-        cwd: dir,
-        env: {},
-        home,
-      });
-      return applySetupPreview(preview, opts(home, dir, { dev }));
-    };
-    const first = applyCursor();
-    expect(first.ok, JSON.stringify(first.entries)).toBe(true);
-    const installedBefore = readFileSync(path.join(pluginDir, skill), "utf8");
-    writeFileSync(sourceSkill, "# changed but unreadable\n");
-    chmodSync(sourceSkill, 0o000);
-
-    const failed = applyCursor();
-    expect(failed.ok).toBe(false);
-    expect(statusOf(failed, pluginDir)).toBe("Failed");
-    expect(readFileSync(path.join(pluginDir, skill), "utf8")).toBe(installedBefore);
-    const parent = path.dirname(pluginDir);
-    expect(readdirSync(parent).filter((name) => name.includes(".workit.swap-"))).toEqual([]);
-  } finally {
-    try {
-      chmodSync(sourceSkill, 0o644);
-    } catch {
-      /* source may not exist */
-    }
-    clean(home);
-    clean(dir);
-    clean(dev);
-  }
-});
-
-// The old product name, spelled in parts so the no-legacy-name guard stays clean.
-const OLD_NAME = ["workflow", "toolkit"].join("-");
-
-test("registers workit and leaves an old-name Cursor install and unrelated bytes untouched", () => {
-  const home = tempDir("workit-oldname-home-");
-  const dir = tempDir("workit-oldname-cfg-");
-  const dev = tempDir("workit-oldname-dev-");
-  const source = path.join(dev, "packages", "workit-cursor");
-  const oldDir = path.join(home, ".cursor", "plugins", "local", OLD_NAME);
-  const newDir = path.join(home, ".cursor", "plugins", "local", "workit");
-  try {
-    mkdirSync(path.dirname(source), { recursive: true });
-    cpSync(path.join(repoRoot, "packages", "workit-cursor"), source, {
-      recursive: true,
-      filter: (src) => !src.split(path.sep).includes("node_modules"),
-    });
-    mkdirSync(path.join(oldDir, "rules"), { recursive: true });
-    writeFileSync(path.join(oldDir, "rules", "user-managed.mdc"), "# User rule\n");
-    mkdirSync(path.join(home, ".cursor", "rules"), { recursive: true });
-    writeFileSync(path.join(home, ".cursor", "rules", "custom.mdc"), "# unrelated custom rule\n");
-    writeFileSync(
-      path.join(home, ".cursor", "settings.json"),
-      JSON.stringify({
-        enabled_plugins: { [OLD_NAME]: true, "other-plugin": true },
-        plugin_dirs: [oldDir],
-        "chat.temperature": 0.7,
-        telemetry: { machineId: "abc-123" },
-      }),
-    );
-    writeFileSync(
-      path.join(home, ".cursor", "mcp.json"),
-      JSON.stringify({
-        mcpServers: { "other-server": { command: "python", args: ["-m", "http.server"] } },
-      }),
-    );
-
-    const preview = buildSetupPreview(values({ platforms: ["cursor"] }), {
-      dir,
-      cwd: dir,
-      env: {},
-      home,
-    });
-    const result = applySetupPreview(preview, opts(home, dir, { dev }));
-    expect(result.ok, JSON.stringify(result.entries)).toBe(true);
-
-    const settings = JSON.parse(readFileSync(path.join(home, ".cursor", "settings.json"), "utf8"));
-    expect(settings.enabled_plugins).toEqual({
-      [OLD_NAME]: true,
-      "other-plugin": true,
-      workit: true,
-    });
-    expect(settings.plugin_dirs).toEqual([oldDir, newDir]);
-    expect(settings["chat.temperature"]).toBe(0.7);
-    expect(settings.telemetry).toEqual({ machineId: "abc-123" });
-    // No migration reads or removes the old-name directory.
-    expect(readFileSync(path.join(oldDir, "rules", "user-managed.mdc"), "utf8")).toBe(
-      "# User rule\n",
-    );
-    expect(existsSync(path.join(newDir, "rules", "user-managed.mdc"))).toBe(false);
-    expect(readFileSync(path.join(home, ".cursor", "rules", "custom.mdc"), "utf8")).toBe(
-      "# unrelated custom rule\n",
-    );
-    const mcp = JSON.parse(readFileSync(path.join(home, ".cursor", "mcp.json"), "utf8"));
-    expect(Object.keys(mcp.mcpServers).toSorted()).toEqual(["other-server", "workit"]);
-  } finally {
-    clean(home);
-    clean(dir);
-    clean(dev);
-  }
-});
-
-test("the Cursor registration survives a failed replacement (CA-09 ordered registration)", () => {
-  if (
-    process.platform === "win32" ||
-    (typeof process.getuid === "function" && process.getuid() === 0)
-  ) {
-    return;
-  }
-  const home = tempDir("workit-replace-fail-home-");
-  const dir = tempDir("workit-replace-fail-cfg-");
-  const dev = tempDir("workit-replace-fail-dev-");
-  const source = path.join(dev, "packages", "workit-cursor");
-  const otherDir = path.join(home, ".cursor", "plugins", "local", "other");
-  const skill = path.join(source, "skills", "workit-shape", "SKILL.md");
-  try {
-    mkdirSync(path.dirname(source), { recursive: true });
-    cpSync(path.join(repoRoot, "packages", "workit-cursor"), source, {
-      recursive: true,
-      filter: (src) => !src.split(path.sep).includes("node_modules"),
-    });
-    mkdirSync(path.join(home, ".cursor"), { recursive: true });
-    const before = JSON.stringify({
-      enabled_plugins: { "other-plugin": true },
-      plugin_dirs: [otherDir],
-    });
-    writeFileSync(path.join(home, ".cursor", "settings.json"), before);
-    // Force the staged copy to fail (unreadable source) BEFORE the final rename.
-    writeFileSync(skill, "# changed but unreadable\n");
-    chmodSync(skill, 0o000);
-
-    const preview = buildSetupPreview(values({ platforms: ["cursor"] }), {
-      dir,
-      cwd: dir,
-      env: {},
-      home,
-    });
-    const result = applySetupPreview(preview, opts(home, dir, { dev }));
-    expect(result.ok).toBe(false);
-    expect(readFileSync(path.join(home, ".cursor", "settings.json"), "utf8")).toBe(before);
-  } finally {
-    try {
-      chmodSync(skill, 0o644);
-    } catch {
-      /* source may not exist */
-    }
-    clean(home);
-    clean(dir);
-    clean(dev);
   }
 });
 
@@ -436,55 +212,6 @@ test("file-vs-ignore: existing files merged/skipped, new files created (WZ-05/CA
   }
 });
 
-test("partial platform failure propagates nonzero + Failed entry; healthy platform applied (WZ-15)", () => {
-  const home = tempDir("workit-install-home-");
-  const dir = tempDir("workit-install-cfg-");
-  const dev = tempDir("workit-install-dev-");
-  try {
-    // fake dev checkout: opencode present, cursor absent
-    mkdirSync(path.join(dev, "packages"), { recursive: true });
-    // A source checkout's OpenCode skills are the canonical core ones.
-    cpSync(
-      path.join(repoRoot, "packages/workit-core/skills"),
-      path.join(dev, "packages/workit-core/skills"),
-      { recursive: true },
-    );
-    cpSync(
-      path.join(repoRoot, "packages/workit-opencode"),
-      path.join(dev, "packages/workit-opencode"),
-      {
-        recursive: true,
-        filter: (src) => !src.includes("node_modules"),
-      },
-    );
-
-    const result = applySetupPreview(
-      buildSetupPreview(values({ platforms: ["opencode", "cursor"] }), {
-        dir,
-        cwd: dir,
-        env: {},
-        home,
-      }),
-      opts(home, dir, { dev }),
-    );
-    expect(result.ok).toBe(false);
-    expect(result.exitCode).toBe(1);
-    const cursorFailed = result.entries.filter(
-      (e) => e.platform === "cursor" && e.status === "Failed",
-    );
-    expect(cursorFailed.length).toBeGreaterThan(0);
-    // the healthy platform is still installed and verified
-    expect(result.entries.some((e) => e.platform === "opencode" && e.status === "Installed")).toBe(
-      true,
-    );
-    expect(existsSync(path.join(home, ".config", "opencode", "opencode.json"))).toBe(true);
-  } finally {
-    clean(home);
-    clean(dir);
-    clean(dev);
-  }
-});
-
 test("packaged hygiene assets are applied without overwriting existing files (CA-08)", () => {
   const home = tempDir("workit-install-home-");
   const dir = tempDir("workit-install-cfg-");
@@ -520,27 +247,14 @@ test("corrupted platform config is preserved, not overwritten (CA-14)", () => {
   const dir = tempDir("workit-install-cfg-");
   try {
     const opencodeCfg = path.join(home, ".config", "opencode", "opencode.json");
-    const cursorSettings = path.join(home, ".cursor", "settings.json");
-    const cursorMcp = path.join(home, ".cursor", "mcp.json");
     mkdirSync(path.dirname(opencodeCfg), { recursive: true });
-    mkdirSync(path.dirname(cursorSettings), { recursive: true });
     writeFileSync(opencodeCfg, "{ not valid json");
-    writeFileSync(cursorSettings, "{ nope");
-    writeFileSync(cursorMcp, "definitely-not-json");
 
-    const result = apply(dir, home, { platforms: ["opencode", "cursor"] });
+    const result = apply(dir, home, { platforms: ["opencode"] });
     expect(result.ok).toBe(false);
     expect(result.exitCode).toBe(1);
-    for (const file of [opencodeCfg, cursorSettings, cursorMcp]) {
-      expect(statusOf(result, file)).toBe("Failed");
-      expect(readFileSync(file, "utf8")).toBe(
-        file === opencodeCfg
-          ? "{ not valid json"
-          : file === cursorSettings
-            ? "{ nope"
-            : "definitely-not-json",
-      );
-    }
+    expect(statusOf(result, opencodeCfg)).toBe("Failed");
+    expect(readFileSync(opencodeCfg, "utf8")).toBe("{ not valid json");
   } finally {
     clean(home);
     clean(dir);
@@ -638,7 +352,7 @@ test("preview/apply parity: every Apply write was previewed, exactly (AR-09/CA-3
   try {
     const preview = buildSetupPreview(
       values({
-        platforms: ["opencode", "cursor"],
+        platforms: ["opencode"],
         baseUrl: "https://yt.example.com",
         vcsProvider: "gitlab",
         workspaces: [wsEntry("work", "/work/**")],
@@ -656,7 +370,6 @@ test("preview/apply parity: every Apply write was previewed, exactly (AR-09/CA-3
       "update-workspaces",
       "append-gitignore",
       "register-platform",
-      "install-adapter",
     ]) {
       expect(types.has(t as never), `preview must plan a ${t} write`).toBe(true);
     }
@@ -675,29 +388,12 @@ test("preview/apply parity: every Apply write was previewed, exactly (AR-09/CA-3
       expect(existsSync(p), `Apply deleted ${p}`).toBe(true);
     }
 
-    // every changed path was previewed: exact match, or inside the previewed
-    // adapter copy directory for the cursor plugin package
+    // every changed path was previewed, and every previewed mutation changed
+    // its path: exact equality in both directions
     const previewedPaths = new Set(preview.mutations.map((m) => m.path));
-    const isCovered = (p: string): boolean =>
-      previewedPaths.has(p) ||
-      preview.mutations.some(
-        (m) => m.type === "install-adapter" && p.startsWith(`${m.path}${path.sep}`),
-      );
-    const uncovered = changed.map(([p]) => p).filter((p) => !isCovered(p));
-    expect(uncovered).toEqual([]);
-
-    // exact equality in both directions: each previewed mutation maps to a
-    // changed path (collapsing the adapter copy dir onto its files), and every
-    // changed path maps back to a previewed mutation
-    const collapsed = new Set(
-      changed.map(([p]) => {
-        const inst = preview.mutations.find(
-          (m) => m.type === "install-adapter" && p.startsWith(`${m.path}${path.sep}`),
-        );
-        return inst ? inst.path : p;
-      }),
-    );
-    expect(collapsed).toEqual(previewedPaths);
+    const changedPaths = new Set(changed.map(([p]) => p));
+    expect([...changedPaths].filter((p) => !previewedPaths.has(p))).toEqual([]);
+    expect(changedPaths).toEqual(previewedPaths);
   } finally {
     clean(home);
     clean(dir);
@@ -780,17 +476,15 @@ test("apply fails fast when apply options differ from preview options (AR-13)", 
   const homeB = tempDir("workit-contract-b-");
   const dir = tempDir("workit-contract-cfg-");
   try {
-    const preview = buildSetupPreview(values({ platforms: ["opencode", "cursor"] }), {
+    const preview = buildSetupPreview(values({ platforms: ["opencode"] }), {
       dir,
       cwd: dir,
       env: {},
       home: homeA,
     });
     expect(preview.ok, JSON.stringify(preview.blocked)).toBe(true);
-    const platformMutations = preview.mutations.filter(
-      (m) => m.type === "register-platform" || m.type === "install-adapter",
-    );
-    expect(platformMutations.length).toBe(4);
+    const platformMutations = preview.mutations.filter((m) => m.type === "register-platform");
+    expect(platformMutations.length).toBe(1);
     for (const m of platformMutations) {
       expect(m.path.startsWith(homeA)).toBe(true);
     }
@@ -807,9 +501,6 @@ test("apply fails fast when apply options differ from preview options (AR-13)", 
     }
     for (const root of [homeA, homeB]) {
       expect(existsSync(path.join(root, ".config", "opencode", "opencode.json"))).toBe(false);
-      expect(existsSync(path.join(root, ".cursor", "settings.json"))).toBe(false);
-      expect(existsSync(path.join(root, ".cursor", "mcp.json"))).toBe(false);
-      expect(existsSync(path.join(root, ".cursor", "plugins", "local", "workit"))).toBe(false);
     }
   } finally {
     clean(homeA);

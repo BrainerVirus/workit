@@ -10,10 +10,8 @@ import { npxWorkit } from "@/packages/workit-core/src/hooks/cwd-normalize";
 import {
   CLAUDE_CODE_DESCRIPTOR,
   CODEX_DESCRIPTOR,
-  CURSOR_DESCRIPTOR,
   handleHook,
   OPENCODE_DESCRIPTOR,
-  PI_DESCRIPTOR,
   type HookInput,
 } from "@/packages/workit-core/src/hooks/index";
 import type { HostDescriptor } from "@/packages/workit-core/src/hooks/descriptor";
@@ -90,12 +88,8 @@ const NPX = "npx -y @workit-dev/cli git commit -m x -- a.ts";
 const REWRITERS: Array<[HostDescriptor, HookInput["host"]]> = [
   [CLAUDE_CODE_DESCRIPTOR, "claude_code"],
   [OPENCODE_DESCRIPTOR, "opencode"],
-  [PI_DESCRIPTOR, "pi"],
 ];
-const DENIERS: Array<[HostDescriptor, HookInput["host"]]> = [
-  [CODEX_DESCRIPTOR, "codex_cli"],
-  [CURSOR_DESCRIPTOR, "cursor"],
-];
+const DENIERS: Array<[HostDescriptor, HookInput["host"]]> = [[CODEX_DESCRIPTOR, "codex_cli"]];
 
 test.each(REWRITERS)("%#: a rewriting host runs the workit call", (descriptor, host) => {
   const decision = shellPre(descriptor, host, NPX);
@@ -137,7 +131,7 @@ const GATED = [
   "workit approve ap_abcdefgh",
 ];
 const HOSTS = [...REWRITERS, ...DENIERS];
-const APPROVE_STEP = new Set(["claude_code", "pi"]);
+const APPROVE_STEP = new Set(["claude_code"]);
 
 test.each(GATED.flatMap((plain) => HOSTS.map(([d, host]) => [plain, host, d] as const)))(
   "`%s` on %s: the npx spelling gets the plain call's decision",

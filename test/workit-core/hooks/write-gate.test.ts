@@ -11,13 +11,11 @@ import { TaskStore, WorkitCore } from "@/packages/workit-core/src/core";
 import {
   claudeCodeAdapter,
   codexAdapter,
-  cursorAdapter,
   dispatchHook,
   shellWrites,
 } from "@/packages/workit-core/src/hooks/index";
 import { recordDecision } from "@/packages/workit-core/src/ledger";
 import { evaluateShellPermission } from "@/packages/workit-opencode/src/v2/permissions";
-import { enforceToolPolicy } from "@/packages/workit-pi/src/tools";
 import { fixture, tempRoot } from "./hook-fixtures";
 
 const roots: string[] = [];
@@ -116,30 +114,20 @@ test("G a needed plan, W OpenCode edits code, T denied with the plan unblock unt
   expect(opencode(root, "edit", ["src/a.ts"]).effect).toBe("allow");
 });
 
-test("G a high-risk judgment, T Cursor and Pi deny code writes before a plan; trivial work is never gated", () => {
+test("G a high-risk judgment, T Claude Code denies code writes before a plan; trivial work is never gated", () => {
   const { root } = judged({ riskTier: "high" });
-  const cursor = dispatchHook(cursorAdapter, fixture("cursor", "pre-tool-use", root));
-  expect(cursor.exitCode).toBe(2);
-  expect(cursor.json).toMatchObject({ permission: "deny" });
-  const ctx = { cwd: root, isProjectTrusted: () => true } as never;
-  expect(
-    enforceToolPolicy({ toolName: "edit", input: { path: "src/a.ts" } } as never, ctx),
-  ).toMatchObject({ block: true, reason: expect.stringContaining("plan") });
-  expect(
-    enforceToolPolicy({ toolName: "write", input: { path: "docs/plan.md" } } as never, ctx),
-  ).toBeUndefined();
+  const denied = claude(root, "Write", { file_path: "src/a.ts", content: "x" });
+  expect(denied.hookSpecificOutput?.permissionDecision).toBe("deny");
+  expect(denied.hookSpecificOutput?.permissionDecisionReason).toContain("plan");
+  expect(claude(root, "Write", { file_path: "docs/plan.md" }).hookSpecificOutput).toBeUndefined();
   const trivial = judged({ riskTier: "trivial", behaviorChange: true });
   expect(
     claude(trivial.root, "Write", { file_path: "src/a.ts" }).hookSpecificOutput,
   ).toBeUndefined();
 });
 
-test("G an open product choice, W a Pi or OpenCode write names no file, T it is gated as an unknown target", () => {
+test("G an open product choice, W an OpenCode write names no file, T it is gated as an unknown target", () => {
   const { root } = judged({ productChoiceOpen: "yes" });
-  const ctx = { cwd: root, isProjectTrusted: () => true } as never;
-  expect(enforceToolPolicy({ toolName: "write", input: {} } as never, ctx)).toMatchObject({
-    block: true,
-  });
   expect(opencode(root, "edit", []).effect).toBe("deny");
   expect(opencode(root, "edit", ["docs/notes.md"]).effect).toBe("allow");
 });

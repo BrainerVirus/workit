@@ -9,7 +9,6 @@ import path from "node:path";
 import {
   CLAUDE_CODE_DESCRIPTOR,
   CODEX_DESCRIPTOR,
-  CURSOR_DESCRIPTOR,
   handleHook,
   OPENCODE_DESCRIPTOR,
   type HookInput,
@@ -202,21 +201,17 @@ test("PowerShell names a host's own session variable without a workit call: it r
   ).toBe(false);
 });
 
-test("Codex is judged like Claude Code; Cursor and OpenCode stamp no agent, so their hooks leave identity variables alone (Cursor's context names the id to prefix)", () => {
+test("Codex is judged like Claude Code; OpenCode stamps no agent, so its hook leaves identity variables alone", () => {
   expect(
     identityDenied(
       shellPre("env -u WORKIT_HOST workit check test", "a1", CODEX_DESCRIPTOR, "codex_cli"),
     ),
   ).toBe(true);
-  for (const [descriptor, host] of [
-    [CURSOR_DESCRIPTOR, "cursor"],
-    [OPENCODE_DESCRIPTOR, "opencode"],
-  ] as const)
-    expect(
-      identityDenied(
-        shellPre("WORKIT_SESSION_ID=s-lead workit check test", null, descriptor, host),
-      ),
-    ).toBe(false);
+  expect(
+    identityDenied(
+      shellPre("WORKIT_SESSION_ID=s-lead workit check test", null, OPENCODE_DESCRIPTOR, "opencode"),
+    ),
+  ).toBe(false);
 });
 
 test("Given Claude Code's launcher, When the lead's command changes an identity variable, Then it leaves the fast path for the guard; a plain workit call stays fast", () => {
@@ -281,7 +276,6 @@ const STATE_SPELLINGS = (name: string): string[] => [
 const HOSTS = [
   [CLAUDE_CODE_DESCRIPTOR, "claude_code"],
   [CODEX_DESCRIPTOR, "codex_cli"],
-  [CURSOR_DESCRIPTOR, "cursor"],
   [OPENCODE_DESCRIPTOR, "opencode"],
 ] as const;
 
@@ -332,17 +326,6 @@ test("PowerShell that sets a state variable without running workit runs", () => 
       shellPre("$env:HOME = 'C:\\x'; Get-ChildItem", "v1", undefined, undefined, "powershell"),
     ),
   ).toBe(false);
-});
-
-test("Cursor's own prefixed session still runs; the same call with a state dir is denied", () => {
-  const cursor = (command: string) =>
-    identityDenied(shellPre(command, null, CURSOR_DESCRIPTOR, "cursor"));
-  expect(cursor("WORKIT_SESSION_ID=s-lead workit ledger verdict verified --how x")).toBe(false);
-  expect(
-    cursor(
-      "WORKIT_SESSION_ID=s-lead WORKIT_STATE_DIR=/tmp/alt workit ledger verdict verified --how x",
-    ),
-  ).toBe(true);
 });
 
 test("Given Claude Code's launcher, When a workit call names a state variable, Then it leaves the fast path for the guard", () => {

@@ -1,6 +1,5 @@
 // `workit upgrade` repairs a registered-but-missing plugin on every host
-// (#423): Claude Code, OpenCode and Pi through the host-only planner, next to
-// the Cursor and Codex repairs upgrade-hosts.test.ts covers. Temp HOME, fake
+// (#423): Claude Code, OpenCode and Codex through the host-only planner. Temp HOME, fake
 // host commands, no real host or ~/.config.
 import { afterEach, expect, test } from "bun:test";
 import {
@@ -36,12 +35,10 @@ const world = () => {
   const home = mkdtempSync(path.join(os.tmpdir(), "wk-upgrade-repair-"));
   homes.push(home);
   const bin = path.join(home, "bin");
-  for (const tool of ["node", "npm", "claude", "codex", "pi"]) {
+  for (const tool of ["node", "npm", "claude", "codex"]) {
     write(path.join(bin, tool), "#!/bin/sh\nexit 0\n");
     chmodSync(path.join(bin, tool), 0o755);
   }
-  // Cursor's download runs npm through node: the npm CLI script the planner resolves.
-  write(path.join(bin, "node_modules/npm/bin/npm-cli.js"), "");
   // Setup's post-apply doctor needs a real git.
   const git = Bun.which("git");
   if (git) symlinkSync(git, path.join(bin, "git"));
@@ -58,10 +55,6 @@ const world = () => {
     CANONICAL,
   );
   write(path.join(home, ".codex/config.toml"), '[plugins."workit@workit"]\nenabled = true\n');
-  write(path.join(home, ".pi/agent/settings.json"), { packages: ["npm:@workit-dev/pi"] });
-  const piRoot = path.join(home, ".pi/agent/npm/node_modules/@workit-dev/pi");
-  write(path.join(piRoot, "package.json"), { name: "@workit-dev/pi", version: "1.0.0" });
-  write(path.join(piRoot, "dist/workit.js"), "");
   write(path.join(home, ".config/opencode/opencode.json"), {
     plugins: ["@workit-dev/opencode"],
     theme: "keep",
@@ -82,10 +75,6 @@ const world = () => {
     const name = path.basename(command);
     calls.push([name, ...args].join(" "));
     if (name === "npm" && args[0] === "view") return { status: 0, stdout: "2.0.0\n" };
-    if (name === "pi" && args[0] === "list") {
-      const listed = readdirSync(path.dirname(piRoot)).includes("pi");
-      return { status: 0, stdout: `npm:@workit-dev/pi\n${listed ? `  ${piRoot}\n` : ""}` };
-    }
     if (name === "codex") {
       const answer = codexInventoryAnswer(args, state.codex);
       if (answer) return answer;
@@ -98,7 +87,6 @@ const world = () => {
     calls,
     effects,
     state,
-    piRoot,
     deps: {
       home,
       run,
@@ -132,7 +120,7 @@ const snapshot = (home: string, skip: string[]): Map<string, string> => {
 
 test("Given every host healthy, When upgrade previews each host, Then no repair is planned", () => {
   const w = world();
-  for (const host of ["claude-code", "opencode", "pi", "codex", "cursor"] as const)
+  for (const host of ["claude-code", "opencode", "codex"] as const)
     expect(
       previewUpgrade([host], w.deps).entries.filter((entry) => entry.repair),
       host,
@@ -170,25 +158,6 @@ test("Given Claude Code registers workit@workit with its install dir gone, When 
   expect(previewUpgrade(["claude-code"], w.deps).entries.filter((entry) => entry.repair)).toEqual(
     [],
   );
-});
-
-test("Given Pi lists Workit but its package is gone, When upgrade --hosts=pi previews and applies, Then pi install restores it and nothing outside Pi's package dir changes", async () => {
-  const w = world();
-  rmSync(w.piRoot, { recursive: true });
-  w.effects.pi = (args) => {
-    if (args[0] !== "install") return;
-    write(path.join(w.piRoot, "package.json"), { name: "@workit-dev/pi", version: "2.0.0" });
-    write(path.join(w.piRoot, "dist/workit.js"), "");
-  };
-  const plan = previewUpgrade(["pi"], w.deps);
-  expect(plan.entries).toEqual([expect.objectContaining({ host: "pi", repair: true })]);
-  expect(plan.entries[0].commands.at(-1)?.args).toEqual(["install", "npm:@workit-dev/pi"]);
-  const skip = [path.join(w.home, ".pi/agent/npm"), path.join(w.home, ".local/state")];
-  const before = snapshot(w.home, skip);
-  const result = await applyUpgrade(plan, w.deps);
-  expect(result.hosts).toEqual([expect.objectContaining({ host: "pi", status: "updated" })]);
-  expect(w.calls).toContain("pi install npm:@workit-dev/pi");
-  expect(snapshot(w.home, skip)).toEqual(before);
 });
 
 test("Given OpenCode registers Workit under the deprecated plugin key, When upgrade --hosts=opencode previews and applies, Then the registration moves and only opencode.json changes", async () => {
@@ -232,32 +201,6 @@ test("Given Codex enables workit@workit with its cache gone, When upgrade --host
   expect(snapshot(w.home, skip)).toEqual(before);
 });
 
-test("Given Cursor registered with an empty plugin dir, When upgrade --hosts=cursor repairs it, Then nothing outside ~/.cursor changes", async () => {
-  const w = world();
-  const cursor = path.join(w.home, ".cursor");
-  mkdirSync(path.join(cursor, "plugins/local/workit"), { recursive: true });
-  write(path.join(cursor, "settings.json"), {
-    plugin_dirs: [path.join(cursor, "plugins/local/workit")],
-  });
-  w.effects.node = (args) => {
-    const prefix = args.indexOf("--prefix");
-    if (prefix < 0) return;
-    const root = path.join(args[prefix + 1], "node_modules/@workit-dev/cursor");
-    write(path.join(root, "package.json"), { name: "@workit-dev/cursor", version: "2.0.0" });
-  };
-  const plan = previewUpgrade(["cursor"], w.deps);
-  expect(plan.entries).toEqual([expect.objectContaining({ host: "cursor", repair: true })]);
-  const skip = [cursor, path.join(w.home, ".local/state")];
-  const before = snapshot(w.home, skip);
-  await applyUpgrade(plan, w.deps);
-  // The plugin files came back (setup's doctor rejects this synthetic package; upgrade-hosts covers that row).
-  expect(
-    JSON.parse(readFileSync(path.join(cursor, "plugins/local/workit/package.json"), "utf8"))
-      .version,
-  ).toBe("2.0.0");
-  expect(snapshot(w.home, skip)).toEqual(before);
-});
-
 test("Given Claude Code's plugin registry is not valid JSON, When upgrade previews Claude Code, Then it reports the file instead of reading as healthy", () => {
   const w = world();
   const registry = path.join(w.home, ".claude/plugins/installed_plugins.json");
@@ -269,36 +212,6 @@ test("Given Claude Code's plugin registry is not valid JSON, When upgrade previe
       host: "claude-code",
       reason: `cannot read ${registry}: not valid JSON: not repaired`,
     }),
-  ]);
-});
-
-test("Given Pi installs Workit into a root only `pi list` names, When upgrade repairs Pi, Then the repair is proved at that root and the next preview reads it current", async () => {
-  const w = world();
-  rmSync(w.piRoot, { recursive: true });
-  const listed = path.join(w.home, "pi-resolved/node_modules/@workit-dev/pi");
-  const run = (command: string, args: string[]) => {
-    if (path.basename(command) === "pi" && args[0] === "list") {
-      w.calls.push(["pi", ...args].join(" "));
-      const there = readdirSync(path.dirname(path.dirname(listed))).length > 0;
-      return { status: 0, stdout: `npm:@workit-dev/pi\n${there ? `  ${listed}\n` : ""}` };
-    }
-    return w.deps.run(command, args);
-  };
-  mkdirSync(path.dirname(path.dirname(listed)), { recursive: true });
-  w.effects.pi = (args) => {
-    if (args[0] !== "install") return;
-    write(path.join(listed, "package.json"), { name: "@workit-dev/pi", version: "2.0.0" });
-    write(path.join(listed, "dist/workit.js"), "");
-  };
-  const deps = { ...w.deps, run };
-  const plan = previewUpgrade(["pi"], deps);
-  expect(plan.entries).toEqual([expect.objectContaining({ host: "pi", repair: true })]);
-  const result = await applyUpgrade(plan, deps);
-  expect(result.hosts).toEqual([expect.objectContaining({ host: "pi", status: "updated" })]);
-  const next = previewUpgrade(["pi"], deps);
-  expect(next.entries).toEqual([]);
-  expect(next.skipped).toEqual([
-    expect.objectContaining({ host: "pi", reason: "already current (2.0.0)" }),
   ]);
 });
 

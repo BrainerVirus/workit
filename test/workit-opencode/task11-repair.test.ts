@@ -8,13 +8,13 @@ import { binDirWithRuntimes } from "@/test/shared/helpers/doctor-fixture";
 test("doctor checks the OpenCode SDK pin in devDependencies", () => {
   const root = mkdtempSync(join(tmpdir(), "workit-task11-doctor-"));
   try {
-    for (const name of ["workit-core", "workit-opencode", "workit-cursor", "workit-cli"])
+    for (const name of ["workit-core", "workit-opencode", "workit-cli"])
       mkdirSync(join(root, "packages", name), { recursive: true });
     writeFileSync(
       join(root, "packages", "workit-core", "package.json"),
       JSON.stringify({ name: "core" }),
     );
-    for (const name of ["workit-cursor", "workit-cli"])
+    for (const name of ["workit-cli"])
       writeFileSync(
         join(root, "packages", name, "package.json"),
         JSON.stringify({ dependencies: { "@workit-dev/core": "workspace:*" } }),

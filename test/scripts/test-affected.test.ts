@@ -28,7 +28,7 @@ const TESTS = [
   },
   { file: "test/workit-core/ledger.test.ts", specifiers: ["@/packages/workit-core/src/ledger"] },
   { file: "test/workit-core/doctor.test.ts", specifiers: ["@/packages/workit-core/src/doctor"] },
-  { file: "test/workit-pi/unrelated.test.ts", specifiers: [] },
+  { file: "test/workit-mcp/unrelated.test.ts", specifiers: [] },
 ];
 
 describe("Given a diff touching only one source module", () => {
@@ -64,9 +64,9 @@ describe("Given a diff touching only one source module", () => {
   });
 
   test("When no test mirrors or imports it, Then the full tier runs and names the file", () => {
-    expect(selectTests(["packages/workit-pi/src/orphan.ts"], TESTS, PACKAGES)).toEqual({
+    expect(selectTests(["packages/workit-mcp/src/orphan.ts"], TESTS, PACKAGES)).toEqual({
       kind: "full",
-      reason: "no test file mirrors or imports packages/workit-pi/src/orphan.ts",
+      reason: "no test file mirrors or imports packages/workit-mcp/src/orphan.ts",
     });
   });
 });
@@ -92,10 +92,10 @@ describe("Given a diff the selection cannot map", () => {
 
 describe("Given changed test files", () => {
   test("When a test file changes, Then it runs itself; a deleted one is dropped", () => {
-    const changed = ["test/workit-pi/unrelated.test.ts", "test/workit-pi/gone.test.ts"];
+    const changed = ["test/workit-mcp/unrelated.test.ts", "test/workit-mcp/gone.test.ts"];
     expect(selectTests(changed, TESTS, PACKAGES)).toEqual({
       kind: "some",
-      files: ["test/workit-pi/unrelated.test.ts"],
+      files: ["test/workit-mcp/unrelated.test.ts"],
     });
   });
 

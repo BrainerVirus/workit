@@ -3,7 +3,7 @@
 // applies, so the orders and the role steering never disagree.
 import { afterEach, expect, test } from "bun:test";
 import { CLAUDE_CODE_DESCRIPTOR } from "@/packages/workit-core/src/hooks/hosts/claude-code";
-import { CURSOR_DESCRIPTOR } from "@/packages/workit-core/src/hooks/hosts/cursor";
+import { CODEX_DESCRIPTOR } from "@/packages/workit-core/src/hooks/hosts/codex";
 import { handleHook } from "@/packages/workit-core/src/hooks/handle";
 import type { HookDecision, HookInput, HostId } from "@/packages/workit-core/src/hooks/protocol";
 import { workitRole } from "@/packages/workit-core/src/hooks/steering";
@@ -38,8 +38,12 @@ test("Given WORKER_TYPE 'workit-implementer' on Claude Code, When it calls a too
 test("Given a host that names agents with a dash, When 'workit-implementer' calls a tool, Then it gets the standing order, as workitRole names it an implementer", () => {
   const { root } = standingRepo();
   addOrder(root, "no new dependencies");
-  const deps = { descriptor: CURSOR_DESCRIPTOR, addendum: null };
-  expect(workitRole(CURSOR_DESCRIPTOR, "workit-implementer")).toBe("implementer");
-  expect(gotOrder(handleHook(call(root, "cursor", "c-1", "workit-implementer"), deps))).toBe(true);
-  expect(gotOrder(handleHook(call(root, "cursor", "c-2", "workit:implementer"), deps))).toBe(false);
+  const deps = { descriptor: CODEX_DESCRIPTOR, addendum: null };
+  expect(workitRole(CODEX_DESCRIPTOR, "workit-implementer")).toBe("implementer");
+  expect(gotOrder(handleHook(call(root, "codex_cli", "c-1", "workit-implementer"), deps))).toBe(
+    true,
+  );
+  expect(gotOrder(handleHook(call(root, "codex_cli", "c-2", "workit:implementer"), deps))).toBe(
+    false,
+  );
 });

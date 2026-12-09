@@ -1,8 +1,8 @@
 // Issue #325, ruling mvid5onk: a raw heavy command runs under the heavy-check
 // lease on every host, after every Workit gate passed on the original, and
 // only where no host permission rule names it. One simple heavy command is
-// rewritten (Claude Code, OpenCode, Pi) or denied with the exact rewrite
-// (Codex, Cursor); a chain with heavy parts is denied with the split, never
+// rewritten (Claude Code, OpenCode) or denied with the exact rewrite
+// (Codex); a chain with heavy parts is denied with the split, never
 // wrapped in `bash -c`; the gates judge `workit check … -- <cmd>` as if the
 // command ran raw.
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
@@ -22,8 +22,6 @@ import { TaskStore, WorkitCore } from "@/packages/workit-core/src/core";
 import { markerFile } from "@/packages/workit-core/src/core/live-session";
 import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
 import { handleCodexHook } from "@/packages/workit-codex/hooks/workit-hook";
-import { handleCursorHook } from "@/packages/workit-cursor/hooks/workit-hook";
-import { enforceToolPolicy } from "@/packages/workit-pi/src/tools";
 import { observeShellBefore } from "@/packages/workit-opencode/src/v2/shell";
 import { evaluateShellPermission } from "@/packages/workit-opencode/src/v2/permissions";
 import { main } from "@/packages/workit-cli/src/main";
@@ -86,7 +84,6 @@ afterEach(() => {
   rmSync(path.join(state, "heavy-commands.json"), { force: true });
   rmSync(path.join(home, ".claude"), { recursive: true, force: true });
   rmSync(path.join(home, ".codex"), { recursive: true, force: true });
-  rmSync(path.join(home, ".cursor"), { recursive: true, force: true });
   rmSync(path.join(home, ".config"), { recursive: true, force: true });
 });
 afterAll(() => {
@@ -152,24 +149,6 @@ const codex = (root: string, command: string) =>
     additionalContext?: string;
   };
 
-const cursor = (root: string, command: string) =>
-  handleCursorHook({
-    hook_event_name: "beforeShellExecution",
-    conversation_id: "session-1",
-    workspace_roots: [root],
-    cwd: root,
-    command,
-  }) as { permission?: string; agent_message?: string };
-
-const pi = (root: string, command: string) => {
-  const input = { command };
-  const result = enforceToolPolicy(
-    { toolName: "bash", toolCallId: "call-1", input } as never,
-    { cwd: root, isProjectTrusted: () => true } as never,
-  ) as { block?: boolean; reason?: string } | undefined;
-  return { result, command: input.command };
-};
-
 /** OpenCode: execute.before (the rewrite), then permission.evaluate on what will run. */
 const opencode = (root: string, command: string, effect = "allow") => {
   const input = { command };
@@ -199,29 +178,22 @@ test("Given a raw `npx jest` on Claude Code, When the hook runs, Then updatedInp
   expect(output?.additionalContext).toContain("heavy-check lease");
 });
 
-test("Given a raw `npx jest` on OpenCode and Pi, When the shell hook runs, Then the input is rewritten in place and nothing is denied", () => {
+test("Given a raw `npx jest` on OpenCode, When the shell hook runs, Then the input is rewritten in place and nothing is denied", () => {
   const root = repo();
   expect(opencode(root, "npx jest")).toEqual({
     command: "workit check --heavy -- npx jest",
     effect: "allow",
     message: undefined,
   });
-  expect(pi(root, "npx jest")).toEqual({
-    result: undefined,
-    command: "workit check --heavy -- npx jest",
-  });
 });
 
-test("Given a raw `npm run test:ci` or `pip install requests` on Codex or Cursor, When the hook runs, Then it is denied with the exact workit check --heavy rewrite", () => {
+test("Given a raw `npm run test:ci` or `pip install requests` on Codex, When the hook runs, Then it is denied with the exact workit check --heavy rewrite", () => {
   const root = repo();
   for (const command of ["npm run test:ci", "pip install requests"]) {
     const exact = `Run exactly: workit check --heavy -- ${command}`;
     const codexOutput = codex(root, command);
     expect(codexOutput.permissionDecision).toBe("deny");
     expect(codexOutput.permissionDecisionReason).toContain(exact);
-    const cursorOutput = cursor(root, command);
-    expect(cursorOutput.permission).toBe("deny");
-    expect(cursorOutput.agent_message).toContain(exact);
   }
 });
 
@@ -229,9 +201,7 @@ test("Given the rewritten command, When any host's hook sees it, Then it passes 
   const root = repo();
   const wrapped = "workit check --heavy -- npm run test:ci";
   expect(codex(root, wrapped).permissionDecision).toBeUndefined();
-  expect(cursor(root, wrapped).permission).not.toBe("deny");
   expect(claude(root, wrapped)?.updatedInput).toBeUndefined();
-  expect(pi(root, wrapped)).toEqual({ result: undefined, command: wrapped });
   expect(opencode(root, wrapped).command).toBe(wrapped);
 });
 
@@ -243,13 +213,8 @@ test("Given `git status --short && make test && touch pwned.txt`, When each host
   const reasons = [
     claude(claudeRoot, command)?.permissionDecisionReason,
     codex(repo(), command).permissionDecisionReason,
-    cursor(repo(), command).agent_message,
   ];
   expect(claude(claudeRoot, command)?.updatedInput).toBeUndefined();
-  const piRun = pi(repo(), command);
-  expect(piRun.command).toBe(command);
-  expect(piRun.result?.block).toBe(true);
-  reasons.push(piRun.result?.reason);
   const oc = opencode(repo(), command);
   expect(oc.command).toBe(command);
   expect(oc.effect).toBe("deny");
@@ -268,8 +233,6 @@ test("Given a gate bypass inside the wrapper, When each host's hook runs, Then i
   ]) {
     expect(claude(root, command)?.permissionDecision, command).toBe("deny");
     expect(codex(root, command).permissionDecision, command).toBe("deny");
-    expect(cursor(root, command).permission, command).toBe("deny");
-    expect(pi(root, command).result?.block, command).toBe(true);
     expect(opencode(root, command).effect, command).toBe("deny");
   }
 });
@@ -298,8 +261,6 @@ test("Given an open product choice, When a write runs inside the wrapper, Then t
     "workit check -- bash -c 'echo x > src/a.ts'",
   ]) {
     expect(claude(root, command)?.permissionDecisionReason, command).toContain("before-write gate");
-    expect(cursor(root, command).permission, command).toBe("deny");
-    expect(pi(root, command).result?.block, command).toBe(true);
     expect(opencode(root, command).effect, command).toBe("deny");
   }
 });
@@ -383,7 +344,7 @@ test("Given `gh pr merge 1 && npm test` on OpenCode, When it runs, Then the raw-
   expect(result.message).not.toContain("heavy_command");
 });
 
-test("Given a Codex rule or a Cursor deny naming npx, When `npx jest` runs, Then it passes through", () => {
+test("Given a Codex rule naming npx, When `npx jest` runs, Then it passes through", () => {
   const root = repo();
   mkdirSync(path.join(home, ".codex", "rules"), { recursive: true });
   writeFileSync(
@@ -391,12 +352,6 @@ test("Given a Codex rule or a Cursor deny naming npx, When `npx jest` runs, Then
     'prefix_rule(pattern=["npx"], decision="forbidden")\n',
   );
   expect(codex(root, "npx jest").permissionDecision).toBeUndefined();
-  mkdirSync(path.join(root, ".cursor"), { recursive: true });
-  writeFileSync(
-    path.join(root, ".cursor", "cli.json"),
-    JSON.stringify({ permissions: { deny: ["Shell(npx)"] } }),
-  );
-  expect(cursor(root, "npx jest").permission).not.toBe("deny");
 });
 
 test("Given light commands (ls, git status), When the hook runs on each host, Then nothing changes", () => {
@@ -406,8 +361,6 @@ test("Given light commands (ls, git status), When the hook runs on each host, Th
     expect(output?.updatedInput).toBeUndefined();
     expect(output?.permissionDecision).toBeUndefined();
     expect(codex(root, command).permissionDecision).toBeUndefined();
-    expect(cursor(root, command).permission).not.toBe("deny");
-    expect(pi(root, command)).toEqual({ result: undefined, command });
     expect(opencode(root, command).command).toBe(command);
   }
 });
@@ -475,7 +428,6 @@ test("Given a plugin newer than the CLI, When each rewrite host wraps a heavy co
       tool_input: { command: "make test", timeout: 600000 },
     })?.updatedInput?.command,
     claude(root, "npx jest")?.updatedInput?.command,
-    pi(root, "make test").command,
   ];
   const input = { command: "make test", timeout: 600000 };
   observeShellBefore(root, { tool: "shell", sessionID: "ses_2", id: "call-2", input }, new Map());
@@ -624,11 +576,10 @@ test.each([
   expect(claude(repo(), command)?.updatedInput).toBeUndefined();
 });
 
-test("Given a cd-workit compound on Codex and Cursor, When the hook runs, Then it is neither denied nor rewritten", () => {
+test("Given a cd-workit compound on Codex, When the hook runs, Then it is neither denied nor rewritten", () => {
   const root = repo();
   const command = "cd /tmp/wt && workit pr merge --pr 7";
   expect(codex(root, command)?.permissionDecision).toBeUndefined();
-  expect(cursor(root, command).permission).not.toBe("deny");
 });
 
 test("Given a cd-workit compound wrapping a heavy command, When PreToolUse runs, Then it is never rewritten to a command that skips the lease", () => {

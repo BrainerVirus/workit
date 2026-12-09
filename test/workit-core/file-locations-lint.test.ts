@@ -25,7 +25,6 @@ const NODE_RESOLVE_COPIES = [
   "packages/workit-core/src/core/node-resolve.mjs",
   "packages/workit-claude-code/bin/node-resolve.mjs",
   "packages/workit-codex/bin/node-resolve.mjs",
-  "packages/workit-cursor/hooks/node-resolve.mjs",
 ];
 
 type Allow = { file: string | string[]; match: string; why: string };

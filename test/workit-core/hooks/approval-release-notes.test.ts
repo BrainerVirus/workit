@@ -1,6 +1,6 @@
 // #864, release notes: `workit release notes approve <v>` is asked on the
 // action itself, like a YouTrack write. Claude Code's PreToolUse (auto mode
-// counts) and Pi's TUI dialog show the draft in full, and the call runs with
+// counts) shows the draft in full, and the call runs with
 // the ticket bound to that draft's text; a mode where no person sees a prompt
 // runs it marked unasked; a wrapped call is denied with its plain form.
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
@@ -14,7 +14,6 @@ import {
 } from "@/packages/workit-core/src/approvals/release-notes-ask";
 import { consumeInlineAsk, INLINE_TICKET_ENV } from "@/packages/workit-core/src/approvals/store";
 import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
-import { enforceToolPolicy } from "@/packages/workit-pi/src/tools";
 
 const base = realpathSync(mkdtempSync(path.join(tmpdir(), "workit-rn-ask-")));
 const repo = path.join(base, "repo");
@@ -224,62 +223,5 @@ test("Given no draft (or --package, which needs the config), When the agent runs
     expect(out.permissionDecision, command).toBe("ask");
     expect(out.permissionDecisionReason, command).toContain("Only the user runs");
     expect(out.updatedInput, command).toBeUndefined();
-  }
-});
-
-const pi = (mode: string, answer: string | undefined, shown: string[] = []) =>
-  ({
-    cwd: repo,
-    mode,
-    hasUI: mode !== "print",
-    isProjectTrusted: () => true,
-    sessionManager: { getSessionId: () => "pi-session" },
-    ui: {
-      select: async (title: string) => {
-        shown.push(title);
-        return answer;
-      },
-    },
-  }) as never;
-const piCall = async (context: never) => {
-  const event = { toolName: "bash", toolCallId: "call-1", input: { command: COMMAND } };
-  const result = await enforceToolPolicy(event as never, context);
-  return { result, command: event.input.command };
-};
-
-test("Given Pi's TUI, When the user approves the dialog showing the full notes, Then the call runs with its ticket; Reject blocks it", async () => {
-  writeDraft();
-  const shown: string[] = [];
-  const approved = await piCall(pi("tui", "Approve once", shown));
-  expect(approved.result).toBeUndefined();
-  for (const line of NOTES.trimEnd().split("\n")) expect(shown[0]).toContain(line);
-  expect(consume(ticketOf(approved.command)!, "pi-session").ok).toBe(true);
-  const rejected = await piCall(pi("tui", "Reject"));
-  expect((rejected.result as { block?: boolean }).block).toBe(true);
-  expect(rejected.command).toBe(COMMAND);
-});
-
-test("Given Pi without a dialog (print mode), When the agent runs approve, Then it is blocked: only the user runs it", async () => {
-  writeDraft();
-  const { result, command } = await piCall(pi("print", undefined));
-  expect((result as { block?: boolean; reason?: string }).block).toBe(true);
-  expect((result as { reason?: string }).reason).toContain("Only the user runs");
-  expect(command).toBe(COMMAND);
-});
-
-test("Given Pi's TUI and no ask to show (no draft, or --package), When the agent runs approve, Then the shared gate's user-only deny applies: no dialog, no ticket", async () => {
-  writeDraft();
-  for (const [command, drop] of [
-    ["workit release notes approve 1.0.0 --package pkg-a", false],
-    [COMMAND, true],
-  ] as const) {
-    if (drop) rmSync(DRAFT, { force: true });
-    const shown: string[] = [];
-    const event = { toolName: "bash", toolCallId: "call-2", input: { command } };
-    const result = await enforceToolPolicy(event as never, pi("tui", "Approve once", shown));
-    expect((result as { block?: boolean } | undefined)?.block, command).toBe(true);
-    expect((result as { reason?: string }).reason, command).toContain("Only the user runs");
-    expect(shown, command).toEqual([]);
-    expect(event.input.command, command).toBe(command);
   }
 });
