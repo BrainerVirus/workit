@@ -39,6 +39,12 @@ Deslop removes; it never changes behavior. Its depth follows the review lane.
    Nothing to clean is a valid result (`--removed 0`). When a tracked task
    lists a `pre-pr-cleanup` requirement (≤6.x tasks), this is its evidence.
 
+## Standing code
+
+`workit deslop scan <dir>|--all` classes old code (advisory). One directory
+per PR, behavior identical, `workit check test` green, dead code from the
+repo's tools, "do not remove" notes per rule 4.
+
 ## Example
 
 Bad: keeping `// increment the counter` above `count += 1`, or deleting

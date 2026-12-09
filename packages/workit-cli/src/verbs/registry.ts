@@ -1277,9 +1277,10 @@ export const VERBS: readonly VerbEntry[] = [
     subcommands: [
       {
         name: "scan",
-        usage: "workit deslop scan [--diff [<base>]] [--lane none|self|focused|full]",
+        usage:
+          "workit deslop scan [--diff [<base>]] [--lane none|self|focused|full] | <paths…> | --all [--limit <n>]",
         summary:
-          "List each added comment as narration, marker, suppression, debug or allowed (the keep list), run test-audit on changed tests, and name the lane's passes; a marker or suppression raises self to focused",
+          "List each added comment as narration, marker, suppression, debug or allowed (the keep list), run test-audit on changed tests, and name the lane's passes; a marker or suppression raises self to focused. <paths…> or --all classify every line of existing files instead, ranked per file (advisory: tuned on added lines)",
       },
       {
         name: "result",

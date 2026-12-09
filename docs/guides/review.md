@@ -40,6 +40,23 @@ the lane with the passes it asks for. A new marker or lint/type suppression,
 justified or not, raises a `none` or `self` lane to `focused`: it hides a
 check, so a second pair of eyes reads it. A formatter directive does not.
 
+### Standing code
+
+```bash
+workit deslop scan src/ --json         # every line of the files under src/
+workit deslop scan --all --limit 0     # every tracked file, all ranked files listed
+```
+
+With paths or `--all`, the scan needs no diff: it classes every line of each
+named file, every tracked or unignored file under a named directory, or (with
+`--all`) every file `git ls-files` lists. Files outside the scanner's
+languages, missing paths and files over 2 MB are skipped and counted
+(`skipped`). It reports the counts per file and per class, ranked by
+non-`allowed` findings (default the top 20 files; `--limit 0` lists all),
+with each file's findings in `--json`. It runs no test-audit and computes no
+lane. The output is advisory: the classifier was tuned on added lines, so
+expect false positives on old code.
+
 ## Passes by lane
 
 Each lane runs its own passes and every pass of the lanes below it.
