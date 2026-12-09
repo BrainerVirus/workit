@@ -359,6 +359,28 @@ open `workit fanout brief`. Its shell hook denies direct, unquoted
 literal branch-creation commands that break the workspace naming policy and
 the raw git/forge gate bypasses above.
 
+### Sessions in the TUI
+
+The package also exports a TUI plugin (`@workit-dev/opencode/tui`, built to
+`dist/tui.js`). OpenCode loads TUI plugins from `plugins` in
+`~/.config/opencode/cli.json`, not `opencode.json`, so add the package there too:
+
+```json
+{
+  "$schema": "https://opencode.ai/v2/cli.json",
+  "plugins": ["@workit-dev/opencode"]
+}
+```
+
+It adds `/workit-sessions` to slash completion and the command palette
+(OpenCode's own `/sessions` switches OpenCode sessions). The command runs
+`workit sessions list --json` when you invoke it, never at load, and opens a
+picker of the newest 50 sessions grouped by host (id, cwd, last activity,
+branch, model). Picking one shows the `workit sessions resume <id>` command to
+run from a terminal. If the CLI fails, the dialog shows its error. Checked on
+OpenCode 2.4.3. The OpenCode desktop app does not load TUI plugins; use
+`workit sessions list` there.
+
 Workit needs OpenCode 2.0.18+: `workit doctor` fails `opencode_version` on an
 older CLI. Register Workit under `plugins`; `workit setup --hosts=opencode`
 moves an entry from the deprecated `plugin` key, and doctor warns until it does.
