@@ -299,7 +299,7 @@ export function makeStackForge(
       writes.push(`merge ${pr.number}`);
       return out({ sha: squash(pr), merged: true, message: "merged" });
     }
-    // The `workit/verdict` status `pr merge` posts after a merge (#1133).
+    // The `workit/verdict` status `pr merge` posts on GitHub after a merge (#1133).
     if (call.method === "POST" && /^repos\/o\/r\/statuses\/[0-9a-f]+$/u.test(call.endpoint))
       return out({ context: call.vars.context, state: call.vars.state });
     throw new Error(`unrecorded gh call: ${call.method} ${call.endpoint}`);
@@ -405,11 +405,6 @@ export function makeStackForge(
       pipelineState.set(doc.head_pipeline.id as number, doc.head_pipeline.status);
       return out(doc);
     }
-    if (
-      call.method === "POST" &&
-      new RegExp(`^${GL_PROJECT}/statuses/[0-9a-f]+$`, "u").test(endpoint)
-    )
-      return out({ name: call.vars.name, status: call.vars.state });
     throw new Error(`unrecorded glab call: ${call.method} ${endpoint}`);
   };
 

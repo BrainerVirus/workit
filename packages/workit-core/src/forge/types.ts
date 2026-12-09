@@ -219,10 +219,10 @@ export type CreateReleaseInput = {
 /** A merged PR/MR as the forge reports it: its number and head commit. */
 export type MergedPr = { number: number; head: string | null; mergedAt: string };
 
-/** A commit status state, in GitHub's words (GitLab's failed/canceled read as failure). */
+/** A commit status state, in GitHub's words. */
 export type CommitStatusState = "success" | "failure" | "pending" | "error";
 
-/** One commit status (GitHub status context, GitLab external commit status `name`). */
+/** One commit status (a GitHub status context). */
 export type CommitStatus = {
   context: string;
   state: CommitStatusState;
@@ -276,8 +276,13 @@ export interface Forge {
   issueComments(n: number): ForgeResult<string[]>;
   /** Comment on issue `n` of the base repository (the PR backlink). */
   commentIssue(n: number, body: string): ForgeResult<void>;
-  /** Post a commit status on `sha` (`workit/verdict` after a merge, #1133). */
-  setCommitStatus(sha: string, status: CommitStatus & { description: string }): ForgeResult<void>;
-  /** The commit statuses on `sha`, newest first, up to one page. */
-  commitStatuses(sha: string): ForgeResult<CommitStatus[]>;
+  /**
+   * Post a commit status on `sha` (`workit/verdict` after a merge, #1133).
+   * GitHub only: GitLab's status API adds a job in an external stage (a new
+   * pipeline when none exists), visible to everyone on the project, so its
+   * adapter leaves this out and `pr merge` posts nothing there.
+   */
+  setCommitStatus?(sha: string, status: CommitStatus & { description: string }): ForgeResult<void>;
+  /** The commit statuses on `sha`, newest first, up to one page (GitHub only, as above). */
+  commitStatuses?(sha: string): ForgeResult<CommitStatus[]>;
 }

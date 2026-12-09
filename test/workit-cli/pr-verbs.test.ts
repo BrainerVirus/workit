@@ -845,18 +845,15 @@ test("pr merge (GitLab): READY MR merges with sha= and squash; rebase is not a G
   const result = await run(["pr", "merge", "--json"], repo.cwd);
   expect(result.code).toBe(0);
   expect(result.json().data).toMatchObject({ number: 12, mergeSha: repo.base, head: repo.head });
-  expect(writes(runner.calls).slice(-2)).toMatchObject([
-    {
-      method: "PUT",
-      endpoint: `${GL}/merge_requests/12/merge`,
-      vars: { sha: repo.head, squash: "true" },
-    },
-    {
-      method: "POST",
-      endpoint: `${GL}/statuses/${repo.head}`,
-      vars: { state: "success", name: "workit/verdict" },
-    },
-  ]);
+  expect(writes(runner.calls).at(-1)).toMatchObject({
+    method: "PUT",
+    endpoint: `${GL}/merge_requests/12/merge`,
+    vars: { sha: repo.head, squash: "true" },
+  });
+  // #1133: GitLab gets no workit/verdict status (it would add an external pipeline job).
+  expect(runner.calls.filter((call) => call.endpoint.includes("/statuses"))).toEqual([]);
+  expect(result.json().data.verdictStatus).toBeNull();
+  expect(result.json().warnings).toBeUndefined();
 });
 
 test("pr merge --delete-branch: a develop -> main release PR under gitflow is refused before merging (develop is protected)", async () => {

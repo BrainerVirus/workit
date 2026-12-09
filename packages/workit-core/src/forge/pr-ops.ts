@@ -527,9 +527,10 @@ export type MergeOutcome = {
   /**
    * The `workit/verdict` commit status posted on `head` once the forge
    * reported the PR merged (#1133); `posted: false` carries why not. Best
-   * effort: the merge stands either way.
+   * effort: the merge stands either way. Null on a forge that posts none
+   * (GitLab).
    */
-  verdictStatus: VerdictStatusOutcome;
+  verdictStatus: VerdictStatusOutcome | null;
   /**
    * Release tracks: when the PR landed on a track's production branch, the
    * branches it must flow back into (mergeBackBranches); empty otherwise.

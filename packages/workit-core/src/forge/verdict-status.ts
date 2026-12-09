@@ -1,5 +1,7 @@
 // The `workit/verdict` commit status `pr merge` posts on the head the gate
-// read, once the forge reports the PR merged (#1133). It lets an audit
+// read, once the forge reports the PR merged (#1133). GitHub only: a forge
+// without `setCommitStatus` (GitLab, whose status API adds an external
+// pipeline job everyone on the project sees) gets no post. It lets an audit
 // without this checkout's ledger (a CI runner) see which merged heads Workit
 // gated, and how. It is attestation only: anyone with push rights can write
 // a status, so the local ledger stays authoritative.
@@ -52,8 +54,15 @@ function verdictStatusDescription(facts: VerdictStatusFacts): string {
   return parts.join(" ").slice(0, MAX_DESCRIPTION);
 }
 
-/** Post the status; best effort: a refusal or a throw comes back as `error`, never as a failure. */
-export function postVerdictStatus(forge: Forge, facts: VerdictStatusFacts): VerdictStatusOutcome {
+/**
+ * Post the status; best effort: a refusal or a throw comes back as `error`,
+ * never as a failure. Null when the forge posts no statuses (GitLab).
+ */
+export function postVerdictStatus(
+  forge: Forge,
+  facts: VerdictStatusFacts,
+): VerdictStatusOutcome | null {
+  if (!forge.setCommitStatus) return null;
   const description = verdictStatusDescription(facts);
   const base = { context: CONTEXT, description };
   try {

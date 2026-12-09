@@ -1782,9 +1782,11 @@ async function merge(argv: string[], io: Io): Promise<number> {
           },
         });
   // #1133: best effort; the merge stands, so a missed status only warns.
-  const statusWarning = result.data.verdictStatus.posted
-    ? null
-    : `warning: ${result.data.verdictStatus.context} status not posted on ${result.data.head.slice(0, 12)} (${result.data.verdictStatus.error}); the merge stands, the ledger has the verdict`;
+  const verdictStatus = result.data.verdictStatus;
+  const statusWarning =
+    verdictStatus && !verdictStatus.posted
+      ? `warning: ${verdictStatus.context} status not posted on ${result.data.head.slice(0, 12)} (${verdictStatus.error}); the merge stands, the ledger has the verdict`
+      : null;
   return emit(
     io,
     {
