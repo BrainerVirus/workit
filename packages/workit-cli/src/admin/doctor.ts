@@ -38,7 +38,7 @@ import {
 } from "@workit-dev/core/src/autonomy";
 import { SUPPORT_MATRIX } from "@workit-dev/core/src/core/support-matrix";
 import { inspectMetadataLock } from "@workit-dev/core/src/core/store-lock";
-import { bundleHashOfFile, isEphemeralCachePath } from "@workit-dev/core/src/core/runtime-identity";
+import { isEphemeralCachePath } from "@workit-dev/core/src/core/runtime-identity";
 import { EVENT } from "@workit-dev/core/src/core/boundary";
 import {
   describeReleaseTracks,
@@ -84,16 +84,7 @@ import {
 import { repoDir } from "@workit-dev/core/src/core/repo-paths";
 import { strayEntries } from "@workit-dev/core/src/store/folder-store";
 import { CHECKOUT_LEFTOVERS } from "@workit-dev/core/src/core/checkout-leftovers";
-import { packageRoot } from "@workit-dev/core/src/core/package-root";
-import {
-  CURSOR_RUNTIME_PACKAGE,
-  OPENCODE_NPM_PIN,
-  cursorHookDrift,
-  cursorHooksEntry,
-  cursorMcpServerEntry,
-  cursorPluginDirKey,
-  isWorkitPlugin,
-} from "./registration";
+import { OPENCODE_NPM_PIN, isWorkitPlugin } from "./registration";
 import {
   readWorkspacesResult,
   resolveWorkspaceFrom,
@@ -110,10 +101,7 @@ import {
   openCodeInstalledPlugin,
   type ClaudeWorkitInstall,
 } from "./host-install";
-import {
-  validateCursorSkills,
-  WORKIT_METHOD_SKILLS,
-} from "@workit-dev/core/src/core/skill-manifests";
+import { WORKIT_METHOD_SKILLS } from "@workit-dev/core/src/core/skill-manifests";
 import {
   SESSION_HOOK_NAME,
   helperIn,
@@ -168,10 +156,10 @@ import {
   permissionCoverage,
   permissionHealth,
   permissionTarget,
-  type PermissionHost,
+  type SetupPermissionHost,
 } from "./host-permissions";
 
-type DoctorHost = "cli" | "opencode" | "cursor";
+type DoctorHost = "cli" | "opencode";
 
 type DoctorCheckId =
   | "runtime"
@@ -181,7 +169,6 @@ type DoctorCheckId =
   | "codex_pin"
   | "codex_hooks"
   | "codex_agents"
-  | "pi_extension"
   | "opencode_version"
   | "claude_plugin"
   | "claude_session_plugin"
@@ -192,7 +179,6 @@ type DoctorCheckId =
   | "legacy_scope"
   | "assets"
   | "launcher"
-  | "cursor_hook"
   | "plugin_files"
   | "utility"
   | "stale_pin"
@@ -219,7 +205,6 @@ type DoctorCheckId =
   | "hook_runs"
   | "claude_grant_rules"
   | "codex_grant_rules"
-  | "cursor_grant_rules"
   | "checks_config"
   | "workit_notes"
   | "stray_workit"
@@ -229,7 +214,6 @@ type DoctorCheckId =
   | "updates"
   | "claude_permissions"
   | "codex_permissions"
-  | "cursor_permissions"
   | "native_deny"
   | "unstaged_backups";
 
@@ -282,13 +266,8 @@ export type DoctorOptions = {
   opencodeConfig?: string;
   /** OpenCode npm `@latest` package cache root (test seam). */
   opencodePackageCacheDir?: string;
-  cursorSettings?: string;
-  cursorMcp?: string;
-  cursorPluginDir?: string;
   /** Codex home (default: CODEX_HOME, then ~/.codex). */
   codexHome?: string;
-  /** Pi agent dir (default: PI_CODING_AGENT_DIR, then ~/.pi/agent). */
-  piAgentDir?: string;
   env?: NodeJS.ProcessEnv;
   /** Installer run: only registration/config checks count toward exitCode. */
   installer?: boolean;
@@ -321,17 +300,11 @@ type Resolved = {
   opencodeConfig: string;
   /** Explicit OpenCode package cache (test seam); null reads OpenCode's own cache. */
   opencodePackageCacheDir: string | null;
-  cursorSettings: string;
-  cursorMcp: string;
-  cursorPluginDir: string;
-  /** Where the Cursor hook launcher and MCP server leave their heartbeats
-   *  (core's resolveStateDir, unless a state dir is given). */
-  cursorHeartbeatDir: string;
-  /** Where hook processes record deadline skips (the same state dir). */
+  /** Where hook processes record runs and deadline skips (core's
+   *  resolveStateDir, unless a state dir is given). */
   hookStateDir: string;
   platform: NodeJS.Platform;
   codexHome?: string;
-  piAgentDir?: string;
   env: NodeJS.ProcessEnv;
   installer: boolean;
   cliVersion: string | null;
@@ -412,15 +385,9 @@ const resolve = (options: DoctorOptions): Resolved => {
       // As upgrade and OpenCode itself: XDG_CONFIG_HOME first, else ~/.config.
       path.join(env.XDG_CONFIG_HOME || path.join(home, ".config"), "opencode", "opencode.json"),
     opencodePackageCacheDir: options.opencodePackageCacheDir ?? null,
-    cursorSettings: options.cursorSettings ?? path.join(home, ".cursor", "settings.json"),
-    cursorMcp: options.cursorMcp ?? path.join(home, ".cursor", "mcp.json"),
-    cursorPluginDir:
-      options.cursorPluginDir ?? path.join(home, ".cursor", "plugins", "local", "workit"),
-    cursorHeartbeatDir: options.stateDir ?? (env.WORKIT_STATE_DIR || resolveStateDir()),
     hookStateDir: options.stateDir ?? (env.WORKIT_STATE_DIR || resolveStateDir()),
     platform: options.platform ?? process.platform,
     codexHome: options.codexHome,
-    piAgentDir: options.piAgentDir,
     env,
     installer: options.installer ?? false,
     cliVersion: options.cliVersion ?? null,
@@ -561,7 +528,7 @@ const checkRuntime = (res: Resolved): DoctorCheck => {
       ? `; node on PATH is ${pathNode}${semverAtLeast(pathNode, SUPPORT_MATRIX.node.minimum) ? "" : ` (below ${SUPPORT_MATRIX.node.minimum}; it does not run this CLI)`}`
       : "";
   if (pathNode === null) {
-    // Host hooks and the Cursor launcher start `node` from PATH.
+    // Host hooks start `node` from PATH.
     return {
       id: "runtime",
       status: "warn",
@@ -593,7 +560,7 @@ type HookEntry = {
   payload: object;
 };
 
-/** Every installed hook launcher this doctor can run: Claude Code, Codex and Cursor. */
+/** Every installed hook launcher this doctor can run: Claude Code and Codex. */
 const installedHookEntries = (res: Resolved, cwd: string): HookEntry[] => {
   const entries: HookEntry[] = [];
   const prompt = { session_id: "workit-doctor-probe", cwd, prompt: "" };
@@ -621,14 +588,6 @@ const installedHookEntries = (res: Resolved, cwd: string): HookEntry[] => {
         },
       });
   }
-  const cursor = path.join(res.cursorPluginDir, "hooks", "launch.mjs");
-  if (hostsFor(res.host).includes("cursor") && existsSync(cursor))
-    entries.push({
-      host: "cursor",
-      entry: cursor,
-      args: ["workit-cursor-hook"],
-      payload: { hook_event_name: "preCompact", workspace_roots: [] },
-    });
   return entries;
 };
 
@@ -682,7 +641,6 @@ const runInstalledHooks = (res: Resolved): { ran: string[]; failed: string[] } =
         ...res.env,
         HOME: res.home,
         WORKIT_STATE_DIR: state,
-        WORKIT_CURSOR_HOOK_NPX_OFFLINE: "1",
       };
       delete env.CLAUDE_ENV_FILE;
       delete env.WORKIT_HOOK_REEXEC;
@@ -707,7 +665,7 @@ const runInstalledHooks = (res: Resolved): { ran: string[]; failed: string[] } =
   return out;
 };
 
-// Claude Code, Codex and Cursor start their hooks with the PATH `node`. Below the
+// Claude Code and Codex start their hooks with the PATH `node`. Below the
 // floor the launchers look for a newer one themselves (a recorded node, then a
 // version-manager scan); with none they fail open and every verdict fails with
 // no_session, so this is the one place that says so. Then each installed hook
@@ -753,7 +711,7 @@ const hookNodeBase = (res: Resolved): DoctorCheck => {
   return {
     id: "hook_node",
     status: "warn",
-    detail: `PATH node is ${found} (below ${floor}) and no Node ${floor}+ was found: Claude Code, Codex and Cursor hooks are off (they fail open; verdicts fail with no_session)`,
+    detail: `PATH node is ${found} (below ${floor}) and no Node ${floor}+ was found: Claude Code and Codex hooks are off (they fail open; verdicts fail with no_session)`,
     fix: `Install Node ${floor} (fnm install ${floor}), or run \`workit setup\` from a Node ${floor} shell so Workit records it, or set WORKIT_NODE to a Node ${floor}+ binary`,
   };
 };
@@ -843,7 +801,7 @@ const checkVersions = (res: Resolved): DoctorCheck => {
     };
   }
   const refs = new Set<string>();
-  for (const name of ["workit-opencode", "workit-cursor", "workit-cli"]) {
+  for (const name of ["workit-opencode", "workit-cli"]) {
     const pkg = readJson(path.join(res.dev, "packages", name, "package.json"));
     // Adapters bundle core into dist/, so it is a devDependency (N19).
     const dep =
@@ -1314,214 +1272,6 @@ const checkCodexAgents = (res: Resolved): DoctorCheck => {
   };
 };
 
-// Pi package -----------------------------------------------------------------
-// Verified against @earendil-works/pi-coding-agent 1.4.0 (docs/packages.md,
-// docs/settings.md, dist/core/package-manager.js): `pi install` records the
-// source in `packages` of `<agentDir>/settings.json` (or `.pi/settings.json`
-// with -l; the project entry wins), npm sources install to
-// `<agentDir>/npm/node_modules/<name>` (`.pi/npm/...` for a project), local
-// paths resolve against the settings file's directory, and an object entry's
-// `extensions` patterns filter what loads (`!x` excludes, `+x`/`-x` force).
-
-const PI_PACKAGE = "@workit-dev/pi";
-const PI_EXTENSION = "dist/workit.js";
-
-type PiEntry = {
-  scope: "user" | "project";
-  settingsFile: string;
-  source: string;
-  filter: unknown;
-  root: string;
-  npm: { pinned: boolean } | null;
-};
-
-const piAgentDirOf = (res: Resolved): string => {
-  if (res.piAgentDir) return res.piAgentDir;
-  const env = res.env.PI_CODING_AGENT_DIR;
-  if (env) return env === "~" ? res.home : env.replace(/^~(?=\/|\\)/, res.home);
-  return path.join(res.home, ".pi", "agent");
-};
-
-const npmSpecName = (spec: string): { name: string; pinned: boolean } => {
-  const at = spec.indexOf("@", spec.startsWith("@") ? 1 : 0);
-  return at > 0 ? { name: spec.slice(0, at), pinned: true } : { name: spec, pinned: false };
-};
-
-const findPiEntry = (res: Resolved, agentDir: string): PiEntry | null => {
-  const scopes = [
-    {
-      scope: "project" as const,
-      settingsFile: path.join(res.cwd, ".pi", "settings.json"),
-      base: path.join(res.cwd, ".pi"),
-    },
-    {
-      scope: "user" as const,
-      settingsFile: path.join(agentDir, "settings.json"),
-      base: agentDir,
-    },
-  ];
-  for (const { scope, settingsFile, base } of scopes) {
-    const packages = readJson(settingsFile)?.packages;
-    if (!Array.isArray(packages)) continue;
-    for (const entry of packages) {
-      const source =
-        typeof entry === "string" ? entry : typeof entry?.source === "string" ? entry.source : null;
-      if (!source) continue;
-      const filter = typeof entry === "object" ? entry : null;
-      if (source.startsWith("npm:")) {
-        const spec = npmSpecName(source.slice(4).trim());
-        if (spec.name !== PI_PACKAGE) continue;
-        const root = path.join(base, "npm", "node_modules", ...PI_PACKAGE.split("/"));
-        return {
-          scope,
-          settingsFile,
-          source,
-          filter,
-          root,
-          npm: { pinned: spec.pinned },
-        };
-      }
-      if (/^(git:|https?:|ssh:|git@)/.test(source)) continue;
-      const local = path.resolve(base, source.replace(/^~(?=\/|\\)/, res.home));
-      if (readJson(path.join(local, "package.json"))?.name === PI_PACKAGE)
-        return { scope, settingsFile, source, filter, root: local, npm: null };
-    }
-  }
-  return null;
-};
-
-const globToRegExp = (pattern: string): RegExp =>
-  new RegExp(
-    `^${pattern
-      .replace(/^\.\//, "")
-      .replace(/[.+^${}()|[\]\\]/g, "\\$&")
-      .split(/\*\*\/?/)
-      .map((part) => part.replace(/\*/g, "[^/]*").replace(/\?/g, "[^/]"))
-      .join(".*")}$`,
-  );
-
-/** Whether an entry's `extensions` filter keeps `file` (pi's applyPatterns, on one path). */
-const piFilterKeeps = (patterns: unknown, file: string): boolean => {
-  if (!Array.isArray(patterns)) return true;
-  const list = patterns.filter((p): p is string => typeof p === "string");
-  // `[]` disables every extension of the package.
-  if (list.length === 0) return false;
-  const name = path.posix.basename(file);
-  const matches = (p: string) => {
-    const re = globToRegExp(p);
-    return re.test(file) || re.test(name);
-  };
-  const exact = (p: string) => p.replace(/^\.\//, "") === file;
-  const includes = list.filter((p) => !/^[!+-]/.test(p));
-  let kept = includes.length === 0 || includes.some(matches);
-  if (list.some((p) => p.startsWith("!") && matches(p.slice(1)))) kept = false;
-  if (list.some((p) => p.startsWith("+") && exact(p.slice(1)))) kept = true;
-  if (list.some((p) => p.startsWith("-") && exact(p.slice(1)))) kept = false;
-  return kept;
-};
-
-/**
- * Pi runs the Workit extension only when the package is listed, installed,
- * not filtered out, and ships its entry; it should also be no older than the
- * workit CLI running this check. Skipped when Pi is absent.
- */
-const checkPiExtension = (res: Resolved): DoctorCheck & { registryProbed?: boolean } => {
-  const agentDir = piAgentDirOf(res);
-  if (!existsSync(agentDir) && !commandOnPath("pi", res.env))
-    return {
-      id: "pi_extension",
-      status: "pass",
-      detail: "Pi not installed — skipping",
-    };
-  const installCmd = (scope: PiEntry["scope"] | "user", spec = `npm:${PI_PACKAGE}`) =>
-    `pi install ${spec}${scope === "project" ? " -l" : ""}`;
-  const entry = findPiEntry(res, agentDir);
-  if (!entry)
-    return {
-      id: "pi_extension",
-      status: "warn",
-      detail: `Workit Pi extension missing: no ${PI_PACKAGE} entry in ${path.join(agentDir, "settings.json")} or ${path.join(res.cwd, ".pi", "settings.json")}`,
-      fix: installCmd("user"),
-    };
-  const where = `${entry.source} (${entry.scope}, ${entry.settingsFile})`;
-  const rebuild = `cd ${JSON.stringify(entry.root)} && bun run build`;
-  const pkg = readJson(path.join(entry.root, "package.json"));
-  if (!pkg)
-    return {
-      id: "pi_extension",
-      status: "warn",
-      detail: `Workit Pi extension missing: ${where} is listed but not installed at ${entry.root}`,
-      fix: entry.npm
-        ? installCmd(entry.scope, entry.source)
-        : `restore ${entry.root}, then ${rebuild}`,
-    };
-  const declared = Array.isArray(pkg.pi?.extensions)
-    ? pkg.pi.extensions.some(
-        (e: unknown) => typeof e === "string" && e.replace(/^\.\//, "") === PI_EXTENSION,
-      )
-    : false;
-  if (!declared || !existsSync(path.join(entry.root, PI_EXTENSION)))
-    return {
-      id: "pi_extension",
-      status: "warn",
-      detail: `Workit Pi extension not loading: ${entry.root} ${declared ? `has no ${PI_EXTENSION}` : `does not declare ${PI_EXTENSION} in its pi manifest`}`,
-      // npm leaves an installed same-version package as is: remove it first.
-      fix: entry.npm
-        ? `pi remove ${entry.source}${entry.scope === "project" ? " -l" : ""} && ${installCmd(entry.scope, entry.source)}`
-        : rebuild,
-    };
-  const filter = (entry.filter as { extensions?: unknown } | null)?.extensions;
-  if (!piFilterKeeps(filter, PI_EXTENSION))
-    return {
-      id: "pi_extension",
-      status: "warn",
-      detail: `Workit Pi extension not loading: the ${PI_PACKAGE} entry in ${entry.settingsFile} filters out ${PI_EXTENSION} (extensions: ${JSON.stringify(filter)})`,
-      fix: `remove the "extensions" filter from the ${PI_PACKAGE} entry in ${entry.settingsFile}, or enable the extension with \`pi config${entry.scope === "project" ? " -l" : ""}\``,
-    };
-  const version = typeof pkg.version === "string" ? pkg.version : null;
-  const cli = res.cliVersion;
-  if (version && cli && versionBehind(version, cli)) {
-    // Pi packages publish only when their payload changes: older than the CLI
-    // is stale only when a newer one is published. Without that evidence (a
-    // local checkout, an unreachable registry) it passes and says so.
-    if (!entry.npm)
-      return {
-        id: "pi_extension",
-        status: "pass",
-        detail: `Workit Pi extension ${version} from local checkout ${where} loads ${PI_EXTENSION} (older than workit ${cli}; a checkout is not compared with the registry)`,
-      };
-    const latest = registryLatestVersion(res, PI_PACKAGE);
-    const registryProbed = latest !== null && !res.env.WORKIT_DOCTOR_STALE_REGISTRY_VERSION;
-    if (!latest)
-      return {
-        id: "pi_extension",
-        status: "pass",
-        detail: `Workit Pi extension ${version} from ${where} loads ${PI_EXTENSION}; registry unreachable, so whether a version newer than ${version} is published is unknown (workit ${cli})`,
-      };
-    if (versionBehind(version, latest))
-      return {
-        id: "pi_extension",
-        status: "warn",
-        detail: `Workit Pi extension stale: ${PI_PACKAGE} ${version} from ${where} is older than workit ${cli} (published ${latest})`,
-        fix: entry.npm.pinned
-          ? installCmd(entry.scope, `npm:${PI_PACKAGE}@${latest}`)
-          : `pi update npm:${PI_PACKAGE}`,
-        registryProbed,
-      };
-    return {
-      id: "pi_extension",
-      status: "pass",
-      detail: `Workit Pi extension ${version} from ${where} is the newest published (workit ${cli})`,
-      registryProbed,
-    };
-  }
-  return {
-    id: "pi_extension",
-    status: "pass",
-    detail: `Workit Pi extension ${version ?? "?"} from ${where} loads ${PI_EXTENSION}`,
-  };
-};
-
 const assetPathsFor = (host: DoctorHost, dev: string): string[] => {
   const pkg = path.join(dev, "packages", `workit-${host}`);
   switch (host) {
@@ -1534,12 +1284,6 @@ const assetPathsFor = (host: DoctorHost, dev: string): string[] => {
         : path.join(dev, "packages", "workit-core", "skills");
       return WORKIT_METHOD_SKILLS.map((skill) => path.join(root, skill, "SKILL.md"));
     }
-    case "cursor":
-      return [
-        path.join(pkg, "assets", "templates", "workit-contract.md"),
-        path.join(pkg, "mcp.json"),
-        path.join(pkg, ".cursor-plugin"),
-      ];
     case "cli":
       return [path.join(pkg, "assets", "templates", "spec-template.md")];
   }
@@ -1548,35 +1292,28 @@ const assetPathsFor = (host: DoctorHost, dev: string): string[] => {
 // The CLI doctor is comprehensive: it verifies every host package, while the
 // host tools verify only their own package.
 const hostsFor = (host: DoctorHost): DoctorHost[] =>
-  host === "cli" ? ["opencode", "cursor", "cli"] : [host];
+  host === "cli" ? ["opencode", "cli"] : [host];
 
 const checkAssets = (res: Resolved): DoctorCheck => {
   const dev = res.dev;
-  const missing = dev
-    ? hostsFor(res.host).flatMap((h) =>
-        assetPathsFor(h, dev)
-          .filter((p) => !existsSync(p))
-          .map((p) => `${h}: ${p}`),
-      )
-    : [];
-  if (res.host === "cursor" || res.host === "cli") {
-    const cursorError = validateCursorSkills(res.cursorPluginDir, WORKIT_METHOD_SKILLS);
-    if (cursorError) missing.push(`cursor: ${cursorError}`);
-  }
-  if (missing.length === 0) {
-    if (!dev && res.host === "opencode") {
-      return {
-        id: "assets",
-        status: "info",
-        detail: "installed package — OpenCode loads the published assets, no checkout to compare",
-      };
-    }
+  if (!dev)
+    return {
+      id: "assets",
+      status: "info",
+      detail:
+        "installed package — the host plugins load their published assets, no checkout to compare",
+    };
+  const missing = hostsFor(res.host).flatMap((h) =>
+    assetPathsFor(h, dev)
+      .filter((p) => !existsSync(p))
+      .map((p) => `${h}: ${p}`),
+  );
+  if (missing.length === 0)
     return {
       id: "assets",
       status: "pass",
-      detail: dev ? `${res.host} assets present` : "installed Cursor skills valid",
+      detail: `${res.host} assets present`,
     };
-  }
   return {
     id: "assets",
     status: "fail",
@@ -1590,180 +1327,35 @@ const launcherSlotsFor = (host: DoctorHost, dev: string): string[][] => {
   switch (host) {
     case "opencode":
       return [[path.join(pkg, "src", "plugin.ts"), path.join(pkg, "dist", "plugin.js")]];
-    case "cursor":
-      // The dist entries are the npm bin targets the npx launcher executes.
-      return [
-        [path.join(pkg, "dist", "mcp-server.js")],
-        [path.join(pkg, "dist", "cursor-session-start.js")],
-      ];
     case "cli":
       return [[path.join(pkg, "src", "index.tsx"), path.join(pkg, "dist", "index.js")]];
   }
 };
 
-const validNodeEntry = (entry: string, runtime: string, env: NodeJS.ProcessEnv): boolean => {
-  try {
-    const stat = statSync(entry);
-    if (
-      !stat.isFile() ||
-      stat.size === 0 ||
-      !readFileSync(entry, "utf8").startsWith("#!/usr/bin/env node\n")
-    ) {
-      return false;
-    }
-    return spawnSync(runtime, ["--check", entry], { encoding: "utf8", env }).status === 0;
-  } catch {
-    return false;
-  }
-};
-
-type CursorLauncher = { kind: "node"; runtime: string; entry: string } | { kind: "npx" };
-
-const registeredCursorLauncher = (res: Resolved): CursorLauncher | null | "invalid" => {
-  if (!existsSync(res.cursorMcp)) return "invalid";
-  const config = readJson(res.cursorMcp);
-  if (!config) return null; // malformed_config owns malformed JSON/object reporting
-  const server = config.mcpServers?.workit;
-  if (!server || typeof server !== "object" || Array.isArray(server)) return "invalid";
-  const command = server.command;
-  const args = server.args;
-  if (typeof command !== "string" || !Array.isArray(args) || typeof args[0] !== "string") {
-    return "invalid";
-  }
-  const executable = path.basename(command).toLowerCase();
-  // CA-17: the canonical launcher runs the published package through npx; the
-  // offline doctor validates its shape (never the registry reachability).
-  // Exact positional tokens — a substring match would accept `@latest-alpha`
-  // or `workit-cursor-mcp-foo`, and any extra/missing token would weaken the
-  // freshness guarantee (`--prefer-online` and the npm release-age workaround
-  // are mandatory).
-  const canonical = cursorMcpServerEntry("").args;
-  if (executable === "npx" || executable === "npx.exe" || executable === "npx.cmd") {
-    if (args.length !== canonical.length || args.some((a, i) => a !== canonical[i]))
-      return "invalid";
-    return { kind: "npx" };
-  }
-  if (executable !== "node" && executable !== "node.exe") return "invalid";
-  return {
-    kind: "node",
-    runtime: command,
-    entry: path.isAbsolute(args[0]) ? args[0] : path.resolve(path.dirname(res.cursorMcp), args[0]),
-  };
-};
-
-// The canonical session-start hook runs the plugin's pinned launcher as a
-// single command string (Cursor's documented hook format). The doctor
-// validates its shape exactly — no substring matching.
-const canonicalCursorHook = cursorHooksEntry().command;
-// A local install writes the absolute launcher path instead of the variable.
-const isCanonicalCursorHook = (command: string, res: Resolved): boolean =>
-  command === canonicalCursorHook || command === cursorHooksEntry(res.cursorPluginDir).command;
-
-// Returns the registered hook command, null when absent, or "invalid".
-const registeredCursorHook = (res: Resolved): string | null => {
-  const hooksFile = path.join(res.cursorPluginDir, "hooks", "hooks-cursor.json");
-  if (!existsSync(hooksFile)) return "invalid";
-  const config = readJson(hooksFile);
-  // Unlike mcp.json, the hook file is not covered by checkMalformedConfig, so
-  // an unparseable hook must fail the launcher check rather than slip through.
-  if (!config) return "invalid";
-  const sessionStart = config.hooks?.sessionStart;
-  if (!Array.isArray(sessionStart) || sessionStart.length !== 1) return "invalid";
-  const entry = sessionStart[0];
-  if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return "invalid";
-  return typeof entry.command === "string" ? entry.command : "invalid";
-};
-
-// The local-dist install points the session-start hook at the plugin's own
-// built dist (`node <pluginDir>/dist/cursor-session-start.js`) so Cursor runs
-// the checkout's code. Accept that form — validated against the real dist entry
-// — alongside the canonical launcher, mirroring the MCP launcher's node form.
-const validLocalDistHook = (command: string, res: Resolved): boolean => {
-  const m = /^node\s+(.+)$/.exec(command.trim());
-  if (!m) return false;
-  const entry = m[1].trim();
-  if (!path.isAbsolute(entry)) return false;
-  if (
-    path.resolve(entry) !==
-    path.resolve(path.join(res.cursorPluginDir, "dist", "cursor-session-start.js"))
-  ) {
-    return false;
-  }
-  return validNodeEntry(entry, "node", res.env);
-};
-
 const checkLauncher = (res: Resolved): DoctorCheck => {
   const dev = res.dev;
-  const hosts = hostsFor(res.host);
-  const registered = hosts.includes("cursor") ? registeredCursorLauncher(res) : null;
-  const runtime =
-    registered && registered !== "invalid" && registered.kind === "node"
-      ? registered.runtime
-      : "node";
-  const missing = hosts.includes("cursor")
-    ? ["dist/mcp-server.js", "dist/cursor-session-start.js"]
-        .map((rel) => path.join(res.cursorPluginDir, rel))
-        .filter((p) => !validNodeEntry(p, runtime, res.env))
-        .map((p) => `cursor: ${p}`)
-    : [];
-  if (hosts.includes("cursor")) {
-    if (registered === "invalid") {
-      missing.push(`cursor: canonical workit MCP launcher in ${res.cursorMcp}`);
-    } else if (
-      registered &&
-      registered.kind === "node" &&
-      !validNodeEntry(registered.entry, registered.runtime, res.env)
-    ) {
-      missing.push(`cursor: registered ${registered.entry}`);
-    }
-    const hook = registeredCursorHook(res);
-    if (hook === "invalid") {
-      missing.push(
-        `cursor: canonical session-start hook in ${path.join(res.cursorPluginDir, "hooks", "hooks-cursor.json")}`,
-      );
-    } else if (
-      hook !== null &&
-      !isCanonicalCursorHook(hook, res) &&
-      !validLocalDistHook(hook, res)
-    ) {
-      missing.push(
-        `cursor: canonical session-start hook in ${path.join(res.cursorPluginDir, "hooks", "hooks-cursor.json")} (registered ${hook})`,
-      );
-    }
-  }
-  if (dev) {
-    missing.push(
-      ...hosts
-        .filter((h) => h !== "cursor")
-        .flatMap((h) =>
-          launcherSlotsFor(h, dev)
-            .filter((slot) => !slot.some((p) => existsSync(p)))
-            .map((slot) => `${h}: ${slot.join(" or ")}`),
-        ),
-    );
-  }
-  if (missing.length > 0) {
-    return {
-      id: "launcher",
-      status: "fail",
-      detail: `missing or invalid launcher entry: ${missing.join("; ")}`,
-      fix: dev
-        ? `Rebuild and reinstall the workit package (bun run build) — dist entries must be non-empty Node launchers`
-        : "workit install --hosts=cursor (or workit upgrade --hosts=cursor) — it reinstalls the plugin files and re-registers the MCP launcher",
-    };
-  }
-  if (!dev && res.host !== "cursor") {
+  if (!dev)
     return {
       id: "launcher",
       status: "info",
-      detail:
-        "installed package — non-Cursor launchers ship inside each host plugin, no checkout to check",
+      detail: "installed package — launchers ship inside each host plugin, no checkout to check",
     };
-  }
+  const missing = hostsFor(res.host).flatMap((h) =>
+    launcherSlotsFor(h, dev)
+      .filter((slot) => !slot.some((p) => existsSync(p)))
+      .map((slot) => `${h}: ${slot.join(" or ")}`),
+  );
+  if (missing.length > 0)
+    return {
+      id: "launcher",
+      status: "fail",
+      detail: `missing launcher entry: ${missing.join("; ")}`,
+      fix: "Rebuild the workit packages (bun run build)",
+    };
   return {
     id: "launcher",
     status: "pass",
-    detail: `${res.host} launcher/hook entries present`,
+    detail: `${res.host} launcher entries present`,
   };
 };
 
@@ -1772,26 +1364,6 @@ const checkLauncher = (res: Resolved): DoctorCheck => {
 const checkPluginFiles = (res: Resolved): DoctorCheck => {
   const problems: string[] = [];
   const fixes: string[] = [];
-  if (hostsFor(res.host).includes("cursor")) {
-    const settings = existsSync(res.cursorSettings) ? readJson(res.cursorSettings) : null;
-    const dirs: unknown[] = Array.isArray(settings?.plugin_dirs) ? settings.plugin_dirs : [];
-    for (const entry of dirs.map(String)) {
-      const normal = entry.replaceAll("\\", "/").replace(/\/+$/, "");
-      if (!normal.endsWith("local/workit")) continue;
-      const dir = entry.startsWith("~") ? path.join(res.home, entry.slice(1)) : entry;
-      let state: "missing" | "empty" | null = null;
-      try {
-        state = readdirSync(dir).length === 0 ? "empty" : null;
-      } catch {
-        state = "missing";
-      }
-      if (!state) continue;
-      problems.push(
-        `Cursor registers the Workit plugin at ${entry}, but that directory is ${state}`,
-      );
-      fixes.push("Run `workit install --hosts=cursor` to reinstall the Cursor plugin files");
-    }
-  }
   for (const install of codexWorkitInstalls(res)) {
     if (install.root) continue;
     problems.push(
@@ -1811,142 +1383,6 @@ const checkPluginFiles = (res: Resolved): DoctorCheck => {
     detail: problems.join("; "),
     fix: fixes.join("; "),
   };
-};
-
-// Ask the installed plugin's own hook launcher (hooks/launch.mjs --probe)
-// which runtime Cursor would run (its bundled dist, a global bin, or npx pinned
-// to the plugin's version) and time one no-op hook through it, node startup
-// included, as Cursor pays it. The npx probe runs with --offline, so the
-// doctor never downloads: a cold npx cache reports as such instead.
-const CURSOR_HOOK_FIX = "Run `workit init` and select Cursor to install the bundled hook";
-
-const checkCursorHook = (res: Resolved): DoctorCheck => {
-  if (!hostsFor(res.host).includes("cursor"))
-    return {
-      id: "cursor_hook",
-      status: "pass",
-      detail: "cursor hook not inspected on this host",
-    };
-  if (!existsSync(res.cursorPluginDir))
-    return {
-      id: "cursor_hook",
-      status: "pass",
-      detail: "no Cursor plugin install — hook launcher not inspected",
-    };
-  const launcher = path.join(res.cursorPluginDir, "hooks", "launch.mjs");
-  if (!existsSync(launcher))
-    return {
-      id: "cursor_hook",
-      status: "warn",
-      detail: `cursor hook launcher mode: missing — ${launcher} is absent (an install from before the pinned launcher)`,
-      fix: CURSOR_HOOK_FIX,
-    };
-  // The registered commands must run the launcher; anything else (a legacy
-  // npx @latest entry, a hand edit) is what stale_install repairs.
-  const hooksFile = path.join(res.cursorPluginDir, "hooks", "hooks-cursor.json");
-  const registered = readJson(hooksFile);
-  const sessionCommand = registered?.hooks?.sessionStart?.[0]?.command;
-  const offLauncher = [
-    ...(typeof sessionCommand === "string" &&
-    !isCanonicalCursorHook(sessionCommand, res) &&
-    !validLocalDistHook(sessionCommand, res)
-      ? ["sessionStart"]
-      : []),
-    ...(registered ? cursorHookDrift(registered, res.cursorPluginDir) : ["hooks file"]),
-  ];
-  if (offLauncher.length > 0)
-    return {
-      id: "cursor_hook",
-      status: "warn",
-      detail: `cursor hook launcher mode: stale — ${hooksFile} does not run the launcher for ${offLauncher.join(", ")} (see stale_install)`,
-      fix: "Re-run install-cursor-plugin.sh (or `workit init` with Cursor) to rewrite the hook entries",
-    };
-  const started = performance.now();
-  const probe = spawnSync("node", [launcher, "--probe", "workit-cursor-hook"], {
-    encoding: "utf8",
-    env: { ...res.env, WORKIT_CURSOR_HOOK_NPX_OFFLINE: "1" },
-    timeout: 40_000,
-    windowsHide: true,
-  });
-  const ms = Math.round(performance.now() - started);
-  let report: {
-    mode?: unknown;
-    source?: unknown;
-    version?: unknown;
-    error?: unknown;
-  } = {};
-  try {
-    report = JSON.parse(probe.stdout || "{}");
-  } catch {
-    /* reported below as a failed probe */
-  }
-  const mode = typeof report.mode === "string" ? report.mode : null;
-  if (mode === "missing")
-    return {
-      id: "cursor_hook",
-      status: "warn",
-      detail:
-        "cursor hook launcher mode: missing — no bundled hook, no workit-cursor-hook on PATH, no npx; Cursor hooks fail open (no Workit enforcement)",
-      fix: CURSOR_HOOK_FIX,
-    };
-  // npx-pinned names its version in the source already.
-  const version =
-    mode === "local" && typeof report.version === "string" ? `, v${report.version}` : "";
-  const label = `cursor hook launcher mode: ${mode ?? "unknown"} (${String(report.source ?? launcher)}${version})`;
-  const error =
-    typeof report.error === "string"
-      ? report.error.replace(/^\[workit\] Cursor hook unavailable: /, "")
-      : mode === null
-        ? (probe.error?.message ?? `launcher exited ${probe.status ?? probe.signal}`)
-        : null;
-  if (error)
-    return {
-      id: "cursor_hook",
-      status: "warn",
-      detail: `${label}; probe failed after ${ms} ms (${error})${mode === "npx-pinned" ? " — the pinned package is not in the npx cache yet" : ""}; Cursor hooks fail open until it runs`,
-      fix: CURSOR_HOOK_FIX,
-    };
-  if (mode === "npx-pinned")
-    return {
-      id: "cursor_hook",
-      status: "warn",
-      detail: `${label}; probe ${ms} ms — every Cursor shell command and edit spawns npx`,
-      fix: `${CURSOR_HOOK_FIX} (faster, no npm at hook time)`,
-    };
-  const silent = silentCursorHooks(res);
-  if (silent)
-    return {
-      id: "cursor_hook",
-      status: "warn",
-      detail: `${label}; probe ${ms} ms; ${silent}`,
-      fix: "Open a Cursor agent chat, then re-run `workit doctor`; if this persists, re-run `workit init` with Cursor (it writes absolute hook paths)",
-    };
-  return {
-    id: "cursor_hook",
-    status: "pass",
-    detail: `${label}; probe ${ms} ms`,
-  };
-};
-
-// The Cursor MCP server stamps cursor-session-last-start when Cursor starts
-// it; the hook launcher stamps cursor-hook-last-run on every hook. A session
-// older than the grace period with no hook since means Cursor is not running
-// the plugin's hooks (for example `${CURSOR_PLUGIN_ROOT}` left unexpanded):
-// hooks fail open, so nothing else would show it.
-const SILENT_HOOK_GRACE_MS = 2 * 60_000;
-const mtimeMs = (file: string): number | null => {
-  try {
-    return statSync(file).mtimeMs;
-  } catch {
-    return null;
-  }
-};
-const silentCursorHooks = (res: Resolved): string | null => {
-  const session = mtimeMs(path.join(res.cursorHeartbeatDir, "cursor-session-last-start"));
-  if (session === null || Date.now() - session < SILENT_HOOK_GRACE_MS) return null;
-  const hook = mtimeMs(path.join(res.cursorHeartbeatDir, "cursor-hook-last-run"));
-  if (hook !== null && hook >= session) return null;
-  return `Cursor started the Workit MCP server at ${new Date(session).toISOString()} but no Workit hook has run since${hook === null ? " (none ever)" : ""} — if the agent ran in that window, Cursor is not running the plugin hooks and Workit enforcement is off`;
 };
 
 const checkUtility = (res: Resolved): DoctorCheck => {
@@ -2000,13 +1436,6 @@ const staleEntry = (entry: string): "ok" | "stale" | "missing-file" | "fragile-c
 };
 
 const checkStalePin = (res: Resolved): DoctorCheck => {
-  if (res.host === "cursor") {
-    return {
-      id: "stale_pin",
-      status: "pass",
-      detail: "opencode pin not inspected on the cursor host",
-    };
-  }
   if (!existsSync(res.opencodeConfig)) {
     return {
       id: "stale_pin",
@@ -2060,60 +1489,24 @@ const checkStalePin = (res: Resolved): DoctorCheck => {
   return { id: "stale_pin", status: "pass", detail: "opencode pin resolves" };
 };
 
-// Cursor plugin stale-install detection (CA-01/CA-04). Compares the installed
-// `~/.cursor/plugins/local/workit` against the current runtime source of truth
-// (`CURSOR_RUNTIME_PACKAGE` + the canonical entry builders from registration.ts,
-// D-02) and surfaces a structured `stale_install` finding with the exact repair
-// step. A stale install means the plugin's sessionStart hook and MCP entry run
-// an ancient runtime that no longer auto-registers the workflow features.
-//
-// Three independent staleness signals are read from the installed plugin dir:
-//  1. Legacy selectors (offline evidence, checked first): the plugin's own
-//     mcp.json (`--package=...workit-cursor@<exact>` pins other than the
-//     canonical `@latest`) and hooks-cursor.json sessionStart command.
-//  2. Installed version behind the current source release (offline): the dev
-//     checkout's workit-cursor version (or the doctor's own package version)
-//     is the release train the doctor ships with.
-//  3. Local-dist installs behind the published runtime (needs the registry):
-//     the probe is the sole network read in the doctor. A SUCCEEDED probe with
-//     the installed version genuinely behind the published runtime is a hard
-//     `stale_install` fail (the installer self-heals on it); an unreachable
-//     registry fails open (CA-04) as a `registry_unreachable` warning, never a
-//     false `stale_install` and never a hard doctor failure. Canonical
-//     `@latest` installs skip the probe entirely: the selector resolves fresh
-//     at launch, so the installed package.json version is metadata, not a
-//     freshness signal.
-// OpenCode npm pins (`@workit-dev/opencode` / `@…@latest`) are different:
-// OpenCode freezes the first resolved version under
-// `~/.cache/opencode/packages/@workit-dev/opencode@latest` and does not
+// OpenCode stale-install detection (CA-04). OpenCode npm pins
+// (`@workit-dev/opencode` / `@…@latest`) freeze the first resolved version
+// under `~/.cache/opencode/packages/@workit-dev/opencode@latest` and do not
 // re-resolve on later launches. Doctor compares that cache to the published
-// package (same CA-04 fail-open seam) and tells the user to delete the cache
-// directory so OpenCode can resolve `@latest` again. Exact `@version` pins and
-// `file://` checkout pins skip the comparison.
+// package and tells the user how to refresh it. The registry probe is the sole
+// network read in the doctor: an unreachable registry fails open as a
+// `registry_unreachable` warning, never a false `stale_install`. Exact
+// `@version` pins and `file://` checkout pins skip the comparison.
 // Test seams (no spawns on the canonical path): WORKIT_DOCTOR_STALE_REGISTRY_VERSION
 // short-circuits the probe with the resolved latest version; the optional
 // WORKIT_DOCTOR_STALE_REGISTRY_CMD replaces the `npm view` binary (a
 // nonexistent path deterministically exercises the fail-open path).
-const pluginMcpSelectors = (res: Resolved): string[] | null => {
-  const p = path.join(res.cursorPluginDir, "mcp.json");
-  if (!existsSync(p)) return null;
-  const cfg = readJson(p);
-  const server = cfg?.mcpServers?.workit;
-  if (!server || typeof server !== "object" || Array.isArray(server)) return null;
-  const args = server.args;
-  if (!Array.isArray(args)) return null;
-  return args.map(String).filter((a) => a.startsWith("--package="));
-};
-
 const isFloatingOpenCodeNpmPin = (entry: string): boolean => {
   const s = entry.trim();
   return s === OPENCODE_NPM_PIN || s === `${OPENCODE_NPM_PIN}@latest`;
 };
 
-const registryLatestVersion = (
-  res: Resolved,
-  pkgName: string = CURSOR_RUNTIME_PACKAGE,
-): string | null => {
+const registryLatestVersion = (res: Resolved, pkgName: string): string | null => {
   const seam = res.env.WORKIT_DOCTOR_STALE_REGISTRY_VERSION;
   if (typeof seam === "string" && seam) {
     return /^\d+(?:\.\d+){1,2}$/.test(seam) ? seam : null;
@@ -2132,11 +1525,6 @@ const registryLatestVersion = (
   } catch {
     return null;
   }
-};
-
-const installedPluginVersion = (res: Resolved): string | null => {
-  const pkg = readJson(path.join(res.cursorPluginDir, "package.json"));
-  return typeof pkg?.version === "string" && pkg.version ? pkg.version : null;
 };
 
 /** The workit-opencode version OpenCode cached for itself and the cache entry
@@ -2176,7 +1564,7 @@ const installedOpenCodeCache = (res: Resolved): { version: string; dir: string }
 const OPENCODE_UPDATE_FIX = `workit upgrade (run it again if one just ran: the newer version was published after it read the registry); by hand, from your home directory, \`opencode plugin update ${OPENCODE_NPM_PIN}\`, a second time if the first says "Plugin is not configured"`;
 
 /** OpenCode freezes the first `@latest` resolve in its package cache — detect lag. */
-const checkOpenCodePackageCache = (res: Resolved): DoctorCheck & { registryProbed?: boolean } => {
+const checkStaleInstall = (res: Resolved): DoctorCheck & { registryProbed?: boolean } => {
   if (!existsSync(res.opencodeConfig)) {
     return {
       id: "stale_install",
@@ -2244,224 +1632,13 @@ const checkOpenCodePackageCache = (res: Resolved): DoctorCheck & { registryProbe
   };
 };
 
-/** The CLI's view checks both hosts: a stale Cursor install never hides a stale OpenCode cache. */
-const checkStaleInstall = (res: Resolved): DoctorCheck & { registryProbed?: boolean } => {
-  if (res.host === "opencode") return checkOpenCodePackageCache(res);
-  const cursor = checkCursorStaleInstall(res);
-  if (res.host !== "cli") return cursor;
-  const oc = checkOpenCodePackageCache(res);
-  if (oc.status === "pass") return cursor;
-  if (cursor.status === "pass") return oc;
-  if (oc.id !== "stale_install") return cursor;
-  return {
-    ...cursor,
-    registryProbed: Boolean(cursor.registryProbed || oc.registryProbed),
-    detail: `${cursor.detail}; ${oc.detail}`,
-    fix: [cursor.fix, oc.fix].filter(Boolean).join("; "),
-  };
-};
-
-const checkCursorStaleInstall = (res: Resolved): DoctorCheck & { registryProbed?: boolean } => {
-  if (res.host !== "cursor" && res.host !== "cli") {
-    return {
-      id: "stale_install",
-      status: "pass",
-      detail: "cursor plugin not inspected on this host",
-    };
-  }
-  // Symlink installs into pnpm dlx / _npx caches break when the cache is cleared.
-  // MCP launchers may still be canonical; the plugin dir itself must be real.
-  if (existsSync(res.cursorPluginDir) && lstatSync(res.cursorPluginDir).isSymbolicLink()) {
-    let target = "";
-    try {
-      target = readlinkSync(res.cursorPluginDir);
-    } catch {
-      target = "(unreadable)";
-    }
-    const fragile = isEphemeralCachePath(target);
-    return {
-      id: "stale_install",
-      status: "fail",
-      detail: fragile
-        ? `stale_install: cursor plugin dir is a symlink into a package-manager cache (${target})`
-        : `stale_install: cursor plugin dir is a symlink (${target}) — expected a real directory copy`,
-      fix: "Run `workit init` and select Cursor — install must copy into ~/.cursor/plugins/local/workit",
-    };
-  }
-  const canonicalMcp = cursorMcpServerEntry("").args.find((a) => a.startsWith("--package="));
-  const mcpSelectors = pluginMcpSelectors(res);
-  const legacyPin = (mcpSelectors ?? []).find(
-    (s) => s !== canonicalMcp && s.includes("@workit-dev/cursor@"),
-  );
-  if (legacyPin) {
-    return {
-      id: "stale_install",
-      status: "fail",
-      detail: `stale_install: plugin mcp.json pins a legacy selector ${legacyPin} (canonical: ${canonicalMcp})`,
-      fix: "Re-run install-cursor-plugin.sh — it rewrites the workit MCP entry to the canonical @latest selector",
-    };
-  }
-  const hooksFile = path.join(res.cursorPluginDir, "hooks", "hooks-cursor.json");
-  const hookCmd =
-    (readJson(hooksFile)?.hooks?.sessionStart?.[0]?.command as string | undefined) ?? null;
-  const canonicalHook = canonicalCursorHook;
-  const staleHook =
-    hookCmd !== null &&
-    !isCanonicalCursorHook(hookCmd, res) &&
-    !hookCmd.startsWith("node ") &&
-    hookCmd.includes("@workit-dev/cursor@");
-  if (staleHook) {
-    return {
-      id: "stale_install",
-      status: "fail",
-      detail: `stale_install: sessionStart hook runs a legacy selector (canonical: ${canonicalHook})`,
-      fix: "Re-run install-cursor-plugin.sh — it rewrites the sessionStart hook to the canonical pinned launcher",
-    };
-  }
-  // Enforcement-event drift: a present-but-divergent preToolUse matcher (or
-  // beforeShellExecution command) silently narrows what the hook intercepts.
-  // Absent events are filled by the installer merge, so only divergence fails.
-  const hookDrift = existsSync(hooksFile)
-    ? cursorHookDrift(readJson(hooksFile), res.cursorPluginDir)
-    : [];
-  if (hookDrift.length > 0) {
-    return {
-      id: "stale_install",
-      status: "fail",
-      detail: `stale_install: cursor hook drift on ${hookDrift.join(", ")} (differs from the canonical hook entries)`,
-      fix: "Re-run install-cursor-plugin.sh — it rewrites the workit hook entries to canonical",
-    };
-  }
-  const installed = installedPluginVersion(res);
-  const source = res.dev
-    ? ((readJson(path.join(res.dev, "packages/workit-cursor/package.json"))?.version as
-        | string
-        | undefined) ?? null)
-    : ((readJson(path.join(packageRoot(), "package.json"))?.version as string | undefined) ?? null);
-  // A local-dist install (node entry) runs the installed dir's own dist, so its
-  // version is comparable against the current runtime (and the published one
-  // below). Canonical @latest installs resolve fresh at launch — the installed
-  // package.json version is metadata, not a freshness signal (CA-04), so they
-  // skip both version comparisons and never fail stale_install on metadata.
-  const localDist =
-    mcpSelectors === null &&
-    hookCmd !== null &&
-    !isCanonicalCursorHook(hookCmd, res) &&
-    hookCmd.startsWith("node ");
-  if (localDist && installed !== null && source !== null && !semverAtLeast(installed, source)) {
-    return {
-      id: "stale_install",
-      status: "fail",
-      detail: `stale_install: installed workit-cursor ${installed} is behind the current runtime ${source}`,
-      fix: "Re-run install-cursor-plugin.sh — it refreshes the plugin directory and rewrites the workit MCP/hook entries",
-    };
-  }
-  // Same version, different bytes: the install was hand-edited or built from
-  // a dirty tree. Version strings cannot see that; the bundle hash can. The
-  // dev dist is byte-deterministic, so a mismatch heals with reinstall.
-  if (localDist && installed !== null && source !== null && res.dev) {
-    const entry = /^node\s+(.+)$/.exec((hookCmd ?? "").trim())?.[1]?.trim() ?? "";
-    const sourceBundle =
-      entry && path.isAbsolute(entry)
-        ? path.join(res.dev, "packages", "workit-cursor", "dist", path.basename(entry))
-        : "";
-    if (entry && sourceBundle) {
-      const installedHash = bundleHashOfFile(entry);
-      const sourceHash = bundleHashOfFile(sourceBundle);
-      if (installedHash !== null && sourceHash !== null && installedHash !== sourceHash) {
-        return {
-          id: "stale_install",
-          status: "fail",
-          detail: `stale_install: installed workit-cursor ${installed} runs different bytes than the current runtime build (${path.basename(entry)} hash mismatch)`,
-          fix: "Re-run install-cursor-plugin.sh — it refreshes the plugin directory with the current build",
-        };
-      }
-    }
-  }
-  // A dev checkout's manifests are not synced on main (versions are stamped at
-  // publish time, #704), so npm latest is always ahead: the comparisons above
-  // against the checkout's own build are the freshness signal there.
-  if (installed !== null && localDist && res.dev) {
-    return {
-      id: "stale_install",
-      status: "pass",
-      detail: `installed local-dist workit-cursor ${installed} matches the dev checkout build (not compared with npm latest: main's manifest versions lag the release)`,
-    };
-  }
-  if (installed !== null && localDist) {
-    const expected = registryLatestVersion(res);
-    if (expected === null) {
-      return {
-        id: "registry_unreachable",
-        status: "warn",
-        registryProbed: true,
-        detail:
-          "registry_unreachable: cannot compare installed workit-cursor against the published runtime",
-        fix: "Retry when the npm registry is reachable, or re-run install-cursor-plugin.sh to refresh the install",
-      };
-    }
-    if (!semverAtLeast(installed, expected)) {
-      // The probe SUCCEEDED and the installed version is genuinely behind the
-      // published runtime: report a hard fail so `doctor-check.ts cursor --stale`
-      // exits 2 and the installer self-heals the local-dist install.
-      return {
-        id: "stale_install",
-        status: "fail",
-        registryProbed: true,
-        detail: `stale_install: local-dist workit-cursor ${installed} is behind the published runtime ${expected}`,
-        fix: "Re-run install-cursor-plugin.sh — it refreshes the plugin directory with the current build",
-      };
-    }
-    const cursorOk = {
-      id: "stale_install" as const,
-      status: "pass" as const,
-      registryProbed: true,
-      detail: `installed local-dist workit-cursor ${installed} matches the published runtime ${expected}`,
-    };
-    return cursorOk;
-  }
-  const cursorOk = {
-    id: "stale_install" as const,
-    status: "pass" as const,
-    detail:
-      installed === null
-        ? "installed workit-cursor selectors are canonical"
-        : `installed workit-cursor ${installed} on canonical selectors (hooks run this version through the pinned launcher; MCP resolves @latest at launch)`,
-  };
-  return cursorOk;
-};
-
 const checkDuplicateRegistration = (res: Resolved): DoctorCheck => {
   const problems: string[] = [];
-  const opencodeHost = res.host !== "cursor";
-  const cursorHost = res.host !== "opencode";
-
-  if (opencodeHost && existsSync(res.opencodeConfig)) {
+  if (existsSync(res.opencodeConfig)) {
     const cfg = readJson(res.opencodeConfig);
     const entries = pluginEntries(cfg);
     if (entries.length > 1)
       problems.push(`opencode registers ${entries.length} workit plugin entries`);
-  }
-  if (cursorHost && existsSync(res.cursorSettings)) {
-    const settings = readJson(res.cursorSettings);
-    const enabled = settings?.enabled_plugins;
-    if (enabled && typeof enabled === "object") {
-      const keys = Object.keys(enabled).filter((k) => isWorkitPlugin(k));
-      if (keys.length > 1)
-        problems.push(
-          `cursor enables ${keys.length} workit plugin identities (${keys.join(", ")})`,
-        );
-    }
-    // Entries naming this Workit plugin dir, compared as setup's merge does
-    // (cursorPluginDirKey): a similarly-named unrelated dir (`local/workit-extra`)
-    // or another user's `~other/…` is never counted (CA-09).
-    const pluginKey = cursorPluginDirKey(res.cursorPluginDir, res.home);
-    const dirs = Array.isArray(settings?.plugin_dirs)
-      ? settings.plugin_dirs
-          .map(String)
-          .filter((d) => isWorkitPlugin(d) || cursorPluginDirKey(d, res.home) === pluginKey)
-      : [];
-    if (dirs.length > 1) problems.push(`cursor plugin_dirs has ${dirs.length} workit entries`);
   }
   if (problems.length === 0) {
     return {
@@ -2474,7 +1651,7 @@ const checkDuplicateRegistration = (res: Resolved): DoctorCheck => {
     id: "duplicate_registration",
     status: "fail",
     detail: problems.join("; "),
-    fix: "Re-run install-opencode-plugin.sh / install-cursor-plugin.sh to deduplicate registrations",
+    fix: "Re-run install-opencode-plugin.sh to deduplicate registrations",
   };
 };
 
@@ -2484,11 +1661,7 @@ const checkMalformedConfig = (res: Resolved): DoctorCheck => {
     const p = path.join(res.configDir, name);
     if (existsSync(p)) files.push(p);
   }
-  const opencodeHost = res.host !== "cursor";
-  const cursorHost = res.host !== "opencode";
-  if (opencodeHost && existsSync(res.opencodeConfig)) files.push(res.opencodeConfig);
-  if (cursorHost && existsSync(res.cursorSettings)) files.push(res.cursorSettings);
-  if (cursorHost && existsSync(res.cursorMcp)) files.push(res.cursorMcp);
+  if (existsSync(res.opencodeConfig)) files.push(res.opencodeConfig);
   const bad = files.filter((p) => !parsesAsConfigObject(p));
   if (bad.length === 0)
     return {
@@ -2665,7 +1838,7 @@ const checkWorkspaceMatch = (res: Resolved): DoctorCheck => {
         id: "workspace_mismatch",
         status: "warn",
         detail: [detail, ...modelIssues].join("; "),
-        fix: `Fix the reported models.roles entries in ${file} (roles: decider, implementer, verifier, reviewer, explore, babysit; hosts: claude_code, opencode, codex, cursor, pi, default)`,
+        fix: `Fix the reported models.roles entries in ${file} (roles: decider, implementer, verifier, reviewer, explore, babysit; hosts: claude_code, opencode, codex, default)`,
       };
     return { id: "workspace_mismatch", status: "pass", detail };
   }
@@ -4085,8 +3258,8 @@ const hookRecordsIssued = (root: string): boolean | null => {
  * Codex plugin hook older than this CLI records no SubagentStart session ids,
  * and `ledger verdict` then refuses every real verifier's `--session`. Checked
  * by content (the hook bundle carries ISSUED_SESSIONS_MARKER), not by version:
- * a plugin is republished only when its own sources change. Cursor, OpenCode
- * and Pi issue no ids (host limits in docs/agents/hosts.md).
+ * a plugin is republished only when its own sources change. OpenCode issues
+ * no ids (host limits in docs/agents/hosts.md).
  */
 const checkHookIssuedSessions = (res: Resolved): DoctorCheck => {
   const hooks = [
@@ -4180,7 +3353,6 @@ const checkWorkitOnPath = (res: Resolved): DoctorCheck => {
       label: `Claude Code plugin ${i.id}`,
       version: i.version,
     })),
-    { label: "Cursor plugin", version: installedPluginVersion(res) },
     {
       label: "OpenCode plugin",
       version: installedOpenCodeCache(res)?.version ?? null,
@@ -4233,7 +3405,7 @@ const checkWorkitOnPath = (res: Resolved): DoctorCheck => {
  * one warns with the command that rewrites it; never a failure.
  */
 const checkHostPermissions =
-  (host: PermissionHost, id: DoctorCheckId) =>
+  (host: SetupPermissionHost, id: DoctorCheckId) =>
   (res: Resolved): DoctorCheck => {
     const paths = {
       home: res.home,
@@ -4275,7 +3447,7 @@ const checkHostPermissions =
  * only in OpenCode's deprecated `permission.edit` map still hold: info, with
  * the setup command that moves them to `permissions` (#869). Codex
  * has no path deny: its sandbox mode is reported, and it warns when that
- * sandbox lets agent commands write a guarded path. Pi has no permission layer.
+ * sandbox lets agent commands write a guarded path.
  */
 const checkNativeDeny = (res: Resolved): DoctorCheck => {
   const paths = {
@@ -4283,7 +3455,7 @@ const checkNativeDeny = (res: Resolved): DoctorCheck => {
     env: res.codexHome ? { ...res.env, CODEX_HOME: res.codexHome } : res.env,
     stateDir: res.stateDir,
   };
-  const rows = (["claude-code", "cursor", "opencode", "codex", "pi"] as const)
+  const rows = (["claude-code", "opencode", "codex"] as const)
     .map((host) => nativeDenyHealth(host, paths))
     .filter((row) => row.state !== "no-host");
   if (rows.length === 0)
@@ -4303,9 +3475,7 @@ const checkNativeDeny = (res: Resolved): DoctorCheck => {
   const parts = rows.map((row) => {
     const state =
       row.state === "none"
-        ? row.host === "pi"
-          ? "no permission layer"
-          : "no path deny rule"
+        ? "no path deny rule"
         : row.state === "stale"
           ? `stale (${first(row.stale)} names a path that moved)`
           : row.state === "missing"
@@ -4356,7 +3526,7 @@ const checkNativeDeny = (res: Resolved): DoctorCheck => {
  * on an installed host, with the command that writes the rules.
  */
 const checkGrantRules =
-  (host: PermissionHost, id: DoctorCheckId) =>
+  (host: SetupPermissionHost, id: DoctorCheckId) =>
   (res: Resolved): DoctorCheck => {
     const paths = {
       home: res.home,
@@ -4531,9 +3701,10 @@ const checkLegacyScope = (res: Resolved): DoctorCheck => {
     home: res.home,
     env: res.env,
     opencodeConfig: res.opencodeConfig,
-    piAgentDir: piAgentDirOf(res),
+    // Old-scope Pi and Cursor installs from before those hosts were retired.
+    piAgentDir: res.env.PI_CODING_AGENT_DIR || path.join(res.home, ".pi", "agent"),
     codexHome: codexHomeOf(res),
-    cursorPluginDir: res.cursorPluginDir,
+    cursorPluginDir: path.join(res.home, ".cursor", "plugins", "local", "workit"),
   });
   if (found.length === 0)
     return {
@@ -4614,7 +3785,6 @@ const RUN_CHECKS: Array<(res: Resolved) => DoctorCheck | null> = [
   checkCodexPin,
   checkCodexHooks,
   checkCodexAgents,
-  checkPiExtension,
   checkOpencodeVersion,
   checkClaudePlugin,
   checkClaudeSessionPlugin,
@@ -4625,7 +3795,6 @@ const RUN_CHECKS: Array<(res: Resolved) => DoctorCheck | null> = [
   checkLegacyScope,
   checkAssets,
   checkLauncher,
-  checkCursorHook,
   checkPluginFiles,
   checkUtility,
   checkStalePin,
@@ -4660,10 +3829,8 @@ const RUN_CHECKS: Array<(res: Resolved) => DoctorCheck | null> = [
   checkUnstagedBackups,
   checkHostPermissions("claude-code", "claude_permissions"),
   checkHostPermissions("codex", "codex_permissions"),
-  checkHostPermissions("cursor", "cursor_permissions"),
   checkGrantRules("claude-code", "claude_grant_rules"),
   checkGrantRules("codex", "codex_grant_rules"),
-  checkGrantRules("cursor", "cursor_grant_rules"),
 ];
 
 /** What `workit upgrade` verifies at its end: findings an upgrade can fix. */
@@ -4671,7 +3838,6 @@ const UPGRADE_CHECKS = new Set<(res: Resolved) => DoctorCheck | null>([
   checkVersions,
   checkCodexPin,
   checkCodexAgents,
-  checkPiExtension,
   checkOpencodeVersion,
   checkClaudePlugin,
   checkAssets,
@@ -4683,7 +3849,7 @@ const UPGRADE_CHECKS = new Set<(res: Resolved) => DoctorCheck | null>([
   checkGrantSeal,
   // An upgrade refreshes the native deny rules with the permission block (#820).
   checkNativeDeny,
-  ...RUN_CHECKS.slice(-6),
+  ...RUN_CHECKS.slice(-4),
 ]);
 
 // AR-11/CA-40: the installer guarantees the selected host itself — runtime,

@@ -208,14 +208,14 @@ const readJsonRecord = (file: string): Existing => {
   }
 };
 
-// Mirror of mergeCursorEnabledPlugins' strip(): trailing-separator-insensitive
+// Mirror of the strip() an older Workit's Cursor registration used: trailing-separator-insensitive
 // comparison that guards the filesystem root.
 const stripTrailingSep = (p: string): string => {
   const j = path.join(p);
   return path.dirname(j) === j ? j : j.replace(/[\\/]+$/, "");
 };
 
-// Inverse of mergeCursorSettings: drop workit identities from enabled_plugins,
+// Inverse of an older Workit's Cursor settings merge: drop workit identities from enabled_plugins,
 // drop the canonical plugin dir entry from plugin_dirs. Returns the next record
 // plus whether anything changed (plan/apply share this so outcomes match).
 function cleanCursorSettings(
@@ -270,7 +270,7 @@ function cleanOpenCodeConfig(config: Record<string, unknown>): {
   return { next, changed };
 }
 
-// Inverse of mergeCursorMcp: drop the canonical server name.
+// Inverse of an older Workit's Cursor mcp.json merge: drop the canonical server name.
 function cleanCursorMcp(mcp: Record<string, unknown>): {
   next: Record<string, unknown>;
   changed: boolean;

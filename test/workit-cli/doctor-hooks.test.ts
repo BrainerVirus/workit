@@ -60,8 +60,8 @@ test("Given a host whose newest hook record is a failure, When doctor runs, Then
   recordHookRun("claude_code", "SessionStart", env, minutes(60));
   recordHookFailure("claude_code", "PreToolUse", "needs Node >=24, found 22.1.0", env, minutes(2));
   recordHookFailure("claude_code", "PreToolUse", "needs Node >=24, found 22.1.0", env, minutes(1));
-  recordHookRun("cursor", "sessionStart", env, minutes(1));
-  recordHookFailure("cursor", "sessionStart", "no runtime", env, minutes(30));
+  recordHookRun("codex_cli", "SessionStart", env, minutes(1));
+  recordHookFailure("codex_cli", "SessionStart", "no runtime", env, minutes(30));
   const check = row(env, "hook_runs");
   expect(check.status).toBe("warn");
   expect(check.detail).toBe(

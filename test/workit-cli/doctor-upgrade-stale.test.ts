@@ -1,5 +1,5 @@
 // The doctor `workit upgrade` ends with: a stale OpenCode package cache must
-// read as stale_install even when the Cursor install is stale too.
+// read as stale_install.
 import { afterAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -14,7 +14,7 @@ const write = (file: string, value: unknown) => {
   writeFileSync(file, JSON.stringify(value));
 };
 
-test("Given a stale Cursor install and a stale OpenCode @latest cache, When upgrade's closing doctor runs, Then stale_install names both", () => {
+test("Given a stale OpenCode @latest cache, When upgrade's closing doctor runs, Then stale_install names it", () => {
   const home = path.join(base, "home");
   const cwd = path.join(base, "cwd");
   mkdirSync(cwd, { recursive: true });
@@ -25,15 +25,6 @@ test("Given a stale Cursor install and a stale OpenCode @latest cache, When upgr
   });
   write(path.join(home, ".config/opencode/opencode.json"), {
     plugin: ["@workit-dev/opencode"],
-  });
-  write(path.join(home, ".cursor/plugins/local/workit/mcp.json"), {
-    mcpServers: {
-      // An old exact pin, built at runtime: the manifest scan keeps source selectors canonical.
-      workit: {
-        command: "npx",
-        args: ["-y", ["--package=@workit-dev/cursor", "1.0.0"].join("@")],
-      },
-    },
   });
   const env: NodeJS.ProcessEnv = {
     ...process.env,
@@ -54,7 +45,6 @@ test("Given a stale Cursor install and a stale OpenCode @latest cache, When upgr
   });
   const stale = report.checks.find((check) => check.id === "stale_install");
   expect(stale?.status).toBe("fail");
-  expect(stale?.detail).toContain("legacy selector");
   expect(stale?.detail).toContain("workit-opencode 8.40.8 behind published 8.44.0");
   expect(stale?.fix).toContain("opencode plugin update");
 });
