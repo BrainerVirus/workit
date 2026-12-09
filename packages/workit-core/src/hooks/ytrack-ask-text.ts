@@ -3,8 +3,8 @@
 // prompt, not handed to the user's terminal: the prompt shows the command
 // with each `$(workit dir <kind>)` resolved to the directory it names (a
 // Workit-known path, so the user reads where the file is), and the text of
-// each file the write posts (`--body-file`, `--description-file`, `-F
-// text=@<file>`), so the yes is given on what YouTrack receives; a write
+// each file the write posts (`--body-file`, `--description-file`, `-F`,
+// `--input`, `-F <key>=@<file>`), so the yes is given on what YouTrack receives; a write
 // whose posted text the prompt cannot show is refused naming the plain call.
 import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
@@ -37,20 +37,35 @@ export const resolveWorkitDirs = (command: string, cwd: string): string =>
 /** A file value whose text the prompt cannot show: stdin, or one the shell expands. */
 const UNSHOWABLE = /^-$|[$`*?[]/u;
 
-/** The files a ytrack write posts the text of, as written in `segments`. */
+/** A flag whose value is a file ytrack posts: `--input` (api) or any `--<what>-file`. */
+const FILE_FLAG = /^(--input|--[a-z][\w-]*-file)(?:=(.*))?$/u;
+
+/**
+ * The files a ytrack write posts the text of, as written in `segments`:
+ * `--input`, `--body-file`, `--description-file` (any `--<what>-file`), and
+ * `-F`/`--field`, which on `ytrack api` reads `key=@file` into any key and
+ * elsewhere (`issue create`, `issue comment add|update`) is the short form of
+ * the file flag itself. A flag with no value counts as stdin.
+ */
 const postedFiles = (segments: readonly Segment[]): string[] => {
   const files: string[] = [];
   for (const { words } of segments) {
+    const api = words.includes("api");
     for (let at = 0; at < words.length; at++) {
       const word = words[at] ?? "";
-      const flag = /^(--(?:body|description)-file)(?:=(.*))?$/u.exec(word);
+      const flag = FILE_FLAG.exec(word);
       if (flag) {
         files.push(flag[2] ?? words[++at] ?? "-");
         continue;
       }
-      const field = /^(?:-F|--field)$/u.test(word) ? words[at + 1] : /^-F(.+)$/u.exec(word)?.[1];
-      const upload = field ? /^text=@(.+)$/u.exec(field)?.[1] : undefined;
-      if (upload) files.push(upload);
+      let value: string | undefined;
+      if (word === "-F" || word === "--field") value = words[++at] ?? "-";
+      else if (word.startsWith("--field=")) value = word.slice("--field=".length);
+      else if (/^-F./u.test(word)) value = word.slice(2);
+      if (value === undefined) continue;
+      const upload = /^[^=]*=@(.*)$/u.exec(value)?.[1];
+      if (upload !== undefined) files.push(upload);
+      else if (!api) files.push(value);
     }
   }
   return files;
