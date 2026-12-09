@@ -141,6 +141,7 @@ export const SUBCOMMAND_IDS = [
   "roll",
   "driver",
   "search",
+  "link",
 ] as const;
 
 /** The envelope codes (packages/workit-cli/src/output.ts EnvelopeCode); 1: other. */
