@@ -39,7 +39,7 @@
       "ignoreUnresolved": ["scripts/build.ts"]
     },
     "packages/workit-opencode": {
-      "entry": ["src/index.ts!", "index.ts!", "scripts/build.ts!"],
+      "entry": ["src/index.ts!", "src/tui/index.ts!", "index.ts!", "scripts/build.ts!"],
       "project": ["src/**/*.ts!", "scripts/**/*.ts!"],
       "ignoreUnresolved": ["scripts/build.ts"]
     },
