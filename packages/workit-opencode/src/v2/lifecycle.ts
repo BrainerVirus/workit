@@ -12,7 +12,7 @@ import { sameWorkspace } from "../shared/session";
 import { spoolDenial } from "@workit-dev/core/src/hooks/deny-spool";
 import { endSession, reapAtStart } from "@workit-dev/core/src/hooks/teardown";
 import { roleForAgentType } from "@workit-dev/core/src/core/role-models";
-import { ambiguousLaunch, matchLaunch } from "./launch-match";
+import { ambiguousLaunch, matchLaunch, WORKER_ROLE } from "./launch-match";
 
 /** V2 session facts the lifecycle binds to. `directory` is
  * `Session.Info.location.directory`; `outcome` is the terminal marker the host
@@ -128,15 +128,6 @@ const assignCall = (
     stoppingCondition: assignment.stoppingCondition,
   })}`;
 
-/** The worker roles a launch's agent maps to (launch-match.ts). */
-const LAUNCH_ROLE: Record<string, string> = {
-  implementer: "implementer",
-  reviewer: "reviewer",
-  verifier: "reviewer",
-  decider: "reviewer",
-  explore: "investigator",
-};
-
 /** The assignment a launch describes: its role, its description (or first prompt line) as objective. */
 const launchAssignment = (
   input: unknown,
@@ -152,7 +143,7 @@ const launchAssignment = (
           .find((line) => line.trim())
           ?.trim() ?? "");
   return {
-    role: (selector && LAUNCH_ROLE[selector.role]) || "implementer",
+    role: (selector && WORKER_ROLE[selector.role]) || "implementer",
     objective: (described || "the work this subagent launch describes").slice(0, 200),
     stoppingCondition: "report back to the coordinator when the objective is met or blocked",
   };

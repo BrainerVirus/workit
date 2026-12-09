@@ -26,7 +26,7 @@ const MIN_OBJECTIVE = 12;
 const WHOLE_CHECKOUT = new Set(["", ".", "./", "*", "**", "./**"]);
 
 /** The model role a launch asks for, as a worker role. */
-const WORKER_ROLE: Record<string, Worker["data"]["assignment"]["role"]> = {
+export const WORKER_ROLE: Record<string, Worker["data"]["assignment"]["role"]> = {
   implementer: "implementer",
   reviewer: "reviewer",
   verifier: "reviewer",

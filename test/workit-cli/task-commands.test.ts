@@ -549,7 +549,7 @@ test("Given a worker assigned on one branch, When `workit worker cancel` runs on
     ).toBe(1);
     expect(stale.read().stderr).toMatch(
       new RegExp(
-        `workit worker cancel ${workerId} --task [0-9a-f-]{36} --payload '\\{"reason":"stale"\\}'`,
+        `workit --cwd \\S+ worker cancel ${workerId} --task [0-9a-f-]{36} --payload '\\{"reason":"stale"\\}'`,
       ),
     );
 
