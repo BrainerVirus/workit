@@ -18,7 +18,7 @@ import { REFUSAL_CODES, sessionRow, type RefusalCode } from "./schema";
 import type { HostSync } from "./sync";
 
 /** `WORKIT_CLAUDE_PROJECTS_DIR`, else `<CLAUDE_CONFIG_DIR or ~/.claude>/projects`. */
-const claudeProjectsDir = (env: NodeJS.ProcessEnv): string =>
+export const claudeProjectsDir = (env: NodeJS.ProcessEnv): string =>
   env.WORKIT_CLAUDE_PROJECTS_DIR ||
   path.join(env.CLAUDE_CONFIG_DIR || path.join(userHome(env), ".claude"), "projects");
 
@@ -26,7 +26,7 @@ const claudeProjectsDir = (env: NodeJS.ProcessEnv): string =>
 const hash48 = (text: string): number =>
   createHash("sha256").update(text).digest().readUIntBE(0, 6);
 
-type Transcript = { file: string; nativeId: string; leadId?: string };
+export type Transcript = { file: string; nativeId: string; leadId?: string };
 
 const listDir = (dir: string): fs.Dirent[] => {
   try {
@@ -37,7 +37,7 @@ const listDir = (dir: string): fs.Dirent[] => {
 };
 
 /** Every session and subagent transcript under `root`. */
-const transcripts = (root: string): Transcript[] => {
+export const transcripts = (root: string): Transcript[] => {
   const found: Transcript[] = [];
   for (const project of listDir(root)) {
     if (!project.isDirectory()) continue;
