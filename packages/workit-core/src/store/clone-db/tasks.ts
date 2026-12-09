@@ -5,7 +5,8 @@
 //
 // This module reaches no SQLite code (types only): TaskStore, which a Cursor
 // hook loads, imports it and opens store.db through storeDbOpener, which
-// schema.ts sets when a process loads it (the CLI does through core.ts).
+// schema.ts sets as it loads; a process that never loads schema.ts keeps
+// tasks in files only.
 import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
 import type { StoreEvent } from "../event-log";
 import type { ThreadsStore } from "../threads/store";
