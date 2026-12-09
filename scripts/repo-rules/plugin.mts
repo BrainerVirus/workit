@@ -144,6 +144,14 @@ const TEXT_COLUMNS: Record<string, readonly string[]> = {
     "sessions.git_branch",
     "sessions.model",
   ],
+  // threads.db v2: a native session id, a YouTrack issue id and the work item id ytrack returned.
+  "packages/workit-core/src/store/threads/store.ts": [
+    "session_links.session",
+    "session_links.issue",
+    "time_entries.session",
+    "time_entries.issue",
+    "time_entries.remote_id",
+  ],
 };
 const META_COLUMNS = ["meta.key", "meta.value"];
 

@@ -1,6 +1,7 @@
 # Threads: the per-user SQLite store
 
 Status: part 1 (the store foundation) ships with #329. Decision mvi73gv3 (B1).
+Schema v2 adds session links and logged time (#1057 step 10).
 
 Workit keeps state shared by every session of one user in loose files under the
 state dir. Parallel sessions race on them (#292, #311, #312), and the lease,
@@ -144,6 +145,51 @@ Part 2 (wave 10) adds them as v2 columns in the same migration that moves the
 other loose files in, reads a row's sidecar once while migrating it, and then
 removes the sidecar reader and the `rows/` files. The stop channel stays a
 file: the supervisor polls it without opening the store.
+
+### v2
+
+Session links and logged time (#1057 step 10, absorbs #330). A person
+confirms both, so they are authoritative and live here, not in the rebuildable
+`index.db` ([index-db.md](index-db.md)). Both tables are `STRICT`; a session is
+keyed by its host (`1` claude-code, `2` codex, `3` opencode, `4` cursor, `5` pi:
+index.db's order) and the host's own session id. No title, prompt or path is
+kept: the text columns are ids only, on the `sqlite-text-column` rule's
+allow-list.
+
+`session_links`: which YouTrack issue a host session worked on
+(`workit sessions link`). One row per session; linking again replaces it.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `host` | INTEGER NOT NULL | the host, as above |
+| `session` | TEXT NOT NULL | the host's session id |
+| `issue` | TEXT NOT NULL | a YouTrack issue id (`APP-123`) |
+| `source` | INTEGER NOT NULL | `1` manual (`--issue`), `2` the session's branch |
+| `linked_ms` | INTEGER NOT NULL | when it was linked |
+
+Primary key `(host, session)`.
+
+`time_entries`: time logged for a session through `workit sessions time --log
+--yes` (`ytrack work-item add`). The first row for a session and issue wins
+(`ON CONFLICT DO NOTHING`), so a second `--log --yes` finds it and spawns
+nothing: no duplicate work item.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `host` | INTEGER NOT NULL | the host, as above |
+| `session` | TEXT NOT NULL | the host's session id |
+| `issue` | TEXT NOT NULL | the issue the time went on |
+| `minutes` | INTEGER NOT NULL | the minutes logged |
+| `day_ms` | INTEGER NOT NULL | the work item's date, UTC midnight of that day |
+| `remote_id` | TEXT | the work item id ytrack returned; null when it printed none |
+| `logged_ms` | INTEGER NOT NULL | when it was logged |
+
+Primary key `(host, session, issue)`.
+
+The time is an estimate from the session's events: the gaps between them
+summed, each capped at 5 minutes, rounded up to whole minutes. Only Claude Code
+transcripts carry a time per event today; another host's session is refused
+as `unavailable`, never estimated from its start and end alone.
 
 ## Later parts (not in part 1)
 

@@ -41,6 +41,25 @@ const MIGRATIONS: readonly string[] = [
    );
    CREATE INDEX procs_session ON procs (session);
    CREATE INDEX procs_repo ON procs (repo);`,
+  // v2 (#1057 step 10): a host session's issue and the time logged for it.
+  `CREATE TABLE session_links (
+     host INTEGER NOT NULL,
+     session TEXT NOT NULL,
+     issue TEXT NOT NULL,
+     source INTEGER NOT NULL CHECK (source IN (1, 2)),
+     linked_ms INTEGER NOT NULL,
+     PRIMARY KEY (host, session)
+   ) STRICT;
+   CREATE TABLE time_entries (
+     host INTEGER NOT NULL,
+     session TEXT NOT NULL,
+     issue TEXT NOT NULL,
+     minutes INTEGER NOT NULL,
+     day_ms INTEGER NOT NULL,
+     remote_id TEXT,
+     logged_ms INTEGER NOT NULL,
+     PRIMARY KEY (host, session, issue)
+   ) STRICT;`,
 ];
 
 /** The schema version this build writes and the newest it opens. */

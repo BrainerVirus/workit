@@ -221,14 +221,14 @@ afterAll(() => {
 });
 
 test.each(["bun", "node"] as const)(
-  "Given no DB, When the store opens on %s, Then threads.db is created mode 0600 at schema v1 under WORKIT_STATE_DIR",
+  "Given no DB, When the store opens on %s, Then threads.db is created mode 0600 at schema v2 under WORKIT_STATE_DIR",
   async (runtime) => {
     const state = path.join(tempDir("wk-threads-"), "nested", "state");
     const opened = await worker(runtime, "open", state);
     expect(opened.stderr).toBe("");
     expect(JSON.parse(opened.stdout)).toEqual({
       file: path.join(state, "threads.db"),
-      version: "1",
+      version: "2",
     });
     const file = path.join(state, "threads.db");
     if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600);
@@ -432,13 +432,13 @@ test.each(["bun", "node"] as const)(
   },
 );
 
-/** A file a newer Workit wrote: schema v2, still in rollback-journal mode. */
+/** A file a newer Workit wrote: schema v3, still in rollback-journal mode. */
 const newerDb = (state: string): string => {
   const file = path.join(state, "threads.db");
   const db = new Database(file, { create: true });
   db.exec("PRAGMA journal_mode = DELETE");
   db.exec("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
-  db.exec("INSERT INTO meta VALUES ('schema_version', '2')");
+  db.exec("INSERT INTO meta VALUES ('schema_version', '3')");
   db.exec("CREATE TABLE future (id TEXT PRIMARY KEY)");
   db.close();
   // A newer Workit makes its file private too.
@@ -447,10 +447,10 @@ const newerDb = (state: string): string => {
 };
 
 const REFUSAL =
-  /threads\.db is at schema v2, and this Workit knows only up to v1: it was written by a newer Workit\. Upgrade Workit \(`workit upgrade`\) to open it; nothing was written\./u;
+  /threads\.db is at schema v3, and this Workit knows only up to v2: it was written by a newer Workit\. Upgrade Workit \(`workit upgrade`\) to open it; nothing was written\./u;
 
-test("Given a DB at schema v2 and this build knowing v1, When it opens in process, Then it refuses naming both versions and the upgrade, and the bytes are unchanged", () => {
-  const state = tempDir("wk-threads-v2-");
+test("Given a DB at schema v3 and this build knowing v2, When it opens in process, Then it refuses naming both versions and the upgrade, and the bytes are unchanged", () => {
+  const state = tempDir("wk-threads-v3-");
   const file = newerDb(state);
   const before = sha(file);
 
@@ -492,9 +492,9 @@ test("Given another store file with its own migrations, When it opens and a newe
 });
 
 test.each(["bun", "node"] as const)(
-  "Given a DB at schema v2, When a %s process opens it, Then it exits refusing and the bytes are unchanged",
+  "Given a DB at schema v3, When a %s process opens it, Then it exits refusing and the bytes are unchanged",
   async (runtime) => {
-    const state = tempDir("wk-threads-v2-");
+    const state = tempDir("wk-threads-v3-");
     const file = newerDb(state);
     const before = sha(file);
     const opened = await worker(runtime, "open", state);
@@ -732,7 +732,7 @@ test("Given an unsafe threads.db, When opened in process, Then the error is a Th
 });
 
 test.each(["node", "bun"] as const)(
-  "Given no DB, When two %s processes open it at the same moment, Then both open it at v1 in WAL",
+  "Given no DB, When two %s processes open it at the same moment, Then both open it at v2 in WAL",
   async (runtime) => {
     // Switching a fresh file to WAL fails at once while another process has
     // it open; before the retry, about half of these rounds lost one opener.
@@ -751,7 +751,7 @@ test.each(["node", "bun"] as const)(
       try {
         expect(db.query("PRAGMA journal_mode").get()).toEqual({ journal_mode: "wal" });
         expect(db.query("SELECT value FROM meta WHERE key = 'schema_version'").get()).toEqual({
-          value: "1",
+          value: "2",
         });
       } finally {
         db.close();
@@ -771,7 +771,7 @@ test.skipIf(process.platform === "win32").each(["bun", "node"] as const)(
     expect(opened.stderr).toBe("");
     expect(JSON.parse(opened.stdout)).toEqual({
       file: path.join(linked, "threads.db"),
-      version: "1",
+      version: "2",
     });
   },
 );
