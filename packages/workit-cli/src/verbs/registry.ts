@@ -654,14 +654,33 @@ export const VERBS: readonly VerbEntry[] = [
     subcommands: [
       {
         name: "list",
-        usage: "workit sessions list [--limit <n>]",
+        usage:
+          "workit sessions list [--limit <n>] [--host <host>] [--repo <dir>] [--since YYYY-MM-DD]",
         summary:
           "Sync index.db from the hosts' own stores (read-only, only what changed), then list each session: host, id, lead, updated, model, tokens, cwd",
       },
+      {
+        name: "show",
+        usage: "workit sessions show <id|prefix>",
+        summary:
+          "One session in full: host, id, cwd, branch, model, start and update times, token totals, and its title read from the host's store at display time",
+      },
+      {
+        name: "search",
+        usage:
+          "workit sessions search <query> [--limit <n>] [--host <host>] [--repo <dir>] [--since YYYY-MM-DD]",
+        summary:
+          "List the sessions whose id, cwd, branch or model contains the query (case-insensitive), newest first",
+      },
     ],
-    examples: ["workit sessions list --json"],
+    examples: [
+      "workit sessions list --json",
+      "workit sessions show 3f2a --json",
+      "workit sessions search feature/login --host claude-code --since 2026-12-01",
+    ],
     notes: [
       "index.db keeps numbers plus the native id, cwd, branch and model; never a title, prompt or tool input. Cursor and Pi are not read yet (docs/specs/index-db.md).",
+      "--host is claude-code, codex, opencode, cursor or pi; --repo keeps sessions whose cwd is that directory or under it; --since keeps sessions updated from that UTC day on. A host whose store cannot be read is a warning; the others still list.",
     ],
     load: () => import("./sessions"),
   }),

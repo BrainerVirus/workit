@@ -14,7 +14,7 @@ import { openSqliteStore, type ThreadsStore } from "../threads/store";
 const INDEX_DB = "index.db";
 
 /** Host enum stored as an INTEGER. Append-only: a value is never reused. */
-const HOSTS = ["claude-code", "codex", "opencode", "cursor", "pi"] as const;
+export const HOSTS = ["claude-code", "codex", "opencode", "cursor", "pi"] as const;
 export type HostName = (typeof HOSTS)[number];
 const hostId = (host: HostName): number => HOSTS.indexOf(host) + 1;
 export const hostName = (id: number): HostName | "unknown" => HOSTS[id - 1] ?? "unknown";

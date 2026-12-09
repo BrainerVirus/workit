@@ -11,11 +11,11 @@ import { readMark, sessionRow, writeMark } from "./schema";
 import type { HostSync } from "./sync";
 
 /** `WORKIT_CODEX_DIR`, else `CODEX_HOME`, else `~/.codex`. */
-const codexDir = (env: NodeJS.ProcessEnv): string =>
+export const codexDir = (env: NodeJS.ProcessEnv): string =>
   env.WORKIT_CODEX_DIR || env.CODEX_HOME || path.join(userHome(env), ".codex");
 
 /** The `state_<N>.sqlite` with the highest N, or undefined. */
-const newestState = (dir: string): string | undefined => {
+export const newestState = (dir: string): string | undefined => {
   let names: string[];
   try {
     names = fs.readdirSync(dir);

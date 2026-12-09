@@ -84,7 +84,7 @@ test("Given an unknown flag or subcommand, When `workit sessions` runs, Then it 
   const flag = await cli(root, env, ["sessions", "list", "--all"]);
   expect(flag.code).toBe(2);
   expect(flag.stderr).toContain("--all");
-  const sub = await cli(root, env, ["sessions", "show"]);
+  const sub = await cli(root, env, ["sessions", "frob"]);
   expect(sub.code).toBe(2);
   expect(sub.stderr).toContain("workit sessions list");
 });

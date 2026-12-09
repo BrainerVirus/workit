@@ -1,0 +1,82 @@
+// What every `workit sessions` subcommand shares: open index.db, sync it from
+// the hosts (a host that cannot be read is a warning on stderr and in the
+// envelope, never a failure), and the one-line form of a session.
+import { openIndexDb } from "@workit-dev/core/src/store/index-db/schema";
+import type { SessionFilter } from "@workit-dev/core/src/store/index-db/query";
+import {
+  listSessions,
+  syncIndex,
+  type HostSync,
+  type SessionSummary,
+} from "@workit-dev/core/src/store/index-db/sync";
+import { emit, fail, type Envelope, type Io } from "../../output";
+
+/** The parsed `workit sessions` command line (one parser for every subcommand). */
+export type SessionsArgs = {
+  /** The words after the subcommand: show's id, search's query. */
+  words: string[];
+  /** How many sessions to print; 0 prints all. */
+  limit: number;
+  filter: Omit<SessionFilter, "query">;
+};
+
+export type Indexed = { sessions: SessionSummary[]; sync: HostSync[]; warnings: string[] };
+
+/** Syncs index.db, then hands every indexed session to `body`; exits unavailable when it cannot be opened. */
+export const withIndex = (io: Io, body: (index: Indexed) => number): number => {
+  let store;
+  try {
+    store = openIndexDb(io.env);
+  } catch (error) {
+    return emit(io, fail("unavailable", (error as Error).message));
+  }
+  try {
+    const sync = syncIndex(store, io.env);
+    const warnings = sync.flatMap((host) => (host.warning ? [host.warning] : []));
+    for (const warning of warnings) io.stderr(`workit: warning: ${warning}\n`);
+    return body({ sessions: listSessions(store), sync, warnings });
+  } finally {
+    store.close();
+  }
+};
+
+/** The envelope with the sync warnings added when there are any. */
+export const withWarnings = <T>(
+  envelope: Envelope<T>,
+  warnings: string[],
+): Envelope<T> & { warnings?: string[] } =>
+  warnings.length ? { ...envelope, warnings } : envelope;
+
+export const timeOf = (ms: number | null): string =>
+  ms === null ? "-" : new Date(ms).toISOString();
+
+const line = (row: SessionSummary): string =>
+  [
+    timeOf(row.updatedMs),
+    row.host,
+    row.id,
+    ...(row.lead ? [`lead ${row.lead}`] : []),
+    row.model ?? "-",
+    `${row.tokens.total} tokens`,
+    row.cwd ?? "-",
+  ].join("  ");
+
+/** At most `limit` sessions (0: all), with the line saying how many were left out. */
+export const limited = (
+  sessions: SessionSummary[],
+  limit: number,
+): { sessions: SessionSummary[]; total: number } => ({
+  sessions: limit === 0 ? sessions : sessions.slice(0, limit),
+  total: sessions.length,
+});
+
+export const listLines = (
+  data: { sessions: SessionSummary[]; total: number },
+  empty: string,
+): string[] => {
+  if (!data.sessions.length) return [empty];
+  const lines = data.sessions.map(line);
+  return data.total > data.sessions.length
+    ? [...lines, `${data.sessions.length} of ${data.total} sessions (--limit 0 lists all)`]
+    : lines;
+};
