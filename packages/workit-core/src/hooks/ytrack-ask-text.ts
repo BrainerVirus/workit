@@ -4,13 +4,14 @@
 // with each `$(workit dir <kind>)` resolved to the directory it names (a
 // Workit-known path, so the user reads where the file is), and the text of
 // each file the write posts (`--body-file`, `--description-file`, `-F
-// text=@<file>`), so the yes is given on what YouTrack receives.
+// text=@<file>`), so the yes is given on what YouTrack receives; a write
+// whose posted text the prompt cannot show is refused naming the plain call.
 import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { shownText } from "../approvals/store";
 import { isRepoDirKind, repoDirPath } from "../core/repo-paths";
 import { WORKIT_DIR_KINDS, workitDir } from "../core/workit-paths.mjs";
-import { segmentsOf } from "./shell-words";
+import { type Segment, segmentsOf } from "./shell-words";
 
 /** `$(workit dir <kind>)` or `` `workit dir <kind>` ``, with nothing else in the substitution. */
 const WORKIT_DIR = /\$\(\s*workit\s+dir\s+([a-z]+)\s*\)|`\s*workit\s+dir\s+([a-z]+)\s*`/gu;
@@ -33,53 +34,94 @@ const dirOf = (kind: string, cwd: string): string | null => {
 export const resolveWorkitDirs = (command: string, cwd: string): string =>
   command.replace(WORKIT_DIR, (whole, a?: string, b?: string) => dirOf(a ?? b ?? "", cwd) ?? whole);
 
-/** The files a ytrack write posts the text of, as written in `command`. */
-const postedFiles = (command: string): string[] => {
+/** A file value whose text the prompt cannot show: stdin, or one the shell expands. */
+const UNSHOWABLE = /^-$|[$`*?[]/u;
+
+/** The files a ytrack write posts the text of, as written in `segments`. */
+const postedFiles = (segments: readonly Segment[]): string[] => {
   const files: string[] = [];
-  for (const segment of segmentsOf(command, "posix")) {
-    const { words } = segment;
+  for (const { words } of segments) {
     for (let at = 0; at < words.length; at++) {
       const word = words[at] ?? "";
       const flag = /^(--(?:body|description)-file)(?:=(.*))?$/u.exec(word);
       if (flag) {
-        const value = flag[2] ?? words[++at];
-        if (value && value !== "-" && !/[$`]/u.test(value)) files.push(value);
+        files.push(flag[2] ?? words[++at] ?? "-");
         continue;
       }
       const field = /^(?:-F|--field)$/u.test(word) ? words[at + 1] : /^-F(.+)$/u.exec(word)?.[1];
       const upload = field ? /^text=@(.+)$/u.exec(field)?.[1] : undefined;
-      if (upload && upload !== "-" && !/[$`]/u.test(upload)) files.push(upload);
+      if (upload) files.push(upload);
     }
   }
   return files;
 };
 
-/** One file's text for the prompt, or a line saying why it is not shown. */
-const fileLines = (file: string, cwd: string): string[] => {
+/** One file's text for the prompt, or why the prompt cannot show it. */
+const fileLines = (file: string, cwd: string): { lines: string[] } | { why: string } => {
+  if (UNSHOWABLE.test(file)) return { why: `${file} is not a file the prompt can read` };
   const full = path.resolve(cwd, file);
   try {
     const stat = statSync(full);
-    if (!stat.isFile()) return [`${file}: not a file`];
-    if (stat.size > SHOWN_BYTES) return [`${file}: ${stat.size} bytes, too long to show here`];
-    return [`${file} holds:`, ...shownText(readFileSync(full, "utf8"))];
+    if (!stat.isFile()) return { why: `${file} is not a file` };
+    if (stat.size > SHOWN_BYTES) return { why: `${file} is ${stat.size} bytes, too long to show` };
+    return { lines: [`${file} holds:`, ...shownText(readFileSync(full, "utf8"))] };
   } catch {
-    return [`${file}: no such file yet`];
+    return { why: `${file} does not exist yet` };
   }
 };
 
+/** A raw ytrack write as OpenCode asks on it, or why it cannot be asked. */
+export type YtrackAsk = { kind: "ask"; text: string } | { kind: "deny"; reason: string };
+
+/** The way forward a refused ask names: the file first, then the call alone. */
+const PLAIN_CALL =
+  "Write the text to a file in its own call first, then run the ytrack call alone (no `&&`, `;`, `|`, redirect or substitution but `$(workit dir <kind>)`), with `--body-file <file>`: OpenCode then asks showing the text it posts.";
+
 /**
- * The prompt text for a raw ytrack write the host asks on: `reason` (what the
- * guard says), the command as it runs once `workit dir` substitutions are
- * resolved, and the text of each file it posts.
+ * The prompt for a raw ytrack write the host asks on (#1149), so the yes is
+ * given on what YouTrack receives: `reason` (what the guard says), the whole
+ * command as it runs once `workit dir` substitutions are resolved, and the
+ * text of each file it posts. Refused instead when the prompt could not show
+ * that text: a substitution other than `workit dir` (its output is not
+ * known), a posted file that is stdin, expanded, missing or too long, or a
+ * posted file in a chain, pipe or redirect (an earlier part could write it).
+ * L: the file is read when OpenCode asks; a change between the ask and the
+ * run (another tool call in the same turn) is not caught.
  */
-export const ytrackAskText = (cwd: string, command: string, reason: string): string => {
+export const ytrackAsk = (cwd: string, command: string, reason: string): YtrackAsk => {
   const resolved = resolveWorkitDirs(command, cwd);
-  const files = postedFiles(resolved);
-  return [
-    reason,
-    ...(resolved === command ? [] : ["", "It runs as:", `    ${resolved}`]),
-    ...(files.length ? ["", ...files.flatMap((file) => fileLines(file, cwd))] : []),
-    "",
-    "Yes runs this one call; No runs nothing.",
-  ].join("\n");
+  const segments = segmentsOf(resolved, "posix");
+  const refuse = (why: string): YtrackAsk => ({
+    kind: "deny",
+    reason: `OpenCode cannot show what this ytrack write posts: ${why}. ${PLAIN_CALL}`,
+  });
+  if (segments.some((segment) => segment.unanalyzable))
+    return refuse("the command could not be read");
+  if (segments.some((segment) => segment.subs?.length))
+    return refuse("a substitution produces part of it");
+  const files = postedFiles(segments);
+  const plain =
+    segments.length === 1 &&
+    !segments[0]?.redirects.length &&
+    !segments[0]?.stdin?.length &&
+    !segments[0]?.inputs?.length;
+  if (files.length && !plain) return refuse("it posts a file from a chain, pipe or redirect");
+  const shown: string[] = [];
+  for (const file of files) {
+    const read = fileLines(file, cwd);
+    if ("why" in read) return refuse(read.why);
+    shown.push(...read.lines);
+  }
+  return {
+    kind: "ask",
+    text: [
+      reason,
+      "",
+      "It runs as:",
+      `    ${resolved}`,
+      ...(shown.length ? ["", ...shown] : []),
+      "",
+      "Yes runs this one call; No runs nothing.",
+    ].join("\n"),
+  };
 };

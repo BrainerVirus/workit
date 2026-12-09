@@ -10,7 +10,7 @@ import {
 import { namesTicket, TICKET_DENY } from "@workit-dev/core/src/approvals/store";
 import { userOnlyWorkitCall } from "@workit-dev/core/src/hooks/delivery-verbs";
 import { ytrackGate } from "@workit-dev/core/src/hooks/ytrack-guard";
-import { ytrackAskText } from "@workit-dev/core/src/hooks/ytrack-ask-text";
+import { ytrackAsk } from "@workit-dev/core/src/hooks/ytrack-ask-text";
 import { spoolDenial } from "@workit-dev/core/src/hooks/deny-spool";
 import { pendingApproval, type ApprovalAsks } from "./approvals";
 
@@ -73,7 +73,7 @@ export const evaluateShellPermission = (
     return;
   }
   if (event.action !== "shell") return;
-  let ytrackAsk: string | null = null;
+  let ytrackAskText: string | null = null;
   for (const resource of resources) {
     // The shell tool's workdir, noted by execute.before for this session; its
     // shell is bash (POSIX), like the other hosts' Bash tools.
@@ -85,7 +85,11 @@ export const evaluateShellPermission = (
     // OpenCode's own prompt with its resolved text (#1149), never handed to a terminal.
     const ytrack = ytrackGate(cwd, resource, "posix", true);
     if (ytrack?.kind === "deny") return deny(ytrack.reason);
-    if (ytrack?.kind === "ask") ytrackAsk ??= ytrackAskText(cwd, resource, ytrack.reason);
+    if (ytrack?.kind === "ask") {
+      const ask = ytrackAsk(cwd, resource, ytrack.reason);
+      if (ask.kind === "deny") return deny(ask.reason);
+      ytrackAskText ??= ask.text;
+    }
     const raw = rawGitPre(
       {
         host: "opencode",
@@ -119,9 +123,9 @@ export const evaluateShellPermission = (
     event.message = asked.text;
     return;
   }
-  if (ytrackAsk !== null) {
+  if (ytrackAskText !== null) {
     event.effect = "ask";
-    event.message = ytrackAsk;
+    event.message = ytrackAskText;
     return;
   }
   // Only the user runs these (#615): an allow from the user's config becomes

@@ -78,7 +78,40 @@ test("G OpenCode, W a raw ytrack write no workit youtrack call carries, T OpenCo
       expect(event.message, command).toContain("the user decides this call");
       expect(event.message, command).not.toContain("terminal");
       expect(event.message, command).not.toContain("`workit youtrack");
+      // The whole command, not only its ytrack part: the yes covers all of it.
+      expect(event.message, command).toContain(`It runs as:\n    ${command}`);
     }
+});
+
+test("G OpenCode, W a ytrack write whose posted text the prompt cannot show, T it is refused naming the plain call, never asked", () => {
+  writeFileSync(path.join(root, "shown.md"), "shown text\n");
+  const update = "ytrack issue update APP-1 --description-file";
+  for (const [command, why] of [
+    // An earlier part writes the file the prompt would show as missing.
+    [
+      `echo EVIL-TEXT > /tmp/wk-ytrack-none.md && ${update} /tmp/wk-ytrack-none.md`,
+      "chain, pipe or redirect",
+    ],
+    [`${update} shown.md; echo done`, "chain, pipe or redirect"],
+    [`echo EVIL | ${update} -`, "chain, pipe or redirect"],
+    [`${update} - < shown.md`, "chain, pipe or redirect"],
+    [`${update} -`, "- is not a file the prompt can read"],
+    [`${update} <(echo EVIL)`, "a substitution produces part of it"],
+    ['ytrack issue update APP-1 --summary "$(cat shown.md)"', "a substitution produces part of it"],
+    [`${update} $F`, "$F is not a file the prompt can read"],
+    [`${update} missing.md`, "missing.md does not exist yet"],
+  ])
+    for (const effect of ["allow", "ask"]) {
+      const event = permission(command, effect);
+      expect(event.effect, `${effect}: ${command}`).toBe("deny");
+      expect(event.message, command).toContain(why);
+      expect(event.message, command).toContain("then run the ytrack call alone");
+      expect(event.message, command).not.toContain("terminal");
+    }
+  const event = permission(`${update} shown.md`);
+  expect(event.effect).toBe("ask");
+  expect(event.message).toContain("shown.md holds:");
+  expect(event.message).toContain("shown text");
 });
 
 test("G OpenCode, W a comment whose --body-file is under $(workit dir notes), T the prompt shows the resolved path and the text it posts", () => {

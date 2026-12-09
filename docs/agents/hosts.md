@@ -135,9 +135,14 @@ without the key keeps any host; doctor's `youtrack_writes` row warns.
 - **OpenCode:** N. `permission.evaluate` (`v2/permissions.ts`) denies a write
   a verb covers the same way, after `execute.before` rewrote an npx workit
   call; a write no verb covers is asked in OpenCode's own prompt (#1149,
-  `hooks/ytrack-ask-text.ts`): `effect: "ask"` with the command, each
+  `hooks/ytrack-ask-text.ts`): `effect: "ask"` with the whole command, each
   `$(workit dir <kind>)` resolved to its directory, and the text of each file
-  it posts, never a terminal hand-off.
+  it posts, never a terminal hand-off. One whose posted text the prompt cannot
+  show is denied naming the plain call: another substitution, a posted file
+  that is stdin, expanded, missing or over 64 KB, or a posted file in a chain,
+  pipe or redirect (an earlier part could write it). L: the file is read when
+  OpenCode asks; a change before the call runs (another tool call in the same
+  turn) is not caught.
 - **Under `youtrack.autoHosts`, every host:** N, one core gate. An allowed write
   passes with no answer (Claude Code, Codex, OpenCode alike); a
   write with no host (or a wrapped or non-literal one) is denied on all three,
