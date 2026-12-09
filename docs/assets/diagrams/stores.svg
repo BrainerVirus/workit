@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 540" width="880" height="540" role="img" aria-labelledby="t d">
+<title id="t">Workit's SQLite stores, what writes them and what reads them</title>
+<desc id="d">Host stores, read only: Claude Code JSONL transcripts, the Codex state sqlite threads table and the OpenCode session_v2 table feed the per-user index.db on demand. The workit CLI and the hooks (through a spool the CLI drains) write the per-user workit.db with run, verdict, check and hook-denial numbers. Per clone, ledger.jsonl stays the file every command and hook reads, and store.db holds check logs; on main, not yet released, it also holds verdict captures, tasks and a copy of the ledger. Readers: workit stats reads index.db, workit.db and the ledger; workit sessions reads index.db; the workit dashboard on 127.0.0.1 behind a token URL, the Claude Code sessions pane, the OpenCode TUI plugin (main only) and agents read them through the CLI's --json.</desc>
+<style>
+svg{--bg:#ffffff;--fg:#1f2328;--mu:#59636e;--ln:#8c959f;--bx:#f6f8fa;--bd:#d1d9e0;--ac:#0969da;--acb:#ddf4ff;--ok:#1a7f37;--okb:#dafbe1;--pu:#8250df;--pub:#fbefff;--wa:#9a6700;--wab:#fff8c5}
+@media (prefers-color-scheme:dark){svg{--bg:#0d1117;--fg:#e6edf3;--mu:#9198a1;--ln:#656c76;--bx:#151b23;--bd:#3d444d;--ac:#4493f8;--acb:#0c2d6b;--ok:#3fb950;--okb:#0f2d18;--pu:#ab7df8;--pub:#271a40;--wa:#d29922;--wab:#3a2a06}}
+text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif;font-size:12px;fill:var(--fg)}
+.m{font-family:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;font-size:11px}
+.b{font-weight:600;font-size:13px}.h{font-size:15px;font-weight:600}.s{fill:var(--mu)}.k{font-size:10.5px;font-weight:600;letter-spacing:.06em;fill:var(--mu)}
+.bg{fill:var(--bg)}.box{fill:var(--bx);stroke:var(--bd);stroke-width:1.2}
+.host{fill:var(--pub);stroke:var(--pu)}.db{fill:var(--okb);stroke:var(--ok)}.wr{fill:var(--wab);stroke:var(--wa)}.rd{fill:var(--acb);stroke:var(--ac)}
+.new{stroke-dasharray:5 3}.grp{fill:none;stroke:var(--bd);stroke-dasharray:3 3}
+.lnk{fill:none;stroke:var(--ln);stroke-width:1.5}.ah{fill:var(--ln)}.fl{stroke-dasharray:6 5}
+@media (prefers-reduced-motion:no-preference){.fl{animation:flow 1.2s linear infinite}@keyframes flow{to{stroke-dashoffset:-11}}}
+</style>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" class="ah"/></marker></defs>
+<rect class="bg" width="880" height="540" rx="12"/>
+<text x="20" y="30" class="h">Stores and readers</text>
+<text x="162" y="30" class="s">numbers in per-user SQLite, evidence beside the clone; only Workit writes them</text>
+<text x="20" y="62" class="k">HOST STORES (READ ONLY)</text>
+<text x="300" y="62" class="k">WORKIT STORES</text>
+<text x="640" y="62" class="k">READERS</text>
+
+<!-- host stores -->
+<rect class="box host" x="16" y="74" width="220" height="56" rx="8"/>
+<text x="28" y="96" class="b">Claude Code</text>
+<text x="28" y="116" class="m s">~/.claude/projects/*.jsonl</text>
+<rect class="box host" x="16" y="140" width="220" height="56" rx="8"/>
+<text x="28" y="162" class="b">Codex</text>
+<text x="28" y="182" class="m s">state_&lt;N&gt;.sqlite threads</text>
+<rect class="box host" x="16" y="206" width="220" height="56" rx="8"/>
+<text x="28" y="228" class="b">OpenCode</text>
+<text x="28" y="248" class="m s">opencode.db session_v2</text>
+
+<!-- writers -->
+<rect class="box wr" x="16" y="300" width="220" height="74" rx="8"/>
+<text x="28" y="322" class="b">workit CLI and hooks</text>
+<text x="28" y="341">each run, verdict, check;</text>
+<text x="28" y="358" class="s">hook denials via a spool</text>
+
+<!-- per-user stores -->
+<rect class="box db" x="296" y="74" width="280" height="96" rx="8"/>
+<text x="308" y="96" class="b">index.db</text><text x="372" y="96" class="m s">&lt;state&gt;/index.db</text>
+<text x="308" y="116">per user: tokens, tool calls, hook</text>
+<text x="308" y="132">denials, refusals per session</text>
+<text x="308" y="152" class="s">synced on demand; no prompt or text</text>
+
+<rect class="box db" x="296" y="184" width="280" height="96" rx="8"/>
+<text x="308" y="206" class="b">workit.db</text><text x="376" y="206" class="m s">&lt;state&gt;/workit.db</text>
+<text x="308" y="226">per user: runs, verdicts, checks,</text>
+<text x="308" y="242">hook denials</text>
+<text x="308" y="262" class="s">numbers and keyed hashes only</text>
+
+<!-- per-clone -->
+<rect class="grp" x="288" y="294" width="296" height="196" rx="10"/>
+<text x="300" y="312" class="k">PER CLONE</text><text x="370" y="312" class="m s">&lt;git-common-dir&gt;/workit/</text>
+<rect class="box db" x="296" y="322" width="280" height="64" rx="8"/>
+<text x="308" y="344" class="b">ledger.jsonl</text>
+<text x="308" y="364">the file every command and hook</text>
+<text x="308" y="379" class="s">reads; append-only, hash-chained</text>
+<rect class="box db" x="296" y="400" width="280" height="82" rx="8"/>
+<text x="308" y="422" class="b">store.db</text>
+<text x="308" y="442">check logs (zstd, by digest)</text>
+<text x="308" y="458">verdict captures*, tasks*,</text>
+<text x="308" y="474">ledger copy* (parity checked)</text>
+
+<!-- readers -->
+<rect class="box rd" x="636" y="74" width="228" height="56" rx="8"/>
+<text x="648" y="96" class="b">workit stats</text>
+<text x="648" y="116" class="s">index.db, workit.db, ledger</text>
+<rect class="box rd" x="636" y="140" width="228" height="56" rx="8"/>
+<text x="648" y="162" class="b">workit sessions</text>
+<text x="648" y="182" class="s">list, show, resume</text>
+<rect class="grp" x="628" y="212" width="244" height="278" rx="10"/>
+<text x="640" y="230" class="k">THE SAME ENVELOPES AS --json</text>
+<rect class="box rd" x="636" y="240" width="228" height="56" rx="8"/>
+<text x="648" y="262" class="b">workit dashboard</text>
+<text x="648" y="282" class="s">127.0.0.1, token URL; sessions*</text>
+<rect class="box rd" x="636" y="304" width="228" height="56" rx="8"/>
+<text x="648" y="326" class="b">Claude Code sessions pane</text>
+<text x="648" y="346" class="m s">/workit-sessions</text>
+<rect class="box rd new" x="636" y="368" width="228" height="56" rx="8"/>
+<text x="648" y="390" class="b">OpenCode TUI plugin*</text>
+<text x="648" y="410" class="m s">@workit-dev/opencode/tui</text>
+<rect class="box rd" x="636" y="432" width="228" height="50" rx="8"/>
+<text x="648" y="454" class="b">agents</text>
+<text x="648" y="472" class="s">read the same envelopes</text>
+
+<!-- arrows: hosts to index -->
+<path class="lnk fl" d="M236,102H294" marker-end="url(#a)"/>
+<path class="lnk fl" d="M236,168C266,168 266,124 294,124" marker-end="url(#a)"/>
+<path class="lnk fl" d="M236,234C276,234 270,140 294,140" marker-end="url(#a)"/>
+<!-- writer to stores -->
+<path class="lnk fl" d="M236,320C266,320 266,236 294,236" marker-end="url(#a)"/>
+<path class="lnk fl" d="M236,346C262,346 268,354 294,354" marker-end="url(#a)"/>
+<path class="lnk fl" d="M236,362C266,362 266,430 294,430" marker-end="url(#a)"/>
+<path class="lnk new" d="M560,386V398" marker-end="url(#a)"/>
+<!-- stores to readers -->
+<path class="lnk fl" d="M576,98H634" marker-end="url(#a)"/>
+<path class="lnk fl" d="M576,124C604,124 604,166 634,166" marker-end="url(#a)"/>
+<path class="lnk fl" d="M576,224C604,224 604,112 634,112" marker-end="url(#a)"/>
+<path class="lnk fl" d="M576,340C612,340 606,120 634,120" marker-end="url(#a)"/>
+<path class="lnk" d="M846,196V238" marker-end="url(#a)"/>
+
+<text x="20" y="514" class="s">* on main, not yet released (CHANGELOG Unreleased); a dashed outline marks a reader only there.</text>
+<text x="20" y="530" class="s">Host stores are never written; the write gate denies an agent's edit of index.db, workit.db or store.db.</text>
+</svg>
