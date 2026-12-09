@@ -11,6 +11,7 @@ import { nativeWorkerFor, workerCoordinatorFor, type DirectChildren } from "../t
 import { sameWorkspace } from "../shared/session";
 import { spoolDenial } from "@workit-dev/core/src/hooks/deny-spool";
 import { endSession, reapAtStart } from "@workit-dev/core/src/hooks/teardown";
+import { roleForAgentType } from "@workit-dev/core/src/core/role-models";
 import { ambiguousLaunch, matchLaunch } from "./launch-match";
 
 /** V2 session facts the lifecycle binds to. `directory` is
@@ -85,11 +86,11 @@ const parentOf = (session: V2SessionInfo | null): string | undefined =>
 
 /**
  * The resume brief that continues the slice a worker's worktree is on:
- * `workit fanout brief <slice> --mode resume`. The slice is found by branch
- * (a race attempt branch `<branch>-try<n>` counts as its slice); with no plan
- * or no match the line keeps a `<slice>` placeholder.
+ * `workit fanout brief <slice> --name <plan> --mode resume`. The slice is
+ * found by branch (a race attempt branch `<branch>-try<n>` counts as its
+ * slice); null with no plan or no match.
  */
-const resumeBriefCommand = (root: string, directory: string | undefined): string => {
+const resumeBriefCommand = (root: string, directory: string | undefined): string | null => {
   const branch = directory ? currentBranch(directory) : null;
   const plan = branch ? selectFanout(root, null, branch) : null;
   const slice =
@@ -101,8 +102,89 @@ const resumeBriefCommand = (root: string, directory: string | undefined): string
               /^\d+$/u.test(branch.slice(entry.branch.length + 4))),
         )
       : undefined;
-  return `workit fanout brief ${slice?.id ?? "<slice>"} --mode resume`;
+  return slice && plan?.ok
+    ? `workit fanout brief ${slice.id} --name ${plan.data.name} --mode resume`
+    : null;
 };
+
+/** The shipped judge agents (agents.ts): a launch of one needs no slice assignment (#1150). */
+const JUDGE_AGENTS = new Set(["workit-verifier", "workit-reviewer"]);
+
+const judgeAgentOf = (input: unknown): string | null => {
+  const agent = record(input).agent;
+  return typeof agent === "string" && JUDGE_AGENTS.has(agent) ? agent : null;
+};
+
+/** The exact workit_worker call that assigns `assignment` again on `taskId`, run as printed. */
+const assignCall = (
+  taskId: string,
+  assignment: { role: string; objective: string; stoppingCondition: string },
+): string =>
+  `workit_worker ${JSON.stringify({
+    action: "assign",
+    taskId,
+    role: assignment.role,
+    objective: assignment.objective,
+    stoppingCondition: assignment.stoppingCondition,
+  })}`;
+
+/** The worker roles a launch's agent maps to (launch-match.ts). */
+const LAUNCH_ROLE: Record<string, string> = {
+  implementer: "implementer",
+  reviewer: "reviewer",
+  verifier: "reviewer",
+  decider: "reviewer",
+  explore: "investigator",
+};
+
+/** The assignment a launch describes: its role, its description (or first prompt line) as objective. */
+const launchAssignment = (
+  input: unknown,
+): { role: string; objective: string; stoppingCondition: string } => {
+  const fields = record(input);
+  const prompt = typeof fields.prompt === "string" ? fields.prompt : "";
+  const selector = roleForAgentType(fields.agent, prompt);
+  const described =
+    typeof fields.description === "string" && fields.description.trim()
+      ? fields.description.trim()
+      : (prompt
+          .split("\n")
+          .find((line) => line.trim())
+          ?.trim() ?? "");
+  return {
+    role: (selector && LAUNCH_ROLE[selector.role]) || "implementer",
+    objective: (described || "the work this subagent launch describes").slice(0, 200),
+    stoppingCondition: "report back to the coordinator when the objective is met or blocked",
+  };
+};
+
+/**
+ * What continues the work of a worker that already reported: its fanout
+ * slice's resume brief; with no slice, a judge's next round is a new judge
+ * launch, and any other worker's the exact assignment of a fresh one.
+ */
+const continueWith = (
+  taskId: string,
+  assignment: { role: string; objective: string; stoppingCondition: string },
+  directory: string | undefined,
+  root: string,
+): string => {
+  const brief = resumeBriefCommand(root, directory);
+  if (brief) return `continue the slice with a fresh worker: ${brief}`;
+  if (assignment.role === "reviewer")
+    return "for another round, launch a new workit-verifier (or workit-reviewer) subagent without a sessionID: a judge needs no worker assignment";
+  return `continue with a fresh worker: ${assignCall(taskId, assignment)}, then launch a new subagent without a sessionID`;
+};
+
+/**
+ * Why a session that is no trusted lead may not launch a subagent. A
+ * subagent itself (nested delegation is a recorded host limit, #1141) is told
+ * what to do instead; another workspace's session is told where to launch.
+ */
+const lineageDenial = (session: V2SessionInfo | null, root: string): string =>
+  parentOf(session) !== undefined
+    ? "delegation_lineage_denied: native subagent workers must be direct children of the coordinator, and this session is itself a subagent: a worker cannot launch subagents of its own (OpenCode workers run one level deep, #1141). Do the reading yourself with your own read, grep and glob tools, or end your turn with a report that names the extra work so the coordinator launches another worker"
+    : `delegation_lineage_denied: native subagent workers must be direct children of the coordinator, and this session is no coordinator of the workspace at ${root}; launch the subagent from the OpenCode session open in that directory`;
 
 const contentText = (content: unknown): string => {
   if (typeof content === "string") return content;
@@ -126,6 +208,8 @@ const contentText = (content: unknown): string => {
 export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
   const { root } = deps;
   const directChildren: DirectChildren = new Map();
+  /** Children launched as judges without an assignment (#1150): they continue unmanaged. */
+  const judgeChildren = new Set<string>();
   // coordinator -> call id -> launch. Reservation is synchronous (no await
   // between reading the free workers and recording the launch), so two
   // concurrent calls never reserve the same worker.
@@ -227,13 +311,13 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
    * Why no worker is attributable (#264): the coordinator's workers left
    * assigned or running on other tasks, each with the exact cancel call.
    */
-  const unboundLaunch = (coordinator: string): string => {
+  const unboundLaunch = (coordinator: string, input: unknown = null): string => {
     const store = new TaskStore(root);
     const current = currentTaskId(store);
     const base =
       current === null
         ? 'recovery_required: this branch has no Workit task yet; start it (workit_task start, or `workit task start "<objective>"`), then assign a worker on it with workit_worker before launching a native task'
-        : "recovery_required: no assigned Workit worker is attributable to this coordinator on the current branch's task (worker assignments are branch-scoped: they follow the task of the branch checked out when the launch happens); assign one with workit_worker on this branch's task before launching a native task";
+        : `recovery_required: no assigned Workit worker is attributable to this coordinator on the current branch's task (worker assignments are branch-scoped: they follow the task of the branch checked out when the launch happens); assign one on this branch's task, then launch again: ${assignCall(current, launchAssignment(input))} (a workit-verifier or workit-reviewer launch needs none)`;
     const listed = store.listTasks();
     if (!listed.ok) return base;
     const stale = listed.data.flatMap((task) =>
@@ -312,6 +396,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     coordinator: string,
     callID: string,
     input: unknown,
+    judge = false,
   ): "prepared" | "unsettled" | "unbound" | "unmanaged" | { refused: string } => {
     const store = new TaskStore(root);
     const workspace = store.readWorkspace();
@@ -338,8 +423,14 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     // here the lead starts this branch's task and assigns a worker first.
     const current = currentTaskId(store);
     const reserved = new Set(pendingOf(coordinator).map((pending) => pending.workerId));
-    let here = eligible.filter((item) => item.task.id === current);
-    if (here.length === 0 && current !== null) {
+    // A judge binds only a reviewer assignment, or the worker its prompt names (#1150).
+    const text = judge ? JSON.stringify(input ?? null) : "";
+    let here = eligible.filter(
+      (item) =>
+        item.task.id === current &&
+        (!judge || item.entry.data.assignment.role === "reviewer" || text.includes(item.entry.id)),
+    );
+    if (here.length === 0 && current !== null && !judge) {
       const stale = eligible.filter((item) => item.task.id !== current);
       if (rebindStaleWorker(coordinator, current, stale)) {
         const refreshed = store.readTask(current);
@@ -593,10 +684,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
       // Continuation of an existing child: no worker assignment is prepared
       // or consumed, and the child must already be an exact direct child.
       const lead = await trustedLead(coordinator);
-      if (!lead)
-        throw new LaunchRefused(
-          "delegation_lineage_denied: native subagent workers must be direct children of the coordinator",
-        );
+      if (!lead) throw new LaunchRefused(lineageDenial(await readSession(coordinator), root));
       const childID = sessionIDOf(continuation);
       const child = childID ? await readSession(childID) : null;
       if (!child || parentOf(child) !== coordinator)
@@ -615,25 +703,29 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
             ),
           ).length
         : 0;
-      if (bound !== 1 && ownsActiveTask(coordinator)) {
-        const reported =
-          listed.ok &&
-          listed.data.some((task) =>
-            task.workers.some(
-              (worker) =>
-                worker.data.state === "stopped" &&
-                worker.data.session?.kind === "host" &&
-                worker.data.session.handle === childID &&
-                workerCoordinatorFor(task, worker) === coordinator,
-            ),
-          );
+      // A judge launched without an assignment (#1150) continues like any native child.
+      if (bound !== 1 && ownsActiveTask(coordinator) && !judgeChildren.has(childID ?? "")) {
+        const stopped = listed.ok
+          ? listed.data.flatMap((task) =>
+              task.workers
+                .filter(
+                  (worker) =>
+                    worker.data.state === "stopped" &&
+                    worker.data.session?.kind === "host" &&
+                    worker.data.session.handle === childID &&
+                    workerCoordinatorFor(task, worker) === coordinator,
+                )
+                .map((worker) => ({ task, worker })),
+            )
+          : [];
+        const reported = stopped[0] ?? null;
         const dirty =
           reported && child.directory ? (worktreeTree(child.directory)?.dirty ?? null) : null;
         if (!reported || !holdsLiveState("stopped", dirty))
           throw new LaunchRefused(
             reported
-              ? `delegation_lineage_denied: this worker already reported and holds no live state (no running process, no uncommitted changes); continue the slice with a fresh worker: ${resumeBriefCommand(root, child.directory)}`
-              : "delegation_lineage_denied: a continuation sessionID must name a running Workit worker",
+              ? `delegation_lineage_denied: this worker already reported and holds no live state (no running process, no uncommitted changes); ${continueWith(reported.task.id, reported.worker.data.assignment, child.directory, root)}`
+              : "delegation_lineage_denied: a continuation sessionID must name a running Workit worker; for another round of a review, launch a new workit-verifier or workit-reviewer subagent without a sessionID",
           );
       }
       return;
@@ -642,25 +734,22 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     // only the direct-child lineage rule.
     if (!ownsActiveTask(coordinator)) {
       const lead = await trustedLead(coordinator);
-      if (!lead)
-        throw new LaunchRefused(
-          "delegation_lineage_denied: native subagent workers must be direct children of the coordinator",
-        );
+      if (!lead) throw new LaunchRefused(lineageDenial(await readSession(coordinator), root));
       return;
     }
     await reconcilePending(coordinator);
     const veto = coordinatorVeto(coordinator);
     if (veto) throw new LaunchRefused(veto);
     const lead = await trustedLead(coordinator);
-    if (!lead)
-      throw new LaunchRefused(
-        "delegation_lineage_denied: native subagent workers must be direct children of the coordinator",
-      );
+    if (!lead) throw new LaunchRefused(lineageDenial(await readSession(coordinator), root));
     // No await from here to the reservation: concurrent calls reserve in turn.
-    const prepared = prepareDispatch(coordinator, event.id, event.input);
+    const judge = judgeAgentOf(event.input) !== null;
+    const prepared = prepareDispatch(coordinator, event.id, event.input, judge);
     if (prepared === "unmanaged" || prepared === "prepared") return;
+    // A judge (workit-verifier, workit-reviewer) needs no slice assignment, as on Claude Code (#1150).
+    if (judge && prepared === "unbound") return;
     if (prepared === "unsettled") throw new LaunchRefused(unsettledLaunch(coordinator));
-    if (prepared === "unbound") throw new LaunchRefused(unboundLaunch(coordinator));
+    if (prepared === "unbound") throw new LaunchRefused(unboundLaunch(coordinator, event.input));
     throw new LaunchRefused(prepared.refused);
   };
 
@@ -698,6 +787,8 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
           sameWorkspace(root, childSession?.directory)
         ) {
           directChildren.set(child, coordinator);
+          // A judge no launch bound to a worker (#1150) continues as a native child.
+          if (!generation && judgeAgentOf(event.input) !== null) judgeChildren.add(child);
           const terminal = childSession?.outcome !== undefined || completedOutput;
           terminalObservationRequired = terminal;
           if (generation) started = commitDispatchStart(coordinator, generation, child, terminal);

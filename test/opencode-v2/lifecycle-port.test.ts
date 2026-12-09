@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TaskStore, WorkitCore } from "@/packages/workit-core/src/core";
+import { parseAdvertisedOperation } from "@/packages/workit-core/src/core/operation-input";
 import { scope, taskStartRequest } from "@/test/workit-core/task-fixtures";
 import { planFanout } from "@/packages/workit-core/src/fanout";
 import { stateDir } from "@/packages/workit-core/src/core/workit-paths.mjs";
@@ -737,7 +738,7 @@ test("continuing a reported clean worker is refused with the exact resume-brief 
       existsSync(spool) ? readFileSync(spool, "utf8").split("\n").filter(Boolean) : [];
     const before = spooled().length;
     await expect(continueChild(value)).rejects.toThrow(
-      /delegation_lineage_denied: .*holds no live state.*: workit fanout brief slice-a --mode resume$/,
+      /delegation_lineage_denied: .*holds no live state.*: workit fanout brief slice-a --name w --mode resume$/,
     );
     // The refused launch is spooled as one OpenCode delegation-lineage denial.
     const added = spooled().slice(before);
@@ -817,12 +818,12 @@ const planSlice = (value: ReturnType<typeof fixture>, branch: string) =>
     actor: { host: "opencode", session: "coordinator", agentId: null },
   });
 
-test("a refused continuation keeps the <slice> placeholder when no fanout plan exists", async () => {
+test("a refused continuation of a judge with no fanout plan says to launch a new judge, never a slice brief (#1150)", async () => {
   const value = fixture();
   try {
     await reportedChild(value);
     await expect(continueChild(value)).rejects.toThrow(
-      /holds no live state.*: workit fanout brief <slice> --mode resume$/,
+      /holds no live state.*; for another round, launch a new workit-verifier \(or workit-reviewer\) subagent without a sessionID/,
     );
   } finally {
     value.cleanup();
@@ -834,11 +835,11 @@ test("the resume brief finds a slice by its -try<n> attempt branch and nothing l
   try {
     expect(planSlice(value, "feature/x")).toMatchObject({ ok: true });
     await reportedChild(value);
-    const cases: [string, string][] = [
+    const cases: [string, string | null][] = [
       ["feature/x-try2", "slice-a"],
-      ["feature/x-tryx", "<slice>"],
-      ["feature/x-try", "<slice>"],
-      ["feature/x-other", "<slice>"],
+      ["feature/x-tryx", null],
+      ["feature/x-try", null],
+      ["feature/x-other", null],
     ];
     for (const [index, [branch, expected]] of cases.entries()) {
       const directory = join(value.root, `wt-${index}`);
@@ -850,7 +851,11 @@ test("the resume brief finds a slice by its -try<n> attempt branch and nothing l
         outcome: "succeeded",
       });
       await expect(continueChild(value)).rejects.toThrow(
-        new RegExp(`holds no live state.*: workit fanout brief ${expected} --mode resume$`),
+        expected
+          ? new RegExp(
+              `holds no live state.*: workit fanout brief ${expected} --name w --mode resume$`,
+            )
+          : /holds no live state.*; for another round, launch a new workit-verifier/,
       );
     }
   } finally {
@@ -1066,6 +1071,109 @@ test("a second worker launches while the first launch is still open (#640)", asy
     }
     expect(value.worker(0).data.session).toMatchObject({ handle: "ses_child1" });
     expect(value.worker(1).data.session).toMatchObject({ handle: "ses_child2" });
+  } finally {
+    value.cleanup();
+  }
+});
+
+// #1150: each OpenCode refusal around worker launches names a way forward
+// that works when run as printed.
+const cancelFixtureWorker = (value: ReturnType<typeof fixture>) => {
+  const cancelled = value.core.worker({
+    schemaVersion: 1,
+    action: "cancel",
+    taskId: value.taskId,
+    workerId: value.worker().id,
+    reason: "not needed",
+    ...value.revisions(),
+  });
+  if (!cancelled.ok) throw new Error(cancelled.error);
+};
+
+test("G no worker assigned on the branch's task, W the lead launches workit-verifier, T the judge launches without an assignment and continues as a native child (#1150)", async () => {
+  const value = fixture();
+  try {
+    cancelFixtureWorker(value);
+    const launch = {
+      tool: "subagent",
+      sessionID: "coordinator",
+      id: "call_v",
+      input: { agent: "workit-verifier", description: "verify PR 6", prompt: "Verify PR #6." },
+    };
+    await value.lifecycle.executeBefore(launch);
+    value.sessions.set("ses_judge", {
+      id: "ses_judge",
+      parentID: "coordinator",
+      directory: value.root,
+      outcome: "succeeded",
+    });
+    await value.lifecycle.executeAfter({
+      ...launch,
+      status: "completed",
+      result: { metadata: { sessionID: "ses_judge" }, content: [] },
+    });
+    await value.lifecycle.executeBefore({
+      tool: "subagent",
+      sessionID: "coordinator",
+      id: "call_v2",
+      input: { sessionID: "ses_judge", agent: "workit-verifier" },
+    });
+  } finally {
+    value.cleanup();
+  }
+});
+
+test("G no worker assigned, W the lead launches a slice worker, T the refusal names a workit_worker assign call that works as printed, and the launch then binds", async () => {
+  const value = fixture();
+  try {
+    cancelFixtureWorker(value);
+    const launch = {
+      tool: "subagent",
+      sessionID: "coordinator",
+      id: "call_i",
+      input: { agent: "workit-implementer", description: "fix the parser", prompt: "Fix it." },
+    };
+    const refusal = await value.lifecycle.executeBefore(launch).then(
+      () => "",
+      (error: Error) => error.message,
+    );
+    const call = /workit_worker (\{.*?\})(?= \(a workit-verifier)/u.exec(refusal)?.[1];
+    expect(call, refusal).toBeDefined();
+    const args = JSON.parse(call!) as Record<string, unknown>;
+    expect(args).toMatchObject({
+      action: "assign",
+      taskId: value.taskId,
+      role: "implementer",
+      objective: "fix the parser",
+    });
+    const parsed = parseAdvertisedOperation("worker", args, "opencode");
+    expect(parsed.ok).toBe(true);
+    const assigned = value.core.worker(parsed.ok ? parsed.data : null);
+    expect(assigned.ok, assigned.ok ? "" : assigned.error).toBe(true);
+    await value.lifecycle.executeBefore(launch);
+  } finally {
+    value.cleanup();
+  }
+});
+
+test("G a subagent session, W it launches an explore child, T the refusal says a worker cannot delegate and names its own tools instead (#1141)", async () => {
+  const value = fixture();
+  try {
+    value.sessions.set("ses_worker", {
+      id: "ses_worker",
+      parentID: "coordinator",
+      directory: value.root,
+    });
+    await expect(
+      value.lifecycle.executeBefore({
+        tool: "subagent",
+        sessionID: "ses_worker",
+        id: "call_e",
+        input: { agent: "explore", prompt: "find the parser" },
+      }),
+    ).rejects.toThrow(
+      /delegation_lineage_denied: .*this session is itself a subagent.*#1141.*your own read, grep and glob tools/,
+    );
   } finally {
     value.cleanup();
   }

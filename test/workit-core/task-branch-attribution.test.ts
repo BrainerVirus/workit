@@ -113,7 +113,7 @@ test("Given a cancel resolved from the worker that then fails, Then the error na
   ]);
   expect(failed.code).toBe(1);
   expect(failed.json.error).toContain(
-    `run \`workit worker cancel ${workerId} --task ${taskId} --payload '{"reason":"it'\\''s stale"}'\``,
+    `run \`workit --cwd ${root} worker cancel ${workerId} --task ${taskId} --payload '{"reason":"it'\\''s stale"}'\``,
   );
 });
 
