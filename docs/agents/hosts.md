@@ -6,6 +6,10 @@ rules for that code (core vs adapters, never fabricate, lenient readers,
 hooks fail open, migrations, grants) are in
 [CODING_STANDARDS.md](../../CODING_STANDARDS.md).
 
+How the pieces fit on a host:
+
+![Architecture: an agent on a host (tier 1 Claude Code and OpenCode, tier 2 Codex) reads skills, AGENTS.md and the worker orders; host hooks steer its tool calls and deny a short list; the workit CLI refuses at the point of effect; the forge holds branch protection and required checks; grants set the ceiling and the ledger records checks and verdicts](../assets/diagrams/architecture.svg)
+
 ## Checks that enforce the rest
 
 These rules are guarded by tests; the failure names what to fix.

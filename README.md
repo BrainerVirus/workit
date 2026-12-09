@@ -25,6 +25,7 @@ and Codex CLI/desktop**, plus a standalone CLI.
 
 ## Contents
 
+- [How it works](#how-it-works)
 - [Quickstart](#quickstart)
 - [Core concepts](#core-concepts)
 - [Daily workflow](#daily-workflow)
@@ -34,6 +35,20 @@ and Codex CLI/desktop**, plus a standalone CLI.
 - [Troubleshooting](#troubleshooting)
 - [Documentation](#documentation)
 - [Contributing](#contributing)
+
+## How it works
+
+![Architecture: an agent on a host reads the skills, AGENTS.md and the worker orders; host hooks steer its tool calls and deny a short list of mistakes; the workit CLI does git, PR, CI and release work and refuses at the point of effect (PR base, protected push, a merge without green checks, a non-author verdict at the head SHA and the grant); the forge holds branch protection and required checks; grants set the ceiling and the ledger records checks and verdicts](docs/assets/diagrams/architecture.svg)
+
+The agent decides what to do; hooks steer it and deny only the few mistakes in
+the [threat model](docs/specs/threat-model.md); the CLI refuses at the action,
+the same on every host. A change goes round the delivery loop:
+
+![Delivery loop: shape, implement in its own worktree, workit check (a passing run of the same clean tree is reused), workit pr create, workit ci wait polling with no model (a babysitter agent starts only on red CI or a review thread), a non-author verifier's verdict at the head SHA once per PR after the last push, workit pr merge when granted, verify-delivery](docs/assets/diagrams/delivery.svg)
+
+`workit ci wait` decides ready, waiting or failed by one rule
+([CI readiness](docs/guides/delivery.md#pull-requests-and-ci)); where its numbers
+and evidence live is in [store-db.md](docs/specs/store-db.md).
 
 ## Quickstart
 

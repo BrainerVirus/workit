@@ -7,6 +7,8 @@ repository, shared by every worktree of the clone. Today it is many small
 files; `store.db` is the one SQLite file that replaces them, one table at a
 time. This slice moves `workit check` logs into it.
 
+![Stores and readers: Claude Code JSONL transcripts, the Codex state sqlite threads table and the OpenCode session_v2 table (read only) feed the per-user index.db; the workit CLI and hooks write the per-user workit.db and, per clone, ledger.jsonl and store.db (check logs; on main, verdict captures, tasks and a ledger copy); workit stats and workit sessions read them, and the dashboard, the Claude Code sessions pane, the OpenCode TUI plugin (main only) and agents use the same JSON envelopes](../assets/diagrams/stores.svg)
+
 ## The file
 
 - Path: `<store root>/store.db`: `<git-common-dir>/workit/store.db`, or

@@ -532,6 +532,12 @@ workit verify-delivery [push|pr|merge|release] [--expect pushed|pr|merged|releas
 workit verify-delivery release --tag v1.2.3 --published   # also the tag's forge release is published (a draft does not count)
 ```
 
+`ci wait`, `pr status`, `pr merge` and `stack land` read CI through one rule,
+[`readiness.ts`](../../packages/workit-core/src/forge/readiness.ts), asked in
+order on every poll; the `ci wait` bullets below give each case in detail.
+
+![CI readiness: asked in order, a head mismatch waits, a failing check fails at once, a pending check waits, passing with no required check missing is ready, an empty set past the grace where the forge says no CI runs is ready (no_ci), the override (pr merge --unreported-ok or unreportedChecks: allow) is ready, a missing required check waits, and an empty set waits (no_checks_yet inside the grace, checks_not_registered after it); in ci wait a ready head whose forge is still settling waits; ci wait exits 0 ready, 1 failed, 3 on conflicts or a closed PR, and while waiting polls with a growing delay until the timeout, then exits 4](../assets/diagrams/ci-readiness.svg)
+
 - `pr create` requires the branch to be pushed and checks the forge reports
   that SHA as the PR head. It ends with a `next:` line (`next` in `--json`):
   a non-author verifies the head, then what the effective endpoint does
