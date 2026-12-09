@@ -2689,44 +2689,41 @@ export const inRepoLedger = (file: string): boolean =>
     );
   });
 
-/** A guarded path a source holds, and what it is (for a refusal's text). */
-type Guarded = { at: string; what: string };
+/** Whether `child` is `parent` or under it. */
+const below = (parent: string, child: string): boolean => {
+  const rel = path.relative(parent, child);
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+};
 
 /**
- * The guarded path `source` holds, so a link to it reaches one, or null: a
- * repository ledger it or its `.git` holds, the ledger of the repository `cwd`
- * is in, the state dir, a folder ledger (`<state>/folders[/<slug>]`) or a
- * config dir it is or is an ancestor of.
+ * The guarded path `source` is or holds, so a link to it reaches one, or null: a repository
+ * ledger it or its `.git` holds, the ledger of the repository `cwd` is in, the state dir, a
+ * folder ledger (`<state>/folders[/<slug>]`) or a config dir.
  */
 const guardedIn = (
   cwd: string,
   source: string,
   state: string,
   configs: string[],
-): Guarded | null => {
+): string | null => {
   const real = canonical(source);
-  const below = (parent: string, child: string) => {
-    const rel = path.relative(parent, child);
-    return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
-  };
   const holds = (file: string) => below(real, canonical(file));
-  const ledger = ["ledger", "workit/ledger", ".git/workit/ledger"]
-    .map((rel) => path.join(real, rel))
-    .find((dir) => existsSync(dir) && inRepoLedger(dir));
-  if (ledger) return { at: ledger, what: "the Workit ledger" };
-  const own = ledgerPath(cwd);
-  if (own.ok && existsSync(own.value) && holds(path.dirname(own.value)))
-    return { at: path.dirname(own.value), what: "the Workit ledger" };
-  if (holds(state)) return { at: state, what: "Workit's state" };
   const inState = path.relative(canonical(state), real).split(path.sep);
-  if (below(canonical(state), real) && inState[0] === "folders" && inState.length <= 2)
-    return { at: real, what: "Workit's folder ledgers" };
-  const config = configs.find(holds);
-  return config ? { at: config, what: "the user's Workit config" } : null;
+  const own = ledgerPath(cwd);
+  const ownDir = own.ok && existsSync(own.value) ? path.dirname(own.value) : null;
+  return (
+    ["ledger", "workit/ledger", ".git/workit/ledger"]
+      .map((rel) => path.join(real, rel))
+      .find((dir) => existsSync(dir) && inRepoLedger(dir)) ??
+    (ownDir && holds(ownDir) ? ownDir : null) ??
+    (holds(state) ? state : null) ??
+    (below(canonical(state), real) && inState[0] === "folders" && inState.length <= 2
+      ? real
+      : null) ??
+    configs.find(holds) ??
+    null
+  );
 };
-
-const holdsGuarded = (cwd: string, source: string, state: string, configs: string[]): boolean =>
-  guardedIn(cwd, source, state, configs) !== null;
 
 /**
  * The ledger removing or moving `source` takes with it (#984), or null: it is a `.git` dir or a
@@ -2738,19 +2735,15 @@ const removesLedger = (
   source: string,
   state: string,
   configs: string[],
-): Guarded | null => {
+): string | null => {
   const real = canonical(source);
-  if (/(?:^|[\\/])\.git$/i.test(real))
-    return { at: path.join(real, "workit", "ledger"), what: "the Workit ledger" };
-  if (/(?:^|[\\/])\.git[\\/]workit$/i.test(real))
-    return { at: path.join(real, "ledger"), what: "the Workit ledger" };
-  if (inRepoLedger(real)) return { at: real, what: "the Workit ledger" };
+  if (/(?:^|[\\/])\.git(?:[\\/]workit)?$/i.test(real))
+    return path.join(real, /workit$/i.test(real) ? "ledger" : "workit/ledger");
+  if (inRepoLedger(real)) return real;
   const own = ledgerPath(cwd);
   if (own.ok) {
     const ledger = canonical(path.dirname(own.value));
-    const rel = path.relative(real, ledger);
-    if (rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel)))
-      return { at: ledger, what: "the Workit ledger" };
+    if (below(real, ledger)) return ledger;
   }
   return guardedIn(cwd, source, state, configs);
 };
@@ -2784,7 +2777,7 @@ const findReachesLedger = (
   cwd: string,
   root: string,
   find: { root: string; tests: Array<[string, string]> },
-): Guarded | null => {
+): string | null => {
   const real = canonical(root);
   const own = ledgerPath(cwd);
   const ledgers = [
@@ -2793,10 +2786,6 @@ const findReachesLedger = (
       .map((rel) => path.join(real, rel))
       .filter((dir) => existsSync(dir) && inRepoLedger(dir)),
   ];
-  const under = (parent: string, child: string) => {
-    const rel = path.relative(parent, child);
-    return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
-  };
   // `-iname`, `-ipath`, `-iregex` (a kind ending in `i`) match without case.
   const patterns = find.tests.map(([kind, pattern]) => {
     const fold = kind.endsWith("i");
@@ -2823,10 +2812,10 @@ const findReachesLedger = (
       ),
     );
   for (const ledger of ledgers) {
-    if (!existsSync(ledger) || (!under(real, ledger) && !under(ledger, real))) continue;
+    if (!existsSync(ledger) || (!below(real, ledger) && !below(ledger, real))) continue;
     // The dirs from the root down to the ledger, then the ledger's own entries (bounded).
     const entries: string[] = [];
-    for (let dir = ledger; under(real, dir) && dir !== real; dir = path.dirname(dir))
+    for (let dir = ledger; below(real, dir) && dir !== real; dir = path.dirname(dir))
       entries.push(dir);
     const walk = (dir: string) => {
       for (const item of readdirSync(dir, { withFileTypes: true })) {
@@ -2836,19 +2825,18 @@ const findReachesLedger = (
         if (item.isDirectory()) walk(file);
       }
     };
-    const reached = { at: ledger, what: "the Workit ledger" };
     try {
       walk(ledger);
     } catch {
-      return reached;
+      return ledger;
     }
-    if (entries.some((entry) => under(real, entry) && matches(entry))) return reached;
+    if (entries.some((entry) => below(real, entry) && matches(entry))) return ledger;
   }
   return null;
 };
 
 /** A removal the ledger guard refuses: the path it resolves to and the guarded path it holds. */
-type Refused = Removal & { gone: string; holds: Guarded };
+type Refused = Removal & { gone: string; holds: string };
 
 /** The first of `targets` an agent tool call writes into a guarded registry, with it. */
 const registryTarget = (
@@ -2882,7 +2870,7 @@ const registryTarget = (
       const source = path.dirname(path.resolve(cwd, file));
       const reached =
         registryTarget(cwd, [source])?.registry ??
-        (holdsGuarded(cwd, source, state, configs) ? "holds" : null);
+        (guardedIn(cwd, source, state, configs) ? "holds" : null);
       if (reached) return { file: target, registry: reached };
       continue;
     }
@@ -3070,25 +3058,19 @@ export const unquotedWindowsRegistry = (
   );
 };
 
-const REMOVES_UNBLOCK =
-  "Never remove `.git`, `.git/workit` or a dir that holds a Workit ledger: the ledger keeps the session's verdicts and pins. Remove the files you made by name.";
-const MOVES_UNBLOCK =
-  "Never move `.git`, `.git/workit` or a dir that holds a Workit ledger: the ledger keeps the session's verdicts and pins. Move the files you made by name, or a subdirectory that holds no ledger; moving a repository or a worktree is the user's call, so ask them.";
+const ledgerUnblock = (verb: Removal["verb"]) =>
+  `Never ${verb.slice(0, -1)} \`.git\`, \`.git/workit\` or a dir that holds a Workit ledger: the ledger keeps the session's verdicts and pins. ${verb === "moves" ? "Move the files you made by name, or ask the user to move the repository" : "Remove the files you made by name"}.`;
 
-/** The ledger guard's refusal of a removal or move: the path as resolved, as written, and what it holds. */
+/** The ledger guard's refusal of a removal or move: the path as resolved and as written, and the ledger it holds. */
 const removalDeny = ({ verb, written, gone, holds }: Refused): HookDecision => {
-  const unblock = verb === "moves" ? MOVES_UNBLOCK : REMOVES_UNBLOCK;
+  const unblock = ledgerUnblock(verb);
   // `$S/` with S unset or empty resolves to `/`: say so, or the refusal reads as about `/` itself.
   const expanded = /[$`]/.test(written)
-    ? ` (\`${written}\` as written; a variable in it that is unset or empty here shortens the path, so name the path literally)`
+    ? ` (\`${written}\`: a variable is unset or empty; name the path literally)`
     : "";
-  const which =
-    path.resolve(holds.at) === path.resolve(gone)
-      ? `which is ${holds.what}`
-      : `which holds ${holds.what} at ${holds.at}`;
   return {
     kind: "deny",
-    reason: `workit ledger guard: this command ${verb} ${gone}${expanded}, ${which}. ${unblock}`,
+    reason: `workit ledger guard: this command ${verb} ${gone}${expanded}, which is or holds ${holds}. ${unblock}`,
     unblock,
   };
 };
@@ -3104,8 +3086,8 @@ const REGISTRY_DENY: Record<Denied, { label: string; what: string; unblock: stri
   },
   removes: {
     label: "ledger guard",
-    what: "a Workit ledger, the git dir that holds one or Workit's state",
-    unblock: REMOVES_UNBLOCK,
+    what: "a Workit ledger",
+    unblock: ledgerUnblock("removes"),
   },
   holds: {
     label: "registry guard",
