@@ -3,7 +3,15 @@
 // another host with a short resume brief as the first prompt. Both run from
 // the session's cwd; `--print` prints the argv instead of running it.
 import { afterEach, expect, test } from "bun:test";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
@@ -67,6 +75,25 @@ test("Given a Claude Code session, When `workit sessions resume <id> --print` ru
   const text = await cli(root, env, ["sessions", "resume", OTHER, "--print"]);
   expect(text.code).toBe(0);
   expect(text.stdout).toBe(`cd ${work} && claude --resume ${OTHER}\n`);
+});
+
+test("Given a Claude Code session and no --print, When `workit sessions resume <id>` runs, Then it runs `claude --resume <id>` in the session cwd and exits with its status", async () => {
+  const { root, env, work } = setup();
+  const bin = path.join(root, "bin");
+  mkdirSync(bin);
+  const seen = path.join(root, "seen.txt");
+  writeFileSync(
+    path.join(bin, "claude"),
+    `#!/bin/sh\nprintf '%s|%s' "$PWD" "$*" > '${seen}'\nexit 3\n`,
+  );
+  chmodSync(path.join(bin, "claude"), 0o755);
+  const { code } = await cli(root, { ...env, PATH: `${bin}:${env.PATH ?? ""}` }, [
+    "sessions",
+    "resume",
+    OTHER,
+  ]);
+  expect(code).toBe(3);
+  expect(readFileSync(seen, "utf8")).toBe(`${work}|--resume ${OTHER}`);
 });
 
 test("Given `continue-in <id> --host opencode --print`, Then the brief (<= 4 KB) is the first prompt and names the source host, id and transcript path", async () => {

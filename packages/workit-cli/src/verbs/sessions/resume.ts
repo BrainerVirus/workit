@@ -3,7 +3,7 @@
 // in host <h> whose first prompt is a short resume brief (<= MAX_BRIEF_BYTES)
 // pointing at the source transcript. Both run from the session's cwd as an
 // argv array (no shell); `--print` prints the command instead.
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import { buildHandoff } from "@workit-dev/core/src/ledger";
 import {
@@ -33,12 +33,14 @@ type Launch = {
   brief?: string;
 };
 
+type Picked = SessionSummary & { host: HostName; cwd: string };
+
 /** The one session `prefix` names, its runnable cwd, or the refusal to emit. */
 const pick = (
   io: Io,
   sessions: SessionSummary[],
   prefix: string,
-): { session: SessionSummary & { host: HostName; cwd: string } } | { refused: number } => {
+): { session: Picked } | { refused: number } => {
   const found = matchPrefix(sessions, prefix);
   const refuse = (error: string, unblock: string) => ({
     refused: emit(io, fail("invalid_input", error, { unblock })),
@@ -79,7 +81,7 @@ const pick = (
 };
 
 /** The resume brief: the source pointers first, then the git and ledger state of its cwd, cut to MAX_BRIEF_BYTES. */
-const resumeBrief = (io: Io, session: SessionSummary & { host: HostName; cwd: string }) => {
+const resumeBrief = (io: Io, session: Picked): string => {
   const title = sessionTitle(io.env, session.host, session.id);
   const transcript = transcriptPointer(io.env, session.host, session.id);
   const head = [
@@ -115,37 +117,69 @@ const resumeBrief = (io: Io, session: SessionSummary & { host: HostName; cwd: st
   return lines.join("\n");
 };
 
-const launch = (io: Io, data: Launch, print: boolean, warnings: string[]): number => {
-  const line = `cd ${shellLine([data.cwd])} && ${shellLine(data.argv)}`;
-  if (print) return emit(io, withWarnings(ok(data), warnings), () => [line]);
-  const [command, ...rest] = data.argv;
-  const run = spawnSync(command, rest, { cwd: data.cwd, stdio: "inherit", env: io.env });
-  if (run.error)
-    return emit(
-      io,
-      fail("unavailable", `could not run ${command}: ${run.error.message}`, {
-        unblock: `install ${command} or run it yourself: ${line}`,
-      }),
+const commandLine = (data: Launch): string =>
+  `cd ${shellLine([data.cwd])} && ${shellLine(data.argv)}`;
+
+/**
+ * Runs the host interactively until it exits, with no timeout: the session is
+ * the person's, as long as they keep it open. index.db is closed by then.
+ */
+const exec = (io: Io, data: Launch): Promise<number> =>
+  new Promise((resolve) => {
+    const [command, ...rest] = data.argv;
+    const child = spawn(command, rest, {
+      cwd: data.cwd,
+      stdio: "inherit",
+      env: { ...io.env, PATH: io.env.PATH ?? "" },
+    });
+    child.on("error", (error) =>
+      resolve(
+        emit(
+          io,
+          fail("unavailable", `could not run ${command}: ${error.message}`, {
+            unblock: `install ${command} or run it yourself: ${commandLine(data)}`,
+          }),
+        ),
+      ),
     );
-  return run.status ?? 1;
+    child.on("exit", (code) => resolve(code ?? 1));
+  });
+
+/** Picks the session inside the synced index, then prints or runs `build`'s launch once the index is closed. */
+const launchFrom = async (
+  io: Io,
+  args: SessionsArgs,
+  prefix: string,
+  build: (session: Picked) => Launch,
+): Promise<number> => {
+  let pending: Launch | undefined;
+  const code = withIndex(io, ({ sessions, warnings }) => {
+    const picked = pick(io, sessions, prefix);
+    if ("refused" in picked) return picked.refused;
+    const data = build(picked.session);
+    if (args.print) return emit(io, withWarnings(ok(data), warnings), () => [commandLine(data)]);
+    pending = data;
+    return 0;
+  });
+  return pending === undefined ? code : exec(io, pending);
 };
 
-export const resume = (args: SessionsArgs, io: Io): number => {
+export const resume = (args: SessionsArgs, io: Io): Promise<number> | number => {
   const [prefix, ...extra] = args.words;
   if (!prefix || extra.length)
     return emit(
       io,
       fail("invalid_input", `resume takes one session id or prefix: ${RESUME_USAGE}`),
     );
-  return withIndex(io, ({ sessions, warnings }) => {
-    const picked = pick(io, sessions, prefix);
-    if ("refused" in picked) return picked.refused;
-    const { host, id, cwd } = picked.session;
-    return launch(io, { host, id, cwd, argv: resumeArgv(host, id) }, args.print, warnings);
-  });
+  return launchFrom(io, args, prefix, ({ host, id, cwd }) => ({
+    host,
+    id,
+    cwd,
+    argv: resumeArgv(host, id),
+  }));
 };
 
-export const continueIn = (args: SessionsArgs, io: Io): number => {
+export const continueIn = (args: SessionsArgs, io: Io): Promise<number> | number => {
   const [prefix, ...extra] = args.words;
   if (!prefix || extra.length)
     return emit(
@@ -161,16 +195,9 @@ export const continueIn = (args: SessionsArgs, io: Io): number => {
         `continue-in needs --host, one of ${HOSTS.join(", ")}: ${CONTINUE_USAGE}`,
       ),
     );
-  return withIndex(io, ({ sessions, warnings }) => {
-    const picked = pick(io, sessions, prefix);
-    if ("refused" in picked) return picked.refused;
-    const brief = resumeBrief(io, picked.session);
-    const { host: from, id, cwd } = picked.session;
-    return launch(
-      io,
-      { host: target, id, cwd, argv: startArgv(target, brief), from, brief },
-      args.print,
-      warnings,
-    );
+  return launchFrom(io, args, prefix, (session) => {
+    const brief = resumeBrief(io, session);
+    const { host: from, id, cwd } = session;
+    return { host: target, id, cwd, argv: startArgv(target, brief), from, brief };
   });
 };

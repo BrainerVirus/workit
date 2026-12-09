@@ -13,14 +13,19 @@ import { search, USAGE as SEARCH_USAGE } from "./sessions/search";
 import type { SessionsArgs } from "./sessions/shared";
 import { show, USAGE as SHOW_USAGE } from "./sessions/show";
 
-const SUBCOMMANDS: Record<string, { run: (args: SessionsArgs, io: Io) => number; usage: string }> =
+const SUBCOMMANDS: Record<
+  string,
   {
-    list: { run: list, usage: LIST_USAGE },
-    show: { run: show, usage: SHOW_USAGE },
-    search: { run: search, usage: SEARCH_USAGE },
-    resume: { run: resume, usage: RESUME_USAGE },
-    "continue-in": { run: continueIn, usage: CONTINUE_USAGE },
-  };
+    run: (args: SessionsArgs, io: Io) => number | Promise<number>;
+    usage: string;
+  }
+> = {
+  list: { run: list, usage: LIST_USAGE },
+  show: { run: show, usage: SHOW_USAGE },
+  search: { run: search, usage: SEARCH_USAGE },
+  resume: { run: resume, usage: RESUME_USAGE },
+  "continue-in": { run: continueIn, usage: CONTINUE_USAGE },
+};
 const USAGE = Object.values(SUBCOMMANDS)
   .map((sub) => sub.usage)
   .join(" | ");
