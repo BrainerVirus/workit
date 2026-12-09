@@ -63,17 +63,6 @@
     "zod"
   ],
   "workit-opencode": ["@openclaw/fs-safe", "@opencode/plugin", "zod"],
-  "workit-cursor": [
-    "@modelcontextprotocol/sdk",
-    "@openclaw/fs-safe",
-    "ajv",
-    "ajv-formats",
-    "fast-deep-equal",
-    "fast-uri",
-    "json-schema-traverse",
-    "zod",
-    "zod-to-json-schema"
-  ],
   "workit-codex": [
     "@modelcontextprotocol/sdk",
     "@openclaw/fs-safe",
@@ -85,7 +74,6 @@
     "zod",
     "zod-to-json-schema"
   ],
-  "workit-pi": ["@openclaw/fs-safe", "zod"],
   "workit-claude-code": [
     "@alcalzone/ansi-tokenize",
     "@alcalzone/ansi-tokenize/ansi-styles",

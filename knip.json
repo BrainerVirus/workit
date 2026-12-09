@@ -1,20 +1,17 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
 
-  "ignoreBinaries": ["glab", "workit-cursor-session-start"],
+  "ignoreBinaries": ["glab"],
   "ignoreDependencies": [
     "@semantic-release/github",
     "@semantic-release/npm",
     "@semantic-release/release-notes-generator",
-    "conventional-changelog-conventionalcommits",
-    "@earendil-works/pi-coding-agent"
+    "conventional-changelog-conventionalcommits"
   ],
   "ignoreUnresolved": [
     "packages/workit-cli/scripts/build.ts",
     "packages/workit-opencode/scripts/build.ts",
-    "packages/workit-cursor/scripts/build.ts",
     "packages/workit-codex/scripts/build.ts",
-    "packages/workit-pi/scripts/build.ts",
     "packages/workit-mcp/scripts/build.ts",
     "packages/workit-claude-code/scripts/build.ts"
   ],
@@ -35,22 +32,13 @@
     "packages/workit-cli": {
       "entry": ["src/main.ts!", "scripts/build.ts!", "scripts/doctor-check.ts!"],
       "project": ["src/**/*.{ts,tsx}!", "scripts/**/*.ts!"],
-      "ignoreDependencies": ["@workit-dev/cursor", "@workit-dev/opencode"],
+      "ignoreDependencies": ["@workit-dev/opencode"],
       "ignoreUnresolved": ["scripts/build.ts"]
     },
     "packages/workit-opencode": {
       "entry": ["src/index.ts!", "src/tui/index.ts!", "index.ts!", "scripts/build.ts!"],
       "project": ["src/**/*.ts!", "scripts/**/*.ts!"],
       "ignoreUnresolved": ["scripts/build.ts"]
-    },
-    "packages/workit-cursor": {
-      "entry": [
-        "hooks/workit-hook.ts!",
-        "hooks/session-start.ts!",
-        "mcp/run-server.ts!",
-        "scripts/build.ts!"
-      ],
-      "project": ["hooks/**/*.ts!", "mcp/**/*.ts!", "scripts/**/*.ts!"]
     },
     "packages/workit-codex": {
       "entry": [
@@ -60,11 +48,6 @@
         "scripts/build.ts!"
       ],
       "project": ["hooks/**/*.ts!", "scripts/**/*.ts!"]
-    },
-    "packages/workit-pi": {
-      "entry": ["extensions/workit.ts!", "src/worker.ts!", "scripts/build.ts!"],
-      "project": ["src/**/*.ts!", "extensions/**/*.ts!", "scripts/**/*.ts!"],
-      "ignoreDependencies": ["@workit-dev/core"]
     },
     "packages/workit-claude-code": {
       "entry": ["src/hook.ts!", "src/run.ts!", "scripts/build.ts!"],

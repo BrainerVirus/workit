@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // Release-sync before publish: rewrite every internal workspace:* dependency to
 // ^<released version> in the platform packages, and mirror the core version +
-// canonical URLs into the cursor plugin/marketplace manifests. Neither npm nor
+// canonical URLs into the host plugin manifests. Neither npm nor
 // bun rewrites workspace:*, so a packed tarball with it silently drops the
 // dependency (RR-01/AR-03). Runs as semantic-release prepareCmd (after the
 // version bumps, before the npm publish phase); the writes stay in CI and never
@@ -22,9 +22,7 @@ for (const pkg of [
   "workit-mcp",
   "workit-cli",
   "workit-opencode",
-  "workit-cursor",
   "workit-codex",
-  "workit-pi",
   "workit-claude-code",
 ]) {
   const file = resolve(root, `packages/${pkg}/package.json`);
@@ -43,7 +41,6 @@ for (const pkg of [
 // The root marketplace index carries no release version; only the package
 // plugin manifest is versioned at release time.
 for (const file of [
-  resolve(root, "packages/workit-cursor/.cursor-plugin/plugin.json"),
   resolve(root, "packages/workit-codex/.codex-plugin/plugin.json"),
   resolve(root, "packages/workit-claude-code/.claude-plugin/plugin.json"),
 ]) {

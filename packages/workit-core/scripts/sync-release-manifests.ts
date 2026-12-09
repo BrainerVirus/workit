@@ -17,12 +17,8 @@ export const SYNC_MANIFEST_PATHS = [
   "packages/workit-mcp/package.json",
   "packages/workit-cli/package.json",
   "packages/workit-opencode/package.json",
-  "packages/workit-cursor/package.json",
   "packages/workit-codex/package.json",
-  "packages/workit-pi/package.json",
   "packages/workit-claude-code/package.json",
-  // Kept in lockstep with packages/workit-core/package.json by contract test.
-  "packages/workit-cursor/.cursor-plugin/plugin.json",
   "packages/workit-codex/.codex-plugin/plugin.json",
   // Claude Code reads the plugin version from here (the marketplace entry
   // carries none), so it must track the published npm version.

@@ -21,16 +21,11 @@ const ENTRIES = [
   "packages/workit-mcp/src/index.ts", // workit-mcp bin/main
   "packages/workit-opencode/src/index.ts", // OpenCode dist/plugin.js
   "packages/workit-opencode/src/plugin.ts", // root package.json main (local pin)
-  "packages/workit-cursor/mcp/run-server.ts", // Cursor dist/mcp-server.js
-  "packages/workit-cursor/hooks/workit-hook.ts",
-  "packages/workit-cursor/hooks/session-start.ts",
   "packages/workit-codex/hooks/workit-hook.ts",
   "packages/workit-codex/hooks/launcher.ts", // Codex dist/workit-hook.js launcher (loads write-reach as its own chunk)
   "packages/workit-codex/scripts/launch-mcp.ts",
   "packages/workit-claude-code/src/hook.ts", // Claude Code dist/workit-hook.js
   "packages/workit-claude-code/src/run.ts", // Claude Code local-pin hook process
-  "packages/workit-pi/extensions/workit.ts",
-  "packages/workit-pi/src/worker.ts",
   "packages/workit-cli/src/main.ts", // workit-cli dist/index.js (wizards via dynamic import)
   "packages/workit-cli/scripts/doctor-check.ts", // install-*.sh post-install doctor
   ...ts("scripts"),

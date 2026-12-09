@@ -20,14 +20,10 @@
     "packages/workit-core/src/**/*.ts",
     "packages/workit-mcp/src/**/*.ts",
     "packages/workit-mcp/scripts/**/*.ts",
-    "packages/workit-cursor/hooks/**/*.ts",
     "packages/workit-codex/hooks/**/*.ts",
     "packages/workit-codex/scripts/**/*.ts",
     "packages/workit-opencode/src/**/*.ts",
     "packages/workit-cli/src/**/*.ts",
-    "packages/workit-cli/src/**/*.tsx",
-    "packages/workit-cursor/mcp/**/*.ts",
-    "packages/workit-pi/src/**/*.ts",
-    "packages/workit-pi/extensions/**/*.ts"
+    "packages/workit-cli/src/**/*.tsx"
   ]
 }

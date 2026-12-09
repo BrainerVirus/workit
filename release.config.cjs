@@ -91,9 +91,7 @@ module.exports = {
     ["@semantic-release/npm", { pkgRoot: "packages/workit-mcp", npmPublish: false }],
     ["@semantic-release/npm", { pkgRoot: "packages/workit-cli", npmPublish: false }],
     ["@semantic-release/npm", { pkgRoot: "packages/workit-opencode", npmPublish: false }],
-    ["@semantic-release/npm", { pkgRoot: "packages/workit-cursor", npmPublish: false }],
     ["@semantic-release/npm", { pkgRoot: "packages/workit-codex", npmPublish: false }],
-    ["@semantic-release/npm", { pkgRoot: "packages/workit-pi", npmPublish: false }],
     ["@semantic-release/npm", { pkgRoot: "packages/workit-claude-code", npmPublish: false }],
     // AR-02/RR-01: prepare-time rewrite AFTER version bumps, then rebuild so
     // every bundle embeds the version being released (the CI build ran before
