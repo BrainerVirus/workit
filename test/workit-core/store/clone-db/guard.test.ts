@@ -3,7 +3,7 @@
 // folder's store, are denied to an agent's edit or shell write the way the
 // ledger is (test/workit-core/index-db/store-guard.test.ts); reads pass.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
@@ -65,6 +65,20 @@ test("G store.db with its -wal, -shm and -journal, W Claude Code Edit/Write targ
   // A neighbour that only shares the prefix is not the store.
   expect(claude("Write", { file_path: path.join(repoStore, "store.dbx") })).toBeUndefined();
 });
+
+test.skipIf(process.platform === "win32")(
+  "G a hard link in the repo to a folder store's store.db*, W Claude Code writes through it, T denied by the ledger guard",
+  () => {
+    for (const name of NAMES) {
+      const link = path.join(root, `linked-${name}`);
+      linkSync(path.join(folderStore, name), link);
+      expect(claude("Write", { file_path: link })?.permissionDecision, name).toBe("deny");
+      expect(claude("Bash", { command: `echo 1 >> ${link}` })?.permissionDecision, name).toBe(
+        "deny",
+      );
+    }
+  },
+);
 
 test("G shell writes into store.db*, W Claude Code runs them, T denied; reads pass", () => {
   for (const file of TARGETS)

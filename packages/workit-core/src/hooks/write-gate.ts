@@ -2639,9 +2639,10 @@ const guardedInodes = (state: string, configs: string[]): Map<string, Registry> 
           path.join(state, name),
           name === "approvals" ? "approvals" : name.startsWith("issued") ? "issued" : "ledger",
         );
-    // A non-git folder's ledger (<state>/folders/<slug>/ledger).
+    // A non-git folder's ledger and store.db* (<state>/folders/<slug>/).
     for (const slug of readdirSync(path.join(state, "folders")))
-      add(path.join(state, "folders", slug, "ledger"), "ledger");
+      for (const name of ["ledger", "store.db", "store.db-wal", "store.db-shm", "store.db-journal"])
+        add(path.join(state, "folders", slug, name), "ledger");
   } catch {
     // An unreadable state dir: the files read so far.
   }

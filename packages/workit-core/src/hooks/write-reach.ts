@@ -109,10 +109,12 @@ const reachTests = (dirs: ReachDirs) => {
   };
   const state = canon(dirs.state);
   const configs = dirs.configs.map(canon);
-  // `<git common dir>/workit/ledger`: under `.git`, or a dir holding HEAD and
-  // objects (a bare repository, `--separate-git-dir`; write-gate.ts inRepoLedger).
+  // `<git common dir>/workit/ledger` or `workit/store.db*`: under `.git`, or a dir holding
+  // HEAD and objects (a bare repository, `--separate-git-dir`; write-gate.ts inRepoLedger).
   const repoLedger = (file: string) =>
-    [...file.matchAll(/[\\/]workit[\\/]ledger(?=[\\/]|$)/g)].some(({ index }) => {
+    [
+      ...file.matchAll(/[\\/]workit[\\/](?:ledger|store\.db(?:-wal|-shm|-journal)?)(?=[\\/]|$)/g),
+    ].some(({ index }) => {
       const gitDir = file.slice(0, index);
       return (
         /(?:^|[\\/])\.git$/.test(gitDir) ||
@@ -123,7 +125,7 @@ const reachTests = (dirs: ReachDirs) => {
     file === LOST ||
     configs.some((dir) => within(dir, file)) ||
     (within(state, file) &&
-      /^(?:issued[^\\/]*|approvals|verdicts|agent-stamps|folders[\\/][^\\/]+[\\/]ledger)(?:[\\/]|$)/.test(
+      /^(?:issued[^\\/]*|approvals|verdicts|agent-stamps|folders[\\/][^\\/]+[\\/](?:ledger|store\.db(?:-wal|-shm|-journal)?))(?:[\\/]|$)/.test(
         path.relative(state, file),
       )) ||
     repoLedger(file);
