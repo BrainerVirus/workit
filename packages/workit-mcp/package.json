@@ -2,7 +2,7 @@
   "name": "@workit-dev/mcp",
   "version": "13.0.0",
   "private": false,
-  "description": "Workit shared MCP transport for the eight task and policy operation families",
+  "description": "Workit shared MCP transport for the eight task and policy operation families and read-only session tools",
   "keywords": [
     "agentic-coding",
     "ai-agents",
