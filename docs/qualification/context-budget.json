@@ -7,7 +7,7 @@
   "hook.subagent-start.implementer-isolated": 2081,
   "hook.subagent-start.verifier": 1785,
   "hook.subagent-start.reviewer": 1641,
-  "cli.help": 8786,
+  "cli.help": 8796,
   "cli.handoff.lines": 6,
   "cli.check.lines": 64,
   "schema.task": 1146,
