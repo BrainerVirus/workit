@@ -87,7 +87,7 @@ test("Given a Claude Code session and no --print, When `workit sessions resume <
     `#!/bin/sh\nprintf '%s|%s' "$PWD" "$*" > '${seen}'\nexit 3\n`,
   );
   chmodSync(path.join(bin, "claude"), 0o755);
-  const { code } = await cli(root, { ...env, PATH: `${bin}:${env.PATH ?? ""}` }, [
+  const { code } = await cli(root, { ...env, PATH: `${bin}:${process.env.PATH ?? ""}` }, [
     "sessions",
     "resume",
     OTHER,
