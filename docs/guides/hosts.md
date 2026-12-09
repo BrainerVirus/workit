@@ -378,7 +378,7 @@ It adds `/workit-sessions` to slash completion and the command palette
 picker of the newest 50 sessions grouped by host (id, cwd, last activity,
 branch, model). Picking one shows the `workit sessions resume <id>` command to
 run from a terminal. If the CLI fails, the dialog shows its error. Checked on
-OpenCode 2.4.3. The OpenCode desktop app does not load TUI plugins; use
+OpenCode 2.4.3. The OpenCode desktop app does not load TUI plugins (inferred from opencode 2.4.3's plugin-entry detection; not tested in the app); use
 `workit sessions list` there.
 
 Workit needs OpenCode 2.0.18+: `workit doctor` fails `opencode_version` on an
