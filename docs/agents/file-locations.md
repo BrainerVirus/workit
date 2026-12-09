@@ -56,7 +56,7 @@ imported once on the CLI's first open and deleted
 | `stale-plugin/` | Claude Code hooks | file | `workit gc`: 7 days |
 | `hook-runs/`, `cursor-hook-last-run` | written by hooks, read by `workit doctor` | file | none needed: one per host and event |
 | `last-failure/` | CLI only (`workit feedback`) | `workit.db` `last_failures` | rows older than a day go on each write |
-| `drafts-shown/` | CLI only (`youtrack`, `release` drafts) | file, until it moves to `workit.db` | `workit gc`: 30 days |
+| `drafts-shown/` | CLI only (`youtrack`, `release` drafts) | file: each holds a draft's full text, and `workit.db` takes a new free-text column only through a privacy-reviewed `TEXT_COLUMNS` entry (`scripts/repo-rules/plugin.mts`) | `workit gc`: 30 days |
 | `clean-checks/`, `config-cleanup/` | nothing (an older Workit) | file | left alone: `config-cleanup/` holds config backups |
 
 ### The account home (grants)
@@ -131,7 +131,7 @@ the per-clone kinds.
 | ------------------------------------ | ------------------------- | --------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
 | `.workit/`                           | committed, shared by team | `checks.json`, `risk-paths` and future shared config; no `.gitignore`, no runtime files              | the team; `workit doctor --fix` moves a root config in |
 | `<git-common-dir>/workit/ledger`     | per clone                 | the shared ledger (`ledger.jsonl`)                                                                  | `workit ledger`, checks, verdicts, hooks              |
-| `<git-common-dir>/workit/store.db`   | per clone                 | SQLite (0600, WAL): `workit check` logs as zstd blobs by digest, kept while a ledger row names them; the CLI's copy of each task it touched (`task`, `task_event`), whose `tasks/<id>/` files stay complete for hooks and in-process hosts ([store-db.md](../specs/store-db.md)) | `workit check`, CLI task commands; `workit gc --store` drops old unreferenced blobs |
+| `<git-common-dir>/workit/store.db`   | per clone                 | SQLite (0600, WAL): `workit check` logs and verdict captures as zstd blobs by digest, kept while a ledger row names them; the CLI's copy of each task it touched (`task`, `task_event`), whose `tasks/<id>/` files stay complete for hooks and in-process hosts ([store-db.md](../specs/store-db.md)) | `workit check`, CLI task commands; `workit gc --store` drops old unreferenced blobs and the rows of removed tasks, then vacuums |
 | `<git-common-dir>/workit/blobs`      | per clone                 | stored candidates, the file copy of `workit check` logs (`blobs/logs`, pruned by `workit gc`), verdict captures (`blobs/captures`) | the task store, `workit check`, `workit ledger verdict` |
 | `<git-common-dir>/workit/plans`      | per clone                 | plan files (shape, fanout plan JSON, the one-slice plan an ad-hoc `fanout worktree create <slice>` writes): `workit dir plans` | agents, `workit fanout worktree create` |
 | `<git-common-dir>/workit/retros`     | per clone                 | retro reports and unposted `workit feedback` drafts (mode 0600): `workit dir retros` | agents (workit-retro), `workit feedback` |

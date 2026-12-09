@@ -152,3 +152,32 @@ export const dropTask = (store: ThreadsStore, taskId: string): void => {
     db.run("DELETE FROM task WHERE id = $id", { id });
   });
 };
+
+export type TaskPruneReport = { removed: number; kept: number };
+
+/**
+ * `workit gc --store`: drops the rows of each stored task `exists` says has no
+ * `tasks/<id>/` dir left (a removed task can never be touched again).
+ * `dryRun` only reports.
+ */
+export const pruneTasks = (
+  store: ThreadsStore,
+  exists: (taskId: string) => boolean,
+  dryRun = false,
+): TaskPruneReport =>
+  store.write((db) => {
+    const report: TaskPruneReport = { removed: 0, kept: 0 };
+    for (const row of db.all("SELECT id FROM task")) {
+      const id = row.id as Uint8Array;
+      if (exists(Buffer.from(id).toString("utf8"))) {
+        report.kept += 1;
+        continue;
+      }
+      if (!dryRun) {
+        db.run("DELETE FROM task_event WHERE task = $id", { id });
+        db.run("DELETE FROM task WHERE id = $id", { id });
+      }
+      report.removed += 1;
+    }
+    return report;
+  });

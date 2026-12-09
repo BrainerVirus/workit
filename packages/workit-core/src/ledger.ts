@@ -86,6 +86,8 @@ import {
 import { hostSessionFromEnv, issuedBinding, STAMPING_HOSTS } from "./host-session";
 import { bumpStandingRev } from "./hooks/standing-signal";
 import { resolveStore } from "./store/paths";
+import { putBlob } from "./store/clone-db/blobs";
+import { withStoreDb } from "./store/clone-db/tasks";
 
 export const LEDGER_VERSION = 1;
 /** The largest row (including its newline) that one append may carry. */
@@ -3102,6 +3104,7 @@ export function recordVerdict(
         );
       captures.push(stored);
     }
+    storeCapturesInDb(store.value.root, captures, (context.now ?? new Date()).getTime());
   }
   const recorded = appendRow<VerdictRow>(
     context.cwd,
@@ -3126,6 +3129,24 @@ export function recordVerdict(
   );
   if (recorded.ok) mirrorVerdict(context.cwd, recorded.value);
   return recorded;
+}
+
+/**
+ * Copies each stored capture file into store.db, as `workit check` does its
+ * logs, when this process opens store.db (the CLI; a hook never loads SQLite,
+ * so it keeps the file only). Best effort: the file stays the fallback.
+ */
+function storeCapturesInDb(root: string, captures: readonly StoredCapture[], now: number): void {
+  withStoreDb(root, (db) => {
+    if (!db) return;
+    for (const capture of captures)
+      try {
+        const content = fs.readFileSync(path.join(root, capture.ref));
+        putBlob(db, capture.digest.slice("sha256:".length), content, now);
+      } catch {
+        // The file copy still answers a read.
+      }
+  });
 }
 
 function untrackedField(cwd: string): {

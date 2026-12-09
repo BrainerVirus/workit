@@ -22,8 +22,9 @@ time. This slice moves `workit check` logs into it.
   ([migrations](threads.md#migrations)); an additive one leaves
   `compat_version` alone, so an older build keeps using the file.
 - No hook loads it: `ledger.ts` is on every hook's path, so it takes verdict
-  captures from `core/blob-file.ts` (node built-ins only), and only the CLI
-  reaches `core/blob-store.ts` and `store/clone-db/`. The hook bundling test in
+  captures from `core/blob-file.ts` (node built-ins only) and copies them to
+  `store.db` only through the opener slot; only the CLI reaches
+  `core/blob-store.ts` and `store/clone-db/schema.ts`. The hook bundling test in
   `test/workit-core/threads-store.test.ts` fails if a hook reaches
   `store/threads/` or SQLite.
 - Only Workit writes it: the write gate's ledger guard denies an agent's edit
@@ -134,13 +135,22 @@ Code: `store/clone-db/ledger.ts`, called from `workit ledger check` and
 - `readBlob(storeRoot, "sha256:<hex>")` tries `store.db`, then
   `blobs/logs/<hex>.log`, then `blobs/captures/<hex>[.<ext>]`, so a blob
   stored before `store.db` still reads. A read never creates `store.db`.
-- Verdict captures (`--capture`) are still files under `blobs/captures`:
-  they are stored inside `ledger.ts`, which hooks load.
+- Verdict captures (`--capture`) are stored the same way: the redacted file
+  under `blobs/captures/<hex>[.<ext>]`, then a copy in `store.db` by digest.
+  `ledger.ts`, which hooks load, writes that copy through the opener slot
+  `schema.ts` registers (`withStoreDb` in `clone-db/tasks.ts`), so only a
+  process that loaded `schema.ts` (the CLI) writes it; elsewhere the capture
+  stays a file. A capture recorded before this still reads from its file.
 
 ## Retention
 
 `workit gc --store` lists, and `--apply` drops, each blob that no ledger row
 names (any `sha256:<hex>` string in a row: a check's `logDigest`, a verdict's
-`captures` and `checkEvidence`) and that was last stored over 30 days ago. A
-ledger it cannot read drops nothing. The `blobs/` dir stays until a later
+`captures` and `checkEvidence`) and that was last stored over 30 days ago,
+and the `task` and `task_event` rows of each task whose `tasks/<id>/` dir is
+gone (a store with no `tasks/` dir at all drops no task row). `--apply` then
+runs `VACUUM` and a `wal_checkpoint(TRUNCATE)` and reports `reclaimedBytes`:
+how much smaller `store.db` and its WAL are. A VACUUM that fails is reported
+as `vacuumError`; the prunes before it stay committed. A ledger it cannot
+read drops nothing. The `blobs/` dir stays until a later
 slice.

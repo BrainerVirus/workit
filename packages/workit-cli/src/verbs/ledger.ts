@@ -13,7 +13,7 @@
 //                          [--evidence <ref>…] [--capture <file>…] [--self]
 //                          [--session <id> [--token <t>] | --as <role>]
 //                          # an independent live verified verdict stores a
-//                          # --capture (≤5 MB each, blobs/captures) or cites a
+//                          # --capture (≤5 MB each, blobs/captures and store.db) or cites a
 //                          # passing check run on the head with --evidence
 //                          # (the evidence id `workit check` printed, or the
 //                          # check's ledger row id)

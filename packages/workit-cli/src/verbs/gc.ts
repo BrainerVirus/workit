@@ -24,7 +24,8 @@
 // staged content; a file edited since is never overwritten.
 //
 // `workit gc --store [--apply]` (#1057) lists (--apply drops) the clone's
-// store.db blobs no ledger row names that are older than 30 days.
+// store.db blobs no ledger row names that are older than 30 days and the task
+// rows whose task dir is gone; --apply then VACUUMs and reports bytes reclaimed.
 //
 // Every form refuses an argument it does not know (exit 2), so a caller built
 // for an older or newer CLI never falls through to the task-store gc.
@@ -42,8 +43,11 @@ import {
 } from "@workit-dev/core/src/core/cleanup";
 import { resolveForge } from "@workit-dev/core/src/forge/resolve";
 import { actorFromEnv, readLedger, storeRoot } from "@workit-dev/core/src/ledger";
-import { pruneStoreBlobs, referencedDigests } from "@workit-dev/core/src/core/blob-store";
-import type { BlobPruneReport } from "@workit-dev/core/src/store/clone-db/blobs";
+import {
+  gcStoreDb,
+  referencedDigests,
+  type StoreDbGcReport,
+} from "@workit-dev/core/src/core/blob-store";
 import { announceResolution, forgeDeps } from "./forge-common";
 import { reapOrphans, type OrphanReport } from "@workit-dev/core/src/core/procs";
 import { pruneMarkers, type MarkerPrune } from "@workit-dev/core/src/core/markers";
@@ -167,15 +171,23 @@ const sweepLines = (data: WorktreeSweep): string[] => {
   ];
 };
 
-type StoreDbGc = { apply: boolean; blobs: BlobPruneReport | null };
+type StoreDbGc = { apply: boolean } & (StoreDbGcReport | { blobs: null });
 
 const storeDbLines = (data: StoreDbGc): string[] => {
   const verb = data.apply ? "dropped" : "would drop";
+  const title = `workit gc --store${data.apply ? "" : " (dry run; --apply drops)"}`;
+  if (!("tasks" in data)) return [title, "store.db blobs: none stored yet"];
   return [
-    `workit gc --store${data.apply ? "" : " (dry run; --apply drops)"}`,
-    data.blobs
-      ? `store.db blobs: ${verb} ${data.blobs.removed} unreferenced older than 30 days (${megabytes(data.blobs.removedBytes)} MB), kept ${data.blobs.kept}`
-      : "store.db blobs: none stored yet",
+    title,
+    `store.db blobs: ${verb} ${data.blobs.removed} unreferenced older than 30 days (${megabytes(data.blobs.removedBytes)} MB), kept ${data.blobs.kept}`,
+    `store.db tasks: ${verb} ${data.tasks.removed} whose task dir is gone, kept ${data.tasks.kept}`,
+    ...(data.apply
+      ? [
+          data.vacuumError
+            ? `store.db not vacuumed: ${data.vacuumError}`
+            : `store.db vacuumed: ${megabytes(data.reclaimedBytes)} MB reclaimed`,
+        ]
+      : []),
   ];
 };
 
@@ -186,10 +198,10 @@ const storeDbGc = (io: Io, apply: boolean): number => {
   const ledger = readLedger(io.cwd);
   if (!ledger.ok) return emit(io, fail("unavailable", `cannot read the ledger: ${ledger.error}`));
   try {
-    const blobs = pruneStoreBlobs(root.value.root, referencedDigests(ledger.value.rows), {
+    const report = gcStoreDb(root.value.root, referencedDigests(ledger.value.rows), {
       dryRun: !apply,
     });
-    return emit(io, ok({ apply, blobs }), storeDbLines);
+    return emit(io, ok<StoreDbGc>({ apply, ...(report ?? { blobs: null }) }), storeDbLines);
   } catch (error) {
     return emit(io, fail("unavailable", (error as Error).message));
   }
