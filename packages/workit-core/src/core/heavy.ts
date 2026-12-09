@@ -547,7 +547,7 @@ export type HeavyPlan =
   | { kind: "passthrough"; note: "" };
 
 export type PlanOptions = HeavyOptions & {
-  /** The host's permission rules; null where the host has none to read (Pi). */
+  /** The host's permission rules; null where the host has none to read. */
   rules: RuleRead | null;
   /** The host skips its permission prompts (Claude `bypassPermissions`). */
   bypass?: boolean;

@@ -1,8 +1,6 @@
 node_modules/
-cursor/mcp/node_modules/
 packages/workit-cli/dist/
 packages/workit-opencode/dist/
-packages/workit-cursor/dist/
 
 # Feature SDD state is working files, not versioned (spec.md/plan.md stay tracked)
 docs/*/sdd/
@@ -25,10 +23,8 @@ dist/
 .cache/
 
 # Generated host skill copies (each package's scripts/build.ts copies them from
-# packages/workit-core/skills). Cursor's skills/ and commands/ stay committed:
-# Cursor discovers the plugin from git (drift test: generated-copies.test.ts).
+# packages/workit-core/skills).
 packages/workit-claude-code/skills/
 packages/workit-claude-code/assets/
 packages/workit-codex/skills/
-packages/workit-pi/skills/
 packages/workit-opencode/assets/skills/

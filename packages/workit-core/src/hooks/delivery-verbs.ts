@@ -1,8 +1,8 @@
 // The Workit verbs a host may run without asking (issue #297, decision
 // mvk5q3io): delivery and state verbs whose own gates (grants, non-author
 // verdicts, branch policy) decide. One list for every host's permission
-// block: Claude Code `Bash(workit <verb> *)`, Codex `prefix_rule`, Cursor
-// `Shell(workit <verb>)`, and the OpenCode plugin's ask-to-allow.
+// block: Claude Code `Bash(workit <verb> *)`, Codex `prefix_rule`, and
+// the OpenCode plugin's ask-to-allow.
 //
 // `ps` and `stop` (the process registry, #328) list and stop only the
 // processes this session's family owns. Never listed: verbs that run an

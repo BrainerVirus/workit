@@ -1,5 +1,5 @@
 // What `workit release notes approve <v>` asks on the action itself (#864):
-// the host hook (Claude Code PreToolUse, Pi's tool_call) reads the draft and
+// the host hook (Claude Code PreToolUse) reads the draft and
 // shows it in full; the verb reads it once, checks that read against the
 // ticket and records that read's sha256, so the yes covers exactly the text
 // the person saw, in the checkout the hook read it from: a ticket minted on

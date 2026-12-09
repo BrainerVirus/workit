@@ -126,13 +126,13 @@ const loadedSkills = (cwd: string, session: string): Set<string> => {
 
 const SKILL_FILE = /(?:^|[\\/])(workit-[a-z-]+)[\\/]SKILL\.md$/;
 
-/** The workit skill whose SKILL.md a path names (Pi's read tool). */
+/** The workit skill whose SKILL.md a path names (a host's read tool). */
 export const skillFileIn = (file: string): string | null => SKILL_FILE.exec(file)?.[1] ?? null;
 
 /** Commands that read a file for the agent: a shell-loaded skill is one of these on its SKILL.md. */
 const READERS = new Set("cat sed head tail less more bat nl get-content gc type".split(" "));
 
-/** The workit skill whose SKILL.md a shell command reads (Codex, Cursor); never git, grep or an editor. */
+/** The workit skill whose SKILL.md a shell command reads (Codex); never git, grep or an editor. */
 export const skillReadIn = (command: string, dialect: ShellDialect = "posix"): string | null => {
   for (const { words } of segmentsOf(command, dialect)) {
     if (!READERS.has((words[0]?.split(/[\\/]/).at(-1) ?? "").toLowerCase())) continue;

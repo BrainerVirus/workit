@@ -1,5 +1,5 @@
 // What a `workit youtrack` write asks on the action itself (#864): the host
-// hook (Claude Code PreToolUse, Pi's tool_call) and the verb compute it from
+// hook (Claude Code PreToolUse) and the verb compute it from
 // the same words and files, so the yes the hook records binds to exactly the
 // text the person read. No network and no config read: the hook stays cheap.
 //

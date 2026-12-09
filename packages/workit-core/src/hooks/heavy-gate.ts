@@ -3,7 +3,7 @@
 // lint, typecheck, installs; core/heavy.ts) runs under the machine-wide
 // heavy-check lease:
 //   - one simple heavy command: rewritten to `workit check --heavy -- <cmd>`
-//     where the host can replace it (Claude Code, OpenCode, Pi), else denied
+//     where the host can replace it (Claude Code, OpenCode), else denied
 //     with that exact command (Codex, and Claude Code in auto mode,
 //     which refuses a hook-rewritten call, #908);
 //   - a chain with heavy parts: denied, naming each part's lease command
