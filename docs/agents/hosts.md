@@ -147,7 +147,8 @@ without the key keeps any host; doctor's `youtrack_writes` row warns.
   (`--attach`, `issue attach`). Anything else is denied naming the plain call:
   an option outside the table (`--editor`, `-c`, a glued `-Ffile` or `-XPOST`,
   a cluster), stdin, a file that is missing or over 64 KB (a posted file is
-  shown in full, every line). L: a new ytrack option is refused until the
+  shown in full, every line), or a control character a terminal acts on (a
+  lone CR, ESC, NUL, U+2028) in a posted file or the command. L: a new ytrack option is refused until the
   table has it; an attachment is shown by name and size only; the file is read
   when OpenCode asks, so a change before the call runs is not caught.
 - **Under `youtrack.autoHosts`, every host:** N, one core gate. An allowed write

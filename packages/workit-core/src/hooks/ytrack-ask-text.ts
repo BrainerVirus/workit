@@ -33,6 +33,14 @@ const dirOf = (kind: string, cwd: string): string | null => {
 export const resolveWorkitDirs = (command: string, cwd: string): string =>
   command.replace(WORKIT_DIR, (whole, a?: string, b?: string) => dirOf(a ?? b ?? "", cwd) ?? whole);
 
+/**
+ * A character a terminal acts on instead of showing: a C0 control but tab and
+ * newline (a CR only before a newline), DEL, a C1 control, or a line or
+ * paragraph separator. Text holding one could overdraw what the prompt shows.
+ */
+// eslint-disable-next-line no-control-regex -- matching control characters is the point
+const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u2028\u2029]|\r(?!\n)/u;
+
 /** A file value whose text the prompt cannot show: stdin, or a `~` path the shell expands. */
 const UNSHOWABLE = /^-$|^~/u;
 
@@ -134,9 +142,10 @@ const fileLines = (file: string, cwd: string): { lines: string[] } | { why: stri
     if (!stat.isFile()) return { why: `${file} is not a file` };
     if (stat.size > SHOWN_BYTES) return { why: `${file} is ${stat.size} bytes, too long to show` };
     // Every line, never cut at shownText's 60: the yes covers all that posts.
-    const text = readFileSync(full, "utf8")
-      .replace(/\r?\n$/u, "")
-      .split(/\r?\n/u);
+    const body = readFileSync(full, "utf8");
+    if (CONTROL.test(body))
+      return { why: `${file} holds control characters the prompt cannot show` };
+    const text = body.replace(/\r?\n$/u, "").split(/\r?\n/u);
     return { lines: [`${file} holds:`, ...text.map((line) => `    ${line}`)] };
   } catch {
     return { why: `${file} does not exist yet` };
@@ -182,6 +191,7 @@ export const ytrackAsk = (cwd: string, command: string, reason: string): YtrackA
     kind: "deny",
     reason: `OpenCode cannot show what this ytrack write posts: ${why}. ${PLAIN_CALL}`,
   });
+  if (CONTROL.test(command)) return refuse("it holds control characters the prompt cannot show");
   const original = segmentsOf(command, "posix");
   if (original.some((segment) => segment.unanalyzable))
     return refuse("the command could not be read");

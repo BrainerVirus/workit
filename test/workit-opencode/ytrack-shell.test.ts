@@ -163,6 +163,23 @@ test("G OpenCode, W a ytrack write the prompt cannot read in full, T it is refus
     expect(event.message, command).toContain("shown.md holds:");
     expect(event.message, command).toContain("shown text");
   }
+  // A control character could overdraw what the prompt shows: refused, in a file or the command.
+  for (const [name, text] of [
+    ["cr.md", "safe text\rEVIL\n"],
+    ["esc.md", "safe\n\u001b[1A\u001b[2KEVIL\n"],
+    ["nul.md", "safe\u0000EVIL\n"],
+    ["ls.md", "safe\u2028EVIL\n"],
+  ]) {
+    writeFileSync(path.join(root, name), text);
+    const event = permission(`${update} ${name}`);
+    expect(event.effect, name).toBe("deny");
+    expect(event.message, name).toContain(`${name} holds control characters`);
+  }
+  const raw = permission(`${edit} --body 'safe\rEVIL'`);
+  expect(raw.effect).toBe("deny");
+  expect(raw.message).toContain("it holds control characters");
+  writeFileSync(path.join(root, "crlf.md"), "windows line\r\nnext\r\n");
+  expect(permission(`${update} crlf.md`).effect).toBe("ask");
   // Every line of a long file, never cut: the yes covers all of it.
   writeFileSync(
     path.join(root, "long.md"),
