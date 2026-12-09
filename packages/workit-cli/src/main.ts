@@ -361,6 +361,10 @@ export async function main(
       routed.stderr(
         `workit: migrated ${report.tasks} task${report.tasks === 1 ? "" : "s"} from ${report.from} to ${report.to} (backup: ${report.backup})\n`,
       );
+    // The CLI keeps tasks in store.db too: loading the schema registers the
+    // opener TaskStore uses (store/clone-db/tasks.ts). Hooks and in-process
+    // hosts never load it, so they stay on files without SQLite.
+    await import("@workit-dev/core/src/store/clone-db/schema");
     const verb = await entry.load();
     const guardedRun = (target: Io) => guarded(target, () => verb.run(checked.args, target));
     // The session's last failure inside a verb fills `workit feedback` in

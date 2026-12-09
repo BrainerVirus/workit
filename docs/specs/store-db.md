@@ -61,8 +61,10 @@ Code: `store/clone-db/tasks.ts`, wired in `core/task-store.ts`.
   `TaskReader` (every hook) and the in-process hosts (OpenCode, Pi) read and
   write files only. `TaskStore` opens `store.db` through an opener that
   `clone-db/schema.ts` registers as it loads, never by import: a Cursor hook
-  loads `TaskStore`, and the hook bundling test keeps SQLite out of it. A
-  process that has not loaded `schema.ts` keeps tasks in files only.
+  loads `TaskStore`, and the hook bundling test keeps SQLite out of it. The
+  CLI router (`packages/workit-cli/src/main.ts`) loads `schema.ts` where it
+  installs the migration reporter; a process that has not loaded it keeps
+  tasks in files only.
 - Import on first touch: a read of a task with no `task` row reads its files
   as before, then stores every event of its log, in order, and its state.
 - Reads: the stored state, then `events.jsonl` from `log_start`; the events

@@ -191,7 +191,16 @@ test("G an imported task, W the CLI reads it again, T it reads its stored state 
 
 test("G a process with no migration reporter (a hook or an in-process host), W it writes a task, T no store.db is opened", () => {
   const root = fixtureRoot();
-  const store = new TaskStore(root);
-  progress(store, start(store, "files only"), "still files only");
+  // A CLI main() run earlier in this test process installs the reporter.
+  const slot = Symbol.for("workit.migrationReporter");
+  const global = globalThis as Record<symbol, unknown>;
+  const reporter = global[slot];
+  delete global[slot];
+  try {
+    const store = new TaskStore(root);
+    progress(store, start(store, "files only"), "still files only");
+  } finally {
+    if (reporter !== undefined) global[slot] = reporter;
+  }
   expect(existsSync(storeDbFile(storeDirOf(root)))).toBe(false);
 });
