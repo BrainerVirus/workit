@@ -45,6 +45,19 @@ const repo = (dir: string): void => {
   git(dir, "commit", "-qm", "chore: base");
 };
 
+// These rows test confinement alone. The heavy gate reads process.env and runs
+// only with `workit` on PATH (CI has none); on a developer machine it denied a
+// chained `bun test` once the run's temp home hid the developer's own host
+// rules, which had made it step aside (#1132).
+const heavyGate = process.env.WORKIT_HEAVY_GATE;
+beforeAll(() => {
+  process.env.WORKIT_HEAVY_GATE = "0";
+});
+afterAll(() => {
+  if (heavyGate === undefined) delete process.env.WORKIT_HEAVY_GATE;
+  else process.env.WORKIT_HEAVY_GATE = heavyGate;
+});
+
 beforeAll(async () => {
   configHome = useConfigHome("wk-confine-ft-config-");
   // The long name of the temp dir where Windows has one (RUNNER~1 → runneradmin).
