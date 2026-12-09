@@ -120,27 +120,6 @@ const startBudget = (store: string, session: string, agentId: string | null, n: 
 };
 
 /**
- * A host that launches the worker itself (Pi) binds the budget its prompt
- * names straight to the worker's session. Returns the limit, else null.
- */
-export const bindBudget = (
-  cwd: string,
-  session: string,
-  agentId: string | null,
-  prompt: string,
-): number | null => {
-  try {
-    const n = spawnBudget(prompt);
-    const store = n && session ? gitStoreDir(cwd) : null;
-    if (!n || !store) return null;
-    startBudget(store, session, agentId, n);
-    return n;
-  } catch {
-    return null;
-  }
-};
-
-/**
  * Count one tool call of a budgeted agent. True when the count reached the
  * next untold multiple of the budget, so the runtime must load to tell it.
  */

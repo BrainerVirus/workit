@@ -150,13 +150,12 @@ const READ_ONLY_ACTIONS = new Set(["list", "inspect", "preview", "explain", "exp
 
 /**
  * The advertised flat JSON Schema for a family: depth 1, `action` required.
- * `readOnly` limits the actions to reads (unattested MCP); `stringTolerant`
- * also accepts JSON-encoded strings for non-string fields (Pi's transport).
+ * `readOnly` limits the actions to reads (unattested MCP).
  * Families with no read-only action return null under `readOnly`.
  */
 export function flatOperationJsonSchema(
   family: OperationFamily,
-  options: { readOnly?: boolean; stringTolerant?: boolean } = {},
+  options: { readOnly?: boolean } = {},
 ): Record<string, unknown> | null {
   const spec = FLAT[family];
   const actions = options.readOnly
@@ -170,11 +169,8 @@ export function flatOperationJsonSchema(
         : field.type === "object"
           ? { type: "object" }
           : { type: field.type };
-    const tolerant =
-      options.stringTolerant && field.type !== "string" ? { type: [field.type, "string"] } : {};
     return {
       ...base,
-      ...tolerant,
       ...(field.enum ? { enum: field.enum } : {}),
       ...(field.d ? { description: field.d } : {}),
     };
@@ -206,7 +202,7 @@ export const operationJsonSchema = (family: OperationFamily): Record<string, unk
 const isObject = (value: unknown): value is Json =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-/** A JSON-encoded string decoded (Pi stringifies structured params). */
+/** A JSON-encoded string decoded (a caller may stringify structured params). */
 const decoded = (value: unknown): unknown => {
   if (typeof value !== "string") return value;
   const trimmed = value.trim();

@@ -23,13 +23,12 @@ const propertyDepth = (node: unknown): number => {
 };
 
 test("given MCP tool schemas, then max depth is 1 with no projection or union", () => {
-  for (const family of OPERATION_FAMILIES)
-    for (const options of [{}, { stringTolerant: true }]) {
-      const schema = flatOperationJsonSchema(family, options)!;
-      expect(propertyDepth(schema), family).toBe(1);
-      expect(JSON.stringify(schema)).not.toMatch(/"(oneOf|anyOf|allOf)"/);
-      expect(schema.required).toEqual(["action"]);
-    }
+  for (const family of OPERATION_FAMILIES) {
+    const schema = flatOperationJsonSchema(family)!;
+    expect(propertyDepth(schema), family).toBe(1);
+    expect(JSON.stringify(schema)).not.toMatch(/"(oneOf|anyOf|allOf)"/);
+    expect(schema.required).toEqual(["action"]);
+  }
 });
 
 test("read-only projections keep only read actions and drop families without one", () => {
@@ -42,14 +41,6 @@ test("read-only projections keep only read actions and drop families without one
   expect(actions("task")).toEqual(["list", "inspect"]);
   expect(actions("policy")).toEqual(["preview", "explain"]);
   expect(actions("evidence")).toBeNull();
-});
-
-test("Pi's string-tolerant schema accepts JSON-encoded strings for non-string fields", () => {
-  const schema = flatOperationJsonSchema("task", { stringTolerant: true }) as {
-    properties: Record<string, { type: unknown }>;
-  };
-  expect(schema.properties.paths.type).toEqual(["array", "string"]);
-  expect(schema.properties.objective.type).toBe("string");
 });
 
 const id = "00000000-0000-4000-8000-000000000001";
