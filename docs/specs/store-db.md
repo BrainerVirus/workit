@@ -148,7 +148,9 @@ Code: `store/clone-db/ledger.ts`, called from `workit ledger check` and
 names (any `sha256:<hex>` string in a row: a check's `logDigest`, a verdict's
 `captures` and `checkEvidence`) and that was last stored over 30 days ago,
 and the `task` and `task_event` rows of each task whose `tasks/<id>/` dir is
-gone. `--apply` then runs `VACUUM` and a `wal_checkpoint(TRUNCATE)` and
-reports `reclaimedBytes`: how much smaller `store.db` and its WAL are. A
-ledger it cannot read drops nothing. The `blobs/` dir stays until a later
+gone (a store with no `tasks/` dir at all drops no task row). `--apply` then
+runs `VACUUM` and a `wal_checkpoint(TRUNCATE)` and reports `reclaimedBytes`:
+how much smaller `store.db` and its WAL are. A VACUUM that fails is reported
+as `vacuumError`; the prunes before it stay committed. A ledger it cannot
+read drops nothing. The `blobs/` dir stays until a later
 slice.
