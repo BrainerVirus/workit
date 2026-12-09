@@ -1,6 +1,7 @@
 // #780 on OpenCode's own shell path: its permission hook (v2/permissions.ts)
 // denies a raw `ytrack` write, plain or wrapped, naming the `workit youtrack …`
-// call, including after execute.before rewrote an npx workit call; reads and
+// call, including after execute.before rewrote an npx workit call; a write no
+// such call carries is asked in OpenCode's own prompt (#1149); reads and
 // `youtrack.writes: auto` keep the host's own decision.
 import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -61,22 +62,47 @@ test("G OpenCode and the default ask, W a raw ytrack write plain, wrapped or res
       expect(event.effect, `${effect}: ${command}`).toBe("deny");
       expect(event.message, command).toContain("`workit youtrack note X-1 --markdown hi`");
     }
-  const api = permission("ytrack api /issues/X-1 --method=DELETE");
-  expect(api.effect).toBe("deny");
-  expect(api.message).toContain("in their own terminal");
-  // Not a plain command (a host override, a command before the call): handed to the user.
+});
+
+test("G OpenCode, W a raw ytrack write no workit youtrack call carries, T OpenCode's own prompt asks on it, never a terminal hand-off (#1149)", () => {
   for (const command of [
+    "ytrack api /issues/X-1 --method=DELETE",
+    // Not a plain command (a host override, a command before the call).
     "cd /tmp && ytrack issue comment X-1 --body hi",
     "echo hi | ytrack issue comment X-1 --body hi",
-  ]) {
-    const out = permission(command);
-    expect(out.effect, command).toBe("deny");
-    expect(out.message, command).not.toContain("`workit youtrack");
-  }
-  const host = permission("YTRACK_HOST=acme ytrack issue comment X-1 --body hi");
-  expect(host.effect).toBe("deny");
-  expect(host.message).toContain("in their own terminal");
-  expect(host.message).not.toContain("`workit youtrack");
+    "YTRACK_HOST=acme ytrack issue comment X-1 --body hi",
+  ])
+    for (const effect of ["allow", "ask"]) {
+      const event = permission(command, effect);
+      expect(event.effect, `${effect}: ${command}`).toBe("ask");
+      expect(event.message, command).toContain("the user decides this call");
+      expect(event.message, command).not.toContain("terminal");
+      expect(event.message, command).not.toContain("`workit youtrack");
+    }
+});
+
+test("G OpenCode, W a comment whose --body-file is under $(workit dir notes), T the prompt shows the resolved path and the text it posts", () => {
+  const repo = path.join(base, "git-repo");
+  mkdirSync(repo, { recursive: true });
+  expect(Bun.spawnSync(["git", "init", "-q", repo]).exitCode).toBe(0);
+  const notes = path.join(repo, ".git", "workit", "notes", "brasil");
+  mkdirSync(notes, { recursive: true });
+  writeFileSync(path.join(notes, "respuesta.md"), "Hola Ale,\nya quedó desplegado.\n");
+  const command =
+    'ytrack issue comment add brCLAROdevops-1362 --body-file "$(workit dir notes)/brasil/respuesta.md"';
+  const event = {
+    sessionID: "ses_1",
+    action: "shell",
+    resources: [command],
+    effect: "allow",
+    message: undefined as string | undefined,
+  };
+  evaluateShellPermission(repo, event);
+  expect(event.effect).toBe("ask");
+  expect(event.message).toContain(`--body-file "${notes}/respuesta.md"`);
+  expect(event.message).toContain("Hola Ale,");
+  expect(event.message).toContain("ya quedó desplegado.");
+  expect(event.message).not.toContain("terminal");
 });
 
 test("G OpenCode, W ytrack reads, or writes with youtrack.writes auto, T the host's own decision stands", () => {

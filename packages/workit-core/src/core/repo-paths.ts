@@ -22,9 +22,14 @@ export const isRepoDirKind = (kind: string): kind is RepoDirKind =>
  * or an Error when git cannot say where the store is.
  */
 export function repoDir(kind: RepoDirKind, cwd: string): string | Error {
-  const location = resolveStore(path.resolve(cwd));
-  if (location instanceof Error) return location;
-  const dir = path.join(location.dir, kind);
+  const dir = repoDirPath(kind, cwd);
+  if (dir instanceof Error) return dir;
   fs.mkdirSync(dir, { recursive: true });
   return dir;
+}
+
+/** Where `repoDir` puts `kind` for `cwd`, without creating it (a hook only reads). */
+export function repoDirPath(kind: RepoDirKind, cwd: string): string | Error {
+  const location = resolveStore(path.resolve(cwd));
+  return location instanceof Error ? location : path.join(location.dir, kind);
 }
