@@ -44,7 +44,7 @@ The agent decides what to do; hooks steer it and deny only the few mistakes in
 the [threat model](docs/specs/threat-model.md); the CLI refuses at the action,
 the same on every host. A change goes round the delivery loop:
 
-![Delivery loop: shape, implement in its own worktree, workit check (a passing run of the same clean tree is reused), a non-author verifier's verdict at the head SHA, workit pr create, workit ci wait polling with no model, workit pr merge when granted, verify-delivery; a babysitter agent starts only on red CI or a review thread](docs/assets/diagrams/delivery.svg)
+![Delivery loop: shape, implement in its own worktree, workit check (a passing run of the same clean tree is reused), workit pr create, workit ci wait polling with no model (a babysitter agent starts only on red CI or a review thread), a non-author verifier's verdict at the head SHA once per PR after the last push, workit pr merge when granted, verify-delivery](docs/assets/diagrams/delivery.svg)
 
 `workit ci wait` decides ready, waiting or failed by one rule
 ([CI readiness](docs/guides/delivery.md#pull-requests-and-ci)); where its numbers

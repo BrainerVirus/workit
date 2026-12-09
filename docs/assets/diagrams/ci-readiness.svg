@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 590" width="880" height="590" role="img" aria-labelledby="t d">
 <title id="t">CI readiness: how workit ci wait decides ready, waiting or failed</title>
-<desc id="d">The readiness rule in packages/workit-core/src/forge/readiness.ts, asked in order on every poll. A head the forge reported that is not the head waited for: waiting, head_mismatch. A failing check: failed, checks_failing, even while others run. A pending check: waiting, checks_pending. Passing with no required check missing: ready, passing. An empty set past the grace where the forge says no CI runs: ready, no_ci. Past the grace with CI running or unknown and the allow policy that only pr merge --unreported-ok sets: ready, unreported_override. A required check still to report: waiting, checks_pending. Otherwise the set is empty: waiting, no_checks_yet inside the grace and checks_not_registered after it, so an empty set is never ready where CI runs. A ready head whose forge is still settling (merge queue, mergeability) waits as forge_settling. Ready exits 0, failed exits 1, and waiting polls again until the timeout, then exits 4.</desc>
+<desc id="d">The readiness rule in packages/workit-core/src/forge/readiness.ts, asked in order on every poll. A head the forge reported that is not the head waited for: waiting, head_mismatch. A failing check: failed, checks_failing, even while others run. A pending check: waiting, checks_pending. Passing with no required check missing: ready, passing. An empty set past the grace where the forge says no CI runs: ready, no_ci. Past the grace with CI running or unknown and the allow policy, set by pr merge --unreported-ok or the workspace setting unreportedChecks: allow: ready, unreported_override. A required check still to report: waiting, checks_pending. Otherwise the set is empty: waiting, no_checks_yet inside the grace and checks_not_registered after it, so an empty set is never ready where CI runs. In ci wait only, a ready head whose forge is still settling (merge queue, mergeability) waits as forge_settling. ci wait exits 0 when ready, 1 when failed, 3 when blocked by conflicts or a closed PR, and while waiting polls again, the delay starting at --interval and growing 1.5 times per poll up to the larger of the interval and 2 minutes, until the timeout, then exits 4.</desc>
 <style>
 svg{--bg:#ffffff;--fg:#1f2328;--mu:#59636e;--ln:#8c959f;--bx:#f6f8fa;--bd:#d1d9e0;--ok:#1a7f37;--okb:#dafbe1;--bad:#cf222e;--badb:#ffebe9;--wa:#9a6700;--wab:#fff8c5}
 @media (prefers-color-scheme:dark){svg{--bg:#0d1117;--fg:#e6edf3;--mu:#9198a1;--ln:#656c76;--bx:#151b23;--bd:#3d444d;--ok:#3fb950;--okb:#0f2d18;--bad:#f85149;--badb:#3c1618;--wa:#d29922;--wab:#3a2a06}}
@@ -23,7 +23,7 @@ text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helveti
 <text x="122" y="30" class="s">one rule for <tspan class="m">ci wait</tspan>, <tspan class="m">pr status</tspan>, <tspan class="m">pr merge</tspan> and <tspan class="m">stack land</tspan>, asked in order on every poll</text>
 <text x="40" y="60" class="y">ASKED IN ORDER (readiness.ts)</text>
 <text x="438" y="60" class="y">OUTCOME · REASON</text>
-<text x="690" y="60" class="y">STATE</text>
+<text x="682" y="60" class="y">STATE</text>
 
 <!-- ladder -->
 <g>
@@ -32,7 +32,7 @@ text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helveti
 <rect class="q" x="30" y="172" width="380" height="40" rx="8"/><text x="42" y="196" class="n">3</text><text x="58" y="196">a check pending?</text>
 <rect class="q" x="30" y="222" width="380" height="40" rx="8"/><text x="42" y="246" class="n">4</text><text x="58" y="246">passing, and no required check missing?</text>
 <rect class="q" x="30" y="272" width="380" height="40" rx="8"/><text x="42" y="296" class="n">5</text><text x="58" y="296">empty set, past the grace, forge says no CI runs?</text>
-<rect class="q" x="30" y="322" width="380" height="48" rx="8"/><text x="42" y="342" class="n">6</text><text x="58" y="342">past the grace, CI runs or unknown, policy allow?</text><text x="58" y="360" class="s" font-size="11">only <tspan class="m">pr merge --unreported-ok</tspan>, after a full wait</text>
+<rect class="q" x="30" y="322" width="380" height="48" rx="8"/><text x="42" y="342" class="n">6</text><text x="58" y="342">past the grace, CI runs or unknown, policy allow?</text><text x="58" y="360" class="s" style="font-size:10.5px"><tspan class="m" style="font-size:10.5px">pr merge --unreported-ok</tspan> or <tspan class="m" style="font-size:10.5px">unreportedChecks: allow</tspan></text>
 <rect class="q" x="30" y="380" width="380" height="40" rx="8"/><text x="42" y="404" class="n">7</text><text x="58" y="404">a required check still to report?</text>
 <rect class="q" x="30" y="430" width="380" height="48" rx="8"/><text x="42" y="450" class="n">8</text><text x="58" y="450">otherwise the set is empty (a skipped-only set</text><text x="58" y="468">reports nothing): inside the 2-minute grace?</text>
 </g>
@@ -57,37 +57,40 @@ text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helveti
 <rect class="W" x="436" y="458" width="232" height="24" rx="12"/><text x="448" y="475" class="m" style="font-size:10px">no: waiting · checks_not_registered</text>
 
 <!-- states -->
-<rect class="R" x="688" y="72" width="176" height="136" rx="10"/>
-<text x="702" y="96" class="h">READY</text>
-<text x="702" y="116">exit 0; names the head</text>
-<text x="702" y="132">a merge sends</text>
-<line x1="702" y1="144" x2="850" y2="144" stroke="var(--ok)" stroke-opacity=".4"/>
-<text x="702" y="158" class="s" font-size="11.5">forge still settling (merge</text>
-<text x="702" y="172" class="s" font-size="11.5">queue, mergeability)? then</text>
-<text x="702" y="186" class="m">waiting ·</text><text x="702" y="200" class="m">forge_settling</text>
+<rect class="R" x="680" y="72" width="190" height="136" rx="10"/>
+<text x="692" y="96" class="h">READY</text>
+<text x="692" y="116">exit 0; names the head</text>
+<text x="692" y="132">a merge sends</text>
+<line x1="692" y1="144" x2="858" y2="144" stroke="var(--ok)" stroke-opacity=".4"/>
+<text x="692" y="158" class="s" font-size="11.5"><tspan class="m">ci wait</tspan> only: forge still</text>
+<text x="692" y="172" class="s" font-size="11.5">settling (merge queue,</text>
+<text x="692" y="186" class="s" font-size="11.5">mergeability)? then <tspan class="m">waiting</tspan></text>
+<text x="692" y="200" class="m">· forge_settling</text>
 
-<rect class="F" x="688" y="216" width="176" height="74" rx="10"/>
-<text x="702" y="240" class="h">FAILED</text>
-<text x="702" y="260">exit 1, names the failing</text>
-<text x="702" y="276">checks and the rerun fix</text>
+<rect class="F" x="680" y="216" width="190" height="56" rx="10"/>
+<text x="692" y="238" class="h">FAILED</text>
+<text x="692" y="259">exit 1, names the checks</text>
 
-<rect class="W" x="688" y="298" width="176" height="180" rx="10"/>
-<rect class="pw" x="685" y="295" width="182" height="186" rx="12"/>
-<text x="702" y="322" class="h">WAITING</text>
-<text x="702" y="342">poll again every</text>
-<text x="702" y="358"><tspan class="m">--interval</tspan> (default 30s)</text>
-<text x="702" y="382">at <tspan class="m">--timeout</tspan> (default</text>
-<text x="702" y="398">20m): exit 4 with the</text>
-<text x="702" y="414">reason it still waits</text>
-<text x="702" y="440" class="s" font-size="11.5">an empty required set is</text>
-<text x="702" y="456" class="s" font-size="11.5">never ready where CI runs</text>
-<text x="702" y="471" class="s" font-size="11.5">or is unknown</text>
+<rect class="q" x="680" y="280" width="190" height="50" rx="10"/>
+<text x="692" y="301" class="h">BLOCKED</text>
+<text x="692" y="320">exit 3: conflicts, closed PR</text>
+
+<rect class="W" x="680" y="338" width="190" height="150" rx="10"/>
+<rect class="pw" x="677" y="335" width="196" height="156" rx="12"/>
+<text x="692" y="360" class="h">WAITING</text>
+<text x="692" y="378">poll after <tspan class="m">--interval</tspan>, then</text>
+<text x="692" y="393">1.5x per poll, capped at</text>
+<text x="692" y="408">max(interval, 2 min)</text>
+<text x="692" y="426">at <tspan class="m">--timeout</tspan> (20m): exit 4</text>
+<text x="692" y="441">with the reason it waits</text>
+<text x="692" y="461" class="s" font-size="11">an empty set is never ready</text>
+<text x="692" y="476" class="s" font-size="11">where CI runs or is unknown</text>
 
 <!-- poll loop -->
-<path class="lnk fl" d="M776,478V512H12V92H28" marker-end="url(#a)"/>
+<path class="lnk fl" d="M776,488V512H12V92H28" marker-end="url(#a)"/>
 <text x="330" y="506" class="s" font-size="11">next poll</text>
 
 <text x="20" y="540" class="s">Inputs per poll: what reported on the head, required checks not reported yet, whether CI runs there (read from the forge: yes,</text>
 <text x="20" y="557" class="s">no or unknown), and the grace. A forge that says no CI runs is read only after the grace; inside it an empty set is still registering.</text>
-<text x="20" y="574" class="s">Exit codes are workit ci wait's; pr status, pr merge and stack land read the same state.</text>
+<text x="20" y="574" class="s">Exit codes are workit ci wait's; pr status, pr merge and stack land read the same rule, and only ci wait adds forge_settling.</text>
 </svg>
