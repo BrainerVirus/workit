@@ -1781,9 +1781,18 @@ async function merge(argv: string[], io: Io): Promise<number> {
               : null;
           },
         });
+  // #1133: best effort; the merge stands, so a missed status only warns.
+  const verdictStatus = result.data.verdictStatus;
+  const statusWarning =
+    verdictStatus && !verdictStatus.posted
+      ? `warning: ${verdictStatus.context} status not posted on ${result.data.head.slice(0, 12)} (${verdictStatus.error}); the merge stands, the ledger has the verdict`
+      : null;
   return emit(
     io,
-    ok({ ...result.data, waived: gated.forge.waived, localCleanup: cleanup }),
+    {
+      ...ok({ ...result.data, waived: gated.forge.waived, localCleanup: cleanup }),
+      ...(statusWarning ? { warnings: [statusWarning] } : {}),
+    },
     (data) => [
       `merged ${connected.data.forge.kind === "github" ? "PR #" : "MR !"}${data.number} (${data.method}) at head ${data.head.slice(0, 12)}${data.mergeSha ? ` -> ${data.mergeSha.slice(0, 12)}` : ""}`,
       data.unverified
@@ -1814,6 +1823,7 @@ async function merge(argv: string[], io: Io): Promise<number> {
             ]
           : []),
       ...(data.localCleanup ? cleanupLines(data.localCleanup, data.branch) : []),
+      ...(statusWarning ? [statusWarning] : []),
       ...("error" in data.recorded ? [`ledger: not recorded (${data.recorded.error})`] : []),
       ...("error" in data.confirmed && !("error" in data.recorded)
         ? [`ledger: merge not confirmed in the ledger (${data.confirmed.error})`]

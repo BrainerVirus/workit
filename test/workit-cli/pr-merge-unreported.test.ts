@@ -234,6 +234,9 @@ test("given workspace unreportedChecks=allow, when pr merge meets CI that never 
   expect(result.code).toBe(0);
   expect(result.json().data.unreported).toMatchObject({ via: "setting" });
   expect(merges(runner.calls)).toHaveLength(1);
+  // #1133: the workit/verdict status names the override.
+  expect(result.json().data.verdictStatus).toMatchObject({ posted: true });
+  expect(result.json().data.verdictStatus.description).toEndWith(" unreported-ok");
   expect(rows(repo.cwd, "merge.unreported_ok")[0]).toMatchObject({
     via: "setting",
     reason: "workspace unreportedChecks: allow",

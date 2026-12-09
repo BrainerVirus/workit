@@ -299,6 +299,9 @@ export function makeStackForge(
       writes.push(`merge ${pr.number}`);
       return out({ sha: squash(pr), merged: true, message: "merged" });
     }
+    // The `workit/verdict` status `pr merge` posts on GitHub after a merge (#1133).
+    if (call.method === "POST" && /^repos\/o\/r\/statuses\/[0-9a-f]+$/u.test(call.endpoint))
+      return out({ context: call.vars.context, state: call.vars.state });
     throw new Error(`unrecorded gh call: ${call.method} ${call.endpoint}`);
   };
 

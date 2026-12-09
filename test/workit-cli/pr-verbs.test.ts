@@ -592,6 +592,11 @@ test("pr merge: READY + accepted verdict merges with the head SHA guard and reco
       endpoint: "repos/o/r/pulls/12/merge",
       vars: { sha: repo.head, merge_method: "squash" },
     }),
+    expect.objectContaining({
+      method: "POST",
+      endpoint: `repos/o/r/statuses/${repo.head}`,
+      vars: expect.objectContaining({ state: "success", context: "workit/verdict" }),
+    }),
   ]);
   expect(rows(repo.cwd, "pr.merged")).toEqual([
     expect.objectContaining({
@@ -710,8 +715,18 @@ test("pr merge: given merge: true, when --unverified --reason is passed, then it
     unverified: { reason: "user asked: hotfix before the demo" },
     grant: { source: "autonomy" },
   });
+  // #1133: the workit/verdict status names the bypass, so an audit tells it from a verified merge.
   expect(writes(runner.calls)).toEqual([
     expect.objectContaining({ method: "PUT", endpoint: "repos/o/r/pulls/12/merge" }),
+    expect.objectContaining({
+      method: "POST",
+      endpoint: `repos/o/r/statuses/${repo.head}`,
+      pairs: [
+        ["state", "success"],
+        ["context", "workit/verdict"],
+        ["description", "verdict none lane=self unverified"],
+      ],
+    }),
   ]);
   expect(runner.calls.at(-1)?.token).toBe("gho_token_for_octo_0000000000000000");
   expect(result.stdout).not.toContain("gho_token_for_octo");
@@ -805,7 +820,10 @@ test("pr merge: given merge: true and an accepted independent verdict, then it m
     verdict: { required: true, accepted: true },
     unverified: null,
   });
-  expect(writes(runner.calls)).toHaveLength(1);
+  expect(writes(runner.calls).map((call) => call.endpoint)).toEqual([
+    "repos/o/r/pulls/12/merge",
+    `repos/o/r/statuses/${repo.head}`,
+  ]);
   expect(rows(repo.cwd, "merge.unverified")).toEqual([]);
 });
 
@@ -832,6 +850,10 @@ test("pr merge (GitLab): READY MR merges with sha= and squash; rebase is not a G
     endpoint: `${GL}/merge_requests/12/merge`,
     vars: { sha: repo.head, squash: "true" },
   });
+  // #1133: GitLab gets no workit/verdict status (it would add an external pipeline job).
+  expect(runner.calls.filter((call) => call.endpoint.includes("/statuses"))).toEqual([]);
+  expect(result.json().data.verdictStatus).toBeNull();
+  expect(result.json().warnings).toBeUndefined();
 });
 
 test("pr merge --delete-branch: a develop -> main release PR under gitflow is refused before merging (develop is protected)", async () => {

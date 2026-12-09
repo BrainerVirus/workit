@@ -206,7 +206,12 @@ holds the fallback `provider` (`github` or `gitlab`) and
 self-hosted forge (the editor schema also lists `apiUrl` and `tokenFile`
 there, but Workit reads neither: the token file is the workspace's
 `vcs.tokenFile` in `workspaces.json`), and `pr` defaults (`squashOnMerge`,
-`removeSourceBranch`, `pushBranch`, `confirmSkip`).
+`removeSourceBranch`, `pushBranch`, `confirmSkip`). On GitHub, besides pull
+request and contents write, the token needs commit status write (classic
+`repo`, or fine-grained "Commit statuses: write") for the `workit/verdict`
+status `pr merge` posts; without it the post warns and the merge proceeds.
+GitLab gets no status, since its status API creates external pipeline jobs
+([delivery](delivery.md)).
 
 `workit init` edits the entries you open and leaves every other entry
 byte-for-byte as it was. To add or adjust one entry without the wizard:

@@ -15,6 +15,7 @@ import { rollupForHead } from "./pr-status";
 import {
   failure,
   success,
+  type CommitStatus,
   type Forge,
   type ForgeCheck,
   type ForgePrStatus,
@@ -891,5 +892,53 @@ export function createGitHubForge(options: {
       );
       return posted.ok ? success(undefined) : posted;
     },
+
+    setCommitStatus(sha, status) {
+      const posted = apiWrite<unknown>(
+        runner,
+        "gh",
+        apiHost,
+        [
+          "api",
+          "-X",
+          "POST",
+          `repos/${repo}/statuses/${sha}`,
+          "-f",
+          `state=${status.state}`,
+          "-f",
+          `context=${status.context}`,
+          "-f",
+          `description=${status.description}`,
+        ],
+        `${status.context} status on ${sha.slice(0, 12)}`,
+      );
+      return posted.ok ? success(undefined) : posted;
+    },
+
+    commitStatuses(sha) {
+      const listed = rest<Array<{ context?: unknown; state?: unknown; description?: unknown }>>(
+        `repos/${repo}/commits/${sha}/statuses?per_page=100`,
+        `statuses of ${sha.slice(0, 12)}`,
+      );
+      if (!listed.ok) return listed;
+      if (!Array.isArray(listed.data))
+        return failure("failed", `gh api statuses of ${sha.slice(0, 12)} returned no list`);
+      return success(
+        listed.data.flatMap((entry): CommitStatus[] =>
+          typeof entry.context === "string" && isStatusState(entry.state)
+            ? [
+                {
+                  context: entry.context,
+                  state: entry.state,
+                  description: typeof entry.description === "string" ? entry.description : null,
+                },
+              ]
+            : [],
+        ),
+      );
+    },
   };
 }
+
+const STATUS_STATES: ReadonlySet<unknown> = new Set(["success", "failure", "pending", "error"]);
+const isStatusState = (value: unknown): value is CommitStatus["state"] => STATUS_STATES.has(value);

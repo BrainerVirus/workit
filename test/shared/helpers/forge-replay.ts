@@ -127,6 +127,14 @@ export function replayRunner(
       );
     if (!key && call.method === "GET" && /\/pipelines\?ref=/u.test(call.endpoint))
       return reply200("[]");
+    // The `workit/verdict` status `pr merge` posts on GitHub after a merge (#1133): accepted unless routed.
+    if (
+      !key &&
+      bin === "gh" &&
+      call.method === "POST" &&
+      /\/statuses\/[0-9a-f]{7,64}$/u.test(call.endpoint)
+    )
+      return reply200("{}");
     // The merge author guard (#442): a PR is the forge user's own unless a test routes another author.
     if (!key && call.method === "GET" && /^repos\/[^/]+\/[^/]+\/pulls\/\d+$/u.test(call.endpoint))
       return reply200(

@@ -675,6 +675,20 @@ order on every poll; the `ci wait` bullets below give each case in detail.
   `2>&1 | grep -E '^merged|error'` keeps both lines; check the exit code too.
   Under `--json` the envelope's `ok` and `code` carry the same outcome. Every
   Workit verb that exits non-zero prints at least one line saying so.
+- On GitHub, once the forge reports the PR merged, `pr merge` posts a
+  `workit/verdict` commit status (state `success`) on the head it merged, so
+  an audit without your ledger can see how Workit gated it. GitLab gets none:
+  its status API adds a job in an external stage (a new pipeline when none
+  exists) that everyone on the project sees, and `verdictStatus` is `null`. Its description reads
+  `verdict <id> kind=<kind> result=<result> lane=<lane> fresh|carried[ self]`,
+  `verdict none lane=none exempt` for a lane-none PR, or
+  `verdict none lane=<lane> unverified` after `--unverified`, with
+  ` unreported-ok` appended after `--unreported-ok` (`verdictStatus` in
+  `--json`). The token needs commit status write (classic `repo`, or
+  fine-grained "Commit statuses: write"). Without it the merge still stands and prints one
+  `warning: workit/verdict status not posted …` line (`warnings` in `--json`).
+  The status is attestation: anyone with push rights can write one, and the
+  ledger stays the record ([threat model](../specs/threat-model.md#where-the-gate-is)).
 - `pr merge` deletes the head branch after a successful merge, unless
   `--keep-branch` or the workspace says `deleteBranch: false` (set with
   `workit workspace set <name> deleteBranch=false`; default `true`).
