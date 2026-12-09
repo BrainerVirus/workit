@@ -17,8 +17,9 @@ numbers, so a later `workit stats` can compare releases.
   refusals, WAL, sliced busy waits, forward-only migrations in `BEGIN
   IMMEDIATE`, and a schema newer than this build refused before any write
   ([threads spec](threads.md#the-file)).
-- Numbers and keyed hashes only. Every column is `INTEGER` or `REAL` in a
-  `STRICT` table, except `meta(key, value)`. No argv, environment, error text,
+- Events are numbers and keyed hashes only. Every column is `INTEGER` or
+  `REAL` in a `STRICT` table, except `meta(key, value)` and the
+  [CLI state](#cli-state) table. No argv, environment, error text,
   path, branch name or id is stored: a closed set (verb, subcommand, envelope
   code, refusal reason, verdict result, host, hook rule) is an integer id, and
   a repository, branch or check name is a keyed hash.
@@ -27,7 +28,9 @@ numbers, so a later `workit stats` can compare releases.
   64-bit `INTEGER`). The key never leaves the file, so a hash cannot be matched
   against a guess elsewhere.
 
-## Schema v1
+## Schema v2
+
+v1 made the event tables; v2 added `last_failures` ([CLI state](#cli-state)).
 
 | Table | Columns |
 | --- | --- |
@@ -36,6 +39,7 @@ numbers, so a later `workit stats` can compare releases.
 | `verdicts` | `run`, `at`, `result`, `repo`, `branch` |
 | `checks` | `run`, `at`, `name`, `exit`, `duration_ms`, `cpu_ms`, `max_rss_kb`, `repo` |
 | `hook_denials` | `at`, `host`, `rule` |
+| `last_failures` | `session` (keyed hash, primary key), `at`, `verb` (text), `exit`, `text` (text) |
 
 `repo` is the hash of the checkout's git common dir (a worktree and its main
 checkout share it) and `branch` of the checked-out branch, both read from the
@@ -130,6 +134,26 @@ Only Workit writes these files: the write gate's ledger guard denies an
 agent's edit or shell write to `<state>/workit.db*` and
 `<state>/hook-denials.spool*` (and to the other per-user stores,
 `<state>/threads.db*` and `<state>/index.db*`).
+
+## CLI state
+
+Per-user markers that only the CLI reads move from files in `<state>` into
+workit.db (#1057); markers a hook reads stay files, because no hook loads
+SQLite, and get retention in `workit gc`
+([file-locations.md](../agents/file-locations.md#state-markers)). This is
+the one exception to the numbers-only rule: a CLI state table holds the text
+its file held, under the same mode 0600, and no stats query reads it.
+
+- `last_failures`: each session's last failing verb and the last 4,000
+  characters of its output, for `workit feedback`
+  (`packages/workit-cli/src/last-failure.ts`). `session` is the keyed hash of
+  `WORKIT_SESSION_ID` (else `terminal`). A failure replaces its session's
+  row, and each write deletes rows older than a day, which feedback ignores.
+  The writer waits at most 50 ms for the lock; a failure only loses the
+  hint.
+- Import: an older Workit kept `<state>/last-failure/<session>.json`. The
+  first open, a write or a read, inserts every well-formed file (a newer row
+  wins) in the same transaction, and deletes the dir once it commits.
 
 ## Not in this slice
 

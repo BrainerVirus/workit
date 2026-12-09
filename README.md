@@ -356,7 +356,7 @@ text.
 | `workit launch <host> --auto-upgrade` | Upgrade, then start a host |
 | `workit completion zsh\|bash\|fish\|powershell` | Print the shell completion script (setup and upgrade install it for `$SHELL`) |
 | `workit dir [plans\|retros\|handoffs\|notes\|config\|state\|…]` | Print where a kind of file lives (plans, retros, handoffs and notes per clone; config, state, data, cache and runtime per user) |
-| `workit gc [--dry-run]` | Compact task logs, drop unreferenced blobs and old check logs; `--worktrees`, `--branches` and `--procs` list (`--apply` removes or stops) what finished work left |
+| `workit gc [--dry-run]` | Compact task logs, drop unreferenced blobs and old check logs, and remove state markers past their retention ([file locations](docs/agents/file-locations.md#state-markers)); `--worktrees`, `--branches` and `--procs` list (`--apply` removes or stops) what finished work left |
 | `workit install --hosts=<h,…> [--preview\|--yes]` | Install or repair Workit on the named hosts only; a healthy host changes nothing |
 | `workit uninstall [--hosts=<h,…> [--preview\|--yes]]` | Pick hosts (and the owned CLI install), or name them, and remove what Workit put there (keeps `~/.config/workit`) |
 | `workit grant show\|set\|unset` | Workspace autonomy grants and `defaultEndpoint` |

@@ -144,6 +144,9 @@ const TEXT_COLUMNS: Record<string, readonly string[]> = {
     "sessions.git_branch",
     "sessions.model",
   ],
+  // CLI state (docs/specs/events-db.md#cli-state): the last failure's verb and
+  // output, raw at 0600 as its file under <state>/last-failure/ held them.
+  "packages/workit-core/src/store/events/store.ts": ["last_failures.verb", "last_failures.text"],
 };
 const META_COLUMNS = ["meta.key", "meta.value"];
 

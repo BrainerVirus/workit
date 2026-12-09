@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `workit sessions resume <id|prefix>` resumes a session in its own host (`claude --resume`, `codex resume`, `opencode --session`, `agent --resume`, `pi --session`) from its recorded cwd, and `workit sessions continue-in <id|prefix> --host <host>` starts a new session in another host whose first prompt is a resume brief of at most 4 KB naming the source host, id and transcript path plus the cwd's git and ledger state. Both run an argv with no shell; `--print` prints the command instead. A subagent is refused naming its lead, and a session whose cwd no longer exists is refused naming the directory (#1057).
 - Claude Code: `/workit-sessions` opens a Workit sessions pane beside the chat, a mod in the plugin that lists `workit sessions list --json` (host, id, branch, model, last activity, tool calls) and refreshes on open or on its Refresh button (#1057).
 
+### Changed
+
+- `workit gc` (and `workit gc --apply`, the same default) also removes the per-user state markers hooks read once they pass their retention: `stale-plugin/` and an `agent-stamps/` session after 7 days, `live-sessions/` and `drafts-shown/` after 30, a `worktree-bind/` binding once its worktree is gone, and a lead's `issued/` ids with their `issued-tokens/` only when all are 30 days old and no live-session marker of that lead is left, so a resumed verifier keeps its token; `--dry-run` counts them. Each session's last failure for `workit feedback` now lives in `workit.db` (`last_failures`); the CLI imports an older Workit's `last-failure/` files once and deletes them (#1057).
+
 ## [2.44.0] - 2026-12-08
 
 ### Added
