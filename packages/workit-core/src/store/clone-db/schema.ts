@@ -20,6 +20,10 @@ const STORE_DB = "store.db";
  * `task` holds each imported task's reduced state after its last stored
  * event and where that event starts in the file; `task_event` holds each
  * event once, zstd-compressed JSON keyed by (task, seq).
+ * v3: a copy of `ledger/ledger.jsonl` (clone-db/ledger.ts): `ledger` holds
+ * each row readLedger reads, by its seq, with its id, the sha256 of its line
+ * and the zstd line; meta `ledger_offset` is the byte where the next import
+ * starts.
  */
 const MIGRATIONS: readonly Migration[] = [
   {
@@ -51,6 +55,17 @@ const MIGRATIONS: readonly Migration[] = [
      body BLOB NOT NULL,
      PRIMARY KEY (task, seq)
    ) STRICT, WITHOUT ROWID;`,
+  },
+  {
+    // v3: the ledger's copy (docs/specs/store-db.md#ledger). Additive: a new
+    // table only; ledger.jsonl stays the only write target.
+    change: "additive",
+    sql: `CREATE TABLE ledger (
+     seq INTEGER PRIMARY KEY,
+     id BLOB NOT NULL,
+     hash BLOB NOT NULL,
+     body BLOB NOT NULL
+   ) STRICT;`,
   },
 ];
 
