@@ -2665,13 +2665,19 @@ const hardLinked = (
   }
 };
 
+/** The per-clone store (store/clone-db/schema.ts) and its -wal, -shm and -journal. */
+const STORE_DB = /^store\.db(?:-wal|-shm|-journal)?$/;
+
 /**
- * Whether `file` is in a repository ledger, `<git common dir>/workit/ledger`:
- * under a dir named `.git`, or one holding HEAD and objects (a bare repository,
- * `--separate-git-dir`). Every `workit/ledger` in the path counts.
+ * Whether `file` is in a repository ledger, `<git common dir>/workit/ledger`,
+ * or is its `workit/store.db*`: under a dir named `.git`, or one holding HEAD
+ * and objects (a bare repository, `--separate-git-dir`). Every `workit/ledger`
+ * in the path counts.
  */
 export const inRepoLedger = (file: string): boolean =>
-  [...file.matchAll(/[\\/]workit[\\/]ledger(?=[\\/]|$)/g)].some(({ index }) => {
+  [
+    ...file.matchAll(/[\\/]workit[\\/](?:ledger|store\.db(?:-wal|-shm|-journal)?)(?=[\\/]|$)/g),
+  ].some(({ index }) => {
     const gitDir = file.slice(0, index);
     return (
       /(?:^|[\\/])\.git$/.test(gitDir) ||
@@ -2897,7 +2903,7 @@ export const underRegistry = (
     first === "verdicts" ||
     first === "agent-stamps" ||
     (first !== undefined && EVENT_FILE.test(first)) ||
-    (first === "folders" && parts[2] === "ledger")
+    (first === "folders" && (parts[2] === "ledger" || STORE_DB.test(parts[2] ?? "")))
   )
     return "ledger";
   return first === "approvals" ? "approvals" : null;
@@ -2969,11 +2975,15 @@ export const unquotedWindowsRegistry = (
     at.includes(`${state}/threads.db`) ||
     at.includes(`${state}/index.db`) ||
     at.includes(`${state}/hook-denials.spool`) ||
-    (named ? inRepoLedger(at) : /\/workit\/ledger(?:[/\s'"]|$)/.test(at)) ||
+    (named
+      ? inRepoLedger(at)
+      : /\/workit\/(?:ledger|store\.db(?:-wal|-shm|-journal)?)(?:[/\s'"]|$)/.test(at)) ||
     at
       .split(folders)
       .slice(1)
-      .some((rest) => /^[^/\s]+\/ledger(?:[/\s'"]|$)/.test(rest));
+      .some((rest) =>
+        /^[^/\s]+\/(?:ledger|store\.db(?:-wal|-shm|-journal)?)(?:[/\s'"]|$)/.test(rest),
+      );
   // Each registry the text names; a write to any of them counts.
   const present = (["issued", "approvals", "ledger", "grants"] as const).filter((kind) =>
     kind === "ledger"
