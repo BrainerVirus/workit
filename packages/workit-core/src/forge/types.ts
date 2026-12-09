@@ -219,6 +219,16 @@ export type CreateReleaseInput = {
 /** A merged PR/MR as the forge reports it: its number and head commit. */
 export type MergedPr = { number: number; head: string | null; mergedAt: string };
 
+/** A commit status state, in GitHub's words (GitLab's failed/canceled read as failure). */
+export type CommitStatusState = "success" | "failure" | "pending" | "error";
+
+/** One commit status (GitHub status context, GitLab external commit status `name`). */
+export type CommitStatus = {
+  context: string;
+  state: CommitStatusState;
+  description: string | null;
+};
+
 /** A repository as the forge sees it: id and the repo it was forked from. */
 export type RepoInfo = { id: number | null; parent: string | null };
 
@@ -266,4 +276,8 @@ export interface Forge {
   issueComments(n: number): ForgeResult<string[]>;
   /** Comment on issue `n` of the base repository (the PR backlink). */
   commentIssue(n: number, body: string): ForgeResult<void>;
+  /** Post a commit status on `sha` (`workit/verdict` after a merge, #1133). */
+  setCommitStatus(sha: string, status: CommitStatus & { description: string }): ForgeResult<void>;
+  /** The commit statuses on `sha`, newest first, up to one page. */
+  commitStatuses(sha: string): ForgeResult<CommitStatus[]>;
 }

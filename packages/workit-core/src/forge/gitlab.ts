@@ -6,6 +6,7 @@ import { logTail, redactText, shortBody } from "./redact";
 import {
   failure,
   success,
+  type CommitStatus,
   type Forge,
   type ForgeCheck,
   type ForgePrStatus,
@@ -920,5 +921,70 @@ export function createGitLabForge(options: {
       );
       return posted.ok ? success(undefined) : posted;
     },
+
+    setCommitStatus(sha, status) {
+      const posted = apiWrite<unknown>(
+        runner,
+        "glab",
+        apiHost,
+        [
+          "api",
+          "-X",
+          "POST",
+          `${project}/statuses/${sha}`,
+          "-f",
+          `state=${GL_STATUS_STATE[status.state]}`,
+          "-f",
+          `name=${status.context}`,
+          "-f",
+          `description=${status.description}`,
+        ],
+        `${status.context} status on ${sha.slice(0, 12)}`,
+      );
+      return posted.ok ? success(undefined) : posted;
+    },
+
+    commitStatuses(sha) {
+      const listed = apiJson<Array<{ name?: unknown; status?: unknown; description?: unknown }>>(
+        runner,
+        "glab",
+        apiHost,
+        api(`${project}/repository/commits/${sha}/statuses?order_by=id&sort=desc&per_page=100`),
+        `statuses of ${sha.slice(0, 12)}`,
+      );
+      if (!listed.ok) return listed;
+      if (!Array.isArray(listed.data))
+        return failure("failed", `glab api statuses of ${sha.slice(0, 12)} returned no list`);
+      return success(
+        listed.data.flatMap((entry): CommitStatus[] => {
+          const state = typeof entry.status === "string" ? STATE_OF_GL[entry.status] : undefined;
+          return typeof entry.name === "string" && state
+            ? [
+                {
+                  context: entry.name,
+                  state,
+                  description: typeof entry.description === "string" ? entry.description : null,
+                },
+              ]
+            : [];
+        }),
+      );
+    },
   };
 }
+
+/** GitLab's commit status states for the interface's (it has no `error`). */
+const GL_STATUS_STATE: Record<CommitStatus["state"], string> = {
+  success: "success",
+  failure: "failed",
+  error: "failed",
+  pending: "pending",
+};
+
+const STATE_OF_GL: Partial<Record<string, CommitStatus["state"]>> = {
+  success: "success",
+  failed: "failure",
+  canceled: "error",
+  pending: "pending",
+  running: "pending",
+};
