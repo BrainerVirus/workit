@@ -42,15 +42,17 @@ const connect = async (
   return { client, server };
 };
 
-test("MCP exposes exactly the eight family tools with core-derived 2020-12 schemas", async () => {
+test("MCP exposes exactly the eight family tools with core-derived 2020-12 schemas, then the two session tools", async () => {
   const { client, server } = await connect("cursor", {
     current: async () => context("cursor", root, true),
   });
   try {
     const listed = await client.listTools();
-    expect(listed.tools.map((tool) => tool.name)).toEqual(
-      OPERATION_FAMILIES.map((family) => `workit_${family}`),
-    );
+    expect(listed.tools.map((tool) => tool.name)).toEqual([
+      ...OPERATION_FAMILIES.map((family) => `workit_${family}`),
+      "sessions_list",
+      "sessions_show",
+    ]);
     for (const family of OPERATION_FAMILIES) {
       const tool = listed.tools.find((candidate) => candidate.name === `workit_${family}`)!;
       expect(tool.inputSchema).toMatchObject(flatOperationJsonSchema(family)!);
@@ -101,6 +103,8 @@ test("unattested MCP callers see only read-only actions", async () => {
       "workit_task",
       "workit_policy",
       "workit_state",
+      "sessions_list",
+      "sessions_show",
     ]);
     const task = listed.tools.find((tool) => tool.name === "workit_task")!;
     const action = (task.inputSchema as unknown as { properties: { action: { enum: string[] } } })
@@ -126,7 +130,8 @@ test("MCP exposes a read-only context resource without adding an eighth tool", a
   });
   try {
     const listed = await client.listTools();
-    expect(listed.tools).toHaveLength(7);
+    // Seven family tools plus sessions_list and sessions_show; context stays a resource.
+    expect(listed.tools).toHaveLength(9);
     const resources = await client.listResources();
     expect(resources.resources.map((resource) => resource.uri)).toContain("workit://context/git");
     expect(resources.resources.map((resource) => resource.uri)).toContain(

@@ -98,6 +98,8 @@ test("Node executable completes MCP initialize and tools/list with protocol-only
       "workit_task",
       "workit_policy",
       "workit_state",
+      "sessions_list",
+      "sessions_show",
     ]);
     const called = await request("tools/call", {
       name: "workit_task",
