@@ -31,7 +31,10 @@ const world = () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "wk-gc-markers-"));
   roots.push(root);
   const repo = path.join(root, "repo");
-  spawnSync("git", ["init", "-q", "-b", "main", repo]);
+  spawnSync("git", ["init", "-q", "-b", "main", repo], {
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 20_000,
+  });
   const state = path.join(root, "state");
   const lead = "live-lead";
   const files = {
