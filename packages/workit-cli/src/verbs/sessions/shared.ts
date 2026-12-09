@@ -50,7 +50,7 @@ export const withWarnings = <T>(
 export const timeOf = (ms: number | null): string =>
   ms === null ? "-" : new Date(ms).toISOString();
 
-export const line = (row: SessionSummary): string =>
+const line = (row: SessionSummary): string =>
   [
     timeOf(row.updatedMs),
     row.host,
