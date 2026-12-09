@@ -102,7 +102,7 @@ export const readExternalContext = async (
         return failure(
           "capability_unavailable",
           `YouTrack context is unavailable: ${String(value.error)}`,
-          { capability: "youtrack", reason: String(value.error) },
+          { capability: "youtrack", guidance: String(value.error) },
         );
       if (value.requiresMeetingChoice || !value.issueId)
         return success(null, null, { kind: payload.kind, context: value });
@@ -111,7 +111,7 @@ export const readExternalContext = async (
         return failure(
           "capability_unavailable",
           `YouTrack issue body is unavailable: ${body.error}`,
-          { capability: "youtrack", reason: body.error },
+          { capability: "youtrack", guidance: body.error },
         );
       return success(null, null, {
         kind: payload.kind,
