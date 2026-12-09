@@ -1,0 +1,197 @@
+// #1057 step 10: tasks move into the per-clone store.db (`task`, `task_event`).
+// The CLI's TaskStore imports a task on first touch and keeps its files
+// complete, so hooks, in-process hosts and an older Workit still read them.
+import { afterEach, expect, spyOn, test } from "bun:test";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { TaskStore, WorkitCore } from "@/packages/workit-core/src/core";
+import { TaskReader } from "@/packages/workit-core/src/core/task-read";
+import { success, type TaskRecord } from "@/packages/workit-core/src/core/task-contract";
+import * as eventLog from "@/packages/workit-core/src/store/event-log";
+import { openStoreDb, storeDbFile } from "@/packages/workit-core/src/store/clone-db/schema";
+import { taskEvents } from "@/packages/workit-core/src/store/clone-db/tasks";
+import { eventsFileOf, eventsOf, storeDirOf, taskDirOf } from "./store-files";
+import { ref, scope } from "./task-fixtures";
+
+const roots: string[] = [];
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+const fixtureRoot = () => {
+  const root = mkdtempSync(join(tmpdir(), "workit-task-db-"));
+  roots.push(root);
+  roots.push(storeDirOf(root));
+  return root;
+};
+
+const provenance = {
+  kind: "host_observed" as const,
+  host: "workit_cli" as const,
+  session: null,
+  workerId: null,
+};
+
+/** A store that writes files only, as an older Workit, a hook or an in-process host does. */
+const filesOnly = (root: string) => new TaskStore(root, { storeDb: false });
+const withDb = (root: string) => new TaskStore(root, { storeDb: true });
+
+const start = (store: TaskStore, objective: string): TaskRecord => {
+  const workspace = store.readWorkspace();
+  if (!workspace.ok) throw new Error(workspace.error);
+  const created = store.create({
+    expectedWorkspaceRevision: workspace.data?.revision ?? null,
+    provenance,
+    intent: { objective, scope: scope(), authorityRefs: [ref()] },
+  });
+  if (!created.ok) throw new Error(created.error);
+  return created.data;
+};
+
+const progress = (store: TaskStore, task: TaskRecord, summary: string): TaskRecord => {
+  const changed = store.mutateTask(task.id, task.revision, (current) =>
+    success(null, null, { ...current, progress: { ...current.progress, summary } }),
+  );
+  if (!changed.ok) throw new Error(changed.error);
+  return changed.data;
+};
+
+/** The task's events in store.db as [seq, id] pairs, in stored order. */
+const dbEvents = (root: string, taskId: string): Array<[number, string]> => {
+  const store = openStoreDb(storeDirOf(root));
+  try {
+    return taskEvents(store, taskId).map((event) => [event.seq, event.id]);
+  } finally {
+    store.close();
+  }
+};
+const fileEvents = (root: string, taskId: string): Array<[number, string]> =>
+  eventsOf(root, taskId).map((event) => [event.seq as number, event.id as string]);
+
+test("G a task written before store.db, W the CLI first reads it, T store.db holds its events in the order and number of its events.jsonl and its files are untouched", () => {
+  const root = fixtureRoot();
+  const old = filesOnly(root);
+  let task = start(old, "imported on first touch");
+  for (const summary of ["one", "two", "three"]) task = progress(old, task, summary);
+  const bytes = readFileSync(eventsFileOf(root, task.id), "utf8");
+  expect(existsSync(storeDbFile(storeDirOf(root)))).toBe(false);
+
+  expect(withDb(root).readTask(task.id)).toMatchObject({ ok: true, data: { id: task.id } });
+
+  expect(fileEvents(root, task.id)).toHaveLength(4);
+  expect(dbEvents(root, task.id)).toEqual(fileEvents(root, task.id));
+  expect(readFileSync(eventsFileOf(root, task.id), "utf8")).toBe(bytes);
+});
+
+test("G two tasks and the CLI touches one, W an older Workit reads the other, T its files are complete and it was never imported", () => {
+  const root = fixtureRoot();
+  const old = filesOnly(root);
+  const touched = start(old, "touched");
+  let untouched = start(old, "never imported");
+  untouched = progress(old, untouched, "still files only");
+  const dir = taskDirOf(root, untouched.id);
+  const before = {
+    events: readFileSync(join(dir, "events.jsonl"), "utf8"),
+    snapshot: readFileSync(join(dir, "snapshot.json"), "utf8"),
+  };
+
+  progress(withDb(root), touched, "through store.db");
+
+  expect(dbEvents(root, untouched.id)).toEqual([]);
+  expect(readFileSync(join(dir, "events.jsonl"), "utf8")).toBe(before.events);
+  expect(readFileSync(join(dir, "snapshot.json"), "utf8")).toBe(before.snapshot);
+  // TaskReader is what hooks load: no SQLite, files only.
+  expect(new TaskReader(root).readTask(untouched.id)).toMatchObject({
+    ok: true,
+    data: { progress: { summary: "still files only" } },
+  });
+  // The touched task's files stay complete too.
+  expect(new TaskReader(root).readTask(touched.id)).toMatchObject({
+    ok: true,
+    data: { progress: { summary: "through store.db" } },
+  });
+});
+
+test("G an imported task, W the CLI appends an event, T store.db holds it once and `task inspect` reads it", () => {
+  const root = fixtureRoot();
+  const store = withDb(root);
+  const task = start(store, "new events");
+  expect(dbEvents(root, task.id)).toEqual(fileEvents(root, task.id));
+
+  progress(store, task, "stored once");
+  // Later reads do not store it again.
+  withDb(root).readTask(task.id);
+  withDb(root).listTasks();
+
+  const events = dbEvents(root, task.id);
+  expect(events).toHaveLength(2);
+  expect(events).toEqual(fileEvents(root, task.id));
+  const inspected = new WorkitCore(withDb(root), {
+    root,
+    caller: { host: "workit_cli", actor: "test" },
+    capabilities: [],
+    constraints: [],
+    now: () => new Date().toISOString().replace(/\.\d{3}Z$/u, "Z"),
+  }).task({ schemaVersion: 1, action: "inspect", taskId: task.id });
+  expect(JSON.stringify(inspected)).toContain("stored once");
+  expect(inspected.ok).toBe(true);
+});
+
+test("G an imported task, W a files-only writer appends to it, T the next CLI read stores the new events and reads the latest state", () => {
+  const root = fixtureRoot();
+  let task = start(withDb(root), "catch up");
+  task = progress(filesOnly(root), task, "written without store.db");
+  task = progress(filesOnly(root), task, "twice");
+
+  expect(withDb(root).readTask(task.id)).toMatchObject({
+    ok: true,
+    data: { progress: { summary: "twice" } },
+  });
+  expect(dbEvents(root, task.id)).toHaveLength(3);
+  expect(dbEvents(root, task.id)).toEqual(fileEvents(root, task.id));
+});
+
+test("G an imported task whose log gc compacts, W the CLI reads it, T store.db matches the compacted log", () => {
+  const root = fixtureRoot();
+  const store = withDb(root);
+  let task = start(store, "compacted");
+  for (let index = 0; index < 60; index += 1) task = progress(store, task, `step ${index}`);
+  expect(dbEvents(root, task.id)).toHaveLength(61);
+
+  expect(store.collectGarbage({ compactAbove: 55 })).toMatchObject({ ok: true });
+  withDb(root).readTask(task.id);
+
+  expect(fileEvents(root, task.id).length).toBeLessThan(61);
+  expect(dbEvents(root, task.id)).toEqual(fileEvents(root, task.id));
+  expect(withDb(root).readTask(task.id)).toMatchObject({
+    ok: true,
+    data: { progress: { summary: "step 59" } },
+  });
+});
+
+test("G an imported task, W the CLI reads it again, T it reads its stored state and the log from its last stored event, never a replay", () => {
+  const root = fixtureRoot();
+  const store = withDb(root);
+  let task = start(store, "read from store.db");
+  for (let index = 0; index < 5; index += 1) task = progress(store, task, `step ${index}`);
+  // Without its snapshot.json a files-only read replays the log from byte 0.
+  rmSync(join(taskDirOf(root, task.id), "snapshot.json"));
+  const readLog = spyOn(eventLog, "readLog");
+  try {
+    expect(withDb(root).readTask(task.id)).toMatchObject({
+      ok: true,
+      data: { progress: { summary: "step 4" } },
+    });
+    expect(readLog).toHaveBeenCalled();
+    expect(readLog.mock.calls.every(([, from]) => (from ?? 0) > 0)).toBe(true);
+  } finally {
+    readLog.mockRestore();
+  }
+});
+
+test("G a process with no migration reporter (a hook or an in-process host), W it writes a task, T no store.db is opened", () => {
+  const root = fixtureRoot();
+  const store = new TaskStore(root);
+  progress(store, start(store, "files only"), "still files only");
+  expect(existsSync(storeDbFile(storeDirOf(root)))).toBe(false);
+});
