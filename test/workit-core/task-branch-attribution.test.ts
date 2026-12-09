@@ -112,8 +112,10 @@ test("Given a cancel resolved from the worker that then fails, Then the error na
     JSON.stringify({ reason: "it's stale" }),
   ]);
   expect(failed.code).toBe(1);
+  // One POSIX shell word: a Windows temp path's backslashes get it quoted.
+  const cwdWord = /^[\w@%+=:,./-]+$/u.test(root) ? root : `'${root}'`;
   expect(failed.json.error).toContain(
-    `run \`workit --cwd ${root} worker cancel ${workerId} --task ${taskId} --payload '{"reason":"it'\\''s stale"}'\``,
+    `run \`workit --cwd ${cwdWord} worker cancel ${workerId} --task ${taskId} --payload '{"reason":"it'\\''s stale"}'\``,
   );
 });
 
