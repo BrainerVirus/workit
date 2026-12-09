@@ -55,7 +55,7 @@ import {
 
 /** The usage line (the registry's gc entry carries the same text). */
 const GC_USAGE =
-  "workit gc [--dry-run] [--prune-recovery --yes] | --worktrees [--apply] | --branches [--apply] | --procs [--apply] | --unstaged [--apply] | --store [--apply]";
+  "workit gc [--dry-run | --apply] [--prune-recovery --yes] | --worktrees [--apply] | --branches [--apply] | --procs [--apply] | --unstaged [--apply] | --store [--apply]";
 
 /** Bound on reaching the forge for the merged-PR check. */
 const FORGE_BUDGET_MS = 15_000;
