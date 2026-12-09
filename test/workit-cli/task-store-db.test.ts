@@ -25,7 +25,7 @@ const repo = (): string => {
     ["config", "user.name", "Workit Test"],
     ["commit", "-q", "--allow-empty", "-m", "init"],
   ])
-    spawnSync("git", args, { cwd: root });
+    spawnSync("git", args, { cwd: root, timeout: 10_000, stdio: ["ignore", "pipe", "pipe"] });
   return root;
 };
 
