@@ -31,6 +31,14 @@ const sources = (): Source[] => {
 const NETWORK = /\bfetch\(|Bearer |Authorization/;
 const NETWORK_ALLOWED = new Map([
   ["workit-core/src/core/logger.ts", "the log redactor names Authorization headers to scrub them"],
+  [
+    "workit-core/src/dashboard/server.ts",
+    "the loopback dashboard reads its own per-run token from a bearer header; it sends nothing",
+  ],
+  [
+    "workit-core/src/dashboard/page.ts",
+    "the dashboard page fetches /api/stats from its own 127.0.0.1 server with that token",
+  ],
 ]);
 
 // The forge's VCS token (forge/) is the only token file Workit reads.
