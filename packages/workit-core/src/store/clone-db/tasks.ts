@@ -24,6 +24,32 @@ export const storeDbOpener = (): ((storeRoot: string) => ThreadsStore) | null =>
   return typeof open === "function" ? (open as (storeRoot: string) => ThreadsStore) : null;
 };
 
+/** One store.db connection per store a process touches (null: it could not open). */
+const openStoreDbs = new Map<string, ThreadsStore | null>();
+
+/** The cached store.db of `storeRoot`, opened on first use; null when this process cannot. */
+export const cachedStoreDb = (storeRoot: string): ThreadsStore | null => {
+  const open = storeDbOpener();
+  if (!open) return null;
+  if (!openStoreDbs.has(storeRoot))
+    try {
+      openStoreDbs.set(storeRoot, open(storeRoot));
+    } catch {
+      openStoreDbs.set(storeRoot, null);
+    }
+  return openStoreDbs.get(storeRoot) ?? null;
+};
+
+/**
+ * Closes every cached store.db connection; the next use opens it again. The CLI
+ * calls it as a verb ends, since Windows cannot remove a store directory while
+ * a connection holds its file (tests run verbs in one process).
+ */
+export const closeStoreDbs = (): void => {
+  for (const db of openStoreDbs.values()) db?.close();
+  openStoreDbs.clear();
+};
+
 /** A task's reduced state, as its snapshot.json holds it. */
 export type TaskState = { record: unknown; key: unknown; legacy: unknown };
 

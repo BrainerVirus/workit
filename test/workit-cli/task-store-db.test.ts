@@ -11,9 +11,11 @@ import { main } from "@/packages/workit-cli/src/main";
 import { TaskStore } from "@/packages/workit-core/src/core";
 import { zstdDecompressSync } from "node:zlib";
 import { eventsOf, storeDirOf } from "../workit-core/store-files";
+import { closeStoreDbs } from "@/packages/workit-core/src/store/clone-db/tasks";
 
 const dirs: string[] = [];
 afterEach(() => {
+  closeStoreDbs();
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 const repo = (): string => {

@@ -89,10 +89,10 @@ import {
 } from "../store/reduce";
 import { migrationReporterInstalled, reportMigration } from "../store/notes";
 import {
+  cachedStoreDb,
   dropTask,
   readTaskRow,
   saveTask,
-  storeDbOpener,
   type TaskRow,
 } from "../store/clone-db/tasks";
 import type { ThreadsStore } from "../store/threads/store";
@@ -310,9 +310,6 @@ const envActor = (): EventActor => {
     agentId: value("WORKIT_AGENT_ID"),
   };
 };
-
-/** One store.db connection per store a process touches (null: it could not open). */
-const openStoreDbs = new Map<string, ThreadsStore | null>();
 
 export class TaskStore extends TaskReader {
   private readonly actor: EventActor;
@@ -789,16 +786,8 @@ export class TaskStore extends TaskReader {
   // store.db: every failure falls back to the files, which stay complete.
 
   private taskDb(): ThreadsStore | null {
-    const open = storeDbOpener();
-    if (!open || !(this.storeDb ?? migrationReporterInstalled())) return null;
-    const dir = this.paths().dir;
-    if (!openStoreDbs.has(dir))
-      try {
-        openStoreDbs.set(dir, open(dir));
-      } catch {
-        openStoreDbs.set(dir, null);
-      }
-    return openStoreDbs.get(dir) ?? null;
+    if (!(this.storeDb ?? migrationReporterInstalled())) return null;
+    return cachedStoreDb(this.paths().dir);
   }
 
   /** A task's state from store.db plus the events its log gained since; null: read the files. */

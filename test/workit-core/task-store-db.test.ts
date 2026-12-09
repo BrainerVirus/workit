@@ -13,9 +13,11 @@ import { openStoreDb, storeDbFile } from "@/packages/workit-core/src/store/clone
 import { taskEvents } from "@/packages/workit-core/src/store/clone-db/tasks";
 import { eventsFileOf, eventsOf, storeDirOf, taskDirOf } from "./store-files";
 import { ref, scope } from "./task-fixtures";
+import { closeStoreDbs } from "@/packages/workit-core/src/store/clone-db/tasks";
 
 const roots: string[] = [];
 afterEach(() => {
+  closeStoreDbs();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 const fixtureRoot = () => {

@@ -379,6 +379,7 @@ export async function main(
       return await (routed.json ? runJsonPure(routed, command, runVerb) : runVerb(routed));
     } finally {
       if (left !== null) returnTo(left);
+      (await import("@workit-dev/core/src/store/clone-db/tasks")).closeStoreDbs();
     }
   };
   const verbWord = firstWord(verbArgs);
