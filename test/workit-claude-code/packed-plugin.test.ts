@@ -54,6 +54,9 @@ test(
     for (const required of [
       ".claude-plugin/plugin.json",
       "hooks/hooks.json",
+      "hooks/register.tsx",
+      "hooks/sessions-view.ts",
+      "types/index.d.ts",
       "bin/workit-hook.mjs",
       "bin/workit",
       "agents/verifier.md",
