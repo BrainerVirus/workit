@@ -311,12 +311,13 @@ const envActor = (): EventActor => {
   };
 };
 
+/** One store.db connection per store a process touches (null: it could not open). */
+const openStoreDbs = new Map<string, ThreadsStore | null>();
+
 export class TaskStore extends TaskReader {
   private readonly actor: EventActor;
   private readonly migrateOnRead: boolean | undefined;
   private readonly storeDb: boolean | undefined;
-  /** store.db once opened; null when off or it could not open (files only). */
-  private db: ThreadsStore | null | undefined;
   /** Task logs past AUTO_COMPACT_BYTES, folded after the writing lock is released. */
   private readonly compactDue = new Set<Id>();
 
@@ -788,14 +789,16 @@ export class TaskStore extends TaskReader {
   // store.db: every failure falls back to the files, which stay complete.
 
   private taskDb(): ThreadsStore | null {
-    if (this.db !== undefined) return this.db;
-    this.db = null;
     const open = storeDbOpener();
-    if (open && (this.storeDb ?? migrationReporterInstalled()))
+    if (!open || !(this.storeDb ?? migrationReporterInstalled())) return null;
+    const dir = this.paths().dir;
+    if (!openStoreDbs.has(dir))
       try {
-        this.db = open(this.paths().dir);
-      } catch {}
-    return this.db;
+        openStoreDbs.set(dir, open(dir));
+      } catch {
+        openStoreDbs.set(dir, null);
+      }
+    return openStoreDbs.get(dir) ?? null;
   }
 
   /** A task's state from store.db plus the events its log gained since; null: read the files. */
