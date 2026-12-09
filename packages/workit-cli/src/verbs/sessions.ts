@@ -1,4 +1,4 @@
-// `workit sessions <list|show|search>` (#1047, #1057, docs/specs/index-db.md):
+// `workit sessions <list|show|search|resume|continue-in>` (#1047, #1057, docs/specs/index-db.md):
 // each subcommand syncs the per-user session index (`<state>/index.db`) from
 // the hosts' own stores (Claude Code transcripts, Codex and OpenCode SQLite,
 // read-only) first. One parser reads every subcommand's flags; the router has
@@ -8,16 +8,24 @@ import path from "node:path";
 import { HOSTS, type HostName } from "@workit-dev/core/src/store/index-db/schema";
 import { emit, fail, type Io } from "../output";
 import { list, USAGE as LIST_USAGE } from "./sessions/list";
+import { CONTINUE_USAGE, continueIn, resume, RESUME_USAGE } from "./sessions/resume";
 import { search, USAGE as SEARCH_USAGE } from "./sessions/search";
 import type { SessionsArgs } from "./sessions/shared";
 import { show, USAGE as SHOW_USAGE } from "./sessions/show";
 
-const SUBCOMMANDS: Record<string, { run: (args: SessionsArgs, io: Io) => number; usage: string }> =
+const SUBCOMMANDS: Record<
+  string,
   {
-    list: { run: list, usage: LIST_USAGE },
-    show: { run: show, usage: SHOW_USAGE },
-    search: { run: search, usage: SEARCH_USAGE },
-  };
+    run: (args: SessionsArgs, io: Io) => number | Promise<number>;
+    usage: string;
+  }
+> = {
+  list: { run: list, usage: LIST_USAGE },
+  show: { run: show, usage: SHOW_USAGE },
+  search: { run: search, usage: SEARCH_USAGE },
+  resume: { run: resume, usage: RESUME_USAGE },
+  "continue-in": { run: continueIn, usage: CONTINUE_USAGE },
+};
 const USAGE = Object.values(SUBCOMMANDS)
   .map((sub) => sub.usage)
   .join(" | ");
@@ -32,10 +40,14 @@ const dayMs = (value: string): number | null => {
 
 /** Flags as `--name <v>` or `--name=<v>`; any other word, and every word after `--`, is positional. */
 const parseArgs = (argv: string[], cwd: string): SessionsArgs | { bad: string } => {
-  const args: SessionsArgs = { words: [], limit: DEFAULT_LIMIT, filter: {} };
+  const args: SessionsArgs = { words: [], limit: DEFAULT_LIMIT, filter: {}, print: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--json") continue;
+    if (arg === "--print") {
+      args.print = true;
+      continue;
+    }
     if (arg === "--") {
       args.words.push(...argv.slice(i + 1));
       break;

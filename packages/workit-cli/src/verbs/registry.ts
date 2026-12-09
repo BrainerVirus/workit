@@ -672,15 +672,30 @@ export const VERBS: readonly VerbEntry[] = [
         summary:
           "List the sessions whose id, cwd, branch or model contains the query (case-insensitive), newest first",
       },
+      {
+        name: "resume",
+        usage: "workit sessions resume <id|prefix> [--print]",
+        summary:
+          "Resume the session in its own host (claude --resume, codex resume, opencode --session, agent --resume, pi --session) from its cwd; --print prints the command instead",
+      },
+      {
+        name: "continue-in",
+        usage: "workit sessions continue-in <id|prefix> --host <host> [--print]",
+        summary:
+          "Start a new session in another host from the session's cwd, its first prompt a resume brief (<= 4 KB) naming the source host, id and transcript path plus the cwd's git and ledger state",
+      },
     ],
     examples: [
       "workit sessions list --json",
       "workit sessions show 3f2a --json",
       "workit sessions search feature/login --host claude-code --since 2026-12-01",
+      "workit sessions resume 3f2a --print",
+      "workit sessions continue-in 3f2a --host codex",
     ],
     notes: [
       "index.db keeps numbers plus the native id, cwd, branch and model; never a title, prompt or tool input. Cursor and Pi are not read yet (docs/specs/index-db.md).",
-      "--host is claude-code, codex, opencode, cursor or pi; --repo keeps sessions whose cwd is that directory or under it; --since keeps sessions updated from that UTC day on. A host whose store cannot be read is a warning; the others still list.",
+      "resume and continue-in refuse a subagent (resume its lead) and a session whose cwd no longer exists. continue-in never writes the other host's session format: the brief points at the source transcript instead.",
+      "--host is claude-code, codex, opencode, cursor or pi (continue-in: the host to start); --repo keeps sessions whose cwd is that directory or under it; --since keeps sessions updated from that UTC day on. A host whose store cannot be read is a warning; the others still list.",
     ],
     load: () => import("./sessions"),
   }),
