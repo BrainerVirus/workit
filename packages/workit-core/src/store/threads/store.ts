@@ -57,10 +57,10 @@ const MIGRATIONS: readonly Migration[] = [
   },
 ];
 
-/** The schema version this build writes and the newest it opens. */
+/** The schema version this build writes; a newer file opens when its compat_version allows. */
 export const SCHEMA_VERSION = MIGRATIONS.length;
 
-/** A DB from a newer Workit with a breaking change this build lacks: refused before anything is written. */
+/** A DB a newer Workit changed in a way this build cannot write: refused before anything is written. */
 export class ThreadsSchemaError extends Error {
   constructor(
     readonly file: string,
@@ -340,12 +340,12 @@ const migrate = (db: SqlDb, file: string, waitMs: number, migrations: readonly M
 
 /**
  * Brings an open file to WAL at its newest migration, refusing a newer schema
- * this build cannot write before the WAL switch (which would rewrite its header). Switching a
- * rollback-journal file to WAL needs every other connection gone, and SQLite
- * answers SQLITE_BUSY at once, without its busy handler, while another
- * process has the file open: two processes opening a fresh file at the same
- * moment hit it every few runs. So the whole step retries, with backoff,
- * until the busy timeout's deadline.
+ * this build cannot write before the WAL switch (which would rewrite its
+ * header). Switching a rollback-journal file to WAL needs every other
+ * connection gone, and SQLite answers SQLITE_BUSY at once, without its busy
+ * handler, while another process has the file open: two processes opening a
+ * fresh file at the same moment hit it every few runs. So the whole step
+ * retries, with backoff, until the busy timeout's deadline.
  */
 const settle = (
   db: SqlDb,
@@ -382,8 +382,8 @@ const settle = (
  * A file a newer Workit migrated only additively past them opens as it is.
  * Throws ThreadsUnsafeError for a file it will not trust (checked before
  * SQLite opens it), ThreadsSchemaError for a file a newer Workit changed in a
- * breaking way, having written nothing, and ThreadsBusyError when another process holds the write
- * lock too long.
+ * breaking way, having written nothing, and ThreadsBusyError when another
+ * process holds the write lock too long.
  */
 export const openSqliteStore = (
   file: string,
