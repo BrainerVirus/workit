@@ -673,6 +673,19 @@ export const VERBS: readonly VerbEntry[] = [
           "List the sessions whose id, cwd, branch or model contains the query (case-insensitive), newest first",
       },
       {
+        name: "link",
+        usage: "workit sessions link <id|prefix> [--issue <ISSUE>]",
+        summary:
+          "Tie a session to a YouTrack issue in threads.db: the one its branch names (feature/APP-123-x), or --issue",
+      },
+      {
+        name: "time",
+        usage:
+          "workit sessions time <id|prefix> [--log --issue <ISSUE> --minutes <n> --date YYYY-MM-DD]",
+        summary:
+          "Draft the time a session took, an estimate from its activity (gaps over 5 minutes capped), on its linked issue, with the --log call that logs it once through ytrack work-item add after the user's yes",
+      },
+      {
         name: "resume",
         usage: "workit sessions resume <id|prefix> [--print]",
         summary:
@@ -689,11 +702,14 @@ export const VERBS: readonly VerbEntry[] = [
       "workit sessions list --json",
       "workit sessions show 3f2a --json",
       "workit sessions search feature/login --host claude-code --since 2026-12-01",
+      "workit sessions link 3f2a --issue APP-123",
+      "workit sessions time 3f2a --log --issue APP-123 --minutes 45 --date 2026-12-08",
       "workit sessions resume 3f2a --print",
       "workit sessions continue-in 3f2a --host codex",
     ],
     notes: [
       "index.db keeps numbers plus the native id, cwd, branch and model; never a title, prompt or tool input. Cursor and Pi are not read yet (docs/specs/index-db.md).",
+      "time prints a draft only. --log asks the user first like every workit youtrack write (the host's prompt on Claude Code and Pi, else `workit approve` in a terminal; WORKIT_YT_WRITE=1 where youtrack.writes is auto). A logged entry's work item id stays in threads.db, so logging the same session again posts nothing. Only Claude Code sessions have an event timeline to estimate from today.",
       "resume and continue-in refuse a subagent (resume its lead) and a session whose cwd no longer exists. continue-in never writes the other host's session format: the brief points at the source transcript instead.",
       "--host is claude-code, codex, opencode, cursor or pi (continue-in: the host to start); --repo keeps sessions whose cwd is that directory or under it; --since keeps sessions updated from that UTC day on. A host whose store cannot be read is a warning; the others still list.",
     ],

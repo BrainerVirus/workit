@@ -222,14 +222,14 @@ afterAll(() => {
 });
 
 test.each(["bun", "node"] as const)(
-  "Given no DB, When the store opens on %s, Then threads.db is created mode 0600 at schema v1 under WORKIT_STATE_DIR",
+  "Given no DB, When the store opens on %s, Then threads.db is created mode 0600 at schema v2 under WORKIT_STATE_DIR",
   async (runtime) => {
     const state = path.join(tempDir("wk-threads-"), "nested", "state");
     const opened = await worker(runtime, "open", state);
     expect(opened.stderr).toBe("");
     expect(JSON.parse(opened.stdout)).toEqual({
       file: path.join(state, "threads.db"),
-      version: "1",
+      version: "2",
     });
     const file = path.join(state, "threads.db");
     if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600);
@@ -434,9 +434,9 @@ test.each(["bun", "node"] as const)(
 );
 
 /**
- * A file a newer Workit wrote: schema v2, still in rollback-journal mode. With
- * `compat`, it is this build's v1 file plus an additive v2 and that compat_version;
- * without, a bare v2 file with no compat_version key (as before #1057).
+ * A file a newer Workit wrote: schema v3, still in rollback-journal mode. With
+ * `compat`, it is this build's v2 file plus an additive v3 and that compat_version;
+ * without, a bare v3 file with no compat_version key (as before #1057).
  */
 const newerDb = (state: string, compat?: number): string => {
   const file = path.join(state, "threads.db");
@@ -444,7 +444,7 @@ const newerDb = (state: string, compat?: number): string => {
   const db = new Database(file, { create: true });
   db.exec("PRAGMA journal_mode = DELETE");
   db.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
-  db.exec("INSERT OR REPLACE INTO meta VALUES ('schema_version', '2')");
+  db.exec("INSERT OR REPLACE INTO meta VALUES ('schema_version', '3')");
   if (compat !== undefined)
     db.run("INSERT OR REPLACE INTO meta VALUES ('compat_version', ?)", [String(compat)]);
   db.exec("CREATE TABLE future (id TEXT PRIMARY KEY)");
@@ -455,10 +455,10 @@ const newerDb = (state: string, compat?: number): string => {
 };
 
 const REFUSAL =
-  /threads\.db is at schema v2, and this Workit knows only up to v1: it was written by a newer Workit\. Upgrade Workit \(`workit upgrade`\) to open it; nothing was written\./u;
+  /threads\.db is at schema v3, and this Workit knows only up to v2: it was written by a newer Workit\. Upgrade Workit \(`workit upgrade`\) to open it; nothing was written\./u;
 
-test("Given a DB at schema v2 and this build knowing v1, When it opens in process, Then it refuses naming both versions and the upgrade, and the bytes are unchanged", () => {
-  const state = tempDir("wk-threads-v2-");
+test("Given a DB at schema v3 and this build knowing v2, When it opens in process, Then it refuses naming both versions and the upgrade, and the bytes are unchanged", () => {
+  const state = tempDir("wk-threads-v3-");
   const file = newerDb(state);
   const before = sha(file);
 
@@ -576,7 +576,7 @@ test("Given a DB at v1 with no compat_version key, When a build with an additive
   store.close();
 });
 
-test("Given threads.db at schema v2 with compat_version 1 (an additive v2), When this build opens it in process, Then it writes and reads a proc and schema_version stays 2", () => {
+test("Given threads.db at schema v3 with compat_version 1 (an additive v3), When this build opens it in process, Then it writes and reads a proc and schema_version stays 3", () => {
   const state = tempDir("wk-threads-additive-");
   newerDb(state, 1);
   const store = openThreadsStore({ env: { WORKIT_STATE_DIR: state } });
@@ -588,7 +588,7 @@ test("Given threads.db at schema v2 with compat_version 1 (an additive v2), When
       startedAt: "2026-12-09T00:00:00Z",
     }));
     expect(readProc(store, "p1")?.cmd).toBe("vite");
-    expect(meta(store, "schema_version")).toBe("2");
+    expect(meta(store, "schema_version")).toBe("3");
     expect(meta(store, "compat_version")).toBe("1");
   } finally {
     store.close();
@@ -596,20 +596,20 @@ test("Given threads.db at schema v2 with compat_version 1 (an additive v2), When
 });
 
 test.each(["bun", "node"] as const)(
-  "Given threads.db at schema v2 with compat_version 1 (an additive v2), When a %s process of this build opens it, Then it opens and schema_version stays 2",
+  "Given threads.db at schema v3 with compat_version 1 (an additive v3), When a %s process of this build opens it, Then it opens and schema_version stays 3",
   async (runtime) => {
     const state = tempDir("wk-threads-additive-");
     const file = newerDb(state, 1);
     const opened = await worker(runtime, "open", state);
     expect(opened.stderr).toBe("");
-    expect(JSON.parse(opened.stdout)).toEqual({ file, version: "2" });
+    expect(JSON.parse(opened.stdout)).toEqual({ file, version: "3" });
   },
 );
 
 test.each(["bun", "node"] as const)(
-  "Given a DB at schema v2, When a %s process opens it, Then it exits refusing and the bytes are unchanged",
+  "Given a DB at schema v3, When a %s process opens it, Then it exits refusing and the bytes are unchanged",
   async (runtime) => {
-    const state = tempDir("wk-threads-v2-");
+    const state = tempDir("wk-threads-v3-");
     const file = newerDb(state);
     const before = sha(file);
     const opened = await worker(runtime, "open", state);
@@ -847,7 +847,7 @@ test("Given an unsafe threads.db, When opened in process, Then the error is a Th
 });
 
 test.each(["node", "bun"] as const)(
-  "Given no DB, When two %s processes open it at the same moment, Then both open it at v1 in WAL",
+  "Given no DB, When two %s processes open it at the same moment, Then both open it at v2 in WAL",
   async (runtime) => {
     // Switching a fresh file to WAL fails at once while another process has
     // it open; before the retry, about half of these rounds lost one opener.
@@ -866,7 +866,7 @@ test.each(["node", "bun"] as const)(
       try {
         expect(db.query("PRAGMA journal_mode").get()).toEqual({ journal_mode: "wal" });
         expect(db.query("SELECT value FROM meta WHERE key = 'schema_version'").get()).toEqual({
-          value: "1",
+          value: "2",
         });
       } finally {
         db.close();
@@ -886,7 +886,7 @@ test.skipIf(process.platform === "win32").each(["bun", "node"] as const)(
     expect(opened.stderr).toBe("");
     expect(JSON.parse(opened.stdout)).toEqual({
       file: path.join(linked, "threads.db"),
-      version: "1",
+      version: "2",
     });
   },
 );

@@ -1,4 +1,4 @@
-// `workit sessions <list|show|search|resume|continue-in>` (#1047, #1057, docs/specs/index-db.md):
+// `workit sessions <list|show|search|resume|continue-in|link|time>` (#1047, #1057, docs/specs/index-db.md):
 // each subcommand syncs the per-user session index (`<state>/index.db`) from
 // the hosts' own stores (Claude Code transcripts, Codex and OpenCode SQLite,
 // read-only) first. One parser reads every subcommand's flags; the router has
@@ -7,22 +7,23 @@
 import path from "node:path";
 import { HOSTS, type HostName } from "@workit-dev/core/src/store/index-db/schema";
 import { emit, fail, type Io } from "../output";
+import { link, USAGE as LINK_USAGE } from "./sessions/link";
 import { list, USAGE as LIST_USAGE } from "./sessions/list";
 import { CONTINUE_USAGE, continueIn, resume, RESUME_USAGE } from "./sessions/resume";
 import { search, USAGE as SEARCH_USAGE } from "./sessions/search";
 import type { SessionsArgs } from "./sessions/shared";
 import { show, USAGE as SHOW_USAGE } from "./sessions/show";
+import { time, USAGE as TIME_USAGE } from "./sessions/time";
 
 const SUBCOMMANDS: Record<
   string,
-  {
-    run: (args: SessionsArgs, io: Io) => number | Promise<number>;
-    usage: string;
-  }
+  { run: (args: SessionsArgs, io: Io) => number | Promise<number>; usage: string }
 > = {
   list: { run: list, usage: LIST_USAGE },
   show: { run: show, usage: SHOW_USAGE },
   search: { run: search, usage: SEARCH_USAGE },
+  link: { run: link, usage: LINK_USAGE },
+  time: { run: time, usage: TIME_USAGE },
   resume: { run: resume, usage: RESUME_USAGE },
   "continue-in": { run: continueIn, usage: CONTINUE_USAGE },
 };
@@ -40,10 +41,21 @@ const dayMs = (value: string): number | null => {
 
 /** Flags as `--name <v>` or `--name=<v>`; any other word, and every word after `--`, is positional. */
 const parseArgs = (argv: string[], cwd: string): SessionsArgs | { bad: string } => {
-  const args: SessionsArgs = { words: [], limit: DEFAULT_LIMIT, filter: {}, print: false };
+  const args: SessionsArgs = {
+    words: [],
+    limit: DEFAULT_LIMIT,
+    filter: {},
+    log: false,
+    print: false,
+    raw: [],
+  };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--json") continue;
+    if (arg === "--log") {
+      args.log = true;
+      continue;
+    }
     if (arg === "--print") {
       args.print = true;
       continue;
@@ -52,7 +64,7 @@ const parseArgs = (argv: string[], cwd: string): SessionsArgs | { bad: string } 
       args.words.push(...argv.slice(i + 1));
       break;
     }
-    const flag = ["--limit", "--host", "--repo", "--since"].find(
+    const flag = ["--limit", "--host", "--repo", "--since", "--issue", "--minutes", "--date"].find(
       (name) => arg === name || arg.startsWith(`${name}=`),
     );
     if (flag === undefined) {
@@ -69,6 +81,9 @@ const parseArgs = (argv: string[], cwd: string): SessionsArgs | { bad: string } 
       if (!HOSTS.includes(value as HostName))
         return { bad: `--host takes one of ${HOSTS.join(", ")}, got ${value ?? "nothing"}` };
       args.filter.host = value as HostName;
+    } else if (flag === "--issue" || flag === "--minutes" || flag === "--date") {
+      if (!value) return { bad: `${flag} takes a value` };
+      args[flag === "--issue" ? "issue" : flag === "--minutes" ? "minutes" : "date"] = value;
     } else if (flag === "--repo") {
       if (!value) return { bad: "--repo takes a directory" };
       args.filter.repo = path.resolve(cwd, value);
@@ -93,5 +108,5 @@ export async function run(argv: string[], io: Io): Promise<number> {
     );
   const args = parseArgs(rest, io.cwd);
   if ("bad" in args) return emit(io, fail("invalid_input", `${args.bad}: ${sub.usage}`));
-  return sub.run(args, io);
+  return sub.run({ ...args, raw: argv }, io);
 }
