@@ -123,9 +123,14 @@ const apiReply =
     if (request.path === "/api/settings") return settingsReply(io, request);
     if (request.method !== "GET") return undefined;
     if (request.path === "/api/sessions") {
-      const filters = ["--json", "--limit", query("limit") || SESSIONS_LIMIT];
-      if (query("host")) filters.push("--host", query("host"));
-      const argv = query("q") ? ["search", ...filters, "--", query("q")] : ["list", ...filters];
+      // The sessions verb's own flags, built by name: the dashboard parses only --port.
+      const given = { limit: query("limit") || SESSIONS_LIMIT, host: query("host") };
+      const filters = Object.entries(given).flatMap(([name, value]) =>
+        value ? [`--${name}`, value] : [],
+      );
+      const argv = query("q")
+        ? ["search", "--json", ...filters, "--", query("q")]
+        : ["list", "--json", ...filters];
       return shown(await verbReply(io, sessions, argv));
     }
     if (request.path === "/api/session")
