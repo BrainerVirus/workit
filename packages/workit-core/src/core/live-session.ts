@@ -102,9 +102,9 @@ const processInfo = (pid: number): { ppid: number; command: string } | null => {
   }
 };
 
-/** A process that only launches the hook and exits with it: a shell, npx, the Cursor launcher. */
+/** A process that only launches the hook and exits with it: a shell, npx. */
 const WRAPPER =
-  /^(?:\S*\/)?(?:sh|bash|dash|zsh|ash|ksh|fish|env|timeout|npx|npm|bunx|cmd\.exe|pwsh|powershell)(?:\s|$)|launch\.mjs|npx-cli\.js/u;
+  /^(?:\S*\/)?(?:sh|bash|dash|zsh|ash|ksh|fish|env|timeout|npx|npm|bunx|cmd\.exe|pwsh|powershell)(?:\s|$)|npx-cli\.js/u;
 
 const PIDS = new Map<string, number | null>();
 

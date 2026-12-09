@@ -16,9 +16,6 @@ export type HostInstallCommand = {
   args: string[];
   cwd?: string;
   purpose: string;
-  /** Optional managed package tree to stage into a local plugin copy. */
-  packageRoot?: string;
-  packageTarget?: string;
   skipWhenOutputIncludes?: string;
 };
 
@@ -607,10 +604,8 @@ export function runHostInstall(
 ): {
   ok: boolean;
   results: Array<{ command: HostInstallCommand; result: HostCommandResult }>;
-  packageRoot?: string;
 } {
   const results: Array<{ command: HostInstallCommand; result: HostCommandResult }> = [];
-  let packageRoot: string | undefined;
   let outputHistory = "";
   for (const command of commands) {
     if (command.skipWhenOutputIncludes && outputHistory.includes(command.skipWhenOutputIncludes)) {
@@ -624,43 +619,8 @@ export function runHostInstall(
     results.push({ command, result });
     if (result.exitCode !== 0) return { ok: false, results };
     outputHistory += `\n${result.stdout}\n${result.stderr}`;
-    if (command.packageRoot && command.packageTarget) {
-      try {
-        if (!existsSync(command.packageRoot)) {
-          return {
-            ok: false,
-            results: [
-              {
-                command,
-                result: {
-                  ...result,
-                  exitCode: 1,
-                  stderr: "npm completed without producing the expected package",
-                },
-              },
-            ],
-          };
-        } else {
-          packageRoot = command.packageRoot;
-        }
-      } catch (error) {
-        return {
-          ok: false,
-          results: [
-            {
-              command,
-              result: {
-                ...result,
-                exitCode: 1,
-                stderr: error instanceof Error ? error.message : String(error),
-              },
-            },
-          ],
-        };
-      }
-    }
   }
-  return { ok: true, results, packageRoot };
+  return { ok: true, results };
 }
 
 /** Synchronous, bounded command runner for the synchronous setup Apply API. */
@@ -681,7 +641,6 @@ export function runHostCommand(
       const home = context.home ?? context.env?.HOME ?? os.homedir();
       const env: NodeJS.ProcessEnv = { ...process.env, ...context.env, HOME: home };
       env.CODEX_HOME = context.env?.CODEX_HOME ?? path.join(home, ".codex");
-      env.PI_CODING_AGENT_DIR = context.env?.PI_CODING_AGENT_DIR ?? path.join(home, ".pi", "agent");
       env.CLAUDE_CONFIG_DIR = context.env?.CLAUDE_CONFIG_DIR ?? path.join(home, ".claude");
       env.XDG_CONFIG_HOME = context.env?.XDG_CONFIG_HOME ?? path.join(home, ".config");
       return env;

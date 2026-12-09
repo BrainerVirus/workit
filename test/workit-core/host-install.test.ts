@@ -177,7 +177,7 @@ test("native command context routes HOME and host data directories into the inje
         command: process.execPath,
         args: [
           "-e",
-          "process.stdout.write(JSON.stringify([process.env.HOME,process.env.CODEX_HOME,process.env.PI_CODING_AGENT_DIR,process.env.XDG_CONFIG_HOME]))",
+          "process.stdout.write(JSON.stringify([process.env.HOME,process.env.CODEX_HOME,process.env.XDG_CONFIG_HOME]))",
         ],
         purpose: "test isolated environment",
       },
@@ -187,7 +187,6 @@ test("native command context routes HOME and host data directories into the inje
     expect(JSON.parse(result.stdout)).toEqual([
       home,
       path.join(home, ".codex"),
-      path.join(home, ".pi", "agent"),
       path.join(home, ".config"),
     ]);
   } finally {

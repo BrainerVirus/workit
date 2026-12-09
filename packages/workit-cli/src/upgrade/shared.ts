@@ -152,8 +152,6 @@ export type Source = {
   kind: "floating" | "pinned" | "local" | "repair";
   /** Codex: registered under the old marketplace name; the upgrade re-registers it. */
   migrate?: boolean;
-  /** Pi: the package root `pi list` printed for the entry. */
-  packageRoot?: string;
 };
 export type PlanEntry = {
   host: HostId;
@@ -323,7 +321,6 @@ export const asyncRunner = (
       });
     const childEnv: NodeJS.ProcessEnv = { ...process.env, ...env, HOME: home };
     childEnv.CODEX_HOME = env.CODEX_HOME ?? path.join(home, ".codex");
-    childEnv.PI_CODING_AGENT_DIR = env.PI_CODING_AGENT_DIR ?? path.join(home, ".pi", "agent");
     childEnv.CLAUDE_CONFIG_DIR = env.CLAUDE_CONFIG_DIR ?? path.join(home, ".claude");
     childEnv.XDG_CONFIG_HOME = env.XDG_CONFIG_HOME ?? path.join(home, ".config");
     return new Promise<CommandResult>((resolve) => {
