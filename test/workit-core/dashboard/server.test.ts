@@ -4,7 +4,12 @@
 // Origin itself, as a DNS-rebinding page or another site would.
 import { afterEach, expect, test } from "bun:test";
 import { request } from "node:http";
-import { startDashboard, type Dashboard } from "@/packages/workit-core/src/dashboard/server";
+import {
+  MUTATION_HEADER,
+  startDashboard,
+  type ApiRequest,
+  type Dashboard,
+} from "@/packages/workit-core/src/dashboard/server";
 
 const open: Dashboard[] = [];
 afterEach(async () => {
@@ -18,6 +23,7 @@ const get = (
   pathname: string,
   headers: Record<string, string> = {},
   method = "GET",
+  payload?: string,
 ): Promise<Reply> =>
   new Promise((resolve, reject) => {
     const req = request(
@@ -36,16 +42,25 @@ const get = (
       },
     );
     req.on("error", reject);
-    req.end();
+    req.end(payload);
   });
 
 const STATS = { ok: true, code: "ok", data: { sessions: { lead: 2, subagent: 1 } } };
 
-const start = async (calls: Array<{ since?: string; until?: string }> = []) => {
+const start = async (
+  calls: Array<{ since?: string; until?: string }> = [],
+  api: ApiRequest[] = [],
+) => {
   const dashboard = await startDashboard({
     stats: (query) => {
       calls.push(query);
       return { status: 200, body: JSON.stringify(STATS) };
+    },
+    api: (call) => {
+      api.push(call);
+      return call.path === "/api/echo"
+        ? { status: 200, body: JSON.stringify({ ok: true, got: call.body ?? null }) }
+        : undefined;
     },
   });
   open.push(dashboard);
@@ -125,8 +140,47 @@ test("Given the token, When GET /, Then the page is served from the package with
   expect(page.headers["referrer-policy"]).toBe("no-referrer");
   expect(page.headers["access-control-allow-origin"]).toBeUndefined();
 
-  expect((await get(dashboard, `/api/stats?token=${token}`, {}, "POST")).status).toBe(405);
+  const write = { [MUTATION_HEADER]: "1" };
+  expect((await get(dashboard, `/api/stats?token=${token}`, write, "POST")).status).toBe(405);
+  expect((await get(dashboard, `/api/stats?token=${token}`, write, "DELETE")).status).toBe(405);
   expect((await get(dashboard, `/nowhere?token=${token}`)).status).toBe(404);
+});
+
+test("Given a POST without the custom header, Then 403 and the api never sees it; with it, the JSON body reaches the api", async () => {
+  const seen: ApiRequest[] = [];
+  const dashboard = await start([], seen);
+  const token = new URL(dashboard.url).searchParams.get("token") ?? "";
+  const body = JSON.stringify({ retentionDays: 30 });
+
+  const bare = await get(dashboard, `/api/echo?token=${token}`, {}, "POST", body);
+  expect(bare.status).toBe(403);
+  const wrong = await get(
+    dashboard,
+    `/api/echo?token=${token}`,
+    { [MUTATION_HEADER]: "0" },
+    "POST",
+    body,
+  );
+  expect(wrong.status).toBe(403);
+  const noToken = await get(dashboard, "/api/echo", { [MUTATION_HEADER]: "1" }, "POST", body);
+  expect(noToken.status).toBe(403);
+  expect(seen).toEqual([]);
+
+  const write = { [MUTATION_HEADER]: "1", "content-type": "application/json" };
+  const posted = await get(dashboard, `/api/echo?token=${token}`, write, "POST", body);
+  expect(posted.status).toBe(200);
+  expect(JSON.parse(posted.body)).toEqual({ ok: true, got: { retentionDays: 30 } });
+
+  const notJson = await get(dashboard, `/api/echo?token=${token}`, write, "POST", "{");
+  expect(notJson.status).toBe(400);
+
+  const read = await get(dashboard, `/api/echo?token=${token}&q=x`);
+  expect(read.status).toBe(200);
+  expect(seen.map((call) => [call.method, call.path, call.query.get("q")])).toEqual([
+    ["POST", "/api/echo", null],
+    ["GET", "/api/echo", "x"],
+  ]);
+  expect((await get(dashboard, `/api/missing?token=${token}`)).status).toBe(404);
 });
 
 test("Given a port already taken, When a second dashboard starts on it, Then the start rejects", async () => {

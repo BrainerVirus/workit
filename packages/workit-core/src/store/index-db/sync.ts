@@ -6,16 +6,29 @@ import { syncClaudeCode } from "./claude-code";
 import { syncCodex } from "./codex";
 import { syncOpencode } from "./opencode";
 import { hostName, REFUSAL_CODES, type HostName, type RefusalCode } from "./schema";
+import { readIndexSettings } from "./settings";
 
-/** What one host's sync did: `read` counts bytes (Claude Code) or rows (Codex, OpenCode). */
-export type HostSync = { host: HostName; found: boolean; read: number; warning?: string };
+/**
+ * What one host's sync did: `read` counts bytes (Claude Code) or rows (Codex,
+ * OpenCode); `disabled` when the person turned the host off (settings.ts).
+ */
+export type HostSync = {
+  host: HostName;
+  found: boolean;
+  read: number;
+  warning?: string;
+  disabled?: true;
+};
 
-type Reader = (store: ThreadsStore, env: NodeJS.ProcessEnv) => HostSync;
+/** `sinceMs`: the retention cutoff; a reader may skip a source not written since. */
+type Reader = (store: ThreadsStore, env: NodeJS.ProcessEnv, sinceMs?: number) => HostSync;
 const READERS: readonly [HostName, Reader][] = [
   ["claude-code", syncClaudeCode],
   ["codex", syncCodex],
   ["opencode", syncOpencode],
 ];
+/** The hosts syncIndex has a reader for: the sources a person can turn off. */
+export const INDEXED_HOSTS: readonly HostName[] = READERS.map(([host]) => host);
 
 /**
  * What the readers count and how. Bump it whenever a reader counts something
@@ -45,16 +58,38 @@ const resetStaleIndex = (store: ThreadsStore): void => {
   });
 };
 
-/** Syncs every host; a host whose store cannot be read is a warning, never a failure. */
+const DAY_MS = 86_400_000;
+
+/** Drops every session last updated before `cutoffMs`, with its refusal counts and source watermark. */
+const pruneBefore = (store: ThreadsStore, cutoffMs: number): void => {
+  const old = "SELECT id FROM sessions WHERE updated_ms < $cutoff";
+  store.write((db) => {
+    for (const table of ["session_refusals", "sources"])
+      db.run(`DELETE FROM ${table} WHERE session_id IN (${old})`, { cutoff: cutoffMs });
+    db.run(`UPDATE sessions SET lead_id = NULL WHERE lead_id IN (${old})`, { cutoff: cutoffMs });
+    db.run("DELETE FROM sessions WHERE updated_ms < $cutoff", { cutoff: cutoffMs });
+  });
+};
+
+/**
+ * Syncs every enabled host, then drops the sessions older than the retention
+ * (see settings.ts); a host whose store cannot be read is a warning, never a
+ * failure, and a disabled host is not read at all.
+ */
 export const syncIndex = (store: ThreadsStore, env: NodeJS.ProcessEnv): HostSync[] => {
   resetStaleIndex(store);
-  return READERS.map(([host, reader]) => {
+  const { disabledHosts, retentionDays } = readIndexSettings(store);
+  const cutoffMs = retentionDays === null ? undefined : Date.now() - retentionDays * DAY_MS;
+  const synced = READERS.map(([host, reader]): HostSync => {
+    if (disabledHosts.includes(host)) return { host, found: false, read: 0, disabled: true };
     try {
-      return reader(store, env);
+      return reader(store, env, cutoffMs);
     } catch (error) {
       return { host, found: true, read: 0, warning: `${host}: ${(error as Error).message}` };
     }
   });
+  if (cutoffMs !== undefined) pruneBefore(store, cutoffMs);
+  return synced;
 };
 
 export type SessionSummary = {
