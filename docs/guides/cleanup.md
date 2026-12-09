@@ -6,7 +6,8 @@ left, `workit gc --branches` sweeps their local branches, and
 `workit gc --procs` stops orphaned background processes
 ([background processes](processes.md)), and `workit gc --unstaged` puts back
 the unstaged changes a killed `workit git commit` left set aside
-([delivery](delivery.md)).
+([delivery](delivery.md)), and `workit gc --store` drops stored check logs no
+ledger row names.
 It never forces anything: work that is uncommitted or not merged stays where it
 is, and the output names it.
 
@@ -250,6 +251,21 @@ as last fetched, so run `git fetch --prune` first.
 Every `workit gc` form refuses an option it does not know (exit 2) and changes
 nothing, so a script written for another Workit version never runs the wrong
 cleanup.
+
+## Sweeping stored logs: `workit gc --store`
+
+`workit check` keeps each log in the clone's `store.db`
+(`<git-common-dir>/workit/store.db`) while a ledger row names it.
+
+```bash
+workit gc --store           # dry run: count the logs that would go, with sizes
+workit gc --store --apply   # drop them
+```
+
+It drops a stored log only when no ledger row names its digest and it was
+last stored more than 30 days ago. A ledger it cannot read drops nothing. The
+log file whose path `workit check` prints is a separate copy, which plain
+`workit gc` prunes (newest 200, 30 days).
 
 ## Regenerable directories
 

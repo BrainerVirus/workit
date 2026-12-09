@@ -1,16 +1,19 @@
 // Check runs for `workit check` (design §2.1 S9, §2.2; D5, D14): no shell
 // (unless the caller passes one string with --shell), the child's output
 // streams through while a bounded, redacted copy is kept for the log blob
-// (`<store>/blobs/logs/<sha256>.log`) and the tail. Named-check config lives
-// in check-config.ts.
+// (the clone's store.db and `<store>/blobs/logs/<sha256>.log`) and the tail.
+// Named-check config lives in check-config.ts.
 //
-// Plain TS over node built-ins: no zod, no task store.
+// Plain TS over node built-ins: no zod, no task store. It reaches SQLite
+// (core/blob-store.ts), so no hook imports it; ledger.ts takes captures from
+// core/blob-file.ts.
 import { spawn, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { storeFileBlob } from "./core/blob-file";
+import { putStoreBlob } from "./core/blob-store";
 import { redactText } from "./forge/redact";
 
 // ---------------------------------------------------------------------------
@@ -526,81 +529,21 @@ export function runCheckCommand(argv: readonly string[], options: RunOptions): P
 }
 
 /**
- * Store `content` under `<storeRoot>/blobs/<dir>/<hex><ext>` (content
- * addressed, so concurrent writers of the same blob agree). Returns the path
- * relative to the store root, or null when the write fails.
+ * Store a redacted log in the clone's store.db (zstd, by digest) and as
+ * `<storeRoot>/blobs/logs/<hex>.log`, the file `workit check` prints and gc
+ * prunes under LOG_RETENTION; store.db keeps it while a ledger row names it.
+ * Null when the file cannot be written; store.db is best effort.
  */
-function storeBlob(
+export const storeLog = (
   storeRoot: string,
-  dir: "logs" | "captures",
-  content: string | Buffer,
-  ext: string,
-): { digest: string; ref: string } | null {
-  const digest = `sha256:${createHash("sha256").update(content).digest("hex")}`;
-  const ref = `blobs/${dir}/${digest.slice("sha256:".length)}${ext}`;
-  const file = path.join(storeRoot, ref);
-  try {
-    if (!fs.existsSync(file)) {
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
-      fs.writeFileSync(temp, content, { mode: 0o600 });
-      fs.renameSync(temp, file);
-    }
-    return { digest, ref };
-  } catch {
-    return null;
-  }
-}
+  log: string,
+): { digest: string; ref: string } | null => {
+  const stored = storeFileBlob(storeRoot, "logs", log, ".log");
+  if (stored) putStoreBlob(storeRoot, stored.digest, log);
+  return stored;
+};
 
-/** Store a redacted log under `<storeRoot>/blobs/logs/<hex>.log`. */
-export const storeLog = (storeRoot: string, log: string): { digest: string; ref: string } | null =>
-  storeBlob(storeRoot, "logs", log, ".log");
-
-/** The largest capture file a verdict stores (`--capture`). */
-export const CAPTURE_MAX_BYTES = 5 * 1024 * 1024;
-
-export type StoredCapture = { digest: string; ref: string; name: string; bytes: number };
-
-/**
- * Store a verifier's capture (a log, screenshot or HTTP transcript) under
- * `<storeRoot>/blobs/captures/<hex><ext>`. A text capture is redacted like a
- * check log first; a binary one is stored as is. Refused when the file is
- * missing, not a regular file or over CAPTURE_MAX_BYTES.
- */
-export function storeCapture(storeRoot: string, file: string): StoredCapture | Error {
-  let stat: fs.Stats;
-  try {
-    stat = fs.statSync(file);
-  } catch {
-    return new Error(`--capture ${file}: no such file`);
-  }
-  if (!stat.isFile()) return new Error(`--capture ${file}: not a regular file`);
-  if (stat.size > CAPTURE_MAX_BYTES)
-    return new Error(
-      `capture_too_large: --capture ${file} is ${stat.size} bytes, over the ${CAPTURE_MAX_BYTES} byte cap`,
-    );
-  let content: string | Buffer;
-  try {
-    content = fs.readFileSync(file);
-  } catch (error) {
-    return new Error(`--capture ${file}: ${(error as Error).message}`);
-  }
-  if (!content.includes(0))
-    try {
-      content = redactText(new TextDecoder("utf-8", { fatal: true }).decode(content));
-    } catch {
-      // Not UTF-8: a binary capture is stored as is.
-    }
-  const ext = path.extname(file).toLowerCase();
-  const stored = storeBlob(
-    storeRoot,
-    "captures",
-    content,
-    /^\.[a-z0-9]{1,10}$/u.test(ext) ? ext : "",
-  );
-  if (!stored) return new Error(`--capture ${file}: could not write it to the store`);
-  return { ...stored, name: path.basename(file), bytes: Buffer.byteLength(content) };
-}
+export { CAPTURE_MAX_BYTES } from "./core/blob-file";
 
 export type LogPruneReport = { removed: number; removedBytes: number; kept: number };
 

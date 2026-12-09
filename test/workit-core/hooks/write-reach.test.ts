@@ -467,3 +467,51 @@ test.if(ON_WINDOWS)(
   },
   600_000,
 );
+
+test.skipIf(ON_WINDOWS)(
+  "G a checkout with no task store, W a shell write or an edit targets its store.db*, T mayReach or editReaches says yes and both real launchers deny it",
+  () => {
+    const store = path.join(repo, ".git", "workit");
+    mkdirSync(store, { recursive: true });
+    writeFileSync(path.join(store, "store.db"), "");
+    expect(readdirSync(store)).not.toContain("store.json");
+    for (const name of ["store.db", "store.db-wal", "store.db-shm", "store.db-journal"]) {
+      const file = path.join(store, name);
+      for (const command of [`echo x > ${file}`, `rm -f .git/workit/${name}`]) {
+        expect(mayReach(command, repo), command).toBe(true);
+        const claude = launch(
+          ["node", path.join(ROOT, "packages/workit-claude-code/bin/workit-hook.mjs")],
+          {
+            hook_event_name: "PreToolUse",
+            session_id: "11111111-2222-3333-4444-555555555555",
+            transcript_path: "/tmp/x.jsonl",
+            cwd: repo,
+            permission_mode: "default",
+            tool_name: "Bash",
+            tool_input: { command, description: "d" },
+            tool_use_id: "toolu_reach",
+          },
+        );
+        expect(claude, `claude: ${command}`).toBe("deny");
+        const codex = launch(
+          [process.execPath, path.join(ROOT, "packages/workit-codex/hooks/launcher.ts")],
+          {
+            session_id: "session-1",
+            cwd: repo,
+            model: "gpt-5",
+            permission_mode: "default",
+            transcript_path: null,
+            hook_event_name: "PreToolUse",
+            turn_id: "turn-1",
+            tool_use_id: "tool-1",
+            tool_name: "bash",
+            tool_input: { command },
+          },
+        );
+        expect(codex, `codex: ${command}`).toBe("deny");
+      }
+      expect(editReaches(file, repo) || mayReach(file, repo), file).toBe(true);
+    }
+  },
+  600_000,
+);
