@@ -28,7 +28,7 @@ export type RunCli = (args: readonly string[]) => Promise<string>;
 
 const SESSION_LIMIT = 50;
 
-export const runWorkitCli: RunCli = (args) => {
+const runWorkitCli: RunCli = (args) => {
   const cli = locateWorkitCli();
   return new Promise((resolve, reject) => {
     execFile(
