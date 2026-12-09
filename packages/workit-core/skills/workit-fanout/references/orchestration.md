@@ -14,7 +14,6 @@ agent that carries its own model: spawn it by name and pass no `model` or
 | Claude Code | `workit:implementer`, `workit:verifier`, `workit:reviewer`, `workit:decider`, `workit:babysitter`; search: `Explore` |
 | OpenCode | `workit-implementer`, `workit-verifier`, `workit-reviewer`, `workit-decider`, `workit-babysitter` |
 | Codex | the same `workit-*` names |
-| Cursor | `workit-verifier`, `workit-reviewer`, `workit-decider`, `workit-babysitter` |
 
 Claude Code, with nothing configured (pass a brief's `SPAWN:` line as printed):
 
@@ -68,8 +67,8 @@ reversibility (the option cheapest to undo wins a tie), and the exact change
 list. The fixer applies that list once, then one focused recheck follows.
 
 - Hard call (shared contract, security, migration): two deciders on different
-  models (Claude Code, OpenCode, Cursor: one bare decider spawn and one that
-  names another `model`; Codex and Pi: one decider). If they disagree, you
+  models (Claude Code, OpenCode: one bare decider spawn and one that
+  names another `model`; Codex: one decider). If they disagree, you
   take the more reversible option.
 - Record it: `workit ledger decision "<pick>" --by decider --why "<why it is
   the more reversible>" --view "<decider A: view>" --view "<decider B: view>"`.
@@ -119,20 +118,16 @@ Which session id a verdict carries, per host:
   issued `--session` and `--token` from SubagentStart; any other verifier passes
   `--as verifier`.
 - OpenCode: a child session's shell already has
-  `WORKIT_SESSION_ID=<lead>:<child>`; Pi: a supervised worker's shell has
-  `<lead>:<worker session>`. Set nothing for a verifier there.
-- Cursor (no session id in the shell): the brief sets the verifier's
-  `WORKIT_SESSION_ID=<lead>:verifier-<random hex>`, a fresh suffix per
-  verifier. Cursor cannot check it: it is declared, not derived.
+  `WORKIT_SESSION_ID=<lead>:<child>`. Set nothing for a verifier there.
 - A worker's commits: on Claude Code the lead's `WORKIT_SESSION_ID` already in
   its env (SubagentStart issues no implementer id; no export, so the
   lead authored those commits: a verifier or reviewer records the verdict, not
-  the lead); on OpenCode, Pi and Codex the id the host already
-  puts in its shell; on Cursor, CI and a plain terminal the brief's
+  the lead); on OpenCode and Codex the id the host already
+  puts in its shell; on CI and a plain terminal the brief's
   `export WORKIT_SESSION_ID=<lead>-w-<slice>` (see `brief.md`, "Identity and
   git rules per host"). A verdict under an id you made up (`<lead>-v1`,
   `<lead>:v1`) is refused as `forged_session` on Claude Code, Codex,
-  OpenCode and Pi.
+  OpenCode.
 
 A batch verifier takes several slices on one surface in one session: for
 each branch it checks out the head, runs that slice's VERIFY, and records its

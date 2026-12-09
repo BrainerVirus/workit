@@ -156,8 +156,8 @@ workit lock status                # who holds the lease; `workit lock wait` wait
   it is a formatter (`oxfmt`, `prettier`, `cargo fmt`, `bun run format`) or a
   linter whose every target is a file (`eslint a.ts b.ts`, not `eslint src`):
   it runs at once and says why. A raw heavy shell command an agent runs (`npx jest`, `npm run test:ci`) is rewritten
-  through the lease (Claude Code, OpenCode, Pi), or denied with the exact
-  rewrite on Codex, Cursor and Claude Code in auto mode (which refuses a call a
+  through the lease (Claude Code, OpenCode), or denied with the exact
+  rewrite on Codex and Claude Code in auto mode (which refuses a call a
   hook changed). A
   chain with heavy parts is denied with each part's lease command, and a
   command a host permission rule names runs outside the lease
@@ -294,7 +294,7 @@ only tighten them, so a repo cannot break the machine-wide limit: it can add
 
 An invalid field prints a `workit: resources:` warning and keeps the earlier
 value, so a typo never turns the lease off. The lease lives in the CLI, so it
-works the same on every host (Claude Code, OpenCode, Codex, Cursor, Pi):
+works the same on every host (Claude Code, OpenCode, Codex):
 each one runs checks through `workit check`.
 
 ### Reap, cancel and giving up

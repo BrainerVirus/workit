@@ -17,9 +17,8 @@ those projects.
 ## Skills
 
 - Skills have one source, `packages/workit-core/skills/`. Each package's
-  `scripts/build.ts` generates the host copies, which are git-ignored, except
-  Cursor's `skills/` and `commands/`: Cursor installs from git, so those are
-  committed. `test/workit-core/generated-copies.test.ts` fails when they drift
+  `scripts/build.ts` generates the host copies, which are git-ignored.
+  `test/workit-core/generated-copies.test.ts` fails when they drift
   and names the command that regenerates them.
 - Refer to another skill as its name alone in parentheses, `(workit-bdd)`.
   The builds rewrite that form into each host's load wording
@@ -35,11 +34,8 @@ those projects.
   have one source, `packages/workit-claude-code/agents/*.md`; its
   `model:`/`effort:` frontmatter is each role's default, mirrored in
   `CLAUDE_AGENT_FILES` (`packages/workit-core/src/core/role-models.ts`).
-- The Codex and Cursor builds render committed copies
-  (`packages/workit-codex/agents/workit-<role>.toml`;
-  `packages/workit-cursor/agents/workit-<role>.md`), and OpenCode imports the
+- The Codex build renders committed copies
+  (`packages/workit-codex/agents/workit-<role>.toml`), and OpenCode imports the
   bodies (`packages/workit-opencode/src/v2/agents.ts`).
-  `test/workit-codex/agents.test.ts` and
-  `test/workit-cursor/role-agents.test.ts` fail when a copy drifts;
-  regenerate with `bun packages/workit-codex/scripts/build.ts` and
-  `bun packages/workit-cursor/scripts/build.ts --skills-only`.
+  `test/workit-codex/agents.test.ts` fails when a copy drifts;
+  regenerate with `bun packages/workit-codex/scripts/build.ts`.

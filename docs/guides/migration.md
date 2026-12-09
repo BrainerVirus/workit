@@ -40,6 +40,35 @@ A config redirect (`WORKIT_CONFIG`, `WORKIT_CONFIG_DIR`, `XDG_CONFIG_HOME`)
 no longer raises authority, and hand-editing the forge identity under a seal
 blocks forge verbs until you reseal. Details: [the seal](grants.md#the-seal).
 
+## 3.0.0: Cursor and Pi are removed
+
+From `@workit-dev` 3.0.0 Workit supports Claude Code, OpenCode and Codex.
+Cursor (renamed Grok Build on 2026-11-30) and Pi are gone: no plugin, hooks,
+extension, session reader or `@workit-dev/cursor` and `@workit-dev/pi`
+packages.
+
+`workit upgrade` cleans an existing install and prints one row per host:
+
+| Host | What upgrade removes |
+| --- | --- |
+| Cursor | `~/.cursor/plugins/local/workit`, the Workit entries in `~/.cursor/settings.json` and `~/.cursor/mcp.json`, Workit's block in `~/.cursor/cli-config.json`, and Workit's recorded `ytrack` skill copy |
+| Pi | the `npm:@workit-dev/pi` entry in `~/.pi/agent/settings.json` `packages`, the package under `~/.pi/agent/npm/node_modules/@workit-dev/pi`, old `~/.pi/config.json` entries, and Workit's recorded `ytrack` skill copy |
+
+A removed host shows `removed` (for example `Cursor support ended in Workit 3;
+its plugin, hooks, MCP entry and permission block were removed`). A host file
+Workit cannot parse is reported as `skipped` and left unchanged; the upgrade
+still succeeds. Your own files, such as `~/.cursor/rules/*.mdc`, are never
+touched.
+
+- `workit uninstall --hosts=cursor|pi` still works on a leftover that upgrade
+  did not clean.
+- `workit setup`, `workit install` and `workit sessions … --host` refuse
+  `cursor` and `pi` with `invalid_input`, naming `claude-code`, `codex` and
+  `opencode`.
+- Stored `cursor` and `pi` values in `index.db`, the ledger and
+  `workspaces.json` still read without error.
+- The MCP server (`workit-mcp`) is now registered by Codex only.
+
 ## `@brainervirus` 2.x to 6.x
 
 This section and the ones after it are versions of the old

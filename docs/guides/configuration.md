@@ -54,12 +54,18 @@ when `COLORTERM` is `truecolor` or `24bit`, else the 256-color palette when
 
 One run covers the global CLI (a managed npm global install; links and npx are
 left alone), the Claude Code plugin (`claude plugin marketplace update` and
-`claude plugin update`), Codex (and its agent files), Pi, Cursor, OpenCode
+`claude plugin update`), Codex (and its agent files), OpenCode
 (`opencode plugin update @workit-dev/opencode`, on an OpenCode that
 has it; V2 loads it live), and the permission blocks `workit setup` already
-wrote. A registered Cursor whose plugin files are missing is reinstalled with
-the same installer `workit init` uses, without touching workspaces or other
-config.
+wrote. It also removes an existing Cursor or Pi install (support ended in
+Workit 3; see [migration](migration.md#300-cursor-and-pi-are-removed)): the Cursor
+plugin, its entries in `~/.cursor/settings.json` and `~/.cursor/mcp.json` and
+Workit's block in `~/.cursor/cli-config.json`; the `npm:@workit-dev/pi` package
+entry, its package directory and old `~/.pi/config.json` entries; and Workit's
+recorded `ytrack` skill copies for both. Each prints one row (`removed`); a host
+file it cannot parse is reported as `skipped` and left unchanged, and the
+upgrade still succeeds. Your own files, such as `~/.cursor/rules/*.mdc`, are
+never touched.
 
 On a color terminal the run reads as three screens: the plan and its
 question, then one live line (`[2/5] Updating opencode`) that replaces itself
@@ -90,7 +96,7 @@ The Codex app-server daemon keeps running: it checks the installed plugin
 version on each lookup, so its new threads load the update. An open interactive
 session is never killed: that host is skipped with its pid and command line.
 
-`--hosts=opencode,cursor,codex,pi,claude-code` limits the hosts (and leaves the
+`--hosts=opencode,codex,claude-code` limits the hosts (and leaves the
 CLI out unless `--cli`). `--apply --confirm` still works as the scripted alias
 of `--yes` and prints JSON (as does `--json`). Backups go to
 `~/.local/state/workit/upgrades/`. Local checkout sources and exact version
@@ -247,9 +253,9 @@ command for you to run in your own terminal. Reading the file,
 `workit grant show`, `workit workspace list` and writes to the dir's other
 files are unaffected. `workit setup` and `workit upgrade` also write the
 host's own deny rules for `workspaces.json`, its seal and Workit's approval
-and issued-session stores on Claude Code, Cursor and OpenCode, so they hold
-even when a hook cannot load; Codex has no path deny and Pi no permission
-layer, so the hook is the only guard there. `workit uninstall` removes them
+and issued-session stores on Claude Code and OpenCode, so they hold
+even when a hook cannot load; Codex has no path deny, so the hook is the only
+guard there. `workit uninstall` removes them
 and `workit doctor` checks them (`native_deny`;
 [hosts guide](hosts.md#host-permissions-workit-setup)).
 
@@ -399,7 +405,7 @@ YouTrack, a GitLab one in GitLab issues.
 - `youtrack.writes` (default `ask`, in every workspace that does not set it):
   each `workit youtrack note|time|meeting|update|create` and each YouTrack PR
   backlink waits for your yes: one click on your host's prompt on that call
-  (Claude Code, Pi), else `workit approve` in a terminal
+  (Claude Code), else `workit approve` in a terminal
   ([Approvals](approvals.md), [YouTrack](youtrack.md#writes-ask-you-first)). `auto` posts
   without asking and needs `WORKIT_YT_WRITE=1` instead; set it yourself, in
   your own terminal.
@@ -619,8 +625,8 @@ never registers) once it was awaited 20 minutes, `workit ci wait`'s default
 overridden, and every override is a `merge.unreported_ok` ledger row.
 
 - `ask` (default): only `workit pr merge --unreported-ok --reason "<why>"`
-  merges it, after your yes in the host's prompt on that call (Claude Code,
-  Pi) or when you run it in your own terminal.
+  merges it, after your yes in the host's prompt on that call (Claude Code)
+  or when you run it in your own terminal.
 - `allow`: agents merge past it without asking, with or without the flag.
 
 ```bash
@@ -649,12 +655,12 @@ Roles: `decider`, `implementer` (one entry per fanout tier: `mundane`,
 `babysit` (PR and CI watching) and `default` (a general spawn: Claude Code's
 `general-purpose`, OpenCode's `general`; a `ROLE: <role>` line in the spawn
 prompt picks another role). A role is an object keyed by host
-(`claude_code`, `opencode`, `codex`, `codex_cli`, `codex_desktop`, `cursor`,
-`pi`, plus an optional `default`; `codex_cli` and `codex_desktop` win over
+(`claude_code`, `opencode`, `codex`, `codex_cli`, `codex_desktop`,
+plus an optional `default`; `codex_cli` and `codex_desktop` win over
 `codex` for that app) whose values are a model name or `{ "model": "...", "effort": "..." }`.
 A bare model name or `{ model, effort }` applies to every host. Effort values
-are the host's own (Claude Code: `low`, `medium`, `high`, `xhigh`, `max`; Pi
-`--thinking` levels; Codex `model_reasoning_effort`).
+are the host's own (Claude Code: `low`, `medium`, `high`, `xhigh`, `max`;
+Codex `model_reasoning_effort`).
 
 ```json
 {
@@ -738,13 +744,6 @@ denies a spawn that lacks it, with the exact Agent args to retry.
   role's file gets `model` and `model_reasoning_effort`. A value in the file
   overrides what a spawn passes, so the implementer file gets one only when
   all three tiers resolve to the same model. Restart Codex after a change.
-- Cursor: the plugin ships `workit-verifier`, `workit-reviewer`,
-  `workit-decider` and `workit-babysitter` agents with no model, so the
-  parent's model runs unless the spawn names one; a configured role is
-  advisory: pass it as the Task tool's `model`.
-- Pi: a supervised worker gets `--model` and `--thinking` for a configured
-  role (reviewer; investigator uses `explore`; implementer only when its tiers
-  agree). Without config the worker keeps the ambient model.
 
 **Migrating `fanout.tierModels`.** It keeps working: it is read as
 `models.roles.implementer.<tier>` (a model name per tier and host, no
@@ -802,11 +801,6 @@ Per host:
   next session start. No hook sees a subagent's error, so nothing marks a limit
   on Codex; `workit models show` still names the fallback for a limit another
   host recorded.
-- Cursor: advisory. No Cursor hook can change a spawn or see its error, so
-  `workit models show` names the model to pass.
-- Pi: a supervised worker for a configured role gets the fallback model at
-  launch from the shared store. No hook reads a worker's error, so Pi marks no
-  limit itself.
 
 ### Feedback
 
@@ -875,13 +869,8 @@ it was last active. Writes under `.git` count too.
 ```
 
 The guard runs on every host through the hooks it already has: Claude Code
-and Codex use `PreToolUse`, Cursor uses `preToolUse` and
-`beforeShellExecution`, OpenCode uses its `permission` hook, and Pi uses
-`tool_call`. Host limits:
+and Codex use `PreToolUse`, and OpenCode uses its `permission` hook. Host limits:
 
-- **Cursor** does not put the parent conversation on a subagent's tool
-  events, so the guard recognizes that subagent by the Cursor process it
-  runs in, not by its id.
 - **Windows** has no process ancestry to read, so a marker records no owner
   process. It lasts until its heartbeat expires, and any session of the same
   host as the owner is allowed, because the guard cannot tell that host's

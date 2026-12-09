@@ -123,8 +123,7 @@ changes. With `--apply` it writes the block above the existing PR-title list
 with `gh release edit`. It replaces a block that is already there, so a
 second run changes nothing. A release with no GitHub release is skipped.
 
-`bun run verify:release-candidate` checks the release candidate (CI runs it);
-`bun run validate:cursor-marketplace` checks the Cursor marketplace manifest.
+`bun run verify:release-candidate` checks the release candidate (CI runs it).
 
 Adapter bundles inline workit-core (and the CLI/MCP sources) at build time.
 `packages/workit-core/scripts/verify-bundle-sources.ts` fails the release when a
@@ -155,15 +154,13 @@ Publisher, GitHub Actions):
 | Environment name     | (empty)              |
 | Allowed actions      | publish and dist-tag |
 
-Add it to each of the eight packages:
+Add it to each of the six packages:
 
 - `@workit-dev/core`
 - `@workit-dev/mcp`
 - `@workit-dev/cli`
 - `@workit-dev/opencode`
-- `@workit-dev/cursor`
 - `@workit-dev/codex`
-- `@workit-dev/pi`
 - `@workit-dev/claude-code`
 
 Then set each package's Publishing access to require 2FA and disallow
@@ -207,8 +204,8 @@ commit it:
    not from any manifest, and picks `X`.
 2. One `@semantic-release/npm` bumper per package writes `X` into each
    `packages/*/package.json`. They never publish.
-3. The prepare step (`rewrite-workspace-deps.ts`) writes `X` into the Codex,
-   Cursor and Claude Code `plugin.json` files and turns every internal
+3. The prepare step (`rewrite-workspace-deps.ts`) writes `X` into the Codex
+   and Claude Code `plugin.json` files and turns every internal
    `workspace:*` range into `^X`, then rebuilds the bundles with `X` in them.
 4. semantic-release tags `workit-dev-vX` on the merge commit and creates the GitHub
    release.

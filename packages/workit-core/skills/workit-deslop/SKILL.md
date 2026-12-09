@@ -20,8 +20,7 @@ Deslop removes; it never changes behavior. Its depth follows the review lane.
      from the repo's tools (`knip`, `ts-prune`, `vulture`, unused-lint rules).
    - `focused`: a fresh-eyes no-comments pass and a test-quality lens. Hand
      the diff, never your verdict, to a fresh reviewer: Claude Code, the
-     `reviewer` agent; Codex, Cursor and OpenCode, `workit-reviewer`; Pi, a
-     supervised worker. It deletes every added
+     `reviewer` agent; Codex and OpenCode, `workit-reviewer`. It deletes every added
      comment off the keep list and triages `workit test-audit --diff`
      (workit-test-audit).
    - `full`: also `workit test-audit --mutate --diff` and one architect

@@ -9,7 +9,7 @@ maps common symptoms to those ids.
 | Hook says "workit migration pending" | none | Run `workit task status` once in that checkout; hooks never migrate |
 | A command returns `busy` (exit 4) | `workspace_lock` | Another workit process holds the store or stack lock; retry. A dead holder is reclaimed automatically; `workit doctor --fix-lock` clears a stale one. For the heavy-check lease, `workit lock status` names the holder |
 | `blocked` (exit 3) on push/PR/merge | `grant_endpoint`, `grant_seal`, `github_identity`, `gitlab_identity` | Read `unblock` in the output: usually a missing grant (`workit grant show`), an unsealed change (`workit workspace seal` in your own terminal) or a `gh`/`glab` login that is not the workspace account |
-| Agents get permission prompts for `workit` verbs | `claude_permissions`, `codex_permissions`, `cursor_permissions`, `*_grant_rules` | `workit setup` in your own terminal |
+| Agents get permission prompts for `workit` verbs | `claude_permissions`, `codex_permissions`, `*_grant_rules` | `workit setup` in your own terminal |
 | Hook answers "workit context skipped: host under load" | `hook_deadline` | Rare under normal load; see the [Claude Code guide](claude-code.md) for `WORKIT_HOOK_DEADLINE_MS` |
 | A partly staged file shows only its staged hunks after a `workit git commit` was killed | `unstaged_backups` | The rest is kept under the git dir's `workit/unstaged-*`: `workit gc --unstaged` lists it, `--apply` puts back each file nobody edited since; an edited file is never overwritten, so copy it back from the folder by hand |
 | Store grows large | none | `workit gc --dry-run`, then `workit gc` |
@@ -20,8 +20,7 @@ maps common symptoms to those ids.
 | Codex verifier or reviewer agents missing | `codex_agents` | `workit upgrade`, then a new Codex session |
 | A host row in `workit upgrade` reads `FAILED` | none | The row names the command, its exit code and its last output lines; see [A host step failed during upgrade](#a-host-step-failed-during-upgrade) |
 | OpenCode fails `opencode_version` | `opencode_version` | Upgrade OpenCode to 2.0.18+ |
-| Pi does not load Workit | `pi_extension` | See [Pi](hosts.md#pi) |
-| An agent could edit a Workit-guarded file (`workspaces.json` and its seal, approvals, issued sessions) | `native_deny` | `workit setup` in your own terminal writes each host's own deny rules (Claude Code, Cursor, OpenCode) |
+| An agent could edit a Workit-guarded file (`workspaces.json` and its seal, approvals, issued sessions) | `native_deny` | `workit setup` in your own terminal writes each host's own deny rules (Claude Code, OpenCode) |
 | A heavy check waits with no holder named, or names "memory pressure" | `pressure_gate`, `heavy_scope` | The machine is over its pressure line; `workit lock status` shows the budget. A failing `heavy_scope` names the systemd `Delegate` fix. See [checks](checks.md) |
 | `youtrack.writes: auto` posts to any YouTrack | `youtrack_writes` | Name the allowed hosts in `youtrack.autoHosts` ([YouTrack guide](youtrack.md)) |
 | A `.workit` folder appeared outside a repository | `stray_workit` | Any Workit command there moves it into the state dir once; see [A `.workit` folder outside a repository](#a-workit-folder-outside-a-repository) |
@@ -29,7 +28,7 @@ maps common symptoms to those ids.
 
 ## "Workit hooks are off"
 
-Claude Code, Codex and Cursor start Workit's hooks with the `node` the repo
+Claude Code and Codex start Workit's hooks with the `node` the repo
 resolves. When a hook cannot run (a Node below 24 with no Node 24+ to re-run
 on, a bundle that throws on import, a missing runtime, a crash), it never
 blocks the host: it answers as if Workit were not installed. It does not stay
@@ -39,7 +38,6 @@ quiet either:
 | ----------- | ------------------------------------------------------------------------------------------------------------- |
 | Claude Code | A `systemMessage` warning and agent context on `SessionStart`, every `UserPromptSubmit` and `SubagentStart`   |
 | Codex       | The same `systemMessage` and `additionalContext` on `SessionStart`, `UserPromptSubmit` and `SubagentStart`    |
-| Cursor      | `additional_context` on `sessionStart`                                                                         |
 
 Every event also writes one `[workit] <host> hook unavailable: <cause>` line on
 stderr and counts a failure row in `<state dir>/hook-runs/<host>__<event>__failed.json`.
@@ -63,9 +61,9 @@ it; `WORKIT_NODE=/path/to/node24` also works. For a bundle that cannot load,
 run `workit upgrade` and restart the host. Then run `workit doctor` again and
 spawn a fresh verifier or reviewer.
 
-OpenCode and Pi load Workit in-process as a plugin or extension. A load error
-there is the host's own plugin error; `workit doctor` checks them with
-`opencode_version` and `pi_extension`.
+OpenCode loads Workit in-process as a plugin. A load error
+there is the host's own plugin error; `workit doctor` checks it with
+`opencode_version`.
 
 ## A host step failed during upgrade
 

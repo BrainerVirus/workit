@@ -17,8 +17,8 @@ way a user would.
    (Playwright, Cypress), the README's run section, `.env.example`. Classify:
    CLI, web UI, HTTP API, library, or several.
 2. **Write the skill** from `references/template.md` in the directory where
-   this host reads project skills (Claude Code `.claude/skills/`, Cursor
-   `.cursor/skills/`; other hosts: the directory their docs name). If the repo
+   this host reads project skills (Claude Code `.claude/skills/`;
+   other hosts: the directory their docs name). If the repo
    already has a project skills directory, use it:
    - **Launch:** one command, its ready signal (log line, port, exit 0), a timeout.
      Builds, installs and e2e suites run under the heavy-check lease

@@ -15,8 +15,6 @@ differs from the one below, say so and skip it rather than search wider.
 | --- | --- |
 | Claude Code | `~/.claude/projects/<folder>/*.jsonl`, one folder per path from `git worktree list`: the absolute path with every `/` and `.` replaced by `-`. Compute each folder name; never glob for it |
 | Codex | `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`. To filter, parse only line 1 (`session_meta`) and read only its `cwd` field; skip files whose `cwd` is not this workspace without reading or reporting anything else from them |
-| Cursor | `~/.cursor/projects/<workspace slug>/agent-transcripts/` |
-| Pi | `~/.pi/agent/sessions/--<workspace path, / replaced by ->--/*.jsonl` |
 | OpenCode | this project's sessions from `opencode session list`, read with `opencode export <id>` |
 
 Linked worktrees of the same repository count as this workspace; other

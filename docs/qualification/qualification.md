@@ -21,7 +21,7 @@ model sessions.
 
 Before any live batch, obtain authorization for:
 
-- permitted models per coding host (`opencode`, `cursor`, `codex_cli`, `codex_desktop`, `pi`)
+- permitted models per coding host (`opencode`, `codex_cli`, `codex_desktop`)
 - `maxRuns >= 90`
 - wall-time limit (including helpers and resume activity)
 - usage/spending ceiling (`usd` or `tokens`)

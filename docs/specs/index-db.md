@@ -36,7 +36,9 @@ untyped one and one whose type it cannot read as able to hold text, and reads
 SQL built from template interpolations, same-file `const`s and `+` joins.
 
 - `sessions`: one row per host session. `host` is an integer enum
-  (1 claude-code, 2 codex, 3 opencode, 4 cursor, 5 pi; append-only),
+  (1 claude-code, 2 codex, 3 opencode, 4 cursor, 5 pi; append-only; 4 and 5 are
+  retired values kept for old rows: no reader writes them since Workit 3 and they
+  still read without error),
   `native_id`, `lead_id` (the lead session's row) and `is_subagent`,
   `started_ms`/`updated_ms` (epoch ms), `model`, `cwd`, `git_branch`,
   `input_tokens`, `output_tokens`, `reasoning_tokens`, `cache_read_tokens`,
@@ -106,8 +108,7 @@ failure.
   watermark. Reads cost, the five token kinds, the model id, created/updated,
   `parent_id` (the lead) and `directory`. Never `part`, `session_part` or
   `session_message`, never a write or VACUUM.
-- **Cursor** and **Pi** are not read: see the host parity table in
-  [hosts.md](../agents/hosts.md#host-parity).
+- **Cursor** and **Pi** are not read (both hosts were removed in Workit 3).
 
 Codex and OpenCode rows hold absolute values, so a sync re-reads the rows at
 the watermark itself and overwrites them; Claude Code counters are added.
@@ -122,5 +123,4 @@ how much was read: bytes for Claude Code, rows for Codex and OpenCode).
 
 ## Not in step 0
 
-Retention, rollups, a price table, `fs.watch`, Codex rollouts, and Cursor and
-Pi readers. `workit stats` reads this index: [stats.md](stats.md).
+Retention, rollups, a price table, `fs.watch`, and Codex rollouts. `workit stats` reads this index: [stats.md](stats.md).

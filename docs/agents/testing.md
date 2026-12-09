@@ -12,8 +12,7 @@ any test runs when that `node` is older than the support-matrix minimum
 
 ## Local pins
 
-When a live host (Claude Code `--plugin-dir`, OpenCode `file://` pin, Pi local
-install) loads a checkout, never run root `bun run build` or `bun run check` in
+When a live host (Claude Code `--plugin-dir`, OpenCode `file://` pin) loads a checkout, never run root `bun run build` or `bun run check` in
 it: they replace bundles the host has loaded. Run lint, format, typecheck and
 tests directly, work in a separate worktree, or build into an external target
 directory (`bun packages/<pkg>/scripts/build.ts <target-dir>`).
@@ -29,12 +28,10 @@ point the host at a worktree of the branch for the test only, then switch back.
 | Claude Code | `claude --plugin-dir <wt>/packages/workit-claude-code` (loads in place, shadows the marketplace plugin) | hook scripts on the next call; `/reload-plugins` for hooks.json, skills, MCP | start `claude` without the flag |
 | OpenCode | `"plugins": ["file://<wt>/packages/workit-opencode"]` after `bun packages/workit-opencode/scripts/build.ts` | rebuild; OpenCode 2.x loads plugin code live, no restart; `opencode reload` for config | `"plugins": ["@workit-dev/opencode"]`, then `opencode reload` |
 | Codex | `codex plugin marketplace add <wt>`, then `codex plugin add workit@<name>` | new Codex session; re-trust changed hooks in `/hooks` | remove that marketplace, `codex plugin add workit@workit` |
-| Cursor | copy `<wt>/packages/workit-cursor` over `~/.cursor/plugins/local/workit` | `Developer: Reload Window` | `workit init`, select Cursor |
-| Pi | `pi -e <wt>/packages/workit-pi` for one run, or that path in `~/.pi/agent/settings.json` `packages` | `/reload` | `pi remove <path>`, `pi install npm:@workit-dev/pi` |
 
 Never repoint a host the user is working in. If the change needs a restart or
 reload of a host that is in use, test it headless instead (`claude -p`,
-`opencode run --standalone`, `codex exec`, `cursor-agent -p`, `pi -p`) or in a
+`opencode run --standalone`, `codex exec`) or in a
 container (OpenCode has one: `WORKIT_V2_HARNESS=1 bun test
 test/opencode-v2/contract.test.ts`). If neither fits, ask the user to save their
 work and close that host before you switch it, and switch it back after.
@@ -60,7 +57,7 @@ runs everything; `bun test <path>` runs one file.
   ref, such as a stacked branch's parent. Implementers run it while iterating, then
   `workit check test` once before reporting; verifiers always run the full
   `test` check, since an import grep misses what a module reaches indirectly.
-- `bun run test:packaging` (slow): packs tarballs, runs npm and Pi installs and
+- `bun run test:packaging` (slow): packs tarballs, runs npm installs and
   drives doctor against installed artifacts. Packing builds each adapter into
   a sandbox first (`packWorkspacePackages` in
   `test/shared/helpers/packages.ts`), so neither tier needs `bun run build`
@@ -140,7 +137,7 @@ where the preload swaps the grants home. A test that strips `WORKIT_*` from a
 child's env uses `stripsWorkitKey` (`test/shared/helpers/env.ts`), which keeps
 the marker. `test/shared/real-state-guard.ts` snapshots the
 account's `workspaces.json`, its seal and the host settings Workit writes
-(Claude Code, Cursor, Codex, OpenCode, Pi) at preload and fails the run naming
+(Claude Code, Codex, OpenCode) at preload and fails the run naming
 any file that changed (#859). Drive a verb that writes host or config state
 (`upgrade`, `setup`, `install`, `uninstall`, `doctor --fix`, `workspace`) with
 a temp `HOME` in `io.env` or its deps, never the real home.

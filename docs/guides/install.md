@@ -61,23 +61,26 @@ listed or removed.
 
 ## Installing or repairing a host
 
-`workit install --hosts=cursor --preview` lists the files, config keys, host commands and
-notes Workit would write to install Cursor, and changes nothing; `workit install
---hosts=cursor --yes` applies them. It touches the named hosts only: never another host, the
+`workit install --hosts=opencode --preview` lists the files, config keys, host commands and
+notes Workit would write to install OpenCode, and changes nothing; `workit install
+--hosts=opencode --yes` applies them. It touches the named hosts only: never another host, the
 Workit config or a workspace. A host that is already healthy plans nothing, so the command
-is safe to run again; a registered host with missing plugin files (an empty
-`~/.cursor/plugins/local/workit`, a Claude Code record whose files are gone) is repaired. A
-host whose CLI (`claude`, `codex`, `pi`) is not on PATH shows a `blocked` row in the preview,
+is safe to run again; a registered host with missing plugin files (a Claude Code record whose files are gone) is repaired. A
+host whose CLI (`claude`, `codex`, `opencode`) is not on PATH shows a `blocked` row in the preview,
 and the same row when applied, with nothing of that host run. Without `--yes` it asks at a
 terminal; from an agent session `--yes` is refused with the command to run yourself.
 
 ## Removing a host
 
-`workit uninstall --hosts=cursor --preview` lists the files, config keys and host commands
-Workit would remove from Cursor; `workit uninstall --hosts=cursor --yes` removes them and
+`workit uninstall --hosts=opencode --preview` lists the files, config keys and host commands
+Workit would remove from OpenCode; `workit uninstall --hosts=opencode --yes` removes them and
 nothing else (other hosts, your own rules and the Workit config are untouched). Without
 `--hosts`, `workit uninstall` opens the interactive picker, which also offers the CLI
 install. See [the hosts guide](hosts.md#host-permissions-workit-setup).
+
+Cursor and Pi are no longer supported (Workit 3). `workit upgrade` removes an existing
+Cursor or Pi install, and `workit uninstall --hosts=cursor|pi` still works on a leftover;
+`workit install --hosts=cursor|pi` is refused. See [migration](migration.md#300-cursor-and-pi-are-removed).
 
 ## Removing the CLI
 

@@ -24,7 +24,7 @@
    Rerunning draft keeps them. Under `review`, finish refuses
    (`release_notes_unapproved`) until the user approves: paste the whole
    draft in chat (never only its path), then run `workit release notes
-   approve <version>` as its own call: Claude Code and Pi ask the user on
+   approve <version>` as its own call: Claude Code asks the user on
    it. If refused, ask the user to run the command it names in their
    terminal. After every edit, run `workit release notes show <version>`
    and paste the diff and the new full text it prints. Edit the draft

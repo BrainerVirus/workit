@@ -112,8 +112,7 @@ rows in a workspace with `cleanup: keep` keep running. So does anything
 started from a plain terminal. The log says why each one was kept (on
 Windows it records only the stop that started; see Limits).
 
-A session that goes on stops nothing: Claude Code `/clear` and `/resume`, or
-Pi's `/new`, `/resume`, `/fork` and `/reload`. The processes stay with the
+A session that goes on stops nothing: Claude Code `/clear` and `/resume`. The processes stay with the
 live host process. A worker's own end stops nothing either, because its
 processes belong to its lead.
 
@@ -122,8 +121,7 @@ When a session starts, Workit stops the orphans dead sessions left behind:
 every 10 minutes per user.
 
 Each host has its own end event. Claude Code's SessionEnd ends a session on
-logout, exit or `other`; Cursor's sessionEnd on `completed`, `aborted`,
-`error`, `window_close` and `user_close`; Pi's on quit. Codex has one, but it can't tell a
+logout, exit or `other`. Codex has one, but it can't tell a
 subagent's end from the session's, so Workit doesn't use it: a Codex
 session's processes stop at the next session start after Codex exits.
 OpenCode has neither a start nor an exit event. A deleted OpenCode session's processes stop. The reap runs on the first

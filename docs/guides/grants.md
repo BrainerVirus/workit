@@ -404,9 +404,8 @@ under `NO_COLOR` and in pipes).
 That check keeps a cooperating agent out; it is a deterrent, not a boundary, because an
 agent could hide its markers and fake a terminal. The host's prompt is what stops a
 determined one. `workit setup` writes it for you: Claude Code `ask` rules (also in auto
-mode), Codex `prompt` rules and Cursor `deny` entries for `workit grant set|raise` and
-`workit release notes approve`. Pi has no permission layer, so there the CLI check is the
-only stop. OpenCode asks, since its plugin never auto-allows these calls.
+mode) and Codex `prompt` rules for `workit grant set|raise` and
+`workit release notes approve`. OpenCode asks, since its plugin never auto-allows these calls.
 
 ## Default endpoint
 
@@ -562,7 +561,7 @@ host's permission prompt: deny or ask on `workit grant set` and on edits under
 `~/.config/workit`, and allowlist only read verbs (such as `workit pr status`
 and `workit grant show`). The block `workit setup` writes follows that rule:
 it allows Workit's gated delivery verbs, never `workit grant`, and asks for
-`--unverified`. On Claude Code, Cursor and OpenCode it also writes the host's
+`--unverified`. On Claude Code and OpenCode it also writes the host's
 own deny rules for `workspaces.json` and its seal, which hold even when a
 hook cannot load (`workit doctor` row `native_deny`;
 [hosts](hosts.md#host-permissions-workit-setup)).

@@ -127,17 +127,16 @@ deny is two lines ending in that ad-hoc command as `Retry as:`.
 ## Identity and git rules per host
 
 `workit fanout brief` renders the identity line, the model lines and RULES 1
-and 3 for the worker's host: `--host <host>` (claude_code, codex, opencode,
-cursor, pi), else the lead's (`WORKIT_HOST`, or the host's own session
+and 3 for the worker's host: `--host <host>` (claude_code, codex, opencode), else the lead's (`WORKIT_HOST`, or the host's own session
 variable). With no known host it warns on stderr and names the valid ones.
 RULE 3 carries the host's concrete Co-Authored-By line as a `--trailer` on
-Claude Code and Cursor; Codex, OpenCode and Pi get none.
+Claude Code; Codex and OpenCode get none.
 
 | Lead's host | Identity line | RULES 1 and 3 |
 | --- | --- | --- |
 | Claude Code | `Session: your env already has WORKIT_SESSION_ID (the lead's id)`; no `export`, no hand-minted id (SubagentStart issues `<lead>:<agent id>` only to verifiers and reviewers, never to an implementer, so the worker's commits carry the lead's id) | `workit git branch <branch> --base <base>`, `workit git commit -m <msg> -- <paths in SCOPE>` in the Workit worktree (the spawn hook drops `isolation`); only a host-isolated `.claude/worktrees/agent-<id>` takes plain git, as its SubagentStart text says, since that isolation refuses a git wrapper |
-| OpenCode, Pi, Codex | `Session: your host already sets WORKIT_SESSION_ID in your shell`; export nothing (the host derives the id and an export cannot replace it) | `workit git branch <branch> --base <base>`, `workit git commit -m <msg> -- <paths in SCOPE>` |
-| Cursor, CI, a plain terminal | `export WORKIT_SESSION_ID=<lead>-w-<slice>` (`+try<n>` for a race attempt): declared, not checked | the same `workit git` forms |
+| OpenCode, Codex | `Session: your host already sets WORKIT_SESSION_ID in your shell`; export nothing (the host derives the id and an export cannot replace it) | `workit git branch <branch> --base <base>`, `workit git commit -m <msg> -- <paths in SCOPE>` |
+| CI, a plain terminal | `export WORKIT_SESSION_ID=<lead>-w-<slice>` (`+try<n>` for a race attempt): declared, not checked | the same `workit git` forms |
 
 Once `workit fanout worktree create <slice>` made the worktree, the brief's
 WORKTREE line names it and RULES 1 and 3 run against it on every host:

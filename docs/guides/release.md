@@ -115,7 +115,7 @@ authorizes a release is the `release` grant, which only you raise.
 you approved the current draft of the version's notes: nothing is tagged
 here or on the remote. The refusal names the next call: `workit release
 notes draft <version>` when there is no draft, then `workit release notes
-approve <version>`, which Claude Code and Pi ask you about inline; after
+approve <version>`, which Claude Code asks you about inline; after
 the approval the same `release tag` tags and pushes. A draft edited after
 your approval waits again. `--dry-run` reports the mode
 (`releaseNotes` in its JSON). Under `auto` and `off` the tag goes as
@@ -239,6 +239,5 @@ missing or the forge has no release for the tag.
 
 Both verbs are `workit release` calls, so `workit setup` covers them on
 every host. On Claude Code, the `Bash(workit release *)` allow rule covers
-them and the auto-mode line names `workit release`. Cursor has the
-`Shell(workit release)` allow and Codex the `workit release` prefix rule.
-OpenCode's plugin allows Workit verbs, and Pi has no permission layer.
+them and the auto-mode line names `workit release`. Codex has the
+`workit release` prefix rule, and OpenCode's plugin allows Workit verbs.

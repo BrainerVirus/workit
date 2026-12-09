@@ -22,9 +22,7 @@ body:
       options:
         - Claude Code
         - OpenCode
-        - Cursor
         - Codex CLI / desktop
-        - Pi
         - CLI only
       multiple: true
     validations:

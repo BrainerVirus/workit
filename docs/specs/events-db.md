@@ -110,7 +110,10 @@ appends one line `<epoch ms> <host id> <rule id>` to
 `<state>/hook-denials.spool` through `hooks/deny-spool.ts`, which imports only
 `node:fs` and the state-dir resolver. Any other decision appends nothing. The
 rule id comes from the deny reason's first words matched against
-`DENY_RULES`; an unmatched reason is 0.
+`DENY_RULES`; an unmatched reason is 0. The host id indexes `DENY_HOSTS`
+(`hooks/deny-spool.ts`, append-only; 0 is a host the build does not name);
+`cursor` and `pi` are retired values kept so old rows still decode, and no hook
+writes them since Workit 3.
 
 The run write moves the spool aside to `hook-denials.spool.<pid>.<n>` (a
 rename, so a hook appending meanwhile starts a new file), inserts its
@@ -129,9 +132,7 @@ deny there itself: shell and write permissions
 (`packages/workit-opencode/src/v2/permissions.ts`) and refused subagent
 launches (`v2/lifecycle.ts`; only a deliberate refusal, a `LaunchRefused`
 throw, is spooled: an unexpected exception still fails the launch but is not
-counted). Host limit: Pi
-denies from its extension and is not spooled
-([host parity](../agents/hosts.md#host-parity)).
+counted).
 
 Only Workit writes these files: the write gate's ledger guard denies an
 agent's edit or shell write to `<state>/workit.db*` and

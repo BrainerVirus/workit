@@ -55,7 +55,7 @@ over the runtime's built-in SQLite:
 | Runtime | Module | Loaded with |
 | --- | --- | --- |
 | Bun (`process.versions.bun` set) | `bun:sqlite` `Database` (`strict: true`) | `process.getBuiltinModule` |
-| Node >= 24 (every host: support-matrix.ts; Pi's engines say >= 24) | `node:sqlite` `DatabaseSync` | `process.getBuiltinModule` |
+| Node >= 24 (every host: support-matrix.ts) | `node:sqlite` `DatabaseSync` | `process.getBuiltinModule` |
 
 Both are loaded at run time, never imported statically, so one source bundles
 for either target. Named parameters are bare object keys bound to `$name` in
@@ -112,7 +112,7 @@ agent started through Workit (a dev server, a container, a browser).
 | `id` | TEXT PRIMARY KEY | Workit's id for the process |
 | `session` | TEXT | the Workit session that started it |
 | `lead` | TEXT | the lead session when a worker started it |
-| `host` | TEXT | claude-code, opencode, codex, cursor, pi or cli |
+| `host` | TEXT | claude-code, opencode, codex or cli (cursor and pi are retired values kept for old rows) |
 | `host_pid` | INTEGER | the host process, for orphan proof (ruling B) |
 | `repo` | TEXT | the repo's git common dir |
 | `cwd` | TEXT NOT NULL | where it was started |
@@ -173,8 +173,8 @@ migration ([Migrations](#migrations)), so `compat_version` stays 1 and an older
 build that knows v1 keeps using the procs registry. A person
 confirms both, so they are authoritative and live here, not in the rebuildable
 `index.db` ([index-db.md](index-db.md)). Both tables are `STRICT`; a session is
-keyed by its host (`1` claude-code, `2` codex, `3` opencode, `4` cursor, `5` pi:
-index.db's order) and the host's own session id. No title, prompt or path is
+keyed by its host (`1` claude-code, `2` codex, `3` opencode, `4` cursor, `5` pi, the last two
+retired and kept for old rows: index.db's order) and the host's own session id. No title, prompt or path is
 kept: the text columns are ids only, on the `sqlite-text-column` rule's
 allow-list.
 
