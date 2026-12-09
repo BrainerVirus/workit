@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `workit gc` (and `workit gc --apply`, the same default) also removes the per-user state markers hooks read once they pass their retention: `stale-plugin/` and an `agent-stamps/` session after 7 days, `live-sessions/` and `drafts-shown/` after 30, a `worktree-bind/` binding once its worktree is gone, and a lead's `issued/` ids with their `issued-tokens/` only when all are 30 days old and no live-session marker of that lead is left, so a resumed verifier keeps its token; `--dry-run` counts them. Each session's last failure for `workit feedback` now lives in `workit.db` (`last_failures`); the CLI imports an older Workit's `last-failure/` files once and deletes them (#1057).
+- The CLI keeps tasks in `store.db` too (`task` and `task_event`): a task is imported from its `tasks/<id>/events.jsonl` the first time a CLI command touches it, each later event is stored once, and the CLI reads a task from its stored state plus any events its log gained since. Its `events.jsonl` and `snapshot.json` are still written, so hooks, OpenCode and Pi (which never load SQLite) and an older Workit read every task as before; `workit gc` compaction makes the next touch import the folded log again (#1057).
 
 ### Fixed
 
