@@ -637,7 +637,7 @@ export const ledgerLock = {
 
 /**
  * Run `fn` holding the ledger's advisory lock; null when it stays held for
- * `waitMs`. The wait blocks the thread, so in-process hosts (OpenCode, Pi,
+ * `waitMs`. The wait blocks the thread, so in-process hosts (OpenCode,
  * MCP) wait at most 250 ms by default; the CLI keeps LOCK_WAIT_MS.
  */
 export function withLedgerLock<T>(

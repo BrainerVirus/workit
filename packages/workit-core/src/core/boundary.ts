@@ -2,7 +2,7 @@ import { statSync } from "node:fs";
 import type { JsonValue } from "./logger";
 
 // Named diagnostic boundary events (DG-04) shared by all adapters so event
-// names stay consolidated across OpenCode, Cursor, and the CLI.
+// names stay consolidated across the host adapters and the CLI.
 export const EVENT = {
   initialization: "initialization",
   provenance: "provenance",

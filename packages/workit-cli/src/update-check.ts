@@ -68,7 +68,7 @@ export type LaunchContext = {
 };
 
 /** What the full upgrade reports back: its exit code and the rows that failed. */
-export type UpgradeOutcome = { code: number; failed: { host: string; fix?: string }[] };
+type UpgradeOutcome = { code: number; failed: { host: string; fix?: string }[] };
 
 export type LaunchDeps = {
   env: NodeJS.ProcessEnv;
@@ -93,7 +93,7 @@ export type LaunchDeps = {
 };
 
 /** Only a person at a terminal is ever asked or upgraded. */
-export const interactiveLaunch = (context: LaunchContext, deps: LaunchDeps): boolean =>
+const interactiveLaunch = (context: LaunchContext, deps: LaunchDeps): boolean =>
   !SILENT_COMMANDS.has(context.command) &&
   deps.env[QUIET_ENV] !== "0" &&
   deps.stdin.isTTY === true &&

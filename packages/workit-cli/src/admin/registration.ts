@@ -1,4 +1,4 @@
-// Registration merge helpers for the OpenCode/Cursor installers (RR-06).
+// Registration merge helpers for the OpenCode installer (RR-06).
 // Pure functions: accept the existing user config, return the deduplicated
 // config PLUS the explicit list of keys changed. Unrelated user settings are
 // never rewritten — their values round-trip JSON-identical. The install

@@ -1,6 +1,5 @@
 // Which `workit` CLI a host launcher hands its agent (#648). The host
-// launchers (Codex hooks and MCP, Cursor hooks, the OpenCode plugin, the Pi
-// extension) run bundled code, but the agent's shell runs `workit` from PATH,
+// launchers (Codex hooks and MCP, the OpenCode plugin) run bundled code, but the agent's shell runs `workit` from PATH,
 // where a stale global install can sit ahead of the Workit-owned launcher.
 // Order: the owned launcher (<install root>/bin/workit), else the owned
 // `current` entry, else a bundled CLI the caller names, else plain `workit`

@@ -99,7 +99,7 @@ const withFailures = <T>(env: NodeJS.ProcessEnv, body: (db: SqlDb, key: Buffer) 
 };
 
 /** `workit <argv>`, each word with spaces or quotes shell-quoted. */
-export const verbLine = (argv: readonly string[]): string =>
+const verbLine = (argv: readonly string[]): string =>
   ["workit", ...argv]
     .map((word) => (/^[\w./:=@%+,-]+$/u.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`))
     .join(" ")

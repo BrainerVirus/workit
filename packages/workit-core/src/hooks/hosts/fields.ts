@@ -73,7 +73,7 @@ const WRITE_TOOLS = new Set([
   "editfile",
   "writefile",
 ]);
-/** A host tool that writes files (Claude Edit/Write, Cursor Write/Delete, apply_patch…). */
+/** A host tool that writes files (Claude Edit/Write, apply_patch…). */
 export const isWriteTool = (name: unknown): boolean =>
   typeof name === "string" && WRITE_TOOLS.has(name.toLowerCase().replace(/[_-]/g, ""));
 

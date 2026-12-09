@@ -215,8 +215,8 @@ export type ConfigInput = {
   commitPolicy?: ToolkitConfig["commitPolicy"];
 };
 
-// RL-02: the single authoritative ToolkitConfig merge. CLI, OpenCode, and Cursor
-// adapters all route their `config` writes through this so a preset switch
+// RL-02: the single authoritative ToolkitConfig merge. The CLI and OpenCode
+// adapters both route their `config` writes through this so a preset switch
 // resets every derived policy field identically everywhere.
 export const mergeConfigValues = (input: ConfigInput, current: ToolkitConfig): ToolkitConfig => ({
   locale: input.locale ?? current.locale,

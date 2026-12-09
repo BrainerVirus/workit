@@ -165,7 +165,7 @@ export type PlanEntry = {
   commands: Command[];
   /** A registered host whose plugin files are missing: reinstall, never just update. */
   repair?: boolean;
-  /** The host-only install that repairs it (Claude Code, OpenCode, Pi), and what it changes. */
+  /** The host-only install that repairs it (Claude Code, OpenCode), and what it changes. */
   install?: { preview: SetupPreview; diff: HostInstallDiff };
   installedVersion?: string;
   fix: string;

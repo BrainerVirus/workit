@@ -1,5 +1,5 @@
-// Read-only repository and provider context (`workit_context` on OpenCode,
-// Pi and MCP). A read needs no grant: it changes nothing locally or remotely.
+// Read-only repository and provider context (`workit_context` on OpenCode
+// and MCP). A read needs no grant: it changes nothing locally or remotely.
 import * as z from "zod";
 import {
   changelogContext,

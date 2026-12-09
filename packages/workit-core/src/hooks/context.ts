@@ -358,10 +358,10 @@ export const turnContextText = (input: HookInput, descriptor: HostDescriptor): s
   }
 };
 
-// Change-only per-turn context. Claude Code, Codex and Pi keep each injected
+// Change-only per-turn context. Claude Code and Codex keep each injected
 // context in the transcript, so the task context is resent only when it
 // changed since the last injection for the session. Each hook is a fresh
-// process (and a Pi session can resume in another one): the last digest
+// process: the last digest
 // lives in the workspace store (`hooks/turn-<session hash>.json`). Every cache failure
 // answers "changed", so context is resent rather than lost.
 

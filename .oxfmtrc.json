@@ -2,13 +2,9 @@
   "$schema": "./node_modules/oxfmt/configuration_schema.json",
   "ignorePatterns": [
     "**/*.md",
-    "test/fixtures/cursor-schemas/**",
     ".agents/**",
-    ".cursor-plugin/**",
-    "**/.cursor-plugin/**",
     "**/.codex-plugin/**",
     ".claude-plugin/**",
-    "**/.claude-plugin/**",
-    "packages/workit-cursor/mcp.json"
+    "**/.claude-plugin/**"
   ]
 }

@@ -3,8 +3,8 @@
 // the CLI's TaskStore imports a task on first touch and stores each later
 // event once (core/task-store.ts). Bodies are zstd-compressed JSON.
 //
-// This module reaches no SQLite code (types only): TaskStore, which a Cursor
-// hook loads, imports it and opens store.db through storeDbOpener, which
+// This module reaches no SQLite code (types only): TaskStore, which a hook
+// loads, imports it and opens store.db through storeDbOpener, which
 // schema.ts sets as it loads (the CLI router loads it); a process that never
 // loads schema.ts keeps tasks in files only.
 import { zstdCompressSync, zstdDecompressSync } from "node:zlib";

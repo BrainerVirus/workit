@@ -386,7 +386,7 @@ const shellWord = (word: string): string =>
  * One YouTrack backlink, posted at most once: the marker is read back, and in
  * ask mode an identical comment of the user's counts as posted, both before
  * the ask. The post goes through ytrackWrite, which consumes the user's yes or
- * leaves the backlink pending on a new request. On Claude Code and Pi a
+ * leaves the backlink pending on a new request. On Claude Code a
  * pending one names the plain `workit youtrack note` call that posts the same
  * text: the host asks on that call, showing it (#864), and a later `pr
  * create` finds the comment as an identical one of the user's.
