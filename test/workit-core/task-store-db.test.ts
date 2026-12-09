@@ -2,7 +2,7 @@
 // The CLI's TaskStore imports a task on first touch and keeps its files
 // complete, so hooks, in-process hosts and an older Workit still read them.
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TaskStore, WorkitCore } from "@/packages/workit-core/src/core";
@@ -13,11 +13,9 @@ import { openStoreDb, storeDbFile } from "@/packages/workit-core/src/store/clone
 import { taskEvents } from "@/packages/workit-core/src/store/clone-db/tasks";
 import { eventsFileOf, eventsOf, storeDirOf, taskDirOf } from "./store-files";
 import { ref, scope } from "./task-fixtures";
-import { closeStoreDbs } from "@/packages/workit-core/src/store/clone-db/tasks";
 
 const roots: string[] = [];
 afterEach(() => {
-  closeStoreDbs();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 const fixtureRoot = () => {
@@ -216,4 +214,30 @@ test("G a store.db at v2, W its meta is read, T compat_version is 1, so a build 
   } finally {
     store.close();
   }
+});
+
+/** store.db files this process holds open (from /proc/self/fd; none where it does not exist). */
+const openStoreDbFiles = (): string[] => {
+  const fds = "/proc/self/fd";
+  if (!existsSync(fds)) return [];
+  const open: string[] = [];
+  for (const fd of readdirSync(fds))
+    try {
+      const target = readlinkSync(join(fds, fd));
+      if (/store\.db(?:-wal|-shm)?$/u.test(target)) open.push(target);
+    } catch {}
+  return open;
+};
+
+test("G the CLI store writes, reads and lists a task, W the calls return, T no store.db file stays open and its store dir can be removed", () => {
+  const root = fixtureRoot();
+  const store = withDb(root);
+  const task = progress(store, start(store, "closed after each call"), "written");
+  expect(store.readTask(task.id).ok).toBe(true);
+  expect(store.listTasks().ok).toBe(true);
+  expect(dbEvents(root, task.id)).toHaveLength(2);
+
+  expect(openStoreDbFiles()).toEqual([]);
+  rmSync(storeDirOf(root), { recursive: true });
+  expect(existsSync(storeDirOf(root))).toBe(false);
 });

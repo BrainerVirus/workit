@@ -24,30 +24,36 @@ export const storeDbOpener = (): ((storeRoot: string) => ThreadsStore) | null =>
   return typeof open === "function" ? (open as (storeRoot: string) => ThreadsStore) : null;
 };
 
-/** One store.db connection per store a process touches (null: it could not open). */
-const openStoreDbs = new Map<string, ThreadsStore | null>();
-
-/** The cached store.db of `storeRoot`, opened on first use; null when this process cannot. */
-export const cachedStoreDb = (storeRoot: string): ThreadsStore | null => {
-  const open = storeDbOpener();
-  if (!open) return null;
-  if (!openStoreDbs.has(storeRoot))
-    try {
-      openStoreDbs.set(storeRoot, open(storeRoot));
-    } catch {
-      openStoreDbs.set(storeRoot, null);
-    }
-  return openStoreDbs.get(storeRoot) ?? null;
-};
+const held = new Map<string, { db: ThreadsStore | null; depth: number }>();
 
 /**
- * Closes every cached store.db connection; the next use opens it again. The CLI
- * calls it as a verb ends, since Windows cannot remove a store directory while
- * a connection holds its file (tests run verbs in one process).
+ * Runs `body` with `storeRoot`'s store.db (null when this process cannot open
+ * it). Re-entrant: nested calls share the connection the outermost one opened,
+ * and it is closed as that call ends, so no connection outlives a call (Windows
+ * cannot remove a store directory while one holds its file).
  */
-export const closeStoreDbs = (): void => {
-  for (const db of openStoreDbs.values()) db?.close();
-  openStoreDbs.clear();
+export const withStoreDb = <T>(storeRoot: string, body: (db: ThreadsStore | null) => T): T => {
+  let entry = held.get(storeRoot);
+  if (!entry) {
+    let db: ThreadsStore | null = null;
+    try {
+      db = storeDbOpener()?.(storeRoot) ?? null;
+    } catch {}
+    entry = { db, depth: 0 };
+    held.set(storeRoot, entry);
+  }
+  entry.depth += 1;
+  try {
+    return body(entry.db);
+  } finally {
+    entry.depth -= 1;
+    if (entry.depth === 0) {
+      held.delete(storeRoot);
+      try {
+        entry.db?.close();
+      } catch {}
+    }
+  }
 };
 
 /** A task's reduced state, as its snapshot.json holds it. */

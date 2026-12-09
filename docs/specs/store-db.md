@@ -79,6 +79,8 @@ Code: `store/clone-db/tasks.ts`, wired in `core/task-store.ts`.
   in-process hosts and an older Workit read them, and `task-index.json` is
   kept as before. A `store.db` that fails to open or write never fails a task
   operation; that process reads files only.
+- TaskStore opens store.db for a call and closes it as the call ends; no
+  connection outlives a call.
 
 ## Check logs: writes and reads
 

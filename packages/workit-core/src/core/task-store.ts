@@ -89,10 +89,10 @@ import {
 } from "../store/reduce";
 import { migrationReporterInstalled, reportMigration } from "../store/notes";
 import {
-  cachedStoreDb,
   dropTask,
   readTaskRow,
   saveTask,
+  withStoreDb,
   type TaskRow,
 } from "../store/clone-db/tasks";
 import type { ThreadsStore } from "../store/threads/store";
@@ -109,6 +109,7 @@ import {
   validId,
   type Loaded,
   type Snapshot,
+  type TaskIndexEntry,
   type TaskReaderOptions,
 } from "./task-read";
 
@@ -785,9 +786,21 @@ export class TaskStore extends TaskReader {
 
   // store.db: every failure falls back to the files, which stay complete.
 
-  private taskDb(): ThreadsStore | null {
-    if (!(this.storeDb ?? migrationReporterInstalled())) return null;
-    return cachedStoreDb(this.paths().dir);
+  /** Runs `body` with store.db held open for it (null: files only); the outermost call closes it. */
+  private withTaskDb<T>(body: (db: ThreadsStore | null) => T): T {
+    if (!(this.storeDb ?? migrationReporterInstalled()) || !this.location().ok) return body(null);
+    return withStoreDb(this.paths().dir, body);
+  }
+
+  // Bulk reads load many tasks: one connection for the whole call.
+  override listStoreIndex(): Result<TaskIndexEntry[]> {
+    return this.withTaskDb(() => super.listStoreIndex());
+  }
+  override listTasks(): Result<TaskRecord[]> {
+    return this.withTaskDb(() => super.listTasks());
+  }
+  override taskForWorker(workerId: unknown): Result<Id | null> {
+    return this.withTaskDb(() => super.taskForWorker(workerId));
   }
 
   /** A task's state from store.db plus the events its log gained since; null: read the files. */
@@ -840,18 +853,19 @@ export class TaskStore extends TaskReader {
   }
 
   protected override load(taskId: Id): Result<Loaded | null> {
-    const db = this.taskDb();
-    if (!db) return super.load(taskId);
-    try {
-      const stored = this.loadStored(db, taskId);
-      if (stored) return stored;
-    } catch {}
-    const loaded = super.load(taskId);
-    if (loaded.ok && loaded.data)
+    return this.withTaskDb((db) => {
+      if (!db) return super.load(taskId);
       try {
-        this.importStored(db, taskId, loaded.data);
+        const stored = this.loadStored(db, taskId);
+        if (stored) return stored;
       } catch {}
-    return loaded;
+      const loaded = super.load(taskId);
+      if (loaded.ok && loaded.data)
+        try {
+          this.importStored(db, taskId, loaded.data);
+        } catch {}
+      return loaded;
+    });
   }
 
   /** Stores `events`, appended after `after` (null: the opening event); a lagging copy catches up on its next read. */
@@ -861,20 +875,22 @@ export class TaskStore extends TaskReader {
     events: StoreEvent[],
     state: Omit<TaskRow, "state"> & ReducedTask,
   ) {
-    const db = this.taskDb();
-    if (!db) return;
     const { record, key, legacy, ...row } = state;
-    try {
-      saveTask(db, taskId, after, events, { ...row, state: { record, key, legacy } });
-    } catch {}
+    this.withTaskDb((db) => {
+      if (!db) return;
+      try {
+        saveTask(db, taskId, after, events, { ...row, state: { record, key, legacy } });
+      } catch {}
+    });
   }
 
   private forgetStored(taskId: Id) {
-    const db = this.taskDb();
-    if (!db) return;
-    try {
-      dropTask(db, taskId);
-    } catch {}
+    this.withTaskDb((db) => {
+      if (!db) return;
+      try {
+        dropTask(db, taskId);
+      } catch {}
+    });
   }
 
   private taskLockPath(taskId: Id) {
