@@ -1,6 +1,6 @@
 # Store: the per-clone store.db
 
-Status: roadmap step 10 (#1057, tracker #1046): blobs (v1), tasks (v2).
+Status: roadmap step 10 (#1057, tracker #1046): blobs (v1), tasks (v2, additive: compat_version stays 1).
 
 The per-clone store (`<git-common-dir>/workit`) keeps evidence beside the
 repository, shared by every worktree of the clone. Today it is many small

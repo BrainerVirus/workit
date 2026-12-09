@@ -204,3 +204,14 @@ test("G a process with no migration reporter (a hook or an in-process host), W i
   }
   expect(existsSync(storeDbFile(storeDirOf(root)))).toBe(false);
 });
+
+test("G a store.db at v2, W its meta is read, T compat_version is 1, so a build that knows only v1 (blobs) keeps opening it", () => {
+  const store = openStoreDb(storeDirOf(fixtureRoot()));
+  try {
+    const version = (key: string) =>
+      store.db.get("SELECT value FROM meta WHERE key = $key", { key })?.value;
+    expect([version("schema_version"), version("compat_version")]).toEqual(["2", "1"]);
+  } finally {
+    store.close();
+  }
+});
