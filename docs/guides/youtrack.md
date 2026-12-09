@@ -238,6 +238,27 @@ to any instance, the work one included; `workit doctor` warns about it in its
 `youtrack_writes` row with the fix, for example
 `workit workspace set personal youtrack.autoHosts='["sandbox.youtrack.cloud"]'`.
 
+## Logging an agent session's time
+
+`workit sessions link <id|prefix>` ties a host session (from `workit sessions
+list`) to the YouTrack issue its branch names (`feature/APP-123-login` links
+`APP-123`); `--issue OPS-7` links another one instead. The link is kept in
+Workit's per-user `threads.db` ([spec](../specs/threads.md#v2)).
+
+`workit sessions time <id|prefix>` prints a draft: the issue (linked, or the
+one the branch names), the minutes, the day of the session's last event and
+whether it was already logged. The minutes are an estimate from the session's
+activity: the gaps between its events summed, each gap over 5 minutes counted
+as 5, rounded up. Only Claude Code sessions carry a time per event today;
+another host's session is refused rather than guessed.
+
+Nothing goes to YouTrack until you confirm: `--log` alone still prints the
+draft and spawns nothing; `--log --yes` runs `ytrack work-item add <issue>
+--duration <minutes> --date <day>` once and keeps the work item id it returns.
+Logging the same session again finds that id and posts nothing, so a retry
+never doubles the time. When ytrack fails after the write may have landed, the
+error says to check `ytrack work-item list <issue>` before retrying.
+
 ## Which YouTrack a folder uses
 
 ytrack picks its host from `--host`, a URL, `YTRACK_HOST`, then the folder's

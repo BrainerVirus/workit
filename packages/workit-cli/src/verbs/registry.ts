@@ -672,15 +672,30 @@ export const VERBS: readonly VerbEntry[] = [
         summary:
           "List the sessions whose id, cwd, branch or model contains the query (case-insensitive), newest first",
       },
+      {
+        name: "link",
+        usage: "workit sessions link <id|prefix> [--issue <ISSUE>]",
+        summary:
+          "Tie a session to a YouTrack issue in threads.db: the one its branch names (feature/APP-123-x), or --issue",
+      },
+      {
+        name: "time",
+        usage: "workit sessions time <id|prefix> [--log [--yes]]",
+        summary:
+          "Draft the time a session took, an estimate from its activity (gaps over 5 minutes capped), on its linked issue; --log --yes logs it once through ytrack work-item add",
+      },
     ],
     examples: [
       "workit sessions list --json",
       "workit sessions show 3f2a --json",
       "workit sessions search feature/login --host claude-code --since 2026-12-01",
+      "workit sessions link 3f2a --issue APP-123",
+      "workit sessions time 3f2a --log --yes",
     ],
     notes: [
       "index.db keeps numbers plus the native id, cwd, branch and model; never a title, prompt or tool input. Cursor and Pi are not read yet (docs/specs/index-db.md).",
       "--host is claude-code, codex, opencode, cursor or pi; --repo keeps sessions whose cwd is that directory or under it; --since keeps sessions updated from that UTC day on. A host whose store cannot be read is a warning; the others still list.",
+      "time prints a draft only; --log without --yes still spawns nothing. A logged entry's work item id stays in threads.db, so logging the same session again is refused. Only Claude Code sessions have an event timeline to estimate from today.",
     ],
     load: () => import("./sessions"),
   }),
