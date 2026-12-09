@@ -27,23 +27,29 @@ const dist = path.join(target, "dist");
 rmSync(dist, { recursive: true, force: true });
 mkdirSync(dist, { recursive: true });
 
-const build = spawnSync(
-  "bun",
-  [
-    "build",
-    path.join(pkgDir, "src/index.ts"),
-    "--outfile",
-    path.join(dist, "plugin.js"),
-    "--target",
-    "node",
-    "--format",
-    "esm",
-  ],
-  { encoding: "utf8" },
-);
-if (build.status !== 0) {
-  console.error(build.stderr);
-  process.exit(1);
+// dist/plugin.js is the server plugin (`.`); dist/tui.js the TUI plugin (`./tui`).
+for (const [entry, out] of [
+  ["src/index.ts", "plugin.js"],
+  ["src/tui/index.ts", "tui.js"],
+]) {
+  const build = spawnSync(
+    "bun",
+    [
+      "build",
+      path.join(pkgDir, entry),
+      "--outfile",
+      path.join(dist, out),
+      "--target",
+      "node",
+      "--format",
+      "esm",
+    ],
+    { encoding: "utf8" },
+  );
+  if (build.status !== 0) {
+    console.error(build.stderr);
+    process.exit(1);
+  }
 }
 
 // Deterministic assets: only the policy-selected method skills.

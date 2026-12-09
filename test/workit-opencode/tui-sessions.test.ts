@@ -1,0 +1,145 @@
+// The OpenCode TUI plugin (dist/tui.js): `/sessions` lists Workit sessions
+// from `workit sessions list --json`, and loading the plugin runs no CLI.
+import { expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import plugin from "@/packages/workit-opencode/src/tui";
+import { loadSessionOptions, showSessions } from "@/packages/workit-opencode/src/tui/sessions";
+
+const PKG = path.resolve(import.meta.dir, "../../packages/workit-opencode");
+
+const ROW = {
+  host: "opencode",
+  id: "ses_0123456789abcdef",
+  lead: null,
+  subagent: false,
+  startedMs: Date.UTC(2026, 11, 8, 9, 0),
+  updatedMs: Date.UTC(2026, 11, 8, 10, 30),
+  model: "gpt-5",
+  cwd: "/repo/app",
+  branch: "feature/x",
+  tokens: { total: 1200 },
+};
+const listing = (sessions: unknown[]) =>
+  JSON.stringify({ ok: true, code: "ok", data: { sessions, total: sessions.length, sync: [] } });
+
+type Layer = {
+  commands: { id: string; palette?: true; slash?: { name: string }; run: () => unknown }[];
+};
+
+const fakeContext = () => {
+  const layers: Layer[] = [];
+  const slots: { append: string; render: () => unknown }[] = [];
+  return {
+    layers,
+    slots,
+    context: {
+      keymap: { layer: (factory: () => Layer) => void layers.push(factory()) },
+      ui: { slot: (claim: { append: string; render: () => unknown }) => void slots.push(claim) },
+    },
+  };
+};
+
+test("loading the plugin registers /workit-sessions in the palette and spawns no CLI", async () => {
+  const { context, layers, slots } = fakeContext();
+  expect(plugin.id).toBe("workit.tui");
+  await plugin.setup(context as never);
+  // OpenCode keeps a keymap layer only while the component that made it lives.
+  expect(layers).toEqual([]);
+  expect(slots.map((slot) => [slot.append, slot.render()])).toEqual([["app", null]]);
+  const commands = layers.flatMap((layer) => layer.commands);
+  expect(commands.map((command) => [command.id, command.slash?.name, command.palette])).toEqual([
+    ["workit.sessions", "workit-sessions", true],
+  ]);
+});
+
+test("/workit-sessions lists the CLI's sessions, newest first, grouped by host", async () => {
+  const calls: (readonly string[])[] = [];
+  const options = await loadSessionOptions(async (args) => {
+    calls.push(args);
+    return listing([ROW, { ...ROW, host: "claude-code", id: "abc", subagent: true, cwd: null }]);
+  });
+  expect(calls).toEqual([["sessions", "list", "--json", "--limit", "50"]]);
+  expect(options).toEqual([
+    {
+      title: "ses_01234567  /repo/app",
+      value: ROW.id,
+      description: "2026-12-08 10:30 · feature/x · gpt-5",
+      category: "opencode",
+    },
+    {
+      title: "abc  ?",
+      value: "abc",
+      description: "2026-12-08 10:30 · feature/x · gpt-5 · subagent",
+      category: "claude-code",
+    },
+  ]);
+});
+
+test("a CLI refusal surfaces its error instead of an empty list", async () => {
+  const refusal = JSON.stringify({ ok: false, code: "invalid_input", error: "index.db locked" });
+  await expect(loadSessionOptions(async () => refusal)).rejects.toThrow("index.db locked");
+});
+
+test("the dialog selects a session and names its resume command", async () => {
+  const shown: { kind: string; value: unknown }[] = [];
+  const ui = {
+    dialog: {
+      select: async (options: { options: { value: string }[] }) => {
+        shown.push({ kind: "select", value: options.options.map((option) => option.value) });
+        return options.options[0]?.value;
+      },
+      alert: async (options: { title: string; message: string }) =>
+        void shown.push({ kind: "alert", value: options }),
+    },
+  };
+  await showSessions(ui, async () => loadSessionOptions(async () => listing([ROW])));
+  expect(shown).toEqual([
+    { kind: "select", value: [ROW.id] },
+    {
+      kind: "alert",
+      value: {
+        title: ROW.id,
+        message: `Resume it from a terminal:\nworkit sessions resume ${ROW.id}`,
+      },
+    },
+  ]);
+});
+
+test("a failed load or an empty index shows an alert, not an empty picker", async () => {
+  const alerts: string[] = [];
+  const ui = {
+    dialog: {
+      select: async () => {
+        throw new Error("no picker expected");
+      },
+      alert: async (options: { message: string }) => void alerts.push(options.message),
+    },
+  };
+  await showSessions(ui, async () => {
+    throw new Error("workit not found");
+  });
+  await showSessions(ui, async () => []);
+  expect(alerts).toEqual([
+    "workit not found",
+    "No sessions yet: workit sessions list syncs them from each host's store.",
+  ]);
+});
+
+test("the build ships dist/tui.js as the package's ./tui export, free of host imports", () => {
+  const out = mkdtempSync(path.join(os.tmpdir(), "wk-oc-tui-"));
+  try {
+    const build = spawnSync("bun", [path.join(PKG, "scripts/build.ts"), out], { encoding: "utf8" });
+    expect(build.status, build.stderr).toBe(0);
+    const pkg = JSON.parse(readFileSync(path.join(PKG, "package.json"), "utf8"));
+    expect(pkg.exports["./tui"]).toBe("./dist/tui.js");
+    const tui = readFileSync(path.join(out, "dist/tui.js"), "utf8");
+    // OpenCode gives plugins only its own effect and @opencode/plugin modules.
+    expect(tui).not.toMatch(/from\s+["'](?:@opencode|effect|solid-js|@opentui)/);
+    expect(tui).toContain('slash: { name: "workit-sessions" }');
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+});

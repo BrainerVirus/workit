@@ -30,7 +30,8 @@
   "type": "module",
   "main": "./dist/plugin.js",
   "exports": {
-    ".": "./dist/plugin.js"
+    ".": "./dist/plugin.js",
+    "./tui": "./dist/tui.js"
   },
   "publishConfig": {
     "access": "public"
