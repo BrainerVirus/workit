@@ -878,8 +878,8 @@ export function askFirst(
   const unasked = io.env[INLINE_UNASKED_ENV];
   const why = unasked
     ? ` The host ran this call in ${unasked.startsWith("sdk") ? `the ${unasked} entrypoint` : `${unasked} mode`}, where no person sees a prompt, so nothing was approved.`
-    : io.env.CLAUDECODE
-      ? " Claude Code asks the user only on a plain `workit youtrack …` or `workit sessions time … --log` call it sees: run it as its own call (no script, bash -c, pipe or redirect) and the host shows the user the text."
+    : io.env.CLAUDECODE || io.env.OPENCODE_SESSION_ID
+      ? ` ${io.env.CLAUDECODE ? "Claude Code" : "OpenCode"} asks the user only on a plain \`workit youtrack …\` or \`workit sessions time … --log\` call it sees: run it as its own call (no script, bash -c, pipe or redirect) and the host shows the user the text.`
       : "";
   return emit(
     io,

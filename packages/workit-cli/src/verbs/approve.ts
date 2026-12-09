@@ -101,7 +101,7 @@ export async function runApprove(
       : "no interactive terminal";
     return emit(io, ok<Shown>({ recorded: false, requests, reason }), () => [
       ...rendered,
-      `Not recorded by this shell: ${reason}. On Claude Code the host records the user's answer to its prompt on this call; on other hosts the user runs \`${command}\` in a terminal.`,
+      `Not recorded by this shell: ${reason}. On Claude Code and OpenCode the host records the user's answer to its prompt on this call; on other hosts the user runs \`${command}\` in a terminal.`,
     ]);
   }
   for (const text of rendered) io.stdout(`${text}\n`);

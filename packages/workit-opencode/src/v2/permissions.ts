@@ -11,6 +11,7 @@ import { namesTicket, TICKET_DENY } from "@workit-dev/core/src/approvals/store";
 import { userOnlyWorkitCall } from "@workit-dev/core/src/hooks/delivery-verbs";
 import { ytrackGate } from "@workit-dev/core/src/hooks/ytrack-guard";
 import { spoolDenial } from "@workit-dev/core/src/hooks/deny-spool";
+import { pendingApproval, type ApprovalAsks } from "./approvals";
 
 export type PermissionEvaluationEvent = {
   sessionID?: string;
@@ -48,6 +49,7 @@ export const evaluateShellPermission = (
   root: string,
   event: PermissionEvaluationEvent,
   workdirs: ReadonlyMap<string, string> = new Map(),
+  asks: ApprovalAsks = new Map(),
 ): void => {
   if (event.effect === "deny") return;
   // Each deny also leaves its numeric line in the hook-denial spool (docs/specs/events-db.md).
@@ -101,6 +103,16 @@ export const evaluateShellPermission = (
       const plan = heavyGate(cwd, resource, { host: "opencode" });
       if (plan.kind === "split") return deny(plan.reason);
     }
+  }
+  // An ask on the action itself (#864, #1130): the call's full text in
+  // OpenCode's own prompt, whatever the user's rules say; a yes runs this one
+  // call with its ticket (approvals.ts), a no runs nothing.
+  const asked =
+    resources.length === 1 ? pendingApproval(asks, event.sessionID, resources[0]) : null;
+  if (asked) {
+    event.effect = "ask";
+    event.message = asked.text;
+    return;
   }
   // Only the user runs these (#615): an allow from the user's config becomes
   // an ask, so the user decides each one (a deny returned above already).

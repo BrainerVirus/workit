@@ -67,6 +67,7 @@ import { prStatusReport } from "@workit-dev/core/src/forge/report";
 import {
   VERDICT_RESULTS,
   actorFromEnv,
+  appendObserved,
   branchForPr,
   branchScope,
   activeStanding,
@@ -133,6 +134,9 @@ import { readProc } from "@workit-dev/core/src/store/threads/procs";
 import { checkLedgerCopy, type LedgerParity } from "@workit-dev/core/src/store/clone-db/ledger";
 import { connect } from "./forge-common";
 import { agentMarker } from "./grant";
+import { inlineAskSession } from "@workit-dev/core/src/approvals/ask-session";
+import { consumeInlineAsk, INLINE_TICKET_ENV } from "@workit-dev/core/src/approvals/store";
+import { VOID_ASK_HOST, verdictVoidAsk } from "@workit-dev/core/src/approvals/void-ask";
 import { ensureImplicitTask } from "./implicit-task";
 import { emit, fail, ok, type Io } from "../output";
 
@@ -1054,8 +1058,62 @@ function verdictCheckout(io: Io, branch: string): Io | number {
 }
 
 /**
+ * The user's yes from OpenCode's prompt on this very call (#1130): its
+ * ticket, minted only by the OpenCode plugin, bound to this id, reason and
+ * checkout and used once. A refusal when the ticket does not cover the call;
+ * null when it does.
+ */
+function voidTicketRefusal(io: Io, values: Values, id: string, ticket: string): number | null {
+  const ask = verdictVoidAsk(id, values.reason ?? "", io.cwd);
+  const used = ask
+    ? consumeInlineAsk({
+        ticket,
+        kind: ask.kind,
+        argvHash: ask.argvHash,
+        contentHash: ask.contentHash,
+        verb: "ledger void",
+        session: inlineAskSession(io.env),
+      })
+    : { ok: false as const, reason: "Workit cannot read this checkout or the call has no reason" };
+  const why = !used.ok
+    ? used.reason
+    : used.asked.host !== VOID_ASK_HOST
+      ? `only OpenCode's prompt approves a void, not ${used.asked.host}'s`
+      : null;
+  if (why === null && used.ok) {
+    try {
+      appendObserved(io.cwd, {
+        type: "approval.consumed",
+        actor: actorFromEnv(io.env),
+        kind: used.asked.kind,
+        verb: "ledger void",
+        via: "inline",
+        host: used.asked.host,
+        contentHash: used.asked.contentHash,
+        session: io.env.WORKIT_SESSION_ID || null,
+        askSession: used.asked.session,
+      });
+    } catch {
+      // The yes is used either way; the store keeps the consumed record.
+    }
+    return null;
+  }
+  return emit(
+    io,
+    fail(
+      "blocked",
+      `approval_not_bound: nothing was voided; the yes from the host's prompt does not cover this call: ${why}`,
+      {
+        unblock: `run \`${voidCommand(id, io.cwd)}\` again as its own plain call and OpenCode asks the user again`,
+      },
+    ),
+  );
+}
+
+/**
  * `workit ledger void <id> --reason "<why>"`: the user's act, like approving
- * release notes: never an agent shell, never headless (#759).
+ * release notes: never headless (#759). In an agent shell only OpenCode's own
+ * prompt on the call gives the yes (#1130); every other agent shell refuses.
  */
 async function voidVerdict(io: Io, values: Values, args: string[]): Promise<number> {
   if (args.length !== 1)
@@ -1065,15 +1123,22 @@ async function voidVerdict(io: Io, values: Values, args: string[]): Promise<numb
         unblock: VOID_USAGE,
       }),
     );
+  const ticket = io.env[INLINE_TICKET_ENV];
+  const refused = ticket ? voidTicketRefusal(io, values, args[0], ticket) : null;
+  if (refused !== null) return refused;
   const agent = agentMarker(io.env);
-  if (!ledgerDeps.interactive() || agent)
+  if (!ticket && (!ledgerDeps.interactive() || agent))
     return emit(
       io,
       fail(
         "blocked",
         `void_refused: voiding a verdict needs the user at an interactive terminal${agent ? ` (this shell belongs to an agent: ${agent} is set)` : ""}; a verdict is never voided headless`,
         {
-          unblock: `ask the user to run, in a terminal outside the agent host (not Claude Code's \`!\` prefix or an agent shell): ${voidCommand(args[0], io.cwd)}`,
+          // OpenCode asks the user on the plain call itself (#1130): no terminal step there.
+          unblock:
+            agent === "OPENCODE" && io.env.OPENCODE_SESSION_ID
+              ? `retry it as its own plain call (no cd, chain, pipe or env prefix around it) with the real reason, so OpenCode asks the user on it: ${voidCommand(args[0], io.cwd)}`
+              : `ask the user to run, in a terminal outside the agent host (not Claude Code's \`!\` prefix or an agent shell): ${voidCommand(args[0], io.cwd)}`,
         },
       ),
     );
