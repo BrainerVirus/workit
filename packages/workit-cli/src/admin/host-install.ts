@@ -169,7 +169,7 @@ export function findHostExecutable(
  * not repaired`; null when it is missing or readable. `shape` names a key
  * with the wrong shape. Nothing plans a rewrite of a file it cannot read.
  */
-export const hostFileProblem = (
+const hostFileProblem = (
   file: string,
   shape: (value: Record<string, unknown>) => string | null = () => null,
 ): string | null => {

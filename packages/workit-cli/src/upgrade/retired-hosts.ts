@@ -14,7 +14,7 @@ import {
 import { type HostOutcome } from "./shared";
 
 /** The hosts Workit no longer supports, with what their row says once cleaned. */
-export const RETIRED_HOSTS = {
+const RETIRED_HOSTS = {
   cursor:
     "Cursor support ended in Workit 3; its plugin, hooks, MCP entry and permission block were removed",
   pi: "Pi support ended in Workit 3; its package entry, extension and settings were removed",

@@ -370,23 +370,6 @@ export function errorText(error: unknown): string {
   return error instanceof Error ? error.message : "installed source could not be read";
 }
 
-// Pi lists the configured source followed by its resolved package directory.
-// Confirm the package identity and version rather than accepting a source name alone.
-/** The package root `pi list` prints under an entry, when it names one. */
-export const piListedRoot = (listing: string, selector: string): string | undefined => {
-  const lines = listing.split(/\r?\n/).map((line) => line.trim());
-  const index = lines.indexOf(selector);
-  if (index < 0 || !lines[index + 1] || !path.isAbsolute(lines[index + 1])) return undefined;
-  return lines[index + 1];
-};
-
-export const piInstalledVersion = (listing: string, selector: string): string | undefined => {
-  const root = piListedRoot(listing, selector);
-  if (!root) return undefined;
-  const found = objectOrNull(path.join(root, "package.json"));
-  return found?.name === "@workit-dev/pi" ? found.version : undefined;
-};
-
 export const versionAtLeast = (installed: string, latest: string): boolean => {
   if (!/^\d+\.\d+\.\d+$/.test(installed)) return false;
   const current = installed.split(".").map(Number);

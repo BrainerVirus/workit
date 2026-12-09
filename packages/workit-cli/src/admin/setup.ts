@@ -553,7 +553,7 @@ function platformMutations(
 
 type Platform = "opencode";
 
-export type SetupResultStatus = "Installed" | "Configured" | "Skipped" | "Failed";
+type SetupResultStatus = "Installed" | "Configured" | "Skipped" | "Failed";
 
 type SetupResultEntry = {
   platform: HostId | "core";
