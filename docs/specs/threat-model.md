@@ -20,6 +20,10 @@ hardening alone took 33 issues and 32 PRs. So:
   `hook-entry.ts` is the first to go once step 1's A/B closes.
 - A bypass shown by Workit's own reviewers is recorded and closed, not fixed.
   A fix needs a failure observed in real work.
+- That bar is for follow-ups and findings that agents, reviewers and verifiers
+  raise. A feature or decision the user asks for or agrees to is intake by
+  itself: shape it small, and say so where the evidence for it is weak, but
+  never close it for lack of a real-work failure.
 
 ## Where the gate is
 
