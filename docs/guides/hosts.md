@@ -560,3 +560,20 @@ Every host can read `git`, `pr`, `youtrack`, `github_issue`, `gitlab_issue`,
 `workit_context`, Pi and the CLI via `context.read`, Cursor and Codex as MCP
 resources `workit://context/{kind}`. Tracker reads use your authenticated
 `gh`/`glab`.
+
+## Sessions
+
+`workit sessions list|show|search|resume|continue-in|ask` work from every
+host's shell. Codex and Cursor also get two read-only MCP tools that return
+the same rows as the CLI's `--json`: `sessions_list` (`limit`, `host`, `repo`,
+`since`) and `sessions_show` (`id`, a full id or unique prefix). Resume,
+continue-in and ask start a host process, so they stay CLI verbs. Pi has no
+MCP client; use the CLI there.
+
+`workit sessions ask <id> "<question>"` runs a host headless from the
+session's cwd (`claude -p`, `codex exec`, `opencode run`, `agent -p` or
+`pi -p`; the session's own host unless `--host` names another) with a prompt
+made of the question and the resume brief: source host, id, transcript path
+and the cwd's git and ledger state. The host reads the transcript itself and
+answers with its own configured model; the question and the brief go to that
+host and nowhere else. `--print` prints the command instead of running it.
