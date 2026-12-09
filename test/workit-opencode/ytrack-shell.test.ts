@@ -64,13 +64,14 @@ test("G OpenCode and the default ask, W a raw ytrack write plain, wrapped or res
     }
 });
 
-test("G OpenCode, W a raw ytrack write no workit youtrack call carries, T OpenCode's own prompt asks on it, never a terminal hand-off (#1149)", () => {
+test("G OpenCode, W a plain raw ytrack write no workit youtrack call carries, T OpenCode's own prompt asks on it, never a terminal hand-off (#1149)", () => {
   for (const command of [
     "ytrack api /issues/X-1 --method=DELETE",
-    // Not a plain command (a host override, a command before the call).
-    "cd /tmp && ytrack issue comment X-1 --body hi",
-    "echo hi | ytrack issue comment X-1 --body hi",
-    "YTRACK_HOST=acme ytrack issue comment X-1 --body hi",
+    "ytrack issue comment delete X-1 4-17 --yes",
+    "ytrack issue create --project X --summary t --field Priority=Critical",
+    "ytrack issue edit X-1 -f Priority=Critical",
+    "ytrack --host acme issue comment edit X-1 4-17 --body hi",
+    "ytrack work-item delete X-1 115-3 -y",
   ])
     for (const effect of ["allow", "ask"]) {
       const event = permission(command, effect);
@@ -78,43 +79,69 @@ test("G OpenCode, W a raw ytrack write no workit youtrack call carries, T OpenCo
       expect(event.message, command).toContain("the user decides this call");
       expect(event.message, command).not.toContain("terminal");
       expect(event.message, command).not.toContain("`workit youtrack");
-      // The whole command, not only its ytrack part: the yes covers all of it.
+      // The whole command: the yes covers all of it.
       expect(event.message, command).toContain(`It runs as:\n    ${command}`);
     }
 });
 
-test("G OpenCode, W a ytrack write whose posted text the prompt cannot show, T it is refused naming the plain call, never asked", () => {
+test("G OpenCode, W a ytrack write the prompt cannot read in full, T it is refused naming the plain call, never asked", () => {
   writeFileSync(path.join(root, "shown.md"), "shown text\n");
-  const update = "ytrack issue comment update APP-1 4-17 --body-file";
+  const edit = "ytrack issue comment edit APP-1 4-17";
+  const update = `${edit} --body-file`;
   for (const [command, why] of [
-    // An earlier part writes the file the prompt would show as missing.
+    // Not one plain ytrack call: an earlier part could write what it posts.
     [
       `echo EVIL-TEXT > /tmp/wk-ytrack-none.md && ${update} /tmp/wk-ytrack-none.md`,
       "chain, pipe or redirect",
     ],
+    ["cd /tmp && ytrack issue comment X-1 --body hi", "chain, pipe or redirect"],
+    ["echo hi | ytrack issue comment X-1 --body hi", "chain, pipe or redirect"],
     [`${update} shown.md; echo done`, "chain, pipe or redirect"],
     [`echo EVIL | ${update} -`, "chain, pipe or redirect"],
     [`${update} - < shown.md`, "chain, pipe or redirect"],
-    [`${update} -`, "- is not a file the prompt can read"],
-    [`${update} <(echo EVIL)`, "a substitution produces part of it"],
-    [
-      'ytrack issue comment update APP-1 4-17 --body "$(cat shown.md)"',
-      "a substitution produces part of it",
-    ],
-    [`${update} $F`, "$F is not a file the prompt can read"],
-    [`${update} missing.md`, "missing.md does not exist yet"],
-    // Every flag that reads a file: api --input, -F <any key>=@file, and -F as
-    // the short form of --body-file / --description-file.
     [
       "echo EVIL-TEXT > /tmp/wk-ytrack-none.json && ytrack api commands -X POST --input /tmp/wk-ytrack-none.json",
       "chain, pipe or redirect",
     ],
+    // A wrapper or env prefix: ytrack is not the first word.
+    ["YTRACK_HOST=acme ytrack issue comment X-1 --body hi", "ytrack is not the first word"],
+    [`YTRACK_EDITOR=x ${edit} --body hi`, "ytrack is not the first word"],
+    [`bash -c '${update} shown.md'`, "ytrack is not the first word"],
+    [`timeout 30 ${update} shown.md`, "ytrack is not the first word"],
+    // What the shell computes is not what the prompt shows.
+    [`${update} <(echo EVIL)`, "substitution"],
+    [`${edit} --body "$(cat shown.md)"`, "substitution"],
+    [`${edit} --body 'see $(workit dir notes)'`, "does not run"],
+    [`${update} $F`, "the shell expands `$F`"],
+    [`${edit} --body "$TEXT"`, "the shell expands"],
+    [`${edit} $FLAGS`, "the shell expands `$FLAGS`"],
+    [`${update} ~/shown.md`, "is not a file the prompt can read"],
+    // Options the table does not read: glued, clustered, editor, unknown, misplaced.
+    ["ytrack api issues/APP-1 -X POST -F=text=@shown.md", "`-F=text=@shown.md` is not an option"],
+    [
+      "ytrack issue create --project APP --summary s -Fmissing.md",
+      "`-Fmissing.md` is not an option",
+    ],
+    [`${edit} -eF shown.md`, "`-eF` is not an option"],
+    [`${edit} --editor`, "`--editor` is not an option"],
+    [`${edit} --frobnicate x`, "`--frobnicate` is not an option"],
+    ["ytrack -y api issue create -p APP -s t -F shown.md", "`-y` comes before the subcommand"],
+    [`ytrack issue --yes comment edit APP-1 4-17 --body hi`, "`--yes` comes before the subcommand"],
+    // An argument spelled `api` does not make it `ytrack api`.
+    ["ytrack issue create -p APP -s api -F missing.md", "missing.md does not exist yet"],
+    ["ytrack --host api issue create -p APP -s t -F missing.md", "missing.md does not exist yet"],
+    // Every flag that reads a file, read where it is: stdin, missing.
+    [`${update} -`, "- is not a file the prompt can read"],
+    [`${update} missing.md`, "missing.md does not exist yet"],
     ["ytrack api commands -X POST --input -", "- is not a file the prompt can read"],
     ["ytrack api commands -X POST --input=missing.json", "missing.json does not exist yet"],
     ["ytrack api issues/APP-1 -X POST -F description=@missing.md", "missing.md does not exist yet"],
     ["ytrack api issues/APP-1 -X POST --field=summary=@-", "- is not a file the prompt can read"],
-    ["ytrack issue comment update APP-1 4-17 -F missing.md", "missing.md does not exist yet"],
-    ["ytrack issue create --project APP --summary s -Fmissing.md", "missing.md does not exist yet"],
+    [`${edit} -F missing.md`, "missing.md does not exist yet"],
+    [
+      "ytrack issue comment add APP-1 -F shown.md --attach=missing.png",
+      "missing.png does not exist yet",
+    ],
   ])
     for (const effect of ["allow", "ask"]) {
       const event = permission(command, effect);
@@ -125,14 +152,25 @@ test("G OpenCode, W a ytrack write whose posted text the prompt cannot show, T i
     }
   for (const command of [
     `${update} shown.md`,
+    `${update}=shown.md`,
     "ytrack api commands -X POST --input shown.md",
     "ytrack api issues/APP-1 -X POST -F description=@shown.md",
-    "ytrack issue comment update APP-1 4-17 -F shown.md",
+    `${edit} -F shown.md`,
+    "ytrack issue create -p APP -s api -F shown.md",
   ]) {
     const event = permission(command);
     expect(event.effect, command).toBe("ask");
     expect(event.message, command).toContain("shown.md holds:");
     expect(event.message, command).toContain("shown text");
+  }
+  // Attachments by name and size.
+  for (const command of [
+    "ytrack issue comment add APP-1 -F shown.md --attach shown.md",
+    "ytrack issue attach https://yt.example/issue/APP-1 shown.md",
+  ]) {
+    const event = permission(command);
+    expect(event.effect, command).toBe("ask");
+    expect(event.message, command).toContain("attaches shown.md (11 bytes)");
   }
   // A typed api field that is no file stays an ask on the command alone.
   const typed = permission("ytrack api issues/APP-1 -X POST -F 'project[id]=0-0' -f summary=x");

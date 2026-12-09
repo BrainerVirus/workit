@@ -186,7 +186,7 @@ so you answer one ask for the whole update. For a write no verb covers:
 | Host | What happens |
 | --- | --- |
 | Claude Code | The permission prompt on the call: you decide it there. |
-| OpenCode (TUI and desktop app) | OpenCode's own permission prompt on the call: it shows the whole command with each `$(workit dir <kind>)` resolved to its directory, and the text of each file it posts (`--body-file`, `--description-file` or their `-F` short form, and `ytrack api`'s `--input` and `-F <key>=@<file>`). Allow runs that one call; Reject runs nothing. A write whose text the prompt cannot show (any other substitution, stdin, a missing file, or a posted file in a chain, pipe or redirect) is refused: the agent writes the file first, then runs the ytrack call alone. |
+| OpenCode (TUI and desktop app) | OpenCode's own permission prompt on the call: it shows the whole command with each `$(workit dir <kind>)` resolved to its directory, the text of each file it posts (`--body-file`, `--description-file` or `-F <file>`, and `ytrack api`'s `--input` and `-F <key>=@<file>`), and each attachment by name and size. Allow runs that one call; Reject runs nothing. The prompt asks only on a call it can read in full: one plain `ytrack …` command with each option written as its own word (`-F notes.md`, `-X POST`). A chain, pipe, redirect, wrapper, variable, other substitution, `--editor`, stdin or a missing file is refused, and the agent reruns the call alone. |
 | Codex | The call is refused; the agent asks you, and you run the command in a terminal if you agree. |
 
 Reads (`ytrack issue view`, `ytrack issue comment list`, `ytrack work-item
