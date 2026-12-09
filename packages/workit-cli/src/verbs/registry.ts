@@ -715,7 +715,7 @@ export const VERBS: readonly VerbEntry[] = [
     summary: "Read-only web view of `workit stats` on 127.0.0.1 behind a token URL",
     examples: ["workit dashboard", "workit dashboard --port 4173"],
     notes: [
-      "Without --port it takes a free port. Every request needs the token (in the URL or as `Authorization: Bearer <token>`), a 127.0.0.1 or localhost Host on that port and no other Origin; anything else is 403. GET /api/stats[?since=YYYY-MM-DD&until=YYYY-MM-DD] returns the `workit stats --json` envelope for that window.",
+      "Without --port it takes a free port. Every request needs the token (in the URL or as a bearer header), a 127.0.0.1 or localhost Host on that port and no other Origin; anything else is 403. GET /api/stats[?since=YYYY-MM-DD&until=YYYY-MM-DD] returns the `workit stats --json` envelope for that window.",
     ],
     load: () => import("./dashboard"),
   },
