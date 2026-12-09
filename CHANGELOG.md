@@ -23,7 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- `workit gc` (and `workit gc --apply`, the same default) also removes the per-user state markers hooks read once they pass their retention: `live-sessions/`, `worktree-bind/`, `stale-plugin/` and an `agent-stamps/` session after 7 days, `drafts-shown/` after 30, and a lead's `issued/` ids with their `issued-tokens/` only when all are 30 days old and no live-session marker of that lead was written in that window, so a resumed verifier keeps its token; `--dry-run` counts them. Each session's last failure for `workit feedback` now lives in `workit.db` (`last_failures`); the CLI imports an older Workit's `last-failure/` files once and deletes them (#1057).
+- `workit gc` (and `workit gc --apply`, the same default) also removes the per-user state markers hooks read once they pass their retention: `stale-plugin/` and an `agent-stamps/` session after 7 days, `live-sessions/` and `drafts-shown/` after 30, a `worktree-bind/` binding once its worktree is gone, and a lead's `issued/` ids with their `issued-tokens/` only when all are 30 days old and no live-session marker of that lead is left, so a resumed verifier keeps its token; `--dry-run` counts them. Each session's last failure for `workit feedback` now lives in `workit.db` (`last_failures`); the CLI imports an older Workit's `last-failure/` files once and deletes them (#1057).
 
 ## [2.44.0] - 2026-12-08
 

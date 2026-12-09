@@ -99,3 +99,38 @@ test("Given a failure older than a day, When another is recorded, Then the stale
   expect(rows(state)).toHaveLength(1);
   expect(readdirSync(state)).not.toContain("last-failure");
 });
+
+test("Given a row and an older Workit's file for the same session, When the file is imported, Then the newer record wins either way", async () => {
+  const state = stateDir();
+  const dir = path.join(state, "last-failure");
+  const env = { WORKIT_STATE_DIR: state, WORKIT_SESSION_ID: "lead-4" };
+  await recordingFailure(
+    io(env),
+    ["new"],
+    async () => 5,
+    () => NOW,
+  );
+  const older = { at: NOW - 1000, verb: "workit old", exit: 3, text: "old" };
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, "lead-4.json"), JSON.stringify(older));
+  expect(readLastFailure(env, () => NOW)?.verb).toBe("workit new");
+  const newer = { ...older, at: NOW + 1000, verb: "workit newer" };
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, "lead-4.json"), JSON.stringify(newer));
+  expect(readLastFailure(env, () => NOW)?.verb).toBe("workit newer");
+});
+
+test("Given workit.db cannot be opened, When the CLI reads, Then the older Workit's files stay for a later import", () => {
+  const state = stateDir();
+  const dir = path.join(state, "last-failure");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    path.join(dir, "lead-5.json"),
+    JSON.stringify({ at: NOW, verb: "v", exit: 1, text: "t" }),
+  );
+  mkdirSync(path.join(state, EVENTS_DB));
+  expect(
+    readLastFailure({ WORKIT_STATE_DIR: state, WORKIT_SESSION_ID: "lead-5" }, () => NOW),
+  ).toBeNull();
+  expect(existsSync(path.join(dir, "lead-5.json"))).toBe(true);
+});

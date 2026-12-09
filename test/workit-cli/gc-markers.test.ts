@@ -40,7 +40,7 @@ const world = () => {
   const files = {
     oldLive: marker(
       path.join(state, "live-sessions", "old.json"),
-      30 * DAY,
+      40 * DAY,
       JSON.stringify({ session: "dead", leads: ["dead"] }),
     ),
     freshLive: marker(
@@ -48,7 +48,11 @@ const world = () => {
       60_000,
       JSON.stringify({ session: lead, leads: [lead] }),
     ),
-    oldBind: marker(path.join(state, "worktree-bind", "old.json"), 30 * DAY),
+    oldBind: marker(
+      path.join(state, "worktree-bind", "old.json"),
+      60_000,
+      JSON.stringify({ worktree: path.join(root, "removed-worktree") }),
+    ),
     token: marker(
       path.join(state, "issued-tokens", hash(lead), hash(`${lead}:verifier`)),
       90 * DAY,

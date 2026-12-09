@@ -3,10 +3,14 @@
 // retention by mtime (a heartbeat or a rewrite refreshes it). The CLI-only
 // markers live in workit.db instead (docs/agents/file-locations.md#state-markers).
 //
+// A worktree binding is written once and never refreshed, so it goes when its
+// worktree is gone, never by age while the worktree exists; one that cannot
+// be read goes after 30 days.
+//
 // Issued ids and their token hashes (host-session.ts) go a lead at a time,
 // both trees together, and only once every id of that lead is past
-// ISSUED_RETENTION_MS and no live-session marker of the lead was written in
-// that window: a resumed verifier keeps its token (#312).
+// ISSUED_RETENTION_MS and no live-session marker of the lead is left. Live
+// sessions are kept as long, so a resumed verifier keeps its token (#312).
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -16,8 +20,8 @@ const DAY_MS = 86_400_000;
 
 /** Per marker dir: how long an entry (a file, or an agent-stamps session dir) lives past its last write. */
 export const MARKER_RETENTION_MS = {
-  "live-sessions": 7 * DAY_MS,
-  "worktree-bind": 7 * DAY_MS,
+  "live-sessions": 30 * DAY_MS,
+  "worktree-bind": 30 * DAY_MS,
   "stale-plugin": 7 * DAY_MS,
   "agent-stamps": 7 * DAY_MS,
   "drafts-shown": 30 * DAY_MS,
@@ -64,14 +68,12 @@ const newest = (dir: string): number | null =>
     return at === null || (latest !== null && latest >= at) ? latest : at;
   }, mtime(dir));
 
-/** Lead hashes with a live-session marker written within ISSUED_RETENTION_MS. */
-const recentLeads = (state: string, now: number): Set<string> => {
+/** Lead hashes with a live-session marker. */
+const markedLeads = (state: string): Set<string> => {
   const dir = path.join(state, "live-sessions");
   const leads = new Set<string>();
   for (const name of entries(dir)) {
     const file = path.join(dir, name);
-    const at = mtime(file);
-    if (at === null || now - at > ISSUED_RETENTION_MS) continue;
     try {
       const value = JSON.parse(fs.readFileSync(file, "utf8")) as {
         session?: unknown;
@@ -89,6 +91,16 @@ const recentLeads = (state: string, now: number): Set<string> => {
     }
   }
   return leads;
+};
+
+/** The worktree a binding file names, or null when it cannot be read. */
+const boundWorktree = (file: string): string | null => {
+  try {
+    const value = JSON.parse(fs.readFileSync(file, "utf8")) as { worktree?: unknown };
+    return typeof value.worktree === "string" && value.worktree ? value.worktree : null;
+  } catch {
+    return null;
+  }
 };
 
 /**
@@ -121,7 +133,7 @@ export function pruneMarkers(
   };
 
   // Read before live-sessions is pruned below.
-  const live = recentLeads(state, now);
+  const live = markedLeads(state);
   const issued = path.join(state, "issued");
   const tokens = path.join(state, "issued-tokens");
   for (const lead of new Set([...entries(issued), ...entries(tokens)])) {
@@ -138,8 +150,10 @@ export function pruneMarkers(
     const root = path.join(state, dir);
     for (const name of entries(root)) {
       const target = path.join(root, name);
+      const bound = dir === "worktree-bind" ? boundWorktree(target) : null;
       const at = mtime(target);
-      count(dir, at !== null && now - at > retention ? target : null);
+      const expired = bound !== null ? !fs.existsSync(bound) : at !== null && now - at > retention;
+      count(dir, expired ? target : null);
     }
   }
   return report;

@@ -40,7 +40,8 @@ Small per-user files under `<state>` that remember one fact per session,
 checkout or lead. Hooks never load SQLite (the threads store's
 [hook rule](../specs/threads.md#hooks)), so a marker a hook reads or writes
 stays a file and `workit gc` prunes it by age (mtime; a heartbeat or rewrite
-refreshes it; `--dry-run` only counts,
+refreshes it) or, for a worktree binding, once its worktree is gone
+(`--dry-run` only counts,
 [`core/markers.ts`](../../packages/workit-core/src/core/markers.ts)). A
 marker only the CLI reads moves into `workit.db`, and its old files are
 imported once on the CLI's first open and deleted
@@ -48,9 +49,9 @@ imported once on the CLI's first open and deleted
 
 | Marker | Read by | Where | Retention |
 | --- | --- | --- | --- |
-| `live-sessions/` | hooks (write gate) | file | `workit gc`: 7 days (TTL 15 min) |
-| `worktree-bind/` | hooks (`hooks/worktree-confine.ts`) | file | `workit gc`: 7 days |
-| `issued/`, `issued-tokens/` | hooks and CLI (`host-session.ts`) | file | `workit gc`: a lead's ids and tokens together, once all are 30 days old and no live-session marker of that lead was written in 30 days (#312); 64 per lead at issue |
+| `live-sessions/` | hooks (write gate) | file | `workit gc`: 30 days (TTL 15 min), as long as issued ids, whose guard reads it |
+| `worktree-bind/` | hooks (`hooks/worktree-confine.ts`) | file | `workit gc`: once the bound worktree is gone (written once, never refreshed, so never by age while it exists); an unreadable one after 30 days |
+| `issued/`, `issued-tokens/` | hooks and CLI (`host-session.ts`) | file | `workit gc`: a lead's ids and tokens together, once all are 30 days old and no live-session marker of that lead is left (#312); 64 per lead at issue |
 | `agent-stamps/` | written by hooks, read by the CLI | file | 2 minutes at the next stamp; `workit gc`: a session's dir after 7 days |
 | `stale-plugin/` | Claude Code hooks | file | `workit gc`: 7 days |
 | `hook-runs/`, `cursor-hook-last-run` | written by hooks, read by `workit doctor` | file | none needed: one per host and event |

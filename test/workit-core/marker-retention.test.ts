@@ -40,6 +40,14 @@ const age = (target: string, ageMs: number) => {
   utimesSync(target, at, at);
 };
 
+/** A worktree-bind file naming `worktree`, dated `ageMs` back. */
+const binding = (state: string, name: string, worktree: string, ageMs: number) =>
+  marker(
+    path.join(state, "worktree-bind", `${name}.json`),
+    ageMs,
+    JSON.stringify({ worktree, session: "s", agentId: "a", at: "x" }),
+  );
+
 const liveMarker = (state: string, name: string, lead: string, ageMs: number) =>
   marker(
     path.join(state, "live-sessions", `${name}.json`),
@@ -60,10 +68,10 @@ const issued = (state: string, lead: string, id: string, ageMs: number) => {
 
 test("Given hook-read markers older than their retention and fresh ones, When gc prunes, Then the old are removed and the fresh kept", () => {
   const state = stateDir();
-  const week = MARKER_RETENTION_MS["live-sessions"];
+  const week = MARKER_RETENTION_MS["stale-plugin"];
   const old = [
-    liveMarker(state, "old", "dead-lead", week + DAY),
-    marker(path.join(state, "worktree-bind", "old.json"), week + DAY),
+    liveMarker(state, "old", "dead-lead", MARKER_RETENTION_MS["live-sessions"] + DAY),
+    binding(state, "gone", path.join(state, "removed-worktree"), DAY),
     marker(path.join(state, "stale-plugin", "old"), week + DAY),
     marker(path.join(state, "drafts-shown", "old.json"), MARKER_RETENTION_MS["drafts-shown"] + DAY),
   ];
@@ -72,7 +80,7 @@ test("Given hook-read markers older than their retention and fresh ones, When gc
   age(stamps, week + DAY);
   const fresh = [
     liveMarker(state, "fresh", "live-lead", 60_000),
-    marker(path.join(state, "worktree-bind", "fresh.json"), DAY),
+    liveMarker(state, "idle", "idle-lead", week + DAY),
     marker(path.join(state, "stale-plugin", "fresh"), DAY),
     marker(path.join(state, "drafts-shown", "fresh.json"), week + DAY),
     marker(path.join(state, "agent-stamps", "fresh-session", "argv.agent.nonce"), 60_000),
@@ -83,13 +91,13 @@ test("Given hook-read markers older than their retention and fresh ones, When gc
   for (const file of [...old, stamps]) expect(existsSync(file)).toBe(false);
   for (const file of fresh) expect(existsSync(file)).toBe(true);
   expect(report.removed).toBe(5);
-  expect(report.dirs["live-sessions"]).toEqual({ removed: 1, kept: 1 });
+  expect(report.dirs["live-sessions"]).toEqual({ removed: 1, kept: 2 });
   expect(report.dirs["agent-stamps"]).toEqual({ removed: 1, kept: 1 });
 });
 
 test("Given old markers, When gc runs as a dry run, Then it counts them and removes nothing", () => {
   const state = stateDir();
-  const file = marker(path.join(state, "worktree-bind", "old.json"), 30 * DAY);
+  const file = marker(path.join(state, "stale-plugin", "old"), 30 * DAY);
   const report = pruneMarkers(state, { now: NOW, dryRun: true });
   expect(report.removed).toBe(1);
   expect(report.dryRun).toBe(true);
@@ -123,4 +131,36 @@ test("Given a lead with one fresh issued id, When gc prunes, Then every id of th
 
 test("Given no state dir, When gc prunes, Then nothing is removed and nothing throws", () => {
   expect(pruneMarkers(path.join(stateDir(), "missing"), { now: NOW }).removed).toBe(0);
+});
+
+test("Given worktree bindings, When gc prunes, Then one to an existing worktree is kept however old, one to a removed worktree goes, and an unreadable one goes only after 30 days", () => {
+  const state = stateDir();
+  const worktree = path.join(state, "worktree");
+  mkdirSync(worktree);
+  const kept = [
+    binding(state, "long-bound", worktree, 90 * DAY),
+    marker(path.join(state, "worktree-bind", "garbled-new.json"), 20 * DAY),
+  ];
+  const gone = [
+    binding(state, "removed", path.join(state, "removed"), 60_000),
+    marker(path.join(state, "worktree-bind", "garbled-old.json"), 31 * DAY),
+  ];
+
+  const report = pruneMarkers(state, { now: NOW });
+
+  for (const file of kept) expect(existsSync(file)).toBe(true);
+  for (const file of gone) expect(existsSync(file)).toBe(false);
+  expect(report.dirs["worktree-bind"]).toEqual({ removed: 2, kept: 2 });
+});
+
+test("Given a lead idle past a week whose issued ids are all past the retention, When gc prunes, Then its live-session marker and its ids and tokens are kept", () => {
+  const state = stateDir();
+  const live = liveMarker(state, "checkout", "idle-lead", 10 * DAY);
+  const kept = issued(state, "idle-lead", "verifier", ISSUED_RETENTION_MS + DAY);
+
+  pruneMarkers(state, { now: NOW });
+  // A second pass sees the same: the marker the guard reads was not pruned under it.
+  pruneMarkers(state, { now: NOW });
+
+  for (const file of [live, ...kept]) expect(existsSync(file)).toBe(true);
 });
