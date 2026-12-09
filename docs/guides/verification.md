@@ -718,6 +718,14 @@ before it was edited or removed; `duplicate_id`: a copy of an earlier row) as
 `unverified_rows`, and `ledger check` warns about any on the branch. Rows
 written before the chain existed read as legacy.
 
+**The store.db copy.** `ledger check` and `ledger verify-integrity` also copy
+the rows appended since their last run into the clone's `store.db` and
+compare the copy with `ledger.jsonl` (row count, order and each row's hash).
+`ledger.jsonl` stays the file every command and hook reads and writes; a copy
+that differs is a warning naming the first differing row, and the next run
+rebuilds it. `--json` reports it under `store` (`parity`: `match`,
+`mismatch` or `unavailable`; `reads`: `jsonl`).
+
 Appends are never refused, but every verdict gate (`pr merge`, `stack land`,
 `pr status`, `ledger verdict`, the stop hook, fanout checks) reads the chain.
 

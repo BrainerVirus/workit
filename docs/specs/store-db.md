@@ -1,6 +1,6 @@
 # Store: the per-clone store.db
 
-Status: roadmap step 10 (#1057, tracker #1046): blobs (v1), tasks (v2, additive: compat_version stays 1).
+Status: roadmap step 10 (#1057, tracker #1046): blobs (v1), tasks (v2, additive: compat_version stays 1), the ledger copy (v3, additive: compat_version stays 1).
 
 The per-clone store (`<git-common-dir>/workit`) keeps evidence beside the
 repository, shared by every worktree of the clone. Today it is many small
@@ -52,6 +52,18 @@ All tables are `STRICT`; no TEXT column outside `meta`
 - `task_event (task BLOB, seq INTEGER, body BLOB, PRIMARY KEY (task, seq))`,
   `WITHOUT ROWID`: each event once, zstd JSON of its `events.jsonl` line.
 
+## Schema (v3): the ledger copy
+
+Additive (a new table only): `compat_version` stays 1, so a build that knows
+v1 or v2 keeps opening the file.
+
+- `ledger (seq INTEGER PRIMARY KEY, id BLOB, hash BLOB, body BLOB)`: each row
+  readLedger reads, by its `seq` (1-based, valid rows only, in file order),
+  the row id's UTF-8 bytes, the raw sha256 of its trimmed line (the next
+  chained row's `prevHash`), and that line zstd-compressed.
+- `meta` key `ledger_offset`: the byte in `ledger.jsonl` where the next
+  import starts, always just after a newline.
+
 ## Tasks
 
 Code: `store/clone-db/tasks.ts`, wired in `core/task-store.ts`.
@@ -81,6 +93,36 @@ Code: `store/clone-db/tasks.ts`, wired in `core/task-store.ts`.
   operation; that process reads files only.
 - TaskStore opens store.db for a call and closes it as the call ends; no
   connection outlives a call.
+
+## Ledger
+
+Code: `store/clone-db/ledger.ts`, called from `workit ledger check` and
+`workit ledger verify-integrity` (`packages/workit-cli/src/verbs/ledger.ts`).
+
+- `ledger/ledger.jsonl` stays the only write target and the read source of
+  every command and hook: hooks append lock-free `O_APPEND` rows
+  (`appendHookObserved`) and read it (`readLedger`), and no hook loads
+  SQLite. The copy is never read for a decision in step 10.
+- Import: from `ledger_offset` to the last newline in the file, in steps of
+  at most 4 MiB (widened for a longer line), each one transaction holding its
+  rows and the new offset, so a second run, or a second process, stores each
+  row once. A line keeps readLedger's rule: JSON object with non-empty `id`,
+  `type` and `at`; blank lines, fences and junk are not rows. An unterminated
+  tail (a torn row, or an append in flight) waits until its newline lands.
+- Rewrites: a file shorter than the offset, or whose byte before the offset is
+  no newline, was rewritten; the copy is dropped and imported from the start.
+- Parity: after the import, the copy is compared with readLedger's rows: the
+  count, each seq's id, and per row its line's sha256 (the copy against
+  itself) plus `at`, `type` and `rowHash` (against readLedger). Rows past
+  readLedger's read were appended since and are not a mismatch. On a mismatch
+  the command warns, naming the first row and why (`missing`, `id`,
+  `content`), reads stay on the JSONL, and the copy is dropped so the next
+  import rebuilds it. A `store.db` that cannot open is `unavailable` and only
+  noted. `--json` carries it as `store: { parity, jsonl_rows, stored_rows,
+  mismatch?, reads: "jsonl" }`.
+- Cost on the 32 MB / 32,596-row ledger (Bun, this machine): first import
+  0.6 s, parity 0.3 s on top of readLedger's own 0.3 s; the copy is 25 MB
+  (per-row zstd, no shared dictionary).
 
 ## Check logs: writes and reads
 

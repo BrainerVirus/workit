@@ -24,6 +24,8 @@
 //   workit ledger finding …                         # runs workit finding record|list|resolve
 //   workit ledger check    [--pr n|--branch b]
 //   workit ledger verify-integrity                    # rows outside the CLI's hash chain
+//                          # both also import ledger.jsonl into store.db and
+//                          # warn when that copy differs (reads stay on the JSONL)
 //   workit ledger void <verdict id|#n> --reason "<why>"
 //                          # the user, at a terminal, voids a verdict that is
 //                          # wrong on its face (wrong repo or branch, #759); the
@@ -128,6 +130,7 @@ import {
 import { keepDecisions } from "@workit-dev/core/src/core/cleanup";
 import { keepProc, openProcs, unkeepProc } from "@workit-dev/core/src/core/procs";
 import { readProc } from "@workit-dev/core/src/store/threads/procs";
+import { checkLedgerCopy, type LedgerParity } from "@workit-dev/core/src/store/clone-db/ledger";
 import { connect } from "./forge-common";
 import { agentMarker } from "./grant";
 import { ensureImplicitTask } from "./implicit-task";
@@ -432,13 +435,27 @@ const shadowedWhy = (cwd: string, row: VerdictRow): string | null => {
   return `${row.branch} still reads verdict ${effective.id} (${String(effective.result)} by ${effective.actor.session ?? "no session"})${row.self ? ": a self verdict never displaces an independent one" : ""}`;
 };
 
+/** The warning a store.db ledger copy that differs from ledger.jsonl earns, or null. */
+const copyWarning = (store: LedgerParity): string | null =>
+  store.parity === "mismatch" && store.mismatch
+    ? `store.db's ledger copy differs from ledger.jsonl at row #${store.mismatch.seq} (${store.mismatch.reason}); reads stay on ledger.jsonl and the next import rebuilds the copy`
+    : null;
+
+const copyLine = (store: LedgerParity): string =>
+  store.parity === "unavailable"
+    ? `store.db copy: not checked (${store.error})`
+    : store.parity === "match"
+      ? `store.db copy: ${store.jsonl_rows} row(s) match ledger.jsonl`
+      : `warning: ${copyWarning(store) ?? "store.db's ledger copy differs from ledger.jsonl"}`;
+
 const integrityLines = (data: {
   intact: boolean;
   chained: number;
   legacy: number;
   unverified_rows: NonNullable<LedgerRead["integrity"]>["unverified"];
-}): string[] =>
-  data.intact
+  store: LedgerParity;
+}): string[] => [
+  ...(data.intact
     ? [
         `ledger intact: ${data.chained} chained row(s)${data.legacy ? `, ${data.legacy} from before the chain` : ""}`,
       ]
@@ -448,7 +465,9 @@ const integrityLines = (data: {
           (row) =>
             `  #${row.seq} ${row.id} ${row.type}${row.branch ? ` [${row.branch}]` : ""}: ${row.reason}`,
         ),
-      ];
+      ]),
+  copyLine(data.store),
+];
 
 /**
  * The branch a command targets: --branch, else the branch --pr resolves to
@@ -562,6 +581,7 @@ export async function run(argv: string[], ioIn: Io): Promise<number> {
         chained: integrity.chained,
         legacy: integrity.legacy,
         unverified_rows: integrity.unverified,
+        store: checkLedgerCopy(ledger.value.path, rows),
       }),
       integrityLines,
     );
@@ -627,7 +647,15 @@ export async function run(argv: string[], ioIn: Io): Promise<number> {
           unblock: "pass --branch <branch>",
         }),
       );
-    return emit(io, ok(checkVerdictsCovered(io.cwd, branch, rows)), verdictLines);
+    const covered = checkVerdictsCovered(io.cwd, branch, rows);
+    if (sub !== "check") return emit(io, ok(covered), verdictLines);
+    const store = checkLedgerCopy(ledger.value.path, rows);
+    const warning = copyWarning(store);
+    return emit(
+      io,
+      ok({ ...covered, warnings: [...covered.warnings, ...(warning ? [warning] : [])], store }),
+      verdictLines,
+    );
   }
 
   const target = targetBranch(io, rows, values.branch, pr);
