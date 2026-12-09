@@ -41,11 +41,9 @@ Deslop removes; it never changes behavior. Its depth follows the review lane.
 
 ## Standing code
 
-`workit deslop scan <dir> --json` (or `--all`) classes existing code with no
-diff; it is advisory, tuned on added lines. Clean one directory per PR,
-behavior identical, `workit check test` green; dead code comes from the
-repo's own tools; turn a "do not remove" comment into a test, type or lint
-rule rather than keep it.
+`workit deslop scan <dir>|--all` classes old code (advisory). One directory
+per PR, behavior identical, `workit check test` green, dead code from the
+repo's tools, "do not remove" notes per rule 4.
 
 ## Example
 
