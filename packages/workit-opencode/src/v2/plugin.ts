@@ -25,6 +25,12 @@ import {
   injectModelSwitch,
 } from "./injection";
 import { checkWriteArgs, evaluateShellPermission } from "./permissions";
+import {
+  applyApprovalTicket,
+  prepareShellApproval,
+  settleShellApproval,
+  type ApprovalAsks,
+} from "./approvals";
 import { childSessionId } from "@workit-dev/core/src/host-session";
 import { childDenial, childMayInspect, childMayRecord, childTaskMissing } from "./child-identity";
 import { observeShellBefore, observeShellResult, type ShellWorkdirs } from "./shell";
@@ -230,6 +236,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
   const pendingShells: PendingShells = new Map();
   const spawnNotes: SpawnNotes = new Map();
   const switchNotices: SwitchNotices = new Set();
+  const approvalAsks: ApprovalAsks = new Map();
   await ctx.tool.hook("execute.before", async (event) => {
     // A write naming an approval ticket is refused before it runs (#864).
     checkWriteArgs(event.tool, event.input);
@@ -241,6 +248,14 @@ const setup = async (ctx: Context): Promise<() => void> => {
     if (event.tool !== "subagent") observeBudget(root, budgetEvent, lifecycle.directChildren);
     if (event.tool === "shell") {
       observeShellBefore(root, event, shellWorkdirs);
+      // The ticket rides the shell's env (create.before): without a shell
+      // domain a yes could never reach the verb, so nothing is asked here.
+      if ((ctx as Partial<Context>).shell)
+        prepareShellApproval(
+          root,
+          { sessionID: String(event.sessionID), id: String(event.id), input: event.input },
+          approvalAsks,
+        );
       return noteShellCall(pendingShells, {
         sessionID: String(event.sessionID),
         input: event.input,
@@ -265,15 +280,23 @@ const setup = async (ctx: Context): Promise<() => void> => {
   if (shellDomain)
     await shellDomain.hook("create.before", async (event) => {
       Object.assign(event.env, opencodeShellEnv({ ...process.env, ...event.env }));
-      await applyShellSession(pendingShells, event, async (sessionID) => {
+      const shellSession = await applyShellSession(pendingShells, event, async (sessionID) => {
         const known = lifecycle.directChildren.get(sessionID);
         return known ?? (await sessionFacts(ctx, sessionID))?.parentID;
       });
+      applyApprovalTicket(approvalAsks, shellSession, event);
     });
   else useOwnedCliInOpencode();
   await ctx.tool.hook("execute.after", async (event) => {
     if (event.tool === "shell") {
       settleShellCall(pendingShells, { sessionID: String(event.sessionID), input: event.input });
+      settleShellApproval(approvalAsks, {
+        sessionID: String(event.sessionID),
+        id: String(event.id),
+        input: event.input,
+        status: event.status,
+        ...(event.status === "completed" ? { result: event.result } : {}),
+      });
       return observeShellResult(root, event as never, failureMemo);
     }
     if (event.tool !== "subagent") return;
@@ -294,7 +317,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
     });
   });
   await ctx.permission.hook("evaluate", (event) => {
-    evaluateShellPermission(root, event, shellWorkdirs);
+    evaluateShellPermission(root, event, shellWorkdirs, approvalAsks);
   });
   await ctx.session.hook("context", async (event) => {
     const session = await sessionFacts(ctx, String(event.sessionID));

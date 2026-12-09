@@ -33,6 +33,7 @@ export const APPROVAL_KINDS = [
   "secrets",
   "youtrack-write",
   "unreported-checks",
+  "verdict-void",
 ] as const;
 export type ApprovalKind = (typeof APPROVAL_KINDS)[number];
 
@@ -392,11 +393,11 @@ export const recordApprovalRejected = (
 };
 
 /** The hosts whose own code records an ask row and then the grant on the same call. */
-const ASKING_HOSTS = new Set(["claude_code"]);
+const ASKING_HOSTS = new Set(["claude_code", "opencode"]);
 
 /**
  * A grant only from a path that records one: `workit approve` at the user's
- * terminal, or a Claude Code grant with the same host's ask row behind
+ * terminal, or a Claude Code or OpenCode grant with the same host's ask row behind
  * it. The ask row catches a hand-edited grant, not a forger who writes both
  * files (D18).
  */

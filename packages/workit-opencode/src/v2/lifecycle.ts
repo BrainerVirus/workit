@@ -364,7 +364,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     ];
     if (free.length === 0) return "unsettled";
     const match = matchLaunch(input, free, taken);
-    if (match.kind === "ambiguous") return { refused: ambiguousLaunch(match.items) };
+    if (match.kind === "ambiguous") return { refused: ambiguousLaunch(match.items, match.named) };
     if (match.kind === "named_elsewhere")
       return reserved.has(match.workerId)
         ? {

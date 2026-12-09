@@ -64,20 +64,22 @@ export type ShellCreate = { command: string; env: Record<string, string | undefi
  * to run. `parentOf` resolves a session's parent (undefined for a lead).
  * Once the same command has been in flight from two different sessions at
  * once, its shells get no derived id until its queue drains, never a wrong
- * one (they fall back to their own OPENCODE_SESSION_ID).
+ * one (they fall back to their own OPENCODE_SESSION_ID). Returns the
+ * session the shell was correlated to, or null when that is unknown.
  */
 export const applyShellSession = async (
   pending: PendingShells,
   event: ShellCreate,
   parentOf: (sessionID: string) => Promise<string | undefined>,
-): Promise<void> => {
+): Promise<string | null> => {
   event.env.WORKIT_HOST = "opencode";
   delete event.env.WORKIT_SESSION_ID;
   const queue = pending.get(event.command);
-  if (!queue || queue.sessions.length === 0) return;
+  if (!queue || queue.sessions.length === 0) return null;
   const sessionID = queue.sessions.shift()!;
   if (queue.sessions.length === 0) pending.delete(event.command);
-  if (queue.mixed) return;
+  if (queue.mixed) return null;
   const parent = await parentOf(sessionID);
   if (parent) event.env.WORKIT_SESSION_ID = childSessionId(parent, sessionID);
+  return sessionID;
 };
