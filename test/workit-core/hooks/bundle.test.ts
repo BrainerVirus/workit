@@ -240,7 +240,13 @@ const HOOK_ENTRIES = [
 // Step 3 (#1050, 2026-12-08, Bun 1.4.5 in CI): the readiness reducer (#1082), the merge gate on it
 // (#1085) and the never-reported-checks override with its inline ask (#1086) take core run to
 // 585,767 B. The ceiling is core run plus 2 KiB.
-const BUDGET = 587_800;
+// fs-safe-0.29 (2026-12-09, Bun 1.4.5, on 888b3c91): @openclaw/fs-safe 0.9.0 -> 0.29.0. Its
+// `/file-lock` export (acquireFileLockSync in core/task-read.ts) now carries the root-backed sync
+// lock (root-path, sidecar-lock-*, file-lock-sync-root-*: ~107 KB minified), and no narrower subpath
+// exports the sync lock. The user decided to take 0.29 and raise the ceiling (2026-12-09). Core run
+// 576,172 B -> 673,648 B (+97,476 B), Claude Code 575,001 B -> 672,477 B, Codex 556,000 B ->
+// 653,491 B. The ceiling is core run plus ~3%, rounded to 694,000 B.
+const BUDGET = 694_000;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");

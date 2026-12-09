@@ -70,7 +70,7 @@
       "name": "@workit-dev/core",
       "version": "13.0.0",
       "dependencies": {
-        "@openclaw/fs-safe": "0.9.0",
+        "@openclaw/fs-safe": "0.29.0",
         "zod": "4.6.7",
       },
     },
@@ -350,21 +350,29 @@
 
     "@octokit/types": ["@octokit/types@17.0.0", "", { "dependencies": { "@octokit/openapi-types": "^28.0.0" } }, "sha512-ByP1v7YL5SMveFPP7+sj0/ZuWCOOg/Chs4NafOMpq6WNIM/hdGY0S7C0TCGDBWu1aGmOxmUIhMx3cO+IdwYZ1Q=="],
 
-    "@openclaw/fs-safe": ["@openclaw/fs-safe@0.9.0", "", { "optionalDependencies": { "@openclaw/fs-safe-darwin-arm64": "0.9.0", "@openclaw/fs-safe-darwin-x64": "0.9.0", "@openclaw/fs-safe-linux-arm64-gnu": "0.9.0", "@openclaw/fs-safe-linux-arm64-musl": "0.9.0", "@openclaw/fs-safe-linux-x64-gnu": "0.9.0", "@openclaw/fs-safe-linux-x64-musl": "0.9.0", "@openclaw/fs-safe-win32-x64-msvc": "0.9.0", "jszip": "^3.10.2" } }, "sha512-tosF8aEryiwblHUcoiZLlyNFHqtwNkvZcTGM0rnpl30Szlxkg6GEdzbpmvWM0x6q4ZaMrkGAODtrwZGD0eoXEw=="],
+    "@openclaw/fs-safe": ["@openclaw/fs-safe@0.29.0", "", { "optionalDependencies": { "@openclaw/fs-safe-android-arm64": "0.29.0", "@openclaw/fs-safe-darwin-arm64": "0.29.0", "@openclaw/fs-safe-darwin-x64": "0.29.0", "@openclaw/fs-safe-freebsd-arm64": "0.29.0", "@openclaw/fs-safe-freebsd-x64": "0.29.0", "@openclaw/fs-safe-linux-arm64-gnu": "0.29.0", "@openclaw/fs-safe-linux-arm64-musl": "0.29.0", "@openclaw/fs-safe-linux-x64-gnu": "0.29.0", "@openclaw/fs-safe-linux-x64-musl": "0.29.0", "@openclaw/fs-safe-win32-arm64-msvc": "0.29.0", "@openclaw/fs-safe-win32-x64-msvc": "0.29.0", "jszip": "^3.10.2" } }, "sha512-l6kJlgQMUTfXUg99330CO6oJhtYsUE7UDmM0DdP4VsCwl8zD0yiChx26hrrp1eXsyw8Sht0/zO1dl3X7M1WBsQ=="],
 
-    "@openclaw/fs-safe-darwin-arm64": ["@openclaw/fs-safe-darwin-arm64@0.9.0", "", { "os": "darwin", "cpu": "arm64" }, "sha512-TZU8bJOxISK17R3ZKzOgd90bZivqcBYgYtymsM/8Md3/V+ZvEnmH+bnphPQOCsxxFa28c9IRL2DWUAJt9/3kEQ=="],
+    "@openclaw/fs-safe-android-arm64": ["@openclaw/fs-safe-android-arm64@0.29.0", "", { "os": "android", "cpu": "arm64" }, "sha512-5vIs/YhGnTGBLWE6JRRdz3v+rqa2URIDSBjAy89zFNi6Vt9AD6TgLJokfPANRjIY5JH0UnHhvqwEutdaDm0eUA=="],
 
-    "@openclaw/fs-safe-darwin-x64": ["@openclaw/fs-safe-darwin-x64@0.9.0", "", { "os": "darwin", "cpu": "x64" }, "sha512-Syc4AAL/F90PaQeETQ6RI6PRlYAT0kWuwiMAvQUdv1wymXTNk/8L/h1h+JavqCokpqawRNJ4r6zpOnhI49vtxw=="],
+    "@openclaw/fs-safe-darwin-arm64": ["@openclaw/fs-safe-darwin-arm64@0.29.0", "", { "os": "darwin", "cpu": "arm64" }, "sha512-7oCfq+n9VO9BB8FO/jXp+kczhSt8n6KcSbH4BPKXDeNmPlu38g8x+Z9Tbe6YZILWqA9Jsjg+90YBo9V04WKLiA=="],
 
-    "@openclaw/fs-safe-linux-arm64-gnu": ["@openclaw/fs-safe-linux-arm64-gnu@0.9.0", "", { "os": "linux", "cpu": "arm64", "libc": "glibc" }, "sha512-ylEE+wr82hY2Y673+4WsB/cBKRk8Xs3ccHDGOv5vRo7RtZUm63tPgYJlhWACRVe6vVkCS/ag/9vnCynbMCHaXA=="],
+    "@openclaw/fs-safe-darwin-x64": ["@openclaw/fs-safe-darwin-x64@0.29.0", "", { "os": "darwin", "cpu": "x64" }, "sha512-U+bJkcIL42nNog+FGlBPt72rya2TgRkvfE4s+Pty60Gh4tTOu+J/i9wjt9dOupAhXsIkMAOGkLEQkWOAjzShIw=="],
 
-    "@openclaw/fs-safe-linux-arm64-musl": ["@openclaw/fs-safe-linux-arm64-musl@0.9.0", "", { "os": "linux", "cpu": "arm64", "libc": "musl" }, "sha512-NsCXbQMO+reW8zoE9CUHLtnLfez9KitTKXxEkjI4/7DNwg7fSksNZ9e18awaIFe+R43/831GPmNbBrdWZmwKSQ=="],
+    "@openclaw/fs-safe-freebsd-arm64": ["@openclaw/fs-safe-freebsd-arm64@0.29.0", "", { "os": "freebsd", "cpu": "arm64" }, "sha512-D3fsyVIaBxIEeKrCVnL3nHL7KOwNXyUu9AtHSVO9TrTqKPjROSujXh9LopR0RTy9da0gPlVSG+/fQNXr9tha+A=="],
 
-    "@openclaw/fs-safe-linux-x64-gnu": ["@openclaw/fs-safe-linux-x64-gnu@0.9.0", "", { "os": "linux", "cpu": "x64", "libc": "glibc" }, "sha512-l6+vtb22AH2QMZpTUNZAv2Cab5Law7R/ybzZDrc36Ub51LeH8fpNiSts+DvxjCf1YV8wkXgU0GTXZcz/U0575w=="],
+    "@openclaw/fs-safe-freebsd-x64": ["@openclaw/fs-safe-freebsd-x64@0.29.0", "", { "os": "freebsd", "cpu": "x64" }, "sha512-hDAshfIoy8EjkXAZmqQ4UYy1xpQ59pROuN++iso6svhHjk510fco5b090pRsabCYfVRMpHJ6PzKyQRN8+wRUZA=="],
 
-    "@openclaw/fs-safe-linux-x64-musl": ["@openclaw/fs-safe-linux-x64-musl@0.9.0", "", { "os": "linux", "cpu": "x64", "libc": "musl" }, "sha512-nHU/rlDhOs9VRj47gh2oxjiHOy6CZkQHmooffwb238pveajZb/SdjhQwBIgtHeh958aTTEt5wSKw2mZ5gva4Ag=="],
+    "@openclaw/fs-safe-linux-arm64-gnu": ["@openclaw/fs-safe-linux-arm64-gnu@0.29.0", "", { "os": "linux", "cpu": "arm64", "libc": "glibc" }, "sha512-zVh5xUWo1twDug9In89gNtfQ+FV3Vp7OmjTk1C5NiUxjRt1kA/jkHZ6YP6573xv4LUhztucO31LFvW7vQZDwQQ=="],
 
-    "@openclaw/fs-safe-win32-x64-msvc": ["@openclaw/fs-safe-win32-x64-msvc@0.9.0", "", { "os": "win32", "cpu": "x64" }, "sha512-eJYLtq5AFlgSBqekfKifexGD+q1aWmAyPVJiwZXFNhHzlqA2B7Xxby4y1KVFJB2LkcICbDdj/of2YXKpRF/I/g=="],
+    "@openclaw/fs-safe-linux-arm64-musl": ["@openclaw/fs-safe-linux-arm64-musl@0.29.0", "", { "os": "linux", "cpu": "arm64", "libc": "musl" }, "sha512-n10BEbaNNSovaH4dYRlptVgf9AuWvk3haPAKke/cZRaCRSqz5QAYnCcAwFmWkPOLAAKNenSIrEIn+XFeqig2wA=="],
+
+    "@openclaw/fs-safe-linux-x64-gnu": ["@openclaw/fs-safe-linux-x64-gnu@0.29.0", "", { "os": "linux", "cpu": "x64", "libc": "glibc" }, "sha512-taqUWTPlAdPq5gh9cXeItqHRxtwOWN8D+q8dbu87O//5ZZVi0j365xceaX/dmON+JOgvqKKqzTgbQR8crhFI5Q=="],
+
+    "@openclaw/fs-safe-linux-x64-musl": ["@openclaw/fs-safe-linux-x64-musl@0.29.0", "", { "os": "linux", "cpu": "x64", "libc": "musl" }, "sha512-Enchev0xwWLnSuP/VzMhUBmyFDWN5vibvK6QzqDi82qmyXTzg/KU5B2nDI0kZfeDIMQKBMEwrBQXD+Z3R+AJ1A=="],
+
+    "@openclaw/fs-safe-win32-arm64-msvc": ["@openclaw/fs-safe-win32-arm64-msvc@0.29.0", "", { "os": "win32", "cpu": "arm64" }, "sha512-YFsTQJPJIi7TxHv89pduVomMVQm9MftzgN7+3c2cugrX5nWAPI9K59bLzjrOa67lWu6nyXEQZaMpWexVDp30qQ=="],
+
+    "@openclaw/fs-safe-win32-x64-msvc": ["@openclaw/fs-safe-win32-x64-msvc@0.29.0", "", { "os": "win32", "cpu": "x64" }, "sha512-VYWPQOpIduLhr893o3o38eu6F5Ga7Yi8BIfKzTxkqgJW32Frtn9KzJCNnNlZRJIIm8Mh3aBMMrBoMneTNHYjgA=="],
 
     "@opencode/ai": ["@opencode/ai@2.5.0", "", { "dependencies": { "@aws-sdk/credential-providers": "3.1057.0", "@opencode/schema": "2.5.0", "@smithy/eventstream-codec": "4.2.14", "@smithy/util-utf8": "4.2.2", "aws4fetch": "1.0.20", "effect": "4.1.0", "google-auth-library": "10.9.1" } }, "sha512-JjWYR7ORrejhU/IsbnpnI4UepUDGrBylkUTCgUlo4Q2SZfhwrdc1zNqLWGCv+UZMAjVCVuGIOesGJ7yq6ieAAA=="],
 
