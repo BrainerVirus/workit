@@ -1,4 +1,4 @@
-// `workit sessions <list|show|search|link|time>` (#1047, #1057, docs/specs/index-db.md):
+// `workit sessions <list|show|search|resume|continue-in|link|time>` (#1047, #1057, docs/specs/index-db.md):
 // each subcommand syncs the per-user session index (`<state>/index.db`) from
 // the hosts' own stores (Claude Code transcripts, Codex and OpenCode SQLite,
 // read-only) first. One parser reads every subcommand's flags; the router has
@@ -9,6 +9,7 @@ import { HOSTS, type HostName } from "@workit-dev/core/src/store/index-db/schema
 import { emit, fail, type Io } from "../output";
 import { link, USAGE as LINK_USAGE } from "./sessions/link";
 import { list, USAGE as LIST_USAGE } from "./sessions/list";
+import { CONTINUE_USAGE, continueIn, resume, RESUME_USAGE } from "./sessions/resume";
 import { search, USAGE as SEARCH_USAGE } from "./sessions/search";
 import type { SessionsArgs } from "./sessions/shared";
 import { show, USAGE as SHOW_USAGE } from "./sessions/show";
@@ -23,6 +24,8 @@ const SUBCOMMANDS: Record<
   search: { run: search, usage: SEARCH_USAGE },
   link: { run: link, usage: LINK_USAGE },
   time: { run: time, usage: TIME_USAGE },
+  resume: { run: resume, usage: RESUME_USAGE },
+  "continue-in": { run: continueIn, usage: CONTINUE_USAGE },
 };
 const USAGE = Object.values(SUBCOMMANDS)
   .map((sub) => sub.usage)
@@ -38,12 +41,23 @@ const dayMs = (value: string): number | null => {
 
 /** Flags as `--name <v>` or `--name=<v>`; any other word, and every word after `--`, is positional. */
 const parseArgs = (argv: string[], cwd: string): SessionsArgs | { bad: string } => {
-  const args: SessionsArgs = { words: [], limit: DEFAULT_LIMIT, filter: {}, log: false, raw: [] };
+  const args: SessionsArgs = {
+    words: [],
+    limit: DEFAULT_LIMIT,
+    filter: {},
+    log: false,
+    print: false,
+    raw: [],
+  };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--json") continue;
     if (arg === "--log") {
       args.log = true;
+      continue;
+    }
+    if (arg === "--print") {
+      args.print = true;
       continue;
     }
     if (arg === "--") {

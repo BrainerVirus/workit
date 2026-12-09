@@ -18,7 +18,7 @@ let installed: string | null = null;
 export const installedPlugin = (): string => {
   if (installed) return installed;
   const dir = path.join(mkdtempSync(path.join(tmpdir(), "workit-claude-plugin-")), "workit");
-  for (const part of [".claude-plugin", "hooks", "bin", "agents", "package.json"])
+  for (const part of [".claude-plugin", "hooks", "types", "bin", "agents", "package.json"])
     cpSync(path.join(PLUGIN_DIR, part), path.join(dir, part), { recursive: true });
   const built = spawnSync(process.execPath, [BUILD, dir], { encoding: "utf8" });
   if (built.status !== 0) throw new Error(`plugin build failed: ${built.stderr || built.stdout}`);

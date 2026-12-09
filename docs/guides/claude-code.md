@@ -95,6 +95,17 @@ context, and that turn gets no gates or nudges. `workit doctor` counts these
 skips over the last day in its `hook_deadline` row. To change the deadline, set
 `WORKIT_HOOK_DEADLINE_MS`.
 
+## Sessions pane
+
+The plugin also ships a mod (`hooks/register.tsx`, listed under `modules` in
+`hooks/hooks.json`). It adds the `/workit-sessions` command, which opens a
+**Workit sessions** pane beside the chat: one line per session from
+`workit sessions list --json` (host, id, branch, model, last activity, tool
+calls), newest first, subagents indented. The pane runs the plugin's own
+`bin/workit` when you open it and when you press **Refresh**; it never polls.
+If the CLI fails, the pane shows its error. Checked on Claude Code 2.1.340
+(`claude plugin validate`, `claude plugin test`).
+
 ## Agents
 
 | Agent | Role |

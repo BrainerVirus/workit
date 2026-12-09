@@ -25,6 +25,9 @@
   "files": [
     ".claude-plugin/",
     "hooks/hooks.json",
+    "hooks/register.tsx",
+    "hooks/sessions-view.ts",
+    "types/",
     "bin/",
     "agents/",
     "skills/",

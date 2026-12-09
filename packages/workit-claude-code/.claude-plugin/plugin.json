@@ -15,5 +15,6 @@
     "skills",
     "task-management",
     "workflow"
-  ]
+  ],
+  "types": "./types/index.d.ts"
 }

@@ -68,6 +68,7 @@ const PARSERS: Record<string, string[]> = {
   models: ["verbs/models.ts"],
   sessions: ["verbs/sessions.ts"],
   stats: ["verbs/stats.ts"],
+  dashboard: ["verbs/dashboard.ts"],
   pr: ["verbs/pr.ts"],
   issue: ["verbs/issue.ts"],
   ci: ["verbs/ci.ts"],

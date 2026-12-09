@@ -1,9 +1,10 @@
 // `workit gc`: bounded task state. Compacts long task event logs into a
 // checkpoint plus their recent events (never losing the latest state),
 // removes unreferenced candidate blobs and crashed writers' temp files, and
-// prunes `workit check` log blobs and verdict capture blobs (LOG_RETENTION). A 2.x `.workit/recovery`
-// directory left by migration is only reported unless `--prune-recovery --yes`.
-// `--dry-run` is read-only.
+// prunes `workit check` log blobs and verdict capture blobs (LOG_RETENTION)
+// and the per-user markers hooks read past their retention (core/markers.ts).
+// A 2.x `.workit/recovery` directory left by migration is only reported unless
+// `--prune-recovery --yes`. `--dry-run` is read-only; `--apply` names the default.
 //
 // `workit gc --worktrees [--apply]` (#653) instead lists what finished
 // changes left on disk: merged clean worktrees in Workit's places, stale
@@ -22,6 +23,9 @@
 // and, with --apply, puts back each file the working tree still holds at its
 // staged content; a file edited since is never overwritten.
 //
+// `workit gc --store [--apply]` (#1057) lists (--apply drops) the clone's
+// store.db blobs no ledger row names that are older than 30 days.
+//
 // Every form refuses an argument it does not know (exit 2), so a caller built
 // for an older or newer CLI never falls through to the task-store gc.
 import { progressFor } from "../progress";
@@ -37,9 +41,13 @@ import {
   type WorktreeSweep,
 } from "@workit-dev/core/src/core/cleanup";
 import { resolveForge } from "@workit-dev/core/src/forge/resolve";
-import { actorFromEnv } from "@workit-dev/core/src/ledger";
+import { actorFromEnv, readLedger, storeRoot } from "@workit-dev/core/src/ledger";
+import { pruneStoreBlobs, referencedDigests } from "@workit-dev/core/src/core/blob-store";
+import type { BlobPruneReport } from "@workit-dev/core/src/store/clone-db/blobs";
 import { announceResolution, forgeDeps } from "./forge-common";
 import { reapOrphans, type OrphanReport } from "@workit-dev/core/src/core/procs";
+import { pruneMarkers, type MarkerPrune } from "@workit-dev/core/src/core/markers";
+import { stateDir } from "@workit-dev/core/src/core/workit-paths.mjs";
 import {
   sweepUnstagedBackups,
   type UnstagedSweep,
@@ -47,7 +55,7 @@ import {
 
 /** The usage line (the registry's gc entry carries the same text). */
 const GC_USAGE =
-  "workit gc [--dry-run] [--prune-recovery --yes] | --worktrees [--apply] | --branches [--apply] | --procs [--apply] | --unstaged [--apply]";
+  "workit gc [--dry-run | --apply] [--prune-recovery --yes] | --worktrees [--apply] | --branches [--apply] | --procs [--apply] | --unstaged [--apply] | --store [--apply]";
 
 /** Bound on reaching the forge for the merged-PR check. */
 const FORGE_BUDGET_MS = 15_000;
@@ -67,14 +75,15 @@ export const gcDeps = {
   },
 };
 
-type Form = "worktrees" | "branches" | "procs" | "unstaged" | "store";
+type Form = "worktrees" | "branches" | "procs" | "unstaged" | "storeDb" | "store";
 
 const ALLOWED: Record<Form, ReadonlySet<string>> = {
   unstaged: new Set(["--unstaged", "--apply", "--dry-run", "--json"]),
+  storeDb: new Set(["--store", "--apply", "--dry-run", "--json"]),
   procs: new Set(["--procs", "--apply", "--dry-run", "--json"]),
   worktrees: new Set(["--worktrees", "--apply", "--dry-run", "--json"]),
   branches: new Set(["--branches", "--apply", "--dry-run", "--json"]),
-  store: new Set(["--dry-run", "--prune-recovery", "--yes", "--json"]),
+  store: new Set(["--dry-run", "--apply", "--prune-recovery", "--yes", "--json"]),
 };
 
 const branchLines = (data: BranchSweep): string[] => {
@@ -121,6 +130,13 @@ const unstagedLines = (data: UnstagedSweep): string[] => [
 
 const megabytes = (bytes: number): string => (bytes / 1_048_576).toFixed(1);
 
+const markerLine = (data: MarkerPrune): string => {
+  const removed = Object.entries(data.dirs)
+    .filter(([, count]) => count.removed > 0)
+    .map(([dir, count]) => `${dir} ${count.removed}`);
+  return `state markers: ${data.dryRun ? "would" : "did"} remove ${data.removed}${removed.length ? ` (${removed.join(", ")})` : ""}, kept ${data.kept}`;
+};
+
 const sweepLines = (data: WorktreeSweep): string[] => {
   const verb = data.apply ? "removed" : "would remove";
   const done = new Set(data.removed);
@@ -151,6 +167,34 @@ const sweepLines = (data: WorktreeSweep): string[] => {
   ];
 };
 
+type StoreDbGc = { apply: boolean; blobs: BlobPruneReport | null };
+
+const storeDbLines = (data: StoreDbGc): string[] => {
+  const verb = data.apply ? "dropped" : "would drop";
+  return [
+    `workit gc --store${data.apply ? "" : " (dry run; --apply drops)"}`,
+    data.blobs
+      ? `store.db blobs: ${verb} ${data.blobs.removed} unreferenced older than 30 days (${megabytes(data.blobs.removedBytes)} MB), kept ${data.blobs.kept}`
+      : "store.db blobs: none stored yet",
+  ];
+};
+
+/** `gc --store`: a ledger it cannot read drops nothing, since a blob may be named there. */
+const storeDbGc = (io: Io, apply: boolean): number => {
+  const root = storeRoot(io.cwd);
+  if (!root.ok) return emit(io, fail("unavailable", root.error));
+  const ledger = readLedger(io.cwd);
+  if (!ledger.ok) return emit(io, fail("unavailable", `cannot read the ledger: ${ledger.error}`));
+  try {
+    const blobs = pruneStoreBlobs(root.value.root, referencedDigests(ledger.value.rows), {
+      dryRun: !apply,
+    });
+    return emit(io, ok({ apply, blobs }), storeDbLines);
+  } catch (error) {
+    return emit(io, fail("unavailable", (error as Error).message));
+  }
+};
+
 export async function run(argv: string[], io: Io): Promise<number> {
   if (argv.includes("--worktrees") && argv.includes("--branches"))
     return emit(io, fail("invalid_input", `pass --worktrees or --branches, not both: ${GC_USAGE}`));
@@ -163,11 +207,14 @@ export async function run(argv: string[], io: Io): Promise<number> {
         ? "procs"
         : argv.includes("--unstaged")
           ? "unstaged"
-          : "store";
+          : argv.includes("--store")
+            ? "storeDb"
+            : "store";
   const unknown = argv.find((arg) => !ALLOWED[form].has(arg));
   if (unknown) return emit(io, fail("invalid_input", `unknown argument ${unknown}: ${GC_USAGE}`));
-  if (form !== "store" && argv.includes("--apply") && argv.includes("--dry-run"))
+  if (argv.includes("--apply") && argv.includes("--dry-run"))
     return emit(io, fail("invalid_input", "pass --apply or --dry-run, not both"));
+  if (form === "storeDb") return storeDbGc(io, argv.includes("--apply"));
   if (form === "unstaged")
     return emit(
       io,
@@ -225,6 +272,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
         unblock: "workit gc --prune-recovery --yes",
       }),
     );
+  const markers = pruneMarkers(stateDir(io.env), { dryRun });
   const store = new TaskStore(workspaceRootFor({ cwd: io.cwd }));
   const location = store.location();
   const logs = location.ok ? pruneCheckLogs(location.data.dir, { dryRun }) : null;
@@ -238,11 +286,11 @@ export async function run(argv: string[], io: Io): Promise<number> {
     return emit(
       io,
       fail(result.code === "busy" ? "busy" : "failed", `${result.code}: ${result.error}`, {
-        data: { code: result.code, details: result.details },
+        data: { code: result.code, details: result.details, markers },
         ...(result.code === "busy" ? { unblock: "retry `workit gc`" } : {}),
       }),
     );
-  return emit(io, ok({ ...result.data, logs, captures }), (data) => {
+  return emit(io, ok({ ...result.data, logs, captures, markers }), (data) => {
     const verb = data.dryRun ? "would" : "did";
     const { compacted, blobs, legacyRecovery } = data;
     return [
@@ -250,6 +298,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
       `task logs: ${verb} compact ${compacted.tasks.length} (${compacted.eventsFolded} events folded${data.dryRun ? "" : `, ${megabytes(compacted.bytesBefore)} → ${megabytes(compacted.bytesAfter)} MB`})${data.retried.length ? `; changed meanwhile, next run: ${data.retried.join(", ")}` : ""}${data.failed.length ? `; failed ${data.failed.join(", ")}` : ""}`,
       `candidate blobs: ${verb} remove ${blobs.removed} (${megabytes(blobs.removedBytes)} MB), kept ${blobs.kept}`,
       `temporary files: ${verb} remove ${data.temporary.removed}`,
+      markerLine(data.markers),
       ...(legacyRecovery
         ? [
             legacyRecovery.removed

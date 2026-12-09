@@ -350,9 +350,9 @@ export const VERBS: readonly VerbEntry[] = [
     name: "gc",
     group: "setup",
     usage:
-      "workit gc [--dry-run] [--prune-recovery --yes] | --worktrees [--apply] | --branches [--apply] | --procs [--apply] | --unstaged [--apply]",
+      "workit gc [--dry-run | --apply] [--prune-recovery --yes] | --worktrees [--apply] | --branches [--apply] | --procs [--apply] | --unstaged [--apply] | --store [--apply]",
     summary:
-      "Compact long task event logs, drop unreferenced blobs and old check logs; report (or prune) 2.x recovery copies; --worktrees lists (--apply removes) clean worktrees whose work is on the trunk; --branches lists (--apply deletes) local branches whose work is on the trunk; --procs lists (--apply stops) orphaned background processes; --unstaged lists (--apply restores) what a killed commit set aside",
+      "Compact long task event logs, drop unreferenced blobs and old check logs; report (or prune) 2.x recovery copies; --worktrees lists (--apply removes) clean worktrees whose work is on the trunk; --branches lists (--apply deletes) local branches whose work is on the trunk; --procs lists (--apply stops) orphaned background processes; --unstaged lists (--apply restores) what a killed commit set aside; --store lists (--apply drops) store.db blobs no ledger row names, older than 30 days",
     load: () => import("./gc"),
   },
   {
@@ -685,6 +685,18 @@ export const VERBS: readonly VerbEntry[] = [
         summary:
           "Draft the time a session took, an estimate from its activity (gaps over 5 minutes capped), on its linked issue, with the --log call that logs it once through ytrack work-item add after the user's yes",
       },
+      {
+        name: "resume",
+        usage: "workit sessions resume <id|prefix> [--print]",
+        summary:
+          "Resume the session in its own host (claude --resume, codex resume, opencode --session, agent --resume, pi --session) from its cwd; --print prints the command instead",
+      },
+      {
+        name: "continue-in",
+        usage: "workit sessions continue-in <id|prefix> --host <host> [--print]",
+        summary:
+          "Start a new session in another host from the session's cwd, its first prompt a resume brief (<= 4 KB) naming the source host, id and transcript path plus the cwd's git and ledger state",
+      },
     ],
     examples: [
       "workit sessions list --json",
@@ -692,11 +704,14 @@ export const VERBS: readonly VerbEntry[] = [
       "workit sessions search feature/login --host claude-code --since 2026-12-01",
       "workit sessions link 3f2a --issue APP-123",
       "workit sessions time 3f2a --log --issue APP-123 --minutes 45 --date 2026-12-08",
+      "workit sessions resume 3f2a --print",
+      "workit sessions continue-in 3f2a --host codex",
     ],
     notes: [
       "index.db keeps numbers plus the native id, cwd, branch and model; never a title, prompt or tool input. Cursor and Pi are not read yet (docs/specs/index-db.md).",
-      "--host is claude-code, codex, opencode, cursor or pi; --repo keeps sessions whose cwd is that directory or under it; --since keeps sessions updated from that UTC day on. A host whose store cannot be read is a warning; the others still list.",
       "time prints a draft only. --log asks the user first like every workit youtrack write (the host's prompt on Claude Code and Pi, else `workit approve` in a terminal; WORKIT_YT_WRITE=1 where youtrack.writes is auto). A logged entry's work item id stays in threads.db, so logging the same session again posts nothing. Only Claude Code sessions have an event timeline to estimate from today.",
+      "resume and continue-in refuse a subagent (resume its lead) and a session whose cwd no longer exists. continue-in never writes the other host's session format: the brief points at the source transcript instead.",
+      "--host is claude-code, codex, opencode, cursor or pi (continue-in: the host to start); --repo keeps sessions whose cwd is that directory or under it; --since keeps sessions updated from that UTC day on. A host whose store cannot be read is a warning; the others still list.",
     ],
     load: () => import("./sessions"),
   }),
@@ -708,6 +723,17 @@ export const VERBS: readonly VerbEntry[] = [
       "Baseline metrics of a window (default: last 7 days), each with its n: hand-offs/week, hook denials per 1k tool calls, refusal rate by model, tokens per merged PR, check p50/p95",
     examples: ["workit stats --json", "workit stats --since 2026-10-28 --until 2026-12-07"],
     load: () => import("./stats"),
+  },
+  {
+    name: "dashboard",
+    group: "delivery",
+    usage: "workit dashboard [--port <n>]",
+    summary: "Read-only web view of `workit stats` on 127.0.0.1 behind a token URL",
+    examples: ["workit dashboard", "workit dashboard --port 4173"],
+    notes: [
+      "Without --port it takes a free port. Every request needs the token (in the URL or as a bearer header), a 127.0.0.1 or localhost Host on that port and no other Origin; anything else is 403. GET /api/stats[?since=YYYY-MM-DD&until=YYYY-MM-DD] returns the `workit stats --json` envelope for that window.",
+    ],
+    load: () => import("./dashboard"),
   },
   withSubcommands({
     name: "pr",

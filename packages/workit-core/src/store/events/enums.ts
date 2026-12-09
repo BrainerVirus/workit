@@ -53,6 +53,7 @@ export const VERB_IDS = [
   "handoff",
   "sessions",
   "stats",
+  "dashboard",
 ] as const;
 
 /** Subcommand names across every verb; 0: none given; 1: one this list does not hold. */
@@ -141,6 +142,7 @@ export const SUBCOMMAND_IDS = [
   "roll",
   "driver",
   "search",
+  "continue-in",
   "link",
 ] as const;
 

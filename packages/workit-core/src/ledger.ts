@@ -66,7 +66,8 @@ import { resolveStateDir } from "./core/logger";
 import { hostAwareLockTimeout } from "./core/store-lock";
 import { verdictDrift, type CarryRule, type Drift } from "./core/policy/carry";
 import { isCheckName } from "./check-config";
-import { CAPTURE_MAX_BYTES, storeCapture, type StoredCapture } from "./checks";
+// Not ./checks: it reaches SQLite, which no hook loads (this module is on the hooks' path).
+import { CAPTURE_MAX_BYTES, storeCapture, type StoredCapture } from "./core/blob-file";
 import { defaultBase } from "./git/default-base";
 import { gitDirs, originUrl, withinCall } from "./git/facts";
 import { readBranchCommit } from "./git/refs-read";
