@@ -167,7 +167,7 @@ export const announce = (io: Io, line: string): void => io.stderr(`workit: ${lin
 
 /** How to keep a long verb alive under a host shell timeout, for its first line. */
 export const BACKGROUND_HINT =
-  "if your shell tool times out sooner, run it in the background (Claude Code: run_in_background; OpenCode, Codex, Cursor, Pi: a background shell) and read its output when it ends";
+  "if your shell tool times out sooner, run it in the background (Claude Code: run_in_background; OpenCode, Codex: a background shell) and read its output when it ends";
 
 export const usage = (io: Io, message: string, line: string): number =>
   emit(io, fail("invalid_input", message, { unblock: line }));

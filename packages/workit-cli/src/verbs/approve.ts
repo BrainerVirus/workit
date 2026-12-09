@@ -1,8 +1,7 @@
 // `workit approve [<id>…]` (docs/workit-next/host-approval.md): the prompted
 // verb of the host-approval channel. It prints each request as Workit stored
 // it, in full. In an agent shell it records nothing: the host records the
-// user's answer to its own prompt on this call (Claude Code's hook, Pi's
-// dialog). The fallback on every host is the user running it in a real
+// user's answer to its own prompt on this call (Claude Code's hook). The fallback on every host is the user running it in a real
 // terminal: a TTY, no agent marker, then y at the confirm, as `grant set`
 // does (#615). With no id it takes the one pending request (#864); with
 // several pending it lists them and asks for an id.
@@ -102,7 +101,7 @@ export async function runApprove(
       : "no interactive terminal";
     return emit(io, ok<Shown>({ recorded: false, requests, reason }), () => [
       ...rendered,
-      `Not recorded by this shell: ${reason}. On Claude Code and Pi the host records the user's answer to its prompt on this call; on other hosts the user runs \`${command}\` in a terminal.`,
+      `Not recorded by this shell: ${reason}. On Claude Code the host records the user's answer to its prompt on this call; on other hosts the user runs \`${command}\` in a terminal.`,
     ]);
   }
   for (const text of rendered) io.stdout(`${text}\n`);

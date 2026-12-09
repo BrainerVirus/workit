@@ -4,7 +4,7 @@
 // keyring); without ytrack every verb fails with the install unblock. Agents use
 // these verbs, or the ytrack skill, instead of calling the API. Writes (note,
 // time, meeting, update, create) ask the user first by default (#780, #864):
-// on Claude Code and Pi the host asks on this very call, showing its full
+// on Claude Code the host asks on this very call, showing its full
 // text (approvals/youtrack-ask.ts), and a yes posts in the same call; on the
 // other hosts the verb records one request per text and refuses with the
 // terminal step (`workit approve`), then the re-run consumes that yes once. A
@@ -810,7 +810,7 @@ const recordConsumed = (io: Io, row: Record<string, unknown>): void => {
 
 /**
  * Consume the user's yes right before the write, or refuse. The yes comes
- * from the host's prompt on this very call (its ticket, Claude Code and Pi),
+ * from the host's prompt on this very call (its ticket, Claude Code),
  * else from a terminal `workit approve` of the request for `fields`. Refuses
  * `approval_not_bound` when the ticket does not cover this call, else
  * `approval_needed`, `approval_stale` or `approval_consumed` with the one
