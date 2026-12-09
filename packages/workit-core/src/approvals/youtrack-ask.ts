@@ -12,6 +12,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { canonicalJson } from "../core/task-contract";
+import { isIssueId } from "../core/youtrack-id";
 import { shownText } from "./store";
 
 /** Each write verb's value flags; `attach` may repeat. */
@@ -99,7 +100,7 @@ export const youTrackAsk = (
     lines.push(`new ${values.project} issue: ${values.summary.trim()}`);
     if (text !== undefined) lines.push("description:", ...shownText(text));
   } else {
-    if (!target || !/^[A-Z][A-Z0-9_]*-\d+$/u.test(target) || extra !== undefined) return null;
+    if (!target || !isIssueId(target) || extra !== undefined) return null;
     if (text !== undefined) lines.push("comment:", ...shownText(text));
     if (values.minutes)
       lines.push(
@@ -162,7 +163,7 @@ export const sessionsTimeAsk = (args: readonly string[]): YouTrackAsk | null => 
   if (
     !log ||
     !issue ||
-    !/^[A-Z][A-Z0-9_]*-\d+$/u.test(issue) ||
+    !isIssueId(issue) ||
     !minutes ||
     !/^[1-9]\d*$/u.test(minutes) ||
     !date ||

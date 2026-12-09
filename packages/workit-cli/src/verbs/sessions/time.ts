@@ -14,7 +14,7 @@ import {
   youTrackApprovalFields,
   youTrackWritesMode,
 } from "@workit-dev/core/src/core/youtrack-writes";
-import { ISSUE_RE } from "@workit-dev/core/src/core/youtrack-tools";
+import { ISSUE_RE } from "@workit-dev/core/src/core/youtrack-id";
 import { activityStamps, estimateActivity, GAP_CAP_MS } from "@workit-dev/core/src/sessions/time";
 import {
   loggedTime,
