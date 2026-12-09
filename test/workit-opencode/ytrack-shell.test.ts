@@ -84,7 +84,12 @@ test("G OpenCode, W a raw ytrack write no workit youtrack call carries, T OpenCo
 test("G OpenCode, W a comment whose --body-file is under $(workit dir notes), T the prompt shows the resolved path and the text it posts", () => {
   const repo = path.join(base, "git-repo");
   mkdirSync(repo, { recursive: true });
-  expect(Bun.spawnSync(["git", "init", "-q", repo]).exitCode).toBe(0);
+  expect(
+    Bun.spawnSync(["git", "init", "-q", repo], {
+      timeout: 30_000,
+      stdio: ["ignore", "pipe", "pipe"],
+    }).exitCode,
+  ).toBe(0);
   const notes = path.join(repo, ".git", "workit", "notes", "brasil");
   mkdirSync(notes, { recursive: true });
   writeFileSync(path.join(notes, "respuesta.md"), "Hola Ale,\nya quedó desplegado.\n");
