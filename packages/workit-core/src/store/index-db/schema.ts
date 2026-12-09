@@ -13,9 +13,22 @@ import { type Migration, openSqliteStore, type ThreadsStore } from "../threads/s
 
 const INDEX_DB = "index.db";
 
-/** Host enum stored as an INTEGER. Append-only: a value is never reused. */
+/**
+ * Host enum stored as an INTEGER. Append-only: a value is never reused.
+ * cursor and pi are retired hosts: their rows still read, under their name.
+ */
 export const HOSTS = ["claude-code", "codex", "opencode", "cursor", "pi"] as const;
 export type HostName = (typeof HOSTS)[number];
+
+/** The hosts Workit supports: `--host` takes one of these, and only these resume or answer. */
+export const SESSION_HOSTS = [
+  "claude-code",
+  "codex",
+  "opencode",
+] as const satisfies readonly HostName[];
+export type SessionHost = (typeof SESSION_HOSTS)[number];
+export const isSessionHost = (host: string): host is SessionHost =>
+  (SESSION_HOSTS as readonly string[]).includes(host);
 const hostId = (host: HostName): number => HOSTS.indexOf(host) + 1;
 export const hostName = (id: number): HostName | "unknown" => HOSTS[id - 1] ?? "unknown";
 

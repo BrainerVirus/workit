@@ -1,8 +1,7 @@
 // The worker orders every spawned Workit worker reads first, on every host:
 // the first block of `workit fanout brief`, the opening lines of the
 // SubagentStart text for a Workit role (Claude Code, Codex) and OpenCode's
-// `<workit-standing>` part. Cursor and Pi workers get them from the brief
-// alone (docs/agents/hosts.md#host-parity). Agent files and the brief's RULES
+// `<workit-standing>` part (docs/agents/hosts.md#host-parity). Agent files and the brief's RULES
 // add only what is role- or slice-specific; never restate one of these there.
 // A brief whose worktree exists names its absolute path for `<worktree>`.
 export const WORKER_ORDERS = [

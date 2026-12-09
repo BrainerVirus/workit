@@ -21,6 +21,7 @@ import { issueTrackerOf } from "./vcs-config";
 import { readWorkspacesResult } from "./workspaces";
 import { type YtrackRun } from "./youtrack-ytrack";
 
+// cursor and pi: retired hosts whose copies a record may still name (uninstall and upgrade remove them).
 export type SkillHost = "claude-code" | "codex" | "cursor" | "opencode" | "pi";
 
 /** The skill's directory name and its frontmatter `name`. */

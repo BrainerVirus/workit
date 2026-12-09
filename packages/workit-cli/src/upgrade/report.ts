@@ -69,6 +69,7 @@ const LABEL: Record<HostOutcome["status"], string> = {
   current: "already current",
   skipped: "skipped",
   failed: "FAILED",
+  removed: "removed",
 };
 
 /** The reason without a leading copy of the status label ("already current (1.2.3)" under "already current"). */
@@ -87,6 +88,7 @@ const PAINT: Record<HostOutcome["status"], keyof Style> = {
   current: "dim",
   skipped: "warn",
   failed: "fail",
+  removed: "ok",
 };
 
 export const table = (hosts: HostOutcome[], style: Style = PLAIN): string =>

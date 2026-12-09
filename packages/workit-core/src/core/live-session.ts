@@ -110,8 +110,8 @@ const PIDS = new Map<string, number | null>();
 
 /**
  * The long-lived host process behind this hook: the plugin's own process for
- * an in-process host (OpenCode, Pi); for a hook process (Claude Code, Codex,
- * Cursor), the nearest ancestor that is not a launcher wrapper. Null when the
+ * an in-process host (OpenCode); for a hook process (Claude Code, Codex),
+ * the nearest ancestor that is not a launcher wrapper. Null when the
  * ancestry cannot be read (Windows). Cached per process.
  */
 export const hostPid = (transport: string): number | null => {
@@ -139,15 +139,11 @@ const sessionSafe = (value: string): string => value.replace(/[^A-Za-z0-9_.:@/+-
 export const liveOwner = (
   input: { host: string; session: { id: string; parentId: string | null } },
   transport: string,
-  env: NodeJS.ProcessEnv = process.env,
 ): LiveOwner | null => {
   const session = input.session.id?.trim();
   if (!session) return null;
   const leads = new Set([leadOf(sessionSafe(session))]);
   if (input.session.parentId) leads.add(leadOf(sessionSafe(input.session.parentId)));
-  // A Pi worker's hooks see its own Pi session; its workit id names the lead.
-  if (env.WORKIT_PI_WORKER_SESSION && env.WORKIT_SESSION_ID)
-    leads.add(leadOf(sessionSafe(env.WORKIT_SESSION_ID)));
   return {
     host: input.host,
     session: sessionSafe(session),

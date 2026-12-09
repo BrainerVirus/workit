@@ -8,7 +8,6 @@ import {
   installedHostApp,
   isClaudeWorkitInstalled,
   isCodexWorkitInstalled,
-  isPiWorkitInstalled,
   type HostId,
 } from "./host-install";
 export type { HostId } from "./host-install";
@@ -22,7 +21,7 @@ export type HostDetection = {
 
 export type DetectHostsOptions = UninstallPaths;
 
-const HOSTS: HostId[] = ["opencode", "cursor", "codex", "pi", "claude-code"];
+const HOSTS: HostId[] = ["opencode", "codex", "claude-code"];
 
 /** Hosts the setup wizard configures through their native install paths. */
 const WIZARD_HOSTS: HostId[] = [...HOSTS];
@@ -35,9 +34,7 @@ export function preselectedPlatforms(detection: Record<HostId, HostDetection>): 
 export function emptyDetection(): Record<HostId, HostDetection> {
   return {
     opencode: { detected: false, configured: false },
-    cursor: { detected: false, configured: false },
     codex: { detected: false, configured: false },
-    pi: { detected: false, configured: false },
     "claude-code": { detected: false, configured: false },
   };
 }
@@ -60,11 +57,9 @@ export function detectHosts(options: DetectHostsOptions = {}): Record<HostId, Ho
       configured:
         host === "codex"
           ? isCodexWorkitInstalled(home, env) || (configuredByHost.get(host) ?? false)
-          : host === "pi"
-            ? isPiWorkitInstalled(home, env) || (configuredByHost.get(host) ?? false)
-            : host === "claude-code"
-              ? isClaudeWorkitInstalled(home, env)
-              : (configuredByHost.get(host) ?? false),
+          : host === "claude-code"
+            ? isClaudeWorkitInstalled(home, env)
+            : (configuredByHost.get(host) ?? false),
     };
   }
   return found;

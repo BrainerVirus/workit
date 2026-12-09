@@ -11,7 +11,10 @@ import type { HostId } from "./protocol";
 
 export const DENY_SPOOL_FILE = "hook-denials.spool";
 
-/** Host ids as stored; index = id, append-only. 0: a host this build does not name. */
+/**
+ * Host ids as stored; index = id, append-only. 0: a host this build does not
+ * name. Cursor and Pi are retired hosts, kept so their stored rows still decode.
+ */
 export const DENY_HOSTS = [
   "other",
   "claude_code",
@@ -20,7 +23,7 @@ export const DENY_HOSTS = [
   "codex_desktop",
   "cursor",
   "pi",
-] as const satisfies readonly ("other" | HostId)[];
+] as const satisfies readonly ("other" | "cursor" | "pi" | HostId)[];
 
 /**
  * The gate a deny reason names, matched on the reason's first words; index =

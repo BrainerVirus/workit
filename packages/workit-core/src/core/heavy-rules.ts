@@ -310,42 +310,6 @@ export function codexRules(cwd: string, env: NodeJS.ProcessEnv = process.env): R
   return rules;
 }
 
-// --- Cursor -----------------------------------------------------------------
-
-export function cursorRules(cwd: string, env: NodeJS.ProcessEnv = process.env): RuleRead {
-  const rules = EMPTY();
-  try {
-    const top = gitTop(cwd) ?? cwd;
-    for (const file of [
-      path.join(homeOf(env), ".cursor", "cli-config.json"),
-      path.join(top, ".cursor", "cli.json"),
-    ]) {
-      const text = readText(file);
-      if (text === null) continue;
-      const value: unknown = JSON.parse(text);
-      if (!isRecord(value)) return "unreadable";
-      if (value.permissions === undefined) continue;
-      if (!isRecord(value.permissions)) return "unreadable";
-      for (const [key, bucket] of [
-        ["deny", rules.deny],
-        ["allow", rules.allow],
-      ] as const) {
-        const list = value.permissions[key];
-        if (list === undefined) continue;
-        if (!Array.isArray(list)) return "unreadable";
-        for (const entry of list) {
-          if (typeof entry !== "string") return "unreadable";
-          const match = /^Shell(?:\((.*)\))?$/su.exec(entry.trim());
-          if (match) bucket.push(match[1] ?? "");
-        }
-      }
-    }
-  } catch {
-    return "unreadable";
-  }
-  return rules;
-}
-
 // --- the matcher --------------------------------------------------------------
 
 const baseName = (word: string): string =>

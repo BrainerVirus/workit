@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sync workit runtime for Cursor + OpenCode.
+# Sync workit runtime for OpenCode and Codex.
 # Prefer local monorepo (dev) when present; otherwise git-pull the share clone.
 set -euo pipefail
 
@@ -7,7 +7,6 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 . "$SCRIPT_DIR/lib/config-dir.sh"
 
 SHARE="$(workit_data_dir)"
-PLUGIN_DIR="${HOME}/.cursor/plugins/local/workit"
 DEV_DEFAULT="${HOME}/Documents/projects/personal/workit"
 DEV="${WORKIT_DEV:-$DEV_DEFAULT}"
 REPO_SLUG="${WORKIT_REPO:-BrainerVirus/workit}"
@@ -28,7 +27,7 @@ if ! flock -n 9; then
 fi
 
 SRC=""
-if [ -f "${DEV}/packages/workit-opencode/src/plugin.ts" ] && [ -d "${DEV}/packages/workit-cursor/.cursor-plugin" ]; then
+if [ -f "${DEV}/packages/workit-opencode/src/plugin.ts" ]; then
   SRC="$DEV"
 elif [ -d "${SHARE}/.git" ]; then
   # RR-05: a failed update of an existing share clone must not look like a
@@ -53,7 +52,6 @@ else
   SRC="$SHARE"
 fi
 
-CURSOR_SRC="$SRC/packages/workit-cursor"
 BUN_BIN=""
 if [ -n "${BUN:-}" ]; then
   BUN_BIN="$BUN"
@@ -66,7 +64,7 @@ elif [ -x "$HOME/.bun/bin/bun" ]; then
 elif command -v bun >/dev/null 2>&1; then
   BUN_BIN="$(command -v bun)"
 else
-  echo "FATAL: Bun is required to build the Cursor adapter" >&2
+  echo "FATAL: Bun is required to build the MCP server" >&2
   exit 1
 fi
 
@@ -88,17 +86,6 @@ if ! (cd "$SRC" && PATH="$(dirname "$BUN_BIN"):$PATH" "$BUN_BIN" "$SRC/packages/
   echo "FATAL: shared MCP build failed in $SRC" >&2
   exit 1
 fi
-if ! (cd "$SRC" && PATH="$(dirname "$BUN_BIN"):$PATH" "$BUN_BIN" "$CURSOR_SRC/scripts/build.ts"); then
-  echo "FATAL: Cursor adapter build failed in $CURSOR_SRC" >&2
-  exit 1
-fi
-for ENTRY in mcp-server.js cursor-session-start.js workit-hook.js; do
-  DIST_ENTRY="$CURSOR_SRC/dist/$ENTRY"
-  if [ ! -f "$DIST_ENTRY" ] || [ ! -s "$DIST_ENTRY" ] || [ "$(IFS= read -r LINE <"$DIST_ENTRY"; printf '%s' "$LINE")" != '#!/usr/bin/env node' ]; then
-    echo "FATAL: Cursor adapter invalid dist entry: $DIST_ENTRY" >&2
-    exit 1
-  fi
-done
 
 if [ "$SRC" != "$SHARE" ]; then
   mkdir -p "$SHARE"
@@ -108,35 +95,8 @@ if [ "$SRC" != "$SHARE" ]; then
     --exclude '/versions' --exclude '/current' --exclude '/bin' \
     --exclude '.git' \
     --exclude 'node_modules' \
-    --exclude 'cursor/mcp/node_modules' \
     --exclude '.cache' \
     "$SRC/" "$SHARE/"
 fi
-
-# Cursor IDE package (real directory)
-mkdir -p "${HOME}/.cursor/plugins/local"
-mkdir -p "$PLUGIN_DIR"
-rsync -a --delete \
-  --exclude 'mcp/node_modules' \
-  "$SHARE/packages/workit-cursor/" "$PLUGIN_DIR/"
-
-if ! "$BUN_BIN" "$SHARE/packages/workit-core/src/core/skill-manifests.ts" "$PLUGIN_DIR"; then
-  echo "FATAL: Cursor skill validation failed: $PLUGIN_DIR" >&2
-  exit 1
-fi
-# Canonical user rules -> Cursor .mdc (compiled by the shared core)
-CONFIG_RULES_DIR="$(resolve_config_dir)/rules"
-if [ -d "$CONFIG_RULES_DIR" ]; then
-  # rules.ts is loaded only here (scripts/check-reachability.ts allowlists it):
-  # a failure must surface, never leave the Cursor rules silently stale.
-  if ! "$BUN_BIN" -e "
-    const { writeCompiledCursorRules } = await import('${SHARE}/packages/workit-core/src/core/rules.ts');
-    writeCompiledCursorRules('${PLUGIN_DIR}/rules');
-  " >/dev/null; then
-    echo "FATAL: Cursor rule compilation failed: $CONFIG_RULES_DIR -> $PLUGIN_DIR/rules" >&2
-    exit 1
-  fi
-fi
-printf '%s\n' "$SHARE/packages/workit-core" >"$PLUGIN_DIR/.workit-root"
 
 exit 0

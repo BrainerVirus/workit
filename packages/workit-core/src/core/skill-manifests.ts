@@ -1,4 +1,4 @@
-import { cpSync, existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 export const WORKIT_METHOD_SKILLS = [
@@ -74,14 +74,8 @@ export const skillDescription = (skillMd: string): string => {
   return line.trim().replace(/^(["'])(.*)\1$/, "$2");
 };
 
-/** A generated Cursor slash command for one alias; `commands/` is committed
- * because Cursor discovers the plugin from git, so the build writes these and
- * a drift test compares them to the committed copies. */
-export const cursorCommandText = (alias: string, skill: string, description: string): string =>
-  `# /${alias}\n\nLoad and apply the bundled \`${skill}\` skill. ${description}\n\nExtra context: $ARGUMENTS\n`;
-
 /** The hosts whose build writes a copy of the skills. */
-export type SkillHost = "claude-code" | "cursor" | "codex" | "opencode" | "pi";
+export type SkillHost = "claude-code" | "codex" | "opencode";
 
 /**
  * How an agent on `host` loads another Workit skill. A skill named only in
@@ -145,38 +139,3 @@ export const validateSkillManifests = (
     ? null
     : `${label} mismatch at ${root} (missing: ${missing.join(", ") || "none"}; extra: ${extra.join(", ") || "none"})`;
 };
-
-export const validateCursorSkills = (
-  pluginDir: string,
-  expected: readonly string[] = WORKIT_METHOD_SKILLS,
-): string | null => {
-  const workit = validateSkillManifests(
-    path.join(pluginDir, "skills"),
-    expected,
-    "Cursor Workit skills",
-  );
-  if (workit) return workit;
-  const pending = [path.join(pluginDir, "skills")];
-  while (pending.length > 0) {
-    const dir = pending.pop()!;
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const file = path.join(dir, entry.name);
-      if (entry.isDirectory()) pending.push(file);
-      else if (
-        (statSync(file).mode & 0o111) !== 0 ||
-        readFileSync(file).subarray(0, 2).toString("latin1") === "#!"
-      ) {
-        return `Cursor vendor contains active file: ${file}`;
-      }
-    }
-  }
-  return null;
-};
-
-if (import.meta.main) {
-  const error = validateCursorSkills(process.argv[2] ?? "");
-  if (error) {
-    process.stderr.write(`${error}\n`);
-    process.exit(1);
-  }
-}

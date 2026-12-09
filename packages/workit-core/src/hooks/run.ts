@@ -4,17 +4,15 @@
 import { PROCESS_START, type HookDeadline } from "./deadline";
 import { claudeCodeAdapter } from "./hosts/claude-code";
 import { codexAdapter } from "./hosts/codex";
-import { cursorAdapter } from "./hosts/cursor";
 import { runAdapterHook } from "./process";
 import type { HostAdapter, HostId } from "./protocol";
 
-type ProcessHost = Exclude<HostId, "opencode" | "pi">;
+type ProcessHost = Exclude<HostId, "opencode">;
 
 export const HOOK_ADAPTERS: Record<ProcessHost, HostAdapter> = {
   claude_code: claudeCodeAdapter,
   codex_cli: codexAdapter,
   codex_desktop: codexAdapter,
-  cursor: cursorAdapter,
 };
 
 type Sink = { write(chunk: string): unknown };

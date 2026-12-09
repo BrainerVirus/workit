@@ -16,6 +16,6 @@ flat tools (one depth-1 object: `action` plus primitive fields, e.g.
 workit-mcp
 ```
 
-Cursor and Codex register it; Claude Code does not by default (add it to your
+Codex registers it; Claude Code does not by default (add it to your
 own settings to opt in). Mutations are unavailable to unattested callers; they
 run through the `workit` CLI.

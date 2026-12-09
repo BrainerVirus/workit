@@ -37,10 +37,7 @@ const ENTRIES = [
 
 // Core modules loaded at runtime by a shell script, which no bundle models.
 // Each needs a live invocation; delete the line when that invocation goes away.
-const SCRIPT_LOADED: Record<string, string> = {
-  "packages/workit-core/src/core/rules.ts":
-    "sync-runtime.sh imports writeCompiledCursorRules via `bun -e`",
-};
+const SCRIPT_LOADED: Record<string, string> = {};
 
 // Seams a slice lands ahead of its first runtime consumer (design §5 waves).
 // Each line names the slices that will import it; delete the line when the

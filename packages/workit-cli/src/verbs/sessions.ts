@@ -5,7 +5,7 @@
 // already refused a flag the subcommand's usage does not name. Each
 // subcommand lives in ./sessions/<name>.ts.
 import path from "node:path";
-import { HOSTS, type HostName } from "@workit-dev/core/src/store/index-db/schema";
+import { isSessionHost, SESSION_HOSTS } from "@workit-dev/core/src/store/index-db/schema";
 import { emit, fail, type Io } from "../output";
 import { ask, USAGE as ASK_USAGE } from "./sessions/ask";
 import { link, USAGE as LINK_USAGE } from "./sessions/link";
@@ -80,9 +80,11 @@ const parseArgs = (argv: string[], cwd: string): SessionsArgs | { bad: string } 
         return { bad: `--limit takes a whole number (0 lists all), got ${value ?? "nothing"}` };
       args.limit = Number(value);
     } else if (flag === "--host") {
-      if (!HOSTS.includes(value as HostName))
-        return { bad: `--host takes one of ${HOSTS.join(", ")}, got ${value ?? "nothing"}` };
-      args.filter.host = value as HostName;
+      if (value === undefined || !isSessionHost(value))
+        return {
+          bad: `--host takes one of ${SESSION_HOSTS.join(", ")}, got ${value ?? "nothing"}`,
+        };
+      args.filter.host = value;
     } else if (flag === "--issue" || flag === "--minutes" || flag === "--date") {
       if (!value) return { bad: `${flag} takes a value` };
       args[flag === "--issue" ? "issue" : flag === "--minutes" ? "minutes" : "date"] = value;

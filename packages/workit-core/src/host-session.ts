@@ -4,10 +4,8 @@
 // shell tool's environment is used, so commits and verdicts made on those
 // hosts carry the same session id their hooks see (M5):
 //   - OpenCode V2: OPENCODE_SESSION_ID (the shell tool's session id);
-//   - Pi: PI_SESSION_ID (the bash tool exposes the Pi session id);
 //   - Codex CLI and Desktop: CODEX_THREAD_ID (the thread id hooks get as session_id;
 //     a subagent's shell carries its own thread, which its hooks get as agent_id).
-// Cursor puts no conversation id in its shell; its hook names the id to use.
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -21,7 +19,6 @@ export type HostSession = { host: string | null; session: string | null };
 
 const HOST_SESSION_VARS: ReadonlyArray<readonly [string, (env: NodeJS.ProcessEnv) => string]> = [
   ["OPENCODE_SESSION_ID", () => "opencode"],
-  ["PI_SESSION_ID", () => "pi"],
   [
     "CODEX_THREAD_ID",
     (env) =>
@@ -76,13 +73,12 @@ export function hostSessionFromEnv(env: NodeJS.ProcessEnv): HostSession {
 /**
  * Where this shell's session comes from:
  *   - `derived`: the host's own shell variable (OPENCODE_SESSION_ID,
- *     PI_SESSION_ID, CODEX_THREAD_ID), which a caller cannot replace by
+ *     CODEX_THREAD_ID), which a caller cannot replace by
  *     exporting WORKIT_SESSION_ID;
  *   - `declared`: a host that puts no id in the shell but names itself
  *     (WORKIT_HOST, e.g. Claude Code's SessionStart export) declares it in
  *     WORKIT_SESSION_ID;
- *   - `none`: no host at all (CI, a plain terminal, Cursor's prefixed
- *     commands): whatever session the caller names is only declared.
+ *   - `none`: no host at all (CI, a plain terminal): whatever session the caller names is only declared.
  */
 export type RealSession = HostSession & { kind: "derived" | "declared" | "none" };
 
@@ -325,7 +321,7 @@ const shellQuote = (value: string): string =>
 /**
  * The exact verdict command a verifier or reviewer runs, filled in (#271
  * S2a). `--token=` keeps a token from ever parsing as a flag. Hosts whose
- * child shell carries its own session (OpenCode, Pi) pass no session.
+ * child shell carries its own session (OpenCode) pass no session.
  * `--kind` is always named: left out, the CLI records `review`. `--cwd` is
  * always named too, so the verdict lands in the judged checkout from any shell.
  */
@@ -444,7 +440,7 @@ const leadOf = (session: string): string => session.slice(0, session.lastIndexOf
  * Hosts whose child sessions run their own shell with their own host session
  * id: a child proves itself from its own shell, so a lead never mints a child id.
  */
-const OWN_CHILD_SHELL = new Set(["opencode", "pi"]);
+const OWN_CHILD_SHELL = new Set(["opencode"]);
 
 const SESSION_UNSAFE = /[^A-Za-z0-9_.:@/+-]/g;
 
@@ -488,7 +484,7 @@ const isOwnShellClaim = (real: RealSession, claimed: string): boolean =>
 
 /**
  * `claimed` is the shell's own derived session (OPENCODE_SESSION_ID,
- * PI_SESSION_ID, CODEX_THREAD_ID), alone or as `<lead>:<it>`: a `--session`
+ * CODEX_THREAD_ID), alone or as `<lead>:<it>`: a `--session`
  * naming it adds nothing, so the CLI acts as the shell's session instead.
  */
 export const namesOwnDerivedSession = (env: NodeJS.ProcessEnv, claimed: string): boolean => {
@@ -545,7 +541,7 @@ export function sessionClaimRefusal(
   return {
     error,
     unblock: ownChildShell
-      ? `record the verdict from the verifier's own ${host === "pi" ? "Pi worker" : "OpenCode child session"} shell, where WORKIT_SESSION_ID is already set; never set WORKIT_SESSION_ID or --session by hand`
+      ? `record the verdict from the verifier's own OpenCode child session shell, where WORKIT_SESSION_ID is already set; never set WORKIT_SESSION_ID or --session by hand`
       : "never name a session yourself: spawn a verifier or reviewer subagent and pass exactly the --session and --token its SubagentStart context names, or pass --as verifier",
   };
 }
@@ -558,33 +554,28 @@ const unboundRefusal = (claimed: string): SessionClaimRefusal => ({
 
 /**
  * Variables only one host's own agent shell carries besides its session
- * variable: Claude Code's (its SessionStart export aside) and Cursor's, whose
- * shell has no session variable at all.
+ * variable: Claude Code's (its SessionStart export aside).
  */
 const HOST_MARKS: ReadonlyArray<readonly [string, string]> = [
   ["CLAUDECODE", "claude_code"],
   ["CLAUDE_CODE_ENTRYPOINT", "claude_code"],
-  ["CURSOR_AGENT", "cursor"],
 ];
 
 const HOST_LABELS: Readonly<Record<string, string>> = {
   claude_code: "Claude Code",
-  cursor: "Cursor",
   opencode: "OpenCode",
-  pi: "Pi",
   codex: "Codex",
 };
 
 const FOREIGN_UNBLOCK =
-  "run workit without that variable: a verifier or reviewer passes the --session and --token its SubagentStart context names; a real OpenCode, Pi or Codex session records from a shell no other host started";
+  "run workit without that variable: a verifier or reviewer passes the --session and --token its SubagentStart context names; a real OpenCode or Codex session records from a shell no other host started";
 
 /**
  * Host session variables this shell cannot vouch for (#981, #986), on every host.
  * Each name the shell carries says which host it is: WORKIT_HOST, a mark only
- * that host's own shell carries (CLAUDECODE, CLAUDE_CODE_ENTRYPOINT,
- * CURSOR_AGENT), and each host session variable (OPENCODE_SESSION_ID,
- * PI_SESSION_ID, CODEX_THREAD_ID: each host sets only its own, and an OpenCode
- * child or Pi worker names its lead in WORKIT_SESSION_ID, never in a second
+ * that host's own shell carries (CLAUDECODE, CLAUDE_CODE_ENTRYPOINT), and
+ * each host session variable (OPENCODE_SESSION_ID, CODEX_THREAD_ID: each host
+ * sets only its own, and an OpenCode child names its lead in WORKIT_SESSION_ID, never in a second
  * variable). Two names that disagree are refused, whichever one wins:
  *   - a host session variable that names another host than any other name;
  *   - two host session variables;
@@ -638,6 +629,5 @@ export function foreignHostSessionRefusal(
 /** Hosts that always put their own session variable in the agent's shell. */
 const HOST_SET_VARIABLE: Readonly<Record<string, string>> = {
   opencode: "OPENCODE_SESSION_ID",
-  pi: "PI_SESSION_ID",
   codex: "CODEX_THREAD_ID",
 };

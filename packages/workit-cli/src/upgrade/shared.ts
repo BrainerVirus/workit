@@ -16,7 +16,7 @@ import { CODEX_MARKETPLACE } from "./codex-marketplace";
 import { configHome } from "./skill-roots";
 
 /** Hosts `workit launch` can start. */
-export const LAUNCH_HOSTS: HostId[] = ["opencode", "cursor", "codex", "pi"];
+export const LAUNCH_HOSTS: HostId[] = ["opencode", "codex"];
 /** Hosts `workit upgrade` covers. */
 export const HOSTS: HostId[] = [...LAUNCH_HOSTS, "claude-code"];
 /** Hosts that load an updated plugin without a stopped boundary: OpenCode V2
@@ -43,8 +43,11 @@ export type CommandResult = {
 };
 /** Where a command runs (OpenCode's plugin commands act on the cwd's location). */
 export type RunOptions = { cwd?: string };
-/** `ytrack`: retiring the per-host ytrack skill copies an older Workit installed. */
-export type UpgradeHost = HostId | "cli" | "permissions" | "ytrack";
+/**
+ * `ytrack`: retiring the per-host ytrack skill copies an older Workit installed;
+ * `cursor`, `pi`: removing a retired host's Workit install (./retired-hosts).
+ */
+export type UpgradeHost = HostId | "cli" | "permissions" | "ytrack" | "cursor" | "pi";
 
 /** The last few lines of a command's stderr, for a failed row's reason. */
 export const stderrTail = (text: string | undefined, lines = 5): string =>
@@ -88,7 +91,7 @@ export type HostProcess = { pid: number; state: string; args: string };
 /** What upgrade did for one host; the run ends with one row per host. */
 export type HostOutcome = {
   host: UpgradeHost;
-  status: "updated" | "current" | "skipped" | "failed";
+  status: "updated" | "current" | "skipped" | "failed" | "removed";
   reason: string;
   /** The one command that finishes this host by hand. */
   fix?: string;
@@ -194,18 +197,14 @@ export type UpgradePlan = {
   warnings?: string[];
 };
 
-export const fixFor = (host: UpgradeHost, selector = ""): string =>
-  host === "pi"
-    ? `pi update --extension ${selector || "npm:@workit-dev/pi"}`
-    : host === "codex"
-      ? "workit upgrade --hosts=codex"
-      : host === "claude-code"
-        ? "claude plugin marketplace update workit && claude plugin update workit@workit"
-        : host === "opencode"
-          ? OPENCODE_UPDATE
-          : host === "cursor"
-            ? "workit upgrade --hosts=cursor"
-            : CLI_FIX;
+export const fixFor = (host: UpgradeHost): string =>
+  host === "codex"
+    ? "workit upgrade --hosts=codex"
+    : host === "claude-code"
+      ? "claude plugin marketplace update workit && claude plugin update workit@workit"
+      : host === "opencode"
+        ? OPENCODE_UPDATE
+        : CLI_FIX;
 
 /** Locations a real environment may set that an explicit (test) home must not inherit. */
 const HOME_DERIVED = [

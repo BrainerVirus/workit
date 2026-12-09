@@ -2,7 +2,7 @@
 // into a HookInput and renders a HookDecision back. Types only, no I/O.
 import type { HostDescriptor } from "./descriptor";
 
-export type HostId = "claude_code" | "opencode" | "codex_cli" | "codex_desktop" | "cursor" | "pi";
+export type HostId = "claude_code" | "opencode" | "codex_cli" | "codex_desktop";
 
 export type Session = {
   id: string;
@@ -17,7 +17,7 @@ export type HookEvent =
   | { kind: "session.start"; source: SessionSource }
   /** The host session ends; `reason` is the host's own word (clear, resume, logout, quit…), null when it sends none. */
   | { kind: "session.end"; reason: string | null }
-  /** Per-turn injection (OpenCode session context, Pi before_agent_start, Claude UserPromptSubmit). */
+  /** Per-turn injection (OpenCode session context, Claude UserPromptSubmit). */
   | {
       kind: "context.turn";
       /** The submitted prompt, on hosts whose per-turn event carries it. */
@@ -49,7 +49,7 @@ export type HookEvent =
       /** The files written; null when they cannot be read (unknown targets, gated). */
       paths: string[] | null;
       toolUseId: string | null;
-      /** What the tool writes (its input as JSON), where the host passes it: Claude Code, Pi. */
+      /** What the tool writes (its input as JSON), where the host passes it: Claude Code. */
       text?: string;
     }
   | {

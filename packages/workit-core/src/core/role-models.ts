@@ -8,7 +8,8 @@
 //     "verifier": { "claude_code": "sonnet", "default": "…" } }
 //
 // A role maps to a per-host object (keys: claude_code, opencode, codex,
-// cursor, pi, default) whose values are a model name or `{ model, effort? }`.
+// default; cursor and pi, retired hosts, are read and ignored) whose values
+// are a model name or `{ model, effort? }`.
 // A bare model name or `{ model, effort? }` applies to every host. The
 // implementer takes one such value per fanout tier. `fanout.tierModels` is
 // read as the implementer tiers (a model name per tier and host, no effort);
@@ -25,7 +26,7 @@
 // general-purpose, OpenCode's general). `models.lead` names the lead's own
 // model, advisory on every host (none lets Workit pick the session model).
 // A role's model lives in the host's own agent definition (Claude Code's
-// plugin agents, OpenCode's registered agents, Codex and Cursor agent files),
+// plugin agents, OpenCode's registered agents, Codex agent files),
 // and a model the lead names on a spawn always wins. Only `models.enforce:
 // "strict"` holds a spawn to a configured role model (unless
 // `models.allowLeadOverride` is true).
@@ -69,6 +70,7 @@ export type AvailableRoleModel = RoleModel & {
   allExhausted: boolean;
 };
 
+// cursor and pi: retired hosts, accepted so an older config still parses.
 const HOST_KEYS = new Set([
   "claude_code",
   "opencode",
@@ -272,8 +274,6 @@ const SWITCH_HOW: Record<string, string> = {
   claude_code: "/model",
   opencode: "/models",
   codex: "/model",
-  cursor: "the model picker",
-  pi: "/model",
 };
 
 /**
@@ -317,7 +317,7 @@ export const enforceMode = (cwd: string, dir?: string): "advise" | "strict" =>
   modelsKey(cwd, "enforce", dir) === "strict" ? "strict" : "advise";
 
 /** The hosts `models show` reports enforcement for, in the order it prints them. */
-export const ENFORCEMENT_HOSTS = ["claude_code", "opencode", "codex", "cursor", "pi"] as const;
+export const ENFORCEMENT_HOSTS = ["claude_code", "opencode", "codex"] as const;
 export type Enforcement = "agent file" | "spawn fill" | "advisory";
 
 const FILE_ROLES = new Set(["decider", "verifier", "reviewer", "babysit"]);
@@ -325,11 +325,10 @@ const FILE_ROLES = new Set(["decider", "verifier", "reviewer", "babysit"]);
 /**
  * How a role's model reaches a spawn on a host: `agent file` (the host's own
  * agent definition carries it: Claude Code's plugin agents, OpenCode's
- * registered agents, Codex's and Cursor's agent files; Cursor's only while no
- * model is configured, since its plugin agents name none), `spawn fill` (set on a
- * spawn that names no model: Claude Code's hook outside auto mode, OpenCode's
- * execute.before, Pi's worker flags) or `advisory` (the lead passes it). A
- * Codex or Pi implementer counts only when its three tiers agree. The lead's
+ * registered agents, Codex's agent files), `spawn fill` (set on a spawn that
+ * names no model: Claude Code's hook outside auto mode, OpenCode's
+ * execute.before) or `advisory` (the lead passes it). A Codex implementer
+ * counts only when its three tiers agree. The lead's
  * own model is advisory everywhere.
  */
 export const roleEnforcement = (
@@ -350,8 +349,6 @@ export const roleEnforcement = (
       : "spawn fill";
   }
   const uniform = role === "implementer" && !!uniformImplementerModel(cwd, host, dir);
-  if (family === "pi")
-    return role === "reviewer" || role === "explore" || uniform ? "spawn fill" : "advisory";
   if (family === "opencode") {
     if (!FILE_ROLES.has(role) && !uniform) return "spawn fill";
     // The registered agent takes only `provider/model[#variant]`; any other value is left to the lead.
@@ -361,11 +358,6 @@ export const roleEnforcement = (
         : resolveRoleModel(cwd, selector, host, dir);
     return !want || /^[^\s/#]+\/[^\s#]+(?:#\S+)?$/u.test(want.model) ? "agent file" : "advisory";
   }
-  // Cursor's plugin agents name no model: a configured one is the lead's to pass.
-  if (family === "cursor")
-    return FILE_ROLES.has(role) && !resolveRoleModel(cwd, selector, host, dir)
-      ? "agent file"
-      : "advisory";
   if (family === "codex") return FILE_ROLES.has(role) || uniform ? "agent file" : "advisory";
   return "advisory";
 };
@@ -524,7 +516,7 @@ export const claudeSpawnTable = (cwd: string, dir?: string): string => {
 
 /**
  * The implementer model when a host's agent serves every fanout tier (a Codex
- * agent file, a Pi worker): set only when all three tiers resolve to the same
+ * agent file): set only when all three tiers resolve to the same
  * model and effort, else null (the spawn or session decides per slice).
  */
 export const uniformImplementerModel = (

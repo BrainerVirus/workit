@@ -95,15 +95,10 @@ export const runProbes = async (
       add(...registry(OPENCODE_PACKAGE));
     }
     if (hosts.includes("claude-code")) add(...registry(CLAUDE_CODE_PACKAGE));
-    if (hosts.includes("cursor")) add(...registry("@workit-dev/cursor"));
     if (hosts.includes("codex")) {
       // The inventory merges several local commands: one probe, one timeout.
       add("codex", CODEX_INVENTORY_ARGS, () => codexInventory(run));
       add(...registry("@workit-dev/codex"));
-    }
-    if (hosts.includes("pi")) {
-      if (existsSync(paths.piSettings)) add("pi", ["list"]);
-      add(...registry("@workit-dev/pi"));
     }
     if (cli) {
       add(...registry(CLI_PACKAGE));

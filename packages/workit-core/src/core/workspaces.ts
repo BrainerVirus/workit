@@ -2151,7 +2151,11 @@ export const modelSources = (
 export const hostFamily = (host: string): string => host.replace(/_(?:cli|desktop)$/u, "");
 
 const TIER_KEYS = new Set(["mundane", "standard", "hard"]);
-/** The host keys a per-host model value takes (`fanout.tierModels`, `models.roles`). */
+/**
+ * The host keys a per-host model value takes (`fanout.tierModels`,
+ * `models.roles`). cursor and pi are retired hosts, accepted so an older
+ * config still parses.
+ */
 export const MODEL_HOST_KEYS = [
   "claude_code",
   "opencode",
