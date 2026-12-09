@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `workit sessions show <id|prefix>` prints one indexed session (host, id, cwd, branch, model, start and update times, token totals) with its title read from the host's own store at display time, never stored; an ambiguous prefix exits `invalid_input` listing the candidates. `workit sessions search <query>` lists the sessions whose id, cwd, branch or model contains the query, and `search` and `list` take `--host`, `--repo <dir>` and `--since YYYY-MM-DD`. A host whose store cannot be read is a warning while the others still list (#1057).
+- `workit check` also stores each log in a per-clone SQLite file, `<git-common-dir>/workit/store.db` (zstd, by digest), which keeps it while a ledger row names it; the `log:` path it prints is unchanged. `workit gc --store` lists, and `--apply` drops, the stored logs no ledger row names that are older than 30 days. The write gate denies an agent's edit or shell write to `store.db` and its `-wal`, `-shm` and `-journal` like the ledger (#1057).
 
 ## [2.44.0] - 2026-12-08
 
