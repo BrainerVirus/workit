@@ -170,6 +170,7 @@ test("Given --capture in the CLI, When the live verdict is recorded, Then store.
   const root = featureRepo();
   const shot = path.join(temp("wk-captures-"), "shot.png");
   writeFileSync(shot, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x02, 0xfe]));
+  let capture: { digest: string; ref: string } | undefined;
   for (const _ of [1, 2]) {
     const recorded = await run(root, [
       "verified",
@@ -181,10 +182,10 @@ test("Given --capture in the CLI, When the live verdict is recorded, Then store.
       shot,
     ]);
     expect(recorded.code).toBe(0);
+    capture = recorded.json.data.captures[0];
   }
   const store = storeRoot(root);
   if (!store.ok) throw new Error(store.error);
-  const [capture] = verdicts(root).at(-1)?.captures ?? [];
   if (!capture) throw new Error("no capture on the row");
   const db = openStoreDb(store.value.root);
   try {
