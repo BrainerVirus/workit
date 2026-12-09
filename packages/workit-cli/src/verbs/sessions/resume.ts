@@ -114,7 +114,15 @@ const resumeBrief = (io: Io, session: Picked): string => {
     }
     lines.push(capped);
   }
-  return lines.join("\n");
+  return capBytes(lines.join("\n"), cut);
+};
+
+/** The whole brief within MAX_BRIEF_BYTES: a long cwd, branch or title in the head lines is cut too, never mid-character. */
+const capBytes = (text: string, cut: string): string => {
+  if (Buffer.byteLength(text) <= MAX_BRIEF_BYTES) return text;
+  const room = MAX_BRIEF_BYTES - Buffer.byteLength(`\n${cut}`);
+  const kept = new TextDecoder().decode(Buffer.from(text).subarray(0, room)).replace(/�+$/u, "");
+  return `${kept}\n${cut}`;
 };
 
 const commandLine = (data: Launch): string =>

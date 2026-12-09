@@ -26,13 +26,16 @@ afterEach(() => {
 });
 
 /** The fixture transcripts with their cwd pointed at `work` (a real directory unless `missing`). */
-const setup = (options: { missing?: boolean } = {}) => {
+const setup = (options: { missing?: boolean; deep?: boolean } = {}) => {
   const root = mkdtempSync(path.join(os.tmpdir(), "wk-sessions-resume-"));
   dirs.push(root);
   const projects = path.join(root, "projects");
   cpSync(FIXTURE, projects, { recursive: true });
-  const work = path.join(root, "work");
-  if (!options.missing) mkdirSync(work);
+  // deep: a ~3.6 KB cwd of two-byte characters, so the head lines alone pass the 4 KB brief cap.
+  const work = options.deep
+    ? path.join(root, ...Array.from({ length: 18 }, () => "é".repeat(100)))
+    : path.join(root, "work");
+  if (!options.missing) mkdirSync(work, { recursive: true });
   const transcript = path.join(projects, "-home-dev-proj", `${OTHER}.jsonl`);
   writeFileSync(transcript, readFileSync(transcript, "utf8").replaceAll("/home/dev/proj", work));
   return {
@@ -119,6 +122,24 @@ test("Given `continue-in <id> --host opencode --print`, Then the brief (<= 4 KB)
   expect(brief).toContain("claude-code");
   expect(brief).toContain(OTHER);
   expect(brief).toContain(transcript);
+});
+
+test("Given a cwd so long the head lines pass 4 KB, When continue-in --print runs, Then the whole brief stays within 4096 bytes, cut at a character", async () => {
+  const { root, env } = setup({ deep: true });
+  const { code, stdout } = await cli(root, env, [
+    "sessions",
+    "continue-in",
+    OTHER,
+    "--host",
+    "codex",
+    "--print",
+    "--json",
+  ]);
+  expect(code).toBe(0);
+  const brief = (JSON.parse(stdout) as { data: Launch }).data.argv[1] ?? "";
+  expect(Buffer.byteLength(brief)).toBeLessThanOrEqual(4096);
+  expect(brief).not.toContain("\uFFFD");
+  expect(brief.endsWith("workit handoff in the cwd prints the rest")).toBe(true);
 });
 
 test("Given a session whose cwd no longer exists, When resume or continue-in runs, Then it refuses with an unblock naming the directory", async () => {
