@@ -38,11 +38,12 @@ by the forge where it can be, and by the CLI's own refusal where it cannot:
   few concrete mistakes listed below; it never denies a command because it
   cannot read it.
 
-After a merge, `workit pr merge` posts a `workit/verdict` commit status on the
-merged head naming the verdict it accepted, the lane, and any override
+After a merge on GitHub, `workit pr merge` posts a `workit/verdict` commit
+status on the merged head naming the verdict it accepted, the lane, and any override
 (#1133). It is attestation, not proof: anyone with push rights (the author
 included) can write a status with that context, and the post is best effort,
-so a missing one fails nothing. An audit may read it where no ledger exists (a
+so a missing one fails nothing. GitLab gets none: its status API would add an
+external pipeline job to a shared project. An audit may read it where no ledger exists (a
 CI runner), but the local ledger stays authoritative: its rows are hash-chained
 and signed, and the audit run from the lead's checkout is the one that counts.
 
