@@ -76,6 +76,9 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 // own still set HOME (or spy os.homedir) themselves. Package caches stay where
 // they were, so installs in a child do not refetch everything.
 const realHome = os.homedir();
+// The account's own home, for tests that check nothing lands there: on Windows
+// os.userInfo() reads USERPROFILE, which is moved below.
+process.env.WORKIT_TEST_ACCOUNT_HOME = realHome;
 process.env.BUN_INSTALL_CACHE_DIR ??= process.env.BUN_INSTALL
   ? path.join(process.env.BUN_INSTALL, "install", "cache")
   : path.join(realHome, ".bun", "install", "cache");

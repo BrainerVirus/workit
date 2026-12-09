@@ -21,7 +21,8 @@ const temp = (prefix: string): string => {
   return dir;
 };
 
-const accountHome = os.userInfo().homedir;
+/** The home the preload found before it moved HOME, USERPROFILE and os.homedir(). */
+const accountHome = process.env.WORKIT_TEST_ACCOUNT_HOME ?? "";
 
 test("Given a hook run with an empty env, When it records the run, Then it lands under the run's temp home, never the account's", () => {
   const home = process.env.HOME ?? "";
