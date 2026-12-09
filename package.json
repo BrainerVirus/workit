@@ -52,8 +52,8 @@
     "check": "bun run build && bun run lint && bun run format:check && bun run test && bun run test:packaging && tsc --noEmit"
   },
   "devDependencies": {
-    "@commitlint/cli": "21.2.4",
-    "@commitlint/config-conventional": "21.2.4",
+    "@commitlint/cli": "21.3.0",
+    "@commitlint/config-conventional": "21.3.0",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@semantic-release/exec": "7.1.0",
     "@semantic-release/github": "12.0.11",
