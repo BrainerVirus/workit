@@ -780,15 +780,15 @@ test("Given two detected hosts, When both are toggled off in one stdin chunk and
       detection={{
         ...emptyDetection(),
         opencode: { detected: true, configured: false },
-        cursor: { detected: true, configured: false },
+        codex: { detected: true, configured: false },
       }}
     />,
   );
   expect(tty.lastFrame()).toContain("[✓] OpenCode · detected");
-  expect(tty.lastFrame()).toContain("[✓] Cursor · detected");
+  expect(tty.lastFrame()).toContain("[✓] Codex · detected");
   await tty.burst(DOWN, DOWN, SPACE, DOWN, SPACE);
   expect(tty.lastFrame()).toContain("[ ] OpenCode · detected");
-  expect(tty.lastFrame()).toContain("[ ] Cursor · detected");
+  expect(tty.lastFrame()).toContain("[ ] Codex · detected");
   await tty.burst(ESC);
   expect(exits).toEqual([{ complete: false, values: expect.objectContaining({ platforms: [] }) }]);
   tty.unmount();
@@ -1142,16 +1142,14 @@ test("platforms screen preselects detected hosts and tags configured ones", asyn
           ...emptyDetection(),
           opencode: { detected: true, configured: true },
           codex: { detected: true, configured: false },
-          pi: { detected: true, configured: false },
         }}
       />,
     );
     const first = tty.lastFrame();
     expect(first).toContain("already configured");
     expect(first).toContain("OpenCode · already configured");
-    expect(first).toContain("Cursor · unavailable");
     expect(first).toContain("Codex · detected");
-    expect(first).toContain("Pi · detected");
+    expect(first).toContain("Claude Code · unavailable");
     expect(first).not.toContain("install separately");
     // The opencode preselection satisfies validation: ENTER advances with no toggle.
     await tty.keys(ENTER);

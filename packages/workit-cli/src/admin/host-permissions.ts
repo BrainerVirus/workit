@@ -6,14 +6,14 @@
 //     verbs below), `ask` rules for
 //     Workit's bypass flags, one `autoMode.environment` and one
 //     `autoMode.allow` line, and `env.CLAUDE_CODE_SHELL` (zsh users only);
-//   - Codex: `rules/workit.rules`, a file Workit owns;
-//   - Cursor: enumerated `Shell(workit <verb>)` in `~/.cursor/cli-config.json`.
-// OpenCode needs no allow (its plugin turns an ask into an allow) and Pi has
-// no permission layer. Native deny rules for the guarded paths (#820:
+//   - Codex: `rules/workit.rules`, a file Workit owns.
+// OpenCode needs no allow (its plugin turns an ask into an allow). Cursor, a
+// retired host, keeps its entries here only so uninstall and upgrade remove
+// the block an older Workit wrote to `~/.cursor/cli-config.json`. Native deny rules for the guarded paths (#820:
 // `<state>/issued*`, `<state>/approvals/`, the account config's
 // workspaces.json and its seal) ride the same block, so they hold when a hook
 // fails to load: Claude Code `Edit(//<abs>)` deny rules (its sandbox also
-// denies those paths to Bash), Cursor `Write(<abs>)` deny rules, and OpenCode
+// denies those paths to Bash), and OpenCode
 // V2 `permissions` rules `{action: "edit", resource: <abs>, effect: "deny"}`
 // appended to its global opencode.json (the last match wins; #869 moves the
 // entries Workit wrote to the deprecated `permission.edit` map there). The
@@ -29,10 +29,9 @@
 // shell hook's dev-server route rewrites to it, and the host's own permission
 // flow judges the rewrite. Never: `workit check -- …`, `workit lock run -- …`,
 // `workit run …`, `workit grant …`, or any verb outside WORKIT_ALLOWED_VERBS. The user-only calls (WORKIT_USER_ONLY,
-// #615) are asked (Claude Code, Codex) or denied (Cursor) on top of that.
+// #615) are asked (Claude Code, Codex) on top of that.
 // `workit feedback` (#777) is asked on Claude Code, Codex and OpenCode (V2
-// shell ask rules, OPENCODE_ASK) and never allowed on Cursor (its own approval
-// prompt then asks), so a report reaches the Workit tracker only with the
+// shell ask rules, OPENCODE_ASK), so a report reaches the Workit tracker only with the
 // user's yes.
 //
 // The merges are pure (input record in, record and added entries out), the
@@ -51,11 +50,13 @@ import { WORKIT_ALLOWED_VERBS, WORKIT_USER_ONLY } from "@workit-dev/core/src/hoo
 import { configHome } from "../upgrade/skill-roots";
 import { claudeConfigDir } from "./host-install";
 
+/** Every host an ownership record may name; `cursor` is retired: only removed, never written. */
 export type PermissionHost = "claude-code" | "codex" | "cursor" | "opencode";
-const PERMISSION_HOSTS: ReadonlySet<string> = new Set<PermissionHost>([
+/** The hosts `workit setup` writes a block for. */
+export type SetupPermissionHost = Exclude<PermissionHost, "cursor">;
+const SETUP_PERMISSION_HOSTS: ReadonlySet<string> = new Set<SetupPermissionHost>([
   "claude-code",
   "codex",
-  "cursor",
   "opencode",
 ]);
 /** The hosts whose block is merged into a JSON config. */
@@ -588,18 +589,6 @@ const hasEditedAutoAllow = (config: Json): boolean => {
   );
 };
 
-/** Cursor CLI config with Workit's `Shell(workit <verb>)` allows and its `Write(<abs>)` denies. */
-function mergeCursorCliConfig(config: Json, input: MergeInput): HostMerge {
-  const { deny, skip, previous } = input;
-  const next = clone(config);
-  const owned = emptyOwned();
-  dropStaleDeny(next, "cursor", deny, ownedList(previous, DENY_AT.cursor));
-  const error =
-    appendList(next, "permissions.allow", CURSOR_ALLOW, owned, [], skip) ??
-    appendList(next, "permissions.deny", [...CURSOR_DENY, ...deny], owned, [], skip);
-  return error ? { config, owned: emptyOwned(), error } : { config: next, owned };
-}
-
 /**
  * OpenCode's global opencode.json with Workit's V2 `permissions` edit deny
  * rules. The patterns an earlier Workit wrote to the deprecated
@@ -1036,16 +1025,14 @@ const JSONC_BLOCKED =
 
 /** One JSON host's merge (`bash`: the Claude Code shell to set, or null). */
 const mergeFor = (
-  host: JsonHost,
+  host: Exclude<JsonHost, "cursor">,
   parsed: Json,
   bash: string | null,
   input: MergeInput,
 ): HostMerge =>
   host === "claude-code"
     ? mergeClaudeSettings(parsed, bash, input)
-    : host === "cursor"
-      ? mergeCursorCliConfig(parsed, input)
-      : mergeOpenCodeConfig(parsed, input);
+    : mergeOpenCodeConfig(parsed, input);
 
 export function planHostPermissions(options: PlanOptions): PermissionPlan {
   const paths = resolvePaths(options);
@@ -1056,12 +1043,8 @@ export function planHostPermissions(options: PlanOptions): PermissionPlan {
     : options.hosts;
   const guarded = guardedDirs(paths);
   for (const host of hosts) {
-    if (host === "pi") {
-      plan.notes.push("pi: nothing to write; Pi has no permission layer");
-      continue;
-    }
-    if (!PERMISSION_HOSTS.has(host)) continue;
-    const target = permissionTarget(host as PermissionHost, paths);
+    if (!SETUP_PERMISSION_HOSTS.has(host)) continue;
+    const target = permissionTarget(host as SetupPermissionHost, paths);
     if (!existsSync(target.hostDir)) {
       plan.notes.push(`${host}: not installed (${target.hostDir} is missing); nothing written`);
       continue;
@@ -1104,7 +1087,7 @@ export function planHostPermissions(options: PlanOptions): PermissionPlan {
           ? findBash(paths.env)
           : options.bash
         : null;
-      const jsonHost = host as JsonHost;
+      const jsonHost = host as Exclude<JsonHost, "cursor">;
       const deny = nativeDenyEntries(jsonHost, guarded);
       const input: MergeInput = {
         deny,
@@ -1419,7 +1402,7 @@ export function permissionHealth(
   };
 }
 
-export type NativeDenyHost = PermissionHost | "pi";
+export type NativeDenyHost = SetupPermissionHost;
 
 /**
  * One host's native deny rules for the guarded paths (#820): `present` when
@@ -1428,7 +1411,7 @@ export type NativeDenyHost = PermissionHost | "pi";
  * moved (what the next setup drops; a rule no record names is the user's), `missing` when an
  * entry is absent, `legacy` when some are only in a deprecated location
  * (OpenCode's `permission.edit`, which it still enforces and setup moves to
- * `permissions`); `none` where the host has no path deny (Codex, Pi).
+ * `permissions`); `none` where the host has no path deny (Codex).
  * `sandbox` is the host's OS sandbox setting where it has one; `risk` says
  * when that sandbox lets agents write a guarded path.
  */
@@ -1472,12 +1455,7 @@ export function nativeDenyHealth(
   host: NativeDenyHost,
   options: PermissionPaths = {},
 ): NativeDenyHealth {
-  const { home } = resolvePaths(options);
   const base = { host, missing: [], stale: [], recorded: false };
-  if (host === "pi")
-    return existsSync(path.join(home, ".pi"))
-      ? { ...base, state: "none" }
-      : { ...base, state: "no-host" };
   const target = permissionTarget(host, options);
   if (!existsSync(target.hostDir)) return { ...base, state: "no-host" };
   const guarded = guardedDirs(options);
@@ -1543,9 +1521,7 @@ export function nativeDenyHealth(
   const sandbox =
     host === "claude-code"
       ? `sandbox ${valueFrom(config, "sandbox", "enabled") === true ? "on" : "off"}`
-      : host === "cursor"
-        ? `sandbox.mode ${String(valueFrom(config, "sandbox", "mode") ?? "disabled")}`
-        : undefined;
+      : undefined;
   return {
     host,
     state: stale.length
@@ -1604,12 +1580,6 @@ const claudeRuleMatches = (rule: string, command: string): boolean => {
   return new RegExp(`^${pattern}$`, "u").test(command);
 };
 
-// cursor-agent `matchesShell`: the pattern itself, or the pattern then a space.
-const cursorRuleMatches = (rule: string, command: string): boolean => {
-  const full = /^Shell\((.*)\)$/u.exec(rule)?.[1];
-  return full !== undefined && (command === full || command.startsWith(`${full} `));
-};
-
 const stringList = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
 
@@ -1656,11 +1626,10 @@ export type PermissionCoverage =
  * user settings and this project's `.claude/settings(.local).json`, and also
  * wants an `autoMode.allow` line naming Workit when a delivery verb
  * (push, pr, merge) is among them: auto mode denies an unlisted delivery verb
- * even when an allow rule exists. Codex reads every `rules/*.rules`; Cursor
- * the user CLI config and this project's `.cursor/cli.json`.
+ * even when an allow rule exists. Codex reads every `rules/*.rules`.
  */
 export function permissionCoverage(
-  host: PermissionHost,
+  host: SetupPermissionHost,
   commands: readonly string[],
   options: PermissionPaths & { cwd?: string } = {},
 ): PermissionCoverage {
@@ -1674,11 +1643,6 @@ export function permissionCoverage(
       const words = command.split(" ");
       return !patterns.some((p) => p.every((word, i) => words[i] === word));
     });
-  } else if (host === "cursor") {
-    const rules = [target.file, path.join(cwd, ".cursor", "cli.json")].flatMap((file) =>
-      stringList(valueFrom(readRecord(file), "permissions", "allow")),
-    );
-    missing = commands.filter((command) => !rules.some((rule) => cursorRuleMatches(rule, command)));
   } else {
     const files = [
       target.file,

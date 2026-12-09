@@ -30,7 +30,6 @@ const AUTHOR = ["Cris", "thofer ", "Pin", "cetti"].join("");
 const AUTHOR_FILES = new Set([
   "LICENSE",
   "packages/workit-core/LICENSE",
-  "packages/workit-cursor/.cursor-plugin/plugin.json",
   "test/artifacts/manifests.test.ts",
 ]);
 

@@ -24,8 +24,6 @@ test("Given each host, When resumeArgv runs, Then it returns that host's own res
   expect(resumeArgv("claude-code", "abc-1")).toEqual(["claude", "--resume", "abc-1"]);
   expect(resumeArgv("codex", "abc-1")).toEqual(["codex", "resume", "abc-1"]);
   expect(resumeArgv("opencode", "ses_1")).toEqual(["opencode", "--session", "ses_1"]);
-  expect(resumeArgv("cursor", "abc-1")).toEqual(["agent", "--resume", "abc-1"]);
-  expect(resumeArgv("pi", "abc-1")).toEqual(["pi", "--session", "abc-1"]);
 });
 
 test("Given an id that starts with a dash or holds a slash or space, When resumeArgv runs, Then it throws instead of building an argv", () => {

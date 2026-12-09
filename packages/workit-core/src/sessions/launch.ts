@@ -8,35 +8,31 @@ import { claudeProjectsDir, transcripts } from "../store/index-db/claude-code";
 import { codexDir, newestState } from "../store/index-db/codex";
 import { opencodeDataDir } from "../store/index-db/opencode";
 import { columnsOf, openReadOnly } from "../store/index-db/read-only";
-import type { HostName } from "../store/index-db/schema";
+import type { HostName, SessionHost } from "../store/index-db/schema";
 
 /** A host session id as the hosts mint them (UUIDs, `ses_…`, `rollout` ids): never an option or a path. */
 export const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
 
-const RESUME: Record<HostName, (id: string) => string[]> = {
+const RESUME: Record<SessionHost, (id: string) => string[]> = {
   "claude-code": (id) => ["claude", "--resume", id],
   codex: (id) => ["codex", "resume", id],
   opencode: (id) => ["opencode", "--session", id],
-  cursor: (id) => ["agent", "--resume", id],
-  pi: (id) => ["pi", "--session", id],
 };
 
-const START: Record<HostName, (prompt: string) => string[]> = {
+const START: Record<SessionHost, (prompt: string) => string[]> = {
   "claude-code": (prompt) => ["claude", prompt],
   codex: (prompt) => ["codex", prompt],
   opencode: (prompt) => ["opencode", "--prompt", prompt],
-  cursor: (prompt) => ["agent", prompt],
-  pi: (prompt) => ["pi", prompt],
 };
 
 /** The argv that resumes session `id` in its own host; throws on an id that could be read as an option. */
-export const resumeArgv = (host: HostName, id: string): string[] => {
+export const resumeArgv = (host: SessionHost, id: string): string[] => {
   if (!SESSION_ID.test(id)) throw new Error(`not a session id: ${id}`);
   return RESUME[host](id);
 };
 
 /** The argv that starts a new `host` session with `prompt` as its first message. */
-export const startArgv = (host: HostName, prompt: string): string[] => START[host](prompt);
+export const startArgv = (host: SessionHost, prompt: string): string[] => START[host](prompt);
 
 const codexRollout = (env: NodeJS.ProcessEnv, id: string): string | null => {
   const file = newestState(codexDir(env));

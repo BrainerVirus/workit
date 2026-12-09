@@ -28,20 +28,17 @@ const LOG_MAX_BYTES = 1 << 20;
 
 /**
  * Per host, the reasons on which the session really ends (ruling 1); any other
- * (Claude Code clear/resume, Pi new/resume/fork/reload, a future reason) keeps
+ * (Claude Code clear/resume, a future reason) keeps
  * its processes. Codex is absent: its SessionEnd cannot tell a subagent from
  * the lead, so it is not registered and the start reap covers it.
  */
 const ENDS: Readonly<Record<string, ReadonlySet<string>>> = {
   claude_code: new Set(["logout", "prompt_input_exit", "other"]),
-  // Cursor's hooks docs: sessionEnd reasons.
-  cursor: new Set(["completed", "aborted", "error", "window_close", "user_close"]),
-  pi: new Set(["quit"]),
   opencode: new Set(["deleted"]),
 };
 /** A session id safe as one argv word (never an option), even through cmd.exe on Windows. */
 const SAFE_SESSION = /^[\w.@+][\w.:@/+-]{0,127}$/u;
-const HOST_SESSION_VARS = ["OPENCODE_SESSION_ID", "PI_SESSION_ID", "CODEX_THREAD_ID"];
+const HOST_SESSION_VARS = ["OPENCODE_SESSION_ID", "CODEX_THREAD_ID"];
 
 const teardownDir = (env: NodeJS.ProcessEnv): string => path.join(stateDir(env), "procs");
 export const teardownLog = (env: NodeJS.ProcessEnv): string =>
@@ -156,12 +153,7 @@ export function endSession(end: SessionEnd, env: NodeJS.ProcessEnv = process.env
   const session = end.session?.trim() ?? "";
   if (!SAFE_SESSION.test(session) || !ENDS[end.host]?.has(end.reason ?? "")) return false;
   const outer = env.WORKIT_SESSION_ID?.trim();
-  if (
-    end.agentId ||
-    env.WORKIT_PI_WORKER_SESSION ||
-    leadOf(session) !== session ||
-    (outer && leadOf(outer) !== outer)
-  )
+  if (end.agentId || leadOf(session) !== session || (outer && leadOf(outer) !== outer))
     return false;
   // The CLI acts as the ended session, whatever host session its env names.
   const child: NodeJS.ProcessEnv = { ...env, WORKIT_SESSION_ID: session, WORKIT_HOST: end.host };

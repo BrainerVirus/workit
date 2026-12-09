@@ -21,7 +21,6 @@ if (process.platform === "win32") setDefaultTimeout(60_000);
 
 const SCRIPTS = path.join(REPO_ROOT, "packages", "workit-core", "scripts");
 const PLUGINS = [
-  "packages/workit-cursor/.cursor-plugin/plugin.json",
   "packages/workit-codex/.codex-plugin/plugin.json",
   "packages/workit-claude-code/.claude-plugin/plugin.json",
 ];
@@ -94,9 +93,6 @@ test("without the prepare-time rewrite the guard names every manifest that disag
   const problems = releaseVersionProblems(root, `workit-dev-v${RELEASED}`);
   for (const rel of PLUGINS)
     expect(problems.some((p) => p.startsWith(`${rel} version`))).toBe(true);
-  expect(problems).toContain(
-    `packages/workit-cli/package.json dependencies.@workit-dev/cursor is workspace:*, not ^${RELEASED}`,
-  );
   // A tag that is not a release version is refused outright.
   expect(releaseVersionProblems(root, "latest")).toEqual([
     "latest is not a workit-dev-v<semver> release tag",
@@ -149,7 +145,6 @@ test("the publish step checks the tag before publishing, in dependency order", (
   expect(lines.findIndex((line) => line.startsWith("published "))).toBeGreaterThan(guard);
   expect(published.toSorted()).toEqual([...RELEASE_PACKAGES].toSorted());
   expect(published.indexOf("workit-core")).toBe(0);
-  expect(published.indexOf("workit-cursor")).toBeLessThan(published.indexOf("workit-cli"));
   expect(published.at(-1)).toBe("workit-cli");
 
   // A tag the manifests do not carry stops the step before any package.

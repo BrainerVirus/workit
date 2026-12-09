@@ -128,5 +128,5 @@ nothing schedules it.
 
 ## Not in step 0
 
-Rollups, retention, a price table, watchers, Cursor and Pi sessions, and the
+Rollups, retention, a price table, watchers, and the
 workit.db event counters (S1 adds them to stats).

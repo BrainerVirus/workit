@@ -11,7 +11,7 @@ green on a red run. Workit protects against those with cheap, deterministic
 refusals and with proof that is recorded and checked at the gate.
 
 Workit does not defend against an agent that tries to defeat it. A shell the
-agent controls cannot be sealed from inside that shell, on five hosts that run
+agent controls cannot be sealed from inside that shell, on hosts that run
 hooks differently, and two months of trying produced a bug stream: identity
 hardening alone took 33 issues and 32 PRs. So:
 
@@ -51,7 +51,7 @@ refusal is the same on every host (step 2, #1049):
 | Release | the release grant is missing, the notes are not approved, or trunk CI is not green; no verdict is asked, since every commit on the trunk merged through the merge gate | `releaseTag` (`packages/workit-cli/src/verbs/release-tag.ts`), `workit git push --release` (`verbs/git.ts`) | `test/workit-cli/release-push.test.ts`, `release-tag-notes.test.ts` |
 
 No git pre-push hook backs these (decision mxebebd3): the raw-push deny is
-native on all five hosts, branch protection and the weekly audit catch the
+native on all three hosts, branch protection and the weekly audit catch the
 rest, and a pre-push hook is skipped by `--no-verify` and would write into
 user repositories. It is reconsidered if `workit stats` or the audit shows a
 raw push to a protected branch or of a release tag that landed.

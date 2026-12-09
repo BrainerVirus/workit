@@ -165,32 +165,7 @@ const editGrant = (id: string, fields: Record<string, unknown>) => {
   writeFileSync(grantFile(id), JSON.stringify({ ...grant, ...fields }));
 };
 
-/** A host grant the way Pi records one: the ask row, then the grant on the same call id. */
-const piYes = (id: string, now: Date) => {
-  recordApprovalAsked({ toolUseId: "pi-call", session: "pi-session", host: "pi", ids: [id] }, now);
-  return recordApprovalGrant(
-    { id, host: "pi", session: "pi-session", toolUseId: "pi-call", via: "host" },
-    { now },
-  );
-};
-
-test("Given a Pi grant with its ask row, When the consumer runs, Then it is accepted", () => {
-  const request = createApprovalRequest(draft("aaa"), { session: "s1", now: T0 });
-  expect(piYes(request.id, T0).ok).toBe(true);
-  expect(consumeApproval(draft("aaa"), use, at(1000)).ok).toBe(true);
-});
-
-test("Given a Pi grant without its ask row, When the consumer runs, Then it is refused", () => {
-  const request = createApprovalRequest(draft("aaa"), { session: "s1", now: T0 });
-  piYes(request.id, T0);
-  rmSync(path.join(process.env.WORKIT_STATE_DIR!, "approvals", "asked"), { recursive: true });
-  expect(consumeApproval(draft("aaa"), use, at(1000))).toMatchObject({
-    ok: false,
-    code: "approval_needed",
-  });
-});
-
-test.each(["opencode", "codex", "cursor", "made_up"])(
+test.each(["opencode", "codex", "cursor", "pi", "made_up"])(
   "Given a host grant whose host is %s, When the consumer runs, Then it is refused",
   (host) => {
     const request = createApprovalRequest(draft("aaa"), { session: "s1", now: T0 });
@@ -207,16 +182,11 @@ test.each(["opencode", "codex", "cursor", "made_up"])(
   },
 );
 
-test("Given a claude_code or pi grant whose ask row names another host, When the consumer runs, Then it is refused", () => {
+test("Given a claude_code grant whose ask row names another host, When the consumer runs, Then it is refused", () => {
   const cc = createApprovalRequest(draft("aaa"), { session: "s1", now: T0 });
   hostYes(cc.id, T0);
-  editGrant(cc.id, { host: "pi" });
+  editGrant(cc.id, { host: "opencode" });
   expect(consumeApproval(draft("aaa"), use, at(1000)).ok).toBe(false);
-
-  const pi = createApprovalRequest(draft("bbb"), { session: "s1", now: T0 });
-  piYes(pi.id, T0);
-  editGrant(pi.id, { host: "claude_code" });
-  expect(consumeApproval(draft("bbb"), use, at(1000)).ok).toBe(false);
 });
 
 test.each([

@@ -9,16 +9,14 @@ import path from "node:path";
 import {
   CLAUDE_CODE_DESCRIPTOR,
   CODEX_DESCRIPTOR,
-  CURSOR_DESCRIPTOR,
   OPENCODE_DESCRIPTOR,
-  PI_DESCRIPTOR,
   type HostDescriptor,
 } from "@/packages/workit-core/src/hooks/index";
 
 const PACKAGES = path.resolve(import.meta.dir, "../../../packages");
 const read = (file: string) => readFileSync(path.join(PACKAGES, file), "utf8");
 
-/** Event names a hooks.json registers (Claude Code, Codex, Cursor share the `hooks` map shape). */
+/** Event names a hooks.json registers (Claude Code and Codex share the `hooks` map shape). */
 const hooksConfig = (file: string): Set<string> =>
   new Set(Object.keys((JSON.parse(read(file)) as { hooks: Record<string, unknown> }).hooks));
 
@@ -40,10 +38,6 @@ const opencodeHooks = (file: string, lifecycle: string): Set<string> =>
       : []),
   ]);
 
-/** `pi.on("<event>", …)` registrations. */
-const piHooks = (file: string): Set<string> =>
-  new Set([...read(file).matchAll(/\bpi\.on\("(\w+)"/g)].map(([, name]) => name));
-
 const HOSTS: Array<{
   descriptor: HostDescriptor;
   registered: Set<string>;
@@ -60,24 +54,14 @@ const HOSTS: Array<{
     registered: hooksConfig("workit-codex/hooks/hooks.json"),
     exhaustive: true,
   },
-  {
-    descriptor: CURSOR_DESCRIPTOR,
-    registered: hooksConfig("workit-cursor/hooks/hooks-cursor.json"),
-    exhaustive: true,
-  },
-  // In-process plugins also subscribe to bookkeeping events (Pi's
-  // session_compact) that carry no protocol event.
+  // In-process plugins also subscribe to bookkeeping events that carry no
+  // protocol event.
   {
     descriptor: OPENCODE_DESCRIPTOR,
     registered: opencodeHooks(
       "workit-opencode/src/v2/plugin.ts",
       "workit-opencode/src/v2/lifecycle.ts",
     ),
-    exhaustive: false,
-  },
-  {
-    descriptor: PI_DESCRIPTOR,
-    registered: piHooks("workit-pi/extensions/workit.ts"),
     exhaustive: false,
   },
 ];

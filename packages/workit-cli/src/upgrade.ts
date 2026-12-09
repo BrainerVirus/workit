@@ -23,6 +23,7 @@ import { runUpdateCheck, runSetUpdates } from "./upgrade/check";
 import { planCli, previewUpgrade, probedRunner } from "./upgrade/plan";
 import { runProbes } from "./upgrade/probes";
 import { askConfirm, summary, table } from "./upgrade/report";
+import { retireHosts } from "./upgrade/retired-hosts";
 import { retireYtrackSkillCopies } from "./upgrade/ytrack-skill";
 import {
   HOSTS,
@@ -38,7 +39,7 @@ export { classifyProcess } from "./upgrade/processes";
 export type { HostProcess, UpgradeDeps } from "./upgrade/shared";
 
 const USAGE =
-  "Usage: workit upgrade [--hosts=opencode,cursor,codex,pi,claude-code|none] [--cli] [--preview | --yes | --apply --confirm] [--json]\n       workit upgrade --check [--json]\n       workit upgrade --set-updates=prompt|auto|off\n";
+  "Usage: workit upgrade [--hosts=opencode,codex,claude-code|none] [--cli] [--preview | --yes | --apply --confirm] [--json]\n       workit upgrade --check [--json]\n       workit upgrade --set-updates=prompt|auto|off\n";
 
 export async function runUpgradeCommand(argv: string[], deps: UpgradeDeps = {}): Promise<number> {
   const { env, home } = upgradePaths(deps);
@@ -273,6 +274,8 @@ async function upgradeOnce(
   // ytrack keeps its own skill: the per-host copies an older Workit made go.
   const skill = retireYtrackSkillCopies({ home, env });
   if (skill) result.hosts.push(skill);
+  // Cursor and Pi are no longer supported: what an older Workit installed for them goes.
+  result.hosts.push(...retireHosts({ home, env }));
   deps.onResult?.(result.hosts);
   handed.rows = result.hosts;
   const failed = !result.ok || !permissionsOk;
@@ -431,7 +434,7 @@ export async function runLaunchCommand(argv: string[], deps: UpgradeDeps = {}): 
   const [host, ...args] = argv;
   if (!LAUNCH_HOSTS.includes(host as HostId)) {
     (deps.out ?? process.stdout).write(
-      "Usage: workit launch <opencode|cursor|codex|pi> [--auto-upgrade] [-- host arguments]\n",
+      "Usage: workit launch <opencode|codex> [--auto-upgrade] [-- host arguments]\n",
     );
     return 2;
   }

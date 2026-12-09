@@ -1,4 +1,4 @@
-// The Node the host hooks run on. Claude Code, Codex and Cursor launch their
+// The Node the host hooks run on. Claude Code and Codex launch their
 // hooks with the bare PATH `node`, which a version manager may pin to a Node
 // below the floor (a repo's .nvmrc). The launchers then look for a Node >= the
 // floor themselves (core/node-resolve.mjs): `workit setup` and `workit upgrade`

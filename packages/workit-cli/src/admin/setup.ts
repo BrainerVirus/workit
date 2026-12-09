@@ -1,13 +1,11 @@
-import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { recordHookNode } from "./hook-node";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import {
-  cpSync,
   hostCommandRefusal,
   mkdirSync,
-  mkdtempSync,
   renameSync,
   rmSync,
   writeFileExclusive,
@@ -33,17 +31,7 @@ import { isConfigSchemaFile, withSchemaRef } from "@workit-dev/core/src/core/con
 import { GITIGNORE_ENTRIES } from "@workit-dev/core/src/core/gitignore";
 import { planHygieneFiles, projectTarget } from "@workit-dev/core/src/core/hygiene";
 import { packageRoot } from "@workit-dev/core/src/core/package-root";
-import {
-  cursorHooksEntry,
-  cursorMcpServerEntry,
-  CURSOR_RUNTIME_PACKAGE,
-  isWorkitPlugin,
-  mergeCursorHooks,
-  mergeCursorMcp,
-  mergeCursorSettings,
-  mergeOpenCodeConfig,
-  OPENCODE_NPM_PIN,
-} from "./registration";
+import { isWorkitPlugin, mergeOpenCodeConfig, OPENCODE_NPM_PIN } from "./registration";
 import { runDoctor, type DoctorReport } from "./doctor";
 import { sealAfterWrite, sealBefore } from "@workit-dev/core/src/autonomy";
 import { SEAL_COMMAND } from "@workit-dev/core/src/core/grant-seal";
@@ -67,14 +55,10 @@ import {
 
 import {
   isCodexWorkitInstalled,
-  isPiWorkitInstalled,
   isClaudeWorkitInstalled,
   claudeConfigDir,
   openCodeInstalledPlugin,
   claudeRegistryProblem,
-  hostFileProblem,
-  piSettingsProblem,
-  piWorkitPackage,
   planHostInstall,
   runHostInstall,
   type HostCommandRunner,
@@ -126,10 +110,9 @@ export type SetupMutation =
       expectedRevision: string;
     }
   | { type: "append-gitignore"; path: string; entries: string[] }
-  // AR-09: host registration merges and the adapter package copy are planned
-  // during preview so the reviewed mutation set IS the Apply write set.
+  // AR-09: host registration merges are planned during preview so the
+  // reviewed mutation set IS the Apply write set.
   | { type: "register-platform"; platform: Platform; path: string }
-  | { type: "install-adapter"; platform: "cursor"; path: string }
   | {
       type: "install-host";
       platform: HostId;
@@ -418,10 +401,8 @@ export type HostOnlyInstallPlan = {
 };
 
 type HostOnlyInstallOptions = SetupPreviewOptions & {
-  /** The npm version Cursor's download and a new Pi install pin; default latest. */
+  /** The npm version a new host install pins; default latest. */
   packageVersion?: string;
-  /** Pi: the Workit package root `pi list` named, when known. */
-  piPackageRoot?: string | null;
 };
 
 const describeMutations = (
@@ -435,20 +416,10 @@ const describeMutations = (
       diff.commands.push(
         ...mutation.commands.map((step) => [step.command, ...step.args].join(" ")),
       );
-    if (
-      mutation.type !== "install-host" &&
-      mutation.type !== "install-adapter" &&
-      mutation.type !== "register-platform"
-    )
-      continue;
+    if (mutation.type !== "install-host" && mutation.type !== "register-platform") continue;
     diff.files.push(mutation.path);
     if (mutation.type !== "register-platform") continue;
-    const registration =
-      mutation.platform === "opencode"
-        ? opencodeRegistration(opencodeRoot, res)
-        : mutation.path === res.cursorSettings
-          ? cursorSettingsRegistration(res)
-          : cursorMcpRegistration(res);
+    const registration = opencodeRegistration(opencodeRoot, res);
     if (!("error" in registration))
       diff.keys.push(...registration.merged.changed.map((key) => `${mutation.path}: ${key}`));
   }
@@ -458,27 +429,7 @@ const describeMutations = (
 const registered = (registration: Registration): boolean =>
   registration.existing.kind === "record" && registration.merged.changed.length === 0;
 
-/** Cursor is healthy when its plugin dir holds the adapter (the resolved source's
- *  content, or the requested version) and settings and mcp.json register it. */
-const cursorHealthy = (res: ResolvedApply, opts: HostOnlyInstallOptions): boolean => {
-  const installed = path.join(res.cursorPluginDir, "package.json");
-  if (!isAdapter(res.cursorPluginDir, "cursor") || lstatSync(res.cursorPluginDir).isSymbolicLink())
-    return false;
-  const root = adapterRoot("cursor", res, opts.preferInstalledAdapter);
-  if (root !== null && !samePluginContent(root, res.cursorPluginDir, res.cursorPluginDir))
-    return false;
-  const wanted = opts.packageVersion;
-  if (
-    root === null &&
-    wanted &&
-    wanted !== "latest" &&
-    readConfigRecord(installed)?.version !== wanted
-  )
-    return false;
-  return registered(cursorSettingsRegistration(res)) && registered(cursorMcpRegistration(res));
-};
-
-const HOST_IDS: readonly HostId[] = ["claude-code", "opencode", "codex", "cursor", "pi"];
+const HOST_IDS: readonly HostId[] = ["claude-code", "opencode", "codex"];
 
 /** A host id the host-only planner does not know: never read as "already healthy". */
 class UnknownHostError extends Error {
@@ -524,7 +475,7 @@ export function planHostOnlyInstall(
   });
   try {
     if (host === "opencode") {
-      opencodeRoot = adapterRoot("opencode", res, opts.preferInstalledAdapter);
+      opencodeRoot = adapterRoot("opencode", res);
       const registration = opencodeRegistration(opencodeRoot, res);
       notes.push(
         "OpenCode downloads and refreshes the npm package of its pin itself when it loads",
@@ -541,33 +492,15 @@ export function planHostOnlyInstall(
     }
     // A host file that cannot be read is reported, never rewritten.
     const unreadable = (
-      host === "claude-code"
-        ? [claudeRegistryProblem(res.home, env)]
-        : host === "pi"
-          ? [piSettingsProblem(res.home, env)]
-          : host === "cursor"
-            ? [hostFileProblem(res.cursorSettings), hostFileProblem(res.cursorMcp)]
-            : []
+      host === "claude-code" ? [claudeRegistryProblem(res.home, env)] : []
     ).filter((problem): problem is string => problem !== null);
     if (unreadable.length) {
       notes.push(...unreadable);
       return plan([]);
     }
-    if (host === "cursor")
-      return plan(
-        cursorHealthy(res, opts)
-          ? []
-          : platformMutations(host, res, { packageVersion: opts.packageVersion }),
-      );
-    const pi = host === "pi" ? piWorkitPackage(res.home, env, opts.piPackageRoot ?? null) : null;
-    if (pi && !pi.npm && pi.state !== "ok")
-      notes.push(
-        `Pi lists the local checkout ${pi.root}, which does not load; build it there (bun run build)`,
-      );
     return plan(
       platformMutations(host, res, {
         repair: true,
-        piPackageRoot: opts.piPackageRoot ?? null,
         ...(opts.packageVersion ? { packageVersion: opts.packageVersion } : {}),
       }),
     );
@@ -582,23 +515,19 @@ export function planHostOnlyInstall(
 
 /** Where a host's native install lands: the reviewed path of its install-host mutation. */
 const hostInstallRecord = (platform: HostId, home: string, env: NodeJS.ProcessEnv): string =>
-  platform === "cursor"
-    ? path.join(home, ".cursor", "plugins", "local", ".workit-package-bootstrap")
-    : platform === "codex"
-      ? path.join(
-          env.CODEX_HOME ?? path.join(home, ".codex"),
-          "plugins",
-          "cache",
-          CODEX_MARKETPLACE,
-          "workit",
-        )
-      : platform === "pi"
-        ? path.join(env.PI_CODING_AGENT_DIR ?? path.join(home, ".pi", "agent"), "settings.json")
-        : platform === "claude-code"
-          ? path.join(claudeConfigDir(home, env), "plugins", "installed_plugins.json")
-          : "";
+  platform === "codex"
+    ? path.join(
+        env.CODEX_HOME ?? path.join(home, ".codex"),
+        "plugins",
+        "cache",
+        CODEX_MARKETPLACE,
+        "workit",
+      )
+    : platform === "claude-code"
+      ? path.join(claudeConfigDir(home, env), "plugins", "installed_plugins.json")
+      : "";
 
-type PlatformPlan = { packageVersion?: string; repair?: boolean; piPackageRoot?: string | null };
+type PlatformPlan = { packageVersion?: string; repair?: boolean };
 
 /** One platform's install mutations: the host's own files and registrations, nothing else. */
 function platformMutations(
@@ -609,42 +538,22 @@ function platformMutations(
   const { home, cwd, env } = res;
   if (platform === "opencode")
     return [{ type: "register-platform", platform, path: res.opencodeConfig }];
-  if (platform === "cursor") {
-    const mutations: SetupMutation[] = [];
-    if (adapterRoot("cursor", res) === null)
-      mutations.push({
-        type: "install-host",
-        platform: "cursor",
-        path: hostInstallRecord("cursor", home, env),
-        commands: planHostInstall("cursor", {
-          home,
-          cwd,
-          env,
-          packageVersion: plan.packageVersion ?? "latest",
-          targetDir: res.cursorPluginDir,
-        }),
-      });
-    mutations.push({ type: "install-adapter", platform, path: res.cursorPluginDir });
-    mutations.push({ type: "register-platform", platform, path: res.cursorSettings });
-    mutations.push({ type: "register-platform", platform, path: res.cursorMcp });
-    return mutations;
-  }
-  if (platform !== "codex" && platform !== "pi" && platform !== "claude-code") return [];
+  if (platform !== "codex" && platform !== "claude-code") return [];
   const commands = planHostInstall(platform, {
     home,
     cwd,
     env,
     ...(plan.packageVersion ? { packageVersion: plan.packageVersion } : {}),
-    ...(plan.repair ? { repair: true, piPackageRoot: plan.piPackageRoot ?? null } : {}),
+    ...(plan.repair ? { repair: true } : {}),
   });
   return commands.length > 0
     ? [{ type: "install-host", platform, path: hostInstallRecord(platform, home, env), commands }]
     : [];
 }
 
-type Platform = "opencode" | "cursor";
+type Platform = "opencode";
 
-export type SetupResultStatus = "Installed" | "Configured" | "Skipped" | "Failed";
+type SetupResultStatus = "Installed" | "Configured" | "Skipped" | "Failed";
 
 type SetupResultEntry = {
   platform: HostId | "core";
@@ -674,14 +583,9 @@ export type ApplySetupOptions = {
   cwd?: string;
   env?: NodeJS.ProcessEnv;
   opencodeConfig?: string;
-  cursorSettings?: string;
-  cursorMcp?: string;
-  cursorPluginDir?: string;
   stateDir?: string;
   /** Injectable synchronous host runner; defaults to a bounded no-shell spawn. */
   runHostCommand?: HostCommandRunner;
-  /** Prefer staged npm adapter assets, used by the explicit upgrade flow. */
-  preferInstalledAdapter?: boolean;
   /**
    * The user at an interactive terminal outside an agent (default: both
    * stdio streams are TTYs and no agent marker is set): a workspaces.json
@@ -697,9 +601,6 @@ type ResolvedApply = {
   cwd: string;
   env: NodeJS.ProcessEnv;
   opencodeConfig: string;
-  cursorSettings: string;
-  cursorMcp: string;
-  cursorPluginDir: string;
 };
 
 // Shared path resolution for preview AND apply: the preview plans the platform
@@ -719,10 +620,6 @@ const resolveSetupPaths = (
     env,
     opencodeConfig:
       options.opencodeConfig ?? path.join(home, ".config", "opencode", "opencode.json"),
-    cursorSettings: options.cursorSettings ?? path.join(home, ".cursor", "settings.json"),
-    cursorMcp: options.cursorMcp ?? path.join(home, ".cursor", "mcp.json"),
-    cursorPluginDir:
-      options.cursorPluginDir ?? path.join(home, ".cursor", "plugins", "local", "workit"),
   };
 };
 
@@ -971,8 +868,7 @@ function applyMutation(m: CoreMutation, terminal = false): SetupResultEntry {
 // Package-native adapter resolution, in order: an explicit dev checkout
 // (WORKIT_DEV, authoritative when set), the package as Node resolves
 // it from the running CLI (nested `npm i -g` node_modules, hoisted siblings, a
-// workspace link), the host's own install (Cursor's staged bootstrap,
-// OpenCode's plugin cache), then a dev checkout found walking up from cwd. No
+// workspace link), the host's own install (OpenCode's plugin cache), then a dev checkout found walking up from cwd. No
 // share clone (~/.local/share/workit): nothing keeps it at the CLI's version,
 // so it would install an older adapter as current.
 const isAdapter = (root: string, platform: Platform): boolean => {
@@ -988,8 +884,8 @@ const isAdapter = (root: string, platform: Platform): boolean => {
 
 /** Every directory Node would load `@workit-dev/<platform>` from for
  *  the running CLI, nearest first. It probes the package directory itself, so
- *  a package without a resolvable main (Cursor) or behind an exports map that
- *  hides package.json (OpenCode) still counts. */
+ *  a package behind an exports map that hides package.json (OpenCode) still
+ *  counts. */
 const nodeResolvedAdapters = (platform: Platform): string[] => {
   const name = `@workit-dev/${platform}`;
   const require = createRequire(path.join(packageRoot(), "package.json"));
@@ -1007,20 +903,8 @@ const realRoot = (root: string): string => {
 function adapterRoot(
   platform: Platform,
   res: Pick<ResolvedApply, "home" | "cwd" | "env" | "dev">,
-  preferInstalledAdapter = false,
 ): string | null {
   const candidates: string[] = [];
-  const stagedCursor = path.join(
-    res.home,
-    ".cursor",
-    "plugins",
-    "local",
-    ".workit-package-bootstrap",
-    "node_modules",
-    "@workit-dev",
-    "cursor",
-  );
-  if (platform === "cursor" && preferInstalledAdapter) candidates.push(stagedCursor);
   if (res.dev) {
     // A dev checkout is the complete source of truth for adapter packages: when
     // WORKIT_DEV is set, a package missing from it is a real failure,
@@ -1028,7 +912,6 @@ function adapterRoot(
     candidates.push(path.join(res.dev, "packages", `workit-${platform}`));
   } else {
     candidates.push(...nodeResolvedAdapters(platform));
-    if (platform === "cursor") candidates.push(stagedCursor);
     if (platform === "opencode") {
       const cached = openCodeInstalledPlugin(res.home, res.env);
       if (cached) candidates.push(cached.root);
@@ -1149,226 +1032,8 @@ function applyOpenCode(root: string | null, res: ResolvedApply): SetupResultEntr
 // and write the same `.workit-root` marker so a re-sync from the same
 // source is a truthful Skipped. The shipped mcp.json is the Marketplace-safe
 // npx command (CA-17), so it is copied verbatim — no absolute dist derivation.
-const CURSOR_HOOKS_FILE = path.join("hooks", "hooks-cursor.json");
-
-/** The shipped hooks-cursor.json reaches the launcher through
- *  `${CURSOR_PLUGIN_ROOT}`; a local install writes the absolute launcher path
- *  of `pluginDir` into every event so hooks never depend on Cursor expanding
- *  the variable. Unparseable content is copied as is. */
-const localizedCursorHooks = (shipped: Buffer, pluginDir: string): Buffer => {
-  try {
-    const merged = mergeCursorHooks(
-      JSON.parse(shipped.toString("utf8")),
-      { command: cursorHooksEntry(pluginDir).command },
-      pluginDir,
-    );
-    return Buffer.from(`${JSON.stringify(merged.config, null, 2)}\n`);
-  } catch {
-    return shipped;
-  }
-};
-
-const samePluginContent = (
-  src: string,
-  dest: string,
-  pluginDir: string,
-  relative = "",
-): boolean => {
-  try {
-    for (const entry of readdirSync(src, { withFileTypes: true })) {
-      if (entry.name === "node_modules") continue;
-      const source = path.join(src, entry.name);
-      const installed = path.join(dest, entry.name);
-      const rel = path.join(relative, entry.name);
-      if (entry.isDirectory()) {
-        if (
-          !statSync(installed).isDirectory() ||
-          !samePluginContent(source, installed, pluginDir, rel)
-        )
-          return false;
-      } else {
-        const expected =
-          rel === CURSOR_HOOKS_FILE
-            ? localizedCursorHooks(readFileSync(source), pluginDir)
-            : readFileSync(source);
-        if (!expected.equals(readFileSync(installed))) return false;
-      }
-    }
-    for (const entry of readdirSync(dest, { withFileTypes: true })) {
-      if (existsSync(path.join(src, entry.name))) continue;
-      const rel = path.join(relative, entry.name);
-      if (rel === ".workit-root") continue;
-      if (relative === "rules" && entry.isFile() && entry.name.endsWith(".mdc")) continue;
-      return false;
-    }
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-const preservedCursorRules = (src: string, dest: string): Map<string, Buffer> => {
-  const preserved = new Map<string, Buffer>();
-  const sourceRules = path.join(src, "rules");
-  const installedRules = path.join(dest, "rules");
-  try {
-    for (const entry of readdirSync(installedRules, { withFileTypes: true })) {
-      if (!entry.isFile() || !entry.name.endsWith(".mdc")) continue;
-      if (existsSync(path.join(sourceRules, entry.name))) continue;
-      preserved.set(entry.name, readFileSync(path.join(installedRules, entry.name)));
-    }
-  } catch {
-    /* no compiled user rules */
-  }
-  return preserved;
-};
-
-/** Install Cursor plugin files as a real directory (never a symlink into a package cache). */
-export function copyPluginDir(src: string, dest: string): SetupResultStatus {
-  // pnpm dlx/pacquet (and similar) expose packages as symlinks into a content
-  // store. Node's cpSync copies a symlink *root* as a symlink, so the installed
-  // plugin would point into an ephemeral cache. Always materialize from the
-  // realpath so ~/.cursor/plugins/local/workit is a real directory.
-  const realSrc = realpathSync(src);
-  const marker = path.join(dest, ".workit-root");
-  const destIsLink = existsSync(dest) && lstatSync(dest).isSymbolicLink();
-  const synced =
-    !destIsLink &&
-    readFileSafe(marker)?.trim() === realSrc &&
-    samePluginContent(realSrc, dest, dest);
-  if (synced) return "Skipped";
-  const hadDir = existsSync(dest);
-  const rules = preservedCursorRules(realSrc, dest);
-  const parent = path.dirname(dest);
-  mkdirSync(parent, { recursive: true });
-  const swap = mkdtempSync(path.join(parent, `.${path.basename(dest)}.swap-`));
-  const stage = path.join(swap, "stage");
-  const backup = path.join(swap, "backup");
-  try {
-    cpSync(realSrc, stage, {
-      recursive: true,
-      filter: (entry) => !path.relative(realSrc, entry).split(path.sep).includes("node_modules"),
-    });
-    const stagedHooks = path.join(stage, CURSOR_HOOKS_FILE);
-    if (existsSync(stagedHooks))
-      writeFileSync(stagedHooks, localizedCursorHooks(readFileSync(stagedHooks), dest));
-    for (const [name, content] of rules) {
-      mkdirSync(path.join(stage, "rules"), { recursive: true });
-      writeFileSync(path.join(stage, "rules", name), content);
-    }
-    writeFileSync(path.join(stage, ".workit-root"), realSrc + "\n", "utf8");
-    if (!samePluginContent(realSrc, stage, dest))
-      throw new Error("staged adapter content is incomplete");
-    if (lstatSync(stage).isSymbolicLink()) {
-      throw new Error("staged adapter resolved to a symlink — refusing fragile cache install");
-    }
-    if (hadDir) renameSync(dest, backup);
-    try {
-      renameSync(stage, dest);
-    } catch (error) {
-      if (hadDir && !existsSync(dest)) renameSync(backup, dest);
-      throw error;
-    }
-    rmSync(backup, { recursive: true, force: true });
-  } finally {
-    rmSync(swap, { recursive: true, force: true });
-  }
-  return hadDir ? "Configured" : "Installed";
-}
-
-// One reviewed mutation per Cursor write target (AR-09): the settings merge and
-// the mcp merge are dispatched independently, exactly like the adapter copy.
-const cursorSettingsRegistration = (res: ResolvedApply): Registration => {
-  const existing = readExisting(res.cursorSettings);
-  return {
-    existing,
-    merged: mergeCursorSettings(
-      existing.kind === "record" ? existing.value : {},
-      res.cursorPluginDir,
-      res.home,
-    ),
-  };
-};
-
-/** Cursor's mcp.json merge, unwritten: an exact package pin the user chose stays. */
-const cursorMcpRegistration = (res: ResolvedApply): Registration => {
-  const existing = readExisting(res.cursorMcp);
-  const mcpBase = existing.kind === "record" ? existing.value : {};
-  const server = cursorMcpServerEntry(res.cursorPluginDir);
-  const servers = isRecord(mcpBase.mcpServers) ? mcpBase.mcpServers : {};
-  const current = isRecord(servers.workit) ? servers.workit : {};
-  const previousArgs = Array.isArray(current.args) ? current.args.map(String) : [];
-  const previousPackage = previousArgs.find(
-    (arg) =>
-      arg.startsWith("--package=@workit-dev/cursor@") &&
-      arg !== `--package=${CURSOR_RUNTIME_PACKAGE}`,
-  );
-  if (previousPackage) {
-    const index = server.args.findIndex((arg) => arg.startsWith("--package="));
-    if (index >= 0) server.args[index] = previousPackage;
-  }
-  return { existing, merged: mergeCursorMcp(mcpBase, "workit", server) };
-};
-
-function applyCursorSettings(root: string, res: ResolvedApply): SetupResultEntry {
-  mkdirSync(path.dirname(res.cursorSettings), { recursive: true });
-  const { existing: settingsExisting, merged: settings } = cursorSettingsRegistration(res);
-  if (settingsExisting.kind === "malformed") {
-    return {
-      platform: "cursor",
-      file: res.cursorSettings,
-      status: "Failed",
-      detail: `cannot merge into malformed config: ${settingsExisting.error} — repair or remove the file`,
-    };
-  }
-  if (settings.changed.length === 0) {
-    return {
-      platform: "cursor",
-      file: res.cursorSettings,
-      status: "Skipped",
-      detail: "already registered",
-    };
-  }
-  writeFileSync(res.cursorSettings, JSON.stringify(settings.config, null, 2) + "\n", "utf8");
-  return {
-    platform: "cursor",
-    file: res.cursorSettings,
-    status: settingsExisting.kind === "record" ? "Configured" : "Installed",
-  };
-}
-
-function applyCursorMcp(root: string, res: ResolvedApply): SetupResultEntry {
-  mkdirSync(path.dirname(res.cursorMcp), { recursive: true });
-  const { existing: mcpExisting, merged: mcp } = cursorMcpRegistration(res);
-  if (mcpExisting.kind === "malformed") {
-    return {
-      platform: "cursor",
-      file: res.cursorMcp,
-      status: "Failed",
-      detail: `cannot merge into malformed config: ${mcpExisting.error} — repair or remove the file`,
-    };
-  }
-  if (mcp.changed.length === 0) {
-    return {
-      platform: "cursor",
-      file: res.cursorMcp,
-      status: "Skipped",
-      detail: "already registered",
-    };
-  }
-  writeFileSync(res.cursorMcp, JSON.stringify(mcp.config, null, 2) + "\n", "utf8");
-  return {
-    platform: "cursor",
-    file: res.cursorMcp,
-    status: mcpExisting.kind === "record" ? "Configured" : "Installed",
-  };
-}
-
 function verifyPlatform(platform: Platform, res: ResolvedApply): DoctorReport | null {
   if (platform === "opencode" && !existsSync(res.opencodeConfig)) return null;
-  if (platform === "cursor" && !existsSync(res.cursorSettings) && !existsSync(res.cursorMcp)) {
-    return null;
-  }
   return runDoctor({
     host: platform,
     installer: true,
@@ -1379,9 +1044,6 @@ function verifyPlatform(platform: Platform, res: ResolvedApply): DoctorReport | 
     cwd: res.cwd,
     env: res.env,
     opencodeConfig: res.opencodeConfig,
-    cursorSettings: res.cursorSettings,
-    cursorMcp: res.cursorMcp,
-    cursorPluginDir: res.cursorPluginDir,
   });
 }
 
@@ -1467,9 +1129,6 @@ export function applySetupPreview(
   // path (a caller that resolved the preview with different options) fails
   // fast — Failed, no write — instead of silently writing an unreviewed path.
   const rootFor = new Map<Platform, string | null>();
-  // CA-09: cursor registration only proceeds after the canonical copy
-  // succeeded — a failed copy must never be registered.
-  let cursorCopyOk = false;
   for (const mutation of preview.mutations) {
     if (mutation.type === "install-host") {
       const expectedPath = hostInstallRecord(mutation.platform, res.home, res.env);
@@ -1521,17 +1180,12 @@ export function applySetupPreview(
         });
       }
       if (!installed.ok) continue;
-      if (mutation.platform === "cursor" && installed.packageRoot) {
-        rootFor.set("cursor", installed.packageRoot);
-      }
       const verified =
         mutation.platform === "codex"
           ? isCodexWorkitInstalled(res.home, res.env)
-          : mutation.platform === "pi"
-            ? isPiWorkitInstalled(res.home, res.env)
-            : mutation.platform === "claude-code"
-              ? isClaudeWorkitInstalled(res.home, res.env, null)
-              : true;
+          : mutation.platform === "claude-code"
+            ? isClaudeWorkitInstalled(res.home, res.env, null)
+            : true;
       if (!verified) {
         entries.push({
           platform: mutation.platform,
@@ -1543,19 +1197,12 @@ export function applySetupPreview(
       }
       continue;
     }
-    if (mutation.type !== "register-platform" && mutation.type !== "install-adapter") {
+    if (mutation.type !== "register-platform") {
       entries.push(applyMutation(mutation, terminal));
       continue;
     }
     const platform = mutation.platform;
-    const resolvedPath =
-      mutation.type === "install-adapter"
-        ? res.cursorPluginDir
-        : platform === "opencode"
-          ? res.opencodeConfig
-          : mutation.path === res.cursorSettings
-            ? res.cursorSettings
-            : res.cursorMcp;
+    const resolvedPath = res.opencodeConfig;
     if (mutation.path !== resolvedPath) {
       entries.push({
         platform,
@@ -1567,7 +1214,7 @@ export function applySetupPreview(
     }
     let root = rootFor.get(platform);
     if (root === undefined) {
-      root = adapterRoot(platform, res, options.preferInstalledAdapter);
+      root = adapterRoot(platform, res);
       rootFor.set(platform, root);
     }
     if (root === null && registersNpmPin(platform, res)) {
@@ -1583,31 +1230,7 @@ export function applySetupPreview(
       });
       continue;
     }
-    if (mutation.type === "install-adapter") {
-      try {
-        const status = copyPluginDir(root, mutation.path);
-        cursorCopyOk = true;
-        entries.push({ platform, file: mutation.path, status });
-      } catch (error) {
-        entries.push({
-          platform,
-          file: mutation.path,
-          status: "Failed",
-          detail: `adapter install failed: ${error instanceof Error ? error.message : String(error)}`,
-        });
-      }
-    } else if (platform === "opencode") {
-      entries.push(applyOpenCode(root, res));
-    } else if (!cursorCopyOk) {
-      // CA-09: the canonical copy failed — leave the registration intact.
-      continue;
-    } else {
-      entries.push(
-        mutation.path === res.cursorSettings
-          ? applyCursorSettings(root, res)
-          : applyCursorMcp(root, res),
-      );
-    }
+    entries.push(applyOpenCode(root, res));
   }
   for (const preserved of preview.preserved) {
     entries.push({
@@ -1633,7 +1256,7 @@ export function applySetupPreview(
   // writes succeeded is verified by the shared offline doctor.
   const doctor: DoctorReport[] = [];
   for (const platform of preview.platforms) {
-    if (platform !== "opencode" && platform !== "cursor") continue;
+    if (platform !== "opencode") continue;
     const root = rootFor.get(platform);
     if (root === undefined || (root === null && !registersNpmPin(platform, res))) continue;
     if (!entries.some((e) => e.platform === platform && e.status !== "Failed")) continue;
@@ -1641,25 +1264,10 @@ export function applySetupPreview(
     if (!report) continue;
     doctor.push(report);
     if (report.exitCode === 0) continue;
-    if (platform === "opencode") {
-      const entry = entries.find((e) => e.platform === "opencode" && e.file === res.opencodeConfig);
-      if (entry) {
-        entry.status = "Failed";
-        entry.detail = `${entry.detail ? entry.detail + " — " : ""}doctor: ${failedDetail(report)}`;
-      }
-    } else {
-      const primary = entries.find((e) => e.platform === "cursor" && e.file === res.cursorSettings);
-      if (primary) {
-        primary.status = "Failed";
-        primary.detail = `${primary.detail ? primary.detail + " — " : ""}doctor: ${failedDetail(report)}`;
-      } else {
-        entries.push({
-          platform: "cursor",
-          file: res.cursorSettings,
-          status: "Failed",
-          detail: `doctor: ${failedDetail(report)}`,
-        });
-      }
+    const entry = entries.find((e) => e.platform === "opencode" && e.file === res.opencodeConfig);
+    if (entry) {
+      entry.status = "Failed";
+      entry.detail = `${entry.detail ? entry.detail + " — " : ""}doctor: ${failedDetail(report)}`;
     }
   }
 
@@ -1757,7 +1365,7 @@ export const setupCompletionGuidance = (): string[] => [
 ];
 
 // Shared per-workspace branch policy writer (CA-06): the initApplyData
-// branch_policy action (OpenCode/Cursor) and the Task 5 wizard both route
+// branch_policy action (OpenCode) and the Task 5 wizard both route
 // through this proposal→write path, so the written bytes are identical. The
 // write is idempotent: a matching entry is reported already-configured without
 // touching the file; an existing entry is updated; otherwise appended.

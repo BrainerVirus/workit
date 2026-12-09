@@ -78,7 +78,7 @@ test("G models.enforce strict, W models show prints, T the header names the mode
     "models for claude_code (models.enforce strict: a configured role model beats one the spawn names)",
   );
   expect(text).toContain(
-    "verifier: sonnet  [built-in]; agent file on claude_code, opencode, codex, cursor; advisory on pi",
+    "verifier: sonnet  [built-in]; agent file on claude_code, opencode, codex",
   );
 });
 
@@ -101,17 +101,13 @@ test("G models.lead and a default role, W models show runs, T the lead is listed
     claude_code: "advisory",
     opencode: "advisory",
     codex: "advisory",
-    cursor: "advisory",
-    pi: "advisory",
   });
   expect(data.enforcement.verifier).toEqual({
     claude_code: "agent file",
     opencode: "agent file",
     codex: "agent file",
-    cursor: "agent file",
-    pi: "advisory",
   });
-  expect(data.enforcement["implementer hard"]).toMatchObject({ codex: "advisory", pi: "advisory" });
+  expect(data.enforcement["implementer hard"]).toMatchObject({ codex: "advisory" });
   let text = "";
   await main(["models", "show", "--host", "claude_code"], {
     cwd,
@@ -120,10 +116,10 @@ test("G models.lead and a default role, W models show runs, T the lead is listed
     stderr: () => {},
   });
   expect(text).toContain(
-    "lead: opus  [models.lead in the global default]; advisory on claude_code, opencode, codex, cursor, pi",
+    "lead: opus  [models.lead in the global default]; advisory on claude_code, opencode, codex",
   );
   expect(text).toContain(
-    "default: haiku  [models.roles in the global default]; spawn fill on claude_code, opencode; advisory on codex, cursor, pi",
+    "default: haiku  [models.roles in the global default]; spawn fill on claude_code, opencode; advisory on codex",
   );
 });
 

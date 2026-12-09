@@ -634,8 +634,6 @@ const HOOK_ENTRIES = [
   "packages/workit-claude-code/src/run.ts",
   "packages/workit-codex/hooks/workit-hook.ts",
   "packages/workit-codex/hooks/launcher.ts",
-  "packages/workit-cursor/hooks/workit-hook.ts",
-  "packages/workit-cursor/hooks/session-start.ts",
 ];
 
 test.each(HOOK_ENTRIES)(

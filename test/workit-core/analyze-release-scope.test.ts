@@ -128,7 +128,7 @@ describe("analyzeReleaseScope", () => {
     r.tag("workit-dev-v0.8.11");
     try {
       r.commit("fix(core): bug", { "packages/workit-core/src/a.ts": "a\n" });
-      r.commit("feat(cursor): thing", { "packages/workit-cursor/hooks/h.ts": "h\n" });
+      r.commit("feat(codex): thing", { "packages/workit-codex/hooks/h.ts": "h\n" });
       expect(analyzeReleaseScope(r.root).level).toBe("minor");
       r.commit("fix(opencode): boom\n\nBREAKING CHANGE: dropped flag", {
         "packages/workit-opencode/src/b.ts": "b\n",
@@ -204,9 +204,7 @@ describe("analyzeReleaseScope", () => {
           "workit-mcp",
           "workit-cli",
           "workit-opencode",
-          "workit-cursor",
           "workit-codex",
-          "workit-pi",
           "workit-claude-code",
         ],
       });
@@ -252,9 +250,7 @@ describe("analyzeReleaseScope", () => {
           "workit-mcp",
           "workit-cli",
           "workit-opencode",
-          "workit-cursor",
           "workit-codex",
-          "workit-pi",
           "workit-claude-code",
         ],
       });
@@ -297,9 +293,7 @@ describe("analyzeReleaseScope", () => {
           "workit-mcp",
           "workit-cli",
           "workit-opencode",
-          "workit-cursor",
           "workit-codex",
-          "workit-pi",
           "workit-claude-code",
         ],
       });

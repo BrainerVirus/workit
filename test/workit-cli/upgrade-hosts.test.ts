@@ -26,11 +26,10 @@ const write = (file: string, value: unknown) => {
   writeFileSync(file, typeof value === "string" ? value : JSON.stringify(value));
 };
 
-/** A home with Pi, Codex, Claude Code and an npm global CLI in a fnm prefix, all one version behind. */
+/** A home with Codex, Claude Code and an npm global CLI in a fnm prefix, all one version behind. */
 const world = () => {
   const home = mkdtempSync(path.join(os.tmpdir(), "wk-upgrade-hosts-"));
   const calls: string[][] = [];
-  const piRoot = path.join(home, "pi-resolved");
   // The pre-#648 install: workit-cli in a fnm Node's npm global prefix.
   const fnmPrefix = path.join(home, ".local/share/fnm/node-versions/v24.0.0/installation");
   const cliPkg = path.join(fnmPrefix, "lib/node_modules/@workit-dev/cli/package.json");
@@ -43,13 +42,6 @@ const world = () => {
   const claudePlugin = path.join(home, ".claude/plugins/cache/workit/workit/1.0.0");
   const codexCache = path.join(home, ".codex/plugins/cache/workit/workit");
   write(path.join(home, ".config/workit/config.json"), { locale: "en" });
-  write(path.join(home, ".pi/agent/settings.json"), {
-    packages: ["npm:@workit-dev/pi"],
-  });
-  write(path.join(piRoot, "package.json"), {
-    name: "@workit-dev/pi",
-    version: "1.0.0",
-  });
   write(cliPkg, { name: "@workit-dev/cli", version: "1.0.0" });
   write(path.join(claudePlugin, ".claude-plugin/plugin.json"), {
     name: "workit",
@@ -83,16 +75,6 @@ const world = () => {
       });
       return { status: 0, stdout: "" };
     }
-    if (command === "pi" && args[0] === "update")
-      write(path.join(piRoot, "package.json"), {
-        name: "@workit-dev/pi",
-        version: "2.0.0",
-      });
-    if (command === "pi" && args[0] === "list")
-      return {
-        status: 0,
-        stdout: `npm:@workit-dev/pi\n  ${piRoot}\n`,
-      };
     if (command === "codex") {
       const answer = codexInventoryAnswer(args, [
         {
@@ -138,7 +120,7 @@ const world = () => {
       confirm: async () => true,
       doctor: () => ({ checks: [] }),
       out: { write: (text: string) => void out.push(text) },
-      // PATH holds only a node (Cursor's installer needs one), never a real workit.
+      // PATH holds only a node, never a real workit.
       env: { PATH: path.join(home, "bin") },
       installNode: () => ({ node: "node24", npmCli: "npm-cli.js", version: "24.0.0" }),
       pathWorkit: () => ({ path: path.join(home, ".local/bin/workit"), version: "2.0.0" }),
@@ -154,7 +136,7 @@ const isCliInstall = (command: string, args: string[]) =>
 
 const ran = (calls: string[][], line: string) => calls.some((call) => call.join(" ") === line);
 
-test("Given a plain `workit upgrade`, When it is confirmed once, Then the CLI, Claude Code, Codex and Pi are updated and the run ends doctor-verified", async () => {
+test("Given a plain `workit upgrade`, When it is confirmed once, Then the CLI, Claude Code and Codex are updated and the run ends doctor-verified", async () => {
   const w = world();
   try {
     let asked = 0;
@@ -180,7 +162,6 @@ test("Given a plain `workit upgrade`, When it is confirmed once, Then the CLI, C
     expect(ran(w.calls, "claude plugin marketplace update workit")).toBe(true);
     expect(ran(w.calls, "claude plugin update workit@workit")).toBe(true);
     expect(ran(w.calls, "codex plugin add workit@workit --json")).toBe(true);
-    expect(ran(w.calls, "pi update --extension npm:@workit-dev/pi")).toBe(true);
     // Codex agents are refreshed from the cached plugin's launcher.
     expect(w.calls.some((call) => call[0] === "node" && call.at(-1) === "--install-agents")).toBe(
       true,
@@ -225,12 +206,12 @@ test("Given --yes, Then it applies without asking; --apply --confirm stays the J
       throw new Error("must not ask");
     };
     expect(
-      await runUpgradeCommand(["--hosts=pi", "--yes"], {
+      await runUpgradeCommand(["--hosts=claude-code", "--yes"], {
         ...w.deps,
         confirm: never,
       }),
     ).toBe(0);
-    expect(w.text()).toMatch(/pi +updated +1\.0\.0 -> 2\.0\.0/);
+    expect(w.text()).toMatch(/claude-code +updated +1\.0\.0 -> 2\.0\.0/);
     // --hosts narrows the run: the CLI is only included by default or with --cli.
     expect(w.calls.some((call) => call[0] === "npm" && call[1] === "install")).toBe(false);
     w.out.length = 0;
@@ -260,7 +241,6 @@ test("Given one host fails, Then the others and the CLI still upgrade, the table
       /codex +FAILED +`codex plugin add workit@workit --json` failed \(exit 1\): no output/,
     );
     expect(text).toContain("fix: workit upgrade --hosts=codex");
-    expect(text).toMatch(/pi +updated/);
     expect(text).toMatch(/claude-code +updated/);
     expect(text).toMatch(/cli +updated/);
   } finally {
@@ -351,7 +331,7 @@ test("Given a Codex marketplace upgrade that keeps failing, Then the dependent a
   const failure = { status: 1, stdout: "", stderr: "error: failed to fetch marketplace" };
   const { w, deps } = flakyMarketplace([failure, failure]);
   try {
-    expect(await runUpgradeCommand(["--hosts=codex,pi", "--yes"], deps)).toBe(1);
+    expect(await runUpgradeCommand(["--hosts=codex,claude-code", "--yes"], deps)).toBe(1);
     expect(marketplaceUpgrades(w.calls)).toBe(2);
     expect(w.calls.some((call) => call[0] === "codex" && call[2] === "add")).toBe(false);
     expect(w.calls.some((call) => call[0] === "node" && call.at(-1) === "--install-agents")).toBe(
@@ -366,7 +346,7 @@ test("Given a Codex marketplace upgrade that keeps failing, Then the dependent a
     );
     expect(text).toContain("installed the Codex role agents from the cached plugin 2.0.0");
     expect(text).toContain("fix: workit upgrade --hosts=codex");
-    expect(text).toMatch(/pi +updated/);
+    expect(text).toMatch(/claude-code +updated/);
   } finally {
     w.cleanup();
   }
@@ -461,14 +441,14 @@ test("Given an interactive Codex session, Then only Codex is skipped, naming hos
   try {
     const processes = () => [{ pid: 4242, state: "S+", args: "codex --model gpt" }];
     expect(
-      await runUpgradeCommand(["--hosts=codex,pi", "--yes"], {
+      await runUpgradeCommand(["--hosts=codex,claude-code", "--yes"], {
         ...w.deps,
         processes,
       }),
     ).toBe(0);
     const text = w.text();
     expect(text).toMatch(/codex +skipped +close codex \(pid 4242: codex --model gpt\), then rerun/);
-    expect(text).toMatch(/pi +updated/);
+    expect(text).toMatch(/claude-code +updated/);
     expect(w.calls.some((call) => call[0] === "codex" && call[2] === "add")).toBe(false);
   } finally {
     w.cleanup();
@@ -534,76 +514,6 @@ test("Given Claude Code and OpenCode already at the published version, When upgr
   }
 });
 
-test("Given Cursor registered in mcp.json with its plugin dir missing, Then upgrade reinstalls it with the wizard's installer and leaves other config alone", async () => {
-  const w = world();
-  try {
-    const mcp = {
-      mcpServers: {
-        workit: {
-          command: "npx",
-          args: ["--package=@workit-dev/cursor", "workit-mcp"],
-        },
-        other: { command: "other" },
-      },
-    };
-    write(path.join(w.home, ".cursor/mcp.json"), mcp);
-    const workspaces = path.join(w.home, ".config/workit/workspaces.json");
-    write(workspaces, { version: 1, workspaces: [] });
-    const before = readFileSync(workspaces, "utf8");
-    const plan = previewUpgrade(["cursor"], w.deps);
-    expect(plan.entries).toHaveLength(1);
-    expect(plan.entries[0]).toEqual(
-      expect.objectContaining({
-        host: "cursor",
-        repair: true,
-        latest: "2.0.0",
-      }),
-    );
-    const install = plan.entries[0].commands.find((command) => command.args.includes("--prefix"));
-    expect(install?.args.at(-1)).toBe("@workit-dev/cursor@2.0.0");
-    const run = (command: string, args: string[]) => {
-      const prefix = args.indexOf("--prefix");
-      if (prefix >= 0) {
-        w.calls.push([command, ...args]);
-        const root = path.join(args[prefix + 1], "node_modules/@workit-dev/cursor");
-        write(path.join(root, "package.json"), {
-          name: "@workit-dev/cursor",
-          version: "2.0.0",
-        });
-        write(path.join(root, ".cursor-plugin/plugin.json"), {
-          name: "workit",
-        });
-        return { status: 0, stdout: "" };
-      }
-      return w.deps.run(command, args);
-    };
-    const result = await applyUpgrade(plan, { ...w.deps, run });
-    const cursor = result.hosts.find((entry) => entry.host === "cursor");
-    // The wizard's installer ran: the plugin dir is back with the requested version.
-    expect(
-      JSON.parse(
-        readFileSync(path.join(w.home, ".cursor/plugins/local/workit/package.json"), "utf8"),
-      ).version,
-    ).toBe("2.0.0");
-    // Setup's own post-install doctor refuses this synthetic package (no skills,
-    // no launcher), and upgrade reports that as Cursor's failure only.
-    expect(cursor).toEqual(
-      expect.objectContaining({
-        status: "failed",
-        fix: "workit upgrade --hosts=cursor",
-      }),
-    );
-    expect(w.calls.some((call) => call.includes("--prefix"))).toBe(true);
-    expect(readFileSync(workspaces, "utf8")).toBe(before);
-    expect(
-      JSON.parse(readFileSync(path.join(w.home, ".cursor/mcp.json"), "utf8")).mcpServers.other,
-    ).toEqual({ command: "other" });
-    expect(existsSync(path.join(w.home, ".config/workit/config.json"))).toBe(true);
-  } finally {
-    w.cleanup();
-  }
-});
-
 test("Given doctor still finds an upgrade-fixable row, Then the run prints what is left with doctor's fix", async () => {
   const w = world();
   try {
@@ -618,7 +528,9 @@ test("Given doctor still finds an upgrade-fixable row, Then the run prints what 
         },
       ],
     });
-    expect(await runUpgradeCommand(["--hosts=pi", "--yes"], { ...w.deps, doctor })).toBe(0);
+    expect(await runUpgradeCommand(["--hosts=claude-code", "--yes"], { ...w.deps, doctor })).toBe(
+      0,
+    );
     expect(w.text()).toContain(
       "Left after upgrade (workit doctor):\n  codex_agents: workit-reviewer.toml outdated\n    fix: node launch-mcp.js --install-agents\n",
     );
@@ -890,7 +802,6 @@ test("Given a plain `workit upgrade` without a TTY and without --yes, Then nothi
         (call) =>
           (call[0] === "npm" && call[1] === "install") ||
           (call[0] === "codex" && call[2] === "add") ||
-          (call[0] === "pi" && call[1] === "update") ||
           (call[0] === "claude" && call[1] === "plugin" && call[2] === "update"),
       ),
     ).toBe(false);
@@ -1021,19 +932,18 @@ test("Given a plain `workit upgrade` with a newer CLI, When it applies, Then the
     expect(code, w.text()).toBe(0);
     const install = w.calls.findIndex((call) => isCliInstall(call[0], call.slice(1)));
     const firstHost = w.calls.findIndex((call) =>
-      /^(?:claude plugin update|codex plugin add|pi update)\b/.test(call.join(" ")),
+      /^(?:claude plugin update|codex plugin add)\b/.test(call.join(" ")),
     );
     expect(install).toBeGreaterThanOrEqual(0);
     expect(install).toBeLessThan(firstHost);
     // Re-executed once, with the hosts only, confirmed, and never re-planning the CLI.
     expect(seen).toHaveLength(1);
-    expect(seen[0].argv).toEqual(["--yes", "--hosts=opencode,cursor,codex,pi,claude-code"]);
+    expect(seen[0].argv).toEqual(["--yes", "--hosts=opencode,codex,claude-code"]);
     expect(w.calls.filter((call) => isCliInstall(call[0], call.slice(1)))).toHaveLength(1);
     const text = w.text();
     expect(text).toContain("Continuing the upgrade with the new CLI");
     expect(text).toMatch(/cli +updated +1\.0\.0 -> 2\.0\.0/);
     expect(text).toMatch(/claude-code +updated +1\.0\.0 -> 2\.0\.0/);
-    expect(text).toMatch(/pi +updated +1\.0\.0 -> 2\.0\.0/);
     expect(text.match(/^Result:/gm)).toHaveLength(1);
   } finally {
     w.cleanup();
@@ -1082,7 +992,6 @@ test("Given the CLI install fails, Then the hosts still upgrade with the current
     expect(text).toMatch(
       /cli +FAILED +npm install of @workit-dev\/cli@2\.0\.0 failed \(EACCES\); current still points to nothing.*hosts upgraded with workit \d+\.\d+\.\d+/,
     );
-    expect(text).toMatch(/pi +updated +1\.0\.0 -> 2\.0\.0/);
     expect(text).toMatch(/claude-code +updated/);
   } finally {
     w.cleanup();
@@ -1134,7 +1043,7 @@ test("Given an unscoped `codex plugin list` that hangs past the probe timeout wh
     expect(Date.now() - started).toBeLessThan(2000);
     expect(w.text()).toMatch(/codex +update 1\.0\.0 -> 2\.0\.0/);
     expect(w.text()).not.toMatch(/timed out/);
-    expect(w.text()).toMatch(/pi +update 1\.0\.0 -> 2\.0\.0/);
+    expect(w.text()).toMatch(/claude-code +update 1\.0\.0 -> 2\.0\.0/);
   } finally {
     w.cleanup();
   }
@@ -1170,7 +1079,7 @@ test("Given a scoped Codex listing that never answers, When upgrade plans, Then 
     expect(w.text()).toMatch(
       /codex +cannot upgrade: could not check: `codex plugin list --json --marketplace <configured>` timed out/,
     );
-    expect(w.text()).toMatch(/pi +update 1\.0\.0 -> 2\.0\.0/);
+    expect(w.text()).toMatch(/claude-code +update 1\.0\.0 -> 2\.0\.0/);
   } finally {
     w.cleanup();
   }
@@ -1295,7 +1204,7 @@ const fakeEntry = (home: string, code: number) => {
   write(
     file,
     `import { writeFileSync } from "node:fs";
-const rows = [{ host: "cli", status: "updated", reason: "1.0.0 -> 2.0.0" }, { host: "pi", status: ${code ? '"failed"' : '"updated"'}, reason: "x" }];
+const rows = [{ host: "cli", status: "updated", reason: "1.0.0 -> 2.0.0" }, { host: "claude-code", status: ${code ? '"failed"' : '"updated"'}, reason: "x" }];
 writeFileSync(process.env.WORKIT_UPGRADE_ROWS, JSON.stringify({ code: ${code}, rows }));
 process.stdout.write(JSON.stringify({ ok: ${code === 0}, argv: process.argv.slice(2), hosts: rows }, null, 2) + "\\n");
 `,
@@ -1320,9 +1229,9 @@ test("Given --yes --json and a CLI that updates, When the new CLI finishes, Then
         "upgrade",
         "--yes",
         "--json",
-        "--hosts=opencode,cursor,codex,pi,claude-code",
+        "--hosts=opencode,codex,claude-code",
       ]);
-      expect(rows).toEqual(["cli:updated", code ? "pi:failed" : "pi:updated"]);
+      expect(rows).toEqual(["cli:updated", code ? "claude-code:failed" : "claude-code:updated"]);
     } finally {
       w.cleanup();
     }

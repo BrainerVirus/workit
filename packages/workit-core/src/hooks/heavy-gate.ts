@@ -4,7 +4,7 @@
 // heavy-check lease:
 //   - one simple heavy command: rewritten to `workit check --heavy -- <cmd>`
 //     where the host can replace it (Claude Code, OpenCode, Pi), else denied
-//     with that exact command (Codex, Cursor, and Claude Code in auto mode,
+//     with that exact command (Codex, and Claude Code in auto mode,
 //     which refuses a hook-rewritten call, #908);
 //   - a chain with heavy parts: denied, naming each part's lease command
 //     (never `bash -c`);
@@ -15,13 +15,7 @@
 // A dev server (`ng serve`, `npm run dev`, `docker compose up`; core/heavy.ts
 // serverCommand) is routed the same way to `workit run --bg -- <cmd>` (#328):
 // the process registry starts it detached, owned by this session.
-import {
-  claudeRules,
-  codexRules,
-  cursorRules,
-  opencodeRules,
-  type RuleRead,
-} from "../core/heavy-rules";
+import { claudeRules, codexRules, opencodeRules, type RuleRead } from "../core/heavy-rules";
 import { lightCommand } from "../check-config";
 import { heavyPlan, serverPlan, workitOnPath, type HeavyPlan } from "../core/heavy";
 import { maybeHeavy } from "../core/heavy-words";
@@ -39,10 +33,6 @@ const rulesFor = (host: HostId, cwd: string, env: NodeJS.ProcessEnv): RuleRead |
     case "codex_cli":
     case "codex_desktop":
       return codexRules(cwd, env);
-    case "cursor":
-      return cursorRules(cwd, env);
-    case "pi":
-      return null;
   }
 };
 

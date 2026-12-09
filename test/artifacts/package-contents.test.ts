@@ -1,7 +1,4 @@
 import { expect, test } from "bun:test";
-import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import {
   listTarball,
@@ -18,7 +15,6 @@ import {
 
 const CORE = "@workit-dev/core";
 const OPENCODE = "@workit-dev/opencode";
-const CURSOR = "@workit-dev/cursor";
 const CLI = "@workit-dev/cli";
 
 const byName = (packs: ReturnType<typeof packWorkspacePackages>, name: string) =>
@@ -91,51 +87,6 @@ test(
     expect(pluginJs, "dist/plugin.js").not.toMatch(
       /(?:from\s+|import\s*\(\s*)\s*["']@opencode(?:-ai)?\/plugin["']/,
     );
-  },
-  SLOW_TEST_TIMEOUT_MS,
-);
-
-test(
-  "cursor tarball ships dist MCP + hook entries, manifests, assets and npm bins (RR-03/PT-07/CA-16)",
-  () => {
-    const packs = packWorkspacePackages();
-    const tarball = byName(packs, CURSOR).tarball;
-    const entries = listTarball(tarball);
-
-    for (const required of [
-      "dist/mcp-server.js",
-      "dist/cursor-session-start.js",
-      "dist/workit-hook.js",
-      "mcp.json",
-      "assets/logo.svg",
-      ".cursor-plugin/plugin.json",
-      "rules/workit-contract.mdc",
-      "hooks/hooks-cursor.json",
-      "hooks/launch.mjs",
-      "hooks/launch-runtime.mjs",
-      "hooks/node-resolve.mjs",
-      "hooks/workit-paths.mjs",
-    ]) {
-      expect(entries, required).toContain(required);
-    }
-    // CA-17: the obsolete shell launchers ship no longer — the plugin launches
-    // the published package through npx, not a repo-relative dist/sh file.
-    expect(entries).not.toContain("mcp/run-server.sh");
-    expect(entries).not.toContain("hooks/session-start");
-    expect(entries.some((e) => e.startsWith("assets/templates/"))).toBe(true);
-    expect(tsEntries(tarball)).toEqual([]);
-    const cursorRule = readTarballFile(tarball, "rules/workit-contract.mdc");
-    expect(cursorRule).toContain("Ordinary questions,");
-    expect(cursorRule).not.toContain("one active task");
-
-    // CA-16: the packed package.json exposes both npm executables at the exact
-    // built entry paths (no wrapper files, no source entries).
-    const pkg = JSON.parse(readTarballFile(tarball, "package.json"));
-    expect(pkg.bin).toEqual({
-      "workit-cursor-mcp": "./dist/mcp-server.js",
-      "workit-cursor-session-start": "./dist/cursor-session-start.js",
-      "workit-cursor-hook": "./dist/workit-hook.js",
-    });
   },
   SLOW_TEST_TIMEOUT_MS,
 );
@@ -282,7 +233,7 @@ test(
   "adapter tarballs expose a top-level assets root and no runtime TypeScript",
   () => {
     const packs = packWorkspacePackages();
-    for (const name of [OPENCODE, CURSOR, CLI]) {
+    for (const name of [OPENCODE, CLI]) {
       const tarball = byName(packs, name).tarball;
       expect(
         listTarball(tarball).some((e) => e.startsWith("assets/")),
@@ -302,38 +253,6 @@ test(
 // point at files that the build filtered out (unless explicitly allowlisted as
 // intentionally filtered operational tools).
 
-test(
-  "cursor build has no vendored legacy skills",
-  () => {
-    const fixture = mkdtempSync(path.join(os.tmpdir(), "wk-cursor-windows-mode-"));
-    const target = path.join(fixture, "output");
-    try {
-      mkdirSync(path.join(fixture, "packages"));
-      for (const pkg of ["workit-core", "workit-cursor", "workit-claude-code"]) {
-        cpSync(path.join(REPO_ROOT, "packages", pkg), path.join(fixture, "packages", pkg), {
-          recursive: true,
-          filter: (src) => !src.includes(`${path.sep}node_modules`),
-        });
-      }
-      symlinkSync(
-        path.join(REPO_ROOT, "node_modules"),
-        path.join(fixture, "node_modules"),
-        "junction",
-      );
-      const build = spawnSync(
-        "bun",
-        [path.join(fixture, "packages/workit-cursor/scripts/build.ts"), target],
-        { encoding: "utf8" },
-      );
-      expect(build.status, build.stderr).toBe(0);
-      expect(existsSync(path.join(target, "vendor"))).toBe(false);
-    } finally {
-      rmSync(fixture, { recursive: true, force: true });
-    }
-  },
-  SLOW_TEST_TIMEOUT_MS,
-);
-
 // --- Tool-rename content gate: shipped prose names only live workit_* tools ---
 // The orchestration tools are registered as workit_*; a live workflow_*
 // reference in shipped skill/template/vendor markdown points at a tool that no
@@ -348,34 +267,6 @@ const CONTENT_TREES = [
   "assets/templates/",
   "assets/vendor/",
 ];
-
-const RETIRED_CURSOR_ROUTE = /\bworkit_(?:sdd_[a-z0-9_]*|resolve_branch|branch_setup|doctor)\b/;
-
-test(
-  "Cursor ships one contract rule and no retired workflow routes",
-  () => {
-    const tarball = byName(packWorkspacePackages(), CURSOR).tarball;
-    const offenders: string[] = [];
-    for (const entry of listTarball(tarball)) {
-      if (!entry.endsWith(".md") && !entry.endsWith(".mdc")) continue;
-      if (
-        !entry.startsWith("rules/") &&
-        !entry.startsWith("skills/") &&
-        !entry.startsWith("assets/skills/") &&
-        !entry.startsWith("assets/templates/") &&
-        entry !== "README.md"
-      )
-        continue;
-      const stale = RETIRED_CURSOR_ROUTE.exec(readTarballFile(tarball, entry));
-      if (stale) offenders.push(`${entry}: ${stale[0]}`);
-    }
-    expect(offenders).toEqual([]);
-    expect(
-      listTarball(tarball).filter((entry) => entry.startsWith("rules/") && entry.endsWith(".mdc")),
-    ).toEqual(["rules/workit-contract.mdc"]);
-  },
-  SLOW_TEST_TIMEOUT_MS,
-);
 
 test(
   "shipped skill/template/vendor markdown has no live workflow_ tool references",

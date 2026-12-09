@@ -17,7 +17,7 @@ export const HOOK_DEADLINE_MS = 8_000;
  * Per host, by native event ("" for the rest): a margin below the host's own
  * timeout, left for a dispatch that started in time. Claude Code registers
  * 15 s (20 s for SessionStart and Stop); Codex defaults to 600 s and Workit
- * registers 20 s for Stop; Cursor defaults to 60 s.
+ * registers 20 s for Stop.
  */
 export const HOST_DEADLINES: Readonly<Record<string, Readonly<Record<string, number>>>> = {
   claude_code: { "": 8_000, SessionStart: 16_000, Stop: 16_000 },

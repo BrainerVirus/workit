@@ -155,15 +155,33 @@ console.log(JSON.stringify({ setup, upgrade, deny, out: out.join("") }));`;
   expect(realHomeUnchanged).not.toThrow();
 });
 
-/** A Cursor home whose old-form MCP entry makes `upgrade --hosts=cursor` repair it. */
-const cursorHome = (prefix: string): string => {
+/** An OpenCode home whose deprecated `plugin` key makes `upgrade --hosts=opencode` repair it. */
+const opencodeHome = (prefix: string): string => {
   const home = realpathSync(mkdtempSync(path.join(os.tmpdir(), prefix)));
   roots.push(home);
   write(path.join(home, ".config/workit/config.json"), '{"locale":"en"}\n');
   write(
-    path.join(home, ".cursor/mcp.json"),
+    path.join(home, ".config/opencode/opencode.json"),
+    JSON.stringify({ plugin: ["@workit-dev/opencode"], theme: "keep" }),
+  );
+  return home;
+};
+
+/** A Claude Code home at 1.0.0, so `upgrade --check` has an installed host to compare with npm's 2.0.0. */
+const claudeHome = (prefix: string): string => {
+  const home = realpathSync(mkdtempSync(path.join(os.tmpdir(), prefix)));
+  roots.push(home);
+  write(path.join(home, ".config/workit/config.json"), '{"locale":"en"}\n');
+  const plugin = path.join(home, ".claude/plugins/cache/workit/workit/1.0.0");
+  write(
+    path.join(plugin, ".claude-plugin/plugin.json"),
+    JSON.stringify({ name: "workit", repository: "https://github.com/BrainerVirus/workit" }),
+  );
+  write(
+    path.join(home, ".claude/plugins/installed_plugins.json"),
     JSON.stringify({
-      mcpServers: { workit: { command: "npx", args: ["-y", "workit-cursor-mcp"] } },
+      version: 2,
+      plugins: { "workit@workit": [{ installPath: plugin, version: "1.0.0", scope: "user" }] },
     }),
   );
   return home;
@@ -173,21 +191,38 @@ const cursorHome = (prefix: string): string => {
 const snapshot = (dir: string): Record<string, string> =>
   Object.fromEntries(files(dir).map((file) => [file, readFileSync(path.join(dir, file), "utf8")]));
 
-/** `upgrade --yes --hosts=cursor` in process: npm view answers 2.0.0, every apply command is recorded. */
-const cursorUpgrade = async (home: string) => {
+/** A fake OpenCode 2.x: scoped plugin update, no `api`, a text listing naming Workit. */
+const opencodeAnswer = (command: string, args: string[]) => {
+  if (command !== "opencode") return undefined;
+  if (args.join(" ") === "plugin --help")
+    return { status: 0, stdout: "Commands:\n  opencode plugin update <name>\n" };
+  if (args[0] === "api") return { status: 1, stdout: "", stderr: 'Error: unknown command "api"\n' };
+  if (args.join(" ") === "plugin list")
+    return {
+      status: 0,
+      stdout: "ID      VERSION  SOURCE\nworkit  2.0.0    @workit-dev/opencode\n",
+    };
+  return undefined;
+};
+
+/** `upgrade --yes --hosts=opencode` in process: npm view answers 2.0.0, every apply command is recorded. */
+const opencodeUpgrade = async (home: string) => {
   const spawned: string[] = [];
   const out: string[] = [];
-  const code = await runUpgradeCommand(["--yes", "--hosts=cursor"], {
+  const code = await runUpgradeCommand(["--yes", "--hosts=opencode"], {
     home,
     processes: () => [],
     out: { write: (text) => void out.push(text) },
     progress: createProgress({ json: true }),
     run: (command, args) =>
-      command === "npm" && args[0] === "view"
+      opencodeAnswer(command, args) ??
+      (command === "npm" && args[0] === "view"
         ? { status: 0, stdout: "2.0.0\n" }
-        : { status: 0, stdout: "" },
+        : { status: 0, stdout: "" }),
     // Probes (npm view, --version, list) read; anything else is a mutating spawn.
     runAsync: async (command, args) => {
+      const answered = opencodeAnswer(command, args);
+      if (answered) return { stderr: "", ...answered };
       if (command === "npm" && args[0] === "view") return { status: 0, stdout: "2.0.0\n" };
       if (!args.includes("--version") && !args.includes("list"))
         spawned.push([command, ...args].join(" "));
@@ -199,11 +234,11 @@ const cursorUpgrade = async (home: string) => {
 
 test("Given a test run and upgrade --yes into the fake account home, When it applies, Then it is refused before any write or host command, naming the home", async () => {
   expect(process.env.WORKIT_TEST_RUN).toBeDefined();
-  const home = cursorHome("wk-upgrade-account-");
+  const home = opencodeHome("wk-upgrade-account-");
   guardedHome.value = home;
   try {
     const before = snapshot(home);
-    const { code, spawned, out } = await cursorUpgrade(home);
+    const { code, spawned, out } = await opencodeUpgrade(home);
     expect(code).not.toBe(0);
     expect(out).toContain(`refusing to run workit upgrade against ${home}`);
     expect(spawned).toEqual([]);
@@ -213,18 +248,20 @@ test("Given a test run and upgrade --yes into the fake account home, When it app
   }
 });
 
-test("Given a test run and upgrade --yes into a temp home that is not the account's, When it applies, Then it repairs Cursor there with the stubbed npm", async () => {
-  const home = cursorHome("wk-upgrade-home-");
+test("Given a test run and upgrade --yes into a temp home that is not the account's, When it applies, Then it repairs OpenCode there", async () => {
+  const home = opencodeHome("wk-upgrade-home-");
   guardedHome.value = realpathSync(mkdtempSync(path.join(os.tmpdir(), "wk-upgrade-elsewhere-")));
   roots.push(guardedHome.value);
   try {
-    const { spawned, out } = await cursorUpgrade(home);
+    const { out } = await opencodeUpgrade(home);
     expect(out).not.toContain("refusing");
-    expect(spawned.some((call) => call.includes("--prefix"))).toBe(true);
-    // The old-form entry was rewritten to the canonical one.
-    expect(readFileSync(path.join(home, ".cursor/mcp.json"), "utf8")).toContain(
-      "--min-release-age=0",
+    // The deprecated key was rewritten to the canonical one.
+    const config = JSON.parse(
+      readFileSync(path.join(home, ".config/opencode/opencode.json"), "utf8"),
     );
+    expect(config.plugins).toEqual(["@workit-dev/opencode"]);
+    expect(config.plugin).toBeUndefined();
+    expect(config.theme).toBe("keep");
   } finally {
     guardedHome.value = undefined;
   }
@@ -249,7 +286,7 @@ const checkUpgrade = async (home: string) => {
 };
 
 test("Given a test run and upgrade --check against the fake account home, When it checks, Then it reports and writes no update cache there", async () => {
-  const home = cursorHome("wk-check-account-");
+  const home = claudeHome("wk-check-account-");
   guardedHome.value = home;
   try {
     const before = snapshot(home);
@@ -262,7 +299,7 @@ test("Given a test run and upgrade --check against the fake account home, When i
 });
 
 test("Given a test run and upgrade --check against a temp home that is not the account's, When it checks, Then it writes its update cache there", async () => {
-  const home = cursorHome("wk-check-home-");
+  const home = claudeHome("wk-check-home-");
   guardedHome.value = realpathSync(mkdtempSync(path.join(os.tmpdir(), "wk-check-elsewhere-")));
   roots.push(guardedHome.value);
   try {

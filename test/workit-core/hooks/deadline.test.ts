@@ -9,7 +9,6 @@ import path from "node:path";
 import {
   claudeCodeAdapter,
   codexAdapter,
-  cursorAdapter,
   dispatchHook,
   runHookProcess,
   type HostAdapter,
@@ -98,16 +97,6 @@ test("Given a Codex PreToolUse past the deadline, When it returns, Then Codex ge
     hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: SKIP },
   });
   expect(out.skips[0]).toMatchObject({ host: "codex_cli", event: "shell.pre" });
-});
-
-test("Given a Cursor beforeShellExecution past the deadline, When it returns, Then Cursor gets the skip as agent_message and no permission answer", async () => {
-  const out = await run(cursorAdapter, fixture("cursor", "before-shell-execution", root()), {
-    ...slow,
-    startedAt: Date.now(),
-  });
-  expect(out.exitCode).toBe(0);
-  expect(out.json).toEqual({ agent_message: SKIP });
-  expect(out.skips[0]).toMatchObject({ host: "cursor", event: "shell.pre" });
 });
 
 test("Given a hook whose start-up already spent the budget, When it runs, Then the handler is never called", async () => {
@@ -202,14 +191,6 @@ test.each([
   ],
   ["Codex PreToolUse", codexAdapter, "codex", "pre-tool-use-bash", 44_900, 45_100],
   ["Codex Stop", codexAdapter, "codex", "stop", 15_900, 16_100],
-  [
-    "Cursor beforeShellExecution",
-    cursorAdapter,
-    "cursor",
-    "before-shell-execution",
-    44_900,
-    45_100,
-  ],
 ] as const)(
   "Given a %s, When its handler starts just inside or just past that host's deadline, Then it runs inside and skips past",
   async (_name, adapter, host, name, inside, past) => {
@@ -265,7 +246,7 @@ test("Given an unwritable state dir, When a skip is recorded, Then the hook is n
     recordHookSkip(
       {
         at: "2026-10-21T09:00:00.000Z",
-        host: "cursor",
+        host: "codex_cli",
         event: null,
         outcome: "skip",
         stage: "input",

@@ -6,9 +6,7 @@ import path from "node:path";
 import { TaskStore, WorkitCore, type OperationContext } from "@/packages/workit-core/src/core";
 import { taskStartRequest } from "@/test/workit-core/task-fixtures";
 import { evaluateShellPermission } from "@/packages/workit-opencode/src/v2/permissions";
-import { enforceToolPolicy } from "@/packages/workit-pi/src/tools";
 import { handleCodexHook } from "@/packages/workit-codex/hooks/workit-hook";
-import { handleCursorHook } from "@/packages/workit-cursor/hooks/workit-hook";
 import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
 
 // Every test runs every host's hook: over 5 s on macOS CI and on loaded
@@ -77,16 +75,6 @@ const opencodeDenial = async (root: string, command: string): Promise<string | n
   return event.effect === "deny" ? String(event.message) : null;
 };
 
-const piDenial = (root: string, command: string): string | null => {
-  const result = enforceToolPolicy(
-    { toolName: "bash", input: { command } } as never,
-    { cwd: root, isProjectTrusted: () => true } as never,
-  ) as { block?: boolean; reason?: string } | undefined;
-  if (result === undefined) return null;
-  expect(result.block).toBe(true);
-  return String(result.reason);
-};
-
 const codexResult = (root: string, command: string) => {
   const result = handleCodexHook({
     session_id: "session-1",
@@ -111,19 +99,6 @@ const codexDenies = (root: string, command: string): boolean => {
   return result.permissionDecision === "deny";
 };
 
-const cursorDenies = (root: string, command: string): boolean => {
-  const result = handleCursorHook({
-    hook_event_name: "beforeShellExecution",
-    // The session the other hook-process hosts use: the live-session guard
-    // (#274) sees one owner in this shared checkout, not a second session.
-    conversation_id: "session-1",
-    workspace_roots: [root],
-    cwd: root,
-    command,
-  });
-  return result.permission === "deny";
-};
-
 const claudeDenies = (root: string, command: string): boolean => {
   const result = dispatchHook(claudeCodeAdapter, {
     hook_event_name: "PreToolUse",
@@ -139,20 +114,16 @@ const claudeDenies = (root: string, command: string): boolean => {
   return output?.permissionDecision === "deny";
 };
 
-/** Whether each of the five hosts denies `command` run in `root`, by host. */
+/** Whether each host denies `command` run in `root`, by host. */
 const denialsByHost = async (root: string, command: string) => ({
   opencode: (await opencodeDenial(root, command)) !== null,
-  pi: piDenial(root, command) !== null,
   codex: codexDenies(root, command),
-  cursor: cursorDenies(root, command),
   claude_code: claudeDenies(root, command),
 });
 
 const allHosts = (denied: boolean) => ({
   opencode: denied,
-  pi: denied,
   codex: denied,
-  cursor: denied,
   claude_code: denied,
 });
 
@@ -185,7 +156,7 @@ const workspace = (): string => {
   return root;
 };
 
-test("Given a Workit workspace, When gh api or glab api merges a PR/MR (any flag order, -X/--method, fields, {owner}/{repo}), Then all five hosts deny it naming workit pr merge", async () => {
+test("Given a Workit workspace, When gh api or glab api merges a PR/MR (any flag order, -X/--method, fields, {owner}/{repo}), Then all hosts deny it naming workit pr merge", async () => {
   const root = workspace();
   try {
     for (const command of [
@@ -225,7 +196,7 @@ test("Given a Workit workspace, When gh api or glab api merges a PR/MR (any flag
 });
 
 test(
-  "Given a Workit workspace, When a git alias, push.default, remote.<name>.push, a glob refspec or another name for origin pushes onto main, Then all five hosts deny it",
+  "Given a Workit workspace, When a git alias, push.default, remote.<name>.push, a glob refspec or another name for origin pushes onto main, Then all hosts deny it",
   async () => {
     const root = workspace();
     try {
@@ -280,7 +251,7 @@ test(
   process.platform === "win32" ? 90_000 : 30_000,
 );
 
-test("Given a Workit workspace, When a deferred branch-creation form (#277 ruling mv7kwhzy) names a new off-policy branch, Then all five hosts deny it; an existing or compliant name passes", async () => {
+test("Given a Workit workspace, When a deferred branch-creation form (#277 ruling mv7kwhzy) names a new off-policy branch, Then all hosts deny it; an existing or compliant name passes", async () => {
   const root = workspace();
   try {
     git(root, "config", "alias.nb", "switch -c");
@@ -367,15 +338,11 @@ test("all adapters enforce the branch policy on every raw branch-creation form",
       ] as const) {
         const denied = rule !== null;
         const opencode = await opencodeDenial(root, command);
-        const pi = piDenial(root, command);
         expect(opencode !== null, `opencode ${command}`).toBe(denied);
-        expect(pi !== null, `pi ${command}`).toBe(denied);
         if (rule) {
           expect(opencode, `opencode ${command}`).toContain(rule);
-          expect(pi, `pi ${command}`).toContain(rule);
         }
         expect(codexDenies(root, command), `codex ${command}`).toBe(denied);
-        expect(cursorDenies(root, command), `cursor ${command}`).toBe(denied);
         expect(claudeDenies(root, command), `claude_code ${command}`).toBe(denied);
       }
       expect(codexResult(root, "git status --short")).toEqual({
@@ -387,7 +354,7 @@ test("all adapters enforce the branch policy on every raw branch-creation form",
   }
 });
 
-test("Given a Workit workspace, When a command hides its git under a comment quote, a brace list, another directory spelling or shell construct (review mv828t3f), Then all five hosts deny it", async () => {
+test("Given a Workit workspace, When a command hides its git under a comment quote, a brace list, another directory spelling or shell construct (review mv828t3f), Then all hosts deny it", async () => {
   const root = workspace();
   try {
     const origin = path.join(root, ".git", "origin.git").replaceAll("\\", "/");
@@ -443,7 +410,7 @@ test("Given a Workit workspace, When a command hides its git under a comment quo
   }
 });
 
-test("Given a GitHub origin, When a push names it with other case, a leading slash or www, Then all five hosts deny a push onto main", async () => {
+test("Given a GitHub origin, When a push names it with other case, a leading slash or www, Then all hosts deny a push onto main", async () => {
   const root = workspace();
   try {
     git(root, "remote", "set-url", "origin", "https://github.com/Owner/Repo.git");
@@ -461,7 +428,7 @@ test("Given a GitHub origin, When a push names it with other case, a leading sla
   }
 });
 
-test("Given a Workit workspace, When a forge merge stands behind -R, a doubled slash or a stdin body, Then all five hosts deny it", async () => {
+test("Given a Workit workspace, When a forge merge stands behind -R, a doubled slash or a stdin body, Then all hosts deny it", async () => {
   const root = workspace();
   try {
     for (const command of [

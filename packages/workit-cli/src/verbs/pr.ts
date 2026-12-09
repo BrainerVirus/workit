@@ -1458,7 +1458,6 @@ const METHODS: ReadonlySet<string> = new Set<MergeMethod>(["squash", "merge", "r
 /** Hosts whose prompt asks the user on a plain `--unreported-ok` call (approvals/inline.ts). */
 const ASKING_HOSTS: Readonly<Record<string, string>> = {
   CLAUDECODE: "Claude Code",
-  PI_CODING_AGENT: "Pi",
 };
 
 /**

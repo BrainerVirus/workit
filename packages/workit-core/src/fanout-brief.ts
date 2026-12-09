@@ -13,9 +13,9 @@
 // The worker's host (`--host`, else the lead's: WORKIT_HOST or its own
 // session variable) picks the model lines, the Co-Authored-By trailer and the
 // identity rules: Claude Code workers use the WORKIT_SESSION_ID in their env (the
-// lead's: SubagentStart issues ids only to judges); OpenCode, Pi and Codex
+// lead's: SubagentStart issues ids only to judges); OpenCode and Codex
 // workers export nothing (the host derives the id);
-// Cursor, CI and plain terminals export `<lead>-w-<slice>`. Once
+// CI and plain terminals export `<lead>-w-<slice>`. Once
 // `workit fanout worktree create` made the slice's worktree, WORKTREE and the
 // RULES name it: every git and check command runs as `workit <verb> --cwd <worktree> …`.
 // The lead must have a WORKIT_SESSION_ID: worker ids derive from it. A
@@ -122,15 +122,15 @@ const REPORT = [
  *   - `issued`: Claude Code. SubagentStart issues ids only to verifiers and
  *     reviewers, so an implementer keeps the lead's WORKIT_SESSION_ID from its
  *     env and never mints an id;
- *   - `derived`: OpenCode, Pi, Codex. The worker's shell carries the host's own
+ *   - `derived`: OpenCode, Codex. The worker's shell carries the host's own
  *     session id, which exporting WORKIT_SESSION_ID cannot replace;
- *   - `declared`: Cursor, CI, a plain terminal. Nothing vouches for an id, so
+ *   - `declared`: CI, a plain terminal. Nothing vouches for an id, so
  *     the brief declares `<lead>-w-<slice>`.
  */
 export type BriefIdentity = "issued" | "derived" | "declared";
 
 /** The hosts a brief renders for, as `--host` spells them. */
-export const BRIEF_HOSTS = ["claude_code", "codex", "opencode", "cursor", "pi"] as const;
+export const BRIEF_HOSTS = ["claude_code", "codex", "opencode"] as const;
 
 const familyOf = (host: string | null): string => host?.replace(/_(?:cli|desktop)$/, "") ?? "";
 
@@ -147,7 +147,7 @@ export const briefHost = (host: string | null): string | null => {
 
 /**
  * The Co-Authored-By trailer a host's agents sign commits with, or null for
- * a host with no convention (Pi) or no host. Claude Code names the model
+ * a host with no convention or no host. Claude Code names the model
  * family when the brief's model is a Claude alias (`opus` -> Claude Opus).
  */
 export const coAuthorTrailer = (host: string | null, model: string | null): string | null => {
@@ -157,14 +157,13 @@ export const coAuthorTrailer = (host: string | null, model: string | null): stri
     const who = named ? `Claude ${named[0].toUpperCase()}${named.slice(1)}` : "Claude";
     return `Co-Authored-By: ${who} <noreply@anthropic.com>`;
   }
-  if (family === "cursor") return "Co-Authored-By: Cursor Agent <cursoragent@cursor.com>";
   return null;
 };
 
 const identityOf = (host: string | null): BriefIdentity => {
   const family = familyOf(host);
   if (family === "claude_code") return "issued";
-  if (family === "opencode" || family === "pi" || family === "codex") return "derived";
+  if (family === "opencode" || family === "codex") return "derived";
   return "declared";
 };
 

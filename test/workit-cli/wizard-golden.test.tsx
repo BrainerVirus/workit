@@ -36,7 +36,6 @@ const BACKSPACE = "\x7f";
 const detection = {
   ...emptyDetection(),
   opencode: { detected: true, configured: false },
-  cursor: { detected: true, configured: false },
 };
 
 type Sandbox = { root: string; project: string; config: string; home: string };
@@ -204,16 +203,16 @@ test("golden: a full walk through every wizard screen and editor mode renders th
     rec.frames.push(`### onExit\n${rec.normalize(JSON.stringify(exits, null, 2))}`);
     expect(rec.frames.join("\n\n")).toMatchInlineSnapshot(`
       "### platforms
-      workit — workflow rails for agentic codingStep 1 — PlatformsChoose the detected tools where Workit should be configured.Use Space to toggle, or choose Select all available / Clear all.❯ Select all available  Clear all  [✓] OpenCode · detected  [✓] Cursor · detected  [ ] Codex · unavailable  [ ] Pi · unavailable  [ ] Claude Code · unavailableEnter to continue · Esc Cancel
+      workit — workflow rails for agentic codingStep 1 — PlatformsChoose the detected tools where Workit should be configured.Use Space to toggle, or choose Select all available / Clear all.❯ Select all available  Clear all  [✓] OpenCode · detected  [ ] Codex · unavailable  [ ] Claude Code · unavailableEnter to continue · Esc Cancel
 
       ### platforms: toggle OpenCode off
-      workit — workflow rails for agentic codingStep 1 — PlatformsChoose the detected tools where Workit should be configured.Use Space to toggle, or choose Select all available / Clear all.  Select all available  Clear all❯ [ ] OpenCode · detected  [✓] Cursor · detected  [ ] Codex · unavailable  [ ] Pi · unavailable  [ ] Claude Code · unavailableEnter to continue · Esc Cancel
+      workit — workflow rails for agentic codingStep 1 — PlatformsChoose the detected tools where Workit should be configured.Use Space to toggle, or choose Select all available / Clear all.  Select all available  Clear all❯ [ ] OpenCode · detected  [ ] Codex · unavailable  [ ] Claude Code · unavailableEnter to continue · Esc Cancel
 
       ### platforms: clear all
-      workit — workflow rails for agentic codingStep 1 — PlatformsChoose the detected tools where Workit should be configured.Use Space to toggle, or choose Select all available / Clear all.  Select all available❯ Clear all  [ ] OpenCode · detected  [ ] Cursor · detected  [ ] Codex · unavailable  [ ] Pi · unavailable  [ ] Claude Code · unavailableEnter to continue · Esc Cancel
+      workit — workflow rails for agentic codingStep 1 — PlatformsChoose the detected tools where Workit should be configured.Use Space to toggle, or choose Select all available / Clear all.  Select all available❯ Clear all  [ ] OpenCode · detected  [ ] Codex · unavailable  [ ] Claude Code · unavailableEnter to continue · Esc Cancel
 
       ### platforms: select all available
-      workit — workflow rails for agentic codingStep 1 — PlatformsChoose the detected tools where Workit should be configured.Use Space to toggle, or choose Select all available / Clear all.❯ Select all available  Clear all  [✓] OpenCode · detected  [✓] Cursor · detected  [ ] Codex · unavailable  [ ] Pi · unavailable  [ ] Claude Code · unavailableEnter to continue · Esc Cancel
+      workit — workflow rails for agentic codingStep 1 — PlatformsChoose the detected tools where Workit should be configured.Use Space to toggle, or choose Select all available / Clear all.❯ Select all available  Clear all  [✓] OpenCode · detected  [ ] Codex · unavailable  [ ] Claude Code · unavailableEnter to continue · Esc Cancel
 
       ### locale
       workit — workflow rails for agentic codingStep 2 — Global config · LocaleLocale (BCP-47):Current: enType to search languages…  Español (Latinoamérica)  Español (Chile)  Español (México)  Español (Argentina)❯ EnglishType to filter · Enter to continue · b Back · Esc Cancel
@@ -471,7 +470,7 @@ test("golden: a full walk through every wizard screen and editor mode renders th
       workit — workflow rails for agentic codingStep 6 — Project setupSkipped: <tmp>/project is not a git repository, so no project files were added there; cd <repo> (or gitinit here) and run workit init againY/ny to keep this note in the summary · n to skip it · either adds no project files · b Back · Esc Cancel
 
       ### summary
-      workit — workflow rails for agentic codingReviewPlatforms: opencode, cursorLocale: es-CLBranch policy: custom — allowed: feature/*, bugfix/*, hotfix/*, release/* · protected: main, develop, master, prod,productionSample checkout: <tmp>/project · workspace workEffective branch policy: gitflow · target develop · source profile:releaseEffective commit policy: conventional · source profile:releaseYouTrack base URL: https://example.youtrack.cloudytrack: not on PATH · install ytrack (https://github.com/BrainerVirus/youtrack-cli: install.sh, or install.ps1 onWindows), then ytrack auth login --host example.youtrack.cloudVCS provider: githubProject hygiene: skipped — <tmp>/project is not a git repository, so no project files were added there;cd <repo> (or git init here) and run workit init againWill apply:+ write <tmp>/config/config.json+ update <tmp>/config/workspaces.json (1 workspace)+ write <tmp>/config/youtrack.json+ write <tmp>/config/vcs.json+ register opencode: <tmp>/home/.config/opencode/opencode.json+ copy adapter cursor: <tmp>/home/.cursor/plugins/local/workit+ register cursor: <tmp>/home/.cursor/settings.json+ register cursor: <tmp>/home/.cursor/mcp.jsonY/ny to apply · b Back · Esc Cancel
+      workit — workflow rails for agentic codingReviewPlatforms: opencodeLocale: es-CLBranch policy: custom — allowed: feature/*, bugfix/*, hotfix/*, release/* · protected: main, develop, master, prod,productionSample checkout: <tmp>/project · workspace workEffective branch policy: gitflow · target develop · source profile:releaseEffective commit policy: conventional · source profile:releaseYouTrack base URL: https://example.youtrack.cloudytrack: not on PATH · install ytrack (https://github.com/BrainerVirus/youtrack-cli: install.sh, or install.ps1 onWindows), then ytrack auth login --host example.youtrack.cloudVCS provider: githubProject hygiene: skipped — <tmp>/project is not a git repository, so no project files were added there;cd <repo> (or git init here) and run workit init againWill apply:+ write <tmp>/config/config.json+ update <tmp>/config/workspaces.json (1 workspace)+ write <tmp>/config/youtrack.json+ write <tmp>/config/vcs.json+ register opencode: <tmp>/home/.config/opencode/opencode.jsonY/ny to apply · b Back · Esc Cancel
 
       ### summary: apply
       workit — workflow rails for agentic codingExiting…
@@ -482,8 +481,7 @@ test("golden: a full walk through every wizard screen and editor mode renders th
           "complete": true,
           "values": {
             "platforms": [
-              "opencode",
-              "cursor"
+              "opencode"
             ],
             "locale": "es-CL",
             "branchPreset": "custom",
@@ -622,7 +620,7 @@ test("golden: the branch-policy screens in a git checkout render the same frames
       workit — workflow rails for agentic codingStep 6 — Project setupApply gitignore + hygiene in <tmp>/project? (Existing files are never overwritten.)y/Ny to add project files · n to skip · b Back · Esc Cancel
 
       ### summary
-      workit — workflow rails for agentic codingReviewPlatforms: opencode, cursorLocale: enBranch policy: gitflow — allowed: feature/*, bugfix/*, hotfix/*, release/* · protected: main, develop, master, prod,productionSample checkout: <tmp>/project · no matching workspaceEffective branch policy: gitflow · target develop · source user-defaultEffective commit policy: conventional · source user-defaultYouTrack base URL: — (skip)VCS provider: skipProject hygiene: noWill apply:+ write <tmp>/config/config.json+ register opencode: <tmp>/home/.config/opencode/opencode.json+ copy adapter cursor: <tmp>/home/.cursor/plugins/local/workit+ register cursor: <tmp>/home/.cursor/settings.json+ register cursor: <tmp>/home/.cursor/mcp.jsonY/ny to apply · b Back · Esc Cancel
+      workit — workflow rails for agentic codingReviewPlatforms: opencodeLocale: enBranch policy: gitflow — allowed: feature/*, bugfix/*, hotfix/*, release/* · protected: main, develop, master, prod,productionSample checkout: <tmp>/project · no matching workspaceEffective branch policy: gitflow · target develop · source user-defaultEffective commit policy: conventional · source user-defaultYouTrack base URL: — (skip)VCS provider: skipProject hygiene: noWill apply:+ write <tmp>/config/config.json+ register opencode: <tmp>/home/.config/opencode/opencode.jsonY/ny to apply · b Back · Esc Cancel
 
       ### cancel
       workit — workflow rails for agentic codingExiting…
@@ -633,8 +631,7 @@ test("golden: the branch-policy screens in a git checkout render the same frames
           "complete": false,
           "values": {
             "platforms": [
-              "opencode",
-              "cursor"
+              "opencode"
             ],
             "locale": "en",
             "branchPreset": "gitflow",

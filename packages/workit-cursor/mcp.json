@@ -1,8 +1,0 @@
-{
-  "mcpServers": {
-    "workit": {
-      "command": "npx",
-      "args": ["-y", "--prefer-online", "--min-release-age=0", "--package=@workit-dev/cursor@latest", "workit-cursor-mcp", "${workspaceFolder}"]
-    }
-  }
-}

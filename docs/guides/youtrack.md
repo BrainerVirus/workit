@@ -52,7 +52,7 @@ ytrack skill list      # each copy, its version and state
 ytrack skill sync      # bring stale copies to this ytrack's version now
 ```
 
-Codex, Cursor, OpenCode and Pi read `~/.agents/skills`; Claude Code reads
+Codex and OpenCode read `~/.agents/skills`; Claude Code reads
 `~/.claude/skills`. ytrack refreshes the copies in your home directory by
 itself the first time a newer ytrack runs. Workit does not install, refresh or
 upgrade the skill or ytrack: like `gh` and `glab`, ytrack is a tool you
@@ -60,8 +60,8 @@ manage. Agents use `workit youtrack …` for issue work, and the `ytrack` skill
 for anything those verbs do not cover.
 
 An older Workit installed the skill into each host's own skills directory
-(`~/.codex/skills`, `~/.cursor/skills`, `~/.config/opencode/skills`,
-`~/.pi/agent/skills`) and recorded them in `ytrack-skill.json`. Once
+(`~/.codex/skills`, `~/.config/opencode/skills`; Cursor's `~/.cursor/skills` and
+Pi's `~/.pi/agent/skills` too, until Workit 3 removed those hosts) and recorded them in `ytrack-skill.json`. Once
 `~/.agents/skills/ytrack` exists, `workit upgrade` removes those recorded
 copies, so a host does not list the skill twice, and forgets the record. A
 copy you installed yourself, without Workit's record, stays. `~/.claude/skills/ytrack`
@@ -147,8 +147,7 @@ workspace sets `youtrack.writes: "auto"` for that YouTrack host
 | Host | How you approve |
 | --- | --- |
 | Claude Code (also in auto mode) | The permission prompt on the `workit youtrack …` call itself shows the full text; Yes posts it in that call, once. No id, no second command. In `bypassPermissions`, `dontAsk` or `claude -p` nobody sees a prompt, so nothing is approved and the call names the mode. |
-| Pi (TUI) | A dialog on the call shows the full text; Approve once posts it in that call. |
-| OpenCode, Codex, Cursor, Pi print/RPC | The call records one request for that text and refuses with `approval_needed`; you run `workit approve` in a terminal. |
+| OpenCode, Codex | The call records one request for that text and refuses with `approval_needed`; you run `workit approve` in a terminal. |
 
 A changed text needs a new yes, the call must run as its own plain command,
 and the agent pastes you the draft in full (with a line diff after each
@@ -166,7 +165,7 @@ Before asking, Workit reads the issue back:
   (`earlier` in `--json`).
 
 A PR backlink (`issues.backlink: true`) asks the same way: `workit pr create`
-reports it `pending`. On Claude Code and Pi the note names the
+reports it `pending`. On Claude Code the note names the
 `workit youtrack note <id> --markdown …` call to run as its own call, so the
 host shows you the backlink; elsewhere, after your `workit approve`, the next
 `workit pr create` or `workit pr edit` of that PR posts it once.
@@ -187,7 +186,7 @@ so you answer one ask for the whole update. For a write no verb covers:
 | Host | What happens |
 | --- | --- |
 | Claude Code | The permission prompt on the call: you decide it there. |
-| Codex, Cursor, Pi, OpenCode | The call is refused; the agent asks you, and you run the command in a terminal if you agree. |
+| Codex, OpenCode | The call is refused; the agent asks you, and you run the command in a terminal if you agree. |
 
 Reads (`ytrack issue view`, `ytrack work-item list`, `ytrack api` GET) are
 never stopped.
@@ -252,7 +251,7 @@ it. The minutes are an estimate from the session's activity: the gaps between
 its events summed, each gap over 5 minutes counted as 5, rounded up.
 
 Only Claude Code sessions can be estimated today: their transcripts carry a
-time per event. A Codex, OpenCode, Cursor or Pi session is refused as
+time per event. A Codex or OpenCode session is refused as
 `unavailable` rather than guessed from its start and end.
 
 Logging is a YouTrack write like the others on this page and asks you first
@@ -263,8 +262,8 @@ workit sessions time 3f2a --log --issue APP-123 --minutes 45 --date 2026-12-08
 ```
 
 The issue, minutes and day are on the command line, so the prompt shows exactly
-what posts and you can change the minutes before saying yes. On Claude Code and
-Pi the host asks on that call; elsewhere the call is refused with the
+what posts and you can change the minutes before saying yes. On Claude Code
+the host asks on that call; elsewhere the call is refused with the
 `workit approve` to run in your terminal, then the re-run posts. Under
 `"writes": "auto"` it needs `WORKIT_YT_WRITE=1` instead. A yes runs `ytrack
 work-item add <issue> --duration <minutes> --date <day>` once and keeps the

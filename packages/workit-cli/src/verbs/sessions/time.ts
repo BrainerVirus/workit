@@ -3,7 +3,7 @@
 // is linked to (or its branch names), with the one command that logs it.
 // `--log --issue <ISSUE> --minutes <n> --date YYYY-MM-DD` runs `ytrack
 // work-item add` behind the same gate as every `workit youtrack` write: the
-// host asks the person on the call (Claude Code, Pi), else a terminal
+// host asks the person on the call (Claude Code), else a terminal
 // `workit approve`, or WORKIT_YT_WRITE=1 where `youtrack.writes` is auto.
 // The work item's id is kept in threads.db so the same session is never
 // logged twice (docs/specs/threads.md#v2).

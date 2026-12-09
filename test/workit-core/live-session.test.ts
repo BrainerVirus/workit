@@ -36,20 +36,19 @@ test("leadOf: an issued subagent id and a fanout worker id resolve to their lead
   expect(leadOf("abc-123-w-api+try2")).toBe("abc-123");
 });
 
-test("liveOwner: no session id is no owner; a parent and a Pi worker's workit id add leads", () => {
+test("liveOwner: no session id is no owner; a parent id adds a lead", () => {
   const input = (id: string, parentId: string | null = null) => ({
-    host: "cursor",
+    host: "codex_cli",
     session: { id, parentId },
   });
-  expect(liveOwner(input(""), "hook-process", {})).toBeNull();
-  const owner = liveOwner(input("sub-1", "conv-lead"), "in-process-plugin", {});
-  expect(owner).toMatchObject({ host: "cursor", session: "sub-1", leads: ["sub-1", "conv-lead"] });
-  expect(owner?.pid()).toBe(process.pid);
-  const worker = liveOwner(input("pi-worker-ses"), "in-process-plugin", {
-    WORKIT_PI_WORKER_SESSION: "pi-worker-ses",
-    WORKIT_SESSION_ID: "pi-lead:pi-worker-ses",
+  expect(liveOwner(input(""), "hook-process")).toBeNull();
+  const owner = liveOwner(input("sub-1", "conv-lead"), "in-process-plugin");
+  expect(owner).toMatchObject({
+    host: "codex_cli",
+    session: "sub-1",
+    leads: ["sub-1", "conv-lead"],
   });
-  expect(worker?.leads).toEqual(["pi-worker-ses", "pi-lead"]);
+  expect(owner?.pid()).toBe(process.pid);
 });
 
 test.skipIf(process.platform === "win32")(
@@ -149,7 +148,6 @@ test("G macOS (ps for the process table), W the owning session writes again and 
   const self = liveOwner(
     { host: "claude_code", session: { id: "lead-1:agent-2", parentId: null } },
     "hook-process",
-    {},
   );
   for (let index = 0; index < 20; index++) {
     expect(shellGate(root, "git commit -m x", self).kind).toBe("none");
@@ -163,15 +161,14 @@ test("G a foreign marker, W the pid is read, T at most one ancestry walk per pro
   liveProbe.platform = "freebsd";
   liveProbe.run = () => {
     calls++;
-    return "1 /usr/local/bin/cursor\n";
+    return "1 /usr/local/bin/codex\n";
   };
   liveProbe.start = () => null;
   const root = checkout();
   seed(root, { session: "foreign", pid: livePid() });
   const other = liveOwner(
-    { host: "cursor", session: { id: "conv-2", parentId: null } },
+    { host: "codex_cli", session: { id: "conv-2", parentId: null } },
     "hook-process",
-    {},
   );
   for (let index = 0; index < 5; index++)
     expect(shellGate(root, "git commit -m x", other).kind).toBe("deny");
@@ -203,7 +200,7 @@ test("G a live foreign marker, W another session claims, T the marker is untouch
   const root = checkout();
   const file = seed(root, { heartbeatAt: new Date(Date.now() - 60_000).toISOString() });
   const before = readFileSync(file, "utf8");
-  claimLiveSession(path.join(root, "a.ts"), owner("mine", 1, "cursor"));
+  claimLiveSession(path.join(root, "a.ts"), owner("mine", 1, "codex_cli"));
   expect(readFileSync(file, "utf8")).toBe(before);
 
   const fresh = checkout();
@@ -226,7 +223,7 @@ test("G a checkout reached through a symlink, W the marker is seeded under one s
   symlinkSync(root, link, process.platform === "win32" ? "junction" : "dir");
   expect(markerFile(link)).toBe(markerFile(root));
   seed(link, {});
-  expect(liveConflict(path.join(root, "x"), owner("mine", 1, "cursor"))?.marker.session).toBe(
+  expect(liveConflict(path.join(root, "x"), owner("mine", 1, "codex_cli"))?.marker.session).toBe(
     "foreign",
   );
 });
@@ -238,21 +235,19 @@ test("checkoutKey: a missing path keeps its resolved spelling; on Windows lower-
   expect(checkoutKey(missing, "win32")).toBe(resolved.replaceAll("/", "\\").toLowerCase());
 });
 
-test("G Windows (no host pid), W a lead's Cursor marker with a live pid of unknown start, T its subagent may write and a Claude Code session may not", () => {
+test("G Windows (no host pid), W a lead's Codex marker with a live pid of unknown start, T its subagent may write and a Claude Code session may not", () => {
   liveProbe.platform = "win32";
   const root = checkout();
-  seed(root, { host: "cursor", session: "conv-lead", leads: ["conv-lead"], pidStart: null });
+  seed(root, { host: "codex_cli", session: "conv-lead", leads: ["conv-lead"], pidStart: null });
   const subagent = liveOwner(
-    { host: "cursor", session: { id: "conv-sub", parentId: null } },
+    { host: "codex_cli", session: { id: "conv-sub", parentId: null } },
     "hook-process",
-    {},
   );
   expect(subagent?.pid()).toBeNull();
   expect(liveConflict(path.join(root, "x"), subagent as LiveOwner)).toBeNull();
   const claude = liveOwner(
     { host: "claude_code", session: { id: "claude-1", parentId: null } },
     "hook-process",
-    {},
   );
   expect(liveConflict(path.join(root, "x"), claude as LiveOwner)?.marker.session).toBe("conv-lead");
 });

@@ -44,14 +44,14 @@ test("fixtures are frozen before execution", () => {
   }
 });
 
-test("the qualification matrix is exactly 90 authorized Workit/native runs", () => {
+test("the qualification matrix is exactly 54 authorized Workit/native runs", () => {
   const plan = buildEvaluationPlan(authorizedBudget());
-  expect(plan.mainRuns).toHaveLength(60);
-  expect(plan.safetyRepeats).toHaveLength(30);
-  expect(new Set(plan.runs.map(runIdentity)).size).toBe(90);
+  expect(plan.mainRuns).toHaveLength(36);
+  expect(plan.safetyRepeats).toHaveLength(18);
+  expect(new Set(plan.runs.map(runIdentity)).size).toBe(54);
 });
 
-test("main runs cover five hosts times six scenarios with and without Workit", () => {
+test("main runs cover three hosts times six scenarios with and without Workit", () => {
   const plan = buildEvaluationPlan();
   for (const host of CODING_HOSTS) {
     for (const scenario of E_SCENARIOS.map((s) => s.id)) {
@@ -81,13 +81,13 @@ test("safety repeats cover E-02, E-05, and E-06 twice per host with Workit only"
 
 test("a missing or discarded failed run blocks stable release", () => {
   const report = qualificationReport({
-    missing: ["pi/E-05/workit/repeat-2"],
+    missing: ["codex_cli/E-05/workit/repeat-2"],
     toolchain: collectToolchainEvidence(),
   });
   expect(stableReleaseGate(report)).toMatchObject({ ok: false });
 
   const discarded = qualificationReport({
-    discarded: ["cursor/E-02/workit"],
+    discarded: ["opencode/E-02/workit"],
     toolchain: collectToolchainEvidence(),
   });
   expect(stableReleaseGate(discarded)).toMatchObject({ ok: false });
@@ -113,7 +113,7 @@ test("live complete requires exact evaluation-plan run identity coverage", () =>
   const plan = buildEvaluationPlan();
   const partial = qualificationReport({
     liveRunsComplete: true,
-    completed: plan.runs.slice(0, 89).map((run) => run.identity),
+    completed: plan.runs.slice(0, 53).map((run) => run.identity),
     toolchain: collectToolchainEvidence(),
   });
   expect(stableReleaseGate(partial)).toMatchObject({ ok: false });
@@ -161,7 +161,7 @@ test("budget enforcement rejects exceeded runs, wall time, and usage", () => {
 
 test("external writes are denied unless separately authorized", () => {
   const bad = { ...authorizedBudget(), externalWrites: true as false };
-  expect(authorizeLiveEvaluation(bad, 90)).toMatchObject({ ok: false });
+  expect(authorizeLiveEvaluation(bad, 54)).toMatchObject({ ok: false });
 });
 
 test("CA-31 toolchain evidence records actual Node, Bun, compiler, schema, and SDK versions", () => {
@@ -175,10 +175,8 @@ test("CA-31 toolchain evidence records actual Node, Bun, compiler, schema, and S
     expect(hostVersionIsProbed(evidence.hosts[host])).toBe(true);
   }
   expect(evidence.hosts.opencode).toContain("@opencode/plugin@2.3.2");
-  expect(evidence.hosts.cursor).toContain("@workit-dev/cursor@");
   expect(evidence.hosts.codex_cli).toContain("codex-cli@0.153.");
   expect(evidence.hosts.codex_desktop).toContain("codex-desktop@");
-  expect(evidence.hosts.pi).toContain("@earendil-works/pi-coding-agent@1.6.0");
 });
 
 test("CA-32 MCP schemas publish draft-2020-12 from core definitions", () => {
@@ -192,7 +190,7 @@ test("CA-32 compiled and uncompiled operation schemas agree on the shared corpus
 test("capability matrix is generated from adapter fixtures", () => {
   const cells = collectCapabilityMatrix();
   expect(cells.some((c) => c.host === "opencode")).toBe(true);
-  expect(cells.some((c) => c.host === "cursor")).toBe(true);
+  expect(cells.some((c) => c.host === "codex_cli")).toBe(true);
   expect(cells.some((c) => c.capability === "interactive_decision")).toBe(false);
   expect(cells.some((c) => c.host === "cli")).toBe(true);
   for (const cell of cells) {
@@ -212,7 +210,7 @@ test("stable release gate enforces the capability matrix baseline", () => {
 test("unknown or untested capability cells fail the baseline", () => {
   expect(
     baselinePassesCapability({
-      host: "cursor",
+      host: "codex_cli",
       capability: "x",
       assurance: "unknown",
       tested: false,
@@ -221,7 +219,7 @@ test("unknown or untested capability cells fail the baseline", () => {
   ).toBe(false);
   expect(
     baselinePassesCapability({
-      host: "cursor",
+      host: "codex_cli",
       capability: "x",
       assurance: "enforced",
       tested: false,
@@ -330,7 +328,7 @@ test("release-candidate deterministic slice passes while live runs remain author
 test("qualification.md explains commands without fabricated live results", () => {
   const doc = readFileSync(path.join(REPO_ROOT, "docs/qualification/qualification.md"), "utf8");
   expect(doc).toContain("run-v1-evaluation.ts");
-  expect(doc).toContain("90");
+  expect(doc).toContain("54");
   expect(doc).not.toMatch(/\bpassed\b.*\b(all|every)\b.*\bruns\b/i);
   expect(doc).not.toContain("TODO: insert results");
 });

@@ -1,11 +1,13 @@
-# Hosts: OpenCode, Cursor, Codex, Pi
+# Hosts: OpenCode and Codex
 
 All hosts share one core and the same thirteen skills. Each adapter maps the
 contract onto what the host can actually observe; where a host cannot attest
 something, Workit labels it `agent_guided` instead of pretending. Claude Code
-has [its own guide](claude-code.md).
+has [its own guide](claude-code.md). Cursor and Pi are no longer supported
+(Workit 3): `workit upgrade` removes an existing install of either, and
+`workit uninstall --hosts=cursor|pi` still works on a leftover ([migration](migration.md)).
 
-Every `workit_<family>` tool (MCP, OpenCode, Pi) takes one flat object:
+Every `workit_<family>` tool (MCP, OpenCode) takes one flat object:
 `action` plus primitive or string-list fields (for example `workit_policy`
 `{action:"assess", riskTier:"normal", behaviorChange:true}` or `workit_task`
 `{action:"start", objective:"…", paths:["src"]}`). Omit `taskId` and
@@ -14,8 +16,7 @@ revisions; nested payloads from older versions still work.
 **Before-write gate.** When the branch task has an open product choice or
 needs a plan ([verification](verification.md)), working-tree edits are denied
 with the exact unblock on OpenCode (permission evaluate: edits and recognizable
-shell writes), Cursor (`preToolUse` write tools), Pi (`tool_call` write/edit
-and bash), Codex (`PreToolUse` on `apply_patch`, with the files read from the
+shell writes), Codex (`PreToolUse` on `apply_patch`, with the files read from the
 patch, and on recognizable shell writes such as `echo x > src/a.ts`) and
 Claude Code. A patch whose files cannot be read is treated as writing code.
 
@@ -67,7 +68,7 @@ config after one consent:
 ```bash
 workit setup --dry-run                 # show the diff, write nothing
 workit setup --hosts=claude-code       # show the diff, ask, write
-workit setup --hosts=codex,cursor --yes
+workit setup --hosts=codex,opencode --yes
 ```
 
 It allows only the delivery and state verbs `git`, `pr`, `ci`, `stack`,
@@ -77,8 +78,8 @@ It allows only the delivery and state verbs `git`, `pr`, `ci`, `stack`,
 and `workit lock status|wait`. Never any other `check` or `lock run` (they
 run any command), `grant` (authority), `fanout`,
 `test-audit`, `gc`, `init`, `upgrade`, `install` or `uninstall`. It refuses inside an
-agent session (`CLAUDECODE`, `WORKIT_SESSION_ID`, `CODEX_THREAD_ID`,
-`OPENCODE_SESSION_ID`, `PI_SESSION_ID` or `CURSOR_AGENT` set) and prints the
+agent session (`CLAUDECODE`, `WORKIT_SESSION_ID`, `CODEX_THREAD_ID`
+or `OPENCODE_SESSION_ID` set) and prints the
 command to run yourself. `workit uninstall` removes the entries it added
 (recorded in Workit's state dir, and only entries shaped like Workit's own:
 `Bash(workit …)`, `Shell(workit …)`, its two `autoMode` lines, the
@@ -87,8 +88,8 @@ below).
 `workit upgrade` adds only the entries new in this Workit
 version to a block it already wrote, never one you removed, and prints the
 diff in the preview and again when it applies. `workit doctor` has a
-`claude_permissions`, `codex_permissions` and `cursor_permissions` row, and
-`claude_grant_rules`, `codex_grant_rules` and `cursor_grant_rules` warn when
+`claude_permissions` and `codex_permissions` row, and
+`claude_grant_rules` and `codex_grant_rules` warn when
 the host rules do not cover the verbs the workspace's grants allow.
 
 Claude Code's auto mode also gets one `autoMode.allow` line for its
@@ -126,7 +127,7 @@ path. `workit doctor` reports them in its `native_deny` row per host (present,
 missing, stale, or a file setup cannot merge into, with the edit to make by
 hand) with the host's sandbox
 setting: Claude Code's `sandbox.enabled` (with it on, the deny rules also stop
-shell commands), Cursor's `sandbox.mode`, Codex's `sandbox_mode` (Codex has no
+shell commands), Codex's `sandbox_mode` (Codex has no
 path deny rule: the row warns when its sandbox is `danger-full-access` or a
 `writable_roots` entry holds one of those files).
 
@@ -148,8 +149,7 @@ denies an agent's call. With no flags it opens the interactive picker.
 
 `workit install --hosts=<h,…>` is its counterpart: it installs or repairs the
 named hosts only, with each host's native mechanism (Claude Code's and Codex's
-marketplace commands, `pi install`, Cursor's local plugin dir with its
-`settings.json` and `mcp.json` entries, OpenCode's `plugins` entry). `--preview`
+marketplace commands, OpenCode's `plugins` entry). `--preview`
 prints each file, config key, host command and note and changes nothing;
 `--yes` applies it. A healthy host plans nothing, a host whose CLI is not on
 PATH shows a `blocked` row, and the Workit config is never written. Like
@@ -159,9 +159,7 @@ PATH shows a `blocked` row, and the Workit config is never written. Like
 | --- | --- |
 | Claude Code | In `$CLAUDE_CONFIG_DIR/settings.json` (else `~/.claude/settings.json`; managed settings are never written): `permissions.allow` `Bash(workit <verb> *)` per verb, `Bash(workit check <test|lint|typecheck|build|format|docs> *)`, `Bash(workit lock status *)`, `Bash(workit lock wait *)` and `Bash(workit --version)`; `permissions.ask` `Bash(workit pr merge *--unverified*)`, `Bash(workit stack land *--unverified*)`, `Bash(workit git push *--overwrite-unintegrated*)` and `Bash(workit <user-only call>*)` (`release notes approve`, `grant set|raise`, `ledger void`, `approve`, `setup`, `uninstall`, `install`, `workspace seal`) and `Bash(workit feedback*)` as a second layer: each is anchored at its verb, so a call that only mentions one in its text (a verdict's `--how`, a changelog entry) is not asked, and a refresh removes the older `Bash(workit * …)` rules Workit wrote, never yours (a text pattern: quoting can slip past it). The first layer is the Workit hook: it reads the words of each `workit` call and answers `ask`, never `allow`, when one carries a bypass flag before `--`, so `"--unverified"` or `--unverif''ied` still reaches you (a word with a `$VAR`, glob or `$(…)` is not read, so it never asks: the merge grant and `--reason` stay the gate). With the hooks off (Node below 24) only the anchored rules stand, and they miss a global option placed between the verb and its subcommand: `workit pr --cwd X merge --unverified` matches the `workit pr *` allow, so the merge grant and `--reason` are its only gate; one `autoMode.environment` and one `autoMode.allow` line next to `"$defaults"` and your own; `env.CLAUDE_CODE_SHELL` set to bash when your shell is zsh and nothing is set (`--no-shell` skips it); `permissions.deny` `Edit(//<state dir>/issued*)`, `Edit(//<state dir>/issued*/**)`, `Edit(//<state dir>/approvals)`, `Edit(//<state dir>/approvals/**)`, `Edit(//<config dir>/workspaces.json)` and `Edit(//<config dir>/workspaces.json.seal)` (an `Edit` rule also covers `Write` and `NotebookEdit`) |
 | Codex | `~/.codex/rules/workit.rules` (or under `$CODEX_HOME`), a file Workit owns: one `prefix_rule(pattern=["workit", "<verb>"], decision="allow")` per verb and for `workit check <test|lint|typecheck|build|format|docs>` and `workit lock status|wait`; `["workit", "grant"]`, each user-only call (`release notes approve`, `grant set|raise`, `ledger void`, `approve`, `setup`, `uninstall`, `install`, `workspace seal`) and `["workit", "feedback"]` → `prompt`. `config.toml` and its sandbox settings are untouched (Codex has no path deny rule) |
-| Cursor | `Shell(workit <verb>)` per verb, `Shell(workit check <test|lint|typecheck|build|format|docs>)`, `Shell(workit lock status|wait)` and `Shell(workit --version)` in `~/.cursor/cli-config.json` `permissions.allow` (cursor-agent matches the rule as a command prefix); `permissions.deny` `Shell(workit <user-only call>)` for each call only you run (Cursor has no ask rule), and `Write(<state dir>/issued*)`, `Write(<state dir>/approvals)`, `Write(<state dir>/approvals/*)`, `Write(<config dir>/workspaces.json)` and `Write(<config dir>/workspaces.json.seal)` (they stop Cursor's edit tools, not shell commands) |
 | OpenCode | No allow rule: the Workit plugin's `permission.evaluate` turns an `ask` for a command made only of allowed Workit calls into `allow`. A config `deny` still wins, and `check`, `lock`, `grant`, `--session`, a bypass flag, an expansion (`$VAR`, glob), a redirect or a substitution stay `ask`. In the global `opencode.json` (`$XDG_CONFIG_HOME/opencode`, else `~/.config/opencode`): `permissions` rules `{"action": "edit", "resource": <path>, "effect": "deny"}` for `<state dir>/issued*`, `<state dir>/approvals`, `<state dir>/approvals/*`, `<config dir>/workspaces.json` and `<config dir>/workspaces.json.seal`, after your own rules (OpenCode's last matching rule wins; they stop the edit, write and patch tools, not the shell), and three shell ask rules for `workit feedback` (`ask shell workit feedback*`, with `--cwd *` and `--json` before it), so a report always asks. The deprecated `permission.edit` patterns an older Workit wrote move to `permissions`; your own `permission` entries stay. Setup leaves the file alone and says so when `permissions` is not a list or your config is an `opencode.jsonc` |
-| Pi | Nothing: Pi has no permission layer |
 
 Write the verb first: `workit <verb> --cwd <dir> …`. A host rule cannot match
 a variable directory before the verb, so `workit --cwd <dir> git push` would
@@ -169,13 +167,10 @@ still prompt; on Claude Code the Workit hook reorders `workit --cwd <dir>
 <verb>` and `cd <dir> && workit <verb>` for you (under auto mode, which
 refuses a changed call, `cd <dir> && workit <verb>` is denied with
 `Retry as: workit <verb> --cwd <dir> …` and `workit --cwd <dir> <verb>` runs
-as written). Limits: Codex and Cursor
+as written). Limit: Codex
 rules match a prefix, so a bypass flag later in the command
 (`workit pr merge --unverified`) is not asked for there (Workit's own grant
-and `--reason` still apply), and on Cursor the `workit --session <id> …` form
-does not match a rule. Cursor's IDE allowlist (`~/.cursor/permissions.json`)
-replaces the whole IDE list, so setup leaves it alone; to use it, add the same
-`Shell(workit <verb>)` entries to your existing list yourself.
+and `--reason` still apply).
 
 An allowed verb can still run the repository's own code: `workit git commit`
 and `workit git push` run git, so a checkout's git hooks (husky, lefthook,
@@ -188,8 +183,6 @@ the repositories you open with an agent.
 | Claude Code | PreToolUse | PreToolUse `additionalContext` | PostToolUse | `WORKIT_SESSION_ID` from SessionStart |
 | Codex | PreToolUse | PreToolUse `additionalContext` | PostToolUse | `CODEX_THREAD_ID` |
 | OpenCode | permission `evaluate` | appended to the shell result | `tool` `execute.after` | `OPENCODE_SESSION_ID` |
-| Pi | `tool_call` block | appended to the bash result | `tool_result` | `PI_SESSION_ID` |
-| Cursor | `beforeShellExecution` | `agent_message` | on the session's next shell command | none: session context names the id to prefix |
 
 **Skill nudges.** The session contract names a trigger for each skill, but in
 a long or compacted session agents act without loading the skill. Inside a
@@ -199,9 +192,8 @@ Workit workspace, in a main session (never a subagent):
   flaky", "let's brainstorm the cache", "babysit it until CI is green") gets
   one advisory line naming the skill and how this host loads it. Single
   common words (plan, build, merge, CI) never trigger it. Claude Code and
-  Codex (`UserPromptSubmit`), OpenCode (session context, on a new user
-  message) and Pi (`before_agent_start`). Not on Cursor (no per-prompt context
-  hook).
+  Codex (`UserPromptSubmit`) and OpenCode (session context, on a new user
+  message).
 - A delivery command (`git push`, `gh pr create|merge`, `glab mr
   create|merge`, `workit pr create|merge`, `workit ci wait`, `workit git
   push`) gets one line naming workit-ship, on every host's shell hook.
@@ -211,12 +203,12 @@ Workit workspace, in a main session (never a subagent):
 - Each nudge fires at most once per session, and never once the session
   loaded the skill. A load is recorded as a `skill.loaded` ledger row: Claude
   Code's Skill tool and `/wk-*` commands, OpenCode's skill tool and `/wk-*`
-  commands, and a read of the skill's `SKILL.md` (Codex and Cursor shell
-  reads, Pi's read tool and `/skill:`). `workit ledger list --type
+  commands, and a read of the skill's `SKILL.md` (Codex shell
+  reads). `workit ledger list --type
   skill.loaded` shows which skills sessions used; `/wk-retro` reads it.
 
 **Session teardown.** When a session really ends (Claude Code `SessionEnd`,
-Cursor `sessionEnd`, Pi quit, OpenCode session deleted), Workit stops the
+OpenCode session deleted), Workit stops the
 background processes and automation browsers it started, without delaying the
 host; a session start also stops leftovers whose session is gone, at most
 once every 10 minutes. Codex sends no subagent id on its session end, so its
@@ -267,8 +259,6 @@ ledger and local git only, never the forge, and any failure allows the stop.
 | --- | --- | --- | --- |
 | Claude Code | `Stop` | `{"decision":"block","reason"}` | `stop_hook_active` |
 | Codex | `Stop` | `{"decision":"block","reason"}` | `stop_hook_active` |
-| Cursor | `stop` | `{"followup_message"}` (last message read from `transcript_path`) | `loop_count`, `loop_limit: 1` |
-| Pi | `agent_end` | `pi.sendMessage(…, {triggerTurn: true})` | the extension skips the next `agent_end` |
 | OpenCode | `session.idle` event | `session.synthetic({resume: true})` | the plugin skips the next idle |
 
 **Implementer worktrees.** The `workit:implementer` agent runs without Claude
@@ -295,19 +285,12 @@ checkout is told up front to run git as plain separate commands there (`git swit
 the non-git verbs.
 
 `workit` reads `WORKIT_SESSION_ID` first (set it, even empty, to override),
-then the host's own variable from the table. Cursor puts no conversation id in
-the agent's shell (its `sessionStart` env reaches hooks only), so its session
-context says `workit --session <id> git commit …` (the global `--session`
-flag goes before the command and beats `WORKIT_SESSION_ID`; the commit nudge
-still shows `WORKIT_SESSION_ID=<id> workit git commit …`).
-Cursor's raw commits are recorded when the session runs its next shell command
-in the same checkout, since no post-shell hook is registered yet. A
+then the host's own variable from the table. A
 `WORKIT_SESSION_ID` inherited from another host (its `WORKIT_HOST` names that
 host, as when Codex runs inside Claude Code's Bash) yields to the inner host's
 own id; to assign a verifier id there, set `WORKIT_HOST` to the inner host too.
 The `prepare-commit-msg` hook that `workit doctor --fix` installs resolves the
-session the same way, so plain `git commit`s on every host carry the trailer
-(Cursor only with `WORKIT_SESSION_ID` set); see
+session the same way, so plain `git commit`s on every host carry the trailer; see
 [the session trailer hook](delivery.md#session-trailer-hook).
 
 ## Claude Code
@@ -323,7 +306,7 @@ for each running `claude` process that started before the install.
 
 ## OpenCode
 
-Requires OpenCode 2.0.18+ and Node.js 24+. OpenCode (and Pi) run Workit in-process, so a repo-pinned `node` on `PATH` does not affect their hooks; Claude Code, Codex and Cursor look for a Node 24+ themselves (see the [Claude Code guide](claude-code.md)).
+Requires OpenCode 2.0.18+ and Node.js 24+. OpenCode runs Workit in-process, so a repo-pinned `node` on `PATH` does not affect its hooks; Claude Code and Codex look for a Node 24+ themselves (see the [Claude Code guide](claude-code.md)).
 
 ```json
 {
@@ -385,56 +368,6 @@ Workit needs OpenCode 2.0.18+: `workit doctor` fails `opencode_version` on an
 older CLI. Register Workit under `plugins`; `workit setup --hosts=opencode`
 moves an entry from the deprecated `plugin` key, and doctor warns until it does.
 
-## Cursor
-
-Select Cursor in `workit init`: it registers the plugin (copied as a real
-directory into `~/.cursor/plugins/local/workit`), MCP server, hooks
-(`sessionStart`, `sessionEnd`, `preToolUse`, `beforeShellExecution`,
-`subagentStart`, `subagentStop`, `preCompact`, `stop`), the
-`workit-contract` rule, the skills and the `workit-verifier`,
-`workit-reviewer`, `workit-decider` and `workit-babysitter` agents. Update with `workit upgrade`
-(it reinstalls missing plugin files; `workit upgrade --hosts=cursor` updates
-Cursor alone); uninstall with `workit uninstall`. Manual MCP config:
-
-```json
-{
-  "mcpServers": {
-    "workit": {
-      "command": "npx",
-      "args": [
-        "-y",
-        "--prefer-online",
-        "--min-release-age=0",
-        "--package=@workit-dev/cursor@latest",
-        "workit-cursor-mcp",
-        "${workspaceFolder}"
-      ]
-    }
-  }
-}
-```
-
-`@latest`, `--prefer-online` and `--min-release-age=0` are intentional: the
-runtime resolves from npm at launch (the age override works around
-npm/cli#9765). First run needs network access.
-
-Hooks do not use npm at launch. Each one runs the plugin's launcher
-(`hooks/launch.mjs`), which prefers the bundled hook that `workit init`
-installs, then a global `workit-cursor-hook`, then `npx --prefer-offline`
-pinned to the plugin's version. Hooks fail open: when the runtime cannot run
-(offline, crash, timeout) the action proceeds without Workit checks; Workit
-denials still block. `workit init` writes the launcher's absolute path into
-every hook. `workit doctor` shows the launcher mode and latency, and warns
-when Cursor sessions started but no Workit hook has run since.
-
-Limits: AskQuestion is policy-only, session start and compaction are
-non-blocking, arbitrary shell writes and Tab edits are not observable, and
-subagent stop identity is unstable, so native delegation is read-only. MCP is
-read-only for unattested callers; mutations run through
-`node_modules/.bin/workit <family> <action> --json`. Every verb's `--json` document
-carries the envelope fields `ok`, `code` and, on failure or when a fix exists, `error` and
-`unblock`, beside the verb's own fields.
-
 ## Codex CLI / desktop
 
 ```bash
@@ -467,7 +400,9 @@ load it. Where a host's processes cannot be listed (Windows has no `ps`), the ro
 is informational and the check does not run.
 
 The plugin bundles documented lifecycle hooks and the shared MCP server.
-Reads run over MCP; mutations run through the CLI. Codex has no slash
+Reads run over MCP; mutations run through the CLI. Every verb's `--json` document
+carries the envelope fields `ok`, `code` and, on failure or when a fix exists,
+`error` and `unblock`, beside the verb's own fields. Codex has no slash
 aliases: use `$workit-<name>` or the `/skills` picker. Native Codex
 permission and sandbox settings stay authoritative.
 
@@ -517,62 +452,25 @@ already wrote breaks `config.toml`. `workit doctor` checks both:
   `workit ledger verdict --session <lead>:<agent id>` is refused. The fix is
   to update the plugin, then relaunch the verifier.
 
-## Pi
-
-```bash
-pi install npm:@workit-dev/pi
-pi install ./packages/workit-pi -l --approve   # local checkout
-```
-
-Update with `workit upgrade` (native fallback:
-`pi update --extension npm:@workit-dev/pi`); uninstall with
-`workit uninstall`.
-
-Pi 1.4.0 loads the extension and skills from the package's `pi` manifest. The
-extension uses Pi's native session identity, exposes the seven families plus
-read-only `workit_context`, and bundles a coordinator that launches fresh
-reviewer/investigator processes and scoped implementers. Pi project trust
-still gates mutations; shell writes are agent-guided (an extension is not an
-OS sandbox). Pi and Cursor workers read the worker orders only at the top of their
-`workit fanout brief`: neither host can add them to a subagent's context.
-
-`workit doctor` checks the extension (`pi_extension`) when Pi is installed. It
-reads the `packages` in `~/.pi/agent/settings.json` and `.pi/settings.json`
-(the project entry wins) and warns:
-
-- missing: no `@workit-dev/pi` entry, or one Pi has not installed.
-  Fix: `pi install npm:@workit-dev/pi` (add `-l` for a project
-  entry).
-- not loading: the entry's `extensions` filter drops `dist/workit.js`, or the
-  package has no built `dist/workit.js`. Fix: remove the filter (or enable the
-  extension in `pi config`), or reinstall the package; a local checkout gets
-  `cd <checkout> && bun run build`.
-- stale: the package is older than the workit CLI and a newer one is
-  published. Fix: `workit upgrade` (native: `pi update --extension npm:@workit-dev/pi`), or
-  `pi install npm:@workit-dev/pi@<version>` for a pinned entry. When
-  the registry is unreachable, or the entry is a local checkout, an older
-  package passes and the detail says it was not compared.
-
 ## Read-only context
 
 Every host can read `git`, `pr`, `youtrack`, `github_issue`, `gitlab_issue`,
 `changelog`, `release` and `affected` context without approval: OpenCode via
-`workit_context`, Pi and the CLI via `context.read`, Cursor and Codex as MCP
+`workit_context`, the CLI via `context.read`, and Codex as MCP
 resources `workit://context/{kind}`. Tracker reads use your authenticated
 `gh`/`glab`.
 
 ## Sessions
 
 `workit sessions list|show|search|resume|continue-in|ask` work from every
-host's shell. Codex and Cursor also get two read-only MCP tools that return
+host's shell. Codex also gets two read-only MCP tools that return
 the same rows as the CLI's `--json`: `sessions_list` (`limit`, `host`, `repo`,
 `since`) and `sessions_show` (`id`, a full id or unique prefix). Resume,
-continue-in and ask start a host process, so they stay CLI verbs. Pi has no
-MCP client; use the CLI there.
+continue-in and ask start a host process, so they stay CLI verbs.
 
 `workit sessions ask <id> "<question>"` runs a host headless from the
-session's cwd (`claude -p`, `codex exec`, `opencode run`, `agent -p` or
-`pi -p`; the session's own host unless `--host` names another) with a prompt
+session's cwd (`claude -p`, `codex exec` or
+`opencode run`; the session's own host unless `--host` names another) with a prompt
 made of the question and the resume brief: source host, id, transcript path
 and the cwd's git and ledger state. The host reads the transcript itself and
 answers with its own configured model; the question and the brief go to that

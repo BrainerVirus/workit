@@ -321,7 +321,6 @@ test("Given host session variables, When committing, Then the hook picks the ses
     return sessions(root);
   };
   expect(commitWith({ CODEX_THREAD_ID: "thread-9" })).toEqual(["Workit-Session: thread-9"]);
-  expect(commitWith({ PI_SESSION_ID: " pi-3 " })).toEqual(["Workit-Session: pi-3"]);
   expect(commitWith({ OPENCODE_SESSION_ID: "ses_1", CODEX_THREAD_ID: "t" })).toEqual([
     "Workit-Session: ses_1",
   ]);

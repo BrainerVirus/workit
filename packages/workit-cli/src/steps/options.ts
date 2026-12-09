@@ -16,9 +16,7 @@ import { LOCALE_LANGUAGE_MAP } from "../search-select";
 
 export const PLATFORM_LABELS: { label: string; value: HostId }[] = [
   { label: "OpenCode", value: "opencode" },
-  { label: "Cursor", value: "cursor" },
   { label: "Codex", value: "codex" },
-  { label: "Pi", value: "pi" },
   { label: "Claude Code", value: "claude-code" },
 ];
 

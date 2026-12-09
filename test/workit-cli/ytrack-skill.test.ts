@@ -60,7 +60,7 @@ const basePath = (process.env.PATH ?? "")
 
 let worlds = 0;
 /** A temp HOME with Workit's XDG dirs inside, and the stub ytrack on PATH. */
-const world = (options: { youtrack?: boolean; pi?: boolean } = {}) => {
+const world = (options: { youtrack?: boolean } = {}) => {
   const home = path.join(scratch, `home-${++worlds}`);
   const bin = path.join(home, "ytrack-bin");
   const calls = path.join(home, "ytrack-calls");
@@ -75,11 +75,6 @@ const world = (options: { youtrack?: boolean; pi?: boolean } = {}) => {
       path.join(configDir, "youtrack.json"),
       JSON.stringify({ baseUrl: "https://acme.youtrack.cloud" }),
     );
-  if (options.pi) {
-    const settings = path.join(home, ".pi", "agent", "settings.json");
-    mkdirSync(path.dirname(settings), { recursive: true });
-    writeFileSync(settings, JSON.stringify({ packages: ["npm:@workit-dev/pi"] }));
-  }
   const env = (extra: Record<string, string> = {}): NodeJS.ProcessEnv => ({
     HOME: home,
     XDG_CONFIG_HOME: path.join(home, ".config"),
@@ -151,23 +146,14 @@ test("removeYtrackSkill skips a recorded path that no longer holds the ytrack sk
 });
 
 const upgrade = async (w: ReturnType<typeof world>, extra: Record<string, string> = {}) => {
-  // Pi at the published version: the upgrade has no host work.
-  const piRoot = path.join(w.home, "pi-resolved");
-  mkdirSync(piRoot, { recursive: true });
-  writeFileSync(
-    path.join(piRoot, "package.json"),
-    JSON.stringify({ name: "@workit-dev/pi", version: "1.0.0" }),
-  );
   const out: string[] = [];
-  const code = await runUpgradeCommand(["--hosts=pi", "--yes", "--json"], {
+  const code = await runUpgradeCommand(["--hosts=none", "--yes", "--json"], {
     home: w.home,
     env: { ...w.env(extra), WORKIT_NO_YTRACK: undefined },
     run: (command, args) =>
       command === "npm" && args[0] === "view"
         ? { status: 0, stdout: "1.0.0\n" }
-        : command === "pi" && args[0] === "list"
-          ? { status: 0, stdout: `npm:@workit-dev/pi\n  ${piRoot}\n` }
-          : { status: 0, stdout: "" },
+        : { status: 0, stdout: "" },
     processes: (): HostProcess[] => [],
     confirm: async () => true,
     doctor: () => ({ checks: [] }),
@@ -208,9 +194,9 @@ const recordFile = (w: ReturnType<typeof world>) => path.join(w.stateDir, "ytrac
 
 describe("Workit writes no ytrack skill", () => {
   posix(
-    "Given ytrack 0.6 and YouTrack in use, When workit setup runs for Pi and Claude Code, Then no skill dir is written and ytrack is never asked to install one",
+    "Given ytrack 0.6 and YouTrack in use, When workit setup runs for Claude Code, Then no skill dir is written and ytrack is never asked to install one",
     async () => {
-      const w = world({ pi: true });
+      const w = world();
       const before = tree(w.home);
       const io = {
         json: false,
@@ -219,7 +205,7 @@ describe("Workit writes no ytrack skill", () => {
         stdout: () => {},
         stderr: () => {},
       };
-      expect(await setup(["--hosts=pi,claude-code", "--no-shell", "--yes"], io)).toBe(0);
+      expect(await setup(["--hosts=claude-code", "--no-shell", "--yes"], io)).toBe(0);
       const added = tree(w.home).filter((entry) => !before.includes(entry));
       expect(added.filter((entry) => entry.split(path.sep).includes("skills"))).toEqual([]);
       expect(skillWrites(w)).toEqual([]);
@@ -230,7 +216,7 @@ describe("Workit writes no ytrack skill", () => {
   posix(
     "Given ytrack 0.6 and YouTrack in use, When workit upgrade runs, Then no skill file is written and there is no ytrack row",
     async () => {
-      const w = world({ pi: true });
+      const w = world();
       const { code, row } = await upgrade(w);
       expect(code).toBe(0);
       expect(row).toBeUndefined();
@@ -267,7 +253,7 @@ describe("workit upgrade retires Workit's per-host copies", () => {
   posix(
     "Given ~/.agents/skills/ytrack, a Workit-made Pi copy and a user-made Codex copy, When upgrade runs, Then the Pi copy goes, the Codex and Claude Code copies stay and the record is gone",
     async () => {
-      const w = world({ pi: true });
+      const w = world();
       w.skillAt(sharedCopy(w), "0.6.1");
       const pi = workitCopy(w, "pi");
       const claude = workitCopy(w, "claude-code");
@@ -294,7 +280,7 @@ describe("workit upgrade retires Workit's per-host copies", () => {
   posix(
     "Given ~/.agents/skills is a symlink to ~/.codex/skills, When upgrade runs, Then the Codex copy (the shared one) stays",
     async () => {
-      const w = world({ pi: true });
+      const w = world();
       const codex = workitCopy(w, "codex");
       const pi = workitCopy(w, "pi");
       mkdirSync(path.join(w.home, ".agents"), { recursive: true });
@@ -309,7 +295,7 @@ describe("workit upgrade retires Workit's per-host copies", () => {
   posix(
     "Given ~/.agents/skills/ytrack is a symlink to ~/.cursor/skills/ytrack, When upgrade runs, Then the Cursor copy (the shared one) stays",
     async () => {
-      const w = world({ pi: true });
+      const w = world();
       const cursor = workitCopy(w, "cursor");
       const pi = workitCopy(w, "pi");
       mkdirSync(path.join(w.home, ".agents", "skills"), { recursive: true });
@@ -337,25 +323,25 @@ describe("workit upgrade retires Workit's per-host copies", () => {
     posix(
       `Given ~/.agents/skills/ytrack is ${name}, When upgrade runs, Then every Workit copy and the record stay`,
       async () => {
-        const w = world({ pi: true });
+        const w = world();
         make(w);
-        const pi = workitCopy(w, "pi");
+        const copy = workitCopy(w, "codex");
         const { row } = await upgrade(w);
         expect(row).toBeUndefined();
-        expect(existsSync(path.join(pi, "SKILL.md"))).toBe(true);
+        expect(existsSync(path.join(copy, "SKILL.md"))).toBe(true);
         expect(existsSync(recordFile(w))).toBe(true);
       },
     );
 
   posix(
-    "Given a Workit-made Pi copy but no ~/.agents/skills/ytrack, When upgrade runs, Then the copy and its record stay",
+    "Given a Workit-made Codex copy but no ~/.agents/skills/ytrack, When upgrade runs, Then the copy and its record stay",
     async () => {
-      const w = world({ pi: true });
-      const pi = workitCopy(w, "pi");
+      const w = world();
+      const copy = workitCopy(w, "codex");
       const { row } = await upgrade(w);
       expect(row).toBeUndefined();
-      expect(existsSync(path.join(pi, "SKILL.md"))).toBe(true);
-      expect(readYtrackSkillRecord(w.stateDir).map((install) => install.path)).toEqual([pi]);
+      expect(existsSync(path.join(copy, "SKILL.md"))).toBe(true);
+      expect(readYtrackSkillRecord(w.stateDir).map((install) => install.path)).toEqual([copy]);
     },
   );
 
@@ -493,7 +479,7 @@ describe("doctor ytrack_skill reads `ytrack skill list --json`", () => {
   posix(
     "Given an older ytrack without `skill list`, Then the row names `ytrack upgrade` to 0.6.0 and nothing changes",
     () => {
-      const w = world({ pi: true });
+      const w = world();
       const pi = workitCopy(w, "pi");
       // Other doctor rows may write logs; the skill dirs and Workit's record stay as they were.
       const unchanged = () => [

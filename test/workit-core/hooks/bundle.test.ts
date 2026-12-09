@@ -7,7 +7,6 @@ import path from "node:path";
 const ROOT = path.resolve(import.meta.dir, "../../..");
 const HOOK_ENTRIES = [
   "packages/workit-codex/hooks/workit-hook.ts",
-  "packages/workit-cursor/hooks/workit-hook.ts",
   "packages/workit-core/src/hooks/run.ts",
   "packages/workit-claude-code/src/hook.ts",
 ];
@@ -300,9 +299,6 @@ test("a hook bundle loads no doctor/setup modules, the core barrel, the task sto
 const PLUGIN_ENTRIES = [
   "packages/workit-opencode/src/index.ts",
   "packages/workit-mcp/src/index.ts",
-  "packages/workit-cursor/mcp/run-server.ts",
-  "packages/workit-pi/extensions/workit.ts",
-  "packages/workit-pi/src/worker.ts",
 ];
 const ADMIN =
   /\/workit-cli\/src\/admin\/|\/(doctor|setup|setup-state|uninstall|host-install|registration|detect-hosts)\.ts$/;

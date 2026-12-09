@@ -2,11 +2,9 @@
 import { hostSessionFromEnv, realHostSession } from "../host-session";
 
 /**
- * The host's own shell variable (Pi's PI_SESSION_ID, which its bash tool sets
- * on every call) when it belongs to the host WORKIT_HOST names, else the
- * declared WORKIT_SESSION_ID (Claude Code's SessionStart export). A Pi
- * worker's shell also carries WORKIT_SESSION_ID `<lead>:<worker>`, which is
- * not what its dialog recorded.
+ * The host's own shell variable when it belongs to the host WORKIT_HOST
+ * names, else the declared WORKIT_SESSION_ID (Claude Code's SessionStart
+ * export).
  */
 export const inlineAskSession = (env: NodeJS.ProcessEnv): string | null => {
   const real = realHostSession(env);

@@ -3,7 +3,6 @@ import path from "node:path";
 import {
   chmodSync,
   copyFileSync,
-  cpSync,
   hostCommandRefusal,
   mkdirSync,
   writeFileAtomic,
@@ -16,7 +15,6 @@ import {
   claudeStaleWorkitRecords,
   claudeWorkitInstalls,
 } from "../admin/host-install";
-import { readSetupState } from "../admin/setup-state";
 import { type HostCommandResult } from "../admin/host-install";
 import { recordHookNode } from "../admin/hook-node";
 import {
@@ -51,9 +49,6 @@ import {
   digest,
   errorText,
   object,
-  objectOrNull,
-  piInstalledVersion,
-  piListedRoot,
   failureReason,
   asyncRunner,
   upgradePaths,
@@ -163,13 +158,7 @@ const applyRepair = async (
   if (problems.length && entry.host === "claude-code")
     return claudeRepairFailure(problems.join("; "), context.paths, context.backup, entry.fix);
   if (problems.length) return fail(`repair failed: ${problems.join("; ")}`);
-  // Pi may install into a root only `pi list` names: prove the repair there.
-  let piPackageRoot: string | null = null;
-  if (entry.host === "pi") {
-    const listing = await context.runAsync("pi", ["list"]);
-    if (listing.status === 0) piPackageRoot = piListedRoot(listing.stdout, entry.selector) ?? null;
-  }
-  const left = planHostOnlyInstall(entry.host, { ...options, piPackageRoot });
+  const left = planHostOnlyInstall(entry.host, options);
   if (left.preview.mutations.length)
     return fail(
       `the repair ran, but ${entry.host} still needs: ${[...left.diff.files, ...left.diff.commands].join("; ")}`,
@@ -278,7 +267,7 @@ const applyEntry = async (
     sleep?: UpgradeDeps["sleep"];
   },
 ): Promise<HostOutcome> => {
-  const { runAsync, paths, configDir } = context;
+  const { runAsync, paths } = context;
   const { home, env } = paths;
   const fail = (reason: string): HostOutcome => ({
     host: entry.host,
@@ -287,60 +276,6 @@ const applyEntry = async (
     fix: entry.fix,
   });
   if (entry.install) return applyRepair(entry, entry.install.preview, context);
-  if (entry.host === "cursor") {
-    // The init wizard's installer: setup's install-host + install-adapter
-    // mutations, scoped to Cursor; workspaces and other config stay untouched.
-    const commands = entry.commands.map((command) => ({
-      ...command,
-      purpose: command.purpose ?? "Upgrade Cursor",
-    }));
-    const cursorSettings = path.join(home, ".cursor", "settings.json");
-    const cursorMcp = path.join(home, ".cursor", "mcp.json");
-    const preview: SetupPreview = {
-      ok: true,
-      blocked: [],
-      preserved: [],
-      overrides: [],
-      platforms: ["cursor"],
-      state: readSetupState(configDir),
-      mutations: [
-        {
-          type: "install-host",
-          platform: "cursor",
-          path: path.join(home, ".cursor/plugins/local/.workit-package-bootstrap"),
-          commands,
-        },
-        { type: "install-adapter", platform: "cursor", path: paths.cursorRoot },
-        // The same registrations the init wizard writes: a stale or non-canonical
-        // workit MCP entry is rewritten to the current launcher, other servers stay.
-        { type: "register-platform", platform: "cursor", path: cursorSettings },
-        { type: "register-platform", platform: "cursor", path: cursorMcp },
-      ],
-    };
-    const result = await applyInstallPreview(preview, runAsync, {
-      home,
-      env,
-      cwd: home,
-      preferInstalledAdapter: true,
-    });
-    const installed = objectOrNull(path.join(paths.cursorRoot, "package.json"));
-    const problems = result.entries
-      .filter((one) => one.status === "Failed")
-      .map((one) => one.detail ?? `${one.file} failed`);
-    if (problems.length)
-      return fail(`Cursor install failed: ${problems.map(briefDetail).join("; ")}`);
-    if (!result.ok || installed?.version !== entry.latest)
-      return fail(
-        "Cursor install did not verify the requested package version; inspect the installer before retrying",
-      );
-    return {
-      host: "cursor",
-      status: "updated",
-      reason: entry.repair
-        ? `reinstalled missing plugin files (${entry.latest})`
-        : `${entry.installedVersion ?? "?"} -> ${entry.latest}`,
-    };
-  }
   let before: string | undefined;
   if (entry.host === "opencode") {
     // OpenCode's service activates plugins in the background: an update that
@@ -397,44 +332,37 @@ const applyEntry = async (
           reason: `${entry.installedVersion ?? "?"} -> ${after ?? "?"}; new sessions load it`,
         };
   }
-  const verify =
-    entry.host === "codex" ? await codexInventory(runAsync) : await runAsync("pi", ["list"]);
+  const verify = await codexInventory(runAsync);
   if (verify.status !== 0)
     return fail(
       `update verification failed: ${failureReason(
-        entry.host === "codex"
-          ? { command: "codex", args: CODEX_INVENTORY_ARGS }
-          : { command: "pi", args: ["list"] },
+        { command: "codex", args: CODEX_INVENTORY_ARGS },
         verify,
       )}`,
     );
-  if (entry.host === "codex") {
-    let installed: Record<string, any>[] = [];
-    try {
-      installed = JSON.parse(verify.stdout).installed ?? [];
-    } catch {
-      /* fail closed below */
-    }
-    if (
-      !installed.some(
-        (plugin) =>
-          plugin.name === "workit" &&
-          plugin.marketplaceName === CODEX_MARKETPLACE &&
-          plugin.version === entry.latest,
-      )
-    )
-      return fail("Codex did not report the requested Workit version");
-    if (
-      installed.some(
-        (plugin) => plugin.name === "workit" && plugin.marketplaceName === CODEX_LEGACY_MARKETPLACE,
-      )
-    )
-      return fail(
-        `Codex still registers workit@${CODEX_LEGACY_MARKETPLACE}; its hooks would run twice`,
-      );
+  let installed: Record<string, any>[] = [];
+  try {
+    installed = JSON.parse(verify.stdout).installed ?? [];
+  } catch {
+    /* fail closed below */
   }
-  if (entry.host === "pi" && piInstalledVersion(verify.stdout, entry.selector) !== entry.latest)
-    return fail("Pi did not report the requested Workit package version");
+  if (
+    !installed.some(
+      (plugin) =>
+        plugin.name === "workit" &&
+        plugin.marketplaceName === CODEX_MARKETPLACE &&
+        plugin.version === entry.latest,
+    )
+  )
+    return fail("Codex did not report the requested Workit version");
+  if (
+    installed.some(
+      (plugin) => plugin.name === "workit" && plugin.marketplaceName === CODEX_LEGACY_MARKETPLACE,
+    )
+  )
+    return fail(
+      `Codex still registers workit@${CODEX_LEGACY_MARKETPLACE}; its hooks would run twice`,
+    );
   return {
     host: entry.host,
     status: "updated",
@@ -616,16 +544,6 @@ export async function applyUpgrade(
       cli = { ...cli, reason: `${cli.reason}; hosts upgraded with workit ${pkg.version}` };
     hosts.push(cli);
   }
-  // A failed backup fails only Cursor's row: never repair without one.
-  let cursorBackupError: string | null = null;
-  if (plan.entries.some((entry) => entry.host === "cursor") && existsSync(paths.cursorRoot))
-    try {
-      cpSync(paths.cursorRoot, path.join(backup, "cursor-package"), {
-        recursive: true,
-      });
-    } catch (error) {
-      cursorBackupError = `could not back up the Cursor plugin: ${errorText(error)}`;
-    }
   const listed = plan.entries.length ? listProcesses(deps) : [];
   const running = (listed ?? []).flatMap((entry) => classifyProcess(entry) ?? []);
   for (const [index, entry] of plan.entries.entries()) {
@@ -633,15 +551,6 @@ export async function applyUpgrade(
     const count = plan.entries.length > 1 ? `[${index + 1}/${plan.entries.length}] ` : "";
     const step = progress.start(`${count}Updating ${entry.host}`);
     try {
-      if (entry.host === "cursor" && cursorBackupError) {
-        hosts.push({
-          host: "cursor",
-          status: "failed",
-          reason: cursorBackupError,
-          fix: entry.fix,
-        });
-        continue;
-      }
       if (!LIVE_HOSTS.has(entry.host)) {
         if (listed === null) {
           hosts.push({

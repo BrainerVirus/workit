@@ -11,7 +11,7 @@ CLI is a self-contained Node bundle.
 
 ```bash
 npm i -g @workit-dev/cli
-workit init        # interactive setup for Claude Code, OpenCode, Cursor, Codex and Pi
+workit init        # interactive setup for Claude Code, OpenCode and Codex
 workit doctor      # offline installation health
 workit help        # every verb; `workit help <verb>` for one
 ```

@@ -5,12 +5,11 @@
 // so its own verdict is not independent. Hooks fail open.
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
   claudeCodeAdapter,
   codexAdapter,
-  cursorAdapter,
   dispatchHook,
 } from "@/packages/workit-core/src/hooks/index";
 import { rawAction, rawInvocations } from "@/packages/workit-core/src/hooks/raw-git";
@@ -22,7 +21,6 @@ import {
 } from "@/packages/workit-core/src/ledger";
 import { evaluateShellPermission } from "@/packages/workit-opencode/src/v2/permissions";
 import { observeShellBefore, observeShellResult } from "@/packages/workit-opencode/src/v2/shell";
-import { enforceToolPolicy, observeToolResult } from "@/packages/workit-pi/src/tools";
 import { fixture, tempRoot, withProtectedMain } from "./hook-fixtures";
 
 // Spawns git and every host's hook per test: about 19 s on a parallel macOS
@@ -94,12 +92,6 @@ const claudeOut = (cwd: string, command: string, extra: Record<string, unknown> 
     claude(cwd, command, "PreToolUse", { session_id: `s-${++sessions}`, ...extra })
       .json as ClaudeOut
   ).hookSpecificOutput;
-
-/** Pending raw-commit notes in a checkout's store. */
-const commitNotes = (root: string) =>
-  readdirSync(path.join(root, ".git", "workit", "hooks")).filter((name) =>
-    name.startsWith("commit-"),
-  );
 
 const commitRows = (root: string) => {
   const ledger = readLedger(root);
@@ -533,29 +525,8 @@ test("each host renders the deny on its own channel and the nudge without granti
       },
     });
 
-    // Each host in its own checkout: the live-session guard (#274) refuses a
-    // second host's session where it cannot tell processes apart (Windows).
-    const cursorRoot = repo({ branch: "feature/x" });
-    const cursor = (command: string) =>
-      dispatchHook(
-        cursorAdapter,
-        fixture("cursor", "before-shell-execution", cursorRoot, { command }),
-      );
-    const denied = cursor("gh pr merge 1");
-    expect(denied.exitCode).toBe(2);
-    expect(denied.json).toMatchObject({
-      permission: "deny",
-      agent_message: expect.stringContaining("workit pr merge"),
-    });
-    const nudged = cursor("git commit -m x");
-    expect(nudged.exitCode).toBe(0);
-    // Cursor's shell has no session id: the nudge names the conversation's.
-    expect(nudged.json).toEqual({
-      agent_message: expect.stringMatching(/workit --session \S+ git commit/),
-    });
-
-    // The in-process hosts get their own checkout: the live-session guard
-    // (#274) refuses one host's session in a checkout another host's owns.
+    // OpenCode gets its own checkout: the live-session guard (#274) refuses
+    // one host's session in a checkout another host's owns.
     const shared = repo({ branch: "feature/x" });
     const opencode = (command: string, workdirs?: Map<string, string>) => {
       const event = { sessionID: "ses_1", action: "shell", resources: [command], effect: "allow" };
@@ -571,27 +542,6 @@ test("each host renders the deny on its own channel and the nudge without granti
     const onMain = repo();
     expect(opencode("git push").effect).toBe("allow");
     expect(opencode("git push", new Map([["ses_1", onMain]])).effect).toBe("deny");
-
-    // Pi gets its own checkout: on Windows (no pid start time) OpenCode's
-    // live-session marker in `shared` would refuse a different host.
-    const piRoot = repo({ branch: "feature/x" });
-    const ctx = {
-      cwd: piRoot,
-      isProjectTrusted: () => true,
-      sessionManager: { getSessionId: () => "pi-1" },
-    };
-    expect(
-      enforceToolPolicy(
-        { toolName: "bash", input: { command: "glab mr merge 2" } } as never,
-        ctx as never,
-      ),
-    ).toEqual({ block: true, reason: expect.stringContaining("workit pr merge") });
-    expect(
-      enforceToolPolicy(
-        { toolName: "bash", input: { command: "git commit -m x" } } as never,
-        ctx as never,
-      ),
-    ).toBeUndefined();
   });
 });
 
@@ -610,7 +560,7 @@ const pushWorkspace = () => {
   return { root, origin };
 };
 
-type PushHost = "claude_code" | "codex" | "cursor" | "opencode" | "pi";
+type PushHost = "claude_code" | "codex" | "opencode";
 
 /** The deny reason one host gives for `command` in `root` (it must deny). */
 const denialOn = (host: PushHost, root: string, command: string): string => {
@@ -625,36 +575,17 @@ const denialOn = (host: PushHost, root: string, command: string): string => {
       ).json as { hookSpecificOutput?: { permissionDecisionReason?: string } };
       return String(out.hookSpecificOutput?.permissionDecisionReason);
     }
-    case "cursor": {
-      const out = dispatchHook(
-        cursorAdapter,
-        fixture("cursor", "before-shell-execution", root, { command }),
-      );
-      expect(out.exitCode, `cursor ${command}`).toBe(2);
-      return String((out.json as { agent_message?: string }).agent_message);
-    }
     case "opencode": {
       const event = { sessionID: "ses_1", action: "shell", resources: [command], effect: "allow" };
       evaluateShellPermission(root, event);
       expect(event.effect, `opencode ${command}`).toBe("deny");
       return String((event as { message?: string }).message);
     }
-    case "pi": {
-      const pi = enforceToolPolicy(
-        { toolName: "bash", input: { command } } as never,
-        {
-          cwd: root,
-          isProjectTrusted: () => true,
-          sessionManager: { getSessionId: () => "pi-1" },
-        } as never,
-      ) as { reason?: string } | undefined;
-      return String(pi?.reason);
-    }
   }
 };
 
 // One test per host: each pays its own git spawns (slow on Windows CI).
-for (const host of ["claude_code", "codex", "cursor", "opencode", "pi"] as const)
+for (const host of ["claude_code", "codex", "opencode"] as const)
   test(`G a Workit workspace, W a raw push onto an off-policy name or of a tag, T ${host} denies it with the closest name or the release command`, async () => {
     await withProtectedMain(() => {
       const { root } = pushWorkspace();
@@ -915,40 +846,7 @@ test("G Codex Pre/PostToolUse around a raw amend in another directory (cd x &&),
   });
 });
 
-test("G Cursor (no post-tool event), W a raw commit, T the session's next shell command records it", async () => {
-  await withProtectedMain(() => {
-    const root = repo({ branch: "feature/x" });
-    const cursor = (command: string) =>
-      dispatchHook(cursorAdapter, fixture("cursor", "before-shell-execution", root, { command }));
-    cursor("git commit -m 'feat: c'");
-    const sha = commitFile(root, "c.txt");
-    expect(commitRows(root)).toEqual([]);
-    expect(cursor("ls").exitCode).toBe(0);
-    const session = String(fixture("cursor", "before-shell-execution", root).conversation_id);
-    expect(commitRows(root)).toEqual([
-      expect.objectContaining({ sha, session, branch: "feature/x" }),
-    ]);
-    // The commit note is settled; only the per-session nudge marker remains.
-    expect(commitNotes(root)).toEqual([]);
-  });
-});
-
-test("G a commit run in a workspace from an unrelated repository, T the note lives in the workspace and no store appears in the unrelated one", async () => {
-  await withProtectedMain(() => {
-    const unrelated = repo({ store: false });
-    const workspace = repo({ branch: "feature/x" });
-    dispatchHook(
-      cursorAdapter,
-      fixture("cursor", "before-shell-execution", unrelated, {
-        command: `cd ${sq(workspace)} && git commit -m 'feat: d'`,
-      }),
-    );
-    expect(existsSync(path.join(unrelated, ".git", "workit"))).toBe(false);
-    expect(commitNotes(workspace)).toHaveLength(1);
-  });
-});
-
-test("G OpenCode and Pi shell calls around a raw commit, T recorded for the session and the nudge is appended", async () => {
+test("G OpenCode shell calls around a raw commit, T recorded for the session and the nudge is appended", async () => {
   await withProtectedMain(() => {
     const root = repo({ branch: "feature/x" });
     const call = {
@@ -967,53 +865,11 @@ test("G OpenCode and Pi shell calls around a raw commit, T recorded for the sess
     observeShellResult(root, after);
     expect(after.result.content).toContain("workit git commit -m");
     expect(commitRows(root)).toEqual([expect.objectContaining({ sha, session: "ses_oc" })]);
-
-    const ctx = {
-      cwd: root,
-      isProjectTrusted: () => true,
-      sessionManager: { getSessionId: () => "pi-1" },
-    };
-    const input = { command: "git commit -m 'feat: e'" };
-    void enforceToolPolicy({ toolName: "bash", toolCallId: "t1", input } as never, ctx as never);
-    const sha2 = commitFile(root, "e.txt");
-    const result = observeToolResult(
-      {
-        type: "tool_result",
-        toolName: "bash",
-        toolCallId: "t1",
-        input,
-        content: [{ type: "text", text: "ok" }],
-        isError: false,
-        details: undefined,
-      } as never,
-      ctx as never,
-    );
-    expect(result?.content.at(-1)).toEqual({
-      type: "text",
-      text: expect.stringContaining("workit git commit -m"),
-    });
-    expect(commitRows(root).at(-1)).toEqual(
-      expect.objectContaining({ sha: sha2, session: "pi-1" }),
-    );
   });
 });
 
 // ---------------------------------------------------------------------------
 // fail open
-
-test("G an unreadable branch policy on Cursor, W a push onto main, T the hook still defers to Cursor (fail open)", async () => {
-  await withProtectedMain((configDir) => {
-    const root = repo({ branch: "feature/x" });
-    writeFileSync(path.join(configDir, "workspaces.json"), "{ not json");
-    const out = dispatchHook(
-      cursorAdapter,
-      fixture("cursor", "before-shell-execution", root, { command: "git push origin HEAD:main" }),
-    );
-    expect(out.error).toBeNull();
-    expect(out.exitCode).toBe(0);
-    expect(out.json).not.toHaveProperty("permission");
-  });
-});
 
 test("G an unwritable ledger, W a raw commit PostToolUse, T no error escapes and nothing is denied", async () => {
   await withProtectedMain(() => {

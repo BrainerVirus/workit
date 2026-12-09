@@ -96,7 +96,7 @@ const setup = (cache?: UpdateCache, config?: Record<string, unknown>) => {
     hostFails: () =>
       void (outcome = {
         code: 1,
-        failed: [{ host: "cursor", fix: "workit upgrade --hosts=cursor" }],
+        failed: [{ host: "codex", fix: "workit upgrade --hosts=codex" }],
         replacesCli: true,
       }),
     cliUntouched: () => void (outcome = { code: 0, failed: [], replacesCli: false }),
@@ -126,8 +126,6 @@ test("given a non-interactive launch, then nothing is asked, upgraded, refreshed
     ["Claude Code", {}, {}, { CLAUDECODE: "1" }],
     ["Codex", {}, {}, { CODEX_THREAD_ID: "t" }],
     ["OpenCode", {}, {}, { OPENCODE_SESSION_ID: "s" }],
-    ["Cursor", {}, {}, { CURSOR_AGENT: "1" }],
-    ["Pi", {}, {}, { PI_SESSION_ID: "p" }],
     [
       "hook or MCP process (no terminal)",
       { stdin: { isTTY: false }, stderr: { isTTY: false } },
@@ -292,12 +290,21 @@ const registry =
 test("given --check, then it prints installed vs latest and the apply command, changes nothing, exits 0", async () => {
   const t = setup(undefined, { locale: "en", updates: "auto" });
   const config = readFileSync(path.join(t.home, ".config/workit/config.json"), "utf8");
-  // One installed host (Cursor's plugin files), already at its latest version.
-  const cursorRoot = path.join(t.home, ".cursor/plugins/local/workit");
-  mkdirSync(cursorRoot, { recursive: true });
+  // One installed host (Claude Code's plugin registry), already at its latest version.
+  const claudeRoot = path.join(t.home, ".claude/plugins/cache/workit/workit/98.0.0");
+  mkdirSync(path.join(claudeRoot, ".claude-plugin"), { recursive: true });
   writeFileSync(
-    path.join(cursorRoot, "package.json"),
-    JSON.stringify({ name: "@workit-dev/cursor", version: "98.0.0" }),
+    path.join(claudeRoot, ".claude-plugin/plugin.json"),
+    JSON.stringify({ name: "workit", repository: "https://github.com/BrainerVirus/workit" }),
+  );
+  writeFileSync(
+    path.join(t.home, ".claude/plugins/installed_plugins.json"),
+    JSON.stringify({
+      version: 2,
+      plugins: {
+        "workit@workit": [{ installPath: claudeRoot, version: "98.0.0", scope: "user" }],
+      },
+    }),
   );
   let out = "";
   const deps = {
@@ -305,13 +312,13 @@ test("given --check, then it prints installed vs latest and the apply command, c
     env: t.env,
     run: registry({
       "@workit-dev/cli": "99.0.0",
-      "@workit-dev/cursor": "98.0.0",
+      "@workit-dev/claude-code": "98.0.0",
     }),
     out: { write: (text: string) => void (out += text) },
   };
   expect(await runUpgradeCommand(["--check"], deps)).toBe(0);
-  expect(out).toContain(`  cli     ${pkg.version} -> 99.0.0  update available\n`);
-  expect(out).toContain("  cursor  98.0.0 -> 98.0.0  current\n");
+  expect(out).toContain(`  cli          ${pkg.version} -> 99.0.0  update available\n`);
+  expect(out).toContain("  claude-code  98.0.0 -> 98.0.0  current\n");
   expect(out).toContain("updates: auto");
   expect(out).toContain("Apply with: workit upgrade --yes");
   expect(out).toContain("nothing changed");
@@ -332,8 +339,8 @@ test("given --check, then it prints installed vs latest and the apply command, c
         status: "update",
       },
       {
-        component: "cursor",
-        package: "@workit-dev/cursor",
+        component: "claude-code",
+        package: "@workit-dev/claude-code",
         installed: "98.0.0",
         latest: "98.0.0",
         status: "current",
@@ -446,9 +453,7 @@ test("given --check where every probe takes 1 s, then the probes run at once beh
     {
       "@workit-dev/cli": pkg.version,
       "@workit-dev/opencode": "8.44.1",
-      "@workit-dev/cursor": "8.44.1",
       "@workit-dev/codex": "8.44.1",
-      "@workit-dev/pi": "8.44.1",
       "@workit-dev/claude-code": "8.44.1",
     },
   );
@@ -479,9 +484,9 @@ test("given --check where every probe takes 1 s, then the probes run at once beh
     }),
   ).toBe(0);
   // Sequential, these probes would take one second each.
-  expect(probes).toBeGreaterThanOrEqual(5);
+  expect(probes).toBeGreaterThanOrEqual(4);
   expect(Date.now() - began).toBeLessThan(3_000);
-  expect(labels).toEqual(["Checking 6 hosts"]);
+  expect(labels).toEqual(["Checking 4 hosts"]);
   expect(out).toMatch(/ opencode +8\.44\.1 -> 8\.44\.1 +current\n/);
 });
 
@@ -546,7 +551,7 @@ test("given a host fails but the CLI package was replaced, then it names the hos
   expect(await launchUpdateCheck(context(), t.deps())).toBe(7);
   expect(t.calls.reexec).toEqual([["status", "--all"]]);
   expect(t.written.join("")).toContain(
-    "Upgrade incomplete: cursor failed (fix: workit upgrade --hosts=cursor)",
+    "Upgrade incomplete: codex failed (fix: workit upgrade --hosts=codex)",
   );
 });
 

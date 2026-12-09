@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import {
   existsSync,
-  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -69,7 +68,7 @@ function installDeclaredClosure(
 const tmp = (prefix: string) => mkdtempSync(path.join(os.tmpdir(), prefix));
 
 const PREVIEW_VALUES = {
-  platforms: ["opencode", "cursor"],
+  platforms: ["opencode"],
   locale: "en",
   branchPreset: "gitflow",
   branchAllowed: "feature/*",
@@ -138,7 +137,7 @@ function installPackedCore(nm: string, packs: ReturnType<typeof packWorkspacePac
   installDeclaredClosure(nm, packs, byName(packs, CORE));
 }
 
-test("packed CLI setup flow configures OpenCode + Cursor and doctor verifies it", async () => {
+test("packed CLI setup flow configures OpenCode and doctor verifies it", async () => {
   const packs = packWorkspacePackages();
   const install = tmp("wk-packedcli-");
   try {
@@ -184,34 +183,12 @@ test("packed CLI setup flow configures OpenCode + Cursor and doctor verifies it"
     const oc = JSON.parse(readFileSync(opencodeCfg, "utf8"));
     expect(oc.plugins).toContain("@workit-dev/opencode");
 
-    // Cursor: settings + mcp + the plugin package copied package-locally
-    const pluginDir = path.join(home, ".cursor", "plugins", "local", "workit");
-    const cursorSettings = path.join(home, ".cursor", "settings.json");
-    const settings = JSON.parse(readFileSync(cursorSettings, "utf8"));
-    expect(settings.enabled_plugins?.["workit"]).toBe(true);
-    expect(settings.plugin_dirs).toContain(pluginDir);
-    expect(lstatSync(pluginDir).isSymbolicLink()).toBe(false);
-    for (const rel of ["package.json", "dist/mcp-server.js"]) {
-      expect(existsSync(path.join(pluginDir, rel)), `${pluginDir}/${rel}`).toBe(true);
-    }
-    const cursorMcp = path.join(home, ".cursor", "mcp.json");
-    const mcp = JSON.parse(readFileSync(cursorMcp, "utf8"));
-    expect(mcp.mcpServers?.workit?.command).toBe("npx");
-    expect(mcp.mcpServers?.workit?.args).toEqual([
-      "-y",
-      "--prefer-online",
-      "--min-release-age=0",
-      "--package=@workit-dev/cursor@latest",
-      "workit-cursor-mcp",
-      "${workspaceFolder}",
-    ]);
-
     // packaged hygiene applied from the extracted package's own templates
     expect(readFileSync(path.join(project, "CHANGELOG.md"), "utf8")).toContain("# Changelog");
     expect(readFileSync(path.join(project, ".gitignore"), "utf8")).toContain("docs/*/sdd/");
 
-    // doctor verified both registrations offline
-    expect(result.doctor.length).toBe(2);
+    // doctor verified the registration offline
+    expect(result.doctor.length).toBe(1);
     for (const report of result.doctor) {
       expect(report.exitCode, `${report.host}: ${JSON.stringify(report.checks)}`).toBe(0);
     }
@@ -221,8 +198,6 @@ test("packed CLI setup flow configures OpenCode + Cursor and doctor verifies it"
       path.join(configDir, "config.json"),
       path.join(configDir, "workspaces.json"),
       opencodeCfg,
-      cursorSettings,
-      cursorMcp,
       path.join(project, ".gitignore"),
       path.join(project, "CHANGELOG.md"),
     ];
@@ -325,25 +300,34 @@ test("packed CLI partial failure exits nonzero with a Failed entry", async () =>
     const home = path.join(install, "home");
     const configDir = path.join(home, ".config", "workit");
     mkdirSync(configDir, { recursive: true });
-    const env = isolatedEnv(home, { WORKIT_CONFIG: configDir });
+    // A fake codex on PATH, so Codex is planned and its install command can fail.
+    const bin = path.join(install, "bin");
+    mkdirSync(bin, { recursive: true });
+    for (const tool of ["node", "codex"]) {
+      writeFileSync(path.join(bin, tool), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    }
+    const env = { ...isolatedEnv(home, { WORKIT_CONFIG: configDir }), PATH: bin };
 
-    const preview = setup.buildSetupPreview(PREVIEW_VALUES, {
-      dir: configDir,
-      cwd: install,
-      env,
-    });
+    const preview = setup.buildSetupPreview(
+      { ...PREVIEW_VALUES, platforms: ["opencode", "codex"] },
+      {
+        dir: configDir,
+        cwd: install,
+        env,
+      },
+    );
     const result = setup.applySetupPreview(preview, {
       home,
       configDir,
       cwd: install,
       env,
-      // Fail the Cursor installer deterministically; package availability in
-      // the developer's npm cache must not decide this partial-failure test.
+      // Fail the Codex installer deterministically; the developer's Codex
+      // must not decide this partial-failure test.
       runHostCommand: () => ({ exitCode: 1, stdout: "", stderr: "fixture install failure" }),
     });
     expect(result.ok).toBe(false);
     expect(result.exitCode).toBe(1);
-    expect(result.entries.some((e) => e.platform === "cursor" && e.status === "Failed")).toBe(true);
+    expect(result.entries.some((e) => e.platform === "codex" && e.status === "Failed")).toBe(true);
     // the healthy platform is still registered and verified
     expect(existsSync(path.join(home, ".config", "opencode", "opencode.json"))).toBe(true);
   } finally {
@@ -385,9 +369,8 @@ test("packed CLI: custom credential paths and canary bytes survive preview/apply
       { dir: configDir, cwd: install, env },
     );
     expect(preview.ok, JSON.stringify(preview)).toBe(true);
-    // truthful preview: the host registrations and the adapter copy are listed
+    // truthful preview: the host registration is listed
     expect(preview.mutations.some((m) => m.type === "register-platform")).toBe(true);
-    expect(preview.mutations.some((m) => m.type === "install-adapter")).toBe(true);
     // YouTrack credential is active; legacy VCS bytes stay untouched.
     expect(preview.preserved).toContain(customYt);
     expect(preview.preserved).not.toContain(customGl);

@@ -12,8 +12,8 @@ import { emit, fail, ok, type Io } from "../output";
 import { askLine, askOrCancel, cancelled } from "../prompt";
 import { createStyle } from "../style";
 
-const ALL_HOSTS: readonly HostId[] = ["claude-code", "codex", "cursor", "opencode", "pi"];
-const USAGE = "workit install --hosts=claude-code,codex,cursor,opencode,pi [--preview | --yes]";
+const ALL_HOSTS: readonly HostId[] = ["claude-code", "codex", "opencode"];
+const USAGE = "workit install --hosts=claude-code,codex,opencode [--preview | --yes]";
 
 type Args = { hosts: HostId[]; preview: boolean; yes: boolean };
 type PlanOptions = { env: NodeJS.ProcessEnv; cwd: string; dir: string; home?: string };

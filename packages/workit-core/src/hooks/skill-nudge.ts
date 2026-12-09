@@ -32,8 +32,6 @@ const SKILL_HOST: Record<HostId, SkillHost> = {
   opencode: "opencode",
   codex_cli: "codex",
   codex_desktop: "codex",
-  cursor: "cursor",
-  pi: "pi",
 };
 
 /**

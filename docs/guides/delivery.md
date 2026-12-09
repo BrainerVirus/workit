@@ -217,7 +217,7 @@ stays the changelog section.
 ```bash
 workit release notes draft 1.4.0 [--reset]   # write .git/workit/release-notes/1.4.0.md and print it
 workit release notes show 1.4.0              # the draft and whether it is approved
-workit release notes approve 1.4.0           # the host asks the user (Claude Code, Pi), else their terminal
+workit release notes approve 1.4.0           # the host asks the user (Claude Code), else their terminal
 ```
 
 A [release package](configuration.md#release-packages) (`pkg-a@0.1.0`) has
@@ -238,7 +238,7 @@ again rebuilds the rest from the changelog and keeps the Highlights unless
   release body is then exactly that draft; an edit after the approval needs
   a new one. The agent shows the user the full draft in chat, then runs
   `workit release notes approve <v>` as its own plain call:
-  - On Claude Code (auto mode included) and in Pi's TUI the host asks the
+  - On Claude Code (auto mode included) the host asks the
     user on that call, showing the whole draft. Yes records the approval of
     exactly the text shown: the call carries a one-use ticket bound to the
     session, the turn and the draft's sha256, and a draft edited before the
@@ -246,7 +246,7 @@ again rebuilds the rest from the changelog and keeps the Highlights unless
     new text. A `--package <name>` call is not asked on: use the package's
     tag (`workit release notes approve pkg-a@0.1.0`).
   - Where nobody sees a prompt (`bypassPermissions`, `dontAsk`,
-    `claude -p`, Pi print/RPC) or on OpenCode, Codex and Cursor, nothing is
+    `claude -p`) or on OpenCode and Codex, nothing is
     approved: the call refuses with one command for the user's own terminal.
     There `approve` prints the notes and asks the user to type the version;
     it refuses an agent shell or a session without a terminal, as raising a
@@ -464,14 +464,12 @@ and how to fix it.
   with `--no-verify`, and before `commit-msg`, so a commitlint there sees the
   trailer. Your own `commit-msg` checks keep running unchanged.
 - The id comes from the same variables `workit` reads: the host's own
-  (`OPENCODE_SESSION_ID`, `PI_SESSION_ID` or `CODEX_THREAD_ID`), with
+  (`OPENCODE_SESSION_ID` or `CODEX_THREAD_ID`), with
   `WORKIT_SESSION_ID` winning unless `WORKIT_HOST` names another host; set it
   empty to opt out (see [hosts](hosts.md)). Under workspace
   `trailers: false` the hook adds nothing: it follows `WORKIT_TRAILERS=on|off`
   (set by `workit git commit`), else asks `workit git trailers`, and adds the
-  trailer when Workit cannot answer. Cursor puts no session id in the
-  agent's shell, so its raw commits get a trailer only when the command sets
-  `WORKIT_SESSION_ID`.
+  trailer when Workit cannot answer.
 - The message is left unchanged with no session; an id outside
   `[A-Za-z0-9_.:@/+-]` (1-128 characters); a plain editor commit (`git commit`
   with no `-m`/`-F`: an emptied buffer must still abort); a commit template
@@ -867,7 +865,7 @@ workit verify-delivery release --tag v1.2.3 --published   # also the tag's forge
   (20 minutes) on that head, counted from the first `pr.status` row Workit
   recorded for it (`ci wait`, `pr status`, or this merge's first try);
   earlier, it is refused naming the minutes left. The user says yes once, in
-  the host's own prompt on that call (Claude Code, Pi); an agent shell
+  the host's own prompt on that call (Claude Code); an agent shell
   without that prompt is refused (`not_approved`), and the user may run the
   call in their own terminal. Workspace `unreportedChecks: allow` (default
   `ask`; [configuration](configuration.md#ci-that-never-reports)) lets agents
@@ -1105,7 +1103,7 @@ ids in the task that fit it. If none fit, it gives the
 `workit evidence record` command to run. The CLI and every tool host return
 the same text.
 
-A helper (a worker launched by OpenCode or Pi) can resolve a finding it
+A helper (a worker launched by OpenCode) can resolve a finding it
 recorded itself while the finding is open, as `fixed` or `dismissed`, citing
 only evidence it recorded itself. So a reviewer that records a finding and then
 a passing check closes the finding in one call. A finding recorded by someone
@@ -1326,10 +1324,8 @@ workit fanout check [<slice>…] [--name <n>] [--base <ref>] [--offline]  # fan-
   (their brief's orders are not repeated). A worker is a subagent or child
   session of the lead, a session acting as `<lead>:<x>` or `<lead>-w-<slice>`,
   or any session on a slice's branch; the lead itself gets nothing. Claude
-  Code and Codex carry it as the pre-tool hook's `additionalContext`, Cursor
-  as `agent_message` on its next shell command, OpenCode in the child's
-  system context on every model call while the change stands, and Pi on the
-  worker's next tool result. A call with nothing new costs two small file
+  Code and Codex carry it as the pre-tool hook's `additionalContext`, and OpenCode in the child's
+  system context on every model call while the change stands. A call with nothing new costs two small file
   reads (`<git common dir>/workit/standing/`) and never loads the runtime.
 - `standing add --stop ["<note>"]` is the stop line: an order every running
   worker gets on its next tool call telling it to start nothing new, stop

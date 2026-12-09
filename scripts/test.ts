@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // Test tiers. `bun run test` runs the fast domain/unit tier; `bun run
-// test:packaging` runs the suites that pack tarballs, run npm/Pi installs,
+// test:packaging` runs the suites that pack tarballs, run npm installs,
 // drive doctor against installed artifacts, or need docker. Packaging suites
 // build what they pack (packWorkspacePackages builds every adapter into a
 // sandbox), so neither tier needs `bun run build` first. Plain `bun test`
@@ -20,10 +20,8 @@ export const PACKAGING = [
   "test/workit-cli/platform-install.test.ts",
   "test/workit-claude-code/packed-plugin.test.ts",
   "test/workit-codex/packed-launcher.test.ts",
-  "test/workit-core/cursor-install-mcp.test.ts",
   "test/workit-core/doctor.test.ts",
   "test/workit-core/install-scripts.test.ts",
-  "test/workit-pi/stock-pi.test.ts",
 ];
 
 // Every run gets LOADED_TIMEOUT_MS per test instead of bun's 5 s default:

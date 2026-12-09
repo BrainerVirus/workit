@@ -1,5 +1,5 @@
 // `workit fanout worktree create|release <slice>` (G4): deterministic worktrees
-// for hosts without native worktree isolation (OpenCode, Codex, Cursor, Pi).
+// for hosts without native worktree isolation (OpenCode, Codex).
 //
 // create: the slice's worktree at its planned path. A new slice starts
 // detached at its planned base and gets its branch through `workit git

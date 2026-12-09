@@ -3,7 +3,7 @@
 // nested host whose shell vouches for the session: the lead would judge its
 // own branch as an invented, independent-looking session. #986: the same on
 // every host: two host session variables, or one that disagrees with the
-// shell's own host (WORKIT_HOST, Claude Code's or Cursor's marks).
+// shell's own host (WORKIT_HOST, Claude Code's marks).
 import { afterEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -64,7 +64,7 @@ const gateAccepts = async (root: string): Promise<boolean> =>
 const verdict = (root: string, env: NodeJS.ProcessEnv) =>
   run(root, ["ledger", "verdict", "verified", "--how", "x", "--json"], env);
 
-for (const variable of ["OPENCODE_SESSION_ID", "PI_SESSION_ID", "CODEX_THREAD_ID"]) {
+for (const variable of ["OPENCODE_SESSION_ID", "CODEX_THREAD_ID"]) {
   test(`Given a Claude Code lead's shell, When it records a verdict with ${variable}=nobody-7, Then it is refused and the merge gate takes no independent verdict`, async () => {
     const root = featureRepo("lead");
     const recorded = await verdict(root, { ...claudeLead, [variable]: "nobody-7" });
@@ -106,10 +106,6 @@ test.each([
       WORKIT_SESSION_ID: "ses_lead:ses_child",
     },
   ],
-  [
-    "a Pi worker",
-    { WORKIT_HOST: "pi", PI_SESSION_ID: "pi-worker-w1", WORKIT_SESSION_ID: "pi-lead:pi-worker-w1" },
-  ],
   ["a Codex thread", { CODEX_THREAD_ID: "t-verifier" }],
 ])(
   "Given %s's own shell (no Claude Code marks), When it records a verdict on another session's branch, Then it is accepted and the gate takes it",
@@ -124,12 +120,9 @@ test.each([
 
 // #986: each host's own shell, and a foreign variable added to it.
 const hostShells: ReadonlyArray<readonly [string, NodeJS.ProcessEnv, string]> = [
-  ["Codex", { CODEX_THREAD_ID: "t-lead" }, "PI_SESSION_ID"],
-  ["Pi", { PI_SESSION_ID: "pi-lead" }, "OPENCODE_SESSION_ID"],
+  ["Codex", { CODEX_THREAD_ID: "t-lead" }, "OPENCODE_SESSION_ID"],
   ["OpenCode", { WORKIT_HOST: "opencode", OPENCODE_SESSION_ID: "ses_lead" }, "CODEX_THREAD_ID"],
-  ["Cursor", { CURSOR_AGENT: "1", WORKIT_SESSION_ID: "lead" }, "OPENCODE_SESSION_ID"],
   ["a WORKIT_HOST=codex_cli shell", { WORKIT_HOST: "codex_cli" }, "OPENCODE_SESSION_ID"],
-  ["a WORKIT_HOST=cursor shell", { WORKIT_HOST: "cursor" }, "PI_SESSION_ID"],
 ];
 
 test.each(hostShells)(
@@ -149,11 +142,8 @@ test.each(hostShells)(
 );
 
 // #986 review: WORKIT_HOST set to agree with the forged variable does not
-// outvote the shell's own mark (Cursor's, or Claude Code's with no WORKIT_SESSION_ID).
-test.each([
-  ["Cursor", { CURSOR_AGENT: "1" }],
-  ["Claude Code (no WORKIT_SESSION_ID)", { CLAUDECODE: "1" }],
-])(
+// outvote the shell's own mark (Claude Code's with no WORKIT_SESSION_ID).
+test.each([["Claude Code (no WORKIT_SESSION_ID)", { CLAUDECODE: "1" }]])(
   "Given a real %s shell, When WORKIT_HOST=opencode and OPENCODE_SESSION_ID are prefixed to a verdict or a commit, Then both are refused (#986)",
   async (_label, shell) => {
     const root = featureRepo("lead");
@@ -207,7 +197,6 @@ test.each(hostShells)(
 test.each([
   ["Codex", { CODEX_THREAD_ID: "t-verifier" }],
   ["Codex Desktop", { WORKIT_HOST: "codex_desktop", CODEX_THREAD_ID: "t-verifier" }],
-  ["Pi", { PI_SESSION_ID: "pi-verifier" }],
   ["OpenCode", { WORKIT_HOST: "opencode", OPENCODE_SESSION_ID: "ses_verifier" }],
 ])(
   "Given a real %s lead's own shell, When it records a verdict on another session's branch and commits, Then both are accepted (#986)",
@@ -226,15 +215,3 @@ test.each([
     expect(commit.code, commit.stdout).toBe(0);
   },
 );
-
-test("Given a real Cursor shell, When a session names itself with --session, Then its verdict is recorded and the gate takes it (#986)", async () => {
-  const root = featureRepo("lead");
-  const recorded = await run(
-    root,
-    ["--session", "cursor-verifier", "ledger", "verdict", "verified", "--how", "x", "--json"],
-    { CURSOR_AGENT: "1" },
-  );
-  expect(recorded.code, recorded.stdout).toBe(0);
-  expect(JSON.parse(recorded.stdout).data.self).toBe(false);
-  expect(await gateAccepts(root)).toBe(true);
-});

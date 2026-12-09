@@ -107,7 +107,6 @@ test("the hook launcher copies of workit-paths.mjs equal the core file", () => {
   for (const copy of [
     "packages/workit-claude-code/bin/workit-paths.mjs",
     "packages/workit-codex/bin/workit-paths.mjs",
-    "packages/workit-cursor/hooks/workit-paths.mjs",
   ])
     expect(read(copy), copy).toBe(core);
 });
@@ -119,8 +118,6 @@ test("the shell launchers embed the resolver's shell functions verbatim", () => 
   expect(lib).toContain(CONFIG_DIR_SH);
   expect(lib).toContain(DATA_DIR_SH);
   expect(lib).toContain(RUNTIME_DIR_SH);
-  // Runs piped (curl | bash) without lib/, so it carries the function itself.
-  expect(read("packages/workit-core/scripts/install-cursor-plugin.sh")).toContain(DATA_DIR_SH);
 });
 
 test("Given any platform, Then managed worktrees sit under the state dir and the old root under the cache base", () => {

@@ -74,7 +74,7 @@ test.each([
   ["workit setup --yes", "setup"],
   ["env -u CLAUDECODE workit setup --yes", "setup"],
   ["AI_AGENT=1 workit uninstall --hosts=cursor --yes", "uninstall"],
-  ["command workit install --hosts=cursor --yes", "install"],
+  ["command workit install --hosts=opencode --yes", "install"],
   ["cd x && workit workspace seal", "workspace seal"],
   ["workit --cwd /x --json grant set ws merge=true", "grant set"],
   ["workit --json ledger void mwbe83fk --reason x", "ledger void"],

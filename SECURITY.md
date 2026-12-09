@@ -22,7 +22,7 @@ Include what you can of:
 
 - the affected package and version (`workit --version`, and `workit doctor --json`
   with anything private removed);
-- the host (Claude Code, OpenCode, Codex, Cursor, Pi or the CLI alone) and the
+- the host (Claude Code, OpenCode, Codex or the CLI alone) and the
   operating system;
 - what an attacker gains: for example, an agent raising its own grants,
   writing a guarded file (`workspaces.json`, its seal, approvals), getting past

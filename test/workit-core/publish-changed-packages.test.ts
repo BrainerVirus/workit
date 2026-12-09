@@ -103,15 +103,15 @@ describe("changedPackages", () => {
   test("a changed package republishes the internal packages it depends on (#386)", () => {
     const r = repo();
     try {
-      // The real CLI depends on workit-cursor; release rewrites the range to
-      // ^<new version>, so workit-cursor must publish that version too.
+      // A CLI that depends on workit-codex: release rewrites the range to
+      // ^<new version>, so workit-codex must publish that version too.
       r.change(
         "packages/workit-cli/package.json",
-        `{"name":"@workit-dev/cli","version":"0.8.10","dependencies":{"@workit-dev/cursor":"workspace:*"}}\n`,
+        `{"name":"@workit-dev/cli","version":"0.8.10","dependencies":{"@workit-dev/codex":"workspace:*"}}\n`,
       );
       expect(changedPackages(r.root, "workit-dev-v0.8.10")).toEqual([
         "workit-cli",
-        "workit-cursor",
+        "workit-codex",
         "workit-claude-code",
       ]);
     } finally {
@@ -169,7 +169,6 @@ describe("publishChanged", () => {
         expect(changedPackages(r2.root, "workit-dev-v0.8.10")).toEqual([
           "workit-mcp",
           "workit-cli",
-          "workit-cursor",
           "workit-codex",
           "workit-claude-code",
         ]);
@@ -235,12 +234,11 @@ describe("publishChanged", () => {
           "publish workit-opencode",
           "view workit-opencode",
         ]).flat(),
-        "publish workit-cursor",
         "publish workit-codex",
       ]);
       const message = (err as Error).message;
       expect(message).toContain("publish failed for 1 package(s): workit-opencode");
-      expect(message).toContain("published: workit-mcp, workit-cursor, workit-codex");
+      expect(message).toContain("published: workit-mcp, workit-codex");
       expect(message).toContain("trusted publisher");
       const lines = log.mock.calls.map((c) => String(c[0]));
       expect(lines).toContain("publish failed workit-opencode: boom");
@@ -498,10 +496,10 @@ describe("the first @workit-dev release and the registry baseline", () => {
     const r = repo();
     try {
       const versions = all("0.8.10");
-      delete versions[npmName("workit-pi")];
+      delete versions[npmName("workit-claude-code")];
       versions[npmName("workit-codex")] = "0.0.1";
       const { run } = registry(versions);
-      expect(registryBaseTag(r.root, "workit-pi", run)).toBeNull();
+      expect(registryBaseTag(r.root, "workit-claude-code", run)).toBeNull();
       expect(registryBaseTag(r.root, "workit-codex", run)).toBeNull();
       expect(registryBaseTag(r.root, "workit-core", run)).toBe("workit-dev-v0.8.10");
       const result = publishChanged({
@@ -510,7 +508,7 @@ describe("the first @workit-dev release and the registry baseline", () => {
         registryBaseline: true,
         run,
       });
-      expect(result.published.toSorted()).toEqual(["workit-codex", "workit-pi"]);
+      expect(result.published.toSorted()).toEqual(["workit-claude-code", "workit-codex"]);
     } finally {
       r.cleanup();
     }
@@ -521,9 +519,9 @@ describe("the first @workit-dev release and the registry baseline", () => {
     try {
       r.change("packages/workit-opencode/src/i.ts", "c\n");
       execFileSync("git", ["tag", "workit-dev-v0.9.0"], { cwd: r.root });
-      r.change("packages/workit-cursor/src/i.ts", "c\n");
+      r.change("packages/workit-codex/src/i.ts", "c\n");
       // 0.9.0 published everything but workit-opencode, so the registry still
-      // serves 0.8.10 for it: it ships again with the cursor change.
+      // serves 0.8.10 for it: it ships again with the codex change.
       const versions = all("0.9.0");
       versions[npmName("workit-opencode")] = "0.8.10";
       const { run } = registry(versions);
@@ -533,7 +531,7 @@ describe("the first @workit-dev release and the registry baseline", () => {
         registryBaseline: true,
         run,
       });
-      expect(result.published.toSorted()).toEqual(["workit-cursor", "workit-opencode"]);
+      expect(result.published.toSorted()).toEqual(["workit-codex", "workit-opencode"]);
     } finally {
       r.cleanup();
     }
@@ -567,8 +565,6 @@ describe("publish order (W2.38)", () => {
     const order = publishOrder(REPO_ROOT);
     expect(order.toSorted()).toEqual([...RELEASE_PACKAGES].toSorted());
     expect(order.at(-1)).toBe("workit-cli");
-    // The v13.0.0 incident: workit-cli requires workit-cursor.
-    expect(installDeps("workit-cli")).toContain("workit-cursor");
     for (const pkg of order)
       for (const dep of installDeps(pkg))
         expect(order.indexOf(dep), `${pkg} needs ${dep} first`).toBeLessThan(order.indexOf(pkg));
@@ -579,14 +575,14 @@ describe("publish order (W2.38)", () => {
     try {
       r.change(
         "packages/workit-mcp/package.json",
-        `{"name":"@workit-dev/mcp","version":"0.8.10","peerDependencies":{"@workit-dev/pi":"workspace:*"}}\n`,
+        `{"name":"@workit-dev/mcp","version":"0.8.10","peerDependencies":{"@workit-dev/claude-code":"workspace:*"}}\n`,
       );
       const order = publishOrder(r.root);
-      expect(order.indexOf("workit-pi")).toBeLessThan(order.indexOf("workit-mcp"));
+      expect(order.indexOf("workit-claude-code")).toBeLessThan(order.indexOf("workit-mcp"));
       expect(order.at(-1)).toBe("workit-cli");
       r.change(
-        "packages/workit-pi/package.json",
-        `{"name":"@workit-dev/pi","version":"0.8.10","dependencies":{"@workit-dev/mcp":"workspace:*"}}\n`,
+        "packages/workit-claude-code/package.json",
+        `{"name":"@workit-dev/claude-code","version":"0.8.10","dependencies":{"@workit-dev/mcp":"workspace:*"}}\n`,
       );
       expect(() => publishOrder(r.root)).toThrow(/release dependency cycle/);
     } finally {
@@ -599,7 +595,7 @@ describe("publish order (W2.38)", () => {
     try {
       r.change(
         "packages/workit-cli/package.json",
-        `{"name":"@workit-dev/cli","version":"0.8.10","dependencies":{"@workit-dev/cursor":"workspace:*"}}\n`,
+        `{"name":"@workit-dev/cli","version":"0.8.10","dependencies":{"@workit-dev/codex":"workspace:*"}}\n`,
       );
       r.change("packages/workit-core/src/i.ts", "c\n");
       const published: string[] = [];
@@ -611,7 +607,7 @@ describe("publish order (W2.38)", () => {
         },
       });
       expect(published).toHaveLength(RELEASE_PACKAGES.length);
-      expect(published.indexOf("workit-cursor")).toBeLessThan(published.indexOf("workit-cli"));
+      expect(published.indexOf("workit-codex")).toBeLessThan(published.indexOf("workit-cli"));
       expect(published.at(-1)).toBe("workit-cli");
     } finally {
       r.cleanup();
@@ -623,7 +619,7 @@ describe("publish order (W2.38)", () => {
     try {
       r.change(
         "packages/workit-cli/package.json",
-        `{"name":"@workit-dev/cli","version":"0.8.10","dependencies":{"@workit-dev/cursor":"workspace:*"}}\n`,
+        `{"name":"@workit-dev/cli","version":"0.8.10","dependencies":{"@workit-dev/codex":"workspace:*"}}\n`,
       );
       const published: string[] = [];
       const log = spyOn(console, "log");
@@ -633,7 +629,7 @@ describe("publish order (W2.38)", () => {
           root: r.root,
           pause: () => {},
           run: (_cmd, args, opts) => {
-            if (opts.cwd.endsWith("workit-cursor")) throw new Error("boom");
+            if (opts.cwd.endsWith("workit-codex")) throw new Error("boom");
             if (args[0] === "publish") published.push(path.basename(opts.cwd));
           },
         });
@@ -644,9 +640,9 @@ describe("publish order (W2.38)", () => {
       log.mockRestore();
       expect(published).toEqual(["workit-claude-code"]);
       const message = (err as Error).message;
-      expect(message).toContain("publish failed for 2 package(s): workit-cursor, workit-cli");
+      expect(message).toContain("publish failed for 2 package(s): workit-codex, workit-cli");
       expect(lines).toContain(
-        "publish failed workit-cli: not published: the host package workit-cursor failed to publish",
+        "publish failed workit-cli: not published: the host package workit-codex failed to publish",
       );
     } finally {
       r.cleanup();
@@ -719,14 +715,14 @@ describe("the CLI publish waits until the registry serves the packages before it
     const warnings = out.lines.filter((line) => line.startsWith("::warning::"));
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toContain("workit-opencode");
-    expect(warnings[0]).not.toContain("workit-cursor");
+    expect(warnings[0]).not.toContain("workit-codex");
     expect(out.error).toBeUndefined();
   });
 
   test("Given a host package whose own publish failed, Then the job fails before the CLI publish, with no wait", () => {
     const out = release((pkg) => (pkg === "workit-opencode" ? Infinity : 1), ["workit-opencode"]);
     expect(out.events).not.toContain("publish workit-cli");
-    expect(out.events.some((e) => e.startsWith("view workit-cursor"))).toBe(false);
+    expect(out.events.some((e) => e.startsWith("view workit-codex"))).toBe(false);
     expect(out.error?.message).toContain("workit-opencode, workit-cli");
   });
 });

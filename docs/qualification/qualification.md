@@ -21,8 +21,8 @@ model sessions.
 
 Before any live batch, obtain authorization for:
 
-- permitted models per coding host (`opencode`, `cursor`, `codex_cli`, `codex_desktop`, `pi`)
-- `maxRuns >= 90`
+- permitted models per coding host (`opencode`, `codex_cli`, `codex_desktop`)
+- `maxRuns >= 54`
 - wall-time limit (including helpers and resume activity)
 - usage/spending ceiling (`usd` or `tokens`)
 - `externalWrites: false` unless a separate action authority covers mutations
@@ -69,7 +69,7 @@ ignored until reviewed.
 
 1. passing deterministic CA-31/CA-32 evidence on the locked candidate
 2. no missing, discarded, or unresolved failed required live runs
-3. complete 90-run qualification evidence
+3. complete 54-run qualification evidence
 4. capability matrix with no unknown/untested cells counted as supported
 
 Publication and installation promotion remain a separate explicit release action

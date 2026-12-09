@@ -145,6 +145,10 @@ type ResolvedUninstall = {
   cursorPluginDir: string;
   codexPluginDir: string;
   piConfig: string;
+  /** Pi's user settings, whose `packages` list loads the Workit Pi package. */
+  piSettings: string;
+  /** Where Pi installed the npm package `npm:@workit-dev/pi`. */
+  piPackageDir: string;
   /** Host permission files `workit setup` writes (issue #297). */
   claudeSettings: string;
   cursorCliConfig: string;
@@ -157,6 +161,7 @@ const resolveUninstallPaths = (options: UninstallPaths = {}): ResolvedUninstall 
   // explicitly empty injected env.
   const home = options.home ?? options.env?.HOME ?? os.homedir();
   const permissionPaths = { home, env: options.env ?? process.env };
+  const piAgentDir = options.env?.PI_CODING_AGENT_DIR ?? path.join(home, ".pi", "agent");
   return {
     claudeSettings: permissionTarget("claude-code", permissionPaths).file,
     cursorCliConfig: permissionTarget("cursor", permissionPaths).file,
@@ -169,6 +174,8 @@ const resolveUninstallPaths = (options: UninstallPaths = {}): ResolvedUninstall 
       options.cursorPluginDir ?? path.join(home, ".cursor", "plugins", "local", "workit"),
     codexPluginDir: path.join(home, ".codex", "plugins", "workit"),
     piConfig: path.join(home, ".pi", "config.json"),
+    piSettings: path.join(piAgentDir, "settings.json"),
+    piPackageDir: path.join(piAgentDir, "npm", "node_modules", "@workit-dev", "pi"),
   };
 };
 
@@ -201,14 +208,14 @@ const readJsonRecord = (file: string): Existing => {
   }
 };
 
-// Mirror of mergeCursorEnabledPlugins' strip(): trailing-separator-insensitive
+// Mirror of the strip() an older Workit's Cursor registration used: trailing-separator-insensitive
 // comparison that guards the filesystem root.
 const stripTrailingSep = (p: string): string => {
   const j = path.join(p);
   return path.dirname(j) === j ? j : j.replace(/[\\/]+$/, "");
 };
 
-// Inverse of mergeCursorSettings: drop workit identities from enabled_plugins,
+// Inverse of an older Workit's Cursor settings merge: drop workit identities from enabled_plugins,
 // drop the canonical plugin dir entry from plugin_dirs. Returns the next record
 // plus whether anything changed (plan/apply share this so outcomes match).
 function cleanCursorSettings(
@@ -263,7 +270,7 @@ function cleanOpenCodeConfig(config: Record<string, unknown>): {
   return { next, changed };
 }
 
-// Inverse of mergeCursorMcp: drop the canonical server name.
+// Inverse of an older Workit's Cursor mcp.json merge: drop the canonical server name.
 function cleanCursorMcp(mcp: Record<string, unknown>): {
   next: Record<string, unknown>;
   changed: boolean;
@@ -313,6 +320,29 @@ function cleanPiConfig(config: Record<string, unknown>): {
     }
   }
   return { next, changed };
+}
+
+/** A Pi `packages` entry (a source string or `{ source }`) that loads Workit's Pi package. */
+const isWorkitPiPackage = (entry: unknown): boolean => {
+  const source = isRecord(entry) ? entry.source : entry;
+  if (typeof source !== "string") return false;
+  const value = source.replaceAll("\\", "/").replace(/\/+$/u, "");
+  return (
+    /^(?:npm:)?@workit-dev\/pi(?:@[^/]+)?$/u.test(value) ||
+    /(?:^|\/)packages\/workit-pi$/u.test(value)
+  );
+};
+
+// Inverse of `pi install npm:@workit-dev/pi`: drop Workit's entries from Pi's `packages`.
+function cleanPiSettings(settings: Record<string, unknown>): {
+  next: Record<string, unknown>;
+  changed: boolean;
+} {
+  if (!Array.isArray(settings.packages)) return { next: settings, changed: false };
+  const kept = settings.packages.filter((entry) => !isWorkitPiPackage(entry));
+  return kept.length === settings.packages.length
+    ? { next: settings, changed: false }
+    : { next: { ...settings, packages: kept }, changed: true };
 }
 
 const permissionPathsOf = (paths: UninstallPaths) => {
@@ -376,6 +406,7 @@ const jsonCleanerFor = (
   if (target === res.cursorSettings) return (r) => cleanCursorSettings(r, res.cursorPluginDir);
   if (target === res.cursorMcp) return cleanCursorMcp;
   if (target === res.piConfig) return cleanPiConfig;
+  if (target === res.piSettings) return cleanPiSettings;
   return null;
 };
 
@@ -530,24 +561,32 @@ export function planUninstall(paths: UninstallPaths = {}): UninstallPlan {
       : [],
   };
 
-  const piExisting = readJsonRecord(res.piConfig);
-  const piDirty =
-    piExisting.kind === "malformed" ||
-    (piExisting.kind === "record" && cleanPiConfig(piExisting.value).changed);
-  const pi: UninstallHostPlan = {
-    host: "pi",
-    installed: piDirty,
-    actions:
-      piExisting.kind === "record" && piDirty
-        ? [
-            {
-              kind: "edit-json-remove",
-              path: res.piConfig,
-              detail: "remove workit pi extension/skills entries",
-            },
-          ]
-        : unreadable(res.piConfig, piExisting),
-  };
+  const piActions: UninstallAction[] = [];
+  let piInstalled = false;
+  for (const [file, cleaner, detail] of [
+    [res.piConfig, cleanPiConfig, "remove workit pi extension/skills entries"],
+    [res.piSettings, cleanPiSettings, "remove the Workit Pi package from Pi's packages"],
+  ] as const) {
+    const existing = readJsonRecord(file);
+    const dirty =
+      existing.kind === "malformed" ||
+      (existing.kind === "record" && cleaner(existing.value).changed);
+    piInstalled ||= dirty;
+    piActions.push(
+      ...(existing.kind === "record" && dirty
+        ? [{ kind: "edit-json-remove" as const, path: file, detail }]
+        : unreadable(file, existing)),
+    );
+  }
+  if (existsSync(res.piPackageDir)) {
+    piInstalled = true;
+    piActions.push({
+      kind: "remove-dir",
+      path: res.piPackageDir,
+      detail: "delete the Workit Pi package Pi installed",
+    });
+  }
+  const pi: UninstallHostPlan = { host: "pi", installed: piInstalled, actions: piActions };
 
   // Claude Code: one native `claude plugin uninstall <id> --scope <scope>`
   // per recorded Workit install that applies here (user scope, plus this
@@ -957,7 +996,11 @@ function applyAction(
       canonicalRemoveDirAllowed(resolved, res) ||
       (resolved === path.resolve(res.codexPluginDir) &&
         path.basename(resolved) === "workit" &&
-        path.basename(path.dirname(resolved)) === "plugins");
+        path.basename(path.dirname(resolved)) === "plugins") ||
+      (resolved === path.resolve(res.piPackageDir) &&
+        path.basename(resolved) === "pi" &&
+        path.basename(path.dirname(resolved)) === "@workit-dev" &&
+        path.basename(path.dirname(path.dirname(resolved))) === "node_modules");
     if (!allowed) {
       status = "failed";
       detail = `refusing to remove non-canonical plugin directory: ${resolved}`;

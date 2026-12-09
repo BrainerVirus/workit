@@ -2539,14 +2539,12 @@ const offPolicyPush = (action: PushAction, repo: Repo, facts: RefFacts, remote: 
   return null;
 };
 
-const nudgeFor = (action: RawAction, host: HookInput["host"], session: string): string | null => {
+const nudgeFor = (action: RawAction): string | null => {
   switch (action.kind) {
     case "commit": {
-      // Cursor's shell carries no conversation id: name it explicitly.
-      const workit = host === "cursor" && session ? `workit --session ${session}` : "workit";
       return action.amend
-        ? `workit: raw ${quote("git commit --amend")} is recorded for this session; for new commits prefer ${quote(`${workit} git commit -m '<msg>'`)} (adds the Workit-Session trailer and checks branch and commit policy).`
-        : `workit: prefer ${quote(`${workit} git commit -m '<msg>' [--all | -- <paths>]`)}: it adds the Workit-Session trailer and checks branch and commit policy.`;
+        ? `workit: raw ${quote("git commit --amend")} is recorded for this session; for new commits prefer ${quote("workit git commit -m '<msg>'")} (adds the Workit-Session trailer and checks branch and commit policy).`
+        : `workit: prefer ${quote("workit git commit -m '<msg>' [--all | -- <paths>]")}: it adds the Workit-Session trailer and checks branch and commit policy.`;
     }
     case "push":
       return action.blindForce
@@ -2923,7 +2921,7 @@ export function rawGitPre(
         const refused = pushRefusal(action, repo, gitConfig(repo.dir, invocation, cache));
         if (refused) return deny(refused);
       }
-      const nudge = nudgeFor(action, input.host, input.session.id);
+      const nudge = nudgeFor(action);
       if (nudge && !nudges.has(nudgeKind(action))) nudges.set(nudgeKind(action), nudge);
     }
     if (prWrites.length) return deny(prWriteRefusal(prWrites, oneCall(command, dialect)));
@@ -3170,7 +3168,7 @@ export const analysisDenial = (error: ShellAnalysisError): HookDecision => ({
 // ---------------------------------------------------------------------------
 // recording raw commits (B2)
 
-/** The marker key for a shell call that has no post-tool event (Cursor). */
+/** The marker key for a shell call whose host sends no post-tool event. */
 export const NEXT_COMMAND = "next";
 /** A marker older than this is a command that never reported back. */
 const MARKER_TTL_SECONDS = 3_600;

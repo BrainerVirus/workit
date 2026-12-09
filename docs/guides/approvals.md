@@ -13,8 +13,6 @@ A YouTrack write (`workit youtrack note`, `time`, `meeting`, `update`,
   permission prompt on the `workit youtrack …` call shows the whole text it
   will post (a long one ends with "N more lines"). Yes posts it in that call,
   once. There is no id and nothing to type.
-- **Pi** (TUI): a dialog on the call shows the whole text. Approve once posts
-  it in that call; Reject posts nothing.
 
 Your yes covers that one call with exactly that text and those files. It is
 used once and lasts two minutes. In `bypassPermissions`, `dontAsk`,
@@ -64,7 +62,7 @@ prompt only appears when the command's own text names the directory: a
 whitespace or control characters is denied, and Workit names the plain form
 with `<dir>` for the agent to spell out as a full path.
 
-If `workit release notes approve` still refuses in a Claude Code or Pi agent
+If `workit release notes approve` still refuses in a Claude Code agent
 shell (`approval_refused`: no host prompt asked you), its unblock names the
 plain retry first: the same call as its own command,
 `workit release notes approve --cwd <repo> <v>`, so the host asks you with
@@ -76,7 +74,7 @@ hosts go straight to the terminal.
 
 ## Hosts with no prompt on the action
 
-On OpenCode, Codex, Cursor and Pi print or RPC mode, the call records one
+On OpenCode and Codex, the call records one
 request for that text and refuses:
 
 ```text
@@ -99,9 +97,9 @@ records nothing.
 ## Other approvals
 
 A Workit verb that decides inside its run writes a request and refuses the
-same way. On Claude Code and Pi the agent may run `workit approve <id>`
-itself: the host asks you on that call and records your answer (on Claude
-Code also in auto mode). Grant raises, lowering `releaseNotes` from `review`
+same way. On Claude Code the agent may run `workit approve <id>`
+itself: the host asks you on that call and records your answer (also in auto
+mode). Grant raises, lowering `releaseNotes` from `review`
 ([the release-notes gate](grants.md#the-release-notes-gate)) and the
 workspace seal stay a terminal step.
 
@@ -116,7 +114,7 @@ workspace seal stay a terminal step.
   per repo of a multi-repo release.
 - Requests and approvals live in `<state dir>/approvals/`. Agents cannot edit
   that directory: Workit's hooks deny it on every host, and `workit setup`
-  also writes the host's own deny rule for it on Claude Code, Cursor and
+  also writes the host's own deny rule for it on Claude Code and
   OpenCode (doctor row `native_deny`).
 
 The terminal check stops an honest agent from approving its own action. It is

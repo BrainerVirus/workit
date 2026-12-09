@@ -138,9 +138,7 @@ test("G each host, W roleEnforcement reads a role, T it names agent file, spawn 
   expect(of("verifier", "claude_code")).toBe("agent file");
   expect(of("decider", "opencode")).toBe("agent file");
   expect(of("decider", "codex")).toBe("agent file");
-  expect(of("verifier", "cursor")).toBe("agent file");
   expect(of("default", "opencode")).toBe("spawn fill");
-  expect(of("explore", "pi")).toBe("spawn fill");
   expect(of("default", "codex")).toBe("advisory");
   expect(roleEnforcement(cwd, "lead", "claude_code")).toBe("advisory");
   withConfig({ roles: { verifier: "opus", explore: "haiku" } }, () => {
@@ -148,7 +146,6 @@ test("G each host, W roleEnforcement reads a role, T it names agent file, spawn 
     expect(of("explore", "claude_code")).toBe("spawn fill");
     // OpenCode's registered agent takes only provider/model: "opus" is the lead's to pass.
     expect(of("verifier", "opencode")).toBe("advisory");
-    expect(of("verifier", "cursor")).toBe("advisory");
   });
   withConfig({ roles: { verifier: { opencode: "opencode/deepseek-v4.1-flash" } } }, () => {
     expect(of("verifier", "opencode")).toBe("agent file");

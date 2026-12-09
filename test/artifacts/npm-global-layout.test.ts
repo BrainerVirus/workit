@@ -20,15 +20,13 @@ import {
   packWorkspacePackages,
 } from "@/test/shared/helpers/packages";
 
-// #265 / #272: `npm i -g @workit-dev/cli` nests the CLI's workspace
-// dependencies under <global root>/@workit-dev/cli/node_modules, and
-// OpenCode installs workit-opencode into its own cache. `workit init` used to
-// look only for hoisted siblings and failed with "package not found"; doctor
-// warned about a missing dev checkout and flock on a normal install. This gate
-// installs the packed CLI with npm into a temp prefix, against a temp HOME.
+// #265 / #272: `npm i -g @workit-dev/cli` and OpenCode, which installs
+// workit-opencode into its own cache. `workit init` used to look only for
+// hoisted siblings and failed with "package not found"; doctor warned about a
+// missing dev checkout and flock on a normal install. This gate installs the
+// packed CLI with npm into a temp prefix, against a temp HOME.
 
 const CLI = "@workit-dev/cli";
-const CURSOR = "@workit-dev/cursor";
 const OPENCODE = "@workit-dev/opencode";
 
 // Third-party runtime deps (ink, react, @inkjs/ui) come from the registry.
@@ -70,23 +68,18 @@ test.skipIf(!npmRegistryOk)(
         npm_config_update_notifier: "false",
       });
 
-      // The packed CLI depends on workit-cursor by version; point that one
-      // dependency at the packed tarball so npm installs this candidate, nested
-      // exactly as a registry install nests it.
+      // The packed CLI carries no workspace dependency (the adapters bundle
+      // core), so npm installs the candidate tarball as is.
       const cliPack = extractTarball(byName(packs, CLI).tarball);
-      const manifestPath = path.join(cliPack.packageDir, "package.json");
-      const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
-      expect(Object.keys(manifest.dependencies)).not.toContain(OPENCODE);
-      manifest.dependencies[CURSOR] = `file:${byName(packs, CURSOR).tarball}`;
-      writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
-      const repacked = spawnSync(
-        "npm",
-        ["pack", cliPack.packageDir, "--pack-destination", base, "--json"],
-        { encoding: "utf8", env },
+      const manifest = JSON.parse(
+        readFileSync(path.join(cliPack.packageDir, "package.json"), "utf8"),
       );
       rmSync(cliPack.root, { recursive: true, force: true });
-      expect(repacked.status, repacked.stderr).toBe(0);
-      const cliTarball = path.join(base, JSON.parse(repacked.stdout)[0].filename);
+      expect(Object.keys(manifest.dependencies)).not.toContain(OPENCODE);
+      expect(
+        Object.keys(manifest.dependencies).filter((d) => d.startsWith("@workit-dev/")),
+      ).toEqual([]);
+      const cliTarball = byName(packs, CLI).tarball;
 
       const install = spawnSync("npm", ["install", "-g", cliTarball], {
         encoding: "utf8",
@@ -104,9 +97,7 @@ test.skipIf(!npmRegistryOk)(
       expect(install.status, install.stderr).toBe(0);
       const globalRoot = spawnSync("npm", ["root", "-g"], { encoding: "utf8", env }).stdout.trim();
       const cliDir = path.join(globalRoot, CLI);
-      // The #265 layout: the adapter lives under the CLI, not beside it.
-      expect(existsSync(path.join(cliDir, "node_modules", CURSOR, "package.json"))).toBe(true);
-      expect(existsSync(path.join(globalRoot, CURSOR))).toBe(false);
+      expect(existsSync(path.join(cliDir, "package.json"))).toBe(true);
 
       // OpenCode registered and cached the plugin itself (opencode 2.x layout).
       const opencodeConfig = path.join(home, ".config", "opencode", "opencode.json");
@@ -133,8 +124,8 @@ test.skipIf(!npmRegistryOk)(
       expect(spawnSync("git", ["init", "-q"], { cwd: repo }).status).toBe(0);
       const configDir = path.join(home, ".config", "workit");
       mkdirSync(configDir, { recursive: true });
-      // Init and doctor run offline: a registry fallback (npm-staging the
-      // Cursor adapter) cannot hide a resolution regression. The registry
+      // Init and doctor run offline: a registry fallback cannot hide a
+      // resolution regression. The registry
       // probe is pinned to the candidate version, so a newer published release
       // cannot turn this layout gate into a stale-cache report.
       const setupEnv = {
@@ -167,7 +158,7 @@ test.skipIf(!npmRegistryOk)(
       const setup = (await import(pathToFileURL(setupFile).href)) as PackedSetup;
       const preview = setup.buildSetupPreview(
         {
-          platforms: ["opencode", "cursor"],
+          platforms: ["opencode"],
           locale: "en",
           branchPreset: "gitflow",
           branchAllowed: "feature/*",
@@ -190,17 +181,8 @@ test.skipIf(!npmRegistryOk)(
       expect(JSON.stringify(result.entries)).not.toContain("package not found");
       const opencode = result.entries.find((e) => e.file === opencodeConfig);
       expect(opencode?.status).toBe("Skipped");
-      const pluginDir = path.join(home, ".cursor", "plugins", "local", "workit");
-      expect(JSON.parse(readFileSync(path.join(pluginDir, "package.json"), "utf8")).name).toBe(
-        CURSOR,
-      );
       expect(existsSync(path.join(repo, ".gitignore"))).toBe(true);
-      // The nested adapter was used as installed: init never fell back to
-      // staging a registry copy (that path is offline-blocked above anyway).
       expect(JSON.stringify(result.entries)).not.toContain(".workit-package-bootstrap");
-      expect(
-        existsSync(path.join(home, ".cursor", "plugins", "local", ".workit-package-bootstrap")),
-      ).toBe(false);
 
       const doctor = spawnSync(
         process.execPath.endsWith("bun") ? "node" : process.execPath,

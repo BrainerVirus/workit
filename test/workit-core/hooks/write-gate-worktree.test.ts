@@ -11,10 +11,8 @@ import { grantsHome } from "@/packages/workit-core/src/autonomy";
 import { configDir } from "@/packages/workit-core/src/core/workit-paths.mjs";
 import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
 import { codexAdapter } from "@/packages/workit-core/src/hooks/hosts/codex";
-import { cursorAdapter } from "@/packages/workit-core/src/hooks/hosts/cursor";
 import { shellMutationTargets } from "@/packages/workit-core/src/hooks/write-gate";
 import { evaluateShellPermission } from "@/packages/workit-opencode/src/v2/permissions";
-import { enforceToolPolicy } from "@/packages/workit-pi/src/tools";
 import { fixture } from "./hook-fixtures";
 
 const base = realpathSync(mkdtempSync(path.join(tmpdir(), "workit-gate-worktree-")));
@@ -75,24 +73,10 @@ const SHELLS: Record<string, (command: string) => Verdict> = {
       reason: out?.permissionDecisionReason ?? "",
     };
   },
-  Cursor: (command) => {
-    const out = dispatchHook(
-      cursorAdapter,
-      fixture("cursor", "before-shell-execution", root, { command }),
-    ).json as { permission?: string; agent_message?: string };
-    return { deny: out.permission === "deny", reason: out.agent_message ?? "" };
-  },
   OpenCode: (command) => {
     const event = { action: "shell", resources: [command], effect: "allow", message: "" };
     evaluateShellPermission(root, event);
     return { deny: event.effect === "deny", reason: event.message };
-  },
-  Pi: (command) => {
-    const ctx = { cwd: root, isProjectTrusted: () => true } as never;
-    const out = enforceToolPolicy({ toolName: "bash", input: { command } } as never, ctx) as
-      | { block?: boolean; reason?: string }
-      | undefined;
-    return { deny: Boolean(out?.block), reason: out?.reason ?? "" };
   },
 };
 

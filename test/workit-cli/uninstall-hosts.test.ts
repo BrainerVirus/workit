@@ -16,6 +16,7 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { CURSOR_ALLOW } from "@/packages/workit-cli/src/admin/host-permissions";
 import type { Io } from "@/packages/workit-cli/src/output";
 import { run as setup } from "@/packages/workit-cli/src/verbs/setup";
 import { run as uninstall } from "@/packages/workit-cli/src/verbs/uninstall";
@@ -47,9 +48,9 @@ async function installedHome(name: string): Promise<string> {
   for (const dir of [".claude", ".codex", ".cursor"])
     mkdirSync(path.join(home, dir), { recursive: true });
   const setupRun = io(home);
-  expect(
-    await setup(["--hosts=claude-code,codex,cursor", "--no-shell", "--yes"], setupRun.io),
-  ).toBe(0);
+  expect(await setup(["--hosts=claude-code,codex", "--no-shell", "--yes"], setupRun.io)).toBe(0);
+  // Cursor is retired: setup no longer writes it, so seed what an older Workit left.
+  write(path.join(home, ".cursor/cli-config.json"), { permissions: { allow: [...CURSOR_ALLOW] } });
   for (const file of [
     path.join(home, ".claude/settings.json"),
     path.join(home, ".cursor/cli-config.json"),

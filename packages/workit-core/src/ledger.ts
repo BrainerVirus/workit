@@ -1498,7 +1498,7 @@ export const unboundRecovery = (session: string | null, branch: string | null): 
 
 /** Where each host's verifier session comes from, for refusal hints. */
 const HOST_DERIVED_SESSIONS =
-  "Claude Code, Codex and Cursor: `--session <lead>:<agent id>` from the SubagentStart hook; OpenCode child sessions and Pi workers: WORKIT_SESSION_ID=<lead>:<child> already set in their shell";
+  "Claude Code and Codex: `--session <lead>:<agent id>` from the SubagentStart hook; OpenCode child sessions: WORKIT_SESSION_ID=<lead>:<child> already set in their shell";
 
 /** Whether `derived` is a host-derived `<lead>:<bare>` id for the bare host session `bare`. */
 const derivesFrom = (derived: string, bare: string): boolean =>
@@ -1528,9 +1528,10 @@ const TRUST_REASONS: ReadonlySet<RejectReason> = new Set([
 ]);
 
 /**
- * Hosts whose shell itself names the session (OpenCode, Pi, Codex), and no
- * host at all (`cli`: CI or a terminal, where any id is a declaration): an
- * environment session from them was checked against that shell when recorded.
+ * Hosts whose shell itself names the session (OpenCode, Codex; Pi, a retired
+ * host, for rows it recorded), and no host at all (`cli`: CI or a terminal,
+ * where any id is a declaration): an environment session from them was checked
+ * against that shell when recorded.
  */
 const SHELL_VOUCHED_HOSTS: ReadonlySet<string> = new Set([
   "cli",
@@ -1545,7 +1546,7 @@ const SHELL_VOUCHED_HOSTS: ReadonlySet<string> = new Set([
  * these when recording; rows by an older CLI or by hand are caught here):
  *   - `unissued_session`: a `--session` id on a host, or a `<lead>:<x>`
  *     environment id on a host that does not name it in its shell (Claude
- *     Code, Cursor, any declared WORKIT_HOST), that no SubagentStart hook issued;
+ *     Code, any declared WORKIT_HOST), that no SubagentStart hook issued;
  *   - `unbound_session`: any id the hook bound to a token, recorded without
  *     it from any host, `cli` included (another session reusing an id it
  *     read in the ledger, with or without its host variables).
@@ -2739,9 +2740,9 @@ const CHECKED_RESULTS: ReadonlySet<string> = new Set(["verified", "tests-verifie
  * and a row under the whole `S:a`, are nobody's: an id the shell forged binds
  * nothing.
  *
- * Otherwise (OpenCode, Pi, Cursor, CI, a terminal): `S:a` owns the rows of
- * session S and agent id a and the rows under the whole `S:a` (an OpenCode or
- * Pi child's own shell, a Cursor declared verifier); a plain session S owns
+ * Otherwise (OpenCode, CI, a terminal): `S:a` owns the rows of session S and
+ * agent id a and the rows under the whole `S:a` (an OpenCode child's own
+ * shell, a declared verifier); a plain session S owns
  * its rows with no agent id.
  */
 function sessionOwnsRun(session: string, row: ReadRow, stampBound: boolean): boolean {

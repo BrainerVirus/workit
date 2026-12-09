@@ -139,8 +139,6 @@ function describeMutation(m: SetupMutation): string {
       return `+ append ${m.path} (${m.entries.length} entr${m.entries.length === 1 ? "y" : "ies"})`;
     case "register-platform":
       return `+ register ${m.platform}: ${m.path}`;
-    case "install-adapter":
-      return `+ copy adapter ${m.platform}: ${m.path}`;
     case "install-host":
       return `+ install ${m.platform}: ${m.commands.map((command) => command.command).join(", ")}`;
   }

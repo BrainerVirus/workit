@@ -12,9 +12,7 @@ export type Running = HostProcess & {
 const PROCESS_HOSTS: Record<string, HostId> = {
   claude: "claude-code",
   codex: "codex",
-  cursor: "cursor",
   opencode: "opencode",
-  pi: "pi",
 };
 
 const SCRIPT_RUNTIMES = new Set(["node", "nodejs", "bun"]);

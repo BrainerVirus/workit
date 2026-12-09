@@ -102,7 +102,6 @@ export function publishOrder(root: string): string[] {
 }
 
 const HOST_PLUGIN_MANIFESTS = [
-  "packages/workit-cursor/.cursor-plugin/plugin.json",
   "packages/workit-codex/.codex-plugin/plugin.json",
   "packages/workit-claude-code/.claude-plugin/plugin.json",
 ] as const;

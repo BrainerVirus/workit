@@ -47,14 +47,4 @@ export {
   type CodexHookInput,
   type CodexHost,
 } from "./hosts/codex";
-export {
-  CURSOR_DESCRIPTOR,
-  cursorAdapter,
-  cursorDeny,
-  cursorWorkspaceRoot,
-  parseCursorHookInput,
-  type CursorHookEvent,
-  type CursorHookInput,
-} from "./hosts/cursor";
 export { OPENCODE_DESCRIPTOR } from "./hosts/opencode";
-export { PI_DESCRIPTOR } from "./hosts/pi";

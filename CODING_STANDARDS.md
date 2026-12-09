@@ -8,8 +8,8 @@ what to fix.
 ## Core and adapters
 
 - Core logic lives in `packages/workit-core/src/`. Adapters
-  (`workit-claude-code`, `workit-opencode`, `workit-cursor`, `workit-codex`,
-  `workit-pi`, the shared MCP transport `workit-mcp`, the CLI in `workit-cli`)
+  (`workit-claude-code`, `workit-opencode`, `workit-codex`, the shared MCP
+  transport `workit-mcp`, the CLI in `workit-cli`)
   only map host-native surfaces onto it. Never re-implement core logic per
   host.
 - A feature reaches every host it applies to plus the CLI, with tests showing
@@ -57,8 +57,6 @@ what to fix.
 ## Enforced by checks (pointers only)
 
 - Flat (depth 1) agent-facing tool schemas: `test/workit-mcp/server.test.ts`.
-- Cursor runtime launcher shape: `test/workit-core/install-scripts.test.ts`;
-  the pinned, fail-open hook launcher: `test/workit-cursor/hook-launcher.test.ts`.
 - YouTrack hosts, issue ids and timezones out of shipped source:
   `test/workit-core/youtrack-work-date.test.ts`.
 - Generated skill copies and the skill routing list:

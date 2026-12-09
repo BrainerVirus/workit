@@ -10,8 +10,8 @@ records *proof* of what it observed. You stay in the loop for product
 judgment, not for checking whether the tests really ran or the push really
 landed.
 
-One shared core ships as native integrations for **Claude Code, OpenCode,
-Cursor, Codex CLI/desktop and Pi**, plus a standalone CLI.
+One shared core ships as native integrations for **Claude Code, OpenCode
+and Codex CLI/desktop**, plus a standalone CLI.
 
 - **Observed, not claimed.** `workit check` runs your real test command and
   records the exit code, HEAD and tree. An agent saying "tests pass" is a note,
@@ -64,13 +64,13 @@ updates with `workit upgrade` and uninstalls with `workit uninstall` (pick the
 host); the native commands below are the fallback.
 
 To install or repair Workit on some hosts without the wizard, name them:
-`workit install --hosts=cursor --preview` prints the exact files, config keys,
+`workit install --hosts=opencode --preview` prints the exact files, config keys,
 host commands and notes and changes nothing; `--yes` installs them. A healthy
 host plans nothing, so a second run changes nothing; a host whose CLI is not on
 PATH shows a blocked row. It never touches another host or `~/.config/workit`.
 
 To remove Workit from some hosts without the picker, name them:
-`workit uninstall --hosts=cursor --preview` prints the exact files, config keys
+`workit uninstall --hosts=opencode --preview` prints the exact files, config keys
 and host commands it would remove and changes nothing; `--yes` removes them.
 Other hosts, your own rules and `~/.config/workit` stay as they are.
 
@@ -134,17 +134,6 @@ use `"plugins": ["file:///path/to/workit/packages/workit-opencode"]`.
 </details>
 
 <details>
-<summary><strong>Cursor</strong></summary>
-
-Run `npx @workit-dev/cli init` and select Cursor: it installs the
-plugin (MCP server, session hook, contract rule, skills). Update:
-`workit upgrade` (fallback: `workit upgrade --hosts=cursor`), which also
-reinstalls missing plugin files. Uninstall: `workit uninstall`. Manual MCP
-setup is in [the hosts guide](docs/guides/hosts.md#cursor).
-
-</details>
-
-<details>
 <summary><strong>Codex CLI / desktop</strong></summary>
 
 ```bash
@@ -159,19 +148,6 @@ Codex step: rerun `workit upgrade --hosts=codex`; without the CLI:
 workit@workit`, then a new Codex session). Uninstall:
 `workit uninstall`.
 Skills are invoked as `$workit-<name>` or from the `/skills` picker.
-
-</details>
-
-<details>
-<summary><strong>Pi</strong> (1.4.0+)</summary>
-
-```bash
-pi install npm:@workit-dev/pi
-pi install ./packages/workit-pi -l --approve   # local checkout
-```
-
-Update: `workit upgrade` (fallback: `pi update --extension
-npm:@workit-dev/pi`). Uninstall: `workit uninstall`.
 
 </details>
 
@@ -304,7 +280,7 @@ See [parallel slices](docs/guides/delivery.md#parallel-slices-fanout).
 ## Skills
 
 Skills load automatically when the task fits, or explicitly: `/wk-<name>`
-(OpenCode, Cursor, Pi), `/workit:<name>` (Claude Code), `$workit-<name>`
+(OpenCode), `/workit:<name>` (Claude Code), `$workit-<name>`
 (Codex).
 
 | Skill | Use it to |
@@ -375,9 +351,9 @@ text.
 | `workit sessions search <query> [--host <host>] [--repo <dir>] [--since YYYY-MM-DD] [--limit <n>]` | Sync index.db, then list the sessions whose id, cwd, branch or model contains the query (case-insensitive), newest first. `--host` keeps one host, `--repo` the sessions whose cwd is that directory or under it, `--since` those updated from that UTC day on (`list` takes the same filters). A host whose store cannot be read is a warning; the others still list |
 | `workit sessions link <id\|prefix> [--issue <ISSUE>]` | Tie a session to the YouTrack issue its branch names (`feature/APP-123-x`), or to `--issue`, in the per-user `threads.db` ([guide](docs/guides/youtrack.md#logging-an-agent-sessions-time)) |
 | `workit sessions time <id\|prefix> [--log --issue <ISSUE> --minutes <n> --date YYYY-MM-DD]` | Draft the time a session took on its linked issue: an estimate from its activity, gaps over 5 minutes capped (Claude Code sessions only today), with the `--log` call that logs it. `--log` asks you first like every `workit youtrack` write, then logs it once through `ytrack work-item add` and keeps the work item id, so a second log posts nothing ([guide](docs/guides/youtrack.md#logging-an-agent-sessions-time)) |
-| `workit sessions resume <id\|prefix> [--print]` | Resume the session in its own host from its recorded cwd: `claude --resume`, `codex resume`, `opencode --session`, `agent --resume` or `pi --session`, run as an argv (no shell). `--print` prints the command instead. A subagent is refused naming its lead; a session whose cwd no longer exists is refused naming the directory |
+| `workit sessions resume <id\|prefix> [--print]` | Resume the session in its own host from its recorded cwd: `claude --resume`, `codex resume` or `opencode --session`, run as an argv (no shell). `--print` prints the command instead. A subagent is refused naming its lead; a session whose cwd no longer exists is refused naming the directory |
 | `workit sessions continue-in <id\|prefix> --host <host> [--print]` | Start a new session in `<host>` from the session's cwd, its first prompt a resume brief of at most 4 KB: the source host, id, title and transcript path, the command that resumes the original, then the cwd's `workit handoff` state (branch, dirty files, PR, next step, rulings, recent ledger). Workit never writes the other host's session format; the new session reads the source transcript when it needs detail |
-| `workit sessions ask <id\|prefix> <question> [--host <host>] [--print]` | Ask a host run headless (`claude -p`, `codex exec`, `opencode run`, `agent -p`, `pi -p`; default the session's own host) a question about the session, from its cwd. The prompt is the question plus the resume brief (source host, id, transcript path, git and ledger state); the host reads the transcript itself with its own configured model, and the question and brief go only to that host. `--print` prints the command instead |
+| `workit sessions ask <id\|prefix> <question> [--host <host>] [--print]` | Ask a host run headless (`claude -p`, `codex exec`, `opencode run`; default the session's own host) a question about the session, from its cwd. The prompt is the question plus the resume brief (source host, id, transcript path, git and ledger state); the host reads the transcript itself with its own configured model, and the question and brief go only to that host. `--print` prints the command instead |
 | `workit stats [--since YYYY-MM-DD] [--until YYYY-MM-DD]` | Sync index.db, then print a window's baseline (default: the last 7 days), each metric with its n: hand-offs per week, hook denials per 1k tool calls, refusal rate by model, tokens per merged PR (from the Workit ledgers of the repos the sessions ran in, with their coverage) and by model and role, check p50/p95, check hours by name and the share that re-ran an already-passed tree and command, plus what Workit recorded itself in workit.db (runs, refusals, hand-offs, hook denials, check CPU and RSS); `--json` is one envelope under 2 KB ([spec](docs/specs/stats.md)) |
 | `workit stats --audit [--since YYYY-MM-DD] [--until YYYY-MM-DD]` | The weekly verdict audit of this repository: the share of the PRs the forge reports merged in the window that carry a non-author verdict the gate accepted at the merged head (fresh or carried), every miss by class (`outside_workit`, `no_verdict`, `self_only`, `head_mismatch`), lane-none PRs as exempt, the verdict kinds and the overrides used; without the forge it prints the ledger-only rate and says the denominator is unknown ([spec](docs/specs/stats.md#workit-stats---audit)) |
 | `workit dashboard [--port <n>]` | Serve a local web view of `workit stats` and the session index on 127.0.0.1 (a free port unless `--port`) and print its token URL once; Ctrl-C stops it. Every request needs the token (in the URL or as `Authorization: Bearer <token>`), a `127.0.0.1` or `localhost` Host on that port and no other Origin, else 403; a POST also needs the `x-workit-dashboard: 1` header, else 403. `GET /api/stats[?since=&until=]` returns the `workit stats --json` envelope for that window; `GET /api/sessions[?q=&host=&limit=]` and `GET /api/session?id=<id\|prefix>` return `workit sessions list\|search\|show --json` with every string stripped of terminal escapes and HTML-escaped. `GET /api/settings` shows, and `POST /api/settings {"disabledHosts": [...], "retentionDays": <1-3650\|null>}` sets, the hosts the session index skips and how many days it keeps a session after its last update; every sync (sessions verbs, stats, the dashboard) honours both, a disabled host's rows already indexed stay, and stats then counts only what the index kept. The page ships in the package (no CDN) |

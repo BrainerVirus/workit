@@ -126,7 +126,7 @@ test("G tierModels with a model for every host and one per host, W the lead rend
   const codex = await run(cwd, ["fanout", "brief", "api", "--json"], "codex_desktop");
   expect(codex.json().data.model).toBe("gpt-5-codex");
 
-  const hard = await run(cwd, ["fanout", "brief", "core", "--json"], "pi");
+  const hard = await run(cwd, ["fanout", "brief", "core", "--json"], "opencode");
   expect(hard.json().data.model).toBe("opus");
   expect(hard.json().data.text).toContain("(fanout.tierModels in workspace outer)");
 });
@@ -174,7 +174,7 @@ test("G models.roles for the implementer and verifier in the workspace, W the le
 });
 
 test("G tierModels, W fanout status lists spawnable slices, T it names each one's model and leaves an unmapped one bare", async () => {
-  const cwd = await setup({ mundane: "fast-one", standard: { cursor: "gpt-5" } });
+  const cwd = await setup({ mundane: "fast-one", standard: { opencode: "gpt-5" } });
   const status = await run(cwd, ["fanout", "status", "--offline", "--json"], "claude_code");
   expect(status.code, status.stderr + status.stdout).toBe(0);
   const data = status.json().data;
@@ -182,7 +182,7 @@ test("G tierModels, W fanout status lists spawnable slices, T it names each one'
   expect(data.spawnModels).toEqual({ docs: "fast-one", api: "sonnet", core: "opus" });
   expect(data.next).toContain("spawn docs (model fast-one), api (model sonnet), core (model opus)");
 
-  const human = await run(cwd, ["fanout", "status", "--offline"], "cursor");
+  const human = await run(cwd, ["fanout", "status", "--offline"], "opencode");
   expect(human.stdout).toContain(
     "spawn docs (model fast-one), api (model gpt-5), core (model opus)",
   );

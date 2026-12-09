@@ -14,7 +14,11 @@ import {
   transcriptPointer,
 } from "@workit-dev/core/src/sessions/launch";
 import { matchPrefix, sessionTitle } from "@workit-dev/core/src/store/index-db/query";
-import { HOSTS, type HostName } from "@workit-dev/core/src/store/index-db/schema";
+import {
+  isSessionHost,
+  SESSION_HOSTS,
+  type SessionHost,
+} from "@workit-dev/core/src/store/index-db/schema";
 import type { SessionSummary } from "@workit-dev/core/src/store/index-db/sync";
 import { emit, fail, ok, type Io } from "../../output";
 import { MAX_BRIEF_BYTES } from "../handoff";
@@ -28,16 +32,16 @@ export const CONTINUE_USAGE = "workit sessions continue-in <id|prefix> --host <h
  * asks about another host's session; `prompt` is ask's headless prompt.
  */
 export type Launch = {
-  host: HostName;
+  host: SessionHost;
   id: string;
   cwd: string;
   argv: string[];
-  from?: HostName;
+  from?: SessionHost;
   brief?: string;
   prompt?: string;
 };
 
-export type Picked = SessionSummary & { host: HostName; cwd: string };
+export type Picked = SessionSummary & { host: SessionHost; cwd: string };
 
 /** The one session `prefix` names, its runnable cwd, or the refusal to emit. */
 const pick = (
@@ -65,7 +69,12 @@ const pick = (
       `${session.id} is a subagent of ${session.host} session ${session.lead}; a host resumes only the lead`,
       `workit sessions resume ${session.lead}`,
     );
-  if (session.host === "unknown" || !SESSION_ID.test(session.id))
+  if (session.host === "cursor" || session.host === "pi")
+    return refuse(
+      `${session.host} session ${session.id}: Workit no longer supports ${session.host}; it resumes only ${SESSION_HOSTS.join(", ")} sessions`,
+      "resume it from its host's own picker",
+    );
+  if (!isSessionHost(session.host) || !SESSION_ID.test(session.id))
     return refuse(
       `cannot resume ${session.host} session ${session.id}`,
       "workit sessions show <id> names its host",
@@ -218,7 +227,7 @@ export const continueIn = (args: SessionsArgs, io: Io): Promise<number> | number
       io,
       fail(
         "invalid_input",
-        `continue-in needs --host, one of ${HOSTS.join(", ")}: ${CONTINUE_USAGE}`,
+        `continue-in needs --host, one of ${SESSION_HOSTS.join(", ")}: ${CONTINUE_USAGE}`,
       ),
     );
   return launchFrom(io, args, prefix, (session) => {

@@ -434,10 +434,9 @@ async function youTrackBacklink(
     const call = `workit youtrack note ${issueId} --markdown ${shellWord(text)}`;
     return {
       status: "pending",
-      note:
-        env.CLAUDECODE || env.PI_CODING_AGENT
-          ? `approval_needed: nothing was posted. Run \`${call}\` as its own call: the host shows the user the backlink and a yes posts it.`
-          : `${outcome.error}; after the yes, re-run workit pr create to post it once`,
+      note: env.CLAUDECODE
+        ? `approval_needed: nothing was posted. Run \`${call}\` as its own call: the host shows the user the backlink and a yes posts it.`
+        : `${outcome.error}; after the yes, re-run workit pr create to post it once`,
       approval,
     };
   }

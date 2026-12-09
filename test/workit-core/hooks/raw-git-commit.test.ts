@@ -10,11 +10,9 @@ import path from "node:path";
 import {
   claudeCodeAdapter,
   codexAdapter,
-  cursorAdapter,
   dispatchHook,
 } from "@/packages/workit-core/src/hooks/index";
 import { evaluateShellPermission } from "@/packages/workit-opencode/src/v2/permissions";
-import { enforceToolPolicy } from "@/packages/workit-pi/src/tools";
 import { fixture, tempRoot, withProtectedMain } from "./hook-fixtures";
 
 setDefaultTimeout(process.platform === "win32" ? 60_000 : 30_000);
@@ -63,7 +61,7 @@ const claude = (cwd: string, command: string) =>
     }).json as Out
   ).hookSpecificOutput;
 
-type Host = "claude_code" | "codex" | "cursor" | "opencode" | "pi";
+type Host = "claude_code" | "codex" | "opencode";
 
 /** The deny reason one host gives for `command` in `root`, or null when it lets it run. */
 const decisionOn = (host: Host, root: string, command: string): string | null => {
@@ -84,14 +82,6 @@ const decisionOn = (host: Host, root: string, command: string): string | null =>
         ? String(out.hookSpecificOutput.permissionDecisionReason)
         : null;
     }
-    case "cursor": {
-      const out = dispatchHook(
-        cursorAdapter,
-        fixture("cursor", "before-shell-execution", root, { command }),
-      );
-      const json = out.json as { permission?: string; agent_message?: string };
-      return json.permission === "deny" ? String(json.agent_message) : null;
-    }
     case "opencode": {
       const event = {
         sessionID: "ses_1",
@@ -101,17 +91,6 @@ const decisionOn = (host: Host, root: string, command: string): string | null =>
       };
       evaluateShellPermission(root, event);
       return event.effect === "deny" ? String((event as { message?: string }).message) : null;
-    }
-    case "pi": {
-      const pi = enforceToolPolicy(
-        { toolName: "bash", input: { command } } as never,
-        {
-          cwd: root,
-          isProjectTrusted: () => true,
-          sessionManager: { getSessionId: () => "pi-1" },
-        } as never,
-      ) as { block?: boolean; reason?: string } | undefined;
-      return pi?.block ? String(pi.reason) : null;
     }
   }
 };
@@ -123,7 +102,7 @@ const asWord = (value: string) => (/^[\w./@%+:,=-]+$/u.test(value) ? value : sq(
 
 const BRANCH_FIRST = "workit git branch --kind feature --slug <slug>";
 
-for (const host of ["claude_code", "codex", "cursor", "opencode", "pi"] as const)
+for (const host of ["claude_code", "codex", "opencode"] as const)
   test(`G a protected main, W a raw git commit there (alone or chained), T ${host} denies it naming ${BRANCH_FIRST}`, async () => {
     await withProtectedMain(() => {
       const root = repo(true);

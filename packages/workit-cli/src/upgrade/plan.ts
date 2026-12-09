@@ -14,7 +14,6 @@ import {
   claudeStaleWorkitRecords,
   claudeWorkitInstalls,
   hostCommand,
-  planHostInstall,
 } from "../admin/host-install";
 import { planHostOnlyInstall } from "../admin/setup";
 import { OPENCODE_V1_FIX } from "../admin/doctor";
@@ -43,9 +42,6 @@ import {
   errorText,
   fixFor,
   object,
-  objectOrNull,
-  piInstalledVersion,
-  piListedRoot,
   registryVersion,
   runner,
   upgradePaths,
@@ -107,56 +103,6 @@ export const sources = (
       throw new Error("OpenCode plugin registrations must be arrays");
     for (const pin of [...(oc?.plugins ?? []), ...(oc?.plugin ?? [])])
       if (typeof pin === "string" && isWorkitPlugin(pin)) result.push(classify("opencode", pin));
-  });
-  guard("cursor", () => {
-    const cursor = objectOrNull(path.join(paths.cursorRoot, "package.json"));
-    const mcp = objectOrNull(path.join(home, ".cursor/mcp.json"));
-    const args: unknown[] = mcp?.mcpServers?.workit?.args ?? [];
-    const arg = args.find((value) => typeof value === "string" && value.startsWith("--package="));
-    const selector = typeof arg === "string" ? arg.slice(10) : "local";
-    if (cursor?.name === "@workit-dev/cursor") {
-      result.push({
-        ...classify("cursor", selector),
-        installedVersion: cursor.version,
-      });
-      return;
-    }
-    // Registered (MCP server or plugin dir) but the plugin files are missing or
-    // broken: reinstall them with the installer the init wizard uses.
-    const settings = objectOrNull(path.join(home, ".cursor/settings.json"));
-    const dirs: unknown[] = Array.isArray(settings?.plugin_dirs) ? settings.plugin_dirs : [];
-    const registered =
-      mcp?.mcpServers?.workit !== undefined ||
-      dirs.some((dir) =>
-        String(dir).replaceAll("\\", "/").replace(/\/+$/, "").endsWith("local/workit"),
-      );
-    if (registered) result.push({ host: "cursor", selector, kind: "repair" });
-  });
-  guard("pi", () => {
-    const pi = object(paths.piSettings);
-    if (pi?.packages !== undefined && !Array.isArray(pi.packages))
-      throw new Error("Pi package registrations must be an array");
-    for (const entry of pi?.packages ?? []) {
-      const source = typeof entry === "string" ? entry : entry?.source;
-      if (typeof source !== "string") continue;
-      const npm = /^(?:npm:)?@workit-dev\/pi(?:@[^/]+)?$/.test(source);
-      const local =
-        path.isAbsolute(source) &&
-        source.replaceAll("\\", "/").endsWith("/packages/workit-pi") &&
-        object(path.join(source, "package.json"))?.name === "@workit-dev/pi";
-      if (!npm && !local) continue;
-      const found = classify("pi", source);
-      if (found.kind === "floating") {
-        const inventory = run("pi", ["list"]);
-        if (inventory.timedOut) throw new Error(`could not check: ${inventory.stderr}`);
-        if (inventory.status === 0) {
-          found.installedVersion = piInstalledVersion(inventory.stdout, source);
-          const root = piListedRoot(inventory.stdout, source);
-          if (root) found.packageRoot = root;
-        }
-      }
-      result.push(found);
-    }
   });
   guard("codex", () => {
     const listing = run("codex", CODEX_INVENTORY_ARGS);
@@ -289,15 +235,7 @@ export function previewUpgrade(
     if (file.status === "malformed") plan.blocked.push(file.error ?? file.file);
     plan.configDigests[file.file] = digest(file.file);
   }
-  for (const file of [
-    paths.opencodeConfig,
-    paths.opencodeConfig + "c",
-    path.join(home, ".cursor/settings.json"),
-    path.join(home, ".cursor/mcp.json"),
-    path.join(paths.cursorRoot, "package.json"),
-    paths.codexConfig,
-    paths.piSettings,
-  ])
+  for (const file of [paths.opencodeConfig, paths.opencodeConfig + "c", paths.codexConfig])
     plan.configDigests[file] = digest(file);
   try {
     const config = object(state.config.file);
@@ -326,19 +264,19 @@ export function previewUpgrade(
     if (installed && !versionAtLeast(installed, SUPPORT_MATRIX.opencode.minimum))
       (plan.warnings ??= []).push(`opencode ${installed}: ${OPENCODE_V1_FIX}`);
   }
-  for (const host of ["opencode", "pi"] as const) {
-    if (
-      new Set(
-        installedSources.filter((source) => source.host === host).map((source) => source.selector),
-      ).size > 1
-    )
-      plan.failed.push({
-        host,
-        status: "failed",
-        reason:
-          "conflicting Workit registrations; reconcile them in the native host before upgrading",
-      });
-  }
+  if (
+    new Set(
+      installedSources
+        .filter((source) => source.host === "opencode")
+        .map((source) => source.selector),
+    ).size > 1
+  )
+    plan.failed.push({
+      host: "opencode",
+      status: "failed",
+      reason:
+        "conflicting Workit registrations; reconcile them in the native host before upgrading",
+    });
   const conflicted = new Set(plan.failed.map((entry) => entry.host));
   const repaired = planRepairs(plan, installedSources, hosts, conflicted, { paths, run });
   for (const source of installedSources.filter(
@@ -435,7 +373,7 @@ export function previewUpgrade(
         host: source.host,
         status: "failed",
         reason: "registry version unavailable; existing installation preserved",
-        fix: fixFor(source.host, source.selector),
+        fix: fixFor(source.host),
       });
       continue;
     }
@@ -450,38 +388,27 @@ export function previewUpgrade(
       });
       continue;
     }
-    const commands: Command[] =
-      source.host === "pi"
-        ? [{ command: "pi", args: ["update", "--extension", source.selector] }]
-        : source.host === "codex" && source.migrate
-          ? (
-              codexMigrationSteps(paths.codexConfig, {
-                json: true,
-                installed: source.kind !== "repair",
-              }) ?? []
-            ).map((step) => ({
-              command: "codex",
-              args: step.args,
-              purpose: step.purpose,
-            }))
-          : source.host === "codex"
-            ? [
-                {
-                  command: "codex",
-                  args: ["plugin", "marketplace", "upgrade", CODEX_MARKETPLACE],
-                },
-                {
-                  command: "codex",
-                  args: ["plugin", "add", `workit@${CODEX_MARKETPLACE}`, "--json"],
-                },
-              ]
-            : planHostInstall("cursor", {
-                home,
-                env: deps.env,
-                cwd: home,
-                packageVersion: latest,
-                targetDir: paths.cursorRoot,
-              });
+    const commands: Command[] = source.migrate
+      ? (
+          codexMigrationSteps(paths.codexConfig, {
+            json: true,
+            installed: source.kind !== "repair",
+          }) ?? []
+        ).map((step) => ({
+          command: "codex",
+          args: step.args,
+          purpose: step.purpose,
+        }))
+      : [
+          {
+            command: "codex",
+            args: ["plugin", "marketplace", "upgrade", CODEX_MARKETPLACE],
+          },
+          {
+            command: "codex",
+            args: ["plugin", "add", `workit@${CODEX_MARKETPLACE}`, "--json"],
+          },
+        ];
     plan.entries.push({
       host: source.host,
       selector: source.selector,
@@ -491,7 +418,7 @@ export function previewUpgrade(
       ...(source.kind === "repair" ? { repair: true } : {}),
       fix: source.migrate
         ? codexMigrationFix(paths.codexConfig, source.kind !== "repair")
-        : fixFor(source.host, source.selector),
+        : fixFor(source.host),
     });
   }
   plan.ok = plan.blocked.length === 0 && plan.failed.length === 0;
@@ -499,8 +426,8 @@ export function previewUpgrade(
 }
 
 /** Hosts whose registered-but-broken install the host-only installer repairs;
- *  Cursor and Codex repair through their own plan kinds above. */
-const INSTALLER_REPAIRS = ["claude-code", "opencode", "pi"] as const;
+ *  Codex repairs through its own plan kind above. */
+const INSTALLER_REPAIRS = ["claude-code", "opencode"] as const;
 
 /**
  * Registered, but the plugin files or the registration are missing or broken:
@@ -522,12 +449,7 @@ const planRepairs = (
     host === "claude-code"
       ? claudeStaleWorkitRecords(home, env).length > 0 &&
         claudeWorkitInstalls(home, env, null).length === 0
-      : installed.some(
-          (source) =>
-            source.host === host &&
-            // Pi: only when `pi list` showed no installed package for the entry.
-            (host !== "pi" || (source.kind === "floating" && !source.installedVersion)),
-        );
+      : installed.some((source) => source.host === host);
   // The first registration of each host names the repaired entry.
   const firsts = new Map(installed.toReversed().map((source) => [source.host, source]));
   // A registry Claude Code cannot be read from is reported, never read as healthy.
@@ -550,7 +472,6 @@ const planRepairs = (
       cwd: home,
       dir: paths.configDir,
       opencodeConfig: paths.opencodeConfig,
-      piPackageRoot: firsts.get(host)?.packageRoot ?? null,
     });
     if (!repair.preview.ok) {
       repaired.add(host);

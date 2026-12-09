@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import path from "node:path";
+import { readFileSync, rmSync } from "node:fs";
 import { Readable } from "node:stream";
 import * as z from "zod";
 import { TaskStore, WorkitCore } from "@/packages/workit-core/src/core";
@@ -8,7 +7,6 @@ import { parseStoredRecord, taskRecordSchema } from "@/packages/workit-core/src/
 import {
   claudeCodeAdapter,
   codexAdapter,
-  cursorAdapter,
   dispatchHook,
   runHookProcess,
 } from "@/packages/workit-core/src/hooks/index";
@@ -49,7 +47,7 @@ test("given a Codex PreToolUse payload with an unknown key, the hook still evalu
   });
 });
 
-test("Claude and Cursor ignore unknown keys and still enforce branch policy", async () => {
+test("Claude ignores unknown keys and still enforce branch policy", async () => {
   await withProtectedMain(() => {
     const root = tempRoot();
     try {
@@ -60,14 +58,6 @@ test("Claude and Cursor ignore unknown keys and still enforce branch policy", as
       );
       expect(claude.error).toBeNull();
       expect(claude.json).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } });
-      const cursor = dispatchHook(
-        cursorAdapter,
-        fixture("cursor", "before-shell-execution", root, FUTURE),
-        {},
-      );
-      expect(cursor.error).toBeNull();
-      expect(cursor.json).toMatchObject({ permission: "deny" });
-      expect(cursor.exitCode).toBe(2);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -97,49 +87,6 @@ test("a broken Codex payload passes through with a stderr diagnostic instead of 
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
-});
-
-test("Given a Cursor shell payload Workit cannot parse, When the hook runs, Then it defers to Cursor with the reason on stderr; a parsed deny still denies (audit N7)", async () => {
-  await withProtectedMain(async () => {
-    const root = tempRoot();
-    try {
-      const run = async (payload: unknown) => {
-        let stdout = "";
-        let stderr = "";
-        const code = await runHookProcess(
-          "cursor",
-          Readable.from([JSON.stringify(payload)]),
-          { write: (chunk: string) => (stdout += chunk) },
-          { write: (chunk: string) => (stderr += chunk) },
-          {},
-        );
-        return { code, json: JSON.parse(stdout) as Record<string, unknown>, stderr };
-      };
-      // A renamed identity field and a workspace root that is gone.
-      for (const broken of [
-        { conversation_id: undefined, session_id: undefined, conversationId: "c-1" },
-        { workspace_roots: [path.join(root, "gone")] },
-      ]) {
-        const out = await run(
-          fixture("cursor", "before-shell-execution", root, {
-            command: "git checkout -b main",
-            ...broken,
-          }),
-        );
-        expect(out.code).toBe(0);
-        expect(out.json).toEqual({});
-        expect(out.stderr).toContain("[workit] hook input rejected");
-      }
-      const denied = await run(
-        fixture("cursor", "before-shell-execution", root, { command: "git checkout -b main" }),
-      );
-      expect(denied.code).toBe(2);
-      expect(denied.json).toMatchObject({ permission: "deny" });
-      expect(denied.stderr).toBe("");
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
 });
 
 // A task's on-disk record is its event log; these replace it with one
@@ -256,49 +203,6 @@ test("Codex shell policy needs only cwd and command: new permission modes and ar
       );
     } finally {
       rmSync(root, { recursive: true, force: true });
-    }
-  });
-});
-
-test("Cursor shell policy follows the command cwd across a multi-root workspace", async () => {
-  await withProtectedMain((configDir) => {
-    const first = tempRoot();
-    const second = tempRoot();
-    const nested = path.join(second, "nested");
-    mkdirSync(nested);
-    writeFileSync(
-      path.join(configDir, "workspaces.json"),
-      JSON.stringify({
-        workspaces: [
-          {
-            name: "strict",
-            // Only the nested repository is strict, so the cwd itself must decide.
-            glob: `${realpathSync(nested)}/**`,
-            branchPolicy: { preset: "custom", allowed: ["fix/*"], protected: ["main"] },
-          },
-        ],
-      }),
-    );
-    try {
-      const run = (cwd?: string) =>
-        dispatchHook(
-          cursorAdapter,
-          fixture("cursor", "before-shell-execution", first, {
-            workspace_roots: [first, second],
-            command: "git checkout -b feature/x",
-            cwd,
-          }),
-          {},
-        );
-      expect(run(first).json).toEqual({});
-      expect(run(second).json).toEqual({});
-      expect(run().json).toEqual({});
-      const denied = run(nested);
-      expect(denied.json).toMatchObject({ permission: "deny" });
-      expect(denied.exitCode).toBe(2);
-    } finally {
-      rmSync(first, { recursive: true, force: true });
-      rmSync(second, { recursive: true, force: true });
     }
   });
 });

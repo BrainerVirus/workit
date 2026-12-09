@@ -81,18 +81,13 @@ test("G Workit's Claude Code block whose deny rule for the seal was removed, W d
 });
 
 test("G a host the user never ran setup for, W doctor runs, T native_deny is info with the setup command, not a warning", () => {
-  const f = fixture("cursor-never");
-  mkdirSync(path.join(f.home, ".cursor"), { recursive: true });
-  writeFileSync(
-    path.join(f.home, ".cursor", "cli-config.json"),
-    JSON.stringify({ sandbox: { mode: "enabled" } }),
-  );
+  const f = fixture("claude-never");
+  mkdirSync(path.dirname(f.claudeSettings), { recursive: true });
+  writeFileSync(f.claudeSettings, JSON.stringify({ sandbox: { enabled: true } }));
   const row = f.doctor();
   expect(row.status).toBe("info");
-  expect(row.detail).toMatch(
-    /^cursor: missing 5 \(Write\(.+\/issued\*\), …\) \(sandbox\.mode enabled\)$/u,
-  );
-  expect(row.fix).toBe("workit setup --hosts=cursor");
+  expect(row.detail).toMatch(/^claude-code: missing \d+ \(Edit\(.+\), …\) \(sandbox on\)$/u);
+  expect(row.fix).toBe("workit setup --hosts=claude-code");
 });
 
 const editDeny = (resource: string) => ({ action: "edit", resource, effect: "deny" });
@@ -116,10 +111,9 @@ test("G an OpenCode deny rule Workit recorded writing for a path that moved, W d
   expect(row.fix).toBe("workit setup --hosts=opencode");
 });
 
-test("G Codex whose sandbox lets commands write the state dir, and Pi, W doctor runs, T native_deny reports Codex's sandbox mode with the risk and Pi's missing permission layer", () => {
-  const f = fixture("codex-pi");
+test("G Codex whose sandbox lets commands write the state dir, W doctor runs, T native_deny reports Codex's sandbox mode with the risk", () => {
+  const f = fixture("codex-risk");
   mkdirSync(path.join(f.home, ".codex"), { recursive: true });
-  mkdirSync(path.join(f.home, ".pi"), { recursive: true });
   const local = path.join(realpathSync(f.home), ".local");
   writeFileSync(
     path.join(f.home, ".codex", "config.toml"),
@@ -130,7 +124,6 @@ test("G Codex whose sandbox lets commands write the state dir, and Pi, W doctor 
   expect(row.detail).toContain(
     `codex: no path deny rule (sandbox_mode "workspace-write"; writable_roots in ${path.join(f.home, ".codex", "config.toml")} holds ${local}, which holds a guarded path)`,
   );
-  expect(row.detail).toContain("pi: no permission layer");
   expect(row.fix).toContain("codex: writable_roots in");
 
   const safe = fixture("codex-safe");

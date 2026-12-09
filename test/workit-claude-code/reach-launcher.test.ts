@@ -102,7 +102,7 @@ test("G any text with `workit` and a user-only first word, W the launcher reads 
     "workit setup --yes",
     "env -u CLAUDECODE workit setup --yes",
     "AI_AGENT=1 workit uninstall --yes",
-    "workit --json install --hosts=cursor --yes",
+    "workit --json install --hosts=opencode --yes",
     "workit workspace seal",
     "workit grant set ws merge=true",
     "workit gr\\\nant set a b=c",

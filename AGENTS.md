@@ -24,10 +24,10 @@ test and switch back ([real-host tests](docs/agents/testing.md#real-host-tests))
 - One worktree per change, never on `main` and never next to the checkout: `git worktree add -b feature/<slug> ~/.local/state/workit/worktrees/workit/<slug> origin/main` (`workit fanout worktree create` uses the same root); `workit gc --worktrees --apply` removes merged ones, old `~/.cache/workit-wt` ones included.
 - The squash-merged PR title is the release note and its bump counts toward the weekly release train: a Conventional Commit (CI lints it).
 - Check `gh api user --jq .login` before a GitHub remote mutation; `gh auth status` can disagree.
-- Host tiers: Claude Code and OpenCode get a feature through their native mechanism; Codex, Cursor and Pi get skills, the CLI and AGENTS.md, with each limit recorded in [hosts.md](docs/agents/hosts.md#host-parity).
+- Host tiers: Claude Code and OpenCode get a feature through their native mechanism; Codex gets skills, the CLI and AGENTS.md, with each limit recorded in [hosts.md](docs/agents/hosts.md#host-parity).
 - Report verification through `workit check <name>`; a non-author session reviews. User-facing behavior updates the README or guide in the same PR.
 - Intake: a request or decision of the user's is work by itself; never close or drop it for lack of a real-work failure. That rule covers only follow-ups and findings agents, reviewers and verifiers raise ([threat model](docs/specs/threat-model.md)).
-- A spawned worker follows the worker orders that open its `workit fanout brief` ([`worker-orders.ts`](packages/workit-core/src/worker-orders.ts)); Cursor and Pi workers get them from the brief alone.
+- A spawned worker follows the worker orders that open its `workit fanout brief` ([`worker-orders.ts`](packages/workit-core/src/worker-orders.ts)).
 
 ## Read before
 

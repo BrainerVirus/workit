@@ -12,13 +12,11 @@ import { heavyPlan } from "@/packages/workit-core/src/core/heavy";
 import {
   claudeCodeAdapter,
   codexAdapter,
-  cursorAdapter,
   dispatchHook,
 } from "@/packages/workit-core/src/hooks/index";
 import { rawAction, rawInvocations, shellWord } from "@/packages/workit-core/src/hooks/raw-git";
 import { ytrackGate } from "@/packages/workit-core/src/hooks/ytrack-guard";
 import { evaluateShellPermission } from "@/packages/workit-opencode/src/v2/permissions";
-import { enforceToolPolicy } from "@/packages/workit-pi/src/tools";
 import { fixture, tempRoot, withProtectedMain } from "./hooks/hook-fixtures";
 
 setDefaultTimeout(process.platform === "win32" ? 60_000 : 30_000);
@@ -554,7 +552,7 @@ test("Given a gh api ref write in a Workit workspace, When the hook runs, Then i
   });
 });
 
-test("host parity: Codex, Cursor, OpenCode and Pi deny a raw gh pr ready, gh api ref writes and a branch-protection write with the same reason", async () => {
+test("host parity: Codex and OpenCode deny a raw gh pr ready, gh api ref writes and a branch-protection write with the same reason", async () => {
   await withProtectedMain(() => {
     const cases: Array<[string, string]> = [
       ["gh pr ready 6", "Retry as: workit pr ready --pr 6"],
@@ -583,41 +581,17 @@ test("host parity: Codex, Cursor, OpenCode and Pi deny a raw gh pr ready, gh api
           {},
         ).json as { hookSpecificOutput?: { permissionDecisionReason?: string } }
       ).hookSpecificOutput?.permissionDecisionReason ?? "";
-    const cursorRoot = workspace();
-    const cursor = (command: string) =>
-      dispatchHook(
-        cursorAdapter,
-        fixture("cursor", "before-shell-execution", cursorRoot, { command }),
-      );
     const opencodeRoot = workspace();
     const opencode = (command: string) => {
       const event = { sessionID: "ses_gh", action: "shell", resources: [command], effect: "allow" };
       evaluateShellPermission(opencodeRoot, event);
       return event as typeof event & { message?: string };
     };
-    const piRoot = workspace();
-    const ctx = {
-      cwd: piRoot,
-      isProjectTrusted: () => true,
-      sessionManager: { getSessionId: () => "pi-gh" },
-    };
-    const pi = (command: string) =>
-      enforceToolPolicy({ toolName: "bash", input: { command } } as never, ctx as never);
     for (const [command, text] of cases) {
       expect(codex(command), command).toContain(text);
-      const out = cursor(command);
-      expect(out.exitCode, command).toBe(2);
-      expect(out.json, command).toMatchObject({
-        permission: "deny",
-        agent_message: expect.stringContaining(text),
-      });
       expect(opencode(command), command).toMatchObject({
         effect: "deny",
         message: expect.stringContaining(text),
-      });
-      expect(pi(command), command).toEqual({
-        block: true,
-        reason: expect.stringContaining(text),
       });
     }
   });

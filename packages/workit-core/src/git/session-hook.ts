@@ -22,7 +22,7 @@
 //   in the working tree that git does not ignore, gets no hook either.
 // - The session comes from the same variables as host-session.ts: WORKIT_SESSION_ID
 //   (unless WORKIT_HOST names another host than the shell's own), else
-//   OPENCODE_SESSION_ID, PI_SESSION_ID or CODEX_THREAD_ID. The message is left
+//   OPENCODE_SESSION_ID or CODEX_THREAD_ID. The message is left
 //   unchanged with no session or an unsafe id; for a plain editor commit (no
 //   message source: the trailer would sit in the buffer, and a user who empties
 //   it would commit a trailer-only message instead of aborting); for a
@@ -78,7 +78,6 @@ if [ -d "$gitdir/rebase-merge" ] || [ -d "$gitdir/rebase-apply" ] || [ -f "$gitd
 fi
 trim() { printf '%s' "$1" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//'; }
 inner=$(trim "\${OPENCODE_SESSION_ID-}"); inner_host=opencode
-if [ -z "$inner" ]; then inner=$(trim "\${PI_SESSION_ID-}"); inner_host=pi; fi
 if [ -z "$inner" ]; then inner=$(trim "\${CODEX_THREAD_ID-}"); inner_host=codex; fi
 [ -n "$inner" ] || inner_host=
 declared=$(trim "\${WORKIT_HOST-}")

@@ -10,8 +10,6 @@ import { grantsHome } from "@/packages/workit-core/src/autonomy";
 import { configDir } from "@/packages/workit-core/src/core/workit-paths.mjs";
 import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
 import { codexAdapter } from "@/packages/workit-core/src/hooks/hosts/codex";
-import { cursorAdapter } from "@/packages/workit-core/src/hooks/hosts/cursor";
-import { enforceToolPolicy } from "@/packages/workit-pi/src/tools";
 import { fixture, tempRoot } from "./hook-fixtures";
 import { sealConfig } from "../../shared/grant-home";
 
@@ -72,27 +70,7 @@ const codex = (command: string): Decision => {
     reason: out?.permissionDecisionReason ?? "",
   };
 };
-const cursor = (command: string): Decision => {
-  const out = dispatchHook(
-    cursorAdapter,
-    fixture("cursor", "before-shell-execution", root, { command }),
-  ).json as { permission?: string; agent_message?: string };
-  return {
-    kind: out.permission === "deny" ? "deny" : out.permission === "ask" ? "ask" : "pass",
-    reason: out.agent_message ?? "",
-  };
-};
-const pi = (command: string): Decision => {
-  const out = enforceToolPolicy(
-    { toolName: "bash", input: { command } } as never,
-    {
-      cwd: root,
-      isProjectTrusted: () => true,
-    } as never,
-  ) as { block?: boolean; reason?: string } | undefined;
-  return { kind: out?.block ? "deny" : "pass", reason: out?.reason ?? "" };
-};
-const HOSTS = { claude, codex, cursor, pi };
+const HOSTS = { claude, codex };
 
 /** Writes with a `workit youtrack` verb: the deny names that exact call. */
 const COVERED: Array<[string, string]> = [
@@ -235,7 +213,7 @@ test("G the default ask, W raw ytrack writes no workit verb covers, T Claude Cod
   for (const command of UNCOVERED) {
     expect(claude(command).kind, command).toBe("ask");
     expect(claude(command).reason, command).toContain("the user decides this call");
-    for (const [host, run] of Object.entries({ codex, cursor, pi })) {
+    for (const [host, run] of Object.entries({ codex })) {
       const out = run(command);
       expect(out.kind, `${host}: ${command}`).toBe("deny");
       expect(out.reason, `${host}: ${command}`).toContain("in their own terminal");
@@ -255,7 +233,7 @@ test("G the default ask, W the write is wrapped, chained, piped or respelled, T 
   // Not a plain command: Claude Code asks, the deny-only hosts hand it to the user.
   for (const command of WRAPPED_UNMAPPED) {
     expect(claude(command).kind, command).toBe("ask");
-    for (const [host, run] of Object.entries({ codex, cursor, pi })) {
+    for (const [host, run] of Object.entries({ codex })) {
       const out = run(command);
       expect(out.kind, `${host}: ${command}`).toBe("deny");
       expect(out.reason, `${host}: ${command}`).toContain("in their own terminal");
@@ -324,7 +302,7 @@ test("G a seal taken while writes asked, W the file is changed to auto, T every 
     }
   for (const command of UNCOVERED) {
     expect(claude(command).kind, command).toBe("ask");
-    for (const [host, run] of Object.entries({ codex, cursor, pi }))
+    for (const [host, run] of Object.entries({ codex }))
       expect(run(command).kind, `${host}: ${command}`).toBe("deny");
   }
   for (const [host, run] of Object.entries(HOSTS))

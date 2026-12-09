@@ -18,19 +18,16 @@ import { buildReliabilityReport } from "@/test/shared/helpers/report";
 const CORE = "@workit-dev/core";
 const MCP = "@workit-dev/mcp";
 const OPENCODE = "@workit-dev/opencode";
-const CURSOR = "@workit-dev/cursor";
 const CLI = "@workit-dev/cli";
 const CODEX = "@workit-dev/codex";
-const PI = "@workit-dev/pi";
 
 const tmp = (prefix: string) => mkdtempSync(path.join(os.tmpdir(), prefix));
 
-// A developer's exported CODEX_HOME or PI_CODING_AGENT_DIR would point the
-// Codex and Pi checks at a real install and change the pinned counts.
+// A developer's exported CODEX_HOME would point the Codex checks at a real
+// install and change the pinned counts.
 const hermeticEnv = (home: string, bin: string): Record<string, string> => {
   const env = isolatedEnv(home, { PATH: bin });
   delete env.CODEX_HOME;
-  delete env.PI_CODING_AGENT_DIR;
   return env;
 };
 
@@ -45,9 +42,7 @@ test(
       MCP,
       CLI,
       OPENCODE,
-      CURSOR,
       CODEX,
-      PI,
       "@workit-dev/claude-code",
     ]);
     for (const c of report.candidate) {
@@ -61,14 +56,13 @@ test(
     // Counts include both provider identity checks (pass with no Git remote)
     // and the workspace_lock check (pass with no metadata lock). No workit is
     // on the isolated PATH, so workit_on_path warns without failing.
-    // cursor_hook passes (no Cursor plugin install); codex_hooks, codex_agents
-    // and pi_extension pass (no Codex or Pi install); session_hook passes (no
+    // codex_hooks and codex_agents pass (no Codex install); session_hook passes (no
     // workspace configured); hook_issued_sessions passes (no plugin hook);
     // heavy_scope is info (no systemd-run on the isolated PATH, #325);
     // hook_deadline passes (no hook skips recorded, #309); checks_config
     // passes (no checks config at the repo root, #354); plugin_files passes
-    // (no registered host plugin, #394); the three *_permissions rows are
-    // info (no host permission block, #297); hook_runs and the three *_grant_rules
+    // (no registered host plugin, #394); the *_permissions rows are
+    // info (no host permission block, #297); hook_runs and the *_grant_rules
     // rows are info (no hook run recorded, no workspace, #419, #433);
     // codex_session_plugin passes (no Codex process running, #561); updates
     // is info (the launch update check's setting, local files only); hook_node
@@ -78,10 +72,10 @@ test(
     // .workit state outside a repo, #892).
     expect(report.doctor).toEqual({
       ok: false,
-      passed: 48,
+      passed: 44,
       warned: 1,
       failed: 1,
-      total: 50,
+      total: 46,
       fixes: 1,
     });
     expect(report.logs).toEqual({ files: 0, events: 0 });
@@ -105,8 +99,6 @@ test(
           dev: fixture.dev,
           cwd: fixture.cwd,
           opencodeConfig: fixture.opencodeConfig,
-          cursorSettings: fixture.cursorSettings,
-          cursorMcp: fixture.cursorMcp,
           env: hermeticEnv(fixture.home, bin),
         },
       });
@@ -114,14 +106,13 @@ test(
       // session_hook passes (no workspace configured).
       // Counts include both provider identity checks (pass with no Git remote)
       // and the workspace_lock check (pass with no metadata lock); workit_on_path
-      // warns (no workit on the isolated PATH); cursor_hook passes (the
-      // fixture's bundled hook runs locally); hook_issued_sessions passes (no
+      // warns (no workit on the isolated PATH); hook_issued_sessions passes (no
       // Claude Code or Codex plugin hook); heavy_scope is info (no
       // systemd-run on the isolated PATH, #325); hook_deadline passes (no
       // hook skips recorded, #309); checks_config passes (no checks config at
       // the repo root, #354); plugin_files passes (no registered host plugin,
-      // #394); the three *_permissions rows are info (no host permission
-      // block, #297); grant_endpoint and grant_remotes pass (no workspace grants, #431, #549); hook_runs and the three
+      // #394); the *_permissions rows are info (no host permission
+      // block, #297); grant_endpoint and grant_remotes pass (no workspace grants, #431, #549); hook_runs and the
       // *_grant_rules rows are info (#419, #433); codex_session_plugin passes
       // (no Codex process running, #561); updates is info (the launch update
       // check's setting, local files only); legacy_dirs passes (no pre-XDG dir);
@@ -130,10 +121,10 @@ test(
       // .workit state outside a repo, #892).
       expect(report.doctor).toEqual({
         ok: false,
-        passed: 48,
+        passed: 44,
         warned: 1,
         failed: 1,
-        total: 50,
+        total: 46,
         fixes: 1,
       });
     } finally {

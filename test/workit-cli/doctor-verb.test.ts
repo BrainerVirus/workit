@@ -14,7 +14,6 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import cliPkg from "@/packages/workit-cli/package.json" with { type: "json" };
 import type { DoctorCheck, DoctorReport } from "@/packages/workit-cli/src/admin/doctor";
 import { stripsWorkitKey } from "@/test/shared/helpers/env";
 import {
@@ -108,35 +107,6 @@ const asWorkspace = (box: Sandbox) =>
       ],
     }),
   );
-
-test("Given a Pi home with an older workit-pi and a newer published version, When `workit doctor` runs, Then pi_extension warns stale against the CLI's own version", () => {
-  const box = sandbox();
-  const [major, minor] = cliPkg.version.split(".").map(Number);
-  const old = minor > 0 ? `${major}.${minor - 1}.0` : `${major - 1}.0.0`;
-  const agentDir = path.join(box.home, ".pi", "agent");
-  const pkgRoot = path.join(agentDir, "npm", "node_modules", "@workit-dev", "pi");
-  mkdirSync(path.join(pkgRoot, "dist"), { recursive: true });
-  writeFileSync(
-    path.join(agentDir, "settings.json"),
-    JSON.stringify({ packages: ["npm:@workit-dev/pi"] }),
-  );
-  writeFileSync(
-    path.join(pkgRoot, "package.json"),
-    JSON.stringify({
-      name: "@workit-dev/pi",
-      version: old,
-      pi: { extensions: ["./dist/workit.js"] },
-    }),
-  );
-  writeFileSync(path.join(pkgRoot, "dist", "workit.js"), "export default () => {};\n");
-
-  const { report } = doctor(box, [], { WORKIT_DOCTOR_STALE_REGISTRY_VERSION: cliPkg.version });
-  const pi = check(report, "pi_extension");
-  expect(pi.status, pi.detail).toBe("warn");
-  expect(pi.detail).toContain(`Workit Pi extension stale: @workit-dev/pi ${old}`);
-  expect(pi.detail).toContain(`older than workit ${cliPkg.version}`);
-  expect(pi.fix).toBe("pi update npm:@workit-dev/pi");
-}, 30_000);
 
 test("Given a Workit workspace without the hook, When `workit doctor` runs without --fix, Then it warns with the exact fix and writes nothing", () => {
   const box = sandbox();

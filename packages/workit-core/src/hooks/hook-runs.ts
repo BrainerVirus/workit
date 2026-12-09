@@ -10,7 +10,7 @@
 // A hook that could not answer (a Node below the floor, a bundle that throws on
 // import, a runtime crash) records a failure row beside its runs
 // (`<host>__<event>__failed.json`, with the cause). The plain-JavaScript
-// launchers (Claude Code bin/workit-hook.mjs, Cursor hooks/launch-runtime.mjs)
+// launchers (Claude Code bin/workit-hook.mjs)
 // write the same file format; a test holds them equal.
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";

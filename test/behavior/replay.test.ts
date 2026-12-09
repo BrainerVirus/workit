@@ -15,7 +15,6 @@ import { main } from "@/packages/workit-cli/src/main";
 import {
   claudeCodeAdapter,
   codexAdapter,
-  cursorAdapter,
   handleHook,
   type HookDecision,
 } from "@/packages/workit-core/src/hooks/index";
@@ -23,7 +22,7 @@ import { parseAdvertisedOperation, type OperationFamily } from "@/packages/worki
 import { useConfigHome, type ConfigHome } from "@/test/shared/grant-home";
 import { fixture, tempRoot } from "@/test/workit-core/hooks/hook-fixtures";
 
-type Host = "claude-code" | "codex" | "cursor";
+type Host = "claude-code" | "codex";
 type Expect = { kind?: string[]; require?: string[]; forbid?: string[]; maxLines?: number };
 type Case = {
   id: string;
@@ -43,7 +42,7 @@ type Case = {
   | { tool: { family: OperationFamily; input: unknown }; expect: Expect }
 );
 
-const ADAPTERS = { "claude-code": claudeCodeAdapter, codex: codexAdapter, cursor: cursorAdapter };
+const ADAPTERS = { "claude-code": claudeCodeAdapter, codex: codexAdapter };
 const AGENT_ID = "a0b1c2d3e4f5a6b7c";
 
 const roots: string[] = [];

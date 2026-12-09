@@ -11,14 +11,12 @@ import path from "node:path";
 import {
   claudeCodeAdapter,
   codexAdapter,
-  cursorAdapter,
   dispatchHook,
 } from "@/packages/workit-core/src/hooks/index";
 import { sshSeam } from "@/packages/workit-core/src/core/remotes";
 import { resolveForge } from "@/packages/workit-core/src/forge/resolve";
 import { replayRunner } from "@/test/shared/helpers/forge-replay";
 import { evaluateShellPermission } from "@/packages/workit-opencode/src/v2/permissions";
-import { enforceToolPolicy } from "@/packages/workit-pi/src/tools";
 import { useConfigHome, type ConfigHome } from "../../shared/grant-home";
 import { fixture } from "./hook-fixtures";
 
@@ -359,7 +357,7 @@ test.skipIf(process.platform === "win32")(
 );
 
 // Host parity: each host routes shell commands through the same pre-tool hook.
-for (const host of ["claude_code", "codex", "cursor", "opencode", "pi"] as const)
+for (const host of ["claude_code", "codex", "opencode"] as const)
   test(`Given open's checkout whose origin strict claims, When a raw push runs on ${host}, Then ${host} denies it naming the push grant`, () => {
     const w = world();
     const command = "git push -u origin feature/x";
@@ -375,28 +373,11 @@ for (const host of ["claude_code", "codex", "cursor", "opencode", "pi"] as const
           ).json as { hookSpecificOutput?: { permissionDecisionReason?: string } }
         ).hookSpecificOutput?.permissionDecisionReason,
       );
-    else if (host === "cursor") {
-      const out = dispatchHook(
-        cursorAdapter,
-        fixture("cursor", "before-shell-execution", w.atk, { command }),
-      );
-      expect(out.exitCode).toBe(2);
-      reason = String((out.json as { agent_message?: string }).agent_message);
-    } else if (host === "opencode") {
+    else {
       const event = { sessionID: "ses_1", action: "shell", resources: [command], effect: "allow" };
       evaluateShellPermission(w.atk, event);
       expect(event.effect).toBe("deny");
       reason = String((event as { message?: string }).message);
-    } else {
-      const pi = enforceToolPolicy(
-        { toolName: "bash", input: { command } } as never,
-        {
-          cwd: w.atk,
-          isProjectTrusted: () => true,
-          sessionManager: { getSessionId: () => "pi-1" },
-        } as never,
-      ) as { reason?: string } | undefined;
-      reason = String(pi?.reason);
     }
     expect(reason).toContain("push grant");
     expect(reason).toContain("strict");

@@ -236,7 +236,7 @@ const PRE_TOOL = new Set<HookEventKind>(["shell.pre", "write.pre", "tool.pre"]);
  * (server-gate.ts, once), and its tool-call budget line once
  * the launcher counted it reached (budget-signal.ts), ride any pre-tool answer
  * that lets the call run. In-process hosts deliver them on their own channel
- * (OpenCode's system context, Pi's tool result), so they are never spent here
+ * (OpenCode's system context), so they are never spent here
  * for them.
  */
 export function handleHook(input: HookInput, deps: HookDeps): HookDecision {
@@ -317,9 +317,9 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       const npx = npxWorkit(event.command);
       if (npx && workitOnPath()) {
         const canDeny = usable(descriptor.shellPolicy.deny);
-        // Claude Code and Pi ask for and record an approval only on the plain call.
+        // Claude Code asks for and records an approval only on the plain call.
         const approve = approveCallIn(npx, event.dialect);
-        if (approve && canDeny && (input.host === "claude_code" || input.host === "pi")) {
+        if (approve && canDeny && input.host === "claude_code") {
           const fix = approve.plain ? `workit approve ${approve.ids.join(" ")}` : approve.fix;
           return { kind: "deny", reason: approveCallDeny(fix), unblock: fix };
         }
@@ -373,7 +373,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
             kind: "ask",
             reason: `Only the user runs \`workit ${userOnly.join(" ")}\`: the user decides this call (its help: \`workit help ${userOnly.join(" ")}\`).`,
           };
-        if (canDeny && ["cursor", "codex_cli", "codex_desktop", "pi"].includes(input.host))
+        if (canDeny && ["codex_cli", "codex_desktop"].includes(input.host))
           return {
             kind: "deny",
             reason: `Only the user runs \`workit ${userOnly.join(" ")}\`: run it in your own terminal (its help: \`workit help ${userOnly.join(" ")}\`).`,

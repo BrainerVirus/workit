@@ -18,10 +18,8 @@ import path from "node:path";
 import {
   CLAUDE_CODE_DESCRIPTOR,
   CODEX_DESCRIPTOR,
-  CURSOR_DESCRIPTOR,
   handleHook,
   OPENCODE_DESCRIPTOR,
-  PI_DESCRIPTOR,
   type HookInput,
 } from "@/packages/workit-core/src/hooks/index";
 import type { HostDescriptor } from "@/packages/workit-core/src/hooks/descriptor";
@@ -41,9 +39,7 @@ afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 const HOSTS: Array<[HostDescriptor, HookInput["host"]]> = [
   [CLAUDE_CODE_DESCRIPTOR, "claude_code"],
   [CODEX_DESCRIPTOR, "codex_cli"],
-  [CURSOR_DESCRIPTOR, "cursor"],
   [OPENCODE_DESCRIPTOR, "opencode"],
-  [PI_DESCRIPTOR, "pi"],
 ];
 
 const shellPre = (

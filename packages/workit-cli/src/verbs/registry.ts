@@ -312,12 +312,11 @@ export const VERBS: readonly VerbEntry[] = [
   {
     name: "setup",
     group: "setup",
-    usage:
-      "workit setup [--hosts=claude-code,codex,cursor,opencode,pi] [--no-shell] [--dry-run | --yes]",
+    usage: "workit setup [--hosts=claude-code,codex,opencode] [--no-shell] [--dry-run | --yes]",
     summary:
       "Write Workit's host permission block after showing the diff; run it in your own terminal",
     notes: [
-      "--hosts takes claude-code, codex, cursor, opencode, pi (default: all five); --dry-run prints the diff and changes nothing; --yes writes it without asking; --no-shell leaves Claude Code's CLAUDE_CODE_SHELL unset for a zsh user. Only the user writes it, in their own terminal: from an agent session the CLI prints the diff and refuses to write it, handing over the command, and a host may also ask about or deny the agent's call.",
+      "--hosts takes claude-code, codex, opencode (default: all three); --dry-run prints the diff and changes nothing; --yes writes it without asking; --no-shell leaves Claude Code's CLAUDE_CODE_SHELL unset for a zsh user. Only the user writes it, in their own terminal: from an agent session the CLI prints the diff and refuses to write it, handing over the command, and a host may also ask about or deny the agent's call.",
     ],
     load: () => import("./setup"),
   },
@@ -379,7 +378,7 @@ export const VERBS: readonly VerbEntry[] = [
     usage: "workit install --hosts=<h,…> [--preview | --yes]",
     summary: "Install or repair Workit on the named hosts only",
     notes: [
-      "--hosts takes the lowercase ids claude-code, codex, cursor, opencode, pi; --preview prints the files, config keys, host commands and notes and changes nothing; --yes installs them; with neither it asks at a terminal. It never changes the Workit config, a workspace or another host, and a host whose CLI is not on PATH shows a blocked row. Only the user applies it, in their own terminal: from an agent session the CLI runs --preview and refuses the rest, handing over the command, and a host may also ask about or deny the agent's call.",
+      "--hosts takes the lowercase ids claude-code, codex, opencode; --preview prints the files, config keys, host commands and notes and changes nothing; --yes installs them; with neither it asks at a terminal. It never changes the Workit config, a workspace or another host, and a host whose CLI is not on PATH shows a blocked row. Only the user applies it, in their own terminal: from an agent session the CLI runs --preview and refuses the rest, handing over the command, and a host may also ask about or deny the agent's call.",
     ],
     load: () => import("./install"),
   },
@@ -429,7 +428,7 @@ export const VERBS: readonly VerbEntry[] = [
     usage: "workit approve <id>…",
     summary: "Ask the user to approve a Workit request; their yes is recorded once",
     notes: [
-      "Agent: run exactly `workit approve <id>…` as its own call; the host shows the user the request and records their answer (Claude Code, Pi). Elsewhere it prints the line for the user's own terminal.",
+      "Agent: run exactly `workit approve <id>…` as its own call; the host shows the user the request and records their answer (Claude Code). Elsewhere it prints the line for the user's own terminal.",
     ],
     examples: ["workit approve ap_7k2m9q4x"],
     load: () => import("./approve"),
@@ -689,7 +688,7 @@ export const VERBS: readonly VerbEntry[] = [
         name: "resume",
         usage: "workit sessions resume <id|prefix> [--print]",
         summary:
-          "Resume the session in its own host (claude --resume, codex resume, opencode --session, agent --resume, pi --session) from its cwd; --print prints the command instead",
+          "Resume the session in its own host (claude --resume, codex resume, opencode --session) from its cwd; --print prints the command instead",
       },
       {
         name: "continue-in",
@@ -701,7 +700,7 @@ export const VERBS: readonly VerbEntry[] = [
         name: "ask",
         usage: "workit sessions ask <id|prefix> <question> [--host <host>] [--print]",
         summary:
-          "Ask a host run headless (claude -p, codex exec, opencode run, agent -p, pi -p; default the session's own host) a question about the session from its cwd, the prompt the question plus the resume brief and transcript path; --print prints the command instead",
+          "Ask a host run headless (claude -p, codex exec, opencode run; default the session's own host) a question about the session from its cwd, the prompt the question plus the resume brief and transcript path; --print prints the command instead",
       },
     ],
     examples: [
@@ -715,11 +714,11 @@ export const VERBS: readonly VerbEntry[] = [
       'workit sessions ask 3f2a "what failed?" --print',
     ],
     notes: [
-      "index.db keeps numbers plus the native id, cwd, branch and model; never a title, prompt or tool input. Cursor and Pi are not read yet (docs/specs/index-db.md).",
-      "time prints a draft only. --log asks the user first like every workit youtrack write (the host's prompt on Claude Code and Pi, else `workit approve` in a terminal; WORKIT_YT_WRITE=1 where youtrack.writes is auto). A logged entry's work item id stays in threads.db, so logging the same session again posts nothing. Only Claude Code sessions have an event timeline to estimate from today.",
+      "index.db keeps numbers plus the native id, cwd, branch and model; never a title, prompt or tool input.",
+      "time prints a draft only. --log asks the user first like every workit youtrack write (the host's prompt on Claude Code, else `workit approve` in a terminal; WORKIT_YT_WRITE=1 where youtrack.writes is auto). A logged entry's work item id stays in threads.db, so logging the same session again posts nothing. Only Claude Code sessions have an event timeline to estimate from today.",
       "resume, continue-in and ask refuse a subagent (name its lead) and a session whose cwd no longer exists. continue-in and ask never write a host's session format: the brief points at the source transcript instead.",
       "ask sends the question and the brief (never the transcript itself) to the host it runs, which uses its own configured model; nothing else leaves the machine.",
-      "--host is claude-code, codex, opencode, cursor or pi (continue-in and ask: the host to start); --repo keeps sessions whose cwd is that directory or under it; --since keeps sessions updated from that UTC day on. A host whose store cannot be read is a warning; the others still list.",
+      "--host is claude-code, codex or opencode (continue-in and ask: the host to start); --repo keeps sessions whose cwd is that directory or under it; --since keeps sessions updated from that UTC day on. A host whose store cannot be read is a warning; the others still list.",
     ],
     load: () => import("./sessions"),
   }),

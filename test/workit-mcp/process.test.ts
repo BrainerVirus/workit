@@ -32,7 +32,7 @@ beforeAll(() => {
 afterAll(() => rmSync(tempRoot, { recursive: true, force: true }));
 
 const start = () => {
-  const child = spawn(process.execPath, [entry, "--host", "cursor"], {
+  const child = spawn(process.execPath, [entry, "--host", "codex_cli"], {
     cwd: REPO_ROOT,
     // An agent shell's inherited session id must not attest the caller.
     env: {

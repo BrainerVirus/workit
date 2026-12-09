@@ -1,7 +1,7 @@
 // What every `workit sessions` subcommand shares: open index.db, sync it from
 // the hosts (a host that cannot be read is a warning on stderr and in the
 // envelope, never a failure), and the one-line form of a session.
-import { openIndexDb } from "@workit-dev/core/src/store/index-db/schema";
+import { openIndexDb, type SessionHost } from "@workit-dev/core/src/store/index-db/schema";
 import { matchPrefix, type SessionFilter } from "@workit-dev/core/src/store/index-db/query";
 import {
   listSessions,
@@ -19,7 +19,7 @@ export type SessionsArgs = {
   /** How many sessions to print; 0 prints all. */
   limit: number;
   /** list, show, search: the filters; continue-in, ask: `filter.host` is the target host. */
-  filter: Omit<SessionFilter, "query">;
+  filter: Omit<SessionFilter, "query" | "host"> & { host?: SessionHost };
   /** link's and time's `--issue`. */
   issue?: string;
   /** time's `--log`, with the draft's `--minutes` and `--date` the person approves. */

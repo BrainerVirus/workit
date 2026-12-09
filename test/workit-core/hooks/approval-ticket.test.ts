@@ -11,9 +11,7 @@ import { consumeInlineAsk, INLINE_ASK_TTL_MS } from "@/packages/workit-core/src/
 import { youTrackAsk } from "@/packages/workit-core/src/approvals/youtrack-ask";
 import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
 import { codexAdapter } from "@/packages/workit-core/src/hooks/hosts/codex";
-import { cursorAdapter } from "@/packages/workit-core/src/hooks/hosts/cursor";
 import { ytrackGate } from "@/packages/workit-core/src/hooks/ytrack-guard";
-import { enforceToolPolicy } from "@/packages/workit-pi/src/tools";
 import { checkWriteArgs } from "@/packages/workit-opencode/src/v2/permissions";
 import { fixture } from "./hook-fixtures";
 
@@ -69,24 +67,6 @@ const denied: Record<string, (command: string) => boolean> = {
         fixture("codex", "pre-tool-use-bash", base, { tool_input: { command } }),
       ).json as { hookSpecificOutput?: { permissionDecision?: string } }
     ).hookSpecificOutput?.permissionDecision === "deny",
-  cursor: (command) =>
-    (
-      dispatchHook(cursorAdapter, fixture("cursor", "before-shell-execution", base, { command }))
-        .json as { permission?: string }
-    ).permission === "deny",
-  pi: (command) => {
-    const out = enforceToolPolicy(
-      { toolName: "bash", toolCallId: "c", input: { command } } as never,
-      {
-        cwd: base,
-        mode: "print",
-        hasUI: false,
-        isProjectTrusted: () => true,
-        sessionManager: { getSessionId: () => "p" },
-      } as never,
-    );
-    return (out as { block?: boolean } | undefined)?.block === true;
-  },
   // OpenCode's permission.evaluate runs this same gate on each shell resource.
   opencode: (command) => ytrackGate(base, command, "posix", false)?.kind === "deny",
 };
@@ -147,21 +127,6 @@ test("Given a script file carrying a ticket, When the agent writes it with Write
     }),
   ).toBe("deny");
   expect(write("Write", { file_path: file, content: "echo hello\n" })).not.toBe("deny");
-  const pi = enforceToolPolicy(
-    {
-      toolName: "write",
-      toolCallId: "c",
-      input: { path: file, content: "WORKIT_APPROVAL_TICKET=abc" },
-    } as never,
-    {
-      cwd: base,
-      mode: "tui",
-      hasUI: true,
-      isProjectTrusted: () => true,
-      sessionManager: { getSessionId: () => "p" },
-    } as never,
-  );
-  expect((pi as { block?: boolean } | undefined)?.block).toBe(true);
 });
 
 test("Given an inline ask, Then it lives two minutes", () => {
@@ -253,15 +218,6 @@ const codexPatch = (body: string) =>
       }),
     ).json as { hookSpecificOutput?: { permissionDecision?: string } }
   ).hookSpecificOutput?.permissionDecision;
-const cursorWrite = (content: string) =>
-  (
-    dispatchHook(
-      cursorAdapter,
-      fixture("cursor", "pre-tool-use", base, {
-        tool_input: { file_path: path.join(base, "post.sh"), content },
-      }),
-    ).json as { permission?: string }
-  ).permission;
 const opencodeWrite = (tool: string, input: Record<string, unknown>): string | null => {
   try {
     checkWriteArgs(tool, input);
@@ -271,11 +227,9 @@ const opencodeWrite = (tool: string, input: Record<string, unknown>): string | n
   }
 };
 
-test("Given Codex apply_patch, Cursor's Write and OpenCode's write, edit and patch tools, When a write names the ticket variable, Then it is refused; a normal write is not", () => {
+test("Given Codex apply_patch and OpenCode's write, edit and patch tools, When a write names the ticket variable, Then it is refused; a normal write is not", () => {
   expect(codexPatch(TICKETED)).toBe("deny");
   expect(codexPatch("echo hello\n")).not.toBe("deny");
-  expect(cursorWrite(TICKETED)).toBe("deny");
-  expect(cursorWrite("echo hello\n")).not.toBe("deny");
   const file = path.join(base, "post.sh");
   expect(opencodeWrite("write", { filePath: file, content: TICKETED })).toContain(
     "approval ticket",

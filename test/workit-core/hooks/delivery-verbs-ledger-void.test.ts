@@ -9,8 +9,6 @@ import {
 } from "@/packages/workit-core/src/hooks/delivery-verbs";
 import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
 import { handleCodexHook } from "@/packages/workit-codex/hooks/workit-hook";
-import { handleCursorHook } from "@/packages/workit-cursor/hooks/workit-hook";
-import { enforceToolPolicy } from "@/packages/workit-pi/src/tools";
 
 // #759: `workit ledger void` is the user's act, gated like grant set and
 // release notes approve: Claude Code asks, hosts without an ask deny.
@@ -40,7 +38,7 @@ test("Given ledger void, When read, Then it is a user-only call and never an all
   expect(userOnlyWorkitCall("workit ledger list --type verdict.voided")).toBeNull();
 });
 
-test("Given an agent's ledger void, When each host's hook runs, Then Claude Code asks and Codex, Cursor and Pi deny", () => {
+test("Given an agent's ledger void, When each host's hook runs, Then Claude Code asks and Codex denies", () => {
   const root = repo();
   const claude = dispatchHook(claudeCodeAdapter, {
     hook_event_name: "PreToolUse",
@@ -67,22 +65,6 @@ test("Given an agent's ledger void, When each host's hook runs, Then Claude Code
     tool_input: { command: VOID },
   }).hookSpecificOutput as { permissionDecision?: string };
   expect(codex.permissionDecision).toBe("deny");
-
-  const cursor = handleCursorHook({
-    hook_event_name: "beforeShellExecution",
-    conversation_id: "session-1",
-    workspace_roots: [root],
-    cwd: root,
-    command: VOID,
-  }) as { permission?: string; agent_message?: string };
-  expect(cursor.permission).toBe("deny");
-  expect(cursor.agent_message).toContain("run it in your own terminal");
-
-  const pi = enforceToolPolicy(
-    { toolName: "bash", toolCallId: "call-1", input: { command: VOID } } as never,
-    { cwd: root, isProjectTrusted: () => true } as never,
-  ) as { block?: boolean } | undefined;
-  expect(pi?.block).toBe(true);
 });
 
 const claudeAsks = (root: string, command: string): string | undefined =>

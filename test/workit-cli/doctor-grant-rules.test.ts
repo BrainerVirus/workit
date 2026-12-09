@@ -31,7 +31,7 @@ let n = 0;
 const setup = (entry: Record<string, unknown> | null) => {
   const home = path.join(scratch, `home-${++n}`);
   const cwd = path.join(scratch, `project-${n}`);
-  for (const dir of [".claude", ".codex/rules", ".cursor"])
+  for (const dir of [".claude", ".codex/rules"])
     mkdirSync(path.join(home, dir), { recursive: true });
   mkdirSync(cwd, { recursive: true });
   if (entry)
@@ -109,7 +109,6 @@ test("Given a granted workspace and no host rules, When doctor runs, Then each i
   for (const [id, host] of [
     ["claude_grant_rules", "claude-code"],
     ["codex_grant_rules", "codex"],
-    ["cursor_grant_rules", "cursor"],
   ] as const) {
     const row = all.get(id)!;
     expect(row.status, id).toBe("warn");
@@ -138,7 +137,7 @@ test("Given the Workit block in every host, When doctor runs, Then the grant row
   const { home, cwd } = setup({
     autonomy: { push: true, pr: true, merge: true },
   });
-  const { CLAUDE_ALLOW, CURSOR_ALLOW, codexRulesText } =
+  const { CLAUDE_ALLOW, codexRulesText } =
     await import("@/packages/workit-cli/src/admin/host-permissions");
   writeFileSync(
     path.join(home, ".claude", "settings.json"),
@@ -150,34 +149,31 @@ test("Given the Workit block in every host, When doctor runs, Then the grant row
     }),
   );
   writeFileSync(path.join(home, ".codex", "rules", "workit.rules"), codexRulesText());
-  writeFileSync(
-    path.join(home, ".cursor", "cli-config.json"),
-    JSON.stringify({ permissions: { allow: [...CURSOR_ALLOW] } }),
-  );
   const all = rows(home, cwd);
-  for (const id of ["claude_grant_rules", "codex_grant_rules", "cursor_grant_rules"])
+  for (const id of ["claude_grant_rules", "codex_grant_rules"])
     expect(all.get(id)?.status, `${id}: ${all.get(id)?.detail}`).toBe("pass");
 });
 
 test("Given merge is not granted, When the rules lack `workit pr merge`, Then the row does not ask for it", () => {
+  const settings = JSON.stringify({
+    permissions: {
+      allow: [
+        "Bash(workit git push)",
+        "Bash(workit pr create)",
+        "Bash(workit check *)",
+        "Bash(workit lock *)",
+      ],
+    },
+    autoMode: { allow: ["workit delivery is fine"] },
+  });
   const { home, cwd } = setup({ autonomy: { merge: false } });
-  writeFileSync(
-    path.join(home, ".cursor", "cli-config.json"),
-    JSON.stringify({
-      permissions: {
-        allow: [
-          "Shell(workit git)",
-          "Shell(workit pr)",
-          ...["test", "lint", "typecheck", "build", "format", "docs"].map(
-            (name) => `Shell(workit check ${name})`,
-          ),
-          "Shell(workit lock status)",
-          "Shell(workit lock wait)",
-        ],
-      },
-    }),
-  );
-  expect(rows(home, cwd).get("cursor_grant_rules")?.status).toBe("pass");
+  writeFileSync(path.join(home, ".claude", "settings.json"), settings);
+  expect(rows(home, cwd).get("claude_grant_rules")?.status).toBe("pass");
+  const merging = setup({ autonomy: { merge: true } });
+  writeFileSync(path.join(merging.home, ".claude", "settings.json"), settings);
+  const row = rows(merging.home, merging.cwd).get("claude_grant_rules")!;
+  expect(row.status).toBe("warn");
+  expect(row.detail).toContain("workit pr merge");
 });
 
 test("Given a project-level Claude allow rule for the verbs, When doctor runs, Then it counts", () => {
@@ -197,8 +193,8 @@ test("Given no workspace entry or no installed host, When doctor runs, Then the 
   const { home, cwd } = setup(null);
   expect(rows(home, cwd).get("claude_grant_rules")?.status).toBe("info");
   const granted = setup({ autonomy: { push: true } });
-  rmSync(path.join(granted.home, ".cursor"), { recursive: true });
-  expect(rows(granted.home, granted.cwd).get("cursor_grant_rules")?.status).toBe("info");
+  rmSync(path.join(granted.home, ".codex"), { recursive: true });
+  expect(rows(granted.home, granted.cwd).get("codex_grant_rules")?.status).toBe("info");
 });
 
 test("Given legacy, wildcard and bare Claude rules, When doctor runs, Then each covers the Workit verbs", () => {
@@ -220,15 +216,6 @@ test("Given legacy, wildcard and bare Claude rules, When doctor runs, Then each 
     }),
   );
   expect(rows(home, cwd).get("claude_grant_rules")?.status).toBe("warn");
-});
-
-test("Given ~/.cursor without a cli-config, When doctor runs, Then the warning says the file does not exist and setup writes it", () => {
-  const { home, cwd } = setup({ autonomy: { push: true } });
-  const row = rows(home, cwd).get("cursor_grant_rules")!;
-  expect(row.status).toBe("warn");
-  expect(row.detail).toContain("does not exist yet");
-  expect(row.detail).toContain("`workit setup` writes it");
-  expect(row.fix).toBe("workit setup --hosts=cursor");
 });
 
 // --- grant_remotes (#549) ----------------------------------------------------

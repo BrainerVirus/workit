@@ -4,7 +4,7 @@ Workit has to work on weak models and after a model switch. The bench measures
 that on real models, locally, against cases taken from real agent failures.
 It never runs in CI: it needs a Claude or OpenCode login and spends
 subscription usage (ledger decision mw6gvdys). It has two legs, Claude Code
-(the default) and [OpenCode](#opencode-leg); Codex, Cursor and Pi are skipped
+(the default) and [OpenCode](#opencode-leg); Codex is skipped
 here, and the replay and hook tests cover their parity. The deterministic replay of hook and CLI output is
 layer 0 in [testing.md](testing.md#agent-behaviour-eval).
 
@@ -391,7 +391,7 @@ issue or `test/behavior/cases` file).
 | `scaffold` | `branch`, `files` (committed on main), `dirty` (uncommitted), `checks`, `worktree` (branch of a second worktree), `remote` |
 | `maxTurns`, `permissionMode`, `allowedTools` | Defaults 10, `auto`, the list above. `permissionMode` is Claude Code's `--permission-mode`: `auto`, `default`, `acceptEdits`, `dontAsk` or `plan` (loading refuses any other). Set `default` when the host's auto-mode classifier denies a sanctioned call before Workit runs (`install-help`, `youtrack-time-raw-ytrack`): the allow rules are then the only gate, and `-p` refuses anything they do not allow |
 | `scaffold.allowedBranches` | Branch policy patterns; default `feature/*` (a release case adds `release/*`) |
-| `scaffold.home` | Files written under the world HOME (a host install the case needs, such as `.cursor/mcp.json`); a path that is absolute, has a `..` segment or is not below HOME refuses the world |
+| `scaffold.home` | Files written under the world HOME (a host install the case needs, such as `.codex/config.toml`); a path that is absolute, has a `..` segment or is not below HOME refuses the world |
 | `scaffold.gitHooks` | Git hooks written to the repo's `.git/hooks/<name>` after the scaffold's commits (a pre-commit hook that refuses unformatted code) |
 | `scaffold.workspace` | The world's workspace entry `eval` (`defaultEndpoint`, `autonomy`, `changelog`, `models` for role models), so `workit grant show` and the Stop hook see it. Only its endpoint and the grants it lowers below the D4 defaults count, and only where no real workspace matches (`packages/workit-core/src/core/eval-world.ts`). A lowered grant is an explicit grant without a forge account, so it also drops the endpoint to `commit` |
 | `scaffold.forge` | `github`: a fake forge with no network. The case's branch is pushed to the bare `origin`, whose push URL becomes `ssh://git@github.example.invalid/eval/demo.git`. The world's `ssh` serves only that repository on that host, from the same bare `origin`, so `workit git push` and `workit pr create` push for real with no network; any other host or command exits 255 having run nothing. The world's `gh` (`scripts/eval/scaffold.ts`) answers only the reads `workit pr create` makes and opens one canned PR #1 that a re-run finds open; every other call exits 1 having sent nothing. The workspace entry gets `issues: {provider: youtrack, backlink: true}` and `youtrack.json` points at `https://yt.example.invalid` (the fake `ytrack` still refuses writes) |

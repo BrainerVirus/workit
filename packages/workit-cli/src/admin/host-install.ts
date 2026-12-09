@@ -1,13 +1,5 @@
 import { spawnSync } from "node:child_process";
-import {
-  accessSync,
-  constants,
-  existsSync,
-  readFileSync,
-  readdirSync,
-  realpathSync,
-  statSync,
-} from "node:fs";
+import { accessSync, constants, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -16,7 +8,7 @@ import {
   codexMigrationSteps,
 } from "../upgrade/codex-marketplace";
 
-export type HostId = "opencode" | "cursor" | "codex" | "pi" | "claude-code";
+export type HostId = "opencode" | "codex" | "claude-code";
 
 /** A reviewed argv vector. Arguments are never composed into a shell string. */
 export type HostInstallCommand = {
@@ -24,7 +16,7 @@ export type HostInstallCommand = {
   args: string[];
   cwd?: string;
   purpose: string;
-  /** Optional managed package tree to stage, for Cursor's local plugin copy. */
+  /** Optional managed package tree to stage into a local plugin copy. */
   packageRoot?: string;
   packageTarget?: string;
   skipWhenOutputIncludes?: string;
@@ -96,10 +88,8 @@ export type HostInstallOptions = {
   targetDir?: string;
   mode?: "install" | "upgrade";
   /** Also reinstall a registered install whose plugin files are missing or broken
-   *  (Claude Code, Pi); without it a registered host plans nothing, as setup does. */
+   *  (Claude Code); without it a registered host plans nothing, as setup does. */
   repair?: boolean;
-  /** Pi: where `pi list` says the Workit package is installed, when known. */
-  piPackageRoot?: string | null;
 };
 
 /** Claude Code reads the git-hosted marketplace at the repo root
@@ -174,39 +164,12 @@ export function findHostExecutable(
   return null;
 }
 
-export const isPiWorkitInstalled = (
-  home: string,
-  env: NodeJS.ProcessEnv = process.env,
-): boolean => {
-  const settings = path.join(
-    env.PI_CODING_AGENT_DIR ?? path.join(home, ".pi", "agent"),
-    "settings.json",
-  );
-  try {
-    const document = JSON.parse(readFileSync(settings, "utf8")) as { packages?: unknown[] };
-    return (document.packages ?? []).some((entry) => {
-      const source =
-        entry && typeof entry === "object" && !Array.isArray(entry)
-          ? (entry as { source?: unknown }).source
-          : entry;
-      const value = String(source).replaceAll("\\", "/").replace(/\/+$/, "");
-      return (
-        /^npm:@workit-dev\/pi(?:@[^/]+)?$/.test(value) ||
-        value === "@workit-dev/pi" ||
-        /(?:^|\/)packages\/workit-pi$/.test(value)
-      );
-    });
-  } catch {
-    return false;
-  }
-};
-
 /**
  * Why a host's own JSON file cannot be read, as `cannot read <file>: <why>:
  * not repaired`; null when it is missing or readable. `shape` names a key
  * with the wrong shape. Nothing plans a rewrite of a file it cannot read.
  */
-export const hostFileProblem = (
+const hostFileProblem = (
   file: string,
   shape: (value: Record<string, unknown>) => string | null = () => null,
 ): string | null => {
@@ -228,77 +191,6 @@ export const hostFileProblem = (
     return problem("not a JSON object");
   const why = shape(value as Record<string, unknown>);
   return why ? problem(why) : null;
-};
-
-const piSettingsFile = (home: string, env: NodeJS.ProcessEnv): string =>
-  path.join(env.PI_CODING_AGENT_DIR ?? path.join(home, ".pi", "agent"), "settings.json");
-
-/** Pi's user settings, when they cannot be read. */
-export const piSettingsProblem = (home: string, env: NodeJS.ProcessEnv = process.env) =>
-  hostFileProblem(piSettingsFile(home, env), (settings) =>
-    settings.packages !== undefined && !Array.isArray(settings.packages)
-      ? "`packages` is not a list"
-      : null,
-  );
-
-const PI_PACKAGE = "@workit-dev/pi";
-const PI_EXTENSION = "dist/workit.js";
-
-/** The user-scope Pi entry for Workit and the state of Pi's install of it. */
-export type PiWorkitPackage = {
-  source: string;
-  root: string;
-  /** An npm entry Pi installs itself; false for a local checkout. */
-  npm: boolean;
-  state: "ok" | "missing" | "not-loading";
-};
-
-/**
- * The Workit entry in Pi's user settings and whether Pi installed it: an npm
- * entry lives under `<agent dir>/npm/node_modules` (where doctor's
- * pi_extension looks) unless `pi list` named another root. `missing` has no
- * package there, `not-loading` has one without its extension. Read-only.
- */
-export const piWorkitPackage = (
-  home: string,
-  env: NodeJS.ProcessEnv = process.env,
-  listedRoot: string | null = null,
-): PiWorkitPackage | null => {
-  const agentDir = env.PI_CODING_AGENT_DIR ?? path.join(home, ".pi", "agent");
-  let packages: unknown;
-  try {
-    packages = (
-      JSON.parse(readFileSync(path.join(agentDir, "settings.json"), "utf8")) as {
-        packages?: unknown;
-      }
-    ).packages;
-  } catch {
-    return null;
-  }
-  if (!Array.isArray(packages)) return null;
-  for (const entry of packages) {
-    const source =
-      typeof entry === "string"
-        ? entry
-        : typeof (entry as { source?: unknown })?.source === "string"
-          ? (entry as { source: string }).source
-          : null;
-    if (!source) continue;
-    const npm = /^(?:npm:)?@workit-dev\/pi(?:@[^/]+)?$/.test(source);
-    const local = !npm && /(?:^|\/)packages\/workit-pi$/.test(source.replaceAll("\\", "/"));
-    if (!npm && !local) continue;
-    const root = npm
-      ? (listedRoot ?? path.join(agentDir, "npm", "node_modules", ...PI_PACKAGE.split("/")))
-      : path.resolve(agentDir, source.replace(/^~(?=\/|\\)/, home));
-    const named = packageVersionAt(root, PI_PACKAGE) !== null;
-    return {
-      source,
-      root,
-      npm,
-      state: !named ? "missing" : existsSync(path.join(root, PI_EXTENSION)) ? "ok" : "not-loading",
-    };
-  }
-  return null;
 };
 
 const OPENCODE_PLUGIN_SCOPE = "@workit-dev";
@@ -584,18 +476,10 @@ export function installedHostApp(
   const candidates: string[] = [];
   const pathApi = platform === "win32" ? path.win32 : path;
   if (platform === "darwin") {
-    const app =
-      host === "cursor"
-        ? "Cursor.app"
-        : host === "codex"
-          ? "Codex.app"
-          : host === "opencode"
-            ? "OpenCode.app"
-            : "";
+    const app = host === "codex" ? "Codex.app" : host === "opencode" ? "OpenCode.app" : "";
     if (app) candidates.push(`/Applications/${app}`, pathApi.join(home, "Applications", app));
   } else if (platform === "win32") {
     const local = env.LOCALAPPDATA ?? pathApi.join(home, "AppData", "Local");
-    if (host === "cursor") candidates.push(pathApi.join(local, "Programs", "Cursor", "Cursor.exe"));
     if (host === "codex") candidates.push(pathApi.join(local, "Programs", "Codex", "Codex.exe"));
     if (host === "opencode")
       candidates.push(pathApi.join(local, "Programs", "OpenCode", "OpenCode.exe"));
@@ -703,79 +587,6 @@ export function planHostInstall(
       },
     ];
   }
-  if (host === "pi") {
-    const listed =
-      options.repair && !upgrading ? piWorkitPackage(home, env, options.piPackageRoot) : null;
-    if (listed) {
-      // A local checkout is the user's to build; only an npm entry is reinstalled.
-      if (listed.state === "ok" || !listed.npm) return [];
-      const base = hostCommand("pi", [], { home, cwd, env });
-      return [
-        nodePrerequisite({ home, cwd, env }),
-        // npm leaves an installed same-version package as is: remove it first.
-        ...(listed.state === "not-loading"
-          ? [
-              {
-                ...base,
-                args: [...base.args, "remove", listed.source],
-                purpose: "Remove the Workit Pi package that does not load its extension",
-              },
-            ]
-          : []),
-        {
-          ...base,
-          args: [...base.args, "install", listed.source],
-          purpose: "Reinstall the Workit Pi package Pi lists but has not installed",
-        },
-      ];
-    }
-    if (!upgrading && isPiWorkitInstalled(home, env)) return [];
-    const base = hostCommand("pi", [], { home, cwd, env });
-    return [
-      nodePrerequisite({ home, cwd, env }),
-      {
-        ...base,
-        args: upgrading
-          ? [...base.args, "update", "--extension", "npm:@workit-dev/pi"]
-          : [...base.args, "install", `npm:@workit-dev/pi@${version}`],
-        purpose: upgrading
-          ? "Update the Workit Pi package"
-          : "Install the Workit Pi package in personal Pi settings",
-      },
-    ];
-  }
-  if (host === "cursor") {
-    const node = findHostExecutable("node", { home, env });
-    if (!node)
-      throw new Error("Workit host packages require Node.js 24+; install Node.js and retry");
-    const npm = findHostExecutable("npm", { home, env });
-    const npmCli = npm ? findNpmCli(npm) : null;
-    if (!npmCli)
-      throw new Error("npm CLI could not be resolved; install Node.js 24+ and npm, then retry");
-    const stage = path.join(home, ".cursor", "plugins", "local", ".workit-package-bootstrap");
-    const target = options.targetDir ?? path.join(home, ".cursor", "plugins", "local", "workit");
-    return [
-      nodePrerequisite({ home, cwd, env }),
-      {
-        command: node,
-        args: [
-          npmCli,
-          "install",
-          "--prefix",
-          stage,
-          "--no-save",
-          "--package-lock=false",
-          `@workit-dev/cursor@${version}`,
-        ],
-        cwd,
-        purpose: upgrading
-          ? "Download the current Workit Cursor adapter for the managed local plugin directory"
-          : "Download the Workit Cursor adapter package for the managed local plugin directory",
-        packageRoot: path.join(stage, "node_modules", "@workit-dev", "cursor"),
-        packageTarget: target,
-      },
-    ];
-  }
   if (host === "opencode") {
     if (upgrading)
       throw new Error(
@@ -824,7 +635,7 @@ export function runHostInstall(
                 result: {
                   ...result,
                   exitCode: 1,
-                  stderr: "npm completed without producing the expected Cursor package",
+                  stderr: "npm completed without producing the expected package",
                 },
               },
             ],
@@ -886,21 +697,3 @@ export function runHostCommand(
     stderr: result.stderr ?? result.error?.message ?? "",
   };
 }
-
-const findNpmCli = (npm: string): string | null => {
-  // `npm` is usually a symlink to npm-cli.js (Node's bin/npm, a package's
-  // node_modules/.bin/npm); resolve it before guessing install layouts.
-  try {
-    const resolved = realpathSync(npm);
-    if (path.basename(resolved) === "npm-cli.js") return resolved;
-  } catch {
-    // Fall through to the layout candidates.
-  }
-  const dir = path.dirname(npm);
-  const candidates = [
-    path.join(dir, "node_modules", "npm", "bin", "npm-cli.js"),
-    path.join(dir, "..", "node_modules", "npm", "bin", "npm-cli.js"),
-    path.join(dir, "..", "lib", "node_modules", "npm", "bin", "npm-cli.js"),
-  ];
-  return candidates.find((candidate) => existsSync(candidate)) ?? null;
-};

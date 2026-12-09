@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -8,7 +8,6 @@ import {
   readdirSync,
   realpathSync,
   rmSync,
-  writeFileSync,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -18,9 +17,7 @@ import {
   extractTarball,
   installPackedPackage,
   isolatedEnv,
-  npmRegistryReachable,
   packWorkspacePackages,
-  tarballSpec,
   REPO_ROOT,
 } from "@/test/shared/helpers/packages";
 import {
@@ -34,103 +31,12 @@ import {
 
 const CORE = "@workit-dev/core";
 const OPENCODE = "@workit-dev/opencode";
-const CURSOR = "@workit-dev/cursor";
-const MCP = "@workit-dev/mcp";
 const CLI = "@workit-dev/cli";
-
-// The isolated npm-install gate fetches third-party runtime deps (zod/
-// @modelcontextprotocol/sdk) from the public registry, so an offline/
-// registry-outage CI run skips it cleanly instead of failing. Reachability is
-// probed once; the online path keeps every assertion intact.
-const npmRegistryOk = npmRegistryReachable();
-if (!npmRegistryOk) {
-  console.error("skipping npm-registry install gate: `npm ping` failed — registry unreachable");
-}
 
 const byName = (packs: ReturnType<typeof packWorkspacePackages>, name: string) =>
   packs.find((p) => p.packageName === name)!;
 
 const tmp = (prefix: string) => mkdtempSync(path.join(os.tmpdir(), prefix));
-
-type McpClient = {
-  child: import("node:child_process").ChildProcess;
-  request: (method: string, params: unknown) => Promise<{ result?: unknown; error?: unknown }>;
-};
-
-type PendingRequest = {
-  resolve: (value: { result?: unknown; error?: unknown }) => void;
-  reject: (reason: Error) => void;
-};
-
-function startNodeMcp(
-  cwd: string,
-  bin: string,
-  args: string[],
-  env: Record<string, string>,
-  options: { shell?: boolean } = {},
-): McpClient {
-  const child = spawn(bin, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"], ...options });
-  let buffer = "";
-  let stderr = "";
-  const pending = new Map<number, PendingRequest>();
-  child.stdout?.setEncoding("utf8");
-  child.stdout?.on("data", (chunk: string) => {
-    buffer += chunk;
-    let newline = buffer.indexOf("\n");
-    while (newline >= 0) {
-      const line = buffer.slice(0, newline).trim();
-      buffer = buffer.slice(newline + 1);
-      if (!line) continue;
-      let msg: { id: number; result?: unknown; error?: unknown };
-      try {
-        msg = JSON.parse(line);
-      } catch {
-        newline = buffer.indexOf("\n");
-        continue;
-      }
-      const request = pending.get(msg.id);
-      if (request) {
-        pending.delete(msg.id);
-        request.resolve(msg);
-      }
-      newline = buffer.indexOf("\n");
-    }
-  });
-  child.stderr?.setEncoding("utf8");
-  child.stderr?.on("data", (chunk: string) => {
-    stderr += chunk;
-  });
-  child.once("exit", (code, signal) => {
-    const reason = new Error(
-      `child exited before response (code=${code}, signal=${signal ?? "none"}); stderr=${stderr.slice(-4000)}; pid=${child.pid}`,
-    );
-    for (const request of pending.values()) request.reject(reason);
-    pending.clear();
-  });
-  const nextId = { id: 0 };
-  const request = (method: string, params: unknown) => {
-    const id = ++nextId.id;
-    child.stdin?.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
-    return new Promise<{ result?: unknown; error?: unknown }>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        pending.delete(id);
-        reject(
-          new Error(
-            `timeout waiting for ${method}; stderr=${stderr.slice(-4000)}; pid=${child.pid}`,
-          ),
-        );
-      }, 15000);
-      pending.set(id, {
-        resolve: (msg) => {
-          clearTimeout(timer);
-          resolve(msg);
-        },
-        reject,
-      });
-    });
-  };
-  return { child, request };
-}
 
 // CA-07: the SDK helper/schema runtime is bundled into dist/plugin.js, so the
 // packed plugin loads standalone — no stub @opencode-ai/plugin is written and
@@ -215,223 +121,6 @@ test(
   { timeout: 60_000 },
 );
 
-test("cursor MCP server boots over stdio from the extracted package with node (no bun)", async () => {
-  const packs = packWorkspacePackages();
-  const install = tmp("wk-runtime-cursor-");
-  const home = tmp("wk-runtime-cursor-home-");
-  try {
-    const nm = path.join(install, "node_modules");
-    mkdirSync(nm, { recursive: true });
-    installPackedPackage(nm, byName(packs, CURSOR));
-    const cursorDir = path.join(nm, CURSOR);
-    const env = isolatedEnv(home);
-
-    const { child, request } = startNodeMcp(cursorDir, "node", ["dist/mcp-server.js"], env);
-    try {
-      const init = await request("initialize", {
-        protocolVersion: "2024-11-05",
-        capabilities: {},
-        clientInfo: { name: "packed-runtime", version: "1.0" },
-      });
-      expect((init.result as { serverInfo?: { name?: string } })?.serverInfo?.name).toBe("workit");
-      child.stdin?.write(
-        `${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`,
-      );
-      const listed = await request("tools/list", {});
-      const names = ((listed.result as { tools?: { name: string }[] })?.tools ?? []).map(
-        (t) => t.name,
-      );
-      expect(names).toEqual([
-        "workit_task",
-        "workit_policy",
-        "workit_state",
-        "sessions_list",
-        "sessions_show",
-      ]);
-    } finally {
-      // win32 keeps deleted files/dirs locked until the child fully exits, so
-      // wait for the kill to land before the outer finally rmSync's the tree.
-      child.kill();
-      await Promise.race([
-        new Promise((resolve) => child.once("exit", resolve)),
-        new Promise((resolve) => setTimeout(resolve, 5000)),
-      ]);
-    }
-  } finally {
-    rmSync(install, { recursive: true, force: true });
-    rmSync(home, { recursive: true, force: true });
-  }
-}, 30_000);
-
-test(
-  "cursor session-start emits the workflow contract payload from the extracted package",
-  async () => {
-    const packs = packWorkspacePackages();
-    const install = tmp("wk-runtime-session-");
-    const home = tmp("wk-runtime-session-home-");
-    try {
-      const nm = path.join(install, "node_modules");
-      mkdirSync(nm, { recursive: true });
-      installPackedPackage(nm, byName(packs, CURSOR));
-      const cursorDir = path.join(nm, CURSOR);
-      const env = isolatedEnv(home);
-
-      const child = spawn("node", ["dist/cursor-session-start.js"], {
-        cwd: cursorDir,
-        env,
-        stdio: ["pipe", "pipe", "pipe"],
-      });
-      let stdout = "";
-      let stderr = "";
-      child.stdout?.setEncoding("utf8");
-      child.stderr?.setEncoding("utf8");
-      child.stdout?.on("data", (c: string) => (stdout += c));
-      child.stderr?.on("data", (c: string) => (stderr += c));
-      child.stdin?.end(
-        JSON.stringify({
-          hook_event_name: "sessionStart",
-          conversation_id: "packed-session",
-          workspace_roots: [cursorDir],
-        }),
-      );
-      const code = await new Promise<number | null>((resolve) => child.on("close", resolve));
-      expect(code).toBe(0);
-      const payload = JSON.parse(stdout);
-      expect(payload.additional_context).toContain("<workit-contract>");
-      expect(payload.additional_context).toContain("a solo edit needs no task.");
-    } finally {
-      rmSync(install, { recursive: true, force: true });
-      rmSync(home, { recursive: true, force: true });
-    }
-  },
-  { timeout: 60_000 },
-);
-
-test.skipIf(!npmRegistryOk)(
-  "cursor npm executables run through npm's package runner from the packed install (CA-16)",
-  async () => {
-    const packs = packWorkspacePackages();
-    const install = tmp("wk-cursor-bin-install-");
-    const home = tmp("wk-cursor-bin-home-");
-    try {
-      // npm resolves the @workit-dev/* workspace deps from the sibling tarballs
-      // (file:), so the candidate installs without a published core. The MCP SDK
-      // and zod resolve from the registry, exactly as a real install would.
-      writeFileSync(
-        path.join(install, "package.json"),
-        JSON.stringify(
-          {
-            name: "wk-cursor-bin-test",
-            private: true,
-            version: "1.0.0",
-            dependencies: {
-              "@workit-dev/cursor": tarballSpec(install, byName(packs, CURSOR)),
-              "@workit-dev/mcp": tarballSpec(install, byName(packs, MCP)),
-            },
-            overrides: {
-              "@workit-dev/core": tarballSpec(install, byName(packs, CORE)),
-            },
-          },
-          null,
-          2,
-        ),
-        "utf8",
-      );
-      const env = isolatedEnv(home);
-      const npmEnv = { ...env, npm_config_offline: "true", npm_config_min_release_age: "0" };
-      const installRes = spawnSync(
-        "npm",
-        // --prefer-offline: the registry deps resolve from the npm cache CI
-        // restores instead of revalidating each package's metadata online, which
-        // took past this 120 s budget on a Windows runner (2026-11-04, #415).
-        [
-          "install",
-          "--prefer-offline",
-          "--no-audit",
-          "--no-fund",
-          "--no-package-lock",
-          "--ignore-scripts",
-        ],
-        {
-          cwd: install,
-          env,
-          encoding: "utf8",
-          timeout: 120_000,
-          shell: process.platform === "win32",
-        },
-      );
-      expect(installRes.status, installRes.stdout + installRes.stderr).toBe(0);
-
-      // Both executables are wired into the installed .bin directory.
-      const binDir = path.join(install, "node_modules", ".bin");
-      const shim = (name: string) => (process.platform === "win32" ? `${name}.cmd` : name);
-      expect(existsSync(path.join(binDir, shim("workit-cursor-mcp")))).toBe(true);
-      expect(existsSync(path.join(binDir, shim("workit-cursor-session-start")))).toBe(true);
-
-      // MCP executable: drive tools/list over the package runner's stdio.
-      const { child, request } = startNodeMcp(
-        install,
-        "npm",
-        ["exec", "-c", "workit-cursor-mcp"],
-        npmEnv,
-        { shell: process.platform === "win32" },
-      );
-      try {
-        const init = await request("initialize", {
-          protocolVersion: "2024-11-05",
-          capabilities: {},
-          clientInfo: { name: "packed-bin", version: "1.0" },
-        });
-        expect((init.result as { serverInfo?: { name?: string } })?.serverInfo?.name).toBe(
-          "workit",
-        );
-        child.stdin?.write(
-          `${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`,
-        );
-        const listed = await request("tools/list", {});
-        const names = ((listed.result as { tools?: { name: string }[] })?.tools ?? []).map(
-          (t) => t.name,
-        );
-        expect(names).toEqual([
-          "workit_task",
-          "workit_policy",
-          "workit_state",
-          "sessions_list",
-          "sessions_show",
-        ]);
-      } finally {
-        child.kill();
-        await Promise.race([
-          new Promise((resolve) => child.once("exit", resolve)),
-          new Promise((resolve) => setTimeout(resolve, 5000)),
-        ]);
-      }
-
-      // Session-start executable: emits the protocol JSON contract on stdout.
-      const session = spawnSync("npm", ["exec", "-c", "workit-cursor-session-start"], {
-        cwd: install,
-        env: npmEnv,
-        encoding: "utf8",
-        input: JSON.stringify({
-          hook_event_name: "sessionStart",
-          conversation_id: "packed-session",
-          workspace_roots: [install],
-        }),
-        timeout: 60_000,
-        shell: process.platform === "win32",
-      });
-      expect(session.status, session.stderr ?? "").toBe(0);
-      const payload = JSON.parse(session.stdout);
-      expect(payload.additional_context).toContain("<workit-contract>");
-      expect(payload.additional_context).toContain("a solo edit needs no task.");
-    } finally {
-      rmSync(install, { recursive: true, force: true });
-      rmSync(home, { recursive: true, force: true });
-    }
-  },
-  180_000,
-);
-
 test(
   "cli --help runs under node from the extracted package and exits 0",
   async () => {
@@ -489,7 +178,7 @@ test(
       }
     };
     const packs = packWorkspacePackages();
-    for (const name of [CORE, OPENCODE, CURSOR, CLI]) {
+    for (const name of [CORE, OPENCODE, CLI]) {
       const { root, packageDir } = extractTarball(byName(packs, name).tarball);
       try {
         const offenders: string[] = [];

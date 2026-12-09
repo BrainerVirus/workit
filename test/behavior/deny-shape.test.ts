@@ -12,14 +12,13 @@ import path from "node:path";
 import {
   claudeCodeAdapter,
   codexAdapter,
-  cursorAdapter,
   handleHook,
 } from "@/packages/workit-core/src/hooks/index";
 import { fixture, tempRoot } from "@/test/workit-core/hooks/hook-fixtures";
 
 const CASES = path.join(import.meta.dir, "cases");
 const BASELINE = path.join(import.meta.dir, "deny-shape.baseline.json");
-const ADAPTERS = { "claude-code": claudeCodeAdapter, codex: codexAdapter, cursor: cursorAdapter };
+const ADAPTERS = { "claude-code": claudeCodeAdapter, codex: codexAdapter };
 
 /** Why `reason` breaks the deny shape, or null when it has it. */
 export const shapeError = (reason: string): string | null => {

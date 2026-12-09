@@ -40,11 +40,11 @@ test("Given Codex ran PreToolUse but never SessionStart, When doctor runs, Then 
   const minutes = (n: number) => () => Date.now() - n * 60_000;
   recordHookRun("codex_cli", "PreToolUse", env, minutes(5));
   recordHookRun("codex_cli", "PreToolUse", env, minutes(3));
-  recordHookRun("cursor", "SessionStart", env, minutes(90));
+  recordHookRun("claude_code", "SessionStart", env, minutes(90));
   const row = runsRow(state);
   expect(row.status).toBe("pass");
   expect(row.detail).toContain("codex_cli: SessionStart never, PreToolUse 3 min ago (2)");
-  expect(row.detail).toContain("cursor: SessionStart 2 h ago (1), PreToolUse never");
+  expect(row.detail).toContain("claude_code: SessionStart 2 h ago (1), PreToolUse never");
 });
 
 test("Given Claude Code ran SubagentStart, UserPromptSubmit, PostToolUse and Stop, When doctor runs, Then hook_runs lists every event that has a run file (#505)", () => {

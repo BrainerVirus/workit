@@ -27,5 +27,5 @@ if (!slice.ok) {
   process.exit(1);
 }
 console.log(
-  "release-candidate deterministic slice passed (live 90-run qualification still requires authorization)",
+  "release-candidate deterministic slice passed (live 54-run qualification still requires authorization)",
 );

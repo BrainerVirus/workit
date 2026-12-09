@@ -24,9 +24,6 @@ export type DoctorFixture = {
   dev: string;
   cwd: string;
   opencodeConfig: string;
-  cursorSettings: string;
-  cursorMcp: string;
-  pluginDir: string;
   cleanup: () => void;
 };
 
@@ -45,24 +42,14 @@ export const makeDoctorFixture = (): DoctorFixture => {
   const cwd = mk(root, "work");
 
   const opencodeConfig = path.join(home, ".config", "opencode", "opencode.json");
-  const cursorSettings = path.join(home, ".cursor", "settings.json");
-  const cursorMcp = path.join(home, ".cursor", "mcp.json");
-  const pluginDir = path.join(home, ".cursor", "plugins", "local", "workit");
   mkdirSync(path.dirname(opencodeConfig), { recursive: true });
-  mkdirSync(path.dirname(cursorSettings), { recursive: true });
 
   mk(dev, "packages", "workit-core");
   for (const skill of WORKIT_METHOD_SKILLS) {
     mk(dev, "packages", "workit-core", "skills", skill);
-    mk(pluginDir, "skills", skill);
   }
   mk(dev, "packages", "workit-opencode", "src");
   mk(dev, "packages", "workit-opencode", "assets", "skills");
-  mk(dev, "packages", "workit-cursor", "dist");
-  mk(dev, "packages", "workit-cursor", "assets", "templates");
-  mk(dev, "packages", "workit-cursor", "mcp");
-  mk(dev, "packages", "workit-cursor", "hooks");
-  mk(dev, "packages", "workit-cursor", ".cursor-plugin");
   mk(dev, "packages", "workit-cli", "src");
   mk(dev, "packages", "workit-cli", "assets", "templates");
 
@@ -72,46 +59,12 @@ export const makeDoctorFixture = (): DoctorFixture => {
   );
   for (const skill of WORKIT_METHOD_SKILLS) {
     writeFileSync(path.join(dev, "packages/workit-core/skills", skill, "SKILL.md"), "# skill\n");
-    writeFileSync(path.join(pluginDir, "skills", skill, "SKILL.md"), "# skill\n");
     mkdirSync(path.join(dev, "packages/workit-opencode/assets/skills", skill), { recursive: true });
     writeFileSync(
       path.join(dev, "packages/workit-opencode/assets/skills", skill, "SKILL.md"),
       "# skill\n",
     );
   }
-  mkdirSync(path.join(pluginDir, "dist"), { recursive: true });
-  writeFileSync(
-    path.join(pluginDir, "dist", "mcp-server.js"),
-    "#!/usr/bin/env node\n// installed bundle\n",
-  );
-  writeFileSync(
-    path.join(pluginDir, "dist", "cursor-session-start.js"),
-    "#!/usr/bin/env node\n// installed hook bundle\n",
-  );
-  writeFileSync(
-    path.join(pluginDir, "dist", "workit-hook.js"),
-    "#!/usr/bin/env node\n// installed hook bundle\nprocess.stdout.write('{}\\n');\n",
-  );
-  mkdirSync(path.join(pluginDir, "hooks"), { recursive: true });
-  // The real hook launcher, as an install copies it.
-  for (const file of ["launch.mjs", "launch-runtime.mjs", "node-resolve.mjs", "workit-paths.mjs"])
-    copyFileSync(
-      path.join(import.meta.dir, "..", "..", "..", "packages", "workit-cursor", "hooks", file),
-      path.join(pluginDir, "hooks", file),
-    );
-  writeFileSync(
-    path.join(pluginDir, "hooks", "hooks-cursor.json"),
-    JSON.stringify({
-      version: 1,
-      hooks: {
-        sessionStart: [
-          {
-            command: 'node "${CURSOR_PLUGIN_ROOT}/hooks/launch.mjs" workit-cursor-session-start',
-          },
-        ],
-      },
-    }),
-  );
   const adapter = (name: string, extra: Record<string, string> = {}) =>
     JSON.stringify({
       name,
@@ -123,10 +76,6 @@ export const makeDoctorFixture = (): DoctorFixture => {
     adapter("@workit-dev/opencode", { "@opencode/plugin": "2.0.18" }),
   );
   writeFileSync(
-    path.join(dev, "packages", "workit-cursor", "package.json"),
-    adapter("@workit-dev/cursor"),
-  );
-  writeFileSync(
     path.join(dev, "packages", "workit-cli", "package.json"),
     adapter("@workit-dev/cli"),
   );
@@ -134,44 +83,6 @@ export const makeDoctorFixture = (): DoctorFixture => {
   writeFileSync(
     path.join(dev, "packages", "workit-opencode", "src", "plugin.ts"),
     "export default {};\n",
-  );
-  writeFileSync(
-    path.join(dev, "packages", "workit-cursor", "dist", "mcp-server.js"),
-    "// bundle\n",
-  );
-  writeFileSync(
-    path.join(dev, "packages", "workit-cursor", "dist", "cursor-session-start.js"),
-    "// bundle\n",
-  );
-  writeFileSync(
-    path.join(dev, "packages", "workit-cursor", "assets", "templates", "workit-contract.md"),
-    "# contract\n",
-  );
-  writeFileSync(
-    path.join(dev, "packages", "workit-cursor", "mcp.json"),
-    JSON.stringify({
-      mcpServers: {
-        workit: {
-          command: "npx",
-          args: [
-            "-y",
-            "--prefer-online",
-            "--min-release-age=0",
-            "--package=@workit-dev/cursor@latest",
-            "workit-cursor-mcp",
-            "${workspaceFolder}",
-          ],
-        },
-      },
-    }),
-  );
-  writeFileSync(
-    path.join(dev, "packages", "workit-cursor", "marketplace.json"),
-    JSON.stringify({ name: "workit", version: "1.0.0" }),
-  );
-  writeFileSync(
-    path.join(dev, "packages", "workit-cursor", ".cursor-plugin", "manifest.json"),
-    JSON.stringify({ name: "workit" }),
   );
   writeFileSync(path.join(dev, "packages", "workit-cli", "src", "index.tsx"), "export {};\n");
   writeFileSync(
@@ -183,31 +94,6 @@ export const makeDoctorFixture = (): DoctorFixture => {
     opencodeConfig,
     JSON.stringify({ plugins: [`file://${dev}/packages/workit-opencode/src/plugin.ts`] }),
   );
-  writeFileSync(
-    cursorSettings,
-    JSON.stringify({
-      enabled_plugins: { workit: true },
-      plugin_dirs: [pluginDir],
-    }),
-  );
-  writeFileSync(
-    cursorMcp,
-    JSON.stringify({
-      mcpServers: {
-        workit: {
-          command: "npx",
-          args: [
-            "-y",
-            "--prefer-online",
-            "--min-release-age=0",
-            "--package=@workit-dev/cursor@latest",
-            "workit-cursor-mcp",
-            "${workspaceFolder}",
-          ],
-        },
-      },
-    }),
-  );
 
   return {
     root,
@@ -217,9 +103,6 @@ export const makeDoctorFixture = (): DoctorFixture => {
     dev,
     cwd,
     opencodeConfig,
-    cursorSettings,
-    cursorMcp,
-    pluginDir,
     cleanup: () => rmSync(root, { recursive: true, force: true }),
   };
 };

@@ -19,7 +19,6 @@ import { runCheckCommand } from "@/packages/workit-core/src/checks";
 import {
   claudeCodeAdapter,
   codexAdapter,
-  cursorAdapter,
   dispatchHook,
 } from "@/packages/workit-core/src/hooks/index";
 import {
@@ -238,17 +237,6 @@ const PAYLOADS: [string, HostAdapter, (cwd: string, command: string) => unknown]
       tool_use_id: "tool-1",
       tool_name: "bash",
       tool_input: { command },
-    }),
-  ],
-  [
-    "cursor",
-    cursorAdapter,
-    (cwd, command) => ({
-      hook_event_name: "beforeShellExecution",
-      conversation_id: "session-1",
-      workspace_roots: [cwd],
-      cwd,
-      command,
     }),
   ],
 ];

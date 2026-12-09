@@ -21,11 +21,6 @@ test("rewrite-workspace-deps.ts: workspace:* → ^<core version> in all platform
       path.join(sandbox, `packages/${pkg}/package.json`),
     );
   }
-  mkdirSync(path.join(sandbox, "packages/workit-cursor/.cursor-plugin"), { recursive: true });
-  cpSync(
-    path.join(repoRoot, "packages/workit-cursor/.cursor-plugin/plugin.json"),
-    path.join(sandbox, "packages/workit-cursor/.cursor-plugin/plugin.json"),
-  );
   mkdirSync(path.join(sandbox, "packages/workit-codex/.codex-plugin"), { recursive: true });
   cpSync(
     path.join(repoRoot, "packages/workit-codex/.codex-plugin/plugin.json"),
@@ -53,12 +48,6 @@ test("rewrite-workspace-deps.ts: workspace:* → ^<core version> in all platform
     expect(JSON.stringify(data)).not.toContain("workspace:*");
   }
   expect(JSON.stringify(core(sandbox))).not.toContain("workspace:*");
-  for (const f of [".cursor-plugin/plugin.json"]) {
-    const data = JSON.parse(
-      readFileSync(path.join(sandbox, `packages/workit-cursor/${f}`), "utf8"),
-    );
-    expect(data.version).toBe(version);
-  }
   const claude = JSON.parse(
     readFileSync(
       path.join(sandbox, "packages/workit-claude-code/.claude-plugin/plugin.json"),
@@ -66,11 +55,6 @@ test("rewrite-workspace-deps.ts: workspace:* → ^<core version> in all platform
     ),
   );
   expect(claude.version).toBe(version);
-  const plugin = JSON.parse(
-    readFileSync(path.join(sandbox, "packages/workit-cursor/.cursor-plugin/plugin.json"), "utf8"),
-  );
-  expect(plugin.homepage).toBe("https://github.com/BrainerVirus/workit");
-  expect(plugin.repository).toBe("https://github.com/BrainerVirus/workit");
 });
 
 test("rewrite-workspace-deps.ts: every prepared adapter dependency equals the prepared core version even when pinned", () => {
@@ -94,14 +78,6 @@ test("rewrite-workspace-deps.ts: every prepared adapter dependency equals the pr
       }
       mkdirSync(path.dirname(file), { recursive: true });
       writeFileSync(file, `${JSON.stringify(data, null, 2)}\n`);
-    }
-    for (const f of [".cursor-plugin/plugin.json"]) {
-      const src = path.join(repoRoot, `packages/workit-cursor/${f}`);
-      const dst = path.join(sandbox, `packages/workit-cursor/${f}`);
-      mkdirSync(path.dirname(dst), { recursive: true });
-      const data = JSON.parse(readFileSync(src, "utf8"));
-      data.version = "0.4.0";
-      writeFileSync(dst, `${JSON.stringify(data, null, 2)}\n`);
     }
     mkdirSync(path.join(sandbox, "packages/workit-codex/.codex-plugin"), { recursive: true });
     writeFileSync(
@@ -156,15 +132,9 @@ test("rewrite-workspace-deps.ts: pins every internal @workit-dev dependency incl
       );
       if (pkg === "workit-cli") {
         data.dependencies["@workit-dev/opencode"] = "workspace:*";
-        data.dependencies["@workit-dev/cursor"] = "workspace:*";
       }
       mkdirSync(path.dirname(file), { recursive: true });
       writeFileSync(file, `${JSON.stringify(data, null, 2)}\n`);
-    }
-    for (const f of [".cursor-plugin/plugin.json"]) {
-      const dst = path.join(sandbox, `packages/workit-cursor/${f}`);
-      mkdirSync(path.dirname(dst), { recursive: true });
-      cpSync(path.join(repoRoot, `packages/workit-cursor/${f}`), dst);
     }
     mkdirSync(path.join(sandbox, "packages/workit-codex/.codex-plugin"), { recursive: true });
     cpSync(

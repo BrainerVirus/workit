@@ -22,9 +22,7 @@ import {
 import type { HostDescriptor } from "./descriptor";
 import { CLAUDE_CODE_DESCRIPTOR } from "./hosts/claude-code";
 import { codexDescriptor } from "./hosts/codex";
-import { CURSOR_DESCRIPTOR } from "./hosts/cursor";
 import { OPENCODE_DESCRIPTOR } from "./hosts/opencode";
-import { PI_DESCRIPTOR } from "./hosts/pi";
 import type { HookInput, HostId } from "./protocol";
 import { workitRole } from "./steering";
 
@@ -77,8 +75,6 @@ const DESCRIPTORS: Readonly<Record<HostId, HostDescriptor>> = {
   opencode: OPENCODE_DESCRIPTOR,
   codex_cli: codexDescriptor("codex_cli"),
   codex_desktop: codexDescriptor("codex_desktop"),
-  cursor: CURSOR_DESCRIPTOR,
-  pi: PI_DESCRIPTOR,
 };
 
 /**

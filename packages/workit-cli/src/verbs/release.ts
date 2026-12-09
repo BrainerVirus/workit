@@ -15,7 +15,7 @@
 // finish publishes the draft (`.git/workit/release-notes/<v>.md`), else the
 // notes built from the changelog section; `off` skips the forge release;
 // `review` refuses before any merge until the user approves the current
-// draft: on the host's prompt on the approve call itself (Claude Code, Pi:
+// draft: on the host's prompt on the approve call itself (Claude Code:
 // its ticket binds the yes to the text shown, #864), else at their own
 // terminal (approve refuses an agent shell without a ticket, and no TTY).
 //
@@ -497,7 +497,6 @@ async function publish(argv: string[], io: Io): Promise<number> {
 /** Agent shells whose host asks the user on a plain `release notes approve` call (#864). */
 const ASKING_HOSTS: Readonly<Record<string, string>> = {
   CLAUDECODE: "Claude Code",
-  PI_CODING_AGENT: "Pi",
 };
 
 /** `value` as one word of a suggested command: shell-quoted, or `placeholder` when it holds an unsafe character. */
@@ -559,7 +558,7 @@ async function notesVerb(argv: string[], io: Io, deps: GrantDeps): Promise<numbe
   // The in-agent retry (#1013): one plain call, the sub-verb before `--cwd`, as the hook names it.
   const retryCmd = `workit release notes approve --cwd ${commandWord(io.cwd, "<dir>")} ${versionWord}${scope}`;
   // A host prompt that showed the draft in full puts its ticket on this one
-  // call (#864: Claude Code, Pi); without one, only the user's own terminal.
+  // call (#864: Claude Code); without one, only the user's own terminal.
   const ticket = action === "approve" ? io.env[INLINE_TICKET_ENV] : undefined;
   if (action === "approve" && !ticket) {
     const agent = agentMarker(io.env);
@@ -634,7 +633,7 @@ async function notesVerb(argv: string[], io: Io, deps: GrantDeps): Promise<numbe
           : "next: add a `## Highlights` section at the top of that file: 1-3 bullets of what users get, from the user's pointers",
         ...(context.data.mode === "review"
           ? [
-              `then show the user the full draft in chat and run \`${approveCmd}\` as its own call: Claude Code and Pi ask the user on it with the full text; elsewhere ask the user to run it in a terminal`,
+              `then show the user the full draft in chat and run \`${approveCmd}\` as its own call: Claude Code asks the user on it with the full text; elsewhere ask the user to run it in a terminal`,
             ]
           : []),
       ],

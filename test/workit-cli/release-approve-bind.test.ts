@@ -10,13 +10,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import { inlineCallIn } from "@/packages/workit-core/src/approvals/inline";
-import {
-  releaseNotesAsk,
-  releaseNotesCheckout,
-} from "@/packages/workit-core/src/approvals/release-notes-ask";
-import { consumeInlineAsk, INLINE_TICKET_ENV } from "@/packages/workit-core/src/approvals/store";
+import { INLINE_TICKET_ENV } from "@/packages/workit-core/src/approvals/store";
 import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
-import { enforceToolPolicy } from "@/packages/workit-pi/src/tools";
 
 const base = realpathSync(mkdtempSync(path.join(tmpdir(), "wk-rn-bind-")));
 const home = path.join(base, "home");
@@ -169,52 +164,6 @@ test("Given a ticket minted for checkout A, When the CLI runs it in checkout B w
   const inA = await cli(["release", "--cwd", a, "notes", "approve", "1.0.0"], ticket);
   expect(inA.code, JSON.stringify(inA.out)).toBe(0);
   expect(await approvedIn(a)).toBe(true);
-});
-
-test("Given Pi's TUI, When it asks on checkout A, Then its ticket is bound to A and refused for B's identical draft; a `--cwd ~/…` call is blocked with <dir>", async () => {
-  const a = repoAt(path.join(base, "pi-a"));
-  const b = repoAt(path.join(base, "pi-b"));
-  const shown: string[] = [];
-  const context = {
-    cwd: shellCwd,
-    mode: "tui",
-    hasUI: true,
-    isProjectTrusted: () => true,
-    sessionManager: { getSessionId: () => "pi-session" },
-    ui: {
-      select: async (title: string) => {
-        shown.push(title);
-        return "Approve once";
-      },
-    },
-  } as never;
-  const call = `workit release --cwd ${a} notes approve 1.0.0`;
-  const event = { toolName: "bash", toolCallId: "call-1", input: { command: call } };
-  expect(await enforceToolPolicy(event as never, context)).toBeUndefined();
-  const ticket = ticketOn(event.input.command, call)!;
-  const consume = (dir: string) => {
-    const ask = releaseNotesAsk(
-      ["1.0.0"],
-      { path: draftIn(dir), notes: readFileSync(draftIn(dir), "utf8") },
-      releaseNotesCheckout(dir)!,
-    )!;
-    return consumeInlineAsk({
-      ticket,
-      ...ask,
-      verb: "release notes approve",
-      session: "pi-session",
-    });
-  };
-  expect(consume(b).ok).toBe(false);
-  expect(consume(a).ok).toBe(true);
-  const tilde = {
-    toolName: "bash",
-    toolCallId: "call-2",
-    input: { command: "workit release --cwd ~/pi-a notes approve 1.0.0" },
-  };
-  const blocked = (await enforceToolPolicy(tilde as never, context)) as { reason?: string };
-  expect(blocked.reason).toContain("`workit release notes approve --cwd <dir> 1.0.0`");
-  expect(shown).toHaveLength(1);
 });
 
 test("Given a --cwd the shell decides (tilde, a variable, --cwd= form, an env prefix), When the call is read, Then it is never plain and its fix names <dir>, never a quoted literal", () => {

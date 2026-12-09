@@ -1,5 +1,5 @@
 // Read-only `sessions_list` and `sessions_show` MCP tools (#1057 step 10):
-// tier-2 hosts (Codex, Cursor) reach the per-user session index without a
+// tier-2 hosts (Codex) reach the per-user session index without a
 // shell. They sync index.db from the hosts' own stores (read-only) and return
 // the rows `workit sessions list|show --json` return; they never resume,
 // continue or ask, which start a host and stay CLI verbs.
@@ -11,7 +11,11 @@ import {
   sessionTitle,
   type SessionFilter,
 } from "@workit-dev/core/src/store/index-db/query";
-import { HOSTS, openIndexDb, type HostName } from "@workit-dev/core/src/store/index-db/schema";
+import {
+  isSessionHost,
+  openIndexDb,
+  SESSION_HOSTS,
+} from "@workit-dev/core/src/store/index-db/schema";
 import {
   listSessions,
   syncIndex,
@@ -31,7 +35,7 @@ export const SESSION_TOOLS = [
           minimum: 0,
           description: "How many sessions; 0 lists all (default 20).",
         },
-        host: { type: "string", enum: [...HOSTS] },
+        host: { type: "string", enum: [...SESSION_HOSTS] },
         repo: {
           type: "string",
           description: "Keep sessions whose cwd is this directory or under it.",
@@ -90,8 +94,9 @@ const listArgs = (
     return { bad: "limit takes a whole number (0 lists all)" };
   const filter: SessionFilter = {};
   if (host !== undefined) {
-    if (!HOSTS.includes(host as HostName)) return { bad: `host takes one of ${HOSTS.join(", ")}` };
-    filter.host = host as HostName;
+    if (typeof host !== "string" || !isSessionHost(host))
+      return { bad: `host takes one of ${SESSION_HOSTS.join(", ")}` };
+    filter.host = host;
   }
   if (repo !== undefined) {
     if (typeof repo !== "string" || !repo) return { bad: "repo takes a directory" };

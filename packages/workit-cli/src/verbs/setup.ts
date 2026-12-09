@@ -15,9 +15,8 @@ import { colorDiff, createStyle } from "../style";
 import { offerFirstSeal } from "../upgrade/seal-offer";
 import { type GrantDeps } from "./grant";
 
-const ALL_HOSTS = ["claude-code", "codex", "cursor", "opencode", "pi"];
-const USAGE =
-  "workit setup [--hosts=claude-code,codex,cursor,opencode,pi] [--no-shell] [--dry-run | --yes]";
+const ALL_HOSTS = ["claude-code", "codex", "opencode"];
+const USAGE = "workit setup [--hosts=claude-code,codex,opencode] [--no-shell] [--dry-run | --yes]";
 
 const parse = (
   argv: readonly string[],

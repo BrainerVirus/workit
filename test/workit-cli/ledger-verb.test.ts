@@ -482,16 +482,10 @@ test("Given the verifier session each skill documents per host, When it records 
       ["--as", "verifier"],
       null,
     ],
-    // OpenCode and Pi leads: --as derives from the shell's own host session.
+    // OpenCode leads: --as derives from the shell's own host session.
     [
       "opencode --as",
       { OPENCODE_SESSION_ID: "ses_lead", WORKIT_SESSION_ID: undefined },
-      ["--as", "verifier"],
-      null,
-    ],
-    [
-      "pi --as",
-      { PI_SESSION_ID: "pi-lead", WORKIT_SESSION_ID: undefined },
       ["--as", "verifier"],
       null,
     ],
@@ -534,12 +528,11 @@ test("Given any token a SubagentStart hook mints, When the verifier passes it as
   expect(result.json().data.self).toBe(false);
 });
 
-test("Given --as from an OpenCode or Pi shell whose WORKIT_SESSION_ID is hand-minted, Then it is refused: --as is checked by the session it derives from", async () => {
+test("Given --as from an OpenCode shell whose WORKIT_SESSION_ID is hand-minted, Then it is refused: --as is checked by the session it derives from", async () => {
   const root = featureRepo();
   authoredBy(root, "implementer-1");
   for (const env of [
     { OPENCODE_SESSION_ID: "ses_lead", WORKIT_HOST: "opencode", WORKIT_SESSION_ID: "ses_lead-v1" },
-    { PI_SESSION_ID: "pi-lead", WORKIT_HOST: "pi", WORKIT_SESSION_ID: "pi-lead-v1" },
   ]) {
     const refused = await verdict(root, env, "--as", "verifier");
     expect(refused.code, env.WORKIT_HOST).toBe(3);
@@ -622,24 +615,6 @@ test("Given an OpenCode child that authored as <lead>:<child>, When it judges un
   });
   expect(bare.code).toBe(3);
   expect(bare.json().error).toContain("author_verdict");
-});
-
-test("Given a Pi worker shell, When it records a verdict under its host-derived <lead>:<worker session>, Then it is accepted, and --self still records a self verdict from a forged id", async () => {
-  const root = featureRepo();
-  authoredBy(root, "pi-lead");
-  const worker = await verdict(root, {
-    WORKIT_HOST: "pi",
-    PI_SESSION_ID: "pi-worker-w1",
-    WORKIT_SESSION_ID: "pi-lead:pi-worker-w1",
-  });
-  expect(worker.code).toBe(0);
-  const self = await verdict(
-    root,
-    { WORKIT_HOST: "pi", PI_SESSION_ID: "pi-lead", WORKIT_SESSION_ID: "pi-lead-v1" },
-    "--self",
-  );
-  expect(self.code).toBe(0);
-  expect(self.json().data).toMatchObject({ self: true, selfReason: "flag" });
 });
 
 test("Given a session's own failure on the same code, When it records verified without --supersedes, Then the CLI says the verdict is shadowed and how to replace it", async () => {

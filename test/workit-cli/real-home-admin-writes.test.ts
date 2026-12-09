@@ -62,7 +62,7 @@ const values = (platform: string): SetupPreviewInput => ({
 /** A PATH dir whose host CLIs only need to exist: they run through the recording stub. */
 const stubBin = (): string => {
   const bin = temp("wk-admin-bin-");
-  for (const name of ["claude", "codex", "pi", "npm", "node", "opencode"])
+  for (const name of ["claude", "codex", "npm", "node", "opencode"])
     writeFileSync(path.join(bin, name), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   return bin;
 };
@@ -86,7 +86,7 @@ const setup = (platform: string, home: string): { result: SetupResult; ran: stri
   return { result, ran };
 };
 
-const HOSTS = ["opencode", "cursor", "claude-code", "codex", "pi"];
+const HOSTS = ["opencode", "claude-code", "codex"];
 
 test.each(HOSTS)(
   "Given a test run and %s set up into the fake account home, When setup applies, Then each host write is refused naming its file and nothing lands in the home",

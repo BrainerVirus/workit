@@ -74,10 +74,7 @@ test("Given an implementer in a Workit worktree and one in a Claude Code host-is
   expect(agent).toContain("never `workit git …`");
 
   // Every committed workit-implement copy carries the same host note.
-  for (const skill of [
-    "packages/workit-core/skills/workit-implement/SKILL.md",
-    "packages/workit-cursor/skills/workit-implement/SKILL.md",
-  ]) {
+  for (const skill of ["packages/workit-core/skills/workit-implement/SKILL.md"]) {
     const text = read(skill);
     expect(text, skill).toContain(
       "a Workit worktree (`workit fanout worktree create`) takes `workit git --cwd <worktree> …`",

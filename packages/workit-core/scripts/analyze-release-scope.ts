@@ -13,9 +13,7 @@ export const RELEASE_PACKAGES = [
   "workit-mcp",
   "workit-cli",
   "workit-opencode",
-  "workit-cursor",
   "workit-codex",
-  "workit-pi",
   "workit-claude-code",
 ] as const;
 
@@ -31,7 +29,7 @@ type ReleasePackage = (typeof RELEASE_PACKAGES)[number];
  * test/workit-core/bundled-sources.test.ts.
  */
 const CORE = "packages/workit-core/"; // sources, skills, templates and package.json
-// Cursor and Codex inline the MCP transport and its declared dependencies.
+// Codex inlines the MCP transport and its declared dependencies.
 const MCP = ["packages/workit-mcp/src/", "packages/workit-mcp/package.json"];
 // The bundled CLI inlines its sources, package.json (`workit --version`) and
 // its third-party dependencies.
@@ -41,9 +39,7 @@ export const BUNDLED_SOURCES: Partial<Record<ReleasePackage, readonly string[]>>
   "workit-cli": [CORE],
   // The plugin inlines the canonical Claude Code agent bodies (src/v2/agents.ts).
   "workit-opencode": [CORE, "packages/workit-claude-code/agents/"],
-  "workit-cursor": [CORE, ...MCP],
   "workit-codex": [CORE, ...MCP],
-  "workit-pi": [CORE],
   "workit-claude-code": [CORE, ...CLI],
 };
 

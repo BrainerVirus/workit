@@ -8,7 +8,7 @@
 //   <state>/approvals/asked/<key>.json     a host ask on one tool call (Claude Code)
 //   <state>/approvals/grants/<id>.json     the recorded yes, 15 minutes
 //   <state>/approvals/consumed/<id>.json   created once, exclusively
-//   <state>/approvals/rejected/<id>.json   a no (or Edit) where the host reports one (Pi)
+//   <state>/approvals/rejected/<id>.json   a no (or Edit) where the host reports one
 //   <state>/approvals/inline/<ticket>.json an ask on the action itself (#864): the
 //                                          host showed the full text on one call
 //
@@ -380,7 +380,7 @@ export const recordApprovalGrant = (
 };
 
 /**
- * A no where the host reports one (Pi's dialog), or Edit: the request is
+ * A no where the host reports one, or Edit: the request is
  * closed, and the verb writes a new one on its next run.
  */
 export const recordApprovalRejected = (
@@ -392,11 +392,11 @@ export const recordApprovalRejected = (
 };
 
 /** The hosts whose own code records an ask row and then the grant on the same call. */
-const ASKING_HOSTS = new Set(["claude_code", "pi"]);
+const ASKING_HOSTS = new Set(["claude_code"]);
 
 /**
  * A grant only from a path that records one: `workit approve` at the user's
- * terminal, or a Claude Code or Pi grant with the same host's ask row behind
+ * terminal, or a Claude Code grant with the same host's ask row behind
  * it. The ask row catches a hand-edited grant, not a forger who writes both
  * files (D18).
  */

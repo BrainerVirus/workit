@@ -24,9 +24,9 @@ const workspaces = (document: Record<string, unknown>) =>
 const glob = (dir: string) => `${dir.replaceAll("\\", "/")}/**`;
 
 test("Given no feedback setting, Then every host's contract carries the feedback line once", () => {
-  for (const host of ["claude-code", "codex", "cursor"])
+  for (const host of ["claude-code", "codex"])
     expect(invariantBootstrap({ cwd: repo, host }).split(FEEDBACK_LINE)).toHaveLength(2);
-  // OpenCode and Pi render it without a session.
+  // OpenCode renders it without a session.
   expect(invariantBootstrap()).toContain(FEEDBACK_LINE);
 });
 
@@ -37,7 +37,7 @@ test('Given `feedback: "off"` on an enclosing workspace, Then the contract line 
       { name: "app", glob: glob(repo) },
     ],
   });
-  for (const host of ["claude-code", "codex", "cursor"]) {
+  for (const host of ["claude-code", "codex"]) {
     const contract = invariantBootstrap({ cwd: repo, host });
     expect(contract).not.toContain("workit feedback");
     expect(contract).toContain("Mid-task: never silently drop");

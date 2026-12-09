@@ -95,8 +95,6 @@ test("Given --host, When ask --print runs, Then the named host's headless form a
   const expected: Record<string, string[]> = {
     codex: ["codex", "exec"],
     opencode: ["opencode", "run"],
-    cursor: ["agent", "-p"],
-    pi: ["pi", "-p"],
   };
   for (const [host, head] of Object.entries(expected)) {
     const { code, stdout } = await cli(root, env, [

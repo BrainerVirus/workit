@@ -28,7 +28,7 @@ import { redactSecrets } from "@workit-dev/core/src/core/logger";
 import { readExternalContext } from "@workit-dev/core/src/core/context-read";
 import { isSessionTool, runSessionTool, SESSION_TOOLS } from "./sessions";
 
-export type McpHost = Extract<Host, "cursor" | "codex_cli" | "codex_desktop">;
+export type McpHost = Extract<Host, "codex_cli" | "codex_desktop">;
 export type NativeContextProvider = { current(): Promise<OperationContext> };
 
 export class McpCapabilityUnavailableError extends Error {
@@ -43,7 +43,7 @@ export class McpCapabilityUnavailableError extends Error {
 
 class McpResourceInputError extends Error {}
 
-const MCP_HOSTS = new Set<McpHost>(["cursor", "codex_cli", "codex_desktop"]);
+const MCP_HOSTS = new Set<McpHost>(["codex_cli", "codex_desktop"]);
 const CONTEXT_KINDS = [
   "git",
   "pr",
@@ -108,7 +108,7 @@ const reportError = (tool: string, error: unknown, workspaceRoot?: string): void
 
 export function assertMcpHost(host: unknown): asserts host is McpHost {
   if (typeof host !== "string" || !MCP_HOSTS.has(host as McpHost)) {
-    throw new Error("MCP host must be cursor, codex_cli, or codex_desktop");
+    throw new Error("MCP host must be codex_cli or codex_desktop");
   }
 }
 
