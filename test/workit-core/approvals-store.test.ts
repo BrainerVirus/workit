@@ -165,7 +165,7 @@ const editGrant = (id: string, fields: Record<string, unknown>) => {
   writeFileSync(grantFile(id), JSON.stringify({ ...grant, ...fields }));
 };
 
-test.each(["opencode", "codex", "cursor", "pi", "made_up"])(
+test.each(["codex", "cursor", "pi", "made_up"])(
   "Given a host grant whose host is %s, When the consumer runs, Then it is refused",
   (host) => {
     const request = createApprovalRequest(draft("aaa"), { session: "s1", now: T0 });
@@ -181,6 +181,34 @@ test.each(["opencode", "codex", "cursor", "pi", "made_up"])(
     expect(consumeApproval(draft("aaa"), use, at(1000)).ok).toBe(false);
   },
 );
+
+test("Given an opencode grant with its own ask row, When the consumer runs, Then it is used once (OpenCode's permission prompt asks, #1130)", () => {
+  const request = createApprovalRequest(draft("aaa"), { session: "s1", now: T0 });
+  recordApprovalAsked(
+    { toolUseId: "call_1", session: "ses_lead", host: "opencode", ids: [request.id] },
+    T0,
+  );
+  recordApprovalGrant(
+    { id: request.id, host: "opencode", session: "ses_lead", toolUseId: "call_1", via: "host" },
+    { now: T0 },
+  );
+  expect(consumeApproval(draft("aaa"), use, at(1000)).ok).toBe(true);
+  expect(consumeApproval(draft("aaa"), use, at(2000)).ok).toBe(false);
+});
+
+test("Given an opencode grant whose ask row names another host, When the consumer runs, Then it is refused", () => {
+  const request = createApprovalRequest(draft("aaa"), { session: "s1", now: T0 });
+  recordApprovalAsked(
+    { toolUseId: "call_1", session: "ses_lead", host: "claude_code", ids: [request.id] },
+    T0,
+  );
+  recordApprovalGrant(
+    { id: request.id, host: "claude_code", session: "ses_lead", toolUseId: "call_1", via: "host" },
+    { now: T0 },
+  );
+  editGrant(request.id, { host: "opencode" });
+  expect(consumeApproval(draft("aaa"), use, at(1000)).ok).toBe(false);
+});
 
 test("Given a claude_code grant whose ask row names another host, When the consumer runs, Then it is refused", () => {
   const cc = createApprovalRequest(draft("aaa"), { session: "s1", now: T0 });
