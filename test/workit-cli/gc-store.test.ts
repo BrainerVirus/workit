@@ -4,14 +4,15 @@
 // than 30 days.
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import { putStoreBlob, readBlob } from "@/packages/workit-core/src/core/blob-store";
 import { readLedger, storeRoot } from "@/packages/workit-core/src/ledger";
-import { storeDbFile } from "@/packages/workit-core/src/store/clone-db/schema";
+import { openStoreDb, storeDbFile } from "@/packages/workit-core/src/store/clone-db/schema";
+import { readTaskRow, saveTask } from "@/packages/workit-core/src/store/clone-db/tasks";
 
 setDefaultTimeout(30_000);
 
@@ -130,4 +131,52 @@ test("G `workit gc --store` with an argument another form takes, T it exits 2 na
   const refused = await run(root, ["gc", "--store", "--prune-recovery"]);
   expect(refused.code).toBe(2);
   expect(refused.envelope.error).toMatch(/^unknown argument --prune-recovery\b/u);
+});
+
+test("G an old unreferenced 2 MB blob and task rows with and without a task dir, W `workit gc --store` then `--apply`, T the apply vacuums store.db, reports the bytes reclaimed and drops only the orphan task", async () => {
+  const root = repo();
+  const store = storeRoot(root);
+  if (!store.ok) throw new Error(store.error);
+  const dir = store.value.root;
+  const big = randomBytes(2 * 1024 * 1024);
+  expect(
+    putStoreBlob(dir, `sha256:${createHash("sha256").update(big).digest("hex")}`, big, 0),
+  ).toBe(true);
+  mkdirSync(path.join(dir, "tasks", "live-task"), { recursive: true });
+  const db = openStoreDb(dir);
+  try {
+    for (const id of ["live-task", "gone-task"])
+      expect(
+        saveTask(db, id, null, [], {
+          seq: 1,
+          lastId: "e1",
+          logStart: 0,
+          snapshotSeq: 0,
+          state: { record: null, key: null, legacy: null },
+        }),
+      ).toBe(true);
+  } finally {
+    db.close();
+  }
+
+  const dry = await run(root, ["gc", "--store"]);
+  expect(dry.code).toBe(0);
+  expect(dry.envelope.data).toMatchObject({ tasks: { removed: 1, kept: 1 }, reclaimedBytes: 0 });
+
+  const before = statSync(storeDbFile(dir)).size;
+  const applied = await run(root, ["gc", "--store", "--apply"]);
+  expect(applied.code).toBe(0);
+  expect(applied.envelope.data).toMatchObject({
+    blobs: { removed: 1 },
+    tasks: { removed: 1, kept: 1 },
+  });
+  expect(applied.envelope.data.reclaimedBytes).toBeGreaterThan(1024 * 1024);
+  expect(statSync(storeDbFile(dir)).size).toBeLessThan(before - 1024 * 1024);
+  const after = openStoreDb(dir);
+  try {
+    expect(readTaskRow(after, "gone-task")).toBeNull();
+    expect(readTaskRow(after, "live-task")?.seq).toBe(1);
+  } finally {
+    after.close();
+  }
 });

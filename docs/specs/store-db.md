@@ -146,6 +146,9 @@ Code: `store/clone-db/ledger.ts`, called from `workit ledger check` and
 
 `workit gc --store` lists, and `--apply` drops, each blob that no ledger row
 names (any `sha256:<hex>` string in a row: a check's `logDigest`, a verdict's
-`captures` and `checkEvidence`) and that was last stored over 30 days ago. A
+`captures` and `checkEvidence`) and that was last stored over 30 days ago,
+and the `task` and `task_event` rows of each task whose `tasks/<id>/` dir is
+gone. `--apply` then runs `VACUUM` and a `wal_checkpoint(TRUNCATE)` and
+reports `reclaimedBytes`: how much smaller `store.db` and its WAL are. A
 ledger it cannot read drops nothing. The `blobs/` dir stays until a later
 slice.

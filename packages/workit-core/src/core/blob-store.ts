@@ -6,6 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { getBlob, pruneBlobs, putBlob, type BlobPruneReport } from "../store/clone-db/blobs";
 import { openStoreDb, storeDbFile } from "../store/clone-db/schema";
+import { pruneTasks, type TaskPruneReport } from "../store/clone-db/tasks";
 
 const DIGEST = /^sha256:([0-9a-f]{64})$/u;
 
@@ -95,20 +96,56 @@ export const referencedDigests = (rows: readonly unknown[]): Set<string> => {
   return found;
 };
 
+export type StoreDbGcReport = {
+  blobs: BlobPruneReport;
+  tasks: TaskPruneReport;
+  /** How much smaller store.db (with its WAL) is after VACUUM; 0 on a dry run. */
+  reclaimedBytes: number;
+};
+
+const fileSize = (file: string): number => {
+  try {
+    return fs.statSync(file).size;
+  } catch {
+    return 0;
+  }
+};
+
+const storeDbBytes = (storeRoot: string): number =>
+  fileSize(storeDbFile(storeRoot)) + fileSize(`${storeDbFile(storeRoot)}-wal`);
+
 /**
  * `workit gc --store`: drops store.db blobs no row names that are older than
- * 30 days (BLOB_UNREFERENCED_MS). Null when there is no store.db yet.
+ * 30 days (BLOB_UNREFERENCED_MS) and the rows of tasks whose `tasks/<id>/`
+ * dir is gone, then VACUUMs. Null when there is no store.db yet.
  */
-export const pruneStoreBlobs = (
+export const gcStoreDb = (
   storeRoot: string,
   referenced: ReadonlySet<string>,
   options: { now?: number; dryRun?: boolean } = {},
-): BlobPruneReport | null => {
+): StoreDbGcReport | null => {
   if (!fs.existsSync(storeDbFile(storeRoot))) return null;
+  const before = storeDbBytes(storeRoot);
   const store = openStoreDb(storeRoot);
+  let report: Omit<StoreDbGcReport, "reclaimedBytes">;
   try {
-    return pruneBlobs(store, { referenced, ...options });
+    report = {
+      blobs: pruneBlobs(store, { referenced, ...options }),
+      tasks: pruneTasks(
+        store,
+        (taskId) => fs.existsSync(path.join(storeRoot, "tasks", taskId)),
+        options.dryRun,
+      ),
+    };
+    if (!options.dryRun) {
+      store.db.exec("VACUUM");
+      store.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    }
   } finally {
     store.close();
   }
+  return {
+    ...report,
+    reclaimedBytes: options.dryRun ? 0 : Math.max(0, before - storeDbBytes(storeRoot)),
+  };
 };
