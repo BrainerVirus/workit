@@ -85,6 +85,7 @@ import {
   type PrStatusDoc,
 } from "./report";
 import type { ResolvedForge } from "./resolve";
+import { postVerdictStatus, type VerdictStatusOutcome } from "./verdict-status";
 import {
   failure,
   success,
@@ -523,6 +524,12 @@ export type MergeOutcome = {
   recorded: { id: string } | { error: string };
   /** The `pr.merge.verified` row confirming `recorded`, or why it was not written. */
   confirmed: { id: string } | { error: string };
+  /**
+   * The `workit/verdict` commit status posted on `head` once the forge
+   * reported the PR merged (#1133); `posted: false` carries why not. Best
+   * effort: the merge stands either way.
+   */
+  verdictStatus: VerdictStatusOutcome;
   /**
    * Release tracks: when the PR landed on a track's production branch, the
    * branches it must flow back into (mergeBackBranches); empty otherwise.
@@ -1480,6 +1487,18 @@ export async function mergePullRequest(
       : confirmation.ok
         ? { id: String(confirmation.value.id) }
         : { error: confirmation.error };
+  const verdictStatus = postVerdictStatus(resolved.forge, {
+    verdict:
+      verdict.review === "verified"
+        ? check.accepted.verdict
+        : verdict.review === "self-reviewed"
+          ? check.selfVerdict
+          : null,
+    lane: verdict.lane,
+    head,
+    unverified: unverified !== null,
+    unreportedOk: unreported !== null,
+  });
 
   let deletedBranch: MergeOutcome["deletedBranch"] = false;
   const skipReason =
@@ -1530,6 +1549,7 @@ export async function mergePullRequest(
       deletedBranch,
       recorded,
       confirmed,
+      verdictStatus,
       mergeBack: mergeBack.branches,
       mergeBackTrack: mergeBack.track,
     },
