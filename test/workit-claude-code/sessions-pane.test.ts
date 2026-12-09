@@ -2,7 +2,7 @@
 // draws from `workit sessions list --json`, how the plugin ships it, and,
 // where a `claude` binary is on PATH, the engine's own validate and test kit.
 import { expect, test } from "bun:test";
-import { spawnSync } from "node:child_process";
+import { type SpawnSyncOptionsWithStringEncoding, spawnSync } from "node:child_process";
 import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -55,12 +55,17 @@ test("the plugin names the mod module beside its command hooks and ships its fil
   );
 });
 
-const hasClaude = spawnSync("claude", ["--version"], { encoding: "utf8" }).status === 0;
+const SPAWN: SpawnSyncOptionsWithStringEncoding = {
+  encoding: "utf8",
+  timeout: 50_000,
+  stdio: ["ignore", "pipe", "pipe"],
+};
+const hasClaude = spawnSync("claude", ["--version"], SPAWN).status === 0;
 
 test.skipIf(!hasClaude)(
   "given the installed Claude Code, the mod validates and its pane lists the CLI's sessions",
   () => {
-    const validate = spawnSync("claude", ["plugin", "validate", PLUGIN_DIR], { encoding: "utf8" });
+    const validate = spawnSync("claude", ["plugin", "validate", PLUGIN_DIR], SPAWN);
     expect(validate.stdout + validate.stderr).toContain("modules: hooks/register.tsx");
     expect(validate.stdout + validate.stderr).not.toMatch(/Found \d+ errors?/u);
 
@@ -69,10 +74,10 @@ test.skipIf(!hasClaude)(
       for (const part of [".claude-plugin", "hooks", "types"])
         cpSync(path.join(PLUGIN_DIR, part), path.join(dir, part), { recursive: true });
       cpSync(
-        path.join(import.meta.dir, "fixtures", "sessions-pane.mod.tsx"),
+        path.join(PLUGIN_DIR, "mod-tests", "sessions-pane.tsx"),
         path.join(dir, "hooks", "sessions-pane.test.tsx"),
       );
-      const run = spawnSync("claude", ["plugin", "test", dir], { encoding: "utf8" });
+      const run = spawnSync("claude", ["plugin", "test", dir], SPAWN);
       expect(run.status, run.stdout + run.stderr).toBe(0);
       expect(run.stdout).toContain("2 pass");
     } finally {
