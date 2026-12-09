@@ -17,7 +17,9 @@ import os from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import { CAPTURE_MAX_BYTES, pruneCaptures } from "@/packages/workit-core/src/checks";
+import { readBlob } from "@/packages/workit-core/src/core/blob-store";
 import { appendObserved, readLedger, storeRoot } from "@/packages/workit-core/src/ledger";
+import { openStoreDb } from "@/packages/workit-core/src/store/clone-db/schema";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -162,6 +164,36 @@ test("Given --capture shot.png --capture http.txt, When the live verdict is reco
     expect(readFileSync(path.join(store.value.root, item.ref))).toEqual(readFileSync(source));
   }
   expect(verdicts(root).at(-1)?.captures).toEqual(captures);
+});
+
+test("Given --capture in the CLI, When the live verdict is recorded, Then store.db holds the capture once and a read by digest returns its bytes without the file", async () => {
+  const root = featureRepo();
+  const shot = path.join(temp("wk-captures-"), "shot.png");
+  writeFileSync(shot, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x02, 0xfe]));
+  for (const _ of [1, 2]) {
+    const recorded = await run(root, [
+      "verified",
+      "--kind",
+      "live",
+      "--how",
+      "x",
+      "--capture",
+      shot,
+    ]);
+    expect(recorded.code).toBe(0);
+  }
+  const store = storeRoot(root);
+  if (!store.ok) throw new Error(store.error);
+  const [capture] = verdicts(root).at(-1)?.captures ?? [];
+  if (!capture) throw new Error("no capture on the row");
+  const db = openStoreDb(store.value.root);
+  try {
+    expect(db.db.all("SELECT size FROM blob")).toEqual([{ size: 7 }]);
+  } finally {
+    db.close();
+  }
+  rmSync(path.join(store.value.root, capture.ref));
+  expect(readBlob(store.value.root, capture.digest)).toEqual(readFileSync(shot));
 });
 
 test("Given a text capture holding a token, When it is stored, Then the stored copy is redacted", async () => {
