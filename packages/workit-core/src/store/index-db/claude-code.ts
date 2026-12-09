@@ -400,8 +400,15 @@ const applyDelta = (db: SqlDb, id: number, delta: Delta): void => {
     );
 };
 
-/** Brings every transcript's session up to date; `read` is the bytes parsed. */
-export const syncClaudeCode = (store: ThreadsStore, env: NodeJS.ProcessEnv): HostSync => {
+/**
+ * Brings every transcript's session up to date; `read` is the bytes parsed.
+ * A transcript not written since `sinceMs` (the retention cutoff) is skipped.
+ */
+export const syncClaudeCode = (
+  store: ThreadsStore,
+  env: NodeJS.ProcessEnv,
+  sinceMs?: number,
+): HostSync => {
   const root = claudeProjectsDir(env);
   if (!fs.existsSync(root)) return { host: "claude-code", found: false, read: 0 };
   let read = 0;
@@ -412,6 +419,7 @@ export const syncClaudeCode = (store: ThreadsStore, env: NodeJS.ProcessEnv): Hos
     } catch {
       continue;
     }
+    if (sinceMs !== undefined && stat.mtimeMs < sinceMs) continue;
     const key = hash48(transcript.file);
     const known = store.db.get(
       "SELECT inode, size, offset, head, last_message FROM sources WHERE path_hash = $key",
