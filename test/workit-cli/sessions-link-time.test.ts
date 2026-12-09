@@ -2,7 +2,7 @@
 // an issue in threads.db (inferred from its branch, or `--issue`), and
 // `workit sessions time <id>` drafts the time spent from the session's
 // activity, logging it through a fake `ytrack work-item add` only with --log
-// and --yes, once.
+// and the user's yes from the host's prompt (the YouTrack write gate), once.
 import { afterEach, expect, test } from "bun:test";
 import {
   chmodSync,
@@ -17,13 +17,22 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
+import { inlineAskFor } from "@/packages/workit-core/src/approvals/inline";
+import { INLINE_TICKET_ENV, recordInlineAsk } from "@/packages/workit-core/src/approvals/store";
 
 const FIXTURE = path.resolve(import.meta.dir, "../fixtures/index-db/claude-projects");
 const SESSION = "33333333-3333-4333-8333-333333333333";
 const PLAIN = "22222222-2222-4222-8222-222222222222";
 
 const dirs: string[] = [];
+// The approvals store and `youtrack.writes` read the process env, as the CLI does.
+const SAVED = ["WORKIT_STATE_DIR", "WORKIT_CONFIG", "WORKIT_YOUTRACK_CONFIG"].map(
+  (key) => [key, process.env[key]] as const,
+);
 afterEach(() => {
+  for (const [key, value] of SAVED)
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -75,6 +84,11 @@ const setup = () => {
   mkdirSync(bin);
   writeFileSync(path.join(bin, "ytrack"), STUB);
   chmodSync(path.join(bin, "ytrack"), 0o755);
+  process.env.WORKIT_STATE_DIR = path.join(root, "state");
+  // An empty config dir: youtrack.writes reads as ask, the default.
+  mkdirSync(path.join(root, "config"));
+  process.env.WORKIT_CONFIG = path.join(root, "config");
+  process.env.WORKIT_YOUTRACK_CONFIG = path.join(root, "no-youtrack.json");
   return {
     root,
     calls: path.join(bin, "calls.log"),
@@ -167,6 +181,7 @@ test("Given `sessions time <id>`, Then it prints a draft only, with gaps capped 
     events: 4,
     day: "2026-12-03",
     estimate: true,
+    log: `workit sessions time ${SESSION} --log --issue APP-123 --minutes 8 --date 2026-12-03`,
   } as Draft);
   expect(timed.logged).toBeNull();
   expect(timed.spawned).toBe(false);
@@ -179,20 +194,50 @@ test("Given `sessions time <id>`, Then it prints a draft only, with gaps capped 
   expect(human.stdout).toContain("APP-123");
 });
 
-test("Given `--log` without --yes, Then the draft prints, nothing is spawned and nothing is stored as logged", async () => {
+const LOG = ["--log", "--issue", "APP-123", "--minutes", "8", "--date", "2026-12-03"];
+
+/** The ticket the host's prompt hands the call after the person's yes, as the hook records it. */
+const hostYes = (root: string, words: string[]): string => {
+  const ask = inlineAskFor(words, root);
+  expect(ask?.text).toContain("8m on 2026-12-03 on APP-123");
+  return recordInlineAsk({
+    kind: ask!.kind,
+    argvHash: ask!.argvHash,
+    contentHash: ask!.contentHash,
+    host: "claude_code",
+    session: null,
+    agent: null,
+    toolUseId: "toolu_1",
+  }).ticket;
+};
+
+test("Given `--log` with no yes from the person, Then it is refused as a YouTrack write needing approval and nothing is spawned", async () => {
   const { root, env, calls } = setup();
-  const { code, stdout } = await cli(root, env, ["sessions", "time", "3333", "--log", "--json"]);
-  expect(code).toBe(0);
-  const timed = data(stdout) as Timed;
-  expect(timed.spawned).toBe(false);
-  expect(timed.logged).toBeNull();
-  expect(stdout).toContain("--yes");
+  const unasked = await cli(root, env, ["sessions", "time", "3333", ...LOG, "--json"]);
+  expect(unasked.code).toBe(3);
+  expect(unasked.stdout).toContain("approval_needed");
+  expect(unasked.stdout).toContain("workit approve");
+  // An agent cannot hand itself a yes: a made-up ticket is refused too.
+  const forged = await cli(root, { ...env, [INLINE_TICKET_ENV]: "x".repeat(32) }, [
+    "sessions",
+    "time",
+    "3333",
+    ...LOG,
+    "--json",
+  ]);
+  expect(forged.code).toBe(3);
+  expect(forged.stdout).toContain("approval_not_bound");
+  // --log without the draft's values logs nothing and names the call to run.
+  const bare = await cli(root, env, ["sessions", "time", "3333", "--log", "--json"]);
+  expect(bare.code).toBe(2);
+  expect(bare.stdout).toContain("--minutes 8 --date 2026-12-03");
   expect(existsSync(calls)).toBe(false);
 });
 
-test("Given an entry already logged, When it is logged again, Then the stored remote id prevents a duplicate", async () => {
+test("Given the host's yes on the call, When it is logged, Then ytrack runs once, and logging again finds the stored remote id and spawns nothing", async () => {
   const { root, env, calls } = setup();
-  const first = await cli(root, env, ["sessions", "time", "3333", "--log", "--yes", "--json"]);
+  const argv = ["sessions", "time", SESSION, ...LOG, "--json"];
+  const first = await cli(root, { ...env, [INLINE_TICKET_ENV]: hostYes(root, argv) }, argv);
   expect(first.stderr).toBe("");
   expect(first.code).toBe(0);
   expect(data(first.stdout) as Timed).toMatchObject({
@@ -203,7 +248,7 @@ test("Given an entry already logged, When it is logged again, Then the stored re
   expect(ran).toHaveLength(1);
   expect(ran[0]).toContain("work-item add APP-123 --duration 8 --date 2026-12-03");
 
-  const again = await cli(root, env, ["sessions", "time", "3333", "--log", "--yes", "--json"]);
+  const again = await cli(root, { ...env, [INLINE_TICKET_ENV]: hostYes(root, argv) }, argv);
   expect(again.code).toBe(0);
   expect(data(again.stdout) as Timed).toMatchObject({
     spawned: false,
@@ -215,9 +260,9 @@ test("Given an entry already logged, When it is logged again, Then the stored re
   expect(shown.stdout).toContain("4-21");
 });
 
-test("Given a session with no issue linked or inferable, When `time --log --yes` runs, Then it refuses naming `sessions link` and spawns nothing", async () => {
+test("Given a session with no issue linked or inferable, When `time --log` runs without one, Then it refuses naming `sessions link` and spawns nothing", async () => {
   const { root, env, calls } = setup();
-  const { code, stderr } = await cli(root, env, ["sessions", "time", PLAIN, "--log", "--yes"]);
+  const { code, stderr } = await cli(root, env, ["sessions", "time", PLAIN, "--log"]);
   expect(code).toBe(2);
   expect(stderr).toContain("sessions link");
   expect(existsSync(calls)).toBe(false);

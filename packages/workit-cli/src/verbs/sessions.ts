@@ -38,25 +38,19 @@ const dayMs = (value: string): number | null => {
 
 /** Flags as `--name <v>` or `--name=<v>`; any other word, and every word after `--`, is positional. */
 const parseArgs = (argv: string[], cwd: string): SessionsArgs | { bad: string } => {
-  const args: SessionsArgs = {
-    words: [],
-    limit: DEFAULT_LIMIT,
-    filter: {},
-    log: false,
-    yes: false,
-  };
+  const args: SessionsArgs = { words: [], limit: DEFAULT_LIMIT, filter: {}, log: false, raw: [] };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--json") continue;
-    if (arg === "--log" || arg === "--yes") {
-      args[arg === "--log" ? "log" : "yes"] = true;
+    if (arg === "--log") {
+      args.log = true;
       continue;
     }
     if (arg === "--") {
       args.words.push(...argv.slice(i + 1));
       break;
     }
-    const flag = ["--limit", "--host", "--repo", "--since", "--issue"].find(
+    const flag = ["--limit", "--host", "--repo", "--since", "--issue", "--minutes", "--date"].find(
       (name) => arg === name || arg.startsWith(`${name}=`),
     );
     if (flag === undefined) {
@@ -73,9 +67,9 @@ const parseArgs = (argv: string[], cwd: string): SessionsArgs | { bad: string } 
       if (!HOSTS.includes(value as HostName))
         return { bad: `--host takes one of ${HOSTS.join(", ")}, got ${value ?? "nothing"}` };
       args.filter.host = value as HostName;
-    } else if (flag === "--issue") {
-      if (!value) return { bad: "--issue takes an issue id" };
-      args.issue = value;
+    } else if (flag === "--issue" || flag === "--minutes" || flag === "--date") {
+      if (!value) return { bad: `${flag} takes a value` };
+      args[flag === "--issue" ? "issue" : flag === "--minutes" ? "minutes" : "date"] = value;
     } else if (flag === "--repo") {
       if (!value) return { bad: "--repo takes a directory" };
       args.filter.repo = path.resolve(cwd, value);
@@ -100,5 +94,5 @@ export async function run(argv: string[], io: Io): Promise<number> {
     );
   const args = parseArgs(rest, io.cwd);
   if ("bad" in args) return emit(io, fail("invalid_input", `${args.bad}: ${sub.usage}`));
-  return sub.run(args, io);
+  return sub.run({ ...args, raw: argv }, io);
 }

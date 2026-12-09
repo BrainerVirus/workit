@@ -169,10 +169,11 @@ allow-list.
 
 Primary key `(host, session)`.
 
-`time_entries`: time logged for a session through `workit sessions time --log
---yes` (`ytrack work-item add`). The first row for a session and issue wins
-(`ON CONFLICT DO NOTHING`), so a second `--log --yes` finds it and spawns
-nothing: no duplicate work item.
+`time_entries`: time logged for a session through `workit sessions time --log`
+(`ytrack work-item add`, after the user's yes through the same gate as every
+`workit youtrack` write). The first row for a session and issue wins
+(`ON CONFLICT DO NOTHING`), so a second `--log` finds it and spawns nothing:
+no duplicate work item.
 
 | Column | Type | Notes |
 | --- | --- | --- |

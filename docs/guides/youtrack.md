@@ -245,19 +245,33 @@ list`) to the YouTrack issue its branch names (`feature/APP-123-login` links
 `APP-123`); `--issue OPS-7` links another one instead. The link is kept in
 Workit's per-user `threads.db` ([spec](../specs/threads.md#v2)).
 
-`workit sessions time <id|prefix>` prints a draft: the issue (linked, or the
-one the branch names), the minutes, the day of the session's last event and
-whether it was already logged. The minutes are an estimate from the session's
-activity: the gaps between its events summed, each gap over 5 minutes counted
-as 5, rounded up. Only Claude Code sessions carry a time per event today;
-another host's session is refused rather than guessed.
+`workit sessions time <id|prefix>` prints a draft and changes nothing: the
+issue (linked, or the one the branch names), the minutes, the day of the
+session's last event, whether it was already logged, and the call that logs
+it. The minutes are an estimate from the session's activity: the gaps between
+its events summed, each gap over 5 minutes counted as 5, rounded up.
 
-Nothing goes to YouTrack until you confirm: `--log` alone still prints the
-draft and spawns nothing; `--log --yes` runs `ytrack work-item add <issue>
---duration <minutes> --date <day>` once and keeps the work item id it returns.
-Logging the same session again finds that id and posts nothing, so a retry
-never doubles the time. When ytrack fails after the write may have landed, the
-error says to check `ytrack work-item list <issue>` before retrying.
+Only Claude Code sessions can be estimated today: their transcripts carry a
+time per event. A Codex, OpenCode, Cursor or Pi session is refused as
+`unavailable` rather than guessed from its start and end.
+
+Logging is a YouTrack write like the others on this page and asks you first
+([Writes ask you first](#writes-ask-you-first)):
+
+```bash
+workit sessions time 3f2a --log --issue APP-123 --minutes 45 --date 2026-12-08
+```
+
+The issue, minutes and day are on the command line, so the prompt shows exactly
+what posts and you can change the minutes before saying yes. On Claude Code and
+Pi the host asks on that call; elsewhere the call is refused with the
+`workit approve` to run in your terminal, then the re-run posts. Under
+`"writes": "auto"` it needs `WORKIT_YT_WRITE=1` instead. A yes runs `ytrack
+work-item add <issue> --duration <minutes> --date <day>` once and keeps the
+work item id it returns. Logging the same session again finds that id and
+posts nothing, so a retry never doubles the time. When ytrack fails after the
+write may have landed, the error says to check `ytrack work-item list <issue>`
+before retrying.
 
 ## Which YouTrack a folder uses
 

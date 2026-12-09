@@ -122,3 +122,62 @@ export const youTrackAsk = (
     contentHash: sha256(canonicalJson({ args, files })),
   };
 };
+
+/** The values flags `workit sessions time <id> --log` takes: what the person approves. */
+const SESSION_LOG_FLAGS = new Set(["issue", "minutes", "date"]);
+
+/** `workit sessions time … --log` (#1057 step 10): a work item from a session's draft. */
+export const isSessionsLogCall = (words: readonly string[]): boolean => {
+  if (words[0] !== "sessions" || words[1] !== "time") return false;
+  const end = words.indexOf("--");
+  return (end < 0 ? words : words.slice(0, end)).includes("--log");
+};
+
+/**
+ * The ask for `workit sessions time <id> --log --issue <ISSUE> --minutes <n>
+ * --date YYYY-MM-DD` (`args`: the words past `sessions`). Every value posted
+ * is on the command line, so the hook shows it without opening a store; null
+ * when a value is missing or malformed, which the verb refuses before writing.
+ */
+export const sessionsTimeAsk = (args: readonly string[]): YouTrackAsk | null => {
+  const [verb, id, ...rest] = args;
+  if (verb !== "time" || !id || id.startsWith("-")) return null;
+  const values: Record<string, string> = {};
+  let log = false;
+  for (let index = 0; index < rest.length; index += 1) {
+    const arg = rest[index] ?? "";
+    if (arg === "--json") continue;
+    if (arg === "--log") {
+      log = true;
+      continue;
+    }
+    if (!arg.startsWith("--")) return null;
+    const eq = arg.indexOf("=");
+    const name = arg.slice(2, eq < 0 ? undefined : eq);
+    const value = eq >= 0 ? arg.slice(eq + 1) : rest[++index];
+    if (!SESSION_LOG_FLAGS.has(name) || !value || value.startsWith("--")) return null;
+    values[name] = value;
+  }
+  const { issue, minutes, date } = values;
+  if (
+    !log ||
+    !issue ||
+    !/^[A-Z][A-Z0-9_]*-\d+$/u.test(issue) ||
+    !minutes ||
+    !/^[1-9]\d*$/u.test(minutes) ||
+    !date ||
+    !/^\d{4}-\d{2}-\d{2}$/u.test(date)
+  )
+    return null;
+  const action = `workit sessions time ${id} --log`;
+  return {
+    kind: "youtrack-write",
+    action,
+    text: [
+      `Yes runs ${action} once:`,
+      `time: ${minutes}m on ${date} on ${issue}, estimated from agent session ${id}`,
+    ].join("\n"),
+    argvHash: sha256(canonicalJson(args)),
+    contentHash: sha256(canonicalJson({ args, files: [] })),
+  };
+};

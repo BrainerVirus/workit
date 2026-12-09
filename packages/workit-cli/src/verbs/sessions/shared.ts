@@ -19,11 +19,14 @@ export type SessionsArgs = {
   /** How many sessions to print; 0 prints all. */
   limit: number;
   filter: Omit<SessionFilter, "query">;
-  /** link's `--issue`. */
+  /** link's and time's `--issue`. */
   issue?: string;
-  /** time's `--log` and its confirmation `--yes`. */
+  /** time's `--log`, with the draft's `--minutes` and `--date` the person approves. */
   log: boolean;
-  yes: boolean;
+  minutes?: string;
+  date?: string;
+  /** The words past `sessions` as the router passed them: what the host's ask hashed. */
+  raw: readonly string[];
 };
 
 export type Indexed = { sessions: SessionSummary[]; sync: HostSync[]; warnings: string[] };

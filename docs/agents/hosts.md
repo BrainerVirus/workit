@@ -669,7 +669,9 @@ Heavy-check lease limits (#729, `core/resources.ts`), the same on every host:
 Host-approval channel limits ([host-approval.md](../workit-next/host-approval.md);
 #419, #649, #768, #774, #864). The registry, `workit approve`, the Claude
 Code and Pi recording and the consume API live in `approvals/store.ts`; the
-`workit youtrack` writes, `workit release notes approve <v>` and `workit pr
+`workit youtrack` writes, `workit sessions time … --log` (a work item, with
+its issue, minutes and day on the command line so the hook shows them without
+opening a store; #1057 step 10), `workit release notes approve <v>` and `workit pr
 merge --unreported-ok` (#1038) use it, asked on the call itself where the host can (`approvals/inline.ts`, decisions
 mwf752f2 and mwf752sv). One live request per
 hash: a refusal reuses it. Every host keeps the terminal fallback: the user
