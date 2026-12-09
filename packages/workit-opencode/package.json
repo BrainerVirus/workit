@@ -41,7 +41,7 @@
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
-    "@opencode/plugin": "2.3.2",
+    "@opencode/plugin": "2.5.0",
     "@workit-dev/core": "workspace:*"
   },
   "engines": {
