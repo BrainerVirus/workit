@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { currentJudgment } from "@workit-dev/core/src/core/policy/current-judgment";
 import { branchLane, REVIEW_LANES, type ReviewLane } from "@workit-dev/core/src/core/policy/lane";
@@ -18,13 +18,13 @@ import { defaultBase } from "@workit-dev/core/src/git/default-base";
 import { actorFromEnv, appendObserved, codeKey } from "@workit-dev/core/src/ledger";
 import { changedLines, git, resolveBase, TEST_FILE, toPosix } from "../test-audit/audit";
 import { emit, fail, ok, type Envelope, type Io } from "../output";
+import { standingFiles } from "../deslop/files";
 import { auditTests, type TestAuditReport } from "./test-audit";
 
 const USAGE =
   "workit deslop scan [--diff [<base>]] [--lane none|self|focused|full] [--json] | workit deslop scan <paths…> | --all [--limit <n>] [--json] | workit deslop result --removed <n> [--reshapes <n>] [--open <n>] [--lane <lane>] [--base <b>]";
 const MAX_BYTES = 2 * 1024 * 1024;
 const DEFAULT_LIMIT = 20;
-const SKIP_DIRS = new Set(["node_modules", "dist", "build", "coverage"]);
 const ADVISORY =
   "advisory: the classifier was tuned on added lines; expect false positives on old code";
 
@@ -250,59 +250,9 @@ const zeroCounts = (): Record<DeslopClass, number> =>
 const slop = (counts: Record<DeslopClass, number>): number =>
   DESLOP_CLASSES.filter((name) => name !== "allowed").reduce((sum, name) => sum + counts[name], 0);
 
-function gitFiles(cwd: string, args: string[]): string[] | null {
-  const listed = git(cwd, ["ls-files", "-z", ...args]);
-  if (!listed.ok) return null;
-  return listed.stdout
-    .split("\0")
-    .filter(Boolean)
-    .map((file) => path.resolve(cwd, file));
-}
-
-function walk(dir: string, out: string[]) {
-  let entries;
-  try {
-    entries = readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return;
-  }
-  for (const entry of entries) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      if (!entry.name.startsWith(".") && !SKIP_DIRS.has(entry.name)) walk(full, out);
-    } else out.push(full);
-  }
-}
-
-/** A directory lists its tracked and unignored files in a git work tree, else every file under it. */
-function standingFiles(cwd: string, flags: Flags): string[] | null {
-  if (flags.all) {
-    const top = git(cwd, ["rev-parse", "--show-toplevel"]);
-    return top.ok ? gitFiles(top.stdout.trim(), []) : null;
-  }
-  const files: string[] = [];
-  for (const input of flags.paths) {
-    const full = path.resolve(cwd, input);
-    let directory = false;
-    try {
-      directory = statSync(full).isDirectory();
-    } catch {
-      directory = false;
-    }
-    if (!directory) {
-      files.push(full);
-      continue;
-    }
-    const tracked = gitFiles(full, ["--cached", "--others", "--exclude-standard"]);
-    if (tracked) files.push(...tracked);
-    else walk(full, files);
-  }
-  return [...new Set(files)];
-}
-
 function scanStanding(io: Io, flags: Flags): { data: StandingData } | { failure: Envelope } {
   const started = performance.now();
-  const files = standingFiles(io.cwd, flags);
+  const files = standingFiles(io.cwd, flags.all ? "all" : flags.paths);
   if (!files)
     return {
       failure: fail(
