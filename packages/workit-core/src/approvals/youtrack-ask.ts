@@ -35,7 +35,7 @@ export type YouTrackAsk = {
   kind: "youtrack-write";
   /** The call as the person reads it: `workit youtrack note ABC-1`. */
   action: string;
-  /** The prompt: what posts, in full (long texts end with "N more lines"). */
+  /** The prompt: what posts, every line of it (#1156). */
   text: string;
   argvHash: string;
   contentHash: string;

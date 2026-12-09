@@ -700,7 +700,7 @@ library passes it, and real unforgeability needs another OS principal.
 
 - **Claude Code:** N, on the action itself for the YouTrack writes: `PreToolUse`
   on a plain `workit youtrack note|time|meeting|update|create` answers `ask`
-  with the full text (cut after 60 lines with "N more lines") and an
+  with the full text (every line, never cut, #1156) and an
   `updatedInput` that prefixes `WORKIT_APPROVAL_TICKET=<random>` to that one
   call (claude 2.1.323 keeps an asking hook's `updatedInput`); the store keeps
   only the ticket's sha256 with the call's argv and content hashes (words plus

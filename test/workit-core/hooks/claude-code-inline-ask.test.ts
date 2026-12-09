@@ -91,13 +91,13 @@ test("Given auto mode, When the agent runs workit youtrack time X-1 --minutes 30
   expect(inlineRows()).toHaveLength(1);
 });
 
-test("Given a comment longer than the prompt shows, When the hook asks, Then the text is cut with how many lines are left", () => {
+test("Given a long comment, When the hook asks, Then the prompt shows every line, never cut (#1156)", () => {
   const lines = Array.from({ length: 75 }, (_, index) => `line ${index + 1}`);
   writeFileSync(path.join(base, "long.md"), lines.join("\n"));
   const out = hook("PreToolUse", "workit youtrack update X-1 --file long.md --minutes 15");
-  expect(out.permissionDecisionReason).toContain("line 60");
-  expect(out.permissionDecisionReason).not.toContain("line 61");
-  expect(out.permissionDecisionReason).toContain("… 15 more lines");
+  expect(out.permissionDecisionReason).toContain("line 61");
+  expect(out.permissionDecisionReason).toContain("line 75");
+  expect(out.permissionDecisionReason).not.toContain("more lines");
   expect(out.permissionDecisionReason).toContain("time: 15m");
 });
 

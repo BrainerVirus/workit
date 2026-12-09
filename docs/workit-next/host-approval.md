@@ -58,8 +58,8 @@ command and no id.
 
 1. The hook reads a plain `workit youtrack …` call (one segment, `workit` first, no chain, pipe,
    redirect, substitution, variable or leading `cd`; `approvals/inline.ts`) and computes what the
-   verb would post from the same words and files (`approvals/youtrack-ask.ts`): the full text (cut
-   after 60 lines with "N more lines"), the argv hash and the content hash (the words plus the bytes
+   verb would post from the same words and files (`approvals/youtrack-ask.ts`): the full text (every
+   line, never cut, #1156), the argv hash and the content hash (the words plus the bytes
    of every file they name). A wrapped call is denied with the plain form.
 2. In a mode where a person answers (Claude Code `default`, `acceptEdits`, `plan`, `auto`; Pi TUI
    after Approve), it records an `inline` row `{ sha256(ticket), kind, argvHash, contentHash, host,

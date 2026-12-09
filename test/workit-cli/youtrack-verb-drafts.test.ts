@@ -153,7 +153,7 @@ it("Given a time-log text and an update with a comment, When they ask, Then each
   expect(update.stdout).toContain("\nDone\nShipped in 1.2\n--- end of comment on AB2-9 ---");
 });
 
-it("Given an approval prompt for a long comment, When it renders, Then it holds the full comment capped with 'N more lines', and the hashed subject is the full text", async () => {
+it("Given an approval prompt for a long comment, When it renders, Then it holds every line of the comment, never cut, and the hashed subject is the full text (#1156)", async () => {
   const lines = Array.from({ length: 75 }, (_, index) => `line ${index + 1}`);
   const text = `${lines.join("\n")}\n`;
   draft("long.md", text);
@@ -163,18 +163,20 @@ it("Given an approval prompt for a long comment, When it renders, Then it holds 
   expect(request?.subject.comment).toBe(text);
   expect(request?.hash).toBe(approvalHash(request!));
   const rendered = renderApprovalRequest(request!);
-  expect(rendered).toContain("    line 60\n");
-  expect(rendered).toContain("… 15 more lines");
-  expect(rendered).not.toContain("line 61\n");
-  // Changing only a line past the cap changes what the yes binds to.
+  expect(rendered).toContain("    line 61\n");
+  expect(rendered).toContain("    line 75\n");
+  expect(rendered).not.toContain("more lines");
+  // Changing only the last line changes what the yes binds to.
   const changed = {
     ...request!,
     subject: { ...request!.subject, comment: text.replace("line 75", "line 75!") },
   };
   expect(approvalHash(changed)).not.toBe(request?.hash);
-  // The host prompt on the call itself: the same cap in what shows, every byte in its hash.
+  // The host prompt on the call itself: every line in what shows, every byte in its hash.
   const ask = youTrackAsk(["update", "AB2-10", "--file", "long.md"], dir);
-  expect(ask?.text).toContain("    line 60\n    … 15 more lines");
+  expect(ask?.text).toContain("    line 60\n    line 61\n");
+  expect(ask?.text).toContain("    line 75");
+  expect(ask?.text).not.toContain("more lines");
   draft("long.md", text.replace("line 75", "line 75!"));
   expect(youTrackAsk(["update", "AB2-10", "--file", "long.md"], dir)?.contentHash).not.toBe(
     ask?.contentHash,
