@@ -30,7 +30,7 @@ const COMMIT_POLICY_FIELDS: Record<string, Doc> = {
 
 /** The `roles` of both `models` keys; config-schemas.ts puts it on the editor definition. */
 export const MODEL_ROLES_DESCRIPTION =
-  "Per role (decider, implementer, verifier, reviewer, explore, babysit, default for a general-purpose spawn): a model name, `{ model, effort }`, or one of those per host (claude_code, opencode, codex, codex_cli, codex_desktop, cursor, pi, default). The implementer takes one per tier (mundane, standard, hard).";
+  "Per role (decider, implementer, verifier, reviewer, explore, babysit, default for a general-purpose spawn): a model name, `{ model, effort }`, or one of those per host (claude_code, opencode, codex, codex_cli, codex_desktop, default). The implementer takes one per tier (mundane, standard, hard).";
 
 const WORKSPACE: Doc = {
   fields: {

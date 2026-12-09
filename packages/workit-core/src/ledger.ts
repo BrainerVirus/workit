@@ -1498,7 +1498,7 @@ export const unboundRecovery = (session: string | null, branch: string | null): 
 
 /** Where each host's verifier session comes from, for refusal hints. */
 const HOST_DERIVED_SESSIONS =
-  "Claude Code, Codex and Cursor: `--session <lead>:<agent id>` from the SubagentStart hook; OpenCode child sessions and Pi workers: WORKIT_SESSION_ID=<lead>:<child> already set in their shell";
+  "Claude Code and Codex: `--session <lead>:<agent id>` from the SubagentStart hook; OpenCode child sessions: WORKIT_SESSION_ID=<lead>:<child> already set in their shell";
 
 /** Whether `derived` is a host-derived `<lead>:<bare>` id for the bare host session `bare`. */
 const derivesFrom = (derived: string, bare: string): boolean =>

@@ -255,7 +255,7 @@
                   }
                 },
                 "additionalProperties": false,
-                "description": "Per role (decider, implementer, verifier, reviewer, explore, babysit, default for a general-purpose spawn): a model name, `{ model, effort }`, or one of those per host (claude_code, opencode, codex, codex_cli, codex_desktop, cursor, pi, default). The implementer takes one per tier (mundane, standard, hard)."
+                "description": "Per role (decider, implementer, verifier, reviewer, explore, babysit, default for a general-purpose spawn): a model name, `{ model, effort }`, or one of those per host (claude_code, opencode, codex, codex_cli, codex_desktop, default). The implementer takes one per tier (mundane, standard, hard)."
               },
               "lead": {
                 "$ref": "#/definitions/roleModel",
@@ -901,7 +901,7 @@
             }
           },
           "additionalProperties": false,
-          "description": "Per role (decider, implementer, verifier, reviewer, explore, babysit, default for a general-purpose spawn): a model name, `{ model, effort }`, or one of those per host (claude_code, opencode, codex, codex_cli, codex_desktop, cursor, pi, default). The implementer takes one per tier (mundane, standard, hard)."
+          "description": "Per role (decider, implementer, verifier, reviewer, explore, babysit, default for a general-purpose spawn): a model name, `{ model, effort }`, or one of those per host (claude_code, opencode, codex, codex_cli, codex_desktop, default). The implementer takes one per tier (mundane, standard, hard)."
         },
         "lead": {
           "$ref": "#/definitions/roleModel",

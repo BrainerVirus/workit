@@ -113,9 +113,9 @@ export const derivedSession = (session: string | null | undefined): session is s
   typeof session === "string" && /^[^:]+:./u.test(session);
 
 export const setSessionError = (session: string | null | undefined): string =>
-  `set_session: a set verdict needs a host-issued <lead>:<agent> session (from a real host, never --as, and on Claude Code or Cursor with its --token); ${session ?? "no session"} is not one`;
+  `set_session: a set verdict needs a host-issued <lead>:<agent> session (from a real host, never --as, and on Claude Code with its --token); ${session ?? "no session"} is not one`;
 export const SET_SESSION_UNBLOCK =
-  "spawn a verifier subagent: its SubagentStart context names the --session <lead>:<agent id> to record with (OpenCode and Pi children have it in their shell)";
+  "spawn a verifier subagent: its SubagentStart context names the --session <lead>:<agent id> to record with (OpenCode children have it in their shell)";
 
 /**
  * Share `verdict`, just recorded on its branch, as set `name`: append it to

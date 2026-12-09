@@ -2471,8 +2471,6 @@ const HOST_LABELS: Readonly<Record<string, string>> = {
   opencode: "OpenCode",
   codex_cli: "Codex CLI",
   codex_desktop: "Codex Desktop",
-  cursor: "Cursor",
-  pi: "Pi",
 };
 
 const ageText = (ms: number): string => {

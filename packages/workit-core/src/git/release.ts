@@ -1172,7 +1172,7 @@ export function releaseNotesDecision(
         publish: false,
         mode: "review",
         blocked: `release_notes_unapproved: releaseNotes is review (${where}) and the draft of ${label} (${draft.path}) ${approved ? "changed after the user approved it" : "is not approved"}`,
-        unblock: `${approveCmd}  # show the user the full draft first (workit release notes show ${label}); the host asks them on this call (Claude Code, Pi), elsewhere they run it in a terminal outside the agent host`,
+        unblock: `${approveCmd}  # show the user the full draft first (workit release notes show ${label}); the host asks them on this call (Claude Code), elsewhere they run it in a terminal outside the agent host`,
       };
     return {
       publish: true,

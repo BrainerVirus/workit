@@ -864,7 +864,7 @@ export const ytrackGate = (
       reason: `${bare.join(", ")} writes to YouTrack: the user decides this call (#780).`,
     };
   const why = `A raw ytrack write posts to YouTrack without the user's yes (#780).`;
-  // Claude Code and Pi ask on the workit call itself (#864); elsewhere the verb names the terminal step.
+  // Claude Code asks on the workit call itself (#864); elsewhere the verb names the terminal step.
   const run = calls.length
     ? ` Run ${calls.join(", then ")} instead, each as its own plain call: it asks the user first.`
     : "";
