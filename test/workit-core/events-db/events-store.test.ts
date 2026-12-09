@@ -38,7 +38,7 @@ import {
   idOf,
 } from "@/packages/workit-core/src/store/events/enums";
 import { recordRun, repoOf, type RunEvent } from "@/packages/workit-core/src/store/events/record";
-import { EVENTS_DB } from "@/packages/workit-core/src/store/events/store";
+import { EVENTS_DB, openEventsStore } from "@/packages/workit-core/src/store/events/store";
 
 setDefaultTimeout(30_000);
 
@@ -102,6 +102,41 @@ test("Given a fresh state dir, When a run is recorded, Then workit.db holds it a
   );
   // CLI state (docs/specs/events-db.md#cli-state): a session's failing verb and exit text.
   expect(text).toEqual(["meta.key", "meta.value", "last_failures.verb", "last_failures.text"]);
+});
+
+const metaOf = (state: string) =>
+  Object.fromEntries(
+    read(state, "SELECT key, value FROM meta WHERE key LIKE '%_version'").map((row) => [
+      row.key,
+      row.value,
+    ]),
+  );
+
+test("Given workit.db at v1 as 2.44 wrote it (no compat_version), When this build opens it, Then it migrates to v2 with compat_version 1, since v2 only added last_failures", () => {
+  const state = tempDir("wk-events-compat-");
+  openEventsStore({ env: { WORKIT_STATE_DIR: state } }).close();
+  expect(metaOf(state)).toEqual({ schema_version: "2", compat_version: "1" });
+  const db = new Database(path.join(state, EVENTS_DB));
+  db.exec("DROP TABLE last_failures");
+  db.exec("DELETE FROM meta WHERE key = 'compat_version'");
+  db.exec("UPDATE meta SET value = '1' WHERE key = 'schema_version'");
+  db.close();
+
+  openEventsStore({ env: { WORKIT_STATE_DIR: state } }).close();
+  expect(metaOf(state)).toEqual({ schema_version: "2", compat_version: "1" });
+});
+
+test("Given workit.db at a newer schema v3 whose compat_version is 1, When a run is recorded, Then it lands and schema_version stays 3", () => {
+  const state = tempDir("wk-events-newer-");
+  openEventsStore({ env: { WORKIT_STATE_DIR: state } }).close();
+  const db = new Database(path.join(state, EVENTS_DB));
+  db.exec("CREATE TABLE future (n INTEGER) STRICT");
+  db.exec("UPDATE meta SET value = '3' WHERE key = 'schema_version'");
+  db.close();
+
+  expect(recordRun(event(state), { WORKIT_STATE_DIR: state })).toBe(true);
+  expect(read(state, "SELECT count(*) AS n FROM runs")).toEqual([{ n: 1 }]);
+  expect(metaOf(state)).toEqual({ schema_version: "3", compat_version: "1" });
 });
 
 test("Given unknown tokens, When they map to ids, Then each is the list's other id and never text", () => {
