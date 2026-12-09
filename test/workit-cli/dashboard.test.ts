@@ -254,7 +254,8 @@ test("Given the settings form, When a POST lacks the custom header, Then 403; wi
   }
 
   const list = await cli(root, env, ["sessions", "list", "--json"]);
-  const sync = (JSON.parse(list.stdout) as { data: { sync: Array<{ host: string }> } }).data.sync;
+  const sync = (JSON.parse(list.stdout) as { data: { sync: Array<Record<string, unknown>> } }).data
+    .sync;
   expect(sync.find((host) => host.host === "claude-code")).toEqual({
     host: "claude-code",
     found: false,
