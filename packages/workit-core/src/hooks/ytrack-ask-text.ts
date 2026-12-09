@@ -8,7 +8,6 @@
 // the allowlist fails closed, so a spelling it does not know is never asked.
 import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
-import { shownText } from "../approvals/store";
 import { isRepoDirKind, repoDirPath } from "../core/repo-paths";
 import { WORKIT_DIR_KINDS, workitDir } from "../core/workit-paths.mjs";
 import { segmentsOf } from "./shell-words";
@@ -16,7 +15,7 @@ import { segmentsOf } from "./shell-words";
 /** `$(workit dir <kind>)` or `` `workit dir <kind>` ``, with nothing else in the substitution. */
 const WORKIT_DIR = /\$\(\s*workit\s+dir\s+([a-z]+)\s*\)|`\s*workit\s+dir\s+([a-z]+)\s*`/gu;
 
-/** Files larger than this are named, not shown. */
+/** A posted file larger than this is refused: the prompt shows every line of what it posts. */
 const SHOWN_BYTES = 64 * 1024;
 
 /** The directory `workit dir <kind>` prints for `cwd`, or null; never created here. */
@@ -134,7 +133,11 @@ const fileLines = (file: string, cwd: string): { lines: string[] } | { why: stri
     const stat = statSync(full);
     if (!stat.isFile()) return { why: `${file} is not a file` };
     if (stat.size > SHOWN_BYTES) return { why: `${file} is ${stat.size} bytes, too long to show` };
-    return { lines: [`${file} holds:`, ...shownText(readFileSync(full, "utf8"))] };
+    // Every line, never cut at shownText's 60: the yes covers all that posts.
+    const text = readFileSync(full, "utf8")
+      .replace(/\r?\n$/u, "")
+      .split(/\r?\n/u);
+    return { lines: [`${file} holds:`, ...text.map((line) => `    ${line}`)] };
   } catch {
     return { why: `${file} does not exist yet` };
   }

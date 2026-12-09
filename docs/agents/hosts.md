@@ -146,10 +146,10 @@ without the key keeps any host; doctor's `youtrack_writes` row warns.
   `--input` and `-F <key>=@<file>`) and each attachment by name and size
   (`--attach`, `issue attach`). Anything else is denied naming the plain call:
   an option outside the table (`--editor`, `-c`, a glued `-Ffile` or `-XPOST`,
-  a cluster), stdin, a file that is missing or over 64 KB. L: a new ytrack
-  option is refused until the table has it; an attachment is shown by name and
-  size only; text past 60 lines is cut with its count; the file is read when
-  OpenCode asks, so a change before the call runs is not caught.
+  a cluster), stdin, a file that is missing or over 64 KB (a posted file is
+  shown in full, every line). L: a new ytrack option is refused until the
+  table has it; an attachment is shown by name and size only; the file is read
+  when OpenCode asks, so a change before the call runs is not caught.
 - **Under `youtrack.autoHosts`, every host:** N, one core gate. An allowed write
   passes with no answer (Claude Code, Codex, OpenCode alike); a
   write with no host (or a wrapped or non-literal one) is denied on all three,

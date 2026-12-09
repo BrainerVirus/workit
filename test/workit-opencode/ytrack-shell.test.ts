@@ -163,6 +163,16 @@ test("G OpenCode, W a ytrack write the prompt cannot read in full, T it is refus
     expect(event.message, command).toContain("shown.md holds:");
     expect(event.message, command).toContain("shown text");
   }
+  // Every line of a long file, never cut: the yes covers all of it.
+  writeFileSync(
+    path.join(root, "long.md"),
+    `${Array.from({ length: 500 }, (_, at) => `line ${at + 1}`).join("\n")}\n`,
+  );
+  const long = permission(`${update} long.md`);
+  expect(long.effect).toBe("ask");
+  expect(long.message).toContain("    line 61\n");
+  expect(long.message).toContain("    line 500\n");
+  expect(long.message).not.toContain("more lines");
   // Attachments by name and size.
   for (const command of [
     "ytrack issue comment add APP-1 -F shown.md --attach shown.md",
