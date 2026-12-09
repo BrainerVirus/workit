@@ -8,7 +8,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { CLAUDE_CODE_DESCRIPTOR, handleHook } from "@/packages/workit-core/src/hooks/index";
 
-const tmp = realpathSync(mkdtempSync(path.join(tmpdir(), "workit-ledger-guard-")));
+// The native realpath expands a Windows 8.3 short name (RUNNER~1), as the guard does.
+const tmp = realpathSync.native(mkdtempSync(path.join(tmpdir(), "workit-ledger-guard-")));
+/** The filesystem root an empty variable resolves to: `/`, or `C:\\` on Windows. */
+const root = path.parse(tmp).root;
 const repo = path.join(tmp, "repo");
 spawnSync("git", ["init", "-q", "-b", "feature/x", repo], { timeout: 30_000 });
 const ledger = path.join(repo, ".git", "workit", "ledger");
@@ -59,9 +62,9 @@ test("Given an agent's scratch dir that holds no ledger, When the command remove
 
 test("Given a variable that is unset or empty, When rm -rf of it resolves to / or the repository, Then the refusal names the resolved path, the variable as written and the ledger it holds", () => {
   for (const [command, resolved, written] of [
-    ["rm -rf $UNSET/", "/", "$UNSET/"],
-    ['rm -rf "$UNSET"/', "/", "$UNSET/"],
-    ["S=; rm -rf $S/", "/", "$S/"],
+    ["rm -rf $UNSET/", root, "$UNSET/"],
+    ['rm -rf "$UNSET"/', root, "$UNSET/"],
+    ["S=; rm -rf $S/", root, "$S/"],
     ["rm -rf $UNSET", repo, "$UNSET"],
   ]) {
     const reason = refusal(repo, command);
