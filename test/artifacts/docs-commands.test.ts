@@ -46,6 +46,32 @@ const DOCS = (): string[] => [
   ),
 ];
 
+// The illustrated tours published as the GitHub Pages site.
+const HTML_DOCS = (): string[] =>
+  readdirSync(path.join(REPO_ROOT, "docs"))
+    .filter((name) => name.endsWith(".html"))
+    .map((name) => path.join("docs", name));
+
+const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" };
+
+/** The text of every <code> and <pre> element of an HTML page, one entry per line, tags dropped. */
+function htmlSnippets(page: string): { line: number; text: string }[] {
+  const out: { line: number; text: string }[] = [];
+  // Comments blanked to their newlines, so line numbers hold; a formatter may break `</code\n>`.
+  const html = page.replace(/<!--[\s\S]*?-->/gu, (comment) => comment.replace(/[^\n]/gu, " "));
+  for (const match of html.matchAll(/<(code|pre)\b[^>]*>([\s\S]*?)<\/\1\s*>/gu)) {
+    const start = html.slice(0, match.index).split("\n").length;
+    match[2].split("\n").forEach((raw, offset) => {
+      const text = raw
+        .replace(/<span class="c">[\s\S]*?<\/span>/gu, "")
+        .replace(/<[^>]+>/gu, "")
+        .replace(/&(amp|lt|gt|quot|#39);/gu, (_, name: string) => ENTITIES[name]);
+      if (text.trim()) out.push({ line: start + offset, text });
+    });
+  }
+  return out;
+}
+
 /** Code spans and fenced-block lines of a Markdown document, with their line numbers. */
 function codeSnippets(markdown: string): { line: number; text: string }[] {
   const out: { line: number; text: string }[] = [];
@@ -130,7 +156,8 @@ function problem(argv: string[]): string | null {
 }
 
 function findings(file: string, markdown: string): string[] {
-  return codeSnippets(markdown).flatMap(({ line, text }) =>
+  const snippets = file.endsWith(".html") ? htmlSnippets(markdown) : codeSnippets(markdown);
+  return snippets.flatMap(({ line, text }) =>
     invocations(text).flatMap((argv) => {
       const shown = `workit ${argv.join(" ")}`;
       if (isIntentional(file, shown)) return [];
@@ -161,8 +188,33 @@ test("the gate catches a seeded fake verb, subcommand and flag", () => {
   expect(found[2]).toContain("unknown option --no-such-flag");
 });
 
+test("the gate reads commands from an HTML page's code and pre elements", () => {
+  const seeded = [
+    "<p>Run <code>workit frobnicate</code> first.</p>",
+    '<pre class="cmd"><span class="c"># workit nothing-here</span>',
+    "workit check test",
+    "workit check lint --no-such-flag</pre\n>",
+    "<!-- <code>workit frobnicate</code> in a comment is not shown -->",
+  ].join("\n");
+  const found = findings("docs/seeded.html", seeded);
+  expect(found).toHaveLength(2);
+  expect(found[0]).toStartWith("docs/seeded.html:1:");
+  expect(found[1]).toStartWith("docs/seeded.html:4:");
+  expect(found[1]).toContain("unknown option --no-such-flag");
+});
+
+test("the tour shows real commands, enough of them to make the gate bite", () => {
+  const shown = HTML_DOCS().flatMap((rel) =>
+    htmlSnippets(readFileSync(path.join(REPO_ROOT, rel), "utf8")).flatMap(({ text }) =>
+      invocations(text),
+    ),
+  );
+  expect(HTML_DOCS()).toContain(path.join("docs", "how-it-works.html"));
+  expect(shown.length).toBeGreaterThanOrEqual(12);
+});
+
 test("every workit command the docs show exists, with flags its verb accepts", () => {
-  const all = DOCS().flatMap((rel) => {
+  const all = [...DOCS(), ...HTML_DOCS()].flatMap((rel) => {
     let text: string;
     try {
       text = readFileSync(path.join(REPO_ROOT, rel), "utf8");
