@@ -1,0 +1,154 @@
+import { expect, test } from "bun:test";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+
+// Docs link gate: every relative link in the user and contributor docs
+// (Markdown `[..](..)` and HTML href, src and srcset) names a file that exists,
+// and every `#anchor` into a Markdown file names a heading GitHub renders there
+// (or an explicit <a id>). The docs restructure moves files and splits
+// guides; this fails on the link a move breaks. docs/archive is history: its
+// links point at code that has since moved and stay as written.
+
+const REPO_ROOT = path.resolve(import.meta.dir, "..", "..");
+
+const markdownUnder = (dir: string): string[] =>
+  readdirSync(path.join(REPO_ROOT, dir), { withFileTypes: true }).flatMap((entry) => {
+    const rel = path.join(dir, entry.name);
+    if (entry.isDirectory()) return rel === path.join("docs", "archive") ? [] : markdownUnder(rel);
+    return entry.name.endsWith(".md") ? [rel] : [];
+  });
+
+const DOCS = (): string[] => [
+  "README.md",
+  "CONTRIBUTING.md",
+  ...markdownUnder("docs"),
+  ...readdirSync(path.join(REPO_ROOT, "packages"))
+    .map((name) => path.join("packages", name, "README.md"))
+    .filter((rel) => existsSync(path.join(REPO_ROOT, rel))),
+];
+
+const FENCE = /^\s*(```|~~~)/u;
+
+/** Lines outside fenced blocks (raw, and with code spans blanked) and their 1-based numbers. */
+function proseLines(markdown: string): { line: number; raw: string; text: string }[] {
+  const out: { line: number; raw: string; text: string }[] = [];
+  let fenced = false;
+  markdown.split("\n").forEach((raw, index) => {
+    if (FENCE.test(raw)) {
+      fenced = !fenced;
+      return;
+    }
+    if (!fenced) out.push({ line: index + 1, raw, text: raw.replace(/(`+)[^`]*?\1/gu, "") });
+  });
+  return out;
+}
+
+/** GitHub's heading anchor: lowercase, markup and punctuation dropped, spaces to dashes. */
+function slug(heading: string): string {
+  return heading
+    .replace(/<[^>]+>/gu, "")
+    .replace(/\[([^\]]*)\]\([^)]*\)/gu, "$1")
+    .replace(/`/gu, "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\p{M}_\- ]/gu, "")
+    .replaceAll(" ", "-");
+}
+
+/** Every anchor a Markdown file offers: its headings (duplicates get -1, -2) and <a id|name>. */
+function anchorsOf(markdown: string): Set<string> {
+  const found = new Set<string>();
+  const seen = new Map<string, number>();
+  for (const { raw, text } of proseLines(markdown)) {
+    const heading = /^#{1,6}\s+(.*?)\s*#*\s*$/u.exec(raw);
+    if (heading) {
+      const base = slug(heading[1]);
+      const count = seen.get(base) ?? 0;
+      seen.set(base, count + 1);
+      found.add(count === 0 ? base : `${base}-${count}`);
+    }
+    for (const match of text.matchAll(/<a\s+(?:id|name)="([^"]+)"/gu)) found.add(match[1]);
+  }
+  return found;
+}
+
+const LINK = /\]\(([^)\s]+)(?:\s+"[^"]*")?\)|(?:href|src|srcset)="([^"]+)"/gu;
+
+/** What is broken in one document's relative links, as `file:line: why`. */
+function brokenLinks(
+  file: string,
+  markdown: string,
+  read: (rel: string) => string | null,
+): string[] {
+  const out: string[] = [];
+  const anchors = new Map<string, Set<string>>();
+  for (const { line, text } of proseLines(markdown)) {
+    for (const match of text.matchAll(LINK)) {
+      const target = match[1] ?? match[2];
+      if (/^(?:[a-z]+:|\/\/)/iu.test(target)) continue;
+      const [rawPath, anchor] = target.split("#", 2);
+      const rel = rawPath
+        ? path.normalize(path.join(path.dirname(file), decodeURI(rawPath)))
+        : file;
+      const content = read(rel);
+      if (content === null) {
+        out.push(`${file}:${line}: ${target} names a file that does not exist`);
+        continue;
+      }
+      if (!anchor || !rel.endsWith(".md")) continue;
+      if (!anchors.has(rel)) anchors.set(rel, anchorsOf(content));
+      if (!anchors.get(rel)?.has(anchor))
+        out.push(`${file}:${line}: ${target} names no heading in ${rel}`);
+    }
+  }
+  return out;
+}
+
+const readRepo = (rel: string): string | null => {
+  const full = path.join(REPO_ROOT, rel);
+  if (!existsSync(full)) return null;
+  try {
+    return readFileSync(full, "utf8");
+  } catch {
+    return ""; // a directory link: it exists, and has no anchors
+  }
+};
+
+test("slug follows GitHub's heading anchors", () => {
+  expect(slug("Pull requests and CI")).toBe("pull-requests-and-ci");
+  expect(slug("`workit check` and `--full`")).toBe("workit-check-and---full");
+  expect(slug("1.0.0: the packages move to @workit-dev")).toBe(
+    "100-the-packages-move-to-workit-dev",
+  );
+  expect(slug("Host permissions (workit setup)")).toBe("host-permissions-workit-setup");
+});
+
+test("the gate catches a missing file, a missing anchor and a duplicate heading's suffix", () => {
+  const files: Record<string, string> = {
+    "docs/a.md":
+      '# Top\n\n## Same\n\n## Same\n\n## Run `workit gc --branches`\n\n<a id="pinned"></a>\n',
+  };
+  const read = (rel: string): string | null => files[rel] ?? null;
+  const doc = [
+    "[ok](a.md#same-1) [ok](a.md#pinned) [ok](a.md#run-workit-gc---branches) [ok](#local) `[skip](gone.md)`",
+    "[gone](gone.md) [bad](a.md#nowhere)",
+    "```",
+    "[fenced](gone.md)",
+    "```",
+    '<img src="missing.svg"> [web](https://example.com/x.md)',
+    "## Local",
+  ].join("\n");
+  files["docs/b.md"] = doc;
+  expect(brokenLinks("docs/b.md", doc, read)).toEqual([
+    "docs/b.md:2: gone.md names a file that does not exist",
+    "docs/b.md:2: a.md#nowhere names no heading in docs/a.md",
+    "docs/b.md:6: missing.svg names a file that does not exist",
+  ]);
+});
+
+test("every relative link in the docs names a file and heading that exist", () => {
+  const docs = DOCS();
+  expect(docs.length).toBeGreaterThan(40);
+  const broken = docs.flatMap((rel) => brokenLinks(rel, readRepo(rel) ?? "", readRepo));
+  expect(broken.join("\n")).toBe("");
+});

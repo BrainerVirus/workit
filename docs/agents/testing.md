@@ -187,7 +187,8 @@ cache) or an unbounded spawn before scaling the budget. Jobs time out after
 PRs touching only `docs/**` (outside `docs/qualification/`) or root/`.github/`
 Markdown skip the test legs (`changes` job, covered by
 `test/artifacts/ci-changes.test.ts`). The test files that read other repo docs
-(`test/artifacts/docs-commands.test.ts`, `test/workit-cli/dir.test.ts`) run in
+(`test/artifacts/docs-commands.test.ts`, `docs-links.test.ts` and `diagram-twins.test.ts`,
+`test/workit-cli/docs-cli-table.test.ts` and `dir.test.ts`) run in
 "fast checks" as `docs-tests`, which every PR runs; add a new docs-reading test
 there.
 
