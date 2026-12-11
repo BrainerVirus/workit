@@ -4,6 +4,11 @@ The delivery verbs do the mechanical part of shipping and record what they
 observed in the run ledger. Each one checks the workspace
 [grants](grants.md) where it applies; a host deny always wins.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/diagrams/delivery-dark.svg">
+  <img alt="Delivery loop: shape, implement in its own worktree, workit check (a passing run of the same clean tree is reused), workit pr create, workit ci wait polling with no model (a babysitter agent starts only on red CI or a review thread), a non-author verifier&#x27;s verdict at the head SHA once per PR after the last push, workit pr merge when granted, verify-delivery" src="../assets/diagrams/delivery.svg">
+</picture>
+
 Grants are read for the folder the verb runs in, while git follows
 `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `GIT_INDEX_FILE`,
 `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES` and

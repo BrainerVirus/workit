@@ -47,20 +47,17 @@ an illustrated tour in seven stops ([source](docs/how-it-works.html)).
 
 ## How it works
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/diagrams/architecture-dark.svg">
-  <img alt="Architecture: an agent on a host reads the skills, AGENTS.md and the worker orders; host hooks steer its tool calls and deny a short list of mistakes; the workit CLI does git, PR, CI and release work and refuses at the point of effect (PR base, protected push, a merge without green checks, a non-author verdict at the head SHA and the grant); the forge holds branch protection and required checks; grants set the ceiling and the ledger records checks and verdicts" src="docs/assets/diagrams/architecture.svg">
-</picture>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/how-it-works-dark.svg"><img alt="Your agent runs in Claude Code, OpenCode or Codex; every host feeds the same workit CLI and its ledger. A raw push to main is refused, a check is recorded with exit 0, a verdict from another session is stamped Verified, and the pull request merges on the forge, where main is protected and checks are required." src="docs/assets/how-it-works.svg" width="880"></picture></p>
 
 The agent decides what to do; hooks steer it and deny only the few mistakes in
 the [threat model](docs/specs/threat-model.md); the CLI refuses at the action,
-the same on every host. A change goes round the delivery loop:
+the same on every host, and writes down what it saw. A change goes round the
+delivery loop, and each step is a ledger entry:
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/diagrams/delivery-dark.svg">
-  <img alt="Delivery loop: shape, implement in its own worktree, workit check (a passing run of the same clean tree is reused), workit pr create, workit ci wait polling with no model (a babysitter agent starts only on red CI or a review thread), a non-author verifier&#x27;s verdict at the head SHA once per PR after the last push, workit pr merge when granted, verify-delivery" src="docs/assets/diagrams/delivery.svg">
-</picture>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/delivery-loop-dark.svg"><img alt="The delivery loop: shape, worktree, check (exit 0, recorded), pull request, CI polled with no model, a verdict from a session that is not the author, merge when granted, delivered once the forge confirms; red CI or a review thread sends a babysitter back to fix it." src="docs/assets/delivery-loop.svg" width="880"></picture></p>
 
+The [delivery guide](docs/guides/delivery.md) has the detailed loop and the
+[architecture](docs/agents/hosts.md) diagram has every part.
 `workit ci wait` decides ready, waiting or failed by one rule
 ([CI readiness](docs/guides/delivery.md#pull-requests-and-ci)); where its numbers
 and evidence live is in [store-db.md](docs/specs/store-db.md).

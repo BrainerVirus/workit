@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 400" width="880" height="400" role="img" aria-labelledby="t d">
+<title id="t">How Workit works</title>
+<desc id="d">Your agent runs in Claude Code, OpenCode or Codex. Every host feeds the same workit CLI and its ledger. A raw push to main is refused; a check is recorded with its exit code; a verdict from a session that did not write the code is stamped Verified; the pull request merges. The CLI pushes, opens the PR and merges on the forge, where main is protected and checks are required.</desc>
+<style>
+svg{--paper:#e8efe1;--page:#f3f6ee;--rule:#9dba92;--red:#b8322f;--ink:#1c2947;--soft:#4a5670;--stamp:#5b3f9e;--cc:#8a4b2a;--oc:#2e5e8c;--cx:#3d6b47;--tag:#f3f6ee}
+svg.dark{--paper:#16211b;--page:#1c2a22;--rule:#3b5546;--red:#e2746b;--ink:#dce5f4;--soft:#a9b6cb;--stamp:#bda6f2;--cc:#a9643f;--oc:#3f78ad;--cx:#4f8a5c;--tag:#f3f6ee}
+text{fill:var(--ink);font-family:Charter,"Bitstream Charter","Sitka Text","Iowan Old Style","Palatino Linotype","URW Palladio L",P052,Georgia,serif}
+.sans{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif;fill:var(--soft)}
+.mono{font-family:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;fill:var(--soft)}
+.tagt{fill:var(--tag);font-weight:700}
+.it{font-style:italic}.red{fill:var(--red)}
+.row{stroke:var(--rule);stroke-width:1.5}
+.wire{fill:none;stroke:var(--soft);stroke-width:2;stroke-dasharray:6 6}
+.st{fill:none;stroke:var(--stamp)}.stx{fill:var(--stamp);font-weight:700}
+@media (prefers-reduced-motion:no-preference){
+.wire{animation:flow 1.2s linear infinite}
+.ink{animation:ink .6s cubic-bezier(.3,.1,.3,1) both}
+.i1{animation-delay:.3s}.i2{animation-delay:.8s}.i3{animation-delay:1.3s}.i4{animation-delay:1.8s}
+.strike{animation:strike .4s ease-out .7s both}
+.stamp{animation:thump .45s cubic-bezier(.2,.9,.3,1.25) 2.3s both;transform-box:fill-box;transform-origin:center}
+@keyframes flow{to{stroke-dashoffset:-12}}
+@keyframes ink{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 0 0 0)}}
+@keyframes strike{from{stroke-dashoffset:180}to{stroke-dashoffset:0}}
+@keyframes thump{from{opacity:0;transform:scale(1.8)}70%{opacity:1;transform:scale(.96)}to{opacity:1;transform:scale(1)}}}
+</style>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0L10,5L0,10z" fill="var(--soft)"/></marker></defs>
+<rect width="880" height="400" rx="12" fill="var(--paper)"/>
+
+<!-- hosts: three bookmarks -->
+<text x="40" y="52" font-size="20" font-weight="700">your agent</text>
+<text x="40" y="74" font-size="14" class="sans">on any host</text>
+<path d="M40 100H196L180 122L196 144H40Z" fill="var(--cc)"/><text x="54" y="128" font-size="17" class="tagt">Claude Code</text>
+<path d="M40 166H196L180 188L196 210H40Z" fill="var(--oc)"/><text x="54" y="194" font-size="17" class="tagt">OpenCode</text>
+<path d="M40 232H196L180 254L196 276H40Z" fill="var(--cx)"/><text x="54" y="260" font-size="17" class="tagt">Codex</text>
+<path class="wire" d="M200 122C250 122 250 200 300 200M200 188C250 188 250 200 300 200M200 254C250 254 250 200 300 200" marker-end="url(#a)"/>
+
+<!-- the book: the workit CLI and its ledger -->
+<rect x="306" y="40" width="300" height="300" rx="6" fill="var(--page)" stroke="var(--ink)" stroke-width="2"/>
+<path d="M338 40V340M343 40V340" stroke="var(--red)" stroke-width="2"/>
+<text x="362" y="88" font-size="32" font-weight="700" font-style="italic">workit</text>
+<path d="M362 98H470M362 103H470" stroke="var(--ink)" stroke-width="2"/>
+<text x="480" y="88" font-size="14" class="sans">CLI and ledger</text>
+
+<g font-size="15">
+<g class="ink i1"><text x="362" y="144" class="mono" font-size="13">git push</text><text x="442" y="144" class="it">main</text><text x="590" y="144" text-anchor="end" class="red">refused</text></g>
+<path class="strike" d="M440 139H490" stroke="var(--red)" stroke-width="2" stroke-dasharray="180"/>
+<path class="row" d="M362 154H590"/>
+<g class="ink i2"><text x="362" y="184" class="mono" font-size="13">check</text><text x="442" y="184" class="it">test, at 9a4fcd3</text><text x="590" y="184" text-anchor="end">exit 0</text></g>
+<path class="row" d="M362 194H590"/>
+<g class="ink i3"><text x="362" y="224" class="mono" font-size="13">verdict</text><text x="442" y="224" class="it">another session</text></g>
+<path class="row" d="M362 234H590"/>
+<g class="ink i4"><text x="362" y="264" class="mono" font-size="13">pr.merged</text><text x="442" y="264" class="it">#1164</text><text x="590" y="264" text-anchor="end">8856280</text></g>
+<path class="row" d="M362 274H590M362 279H590"/>
+</g>
+<g transform="rotate(-7 520 310)"><g class="stamp">
+<rect class="st" x="456" y="292" width="128" height="36" rx="6" stroke-width="3"/>
+<rect class="st" x="461" y="297" width="118" height="26" rx="4" stroke-width="1.2"/>
+<text class="stx" x="520" y="317" font-size="18" letter-spacing="2.5" text-anchor="middle">VERIFIED</text>
+</g></g>
+
+<!-- the forge -->
+<path class="wire" d="M612 190H676" marker-end="url(#a)"/>
+<text x="644" y="176" font-size="13" class="mono" text-anchor="middle">push</text>
+<text x="644" y="214" font-size="13" class="mono" text-anchor="middle">PR, merge</text>
+<rect x="684" y="120" width="160" height="150" rx="10" fill="var(--page)" stroke="var(--ink)" stroke-width="2"/>
+<text x="704" y="156" font-size="20" font-weight="700">the forge</text>
+<text x="704" y="180" font-size="14" class="sans">GitHub or GitLab</text>
+<path d="M704 202H824" class="row"/>
+<text x="704" y="226" font-size="15" class="it">main is protected</text>
+<text x="704" y="250" font-size="15" class="it">checks required</text>
+
+<text x="40" y="378" font-size="15" class="sans">Hooks steer the agent; the CLI refuses at the action and writes down what it saw.</text>
+</svg>
