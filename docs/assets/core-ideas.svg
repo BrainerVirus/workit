@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 20 880 440" width="880" height="440" role="img" aria-labelledby="t d">
+<title id="t">Core ideas</title>
+<desc id="d">Five rules the ledger keeps. One branch, one task: every branch is its own task, with no ids to manage. Observed, not claimed: workit check runs your real command and records exit code, HEAD and tree, so an agent saying tests pass is only a pencil note. The author is not the verifier: a verdict counts only from a session that did not write the code. You set the ceiling: per-workspace grants decide whether an agent may push, open a PR or merge. Review in proportion: docs need no verdict, small changes the author's own, risky paths an independent one.</desc>
+<style>
+svg{--paper:#e8efe1;--page:#f3f6ee;--rule:#9dba92;--red:#b8322f;--ink:#1c2947;--soft:#4a5670;--pencil:#7b8478;--stamp:#5b3f9e;--slip:#efe6bf}
+svg.dark{--paper:#16211b;--page:#1c2a22;--rule:#3b5546;--red:#e2746b;--ink:#dce5f4;--soft:#a9b6cb;--pencil:#7f8f84;--stamp:#bda6f2;--slip:#2c3329}
+text{fill:var(--ink);font-family:Charter,"Bitstream Charter","Sitka Text","Iowan Old Style","Palatino Linotype","URW Palladio L",P052,Georgia,serif}
+.sans{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif;fill:var(--soft)}
+.mono{font-family:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;fill:var(--soft)}
+.h{font-size:19px;font-weight:700}.no{fill:var(--red);font-size:16px}
+.row{stroke:var(--rule);stroke-width:1.5}
+.g{fill:none;stroke:var(--ink);stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.st{fill:none;stroke:var(--stamp)}.stx{fill:var(--stamp);font-weight:700}
+.pill{fill:none;stroke:var(--soft);stroke-width:1.4}
+@media (prefers-reduced-motion:no-preference){
+.ink{animation:ink .6s cubic-bezier(.3,.1,.3,1) both}
+.i2{animation-delay:.3s}.i3{animation-delay:.6s}.i4{animation-delay:.9s}.i5{animation-delay:1.2s}
+.stamp{animation:thump .45s cubic-bezier(.2,.9,.3,1.25) 1.1s both;transform-box:fill-box;transform-origin:center}
+@keyframes ink{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 0 0 0)}}
+@keyframes thump{from{opacity:0;transform:scale(1.8)}70%{opacity:1;transform:scale(.96)}to{opacity:1;transform:scale(1)}}}
+</style>
+<rect y="20" width="880" height="440" rx="12" fill="var(--paper)"/>
+<text x="40" y="52" font-size="15" class="sans" font-style="italic">the rules the ledger keeps</text>
+<path d="M72 80V440M77 80V440" stroke="var(--red)" stroke-width="1.6"/>
+
+<!-- 1 one branch, one task -->
+<g class="ink">
+<text x="50" y="112" class="no" text-anchor="middle">1</text>
+<path class="g" d="M100 92H124V122L112 114L100 122Z"/>
+<text x="146" y="106" class="h">One branch, one task</text>
+<text x="146" y="128" font-size="14" class="sans">Every branch is its own task. Nobody manages ids.</text>
+<text x="840" y="117" font-size="14" class="mono" text-anchor="end">feature/usage</text>
+</g>
+<path class="row" d="M90 148H840"/>
+
+<!-- 2 observed, not claimed -->
+<g class="ink i2">
+<text x="50" y="184" class="no" text-anchor="middle">2</text>
+<path class="g" d="M100 196L118 172L126 180L108 202L98 204Z"/><path class="g" d="M98 210H128"/>
+<text x="146" y="178" class="h">Observed, not claimed</text>
+<text x="146" y="200" font-size="14" class="sans"><tspan class="mono">workit check</tspan> runs the real command and records it.</text>
+<text x="700" y="189" font-size="15" font-style="italic" fill="var(--pencil)" text-anchor="end">"tests pass"</text>
+<path d="M612 184H702" stroke="var(--red)" stroke-width="1.8"/>
+<text x="840" y="189" font-size="16" text-anchor="end">exit 0</text>
+</g>
+<path class="row" d="M90 220H840"/>
+
+<!-- 3 the author is not the verifier -->
+<g class="ink i3">
+<text x="50" y="256" class="no" text-anchor="middle">3</text>
+<rect class="g" x="100" y="242" width="26" height="12" rx="2"/><path class="g" d="M108 242V232H118V242M104 262H122"/>
+<text x="146" y="250" class="h">The author is not the verifier</text>
+<text x="146" y="272" font-size="14" class="sans">A verdict counts only from a session that did not write the code.</text>
+</g>
+<g transform="rotate(-7 790 258)"><g class="stamp">
+<rect class="st" x="742" y="242" width="98" height="30" rx="5" stroke-width="2.5"/>
+<text class="stx" x="791" y="263" font-size="15" letter-spacing="1.5" text-anchor="middle">VERIFIED</text>
+</g></g>
+<path class="row" d="M90 292H840"/>
+
+<!-- 4 you set the ceiling -->
+<g class="ink i4">
+<text x="50" y="328" class="no" text-anchor="middle">4</text>
+<path class="g" d="M100 312H128V340H100Z"/><path class="g" d="M105 320H123M105 327H123M105 334H116"/>
+<text x="146" y="322" class="h">You set the ceiling</text>
+<text x="146" y="344" font-size="14" class="sans">Grants decide how far an agent goes; raising one takes you, at a terminal.</text>
+<rect x="680" y="308" width="160" height="34" rx="3" fill="var(--slip)" stroke="var(--rule)" transform="rotate(-1.5 760 325)"/>
+<text x="760" y="330" font-size="14" class="mono" text-anchor="middle">merge=verified</text>
+</g>
+<path class="row" d="M90 364H840"/>
+
+<!-- 5 review in proportion -->
+<g class="ink i5">
+<text x="50" y="400" class="no" text-anchor="middle">5</text>
+<path class="g" d="M113 380V412M100 390H126M100 390L95 402H105ZM126 390L121 402H131ZM104 412H122"/>
+<text x="146" y="394" class="h">Review in proportion</text>
+<text x="146" y="416" font-size="14" class="sans">Docs need no verdict; risky paths need an independent one.</text>
+<rect class="pill" x="590" y="386" width="52" height="24" rx="12"/><text x="616" y="403" font-size="13" class="mono" text-anchor="middle">none</text>
+<rect class="pill" x="650" y="386" width="52" height="24" rx="12"/><text x="676" y="403" font-size="13" class="mono" text-anchor="middle">self</text>
+<rect class="pill" x="710" y="386" width="64" height="24" rx="12"/><text x="742" y="403" font-size="13" class="mono" text-anchor="middle">focused</text>
+<rect class="pill" x="782" y="386" width="58" height="24" rx="12" style="stroke:var(--ink);stroke-width:2"/><text x="811" y="403" font-size="13" class="mono" text-anchor="middle" fill="var(--ink)" style="fill:var(--ink)">full</text>
+</g>
+<path class="row" d="M90 436H840M90 441H840"/>
+</svg>

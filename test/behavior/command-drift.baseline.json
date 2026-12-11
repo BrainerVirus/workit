@@ -1,5 +1,5 @@
 [
-  "README.md: workit status",
+  "docs/guides/cli.md: workit status",
   "docs/guides/migration.md: workit action",
   "docs/guides/migration.md: workit cutover"
 ]

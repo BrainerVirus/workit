@@ -1,4 +1,4 @@
-// Docs drift gate, part two (#489): README's CLI reference table names every
+// Docs drift gate, part two (#489): the CLI reference table (docs/guides/cli.md) names every
 // registered verb and every one of its subcommands, and nothing the registry
 // does not have. test/artifacts/docs-commands.test.ts parses each `workit …`
 // line the docs show; this one catches the table falling behind a new verb
@@ -13,8 +13,8 @@ import {
   VERBS,
 } from "@/packages/workit-cli/src/verbs/registry";
 
-const README = path.resolve(import.meta.dir, "..", "..", "README.md");
-const HEADING = "## CLI reference";
+const CLI_DOC = path.resolve(import.meta.dir, "..", "..", "docs", "guides", "cli.md");
+const HEADING = "# CLI reference";
 
 type Row = { line: number; verb: string; subcommands: string[]; families: string[] };
 
@@ -48,7 +48,7 @@ function tableRows(markdown: string): Row[] {
 /** What the table gets wrong against the registry, one line each. */
 function tableDrift(markdown: string): string[] {
   const rows = tableRows(markdown);
-  if (rows.length === 0) return [`README.md: no command table under "${HEADING}"`];
+  if (rows.length === 0) return [`docs/guides/cli.md: no command table under "${HEADING}"`];
   const out: string[] = [];
   const named = new Map<string, Set<string>>();
   const families = new Set(rows.flatMap((row) => row.families));
@@ -56,7 +56,7 @@ function tableDrift(markdown: string): string[] {
     if (row.verb === "<family>") continue;
     const entry = findVerb(row.verb);
     if (!entry) {
-      out.push(`README.md:${row.line}: unknown verb "${row.verb}"`);
+      out.push(`docs/guides/cli.md:${row.line}: unknown verb "${row.verb}"`);
       continue;
     }
     const seen = named.get(entry.name) ?? new Set<string>();
@@ -64,28 +64,29 @@ function tableDrift(markdown: string): string[] {
     for (const sub of entry.subcommands ? row.subcommands : []) {
       const found = findSubcommand(entry, sub);
       if (found) seen.add(found.name);
-      else out.push(`README.md:${row.line}: unknown ${entry.name} subcommand "${sub}"`);
+      else out.push(`docs/guides/cli.md:${row.line}: unknown ${entry.name} subcommand "${sub}"`);
     }
     named.set(entry.name, seen);
   }
   const family = new Set<string>(TASK_FAMILY_NAMES);
   for (const name of families)
-    if (!family.has(name)) out.push(`README.md: the <family> row names "${name}", not a family`);
+    if (!family.has(name))
+      out.push(`docs/guides/cli.md: the <family> row names "${name}", not a family`);
   for (const entry of VERBS) {
     if (entry.planned) continue;
     if (family.has(entry.name)) {
       if (!families.has(entry.name) && !named.has(entry.name))
-        out.push(`README.md: no row for the "${entry.name}" family`);
+        out.push(`docs/guides/cli.md: no row for the "${entry.name}" family`);
       continue;
     }
     const seen = named.get(entry.name);
     if (!seen) {
-      out.push(`README.md: no row for \`workit ${entry.name}\``);
+      out.push(`docs/guides/cli.md: no row for \`workit ${entry.name}\``);
       continue;
     }
     for (const sub of entry.subcommands ?? [])
       if (!seen.has(sub.name))
-        out.push(`README.md: no row names \`workit ${entry.name} ${sub.name}\``);
+        out.push(`docs/guides/cli.md: no row names \`workit ${entry.name} ${sub.name}\``);
   }
   return out;
 }
@@ -102,13 +103,13 @@ test("Given a table with a made-up verb, a made-up subcommand and a missing verb
     "| `workit pr status\\|frob` | One real, one made up |",
   ].join("\n");
   const drift = tableDrift(table);
-  expect(drift).toContain('README.md:7: unknown verb "frobnicate"');
-  expect(drift).toContain('README.md:8: unknown pr subcommand "frob"');
-  expect(drift).toContain("README.md: no row names `workit pr create`");
-  expect(drift).toContain("README.md: no row for `workit init`");
-  expect(drift).toContain('README.md: no row for the "policy" family');
+  expect(drift).toContain('docs/guides/cli.md:7: unknown verb "frobnicate"');
+  expect(drift).toContain('docs/guides/cli.md:8: unknown pr subcommand "frob"');
+  expect(drift).toContain("docs/guides/cli.md: no row names `workit pr create`");
+  expect(drift).toContain("docs/guides/cli.md: no row for `workit init`");
+  expect(drift).toContain('docs/guides/cli.md: no row for the "policy" family');
 });
 
-test("Given README's CLI reference table, Then it names every registered verb and subcommand and nothing else", () => {
-  expect(tableDrift(readFileSync(README, "utf8")).join("\n")).toBe("");
+test("Given the CLI reference table in docs/guides/cli.md, Then it names every registered verb and subcommand and nothing else", () => {
+  expect(tableDrift(readFileSync(CLI_DOC, "utf8")).join("\n")).toBe("");
 });

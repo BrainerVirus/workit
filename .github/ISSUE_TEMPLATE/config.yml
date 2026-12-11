@@ -1,7 +1,7 @@
 blank_issues_enabled: false
 contact_links:
   - name: Troubleshooting
-    url: https://github.com/BrainerVirus/workit#troubleshooting
+    url: https://github.com/BrainerVirus/workit/blob/main/docs/guides/troubleshooting.md
     about: Common problems and their fixes (doctor, locks, migration, grants)
   - name: Security vulnerability
     url: https://github.com/BrainerVirus/workit/blob/main/SECURITY.md
