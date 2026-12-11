@@ -55,9 +55,11 @@ const HTML_DOCS = (): string[] =>
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" };
 
 /** The text of every <code> and <pre> element of an HTML page, one entry per line, tags dropped. */
-function htmlSnippets(html: string): { line: number; text: string }[] {
+function htmlSnippets(page: string): { line: number; text: string }[] {
   const out: { line: number; text: string }[] = [];
-  for (const match of html.matchAll(/<(code|pre)\b[^>]*>([\s\S]*?)<\/\1>/gu)) {
+  // Comments blanked to their newlines, so line numbers hold; a formatter may break `</code\n>`.
+  const html = page.replace(/<!--[\s\S]*?-->/gu, (comment) => comment.replace(/[^\n]/gu, " "));
+  for (const match of html.matchAll(/<(code|pre)\b[^>]*>([\s\S]*?)<\/\1\s*>/gu)) {
     const start = html.slice(0, match.index).split("\n").length;
     match[2].split("\n").forEach((raw, offset) => {
       const text = raw
@@ -191,7 +193,8 @@ test("the gate reads commands from an HTML page's code and pre elements", () => 
     "<p>Run <code>workit frobnicate</code> first.</p>",
     '<pre class="cmd"><span class="c"># workit nothing-here</span>',
     "workit check test",
-    "workit check lint --no-such-flag</pre>",
+    "workit check lint --no-such-flag</pre\n>",
+    "<!-- <code>workit frobnicate</code> in a comment is not shown -->",
   ].join("\n");
   const found = findings("docs/seeded.html", seeded);
   expect(found).toHaveLength(2);
