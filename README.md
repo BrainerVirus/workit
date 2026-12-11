@@ -13,6 +13,9 @@ landed.
 One shared core ships as native integrations for **Claude Code, OpenCode
 and Codex CLI/desktop**, plus a standalone CLI.
 
+Seven stops, one page: [how Workit works](https://brainervirus.github.io/workit/),
+an illustrated tour ([source](docs/how-it-works.html)).
+
 - **Observed, not claimed.** `workit check` runs your real test command and
   records the exit code, HEAD and tree. An agent saying "tests pass" is a note,
   not evidence.

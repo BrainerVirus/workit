@@ -1,0 +1,56 @@
+<!doctype html>
+<!-- The repository's social preview card and the tour's og:image.
+     Render it to the 1280x640 PNG next to it:
+       google-chrome --headless=new --hide-scrollbars --force-device-scale-factor=1 \
+         --window-size=1280,640 --screenshot=docs/assets/social-preview.png \
+         "file://$PWD/docs/assets/social-preview.html"
+     Then upload the PNG in the repository's Settings, General, Social preview.
+     System fonts only; the committed PNG was rendered on Linux. -->
+<html lang="en"><head><meta charset="utf-8"><title>Workit social preview</title>
+<style>
+  html, body { margin: 0; width: 1280px; height: 640px; overflow: hidden; }
+  body {
+    background:
+      linear-gradient(to right, transparent 165px, #B8322F 165px, #B8322F 168px, transparent 168px, transparent 172px, #B8322F 172px, #B8322F 175px, transparent 175px),
+      repeating-linear-gradient(to bottom, transparent 0 39px, #BCD0B2 39px 40px),
+      #E8EFE1;
+    color: #1C2947;
+    font-family: system-ui, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+    position: relative;
+  }
+  .print { font-family: Charter, "Bitstream Charter", "Sitka Text", "Iowan Old Style", "Palatino Linotype", "URW Palladio L", P052, Georgia, serif; }
+  .no { position: absolute; left: 0; width: 150px; top: 62px; text-align: right; font-size: 56px; color: #B8322F; }
+  h1 {
+    position: absolute; left: 215px; top: 36px; margin: 0;
+    font-size: 168px; line-height: 1; font-style: italic; font-weight: 700; letter-spacing: -5px;
+    padding-bottom: 18px;
+    background:
+      linear-gradient(#1C2947, #1C2947) left calc(100% - 10px) / 100% 5px no-repeat,
+      linear-gradient(#1C2947, #1C2947) left 100% / 100% 5px no-repeat;
+  }
+  .lede { position: absolute; left: 218px; top: 262px; margin: 0; font-size: 34px; line-height: 40px; color: #33405E; }
+  table { position: absolute; left: 218px; top: 392px; border-collapse: collapse; width: 900px; font-size: 27px; }
+  td { height: 40px; padding: 0 18px 0 0; vertical-align: bottom; }
+  .seq { color: #B8322F; width: 128px; }
+  .kind { font-family: ui-monospace, "DejaVu Sans Mono", monospace; font-size: 21px; color: #4A5670; width: 190px; }
+  .what { font-style: italic; }
+  .res { text-align: right; }
+  .stamp {
+    position: absolute; right: 70px; top: 70px;
+    padding: 10px 28px 8px; border: 7px double #5B3F9E; border-radius: 10px;
+    color: #5B3F9E; font-size: 54px; font-weight: 700; letter-spacing: 6px; text-transform: uppercase; text-align: center;
+    transform: rotate(-9deg); opacity: .92;
+  }
+  .stamp small { display: block; font: 600 20px/1.4 ui-monospace, "DejaVu Sans Mono", monospace; letter-spacing: 0; text-transform: none; }
+</style></head>
+<body>
+  <div class="no print">&#8470;</div>
+  <h1 class="print">Workit</h1>
+  <p class="lede">Workflow rails for coding agents, and a ledger<br>of what really happened. Claude Code, OpenCode, Codex.</p>
+  <table class="print">
+    <tr><td class="seq">#33802</td><td class="kind">check</td><td class="what">test, at 9a4fcd3</td><td class="res">exit 0</td></tr>
+    <tr><td class="seq">#33803</td><td class="kind">verdict</td><td class="what">by a session that did not write it</td><td class="res">9a4fcd3</td></tr>
+    <tr><td class="seq">#33805</td><td class="kind">pr.merged</td><td class="what">#1164, squash</td><td class="res">8856280</td></tr>
+  </table>
+  <div class="stamp print">Verified<small>9a4fcd3 &middot; not the author</small></div>
+</body></html>

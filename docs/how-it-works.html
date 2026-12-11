@@ -1,0 +1,556 @@
+<!doctype html>
+<!-- Workit's illustrated tour, published as the GitHub Pages site by
+     .github/workflows/pages.yml. Self-contained: inline CSS, JS and SVG,
+     system fonts, no CDN. Every `workit …` in a <code> or <pre> is checked
+     against the CLI registry by test/artifacts/docs-commands.test.ts. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How Workit works: a ledger for coding agents</title>
+<meta name="description" content="Workit gives coding agents workflow rails. The agent decides what to do; the workit CLI does the git, PR and CI work and writes down what it saw, so a claim is never the proof.">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#E8EFE1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#16211B" media="(prefers-color-scheme: dark)">
+<meta property="og:type" content="website">
+<meta property="og:title" content="How Workit works">
+<meta property="og:description" content="Workflow rails for coding agents on Claude Code, OpenCode and Codex. Checks that really ran, verdicts from a session that did not write the code, and a ledger of both.">
+<meta property="og:url" content="https://brainervirus.github.io/workit/">
+<meta property="og:image" content="https://brainervirus.github.io/workit/social-preview.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="A ledger page headed Workit: a check row, a verdict row and a merge row, with a violet Verified stamp.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://brainervirus.github.io/workit/social-preview.png">
+<style>
+  /* Tokens: ledger paper, green ruling, the red money rule, iron-gall ink, stamp violet. */
+  :root {
+    --paper: #E8EFE1;
+    --paper-edge: #DCE6D3;
+    --cloth: #2F4A3C;
+    --rule: #BCD0B2;
+    --rule-strong: #9DBA92;
+    --red: #B8322F;
+    --ink: #1C2947;
+    --ink-soft: #4A5670;
+    --pencil: #7B8478;
+    --stamp: #5B3F9E;
+    --code-bg: #DDE7D5;
+    --print: Charter, "Bitstream Charter", "Sitka Text", "Iowan Old Style", "Palatino Linotype", "URW Palladio L", P052, Georgia, serif;
+    --text: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+    --mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+    --line: 32px;           /* one ruled line */
+    --margin: 7.5rem;       /* the folio column, left of the red rule */
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --paper: #16211B;
+      --paper-edge: #1C2A22;
+      --cloth: #0E1612;
+      --rule: #2A3D32;
+      --rule-strong: #3B5546;
+      --red: #E2746B;
+      --ink: #DCE5F4;
+      --ink-soft: #A9B6CB;
+      --pencil: #7F8F84;
+      --stamp: #BDA6F2;
+      --code-bg: #1F2F26;
+    }
+  }
+
+  * { box-sizing: border-box; }
+  html { background: var(--cloth); scroll-behavior: smooth; }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+  body {
+    margin: 0;
+    color: var(--ink);
+    font: 17px/var(--line) var(--text);
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: inherit; text-decoration-color: var(--red); text-underline-offset: 3px; }
+  a:focus-visible, button:focus-visible { outline: 3px solid var(--stamp); outline-offset: 3px; border-radius: 2px; }
+  code, pre { font-family: var(--mono); font-size: 0.86em; }
+  .skip { position: absolute; left: -9999px; }
+  .skip:focus { left: 1rem; top: 1rem; z-index: 9; background: var(--paper); padding: .25rem .75rem; }
+
+  /* The book: one long ruled page with the red double rule down its margin. */
+  .book {
+    max-width: 1080px;
+    margin: 0 auto;
+    background:
+      linear-gradient(to right,
+        transparent calc(var(--margin) - 7px), var(--red) calc(var(--margin) - 7px),
+        var(--red) calc(var(--margin) - 5px), transparent calc(var(--margin) - 5px),
+        transparent calc(var(--margin) - 2px), var(--red) calc(var(--margin) - 2px),
+        var(--red) var(--margin), transparent var(--margin)),
+      repeating-linear-gradient(to bottom, transparent 0 calc(var(--line) - 1px), var(--rule) calc(var(--line) - 1px) var(--line)),
+      var(--paper);
+    box-shadow: 0 0 0 1px var(--paper-edge), 0 30px 80px rgb(0 0 0 / .35);
+  }
+
+  /* Folio: one stop of the tour, a margin column plus the page body. */
+  .folio {
+    display: grid;
+    grid-template-columns: var(--margin) minmax(0, 1fr);
+    padding: calc(var(--line) * 2) 0 calc(var(--line) * 2);
+    scroll-margin-top: var(--line);
+  }
+  .folio + .folio { border-top: 3px double var(--rule-strong); }
+  .margin {
+    padding: 0 1.25rem 0 1rem;
+    text-align: right;
+    font-family: var(--print);
+    color: var(--ink-soft);
+  }
+  .margin .no { display: block; font-size: 2.6rem; line-height: calc(var(--line) * 2); color: var(--red); font-variant-numeric: oldstyle-nums; }
+  .margin .head { display: block; font-size: .92rem; line-height: var(--line); font-style: italic; }
+  .body { padding: 0 clamp(1.25rem, 4vw, 4.5rem) 0 2rem; }
+  .body > p { max-width: 64ch; margin: 0 0 var(--line); }
+
+  /* Headings carry the ledger's double underline: the line you rule under a total. */
+  h1, h2 {
+    font-family: var(--print);
+    font-weight: 700;
+    letter-spacing: -.01em;
+    margin: 0 0 var(--line);
+    width: fit-content;
+    background:
+      linear-gradient(var(--ink), var(--ink)) left calc(100% - 5px) / 100% 2px no-repeat,
+      linear-gradient(var(--ink), var(--ink)) left 100% / 100% 2px no-repeat;
+    padding-bottom: 10px;
+  }
+  h2 { font-size: clamp(1.6rem, 3.4vw, 2.25rem); line-height: calc(var(--line) * 1.5); }
+
+  /* ---------- Cover ---------- */
+  .cover { padding-top: calc(var(--line) * 3); }
+  .cover h1 {
+    font-size: clamp(4rem, 13vw, 9.5rem);
+    line-height: 1;
+    font-style: italic;
+    letter-spacing: -.035em;
+    padding-bottom: 16px;
+    background-size: 100% 4px, 100% 4px;
+    background-position: left calc(100% - 9px), left 100%;
+  }
+  .cover .lede { font-size: 1.3rem; line-height: calc(var(--line) * 1.25); max-width: 34ch; margin: 0 0 var(--line); }
+  .cover .lede + p { color: var(--ink-soft); }
+  .actions { display: flex; flex-wrap: wrap; gap: .75rem 1.5rem; align-items: center; margin: 0 0 calc(var(--line) * 1.5); }
+  .install {
+    display: inline-flex; gap: .75rem; align-items: center;
+    padding: 0 1rem; min-height: calc(var(--line) * 1.5);
+    background: var(--ink); color: var(--paper); border-radius: 3px;
+  }
+  .install code { font-size: .95rem; }
+  .copy {
+    font: inherit; font-size: .85rem; cursor: pointer;
+    color: var(--paper); background: transparent;
+    border: 1px solid color-mix(in srgb, var(--paper) 45%, transparent); border-radius: 3px; padding: 0 .5rem;
+  }
+
+  /* ---------- Ledger tables: the entries the CLI writes ---------- */
+  .ledger {
+    width: 100%;
+    max-width: 760px;
+    border-collapse: collapse;
+    margin: 0 0 var(--line);
+    font-variant-numeric: tabular-nums;
+  }
+  .ledger caption { caption-side: bottom; text-align: left; color: var(--pencil); font-size: .85rem; font-style: italic; }
+  .ledger th {
+    font: italic 400 .82rem/var(--line) var(--print);
+    color: var(--ink-soft);
+    text-align: left;
+    padding: 0 .75rem 0 0;
+    border-bottom: 1px solid var(--rule-strong);
+  }
+  .ledger td { padding: 0 .75rem 0 0; vertical-align: top; line-height: var(--line); }
+  .ledger td.seq { color: var(--red); font-family: var(--print); width: 5.5rem; }
+  .ledger td.kind { font-family: var(--mono); font-size: .82rem; color: var(--ink-soft); width: 9.5rem; white-space: nowrap; }
+  .ledger td.what { font-family: var(--print); font-style: italic; font-size: 1.05rem; }
+  .ledger td.res { text-align: right; white-space: nowrap; font-family: var(--print); }
+  .ledger .claim td { color: var(--pencil); }
+  .ledger .claim td.what { font-style: normal; font-family: var(--text); font-size: .95rem; }
+  .ledger .refused td.what { text-decoration: line-through 2px var(--red); }
+  .ok { color: var(--ink); }
+  .no-go { color: var(--red); }
+
+  /* Ink goes down one row at a time when a folio opens (and once, on load, for the cover). */
+  .ink { clip-path: inset(0 100% 0 0); transition: clip-path .55s cubic-bezier(.3,.1,.3,1) calc(var(--i, 0) * 160ms); }
+  .open .ink { clip-path: inset(0 0 0 0); }
+
+  /* Margin notes: what Workit says back, written beside the entry. */
+  .note {
+    max-width: 58ch;
+    margin: 0 0 var(--line);
+    padding-left: 1rem;
+    border-left: 3px solid var(--red);
+    font-family: var(--print);
+    font-style: italic;
+    color: var(--ink-soft);
+  }
+  .note strong { font-style: normal; color: var(--red); font-weight: 600; }
+
+  pre.cmd {
+    max-width: 760px;
+    margin: 0 0 var(--line);
+    padding: calc(var(--line) / 2) 1rem;
+    background: var(--code-bg);
+    border-left: 3px solid var(--ink);
+    line-height: var(--line);
+    overflow-x: auto;
+    white-space: pre;
+  }
+  pre.cmd .c { color: var(--pencil); }
+
+  /* ---------- Hosts: three bookmarks bound into one spine ---------- */
+  .ribbons { display: flex; gap: clamp(.75rem, 3vw, 2.5rem); margin: 0 0 var(--line); align-items: flex-start; flex-wrap: wrap; }
+  .ribbon {
+    position: relative;
+    width: 9.5rem; padding: calc(var(--line) / 2) .75rem var(--line);
+    color: #F3F6EE; font-family: var(--print); font-weight: 700; line-height: 1.25;
+    clip-path: polygon(0 0, 100% 0, 100% 100%, 50% calc(100% - 16px), 0 100%);
+  }
+  .ribbon small { display: block; font-weight: 400; font-family: var(--text); font-size: .8rem; opacity: .85; margin-top: .35rem; }
+  .ribbon.cc { background: #8A4B2A; }
+  .ribbon.oc { background: #2E5E8C; }
+  .ribbon.cx { background: #3D6B47; }
+  .spine {
+    max-width: 760px; margin: 0 0 var(--line);
+    padding: 0 1rem; line-height: calc(var(--line) * 1.5);
+    background: var(--ink); color: var(--paper);
+    font-family: var(--print); letter-spacing: .02em;
+  }
+
+  /* ---------- Verdicts: the stamp ---------- */
+  .stamped { position: relative; max-width: 760px; padding-bottom: calc(var(--line) * 2.5); }
+  .stamp {
+    position: absolute; right: 6%; bottom: calc(var(--line) * .5);
+    padding: .3rem 1rem .2rem;
+    border: 4px double var(--stamp); border-radius: 6px;
+    color: var(--stamp);
+    font: 700 1.5rem/1.1 var(--print); letter-spacing: .08em; text-transform: uppercase;
+    text-align: center;
+    transform: rotate(-9deg);
+    mix-blend-mode: multiply;
+    pointer-events: none;
+  }
+  .stamp small { display: block; font: 600 .72rem/1.4 var(--mono); letter-spacing: 0; text-transform: none; }
+  @media (prefers-color-scheme: dark) { .stamp { mix-blend-mode: screen; } }
+  @media (prefers-reduced-motion: no-preference) {
+    .stamp { opacity: 0; transform: rotate(-9deg) scale(1.9); }
+    .open .stamp { animation: thump .42s cubic-bezier(.2,.9,.3,1.25) 1.05s forwards; }
+    @keyframes thump {
+      0% { opacity: 0; transform: rotate(-9deg) scale(1.9); }
+      70% { opacity: .95; transform: rotate(-9deg) scale(.96); }
+      100% { opacity: .9; transform: rotate(-9deg) scale(1); }
+    }
+  }
+
+  /* ---------- Grants: a slip tucked into the page ---------- */
+  .slip {
+    max-width: 30rem; margin: 0 0 var(--line);
+    padding: calc(var(--line) / 2) 1.25rem;
+    background: color-mix(in srgb, var(--paper) 70%, #F4E7B0);
+    border: 1px solid var(--rule-strong);
+    box-shadow: 4px 5px 0 var(--rule);
+    transform: rotate(-1.2deg);
+    font-family: var(--print);
+  }
+  @media (prefers-color-scheme: dark) { .slip { background: #24302A; } }
+  .slip dl { display: grid; grid-template-columns: max-content 1fr; gap: 0 1.25rem; margin: 0; }
+  .slip dt { font-family: var(--mono); font-size: .85rem; }
+  .slip dd { margin: 0; font-style: italic; }
+  .slip .title { margin: 0 0 calc(var(--line) / 2); font-weight: 700; }
+
+  /* ---------- Handoff: carried forward ---------- */
+  .cf {
+    max-width: 760px; display: grid; grid-template-columns: 1fr auto; gap: 0 1rem;
+    border-top: 1px solid var(--ink); border-bottom: 3px double var(--ink);
+    margin: 0 0 var(--line); padding: 0 .25rem;
+    font-family: var(--print);
+  }
+  .cf .label { font-style: italic; }
+  .cf .val { font-family: var(--mono); font-size: .85rem; }
+
+  /* ---------- Thumb index: the cut tabs on the book's edge ---------- */
+  .index {
+    position: fixed; right: 0; top: 50%; transform: translateY(-50%);
+    display: flex; flex-direction: column; gap: 3px; z-index: 5;
+  }
+  .index a {
+    display: block; padding: .35rem .9rem .35rem .75rem;
+    background: var(--paper-edge); color: var(--ink-soft);
+    border: 1px solid var(--rule-strong); border-right: 0; border-radius: 8px 0 0 8px;
+    font: .85rem/1.4 var(--print); text-decoration: none;
+    transform: translateX(8px);
+    transition: transform .2s ease, background .2s ease, color .2s ease;
+  }
+  .index a:hover { transform: translateX(2px); color: var(--ink); }
+  .index a[aria-current="true"] { transform: translateX(0); background: var(--ink); color: var(--paper); border-color: var(--ink); }
+  @media (prefers-reduced-motion: reduce) { .index a, .ink { transition: none; } }
+
+  footer.colophon {
+    max-width: 1080px; margin: 0 auto; padding: 2rem 1.5rem 3rem;
+    color: #C7D5C9; font: .9rem/1.6 var(--text);
+  }
+  footer.colophon a { color: #E8EFE1; }
+
+  /* Narrow screens: the margin shrinks to a strip, the index moves to the bottom edge. */
+  @media (max-width: 1240px) { .index a { padding-right: .6rem; } }
+  @media (max-width: 760px) {
+    :root { --margin: 3.25rem; }
+    body { font-size: 16px; }
+    .margin { padding: 0 .5rem 0 .25rem; }
+    .margin .no { font-size: 1.6rem; }
+    .margin .head { display: none; }
+    .body { padding: 0 1rem 0 1rem; }
+    .ledger td.kind { display: none; }
+    .ledger th.kind { display: none; }
+    .ledger td.seq { width: 4rem; }
+    .stamped { padding-bottom: 0; }
+    .stamp { position: relative; right: auto; bottom: auto; display: inline-block; margin: 0 0 var(--line) 1rem; }
+    .cover .margin .no { visibility: hidden; }
+    .install { padding: 0 .6rem; }
+    .install code { font-size: .8rem; white-space: nowrap; }
+    .ribbons { gap: .5rem; flex-wrap: nowrap; }
+    .ribbon { width: auto; flex: 1; padding: .5rem .5rem 1.4rem; font-size: .9rem; }
+    .spine { line-height: 1.5; padding: .5rem .75rem; }
+    .index {
+      top: auto; bottom: 0; left: 0; right: 0; transform: none;
+      flex-direction: row; gap: 0; overflow-x: auto;
+      background: var(--cloth); padding: 4px 4px 0;
+      scrollbar-width: none;
+    }
+    .index a { transform: translateY(6px); border-radius: 8px 8px 0 0; border: 1px solid var(--rule-strong); border-bottom: 0; white-space: nowrap; }
+    .index a:hover { transform: translateY(3px); }
+    .index a[aria-current="true"] { transform: translateY(0); }
+    footer.colophon { padding-bottom: 5rem; }
+  }
+</style>
+</head>
+<body>
+<a class="skip" href="#hosts">Skip to the tour</a>
+
+<nav class="index" aria-label="Tour stops">
+  <a href="#hosts">Hosts</a>
+  <a href="#guards">Guards</a>
+  <a href="#checks">Checks</a>
+  <a href="#verdicts">Verdicts</a>
+  <a href="#grants">Grants</a>
+  <a href="#ship">Ship</a>
+  <a href="#handoff">Handoff</a>
+</nav>
+
+<div class="book">
+
+<header class="folio cover" id="top">
+  <div class="margin" aria-hidden="true"><span class="no">&#8470;</span></div>
+  <div class="body">
+    <h1>Workit</h1>
+    <p class="lede">Workflow rails for coding agents, and a ledger of what really happened.</p>
+    <p>The agent decides what to do. The <code>workit</code> CLI does the how: branch, commit, push, PR, CI and merge. It writes down what it saw, so "the tests pass" is never just a sentence the agent said. You stay in the loop for product calls, not for checking whether the push landed.</p>
+    <div class="actions">
+      <span class="install"><code id="install-cmd">npx @workit-dev/cli init</code><button class="copy" type="button" data-copy="install-cmd">Copy</button></span>
+      <a href="https://github.com/BrainerVirus/workit#quickstart">Quickstart</a>
+      <a href="https://github.com/BrainerVirus/workit">Source on GitHub</a>
+    </div>
+    <table class="ledger" aria-label="A page of a real Workit ledger">
+      <thead><tr><th scope="col">Entry</th><th scope="col" class="kind">Kind</th><th scope="col">Particulars</th><th scope="col" style="text-align:right">Result</th></tr></thead>
+      <tbody>
+        <tr class="ink" style="--i:1"><td class="seq">#33802</td><td class="kind">check</td><td class="what">test, at 9a4fcd3</td><td class="res ok">exit 0</td></tr>
+        <tr class="ink" style="--i:2"><td class="seq">#33803</td><td class="kind">verdict</td><td class="what">tests-verified by a session that did not write it</td><td class="res ok">9a4fcd3</td></tr>
+        <tr class="ink" style="--i:3"><td class="seq">#33805</td><td class="kind">pr.merged</td><td class="what">#1164, squash</td><td class="res ok">8856280</td></tr>
+        <tr class="ink" style="--i:4"><td class="seq">#33808</td><td class="kind">delivery.verified</td><td class="what">merged and delivered</td><td class="res ok">done</td></tr>
+      </tbody>
+      <caption>Four rows from Workit's own ledger, the day it shipped the change that posts a verdict status on merge.</caption>
+    </table>
+  </div>
+</header>
+
+<main id="tour">
+
+<section class="folio" id="hosts" aria-labelledby="hosts-h">
+  <div class="margin" aria-hidden="true"><span class="no">1</span><span class="head">Hosts</span></div>
+  <div class="body">
+    <h2 id="hosts-h">One book, bound for every host</h2>
+    <p>Workit is one core with a native integration for each coding agent you run: a plugin for Claude Code, a plugin for OpenCode, and skills plus the CLI for Codex. The rules, the verbs and the ledger are the same everywhere, so switching hosts mid-task does not change what counts as done.</p>
+    <div class="ribbons ink" style="--i:0" role="list" aria-label="Supported hosts">
+      <div class="ribbon cc" role="listitem">Claude Code<small>plugin, hooks, agents</small></div>
+      <div class="ribbon oc" role="listitem">OpenCode<small>plugin, tools, prompts</small></div>
+      <div class="ribbon cx" role="listitem">Codex<small>skills, CLI, AGENTS.md</small></div>
+    </div>
+    <div class="spine ink" style="--i:2">workit core: one set of verbs, one ledger, one threat model</div>
+    <pre class="cmd"><span class="c"># pick your hosts once; everything after is the same on each</span>
+npx @workit-dev/cli init
+workit doctor</pre>
+  </div>
+</section>
+
+<section class="folio" id="guards" aria-labelledby="guards-h">
+  <div class="margin" aria-hidden="true"><span class="no">2</span><span class="head">Guards</span></div>
+  <div class="body">
+    <h2 id="guards-h">A short list of refusals, at the action</h2>
+    <p>Host hooks steer the agent toward Workit's verbs and deny a short list of real mistakes, the ones in the threat model. The CLI then refuses at the point of effect: a push to a protected branch, a merge without green checks, a verdict from the wrong session. The refusal names the way forward, so the agent's next call is the right one.</p>
+    <table class="ledger">
+      <thead><tr><th scope="col">Entry</th><th scope="col" class="kind">Kind</th><th scope="col">Particulars</th><th scope="col" style="text-align:right">Result</th></tr></thead>
+      <tbody>
+        <tr class="refused ink" style="--i:1"><td class="seq">try</td><td class="kind">git push</td><td class="what">main, a protected branch</td><td class="res no-go">refused</td></tr>
+        <tr class="ink" style="--i:3"><td class="seq">retry</td><td class="kind">git push</td><td class="what">feature/usage, upstream set</td><td class="res ok">pushed</td></tr>
+      </tbody>
+    </table>
+    <p class="note ink" style="--i:2"><strong>protected_branch:</strong> main is protected by the workspace branch policy; workit git push never pushes to it.</p>
+    <pre class="cmd">workit git push -u</pre>
+  </div>
+</section>
+
+<section class="folio" id="checks" aria-labelledby="checks-h">
+  <div class="margin" aria-hidden="true"><span class="no">3</span><span class="head">Checks</span></div>
+  <div class="body">
+    <h2 id="checks-h">Observed, not claimed</h2>
+    <p><code>workit check</code> runs your real test command and records the exit code, the HEAD commit and the state of the tree. An agent writing "all tests pass" is a pencil note in the margin. The inked row is the proof, and a passing run of the same clean tree is reused, not run twice.</p>
+    <table class="ledger">
+      <thead><tr><th scope="col">Entry</th><th scope="col" class="kind">Kind</th><th scope="col">Particulars</th><th scope="col" style="text-align:right">Result</th></tr></thead>
+      <tbody>
+        <tr class="claim ink" style="--i:0"><td class="seq">note</td><td class="kind">agent said</td><td class="what">"All tests pass now."</td><td class="res">not evidence</td></tr>
+        <tr class="ink" style="--i:2"><td class="seq">#33802</td><td class="kind">check</td><td class="what">test, head 9a4fcd3, clean tree</td><td class="res ok">exit 0</td></tr>
+      </tbody>
+    </table>
+    <pre class="cmd">workit check test
+workit check --heavy -- npx jest</pre>
+  </div>
+</section>
+
+<section class="folio" id="verdicts" aria-labelledby="verdicts-h">
+  <div class="margin" aria-hidden="true"><span class="no">4</span><span class="head">Verdicts</span></div>
+  <div class="body">
+    <h2 id="verdicts-h">The author never signs off</h2>
+    <p>A verdict is keyed to a commit SHA and to the session that recorded it. The session that wrote the code can never verify it: a fresh verifier reads the diff, runs the checks on the real surface and records its verdict at the head. Push again and the verdict no longer covers the new head.</p>
+    <div class="stamped">
+      <table class="ledger">
+        <thead><tr><th scope="col">Entry</th><th scope="col" class="kind">Kind</th><th scope="col">Particulars</th><th scope="col" style="text-align:right">Result</th></tr></thead>
+        <tbody>
+          <tr class="refused ink" style="--i:0"><td class="seq">self</td><td class="kind">verdict</td><td class="what">verified, by the session that wrote it</td><td class="res no-go">refused</td></tr>
+          <tr class="ink" style="--i:2"><td class="seq">#33803</td><td class="kind">verdict</td><td class="what">tests-verified, read the diff, ran 5 test files</td><td class="res ok">9a4fcd3</td></tr>
+        </tbody>
+      </table>
+      <div class="stamp" aria-label="Stamped: verified at 9a4fcd3 by an independent session">Verified<small>9a4fcd3 &middot; not the author</small></div>
+    </div>
+    <pre class="cmd">workit ledger verdict tests-verified --how "read the diff; ran the unit tests"</pre>
+  </div>
+</section>
+
+<section class="folio" id="grants" aria-labelledby="grants-h">
+  <div class="margin" aria-hidden="true"><span class="no">5</span><span class="head">Grants</span></div>
+  <div class="body">
+    <h2 id="grants-h">You decide how far it goes</h2>
+    <p>Each workspace carries a grant: how far an agent may take a change without asking. Push, open a PR, merge only once a verifier has signed. Anything past the grant comes back to you as a question in your host's own prompt, and the host's permission rules still win.</p>
+    <div class="slip ink" style="--i:0">
+      <p class="title">Grant, workspace "my-repo"</p>
+      <dl>
+        <dt>push=true</dt><dd>push branches, never a protected one</dd>
+        <dt>pr=true</dt><dd>open and update pull requests</dd>
+        <dt>merge=verified</dt><dd>only with an independent verdict at the head</dd>
+      </dl>
+    </div>
+    <pre class="cmd"><span class="c"># in your own terminal: an agent cannot raise its own grant</span>
+workit grant set my-repo push=true pr=true merge=verified</pre>
+  </div>
+</section>
+
+<section class="folio" id="ship" aria-labelledby="ship-h">
+  <div class="margin" aria-hidden="true"><span class="no">6</span><span class="head">Ship</span></div>
+  <div class="body">
+    <h2 id="ship-h">From branch to merged, row by row</h2>
+    <p>The delivery loop runs on verbs, not on a model watching a spinner. <code>workit ci wait</code> polls CI with no model at all; a babysitter agent starts only when a check goes red or a reviewer leaves a thread. The merge happens when the grant allows it and is checked against the forge afterwards.</p>
+    <table class="ledger">
+      <thead><tr><th scope="col">Entry</th><th scope="col" class="kind">Kind</th><th scope="col">Particulars</th><th scope="col" style="text-align:right">Result</th></tr></thead>
+      <tbody>
+        <tr class="ink" style="--i:0"><td class="seq">#33801</td><td class="kind">pr.status</td><td class="what">#1164, checks passing</td><td class="res ok">9a4fcd3</td></tr>
+        <tr class="ink" style="--i:1"><td class="seq">#33804</td><td class="kind">pr.merge.intent</td><td class="what">squash requested</td><td class="res">asked</td></tr>
+        <tr class="ink" style="--i:2"><td class="seq">#33805</td><td class="kind">pr.merged</td><td class="what">squash</td><td class="res ok">8856280</td></tr>
+        <tr class="ink" style="--i:3"><td class="seq">#33806</td><td class="kind">pr.merge.verified</td><td class="what">the forge confirms it</td><td class="res ok">confirmed</td></tr>
+        <tr class="ink" style="--i:4"><td class="seq">#33808</td><td class="kind">delivery.verified</td><td class="what">merged and delivered</td><td class="res ok">done</td></tr>
+      </tbody>
+    </table>
+    <pre class="cmd">workit pr create --fill
+workit ci wait
+workit pr merge --squash</pre>
+  </div>
+</section>
+
+<section class="folio" id="handoff" aria-labelledby="handoff-h">
+  <div class="margin" aria-hidden="true"><span class="no">7</span><span class="head">Handoff</span></div>
+  <div class="body">
+    <h2 id="handoff-h">Carried forward to the next page</h2>
+    <p>Work outlives a session. A handoff brief carries the branch, the head, which checks are stale, the verdict, your rulings and the next command, so a new session (or a different host) picks up from evidence instead of re-reading the codebase and asking settled questions again.</p>
+    <div class="cf ink" style="--i:0">
+      <span class="label">Carried forward: branch, head and dirty state</span><span class="val">feature/usage @ 4be1c0d</span>
+      <span class="label">Checks</span><span class="val">test stale</span>
+      <span class="label">Verdict</span><span class="val">none yet</span>
+      <span class="label">Next</span><span class="val">workit check test</span>
+    </div>
+    <pre class="cmd">workit handoff --note "usage page done, tests stale" --next "workit check test" --record
+workit sessions list --since 2026-12-01
+workit sessions continue-in 3f2a --host codex</pre>
+  </div>
+</section>
+
+</main>
+
+<section class="folio" aria-labelledby="start-h">
+  <div class="margin" aria-hidden="true"><span class="no">&#8756;</span></div>
+  <div class="body">
+    <h2 id="start-h">Open your own book</h2>
+    <p>Node.js 24 or newer. The setup wizard finds your hosts, installs the ones you pick with their own commands and writes your config. Then let agents run the delivery verbs without a prompt, if you want them to.</p>
+    <pre class="cmd">npx @workit-dev/cli init
+workit setup</pre>
+    <p>Read the <a href="https://github.com/BrainerVirus/workit#readme">README</a> for the full quickstart, the <a href="https://github.com/BrainerVirus/workit/tree/main/docs/guides">guides</a> for each verb, and the <a href="https://github.com/BrainerVirus/workit/blob/main/docs/specs/threat-model.md">threat model</a> for what the guards refuse and why.</p>
+  </div>
+</section>
+
+</div>
+
+<footer class="colophon">
+  Workit is MIT licensed. This page is one self-contained file, <a href="https://github.com/BrainerVirus/workit/blob/main/docs/how-it-works.html">docs/how-it-works.html</a>; the ledger rows on it are real entries from Workit's own repository.
+</footer>
+
+<script>
+(() => {
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const folios = [...document.querySelectorAll(".folio")];
+  const open = (el) => el.classList.add("open");
+  if (reduce || !("IntersectionObserver" in window)) folios.forEach(open);
+  else {
+    const io = new IntersectionObserver((entries) => {
+      for (const e of entries) if (e.isIntersecting) { open(e.target); io.unobserve(e.target); }
+    }, { threshold: 0.25 });
+    folios.forEach((f) => io.observe(f));
+    requestAnimationFrame(() => open(document.getElementById("top")));
+  }
+
+  // The thumb index: the tab of the stop under the reading line sits out.
+  const tabs = new Map([...document.querySelectorAll(".index a")].map((a) => [a.hash.slice(1), a]));
+  const stops = [...tabs.keys()].map((id) => document.getElementById(id));
+  let ticking = false;
+  const mark = () => {
+    ticking = false;
+    const line = innerHeight * 0.4;
+    let current = null;
+    for (const s of stops) if (s.getBoundingClientRect().top <= line) current = s.id;
+    for (const [id, a] of tabs) a.setAttribute("aria-current", String(id === current));
+  };
+  addEventListener("scroll", () => { if (!ticking) { ticking = true; requestAnimationFrame(mark); } }, { passive: true });
+  mark();
+
+  for (const b of document.querySelectorAll("[data-copy]")) {
+    b.addEventListener("click", async () => {
+      const text = document.getElementById(b.dataset.copy).textContent;
+      try { await navigator.clipboard.writeText(text); b.textContent = "Copied"; }
+      catch { b.textContent = "Select and copy"; }
+      setTimeout(() => { b.textContent = "Copy"; }, 1800);
+    });
+  }
+})();
+</script>
+</body>
+</html>
