@@ -59,9 +59,8 @@ majors are in the [quickstart in depth](docs/guides/quickstart.md).
 
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/daily-workflow-dark.svg"><img alt="A day with Workit: shape with you and the agent; implement by the agent in its own worktree, each workit check recorded; review by another session, which records a verdict; ship by workit as your grant allows." src="docs/assets/daily-workflow.svg" width="880"></picture></p>
 
-You talk to your agent as usual; the skills load when the work fits, or by name
-(`/workit:shape` in Claude Code, `/wk-shape` in OpenCode, `$workit-shape` in
-Codex). Shaping settles what to build. The agent implements in small steps and
+You talk to your agent as usual; the [skills](#skills) load when the work
+fits, or by name. Shaping settles what to build. The agent implements in small steps and
 proves each one with `workit check`. A session that did not write the code
 reviews it and records the verdict. Then `workit pr create`, `workit ci wait`
 and `workit pr merge` take it the rest of the way, as far as your grant allows.
