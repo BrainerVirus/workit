@@ -3,7 +3,7 @@
 <desc id="d">Eight steps: shape the work; implement it in its own worktree and branch; run workit check, which records exit code, HEAD and tree and reuses a passing run of the same clean tree; workit pr create opens the PR against the stack parent or git-flow target; workit ci wait polls CI with no model, and a babysitter agent starts only when CI is red or a review thread is open, pushes a fix and hands back to ci wait; after the last push a non-author verifier records a ledger verdict at the head SHA, once per PR, and a docs-only push carries it; workit pr merge lands it when the merge grant and the verdict allow; workit verify-delivery merge observes that it landed.</desc>
 <style>
 svg{--bg:#ffffff;--fg:#1f2328;--mu:#59636e;--ln:#8c959f;--bx:#f6f8fa;--bd:#d1d9e0;--ac:#0969da;--acb:#ddf4ff;--ok:#1a7f37;--okb:#dafbe1;--bad:#cf222e;--badb:#ffebe9;--wa:#9a6700;--wab:#fff8c5}
-@media (prefers-color-scheme:dark){svg{--bg:#0d1117;--fg:#e6edf3;--mu:#9198a1;--ln:#656c76;--bx:#151b23;--bd:#3d444d;--ac:#4493f8;--acb:#0c2d6b;--ok:#3fb950;--okb:#0f2d18;--bad:#f85149;--badb:#3c1618;--wa:#d29922;--wab:#3a2a06}}
+svg.dark{--bg:#0d1117;--fg:#e6edf3;--mu:#9198a1;--ln:#656c76;--bx:#151b23;--bd:#3d444d;--ac:#4493f8;--acb:#0c2d6b;--ok:#3fb950;--okb:#0f2d18;--bad:#f85149;--badb:#3c1618;--wa:#d29922;--wab:#3a2a06}
 text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif;font-size:12px;fill:var(--fg)}
 .m{font-family:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;font-size:12px;font-weight:600}
 .h{font-size:15px;font-weight:600}.s{fill:var(--mu)}.n{font-size:11px;font-weight:700;fill:var(--bg)}

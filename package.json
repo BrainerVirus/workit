@@ -34,6 +34,7 @@
     "test:acceptance": "bun test test/acceptance/deterministic.test.ts",
     "write:capabilities": "bun scripts/write-capabilities.ts",
     "write:budget": "bun scripts/write-budget.ts",
+    "write:diagrams": "bun scripts/write-diagram-twins.ts",
     "write:schemas": "bun packages/workit-core/scripts/write-schemas.ts",
     "lint": "oxlint",
     "postlint": "bun run lint:rules",

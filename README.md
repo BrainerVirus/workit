@@ -4,23 +4,29 @@
 [![npm](https://img.shields.io/npm/v/@workit-dev/cli.svg?label=workit-cli)](https://www.npmjs.com/package/@workit-dev/cli)
 [![license: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-**Workflow rails for agentic coding.** The agent decides *what* to do; the
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
+  <img alt="Workit: workflow rails for coding agents, and a ledger of what really happened. A check that exited 0, a verdict by another session and a merge, stamped Verified." src="docs/assets/banner.svg" width="880">
+</picture>
+
+**Workflow rails for coding agents.** The agent decides *what* to do; the
 `workit` CLI does the *how* (branch, commit, push, PR, CI, stack, merge) and
-records *proof* of what it observed. You stay in the loop for product
-judgment, not for checking whether the tests really ran or the push really
-landed.
+writes down what it saw, so a claim is never the proof. You stay in the loop
+for product calls, not for checking whether the tests really ran or the push
+really landed.
 
 One shared core ships as native integrations for **Claude Code, OpenCode
 and Codex CLI/desktop**, plus a standalone CLI.
 
-Seven stops, one page: [how Workit works](https://brainervirus.github.io/workit/),
-an illustrated tour ([source](docs/how-it-works.html)).
+**See it first:** [how Workit works](https://brainervirus.github.io/workit/),
+an illustrated tour in seven stops ([source](docs/how-it-works.html)).
 
 - **Observed, not claimed.** `workit check` runs your real test command and
   records the exit code, HEAD and tree. An agent saying "tests pass" is a note,
   not evidence.
 - **Author ≠ verifier.** Verdicts are recorded per session in a SHA-keyed
-  ledger; the session that wrote the code can never verify it.
+  ledger; the session that wrote the code never counts as its independent
+  verifier.
 - **Bounded autonomy.** Per-workspace grants decide how far an agent may go
   (push, PR, merge) without asking. Your host's permission prompts still win.
 - **No bookkeeping.** Every branch is its own implicit task. Agents never
@@ -41,13 +47,19 @@ an illustrated tour ([source](docs/how-it-works.html)).
 
 ## How it works
 
-![Architecture: an agent on a host reads the skills, AGENTS.md and the worker orders; host hooks steer its tool calls and deny a short list of mistakes; the workit CLI does git, PR, CI and release work and refuses at the point of effect (PR base, protected push, a merge without green checks, a non-author verdict at the head SHA and the grant); the forge holds branch protection and required checks; grants set the ceiling and the ledger records checks and verdicts](docs/assets/diagrams/architecture.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/diagrams/architecture-dark.svg">
+  <img alt="Architecture: an agent on a host reads the skills, AGENTS.md and the worker orders; host hooks steer its tool calls and deny a short list of mistakes; the workit CLI does git, PR, CI and release work and refuses at the point of effect (PR base, protected push, a merge without green checks, a non-author verdict at the head SHA and the grant); the forge holds branch protection and required checks; grants set the ceiling and the ledger records checks and verdicts" src="docs/assets/diagrams/architecture.svg">
+</picture>
 
 The agent decides what to do; hooks steer it and deny only the few mistakes in
 the [threat model](docs/specs/threat-model.md); the CLI refuses at the action,
 the same on every host. A change goes round the delivery loop:
 
-![Delivery loop: shape, implement in its own worktree, workit check (a passing run of the same clean tree is reused), workit pr create, workit ci wait polling with no model (a babysitter agent starts only on red CI or a review thread), a non-author verifier's verdict at the head SHA once per PR after the last push, workit pr merge when granted, verify-delivery](docs/assets/diagrams/delivery.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/diagrams/delivery-dark.svg">
+  <img alt="Delivery loop: shape, implement in its own worktree, workit check (a passing run of the same clean tree is reused), workit pr create, workit ci wait polling with no model (a babysitter agent starts only on red CI or a review thread), a non-author verifier&#x27;s verdict at the head SHA once per PR after the last push, workit pr merge when granted, verify-delivery" src="docs/assets/diagrams/delivery.svg">
+</picture>
 
 `workit ci wait` decides ready, waiting or failed by one rule
 ([CI readiness](docs/guides/delivery.md#pull-requests-and-ci)); where its numbers
