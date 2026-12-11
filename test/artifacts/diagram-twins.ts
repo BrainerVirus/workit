@@ -1,4 +1,4 @@
-// Dark twins of the docs' SVG diagrams and the README banner. GitHub picks an
+// Dark twins of the docs' SVG diagrams and the README art. GitHub picks an
 // image by its own theme only through <picture>; an SVG's own
 // prefers-color-scheme follows the OS instead, so a light page could show a
 // dark diagram. Each source keeps its dark palette under `svg.dark{…}`, and
@@ -10,12 +10,15 @@ import path from "node:path";
 
 export const REPO_ROOT = path.resolve(import.meta.dir, "..", "..");
 
-/** Repo-relative paths of every SVG that gets a dark twin. */
-export const twinSources = (): string[] => [
-  "docs/assets/banner.svg",
-  ...readdirSync(path.join(REPO_ROOT, "docs/assets/diagrams"))
+const svgsIn = (dir: string): string[] =>
+  readdirSync(path.join(REPO_ROOT, dir))
     .filter((name) => name.endsWith(".svg") && !name.endsWith("-dark.svg"))
-    .map((name) => `docs/assets/diagrams/${name}`),
+    .map((name) => `${dir}/${name}`);
+
+/** Repo-relative paths of every SVG that gets a dark twin: the README art and the docs diagrams. */
+export const twinSources = (): string[] => [
+  ...svgsIn("docs/assets"),
+  ...svgsIn("docs/assets/diagrams"),
 ];
 
 export const twinPath = (source: string): string => source.replace(/\.svg$/u, "-dark.svg");
