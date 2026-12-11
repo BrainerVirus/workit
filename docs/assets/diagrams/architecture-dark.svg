@@ -118,5 +118,5 @@ text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helveti
 <text x="626" y="330" class="s" font-size="10">merge gate reads</text>
 <rect class="gate" x="456" y="192" width="196" height="64" rx="6" fill="none" stroke="var(--ok)" stroke-width="2"/>
 
-<text x="20" y="466" class="s">Host permission prompts stay authoritative; Workit adds no consent prompts of its own. The session that wrote a commit can never verify it.</text>
+<text x="20" y="466" class="s">Host permission prompts stay authoritative; Workit adds no consent prompts of its own. A commit's author never counts as its independent verifier.</text>
 </svg>
