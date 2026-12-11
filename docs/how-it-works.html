@@ -6,7 +6,7 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>How Workit works: a ledger for coding agents</title>
     <meta
       name="description"
@@ -548,9 +548,11 @@
           background 0.2s ease,
           color 0.2s ease;
       }
-      .index a:hover {
-        transform: translateX(2px);
-        color: var(--ink);
+      @media (hover: hover) {
+        .index a:hover {
+          transform: translateX(2px);
+          color: var(--ink);
+        }
       }
       .index a[aria-current="true"] {
         transform: translateX(0);
@@ -563,6 +565,106 @@
         .ink {
           transition: none;
         }
+      }
+
+      /* Phones: a pager in place of the thumb tabs, clear of the browser's own bar. */
+      .pager {
+        display: none;
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        z-index: 5;
+        grid-template-columns: 3rem 1fr 3rem;
+        align-items: center;
+        gap: 0.25rem;
+        padding: 0.35rem max(0.5rem, env(safe-area-inset-right))
+          calc(0.35rem + env(safe-area-inset-bottom)) max(0.5rem, env(safe-area-inset-left));
+        background: var(--cloth);
+        border-top: 1px solid var(--rule-strong);
+        font-family: var(--print);
+      }
+      .pager a.step {
+        display: grid;
+        place-items: center;
+        height: 2.75rem;
+        border-radius: 8px;
+        color: var(--paper);
+        font-size: 1.6rem;
+        line-height: 1;
+        text-decoration: none;
+      }
+      @media (prefers-color-scheme: dark) {
+        .pager a.step {
+          color: var(--ink);
+        }
+      }
+      .pager a.step[aria-disabled="true"] {
+        visibility: hidden;
+      }
+      .pager details {
+        position: relative;
+      }
+      .pager summary {
+        list-style: none;
+        display: flex;
+        justify-content: center;
+        align-items: baseline;
+        gap: 0.5rem;
+        height: 2.75rem;
+        line-height: 2.75rem;
+        border-radius: 8px;
+        border: 1px solid var(--rule-strong);
+        background: var(--paper);
+        color: var(--ink);
+        cursor: pointer;
+      }
+      .pager summary::-webkit-details-marker {
+        display: none;
+      }
+      .pager summary .no {
+        color: var(--red);
+        font-weight: 700;
+      }
+      .pager summary::after {
+        content: "\25B4";
+        color: var(--ink-soft);
+      }
+      .pager details[open] summary::after {
+        content: "\25BE";
+      }
+      .pager ol {
+        position: absolute;
+        bottom: calc(100% + 0.5rem);
+        left: 0;
+        right: 0;
+        margin: 0;
+        padding: 0.35rem;
+        list-style: none;
+        background: var(--paper);
+        border: 1px solid var(--rule-strong);
+        border-radius: 10px;
+        box-shadow: 0 12px 30px rgb(0 0 0 / 0.35);
+      }
+      .pager ol a {
+        display: flex;
+        gap: 0.75rem;
+        padding: 0 0.75rem;
+        line-height: 2.75rem;
+        border-radius: 6px;
+        color: var(--ink);
+        text-decoration: none;
+      }
+      .pager ol a span {
+        color: var(--red);
+        min-width: 1ch;
+      }
+      .pager ol a[aria-current="true"] {
+        background: var(--ink);
+        color: var(--paper);
+      }
+      .pager ol a[aria-current="true"] span {
+        color: inherit;
       }
 
       footer.colophon {
@@ -637,33 +739,19 @@
           padding: 0.5rem 0.75rem;
         }
         .index {
-          top: auto;
-          bottom: 0;
-          left: 0;
-          right: 0;
-          transform: none;
-          flex-direction: row;
-          gap: 0;
-          overflow-x: auto;
-          background: var(--cloth);
-          padding: 4px 4px 0;
-          scrollbar-width: none;
+          display: none;
         }
-        .index a {
-          transform: translateY(6px);
-          border-radius: 8px 8px 0 0;
-          border: 1px solid var(--rule-strong);
-          border-bottom: 0;
-          white-space: nowrap;
+        .pager {
+          display: grid;
         }
-        .index a:hover {
-          transform: translateY(3px);
+        .cf {
+          grid-template-columns: 1fr;
         }
-        .index a[aria-current="true"] {
-          transform: translateY(0);
+        .cf .val {
+          margin-bottom: 0.35rem;
         }
         footer.colophon {
-          padding-bottom: 5rem;
+          padding-bottom: calc(5rem + env(safe-area-inset-bottom));
         }
       }
       /* The smallest phones (320 px): the install command and the ribbons shrink to fit. */
@@ -705,6 +793,36 @@
       <a href="#grants">Grants</a>
       <a href="#ship">Ship</a>
       <a href="#handoff">Handoff</a>
+    </nav>
+    <nav class="pager" aria-label="Tour stops, one at a time">
+      <a class="step prev" href="#top" aria-label="Previous stop">&lsaquo;</a>
+      <details>
+        <summary><span class="no">&#8470;</span><span class="name">Contents</span></summary>
+        <ol>
+          <li>
+            <a href="#hosts"><span>1</span>Hosts</a>
+          </li>
+          <li>
+            <a href="#guards"><span>2</span>Guards</a>
+          </li>
+          <li>
+            <a href="#checks"><span>3</span>Checks</a>
+          </li>
+          <li>
+            <a href="#verdicts"><span>4</span>Verdicts</a>
+          </li>
+          <li>
+            <a href="#grants"><span>5</span>Grants</a>
+          </li>
+          <li>
+            <a href="#ship"><span>6</span>Ship</a>
+          </li>
+          <li>
+            <a href="#handoff"><span>7</span>Handoff</a>
+          </li>
+        </ol>
+      </details>
+      <a class="step next" href="#hosts" aria-label="Next stop">&rsaquo;</a>
     </nav>
 
     <div class="book">
@@ -1129,6 +1247,17 @@ workit setup</pre>
           [...document.querySelectorAll(".index a")].map((a) => [a.hash.slice(1), a]),
         );
         const stops = [...tabs.keys()].map((id) => document.getElementById(id));
+        const pager = document.querySelector(".pager");
+        const pagerNo = pager.querySelector("summary .no");
+        const pagerName = pager.querySelector("summary .name");
+        const prev = pager.querySelector(".prev");
+        const next = pager.querySelector(".next");
+        const pagerLinks = [...pager.querySelectorAll("ol a")];
+        const menu = pager.querySelector("details");
+        for (const a of pagerLinks) a.addEventListener("click", () => (menu.open = false));
+        document.addEventListener("click", (e) => {
+          if (menu.open && !menu.contains(e.target)) menu.open = false;
+        });
         let ticking = false;
         const mark = () => {
           ticking = false;
@@ -1136,6 +1265,16 @@ workit setup</pre>
           let current = null;
           for (const s of stops) if (s.getBoundingClientRect().top <= line) current = s.id;
           for (const [id, a] of tabs) a.setAttribute("aria-current", String(id === current));
+          // The phone pager names the stop being read and points at its neighbours.
+          const at = current === null ? -1 : stops.findIndex((s) => s.id === current);
+          pagerNo.textContent = at < 0 ? "\u2116" : String(at + 1);
+          pagerName.textContent = at < 0 ? "Contents" : tabs.get(current).textContent;
+          prev.href = at <= 0 ? "#top" : "#" + stops[at - 1].id;
+          prev.setAttribute("aria-disabled", String(at < 0));
+          next.href = at >= stops.length - 1 ? "#start-h" : "#" + stops[at + 1].id;
+          next.setAttribute("aria-disabled", String(at >= stops.length - 1));
+          for (const a of pagerLinks)
+            a.setAttribute("aria-current", String(a.hash.slice(1) === current));
         };
         addEventListener(
           "scroll",
