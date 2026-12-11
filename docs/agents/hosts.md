@@ -8,7 +8,10 @@ hooks fail open, migrations, grants) are in
 
 How the pieces fit on a host:
 
-![Architecture: an agent on a host (tier 1 Claude Code and OpenCode, tier 2 Codex) reads skills, AGENTS.md and the worker orders; host hooks steer its tool calls and deny a short list; the workit CLI refuses at the point of effect; the forge holds branch protection and required checks; grants set the ceiling and the ledger records checks and verdicts](../assets/diagrams/architecture.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/diagrams/architecture-dark.svg">
+  <img alt="Architecture: an agent on a host (tier 1 Claude Code and OpenCode, tier 2 Codex) reads skills, AGENTS.md and the worker orders; host hooks steer its tool calls and deny a short list; the workit CLI refuses at the point of effect; the forge holds branch protection and required checks; grants set the ceiling and the ledger records checks and verdicts" src="../assets/diagrams/architecture.svg">
+</picture>
 
 ## Checks that enforce the rest
 

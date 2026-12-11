@@ -9,7 +9,10 @@ SQLite file that a later `workit stats` reads. It is rebuildable from the host
 files only while they last (Claude Code transcripts age out), so it lives in
 the state dir, not the cache.
 
-![Stores and readers: Claude Code JSONL transcripts, the Codex state sqlite threads table and the OpenCode session_v2 table (read only) feed the per-user index.db; the workit CLI and hooks write the per-user workit.db and, per clone, ledger.jsonl and store.db (check logs; on main, verdict captures, tasks and a ledger copy); workit stats and workit sessions read them, and the dashboard, the Claude Code sessions pane, the OpenCode TUI plugin (main only) and agents use the same JSON envelopes](../assets/diagrams/stores.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/diagrams/stores-dark.svg">
+  <img alt="Stores and readers: Claude Code JSONL transcripts, the Codex state sqlite threads table and the OpenCode session_v2 table (read only) feed the per-user index.db; the workit CLI and hooks write the per-user workit.db and, per clone, ledger.jsonl and store.db (check logs; on main, verdict captures, tasks and a ledger copy); workit stats and workit sessions read them, and the dashboard, the Claude Code sessions pane, the OpenCode TUI plugin (main only) and agents use the same JSON envelopes" src="../assets/diagrams/stores.svg">
+</picture>
 
 ## The file
 
