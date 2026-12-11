@@ -135,7 +135,7 @@ jobs:
 
       # Each gate runs concurrently; logs are printed per gate afterwards so
       # failures stay readable. docs-tests are the test files that read the
-      # repo's Markdown (README.md, docs/guides, docs/agents): a docs-only PR
+      # repo's docs (commands, links, diagram twins, the README CLI table): a docs-only PR
       # skips the test legs, so they gate here, where every PR runs.
       - name: Lint, format, knip, typecheck, react-doctor, actionlint, zizmor, docs tests
         run: |
@@ -149,7 +149,7 @@ jobs:
             "bun run doctor"
             "actionlint"
             "zizmor --offline --no-progress --config .github/zizmor.yml .github/workflows"
-            "bun test test/artifacts/docs-commands.test.ts test/workit-cli/dir.test.ts"
+            "bun test test/artifacts/docs-commands.test.ts test/artifacts/docs-links.test.ts test/artifacts/diagram-twins.test.ts test/workit-cli/docs-cli-table.test.ts test/workit-cli/dir.test.ts"
           )
           out="$RUNNER_TEMP/gates"
           mkdir -p "$out"
