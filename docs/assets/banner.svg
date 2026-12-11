@@ -34,9 +34,9 @@ text{fill:var(--ink);font-family:Charter,"Bitstream Charter","Sitka Text","Iowan
 <g class="ink i3"><text x="560" y="160" class="seq">#33805</text><text x="630" y="160" class="mono" font-size="14">pr.merged</text><text x="722" y="160" class="it">#1164</text><text x="850" y="160" text-anchor="end">8856280</text></g>
 <path class="row" d="M560 170H850M560 175H850"/>
 </g>
-<g class="stamp" transform="rotate(-7 780 205)">
+<g transform="rotate(-7 780 205)"><g class="stamp">
 <rect class="st" x="712" y="189" width="136" height="38" rx="6" stroke-width="3"/>
 <rect class="st" x="717" y="194" width="126" height="28" rx="4" stroke-width="1.2"/>
 <text class="stx" x="780" y="215" font-size="19" letter-spacing="2.5" text-anchor="middle">VERIFIED</text>
-</g>
+</g></g>
 </svg>
