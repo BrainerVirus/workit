@@ -116,7 +116,8 @@
         padding: 0.25rem 0.75rem;
       }
 
-      /* The book: one long ruled page with the red double rule down its margin. */
+      /* The book: plain ledger paper with the red double rule down its margin; only the
+         ledger tables are ruled, each row on its own line. */
       .book {
         max-width: 1080px;
         margin: 0 auto;
@@ -132,11 +133,6 @@
             var(--red) var(--margin),
             transparent var(--margin)
           ),
-          repeating-linear-gradient(
-            to bottom,
-            transparent 0 calc(var(--line) - 1px),
-            var(--rule) calc(var(--line) - 1px) var(--line)
-          ),
           var(--paper);
         box-shadow:
           0 0 0 1px var(--paper-edge),
@@ -147,30 +143,32 @@
       .folio {
         display: grid;
         grid-template-columns: var(--margin) minmax(0, 1fr);
-        padding: calc(var(--line) * 2) 0 calc(var(--line) * 2);
+        padding: calc(var(--line) * 1.5) 0;
         scroll-margin-top: var(--line);
       }
-      .folio + .folio {
-        border-top: 3px double var(--rule-strong);
-      }
-      .margin {
-        padding: 0 1.25rem 0 1rem;
-        text-align: right;
+      /* Running head: the stop's name on the left, its folio number at the outer corner. */
+      .body > .runhead {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        max-width: 760px;
+        margin: 0 0 calc(var(--line) * 1.5);
+        padding-bottom: 0.2rem;
+        border-bottom: 1px solid var(--ink-soft);
         font-family: var(--print);
+        font-size: 0.95rem;
         color: var(--ink-soft);
       }
-      .margin .no {
-        display: block;
-        font-size: 2.6rem;
-        line-height: calc(var(--line) * 2);
-        color: var(--red);
+      .runhead .name {
+        font-style: italic;
+      }
+      .runhead .folio-no {
         font-variant-numeric: oldstyle-nums;
       }
-      .margin .head {
-        display: block;
-        font-size: 0.92rem;
-        line-height: var(--line);
-        font-style: italic;
+      .runhead .folio-no b {
+        color: var(--red);
+        font-weight: 700;
+        font-size: 1.35rem;
       }
       .body {
         padding: 0 clamp(1.25rem, 4vw, 4.5rem) 0 2rem;
@@ -195,7 +193,7 @@
       }
       h2 {
         font-size: clamp(1.6rem, 3.4vw, 2.25rem);
-        line-height: calc(var(--line) * 1.5);
+        line-height: 1.2;
       }
 
       /* ---------- Cover ---------- */
@@ -275,12 +273,16 @@
         color: var(--ink-soft);
         text-align: left;
         padding: 0 0.75rem 0 0;
-        border-bottom: 1px solid var(--rule-strong);
+        border-bottom: 1px solid var(--ink-soft);
       }
       .ledger td {
-        padding: 0 0.75rem 0 0;
-        vertical-align: top;
-        line-height: var(--line);
+        padding: 0.3rem 0.75rem 0.15rem 0;
+        vertical-align: baseline;
+        line-height: 1.5;
+        border-bottom: 1px solid var(--rule-strong);
+      }
+      .ledger tbody tr:last-child td {
+        border-bottom: 3px double var(--rule-strong);
       }
       .ledger td.seq {
         color: var(--red);
@@ -366,7 +368,7 @@
         display: flex;
         gap: clamp(0.75rem, 3vw, 2.5rem);
         margin: 0 0 var(--line);
-        align-items: flex-start;
+        align-items: stretch;
         flex-wrap: wrap;
       }
       .ribbon {
@@ -581,20 +583,15 @@
         }
       }
       @media (max-width: 760px) {
+        pre.cmd {
+          white-space: pre-wrap;
+          overflow-wrap: anywhere;
+        }
         :root {
           --margin: 3.25rem;
         }
         body {
           font-size: 16px;
-        }
-        .margin {
-          padding: 0 0.5rem 0 0.25rem;
-        }
-        .margin .no {
-          font-size: 1.6rem;
-        }
-        .margin .head {
-          display: none;
         }
         .body {
           padding: 0 1rem 0 1rem;
@@ -617,9 +614,6 @@
           bottom: auto;
           display: inline-block;
           margin: 0 0 var(--line) 1rem;
-        }
-        .cover .margin .no {
-          visibility: hidden;
         }
         .install {
           padding: 0 0.6rem;
@@ -672,6 +666,32 @@
           padding-bottom: 5rem;
         }
       }
+      /* The smallest phones (320 px): the install command and the ribbons shrink to fit. */
+      @media (max-width: 359px) {
+        .install {
+          max-width: 100%;
+          gap: 0.5rem;
+          padding: 0 0.5rem;
+        }
+        .install code {
+          font-size: 0.72rem;
+        }
+        .copy {
+          padding: 0 0.35rem;
+        }
+        .ribbons {
+          gap: 0.35rem;
+          flex-wrap: wrap;
+        }
+        .ribbon {
+          flex: 1 1 6.5rem;
+          padding: 0.4rem 0.4rem 1.3rem;
+          font-size: 0.8rem;
+        }
+        .ribbon small {
+          font-size: 0.72rem;
+        }
+      }
     </style>
   </head>
   <body>
@@ -689,7 +709,7 @@
 
     <div class="book">
       <header class="folio cover" id="top">
-        <div class="margin" aria-hidden="true"><span class="no">&#8470;</span></div>
+        <div class="margin" aria-hidden="true"></div>
         <div class="body">
           <h1>Workit</h1>
           <p class="lede">
@@ -754,10 +774,11 @@
 
       <main id="tour">
         <section class="folio" id="hosts" aria-labelledby="hosts-h">
-          <div class="margin" aria-hidden="true">
-            <span class="no">1</span><span class="head">Hosts</span>
-          </div>
+          <div class="margin" aria-hidden="true"></div>
           <div class="body">
+            <p class="runhead" aria-hidden="true">
+              <span class="name">Hosts</span><span class="folio-no">Folio <b>1</b></span>
+            </p>
             <h2 id="hosts-h">One book, bound for every host</h2>
             <p>
               Workit is one core with a native integration for each coding agent you run: a plugin
@@ -788,10 +809,11 @@ workit doctor</pre>
         </section>
 
         <section class="folio" id="guards" aria-labelledby="guards-h">
-          <div class="margin" aria-hidden="true">
-            <span class="no">2</span><span class="head">Guards</span>
-          </div>
+          <div class="margin" aria-hidden="true"></div>
           <div class="body">
+            <p class="runhead" aria-hidden="true">
+              <span class="name">Guards</span><span class="folio-no">Folio <b>2</b></span>
+            </p>
             <h2 id="guards-h">A short list of refusals, at the action</h2>
             <p>
               Host hooks steer the agent toward Workit's verbs and deny a short list of real
@@ -832,10 +854,11 @@ workit doctor</pre>
         </section>
 
         <section class="folio" id="checks" aria-labelledby="checks-h">
-          <div class="margin" aria-hidden="true">
-            <span class="no">3</span><span class="head">Checks</span>
-          </div>
+          <div class="margin" aria-hidden="true"></div>
           <div class="body">
+            <p class="runhead" aria-hidden="true">
+              <span class="name">Checks</span><span class="folio-no">Folio <b>3</b></span>
+            </p>
             <h2 id="checks-h">Observed, not claimed</h2>
             <p>
               <code>workit check</code> runs your real test command and records the exit code, the
@@ -874,10 +897,11 @@ workit check --heavy -- npx jest</pre>
         </section>
 
         <section class="folio" id="verdicts" aria-labelledby="verdicts-h">
-          <div class="margin" aria-hidden="true">
-            <span class="no">4</span><span class="head">Verdicts</span>
-          </div>
+          <div class="margin" aria-hidden="true"></div>
           <div class="body">
+            <p class="runhead" aria-hidden="true">
+              <span class="name">Verdicts</span><span class="folio-no">Folio <b>4</b></span>
+            </p>
             <h2 id="verdicts-h">The author is not the verifier</h2>
             <p>
               A verdict is keyed to a commit SHA and to the session that recorded it. The session
@@ -923,10 +947,11 @@ workit ledger verdict tests-verified --how "read the diff; ran the unit tests"</
         </section>
 
         <section class="folio" id="grants" aria-labelledby="grants-h">
-          <div class="margin" aria-hidden="true">
-            <span class="no">5</span><span class="head">Grants</span>
-          </div>
+          <div class="margin" aria-hidden="true"></div>
           <div class="body">
+            <p class="runhead" aria-hidden="true">
+              <span class="name">Grants</span><span class="folio-no">Folio <b>5</b></span>
+            </p>
             <h2 id="grants-h">You decide how far it goes</h2>
             <p>
               Each workspace carries a grant: how far an agent may take a change without asking.
@@ -953,10 +978,11 @@ workit grant set my-repo push=true pr=true merge=verified</pre>
         </section>
 
         <section class="folio" id="ship" aria-labelledby="ship-h">
-          <div class="margin" aria-hidden="true">
-            <span class="no">6</span><span class="head">Ship</span>
-          </div>
+          <div class="margin" aria-hidden="true"></div>
           <div class="body">
+            <p class="runhead" aria-hidden="true">
+              <span class="name">Ship</span><span class="folio-no">Folio <b>6</b></span>
+            </p>
             <h2 id="ship-h">From branch to merged, row by row</h2>
             <p>
               The delivery loop runs on verbs, not on a model watching a spinner.
@@ -1014,10 +1040,11 @@ workit pr merge --squash</pre>
         </section>
 
         <section class="folio" id="handoff" aria-labelledby="handoff-h">
-          <div class="margin" aria-hidden="true">
-            <span class="no">7</span><span class="head">Handoff</span>
-          </div>
+          <div class="margin" aria-hidden="true"></div>
           <div class="body">
+            <p class="runhead" aria-hidden="true">
+              <span class="name">Handoff</span><span class="folio-no">Folio <b>7</b></span>
+            </p>
             <h2 id="handoff-h">Carried forward to the next page</h2>
             <p>
               Work outlives a session. A handoff brief carries the branch, the head, which checks
@@ -1041,8 +1068,11 @@ workit sessions continue-in 3f2a --host codex</pre>
       </main>
 
       <section class="folio" aria-labelledby="start-h">
-        <div class="margin" aria-hidden="true"><span class="no">&#8756;</span></div>
+        <div class="margin" aria-hidden="true"></div>
         <div class="body">
+          <p class="runhead" aria-hidden="true">
+            <span class="name">Start</span><span class="folio-no">Last page</span>
+          </p>
           <h2 id="start-h">Open your own book</h2>
           <p>
             Node.js 24 or newer. The setup wizard finds your hosts, installs the ones you pick with

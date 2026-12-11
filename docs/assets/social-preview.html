@@ -31,7 +31,7 @@
             #b8322f 175px,
             transparent 175px
           ),
-          repeating-linear-gradient(to bottom, transparent 0 39px, #bcd0b2 39px 40px), #e8efe1;
+          #e8efe1;
         color: #1c2947;
         font-family: system-ui, "Segoe UI", Roboto, "Noto Sans", sans-serif;
         position: relative;
@@ -81,11 +81,15 @@
         border-collapse: collapse;
         width: 900px;
         font-size: 27px;
+        border-top: 2px solid #4a5670;
       }
       td {
-        height: 40px;
-        padding: 0 18px 0 0;
-        vertical-align: bottom;
+        padding: 8px 18px 6px 0;
+        vertical-align: baseline;
+        border-bottom: 2px solid #9dba92;
+      }
+      tr:last-child td {
+        border-bottom: 5px double #9dba92;
       }
       .seq {
         color: #b8322f;
@@ -131,7 +135,6 @@
     </style>
   </head>
   <body>
-    <div class="no print">&#8470;</div>
     <h1 class="print">Workit</h1>
     <p class="lede">
       Workflow rails for coding agents, and a ledger<br />of what really happened. Claude Code,
