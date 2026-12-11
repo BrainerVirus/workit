@@ -5,6 +5,13 @@ observed in the run ledger. Each one checks the workspace
 [grants](grants.md) where it applies; a host deny always wins.
 
 <picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/delivery-loop-dark.svg">
+  <img alt="The delivery loop: shape, worktree, check (exit 0, recorded), pull request, CI polled with no model, a verdict from a session that is not the author, merge when granted, delivered once the forge confirms; red CI or a review thread sends a babysitter back to fix it." src="../assets/delivery-loop.svg" width="880">
+</picture>
+
+In detail:
+
+<picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/diagrams/delivery-dark.svg">
   <img alt="Delivery loop: shape, implement in its own worktree, workit check (a passing run of the same clean tree is reused), workit pr create, workit ci wait polling with no model (a babysitter agent starts only on red CI or a review thread), a non-author verifier&#x27;s verdict at the head SHA once per PR after the last push, workit pr merge when granted, verify-delivery" src="../assets/diagrams/delivery.svg">
 </picture>

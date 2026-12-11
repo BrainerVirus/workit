@@ -23,7 +23,7 @@ const markdownUnder = (dir: string): string[] =>
 const INTENTIONAL = new Map<string, string[]>([
   ["workit cutover", ["README.md", "docs/guides/migration.md"]], // removed in 3.0 (migration notes)
   ["workit action", ["docs/guides/migration.md"]], // removed in 6.0 (migration notes)
-  ["workit status", ["README.md"]], // the wrong form whose unblock names `workit task status`
+  ["workit status", ["docs/guides/cli.md"]], // the wrong form whose unblock names `workit task status`
   ["workit migration pending", ["README.md", "docs/guides/configuration.md"]], // a hook message
   ["workit context skipped", ["README.md", "docs/guides/claude-code.md"]], // a hook message
 ]);

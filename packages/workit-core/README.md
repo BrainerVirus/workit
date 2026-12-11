@@ -9,7 +9,7 @@ policy, checks, forge and stack logic, host-hook protocol, and the single
 source of the thirteen method skills. Every host adapter and the CLI bundle it.
 
 End users do not install this package; install the CLI or a host plugin (see
-the [root README](https://github.com/BrainerVirus/workit#quickstart)). Use it directly only to build a
+the [root README](https://github.com/BrainerVirus/workit#get-started)). Use it directly only to build a
 new host adapter.
 
 | Path | Contents |

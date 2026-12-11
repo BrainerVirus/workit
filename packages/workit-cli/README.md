@@ -26,6 +26,6 @@ host plugin, and prints the `npx -y @workit-dev/cli@<version> upgrade --cli --ho
 command for the matching version.
 
 See the root [README](https://github.com/BrainerVirus/workit) for concepts and the
-[CLI reference](https://github.com/BrainerVirus/workit#cli-reference), and the
+[CLI reference](https://github.com/BrainerVirus/workit/blob/main/docs/guides/cli.md), and the
 [guides](https://github.com/BrainerVirus/workit/tree/main/docs/guides) for verification, delivery, grants and
 configuration.
