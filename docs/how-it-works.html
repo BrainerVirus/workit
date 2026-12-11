@@ -119,6 +119,9 @@
       /* The book: plain ledger paper with the red double rule down its margin; only the
          ledger tables are ruled, each row on its own line. */
       .book {
+        /* The stamp starts its thump at nearly twice its size; never let that
+           (or any animation) widen the page into a sideways scroll on phones. */
+        overflow-x: clip;
         max-width: 1080px;
         margin: 0 auto;
         background:
