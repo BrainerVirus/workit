@@ -878,12 +878,12 @@ workit check --heavy -- npx jest</pre>
             <span class="no">4</span><span class="head">Verdicts</span>
           </div>
           <div class="body">
-            <h2 id="verdicts-h">The author never signs off</h2>
+            <h2 id="verdicts-h">The author is not the verifier</h2>
             <p>
               A verdict is keyed to a commit SHA and to the session that recorded it. The session
-              that wrote the code can never verify it: a fresh verifier reads the diff, runs the
-              checks on the real surface and records its verdict at the head. Push again and the
-              verdict no longer covers the new head.
+              that wrote the code never counts as its independent verifier: a fresh session reads
+              the diff, runs the checks on the real surface and records its verdict at the head. A
+              push that changes the diff needs a new verdict.
             </p>
             <div class="stamped">
               <table class="ledger">
@@ -942,7 +942,7 @@ workit ledger verdict tests-verified --how "read the diff; ran the unit tests"</
                 <dt>pr=true</dt>
                 <dd>open and update pull requests</dd>
                 <dt>merge=verified</dt>
-                <dd>only with an independent verdict at the head</dd>
+                <dd>with the verdict the head's review lane asks for, never unverified</dd>
               </dl>
             </div>
             <pre
