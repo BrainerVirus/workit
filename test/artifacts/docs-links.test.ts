@@ -11,10 +11,13 @@ import path from "node:path";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..", "..");
 
+// Repo-relative paths stay POSIX on every OS, as Markdown links are written.
+const posix = path.posix;
+
 const markdownUnder = (dir: string): string[] =>
   readdirSync(path.join(REPO_ROOT, dir), { withFileTypes: true }).flatMap((entry) => {
-    const rel = path.join(dir, entry.name);
-    if (entry.isDirectory()) return rel === path.join("docs", "archive") ? [] : markdownUnder(rel);
+    const rel = posix.join(dir, entry.name);
+    if (entry.isDirectory()) return rel === "docs/archive" ? [] : markdownUnder(rel);
     return entry.name.endsWith(".md") ? [rel] : [];
   });
 
@@ -23,7 +26,7 @@ const DOCS = (): string[] => [
   "CONTRIBUTING.md",
   ...markdownUnder("docs"),
   ...readdirSync(path.join(REPO_ROOT, "packages"))
-    .map((name) => path.join("packages", name, "README.md"))
+    .map((name) => posix.join("packages", name, "README.md"))
     .filter((rel) => existsSync(path.join(REPO_ROOT, rel))),
 ];
 
@@ -45,10 +48,17 @@ function proseLines(markdown: string): { line: number; raw: string; text: string
 
 /** GitHub's heading anchor: lowercase, markup and punctuation dropped, spaces to dashes. */
 function slug(heading: string): string {
-  return heading
-    .replace(/<[^>]+>/gu, "")
-    .replace(/\[([^\]]*)\]\([^)]*\)/gu, "$1")
-    .replace(/`/gu, "")
+  // Code spans keep their text (a `<tag>` placeholder included); HTML and
+  // link markup outside them render as their text.
+  const text = heading
+    .split(/(`+[^`]*?`+)/u)
+    .map((part, index) =>
+      index % 2 === 1
+        ? part.replace(/^`+|`+$/gu, "")
+        : part.replace(/<[^>]+>/gu, "").replace(/\[([^\]]*)\]\([^)]*\)/gu, "$1"),
+    )
+    .join("");
+  return text
     .trim()
     .toLowerCase()
     .replace(/[^\p{L}\p{N}\p{M}_\- ]/gu, "")
@@ -88,7 +98,7 @@ function brokenLinks(
       if (/^(?:[a-z]+:|\/\/)/iu.test(target)) continue;
       const [rawPath, anchor] = target.split("#", 2);
       const rel = rawPath
-        ? path.normalize(path.join(path.dirname(file), decodeURI(rawPath)))
+        ? posix.normalize(posix.join(posix.dirname(file), decodeURI(rawPath)))
         : file;
       const content = read(rel);
       if (content === null) {
@@ -121,6 +131,8 @@ test("slug follows GitHub's heading anchors", () => {
     "100-the-packages-move-to-workit-dev",
   );
   expect(slug("Host permissions (workit setup)")).toBe("host-permissions-workit-setup");
+  expect(slug("`workit release tag <vX.Y.Z>`")).toBe("workit-release-tag-vxyz");
+  expect(slug("Run <em>this</em> [now](a.md)")).toBe("run-this-now");
 });
 
 test("the gate catches a missing file, a missing anchor and a duplicate heading's suffix", () => {
