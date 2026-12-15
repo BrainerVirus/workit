@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `workit git merge [<base>]` brings the freshly fetched base into a PR branch through the repository's hooks when a rebase is unwanted or conflicts: a conflict stops with the merge in progress and lists the paths, `--continue` commits the resolution (linted message, session trailer) and `--abort` restores the branch; the next push needs no force. In a Workit workspace the shell hook now refuses raw `git commit|merge|push|cherry-pick|revert|am` that skip the hooks (`-c core.hooksPath=…` however spelled, `--no-verify`, `-n` on commit), naming the workit verb to use (#1200).
 
+### Fixed
+
+- workit youtrack note, time, meeting, update and create post only a text that an earlier --show printed (a changed text needs a new --show), so no comment reaches YouTrack before the user has seen it (#1196)
+
 ## [3.0.0] - 2026-12-11
 
 ### Added
