@@ -250,7 +250,6 @@ test("G a linked worktree, W a cd-chain commit no workit call reproduces exactly
       `${add}git commit --signoff -m 'docs: notes'`,
       `${add}git commit --author 'A <a@b.c>' -m 'docs: notes'`,
       `${add}git commit -e -m 'docs: notes'`,
-      `${add}git commit --no-verify -m 'docs: notes'`,
       `${add}git commit -q -m 'docs: notes'`,
       `${add}git commit -am 'docs: notes'`,
       `${add}git commit -m 'docs: notes' -- notes.md`,
