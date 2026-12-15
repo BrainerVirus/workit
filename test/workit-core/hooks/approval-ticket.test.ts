@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { consumeInlineAsk, INLINE_ASK_TTL_MS } from "@/packages/workit-core/src/approvals/store";
 import { youTrackAsk } from "@/packages/workit-core/src/approvals/youtrack-ask";
+import { showDraft } from "@/packages/workit-core/src/core/youtrack-tools";
 import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
 import { codexAdapter } from "@/packages/workit-core/src/hooks/hosts/codex";
 import { ytrackGate } from "@/packages/workit-core/src/hooks/ytrack-guard";
@@ -26,6 +27,8 @@ beforeAll(() => {
 beforeEach(() => {
   run += 1;
   process.env.WORKIT_STATE_DIR = path.join(base, `state-${run}`);
+  // Show, then post (#1196): the note was printed with --show before any ask.
+  showDraft("youtrack:X-1:comment", "Progress:\n- done");
 });
 afterAll(() => {
   for (const [key, value] of [

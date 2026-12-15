@@ -7,6 +7,7 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { inlineAskFor, inlineCallIn } from "@/packages/workit-core/src/approvals/inline";
+import { showDraft } from "@/packages/workit-core/src/core/youtrack-tools";
 import { postBacklinks, type IssueLink } from "@/packages/workit-core/src/forge/issue-link";
 import type { ResolvedForge } from "@/packages/workit-core/src/forge/resolve";
 import { useConfigHome } from "../../shared/grant-home";
@@ -60,6 +61,8 @@ test("Given Claude Code, When the backlink is pending, Then the note names one p
     expect(outcome.note).not.toMatch(/ap_[a-z2-7]{8}|workit approve/u);
     const plain = inlineCallIn(call);
     expect(plain?.plain).toBe(true);
+    // Show, then post (#1196): the agent prints the backlink with --show first.
+    if (plain?.plain) showDraft("youtrack:IRPT-74:comment", plain.words.at(-1) ?? "");
     const ask = plain?.plain ? inlineAskFor(plain.words, dir) : null;
     expect(ask?.text).toContain("Linked from PR #5: https://github.com/o/r/pull/5");
   }

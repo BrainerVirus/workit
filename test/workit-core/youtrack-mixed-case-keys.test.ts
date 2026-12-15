@@ -8,6 +8,7 @@ import { youTrackAsk } from "@/packages/workit-core/src/approvals/youtrack-ask";
 import { readExternalContext } from "@/packages/workit-core/src/core/context-read";
 import { context, parseIssueRef } from "@/packages/workit-core/src/core/youtrack";
 import { ISSUE_RE } from "@/packages/workit-core/src/core/youtrack-id";
+import { showDraft } from "@/packages/workit-core/src/core/youtrack-tools";
 import { parseIssueRef as parseIssueLinkRef } from "@/packages/workit-core/src/forge/issue-link";
 import { deriveYouTrackIssueFromBranch } from "@/packages/workit-core/src/forge/pr-body";
 import { ytrackGate } from "@/packages/workit-core/src/hooks/ytrack-guard";
@@ -90,6 +91,8 @@ test("the ytrack guard maps a mixed-case write to its workit youtrack call", () 
 });
 
 test("the host ask and issue links read the mixed-case key", () => {
+  // Show, then post (#1196): the host asks only for a text --show printed.
+  showDraft(`youtrack:${KEY}:comment`, "hola");
   expect(youTrackAsk(["note", KEY, "--markdown", "hola"], root)?.action).toBe(
     `workit youtrack note ${KEY}`,
   );
