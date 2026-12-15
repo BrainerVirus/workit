@@ -88,6 +88,8 @@ const note = async (env: NodeJS.ProcessEnv = {}) => {
     stdout: (text) => void (stdout += text),
     stderr: () => {},
   };
+  // Shown first (#1196): the gate under test is the host scope, not show-then-post.
+  await run(["note", "DEMO-1", "--markdown", "y", "--show"], { ...io, stdout: () => {} });
   const code = await run(["note", "DEMO-1", "--markdown", "y"], io);
   let calls: string[] = [];
   try {

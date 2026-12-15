@@ -221,6 +221,36 @@ test("G the default ask, W raw ytrack writes no workit verb covers, T Claude Cod
   }
 });
 
+/** The raw edits and deletes of the #1196 incident: each wrote to YouTrack unseen. */
+const EDITS = [
+  "ytrack issue comment delete X-1 1-2 --yes",
+  "ytrack issue comment rm X-1 1-2",
+  "ytrack issue comment edit X-1 1-2 --body t",
+  "ytrack issue comment update X-1 1-2 --body-file c.md",
+  "ytrack issue edit X-1 --description-file f.md",
+  "ytrack issue update X-1 --description 'New text'",
+  "ytrack issue delete X-1 --yes",
+];
+
+test("G the default ask, W a raw ytrack comment edit or delete, or an issue edit or delete (#1196), T Claude Code asks and the other hosts deny with the exact user step; comment list passes", () => {
+  for (const command of EDITS) {
+    const asked = claude(command);
+    expect(asked.kind, command).toBe("ask");
+    expect(asked.reason, command).toContain(`\`${command}\` (no workit youtrack verb covers it)`);
+    const denied = codex(command);
+    expect(denied.kind, command).toBe("deny");
+    expect(denied.reason, command).toContain(
+      `For \`${command}\` (no workit youtrack verb covers it), the user decides: ask the user, and if they agree they run it in their own terminal.`,
+    );
+  }
+  for (const command of [
+    "ytrack issue comment list X-1",
+    "ytrack issue comment list X-1 --json id,text",
+  ])
+    for (const [host, run] of Object.entries(HOSTS))
+      expect(run(command).kind, `${host}: ${command}`).toBe("pass");
+});
+
 test("G the default ask, W the write is wrapped, chained, piped or respelled, T it gets the same deny", () => {
   for (const command of WRAPPED)
     for (const [host, run] of Object.entries(HOSTS)) {

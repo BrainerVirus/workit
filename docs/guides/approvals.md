@@ -35,6 +35,13 @@ marker with its sha256; after a revision the print starts with a line diff
 from the text printed last (`-` removed, `+` added), then the new full text.
 `workit release notes draft` and `show` print release notes the same way.
 
+A YouTrack write shows before it asks (#1196): the agent first runs the same
+call with `--show`, which prints the draft and posts nothing. A call whose
+exact text no `--show` printed (a text changed since counts as new) is
+refused with `draft_not_shown` and the `--show` call to run; the host asks
+nothing for it, so no yes can exist for a text the agent never printed. See
+[YouTrack](youtrack.md#show-then-post).
+
 The agent must run the call as its own plain command, with no pipe, chain,
 redirect, `cd`, variable or `bash -c` around it; otherwise the host cannot
 show it to you, and Workit denies the call and names the plain form. A
@@ -140,6 +147,11 @@ workspace seal stay a terminal step.
 
 ## Rules
 
+- A host prompt you never saw is no yes, but Workit cannot always tell:
+  OpenCode's auto accept (`session.permissions: autoaccept` in its TUI)
+  answers every ask unshown, Workit's included. Keep it off where an agent
+  writes to YouTrack. (Claude Code's `bypassPermissions` and `dontAsk` are
+  detected, and the call refuses.)
 - One yes covers one run of exactly what you saw. A change to the subject (a
   one-byte draft edit) needs a new yes (`approval_stale`); a second run needs
   a new one too (`approval_consumed`).

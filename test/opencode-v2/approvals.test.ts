@@ -270,10 +270,79 @@ test("Given Claude Code, When `workit ledger void` runs in its shell, Then it st
   expect(refused.json().unblock).toContain("in a terminal outside the agent host");
 });
 
-test("Given an OpenCode session, When the agent runs a YouTrack write, Then OpenCode asks with the full text and a yes binds the ticket to that call in that session", () => {
+/** A shell with no ytrack on PATH: no test here can reach a real YouTrack. */
+const noYtrackShell = (root: string): NodeJS.ProcessEnv => {
+  const empty = path.join(root, ".no-ytrack");
+  mkdirSync(empty, { recursive: true });
+  return { ...opencodeShell(), PATH: empty };
+};
+
+test("Given youtrack.writes ask under OpenCode and a note text never shown, When the agent runs workit youtrack note, Then OpenCode is not asked, no ticket reaches the shell and the verb posts nothing; shown first, the draft prints before the ask (#1196)", async () => {
+  const root = repo();
+  const note = "Avance Workshop 4:\n- repos updated\n- Herald spelled right";
+  writeFileSync(path.join(root, "note.md"), note);
+  const asks: ApprovalAsks = new Map();
+  const command = "workit youtrack note X-2 --file note.md";
+  // The incident (3.0.0): this first call got a ticket though no person read
+  // a prompt (OpenCode's auto accept answers every ask), and posted at once.
+  const first = ask(root, command, asks);
+  expect(first.effect).not.toBe("ask");
+  expect(yes(command, asks)[INLINE_TICKET_ENV]).toBeUndefined();
+  const refused = await cli(root, ["youtrack", "note", "X-2", "--file", "note.md", "--json"], {
+    ...noYtrackShell(root),
+  });
+  expect(refused.code).toBe(3);
+  expect(refused.json().data).toMatchObject({ reason: "draft_not_shown", posted: false });
+  expect(refused.json().unblock).toBe("workit youtrack note X-2 --file note.md --show");
+
+  // `--show` prints the whole draft and posts nothing; only then does the call ask.
+  let printed = "";
+  const shown = await main(["youtrack", "note", "X-2", "--file", "note.md", "--show"], {
+    cwd: root,
+    env: noYtrackShell(root),
+    stdout: (text) => void (printed += text),
+    stderr: () => undefined,
+  });
+  expect(shown).toBe(0);
+  for (const line of note.split("\n")) expect(printed).toContain(line);
+  expect(printed).toContain("show this to the user verbatim in chat");
+  const asked = ask(root, command, asks, "call-2");
+  expect(asked.effect).toBe("ask");
+  for (const line of note.split("\n")) expect(asked.message).toContain(line);
+});
+
+test("Given an OpenCode session, When the agent runs a raw ytrack comment edit or delete or an issue description edit (#1196), Then OpenCode asks with the call and the text it posts; comment list is not asked", () => {
+  const root = repo();
+  writeFileSync(path.join(root, "desc.md"), "Workshop 4 scope:\n- two sessions of 60 minutes");
+  const asks: ApprovalAsks = new Map();
+  for (const command of [
+    "ytrack issue comment delete X-1 1-2 --yes",
+    "ytrack issue comment edit X-1 1-2 --body t",
+    "ytrack issue edit X-1 --description-file desc.md",
+  ]) {
+    const event = ask(root, command, asks);
+    expect(event.effect, command).toBe("ask");
+    expect(event.message, command).toContain(command);
+  }
+  const described = ask(root, "ytrack issue edit X-1 --description-file desc.md", asks);
+  expect(described.message).toContain("- two sessions of 60 minutes");
+  expect(ask(root, "ytrack issue comment list X-1", asks).effect).toBe("allow");
+});
+
+test("Given an OpenCode session, When the agent runs a YouTrack write, Then OpenCode asks with the full text and a yes binds the ticket to that call in that session", async () => {
   const root = repo();
   const note = "Progress:\n- step one\n- step two";
   writeFileSync(path.join(root, "note.md"), note);
+  // Show, then post (#1196): the text was printed for the user first.
+  expect(
+    (
+      await cli(
+        root,
+        ["youtrack", "note", "X-1", "--file", "note.md", "--show", "--json"],
+        noYtrackShell(root),
+      )
+    ).code,
+  ).toBe(0);
   const asks: ApprovalAsks = new Map();
   const command = "workit youtrack note X-1 --file note.md";
   const event = ask(root, command, asks);
