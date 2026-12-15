@@ -14,7 +14,7 @@ import { emit, ok, type Io } from "../output";
 import { forgeFail, parseFlags, usage } from "./forge-common";
 import { ensureImplicitTask } from "./implicit-task";
 
-export const MERGE_USAGE =
+const MERGE_USAGE =
   "workit git merge [<base>] [-m <msg>] [--trailer <key: value>]… | --continue [-m <msg>] [--trailer <key: value>]… | --abort [--json]";
 
 const short = (sha: string | null): string => (sha ? sha.slice(0, 12) : "(none)");
