@@ -926,7 +926,7 @@ export const VERBS: readonly VerbEntry[] = [
       log: readOnlyGuess("log", "log --oneline -20"),
     },
     summary:
-      "Policy-checked branch (--carry moves uncommitted changes onto it), hunk staging and commit (Workit-Session trailer); push with a lease and the tip verified",
+      "Policy-checked branch (--carry moves uncommitted work onto it), hunk staging and commit (Workit-Session trailer); push with a lease, the tip verified",
     subcommands: [
       {
         name: "branch",
