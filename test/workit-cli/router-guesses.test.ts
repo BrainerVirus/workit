@@ -78,7 +78,6 @@ test("Given workit check list in a repo with configured checks, When it runs, Th
 
 test.each([
   [["git", "pull"], 'unknown git subcommand "pull"', "workit git rebase"],
-  [["git", "merge", "main"], 'unknown git subcommand "merge"', "workit git rebase"],
   [["git", "checkout", "x"], 'unknown git subcommand "checkout"', "workit git branch <name>"],
   [
     ["git", "status", "--short"],

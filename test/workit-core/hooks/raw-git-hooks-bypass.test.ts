@@ -19,6 +19,8 @@ const git = (cwd: string, ...args: string[]) => {
   const run = spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], {
     cwd,
     encoding: "utf8",
+    timeout: 20_000,
+    stdio: ["ignore", "pipe", "pipe"],
   });
   if (run.status !== 0) throw new Error(`git ${args.join(" ")}: ${run.stderr}`);
   return run.stdout.trim();
