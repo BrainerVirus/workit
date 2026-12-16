@@ -49,6 +49,19 @@ describe("paths", () => {
     expect(of("A=/tmp/a && rm -rf $A").removes[0].abs).toBe("/tmp/a");
   });
 
+  test("an unknown variable in an argument that is no path is not a fact", () => {
+    const effects = of("echo $X");
+    expect(effects.unresolved).toEqual([]);
+    expect(effects.commands[0].argv).toEqual(["echo", "$X"]);
+  });
+
+  test("~ is the env's HOME, unknown without one", () => {
+    expect(of("rm -rf ~/x").removes[0].abs).toBe("/home/u/x");
+    const homeless = of("rm -rf ~/x", { env: {} });
+    expect(homeless.removes[0].abs).toBeNull();
+    expect(homeless.unresolved).toEqual([{ kind: "var-unset", word: "$HOME", segment: 0 }]);
+  });
+
   test("a single-quoted $ is literal", () => {
     expect(of("rm '$D'").removes[0].abs).toBe("/home/u/repo-x/$D");
   });

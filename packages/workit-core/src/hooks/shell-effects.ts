@@ -309,8 +309,14 @@ class Walk {
     if (texts === null) return [{ raw, abs: null, segment }];
     return texts.map((text) => {
       let file = dialect === "powershell" && path.sep === "/" ? text.replaceAll("\\", "/") : text;
-      if (live && (file === "~" || file.startsWith("~/")))
-        file = (this.ctx.env.HOME || os.homedir()) + file.slice(1);
+      if (live && (file === "~" || file.startsWith("~/"))) {
+        const home = this.ctx.env.HOME;
+        if (!home) {
+          this.note("var-unset", "$HOME", segment);
+          return { raw, abs: null, segment };
+        }
+        file = home + file.slice(1);
+      }
       if (live && /[*?[]/.test(file)) this.note("glob", raw, segment);
       if (!path.isAbsolute(file) && scope.dir === null) {
         this.note("cd-unknown", raw, segment);
@@ -500,10 +506,13 @@ class Walk {
     const live = inputLive.slice(from);
     const name = commandName(raw[0]);
     if (!name) return;
+    // An argument is reported as the command sees it; only a path's unknowns are facts.
+    this.silent = true;
     const words = raw.map((word, index) => {
-      const texts = live[index] ? this.expand(word, true, { ...scope }, place, dialect) : [word];
+      const texts = live[index] ? this.expand(word, true, scope, place, dialect) : [word];
       return texts?.length === 1 ? texts[0] : word;
     });
+    this.silent = false;
     const here: Scope =
       unwrapped.chdir === undefined
         ? scope
@@ -521,8 +530,9 @@ class Walk {
       const args = /^-c(?:o(?:m(?:m(?:a(?:n(?:d)?)?)?)?)?)?$/i.test(raw[1] ?? "")
         ? words.slice(2)
         : words.slice(1);
+      runner(args.join(" "), dialect, false);
       scope.untrusted = true;
-      return runner(args.join(" "), dialect, false);
+      return;
     }
     if (REBINDS_ANY.has(name)) scope.untrusted = true;
     if (BINDERS.has(name))
@@ -589,7 +599,7 @@ class Walk {
     const target = cdTarget(raw);
     const index = target === null ? -1 : raw.indexOf(target, 1);
     if (PUSHD.has(name)) scope.stack.push(scope.dir);
-    if (target === null) scope.dir = PUSHD.has(name) ? null : this.ctx.env.HOME || os.homedir();
+    if (target === null) scope.dir = PUSHD.has(name) ? null : this.ctx.env.HOME || null;
     else if (target === "-") {
       this.note("cd-unknown", target, place);
       scope.dir = null;
@@ -606,15 +616,11 @@ class Walk {
     dialect: ShellDialect,
     wrappers: string[],
   ) {
-    const runs = findCommands(raw);
+    const runs = findCommands(raw).map((line) => line.slice(unwrap(line).at));
     const removes =
-      raw.includes("-delete") ||
-      runs.some((line) =>
-        REMOVERS.test(commandName(unwrap(line).at < line.length ? line[unwrap(line).at] : "")),
-      );
-    for (const line of runs) {
-      if (line.includes("{}")) this.note("glob", "{}", place);
-      const inner = line.slice(unwrap(line).at);
+      raw.includes("-delete") || runs.some((line) => REMOVERS.test(commandName(line[0])));
+    for (const inner of runs) {
+      if (inner.includes("{}")) this.note("glob", "{}", place);
       if (SHELLS.has(commandName(inner[0])))
         this.nested(shellScript(inner, undefined), "posix", depth, scope, place, true);
       else if (inner.length) {
@@ -629,7 +635,8 @@ class Walk {
     }
     if (!removes) return;
     const end = raw.findIndex((word, index) => index > 0 && /^[-(!]/.test(word));
-    const roots = end === 1 ? ["."] : raw.slice(1, end < 0 ? undefined : end);
+    const named = raw.slice(1, end < 0 ? undefined : end);
+    const roots = named.length ? named : ["."];
     for (const root of roots)
       this.effects.removes.push(
         ...this.paths(root, live[raw.indexOf(root)] ?? false, scope, place, dialect),
