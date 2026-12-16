@@ -50,7 +50,13 @@ Tiers: `smoke` (a few cases, Haiku) for each slice that changes what agents
 see (skills, hooks, verb output); `full` (every case) before a release, on
 both legs with `--gate first-try` ([release.md](release.md#qualification)):
 every `firstTry` case passes all its runs and no other case drops against the
-committed baseline. Sonnet and Opus are optional. A smoke run on Haiku costs cents of
+committed baseline. A PR that grows always-loaded text (the `GATED` keys in
+`scripts/check-budget-growth.ts`: bootstrap, hooks, schemas, skill
+descriptions) runs the smoke tier on both legs (`--model claude-haiku-5-5`,
+and `--host opencode --model deepseek-v4.1-flash --provider go`) and commits
+both `summary.json` files, or CI fails: weak models pay for that text every
+turn, and the bench, not a char count, judges whether it is worth it. Known
+gap: no case drives `workit_worker` yet (#1222). Sonnet and Opus are optional. A smoke run on Haiku costs cents of
 subscription-equivalent usage; the printed `$` is Claude Code's
 `total_cost_usd`.
 

@@ -1,13 +1,14 @@
 # What Workit puts in an agent's context (hook text, schemas, skills, agents,
-# help) may only grow on purpose: a PR that raises a value in
-# docs/qualification/context-budget.json needs the `context-increase` label.
+# help) may only grow on purpose: a PR that raises an always-loaded value in
+# docs/qualification/context-budget.json commits weak-model smoke results
+# (evals/results) with it; scripts/check-budget-growth.ts names the commands.
 # The drift itself is caught by test/behavior/context-budget.test.ts.
 name: Context budget
 
 on:
   pull_request:
     branches: [main]
-    types: [opened, reopened, synchronize, labeled, unlabeled]
+    types: [opened, reopened, synchronize]
 
 permissions: {}
 
@@ -25,7 +26,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          # The PR merge commit and its first parent (the base tip).
+          # The PR merge commit and its first parent (the base tip): enough for
+          # the budget at the base and `git diff HEAD^1...HEAD`.
           fetch-depth: 2
           persist-credentials: false
 
@@ -34,6 +36,4 @@ jobs:
           bun-version: "1.4.5"
 
       - name: Compare with the base
-        env:
-          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
         run: bun scripts/check-budget-growth.ts HEAD^1

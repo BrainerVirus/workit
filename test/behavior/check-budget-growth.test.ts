@@ -1,6 +1,7 @@
-// The context-increase gate (scripts/check-budget-growth.ts): only growth in
-// always-loaded text needs the label; on-demand growth is reported and passes.
-// Driven against a temp git repo whose base commit holds the budget.
+// The always-loaded growth gate (scripts/check-budget-growth.ts): growth in
+// always-loaded text needs both weak-model smoke summaries in the PR diff;
+// on-demand growth is reported and passes. Driven against a temp git repo
+// whose base commit holds the budget and whose HEAD commits the change.
 import { afterEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -10,6 +11,8 @@ import { REPO_ROOT } from "@/test/shared/helpers/packages";
 
 const SCRIPT = path.join(REPO_ROOT, "scripts/check-budget-growth.ts");
 const FILE = "docs/qualification/context-budget.json";
+const HAIKU = "evals/results/claude-haiku-5-5/summary.json";
+const DEEPSEEK = "evals/results/opencode-deepseek-v4.1-flash/summary.json";
 const BASE = {
   "bootstrap.invariant": 100,
   "skill.descriptions": 50,
@@ -38,8 +41,12 @@ const run = (cmd: string, args: string[], cwd: string, env: Record<string, strin
     },
   });
 
-/** A repo whose HEAD commits BASE, with `after` as the working-tree budget. */
-const check = (after: Record<string, number>, labels = "") => {
+/** A repo whose base commit holds BASE and whose HEAD commits `after` plus `summaries`. */
+const check = (
+  after: Record<string, number>,
+  summaries: string[] = [],
+  env: Record<string, string> = {},
+) => {
   const root = mkdtempSync(path.join(os.tmpdir(), "wk-budget-growth-"));
   cleanups.push(() => rmSync(root, { recursive: true, force: true }));
   writeFileSync(path.join(root, ".gitconfig"), "");
@@ -58,35 +65,56 @@ const check = (after: Record<string, number>, labels = "") => {
   git("add", FILE);
   git("commit", "-q", "-m", "base");
   writeFileSync(path.join(cwd, FILE), JSON.stringify(after));
-  const result = run(process.execPath, [SCRIPT, "HEAD"], cwd, { LABELS: labels });
+  for (const summary of summaries) {
+    mkdirSync(path.dirname(path.join(cwd, summary)), { recursive: true });
+    writeFileSync(path.join(cwd, summary), "{}");
+  }
+  git("add", "-A");
+  git("commit", "-q", "--allow-empty", "-m", "change");
+  const result = run(process.execPath, [SCRIPT, "HEAD^1"], cwd, env);
   return { status: result.status, output: `${result.stdout}${result.stderr}` };
 };
 
 describe("Given a committed context budget", () => {
-  test("When an always-loaded key grows without the label, Then the gate fails naming it", () => {
+  test("When an always-loaded key grows without bench summaries, Then the gate fails naming it and the smoke commands", () => {
     const { status, output } = check({ ...BASE, "skill.descriptions": 60 });
     expect(status).toBe(1);
     expect(output).toContain("skill.descriptions: 50 -> 60 (+10)");
-  });
-
-  test("When an always-loaded key grows with the context-increase label, Then the gate passes", () => {
-    const { status, output } = check(
-      { ...BASE, "bootstrap.invariant": 120 },
-      "bug,context-increase",
+    expect(output).toContain("bun scripts/eval/run.ts --model claude-haiku-5-5 --tier smoke");
+    expect(output).toContain(
+      "bun scripts/eval/run.ts --host opencode --model deepseek-v4.1-flash --tier smoke --provider go",
     );
-    expect(status).toBe(0);
-    expect(output).toContain("allowed by the context-increase label");
+    expect(output).toContain("commit evals/results");
   });
 
-  test("When only on-demand keys grow without the label, Then the gate passes and reports them", () => {
+  test("When an always-loaded key grows with only the Haiku summary, Then the gate fails naming the missing one", () => {
+    const { status, output } = check({ ...BASE, "bootstrap.invariant": 120 }, [HAIKU]);
+    expect(status).toBe(1);
+    expect(output).toContain(`missing ${DEEPSEEK}`);
+  });
+
+  test("When an always-loaded key grows with both summaries, Then the gate passes", () => {
+    const { status, output } = check({ ...BASE, "bootstrap.invariant": 120 }, [HAIKU, DEEPSEEK]);
+    expect(status).toBe(0);
+    expect(output).toContain("bench results committed");
+  });
+
+  test("When an always-loaded key grows and the old label is set, Then the label changes nothing", () => {
+    const { status } = check({ ...BASE, "bootstrap.invariant": 120 }, [], {
+      LABELS: "bug,context-increase",
+    });
+    expect(status).toBe(1);
+  });
+
+  test("When only on-demand keys grow without summaries, Then the gate passes and reports them", () => {
     const { status, output } = check({ ...BASE, "skill.x.refs": 900, "agent.x": 500 });
     expect(status).toBe(0);
-    expect(output).toContain("context budget grew (on-demand, no label needed)");
+    expect(output).toContain("context budget grew (on-demand, no bench needed)");
     expect(output).toContain("skill.x.refs: 300 -> 900 (+600)");
     expect(output).toContain("agent.x: 400 -> 500 (+100)");
   });
 
-  test("When a new always-loaded key appears without the label, Then the gate fails naming it", () => {
+  test("When a new always-loaded key appears without summaries, Then the gate fails naming it", () => {
     const { status, output } = check({ ...BASE, "hook.session-start.codex": 10 });
     expect(status).toBe(1);
     expect(output).toContain("hook.session-start.codex: new");

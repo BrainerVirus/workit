@@ -1,8 +1,8 @@
 // Layer 1 of the agent-behaviour eval (#425): the size of everything Workit
 // puts in an agent's context, in characters. docs/qualification/context-budget.json
 // holds the committed values; context-budget.test.ts fails when they drift,
-// `bun run write:budget` rewrites them, and CI asks for the
-// `context-increase` label when an always-loaded value grows
+// `bun run write:budget` rewrites them, and CI asks for committed
+// weak-model bench results when an always-loaded value grows
 // (scripts/check-budget-growth.ts). `skill.<name>` is SKILL.md alone,
 // `skill.<name>.refs` its other .md files, and `skill.descriptions` the
 // frontmatter descriptions every session loads.
