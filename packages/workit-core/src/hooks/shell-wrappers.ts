@@ -38,6 +38,7 @@ export const WRAPPERS: Readonly<Record<string, Wrapper>> = {
   watch: { values: ["-n", "-d", "--interval", "--differences", "-q", "--equexit"] },
   npx: { values: ["-p", "--package"] },
   bunx: { values: ["-p", "--package"] },
+  busybox: { values: [] },
   "!": { values: [] },
   "&": { values: [] },
 };

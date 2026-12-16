@@ -40,7 +40,9 @@ export type Unresolved = {
     | "glob"
     | "substitution"
     | "depth"
-    | "opaque-wrapper";
+    | "opaque-wrapper"
+    /** A link before a `..` that cannot be read: where the `..` lands is unknown. */
+    | "link";
   word: string;
   segment: number;
 };
