@@ -12,6 +12,7 @@ import {
   ledgerVerdict,
   registryTarget,
   shellMutationTargets,
+  windowsSlashed,
 } from "@/packages/workit-core/src/hooks/write-gate";
 
 setDefaultTimeout(120_000);
@@ -71,6 +72,20 @@ const LOOSENED = shapes(TEMP);
 /** The same shapes under `/tmp`, also a temp dir where it is not os.tmpdir() (macOS). */
 const MAY_LOOSEN = new Set([...LOOSENED, ...shapes("/tmp")]);
 
+/**
+ * main's registry check in shellGate (write-gate.ts:3202-3207 at 8e170c2): the command, then on
+ * Windows the command with unquoted `\` turned into `/`, as a POSIX shell drops them.
+ */
+const mainVerdict = (command: string) => {
+  const slashed = windowsSlashed(command);
+  return (
+    registryTarget(repo, shellMutationTargets(repo, command, "posix", "registry")) ??
+    (slashed === null
+      ? null
+      : registryTarget(repo, shellMutationTargets(repo, slashed, "posix", "registry")))
+  );
+};
+
 const refuses = (verdict: () => unknown): boolean => {
   try {
     return verdict() !== null;
@@ -89,9 +104,8 @@ test("Given every command literal in the guards' tests, When main's and the effe
   const loosened: string[] = [];
   const tightened: string[] = [];
   for (const command of corpus) {
-    const before = refuses(() =>
-      registryTarget(repo, shellMutationTargets(repo, command, "posix", "registry")),
-    );
+    const before = refuses(() => mainVerdict(command));
+    // ledgerVerdict makes the same two passes, the second read with effectsOf too.
     const after = refuses(() => ledgerVerdict(repo, command, "posix"));
     if (before && !after) loosened.push(command);
     if (!before && after) tightened.push(command);
