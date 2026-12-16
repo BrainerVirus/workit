@@ -60,13 +60,16 @@ afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 /** The temp dir as a POSIX shell spells it (`C:/…/Temp` on Windows, where `/tmp` is no temp dir). */
 const TEMP = realpathSync.native(tmpdir()).replaceAll("\\", "/");
 
-/** The #1185 shapes: a `.git` under a temp dir, reached through a variable or a cd. */
-const LOOSENED = [
-  `S=${TEMP}/c; cd $S/copy && rm -f .git`,
-  `D=${TEMP}/x; cd $D && rm -rf .git`,
-  `S=${TEMP}/c; rm -rf $S/copy/.git`,
-  `rm -rf ${TEMP}/copy/.git/workit`,
+/** The #1185 shapes under `root`: a `.git` in a temp dir, reached through a variable or a cd. */
+const shapes = (root: string) => [
+  `S=${root}/c; cd $S/copy && rm -f .git`,
+  `D=${root}/x; cd $D && rm -rf .git`,
+  `S=${root}/c; rm -rf $S/copy/.git`,
+  `rm -rf ${root}/copy/.git/workit`,
 ];
+const LOOSENED = shapes(TEMP);
+/** The same shapes under `/tmp`, also a temp dir where it is not os.tmpdir() (macOS). */
+const MAY_LOOSEN = new Set([...LOOSENED, ...shapes("/tmp")]);
 
 const refuses = (verdict: () => unknown): boolean => {
   try {
@@ -93,7 +96,8 @@ test("Given every command literal in the guards' tests, When main's and the effe
     if (before && !after) loosened.push(command);
     if (!before && after) tightened.push(command);
   }
-  expect(loosened.toSorted()).toEqual(LOOSENED.toSorted());
+  expect(loosened.filter((command) => !MAY_LOOSEN.has(command))).toEqual([]);
+  expect(LOOSENED.filter((command) => !loosened.includes(command))).toEqual([]);
   // Hooks steer, they do not fence (threat-model.md): nothing main allowed is newly refused.
   expect(tightened).toEqual([]);
 });
