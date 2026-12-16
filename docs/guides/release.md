@@ -91,15 +91,30 @@ In order, it:
 
 ### The tag prefix
 
-The release tag prefix is `v` unless set: the branch policy's
+The release tag prefix is, in order: the branch policy's
 `releaseTagPrefix`, else the workspace's own (`workit workspace set
 <workspace> releaseTagPrefix=` for bare-version tags such as `8.4.28-1`),
-else git-flow's `gitflow.prefix.versiontag`. A tag without the prefix is
+else git-flow's `gitflow.prefix.versiontag`. When none of them is set,
+Workit detects the prefix from the repository's tags: it takes the newest
+tag shaped `[v]X.Y.Z` (an optional suffix such as `-rc.1` allowed,
+compared by `X.Y.Z`) and uses its prefix, `v` or none. On a tie, and in a
+repository with no such tag, the prefix is `v`. A repository tagged
+`1.14.4` and `2.0.0` therefore releases `2.1.0` with nothing set, and one
+tagged `v1.0.0` keeps `v`. Set `releaseTagPrefix` when the detection
+picks the wrong one, for example in a repository moving between schemes.
+
+Every refusal and unblock names the repository's own shape
+(`<version>` or `v<version>`). A tag without the prefix is
 refused with the prefix named. A prefix starting with `-` is refused, since
 git would read it as an option. With the empty prefix, a release tag
 starts with dotted numbers (`1.2.3`, `8.4.28-1`, `2026.12.02`,
 `1.2.3.RELEASE`), so a commit id, a date such as `2026-12-02` or a lone
 number is no release tag.
+
+The shell hook reads the same prefix. A raw `git push origin 2.1.0` of a
+release tag is judged as a tag push, even before `2.1.0` exists locally,
+and never by the branch-name policy: it is refused with the release-tag
+reason and `workit git push --release 2.1.0`.
 
 ### Release settings
 
@@ -166,6 +181,36 @@ release push and never gets a forge release. `--at`, `--wait`,
 
 A moved `vN` is a rewritten tag: a clone that already holds the old `vN` keeps it on a plain
 `git fetch --tags`. Consumers that pin `vN` locally refresh it with `git fetch --tags --force`.
+
+## `workit release retag <tag> <sha>|--head`
+
+Moves a published release tag that went out on the wrong commit. Only you
+run it, at your own terminal:
+
+```bash
+workit release retag 1.2.0 3f9c2e1   # or --head for the checked-out commit
+```
+
+It refuses a floating alias tag (`alias_tag`, moved with `--float-major`
+instead), a tag the release branch's push remote does not have
+(`not_published`) and a commit that the fetched release branch (the
+line's production branch) does not contain (`not_on_release_branch`).
+Then it shows where the tag is and where it would go, and asks you to
+type the tag to confirm. Anything else moves nothing. In an agent's shell,
+a host mode no person sees, or without a terminal, it refuses
+`approval_refused` and names the exact command to ask you to run.
+
+On your yes it rewrites the local tag (annotated with the same message
+when the published one was annotated), force-pushes it leased on the
+value it read (`tag_moved` when the tag changed in between, and nothing
+moves), and verifies the remote tag. On GitHub it re-points the release
+(`target_commitish`). GitLab's API cannot change a release's commit, so
+on GitLab it says so and you check the release there. One
+`release.retagged` ledger row records `from` and `to`. When the tag is
+already on that commit, nothing moves.
+
+Like a moved alias, a retagged release is a rewritten tag: clones that
+already fetched it refresh with `git fetch --tags --force`.
 
 ## `workit release publish --draft <tag>`
 

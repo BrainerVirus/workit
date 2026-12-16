@@ -362,6 +362,14 @@ with its own preset takes that preset's default target branch over
 expression every subject must match. `config.json` may hold a global
 `branchPolicy` and `commitPolicy`; a workspace's own wins.
 
+`releaseTagPrefix` (in a workspace's `branchPolicy`, or at the top of the
+workspace entry) is the release tag prefix: `v` in `v1.2.3`, `""` for
+bare-version tags such as `1.2.3`. Unset, git-flow's
+`gitflow.prefix.versiontag` applies, else the prefix of the repository's
+newest `[v]X.Y.Z` tag, else `v`. So a repository tagged `1.14.4` and
+`2.0.0` needs nothing set
+([the tag prefix](release.md#the-tag-prefix)).
+
 `profiles` names variants of one workspace's policies, each with a
 `branchPolicy`, a `commitPolicy` or both; `defaultProfile` (a key of
 `profiles`) applies when none is named, and `WORKIT_PROFILE=<name>` picks one

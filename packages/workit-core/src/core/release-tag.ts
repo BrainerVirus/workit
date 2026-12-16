@@ -208,7 +208,7 @@ export type DraftPublishPlan = {
 export function planPublishDraft(cwd: string, tag: string): ForgeResult<DraftPublishPlan> {
   const parsed = releaseTagVersion(cwd, tag);
   if (!parsed.ok) return parsed;
-  const { version, production } = parsed.data;
+  const { version, tagPrefix, production } = parsed.data;
   const onTrunk = remoteTagOnTrunk(cwd, tag, production, {
     missing: (remote) => [
       `not_tagged: ${remote} has no tag ${tag}; a draft is published only for a tag the trunk carries`,
@@ -216,7 +216,7 @@ export function planPublishDraft(cwd: string, tag: string): ForgeResult<DraftPub
     ],
     offTrunk: [
       "a draft is published only for a tag on the trunk",
-      `land the release on ${production}, tag it there and test its draft: workit release tag <vX.Y.Z>`,
+      `land the release on ${production}, tag it there and test its draft: workit release tag ${tagPrefix}<version>`,
     ],
   });
   if (!onTrunk.ok) return onTrunk;

@@ -17,12 +17,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `workit git merge [<base>]` brings the freshly fetched base into a PR branch through the repository's hooks when a rebase is unwanted or conflicts: a conflict stops with the merge in progress and lists the paths, `--continue` commits the resolution (linted message, session trailer) and `--abort` restores the branch; the next push needs no force. In a Workit workspace the shell hook now refuses raw `git commit|merge|push|cherry-pick|revert|am` that skip the hooks (`-c core.hooksPath=…` however spelled, `--no-verify`, `-n` on commit), naming the workit verb to use (#1200).
+- `workit release retag <tag> <sha>|--head` moves a published release tag that went out on the wrong commit to a commit on its release branch, only after you type the tag at your own terminal (an agent's shell gets the exact command to ask you to run). The local and remote tag move, leased and verified; the GitHub release is re-pointed (GitLab's API cannot, and it says so); a `release.retagged` ledger row records the old and new commit. It refuses alias tags, unpublished tags and commits off the release branch (#1197).
 
 ### Fixed
 
 - workit youtrack note, time, meeting, update and create post only a text that an earlier --show printed (a changed text needs a new --show), so no comment reaches YouTrack before the user has seen it (#1196)
 - OpenCode delegation refusals name the change that makes the retry pass. A subagent call whose `sessionID` names no child of the coordinator (often an invented one) says to omit `sessionID` and shows the same call without it. A launch that fits several assigned workers lists every assigned worker id with its objective and says that `WORKER: <id>` and `WORKIT WORKER ID: <id>` lines both bind, so a batch of launches retries in one step. A `workit_*` tool field that belongs to another action (`candidateId` on a worker report) names the fields the sent action takes, and the example is always for the sent action (#1199).
 - a refused commit subject now names the allowed Conventional Commit types and offers a rewritten subject to retry with; pr create and pr edit --title also check commitlint's subject-case, type-case and subject-full-stop
+- Repositories with unprefixed release tags (`1.14.4`, `2.0.0`) work with nothing configured: when no `releaseTagPrefix` or `gitflow.prefix.versiontag` is set, the prefix comes from the newest `[v]X.Y.Z` tag, and every release refusal and unblock names the repository's own `<version>` shape instead of `v<version>`. A raw `git push origin 2.1.0` of a release tag, made or not yet made, is judged as a tag push with the release-tag reason, never by the branch-name policy (#1174).
 
 ## [3.0.0] - 2026-12-11
 

@@ -1047,6 +1047,12 @@ export const VERBS: readonly VerbEntry[] = [
         summary:
           "Tag-driven release (goreleaser and similar): under the release grant, tag the fetched remote trunk (or --at a commit on it) once its CI is green, the tag is new and the changelog has the version's section; push it (remote tip verified) without moving a local branch; --wait first waits for pending CI on the trunk, then watches the release workflow and verifies the forge release; --float-major instead moves only the floating major tag (v1) to the already released vX.Y.Z on the trunk, never with a forge release",
       },
+      {
+        name: "retag",
+        usage: "workit release retag <tag> <sha>|--head",
+        summary:
+          "Move a published release tag that went out on the wrong commit to a commit on its release branch (the user only, at a terminal: they type the tag to confirm): the local and remote tag move, leased and verified, the GitHub release is re-pointed (GitLab's API cannot, so it says so) and the ledger records the old and new commit; never an alias tag (--float-major moves those)",
+      },
     ],
     examples: [
       "workit release start 1.4.0",
@@ -1057,6 +1063,7 @@ export const VERBS: readonly VerbEntry[] = [
       "workit release package pkg-a 0.1.0 --dry-run",
       "workit release tag v1.4.0 --dry-run",
       "workit release tag v1.4.0 --float-major",
+      "workit release retag v1.4.0 --head",
       "workit release publish --draft v1.4.0 --wait",
       "workit release notes edit v1.3.0 --from-changelog",
     ],

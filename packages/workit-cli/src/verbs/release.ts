@@ -9,6 +9,7 @@
 //   workit release notes draft|show|approve <version>|<pkg-tag> [--package <name>] [--track <t>]
 //   workit release package <name> <version> [--at <ref>] [--latest] [--dry-run]
 //   workit release tag <vX.Y.Z> [--at <ref>] [--wait] [--dry-run]
+//   workit release retag <tag> <sha>|--head  (the user only, at a terminal)
 //   workit release notes edit <tag> --from-changelog
 //
 // Release notes (workspace or release track `releaseNotes`, default auto):
@@ -79,6 +80,7 @@ import {
   pushIdentity,
   usage,
 } from "./forge-common";
+import { releaseRetag, RETAG_USAGE } from "./release-retag";
 import { notesEdit, publishDraft, releaseTag } from "./release-tag";
 
 const START_USAGE = "workit release start <version> [--hotfix] [--track <t>] [--json]";
@@ -89,7 +91,8 @@ const NOTES_USAGE =
   "workit release notes draft <version> [--reset] | notes show <version> | notes approve <version>  [--package <name>] [--track <t>] | notes edit <tag> --from-changelog [--json]";
 const PACKAGE_USAGE =
   "workit release package <name> <version> [--at <ref>] [--latest] [--dry-run] [--json]";
-const USAGE = "workit release start|finish|publish|notes|package|tag ... (workit help release)";
+const USAGE =
+  "workit release start|finish|publish|notes|package|tag|retag ... (workit help release)";
 
 const defaultDeps: GrantDeps = {
   interactive: () => process.stdin.isTTY === true && process.stdout.isTTY === true,
@@ -928,6 +931,11 @@ export async function runRelease(
   if (sub === "publish") return publish(rest, io);
   if (sub === "notes") return notesVerb(rest, io, deps);
   if (sub === "package") return releasePackage(rest, io);
+  if (sub === "retag") {
+    const flags = parseFlags(rest, { head: "boolean" });
+    if (typeof flags === "string") return usage(io, flags, RETAG_USAGE);
+    return releaseRetag(flags, io, deps);
+  }
   if (sub === "tag")
     return releaseTag(rest, io, (tag, remote) =>
       // The release workflow the tag starts publishes the forge release, not the push;
