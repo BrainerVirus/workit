@@ -356,21 +356,17 @@ and its example is always for the action that was sent.
 ### Sessions in the TUI
 
 The package also exports a TUI plugin (`@workit-dev/opencode/tui`, built to
-`dist/tui.js`). OpenCode loads TUI plugins from `plugins` in
-`~/.config/opencode/cli.json`, not `opencode.json`, so add the package there too:
-
-```json
-{
-  "$schema": "https://opencode.ai/v2/cli.json",
-  "plugins": ["@workit-dev/opencode"]
-}
-```
+`dist/tui.js`). OpenCode loads it from the same `plugins` entry in
+`opencode.json` that registers Workit; no `cli.json` entry is needed (checked
+live on 2026-12-15).
 
 It adds `/workit-sessions` to slash completion and the command palette
 (OpenCode's own `/sessions` switches OpenCode sessions). The command runs
 `workit sessions list --json` when you invoke it, never at load, and opens a
-picker of the newest 50 sessions grouped by host (id, cwd, last activity,
-branch, model). Picking one shows the `workit sessions resume <id>` command to
+picker of the newest 50 sessions grouped by host. Each row reads repo, branch,
+age and the id's start (`shop-api  fix/login  2h  ses_d818`), fits the narrow
+dialog, and filters on any of them; the description carries the date, the
+whole branch, the model and the full id. Picking one shows the `workit sessions resume <id>` command to
 run from a terminal. If the CLI fails, the dialog shows its error. Checked on
 OpenCode 2.4.3. The OpenCode desktop app does not load TUI plugins (inferred from opencode 2.4.3's plugin-entry detection; not tested in the app); use
 `workit sessions list` there.

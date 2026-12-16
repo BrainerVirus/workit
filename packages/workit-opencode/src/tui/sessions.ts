@@ -45,17 +45,70 @@ const runWorkitCli: RunCli = (args) => {
 
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 16).replace("T", " ");
 
-const toOption = (row: SessionRow): SessionOption => ({
-  title: `${row.id.slice(0, 12)}  ${row.cwd ?? "?"}`,
-  value: row.id,
-  description: [day(row.updatedMs), row.branch, row.model, row.subagent ? "subagent" : undefined]
-    .filter(Boolean)
-    .join(" · "),
-  category: row.host,
-});
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+
+/** How long ago `ms` was, in a few columns: `now`, `5m`, `2h`, `yesterday`, `4d`, `3w`, `5mo`, `2y`. */
+export const age = (ms: number, now: number): string => {
+  const since = Math.max(0, now - ms);
+  if (since < MINUTE) return "now";
+  if (since < HOUR) return `${Math.floor(since / MINUTE)}m`;
+  if (since < DAY) return `${Math.floor(since / HOUR)}h`;
+  if (since < 2 * DAY) return "yesterday";
+  if (since < 7 * DAY) return `${Math.floor(since / DAY)}d`;
+  if (since < 60 * DAY) return `${Math.floor(since / (7 * DAY))}w`;
+  if (since < 365 * DAY) return `${Math.floor(since / (30 * DAY))}mo`;
+  return `${Math.floor(since / (365 * DAY))}y`;
+};
+
+/** `text` cut to `max` columns with an ellipsis in the middle, so both ends stay readable. */
+const elide = (text: string, max: number): string => {
+  if (text.length <= max) return text;
+  const head = Math.ceil((max - 1) / 2);
+  return `${text.slice(0, head)}…${text.slice(text.length - (max - 1 - head))}`;
+};
+
+/** The dialog is narrow: a title past this many columns loses its end. */
+export const TITLE_COLUMNS = 50;
+const REPO_COLUMNS = 18;
+const ID_COLUMNS = 8;
+
+const repoOf = (cwd: string | null): string =>
+  cwd === null ? "?" : (cwd.split(/[\\/]/u).findLast(Boolean) ?? cwd);
+
+/**
+ * A row leads with what tells sessions apart, the repo and the branch, then
+ * the age and the id's start; the filter matches the title, so all four stay
+ * in it. The date, the whole branch, the model and the full id go in the
+ * description.
+ */
+const toOption = (row: SessionRow, now: number): SessionOption => {
+  const repo = elide(repoOf(row.cwd), REPO_COLUMNS);
+  const tail = `  ${age(row.updatedMs, now)}  ${row.id.slice(0, ID_COLUMNS)}`;
+  const room = TITLE_COLUMNS - repo.length - tail.length - 2;
+  const branch = row.branch && room > 1 ? `  ${elide(row.branch, room)}` : "";
+  return {
+    title: `${repo}${branch}${tail}`,
+    value: row.id,
+    description: [
+      day(row.updatedMs),
+      row.branch,
+      row.model,
+      row.subagent ? "subagent" : undefined,
+      row.id,
+    ]
+      .filter(Boolean)
+      .join(" · "),
+    category: row.host,
+  };
+};
 
 /** The dialog options for the newest sessions, or the CLI's refusal as an Error. */
-export const loadSessionOptions = async (run: RunCli = runWorkitCli): Promise<SessionOption[]> => {
+export const loadSessionOptions = async (
+  run: RunCli = runWorkitCli,
+  now: number = Date.now(),
+): Promise<SessionOption[]> => {
   const out = await run(["sessions", "list", "--json", "--limit", String(SESSION_LIMIT)]);
   const parsed = JSON.parse(out) as {
     ok: boolean;
@@ -63,7 +116,7 @@ export const loadSessionOptions = async (run: RunCli = runWorkitCli): Promise<Se
     data?: { sessions?: SessionRow[] };
   };
   if (!parsed.ok) throw new Error(parsed.error ?? "workit sessions list failed");
-  return (parsed.data?.sessions ?? []).map(toOption);
+  return (parsed.data?.sessions ?? []).map((row) => toOption(row, now));
 };
 
 /** The slice of OpenCode's TUI `ui.dialog` the picker uses. */
