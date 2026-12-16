@@ -2740,38 +2740,107 @@ const unseenNudges = (input: HookInput, nudges: Map<string, string>, store: stri
   return fresh.map((kind) => nudges.get(kind) as string);
 };
 
-/** pgrep/pkill options whose value is the next word. */
-const PGREP_VALUES = new Set(["-d", "-g", "-G", "-P", "-s", "-t", "-u", "-U", "-F", "--signal"]);
+/** pgrep/pkill short options that take a value: the rest of their cluster, else the next word. */
+const PGREP_SHORT_VALUES = "dgGPstuUFOrq";
+/** pgrep/pkill long options that take a value (`--euid root` or `--euid=root`). */
+const PGREP_LONG_VALUES =
+  /^--(?:delimiter|pgroup|group|parent|session|signal|terminal|euid|uid|pidfile|older|runstates|cgroup|ns|nslist|queue)$/;
+/** pkill's signal option: `-9`, `-KILL`, `-SIGTERM`. */
+const PKILL_SIGNAL = /^-(?:\d+|(?:SIG)?[A-Z]{2,}\d*)$/;
+
+/** How a pgrep/pkill call matches: `-f`, `-x`/`--exact`, `-A`/`--ignore-ancestors`, and its pattern. */
+const pgrepOptions = (tool: string, words: readonly string[]) => {
+  const found = {
+    full: false,
+    exact: false,
+    ancestors: true,
+    pattern: undefined as string | undefined,
+  };
+  const flag = (char: string) => {
+    if (char === "f") found.full = true;
+    if (char === "x") found.exact = true;
+    if (char === "A") found.ancestors = false;
+  };
+  for (let index = 1; index < words.length; index++) {
+    const word = words[index];
+    if (word === "--") {
+      found.pattern ??= words[index + 1];
+      break;
+    }
+    if (word.startsWith("--")) {
+      const name = word.split("=")[0];
+      if (name === "--full") flag("f");
+      else if (name === "--exact") flag("x");
+      else if (name === "--ignore-ancestors") flag("A");
+      else if (PGREP_LONG_VALUES.test(name) && !word.includes("=")) index++;
+    } else if (word.startsWith("-") && word.length > 1) {
+      if (tool === "pkill" && PKILL_SIGNAL.test(word)) continue;
+      for (let at = 1; at < word.length; at++) {
+        const char = word[at];
+        if (!PGREP_SHORT_VALUES.includes(char)) {
+          flag(char);
+          continue;
+        }
+        if (at === word.length - 1) index++;
+        break;
+      }
+    } else found.pattern ??= word;
+  }
+  return found;
+};
+
+/**
+ * `pattern` with its first literal letter or digit bracketed (`[p]laywright`),
+ * never one inside a class, after an escape or in a `{n,m}` quantifier;
+ * null when it has none.
+ */
+const bracketFirstLiteral = (pattern: string): string | null => {
+  for (let index = 0; index < pattern.length; index++) {
+    const char = pattern[index];
+    if (char === "\\") index++;
+    else if (char === "[") {
+      const close = pattern.indexOf("]", index + 2);
+      if (close < 0) return null;
+      index = close;
+    } else if (char === "{") {
+      const close = pattern.indexOf("}", index);
+      if (close < 0) return null;
+      index = close;
+    } else if (char === "(" && pattern[index + 1] === "?") return null;
+    else if (/[A-Za-z0-9]/.test(char))
+      return `${pattern.slice(0, index)}[${char}]${pattern.slice(index + 1)}`;
+  }
+  return null;
+};
+
+/** Does `pattern`, as pgrep reads it (an extended regex), match `text`? */
+const regexMatches = (pattern: string, text: string): boolean => {
+  try {
+    return new RegExp(pattern).test(text);
+  } catch {
+    return text.includes(pattern);
+  }
+};
 
 /**
  * `pgrep -f`/`pkill -f` whose pattern matches the command line of the shell
  * running it (#1182): pkill kills that shell (exit 144), a `while pgrep -f`
  * wait never ends. The deny names the same command with the pattern's first
- * character bracketed, which matches the same processes but not itself.
+ * literal character bracketed, which matches the same processes but not
+ * itself. A pattern with no safe letter to bracket, or whose retry would
+ * still match itself, is left alone: the hook steers, it does not fence.
  */
 const selfMatchDenial = (command: string, dialect: ShellDialect): HookDecision | null => {
   for (const words of commandLines(command, dialect)) {
     const tool = commandName(words[0]);
     if (tool !== "pkill" && tool !== "pgrep") continue;
-    let full = false;
-    let pattern: string | undefined;
-    for (let index = 1; index < words.length; index++) {
-      const word = words[index];
-      if (word === "--full") full = true;
-      else if (PGREP_VALUES.has(word)) index++;
-      else if (/^-[A-Za-z]+$/.test(word)) full ||= word.includes("f");
-      else if (!word.startsWith("-")) pattern ??= word;
-    }
-    if (!full || !pattern || !/[A-Za-z0-9]/.test(pattern)) continue;
-    let matches: boolean;
-    try {
-      matches = new RegExp(pattern).test(command);
-    } catch {
-      matches = command.includes(pattern);
-    }
-    if (!matches) continue;
-    const bracketed = pattern.replace(/[A-Za-z0-9]/, (char) => `[${char}]`);
+    const { full, exact, ancestors, pattern } = pgrepOptions(tool, words);
+    // `-x` matches a whole command line exactly; `-A` leaves out pgrep's own ancestors.
+    if (!full || exact || !ancestors || !pattern || !regexMatches(pattern, command)) continue;
+    const bracketed = bracketFirstLiteral(pattern);
+    if (!bracketed) continue;
     const retry = bracketedRetry(command, dialect, pattern, bracketed);
+    if (retry === command || regexMatches(bracketed, retry)) continue;
     return {
       kind: "deny",
       reason: `workit: ${quote(`${tool} -f ${pattern}`)} matches the command line of the shell running it too, so ${tool === "pkill" ? "it kills that shell (exit 144)" : "it always finds one more process, and a wait on it never ends"}.\nRetry as: ${retry}\nWhy: pgrep/pkill -f with a bracketed first character (${quote(bracketed)}) matches the same processes but never its own command line.`,

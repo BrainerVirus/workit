@@ -90,6 +90,12 @@ Each one answers a mistake seen in real work:
 | A raw git command that skips the repository's hooks: `-c core.hooksPath=…` however spelled, `--no-verify` on `commit`, `merge`, `push`, `pull` or `rebase`, `-n` on `commit`, and a `git config` write of `core.hooksPath` in any scope (`--unset` passes) | Agents skipped the commit-msg and pre-commit hooks with `-c core.hooksPath=/dev/null` (#1200); the #1206 verifier found that a `git config core.hooksPath` write left a lasting bypass, and that `pull` and `rebase` run hooks too (#1204). |
 | `pgrep -f` or `pkill -f` whose pattern matches its own shell, denied once with the bracketed pattern as the retry (`pkill -f '[p]laywright'`) | The first `pkill -f <pattern>` matched the agent's own shell every time: 35 corrections in 30 OpenCode sessions in one week (#1182). |
 
+The heavy gate does not scan `bun -e`/`--eval`/`--print` code for heavy
+commands: that word is code, not a command name, and a hook steers, it does
+not fence. Likewise the `pgrep -f` deny passes a pattern with no literal
+letter to bracket safely, one under `-x` or `-A`, and one whose bracketed
+retry would still match itself.
+
 Everything else a confinement hook used to deny (a `$VAR` or `eval` target,
 `cd -`, a fetch) passes: the subagent is told its boundary once, at
 `SubagentStart`. A failing exit-code verb prints its failure on stderr, so a
