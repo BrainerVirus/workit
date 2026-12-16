@@ -225,6 +225,7 @@ test("G the default ask, W raw ytrack writes no workit verb covers, T Claude Cod
 const EDITS = [
   "ytrack issue comment delete X-1 1-2 --yes",
   "ytrack issue comment rm X-1 1-2",
+  "ytrack issue comment restore X-1 1-2",
   "ytrack issue comment edit X-1 1-2 --body t",
   "ytrack issue comment update X-1 1-2 --body-file c.md",
   "ytrack issue edit X-1 --description-file f.md",
