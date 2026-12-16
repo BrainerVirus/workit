@@ -41,6 +41,14 @@ import {
   type ShownDraft,
 } from "@workit-dev/core/src/core/youtrack-tools";
 import {
+  commentDraftTarget,
+  draftSha,
+  draftWasShown,
+  lastShownText,
+  newIssueDraftTarget,
+  timeDraftTarget,
+} from "@workit-dev/core/src/core/youtrack-drafts";
+import {
   findDuplicate,
   forgetPending,
   markerPresent,
@@ -87,7 +95,7 @@ import { emit as emitEnvelope, fail, ok, type Envelope, type Io } from "../outpu
 import { parseFlags, positiveInt, usage } from "./forge-common";
 
 const USAGE =
-  "workit youtrack note <ISSUE> (--markdown <t> | --file <p>) [--minutes <n>] [--date auto|YYYY-MM-DD] | youtrack time <ISSUE> --minutes <n> [--text <t>] [--date …] | youtrack meeting <ISSUE> --minutes <n> --text <t> [--date …] | youtrack update <ISSUE> [--markdown <t> | --file <p>] [--attach <file>]... [--minutes <n> [--text <t>] [--date …]] [--state <S>] [--command '<command>'] | youtrack show <ISSUE> | youtrack create --project <P> --summary <s> [--description <t> | --file <p>] [--attach <file>]... [--command '<command>']";
+  "workit youtrack note <ISSUE> (--markdown <t> | --file <p>) [--minutes <n>] [--date auto|YYYY-MM-DD] [--show] | youtrack time <ISSUE> --minutes <n> [--text <t>] [--date …] | youtrack meeting <ISSUE> --minutes <n> --text <t> [--date …] | youtrack update <ISSUE> [--markdown <t> | --file <p>] [--attach <file>]... [--minutes <n> [--text <t>] [--date …]] [--state <S>] [--command '<command>'] | youtrack show <ISSUE> | youtrack create --project <P> --summary <s> [--description <t> | --file <p>] [--attach <file>]... [--command '<command>'] (each write takes --show: print its text, post nothing)";
 
 /** Test seams: the workspace's `youtrack.writes` mode for a cwd and the host a write reaches, and how a named file is read. */
 export type YouTrackDeps = {
@@ -128,6 +136,65 @@ const presentDraft = (io: Io, draft: Draft): void => {
   const shown = showDraft(draft.target, draft.text);
   drafts.set(io, shown);
   if (!io.json) for (const line of draftLines(shown, draft.what)) io.stdout(`${line}\n`);
+};
+
+/** A word as the shell reads it back: quoted when it holds anything but plain characters. */
+const shellQuote = (word: string): string =>
+  /^[\w@%+=:,./-]+$/u.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`;
+
+/** The same call with `--show`: what prints the text for the user to approve. */
+const showCall = (argv: readonly string[]): string =>
+  ["workit", "youtrack", ...argv.filter((word) => word !== "--json"), "--show"]
+    .map(shellQuote)
+    .join(" ");
+
+/**
+ * `--show`: print the draft whole and remember it as shown, post nothing and
+ * contact no one (#1196). The posting call takes only this exact text.
+ */
+const showOnly = (io: Io, draft: Draft | undefined, data: Record<string, unknown>): number => {
+  if (!draft)
+    return emit(io, ok({ ...data, shown: false, posted: false }), () => [
+      "this call posts no text of its own: nothing to show, nothing was posted",
+    ]);
+  const shown = showDraft(draft.target, draft.text);
+  drafts.set(io, shown);
+  return emit(io, ok({ ...data, shown: true, posted: false }), () => [
+    ...draftLines(shown, draft.what),
+    "nothing was posted: once the user approves this exact text, run the same command without --show",
+  ]);
+};
+
+/**
+ * Show, then post (#1196): refuse a draft whose exact text no `--show`
+ * printed (a changed text needs a new one), whatever youtrack.writes says.
+ * A host's yes alone does not prove a person read it. null when shown.
+ */
+const notShown = (
+  io: Io,
+  draft: Draft | undefined,
+  argv: readonly string[],
+  data: Record<string, unknown>,
+): number | null => {
+  if (!draft || draftWasShown(draft.target, draft.text)) return null;
+  const before = lastShownText(draft.target);
+  const sha = draftSha(draft.text).slice(0, 12);
+  const changed =
+    before === null
+      ? `the ${draft.what} (sha256 ${sha}) was never shown`
+      : `the ${draft.what} changed since it was shown (sha256 ${draftSha(before).slice(0, 12)}, now ${sha})`;
+  const retry = showCall(argv);
+  return emit(
+    io,
+    fail(
+      "blocked",
+      `draft_not_shown: nothing was posted; ${changed}. Run ${retry}, paste its block to the user verbatim, and post only after they approve that exact text.`,
+      {
+        data: { ...data, reason: "draft_not_shown", posted: false, sha256: draftSha(draft.text) },
+        unblock: retry,
+      },
+    ),
+  );
 };
 
 /** emit, with the run's draft in a JSON envelope's data. */
@@ -220,6 +287,7 @@ async function runVerb(
     minutes: "value",
     text: "value",
     date: "value",
+    show: "boolean",
     ...(sub === "update" ? { attach: "list", state: "value", command: "value" } : {}),
   } as const);
   if (typeof flags === "string") return usage(io, flags, USAGE);
@@ -246,6 +314,9 @@ async function runVerb(
       ? updatePlan(io, issueId, flags, minutes, when)
       : legacyPlan(io, sub, issueId, flags, minutes, when);
   if (typeof plan === "string") return usage(io, plan, USAGE);
+  if (flags.booleans.has("show")) return showOnly(io, plan.draft, { issueId });
+  const unshown = notShown(io, plan.draft, argv, { issueId });
+  if (unshown !== null) return unshown;
   return runPlan(io, plan, backend, writesMode(), argv);
 }
 
@@ -332,7 +403,7 @@ function legacyPlan(
         ...(minutes ? { minutes, date: localDate } : {}),
       },
       draft: {
-        target: `youtrack:${issueId}:comment`,
+        target: commentDraftTarget(issueId),
         text: markdown,
         what: `comment on ${issueId}`,
       },
@@ -358,7 +429,7 @@ function legacyPlan(
     effect: `logs ${minutes} minutes on ${issueId} on ${localDate}`,
     subject: { minutes, text, date: localDate },
     ...(text.trim()
-      ? { draft: { target: `youtrack:${issueId}:time`, text, what: `time-log text on ${issueId}` } }
+      ? { draft: { target: timeDraftTarget(issueId), text, what: `time-log text on ${issueId}` } }
       : {}),
   };
 }
@@ -535,7 +606,7 @@ function updatePlan(
     ...(comment !== null
       ? {
           draft: {
-            target: `youtrack:${issueId}:comment`,
+            target: commentDraftTarget(issueId),
             text: comment,
             what: `comment on ${issueId}`,
           },
@@ -543,7 +614,7 @@ function updatePlan(
       : flags.values.text?.trim()
         ? {
             draft: {
-              target: `youtrack:${issueId}:time`,
+              target: timeDraftTarget(issueId),
               text: flags.values.text,
               what: `time-log text on ${issueId}`,
             },
@@ -955,6 +1026,7 @@ async function create(
     file: "value",
     attach: "list",
     command: "value",
+    show: "boolean",
   });
   if (typeof flags === "string") return usage(io, flags, USAGE);
   if (flags.positionals.length)
@@ -975,12 +1047,22 @@ async function create(
   if (typeof files === "string") return usage(io, files, USAGE);
   const commands = commandsOf(flags);
   if (typeof commands === "string") return usage(io, commands, USAGE);
-  if (mode === "ask" && description?.trim())
-    presentDraft(io, {
-      target: `youtrack:${project}:new:${summary.trim()}`,
-      text: description,
-      what: `description of the new ${project} issue`,
-    });
+  // The text the new issue carries: its description, else its summary.
+  const draft: Draft = description?.trim()
+    ? {
+        target: newIssueDraftTarget(project, summary),
+        text: description,
+        what: `description of the new ${project} issue`,
+      }
+    : {
+        target: newIssueDraftTarget(project, summary),
+        text: summary.trim(),
+        what: `summary of the new ${project} issue`,
+      };
+  if (flags.booleans.has("show")) return showOnly(io, draft, { project });
+  const unshown = notShown(io, draft, words, { project });
+  if (unshown !== null) return unshown;
+  if (mode === "ask") presentDraft(io, draft);
   if (mode === "auto") {
     const gate = youTrackWriteGate(io.env, "creating a YouTrack issue");
     if (gate)
@@ -1088,7 +1170,7 @@ async function create(
       ),
     );
   }
-  forgetDraft(`youtrack:${project}:new:${summary.trim()}`);
+  forgetDraft(draft.target);
   return emit(io, ok({ ...result.data, ...(after.length ? { steps } : {}) }), (data) => [
     `created ${data.issueId}${data.url ? ` ${data.url}` : ""}`,
     ...(after.length

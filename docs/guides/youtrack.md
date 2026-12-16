@@ -154,6 +154,32 @@ and the agent pastes you the draft in full (with a line diff after each
 revision) before asking: [Approvals](approvals.md) has the details for every
 host. Once the write posts, the next draft for that issue starts fresh.
 
+### Show, then post
+
+A write posts only a text you could have seen first (#1196). The agent runs
+the same call with `--show`: it prints the whole text (the comment, a new
+issue's description or else its summary, or a time entry's text) with its
+sha256, tells the agent to paste it to you verbatim, and posts nothing,
+reaches no YouTrack and asks nothing:
+
+```sh
+workit youtrack note ABC-123 --file notes.md --show   # prints the draft, posts nothing
+workit youtrack note ABC-123 --file notes.md          # after you approve that text: asks, then posts
+```
+
+A call whose text no `--show` printed, or whose text changed since (one word
+fixed is a new text), is refused with `draft_not_shown`, names both hashes
+when it changed and the `--show` call to run, and posts nothing. This holds
+with `youtrack.writes: "auto"` too. The host is not asked about a text that
+was never shown. A post forgets the print: the same text again needs a new
+`--show`. A call that posts no text of its own (a time entry with no
+`--text`, a state, a command, an attachment) needs none.
+
+The limit: show-then-post makes the agent print the exact text before any ask
+exists, and the host's prompt then shows that full text, but Workit cannot
+tell whether you read the prompt. A host prompt answered without you (an
+auto-approve setting, or anyone else answering it) still posts.
+
 Before asking, Workit reads the issue back:
 
 - A comment or work item carries a marker, so a retry of a write that landed
@@ -171,7 +197,8 @@ host shows you the backlink; elsewhere, after your `workit approve`, the next
 `workit pr create` or `workit pr edit` of that PR posts it once.
 
 An agent that runs a `ytrack` write itself (`ytrack issue comment`,
-`ytrack work-item add`, `ytrack issue create|edit|delete|command|attach`, or
+`ytrack issue comment edit|update|delete|rm`, `ytrack work-item add`,
+`ytrack issue create|edit|update|delete|command|attach`, or
 `ytrack api` with POST, PUT, PATCH or DELETE), plain or wrapped in `bash -c`,
 a chain, a pipe, `npx` or a full path, is stopped by Workit's shell hook. When
 a `workit youtrack` verb does the same thing, the hook names that exact call,

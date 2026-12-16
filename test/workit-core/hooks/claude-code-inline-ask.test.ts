@@ -23,6 +23,7 @@ import {
   type ApprovalFields,
 } from "@/packages/workit-core/src/approvals/store";
 import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
+import { showDraft } from "@/packages/workit-core/src/core/youtrack-tools";
 
 const base = realpathSync(mkdtempSync(path.join(tmpdir(), "workit-claude-inline-")));
 const saved = { state: process.env.WORKIT_STATE_DIR, config: process.env.WORKIT_CONFIG };
@@ -34,6 +35,8 @@ beforeAll(() => {
 beforeEach(() => {
   run += 1;
   process.env.WORKIT_STATE_DIR = path.join(base, `state-${run}`);
+  // Show, then post (#1196): the texts these calls post were printed with --show first.
+  showDraft("youtrack:X-1:time", "code review");
 });
 afterAll(() => {
   for (const [key, value] of [
@@ -94,6 +97,7 @@ test("Given auto mode, When the agent runs workit youtrack time X-1 --minutes 30
 test("Given a long comment, When the hook asks, Then the prompt shows every line, never cut (#1156)", () => {
   const lines = Array.from({ length: 75 }, (_, index) => `line ${index + 1}`);
   writeFileSync(path.join(base, "long.md"), lines.join("\n"));
+  showDraft("youtrack:X-1:comment", lines.join("\n"));
   const out = hook("PreToolUse", "workit youtrack update X-1 --file long.md --minutes 15");
   expect(out.permissionDecisionReason).toContain("line 61");
   expect(out.permissionDecisionReason).toContain("line 75");

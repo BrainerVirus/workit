@@ -1320,23 +1320,25 @@ export const VERBS: readonly VerbEntry[] = [
       {
         name: "note",
         usage:
-          "workit youtrack note <ISSUE> (--markdown <t> | --file <p>) [--minutes <n>] [--date auto|YYYY-MM-DD]",
+          "workit youtrack note <ISSUE> (--markdown <t> | --file <p>) [--minutes <n>] [--date auto|YYYY-MM-DD] [--show]",
         summary: "Post a comment, optionally logging time",
       },
       {
         name: "time",
-        usage: "workit youtrack time <ISSUE> --minutes <n> [--text <t>] [--date auto|YYYY-MM-DD]",
+        usage:
+          "workit youtrack time <ISSUE> --minutes <n> [--text <t>] [--date auto|YYYY-MM-DD] [--show]",
         summary: "Log work time",
       },
       {
         name: "meeting",
-        usage: "workit youtrack meeting <ISSUE> --minutes <n> --text <t> [--date auto|YYYY-MM-DD]",
+        usage:
+          "workit youtrack meeting <ISSUE> --minutes <n> --text <t> [--date auto|YYYY-MM-DD] [--show]",
         summary: "Log meeting time",
       },
       {
         name: "update",
         usage:
-          "workit youtrack update <ISSUE> [--markdown <t> | --file <p>] [--attach <file>]... [--minutes <n> [--text <t>] [--date auto|YYYY-MM-DD]] [--state <S>] [--command '<command>']",
+          "workit youtrack update <ISSUE> [--markdown <t> | --file <p>] [--attach <file>]... [--minutes <n> [--text <t>] [--date auto|YYYY-MM-DD]] [--state <S>] [--command '<command>'] [--show]",
         summary: "Comment (with attachments), log time and change state on one issue under one yes",
       },
       {
@@ -1347,7 +1349,7 @@ export const VERBS: readonly VerbEntry[] = [
       {
         name: "create",
         usage:
-          "workit youtrack create --project <P> --summary <s> [--description <t> | --file <p>] [--attach <file>]... [--command '<command>']",
+          "workit youtrack create --project <P> --summary <s> [--description <t> | --file <p>] [--attach <file>]... [--command '<command>'] [--show]",
         summary: "Create an issue, optionally attaching files and applying a command",
       },
     ],

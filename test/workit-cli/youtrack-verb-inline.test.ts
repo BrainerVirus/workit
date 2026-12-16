@@ -124,6 +124,12 @@ const prefixOf = (out: Out): { name: string; value: string; rest: string } => {
   return { name, value: value.replace(/^'|'$/gu, ""), rest };
 };
 
+/** Write note.md and show it (#1196): an agent prints the text with --show before it posts. */
+const writeNote = async (text: string, issue = "ABC-1") => {
+  writeFileSync(path.join(dir, "note.md"), text);
+  expect((await verb(["note", issue, "--file", "note.md", "--show"])).code).toBe(0);
+};
+
 const NOTE = "Progress on ABC-1:\n- parser done\n- tests green";
 const command = "workit youtrack note ABC-1 --file note.md";
 const argv = ["note", "ABC-1", "--file", "note.md"];
@@ -137,7 +143,7 @@ const requests = (): string[] => {
 
 test("Given Claude Code in auto mode and workit youtrack note X --file f, When the hook runs, Then it asks with the full comment and the call posts once with no workit approve and no ap_ id", async () => {
   posts = [];
-  writeFileSync(path.join(dir, "note.md"), NOTE);
+  await writeNote(NOTE);
   const out = pre(command);
   expect(out.permissionDecision).toBe("ask");
   for (const line of NOTE.split("\n")) expect(out.permissionDecisionReason).toContain(line);
@@ -157,7 +163,7 @@ test("Given Claude Code in auto mode and workit youtrack note X --file f, When t
 
 test("Given bypassPermissions or an SDK entrypoint, When the call runs, Then nothing is approved and the verb refuses naming the mode", async () => {
   posts = [];
-  writeFileSync(path.join(dir, "note.md"), NOTE);
+  await writeNote(NOTE);
   for (const [mode, env, named] of [
     ["bypassPermissions", { CLAUDE_CODE_ENTRYPOINT: "cli" }, "bypassPermissions mode"],
     ["dontAsk", { CLAUDE_CODE_ENTRYPOINT: "cli" }, "dontAsk mode"],
@@ -180,7 +186,7 @@ test("Given bypassPermissions or an SDK entrypoint, When the call runs, Then not
 
 test("Given an ask the user rejected, When the same verb runs through a path the hook did not ask on, Then it does not post", async () => {
   posts = [];
-  writeFileSync(path.join(dir, "note.md"), NOTE);
+  await writeNote(NOTE);
   // The prompt showed and the user said no: the call with the ticket never ran.
   const rejected = prefixOf(pre(command));
   // A script or bash -c runs the verb with no ticket: the asked row is useless to it.
@@ -191,6 +197,7 @@ test("Given an ask the user rejected, When the same verb runs through a path the
   const files = readdirSync(path.join(process.env.WORKIT_STATE_DIR!, "approvals", "inline"));
   expect(files).toHaveLength(1);
   expect(files[0]).not.toContain(rejected.value);
+  await writeNote(NOTE, "ABC-2");
   expect((await verb(argv, { WORKIT_APPROVAL_TICKET: "A".repeat(32) })).code).toBe(3);
   // The rejected ticket on another call, or on the same call with the file changed.
   expect(
@@ -201,7 +208,7 @@ test("Given an ask the user rejected, When the same verb runs through a path the
   expect((await verb(argv, { WORKIT_APPROVAL_TICKET: rejected.value })).stdout).toContain(
     "changed",
   );
-  writeFileSync(path.join(dir, "note.md"), NOTE);
+  await writeNote(NOTE);
   // A new ask for the same call closes the rejected one.
   const next = prefixOf(pre(command));
   expect((await verb(argv, { WORKIT_APPROVAL_TICKET: rejected.value })).stdout).toContain(
@@ -211,6 +218,8 @@ test("Given an ask the user rejected, When the same verb runs through a path the
   // The new yes posts once; a second run with the same ticket does not.
   expect((await verb(argv, { WORKIT_APPROVAL_TICKET: next.value })).code).toBe(0);
   posts = [];
+  // A post forgets its print (#1196): shown again, the used ticket still binds nothing.
+  await writeNote(NOTE);
   const twice = await verb(["note", "ABC-1", "--file", "note.md"], {
     WORKIT_APPROVAL_TICKET: next.value,
   });
@@ -220,7 +229,7 @@ test("Given an ask the user rejected, When the same verb runs through a path the
 
 test("Given an ask past its lifetime, When the call runs with its ticket, Then it does not post", async () => {
   posts = [];
-  writeFileSync(path.join(dir, "note.md"), NOTE);
+  await writeNote(NOTE);
   const ask = youTrackAsk(argv, dir)!;
   const { ticket } = recordInlineAsk(
     {
@@ -241,7 +250,7 @@ test("Given an ask past its lifetime, When the call runs with its ticket, Then i
 });
 
 test("Given the same comment refused twice, When the requests are listed, Then there is exactly one request for that text", async () => {
-  writeFileSync(path.join(dir, "note.md"), NOTE);
+  await writeNote(NOTE);
   const first = await verb(argv, { CLAUDECODE: "" });
   const second = await verb(argv, { CLAUDECODE: "" });
   expect(first.code).toBe(3);
@@ -250,7 +259,7 @@ test("Given the same comment refused twice, When the requests are listed, Then t
 });
 
 test("Given a host with no native ask (OpenCode, Codex, Cursor), When a YouTrack write is refused, Then the line is one short terminal command, with an id only when several requests wait", async () => {
-  writeFileSync(path.join(dir, "note.md"), NOTE);
+  await writeNote(NOTE);
   const one = await verb(argv, { CLAUDECODE: "", OPENCODE: "1" });
   expect(one.code).toBe(3);
   expect(one.stdout).toContain("`workit approve` in a terminal");
@@ -260,14 +269,14 @@ test("Given a host with no native ask (OpenCode, Codex, Cursor), When a YouTrack
 });
 
 test("Given Claude Code ran the verb with no ticket (a script, bash -c), When it is refused, Then it names the plain call that makes the host ask", async () => {
-  writeFileSync(path.join(dir, "note.md"), NOTE);
+  await writeNote(NOTE);
   const out = await verb(argv);
   expect(out.stdout).toContain("run it as its own call");
 });
 
 test("Given an ask in one host session, When a call in another session (or with none) uses its ticket, Then it does not post", async () => {
   posts = [];
-  writeFileSync(path.join(dir, "note.md"), NOTE);
+  await writeNote(NOTE);
   const ticket = prefixOf(pre(command)).value;
   for (const env of [
     { WORKIT_SESSION_ID: "another-session" },
@@ -284,7 +293,7 @@ test("Given an ask in one host session, When a call in another session (or with 
 
 test("Given the file changes while the verb runs, When it checks the yes and posts, Then it reads the file once and posts exactly the bytes it hashed", async () => {
   posts = [];
-  writeFileSync(path.join(dir, "note.md"), NOTE);
+  await writeNote(NOTE);
   const ticket = prefixOf(pre(command)).value;
   const reads: string[] = [];
   // The first read sees what the user approved; any later read sees a swapped file.
@@ -302,7 +311,7 @@ test("Given the file changes while the verb runs, When it checks the yes and pos
 
 test("Given a file swapped after the ask, When the verb reads it once, Then the hash differs from the ask and nothing posts", async () => {
   posts = [];
-  writeFileSync(path.join(dir, "note.md"), NOTE);
+  await writeNote(NOTE);
   const ticket = prefixOf(pre(command)).value;
   const ran = await verb(
     argv,

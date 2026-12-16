@@ -113,6 +113,15 @@ const fakeYouTrack = (dropResponse: () => boolean, crash: () => boolean = () => 
 const AUTO: YouTrackDeps = { writes: () => "auto" };
 const ASK: YouTrackDeps = { writes: () => "ask" };
 
+const WRITES = new Set(["note", "time", "meeting", "update", "create"]);
+/** Show, then post (#1196): the call's text printed first with --show, as an agent does before it posts. */
+const showFirst = async (argv: string[], io: Io) => {
+  if (!WRITES.has(argv[0] ?? "") || argv.includes("--show")) return;
+  await run([...argv, "--show"], { ...io, stdout: () => {}, stderr: () => {} }, () => {
+    throw new Error("--show reaches no YouTrack");
+  });
+};
+
 const call = async (argv: string[], deps: YouTrackDeps = AUTO, env: NodeJS.ProcessEnv = {}) => {
   let stdout = "";
   const io: Io = {
@@ -122,6 +131,7 @@ const call = async (argv: string[], deps: YouTrackDeps = AUTO, env: NodeJS.Proce
     stdout: (text) => void (stdout += text),
     stderr: () => {},
   };
+  await showFirst(argv, io);
   const code = await run(argv, io, () => current, deps);
   return { code, json: () => JSON.parse(stdout) };
 };
@@ -180,6 +190,7 @@ const callWith = async (argv: string[], env: NodeJS.ProcessEnv, deps: YouTrackDe
     stdout: (text) => void (stdout += text),
     stderr: () => {},
   };
+  await showFirst(argv, io);
   const code = await run(argv, io, undefined, deps);
   return { code, stdout, json: () => JSON.parse(stdout) };
 };

@@ -384,6 +384,11 @@ test("9. Given WORKIT_CONFIG=<agent dir> saying youtrack.writes auto, When worki
   const savedYt = process.env.WORKIT_YOUTRACK_CONFIG;
   process.env.WORKIT_YOUTRACK_CONFIG = ytConfig;
   try {
+    // Show, then post (#1196): the text was printed with --show first.
+    await runYouTrack(["note", "ABC-1", "--markdown", "Hi", "--show"], {
+      ...value,
+      stdout: () => {},
+    });
     const code = await runYouTrack(["note", "ABC-1", "--markdown", "Hi"], value, () => backend);
     expect(code, stdout).toBe(3);
     const body = JSON.parse(stdout) as { data: { reason?: string; approval?: string } };

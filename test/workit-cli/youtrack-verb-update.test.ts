@@ -90,6 +90,15 @@ const it = process.platform === "win32" ? test.skip : test;
 
 const ASK: YouTrackDeps = { writes: () => "ask" };
 
+const WRITES = new Set(["note", "time", "meeting", "update", "create"]);
+/** Show, then post (#1196): the call's text printed first with --show, as an agent does before it posts. */
+const showFirst = async (argv: string[], io: Io) => {
+  if (!WRITES.has(argv[0] ?? "") || argv.includes("--show")) return;
+  await run([...argv, "--show"], { ...io, stdout: () => {}, stderr: () => {} }, () => {
+    throw new Error("--show reaches no YouTrack");
+  });
+};
+
 const call = async (argv: string[], deps: YouTrackDeps = ASK) => {
   let stdout = "";
   const io: Io = {
@@ -102,6 +111,7 @@ const call = async (argv: string[], deps: YouTrackDeps = ASK) => {
     stdout: (text) => void (stdout += text),
     stderr: () => {},
   };
+  await showFirst(argv, io);
   const code = await run(argv, io, undefined, deps);
   return { code, json: () => JSON.parse(stdout) };
 };

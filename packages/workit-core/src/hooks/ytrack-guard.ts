@@ -379,6 +379,12 @@ const mapApi = (args: readonly string[], target: string): Mapped | null => {
 
 const UNCOVERED: Mapped = { workit: null, gap: "" };
 
+/** A named call that posts text of its own: a comment, a time text, a new issue. */
+const postsText = (call: string): boolean =>
+  /^workit youtrack create |(?:^| )--(?:markdown|file|text)(?: |=)/u.test(call);
+/** The call to run first: its `--show` when it posts text (#1196), else the call itself. */
+const showFirst = (call: string): string => (postsText(call) ? `${call} --show` : call);
+
 /** For one `ytrack` argv (past the binary): null when it does not write, else the call that asks first or the gap. */
 const classify = (args: readonly string[]): Mapped | null => {
   if (asksHelp(args)) return null;
@@ -861,7 +867,16 @@ export const ytrackGate = (
     writes = writes.filter((write) => !reachesOnly(hosts, write));
   }
   if (!writes.length) return null;
-  const calls = writes.flatMap((write) => (write.workit ? [`\`${write.workit}\``] : []));
+  // Show, then post (#1196): a call that posts text runs with --show first.
+  const calls = writes.flatMap((write) =>
+    write.workit
+      ? [
+          postsText(write.workit)
+            ? `\`${write.workit} --show\` (paste its text to the user), then \`${write.workit}\``
+            : `\`${write.workit}\``,
+        ]
+      : [],
+  );
   const bare = writes
     .filter((write) => !write.workit)
     .map(
@@ -888,12 +903,14 @@ export const ytrackGate = (
     ? " To get the named workit youtrack call instead, rerun the ytrack call as one plain command, with no wrapper, loop, substitution or script around it."
     : "";
   // Last line: the one call to retry with, a named workit call first, else the bare ytrack call.
+  const named = writes.find((write) => write.workit)?.workit;
   const retry =
-    writes.find((write) => write.workit)?.workit ??
+    (named && showFirst(named)) ??
     (rerun ? writes.find((write) => write.gap === NOT_PLAIN.gap)?.command : undefined);
+  const first = writes[0]?.workit;
   return {
     kind: "deny",
     reason: `${why}${run}${user}${rerun}${retry ? `\nRetry as: ${retry}` : ""}`,
-    unblock: writes[0]?.workit ?? null,
+    unblock: first ? showFirst(first) : null,
   };
 };

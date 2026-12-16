@@ -1,10 +1,9 @@
-import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { fail, ok, type Result } from "../core";
 import { configDir } from "./config";
-import { resolveStateDir } from "./logger";
 import { writeFileAtomic } from "./safe-write";
+import { draftFile, draftSha, lastShownText } from "./youtrack-drafts";
 import { configDir as workitConfigDir, userHome } from "./workit-paths.mjs";
 import {
   context as legacyContext,
@@ -325,13 +324,6 @@ export type ShownDraft = {
   diff: string | null;
 };
 
-const draftFile = (target: string): string =>
-  path.join(
-    resolveStateDir(),
-    "drafts-shown",
-    `${createHash("sha256").update(target).digest("hex").slice(0, 24)}.json`,
-  );
-
 /** A unified-style line diff (`-` removed, `+` added, ` ` kept) from `before` to `after`. */
 export const draftDiff = (before: string, after: string): string => {
   const a = before.trimEnd().split(/\r?\n/u);
@@ -368,15 +360,10 @@ export const draftDiff = (before: string, after: string): string => {
  * written only loses the next diff.
  */
 export const showDraft = (target: string, text: string): ShownDraft => {
-  const sha256 = createHash("sha256").update(text).digest("hex");
+  const sha256 = draftSha(text);
   const file = draftFile(target);
-  let previous: string | null = null;
-  try {
-    const saved = JSON.parse(readFileSync(file, "utf8")) as { target?: unknown; text?: unknown };
-    if (saved.target === target && typeof saved.text === "string") previous = saved.text;
-  } catch {
-    // Never printed (or unreadable): this is the first print.
-  }
+  // Never printed (or unreadable): this is the first print.
+  const previous = lastShownText(target);
   try {
     mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     writeFileAtomic(file, `${JSON.stringify({ target, sha256, text })}\n`, 0o600);

@@ -1,7 +1,8 @@
 // Drafts shown in full (#864): a `workit youtrack` write that needs the
 // user's yes prints the whole text and its hash (never only the file's path),
 // a revision prints the diff from the text printed last plus the new text,
-// and the yes binds to the whole text. A recording ytrack stub on PATH, a
+// and the yes binds to the whole text. Show, then post (#1196): a text no
+// `--show` printed is refused before any ask. A recording ytrack stub on PATH, a
 // temp state dir: never a real ytrack, YouTrack or home.
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
@@ -28,7 +29,7 @@ import { youTrackAsk } from "@/packages/workit-core/src/approvals/youtrack-ask";
 
 const STUB = `#!/bin/sh
 case "$1 $2" in
-  "issue comment") cat > /dev/null; echo '{"id":"4-1"}' ;;
+  "issue comment") cat > /dev/null; echo comment >> "$(dirname "$0")/../posted"; echo '{"id":"4-1"}' ;;
   "issue view") echo '{"comments":[]}' ;;
   "work-item list") echo '[]' ;;
   "api /users/me") echo '{"login":"me"}' ;;
@@ -92,28 +93,91 @@ const call = async (argv: string[], json = false) => {
 const sha = (text: string): string => createHash("sha256").update(text).digest("hex");
 const draft = (name: string, text: string): void => writeFileSync(path.join(dir, name), text);
 
-it("Given `workit youtrack note X --file f`, When the verb prints, Then its output holds the full text and its hash, not only the path", async () => {
+const show = (argv: string[], json = false) => call([...argv, "--show"], json);
+const posts = (): string[] => {
+  try {
+    return readFileSync(path.join(dir, "posted"), "utf8").trim().split("\n").filter(Boolean);
+  } catch {
+    return [];
+  }
+};
+const block = (issue: string, text: string): string[] => [
+  `--- comment on ${issue}: show this to the user verbatim in chat, in full (sha256 ${sha(text).slice(0, 12)}) ---`,
+  text.trimEnd(),
+  `--- end of comment on ${issue} ---`,
+];
+
+it("Given `workit youtrack note X --file f --show`, When the verb prints, Then its output holds the full text and its hash, not only the path, and nothing posts", async () => {
   const text = "Fixed the login loop\n\n- cause: a stale cookie\n- fix: clear it on 401\n";
   draft("note.md", text);
-  const out = await call(["note", "AB2-7", "--file", "note.md"]);
-  expect(out.code).toBe(3);
+  const out = await show(["note", "AB2-7", "--file", "note.md"]);
+  expect(out.code).toBe(0);
   expect(out.stdout).toBe(
     [
-      `--- comment on AB2-7: show this to the user verbatim in chat, in full (sha256 ${sha(text).slice(0, 12)}) ---`,
-      text.trimEnd(),
-      "--- end of comment on AB2-7 ---",
+      ...block("AB2-7", text),
+      "nothing was posted: once the user approves this exact text, run the same command without --show",
       "",
     ].join("\n"),
   );
-  expect(out.stderr).toContain("approval_needed");
+  // The posting call prints the same text again before it asks.
+  const asked = await call(["note", "AB2-7", "--file", "note.md"]);
+  expect(asked.code).toBe(3);
+  expect(asked.stdout).toBe([...block("AB2-7", text), ""].join("\n"));
+  expect(asked.stderr).toContain("approval_needed");
+  expect(posts()).toEqual([]);
 });
 
-it("Given the draft file is edited and the verb runs again, Then the output holds a diff from the previous text and the new full text", async () => {
+it("Given a text never shown, When workit youtrack note posts it (writes ask or auto), Then it refuses naming the --show call, asks nothing and posts nothing (#1196)", async () => {
+  draft("fresh.md", "Fresh text\n");
+  const argv = ["note", "AB2-12", "--file", "fresh.md"];
+  expect(youTrackAsk(argv, dir)).toBeNull();
+  for (const deps of [ASK, { writes: () => "auto" as const }]) {
+    let stdout = "";
+    const io: Io = {
+      json: true,
+      cwd: dir,
+      env: { PATH: `${bin}${path.delimiter}/usr/bin${path.delimiter}/bin`, WORKIT_YT_WRITE: "1" },
+      stdout: (text) => void (stdout += text),
+      stderr: () => {},
+    };
+    const code = await run(argv, io, undefined, deps);
+    const body = JSON.parse(stdout);
+    expect(code).toBe(3);
+    expect(body.error).toContain("draft_not_shown: nothing was posted");
+    expect(body.unblock).toBe("workit youtrack note AB2-12 --file fresh.md --show");
+    expect(body.data).toMatchObject({ reason: "draft_not_shown", posted: false });
+    expect(body.data.approval).toBeUndefined();
+  }
+  expect(posts()).toEqual([]);
+});
+
+it("Given a note shown as text A and then edited to B, When the agent posts B without showing it, Then the verb refuses with the show command and both hashes, and posts nothing (#1196)", async () => {
+  const before = "Herald v2 ships Friday\n";
+  const after = "Herald v2 ships Friday, spelled right\n";
+  draft("edit.md", before);
+  expect((await show(["note", "AB2-13", "--file", "edit.md"])).code).toBe(0);
+  expect(youTrackAsk(["note", "AB2-13", "--file", "edit.md"], dir)).not.toBeNull();
+  draft("edit.md", after);
+  expect(youTrackAsk(["note", "AB2-13", "--file", "edit.md"], dir)).toBeNull();
+  const out = await call(["note", "AB2-13", "--file", "edit.md"]);
+  expect(out.code).toBe(3);
+  expect(out.stdout).toBe("");
+  expect(out.stderr).toContain(
+    `changed since it was shown (sha256 ${sha(before).slice(0, 12)}, now ${sha(after).slice(0, 12)})`,
+  );
+  expect(out.stderr).toContain("workit youtrack note AB2-13 --file edit.md --show");
+  expect(posts()).toEqual([]);
+  // Shown again, it asks for that exact text.
+  expect((await show(["note", "AB2-13", "--file", "edit.md"])).code).toBe(0);
+  expect((await call(["note", "AB2-13", "--file", "edit.md"])).stderr).toContain("approval_needed");
+});
+
+it("Given the draft file is edited and shown again, Then the output holds a diff from the previous text and the new full text", async () => {
   draft("rev.md", "Deployed to staging\nAll checks green\n");
-  await call(["note", "AB2-8", "--file", "rev.md"]);
+  await show(["note", "AB2-8", "--file", "rev.md"]);
   const revised = "Deployed to staging\nTwo checks red: retrying\n";
   draft("rev.md", revised);
-  const out = await call(["note", "AB2-8", "--file", "rev.md"]);
+  const out = await show(["note", "AB2-8", "--file", "rev.md"]);
   expect(out.stdout).toContain(`(sha256 ${sha(revised).slice(0, 12)})`);
   expect(out.stdout).toContain(
     [
@@ -137,11 +201,11 @@ it("Given the draft file is edited and the verb runs again, Then the output hold
   });
 });
 
-it("Given a time-log text and an update with a comment, When they ask, Then each prints its own text in full", async () => {
-  const time = await call(["time", "AB2-9", "--minutes", "30", "--text", "Pairing on the parser"]);
+it("Given a time-log text and an update with a comment, When they are shown, Then each prints its own text in full", async () => {
+  const time = await show(["time", "AB2-9", "--minutes", "30", "--text", "Pairing on the parser"]);
   expect(time.stdout).toContain("--- time-log text on AB2-9: show this to the user verbatim");
   expect(time.stdout).toContain("\nPairing on the parser\n");
-  const update = await call([
+  const update = await show([
     "update",
     "AB2-9",
     "--markdown",
@@ -157,6 +221,7 @@ it("Given an approval prompt for a long comment, When it renders, Then it holds 
   const lines = Array.from({ length: 75 }, (_, index) => `line ${index + 1}`);
   const text = `${lines.join("\n")}\n`;
   draft("long.md", text);
+  await show(["update", "AB2-10", "--file", "long.md"]);
   const out = await call(["update", "AB2-10", "--file", "long.md"], true);
   expect(out.code).toBe(3);
   const request = readApprovalRequest(out.json().data.approval);
@@ -178,13 +243,15 @@ it("Given an approval prompt for a long comment, When it renders, Then it holds 
   expect(ask?.text).toContain("    line 75");
   expect(ask?.text).not.toContain("more lines");
   draft("long.md", text.replace("line 75", "line 75!"));
-  expect(youTrackAsk(["update", "AB2-10", "--file", "long.md"], dir)?.contentHash).not.toBe(
-    ask?.contentHash,
-  );
+  await show(["update", "AB2-10", "--file", "long.md"]);
+  const next = youTrackAsk(["update", "AB2-10", "--file", "long.md"], dir);
+  expect(next?.contentHash).toBeString();
+  expect(next?.contentHash).not.toBe(ask?.contentHash);
 });
 
-it("Given the approved comment posts, Then the next draft for that issue starts fresh with no diff", async () => {
+it("Given the approved comment posts, Then its print is forgotten: the same text needs a new --show and the next draft starts fresh with no diff", async () => {
   draft("post.md", "First version\n");
+  await show(["note", "AB2-11", "--file", "post.md"]);
   const asked = await call(["note", "AB2-11", "--file", "post.md"], true);
   expect(
     recordApprovalGrant({
@@ -197,8 +264,11 @@ it("Given the approved comment posts, Then the next draft for that issue starts 
   ).toBe(true);
   const posted = await call(["note", "AB2-11", "--file", "post.md"], true);
   expect(posted.code).toBe(0);
+  expect((await call(["note", "AB2-11", "--file", "post.md"], true)).json().data.reason).toBe(
+    "draft_not_shown",
+  );
   draft("post.md", "Second note\n");
-  const next = await call(["note", "AB2-11", "--file", "post.md"], true);
+  const next = await show(["note", "AB2-11", "--file", "post.md"], true);
   expect(next.json().data.draft.diff).toBeNull();
   expect(readFileSync(path.join(dir, "post.md"), "utf8")).toBe("Second note\n");
 });

@@ -12,6 +12,12 @@ import { createHash } from "node:crypto";
 import { readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { canonicalJson } from "../core/task-contract";
+import {
+  commentDraftTarget,
+  draftWasShown,
+  newIssueDraftTarget,
+  timeDraftTarget,
+} from "../core/youtrack-drafts";
 import { isIssueId } from "../core/youtrack-id";
 import { shownText } from "./store";
 
@@ -29,6 +35,33 @@ export const isYouTrackWriteVerb = (word: string | undefined): boolean =>
   Object.hasOwn(FLAGS, word ?? "");
 
 const sha256 = (data: string | Buffer): string => createHash("sha256").update(data).digest("hex");
+
+/**
+ * The draft a `workit youtrack <verb>` call prints and must have shown before
+ * it posts, as the verb computes it: the comment (or a new issue's
+ * description, else its summary), else a time entry's text; null for a call
+ * that posts no text of its own (a bare time, a state, a command, a file).
+ */
+export const youTrackDraftOf = (
+  verb: string,
+  target: string | undefined,
+  values: { text?: string; summary?: string; project?: string },
+  text: string | undefined,
+): { target: string; text: string } | null => {
+  if (verb === "create") {
+    const summary = values.summary?.trim() ?? "";
+    if (!values.project || !summary) return null;
+    return {
+      target: newIssueDraftTarget(values.project, summary),
+      text: text?.trim() ? text : summary,
+    };
+  }
+  if (!target) return null;
+  // Only note and update post a comment; time and meeting read no comment flag.
+  if (text !== undefined && (verb === "note" || verb === "update"))
+    return { target: commentDraftTarget(target), text };
+  return values.text?.trim() ? { target: timeDraftTarget(target), text: values.text } : null;
+};
 
 /** What the host shows and binds for one `workit youtrack <verb> …` call. */
 export type YouTrackAsk = {
@@ -115,6 +148,10 @@ export const youTrackAsk = (
     lines.push(`attach: ${path.basename(file)} (${content.length} bytes)`);
   }
   if (!lines.length) return null;
+  // Show, then post (#1196): a text never printed by `--show` is refused by
+  // the verb before it asks, so the host does not ask for it either.
+  const draft = youTrackDraftOf(verb, target, values, text);
+  if (draft && !draftWasShown(draft.target, draft.text)) return null;
   return {
     kind: "youtrack-write",
     action,
