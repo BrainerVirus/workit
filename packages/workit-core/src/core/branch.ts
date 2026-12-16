@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { branchNames, productionBranchOf, repoBranchPreset } from "./branch-policy";
-import { matchCommitFlavor } from "./commit-flavors";
+import { conventionalRefusal, matchCommitFlavor } from "./commit-flavors";
 import { gitContext } from "./git";
 import {
   branchGlobPattern,
@@ -304,6 +304,13 @@ export const validateCommitMessagePolicy = (
 ): CommitMessagePolicyCheck => {
   const attempted = message.split("\n", 1)[0] ?? "";
   if (matchCommitFlavor(message, policy.preset, policy.pattern)) return { ok: true };
+  if (policy.preset === "conventional") {
+    const refusal = conventionalRefusal(
+      attempted,
+      `is not a Conventional Commit "<type>(<scope>): <subject>" (${source} conventional policy)`,
+    );
+    return { ok: false, rule: "commit_style", source, attempted, ...refusal };
+  }
   const correction =
     policy.preset === "custom" && policy.pattern
       ? `use a commit subject matching ${JSON.stringify(policy.pattern)}`

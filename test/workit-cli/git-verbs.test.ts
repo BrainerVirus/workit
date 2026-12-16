@@ -173,7 +173,8 @@ test("git commit: the configured convention gates the subject (exit 3, nothing c
   expect(bad.code).toBe(3);
   expect(bad.json()).toMatchObject({
     code: "blocked",
-    unblock: "use a conventional commit subject",
+    unblock:
+      'workit git commit -m "feat(<scope>): added stuff" -- <paths>  # name the scope, or drop (<scope>)',
   });
   expect(bad.json().error).toContain("commit_style");
   expect(repo.git("rev-parse", "HEAD")).toBe(head);

@@ -172,11 +172,79 @@ const COMMITLINT_FILES = [
   "commitlint.config.ts",
 ];
 
+type CaseRule = { level: number; when: "always" | "never"; cases: string[] };
 type TitleRules = {
   types: { level: number; values: string[] } | null;
   maxHeader: { level: number; value: number } | null;
   format: number;
   defaultIgnores: boolean;
+  subjectCase: CaseRule | null;
+  typeCase: CaseRule | null;
+  fullStop: { level: number; when: "always" | "never"; value: string } | null;
+};
+
+/** config-conventional's subject-case, type-case and subject-full-stop. */
+const CONVENTIONAL_CASES = {
+  subjectCase: {
+    level: 2,
+    when: "never",
+    cases: ["sentence-case", "start-case", "pascal-case", "upper-case"],
+  },
+  typeCase: { level: 2, when: "always", cases: ["lower-case"] },
+  fullStop: { level: 2, when: "never", value: "." },
+} as const satisfies Pick<TitleRules, "subjectCase" | "typeCase" | "fullStop">;
+
+/** The cases @commitlint/ensure computes exactly here (to-case.js upper/lower/upperFirst). */
+const MIRRORED_CASES: Readonly<Record<string, (input: string) => string>> = {
+  "lower-case": (input) => input.toLowerCase(),
+  "upper-case": (input) => input.toUpperCase(),
+  "sentence-case": (input) => input.charAt(0).toUpperCase() + input.slice(1),
+};
+
+/** @commitlint/ensure case(): quoted text dropped, then the target case compared. */
+const ensureCase = (raw: string, target: string): boolean => {
+  const input = raw
+    .replace(/`.*?`|".*?"|(?<![\p{L}\p{M}\p{N}])'.*?'(?![\p{L}\p{M}\p{N}])/gu, "")
+    .trim();
+  const transformed = MIRRORED_CASES[target]?.(input) ?? "";
+  return transformed === "" || /^\d/u.test(transformed) || transformed === input;
+};
+
+/**
+ * A subject-case/type-case rule this check can mirror exactly, "off", or a
+ * reason it cannot. start-case and pascal-case only ever match a subject
+ * starting with a capital, so a `never` list that also holds sentence-case
+ * already refuses them.
+ */
+const readCaseRule = (
+  rules: Record<string, unknown>,
+  name: string,
+): CaseRule | "off" | "unmirrored" | null => {
+  const rule = rules[name];
+  if (rule === undefined) return null;
+  if (!Array.isArray(rule) || rule[0] === 0) return "off";
+  const [level, when = "always", value = []] = rule as [unknown, unknown, unknown];
+  if (typeof level !== "number" || (when !== "always" && when !== "never")) return "unmirrored";
+  const cases = [value].flat();
+  if (!cases.every((entry) => typeof entry === "string")) return "unmirrored";
+  const subsumed = (entry: string) =>
+    name === "subject-case" &&
+    when === "never" &&
+    cases.includes("sentence-case") &&
+    (entry === "start-case" || entry === "pascal-case");
+  if (!cases.every((entry) => entry in MIRRORED_CASES || subsumed(entry))) return "unmirrored";
+  return { level, when, cases };
+};
+
+/** Why `value` fails a subject-case/type-case rule, as commitlint reads it, or null. */
+const caseProblem = (rule: CaseRule, value: string, part: "subject" | "type"): string | null => {
+  const matched = rule.cases.filter((entry) => entry in MIRRORED_CASES && ensureCase(value, entry));
+  const label = `PR title ${part} ${JSON.stringify(value)}`;
+  if (rule.when === "never" && matched.length)
+    return `${label} must not be ${matched.join(", ")} (commitlint ${part}-case)`;
+  if (rule.when === "always" && !matched.length)
+    return `${label} must be ${rule.cases.join(", ")} (commitlint ${part}-case)`;
+  return null;
 };
 
 /** Mirror of @commitlint/is-ignored's default ignores, applied to the title. */
@@ -249,8 +317,18 @@ function titleRules(cwd: string): TitleRead {
     // header-max-length of its own gets that preset's 100, and nothing else.
     if (!/config-conventional/u.test(text) || /header-max-length/u.test(text))
       return UNCHECKED("JS/TS");
+    // The preset's case and full-stop rules too, each only while the file never names it.
+    const unnamed = (rule: string) => !new RegExp(rule, "u").test(text);
     return {
-      rules: { types: null, maxHeader: { level: 2, value: 100 }, format: 0, defaultIgnores: true },
+      rules: {
+        types: null,
+        maxHeader: { level: 2, value: 100 },
+        format: 0,
+        defaultIgnores: true,
+        subjectCase: unnamed("subject-case") ? CONVENTIONAL_CASES.subjectCase : null,
+        typeCase: unnamed("type-case") ? CONVENTIONAL_CASES.typeCase : null,
+        fullStop: unnamed("subject-full-stop") ? CONVENTIONAL_CASES.fullStop : null,
+      },
       note: null,
     };
   }
@@ -273,11 +351,15 @@ function titleRules(cwd: string): TitleRead {
     maxHeader: null,
     format: 0,
     defaultIgnores: config.defaultIgnores !== false,
+    subjectCase: null,
+    typeCase: null,
+    fullStop: null,
   };
   if (extend.length) {
     rules.types = { level: 2, values: CONVENTIONAL_TYPES };
     rules.maxHeader = { level: 2, value: 100 };
     rules.format = 2;
+    Object.assign(rules, CONVENTIONAL_CASES);
   }
   const own = (config.rules ?? {}) as Record<string, unknown>;
   const types = readRule(own, "type-enum");
@@ -293,7 +375,39 @@ function titleRules(cwd: string): TitleRead {
     if (read === "off") rules.format = 0;
     else if (read) rules.format = Math.max(rules.format, read.level);
   }
-  return { rules, note: null };
+  const unmirrored: string[] = [];
+  for (const [rule, key] of [
+    ["subject-case", "subjectCase"],
+    ["type-case", "typeCase"],
+  ] as const) {
+    const read = readCaseRule(own, rule);
+    if (read === "off") rules[key] = null;
+    else if (read === "unmirrored") {
+      rules[key] = null;
+      unmirrored.push(rule);
+    } else if (read) rules[key] = read;
+  }
+  const stop = own["subject-full-stop"];
+  if (Array.isArray(stop)) {
+    const [level, when = "always", value = "."] = stop as [unknown, unknown, unknown];
+    if (level === 0) rules.fullStop = null;
+    else if (
+      typeof level === "number" &&
+      (when === "always" || when === "never") &&
+      typeof value === "string"
+    )
+      rules.fullStop = { level, when, value };
+    else {
+      rules.fullStop = null;
+      unmirrored.push("subject-full-stop");
+    }
+  }
+  return {
+    rules,
+    note: unmirrored.length
+      ? `commitlint ${unmirrored.join(", ")} not mirrored here; title not pre-checked against it, CI checks it`
+      : null,
+  };
 }
 
 /**
@@ -322,6 +436,36 @@ export function checkPrTitle(
       level: rules.types.level,
       message: `PR title type "${parsed[1]}" is not allowed (commitlint type-enum: ${rules.types.values.join(", ")})`,
     });
+  const [, type = "", , subject = ""] = parsed ?? [];
+  const typeCase = rules.typeCase && type ? caseProblem(rules.typeCase, type, "type") : null;
+  if (rules.typeCase && typeCase) problems.push({ level: rules.typeCase.level, message: typeCase });
+  // subject-case skips a subject that does not open with a cased letter.
+  const subjectCase =
+    rules.subjectCase && /^[\p{Ll}\p{Lu}\p{Lt}]/iu.test(subject.trimStart())
+      ? caseProblem(rules.subjectCase, subject, "subject")
+      : null;
+  if (rules.subjectCase && subjectCase) {
+    // Only a plain capitalized word is lowered; `README` or `OpenCode` is left to the author.
+    const lowered = subject.charAt(0).toLowerCase() + subject.slice(1);
+    const retry =
+      rules.subjectCase.when === "never" &&
+      /^\p{Lu}\p{Ll}*(?:[\s,.:;]|$)/u.test(subject) &&
+      !caseProblem(rules.subjectCase, lowered, "subject")
+        ? `; e.g. ${JSON.stringify(header.slice(0, header.length - subject.length) + lowered)}`
+        : "";
+    problems.push({ level: rules.subjectCase.level, message: `${subjectCase}${retry}` });
+  }
+  if (rules.fullStop) {
+    // subject-full-stop reads the header; a header ending in its colon or "..." passes.
+    const colon = header.indexOf(":");
+    const stop = header.at(-1) === rules.fullStop.value && !header.endsWith("...");
+    const skipped = colon > 0 && colon === header.length - 1;
+    if (!skipped && stop !== (rules.fullStop.when === "always"))
+      problems.push({
+        level: rules.fullStop.level,
+        message: `PR title ${rules.fullStop.when === "never" ? "may not" : "must"} end with ${JSON.stringify(rules.fullStop.value)} (commitlint subject-full-stop)`,
+      });
+  }
   const limit = rules.maxHeader ? Math.max(1, rules.maxHeader.value - SQUASH_SUFFIX_RESERVE) : 0;
   const tooLong = rules.maxHeader !== null && header.length > limit;
   if (rules.maxHeader && tooLong)
@@ -330,9 +474,12 @@ export function checkPrTitle(
       message: `PR title is ${header.length} characters, over the ${limit} allowed (commitlint header-max-length ${rules.maxHeader.value}, less ${SQUASH_SUFFIX_RESERVE} kept for the " (#N)" a GitHub squash merge appends); shorten it by ${header.length - limit}`,
     });
   const refused = problems.filter((problem) => problem.level >= 2);
+  const warnings = problems
+    .filter((problem) => problem.level < 2)
+    .map((p) => `warning: ${p.message}`);
   return {
     error: refused.length ? refused.map((problem) => problem.message).join("; ") : null,
-    notes: problems.filter((problem) => problem.level < 2).map((p) => `warning: ${p.message}`),
+    notes: note ? [...warnings, note] : warnings,
     ...(tooLong && rules.maxHeader && rules.maxHeader.level >= 2 ? { maxHeader: limit } : {}),
   };
 }
