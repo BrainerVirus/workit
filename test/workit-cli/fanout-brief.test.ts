@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   appendFileSync,
   existsSync,
@@ -16,6 +17,8 @@ import { checkFlags, firstWord } from "@/packages/workit-cli/src/help";
 import { main, parseGlobals } from "@/packages/workit-cli/src/main";
 import { findSubcommand, findVerb } from "@/packages/workit-cli/src/verbs/registry";
 import { briefHost, renderBrief } from "@/packages/workit-core/src/fanout-brief";
+import { parseBindingLine } from "@/packages/workit-core/src/core/lineage";
+import { bindingLine } from "@/packages/workit-core/src/core/worker-binding";
 import { WORKER_ORDERS } from "@/packages/workit-core/src/worker-orders";
 import { selectFanout } from "@/packages/workit-core/src/fanout";
 import { readLedger } from "@/packages/workit-core/src/ledger";
@@ -93,6 +96,13 @@ const repo = () => {
   git(cwd, "commit", "-qm", "chore: base");
   return { root, cwd };
 };
+
+/** The repository identity lineage.ts derives: the real git common dir, hashed. */
+const repoId = (cwd: string): string =>
+  createHash("sha256")
+    .update(realpathSync.native(path.join(cwd, ".git")))
+    .digest("hex")
+    .slice(0, 16);
 
 const slice = (id: string, scope: string[], extra: Record<string, unknown> = {}) => ({
   id,
@@ -240,6 +250,14 @@ test("fanout brief: given a planned slice, two standing orders and no worktree y
       "  - ask nothing; record rulings",
       "MODE: new",
       "WORKER: a",
+      bindingLine({
+        v: 1,
+        workerId: "a",
+        taskKey: null,
+        repo: repoId(cwd),
+        role: "implementer",
+        lead: "lead-1",
+      }),
       "GOAL: GET /a answers 200",
       "SCOPE: src/a.ts, test/a.test.ts",
       "  owns: package.json",
@@ -1081,6 +1099,26 @@ test("fanout brief: given a race attempt, when rendered, then its WORKER line na
   const { root, cwd } = repo();
   expect((await plan(cwd, root, "race", [slice("a", ["a.ts"])])).code).toBe(0);
   expect((await brief(cwd, "a", "--attempt", "2")).text).toContain("\nWORKER: a+try2\n");
+});
+
+test("fanout brief: given a lead with an open task and a race attempt, when rendered, then one BINDING line round-trips to the worker, the lead's task, this repository and the lead, and WORKER is unchanged", async () => {
+  const { root, cwd } = repo();
+  expect((await plan(cwd, root, "bind", [slice("a", ["a.ts"])])).code).toBe(0);
+  const started = await run(cwd, ["task", "start", "ship the binding", "--json"]);
+  expect(started.code, started.stderr + started.stdout).toBe(0);
+  const taskId = started.json().data.task.id as string;
+
+  const text = (await brief(cwd, "a", "--attempt", "2")).text as string;
+  expect(text.split("\n").filter((line) => line.startsWith("BINDING: "))).toHaveLength(1);
+  expect(text).toContain("\nWORKER: a+try2\nBINDING: ");
+  expect(parseBindingLine(text)).toEqual({
+    v: 1,
+    workerId: "a+try2",
+    taskKey: taskId,
+    repo: repoId(cwd),
+    role: "implementer",
+    lead: "lead-1",
+  });
 });
 
 test("fanout brief: given --host on the command line, then the router accepts it and the brief renders for that host; a typo is a usage error naming the valid hosts", async () => {

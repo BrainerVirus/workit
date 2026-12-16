@@ -15,6 +15,7 @@ import {
   type TaskView,
   type Utc,
   type Worker,
+  type WorkerBinding,
 } from "./task-contract";
 import { checkoutRootOf } from "../store/paths";
 import { sameDirectoryIdentity, type TaskReader } from "./task-read";
@@ -41,6 +42,11 @@ export type OperationContext = {
   now: Utc | (() => Utc);
   nativeWorker?: NativeWorkerVerifier;
   workerId?: string | null;
+  /**
+   * The host-attested binding of a delegated session (core/lineage.ts): a
+   * worker's, or a judge's when it is a reviewer binding and no workerId is set.
+   */
+  binding?: WorkerBinding | null;
   /** A child session with no worker record: it may only read the bounded task summary. */
   readOnlyChild?: boolean;
 };

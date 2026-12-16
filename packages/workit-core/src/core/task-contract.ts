@@ -584,12 +584,25 @@ export const workerReportSchema = z.strictObject({
   findingIds: z.array(idRef),
 });
 export type WorkerReport = z.infer<typeof workerReportSchema>;
+/** Who a delegated session is: its worker, task, repository and lead (core/lineage.ts). */
+export const workerBindingSchema = z.strictObject({
+  v: z.literal(1),
+  /** The ledger worker id, or the brief's slice id until a launch binds an assigned worker. */
+  workerId: text.check(z.regex(/^[A-Za-z0-9_.:@/+-]{1,128}$/u, "expected a worker id")),
+  /** The task the worker reports on; null in a brief rendered before the lead has a task. */
+  taskKey: z.nullable(id),
+  repo: text.check(z.regex(/^[0-9a-f]{16}$/u, "expected a 16-hex repository identity")),
+  role: assignmentSchema.shape.role,
+  lead: z.nullable(text),
+});
+export type WorkerBinding = z.infer<typeof workerBindingSchema>;
 export const workerSchema = z.strictObject({
   assignment: assignmentSchema,
   state: z.enum(["assigned", "dispatching", "running", "cancelling", "stopped", "unknown"]),
   session: z.nullable(refSchema),
   coordinator: z.optional(refSchema),
   report: z.nullable(workerReportSchema),
+  binding: z.optional(workerBindingSchema),
 });
 export type Worker = z.infer<typeof workerSchema>;
 export const closureSchema = z.strictObject({

@@ -39,6 +39,7 @@ import {
   type Utc,
   type Provenance,
   type Worker,
+  type WorkerReport,
   type OperationFamily,
   type WorkspaceRecord,
   taskRecordSchema,
@@ -64,7 +65,7 @@ const MAX_JUDGED_REFS = 5;
 import { currentBranch, headSha } from "../git/rev";
 import { resolveAutonomy, type VerificationMode } from "../autonomy";
 
-import { TaskStore } from "./task-store";
+import { TaskStore, type TaskMutation } from "./task-store";
 import {
   compactContext,
   contextRootError,
@@ -76,6 +77,15 @@ import {
   type OperationContext,
 } from "./task-view";
 import { defaultLockTimeout } from "./store-lock";
+import {
+  ONLY_OWN_REPORT,
+  authorizeAction,
+  authorizeReport,
+  bindingRefusal,
+  repoIdentity,
+  resolveChild,
+  type Lineage,
+} from "./lineage";
 import {
   exportDigest,
   reconcileResume as reconcileResumeContext,
@@ -388,7 +398,6 @@ const TASK_SCOPED_ACTIONS: ReadonlySet<string> = new Set([
   "state.export",
 ]);
 /** Worker actions that name their worker: they resolve to that worker's task. */
-const ONLY_OWN_REPORT = "workers can submit only their own report";
 const NO_HELPER_CONTROL = "helpers cannot cancel or control workers";
 const WORKER_ADDRESSED_ACTIONS: ReadonlySet<string> = new Set(["worker.cancel", "worker.report"]);
 /** `word` as one POSIX shell word. */
@@ -661,15 +670,83 @@ const importedTask = (
 
 export class WorkitCore {
   private readonly authorityOwner = {};
+  private readonly store: TaskStore;
+  private readonly context: OperationContext;
 
-  constructor(
-    private readonly store: TaskStore,
-    private readonly context: OperationContext,
-  ) {}
+  constructor(store: TaskStore, context: OperationContext) {
+    const binding = context.binding ?? null;
+    // A worker binding names its worker; only a reviewer binding with none is a judge.
+    this.context =
+      binding && binding.role !== "reviewer" && (context.workerId ?? null) === null
+        ? { ...context, workerId: binding.workerId }
+        : context;
+    this.store = store.forCaller(binding);
+  }
 
   /** Optional host actions are coordinator-owned; supervised worker contexts cannot invoke them. */
   public isDelegatedCaller(): boolean {
-    return this.context.workerId !== null && this.context.workerId !== undefined;
+    return (
+      (this.context.workerId !== null && this.context.workerId !== undefined) ||
+      (this.context.binding ?? null) !== null
+    );
+  }
+
+  /** The repository identity of this store, or null when it does not resolve. */
+  private repo(): string | null {
+    const location = this.store.location();
+    return location.ok ? repoIdentity(location.data) : null;
+  }
+
+  private lineage(task: TaskRecord, workspace: WorkspaceRecord | null): Lineage {
+    return resolveChild({
+      binding: this.context.binding ?? null,
+      workerId: this.context.workerId ?? null,
+      repo: this.context.binding ? this.repo() : null,
+      task,
+      workspaceId: workspace?.id ?? null,
+    });
+  }
+
+  /** A judge, or a worker outside its task's checkout: it inspects the bounded summary only. */
+  private boundedReader(): boolean {
+    const binding = this.context.binding ?? null;
+    if (binding === null || binding.taskKey === null) return false;
+    const task = this.store.readStoreTask(binding.taskKey);
+    const workspace = this.store.readWorkspace();
+    if (!task.ok || !task.data || !workspace.ok) return false;
+    const lineage = this.lineage(task.data, workspace.data);
+    return lineage.kind === "judge" || (lineage.kind === "worker" && lineage.sibling);
+  }
+
+  /**
+   * A bound caller's request: its repository and task are the binding's, a
+   * task-scoped action without a taskId addresses the binding's task, and a
+   * judge or a worker outside its task's checkout runs only what lineage allows.
+   */
+  private boundRequest(
+    family: OperationFamily,
+    value: { action: string; taskId?: unknown },
+  ): Result<unknown> {
+    const binding = this.context.binding!;
+    const action = `${family}.${value.action}`;
+    const taskId = typeof value.taskId === "string" ? value.taskId : undefined;
+    const refusal = bindingRefusal(binding, this.repo(), taskId);
+    if (refusal) return failure(refusal.code, refusal.text);
+    const task = this.store.readStoreTask(binding.taskKey!);
+    if (!task.ok) return task;
+    if (task.data) {
+      const workspace = this.store.readWorkspace();
+      if (!workspace.ok) return workspace;
+      const refused = authorizeAction(this.lineage(task.data, workspace.data), action);
+      if (refused) return refused;
+    }
+    return success(
+      null,
+      null,
+      taskId === undefined && TASK_SCOPED_ACTIONS.has(action)
+        ? { ...value, taskId: binding.taskKey }
+        : value,
+    );
   }
 
   private contextRootError(): Result<null> {
@@ -712,6 +789,8 @@ export class WorkitCore {
     if (typeof request !== "object" || request === null || Array.isArray(request))
       return success(null, null, request);
     const value = request as { action?: unknown; taskId?: unknown };
+    if (this.context.binding && typeof value.action === "string")
+      return this.boundRequest(family, value as { action: string; taskId?: unknown });
     if (value.taskId !== undefined || typeof value.action !== "string")
       return success(null, null, request);
     const action = `${family}.${value.action}`;
@@ -861,12 +940,16 @@ export class WorkitCore {
     const parsed = parseRequest("task", request);
     if (!parsed.ok) return parsed;
     const input = parsed.data;
-    if (this.context.readOnlyChild) {
+    const bounded = this.boundedReader();
+    if (this.context.readOnlyChild || bounded) {
       if (input.action !== "inspect")
         return failure("permission_denied", "child sessions can only inspect the task summary");
       const task = this.store.readTask(input.taskId);
       if (!task.ok) return task;
-      const summary = this.summary(task.data);
+      // From another checkout, the task is evaluated against its own checkout's workspace.
+      const owner = bounded ? this.store.taskWorkspace(task.data) : null;
+      if (owner && !owner.ok) return owner;
+      const summary = this.summary(task.data, owner?.data ?? undefined);
       return summary.ok ? { ...summary, data: boundTaskSummary(summary.data) } : summary;
     }
     if ((this.context.workerId ?? null) !== null) {
@@ -1675,6 +1758,7 @@ export class WorkitCore {
     // exact command for that task (every host and the CLI see the same text).
     const { action, taskId } = (value ?? {}) as { action?: unknown; taskId?: unknown };
     return result.ok ||
+      this.context.binding ||
       (request as { taskId?: unknown } | null)?.taskId !== undefined ||
       typeof taskId !== "string" ||
       !WORKER_ADDRESSED_ACTIONS.has(`worker.${String(action)}`)
@@ -1695,9 +1779,14 @@ export class WorkitCore {
     if (!task.ok) return task;
     const workspace = this.store.readWorkspace();
     if (!workspace.ok) return workspace;
-    if (!workspace.data) return failure("not_found", "workspace not found");
+    const lineage = this.lineage(task.data, workspace.data);
+    // A bound worker reports from any checkout of its repository, which may have no workspace.
+    const sibling = (lineage.kind === "worker" || lineage.kind === "judge") && lineage.sibling;
+    if (!workspace.data && !sibling) return failure("not_found", "workspace not found");
     this.fillRevisions(input, task.data, workspace.data);
     const helperId = this.context.workerId ?? null;
+    if (input.action === "report" && lineage.kind === "judge")
+      return this.judgeReport(task.data, input, lineage);
     if (input.action === "assign") {
       if (helperId !== null) return failure("permission_denied", "helpers cannot assign workers");
       if (task.data.status !== "active")
@@ -1791,16 +1880,16 @@ export class WorkitCore {
     if (!workerRef.ok)
       return helperId === null
         ? workerRef
-        : failure(
-            "permission_denied",
-            input.action === "report" ? ONLY_OWN_REPORT : NO_HELPER_CONTROL,
-          );
+        : input.action === "report"
+          ? (authorizeReport(lineage, { taskId: task.data.id, workerId: input.workerId }) ??
+            failure("permission_denied", ONLY_OWN_REPORT))
+          : failure("permission_denied", NO_HELPER_CONTROL);
     input.workerId = workerRef.data;
     const entry = task.data.workers.find((candidate) => candidate.id === input.workerId);
     if (!entry) return failure("not_found", "worker not found");
     if (input.action === "report") {
-      if (helperId === null || helperId !== input.workerId)
-        return failure("permission_denied", ONLY_OWN_REPORT);
+      const refused = authorizeReport(lineage, { taskId: task.data.id, workerId: input.workerId });
+      if (refused) return refused;
       const helper = this.helperEntry(task.data, true, true);
       if (!helper.ok) return helper;
       const ownFindings = task.data.findings
@@ -1840,25 +1929,27 @@ export class WorkitCore {
         )
       )
         return failure("permission_denied", "worker report is outside the worker assignment");
+      const report = (current: TaskRecord, mutation: { revision: string; now: Utc }) =>
+        success(mutation.revision, null, {
+          ...current,
+          workers: current.workers.map((candidate) =>
+            candidate.id === input.workerId
+              ? {
+                  ...candidate,
+                  recordedAt: mutation.now,
+                  data: { ...candidate.data, report: input.report },
+                }
+              : candidate,
+          ),
+        });
+      if (sibling) return this.siblingReport(task.data.id, input, report);
       const changed = this.store.mutateTaskAndWorkspace({
         taskId: task.data.id,
         expectedRevision: input.expectedRevision,
         expectedWorkspaceRevision: input.expectedWorkspaceRevision,
         now: trustedNow(this.context),
         workspace: (current, mutation) => success(mutation.revision, mutation.revision, current),
-        task: (current, mutation) =>
-          success(mutation.revision, null, {
-            ...current,
-            workers: current.workers.map((candidate) =>
-              candidate.id === input.workerId
-                ? {
-                    ...candidate,
-                    recordedAt: mutation.now,
-                    data: { ...candidate.data, report: input.report },
-                  }
-                : candidate,
-            ),
-          }),
+        task: report,
       });
       if (!changed.ok) return changed;
       const updated = changed.data.task.workers.find(
@@ -1870,6 +1961,7 @@ export class WorkitCore {
     }
 
     if (helperId !== null) return failure("permission_denied", NO_HELPER_CONTROL);
+    if (!workspace.data) return failure("not_found", "workspace not found");
     if (task.data.status === "closed")
       return failure("invalid_transition", "closed task cannot cancel workers");
     if (entry.data.state === "stopped") {
@@ -1908,6 +2000,91 @@ export class WorkitCore {
       changed.data.workspace.revision,
       changed.data.task.workers.find((candidate) => candidate.id === input.workerId)!,
     );
+  }
+
+  /**
+   * A bound worker's report from another checkout of its repository: the
+   * task alone changes, since that checkout's workspace is not the task's.
+   */
+  private siblingReport(
+    taskId: string,
+    input: { workerId: string; expectedRevision?: string },
+    update: TaskMutation,
+  ): Result<Entry<Worker>> {
+    const changed = this.store.mutateTask(
+      taskId,
+      input.expectedRevision!,
+      update,
+      trustedNow(this.context),
+    );
+    if (!changed.ok) return changed;
+    const updated = changed.data.workers.find((candidate) => candidate.id === input.workerId);
+    return updated
+      ? success(changed.data.revision, null, updated)
+      : failure("recovery_required", "worker disappeared during report");
+  }
+
+  /**
+   * A judge's report (lineage.ts): recorded on the lead's task under the
+   * judge's own worker id as a stopped reviewer, citing only the evidence and
+   * findings its own session recorded. A repeat report replaces the last.
+   */
+  private judgeReport(
+    task: TaskRecord,
+    input: { workerId: string; expectedRevision?: string; report: WorkerReport },
+    lineage: Extract<Lineage, { kind: "judge" }>,
+  ): Result<Entry<Worker>> {
+    const refused = authorizeReport(lineage, { taskId: task.id, workerId: input.workerId });
+    if (refused) return refused;
+    const own = (entry: Entry<unknown>) =>
+      entry.provenance.workerId === null && sameSession(entry.provenance.session, this.context);
+    const existing = task.workers.find((entry) => entry.id === lineage.workerId);
+    if (existing && !sameSession(existing.data.session, this.context))
+      return failure("permission_denied", "worker session does not match the caller");
+    const evidence = task.evidence.filter((entry) => input.report.evidenceIds.includes(entry.id));
+    const findings = task.findings.filter((entry) =>
+      input.report.findingIds.some((ref) => entry.id.startsWith(ref)),
+    );
+    if (
+      evidence.length !== input.report.evidenceIds.length ||
+      findings.length !== input.report.findingIds.length
+    )
+      return failure("invalid_input", "worker report references an unknown record");
+    if (!evidence.every(own) || !findings.every(own))
+      return failure("permission_denied", "worker report is outside the worker assignment");
+    const report = { ...input.report, findingIds: findings.map((entry) => entry.id) };
+    const host = this.context.caller.host;
+    const update: TaskMutation = (current, mutation) => {
+      const entry: Entry<Worker> = {
+        id: lineage.workerId,
+        recordedAt: mutation.now,
+        provenance: provenance(this.context, "agent_reported"),
+        data: {
+          assignment: {
+            role: "reviewer",
+            objective: "independent review of the lead's task",
+            scope: current.intent.data.scope,
+            decisionIds: [],
+            requirementIds: [],
+            candidateId: null,
+            stoppingCondition: "report the verdict",
+          },
+          state: "stopped",
+          session: { kind: "host", host, handle: this.context.caller.actor },
+          ...(lineage.binding.lead === null
+            ? {}
+            : { coordinator: { kind: "host" as const, host, handle: lineage.binding.lead } }),
+          report,
+        },
+      };
+      return success(mutation.revision, null, {
+        ...current,
+        workers: existing
+          ? current.workers.map((candidate) => (candidate.id === entry.id ? entry : candidate))
+          : [...current.workers, entry],
+      });
+    };
+    return this.siblingReport(task.id, input, update);
   }
 
   observeWorkerLifecycle(input: NativeWorkerObservation): Result<Entry<Worker>> {
@@ -1958,8 +2135,8 @@ export class WorkitCore {
     });
   }
 
-  private summary(task: TaskRecord): Result<TaskSummary> {
-    const workspace = this.store.readWorkspace();
+  private summary(task: TaskRecord, owner?: WorkspaceRecord): Result<TaskSummary> {
+    const workspace = owner ? success(null, null, owner) : this.store.readWorkspace();
     if (!workspace.ok) return workspace;
     if (!workspace.data) return failure("not_found", "workspace not found");
     const historical = task.status === "closed" ? task.candidates.at(-1) : undefined;
