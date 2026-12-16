@@ -6,7 +6,16 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import plugin from "@/packages/workit-opencode/src/tui";
-import { loadSessionOptions, showSessions } from "@/packages/workit-opencode/src/tui/sessions";
+import {
+  age,
+  loadSessionOptions,
+  showSessions,
+  TITLE_COLUMNS,
+} from "@/packages/workit-opencode/src/tui/sessions";
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY_MS = 24 * HOUR;
 
 const PKG = path.resolve(import.meta.dir, "../../packages/workit-opencode");
 
@@ -57,24 +66,58 @@ test("loading the plugin registers /workit-sessions in the palette and spawns no
 
 test("/workit-sessions lists the CLI's sessions, newest first, grouped by host", async () => {
   const calls: (readonly string[])[] = [];
-  const options = await loadSessionOptions(async (args) => {
-    calls.push(args);
-    return listing([ROW, { ...ROW, host: "claude-code", id: "abc", subagent: true, cwd: null }]);
-  });
+  const options = await loadSessionOptions(
+    async (args) => {
+      calls.push(args);
+      return listing([
+        ROW,
+        { ...ROW, host: "claude-code", id: "abc", subagent: true, cwd: null, branch: null },
+      ]);
+    },
+    ROW.updatedMs + 2 * HOUR,
+  );
   expect(calls).toEqual([["sessions", "list", "--json", "--limit", "50"]]);
   expect(options).toEqual([
     {
-      title: "ses_01234567  /repo/app",
+      title: "app  feature/x  2h  ses_0123",
       value: ROW.id,
-      description: "2026-12-08 10:30 · feature/x · gpt-5",
+      description: `2026-12-08 10:30 · feature/x · gpt-5 · ${ROW.id}`,
       category: "opencode",
     },
     {
-      title: "abc  ?",
+      title: "?  2h  abc",
       value: "abc",
-      description: "2026-12-08 10:30 · feature/x · gpt-5 · subagent",
+      description: "2026-12-08 10:30 · gpt-5 · subagent · abc",
       category: "claude-code",
     },
+  ]);
+});
+
+test("a long cwd and branch keep the repo, the branch and the id inside the dialog's width", async () => {
+  const cwd = "/home/someone/Documents/projects/personal/a-repository-with-a-long-name";
+  const branch = "feature/a-branch-whose-name-runs-on-well-past-the-dialog-edge";
+  const [option] = await loadSessionOptions(
+    async () => listing([{ ...ROW, cwd, branch }]),
+    ROW.updatedMs + 30 * DAY_MS,
+  );
+  expect(option.title.length).toBeLessThanOrEqual(TITLE_COLUMNS);
+  expect(option.title).toBe("a-reposit…ong-name  feature/…og-edge  4w  ses_0123");
+  expect(option.title).not.toContain("/home");
+  expect(option.description).toContain(branch);
+});
+
+test("the age is a few columns, from now to years", () => {
+  const at = ROW.updatedMs;
+  const sinces = [0, 5 * MINUTE, 2 * HOUR, 30 * HOUR, 4 * DAY_MS, 23 * DAY_MS, 150 * DAY_MS];
+  expect([...sinces, 800 * DAY_MS].map((since) => age(at, at + since))).toEqual([
+    "now",
+    "5m",
+    "2h",
+    "yesterday",
+    "4d",
+    "3w",
+    "5mo",
+    "2y",
   ]);
 });
 
