@@ -168,11 +168,12 @@ export const toolCallerFor = (
       ? task.workers.flatMap((worker) => {
           const binding = worker.data.binding;
           const handle = worker.data.session?.kind === "host" ? worker.data.session.handle : null;
+          const judge = handle === judgeActor && binding?.role === "reviewer";
           return binding &&
             binding.lead === parentID &&
             workerCoordinatorFor(task, worker) === parentID &&
-            (handle === child || handle === judgeActor)
-            ? [{ task, binding, judge: handle === judgeActor && binding.role === "reviewer" }]
+            (judge || (handle === child && worker.data.state === "running"))
+            ? [{ task, binding, judge }]
             : [];
         })
       : [],

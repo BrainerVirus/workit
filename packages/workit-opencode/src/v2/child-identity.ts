@@ -4,7 +4,8 @@
 // may record what a reviewer or verifier produces, evidence and findings, on
 // a task that already exists, so its records are told apart from the lead's.
 // Everything else (task lifecycle, workers, decisions, policy) stays with a
-// validated worker or the lead.
+// validated worker or the lead. A judge or worker with a persisted binding
+// never reaches this allow-list: core/lineage.ts decides what it may do.
 import type { OperationFamily, TaskStore } from "@workit-dev/core/src/core";
 
 const CHILD_RECORDS: Partial<Record<OperationFamily, ReadonlySet<string>>> = {
@@ -35,4 +36,4 @@ export const childTaskMissing = (store: TaskStore, input: unknown): boolean => {
 };
 
 export const childDenial = (identity: string): string =>
-  `OpenCode child session has no validated Workit worker: as ${identity} it may only inspect the task summary (workit_task action "inspect") or record evidence or findings (workit_evidence/workit_finding action "record") on an existing task; for anything else the lead assigns it a worker with workit_worker before launching it`;
+  `OpenCode child session has no validated Workit worker: as ${identity} it may only inspect the task summary (workit_task action "inspect") or record evidence or findings (workit_evidence/workit_finding action "record") on an existing task; to report a verdict too, the lead launches it as a workit-verifier or workit-reviewer subagent; for anything else the lead assigns it a worker with workit_worker and launches it with the brief \`workit fanout brief\` renders`;
