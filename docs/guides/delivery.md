@@ -395,7 +395,10 @@ and a delete (`--delete`, `:chore/old`), is never judged.
 - `git branch` and `git commit` apply the workspace branch and commit policy,
   never commit to a protected branch (except the root commit of an empty
   repository: no ref of any kind and no commit), and never sweep in changes you did not
-  name. Commits carry a `Workit-Session:` trailer unless the workspace sets
+  name. A subject the conventional policy refuses (`commit_style`) names the
+  allowed types and offers a rewrite as the retry: `KEY-123: fix the prompt`
+  becomes `fix(<scope>): fix the prompt (KEY-123)` and `security(db): x`
+  becomes `fix(db): x`. Commits carry a `Workit-Session:` trailer unless the workspace sets
   `trailers: false` ([configuration](configuration.md#config-files));
   `--trailer "<key: value>"` adds another. An amend keeps the old
   commit's trailers (`--no-edit` keeps the whole message; a new `-m`/`-F`
@@ -582,13 +585,18 @@ order on every poll; the `ci wait` bullets below give each case in detail.
   open sub-issues (an umbrella) gets a warning: link one slice of it with
   `--refs`, which does not close it.
 - `pr create` and `pr edit --title` check the title against the repository's
-  commitlint rules before the forge call: the type list, the header length and
-  an empty type or subject, with commitlint's default ignores (merge, revert,
-  fixup and version-bump titles). Only a JSON config (`.commitlintrc*`, or
-  `commitlint` in `package.json`) that extends nothing but `config-conventional`
-  is read. A JS or TS config is never run: one that names `config-conventional`
-  and sets no `header-max-length` of its own is held to that preset's 100
-  characters, and nothing else. Any other JS or TS config, a YAML config, custom
+  commitlint rules before the forge call: the type list and type case, the
+  header length, an empty type or subject, the subject's case
+  (`chore(deps): OpenCode plugin 2.5` breaks config-conventional's
+  `subject-case`) and a trailing full stop, with commitlint's default ignores
+  (merge, revert, fixup and version-bump titles). Only a JSON config
+  (`.commitlintrc*`, or `commitlint` in `package.json`) that extends nothing but
+  `config-conventional` is read. A JS or TS config is never run: one that names
+  `config-conventional` and sets no `header-max-length` of its own is held to
+  that preset's 100 characters, and to its case and full-stop rules unless the
+  file names them. A `subject-case` or `type-case` this check cannot compute
+  exactly (`kebab-case`, `camel-case` and the like) is not enforced and a note
+  says CI checks it. Any other JS or TS config, a YAML config, custom
   `ignores` or another shareable config is left to CI and a note says so. A
   level-2 rule refuses with a usage error naming the rule broken; a level-1 rule
   only warns. The header limit keeps 8 characters free for the ` (#N)` a GitHub
