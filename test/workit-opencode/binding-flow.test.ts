@@ -22,7 +22,13 @@ type Sessions = Record<string, { parentID?: string; directory?: string }>;
 
 const repository = () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "workit-v2-binding-"));
-  const run = (args: string[]) => spawnSync("git", args, { cwd: root, encoding: "utf8" });
+  const run = (args: string[]) =>
+    spawnSync("git", args, {
+      cwd: root,
+      encoding: "utf8",
+      timeout: 10_000,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
   run(["init", "-q", "-b", "feature/binding"]);
   run(["config", "user.email", "test@example.invalid"]);
   run(["config", "user.name", "Workit Test"]);
