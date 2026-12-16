@@ -23,6 +23,11 @@ const scratch = path.join(tmp, "claude-1000", "-", "abc", "scratchpad", "up");
 mkdirSync(scratch, { recursive: true });
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 
+/** A path as a POSIX shell spells it: Git Bash takes `C:/…`, and drops an unquoted `\`. */
+const slashed = (file: string) => file.replaceAll("\\", "/");
+/** The platform's temp dir (`/tmp` is none on Windows, and not os.tmpdir() on macOS). */
+const TEMP = slashed(realpathSync.native(tmpdir()));
+
 const shellPre = (cwd: string, command: string) =>
   handleHook(
     {
@@ -79,7 +84,7 @@ test("Given a variable that is unset or empty, When rm -rf of it resolves to / o
 test("Given a variable the command sets, When rm -rf of it reaches a ledger, Then the refusal names the resolved path and the variable as written, never as unset (#1185)", () => {
   for (const [command, resolved, written] of [
     ["S=; rm -rf $S/", root, "$S/"],
-    [`H=${ledger}; rm -rf $H`, ledger, "$H"],
+    [`H=${slashed(ledger)}; rm -rf $H`, ledger, "$H"],
   ]) {
     const reason = refusal(repo, command) ?? "";
     expect(reason, command).toContain(`removes ${resolved} (\`${written}\`)`);
@@ -89,20 +94,25 @@ test("Given a variable the command sets, When rm -rf of it reaches a ledger, The
 
 test("Given a temp dir, When a chain removes a .git under it through a variable, a cd or find, Then the ledger guard allows it; the repository's ledger and a link into it stay refused (#1185)", () => {
   const link = path.join(tmp, "link-to-workit");
-  symlinkSync(path.join(repo, ".git", "workit"), link);
+  symlinkSync(
+    path.join(repo, ".git", "workit"),
+    link,
+    process.platform === "win32" ? "junction" : "dir",
+  );
+  const workit = slashed(path.join(repo, ".git", "workit"));
   for (const command of [
-    "D=/tmp/x; rm -rf $D",
-    "S=/tmp/c; cd $S/copy && rm -f .git",
-    "find /tmp/w -exec rm {} +",
-    `rm -rf /tmp/${repo.replaceAll(path.sep, "-")}-x`,
+    `D=${TEMP}/x; rm -rf $D`,
+    `S=${TEMP}/c; cd $S/copy && rm -f .git`,
+    `find ${TEMP}/w -exec rm {} +`,
+    `rm -rf ${TEMP}/${repo.replaceAll(/[\\/:]/g, "-")}-x`,
   ])
     expect(refusal(repo, command), command).toBeNull();
   for (const command of [
     "cd $S/copy && rm -f .git",
-    `find ${path.join(repo, ".git", "workit")} -exec rm {} +`,
-    `rm -rf ${path.join(repo, ".git", "workit")}`,
-    `rm -rf ${link}`,
-    `S=${link}; rm -rf $S`,
+    `find ${workit} -exec rm {} +`,
+    `rm -rf ${workit}`,
+    `rm -rf ${slashed(link)}`,
+    `S=${slashed(link)}; rm -rf $S`,
   ])
     expect(refusal(repo, command), command).not.toBeNull();
 });
