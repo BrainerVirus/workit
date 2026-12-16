@@ -75,9 +75,9 @@ export type RawInvocation = {
   redirect?: string;
 };
 
-const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "ash", "mksh", "yash", "fish"]);
-const POWERSHELLS = new Set(["pwsh", "powershell"]);
-const EVALS = new Set(["eval", "iex", "invoke-expression"]);
+export const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "ash", "mksh", "yash", "fish"]);
+export const POWERSHELLS = new Set(["pwsh", "powershell"]);
+export const EVALS = new Set(["eval", "iex", "invoke-expression"]);
 /**
  * Wrappers that run the command after their options: the options that take
  * a value, and how many operands come before the command (`timeout 30`).
@@ -114,9 +114,9 @@ const WRAPPER_VALUES = new Map(
 export const KEYWORDS = new Set(["if", "then", "else", "elif", "while", "until", "do", "!", "{"]);
 const DECLARATIONS = new Set(["export", "local", "declare", "readonly", "typeset"]);
 const SCRIPT_FLAG = /^-[a-zA-Z]*c[a-zA-Z]*$/;
-const CD = new Set(["cd", "chdir", "set-location", "sl"]);
-const PUSHD = new Set(["pushd", "push-location"]);
-const POPD = new Set(["popd", "pop-location"]);
+export const CD = new Set(["cd", "chdir", "set-location", "sl"]);
+export const PUSHD = new Set(["pushd", "push-location"]);
+export const POPD = new Set(["popd", "pop-location"]);
 /** git global options that take the next word as their value. */
 const GIT_VALUE_OPTIONS = new Set([
   "-c",
@@ -161,7 +161,7 @@ const rebase = (base: Dir, inner: Dir): Dir =>
   inner === null ? base : inner === undefined ? undefined : joinDir(base, inner);
 
 /** The directory operand of `cd`/`Set-Location` (`-Path x`, `-LiteralPath x`). */
-const cdTarget = (words: string[]): string | null => {
+export const cdTarget = (words: string[]): string | null => {
   const args = words.slice(1);
   const flag = args.findIndex((word) => /^-(?:literal)?path$/i.test(word));
   if (flag >= 0) return args[flag + 1] ?? null;
@@ -202,7 +202,7 @@ const stripPrefixes = (input: string[]): { words: string[]; env: Record<string, 
   }
 };
 
-const commandName = (word: string | undefined) =>
+export const commandName = (word: string | undefined) =>
   (word?.split(/[\\/]/).at(-1) ?? "").toLowerCase().replace(/\.exe$/, "");
 
 const VARIABLE = /\$(?:\{(\w+)\}|(\w+))/g;
@@ -278,7 +278,7 @@ const literalOutput = (segment: Segment | undefined): string | undefined => {
   return undefined;
 };
 
-const stdinOf = (segment: Segment, previous: Segment | undefined): string | undefined =>
+export const stdinOf = (segment: Segment, previous: Segment | undefined): string | undefined =>
   segment.stdin ? segment.stdin.join("\n") : literalOutput(previous);
 
 /** xargs options that take a value (`-n 1`, `-d '\n'`, BSD's `-R 2`). */
@@ -336,7 +336,7 @@ export const xargsCommands = (words: string[], input: string | undefined): strin
 };
 
 /** The commands `find … -exec cmd … ;` runs. */
-const findCommands = (words: string[]): string[][] => {
+export const findCommands = (words: string[]): string[][] => {
   const found: string[][] = [];
   for (let index = 1; index < words.length; index++) {
     if (!/^-(?:exec|execdir|ok|okdir)$/.test(words[index])) continue;
@@ -521,7 +521,7 @@ const processSubstitutionText = (word: string | undefined): string | undefined =
  * The script a posix shell runs: `-c '…'`, a `<( … )` script operand, else
  * its stdin when it has no script operand.
  */
-const shellScript = (words: string[], stdin: string | undefined): string | undefined => {
+export const shellScript = (words: string[], stdin: string | undefined): string | undefined => {
   const flag = words.findIndex((word, index) => index > 0 && SCRIPT_FLAG.test(word));
   if (flag > 0) return words[flag + 1] === "--" ? words[flag + 2] : words[flag + 1];
   const operand = words.slice(1).find((word) => !word.startsWith("-"));
@@ -530,7 +530,7 @@ const shellScript = (words: string[], stdin: string | undefined): string | undef
 };
 
 /** The command `script -c '…'` (util-linux) runs. */
-const scriptCommand = (words: string[]): string | undefined => {
+export const scriptCommand = (words: string[]): string | undefined => {
   for (let index = 1; index < words.length; index++) {
     const word = words[index];
     if (word === "--command" || /^-[a-zA-Z]*c$/.test(word)) return words[index + 1];
@@ -625,7 +625,7 @@ const configSetBy = (args: readonly string[]): string[] => {
  * to the subcommand; `-C` moves the directory and the configuration options
  * are kept so an alias is resolved under them.
  */
-const gitInvocation = (
+export const gitInvocation = (
   words: string[],
   dir: Dir,
   env: Record<string, string> = {},
@@ -2902,7 +2902,7 @@ const commitRefusal = (
 // skipping the repository's git hooks (#1200)
 
 /** git subcommands that run the repository's commit, merge or push hooks. */
-const HOOKED = new Set(["commit", "merge", "push", "cherry-pick", "revert", "am"]);
+export const HOOKED = new Set(["commit", "merge", "push", "cherry-pick", "revert", "am"]);
 /** `core.hooksPath` (git keys are case-insensitive) as `-c`/`--config-env` spell it. */
 const HOOKS_PATH = /^core\.hookspath(?:=|$)/i;
 /** `--no-verify` and the abbreviations git accepts for it (`--no-ver` is ambiguous with `--no-verbose`). */
