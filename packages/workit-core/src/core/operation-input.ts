@@ -148,8 +148,73 @@ export const operationDescription = (family: OperationFamily): string =>
 const READ_TASK_FIELDS = new Set(["status", "query", "limit", "view"]);
 const READ_ONLY_ACTIONS = new Set(["list", "inspect", "preview", "explain", "export"]);
 
+const fieldsOf = (family: OperationFamily): Record<string, Field & { d?: string }> => ({
+  ...COMMON,
+  ...FLAT[family].fields,
+});
+
+export type FlatActionKeys = { accepted: string[]; required: string[] };
+
 /**
- * The advertised flat JSON Schema for a family: depth 1, `action` required.
+ * The flat fields one action takes: its contract keys that are advertised
+ * fields (nested containers like `report` are not). Every policy field is a
+ * judgment of assess and preview. The one table the per-action schema, the
+ * refusal text and the example are built from.
+ */
+export function flatActionKeys(family: OperationFamily, action: string): FlatActionKeys | null {
+  const keys = actionKeys(family, action);
+  if (!keys) return null;
+  const fields = fieldsOf(family);
+  const judged = family === "policy" && keys.accepted.has("judgment");
+  return {
+    accepted: Object.keys(fields).filter(
+      (name) => keys.accepted.has(name) || (judged && name in FLAT.policy.fields),
+    ),
+    required: keys.required.filter((name) => name in fields),
+  };
+}
+
+const property = (field: Field & { d?: string }): Record<string, unknown> => {
+  const base =
+    field.type === "array"
+      ? { type: "array", items: { type: "string" } }
+      : field.type === "object"
+        ? { type: "object" }
+        : { type: field.type };
+  return {
+    ...base,
+    ...(field.enum ? { enum: field.enum } : {}),
+    ...(field.d ? { description: field.d } : {}),
+  };
+};
+
+const SCHEMA = "https://json-schema.org/draft/2020-12/schema";
+const PER_TASK = new Set(Object.keys(COMMON));
+
+/** "report: workerId*, outcome*, summary*, evidenceIds, findingIds" (* required); null without fields. */
+const actionLine = (family: OperationFamily, action: string): string | null => {
+  const keys = flatActionKeys(family, action)!;
+  const names = keys.accepted
+    .filter((name) => !PER_TASK.has(name))
+    .map((name) => (keys.required.includes(name) ? `${name}*` : name));
+  return names.length ? `${action}: ${names.join(", ")}` : null;
+};
+
+/**
+ * Which fields go with which action, when the flat property list cannot say:
+ * two or more actions with fields. Policy's fields are all judgments of the
+ * same calls, so its tool description already says it.
+ */
+const actionGuide = (family: OperationFamily, actions: string[]): string | null => {
+  const lines = actions.flatMap((action) => actionLine(family, action) ?? []);
+  return family === "policy" || lines.length < 2
+    ? null
+    : `Per action (* required): ${lines.join("; ")}.`;
+};
+
+/**
+ * The advertised flat JSON Schema for a family: depth 1, `action` required,
+ * no union (S17). The `action` description lists each action's own fields.
  * `readOnly` limits the actions to reads (unattested MCP).
  * Families with no read-only action return null under `readOnly`.
  */
@@ -157,38 +222,39 @@ export function flatOperationJsonSchema(
   family: OperationFamily,
   options: { readOnly?: boolean } = {},
 ): Record<string, unknown> | null {
-  const spec = FLAT[family];
   const actions = options.readOnly
     ? OPERATION_ACTIONS[family].filter((action) => READ_ONLY_ACTIONS.has(action))
     : [...OPERATION_ACTIONS[family]];
   if (!actions.length) return null;
-  const property = (field: Field & { d?: string }): Record<string, unknown> => {
-    const base =
-      field.type === "array"
-        ? { type: "array", items: { type: "string" } }
-        : field.type === "object"
-          ? { type: "object" }
-          : { type: field.type };
-    return {
-      ...base,
-      ...(field.enum ? { enum: field.enum } : {}),
-      ...(field.d ? { description: field.d } : {}),
-    };
+  const guide = options.readOnly ? null : actionGuide(family, actions);
+  const properties: Record<string, unknown> = {
+    action: { type: "string", enum: actions, ...(guide ? { description: guide } : {}) },
   };
-  const properties: Record<string, unknown> = { action: { type: "string", enum: actions } };
   // Reads advertise only what reads take: no revisions, and task reads only their filters.
   const readField = (name: string) =>
     name === "taskId" || (family === "task" ? READ_TASK_FIELDS.has(name) : family === "policy");
-  // Only advertise what some listed action takes (derived from the contract).
-  const taken = (name: string) =>
-    family === "policy" || actions.some((action) => actionKeys(family, action)?.accepted.has(name));
-  for (const [name, field] of Object.entries({ ...COMMON, ...spec.fields }))
-    if (options.readOnly ? readField(name) : taken(name)) properties[name] = property(field);
+  const taken = new Set(actions.flatMap((action) => flatActionKeys(family, action)!.accepted));
+  for (const [name, field] of Object.entries(fieldsOf(family)))
+    if (options.readOnly ? readField(name) : taken.has(name)) properties[name] = property(field);
+  return { $schema: SCHEMA, type: "object", properties, required: ["action"] };
+}
+
+/** One action's own flat JSON Schema: its fields only, its required ones required. */
+export function actionOperationJsonSchema(
+  family: OperationFamily,
+  action: string,
+): Record<string, unknown> | null {
+  const keys = flatActionKeys(family, action);
+  if (!keys) return null;
+  const fields = fieldsOf(family);
+  const properties: Record<string, unknown> = { action: { type: "string", enum: [action] } };
+  for (const name of keys.accepted) properties[name] = property(fields[name]);
   return {
-    $schema: "https://json-schema.org/draft/2020-12/schema",
+    $schema: SCHEMA,
     type: "object",
     properties,
-    required: ["action"],
+    required: ["action", ...keys.required],
+    additionalProperties: false,
   };
 }
 
@@ -549,10 +615,11 @@ const EXAMPLE_FIELDS: Partial<Record<string, Record<string, unknown>>> = {
 
 /** A minimal valid flat payload for one action: required scalars with placeholders. */
 export function exampleOperation(family: OperationFamily, action: string): Record<string, unknown> {
-  const keys = actionKeys(family, action);
+  const keys = flatActionKeys(family, action);
+  const fields = fieldsOf(family);
   const example: Record<string, unknown> = { action };
   for (const name of keys?.required ?? [])
-    example[name] = FLAT[family].fields[name]?.enum?.[0] ?? `<${name}>`;
+    example[name] = fields[name]?.type === "object" ? {} : (fields[name]?.enum?.[0] ?? `<${name}>`);
   if (family === "policy" && !keys?.required.length && action !== "explain")
     example.riskTier = "normal";
   return { ...example, ...EXAMPLE_FIELDS[`${family}.${action}`] };
@@ -579,17 +646,17 @@ function invalidOperation(
       { fields: [{ path: "action", reason: `got ${JSON.stringify(request.action ?? null)}` }] },
     );
   }
-  const own = actionKeys(family, action)!;
+  const own = flatActionKeys(family, action)!;
   const fields: { path: string; reason: string }[] = [];
   const sentence: string[] = [];
   const foreign: string[] = [];
   let misplaced = false;
-  const takes = `it takes ${[...own.accepted].join(", ")}`;
+  const takes = `it takes ${own.accepted.join(", ")}`;
   for (const issue of error.issues) {
     if (issue.code === "unrecognized_keys") {
       for (const key of issue.keys) {
         const home = actions.find(
-          (other) => other !== action && actionKeys(family, other)!.accepted.has(key),
+          (other) => other !== action && flatActionKeys(family, other)!.accepted.includes(key),
         );
         if (home) misplaced = true;
         const reason = home
@@ -617,7 +684,7 @@ function invalidOperation(
       `${foreign.join(", ")} ${foreign.length === 1 ? "is not a field" : "are not fields"} of ${family} ${action}; ${takes}`,
     );
   // A key of another action: name what the sent action takes, so the retry keeps its action.
-  else if (misplaced) sentence.push(`${family} ${action} takes ${[...own.accepted].join(", ")}`);
+  else if (misplaced) sentence.push(`${family} ${action} takes ${own.accepted.join(", ")}`);
   const example = JSON.stringify(exampleOperation(family, action));
   return failure("invalid_input", `${[...new Set(sentence)].join("; ")}. Example: ${example}`, {
     fields,

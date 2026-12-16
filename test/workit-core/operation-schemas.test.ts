@@ -8,7 +8,11 @@ import {
   OPERATION_FAMILIES,
   operationSchemas,
 } from "@/packages/workit-core/src/core";
-import { actionKeys, exampleOperation } from "@/packages/workit-core/src/core/operation-input";
+import {
+  actionKeys,
+  exampleOperation,
+  flatActionKeys,
+} from "@/packages/workit-core/src/core/operation-input";
 import { OPERATION_ACTIONS } from "@/packages/workit-core/src/core/operations";
 
 const propertyDepth = (node: unknown): number => {
@@ -112,6 +116,65 @@ test("given an advertised key, then at least one action of its family accepts it
     );
     if (family === "policy") continue; // every policy key is a judgment value
     for (const key of properties) expect(accepted.has(key), `${family}.${key}`).toBe(true);
+  }
+});
+
+test("given flat-field calls that parsed before per-action schemas, then they still parse", () => {
+  const calls: [(typeof OPERATION_FAMILIES)[number], Record<string, unknown>][] = [
+    [
+      "worker",
+      {
+        action: "report",
+        taskId: id,
+        workerId: id,
+        outcome: "completed",
+        summary: "s",
+        evidenceIds: id,
+        findingIds: JSON.stringify([id]),
+      },
+    ],
+    [
+      "worker",
+      {
+        action: "assign",
+        role: "implementer",
+        objective: "o",
+        stoppingCondition: "s",
+        paths: "src",
+        candidateId: "a".repeat(64),
+      },
+    ],
+    ["worker", { action: "cancel", workerId: id, reason: "r" }],
+    [
+      "worker",
+      {
+        action: "report",
+        workerId: id,
+        report: { outcome: "failed", summary: "s", evidenceIds: [], findingIds: [] },
+      },
+    ],
+    [
+      "evidence",
+      { action: "record", kind: "review", claim: "c", result: "passed", reviewSession: "ses_1" },
+    ],
+    ["policy", { action: "assess", riskTier: "low", behaviorChange: "true", needsPlan: false }],
+    ["task", { action: "list", status: "open", limit: "5" }],
+  ];
+  for (const [family, input] of calls) {
+    const parsed = parseAdvertisedOperation(family, input, "opencode");
+    expect(parsed.ok, `${family} ${JSON.stringify(input)}: ${JSON.stringify(parsed)}`).toBe(true);
+  }
+});
+
+test("given a family schema, then its properties are exactly its actions' flat keys", () => {
+  for (const family of OPERATION_FAMILIES) {
+    const properties = Object.keys(
+      (flatOperationJsonSchema(family)!.properties ?? {}) as Record<string, unknown>,
+    ).filter((key) => key !== "action");
+    const union = new Set(
+      OPERATION_ACTIONS[family].flatMap((action) => flatActionKeys(family, action)!.accepted),
+    );
+    expect(new Set(properties), family).toEqual(union);
   }
 });
 
