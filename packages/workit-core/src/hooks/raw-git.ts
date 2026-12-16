@@ -148,7 +148,7 @@ const isAbsolute = (value: string) =>
 const HERE =
   /^(?:\$PWD|\$\{PWD\}|\$\(\s*pwd\s*\)|`pwd`|\$\(\s*git\s+rev-parse\s+--show-toplevel\s*\))(?=$|[\\/])/;
 
-export const joinDir = (base: Dir, raw: string): Dir => {
+const joinDir = (base: Dir, raw: string): Dir => {
   const next = raw.replace(HERE, ".");
   if (base === undefined || /[$`*?]/.test(next) || next === "-") return undefined;
   const expanded =
@@ -585,7 +585,7 @@ const startProcessCommand = (words: string[]): string[] | null => {
 };
 
 /** `env -S 'cmd args'` (`--split-string`): the command line it splits, or null. */
-export const splitString = (line: string[]): string | null => {
+const splitString = (line: string[]): string | null => {
   if (commandName(line[0]) !== "env") return null;
   for (let index = 1; index < line.length; index++) {
     const word = line[index];
