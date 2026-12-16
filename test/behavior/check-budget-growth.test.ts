@@ -41,11 +41,15 @@ const run = (cmd: string, args: string[], cwd: string, env: Record<string, strin
     },
   });
 
-/** A repo whose base commit holds BASE and whose HEAD commits `after` plus `summaries`. */
+/**
+ * A repo whose base commit holds BASE (plus `deleted`) and whose HEAD commits
+ * `after` plus `summaries` and removes `deleted`.
+ */
 const check = (
   after: Record<string, number>,
   summaries: string[] = [],
   env: Record<string, string> = {},
+  deleted: string[] = [],
 ) => {
   const root = mkdtempSync(path.join(os.tmpdir(), "wk-budget-growth-"));
   cleanups.push(() => rmSync(root, { recursive: true, force: true }));
@@ -61,14 +65,17 @@ const check = (
   git("config", "user.email", "t@t");
   git("config", "commit.gpgsign", "false");
   git("config", "core.hooksPath", path.join(root, "no-hooks"));
-  writeFileSync(path.join(cwd, FILE), JSON.stringify(BASE));
-  git("add", FILE);
-  git("commit", "-q", "-m", "base");
-  writeFileSync(path.join(cwd, FILE), JSON.stringify(after));
-  for (const summary of summaries) {
+  const writeSummary = (summary: string) => {
     mkdirSync(path.dirname(path.join(cwd, summary)), { recursive: true });
     writeFileSync(path.join(cwd, summary), "{}");
-  }
+  };
+  writeFileSync(path.join(cwd, FILE), JSON.stringify(BASE));
+  deleted.forEach(writeSummary);
+  git("add", "-A");
+  git("commit", "-q", "-m", "base");
+  writeFileSync(path.join(cwd, FILE), JSON.stringify(after));
+  summaries.forEach(writeSummary);
+  for (const summary of deleted) rmSync(path.join(cwd, summary));
   git("add", "-A");
   git("commit", "-q", "--allow-empty", "-m", "change");
   const result = run(process.execPath, [SCRIPT, "HEAD^1"], cwd, env);
@@ -97,6 +104,15 @@ describe("Given a committed context budget", () => {
     const { status, output } = check({ ...BASE, "bootstrap.invariant": 120 }, [HAIKU, DEEPSEEK]);
     expect(status).toBe(0);
     expect(output).toContain("bench results committed");
+  });
+
+  test("When an always-loaded key grows and both summaries are deleted, Then the gate fails naming them", () => {
+    const { status, output } = check({ ...BASE, "bootstrap.invariant": 120 }, [], {}, [
+      HAIKU,
+      DEEPSEEK,
+    ]);
+    expect(status).toBe(1);
+    expect(output).toContain(`missing ${HAIKU}, ${DEEPSEEK}`);
   });
 
   test("When an always-loaded key grows and the old label is set, Then the label changes nothing", () => {

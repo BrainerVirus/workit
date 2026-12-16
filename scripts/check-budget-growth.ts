@@ -61,7 +61,8 @@ if (!always.length) {
   console.log("context budget: no always-loaded growth");
   process.exit(0);
 }
-const diff = spawnSync("git", ["diff", "--name-only", `${base}...HEAD`], {
+// Added, copied, modified or renamed: deleting a summary is not a bench run.
+const diff = spawnSync("git", ["diff", "--name-only", "--diff-filter=ACMR", `${base}...HEAD`], {
   encoding: "utf8",
   timeout: 30_000,
 });
