@@ -108,6 +108,57 @@ test("Given git commit --no-verify -m x and git push --no-verify, When judged, T
   }
 });
 
+// Decision 420f3463 items 1 and 3 (#1206 verifier gaps): a config write of
+// core.hooksPath in any scope, and pull/rebase under an override, skip hooks too.
+test.each([
+  ["git config core.hooksPath /x"],
+  ["git config --global core.hooksPath /x"],
+  ["git config --system core.hooksPath /x"],
+  ["git config --local Core.HooksPath /dev/null"],
+  ["git config set core.hooksPath /x"],
+  ["git config --file .git/config core.hooksPath /x"],
+])("Given `%s`, When the hook judges it, Then it is refused naming core.hooksPath", (command) => {
+  const out = judge(repo(), command);
+  expect(out?.permissionDecision).toBe("deny");
+  expect(out?.permissionDecisionReason).toContain("core.hooksPath");
+  expect(out?.permissionDecisionReason).toContain("skips the repository's git hooks");
+});
+
+test.each([
+  ["git config --unset core.hooksPath"],
+  ["git config --global --unset-all core.hooksPath"],
+  ["git config unset core.hooksPath"],
+  ["git config --get core.hooksPath"],
+  ["git config core.hooksPath"],
+  ["git config user.name x"],
+])("Given `%s`, When the hook judges it, Then it is allowed", (command) => {
+  expect(judge(repo(), command)?.permissionDecision).not.toBe("deny");
+});
+
+test.each([
+  ["git -c core.hooksPath=/x pull", "git pull"],
+  ["git -c core.hooksPath=/x rebase origin/main", "git rebase"],
+  [`GIT_CONFIG_PARAMETERS="'core.hookspath'='/x'" git rebase origin/main`, "git rebase"],
+  ["git pull --no-verify", "git pull"],
+  ["git rebase --no-verify origin/main", "git rebase"],
+])("Given `%s`, When the hook judges it, Then it is refused naming %s", (command, verb) => {
+  const out = judge(repo(), command);
+  expect(out?.permissionDecision).toBe("deny");
+  expect(out?.permissionDecisionReason).toContain(verb);
+  expect(out?.permissionDecisionReason).toContain("skips the repository's git hooks");
+});
+
+test.each([
+  ["git pull"],
+  ["git rebase origin/main"],
+  ["git -c user.name=x commit -m x"],
+  ["git -c user.name=x pull"],
+])("Given `%s`, When the hook judges it, Then it is not refused as a hooks skip", (command) => {
+  expect(judge(repo(), command)?.permissionDecisionReason ?? "").not.toContain(
+    "skips the repository's git hooks",
+  );
+});
+
 test("Given a git alias that skips the hooks, When judged in a Workit workspace, Then the expansion is refused", () => {
   const root = repo();
   git(root, "config", "alias.ci", "commit --no-verify");

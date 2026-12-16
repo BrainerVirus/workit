@@ -27,8 +27,16 @@
 import fs from "node:fs";
 import path from "node:path";
 import { stateDir as workitStateDir } from "./workit-paths.mjs";
-import { commandLines, simpleCommand, wordsOf } from "../hooks/raw-git";
-import type { ShellDialect } from "../hooks/shell-words";
+import {
+  commandLines,
+  commandName,
+  SHELLS,
+  shellScript,
+  simpleCommand,
+  wordsOf,
+} from "../hooks/raw-git";
+import { MAX_SCRIPT_DEPTH, unwrap } from "../hooks/shell-wrappers";
+import { segmentsOf, type Segment, type ShellDialect } from "../hooks/shell-words";
 import { repoHeavyCommands } from "../check-config";
 import { gitTop, wrapAllowed, type RuleRead } from "./heavy-rules";
 
@@ -212,6 +220,7 @@ const NPM_INSTALL = new Set([
   "up",
 ]);
 const NPM_RUN = new Set(["run", "run-script", "rum", "urn"]);
+const EVALS = /^(?:-e|--eval|--print)$/u;
 const NPM_TEST = new Set(["test", "t", "tst"]);
 const EXEC = new Set(["exec", "x", "dlx"]);
 
@@ -232,6 +241,8 @@ function builtIn(words: string[], depth = 0): string | null {
   if (name === "npm" || name === "pnpm" || name === "yarn" || name === "bun" || name === "deno") {
     const at = positional(words, 1);
     const command = words[at];
+    // `bun -e '<script>'`: the word after is code, whatever test runner its strings name.
+    if (EVALS.test(words[at - 1] ?? "")) return null;
     if (command === undefined) return name === "yarn" ? "yarn (install)" : null;
     if (name === "deno") {
       if (["test", "bench", "check", "compile", "lint"].includes(command)) return label();
@@ -557,6 +568,201 @@ export type PlanOptions = HeavyOptions & {
 const leaseCommand = (words: readonly string[], word: (text: string) => string) =>
   `workit check --heavy -- ${words.map(word).join(" ")}`;
 
+const LEASE = "workit check --heavy -- ";
+const ASSIGNMENT_WORD = /^[A-Za-z_]\w*\+?=/u;
+const PRINTERS = new Set(["echo", "printf"]);
+const FILTERS = new Set(["tail", "head", "grep"]);
+
+/** `text`'s segments with their spans; null when the shell reader cannot analyze it. */
+const spanned = (text: string): Segment[] | null => {
+  try {
+    const segments = segmentsOf(text, "posix", { spans: true });
+    return segments.some((segment) => segment.unanalyzable || !segment.spans) ? null : segments;
+  } catch {
+    return null;
+  }
+};
+
+/** The one command of `segments`, with at most one trailing tail/head/grep filter; else null. */
+const oneCommand = (segments: Segment[]): Segment | null => {
+  const [main, filter, ...rest] = segments;
+  if (!main || rest.length || main.group || main.stdin?.length || !main.words.length) return null;
+  if (!filter) return main.pipe ? null : main;
+  const filtered =
+    main.pipe &&
+    !filter.group &&
+    !filter.pipe &&
+    !filter.subs?.length &&
+    !filter.stdin?.length &&
+    FILTERS.has(commandName(filter.words[0]));
+  return filtered ? main : null;
+};
+
+/** Does `command`'s first command run under the user's own `flock`? */
+const flocked = (command: string): boolean => {
+  const [first] = spanned(command) ?? [];
+  return !!first && unwrap(first.words).wrappers.includes("flock");
+};
+
+/** Where `script`, the `index`th word of `segment` in `text`, starts in `text`; null when quoting changed it. */
+const scriptAt = (text: string, segment: Segment, index: number): number | null => {
+  const [start, end] = segment.spans?.[index] ?? [-1, -1];
+  const script = segment.words[index];
+  const raw = text.slice(start, end);
+  if (raw === script) return start;
+  if (raw === `'${script}'` || (raw === `"${script}"` && !/["$`\\]/u.test(script)))
+    return start + 1;
+  return null;
+};
+
+type Placed = { at: number[]; reasons: string[] };
+
+/**
+ * Where the lease goes in `text`, one simple heavy command: before the command
+ * past its assignments, or inside the script a `flock` wrapper runs, so the
+ * user's lock stays outside. Null when it is anything else.
+ */
+const placeLease = (
+  text: string,
+  heavyOf: (words: string[]) => string | null,
+  depth = 0,
+): Placed | null => {
+  const segments = spanned(text);
+  const main = segments && oneCommand(segments);
+  if (!main || main.subs?.length || depth > MAX_SCRIPT_DEPTH) return null;
+  const { at, wrappers } = unwrap(main.words);
+  const inner = main.words.slice(at);
+  const name = commandName(inner[0]);
+  if (wrappers.includes("flock")) {
+    const script =
+      name === "-c" || name === "--command"
+        ? 1
+        : SHELLS.has(name)
+          ? inner.indexOf(shellScript(inner, undefined) ?? "", 1)
+          : -1;
+    if (script > 0) {
+      const start = scriptAt(text, main, at + script);
+      const placed = start === null ? null : placeLease(inner[script], heavyOf, depth + 1);
+      return placed && start !== null
+        ? { at: placed.at.map((offset) => offset + start), reasons: placed.reasons }
+        : null;
+    }
+  }
+  const reason = heavyOf(inner);
+  const lead = wrappers.includes("flock")
+    ? at
+    : main.words.findIndex((word) => !ASSIGNMENT_WORD.test(word));
+  const span = main.spans?.[lead];
+  return reason && span ? { at: [span[0]], reasons: [reason] } : null;
+};
+
+/**
+ * Every part `script` runs is heavy (a trailing filter aside): `timeout 900
+ * zsh -c 'go vet && go test'` runs whole under one lease. The reasons, or null.
+ */
+const allHeavy = (
+  script: string,
+  heavyOf: (words: string[]) => string | null,
+  depth = 0,
+): string[] | null => {
+  const segments = spanned(script);
+  if (!segments || depth > MAX_SCRIPT_DEPTH) return null;
+  const main = oneCommand(segments);
+  if (main && !main.subs?.length) {
+    const { at } = unwrap(main.words);
+    const inner = main.words.slice(at);
+    const nested = SHELLS.has(commandName(inner[0])) ? shellScript(inner, undefined) : undefined;
+    if (nested !== undefined) return allHeavy(nested, heavyOf, depth + 1);
+    const reason = heavyOf(inner);
+    return reason ? [reason] : null;
+  }
+  if (depth === 0) return null;
+  const reasons: string[] = [];
+  for (const [index, segment] of segments.entries()) {
+    if (segment.group || segment.subs?.length || segment.stdin?.length) return null;
+    const piped = segments[index - 1]?.pipe === true;
+    if (piped && FILTERS.has(commandName(segment.words[0]))) continue;
+    const reason = heavyOf(segment.words.slice(unwrap(segment.words).at));
+    if (!reason) return null;
+    reasons.push(reason);
+  }
+  return reasons.length ? reasons : null;
+};
+
+/**
+ * `command` with the lease put where its heavy work runs, leaving what does
+ * no work of its own as typed: leading assignments (`o=…; cmd --output=$o`
+ * keeps `$o` expandable, #1177), the user's `flock` (decision 420f3463), and
+ * an `echo`/`printf` around `$(…)`. Null for anything else (a chain is split).
+ */
+function leaseInPlace(
+  command: string,
+  heavyOf: (words: string[]) => string | null,
+): { command: string; reason: string } | null {
+  const segments = spanned(command);
+  if (!segments) return null;
+  let from = 0;
+  while (
+    segments[from] &&
+    !segments[from].pipe &&
+    !segments[from].subs?.length &&
+    segments[from].words.length &&
+    segments[from].words.every((word) => ASSIGNMENT_WORD.test(word))
+  )
+    from++;
+  const start = from ? segments[from]?.spans?.[0]?.[0] : 0;
+  if (start === undefined) return null;
+  const glue = from ? command.slice(segments[from - 1].spans!.at(-1)![1], start) : "";
+  if (!/^\s*(?:;|&&|\n)?\s*$/u.test(glue)) return null;
+  const head = command.slice(0, start);
+  const rest = command.slice(start);
+  const main = oneCommand(segments.slice(from));
+  if (!main) return null;
+  const place = (placed: Placed | null) => {
+    if (!placed?.at.length) return null;
+    let text = rest;
+    for (const offset of placed.at.toSorted((a, b) => b - a))
+      text = `${text.slice(0, offset - start)}${LEASE}${text.slice(offset - start)}`;
+    return { command: `${head}${text}`.trim(), reason: placed.reasons.join("; ") };
+  };
+  if (main.subs?.length) {
+    if (!PRINTERS.has(commandName(main.words[unwrap(main.words).at]))) return null;
+    const placed: Placed = { at: [], reasons: [] };
+    for (const script of main.subs) {
+      const open = command.indexOf(`$(${script})`, start);
+      const found = open < 0 ? null : placeLease(script, heavyOf);
+      if (!found || command.indexOf(`$(${script})`, open + 1) >= 0) return null;
+      placed.at.push(...found.at.map((offset) => offset + open + 2));
+      placed.reasons.push(...found.reasons);
+    }
+    return place(placed);
+  }
+  if (flocked(rest)) {
+    const placed = placeLease(rest, heavyOf);
+    return place(placed && { ...placed, at: placed.at.map((offset) => offset + start) });
+  }
+  const reasons = allHeavy(rest, heavyOf);
+  const whole = reasons && wholeLease(rest);
+  return whole ? { command: `${head}${whole}`.trim(), reason: reasons.join("; ") } : null;
+}
+
+/**
+ * The lease around one whole command. A trailing `[2>&1] | tail|head …` is
+ * dropped (#912): piped, `workit check`'s exit code would be the filter's,
+ * and its output is bounded. A file the filter wrote to stays on the unpiped
+ * call (#913): `bun test > out.txt`.
+ */
+const wholeLease = (command: string): string | null =>
+  leaseRewrite(
+    command.trim().replace(TAIL_FILTER, (_, merged = "", redirects = "") => {
+      // Only the filter's standard output (no fd, or fd 1) went to the file.
+      const out = [...redirects.matchAll(/(\d*)(>>?)\s*(\S+)/gu)].findLast(
+        ([, fd]) => fd === "" || fd === "1",
+      );
+      return out ? ` ${out[2]} ${out[3]}${merged}` : "";
+    }),
+  );
+
 /**
  * What the shell hook does with `command` (ruling mvid5onk), after every
  * Workit gate passed on it: rewrite one heavy command through the lease,
@@ -571,14 +777,19 @@ export function heavyPlan(command: string, options: PlanOptions): HeavyPlan {
   if (!lines) return { kind: "none" };
   const heavy = heavyLines(lines, options);
   if (!heavy.length) return { kind: "none" };
-  const simple = simpleCommand(command, dialect, 0, true);
-  const single = simple && !WORKIT.test(baseName(simple[0])) && heavyLines([simple], options)[0];
-  const judged = single
-    ? [{ words: lines.flat(), text: command }]
-    : heavy.map((match) => ({
-        words: match.line,
-        text: match.line.join(" "),
-      }));
+  const heavyOf = (words: string[]) =>
+    WORKIT.test(baseName(words[0])) ? null : (heavyLines([words], options)[0]?.reason ?? null);
+  // A user's `flock` stays outside the lease (decision 420f3463): it may wait long, holding nothing.
+  const simple = flocked(command) ? null : simpleCommand(command, dialect, 0, true);
+  const single = simple && heavyOf(simple);
+  const inPlace = single ? null : leaseInPlace(command, heavyOf);
+  const judged =
+    single || inPlace
+      ? [{ words: lines.flat(), text: command }]
+      : heavy.map((match) => ({
+          words: match.line,
+          text: match.line.join(" "),
+        }));
   if (options.rules !== null)
     for (const { words, text } of judged) {
       const verdict = wrapAllowed(options.rules, words, text, { bypass: options.bypass });
@@ -589,22 +800,10 @@ export function heavyPlan(command: string, options: PlanOptions): HeavyPlan {
         };
     }
   if (single) {
-    // A trailing `[2>&1] | tail|head …` is dropped (#912): piped, `workit check`'s
-    // exit code would be the filter's, and its output is bounded.
-    // A file the filter wrote to stays on the unpiped call (#913): `bun test > out.txt`.
-    const rewrite = leaseRewrite(
-      command.trim().replace(TAIL_FILTER, (_, merged = "", redirects = "") => {
-        // Only the filter's standard output (no fd, or fd 1) went to the file.
-        const out = [...redirects.matchAll(/(\d*)(>>?)\s*(\S+)/gu)].findLast(
-          ([, fd]) => fd === "" || fd === "1",
-        );
-        return out ? ` ${out[2]} ${out[3]}${merged}` : "";
-      }),
-    );
-    return rewrite
-      ? { kind: "rewrite", command: rewrite, reason: single.reason }
-      : { kind: "none" };
+    const rewrite = wholeLease(command);
+    return rewrite ? { kind: "rewrite", command: rewrite, reason: single } : { kind: "none" };
   }
+  if (inPlace) return { kind: "rewrite", command: inPlace.command, reason: inPlace.reason };
   const word = wordsOf(command, dialect);
   const parts = heavy.map((match) => leaseCommand(match.line, word));
   return {
