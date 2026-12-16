@@ -583,6 +583,7 @@ function invalidOperation(
   const fields: { path: string; reason: string }[] = [];
   const sentence: string[] = [];
   const foreign: string[] = [];
+  let misplaced = false;
   const takes = `it takes ${[...own.accepted].join(", ")}`;
   for (const issue of error.issues) {
     if (issue.code === "unrecognized_keys") {
@@ -590,8 +591,9 @@ function invalidOperation(
         const home = actions.find(
           (other) => other !== action && actionKeys(family, other)!.accepted.has(key),
         );
+        if (home) misplaced = true;
         const reason = home
-          ? `${key} belongs to action: ${home}`
+          ? `${key} belongs to action: ${home}, not ${action}; drop it`
           : `${key} is not a field of ${family} ${action}; ${takes}`;
         fields.push({ path: key, reason });
         if (home) sentence.push(reason);
@@ -614,6 +616,8 @@ function invalidOperation(
     sentence.push(
       `${foreign.join(", ")} ${foreign.length === 1 ? "is not a field" : "are not fields"} of ${family} ${action}; ${takes}`,
     );
+  // A key of another action: name what the sent action takes, so the retry keeps its action.
+  else if (misplaced) sentence.push(`${family} ${action} takes ${[...own.accepted].join(", ")}`);
   const example = JSON.stringify(exampleOperation(family, action));
   return failure("invalid_input", `${[...new Set(sentence)].join("; ")}. Example: ${example}`, {
     fields,

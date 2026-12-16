@@ -352,3 +352,91 @@ test("Given an ambiguous launch whose WORKER line names no assignment, Then the 
     value.cleanup();
   }
 });
+
+// #1199: refusals carry the one change that makes the retry pass.
+test("Given 3 assigned workers and 3 launches whose prompts carry `WORKIT WORKER ID: <id>` lines, When launched together, Then none is refused and each binds its own worker", async () => {
+  const value = fixture();
+  try {
+    const ids = SLICES.map((slice) => value.assign("implementer", slice.goal, [...slice.paths]));
+    await Promise.all(
+      [2, 0, 1].map((index) =>
+        value.launch(`call_${index}`, {
+          description: `worker ${index}`,
+          prompt: `WORKIT WORKER ID: ${ids[index]}\nRun your brief and report.`,
+          agent: "general",
+        }),
+      ),
+    );
+    for (const index of [0, 1, 2]) await value.completed(`call_${index}`, `ses_${index}`);
+    for (const index of [0, 1, 2])
+      expect(value.worker(ids[index]).session).toMatchObject({ handle: `ses_${index}` });
+  } finally {
+    value.cleanup();
+  }
+});
+
+test("Given 3 assigned workers and 3 launches naming none, When launched together, Then each refusal lists the 3 worker ids and objectives for a one-step batch retry", async () => {
+  const value = fixture();
+  try {
+    const ids = SLICES.map((slice) => value.assign("implementer", slice.goal, [...slice.paths]));
+    const results = await Promise.allSettled(
+      [0, 1, 2].map((index) =>
+        value.launch(`call_${index}`, { prompt: "do your part", agent: "general" }),
+      ),
+    );
+    for (const result of results) {
+      expect(result.status).toBe("rejected");
+      const message = String((result as PromiseRejectedResult).reason);
+      expect(message).toContain("fits 3 assigned Workit workers");
+      SLICES.forEach((slice, index) => {
+        expect(message).toContain(ids[index]);
+        expect(message).toContain(slice.goal);
+      });
+      expect(message).toContain("`WORKIT WORKER ID: <id>`");
+      expect(message).toContain("relaunch them together");
+    }
+    expect(value.lifecycle.pendingLaunch("lead")).toBe(false);
+  } finally {
+    value.cleanup();
+  }
+});
+
+test("Given a refusal that listed only the role-matched workers, Then it also names the other free workers so the whole batch retries in one step", async () => {
+  const value = fixture();
+  try {
+    const a = value.assign("reviewer", "review the docs slice", ["docs/**"]);
+    const b = value.assign("reviewer", "review the source slice", ["src/**"]);
+    const c = value.assign("implementer", "build the parser", ["src/cli/**"]);
+    const refused = value.launch("call_1", { prompt: "ROLE: reviewer\nplease review" });
+    await expect(refused).rejects.toThrow(new RegExp(`${a}.*${b}`));
+    await expect(refused).rejects.toThrow(
+      `the other assigned workers: \`WORKIT WORKER ID: ${c}\` for implementer: build the parser`,
+    );
+  } finally {
+    value.cleanup();
+  }
+});
+
+test("Given a subagent call with an invented sessionID, When the plugin judges it, Then the refusal says to omit sessionID and the same call without it passes", async () => {
+  const value = fixture();
+  try {
+    const a = value.assign("implementer", SLICES[0].goal, [...SLICES[0].paths]);
+    const input = { description: "docs", prompt: `WORKER: ${a}`, agent: "general" };
+    const refused = value.launch("call_1", { ...input, sessionID: "ses_invented" });
+    await expect(refused).rejects.toThrow(
+      /^delegation_lineage_denied: .*"ses_invented" names none/,
+    );
+    await expect(refused).rejects.toThrow("omit sessionID");
+    const message = await refused.then(
+      () => "",
+      (error: unknown) => String((error as Error).message),
+    );
+    const retry = JSON.parse(/subagent (\{.*\})$/.exec(message)?.[1] ?? "null") as unknown;
+    expect(retry).toEqual(input);
+    await value.launch("call_2", retry as Record<string, unknown>);
+    await value.completed("call_2", "ses_a");
+    expect(value.worker(a).session).toMatchObject({ handle: "ses_a" });
+  } finally {
+    value.cleanup();
+  }
+});
