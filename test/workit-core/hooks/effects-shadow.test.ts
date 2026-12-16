@@ -57,12 +57,15 @@ mkdirSync(ledger, { recursive: true });
 writeFileSync(path.join(ledger, "ledger.jsonl"), "{}\n");
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 
+/** The temp dir as a POSIX shell spells it (`C:/…/Temp` on Windows, where `/tmp` is no temp dir). */
+const TEMP = realpathSync.native(tmpdir()).replaceAll("\\", "/");
+
 /** The #1185 shapes: a `.git` under a temp dir, reached through a variable or a cd. */
 const LOOSENED = [
-  "S=/tmp/c; cd $S/copy && rm -f .git",
-  "D=/tmp/x; cd $D && rm -rf .git",
-  "S=/tmp/c; rm -rf $S/copy/.git",
-  "rm -rf /tmp/copy/.git/workit",
+  `S=${TEMP}/c; cd $S/copy && rm -f .git`,
+  `D=${TEMP}/x; cd $D && rm -rf .git`,
+  `S=${TEMP}/c; rm -rf $S/copy/.git`,
+  `rm -rf ${TEMP}/copy/.git/workit`,
 ];
 
 const refuses = (verdict: () => unknown): boolean => {
