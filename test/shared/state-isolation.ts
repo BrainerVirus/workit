@@ -21,8 +21,11 @@ guardRealHome();
 // host) exports its own session id, which the CLI treats as the real session:
 // a test's own WORKIT_SESSION_ID would then read as forged, and Claude Code's
 // own marks, or Cursor's, make any of those variables a foreign host's (#981,
-// #986). Tests that need a host session set these themselves.
+// #986). A subagent's WORKIT_SESSION_ID (`<lead>:<agent>`) made session
+// teardown refuse, so the suite failed only under workers and verifiers.
+// Tests that need a host session set these themselves.
 for (const key of [
+  "WORKIT_SESSION_ID",
   "CLAUDECODE",
   "CLAUDE_CODE_ENTRYPOINT",
   "CURSOR_AGENT",
