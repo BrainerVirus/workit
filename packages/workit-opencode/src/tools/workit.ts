@@ -12,7 +12,10 @@ import {
   type TaskRecord,
   type Worker,
 } from "@workit-dev/core/src/core";
+import { repoIdentity, resolveChild } from "@workit-dev/core/src/core/lineage";
+import type { WorkerBinding } from "@workit-dev/core/src/core/worker-binding";
 import type { NativeWorkerVerifier } from "@workit-dev/core/src/core/workers";
+import { childSessionId } from "@workit-dev/core/src/host-session";
 import { createContextTool } from "./context";
 
 type SessionLookup = {
@@ -110,29 +113,102 @@ export const workerCoordinatorFor = (task: TaskRecord, worker: Entry<Worker>): s
     : null;
 };
 
-const workerIdFor = (
-  store: TaskStore,
-  actor: string,
-  current: SessionInfo,
+/** The pre-binding identity: a running worker of this exact live direct child. */
+const legacyWorkerIdFor = (
+  tasks: TaskRecord[],
+  child: string,
+  parentID: string,
   directChildren: DirectChildren,
 ): string | null => {
-  const parentID = sessionParent(current);
-  if (!parentID) return null;
-  const tasks = store.listTasks();
-  if (!tasks.ok) return null;
-  const matches = tasks.data.flatMap((task) => {
-    if (task.status !== "active") return [];
-    if (directChildren.get(actor) !== parentID) return [];
-    return task.workers.filter(
-      (worker) =>
-        worker.data.state === "running" &&
-        worker.data.session?.kind === "host" &&
-        worker.data.session.host === "opencode" &&
-        worker.data.session.handle === actor &&
-        workerCoordinatorFor(task, worker) === parentID,
-    );
-  });
+  if (directChildren.get(child) !== parentID) return null;
+  const matches = tasks.flatMap((task) =>
+    task.status === "active"
+      ? task.workers.filter(
+          (worker) =>
+            worker.data.state === "running" &&
+            worker.data.session?.kind === "host" &&
+            worker.data.session.host === "opencode" &&
+            worker.data.session.handle === child &&
+            workerCoordinatorFor(task, worker) === parentID,
+        )
+      : [],
+  );
   return matches.length === 1 ? matches[0].id : null;
+};
+
+/**
+ * Who an OpenCode session is to the Workit tools (#1205). A lead has no
+ * parent. A child is the worker or judge whose persisted binding names its
+ * session and its parent as lead (core/lineage.ts), so it survives a plugin
+ * restart; else a running worker of a live direct child (launches before
+ * bindings); else unbound, left to the child-identity allow-list.
+ */
+export type ToolCaller =
+  | { kind: "lead" }
+  | { kind: "bound"; actor: string; workerId: string | null; binding: WorkerBinding }
+  | { kind: "legacy"; workerId: string }
+  | { kind: "unbound" }
+  | { kind: "refused"; text: string };
+
+export const toolCallerFor = (
+  store: TaskStore,
+  child: string,
+  parentID: string | undefined,
+  directChildren: DirectChildren,
+): ToolCaller => {
+  if (parentID === undefined) return { kind: "lead" };
+  const live = directChildren.get(child);
+  if (live !== undefined && live !== parentID) return { kind: "unbound" };
+  const tasks = store.listTasks();
+  if (!tasks.ok) return { kind: "unbound" };
+  // A worker's row carries the child's own session; a judge's, its `<lead>:<child>` identity.
+  const judgeActor = childSessionId(parentID, child);
+  const bound = tasks.data.flatMap((task) =>
+    task.status === "active"
+      ? task.workers.flatMap((worker) => {
+          const binding = worker.data.binding;
+          const handle = worker.data.session?.kind === "host" ? worker.data.session.handle : null;
+          return binding &&
+            binding.lead === parentID &&
+            workerCoordinatorFor(task, worker) === parentID &&
+            (handle === child || handle === judgeActor)
+            ? [{ task, binding, judge: handle === judgeActor && binding.role === "reviewer" }]
+            : [];
+        })
+      : [],
+  );
+  if (bound.length === 1) {
+    const { task, binding, judge } = bound[0];
+    const location = store.location();
+    const workspace = store.readWorkspace();
+    const actor = judge ? judgeActor : child;
+    const lineage = resolveChild({
+      binding,
+      workerId: judge ? null : binding.workerId,
+      repo: location.ok ? repoIdentity(location.data) : null,
+      task,
+      workspaceId: workspace.ok ? (workspace.data?.id ?? null) : null,
+      actor,
+    });
+    if (lineage.kind === "refused") return { kind: "refused", text: lineage.text };
+    if (lineage.kind === "worker" || lineage.kind === "judge")
+      return { kind: "bound", actor, workerId: judge ? null : lineage.workerId, binding };
+  }
+  const workerId = legacyWorkerIdFor(tasks.data, child, parentID, directChildren);
+  return workerId === null ? { kind: "unbound" } : { kind: "legacy", workerId };
+};
+
+/** A bound caller's `workit_worker report` names its own worker when the call leaves it out. */
+export const boundInput = (
+  family: OperationFamily,
+  input: unknown,
+  binding: WorkerBinding,
+): unknown => {
+  if (family !== "worker" || typeof input !== "object" || input === null) return input;
+  const fields = input as Record<string, unknown>;
+  return fields.action === "report" && fields.workerId === undefined
+    ? { ...fields, workerId: binding.workerId }
+    : input;
 };
 
 /** A host-native tool body. OpenCode V2 advertises the input schema from
@@ -154,12 +230,14 @@ export const createWorkitTools = ({
   const make = (family: OperationFamily): NativeTool => ({
     description: `Workit ${family} operations backed by the shared task contract.`,
     execute: async (args, context) => {
-      const parsed = parseAdvertisedOperation(family, args, "opencode");
-      if (!parsed.ok) return output(parsed);
-      if (!client)
+      if (!client) {
+        const parsed = parseAdvertisedOperation(family, args, "opencode");
         return output(
-          failure("permission_denied", "OpenCode native session observation unavailable"),
+          parsed.ok
+            ? failure("permission_denied", "OpenCode native session observation unavailable")
+            : parsed,
         );
+      }
       const data = await sessionData(client, context.sessionID);
       if (data === null || !sameWorkspace(context.directory, data.directory ?? ""))
         return output(failure("permission_denied", "OpenCode session observation unavailable"));
@@ -167,23 +245,32 @@ export const createWorkitTools = ({
       if (parentID === null)
         return output(failure("permission_denied", "OpenCode session parentage is malformed"));
       const store = new TaskStore(context.directory);
-      const workerId = workerIdFor(store, context.sessionID, data, directChildren);
+      const caller = toolCallerFor(store, context.sessionID, parentID, directChildren);
+      if (caller.kind === "refused") return output(failure("permission_denied", caller.text));
+      const bound = caller.kind === "bound" ? caller : null;
+      const parsed = parseAdvertisedOperation(
+        family,
+        bound ? boundInput(family, args, bound.binding) : args,
+        "opencode",
+      );
+      if (!parsed.ok) return output(parsed);
+      const workerId = caller.kind === "legacy" ? caller.workerId : (bound?.workerId ?? null);
       const readOnlyChild =
-        parentID !== undefined &&
-        workerId === null &&
+        caller.kind === "unbound" &&
         family === "task" &&
         (parsed.data as { action?: unknown }).action === "inspect";
-      if (parentID !== undefined && workerId === null && !readOnlyChild)
+      if (caller.kind === "unbound" && !readOnlyChild)
         return output(
           failure("permission_denied", "OpenCode child session has no validated Workit worker"),
         );
       const operationContext: OperationContext = {
         root: context.directory,
-        caller: { host: "opencode", actor: context.sessionID },
+        caller: { host: "opencode", actor: bound?.actor ?? context.sessionID },
         capabilities: opencodeCapabilities(),
         constraints: [],
         now: () => new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
         workerId,
+        ...(bound ? { binding: bound.binding } : {}),
         ...(readOnlyChild ? { readOnlyChild } : {}),
         nativeWorker: nativeWorkerFor(directChildren, context.sessionID),
       };

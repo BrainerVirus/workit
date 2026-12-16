@@ -149,6 +149,30 @@ export const matchLaunch = (
 };
 
 /**
+ * The free worker a brief's `BINDING:` line names (#1205): its worker id, else
+ * its slice name (a race attempt's `<slice>+try<n>` also as `<slice>`) as for
+ * a `WORKER:` line. Null when it names none: the line is never matched by
+ * objective or role, so it cannot bind a worker it does not name.
+ */
+export const matchBinding = (
+  workerId: string,
+  free: LaunchCandidate[],
+  taken: string[],
+): LaunchMatch | null => {
+  const exact = free.find(({ entry }) => entry.id === workerId);
+  if (exact) return { kind: "bound", item: exact };
+  if (taken.includes(workerId)) return { kind: "named_elsewhere", workerId };
+  for (const name of new Set([workerId, workerId.replace(/\+try\d+$/u, "")])) {
+    const bySlice = free.filter(({ entry }) => namesSlice(entry, name));
+    if (bySlice.length === 1) return { kind: "bound", item: bySlice[0] };
+    if (bySlice.length > 1 && new Set(bySlice.map(({ entry }) => signature(entry))).size === 1)
+      return { kind: "bound", item: newest(bySlice) };
+    if (bySlice.length > 1) return { kind: "ambiguous", items: bySlice, named: null };
+  }
+  return null;
+};
+
+/**
  * The refusal for a launch that fits several assignments: the exact line that
  * names each worker, and the prompt's own `WORKER:` name when it matched none.
  */
