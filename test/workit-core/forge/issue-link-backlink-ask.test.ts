@@ -56,7 +56,9 @@ test("Given Claude Code, When the backlink is pending, Then the note names one p
   for (const host of [{ CLAUDECODE: "1" }]) {
     const [outcome] = await postBacklinks(dir, resolved, PR, [LINK], { env: { ...env, ...host } });
     expect(outcome).toMatchObject({ issue: "IRPT-74", status: "pending" });
-    const call = /`(workit youtrack note [^`]+)`/u.exec(outcome.note ?? "")?.[1] ?? "";
+    // The posting call, past its `--show` step (#1196).
+    const call = /`(workit youtrack note [^`]+?)(?<! --show)`/u.exec(outcome.note ?? "")?.[1] ?? "";
+    expect(outcome.note).toContain(`\`${call} --show\``);
     expect(call, JSON.stringify(host)).toStartWith("workit youtrack note IRPT-74 --markdown ");
     expect(outcome.note).not.toMatch(/ap_[a-z2-7]{8}|workit approve/u);
     const plain = inlineCallIn(call);

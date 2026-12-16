@@ -73,11 +73,11 @@ test("the ytrack guard maps a mixed-case write to its workit youtrack call", () 
   );
   expect(time?.kind).toBe("deny");
   expect(time && "unblock" in time ? time.unblock : null).toBe(
-    `workit youtrack time ${KEY} --minutes 450 --text Soporte`,
+    `workit youtrack time ${KEY} --minutes 450 --text Soporte --show`,
   );
   const note = ytrackGate(root, `ytrack issue comment add ${KEY} --body hola`, "posix", false);
   expect(note && "unblock" in note ? note.unblock : null).toBe(
-    `workit youtrack note ${KEY} --markdown hola`,
+    `workit youtrack note ${KEY} --markdown hola --show`,
   );
   const api = ytrackGate(
     root,
@@ -86,7 +86,7 @@ test("the ytrack guard maps a mixed-case write to its workit youtrack call", () 
     false,
   );
   expect(api && "unblock" in api ? api.unblock : null).toBe(
-    `workit youtrack note ${KEY} --markdown hola`,
+    `workit youtrack note ${KEY} --markdown hola --show`,
   );
 });
 

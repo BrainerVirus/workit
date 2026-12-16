@@ -22,9 +22,11 @@ const reason = (command: string, ask = false): string => {
   return out?.kind === "deny" ? out.reason : "";
 };
 
-/** Every `workit youtrack …` call a deny names. */
+/** Every `workit youtrack …` call a deny names to post (its `--show` step left out, #1196). */
 const calls = (text: string): string[] =>
-  [...text.matchAll(/`(workit youtrack [^`]+)`/g)].map((match) => match[1]);
+  [...text.matchAll(/`(workit youtrack [^`]+)`/g)]
+    .map((match) => match[1])
+    .filter((call) => !call.endsWith(" --show"));
 
 test("G a comment, time and a state change on one issue chained with &&, W the hook judges it, T it denies once naming the single update call", () => {
   const command =

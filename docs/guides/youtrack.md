@@ -171,13 +171,14 @@ A call whose text no `--show` printed, or whose text changed since (one word
 fixed is a new text), is refused with `draft_not_shown`, names both hashes
 when it changed and the `--show` call to run, and posts nothing. This holds
 with `youtrack.writes: "auto"` too. The host is not asked about a text that
-was never shown, so no yes can exist for it. A post forgets the print: the
-same text again needs a new `--show`. A call that posts no text of its own (a
-time entry with no `--text`, a state, a command, an attachment) needs none.
+was never shown. A post forgets the print: the same text again needs a new
+`--show`. A call that posts no text of its own (a time entry with no
+`--text`, a state, a command, an attachment) needs none.
 
-Your yes in a host's prompt is the last check, so read the prompt: OpenCode's
-auto accept (`session.permissions: autoaccept` in its TUI settings) answers
-every ask without showing it, Workit's included.
+The limit: show-then-post makes the agent print the exact text before any ask
+exists, and the host's prompt then shows that full text, but Workit cannot
+tell whether you read the prompt. A host prompt answered without you (an
+auto-approve setting, or anyone else answering it) still posts.
 
 Before asking, Workit reads the issue back:
 

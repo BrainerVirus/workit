@@ -64,7 +64,8 @@ const parseCall = (call: string): Write => {
 
 /** The one `workit youtrack …` call a deny names. */
 const callIn = (reason: string): string => {
-  const found = /`(workit youtrack [^`]+)`/.exec(reason);
+  // The posting call, past its `--show` step (#1196).
+  const found = /`(workit youtrack [^`]+?)(?<! --show)`/.exec(reason);
   expect(found, reason).not.toBeNull();
   return found![1];
 };
