@@ -151,25 +151,29 @@ export const matchLaunch = (
 /**
  * The free worker a brief's `BINDING:` line names (#1205): its worker id, else
  * its slice name (a race attempt's `<slice>+try<n>` also as `<slice>`) as for
- * a `WORKER:` line. Null when it names none: the line is never matched by
+ * a `WORKER:` line; a worker another call is `launching` that it names is
+ * `named_elsewhere`. Null when it names none: the line is never matched by
  * objective or role, so it cannot bind a worker it does not name.
  */
 export const matchBinding = (
   workerId: string,
   free: LaunchCandidate[],
   taken: string[],
+  launching: LaunchCandidate[],
 ): LaunchMatch | null => {
   const exact = free.find(({ entry }) => entry.id === workerId);
   if (exact) return { kind: "bound", item: exact };
   if (taken.includes(workerId)) return { kind: "named_elsewhere", workerId };
-  for (const name of new Set([workerId, workerId.replace(/\+try\d+$/u, "")])) {
+  const names = new Set([workerId, workerId.replace(/\+try\d+$/u, "")]);
+  for (const name of names) {
     const bySlice = free.filter(({ entry }) => namesSlice(entry, name));
     if (bySlice.length === 1) return { kind: "bound", item: bySlice[0] };
     if (bySlice.length > 1 && new Set(bySlice.map(({ entry }) => signature(entry))).size === 1)
       return { kind: "bound", item: newest(bySlice) };
     if (bySlice.length > 1) return { kind: "ambiguous", items: bySlice, named: null };
   }
-  return null;
+  const busy = launching.find(({ entry }) => [...names].some((name) => namesSlice(entry, name)));
+  return busy ? { kind: "named_elsewhere", workerId: busy.entry.id } : null;
 };
 
 /**

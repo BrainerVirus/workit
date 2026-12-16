@@ -430,7 +430,45 @@ test("Given a grandchild or a child of a foreign lead, When it calls a Workit to
   }
 });
 
-test("Given a prompt with only a hand-written WORKER: <id> line, When it launches, Then it binds as on main", async () => {
+test("Given a BINDING: line whose worker is already launching, When the same brief launches again, Then the refusal says to wait or cancel, never to assign", async () => {
+  const value = await fixture();
+  try {
+    const id = value.assign("docs");
+    // Another free worker: the duplicate launch is not just "every worker is launching".
+    value.assign("src");
+    const input = { description: "docs", prompt: value.brief("docs"), agent: "general" };
+    expect(await value.host.launch("call_first", input)).toBeNull();
+    const again = await value.host.launch("call_again", { ...input, description: "docs again" });
+    expect(again).toContain(`worker ${id} is already being launched by another subagent call`);
+    expect(again).toContain(`"action":"cancel","workerId":"${id}"`);
+    expect(again).not.toContain('"action":"assign"');
+  } finally {
+    value.cleanup();
+  }
+});
+
+test("Given a prompt with a BINDING: line and a WORKER: line naming another worker, When it launches, Then the BINDING: line wins", async () => {
+  const value = await fixture();
+  try {
+    const [docs, src] = ["docs", "src"].map((slice) => value.assign(slice));
+    const input = {
+      description: "docs",
+      prompt: `WORKER: ${src}\n${value.brief("docs")}`,
+      agent: "general",
+    };
+    expect(await value.host.launch("call_docs", input)).toBeNull();
+    await value.host.started("call_docs", input, "ses_docs");
+    expect(value.worker(docs)?.data).toMatchObject({
+      state: "running",
+      binding: { workerId: docs },
+    });
+    expect(value.worker(src)?.data.state).toBe("assigned");
+  } finally {
+    value.cleanup();
+  }
+});
+
+test("Given a prompt with only a hand-written WORKER: <id> line, When it launches, Then it binds as on main, and the started worker gets a binding too", async () => {
   const value = await fixture();
   try {
     const ids = ["docs", "src"].map((slice) => value.assign(slice));
@@ -444,8 +482,12 @@ test("Given a prompt with only a hand-written WORKER: <id> line, When it launche
     expect(value.worker(ids[1])?.data).toMatchObject({
       state: "running",
       session: { handle: "ses_src" },
+      binding: { workerId: ids[1], taskKey: value.taskId, repo: value.repo, lead: "ses_lead" },
     });
     expect(value.worker(ids[0])?.data.state).toBe("assigned");
+    // So its report may leave out the worker id (main refused that as invalid_input).
+    const reported = await value.host.call("workit_worker", report("src done"), "ses_src");
+    expect(reported).toMatchObject({ ok: true, data: { id: ids[1] } });
   } finally {
     value.cleanup();
   }

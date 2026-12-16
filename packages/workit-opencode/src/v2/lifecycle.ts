@@ -522,7 +522,12 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     ];
     if (free.length === 0) return "unsettled";
     const match = carried
-      ? matchBinding(carried.workerId, free, taken)
+      ? matchBinding(
+          carried.workerId,
+          free,
+          taken,
+          here.filter(({ entry }) => reserved.has(entry.id)),
+        )
       : matchLaunch(input, free, taken);
     if (match === null) {
       if (judge) return "unbound";

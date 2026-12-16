@@ -347,11 +347,15 @@ brief `workit fanout brief` renders: its `BINDING:` line names the slice, the
 task and this repository, so briefs launched together each bind their own
 worker. A brief from another repository or task, or one whose slice no
 assigned worker names, is refused with the brief or assign call that fixes
-it. Without a `BINDING:` line, a `WORKER: <id>` or `WORKIT WORKER ID: <id>`
-line (or the fanout pointer's `WORKER: <slice>`) still binds; to launch
-several at once, give each prompt its own worker's line. The binding is
-kept on the worker, so a worker's Workit tools keep working after OpenCode
-restarts the plugin. A `workit-verifier` or `workit-reviewer` launched
+it; launching a brief whose worker another call is still launching is
+refused with the wait-or-cancel call. With both a `BINDING:` line and a
+`WORKER:` line naming another worker, the `BINDING:` line wins. Without a
+`BINDING:` line, a `WORKER: <id>` or `WORKIT WORKER ID: <id>` line (or the
+fanout pointer's `WORKER: <slice>`) still binds; to launch several at once,
+give each prompt its own worker's line. Either way the started worker gets a
+binding kept on its record, so its Workit tools keep working after OpenCode
+restarts the plugin, and its `workit_worker` `report` may leave out its
+worker id. A `workit-verifier` or `workit-reviewer` launched
 without an assignment can record evidence and findings and report its
 verdict with `workit_worker` `report` on the lead's task; every other task
 call from it is refused. A launch that names none, with several workers assigned, is
