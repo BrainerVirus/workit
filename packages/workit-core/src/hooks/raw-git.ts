@@ -2740,18 +2740,65 @@ const unseenNudges = (input: HookInput, nudges: Map<string, string>, store: stri
   return fresh.map((kind) => nudges.get(kind) as string);
 };
 
-/** `pkill -f` matches the full command lines, its own shell's included. */
-const pkillSelfMatch = (command: string, dialect: ShellDialect): string | null => {
+/** pgrep/pkill options whose value is the next word. */
+const PGREP_VALUES = new Set(["-d", "-g", "-G", "-P", "-s", "-t", "-u", "-U", "-F", "--signal"]);
+
+/**
+ * `pgrep -f`/`pkill -f` whose pattern matches the command line of the shell
+ * running it (#1182): pkill kills that shell (exit 144), a `while pgrep -f`
+ * wait never ends. The deny names the same command with the pattern's first
+ * character bracketed, which matches the same processes but not itself.
+ */
+const selfMatchDenial = (command: string, dialect: ShellDialect): HookDecision | null => {
   for (const words of commandLines(command, dialect)) {
-    if (words[0]?.split("/").pop() !== "pkill") continue;
-    const args = words.slice(1);
-    if (!args.some((arg) => arg === "--full" || /^-[A-Za-z]*f[A-Za-z]*$/.test(arg))) continue;
-    const pattern = args.find((arg) => !arg.startsWith("-"));
-    if (!pattern || /\[[^\]]\]/.test(pattern)) continue;
+    const tool = commandName(words[0]);
+    if (tool !== "pkill" && tool !== "pgrep") continue;
+    let full = false;
+    let pattern: string | undefined;
+    for (let index = 1; index < words.length; index++) {
+      const word = words[index];
+      if (word === "--full") full = true;
+      else if (PGREP_VALUES.has(word)) index++;
+      else if (/^-[A-Za-z]+$/.test(word)) full ||= word.includes("f");
+      else if (!word.startsWith("-")) pattern ??= word;
+    }
+    if (!full || !pattern || !/[A-Za-z0-9]/.test(pattern)) continue;
+    let matches: boolean;
+    try {
+      matches = new RegExp(pattern).test(command);
+    } catch {
+      matches = command.includes(pattern);
+    }
+    if (!matches) continue;
     const bracketed = pattern.replace(/[A-Za-z0-9]/, (char) => `[${char}]`);
-    return `workit: ${quote(`pkill -f ${pattern}`)} also matches the shell running it and kills it (exit 144). List with ${quote(`pgrep -f '${bracketed}'`)} and kill those pids, or ${quote(`pkill -f '${bracketed}'`)}: a bracketed first character no longer matches this command line.`;
+    const retry = bracketedRetry(command, dialect, pattern, bracketed);
+    return {
+      kind: "deny",
+      reason: `workit: ${quote(`${tool} -f ${pattern}`)} matches the command line of the shell running it too, so ${tool === "pkill" ? "it kills that shell (exit 144)" : "it always finds one more process, and a wait on it never ends"}.\nRetry as: ${retry}\nWhy: pgrep/pkill -f with a bracketed first character (${quote(bracketed)}) matches the same processes but never its own command line.`,
+      unblock: retry,
+    };
   }
   return null;
+};
+
+/** `command` with `pattern`'s word written as `bracketed`, quoted (unquoted, `[` is a glob). */
+const bracketedRetry = (
+  command: string,
+  dialect: ShellDialect,
+  pattern: string,
+  bracketed: string,
+): string => {
+  for (const segment of segmentsOf(command, dialect, { spans: true })) {
+    const at = segment.words.findIndex(
+      (word, index) =>
+        word === pattern &&
+        segment.words.slice(0, index).some((name) => /^p(?:kill|grep)$/.test(commandName(name))),
+    );
+    const span = segment.spans?.[at];
+    if (at >= 0 && span)
+      return `${command.slice(0, span[0])}${shellWord(bracketed)}${command.slice(span[1])}`;
+  }
+  return command.replace(pattern, bracketed);
 };
 
 /** The user's config.json names protected branches: they hold in every repository (#792). */
@@ -2901,8 +2948,35 @@ const commitRefusal = (
 // ---------------------------------------------------------------------------
 // skipping the repository's git hooks (#1200)
 
-/** git subcommands that run the repository's commit, merge or push hooks. */
-export const HOOKED = new Set(["commit", "merge", "push", "cherry-pick", "revert", "am"]);
+/** git subcommands that run the repository's commit, merge, push or rebase hooks. */
+export const HOOKED = new Set([
+  "commit",
+  "merge",
+  "push",
+  "cherry-pick",
+  "revert",
+  "am",
+  "pull",
+  "rebase",
+]);
+/** `--no-verify` skips a hook on these (`pull` hands it to its merge, `rebase` to pre-rebase). */
+const VERIFY_SKIPPERS = new Set(["commit", "push", "merge", "am", "pull", "rebase"]);
+/** `git config` options and verbs that read or remove: they never set `core.hooksPath`. */
+const CONFIG_KEEPS =
+  /^(?:--get\S*|-l|--list|--unset\S*|--remove-section|--rename-section|-e|--edit|--show-\S+|--name-only|get|list|edit|unset|remove-section|rename-section)$/;
+const CONFIG_VALUES = new Set(["-f", "--file", "--blob", "--type", "--default", "--comment"]);
+
+/** The `core.hooksPath` a `git config` invocation sets (any scope), as written, or null. */
+const hooksPathWrite = (args: readonly string[]): string | null => {
+  if (args.some((arg) => CONFIG_KEEPS.test(arg))) return null;
+  const positionals: string[] = [];
+  for (let index = 1; index < args.length; index++) {
+    if (CONFIG_VALUES.has(args[index])) index++;
+    else if (!args[index].startsWith("-")) positionals.push(args[index]);
+  }
+  const [key, value] = positionals[0] === "set" ? positionals.slice(1) : positionals;
+  return key !== undefined && value !== undefined && HOOKS_PATH.test(key) ? key : null;
+};
 /** `core.hooksPath` (git keys are case-insensitive) as `-c`/`--config-env` spell it. */
 const HOOKS_PATH = /^core\.hookspath(?:=|$)/i;
 /** `--no-verify` and the abbreviations git accepts for it (`--no-ver` is ambiguous with `--no-verbose`). */
@@ -2968,20 +3042,23 @@ const hookedRoute = (sub: string): string =>
 /** Why one git invocation skips the repository's hooks, or null. */
 const hooksBypass = (invocation: RawInvocation): string | null => {
   const sub = invocation.args[0] ?? "";
-  if (invocation.tool !== "git" || !HOOKED.has(sub) || asksHelp(invocation)) return null;
+  if (invocation.tool !== "git" || asksHelp(invocation)) return null;
+  const written = sub === "config" ? hooksPathWrite(invocation.args) : null;
+  if (written)
+    return `workit: ${quote(`git config ${written}`)} points git at other hooks, so every later commit, merge or push skips the repository's git hooks; it does not run. Leave ${quote("core.hooksPath")} as the repository set it (${quote("git config --unset core.hooksPath")} restores the default). A hook that refuses is a finding to fix (its output names the rule), not one to skip.`;
+  if (!HOOKED.has(sub)) return null;
   const how =
     hooksPathSetting(invocation) ??
-    (sub === "commit" || sub === "push" || sub === "merge" || sub === "am"
-      ? skipsVerify(invocation.args)
-      : null);
+    (VERIFY_SKIPPERS.has(sub) ? skipsVerify(invocation.args) : null);
   if (!how) return null;
   return `workit: ${quote(`git ${sub}`)} with ${quote(how)} skips the repository's git hooks, so it does not run. Drop it and ${hookedRoute(sub)}. A hook that refuses is a finding to fix (its output names the rule), not one to skip.`;
 };
 
 /**
- * The first git commit, merge, push, cherry-pick, revert or am in a Workit
- * workspace that skips the repository's hooks (`-c core.hooksPath=…` however
- * spelled, `--no-verify`), resolving aliases there; null otherwise. A cheap
+ * The first git commit, merge, push, cherry-pick, revert, am, pull or rebase
+ * in a Workit workspace that skips the repository's hooks (`-c
+ * core.hooksPath=…` however spelled, `--no-verify`), or `git config` that
+ * sets `core.hooksPath`, resolving aliases there; null otherwise. A cheap
  * refusal of a mistake, not a lock: git can always be reached another way.
  */
 const hooksBypassIn = (
@@ -3073,13 +3150,12 @@ export function rawGitPre(
       if (nudge && !nudges.has(nudgeKind(action))) nudges.set(nudgeKind(action), nudge);
     }
     if (prWrites.length) return deny(prWriteRefusal(prWrites, oneCall(command, dialect)));
-    const pkill = options.nudge === false ? null : pkillSelfMatch(command, dialect);
-    const pkillNote: HookDecision = pkill ? { kind: "context", text: pkill } : NONE;
-    if (options.nudge === false || !store || nudges.size === 0) return pkillNote;
-    if (workitInvocations(command, dialect).length > 0) return pkillNote;
+    const selfMatch = selfMatchDenial(command, dialect);
+    if (selfMatch) return selfMatch;
+    if (options.nudge === false || !store || nudges.size === 0) return NONE;
+    if (workitInvocations(command, dialect).length > 0) return NONE;
     const shown = unseenNudges(input, nudges, store);
-    const texts = [...shown, ...(pkill ? [pkill] : [])];
-    return texts.length ? { kind: "context", text: texts.join("\n") } : NONE;
+    return shown.length ? { kind: "context", text: shown.join("\n") } : NONE;
   } catch (error) {
     return error instanceof ShellAnalysisError ? analysisDenial(error) : NONE;
   }
