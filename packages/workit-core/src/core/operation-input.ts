@@ -191,13 +191,25 @@ const property = (field: Field & { d?: string }): Record<string, unknown> => {
 const SCHEMA = "https://json-schema.org/draft/2020-12/schema";
 const PER_TASK = new Set(Object.keys(COMMON));
 
-/** "report: workerId*, outcome*, summary*, evidenceIds, findingIds" (* required). */
-const actionLine = (family: OperationFamily, action: string): string => {
+/** "report: workerId*, outcome*, summary*, evidenceIds, findingIds" (* required); null without fields. */
+const actionLine = (family: OperationFamily, action: string): string | null => {
   const keys = flatActionKeys(family, action)!;
   const names = keys.accepted
     .filter((name) => !PER_TASK.has(name))
     .map((name) => (keys.required.includes(name) ? `${name}*` : name));
-  return names.length ? `${action}: ${names.join(", ")}` : `${action}: no fields`;
+  return names.length ? `${action}: ${names.join(", ")}` : null;
+};
+
+/**
+ * Which fields go with which action, when the flat property list cannot say:
+ * two or more actions with fields. Policy's fields are all judgments of the
+ * same calls, so its tool description already says it.
+ */
+const actionGuide = (family: OperationFamily, actions: string[]): string | null => {
+  const lines = actions.flatMap((action) => actionLine(family, action) ?? []);
+  return family === "policy" || lines.length < 2
+    ? null
+    : `Per action (* required): ${lines.join("; ")}.`;
 };
 
 /**
@@ -214,14 +226,9 @@ export function flatOperationJsonSchema(
     ? OPERATION_ACTIONS[family].filter((action) => READ_ONLY_ACTIONS.has(action))
     : [...OPERATION_ACTIONS[family]];
   if (!actions.length) return null;
+  const guide = options.readOnly ? null : actionGuide(family, actions);
   const properties: Record<string, unknown> = {
-    action: options.readOnly
-      ? { type: "string", enum: actions }
-      : {
-          type: "string",
-          enum: actions,
-          description: `Fields per action (* required): ${actions.map((action) => actionLine(family, action)).join("; ")}.`,
-        },
+    action: { type: "string", enum: actions, ...(guide ? { description: guide } : {}) },
   };
   // Reads advertise only what reads take: no revisions, and task reads only their filters.
   const readField = (name: string) =>
