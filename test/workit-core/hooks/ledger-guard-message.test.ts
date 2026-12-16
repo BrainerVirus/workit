@@ -3,7 +3,7 @@
 // dir that holds no ledger stays removable.
 import { afterAll, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { CLAUDE_CODE_DESCRIPTOR, handleHook } from "@/packages/workit-core/src/hooks/index";
@@ -22,6 +22,11 @@ mkdirSync(path.join(repo, "sub"));
 const scratch = path.join(tmp, "claude-1000", "-", "abc", "scratchpad", "up");
 mkdirSync(scratch, { recursive: true });
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
+
+/** A path as a POSIX shell spells it: Git Bash takes `C:/…`, and drops an unquoted `\`. */
+const slashed = (file: string) => file.replaceAll("\\", "/");
+/** The platform's temp dir (`/tmp` is none on Windows, and not os.tmpdir() on macOS). */
+const TEMP = slashed(realpathSync.native(tmpdir()));
 
 const shellPre = (cwd: string, command: string) =>
   handleHook(
@@ -60,20 +65,56 @@ test("Given an agent's scratch dir that holds no ledger, When the command remove
     expect(refusal(repo, command), command).toBeNull();
 });
 
-test("Given a variable that is unset or empty, When rm -rf of it resolves to / or the repository, Then the refusal names the resolved path, the variable as written and the ledger it holds", () => {
-  for (const [command, resolved, written] of [
-    ["rm -rf $UNSET/", root, "$UNSET/"],
-    ['rm -rf "$UNSET"/', root, "$UNSET/"],
-    ["S=; rm -rf $S/", root, "$S/"],
-    ["rm -rf $UNSET", repo, "$UNSET"],
+test("Given a variable that is unset or empty, When rm -rf of it resolves to / or the repository, Then the refusal names the operand as written, the variable, the resolved path and the ledger it holds", () => {
+  for (const [command, resolved, written, variable] of [
+    ["rm -rf $UNSET/", root, "$UNSET/", "$UNSET"],
+    ['rm -rf "$UNSET"/', root, "$UNSET/", "$UNSET"],
+    ["rm -rf $UNSET", repo, "$UNSET", "$UNSET"],
   ]) {
     const reason = refusal(repo, command);
     expect(reason, command).not.toBeNull();
-    expect(reason, command).toContain(`removes ${resolved} `);
-    expect(reason, command).toContain(`\`${written}\``);
-    expect(reason, command).toContain("unset or empty");
+    expect(reason, command).toContain(
+      `removes \`${written}\`, and \`${variable}\` is unset or empty`,
+    );
+    expect(reason, command).toContain(`resolves to ${resolved},`);
     expect(reason, command).toContain(ledger);
   }
+});
+
+test("Given a variable the command sets, When rm -rf of it reaches a ledger, Then the refusal names the resolved path and the variable as written, never as unset (#1185)", () => {
+  for (const [command, resolved, written] of [
+    ["S=; rm -rf $S/", root, "$S/"],
+    [`H=${slashed(ledger)}; rm -rf $H`, ledger, "$H"],
+  ]) {
+    const reason = refusal(repo, command) ?? "";
+    expect(reason, command).toContain(`removes ${resolved} (\`${written}\`)`);
+    expect(reason, command).not.toContain("unset or empty");
+  }
+});
+
+test("Given a temp dir, When a chain removes a .git under it through a variable, a cd or find, Then the ledger guard allows it; the repository's ledger and a link into it stay refused (#1185)", () => {
+  const link = path.join(tmp, "link-to-workit");
+  symlinkSync(
+    path.join(repo, ".git", "workit"),
+    link,
+    process.platform === "win32" ? "junction" : "dir",
+  );
+  const workit = slashed(path.join(repo, ".git", "workit"));
+  for (const command of [
+    `D=${TEMP}/x; rm -rf $D`,
+    `S=${TEMP}/c; cd $S/copy && rm -f .git`,
+    `find ${TEMP}/w -exec rm {} +`,
+    `rm -rf ${TEMP}/${repo.replaceAll(/[\\/:]/g, "-")}-x`,
+  ])
+    expect(refusal(repo, command), command).toBeNull();
+  for (const command of [
+    "cd $S/copy && rm -f .git",
+    `find ${workit} -exec rm {} +`,
+    `rm -rf ${workit}`,
+    `rm -rf ${slashed(link)}`,
+    `S=${slashed(link)}; rm -rf $S`,
+  ])
+    expect(refusal(repo, command), command).not.toBeNull();
 });
 
 test("Given a literal path or a glob, When rm removes a ledger's dir, Then the refusal names the resolved path and the ledger, and advises removing the files you made", () => {
@@ -112,4 +153,13 @@ test("Given a target named like a removal marker Workit cannot read, When the ho
     const reason = refusal(repo, command) ?? "";
     expect(reason, command).toContain("the Workit ledger");
   }
+});
+
+test("Given the lead in its repository, When a cd may fail, lands in a dir made in the same command or follows source, Then the ledger guard does not refuse it (#1204 plan §6)", () => {
+  for (const command of [
+    "cd X || exit; rm -rf build",
+    "mkdir x; cd x; rm y",
+    "source venv/bin/activate; rm -rf build",
+  ])
+    expect(refusal(repo, command), command).toBeNull();
 });

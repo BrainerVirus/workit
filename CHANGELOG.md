@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A raw `ytrack issue comment restore` (ytrack 0.10.0) asks like `comment delete` instead of being refused as a comment without an issue.
 - Each workit_* tool's advertised schema lists the fields each action takes (required ones starred), and a call that sends another action's field is refused with that action's own fields and an example built from the same table, so an agent's first retry passes (#1205).
 - The heavy-check lease wraps only the heavy part of a command (inside a user's flock, inside $(…), keeping $vars expandable), bun -e scripts are not read as heavy, raw git refuses setting core.hooksPath or skipping hooks on pull and rebase, and a pgrep/pkill -f that would match its own shell is refused once with the bracketed pattern (#1177, #1182).
+- The ledger guard no longer refuses removing a temp copy's .git reached through a variable or a cd (D=/tmp/x; rm -rf $D), and its refusal for an unset variable names the variable (#1185).
 
 ## [3.0.0] - 2026-12-11
 

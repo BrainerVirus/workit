@@ -43,10 +43,8 @@ const SCRIPT_LOADED: Record<string, string> = {};
 // Each line names the slices that will import it; delete the line when the
 // first of them merges, so the file is then policed like any other.
 const AWAITING_CONSUMER: Record<string, string> = {
-  "packages/workit-core/src/hooks/shell-effects.ts":
-    "#1204 S2 (ledger guard, confinement), S3 (heavy, raw-git)",
-  "packages/workit-core/src/hooks/shell-effects-types.ts": "#1204 S2, S3",
-  "packages/workit-core/src/hooks/shell-wrappers.ts": "#1204 S2, S3",
+  // Types only (shell-effects.ts re-exports them): no bundle's metafile lists it.
+  "packages/workit-core/src/hooks/shell-effects-types.ts": "#1204 S4",
 };
 
 const reached = new Set<string>([...Object.keys(SCRIPT_LOADED), ...Object.keys(AWAITING_CONSUMER)]);

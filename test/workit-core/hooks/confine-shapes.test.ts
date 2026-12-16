@@ -204,3 +204,15 @@ test("Given an implementer, When curl writes through --output-dir, a log or stat
   ])
     expect(denied(command, id), command).toContain(`${lead}`);
 });
+
+// #1204 plan §6: a cd Workit cannot follow is common and is no refusal by itself.
+test("Given an implementer bound to its worktree, When a cd may fail, lands in a dir made in the same command or follows source, Then the command is not refused", () => {
+  const id = "impl-shapes-cd-unknown";
+  allowed(`touch ${wt}/a.ts`, id);
+  for (const command of [
+    `cd ${wt} && cd X || exit; rm -rf build`,
+    `cd ${wt} && mkdir x; cd x; rm y`,
+    `cd ${wt} && source venv/bin/activate; rm -rf build`,
+  ])
+    allowed(command, id);
+});

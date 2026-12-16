@@ -361,6 +361,13 @@ test("Given a verifier, When a shell write's target is a variable, eval or a cd 
   denies([`sed -i s/a/b/ ${path.join(os.homedir(), "notes.txt")}`], `scratch dir ${named}`);
 });
 
+test("Given a verifier, When it writes to /dev/null, fetches quietly or makes a dir in its own host scratchpad, Then each is allowed; another session's scratchpad is denied (#1171)", () => {
+  const pad = (session: string) =>
+    path.join(os.tmpdir(), "claude-1000", "proj", session, "scratchpad", "a");
+  allows(["echo x > /dev/null", "git fetch -q origin", `mkdir ${pad("claude-session-1")}`]);
+  denies([`mkdir ${pad("other-session")}`], `scratch dir ${named}`);
+});
+
 test("Given a judge, When it runs writers that name their output elsewhere (mkfifo, wget, tar, unzip, git init/config/branch/fetch/gc/clone and git output files), Then each is denied outside scratch and allowed inside it", () => {
   denies(
     [

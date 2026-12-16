@@ -130,6 +130,12 @@ test("Given another repository's .workit-scratch, When judged, Then it is denied
   expect(bash(`touch "$(ls ${wt})/.workit-scratch/x"`)).toBeUndefined();
 });
 
+test("Given a scratch path held in a variable, When the command sets it first or never sets it, Then the write is allowed (#1171; threat-model.md: a $VAR target passes)", () => {
+  mkdirSync(path.join(lead, ".workit-scratch"), { recursive: true });
+  expect(bash("S=.workit-scratch/t; mkdir -p $S; echo x > $S/f")).toBeUndefined();
+  expect(bash("echo x > $S/f")).toBeUndefined();
+});
+
 test("Given a judge, When it adds a worktree of the judged repository into scratch, Then it is denied (it writes the repository's worktree list and branch); a scratch repository's own worktree add stays allowed", () => {
   const into = path.join(wt, ".workit-scratch", "x");
   mkdirSync(path.join(wt, ".workit-scratch"), { recursive: true });
