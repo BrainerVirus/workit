@@ -247,7 +247,11 @@ const HOOK_ENTRIES = [
 // 576,172 B -> 673,648 B (+97,476 B), Claude Code 575,001 B -> 672,477 B, Codex 556,000 B ->
 // 653,491 B, both on 888b3c91; on 4a52992 (after #1160) 673,636 B, 672,465 B and 653,479 B. The
 // ceiling is core run plus ~3%, rounded to 694,000 B.
-const BUDGET = 694_000;
+// #1204 S2 (2026-12-16, Bun 1.4.5, on 8e170c2): the ledger guard reads effectsOf, the one shell-effects
+// resolver (~19.6 KB minified), next to the parsers it replaces. Core run 680,006 B -> 700,137 B
+// (+20,131 B). The user raised the ceiling to 720,000 B for S2 and S3 (decision 83114f17); S4 deletes
+// the duplicate parsers and must bring core run back under 700,000 B.
+const BUDGET = 720_000;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");
