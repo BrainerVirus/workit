@@ -2864,6 +2864,118 @@ const commitRefusal = (
   return call && `workit: no ${quote("cd … &&")} chain; run ${quote(call)}.`;
 };
 
+// ---------------------------------------------------------------------------
+// skipping the repository's git hooks (#1200)
+
+/** git subcommands that run the repository's commit, merge or push hooks. */
+const HOOKED = new Set(["commit", "merge", "push", "cherry-pick", "revert", "am"]);
+/** `core.hooksPath` (git keys are case-insensitive) as `-c`/`--config-env` spell it. */
+const HOOKS_PATH = /^core\.hookspath(?:=|$)/i;
+/** `--no-verify` and the abbreviations git accepts for it (`--no-ver` is ambiguous with `--no-verbose`). */
+const NO_VERIFY = /^--no-veri(?:fy?)?$/;
+const VERIFY = /^--veri(?:fy?)?$/;
+/** `git commit` short options whose value follows in the same cluster or the next word. */
+const COMMIT_SHORT_VALUES = "mFcCtuS";
+
+/** The `-c core.hooksPath=…` spelling an invocation runs under, or null. */
+const hooksPathSetting = (invocation: RawInvocation): string | null => {
+  const config = invocation.config ?? [];
+  for (let index = 0; index < config.length; index++) {
+    const item = config[index];
+    const next = config[index + 1] ?? "";
+    if ((item === "-c" || item === "--config-env") && HOOKS_PATH.test(next))
+      return `${item} ${next}`;
+    if (item.startsWith("--config-env=") && HOOKS_PATH.test(item.slice("--config-env=".length)))
+      return item;
+  }
+  const env = invocation.env ?? {};
+  for (const [name, value] of Object.entries(env))
+    if (/^GIT_CONFIG_KEY_\d+$/.test(name) && /^core\.hookspath$/i.test(value.trim()))
+      return `${name}=${value}`;
+  if (/core\.hookspath/i.test(env.GIT_CONFIG_PARAMETERS ?? "")) return "GIT_CONFIG_PARAMETERS";
+  return null;
+};
+
+/** `--no-verify` (or `-n` on commit and am) left in force by the last of it and `--verify`. */
+const skipsVerify = (args: readonly string[]): string | null => {
+  const sub = args[0];
+  let found: string | null = null;
+  for (let index = 1; index < args.length; index++) {
+    const arg = args[index];
+    if (arg === "--") break;
+    if (NO_VERIFY.test(arg)) found = arg;
+    else if (VERIFY.test(arg)) found = null;
+    else if (VALUE_OPTIONS.git.has(arg)) index++;
+    else if (sub === "am" && arg === "-n") found = arg;
+    else if (sub === "commit" && /^-[a-zA-Z]+$/.test(arg)) {
+      // A short cluster (`-qn`) up to the first option that takes a value (`-nm msg`).
+      for (const char of arg.slice(1)) {
+        if (char === "n") found = arg;
+        if (COMMIT_SHORT_VALUES.includes(char)) {
+          if (arg.endsWith(char)) index++;
+          break;
+        }
+      }
+    }
+  }
+  return found;
+};
+
+/** The workit verb that does what a hook-skipping git subcommand does, through the hooks. */
+const hookedRoute = (sub: string): string =>
+  sub === "push"
+    ? `push with ${quote("workit git push")}`
+    : sub === "merge"
+      ? `bring the base in with ${quote("workit git merge [<base>]")} (a conflict stops for you to resolve, then ${quote("workit git merge --continue")})`
+      : sub === "commit"
+        ? `commit with ${quote("workit git commit -m '<msg>' -- <paths>")}; to conclude a merge, ${quote("workit git merge --continue")} (or start it with ${quote("workit git merge [<base>]")})`
+        : `run ${quote(`git ${sub}`)} without it, or bring the base in with ${quote("workit git merge [<base>]")} and commit with ${quote("workit git commit -m '<msg>' -- <paths>")}`;
+
+/** Why one git invocation skips the repository's hooks, or null. */
+const hooksBypass = (invocation: RawInvocation): string | null => {
+  const sub = invocation.args[0] ?? "";
+  if (invocation.tool !== "git" || !HOOKED.has(sub) || asksHelp(invocation)) return null;
+  const how =
+    hooksPathSetting(invocation) ??
+    (sub === "commit" || sub === "push" || sub === "merge" || sub === "am"
+      ? skipsVerify(invocation.args)
+      : null);
+  if (!how) return null;
+  return `workit: ${quote(`git ${sub}`)} with ${quote(how)} skips the repository's git hooks, so it does not run. Drop it and ${hookedRoute(sub)}. A hook that refuses is a finding to fix (its output names the rule), not one to skip.`;
+};
+
+/**
+ * The first git commit, merge, push, cherry-pick, revert or am in a Workit
+ * workspace that skips the repository's hooks (`-c core.hooksPath=…` however
+ * spelled, `--no-verify`), resolving aliases there; null otherwise. A cheap
+ * refusal of a mistake, not a lock: git can always be reached another way.
+ */
+const hooksBypassIn = (
+  cwd: string,
+  command: string,
+  dialect: ShellDialect,
+  cache: ConfigCache,
+): string | null => {
+  const workspace = new Map<string, boolean>();
+  const inWorkspace = (dir: string) => {
+    if (!workspace.has(dir)) workspace.set(dir, inWorkitWorkspace(dir));
+    return workspace.get(dir) as boolean;
+  };
+  for (const raw of rawInvocations(command, dialect)) {
+    if (raw.tool !== "git" || raw.dir === undefined) continue;
+    const known = GIT_COMMANDS.has(raw.args[0] ?? "");
+    const found = known ? hooksBypass(raw) : null;
+    if (known && !found) continue;
+    if (!inWorkspace(path.resolve(cwd, raw.dir ?? "."))) continue;
+    if (found) return found;
+    for (const invocation of expandGitAliases(cwd, raw, cache)) {
+      const refused = invocation.dir === undefined ? null : hooksBypass(invocation);
+      if (refused) return refused;
+    }
+  }
+  return null;
+};
+
 /**
  * The pre-tool decision for a shell command: deny a gate bypass inside a
  * Workit workspace, else a nudge (as context) for routine raw delivery
@@ -2890,6 +3002,8 @@ export function rawGitPre(
       (raw) => raw.redirect && rawAction(raw)?.kind === "push",
     );
     if (blind?.redirect) return deny(blindRedirect(blind.redirect));
+    const skipped = hooksBypassIn(input.cwd, command, dialect, cache);
+    if (skipped) return deny(skipped);
     const located = actionsIn(input.cwd, command, dialect, cache, true);
     // Grants first (#589): a resolved "not granted" denies; only a crash fails open.
     for (const { action, repo, invocation } of located) {

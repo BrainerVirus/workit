@@ -913,8 +913,6 @@ export const VERBS: readonly VerbEntry[] = [
     name: "git",
     group: "delivery",
     subcommandGuesses: {
-      merge:
-        "workit git rebase brings the trunk into this branch; workit pr merge lands a PR (workit help git rebase)",
       restore:
         "workit git unstage <paths…> takes paths out of the index (git restore --staged); dropping working-tree edits is raw git restore <paths>",
     },
@@ -922,13 +920,13 @@ export const VERBS: readonly VerbEntry[] = [
       switch: switchGuess,
       checkout: switchGuess,
       pull: (rest) =>
-        `workit git rebase brings the trunk's new commits into this branch (workit help git rebase)${gitRest(rest).includes("--ff-only") ? "; a fresh branch from the trunk is workit git branch <name>, which fetches the base first" : ""}`,
+        `workit git rebase brings the trunk's new commits into this branch (workit help git rebase), or workit git merge without rewriting it${gitRest(rest).includes("--ff-only") ? "; a fresh branch from the trunk is workit git branch <name>, which fetches the base first" : ""}`,
       status: readOnlyGuess("status", "status --short"),
       diff: readOnlyGuess("diff", "diff"),
       log: readOnlyGuess("log", "log --oneline -20"),
     },
     summary:
-      "Policy-checked branch (--carry moves uncommitted changes onto it), hunk staging and commit (Workit-Session trailer); push with a lease and the tip verified",
+      "Policy-checked branch (--carry moves uncommitted work onto it), hunk staging and commit (Workit-Session trailer); push with a lease, the tip verified",
     subcommands: [
       {
         name: "branch",
@@ -971,6 +969,13 @@ export const VERBS: readonly VerbEntry[] = [
           "Replay the current branch onto its freshly fetched base (the default base, or --onto); a conflict aborts and names the paths, a rewrite is recorded and prints the leased push",
       },
       {
+        name: "merge",
+        usage:
+          "workit git merge [<base>] [-m <msg>] [--trailer <key: value>]… | --continue [-m <msg>] [--trailer <key: value>]… | --abort",
+        summary:
+          "Merge the freshly fetched base (the default base, or <base>) into the current branch through the repo's hooks, when a rebase is unwanted or conflicts; a conflict stops with the merge in progress and lists the paths, --continue commits the resolution (linted message, session trailer), --abort restores the branch; the next push needs no force",
+      },
+      {
         name: "hold",
         usage: 'workit git hold --why "<the user\'s words>" | --clear',
         summary:
@@ -993,6 +998,7 @@ export const VERBS: readonly VerbEntry[] = [
       'workit git commit --staged -m "fix(a): one focused change"',
       "workit git push --set-upstream",
       "workit git rebase  # then: workit git push --force-with-lease",
+      "workit git merge  # a conflict stops; resolve, then: workit git merge --continue",
     ],
     load: () => import("./git"),
   }),

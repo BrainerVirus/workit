@@ -72,7 +72,7 @@ const PARSERS: Record<string, string[]> = {
   pr: ["verbs/pr.ts"],
   issue: ["verbs/issue.ts"],
   ci: ["verbs/ci.ts"],
-  git: ["verbs/git.ts"],
+  git: ["verbs/git.ts", "verbs/git-merge.ts"],
   release: ["verbs/release.ts", "verbs/release-tag.ts"],
   "verify-delivery": ["verbs/verify-delivery.ts"],
   stack: ["verbs/stack.ts"],

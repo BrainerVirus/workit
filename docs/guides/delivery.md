@@ -49,8 +49,28 @@ workit git commit --allow-empty -m "chore: retrigger"
 workit git push [--set-upstream] [--force-with-lease]   # `push -u origin <current branch>` is accepted; another branch name is refused
 workit git push --release main,develop,v<version>   # finish a release or hotfix (release grant); a comma list, a repeated flag, or both
 workit git rebase [<base> | --onto <base>]   # replay the branch onto its freshly fetched base (default origin/<trunk>; `rebase origin/main` is `--onto origin/main`, always fetched and read from refs/remotes, never a local branch named `origin/main`); a conflict only in the changelog is merged entry by entry and the rebase goes on, any other conflict aborts and lists the paths; then push --force-with-lease
+workit git merge [<base>]   # merge the freshly fetched base (default origin/<trunk>) into the branch through the repo's hooks, when a rebase is unwanted or conflicts; history is kept, so the next workit git push needs no force
+workit git merge --continue [-m <msg>]   # after a conflict: stages the resolved paths (none may keep conflict markers) and commits the merge (linted message, session trailer, every commit hook)
+workit git merge --abort   # drop the merge in progress; the branch is back at its tip
 workit git hold --why "<the user's words>" | --clear   # the user said not yet: the Stop hook stops asking to push or open a PR for this branch
 ```
+
+`workit git merge` makes a clean merge's commit with `workit git commit`'s
+rules, so the repository's `pre-commit` and `commit-msg` hooks run on it and
+it carries the Workit-Session trailer. A conflict stops with the merge in
+progress (exit non-zero, `conflicts` in `--json`): resolve the listed paths,
+then `workit git merge --continue`. A hook that refuses the merge commit
+leaves the merge in progress too: fix what it named and run `--continue`.
+
+Raw git that skips the repository's hooks is refused in a Workit workspace:
+`git -c core.hooksPath=<anything>` (also spelled `--config-env`,
+`GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_<n>`, `GIT_CONFIG_PARAMETERS`, an earlier
+`git config core.hooksPath …` in the same command, or a git alias) on
+`commit`, `merge`, `push`, `cherry-pick`, `revert` or `am`, and
+`--no-verify` on `commit`, `merge`, `push` and `am` (`-n` on `commit` and
+`am`; on `push`, `-n` is `--dry-run` and runs). The refusal names the workit
+verb to use instead: `workit git commit`, `workit git merge [--continue]`,
+`workit git push`. It is a cheap check against a mistake, not a lock.
 
 When the user says not yet ("no PR yet", "don't push"), record it once with
 `workit git hold --why "<their words>"`. The Stop hook then stops asking to

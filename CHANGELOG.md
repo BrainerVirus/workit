@@ -16,6 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `workit git merge [<base>]` brings the freshly fetched base into a PR branch through the repository's hooks when a rebase is unwanted or conflicts: a conflict stops with the merge in progress and lists the paths, `--continue` commits the resolution (linted message, session trailer) and `--abort` restores the branch; the next push needs no force. In a Workit workspace the shell hook now refuses raw `git commit|merge|push|cherry-pick|revert|am` that skip the hooks (`-c core.hooksPath=…` however spelled, `--no-verify`, `-n` on commit), naming the workit verb to use (#1200).
+
+## [3.0.0] - 2026-12-11
+
+### Added
+
 - `workit deslop scan <paths…> | --all [--limit <n>] [--json]` scans existing code with no diff: every line of each named file, every file under a named directory, or (`--all`) every tracked file in a language the scanner knows. It reports the findings per file and class, ranked (default the top 20 files; `--limit 0` lists all), and counts the files it skipped. The output is advisory: the classifier was tuned on added lines, so expect false positives on old code. The workit-deslop skill gains a standing-code section (#1131).
 - The OpenCode package exports a TUI plugin (`@workit-dev/opencode/tui`; list it under `plugins` in `~/.config/opencode/cli.json`). It adds `/workit-sessions` to slash completion and the command palette, which runs `workit sessions list --json` when invoked and opens a picker of the newest sessions grouped by host; a pick shows the `workit sessions resume <id>` command. Checked on OpenCode 2.4.3; the desktop app does not load TUI plugins (inferred from opencode 2.4.3's plugin-entry detection; not tested in the app) (#1057).
 - `workit sessions ask <id|prefix> "<question>" [--host <host>] [--print]` asks a host run headless (`claude -p`, `codex exec`, `opencode run`; default the session's own host) about a session from its cwd, the prompt the question plus the resume brief and transcript path; `--print` prints the command. The MCP server adds read-only `sessions_list` and `sessions_show` tools for Codex, returning the rows of `workit sessions list|show --json` (#1057).
@@ -2336,7 +2342,8 @@ acquire --actor <id>` binds a writer to a Codex session the hook matches,
 
 - Hardened workflow boundaries, repository mutations, changelog roots, branch contracts, handoff selection, runtime safety, and time-log validation.
 
-[Unreleased]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.45.0...HEAD
+[Unreleased]: https://github.com/BrainerVirus/workit/compare/workit-dev-v3.0.0...HEAD
+[3.0.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.45.0...workit-dev-v3.0.0
 [2.45.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.44.0...workit-dev-v2.45.0
 [2.44.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.43.0...workit-dev-v2.44.0
 [2.43.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.42.0...workit-dev-v2.43.0

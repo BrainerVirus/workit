@@ -1,4 +1,4 @@
-// `workit git branch|commit|push|rebase` (design §2.1 S11). Flag parsing, the forge
+// `workit git branch|commit|push|rebase|merge` (design §2.1 S11). Flag parsing, the forge
 // identity check and the grant seam; the rules live in core git/ops.ts.
 //
 //   workit git branch <name> | --kind feature|bugfix|release|hotfix --slug <s>  [--base <b>] [--track <t>] [--carry]
@@ -9,6 +9,7 @@
 //   workit git push [--set-upstream] [--force-with-lease [--expect <sha>]]
 //   workit git push --release <main|develop|v-tag>…  (repeatable)
 //   workit git rebase [<base> | --onto <base>]  (git-rebase.ts)
+//   workit git merge [<base>] | --continue | --abort  (git-merge.ts)
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { requireGrant } from "@workit-dev/core/src/autonomy";
@@ -42,6 +43,7 @@ import { emit, fail, ok, type Io } from "../output";
 import { success, type ForgeResult } from "@workit-dev/core/src/forge/types";
 import { connect, forgeFail, parseFlags, pushIdentity, readAllStdin, usage } from "./forge-common";
 import { rebase } from "./git-rebase";
+import { merge } from "./git-merge";
 import { hold } from "./git-hold";
 
 const BRANCH_USAGE =
@@ -55,7 +57,7 @@ const PUSH_USAGE =
 const REBASE_USAGE = "workit git rebase [<base> | --onto <base>] [--json]";
 const HOLD_USAGE = 'workit git hold --why "<the user\'s words>" | --clear [--json]';
 const USAGE =
-  "workit git branch|commit|stage|unstage|push|rebase|hold|trailers ... (workit help git)";
+  "workit git branch|commit|stage|unstage|push|rebase|merge|hold|trailers ... (workit help git)";
 
 const short = (sha: string | null): string => (sha ? sha.slice(0, 12) : "(none)");
 
@@ -718,6 +720,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
   if (sub === "unstage") return unstage(rest, io);
   if (sub === "push") return push(rest, io);
   if (sub === "rebase") return rebaseCommand(rest, io);
+  if (sub === "merge") return merge(rest, io);
   if (sub === "hold") return holdCommand(rest, io);
   if (sub === "trailers") return trailers(rest, io);
   return usage(

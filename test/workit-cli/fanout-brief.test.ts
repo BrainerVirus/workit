@@ -1193,7 +1193,7 @@ const refusal = (command: string): string | null => {
 };
 
 test("refusal: given commands the router refuses, then each is named; the ones it takes pass", () => {
-  expect(refusal("workit git merge --no-edit feature/usage")).toBe("unknown subcommand merge");
+  expect(refusal("workit git merge --no-edit feature/usage")).toBe("unknown option --no-edit");
   expect(refusal("workit merge feature/usage")).toBe("unknown verb merge");
   expect(refusal("workit git rebase --no-edit")).toBe("unknown option --no-edit");
   expect(refusal("workit git rebase --onto feature/usage")).toBeNull();
