@@ -8,11 +8,13 @@ import path from "node:path";
 import plugin from "@/packages/workit-opencode/src/tui";
 import {
   age,
+  displayWidth,
   loadSessionOptions,
   showSessions,
   TITLE_COLUMNS,
 } from "@/packages/workit-opencode/src/tui/sessions";
 
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY_MS = 24 * HOUR;
@@ -104,6 +106,38 @@ test("a long cwd and branch keep the repo, the branch and the id inside the dial
   expect(option.title).toBe("a-reposit…ong-name  feature/…og-edge  4w  ses_0123");
   expect(option.title).not.toContain("/home");
   expect(option.description).toContain(branch);
+});
+
+test("an empty or blank cwd shows ? instead of a title that starts with spaces", async () => {
+  const options = await loadSessionOptions(
+    async () =>
+      listing([
+        { ...ROW, cwd: "" },
+        { ...ROW, cwd: "  " },
+      ]),
+    ROW.updatedMs,
+  );
+  expect(options.map((option) => option.title)).toEqual([
+    "?  feature/x  now  ses_0123",
+    "?  feature/x  now  ses_0123",
+  ]);
+});
+
+test("wide scripts and emoji count two cells and are never cut mid-character", async () => {
+  const cwd = "/home/u/项目管理系统后端服务模块代码仓库";
+  const branch = "feat/🚀🚀🚀-launch-👩‍💻-pairing-and-the-rest-of-a-long-name";
+  const [option] = await loadSessionOptions(
+    async () => listing([{ ...ROW, cwd, branch }]),
+    ROW.updatedMs,
+  );
+  expect(displayWidth(option.title)).toBeLessThanOrEqual(TITLE_COLUMNS);
+  expect(option.title).toStartWith("项目管理…代码仓库  ");
+  expect(option.title).not.toContain("�");
+  // Each grapheme survives whole: no lone surrogate half of an emoji.
+  expect(option.title).not.toMatch(LONE_SURROGATE);
+  expect(displayWidth("项目")).toBe(4);
+  expect(displayWidth("👩‍💻")).toBe(2);
+  expect(displayWidth("abc")).toBe(3);
 });
 
 test("the age is a few columns, from now to years", () => {
