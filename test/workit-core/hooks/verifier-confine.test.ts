@@ -348,22 +348,17 @@ test("Given a judge, When a shell or interpreter runs a script fed by a pipe, st
   ]);
 });
 
-// #1048: a judge's write is denied only where Workit is sure where it lands, or (#1171) where a
-// variable the command never sets builds the path.
-test("Given a verifier, When a shell write's target is an eval or a cd - form, Then the hook does not deny it; a variable the command never sets and sed -i on a literal path in home still are", () => {
-  allows(['eval "$CMD"', "cd - && echo x > out.txt", 'cd "$OLDPWD" && touch f']);
-  denies(
-    ["echo x > $OUT", 'echo x > "$TMP/x"', 'sed -i s/a/b/ "$F"'],
-    "which this command does not set",
-  );
+// #1048: a judge's write is denied only where Workit is sure where it lands.
+test("Given a verifier, When a shell write's target is a variable, eval or a cd - form, Then the hook does not deny it; sed -i on a literal path in home still is", () => {
+  allows([
+    "echo x > $OUT",
+    'echo x > "$TMP/x"',
+    'sed -i s/a/b/ "$F"',
+    'eval "$CMD"',
+    "cd - && echo x > out.txt",
+    'cd "$OLDPWD" && touch f',
+  ]);
   denies([`sed -i s/a/b/ ${path.join(os.homedir(), "notes.txt")}`], `scratch dir ${named}`);
-});
-
-test("Given a verifier, When it writes to /dev/null, fetches quietly or makes a dir in its own host scratchpad, Then each is allowed; another session's scratchpad is denied (#1171)", () => {
-  const pad = (session: string) =>
-    path.join(os.tmpdir(), "claude-1000", "proj", session, "scratchpad", "a");
-  allows(["echo x > /dev/null", "git fetch -q origin", `mkdir ${pad("claude-session-1")}`]);
-  denies([`mkdir ${pad("other-session")}`], `scratch dir ${named}`);
 });
 
 test("Given a judge, When it runs writers that name their output elsewhere (mkfifo, wget, tar, unzip, git init/config/branch/fetch/gc/clone and git output files), Then each is denied outside scratch and allowed inside it", () => {

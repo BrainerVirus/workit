@@ -123,25 +123,11 @@ test("Given a target under a not-yet-existing directory whose parent is a symlin
   expect(bash(`mkdir -p ${path.join(scratch, "dangling", "x")}`)).toBe("deny");
 });
 
-test("Given another repository's .workit-scratch, When judged, Then it is denied as before; a path a substitution builds passes (#1048)", () => {
+test("Given another repository's .workit-scratch, When judged, Then it is denied as before; a variable-built path passes (#1048)", () => {
   expect(write(path.join(other, ".workit-scratch", "a.txt"))).toBe("deny");
   expect(bash(`mkdir -p ${path.join(other, ".workit-scratch", "n", "m")}`)).toBe("deny");
+  expect(bash('touch "$UNSET_DIR/x"')).toBeUndefined();
   expect(bash(`touch "$(ls ${wt})/.workit-scratch/x"`)).toBeUndefined();
-});
-
-test("Given a scratch path held in a variable, When the command sets it first, Then the write is allowed; When it never sets it, Then it is denied naming the variable (#1171)", () => {
-  mkdirSync(path.join(lead, ".workit-scratch"), { recursive: true });
-  expect(bash("S=.workit-scratch/t; mkdir -p $S; echo x > $S/f")).toBeUndefined();
-  const payload = fixture("claude-code", "pre-tool-use-write", lead, {
-    tool_name: "Bash",
-    tool_input: { command: "echo x > $S/f" },
-  });
-  payload.agent_id = "ver-scratch";
-  payload.agent_type = "workit:verifier";
-  const out = (dispatchHook(claudeCodeAdapter, payload, {}).json as Specific).hookSpecificOutput;
-  expect(out?.permissionDecision).toBe("deny");
-  expect(out?.permissionDecisionReason).toContain("`$S/f` is built from `$S`");
-  expect(bash('touch "$UNSET_DIR/x"')).toBe("deny");
 });
 
 test("Given a judge, When it adds a worktree of the judged repository into scratch, Then it is denied (it writes the repository's worktree list and branch); a scratch repository's own worktree add stays allowed", () => {

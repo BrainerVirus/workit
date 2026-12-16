@@ -1,7 +1,8 @@
 // #1204 S2 shadow run: every string literal in the hook guards' tests goes
 // through the ledger guard twice, as main judged it (the old targets alone) and
 // as it judges now (the same targets read with effectsOf). Nothing main refused
-// is let through, except the temp-dir shapes #1185 asks for, listed here.
+// is let through, except the temp-dir shapes #1185 asks for, listed here, and
+// nothing main allowed is refused.
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -73,18 +74,23 @@ const refuses = (verdict: () => unknown): boolean => {
   }
 };
 
-test("Given every command literal in the guards' tests, When main's and the effects-aware ledger guard judge it, Then each command main refused is still refused, except the listed #1185 shapes", () => {
+test("Given every command literal in the guards' tests, When main's and the effects-aware ledger guard judge it, Then each command main refused is still refused, except the listed #1185 shapes, and none main allowed is refused", () => {
   const files = SOURCES.flatMap((pattern) => [...new Bun.Glob(pattern).scanSync({ cwd: ROOT })]);
   const corpus = [...new Set([...files.flatMap(literals), ...LOOSENED])].filter((command) =>
     /\S/.test(command),
   );
   expect(corpus.length).toBeGreaterThan(1000);
   const loosened: string[] = [];
+  const tightened: string[] = [];
   for (const command of corpus) {
     const before = refuses(() =>
       registryTarget(repo, shellMutationTargets(repo, command, "posix", "registry")),
     );
-    if (before && !refuses(() => ledgerVerdict(repo, command, "posix"))) loosened.push(command);
+    const after = refuses(() => ledgerVerdict(repo, command, "posix"));
+    if (before && !after) loosened.push(command);
+    if (!before && after) tightened.push(command);
   }
   expect(loosened.toSorted()).toEqual(LOOSENED.toSorted());
+  // Hooks steer, they do not fence (threat-model.md): nothing main allowed is newly refused.
+  expect(tightened).toEqual([]);
 });
