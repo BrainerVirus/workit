@@ -2110,7 +2110,7 @@ export function executeReleasePush(
       return failure(
         "blocked",
         `tag_exists: ${plan.remote} already has ${ref.name} at ${before.sha.slice(0, 12)}, not ${ref.sha.slice(0, 12)}; a release tag never moves`,
-        `git tag -d ${ref.name}  # tag the next version instead`,
+        `git tag -d ${ref.name}  # tag the next version instead; only when the published ${ref.name} is on the wrong commit, ask the user to run: workit release retag ${ref.name} ${ref.sha.slice(0, 12)}`,
       );
     if (!git(cwd, ["merge-base", "--is-ancestor", before.sha, ref.sha]).ok)
       return failure(
@@ -2285,6 +2285,80 @@ export function moveAliasTag(
   // Best effort: a stale local alias would only make a later fetch of tags clash.
   git(cwd, ["update-ref", ref, input.target]);
   return success(undefined);
+}
+
+/**
+ * Move a published release tag (`workit release retag`, user-approved) to
+ * `target`: the local tag is rewritten (annotated with `message` when the
+ * published one was, else lightweight), then pushed forced but leased on
+ * `previous` (the remote tag's value read when planning), so a concurrent
+ * move refuses. Verified afterwards; on a failed push the local tag goes
+ * back to `previous` when it had that value.
+ */
+export function moveReleaseTag(
+  cwd: string,
+  input: {
+    remote: string;
+    rawUrl: string;
+    tag: string;
+    target: string;
+    previous: string;
+    message: string | null;
+    timeoutMs?: number;
+  },
+): ForgeResult<{ value: string }> {
+  const ref = `refs/tags/${input.tag}`;
+  if (!SHA.test(input.target) || !SHA.test(input.previous))
+    return failure("invalid_input", "the tag target and its lease must be full shas");
+  if (input.tag.startsWith("-") || input.remote.startsWith("-"))
+    return failure("invalid_input", "remote and tag must not start with -");
+  const local = git(cwd, ["rev-parse", "--verify", "-q", ref]);
+  const before = local.ok ? local.stdout.trim() : null;
+  const made =
+    input.message === null
+      ? git(cwd, ["update-ref", ref, input.target])
+      : git(cwd, ["tag", "-f", "-a", "-F", "-", input.tag, input.target], {
+          input: input.message,
+        });
+  if (!made.ok) return failure("failed", `could not write ${ref}: ${gitError(made)}`);
+  const value = git(cwd, ["rev-parse", "--verify", "-q", ref]).stdout.trim();
+  const restore = () => {
+    if (before) git(cwd, ["update-ref", ref, before]);
+    else git(cwd, ["update-ref", "-d", ref]);
+  };
+  const run = gitNetwork(
+    cwd,
+    [
+      "push",
+      "--porcelain",
+      "--no-follow-tags",
+      "--recurse-submodules=no",
+      `--force-with-lease=${ref}:${input.previous}`,
+      input.remote,
+      `${ref}:${ref}`,
+    ],
+    input.timeoutMs ?? PUSH_TIMEOUT_MS,
+  );
+  if (!run.ok) {
+    restore();
+    if (run.timedOut) return failure("unavailable", `git push of ${ref} timed out`);
+    const text = gitOutput(run);
+    return /stale info|already exists|fetch first/iu.test(text)
+      ? failure(
+          "blocked",
+          `tag_moved: ${input.remote} ${input.tag} changed since it was read; nothing was moved`,
+          `rerun the same workit release retag  # reads ${input.tag} again and asks again`,
+        )
+      : failure("failed", `git push of ${ref} failed:\n${text}`);
+  }
+  const after = remoteTagValue(cwd, input.rawUrl, input.tag);
+  if (!after.ok) return failure(after.code, `push sent but not verified: ${after.error}`);
+  if (after.data?.commit !== input.target)
+    return failure(
+      "failed",
+      `push_unverified: ${input.remote} ${ref} is at ${after.data?.commit.slice(0, 12) ?? "(absent)"}, not ${input.target.slice(0, 12)}`,
+    );
+  return success({ value });
 }
 
 /**

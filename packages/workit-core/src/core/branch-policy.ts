@@ -110,6 +110,8 @@ export const detectedTagPrefix = (workspaceRoot: string): string | null => {
   const r = spawnSync("git", ["for-each-ref", "--format=%(refname)", "refs/tags"], {
     cwd: workspaceRoot,
     encoding: "utf8",
+    timeout: 5_000,
+    killSignal: "SIGKILL",
   });
   if (r.status !== 0) return null;
   let best: { prefix: string; version: number[] } | null = null;
