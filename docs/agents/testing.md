@@ -87,9 +87,17 @@ verb output) are proven against real failures, not prose (#425).
   the mark, so the case goes red to green. Add the case before the fix.
 - `docs/qualification/context-budget.json`: the size of every agent-facing
   item. `test/behavior/context-budget.test.ts` fails on any drift; `bun run
-  write:budget` rewrites it. A PR that grows a value needs the
-  `context-increase` label (`.github/workflows/context-budget.yml`); cut
-  elsewhere first.
+  write:budget` rewrites it. Keys fall in two classes
+  (`GATED` in `scripts/check-budget-growth.ts`):
+  - Always-loaded, in every session: `bootstrap.*`, `hook.*`, `schema.*`,
+    `skill.descriptions` (all skills' frontmatter descriptions),
+    `cli.handoff.lines` and `cli.check.lines`. A PR that grows one or adds a
+    new one needs the `context-increase` label
+    (`.github/workflows/context-budget.yml`); cut elsewhere first.
+  - On-demand, loaded only when used: `cli.help`, `skill.<name>` (SKILL.md
+    alone), `skill.<name>.refs` (its other `.md` files) and `agent.*`. Growth
+    still needs `write:budget`, and CI lists it as "on-demand, no label
+    needed", but needs no label.
 - A skill or agent edit also trips the 66-line cap
   (`test/workit-core/skill-set.test.ts`), the pinned phrases
   (`test/workit-core/methods.test.ts`) and `generated-copies.test.ts`, which a

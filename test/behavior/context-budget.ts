@@ -2,7 +2,10 @@
 // puts in an agent's context, in characters. docs/qualification/context-budget.json
 // holds the committed values; context-budget.test.ts fails when they drift,
 // `bun run write:budget` rewrites them, and CI asks for the
-// `context-increase` label when a value grows (scripts/check-budget-growth.ts).
+// `context-increase` label when an always-loaded value grows
+// (scripts/check-budget-growth.ts). `skill.<name>` is SKILL.md alone,
+// `skill.<name>.refs` its other .md files, and `skill.descriptions` the
+// frontmatter descriptions every session loads.
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
@@ -34,10 +37,22 @@ const AGENT_ID = "a0b1c2d3e4f5a6b7c";
 const git = (cwd: string, ...args: string[]) =>
   spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], { cwd });
 
-const bytesUnder = (dir: string): number =>
+/** Bytes of a skill's .md files other than SKILL.md: read only on demand. */
+const refBytes = (dir: string): number =>
   readdirSync(dir, { withFileTypes: true, recursive: true })
-    .filter((entry) => entry.isFile() && entry.name.endsWith(".md"))
+    .filter(
+      (entry) =>
+        entry.isFile() &&
+        entry.name.endsWith(".md") &&
+        path.join(entry.parentPath, entry.name) !== path.join(dir, "SKILL.md"),
+    )
     .reduce((sum, entry) => sum + readFileSync(path.join(entry.parentPath, entry.name)).length, 0);
+
+/** A SKILL.md frontmatter `description:` value: the part every session loads. */
+const descriptionOf = (skillMd: string): string => {
+  const frontmatter = /^---\n([\s\S]*?)\n---/u.exec(skillMd)?.[1] ?? "";
+  return /^description:[ \t]*(.*)$/mu.exec(frontmatter)?.[1]?.trim() ?? "";
+};
 
 /** Hook text with the machine-specific checkout path replaced, so sizes are stable. */
 const hookText = (
@@ -188,8 +203,16 @@ export const measureBudget = async (): Promise<Record<string, number>> => {
   sizes["schema.total"] = schemas;
 
   const skills = path.join(ROOT, "packages/workit-core/skills");
-  for (const name of readdirSync(skills).toSorted())
-    sizes[`skill.${name}`] = bytesUnder(path.join(skills, name));
+  let descriptions = 0;
+  for (const name of readdirSync(skills).toSorted()) {
+    const dir = path.join(skills, name);
+    const skillMd = readFileSync(path.join(dir, "SKILL.md"));
+    sizes[`skill.${name}`] = skillMd.length;
+    const refs = refBytes(dir);
+    if (refs) sizes[`skill.${name}.refs`] = refs;
+    descriptions += descriptionOf(skillMd.toString("utf8")).length;
+  }
+  sizes["skill.descriptions"] = descriptions;
   const agents = path.join(ROOT, "packages/workit-claude-code/agents");
   for (const name of readdirSync(agents).toSorted())
     sizes[`agent.${name.replace(/\.md$/u, "")}`] = readFileSync(path.join(agents, name)).length;
