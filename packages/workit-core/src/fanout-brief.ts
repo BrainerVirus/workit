@@ -34,6 +34,9 @@ import {
   resolveRoleModel,
   type RoleSelector,
 } from "./core/role-models";
+import { mintBinding, repoIdentity } from "./core/lineage";
+import { TaskReader } from "./core/task-read";
+import { bindingLine } from "./core/worker-binding";
 import { activeStanding, readLedger, type LedgerActor } from "./ledger";
 import {
   branchRef,
@@ -419,6 +422,27 @@ const sessionSafe = (text: string): string => text.replace(/[^A-Za-z0-9_.:@/+-]/
 /** The ledger's session id limit. */
 const SESSION_MAX = 128;
 
+/**
+ * The brief's `BINDING:` line (core/lineage.ts): the worker id, the lead's
+ * current task (read only; none yet renders null), this repository and the
+ * lead. A claim the launch checks, never authority; none when the store does
+ * not resolve.
+ */
+function briefBinding(cwd: string, workerId: string, lead: string): string[] {
+  const reader = new TaskReader(cwd);
+  const location = reader.location();
+  if (!location.ok) return [];
+  const report = reader.keyReport();
+  const minted = mintBinding({
+    workerId,
+    taskKey: report.ok ? (report.data.bound[0]?.id ?? null) : null,
+    repo: repoIdentity(location.data),
+    role: "implementer",
+    lead,
+  });
+  return minted.ok ? [bindingLine(minted.data)] : [];
+}
+
 /** `<lead>-w-<slice>[+try<n>]`, with the slice part hashed when the whole would be too long. */
 function workerSession(lead: string, slice: string, attempt: number | null): string {
   const tail = attempt === null ? "" : `+try${attempt}`;
@@ -507,6 +531,7 @@ export function renderBrief(
   const coAuthor = coAuthorTrailer(host, model?.model ?? null);
   const minted = workerSession(sessionSafe(input.actor.session), slice.id, input.attempt);
   const session = identity === "declared" ? minted : null;
+  const workerId = `${slice.id}${input.attempt === null ? "" : `+try${input.attempt}`}`;
   const fanIn =
     plan.fanIn === "integration"
       ? [
@@ -525,7 +550,8 @@ export function renderBrief(
       ? standing.map((order) => `  - ${order.what}`)
       : ["  - none recorded beyond this brief"]),
     `MODE: ${mode}${input.attempt === null ? "" : `  (race attempt ${input.attempt}: the lead keeps the attempt with the best verdict)`}`,
-    `WORKER: ${slice.id}${input.attempt === null ? "" : `+try${input.attempt}`}`,
+    `WORKER: ${workerId}`,
+    ...briefBinding(cwd, workerId, input.actor.session),
     `GOAL: ${slice.goal}`,
     `SCOPE: ${slice.scope.join(", ")}`,
     ...(slice.owns.length ? [`  owns: ${slice.owns.join(", ")}`] : []),

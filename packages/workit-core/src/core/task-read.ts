@@ -35,8 +35,10 @@ import {
   type Revision,
   type TaskRecord,
   type Utc,
+  type WorkerBinding,
   type WorkspaceRecord,
 } from "./task-contract";
+import { bindingReaches, repoIdentity } from "./lineage";
 import {
   TASK_STORE_LOCK,
   classifyLockOwner,
@@ -357,6 +359,8 @@ export class TaskReader {
   private readonly lockTimeoutMs: number;
   private located: StoreLocation | Error | undefined;
   private migrationChecked = false;
+  /** The bound caller this reader serves (forCaller), else null. */
+  protected caller: WorkerBinding | null = null;
 
   constructor(root: string, options: TaskReaderOptions = {}) {
     const resolved = path.resolve(root);
@@ -364,6 +368,17 @@ export class TaskReader {
     this.located = resolveStore(this.origin);
     this.root = checkoutRootOf(this.origin, this.located);
     this.lockTimeoutMs = options.lockTimeoutMs ?? defaultLockTimeout();
+  }
+
+  /**
+   * This reader for a bound caller: the task its binding names resolves from
+   * every checkout of the binding's repository. Without a binding, this reader.
+   */
+  forCaller(binding: WorkerBinding | null): this {
+    if (binding === null) return this;
+    const scoped = Object.create(this) as this;
+    scoped.caller = binding;
+    return scoped;
   }
 
   /** Where this checkout's store lives. */
@@ -502,6 +517,35 @@ export class TaskReader {
     if (parsed.data.root !== this.root && !sameDirectoryIdentity(parsed.data.root, this.root))
       return failure("recovery_required", "workspace root binding is invalid", { path: file });
     return parsed;
+  }
+
+  /**
+   * The workspace record of the checkout that owns `task`, found among every
+   * checkout of this store; null when none does (a removed worktree).
+   */
+  taskWorkspace(task: TaskRecord): Result<WorkspaceRecord | null> {
+    const ready = this.ready();
+    if (!ready.ok) return ready;
+    const checkouts = path.dirname(this.paths().checkout);
+    let names: string[];
+    try {
+      names = fs.existsSync(checkouts) ? fs.readdirSync(checkouts) : [];
+    } catch (error) {
+      return failure("storage_error", `unable to list checkouts: ${String(error)}`, {
+        path: checkouts,
+      });
+    }
+    for (const name of names) {
+      let bytes: string;
+      try {
+        bytes = fs.readFileSync(path.join(checkouts, name, "workspace.json"), "utf8");
+      } catch {
+        continue;
+      }
+      const parsed = this.parseRecord<WorkspaceRecord>(bytes, workspaceRecordSchema, "workspace");
+      if (parsed.ok && parsed.data.id === task.workspaceId) return parsed;
+    }
+    return success(null, null, null);
   }
 
   /**
@@ -806,6 +850,11 @@ export class TaskReader {
     workspace: WorkspaceRecord | null,
   ): Result<never> | null {
     if (workspace && task.workspaceId === workspace.id) return null;
+    if (this.caller) {
+      const location = this.location();
+      if (bindingReaches(this.caller, location.ok ? repoIdentity(location.data) : null, task.id))
+        return null;
+    }
     return failure(
       "not_found",
       `task ${task.id} belongs to another checkout of this repository; run there, or move it here with \`workit task adopt ${task.id}\``,
