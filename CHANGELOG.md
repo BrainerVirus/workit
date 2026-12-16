@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - a refused commit subject now names the allowed Conventional Commit types and offers a rewritten subject to retry with; pr create and pr edit --title also check commitlint's subject-case, type-case and subject-full-stop
 - Repositories with unprefixed release tags (`1.14.4`, `2.0.0`) work with nothing configured: when no `releaseTagPrefix` or `gitflow.prefix.versiontag` is set, the prefix comes from the newest `[v]X.Y.Z` tag, and every release refusal and unblock names the repository's own `<version>` shape instead of `v<version>`. A raw `git push origin 2.1.0` of a release tag, made or not yet made, is judged as a tag push with the release-tag reason, never by the branch-name policy (#1174).
 - A raw `ytrack issue comment restore` (ytrack 0.10.0) asks like `comment delete` instead of being refused as a comment without an issue.
+- Each workit_* tool's advertised schema lists the fields each action takes (required ones starred), and a call that sends another action's field is refused with that action's own fields and an example built from the same table, so an agent's first retry passes (#1205).
 
 ## [3.0.0] - 2026-12-11
 
