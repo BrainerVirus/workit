@@ -46,6 +46,7 @@ import {
   type RawInvocation,
 } from "./raw-git";
 import { expandGlob, globPattern } from "./path-glob";
+import { effectsOf, type Effects } from "./shell-effects";
 import { segmentsOf, type Segment, type ShellDialect } from "./shell-words";
 import { CMD_VAR } from "./windows-reads";
 
@@ -2727,7 +2728,8 @@ const guardedIn = (
 
 /**
  * The ledger removing or moving `source` takes with it (#984), or null: it is a `.git` dir or a
- * `.git/workit`, holds the ledger dir of the repository `cwd` is in (made yet or not), or holds
+ * `.git/workit` (not under a temp or scratch dir, `temp`: there only a ledger it really holds
+ * counts, #1185), holds the ledger dir of the repository `cwd` is in (made yet or not), or holds
  * a guarded path (guardedIn).
  */
 const removesLedger = (
@@ -2735,9 +2737,10 @@ const removesLedger = (
   source: string,
   state: string,
   configs: string[],
+  temp = false,
 ): string | null => {
   const real = canonical(source);
-  if (/(?:^|[\\/])\.git(?:[\\/]workit)?$/i.test(real))
+  if (!temp && /(?:^|[\\/])\.git(?:[\\/]workit)?$/i.test(real))
     return path.join(real, /workit$/i.test(real) ? "ledger" : "workit/ledger");
   if (inRepoLedger(real)) return real;
   const own = ledgerPath(cwd);
@@ -2836,12 +2839,16 @@ const findReachesLedger = (
 };
 
 /** A removal the ledger guard refuses: the path it resolves to and the guarded path it holds. */
-type Refused = Removal & { gone: string; holds: string };
+type Refused = Removal & { gone: string; holds: string; unset?: string[] };
 
-/** The first of `targets` an agent tool call writes into a guarded registry, with it. */
-const registryTarget = (
+/**
+ * The first of `targets` an agent tool call writes into a guarded registry, with it.
+ * `temp`: whether a removed path is a temp or host scratch one (tempRemovals).
+ */
+export const registryTarget = (
   cwd: string,
   targets: readonly string[],
+  temp: (gone: string) => boolean = () => false,
 ): { file: string; registry: Denied; removal?: Refused } | null => {
   const state = resolveStateDir();
   const configs = configDirs();
@@ -2862,7 +2869,7 @@ const registryTarget = (
       for (const gone of expandGlob(source)) {
         const holds = removal.find
           ? findReachesLedger(cwd, gone, removal.find)
-          : removesLedger(cwd, gone, state, configs);
+          : removesLedger(cwd, gone, state, configs, temp(gone));
         if (holds)
           return {
             file: path.join(source, REMOVED_SOURCE),
@@ -3068,17 +3075,57 @@ const ledgerUnblock = (verb: Removal["verb"]) =>
   `Never ${verb.slice(0, -1)} \`.git\`, \`.git/workit\` or a dir that holds a Workit ledger: the ledger keeps the session's verdicts and pins. ${verb === "moves" ? "Move the files you made by name, or ask the user to move the repository" : "Remove the files you made by name"}.`;
 
 /** The ledger guard's refusal of a removal or move: the path as resolved and as written, and the ledger it holds. */
-const removalDeny = ({ verb, written, gone, holds }: Refused): HookDecision => {
+const removalDeny = ({ verb, written, gone, holds, unset = [] }: Refused): HookDecision => {
   const unblock = ledgerUnblock(verb);
   // `$S/` with S unset or empty resolves to `/`: say so, or the refusal reads as about `/` itself.
-  const expanded = /[$`]/.test(written)
-    ? ` (\`${written}\`: a variable is unset or empty; name the path literally)`
-    : "";
+  const what = unset.length
+    ? `\`${written}\`, and ${unset.map((word) => `\`${word}\``).join(", ")} is unset or empty here, so it resolves to ${gone}`
+    : `${gone}${/[$`]/.test(written) ? ` (\`${written}\`)` : ""}`;
   return {
     kind: "deny",
-    reason: `workit ledger guard: this command ${verb} ${gone}${expanded}, which is or holds ${holds}. ${unblock}`,
+    reason: `workit ledger guard: this command ${verb} ${what}, which is or holds ${holds}.${unset.length ? " Name the path literally." : ""} ${unblock}`,
     unblock,
   };
+};
+
+/**
+ * Whether a removed path is a temp or host scratch path by effectsOf too: it removes the same
+ * real path and classifies it so. Both readings must agree before the `.git` name rule is
+ * dropped for it (#1185).
+ */
+const tempRemovals =
+  (effects: () => Effects) =>
+  (gone: string): boolean =>
+    effects().removes.some(
+      ({ abs, cause }) =>
+        abs !== null &&
+        (cause === "tmp" || cause === "scratch") &&
+        canonical(abs) === canonical(gone),
+    );
+
+/** The ledger guard's verdict on one shell command: the registry it reaches, read by both analyses. */
+export const ledgerVerdict = (
+  cwd: string,
+  command: string,
+  dialect: ShellDialect,
+): ReturnType<typeof registryTarget> => {
+  let read: Effects | undefined;
+  const effects = () => (read ??= effectsOf(command, { cwd, env: process.env, dialect }));
+  const temp = tempRemovals(effects);
+  // An unquoted `C:\…` path loses its `\` to the POSIX analysis: judged again with `/`.
+  const slashed = dialect === "posix" ? windowsSlashed(command) : null;
+  const forged =
+    registryTarget(cwd, shellMutationTargets(cwd, command, dialect, "registry"), temp) ??
+    (slashed === null
+      ? null
+      : registryTarget(cwd, shellMutationTargets(cwd, slashed, dialect, "registry")));
+  if (forged?.removal)
+    forged.removal.unset = effects()
+      .unresolved.filter(
+        ({ kind, word }) => kind === "var-unset" && forged.removal!.written.includes(word),
+      )
+      .map(({ word }) => word);
+  return forged;
 };
 
 const LINK_UNBLOCK =
@@ -3198,13 +3245,8 @@ export function shellGate(
 ): HookDecision {
   try {
     const windows = unquotedWindowsRegistry(command);
-    // An unquoted `C:\…` path loses its `\` to the POSIX analysis: judged again with `/`.
-    const slashed = dialect === "posix" ? windowsSlashed(command) : null;
     const forged =
-      registryTarget(cwd, shellMutationTargets(cwd, command, dialect, "registry")) ??
-      (slashed === null
-        ? null
-        : registryTarget(cwd, shellMutationTargets(cwd, slashed, dialect, "registry"))) ??
+      ledgerVerdict(cwd, command, dialect) ??
       (windows ? { file: `the ${windows} registry`, registry: windows } : null);
     if (forged) return registryDeny(forged);
   } catch {

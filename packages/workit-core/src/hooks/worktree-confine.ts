@@ -31,7 +31,9 @@
 // Both judge only a target Workit is sure of (#1048): one built from a
 // variable or a directory change it cannot resolve (`$OUT`, `eval`, `cd -`),
 // or the directory an opaque writer runs in (an inline script, a `-c` shell),
-// passes silently. The agent makes mistakes; it is not an adversary.
+// passes silently. The agent makes mistakes; it is not an adversary. A judge's
+// path built from a variable the command never sets is the exception (#1171):
+// it is denied naming the variable, as the judge writes only in scratch.
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -40,6 +42,7 @@ import { resolveStateDir } from "../core/logger";
 import { appendHookObserved } from "../ledger";
 import type { HookDecision, HookInput } from "./protocol";
 import { inWorkitWorkspace, rawInvocations, skipWorkitGlobals, workitInvocations } from "./raw-git";
+import { effectsOf } from "./shell-effects";
 import { segmentsOf, type ShellDialect } from "./shell-words";
 import {
   configWrites,
@@ -612,13 +615,45 @@ export function confineJudgeShell(
       // The strict analysis below still judges the command.
     }
     const targets = shellMutationTargets(input.cwd, command, dialect, true);
-    return confineJudge(
+    const confined = confineJudge(
       input,
       [...targets, ...git],
       new Set([...git, ...placeholdersOf(targets)]),
       command,
     );
+    if (confined.kind !== "none") return confined;
+    const unknown = unknownVariablePath(input.cwd, command, dialect);
+    return unknown
+      ? judgeDeny(
+          input,
+          `\`${unknown.raw}\` is built from \`${unknown.word}\`, which this command does not set: assign it first (\`S=${SCRATCH}/x; … $S\`) or name the path`,
+        )
+      : NONE;
   } catch {
     return NONE;
   }
 }
+
+/**
+ * The first path a command writes or removes that a variable it never sets
+ * leaves unknown (#1171: the chain's own assignments are followed), with
+ * that variable. A path a `cd` left unknown is not one: `cd x || exit` is common.
+ */
+const unknownVariablePath = (
+  cwd: string,
+  command: string,
+  dialect: ShellDialect,
+): { raw: string; word: string } | null => {
+  const { writes, removes, unresolved } = effectsOf(command, { cwd, env: process.env, dialect });
+  for (const { raw, abs, segment } of [...writes, ...removes]) {
+    if (abs !== null) continue;
+    const variable = unresolved.find(
+      (item) =>
+        item.segment === segment &&
+        (item.kind === "var-unset" || item.kind === "var-opaque") &&
+        raw.includes(item.word),
+    );
+    if (variable) return { raw, word: variable.word };
+  }
+  return null;
+};

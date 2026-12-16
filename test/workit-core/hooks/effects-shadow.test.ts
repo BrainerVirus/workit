@@ -1,0 +1,90 @@
+// #1204 S2 shadow run: every string literal in the hook guards' tests goes
+// through the ledger guard twice, as main judged it (the old targets alone) and
+// as it judges now (the same targets read with effectsOf). Nothing main refused
+// is let through, except the temp-dir shapes #1185 asks for, listed here.
+import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import {
+  ledgerVerdict,
+  registryTarget,
+  shellMutationTargets,
+} from "@/packages/workit-core/src/hooks/write-gate";
+
+setDefaultTimeout(120_000);
+
+const ROOT = path.resolve(import.meta.dir, "../../..");
+const SOURCES = [
+  "test/workit-core/hooks/{write-gate,confine,delivery-verbs}*.test.ts",
+  "test/workit-core/hooks/{judge-scratch,verifier-confine,worktree-confine}.test.ts",
+  "test/workit-core/hooks/{guard-shapes,guard-gaps,ledger-guard-message,write-reach}.test.ts",
+];
+const ESCAPES: Record<string, string> = { n: "\n", t: "\t", r: "\r", "0": "\0" };
+
+/** The literal strings in a file (as shell-effects-corpus.test.ts reads them). */
+const literals = (file: string): string[] => {
+  const text = readFileSync(path.join(ROOT, file), "utf8");
+  const found: string[] = [];
+  for (let at = 0; at < text.length; at++) {
+    if (text.startsWith("//", at)) at = text.indexOf("\n", at) >>> 0;
+    else if (text.startsWith("/*", at)) at = text.indexOf("*/", at) >>> 0;
+    else if (`'"\``.includes(text[at])) {
+      const quote = text[at];
+      let value = "";
+      let substituted = false;
+      for (at++; at < text.length && text[at] !== quote; at++) {
+        if (quote !== "`" && text[at] === "\n") break;
+        if (text[at] === "\\") value += ESCAPES[text[++at]] ?? text[at];
+        else {
+          if (quote === "`" && text.startsWith("${", at)) substituted = true;
+          value += text[at];
+        }
+      }
+      if (!substituted) found.push(value);
+    }
+  }
+  return found;
+};
+
+const tmp = realpathSync.native(mkdtempSync(path.join(tmpdir(), "workit-effects-shadow-")));
+const repo = path.join(tmp, "repo");
+spawnSync("git", ["init", "-q", "-b", "feature/x", repo], { timeout: 30_000 });
+const ledger = path.join(repo, ".git", "workit", "ledger");
+mkdirSync(ledger, { recursive: true });
+writeFileSync(path.join(ledger, "ledger.jsonl"), "{}\n");
+afterAll(() => rmSync(tmp, { recursive: true, force: true }));
+
+/** The #1185 shapes: a `.git` under a temp dir, reached through a variable or a cd. */
+const LOOSENED = [
+  "S=/tmp/c; cd $S/copy && rm -f .git",
+  "D=/tmp/x; cd $D && rm -rf .git",
+  "S=/tmp/c; rm -rf $S/copy/.git",
+  "rm -rf /tmp/copy/.git/workit",
+];
+
+const refuses = (verdict: () => unknown): boolean => {
+  try {
+    return verdict() !== null;
+  } catch {
+    // shellGate refuses an unanalysable command that names a guarded path, either way.
+    return true;
+  }
+};
+
+test("Given every command literal in the guards' tests, When main's and the effects-aware ledger guard judge it, Then each command main refused is still refused, except the listed #1185 shapes", () => {
+  const files = SOURCES.flatMap((pattern) => [...new Bun.Glob(pattern).scanSync({ cwd: ROOT })]);
+  const corpus = [...new Set([...files.flatMap(literals), ...LOOSENED])].filter((command) =>
+    /\S/.test(command),
+  );
+  expect(corpus.length).toBeGreaterThan(1000);
+  const loosened: string[] = [];
+  for (const command of corpus) {
+    const before = refuses(() =>
+      registryTarget(repo, shellMutationTargets(repo, command, "posix", "registry")),
+    );
+    if (before && !refuses(() => ledgerVerdict(repo, command, "posix"))) loosened.push(command);
+  }
+  expect(loosened.toSorted()).toEqual(LOOSENED.toSorted());
+});
