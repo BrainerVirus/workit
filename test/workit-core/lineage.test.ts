@@ -298,6 +298,69 @@ test("lineage: given a judge binding (reviewer, synthetic worker id) on the lead
   expect(judge.isDelegatedCaller()).toBe(true);
 });
 
+test("lineage: given a judge binding whose session is the lead's own, when it reports, then it is refused, naming the reviewer subagent to spawn, and no judge row is written", () => {
+  const { main } = repository();
+  const { store, taskId } = leadTask(main);
+  const judgeId = newId();
+  const selfJudge = new WorkitCore(
+    store,
+    context(main, {
+      binding: binding({
+        workerId: judgeId,
+        taskKey: taskId,
+        repo: repoOf(main),
+        role: "reviewer",
+      }),
+    }),
+  );
+  const refused = selfJudge.worker(report(judgeId));
+  expect(refused).toMatchObject({ ok: false, code: "permission_denied" });
+  expect(refused.ok ? "" : refused.error).toEndWith(
+    "spawn a reviewer or verifier subagent (workit-verifier, workit-reviewer) to judge and report",
+  );
+  expect(ok(store.readTask(taskId)).workers.map((entry) => entry.id)).not.toContain(judgeId);
+});
+
+test("lineage: given a closed task, when a judge reports on it, then it is refused as worker is not active and the closed record is unchanged", () => {
+  const { main } = repository();
+  const { store, lead, taskId, workerId } = leadTask(main);
+  const before = ok(store.readTask(taskId));
+  ok(
+    lead.worker({
+      schemaVersion: 1,
+      action: "cancel",
+      taskId,
+      expectedRevision: before.revision,
+      expectedWorkspaceRevision: ok(store.readWorkspace())!.revision,
+      workerId,
+      reason: "not needed",
+    }),
+  );
+  ok(lead.task({ schemaVersion: 1, action: "close", taskId, outcome: "stopped", summary: "done" }));
+  const closed = ok(store.readTask(taskId));
+  expect(closed.status).toBe("closed");
+
+  const judgeId = newId();
+  const judge = new WorkitCore(
+    store,
+    context(main, {
+      caller: caller({ actor: "judge-session" }),
+      binding: binding({
+        workerId: judgeId,
+        taskKey: taskId,
+        repo: repoOf(main),
+        role: "reviewer",
+      }),
+    }),
+  );
+  expect(judge.worker(report(judgeId))).toMatchObject({
+    ok: false,
+    code: "permission_denied",
+    error: "worker is not active",
+  });
+  expect(ok(store.readTask(taskId)).revision).toBe(closed.revision);
+});
+
 test("lineage: given a binding whose repo differs from the store's, when it reports, then permission_denied names the repository mismatch and ends in the retry that passes", () => {
   const { main } = repository();
   const { taskId, workerId } = leadTask(main);

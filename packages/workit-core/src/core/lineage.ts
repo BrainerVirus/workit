@@ -131,6 +131,8 @@ export function resolveChild(input: {
   repo: string | null;
   task: TaskRecord;
   workspaceId: string | null;
+  /** The trusted caller session: a judge is never its own lead. */
+  actor: string;
 }): Lineage {
   const { binding, workerId, task } = input;
   if (binding === null) return workerId === null ? { kind: "lead" } : { kind: "helper", workerId };
@@ -158,6 +160,10 @@ export function resolveChild(input: {
   if (binding.role !== "reviewer")
     return refused(
       `a ${binding.role} binding needs its worker id: relaunch from the brief the lead renders after \`workit worker assign\`, then run ${retry}`,
+    );
+  if (binding.lead !== null && input.actor === binding.lead)
+    return refused(
+      `session ${input.actor} is the lead of task ${task.id}, so it cannot judge its own work: spawn a reviewer or verifier subagent (workit-verifier, workit-reviewer) to judge and report`,
     );
   if (!id.safeParse(binding.workerId).success)
     return refused(

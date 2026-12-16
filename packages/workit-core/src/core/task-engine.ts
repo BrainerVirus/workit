@@ -704,6 +704,7 @@ export class WorkitCore {
       repo: this.context.binding ? this.repo() : null,
       task,
       workspaceId: workspace?.id ?? null,
+      actor: this.context.caller.actor,
     });
   }
 
@@ -2036,6 +2037,7 @@ export class WorkitCore {
   ): Result<Entry<Worker>> {
     const refused = authorizeReport(lineage, { taskId: task.id, workerId: input.workerId });
     if (refused) return refused;
+    if (task.status === "closed") return failure("permission_denied", "worker is not active");
     const own = (entry: Entry<unknown>) =>
       entry.provenance.workerId === null && sameSession(entry.provenance.session, this.context);
     const existing = task.workers.find((entry) => entry.id === lineage.workerId);
