@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- OpenCode's `/workit-sessions` picker rows read repo, branch, age and the id's start within the dialog's width, instead of an id and a cut-off absolute path; the filter matches each of them, and the description carries the date, the whole branch, the model and the full id. The TUI plugin loads from the `opencode.json` `plugins` entry alone: the 3.0.0 note to list it in `cli.json` was wrong (#1213).
 - workit youtrack note, time, meeting, update and create post only a text that an earlier --show printed (a changed text needs a new --show), so no comment reaches YouTrack before the user has seen it (#1196)
 - OpenCode delegation refusals name the change that makes the retry pass. A subagent call whose `sessionID` names no child of the coordinator (often an invented one) says to omit `sessionID` and shows the same call without it. A launch that fits several assigned workers lists every assigned worker id with its objective and says that `WORKER: <id>` and `WORKIT WORKER ID: <id>` lines both bind, so a batch of launches retries in one step. A `workit_*` tool field that belongs to another action (`candidateId` on a worker report) names the fields the sent action takes, and the example is always for the sent action (#1199).
 - a refused commit subject now names the allowed Conventional Commit types and offers a rewritten subject to retry with; pr create and pr edit --title also check commitlint's subject-case, type-case and subject-full-stop
