@@ -50,7 +50,7 @@ import {
   type FlowRoute,
 } from "../core/branch";
 import { releaseTagPrefixOf } from "../core/branch-policy";
-import { detectCommitFlavor, matchCommitFlavor } from "../core/commit-flavors";
+import { conventionalRefusal, detectCommitFlavor, matchCommitFlavor } from "../core/commit-flavors";
 import { pushTargetIsStable } from "../core/pr-create";
 import { readReleaseTracks, recordBranchBase, trackBranchName } from "../core/release-tracks";
 import { packageOfTag, packageTagShapes, workspaceReleasePackages } from "../core/release-packages";
@@ -657,6 +657,14 @@ export function lintCommitMessage(
   const detected = detectCommitFlavor(subjects).flavor;
   if (!detected || matchCommitFlavor(message, detected)) return { ok: true };
   const subject = message.split("\n", 1)[0] ?? "";
+  if (detected === "conventional")
+    return {
+      ok: false,
+      ...conventionalRefusal(
+        subject,
+        "does not follow the conventional style this repository uses (commitPolicy auto)",
+      ),
+    };
   return {
     ok: false,
     error: `commit_style: commit subject ${JSON.stringify(subject)} does not follow the ${detected} style this repository uses (commitPolicy auto)`,
