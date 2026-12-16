@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - workit youtrack note, time, meeting, update and create post only a text that an earlier --show printed (a changed text needs a new --show), so no comment reaches YouTrack before the user has seen it (#1196)
+- OpenCode delegation refusals name the change that makes the retry pass. A subagent call whose `sessionID` names no child of the coordinator (often an invented one) says to omit `sessionID` and shows the same call without it. A launch that fits several assigned workers lists every assigned worker id with its objective and says that `WORKER: <id>` and `WORKIT WORKER ID: <id>` lines both bind, so a batch of launches retries in one step. A `workit_*` tool field that belongs to another action (`candidateId` on a worker report) names the fields the sent action takes, and the example is always for the sent action (#1199).
 
 ## [3.0.0] - 2026-12-11
 

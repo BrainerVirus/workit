@@ -177,6 +177,47 @@ const lineageDenial = (session: V2SessionInfo | null, root: string): string =>
     ? "delegation_lineage_denied: native subagent workers must be direct children of the coordinator, and this session is itself a subagent: a worker cannot launch subagents of its own (OpenCode workers run one level deep, #1141). Do the reading yourself with your own read, grep and glob tools, or end your turn with a report that names the extra work so the coordinator launches another worker"
     : `delegation_lineage_denied: native subagent workers must be direct children of the coordinator, and this session is no coordinator of the workspace at ${root}; launch the subagent from the OpenCode session open in that directory`;
 
+/** Longest launch field value the retry shows; a longer prompt is elided, not repeated. */
+const RETRY_FIELD = 120;
+
+/**
+ * A sessionID that names no direct child of this coordinator (often an
+ * invented one): a sessionID only continues a launched child, so the retry
+ * is the same call without it (#1199).
+ */
+const unknownContinuation = (input: unknown): string => {
+  const { sessionID, ...rest } = record(input);
+  const retry = Object.fromEntries(
+    Object.entries(rest).map(([key, value]) => [
+      key,
+      typeof value === "string" && value.length > RETRY_FIELD
+        ? `${value.slice(0, RETRY_FIELD)}… (unchanged)`
+        : value,
+    ]),
+  );
+  return `delegation_lineage_denied: a continuation sessionID must name an existing direct child of the coordinator, and ${JSON.stringify(sessionID)} names none (a sessionID only continues a subagent this session launched; never invent one). To start a new worker, omit sessionID and launch again with the rest unchanged: subagent ${JSON.stringify(retry)}`;
+};
+
+type Candidate = { task: TaskRecord; entry: TaskRecord["workers"][number] };
+
+/**
+ * The batch half of an ambiguous refusal (#1199): a lead that launched several
+ * unnamed subagents at once retries them all in one step, each launch with its
+ * own worker's line. Every free assigned worker is listed when the refusal
+ * above named only some of them. A launch still binds only the worker it names.
+ */
+const batchRetry = (free: Candidate[], listed: Candidate[]): string => {
+  const shown = new Set(listed.map(({ entry }) => entry.id));
+  const rest = free.filter(({ entry }) => !shown.has(entry.id));
+  const lines = rest
+    .map(
+      ({ entry }) =>
+        `\`WORKIT WORKER ID: ${entry.id}\` for ${entry.data.assignment.role}: ${entry.data.assignment.objective}`,
+    )
+    .join("; ");
+  return `. Launching several at once: put one worker's line in each prompt (\`WORKER: <id>\` and \`WORKIT WORKER ID: <id>\` both bind) and relaunch them together${lines ? `; the other assigned workers: ${lines}` : ""}`;
+};
+
 const contentText = (content: unknown): string => {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";
@@ -446,7 +487,10 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     ];
     if (free.length === 0) return "unsettled";
     const match = matchLaunch(input, free, taken);
-    if (match.kind === "ambiguous") return { refused: ambiguousLaunch(match.items, match.named) };
+    if (match.kind === "ambiguous")
+      return {
+        refused: `${ambiguousLaunch(match.items, match.named)}${batchRetry(free, match.items)}`,
+      };
     if (match.kind === "named_elsewhere")
       return reserved.has(match.workerId)
         ? {
@@ -679,9 +723,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
       const childID = sessionIDOf(continuation);
       const child = childID ? await readSession(childID) : null;
       if (!child || parentOf(child) !== coordinator)
-        throw new LaunchRefused(
-          "delegation_lineage_denied: a continuation sessionID must name an existing direct child of the coordinator",
-        );
+        throw new LaunchRefused(unknownContinuation(event.input));
       const listed = new TaskStore(root).listTasks();
       const bound = listed.ok
         ? listed.data.filter((task) =>
