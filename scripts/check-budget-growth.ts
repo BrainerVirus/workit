@@ -1,10 +1,12 @@
 #!/usr/bin/env bun
-// CI: a PR that grows always-loaded context (the keys under GATED) needs the
-// `context-increase` label. On-demand text (cli.help, skill bodies and
-// references, agents) is still measured exactly, but its growth is only
-// reported. Compares docs/qualification/context-budget.json at <base> with
-// the working tree. No dependencies: runs before install.
-// Usage: bun scripts/check-budget-growth.ts <base-ref>   (LABELS: comma-separated)
+// CI: a PR that grows always-loaded context (the keys under GATED) must
+// commit weak-model smoke results (SUMMARIES) with it: weak models pay for
+// that text every turn, and the bench, not a char count, judges whether it is
+// worth it. On-demand text (cli.help, skill bodies and references, agents) is
+// still measured exactly, but its growth is only reported. Compares
+// docs/qualification/context-budget.json at <base> with the working tree.
+// No dependencies: runs before install.
+// Usage: bun scripts/check-budget-growth.ts <base-ref>
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
@@ -19,6 +21,15 @@ const GATED = [
   "cli.check.lines",
 ];
 const gated = (key: string) => GATED.some((prefix) => key.startsWith(prefix));
+// The smoke results an always-loaded growth commits (docs/agents/eval.md).
+const SUMMARIES = [
+  "evals/results/claude-haiku-5-5/summary.json",
+  "evals/results/opencode-deepseek-v4.1-flash/summary.json",
+];
+const SMOKE = [
+  "bun scripts/eval/run.ts --model claude-haiku-5-5 --tier smoke",
+  "bun scripts/eval/run.ts --host opencode --model deepseek-v4.1-flash --tier smoke --provider go",
+];
 
 const base = process.argv[2];
 if (!base) throw new Error("usage: check-budget-growth.ts <base-ref>");
@@ -40,18 +51,31 @@ const changed = Object.entries(after).flatMap(([key, size]) => {
 const always = changed.filter(({ key }) => gated(key)).map(({ line }) => line);
 const onDemand = changed.filter(({ key }) => !gated(key)).map(({ line }) => line);
 
-const labels = (process.env.LABELS ?? "").split(",").map((label) => label.trim());
 if (onDemand.length)
-  console.log(`context budget grew (on-demand, no label needed):\n${onDemand.join("\n")}`);
+  console.log(`context budget grew (on-demand, no bench needed):\n${onDemand.join("\n")}`);
 if (!changed.length) {
   console.log("context budget: no growth");
-} else if (!always.length) {
+  process.exit(0);
+}
+if (!always.length) {
   console.log("context budget: no always-loaded growth");
-} else if (labels.includes("context-increase")) {
-  console.log(`context budget grew (allowed by the context-increase label):\n${always.join("\n")}`);
-} else {
+  process.exit(0);
+}
+// Added, copied, modified or renamed: deleting a summary is not a bench run.
+const diff = spawnSync("git", ["diff", "--name-only", "--diff-filter=ACMR", `${base}...HEAD`], {
+  encoding: "utf8",
+  timeout: 30_000,
+});
+if (diff.status !== 0) {
+  console.error(`context budget: cannot diff ${base}...HEAD: ${diff.stderr}`);
+  process.exit(2);
+}
+const touched = new Set(diff.stdout.split("\n"));
+const missing = SUMMARIES.filter((file) => !touched.has(file));
+if (missing.length) {
   console.error(
-    `always-loaded context budget grew; add the context-increase label if it is worth it, or cut elsewhere:\n${always.join("\n")}`,
+    `always-loaded context budget grew; run the weak-model smoke bench and commit evals/results with the change (missing ${missing.join(", ")}), or cut elsewhere:\n${always.join("\n")}\n\n${SMOKE.join("\n")}`,
   );
   process.exit(1);
 }
+console.log(`context budget grew (bench results committed):\n${always.join("\n")}`);

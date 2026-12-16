@@ -91,13 +91,17 @@ verb output) are proven against real failures, not prose (#425).
   (`GATED` in `scripts/check-budget-growth.ts`):
   - Always-loaded, in every session: `bootstrap.*`, `hook.*`, `schema.*`,
     `skill.descriptions` (all skills' frontmatter descriptions),
-    `cli.handoff.lines` and `cli.check.lines`. A PR that grows one or adds a
-    new one needs the `context-increase` label
-    (`.github/workflows/context-budget.yml`); cut elsewhere first.
+    `cli.handoff.lines` and `cli.check.lines`. Weak models pay for this text
+    every turn, so a char count cannot say whether growth is worth it; the
+    bench does. A PR that grows one or adds a new one commits both smoke
+    summaries, `evals/results/claude-haiku-5-5/summary.json` and
+    `evals/results/opencode-deepseek-v4.1-flash/summary.json`
+    ([eval.md](eval.md), `.github/workflows/context-budget.yml`); cut
+    elsewhere first.
   - On-demand, loaded only when used: `cli.help`, `skill.<name>` (SKILL.md
     alone), `skill.<name>.refs` (its other `.md` files) and `agent.*`. Growth
-    still needs `write:budget`, and CI lists it as "on-demand, no label
-    needed", but needs no label.
+    still needs `write:budget`, and CI lists it as "on-demand, no bench
+    needed", but needs no bench run.
 - A skill or agent edit also trips the 66-line cap
   (`test/workit-core/skill-set.test.ts`), the pinned phrases
   (`test/workit-core/methods.test.ts`) and `generated-copies.test.ts`, which a
