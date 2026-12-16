@@ -364,7 +364,7 @@ It adds `/workit-sessions` to slash completion and the command palette
 (OpenCode's own `/sessions` switches OpenCode sessions). The command runs
 `workit sessions list --json` when you invoke it, never at load, and opens a
 picker of the newest 50 sessions grouped by host. Each row reads repo, branch,
-age and the id's start (`workit  fix/tui-rows  2h  ses_d818`), fits the narrow
+age and the id's start (`shop-api  fix/login  2h  ses_d818`), fits the narrow
 dialog, and filters on any of them; the description carries the date, the
 whole branch, the model and the full id. Picking one shows the `workit sessions resume <id>` command to
 run from a terminal. If the CLI fails, the dialog shows its error. Checked on
