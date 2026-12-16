@@ -80,7 +80,7 @@ import {
   pushIdentity,
   usage,
 } from "./forge-common";
-import { releaseRetag } from "./release-retag";
+import { releaseRetag, RETAG_USAGE } from "./release-retag";
 import { notesEdit, publishDraft, releaseTag } from "./release-tag";
 
 const START_USAGE = "workit release start <version> [--hotfix] [--track <t>] [--json]";
@@ -931,7 +931,11 @@ export async function runRelease(
   if (sub === "publish") return publish(rest, io);
   if (sub === "notes") return notesVerb(rest, io, deps);
   if (sub === "package") return releasePackage(rest, io);
-  if (sub === "retag") return releaseRetag(rest, io, deps);
+  if (sub === "retag") {
+    const flags = parseFlags(rest, { head: "boolean" });
+    if (typeof flags === "string") return usage(io, flags, RETAG_USAGE);
+    return releaseRetag(flags, io, deps);
+  }
   if (sub === "tag")
     return releaseTag(rest, io, (tag, remote) =>
       // The release workflow the tag starts publishes the forge release, not the push;

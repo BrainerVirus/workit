@@ -16,7 +16,7 @@ import { emit, fail, ok, type Io } from "../output";
 import { askOrCancel, cancelled } from "../prompt";
 import { progressFor } from "../progress";
 import { agentMarker, type GrantDeps } from "./grant";
-import { connect, forgeFail, parseFlags, usage } from "./forge-common";
+import { connect, forgeFail, usage, type ParsedFlags } from "./forge-common";
 
 export const RETAG_USAGE = "workit release retag <tag> <sha>|--head [--json]";
 
@@ -26,9 +26,8 @@ const short = (sha: string): string => sha.slice(0, 12);
 const word = (value: string, placeholder: string): string =>
   UNSAFE_TEXT.test(value) ? placeholder : shellQuote(value);
 
-export async function releaseRetag(argv: string[], io: Io, deps: GrantDeps): Promise<number> {
-  const flags = parseFlags(argv, { head: "boolean" });
-  if (typeof flags === "string") return usage(io, flags, RETAG_USAGE);
+/** `flags`: release.ts parses `{ head: "boolean" }` (where the help test reads the release parsers). */
+export async function releaseRetag(flags: ParsedFlags, io: Io, deps: GrantDeps): Promise<number> {
   const [tag, sha, ...extra] = flags.positionals;
   const head = flags.booleans.has("head");
   if (!tag || extra.length)

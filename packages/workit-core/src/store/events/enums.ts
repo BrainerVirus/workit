@@ -145,6 +145,7 @@ export const SUBCOMMAND_IDS = [
   "continue-in",
   "link",
   "ask",
+  "retag",
 ] as const;
 
 /** The envelope codes (packages/workit-cli/src/output.ts EnvelopeCode); 1: other. */
