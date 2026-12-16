@@ -423,7 +423,7 @@ const judge = (args: readonly string[], words: readonly string[]): Mapped | null
     // `issue comment <id>` is `issue comment add <id>` (ytrack's own help); `list` only reads.
     const sub = words[2] ?? "";
     if (sub === "list") return null;
-    if (/^(?:edit|update|delete|rm)$/.test(sub)) return UNCOVERED;
+    if (/^(?:edit|update|delete|rm|restore)$/.test(sub)) return UNCOVERED;
     const add =
       sub === "add"
         ? args.findIndex((arg, at) => arg === "add" && !VALUE.has(args[at - 1] ?? ""))
