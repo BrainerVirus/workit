@@ -173,10 +173,70 @@ test("given one simple heavy command, when planned, then it is rewritten verbati
   expect(plan("CI=1 npm test")).toMatchObject({
     command: "CI=1 workit check --heavy -- npm test",
   });
+  // Decision 420f3463 item 4: the user's flock stays outside, the lease goes inside it.
   expect(plan("flock -o x.lock sh -c 'npm test'")).toMatchObject({
-    command: "workit check --heavy -- flock -o x.lock sh -c 'npm test'",
+    command: "flock -o x.lock sh -c 'workit check --heavy -- npm test'",
   });
 });
+
+test.each([
+  [
+    "timeout -k 5 900 zsh -c 'go vet && go test'",
+    "workit check --heavy -- timeout -k 5 900 zsh -c 'go vet && go test'",
+    "go vet; go test",
+  ],
+  ["env -i A=1 make lint", "workit check --heavy -- env -i A=1 make lint", "make lint"],
+  [
+    "flock -w 1800 l bash -c 'npx playwright test | tail'",
+    "flock -w 1800 l bash -c 'workit check --heavy -- npx playwright test | tail'",
+    "playwright test",
+  ],
+  ["flock /tmp/l -c 'npx jest'", "flock /tmp/l -c 'workit check --heavy -- npx jest'", "jest"],
+  ["flock l make test", "flock l workit check --heavy -- make test", "make test"],
+  [
+    'echo "== $i: $(npx playwright test)"',
+    'echo "== $i: $(workit check --heavy -- npx playwright test)"',
+    "playwright test",
+  ],
+  [
+    "o=/tmp/out.json; npx playwright test --output=$o",
+    "o=/tmp/out.json; workit check --heavy -- npx playwright test --output=$o",
+    "playwright test --output=$o",
+  ],
+])(
+  "given `%s` (#1177), when planned, then one rewrite `%s` names each heavy part",
+  (command, rewrite, reason) => {
+    expect(plan(command)).toEqual({ kind: "rewrite", command: rewrite, reason });
+  },
+);
+
+test.each([
+  ["timeout 60 bash -c 'npm test && rm -rf x'"],
+  ['echo "$(date) $(npm test)"'],
+  ["flock l bash -c 'cd web && npm test'"],
+  ["o=1; npm test; ls"],
+  ["o=$(rm -rf x); npm test"],
+  ['echo "$(cd web && npm test)"'],
+])(
+  "given `%s`, a heavy part beside other work, when planned, then it is still split",
+  (command) => {
+    expect(plan(command).kind).toBe("split");
+  },
+);
+
+test.each([
+  [`bun -e 'tests.forEach((t) => t)'`],
+  [`bun -e 'console.log(JSON.stringify({ cmd: "npx playwright test" }))' && echo done`],
+  [`bun --eval "const r = {run: 'npm test'}" | head -3`],
+  ["git commit -m 'run the e2e suite'"],
+  [`git commit -m "npm test passes" && git log -1`],
+])(
+  "given `%s`, a heavy word inside a quoted argument, when planned, then it is not heavy",
+  (command) => {
+    expect(heavy(command)).toBe(false);
+    expect(plan(command)).toEqual({ kind: "none" });
+  },
+);
 
 test("given one heavy command followed only by redirects or one tail/head/grep filter, when planned, then it is one rewritten command", () => {
   expect(plan("bun test 2>&1 | tail -50")).toMatchObject({

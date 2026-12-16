@@ -225,6 +225,64 @@ test("Given `git status --short && make test && touch pwned.txt`, When each host
   }
 });
 
+// #1204 S3, #1177, decision 420f3463 item 4: wrappers, a printed substitution and
+// leading assignments are not a chain; the lease goes where the heavy work runs.
+test.each([
+  [
+    "timeout -k 5 900 zsh -c 'go vet && go test'",
+    "workit check --heavy -- timeout -k 5 900 zsh -c 'go vet && go test'",
+    "go vet; go test",
+  ],
+  ["env -i A=1 make lint", "workit check --heavy -- env -i A=1 make lint", "make lint"],
+  [
+    "flock -w 1800 l bash -c 'npx playwright test | tail'",
+    "flock -w 1800 l bash -c 'workit check --heavy -- npx playwright test | tail'",
+    "playwright test",
+  ],
+  [
+    'echo "== $i: $(npx playwright test)"',
+    'echo "== $i: $(workit check --heavy -- npx playwright test)"',
+    "playwright test",
+  ],
+  [
+    "o=/tmp/out.json; npx playwright test --output=$o",
+    "o=/tmp/out.json; workit check --heavy -- npx playwright test --output=$o",
+    "playwright test --output=$o",
+  ],
+])(
+  "Given `%s` on Claude Code, When the hook runs, Then it becomes `%s`, naming each heavy part, never a chain refusal",
+  (command, rewrite, reason) => {
+    const output = claude(repo(), command);
+    expect(output?.permissionDecision).toBeUndefined();
+    expect(output?.updatedInput?.command).toBe(rewrite);
+    expect(output?.additionalContext).toContain(`(${reason})`);
+  },
+);
+
+test("Given `o=…; npx playwright test --output=$o` on Codex, When the hook runs, Then the deny's exact command keeps $o expandable (#1177)", () => {
+  const reason = codex(
+    repo(),
+    "o=/tmp/out.json; npx playwright test --output=$o",
+  ).permissionDecisionReason;
+  expect(reason).toContain(
+    "Run exactly: o=/tmp/out.json; workit check --heavy -- npx playwright test --output=$o",
+  );
+  expect(reason).not.toContain("'--output=$o'");
+});
+
+test.each([
+  [`bun -e 'console.log(JSON.stringify({ cmd: "npx playwright test" }))' && echo done`],
+  [`bun -e 'tests.forEach((t) => t)'`],
+  ["git commit -m 'run the e2e suite'"],
+])(
+  "Given `%s`, a heavy word inside a quoted argument, When the hook runs, Then it is neither rewritten nor denied",
+  (command) => {
+    const output = claude(repo(), command);
+    expect(output?.permissionDecision).toBeUndefined();
+    expect(output?.updatedInput).toBeUndefined();
+  },
+);
+
 test("Given a gate bypass inside the wrapper, When each host's hook runs, Then it is denied like the raw form", () => {
   const root = repo();
   for (const command of [
