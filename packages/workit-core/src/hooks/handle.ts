@@ -29,7 +29,9 @@ import {
   splitDenial,
 } from "./heavy-gate";
 import { shellPolicy } from "./policy";
+import { ScriptDepthError } from "./shell-wrappers";
 import {
+  analysisDenial,
   callKey,
   NEXT_COMMAND,
   noteRawCommit,
@@ -87,6 +89,19 @@ const usable = (value: Support) => value === "native" || value === "partial";
 const stampsAgents = (descriptor: HostDescriptor): boolean =>
   descriptor.transport === "hook-process" && usable(descriptor.provenance.agentIdOnTool);
 const NONE: HookDecision = { kind: "none" };
+
+/**
+ * A guard's reading of `command`, or the deny for a script nested past
+ * MAX_SCRIPT_DEPTH (ScriptDepthError): unanalyzable, never judged on part of it.
+ */
+const deepest = <T>(read: () => T): T | { tooDeep: HookDecision } => {
+  try {
+    return read();
+  } catch (error) {
+    if (error instanceof ScriptDepthError) return { tooDeep: analysisDenial(error) };
+    throw error;
+  }
+};
 
 /**
  * Hosts whose subagent shell carries the subagent's own thread id (Codex:
@@ -382,7 +397,9 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       }
       // `workit feedback` (#777) is always the user's yes: host rules ask on
       // its plain spelling; an option or env prefix before it is read here.
-      const asked = askedWorkitCall(event.command, event.dialect);
+      const askedRead = deepest(() => askedWorkitCall(event.command, event.dialect));
+      if (askedRead && "tooDeep" in askedRead && canDeny) return askedRead.tooDeep;
+      const asked = askedRead && "tooDeep" in askedRead ? null : askedRead;
       if (asked && input.host === "claude_code")
         return {
           kind: "ask",
@@ -408,7 +425,10 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       const raw = canDeny ? rawGitPre(input, event.command, { nudge: false }) : NONE;
       if (raw.kind === "deny") return raw;
       // Only the host runs Workit's hooks (#984): a shell run feeds one a forged payload.
-      const entry = canDeny ? hookEntryRun(input.cwd, event.command, event.dialect) : null;
+      const entry = canDeny
+        ? deepest(() => hookEntryRun(input.cwd, event.command, event.dialect))
+        : null;
+      if (entry && typeof entry === "object") return entry.tooDeep;
       if (entry) return { kind: "deny", reason: hookEntryDeny(entry), unblock: null };
       // The before-write gate and the live-session guard (#274); a judge, held
       // to its scratch dir above, neither meets nor claims a live checkout.
@@ -420,11 +440,14 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       // Where hooks stamp the agent (#883), the identity variables are the host's;
       // on every host, a workit call keeps the host's state and config dirs (#980).
       const identity = canDeny
-        ? identityEnvChange(event.command, event.dialect, {
-            identity: stampsAgents(descriptor),
-            cwd: input.cwd,
-          })
+        ? deepest(() =>
+            identityEnvChange(event.command, event.dialect, {
+              identity: stampsAgents(descriptor),
+              cwd: input.cwd,
+            }),
+          )
         : null;
+      if (identity && typeof identity === "object") return identity.tooDeep;
       if (identity) return { kind: "deny", reason: identityEnvDeny(identity), unblock: null };
       // A heavy command runs under the machine lease: rewritten where the
       // host can replace the command, else denied with the exact rewrite.

@@ -39,7 +39,14 @@ import path from "node:path";
 import { resolveStateDir } from "../core/logger";
 import { appendHookObserved } from "../ledger";
 import type { HookDecision, HookInput } from "./protocol";
-import { inWorkitWorkspace, rawInvocations, skipWorkitGlobals, workitInvocations } from "./raw-git";
+import {
+  analysisDenial,
+  inWorkitWorkspace,
+  rawInvocations,
+  skipWorkitGlobals,
+  workitInvocations,
+} from "./raw-git";
+import { ScriptDepthError } from "./shell-wrappers";
 import { segmentsOf, type ShellDialect } from "./shell-words";
 import {
   configWrites,
@@ -430,7 +437,12 @@ export function confineImplementerShell(
   } catch {
     // An unanalysable command falls through to the path confinement.
   }
-  return confineImplementer(input, shellMutationTargets(input.cwd, command, dialect, true));
+  try {
+    return confineImplementer(input, shellMutationTargets(input.cwd, command, dialect, true));
+  } catch (error) {
+    if (error instanceof ScriptDepthError) return analysisDenial(error);
+    throw error;
+  }
 }
 
 // --- judges: verifiers and reviewers write only in a scratch dir (#790) ----
@@ -618,7 +630,8 @@ export function confineJudgeShell(
       new Set([...git, ...placeholdersOf(targets)]),
       command,
     );
-  } catch {
-    return NONE;
+  } catch (error) {
+    // A script nested past the cap is unanalyzable: denied, not judged on what was read.
+    return error instanceof ScriptDepthError ? analysisDenial(error) : NONE;
   }
 }

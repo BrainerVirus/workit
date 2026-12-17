@@ -47,7 +47,14 @@ import { resolveStore, resolveTaskKey, type StoreLocation } from "../store/paths
 import type { HookDecision, HookInput } from "./protocol";
 import { readSessionMarker, sessionMarkerFile, writeSessionMarker } from "./session-marker";
 import { segmentsOf, ShellAnalysisError, type Segment, type ShellDialect } from "./shell-words";
-import { takesValue, WRAPPERS as ALL_WRAPPERS, wrapperName, type Wrapper } from "./shell-wrappers";
+import {
+  MAX_SCRIPT_DEPTH,
+  ScriptDepthError,
+  takesValue,
+  WRAPPERS as ALL_WRAPPERS,
+  wrapperName,
+  type Wrapper,
+} from "./shell-wrappers";
 
 const NONE: HookDecision = { kind: "none" };
 
@@ -111,7 +118,7 @@ const GIT_CONFIG_ENV =
   /^(?:GIT_(?:CONFIG\w*|DIR|COMMON_DIR|WORK_TREE|SSH|SSH_COMMAND|PROXY_COMMAND|EXEC_PATH)|GH_HOST|GH_REPO|GITLAB_HOST|GL_HOST)$/;
 const ASSIGNMENT = /^([A-Za-z_]\w*)=([\s\S]*)$/;
 /** Nested scripts (`bash -c`, `eval`, aliases) are followed this deep. */
-const MAX_DEPTH = 4;
+const MAX_DEPTH = MAX_SCRIPT_DEPTH;
 /** One word expands to at most this many (loop lists, brace lists). */
 const MAX_EXPANSIONS = 16;
 
@@ -709,7 +716,7 @@ function walk(
   const sessionConfig: string[] = [];
   const nested = (script: string | null | undefined, inner: ShellDialect) => {
     if (!script) return;
-    if (depth >= MAX_DEPTH) throw new ShellAnalysisError("commands nest too deep");
+    if (depth >= MAX_DEPTH) throw new ScriptDepthError();
     const env = { ...exported, ...prefix };
     const inside = seen
       ? walk(script, inner, depth + 1, seen, env)
@@ -734,8 +741,10 @@ function walk(
     seen?.push(words);
     // `flock <file> -c '…'`: the wrapper's script.
     if (name === "-c" || name === "--command") return nested(words[1], "posix");
+    // A wrapper run (`xargs`, `find -exec`, `workit check --`) is one more hop.
     const runs = (lines: string[][]) => {
-      if (hops < MAX_DEPTH) for (const next of lines) visit(next, undefined, hops + 1);
+      if (lines.length && hops >= MAX_DEPTH) throw new ScriptDepthError();
+      for (const next of lines) visit(next, undefined, hops + 1);
     };
     // The gates judge what `workit check … -- <cmd>` runs as if it ran raw.
     // (The heavy-command reader, `seen`, stops at workit: a wrapped command
