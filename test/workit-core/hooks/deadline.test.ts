@@ -22,12 +22,20 @@ import { fixture, tempRoot } from "./hook-fixtures";
 
 // This file tests the hosts' own deadlines: drop the run-wide long one the
 // test preload sets (test/shared/state-isolation.ts) while it runs.
+// A confined verifier's payload below: its own WORKIT_STATE_DIR keeps any
+// state the hook writes out of the run-wide one (state-isolation.test.ts).
 const runWide = process.env.WORKIT_HOOK_DEADLINE_MS;
+const runWideState = process.env.WORKIT_STATE_DIR;
+const fileState = mkdtempSync(path.join(tmpdir(), "workit-deadline-file-state-"));
 beforeAll(() => {
   delete process.env.WORKIT_HOOK_DEADLINE_MS;
+  process.env.WORKIT_STATE_DIR = fileState;
 });
 afterAll(() => {
   if (runWide !== undefined) process.env.WORKIT_HOOK_DEADLINE_MS = runWide;
+  if (runWideState === undefined) delete process.env.WORKIT_STATE_DIR;
+  else process.env.WORKIT_STATE_DIR = runWideState;
+  rmSync(fileState, { recursive: true, force: true });
 });
 
 const roots: string[] = [];
@@ -418,7 +426,7 @@ test("Given a Claude Code raw push whose in-time judgement overruns only the sof
 test.each([
   ["Claude Code UserPromptSubmit", "user-prompt-submit"],
   ["Claude Code PostToolUse", "post-tool-use-bash"],
-  ["Claude Code SubagentStart", "subagent-start"],
+  ["Claude Code PreCompact", "pre-compact"],
 ] as const)(
   "Given a %s past the hard limit, When it runs, Then it skips (context events are never denied)",
   async (_name, name) => {
