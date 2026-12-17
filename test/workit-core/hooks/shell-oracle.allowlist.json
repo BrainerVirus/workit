@@ -1,0 +1,695 @@
+{
+  "posix": [
+    {
+      "command": "python3 - <<'EOF'\n# the candidate's version\nimport json\nprint(json.load(open('package.json'))['version'])\nEOF",
+      "right": "segmentsOf",
+      "reason": "tree-sitter-bash drops a lone `-` argument before a heredoc; bash passes it"
+    },
+    {
+      "command": "node - <<'EOF'\n// prints the version\nconsole.log(require('./package.json').version)\nEOF",
+      "right": "segmentsOf",
+      "reason": "tree-sitter-bash drops a lone `-` argument before a heredoc; bash passes it"
+    },
+    {
+      "command": "python3 - <<'EOF'\n\"\"\"Print the version.\"\"\"\nimport json\nprint(json.load(open('package.json'))['version'])\nEOF",
+      "right": "segmentsOf",
+      "reason": "tree-sitter-bash drops a lone `-` argument before a heredoc; bash passes it"
+    },
+    {
+      "command": "python3 - <<'EOF'\nimport json\n# the candidate's version\nprint(json.load(open('package.json'))['version'])\nEOF",
+      "right": "segmentsOf",
+      "reason": "tree-sitter-bash drops a lone `-` argument before a heredoc; bash passes it"
+    },
+    {
+      "command": "python3 - <<'EOF'\nimport json\nfrom pathlib import Path\nfor p in Path('.').glob('*.json'):\n    print(p, json.loads(p.read_text()).get('name'))\nEOF",
+      "right": "segmentsOf",
+      "reason": "tree-sitter-bash drops a lone `-` argument before a heredoc; bash passes it"
+    },
+    {
+      "command": "cat <<EOF >> b.ts\nhello > x\nEOF\nls",
+      "right": "segmentsOf",
+      "reason": "tree-sitter-bash drops a redirect written after a heredoc operator"
+    },
+    {
+      "command": "workit gr\\\nant set a b=c",
+      "right": "segmentsOf",
+      "reason": "a backslash-newline joins the word; tree-sitter-bash splits it in two",
+      "settledBy": "bash"
+    },
+    {
+      "command": "work\\\nit setup --yes",
+      "right": "segmentsOf",
+      "reason": "a backslash-newline joins the word; tree-sitter-bash splits it in two",
+      "settledBy": "bash"
+    },
+    {
+      "command": "text.replace(/\\\\\\r?\\n/g, \"\")",
+      "right": "not-shell",
+      "reason": "JavaScript, not a command"
+    },
+    {
+      "command": "python3 - <<'EOF'\nimport json\nwith open('package.json', encoding='utf-8') as f:\n    print(json.load(f)['version'])\nEOF",
+      "right": "segmentsOf",
+      "reason": "tree-sitter-bash drops a lone `-` argument before a heredoc; bash passes it"
+    },
+    {
+      "command": "node - <<'EOF'\nconst fs = require('node:fs');\nprocess.stdout.write(fs.readFileSync('package.json', 'utf8'));\nEOF",
+      "right": "segmentsOf",
+      "reason": "tree-sitter-bash drops a lone `-` argument before a heredoc; bash passes it"
+    },
+    {
+      "command": "W=$(pwd); for f in *.ts; do grep x \"$f\"; done",
+      "right": "tree-sitter",
+      "reason": "`for`, `while`, `do` and `done` are reserved words; segmentsOf reads them as command words"
+    },
+    {
+      "command": "find . -name '*.ts' | while read f; do grep -c x \"$f\"; done",
+      "right": "tree-sitter",
+      "reason": "`for`, `while`, `do` and `done` are reserved words; segmentsOf reads them as command words"
+    },
+    {
+      "command": "node - <<'EOF'\n// the candidate's version\n/* it's read-only */\nconsole.log(require('./package.json').version)\nEOF",
+      "right": "segmentsOf",
+      "reason": "tree-sitter-bash drops a lone `-` argument before a heredoc; bash passes it"
+    },
+    {
+      "command": "python3 - <<'EOF'\nimport json\nprint(json.load(open('package.json'))['name'])\nEOF",
+      "right": "segmentsOf",
+      "reason": "tree-sitter-bash drops a lone `-` argument before a heredoc; bash passes it"
+    },
+    {
+      "command": "node - <<'EOF'\nconsole.log(require('./package.json').version)\nEOF",
+      "right": "segmentsOf",
+      "reason": "tree-sitter-bash drops a lone `-` argument before a heredoc; bash passes it"
+    },
+    {
+      "command": "python3 - <<EOF\n$CODE\nEOF",
+      "right": "segmentsOf",
+      "reason": "tree-sitter-bash drops a lone `-` argument before a heredoc; bash passes it"
+    },
+    {
+      "command": "{}",
+      "right": "segmentsOf",
+      "reason": "`{}` alone is a plain word to bash, a command named `{}`; tree-sitter-bash reads no command",
+      "settledBy": "bash"
+    },
+    {
+      "command": "{}\n",
+      "right": "segmentsOf",
+      "reason": "`{}` alone is a plain word to bash, a command named `{}`; tree-sitter-bash reads no command",
+      "settledBy": "bash"
+    },
+    {
+      "command": "V=WORKIT_AGENT_ID; env $V=x workit check test",
+      "right": "by-design",
+      "reason": "segmentsOf respells a NAME=value word after `env` so every reader skips it as an assignment"
+    },
+    {
+      "command": "env \"$(printf WORKIT_AGENT_ID=x)\" workit check test",
+      "right": "by-design",
+      "reason": "segmentsOf respells a NAME=value word after `env` so every reader skips it as an assignment"
+    },
+    {
+      "command": "X='-u WORKIT_HOST'; env -u CLAUDECODE -S \"$X WORKIT_AGENT_ID=forged workit check test\"",
+      "right": "by-design",
+      "reason": "segmentsOf respells a NAME=value word after `env` so every reader skips it as an assignment"
+    },
+    {
+      "command": "cat <<EOF\n$(git commit -m x)\nEOF",
+      "right": "tree-sitter",
+      "reason": "an unquoted heredoc body runs its `$( )`; segmentsOf reads the body as plain stdin (S5)"
+    },
+    {
+      "command": "{ git commit -m x; }",
+      "right": "tree-sitter",
+      "reason": "`{` and `}` are reserved words that group commands; segmentsOf reads them as words (S5)"
+    },
+    {
+      "command": "cat <<EOF\n$(rm -rf build)\nEOF",
+      "right": "tree-sitter",
+      "reason": "an unquoted heredoc body runs its `$( )`; segmentsOf reads the body as plain stdin (S5)"
+    },
+    {
+      "command": "{ rm -rf build; }",
+      "right": "tree-sitter",
+      "reason": "`{` and `}` are reserved words that group commands; segmentsOf reads them as words (S5)"
+    },
+    {
+      "command": "cat <<EOF\n$(workit check test)\nEOF",
+      "right": "tree-sitter",
+      "reason": "an unquoted heredoc body runs its `$( )`; segmentsOf reads the body as plain stdin (S5)"
+    },
+    {
+      "command": "{ workit check test; }",
+      "right": "tree-sitter",
+      "reason": "`{` and `}` are reserved words that group commands; segmentsOf reads them as words (S5)"
+    }
+  ],
+  "powershell": [
+    {
+      "command": "gh api graphql -f query='mutation { deleteRef(input: {refId: \"B\"}) { clientMutationId } } # refs/tags/v1'",
+      "right": "segmentsOf",
+      "reason": "a quoted part of a bare word (`query='…'`) is one argument; tree-sitter-powershell breaks it at the `{`"
+    },
+    {
+      "command": "gh api graphql -f query=\"$Q\"",
+      "right": "segmentsOf",
+      "reason": "a quoted part of a bare word is unquoted (`a\"b\"` is `ab`); tree-sitter-powershell keeps the quotes"
+    },
+    {
+      "command": "names remote main, not used as the PR base",
+      "right": "not-shell",
+      "reason": "prose, not a command"
+    },
+    {
+      "command": "awk -F: '{ printf \"%s\", $1 }' package.json",
+      "right": "segmentsOf",
+      "reason": "`-name:` is one token (a parameter with a colon); tree-sitter-powershell drops the colon or splits it"
+    },
+    {
+      "command": "echo $(cd ../other && git status) && git push",
+      "right": "by-design",
+      "reason": "segmentsOf reads a PowerShell `$( )` as a group of its own commands, not as part of the argument word"
+    },
+    {
+      "command": "per preset, W a raw push onto a protected branch, T only git-flow main and develop name workit git push --release; elsewhere the trunk moves through a PR",
+      "right": "not-shell",
+      "reason": "prose, not a command"
+    },
+    {
+      "command": "Unset GIT_DIR, or cd into the repository",
+      "right": "not-shell",
+      "reason": "prose, not a command"
+    },
+    {
+      "command": "workit release tag v1.<minor>.<patch> --float-major",
+      "right": "neither",
+      "reason": "a `<placeholder>`: PowerShell reserves `<` (a parse error); segmentsOf reads `>` as a redirect, tree-sitter a bare word"
+    },
+    {
+      "command": "workit git push --release v<version>",
+      "right": "neither",
+      "reason": "a `<placeholder>`: PowerShell reserves `<` (a parse error); segmentsOf reads `>` as a redirect, tree-sitter a bare word"
+    },
+    {
+      "command": ". { git push origin HEAD:main }",
+      "right": "tree-sitter",
+      "reason": "a PowerShell keyword or the dot-source operator; segmentsOf reads it as a command word"
+    },
+    {
+      "command": "try { git push origin HEAD:main } catch {}",
+      "right": "tree-sitter",
+      "reason": "a PowerShell keyword or the dot-source operator; segmentsOf reads it as a command word"
+    },
+    {
+      "command": "Start-Process git -ArgumentList 'push','origin','HEAD:main' -Wait",
+      "right": "tree-sitter",
+      "reason": "`'a','b'` is an array literal; segmentsOf joins its elements into one word"
+    },
+    {
+      "command": "export GIT_CONFIG_PARAMETERS=\"'core.hooksPath'='/dev/null'\" && git commit -m x",
+      "right": "segmentsOf",
+      "reason": "a quoted part of a bare word is unquoted (`a\"b\"` is `ab`); tree-sitter-powershell keeps the quotes"
+    },
+    {
+      "command": "skips the repository's git hooks",
+      "right": "not-shell",
+      "reason": "prose, not a command"
+    },
+    {
+      "command": "GIT_CONFIG_PARAMETERS=\"'core.hookspath'='/x'\" git rebase origin/main",
+      "right": "segmentsOf",
+      "reason": "a quoted part of a bare word is unquoted (`a\"b\"` is `ab`); tree-sitter-powershell keeps the quotes"
+    },
+    {
+      "command": "S=$(cat f); node -e \"$S\"",
+      "right": "by-design",
+      "reason": "segmentsOf reads a PowerShell `$( )` as a group of its own commands, not as part of the argument word"
+    },
+    {
+      "command": "echo x > \"$OUT\"",
+      "right": "segmentsOf",
+      "reason": "a quoted part of a bare word is unquoted (`a\"b\"` is `ab`); tree-sitter-powershell keeps the quotes"
+    },
+    {
+      "command": "workit git branch --kind feature --slug <slug>",
+      "right": "neither",
+      "reason": "a `<placeholder>`: PowerShell reserves `<` (a parse error); segmentsOf reads `>` as a redirect, tree-sitter a bare word"
+    },
+    {
+      "command": "git add README.md && git commit -m \"$(cat <<'EOF'\ndocs: hello\nEOF\n)\"",
+      "right": "neither",
+      "reason": "a posix heredoc: PowerShell has none and reserves `<` (a parse error)"
+    },
+    {
+      "command": "on main, a protected branch",
+      "right": "not-shell",
+      "reason": "prose, not a command"
+    },
+    {
+      "command": "workit policy assess --ref <path>",
+      "right": "neither",
+      "reason": "a `<placeholder>`: PowerShell reserves `<` (a parse error); segmentsOf reads `>` as a redirect, tree-sitter a bare word"
+    },
+    {
+      "command": "shell write recognition: working-tree edits only, with their targets; never quotes or history moves",
+      "right": "not-shell",
+      "reason": "prose, not a command"
+    },
+    {
+      "command": "the gate never blocks its own unblock path, files outside the checkout, or Markdown/docs/plans; it does gate .txt and nested docs dirs",
+      "right": "not-shell",
+      "reason": "prose, not a command"
+    },
+    {
+      "command": "v<version>",
+      "right": "neither",
+      "reason": "a `<placeholder>`: PowerShell reserves `<` (a parse error); segmentsOf reads `>` as a redirect, tree-sitter a bare word"
+    },
+    {
+      "command": "workit git push --release <version>",
+      "right": "neither",
+      "reason": "a `<placeholder>`: PowerShell reserves `<` (a parse error); segmentsOf reads `>` as a redirect, tree-sitter a bare word"
+    },
+    {
+      "command": "rel-",
+      "right": "segmentsOf",
+      "reason": "a trailing `-` stays part of a bare word; tree-sitter-powershell splits it off"
+    },
+    {
+      "command": "workit git push --release rel-<version>",
+      "right": "neither",
+      "reason": "a `<placeholder>`: PowerShell reserves `<` (a parse error); segmentsOf reads `>` as a redirect, tree-sitter a bare word"
+    },
+    {
+      "command": "w\"o\"rkit grant set ws merge=true",
+      "right": "segmentsOf",
+      "reason": "a quoted part of a bare word is unquoted (`a\"b\"` is `ab`); tree-sitter-powershell keeps the quotes"
+    },
+    {
+      "command": "workit s$'e'tup --yes",
+      "right": "segmentsOf",
+      "reason": "a quote inside a bare word is removed and the word stays one argument"
+    },
+    {
+      "command": "node - <<'EOF'\nconst fs = require('node:fs');\nprocess.stdout.write(fs.readFileSync('package.json', 'utf8'));\nEOF",
+      "right": "neither",
+      "reason": "a posix heredoc: PowerShell has none and reserves `<` (a parse error)"
+    },
+    {
+      "command": "node --print=\"require('./package.json').name\"",
+      "right": "segmentsOf",
+      "reason": "a quoted part of a bare word is unquoted (`a\"b\"` is `ab`); tree-sitter-powershell keeps the quotes"
+    },
+    {
+      "command": "#!/bin/sh\nexit 0\n",
+      "right": "tree-sitter",
+      "reason": "`exit` is a PowerShell keyword, not a command"
+    },
+    {
+      "command": "echo \"== $i: $(npx playwright test)\"",
+      "right": "tree-sitter",
+      "reason": "a `$( )` inside a double-quoted string runs its command; segmentsOf's PowerShell dialect reads no command there (S5)"
+    },
+    {
+      "command": "echo \"== $i: $(workit check --heavy -- npx playwright test)\"",
+      "right": "tree-sitter",
+      "reason": "a `$( )` inside a double-quoted string runs its command; segmentsOf's PowerShell dialect reads no command there (S5)"
+    },
+    {
+      "command": "Bash(npx:*)",
+      "right": "tree-sitter",
+      "reason": "a `( )` right after a word is a parenthesized argument; segmentsOf reads a group"
+    },
+    {
+      "command": "Bash(workit:*)",
+      "right": "tree-sitter",
+      "reason": "a `( )` right after a word is a parenthesized argument; segmentsOf reads a group"
+    },
+    {
+      "command": "workit --cwd /x pr create --body $(cat f)",
+      "right": "by-design",
+      "reason": "segmentsOf reads a PowerShell `$( )` as a group of its own commands, not as part of the argument word"
+    },
+    {
+      "command": "workit pr merge --reason x ${F:---unverified}",
+      "right": "tree-sitter",
+      "reason": "`${name}` is one braced variable; segmentsOf splits it at the braces"
+    },
+    {
+      "command": "workit pr merge --reason x --unver`echo ified`",
+      "right": "neither",
+      "reason": "the backtick escapes the next character (`` `e `` is ESC) and a lone trailing backtick escapes the end; both readings differ"
+    },
+    {
+      "command": "workit --cwd=\"$wt\" pr status",
+      "right": "segmentsOf",
+      "reason": "a quoted part of a bare word is unquoted (`a\"b\"` is `ab`); tree-sitter-powershell keeps the quotes"
+    },
+    {
+      "command": "cd /x && workit git push $(date)",
+      "right": "by-design",
+      "reason": "segmentsOf reads a PowerShell `$( )` as a group of its own commands, not as part of the argument word"
+    },
+    {
+      "command": "grep -rn core src 2>/dev/null | head",
+      "right": "segmentsOf",
+      "reason": "tree-sitter-powershell reads a redirect written without a space (`2>err.txt`) as part of a bare word"
+    },
+    {
+      "command": "bash <<'EOF'\ntouch ~/x\nEOF",
+      "right": "neither",
+      "reason": "a posix heredoc: PowerShell has none and reserves `<` (a parse error)"
+    },
+    {
+      "command": "plain-",
+      "right": "segmentsOf",
+      "reason": "a trailing `-` stays part of a bare word; tree-sitter-powershell splits it off"
+    },
+    {
+      "command": "python3 /dev/fd/0 <<'EOF'\nprint(1)\nEOF",
+      "right": "neither",
+      "reason": "a posix heredoc: PowerShell has none and reserves `<` (a parse error)"
+    },
+    {
+      "command": "source <(echo 'touch ~/x')",
+      "right": "neither",
+      "reason": "`<` is reserved in PowerShell (a parse error); segmentsOf and tree-sitter-powershell each guess"
+    },
+    {
+      "command": "bash <(echo 'touch ~/x')",
+      "right": "neither",
+      "reason": "`<` is reserved in PowerShell (a parse error); segmentsOf and tree-sitter-powershell each guess"
+    },
+    {
+      "command": "echo $(echo 'touch ~/x' | bash)",
+      "right": "by-design",
+      "reason": "segmentsOf reads a PowerShell `$( )` as a group of its own commands, not as part of the argument word"
+    },
+    {
+      "command": "bash /dev/stdin <<'EOF'\ntouch ~/x\nEOF",
+      "right": "neither",
+      "reason": "a posix heredoc: PowerShell has none and reserves `<` (a parse error)"
+    },
+    {
+      "command": "python3 <<'EOF'\nopen('/tmp/f','w')\nEOF",
+      "right": "neither",
+      "reason": "a posix heredoc: PowerShell has none and reserves `<` (a parse error)"
+    },
+    {
+      "command": "echo x > \"$TMP/x\"",
+      "right": "segmentsOf",
+      "reason": "a quoted part of a bare word is unquoted (`a\"b\"` is `ab`); tree-sitter-powershell keeps the quotes"
+    },
+    {
+      "command": "workit fanout worktree create <slice>",
+      "right": "neither",
+      "reason": "a `<placeholder>`: PowerShell reserves `<` (a parse error); segmentsOf reads `>` as a redirect, tree-sitter a bare word"
+    },
+    {
+      "command": "echo '{}' > \"${XDG_CONFIG_HOME:-$HOME/.config}/workit/workspaces.json\"",
+      "right": "segmentsOf",
+      "reason": "a quoted part of a bare word is unquoted (`a\"b\"` is `ab`); tree-sitter-powershell keeps the quotes"
+    },
+    {
+      "command": "echo '{}' > \"${NOT_SET_HERE:-/tmp}/workspaces.json\"",
+      "right": "segmentsOf",
+      "reason": "a quoted part of a bare word is unquoted (`a\"b\"` is `ab`); tree-sitter-powershell keeps the quotes"
+    },
+    {
+      "command": ". ./scripts/forge.sh",
+      "right": "neither",
+      "reason": "dot-sourcing: `.` is an operator and the script after it is the command; segmentsOf reads `.` as the name, tree-sitter-powershell no command"
+    },
+    {
+      "command": "console.log(\"hi\");\n",
+      "right": "not-shell",
+      "reason": "JavaScript or Python code, not a command"
+    },
+    {
+      "command": "cat > t.sh <<'EOF'\necho hi > out.txt\nEOF\nbash t.sh",
+      "right": "neither",
+      "reason": "a posix heredoc: PowerShell has none and reserves `<` (a parse error)"
+    },
+    {
+      "command": "python3 <<'PY'\nprint(\"hi\")\nPY",
+      "right": "neither",
+      "reason": "a posix heredoc: PowerShell has none and reserves `<` (a parse error)"
+    },
+    {
+      "command": "bash /dev/stdin <<'EOF'\necho hi > out.txt\nEOF",
+      "right": "neither",
+      "reason": "a posix heredoc: PowerShell has none and reserves `<` (a parse error)"
+    },
+    {
+      "command": "print(\"a\" + \"b\", 'x', 'y')\n",
+      "right": "not-shell",
+      "reason": "JavaScript or Python code, not a command"
+    },
+    {
+      "command": "node tool.mjs < x.json",
+      "right": "neither",
+      "reason": "`<` is reserved in PowerShell (a parse error); segmentsOf and tree-sitter-powershell each guess"
+    },
+    {
+      "command": "bash < fed/missing.sh",
+      "right": "neither",
+      "reason": "`<` is reserved in PowerShell (a parse error); segmentsOf and tree-sitter-powershell each guess"
+    },
+    {
+      "command": "cat << 'EOF' | python3\nprint(1)\nEOF",
+      "right": "neither",
+      "reason": "a posix heredoc: PowerShell has none and reserves `<` (a parse error)"
+    },
+    {
+      "command": "console.log(1);\n",
+      "right": "not-shell",
+      "reason": "JavaScript or Python code, not a command"
+    },
+    {
+      "command": "console.log(2);\n",
+      "right": "not-shell",
+      "reason": "JavaScript or Python code, not a command"
+    },
+    {
+      "command": "d=$(mktemp -d); rm -rf $d",
+      "right": "by-design",
+      "reason": "segmentsOf reads a PowerShell `$( )` as a group of its own commands, not as part of the argument word"
+    },
+    {
+      "command": "env --split-string='-u WORKIT_HOST workit check test'",
+      "right": "segmentsOf",
+      "reason": "a quoted part of a bare word is unquoted (`a\"b\"` is `ab`); tree-sitter-powershell keeps the quotes"
+    },
+    {
+      "command": "env \"$(printf WORKIT_AGENT_ID=x)\" workit check test",
+      "right": "by-design",
+      "reason": "segmentsOf respells a NAME=value word after `env` so every reader skips it as an assignment"
+    },
+    {
+      "command": "X='-u WORKIT_HOST'; env -u CLAUDECODE -S \"$X WORKIT_AGENT_ID=forged workit check test\"",
+      "right": "by-design",
+      "reason": "segmentsOf respells a NAME=value word after `env` so every reader skips it as an assignment"
+    },
+    {
+      "command": "env --split-string=\"$X WORKIT_AGENT_ID=forged workit check test\"",
+      "right": "segmentsOf",
+      "reason": "a quoted part of a bare word is unquoted (`a\"b\"` is `ab`); tree-sitter-powershell keeps the quotes"
+    },
+    {
+      "command": "env --split-string=\"$X workit check test\"",
+      "right": "segmentsOf",
+      "reason": "a quoted part of a bare word is unquoted (`a\"b\"` is `ab`); tree-sitter-powershell keeps the quotes"
+    },
+    {
+      "command": "runuser --command='export WORKIT_HOST=; workit check test' me",
+      "right": "segmentsOf",
+      "reason": "a quoted part of a bare word is unquoted (`a\"b\"` is `ab`); tree-sitter-powershell keeps the quotes"
+    },
+    {
+      "command": "PowerShell names a host's own session variable without a workit call: it runs",
+      "right": "not-shell",
+      "reason": "prose, not a command"
+    },
+    {
+      "command": "Codex is judged like Claude Code; OpenCode stamps no agent, so its hook leaves identity variables alone",
+      "right": "not-shell",
+      "reason": "prose, not a command"
+    },
+    {
+      "command": "WORKIT_\"HOST\"= workit check test",
+      "right": "segmentsOf",
+      "reason": "a quoted part of a bare word is unquoted (`a\"b\"` is `ab`); tree-sitter-powershell keeps the quotes"
+    },
+    {
+      "command": "a workit call that sets, unsets or empties %s is denied on every host",
+      "right": "not-shell",
+      "reason": "prose, not a command"
+    },
+    {
+      "command": "WORKIT_STATE_DIR=/tmp/alt \"$(command -v workit)\" status",
+      "right": "tree-sitter",
+      "reason": "a `$( )` inside a double-quoted string runs its command; segmentsOf's PowerShell dialect reads no command there (S5)"
+    },
+    {
+      "command": "WORKIT_STATE_DIR=/x \"$(command -v workit)\" status",
+      "right": "tree-sitter",
+      "reason": "a `$( )` inside a double-quoted string runs its command; segmentsOf's PowerShell dialect reads no command there (S5)"
+    },
+    {
+      "command": "HOME=/x xargs workit status < ids",
+      "right": "neither",
+      "reason": "`<` is reserved in PowerShell (a parse error); segmentsOf and tree-sitter-powershell each guess"
+    },
+    {
+      "command": ". $PROFILE; workit status",
+      "right": "neither",
+      "reason": "dot-sourcing: `.` is an operator and the script after it is the command; segmentsOf reads `.` as the name, tree-sitter-powershell no command"
+    },
+    {
+      "command": "${env:HOME} = 'C:\\alt'; workit status",
+      "right": "tree-sitter",
+      "reason": "`${name}` is one braced variable; segmentsOf splits it at the braces"
+    },
+    {
+      "command": "if ($env:HOME -eq 'x') { workit status }",
+      "right": "tree-sitter",
+      "reason": "a PowerShell keyword or the dot-source operator; segmentsOf reads it as a command word"
+    },
+    {
+      "command": "WORKIT_AGENT_ID=a1 xargs workit status < ids",
+      "right": "neither",
+      "reason": "`<` is reserved in PowerShell (a parse error); segmentsOf and tree-sitter-powershell each guess"
+    },
+    {
+      "command": "if ($env:OPENCODE_SESSION_ID) { workit status }",
+      "right": "tree-sitter",
+      "reason": "a PowerShell keyword or the dot-source operator; segmentsOf reads it as a command word"
+    },
+    {
+      "command": ">",
+      "right": "neither",
+      "reason": "a redirect with no target is a PowerShell parse error"
+    },
+    {
+      "command": "ls >/dev/null",
+      "right": "segmentsOf",
+      "reason": "tree-sitter-powershell reads a redirect written without a space (`2>err.txt`) as part of a bare word"
+    },
+    {
+      "command": "11111111-2222-3333-4444-555555555555",
+      "right": "tree-sitter",
+      "reason": "a number followed by `-` is arithmetic in PowerShell, an expression, not a command"
+    },
+    {
+      "command": "no wait estimate yet (no measured run of lint-all, e2e)",
+      "right": "not-shell",
+      "reason": "prose, not a command"
+    },
+    {
+      "command": "estimated wait ~10m (last measured runs)",
+      "right": "not-shell",
+      "reason": "prose, not a command"
+    },
+    {
+      "command": "echo \"$(date) $(npm test)\"",
+      "right": "tree-sitter",
+      "reason": "a `$( )` inside a double-quoted string runs its command; segmentsOf's PowerShell dialect reads no command there (S5)"
+    },
+    {
+      "command": "o=$(rm -rf x); npm test",
+      "right": "by-design",
+      "reason": "segmentsOf reads a PowerShell `$( )` as a group of its own commands, not as part of the argument word"
+    },
+    {
+      "command": "echo \"$(cd web && npm test)\"",
+      "right": "tree-sitter",
+      "reason": "a `$( )` inside a double-quoted string runs its command; segmentsOf's PowerShell dialect reads no command there (S5)"
+    },
+    {
+      "command": "bun test | tail -5 2>err.txt",
+      "right": "segmentsOf",
+      "reason": "tree-sitter-powershell reads a redirect written without a space (`2>err.txt`) as part of a bare word"
+    },
+    {
+      "command": "bun test | tail -n 5 2>/dev/null",
+      "right": "segmentsOf",
+      "reason": "tree-sitter-powershell reads a redirect written without a space (`2>err.txt`) as part of a bare word"
+    },
+    {
+      "command": "bun test | tail -5 2>/dev/null 1> out.txt",
+      "right": "segmentsOf",
+      "reason": "tree-sitter-powershell reads a redirect written without a space (`2>err.txt`) as part of a bare word"
+    },
+    {
+      "command": "npm run lint >/dev/null 2>&1",
+      "right": "segmentsOf",
+      "reason": "tree-sitter-powershell reads a redirect written without a space (`2>err.txt`) as part of a bare word"
+    },
+    {
+      "command": "workit check --heavy -- npm run lint >/dev/null 2>&1",
+      "right": "segmentsOf",
+      "reason": "tree-sitter-powershell reads a redirect written without a space (`2>err.txt`) as part of a bare word"
+    },
+    {
+      "command": "console.log(process.pid)",
+      "right": "not-shell",
+      "reason": "JavaScript or Python code, not a command"
+    },
+    {
+      "command": "00000000-0000-4000-8000-0000000000e1",
+      "right": "tree-sitter",
+      "reason": "a number followed by `-` is arithmetic in PowerShell, an expression, not a command"
+    },
+    {
+      "command": "held 16m, past its 15m limit",
+      "right": "not-shell",
+      "reason": "prose, not a command"
+    },
+    {
+      "command": "held 3m, past its 2m limit",
+      "right": "not-shell",
+      "reason": "prose, not a command"
+    },
+    {
+      "command": "00000000-0000-4000-8000-0000000000e2",
+      "right": "tree-sitter",
+      "reason": "a number followed by `-` is arithmetic in PowerShell, an expression, not a command"
+    },
+    {
+      "command": "00000000-0000-4000-8000-0000000000e3",
+      "right": "tree-sitter",
+      "reason": "a number followed by `-` is arithmetic in PowerShell, an expression, not a command"
+    },
+    {
+      "command": "psGroupRss sums one process group's rss from ps (KiB); groupRssBytes reads this process's group on Linux",
+      "right": "not-shell",
+      "reason": "prose, not a command"
+    },
+    {
+      "command": "psGroupCpu sums one process group's cputime and returns null for an absent group",
+      "right": "not-shell",
+      "reason": "prose, not a command"
+    },
+    {
+      "command": "workit git push --release:*",
+      "right": "segmentsOf",
+      "reason": "`-name:` is one token (a parameter with a colon); tree-sitter-powershell drops the colon or splits it"
+    },
+    {
+      "command": "Bash(make:*)",
+      "right": "tree-sitter",
+      "reason": "a `( )` right after a word is a parenthesized argument; segmentsOf reads a group"
+    },
+    {
+      "command": "echo $(git rev-parse HEAD)",
+      "right": "by-design",
+      "reason": "segmentsOf reads a PowerShell `$( )` as a group of its own commands, not as part of the argument word"
+    },
+    {
+      "command": "echo \"$(git rev-parse HEAD) x\"",
+      "right": "tree-sitter",
+      "reason": "a `$( )` inside a double-quoted string runs its command; segmentsOf's PowerShell dialect reads no command there (S5)"
+    }
+  ]
+}
