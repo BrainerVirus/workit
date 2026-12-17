@@ -11,6 +11,10 @@ export const familyVerb = (name: string): Verb => ({
       const implicit = await import("./task");
       if (implicit.isImplicitTaskForm(argv)) return implicit.run(argv, io);
     }
-    return runTaskCommand([name, ...argv]);
+    return runTaskCommand([name, ...argv], {
+      cwd: io.cwd,
+      out: { write: io.stdout },
+      err: { write: io.stderr },
+    });
   },
 });

@@ -181,5 +181,9 @@ export async function run(argv: string[], io: Io): Promise<number> {
   if (!argv.some((arg) => arg === "--task" || arg.startsWith("--task=")))
     return resumeBrief(argv, io);
   const { runTaskCommand } = await import("../task");
-  return runTaskCommand(["handoff", ...argv]);
+  return runTaskCommand(["handoff", ...argv], {
+    cwd: io.cwd,
+    out: { write: io.stdout },
+    err: { write: io.stderr },
+  });
 }
