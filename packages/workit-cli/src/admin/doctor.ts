@@ -2660,8 +2660,8 @@ const HOOK_SKIPS_FILE = "hook-skips.jsonl";
 export const countHookSkips = (
   stateDir: string,
   since: number,
-): { skip: number; judged: number; late: number } => {
-  const counts = { skip: 0, judged: 0, late: 0 };
+): { skip: number; deny: number; judged: number; late: number } => {
+  const counts = { skip: 0, deny: 0, judged: 0, late: 0 };
   let text = "";
   try {
     text = readFileSync(path.join(stateDir, HOOK_SKIPS_FILE), "utf8");
@@ -2673,6 +2673,7 @@ export const countHookSkips = (
       const row = JSON.parse(line) as { at?: unknown; outcome?: unknown; stage?: unknown };
       if (!(Date.parse(String(row.at)) >= since)) continue;
       if (row.outcome === "skip") counts.skip += 1;
+      else if (row.outcome === "deny") counts.deny += 1;
       else if (row.outcome === "late" && row.stage === "dispatch") counts.judged += 1;
       else if (row.outcome === "late") counts.late += 1;
     } catch {
@@ -2684,17 +2685,21 @@ export const countHookSkips = (
 
 const checkHookDeadline = (res: Resolved): DoctorCheck => {
   const file = path.join(res.hookStateDir, HOOK_SKIPS_FILE);
-  const { skip, judged, late } = countHookSkips(res.hookStateDir, Date.now() - DAY_MS);
+  const { skip, deny, judged, late } = countHookSkips(res.hookStateDir, Date.now() - DAY_MS);
   const lateText = [
     judged > 0 ? `; ${judged} tool call${judged === 1 ? "" : "s"} judged after a late start` : "",
     late > 0 ? `; ${late} answered past it in full` : "",
   ].join("");
-  if (skip > 0)
+  const counted =
+    deny > 0
+      ? `${deny} denied unjudged, ${skip} skipped`
+      : `${skip} hook${skip === 1 ? "" : "s"} skipped`;
+  if (skip + deny > 0)
     return {
       id: "hook_deadline",
       status: "warn",
-      detail: `${skip} hook${skip === 1 ? "" : "s"} skipped past the hook deadline in the last day (host under load: Workit context, gates and nudges were not applied)${lateText} (${file})`,
-      fix: "Lower the machine load: run heavy commands through `workit check` (the lease serializes them) and fewer parallel agents; WORKIT_HOOK_DEADLINE_MS raises the deadline",
+      detail: `${counted} past the hook deadline in the last day (host under load: Workit context, gates and nudges were not applied)${lateText} (${file})`,
+      fix: "Lower the machine load: run heavy commands through `workit check` (the lease serializes them) and fewer parallel agents. A call denied unjudged (a raw merge, push, forge API write or ytrack call, a write naming a Workit registry, a confined subagent's write) is retried once, else run the workit verb (`workit pr merge`). WORKIT_HOOK_DEADLINE_MS sets the deadline and the hard limit together",
     };
   if (judged + late > 0)
     return {

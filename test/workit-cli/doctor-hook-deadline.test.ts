@@ -55,6 +55,29 @@ test("Given hook skips in the last day, When doctor runs, Then hook_deadline war
   expect(check.fix).toContain("workit check");
 });
 
+test("Given tool calls denied unjudged past the hard limit, When doctor runs, Then hook_deadline warns naming denied and skipped apart and the retry in its fix", () => {
+  const state = path.join(scratch, "denied");
+  recordHookSkip({ ...row(HOUR, "deny"), event: "shell.pre" }, state);
+  recordHookSkip({ ...row(2 * HOUR, "deny"), event: "write.pre" }, state);
+  recordHookSkip(row(3 * HOUR, "skip"), state);
+  recordHookSkip({ ...row(4 * HOUR, "late", "dispatch"), event: "shell.pre" }, state);
+  recordHookSkip({ ...row(30 * HOUR, "deny"), event: "shell.pre" }, state);
+  expect(countHookSkips(state, Date.now() - 24 * HOUR)).toEqual({
+    skip: 1,
+    deny: 2,
+    judged: 1,
+    late: 0,
+  });
+  const check = deadlineRow(state);
+  expect(check.status).toBe("warn");
+  expect(check.detail).toStartWith(
+    "2 denied unjudged, 1 skipped past the hook deadline in the last day",
+  );
+  expect(check.detail).toContain("1 tool call judged after a late start");
+  expect(check.fix).toContain("workit pr merge");
+  expect(check.fix).toContain("WORKIT_HOOK_DEADLINE_MS");
+});
+
 test("Given only late answers in the last day, When doctor runs, Then hook_deadline is information", () => {
   const state = path.join(scratch, "late");
   recordHookSkip(row(HOUR, "late"), state);
@@ -67,7 +90,12 @@ test("Given tool calls judged after a late start, When doctor runs, Then hook_de
   const state = path.join(scratch, "judged");
   recordHookSkip({ ...row(HOUR, "late", "dispatch"), event: "shell.pre" }, state);
   recordHookSkip({ ...row(2 * HOUR, "late", "dispatch"), event: "write.pre" }, state);
-  expect(countHookSkips(state, Date.now() - 24 * HOUR)).toEqual({ skip: 0, judged: 2, late: 0 });
+  expect(countHookSkips(state, Date.now() - 24 * HOUR)).toEqual({
+    skip: 0,
+    deny: 0,
+    judged: 2,
+    late: 0,
+  });
   const check = deadlineRow(state);
   expect(check.status).toBe("info");
   expect(check.detail).toContain(
@@ -96,6 +124,7 @@ test("Given skips written by the hook, When doctor counts them since a time, The
   appendFileSync(path.join(state, "hook-skips.jsonl"), '{"at":"2026-10-21T09:40:00Z","outc\n');
   expect(countHookSkips(state, Date.parse("2026-10-20T12:00:00Z"))).toEqual({
     skip: 1,
+    deny: 0,
     judged: 0,
     late: 1,
   });
@@ -104,6 +133,7 @@ test("Given skips written by the hook, When doctor counts them since a time, The
 test("Given no state dir, When doctor counts skips, Then the count is zero", () => {
   expect(countHookSkips(path.join(scratch, "no-such-state-dir"), 0)).toEqual({
     skip: 0,
+    deny: 0,
     judged: 0,
     late: 0,
   });
