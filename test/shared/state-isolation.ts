@@ -64,6 +64,13 @@ const dir = mkdtempSync(path.join(tmpdir(), "wk-test-state-"));
 process.env.WORKIT_STATE_DIR = dir;
 // Never let a test reach the developer's real, logged-in ytrack (youtrack-ytrack.ts findYtrack).
 process.env.WORKIT_NO_YTRACK = "1";
+// Past its deadline (8 s for a Claude Code tool call) a hook answers only
+// "context skipped" with no decision (hooks/deadline.ts, #309), so a guard test
+// on a slow runner silently saw an allow (verifier-confine, 9.2 s on Windows).
+// Guard tests test the guard, not the clock: a spawned hook gets 120 s, past
+// the callers' own spawn timeouts, so slowness fails loud. Deadline tests set
+// WORKIT_HOOK_DEADLINE_MS or pass deadlineMs themselves, which win.
+process.env.WORKIT_HOOK_DEADLINE_MS = "120000";
 // Never let the runner's own load hold a heavy check back (core/pressure.ts):
 // the pressure gate's tests inject their own reading.
 process.env.WORKIT_NO_PRESSURE_GATE = "1";

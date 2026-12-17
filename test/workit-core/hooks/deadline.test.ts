@@ -2,7 +2,7 @@
 // result naming the skip instead of a killed hook, and each skip is recorded.
 // Slow steps are faked (a handler that never settles, a clock already past the
 // deadline), never slept.
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -19,6 +19,16 @@ import {
   type HookSkip,
 } from "@/packages/workit-core/src/hooks/deadline";
 import { fixture, tempRoot } from "./hook-fixtures";
+
+// This file tests the hosts' own deadlines: drop the run-wide long one the
+// test preload sets (test/shared/state-isolation.ts) while it runs.
+const runWide = process.env.WORKIT_HOOK_DEADLINE_MS;
+beforeAll(() => {
+  delete process.env.WORKIT_HOOK_DEADLINE_MS;
+});
+afterAll(() => {
+  if (runWide !== undefined) process.env.WORKIT_HOOK_DEADLINE_MS = runWide;
+});
 
 const roots: string[] = [];
 const root = () => {
