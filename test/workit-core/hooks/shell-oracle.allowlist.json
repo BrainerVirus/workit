@@ -752,6 +752,30 @@
       "right": "tree-sitter",
       "reason": "a `$( )` inside a double-quoted string runs its command; segmentsOf's PowerShell dialect reads no command there (S5)",
       "settledBy": "pwsh"
+    },
+    {
+      "command": "1.14.4",
+      "right": "segmentsOf",
+      "reason": "A number with member access ((1.14).4) is an expression: PowerShell runs no command. tree-sitter-powershell reads a command name.",
+      "settledBy": "pwsh"
+    },
+    {
+      "command": "2.0.0",
+      "right": "segmentsOf",
+      "reason": "A number with member access ((2.0).0) is an expression: PowerShell runs no command. tree-sitter-powershell reads a command name.",
+      "settledBy": "pwsh"
+    },
+    {
+      "command": "1.0.0",
+      "right": "segmentsOf",
+      "reason": "A number with member access ((1.0).0) is an expression: PowerShell runs no command. tree-sitter-powershell reads a command name.",
+      "settledBy": "pwsh"
+    },
+    {
+      "command": "2.1.0",
+      "right": "segmentsOf",
+      "reason": "A number with member access ((2.1).0) is an expression: PowerShell runs no command. tree-sitter-powershell reads a command name.",
+      "settledBy": "pwsh"
     }
   ]
 }

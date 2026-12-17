@@ -43,9 +43,9 @@ const reading = (commands: Command[]): Reading => ({
   argv: commands.map((command) => JSON.stringify([command.name, ...command.args])).toSorted(),
 });
 
-/** A PowerShell number literal: a statement it leads is an expression (`1 | % { … }`); `1.0.0` is a command name. */
+/** A PowerShell number literal, alone or with member access: a statement it leads is an expression (`1 | % { … }`; `1.0.0` is `(1.0).0`, no command: pwsh 7.4/7.5, #1237 CI). `2x`, `30m` are command names. */
 const POWERSHELL_NUMBER =
-  /^(?:0x[0-9a-f]+|\d+(?:\.\d*)?(?:e[+-]?\d+)?)(?:[ludn]|kb|mb|gb|tb|pb)?$/i;
+  /^(?:0x[0-9a-f]+|\d+(?:\.\d*)?(?:e[+-]?\d+)?)(?:[ludn]|kb|mb|gb|tb|pb)?(?:\.\w+)*$/i;
 
 const POSIX_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?\+?=/;
 
@@ -362,12 +362,14 @@ const continuedLines = (command: string): boolean =>
 /**
  * The text bash's argv probe may run for `command`, or null. Only a single
  * simple command with nothing that expands or runs: no `$`, backtick, `~`,
- * operator, redirect, parenthesis or newline, no reserved word first. Leading
+ * operator, redirect, parenthesis, newline or \x01, no reserved word first. Leading
  * plain assignments are dropped (they set the environment, not argv).
  */
 export const bashProbeText = (literal: string): string | null => {
   const command = literal.trimEnd();
-  if (/[$`~;&|<>()\r]/.test(command) || !continuedLines(command)) return null;
+  // \x01 ends a probe's record in bashArgv's output.
+  if (/[$`~;&|<>()\r]/.test(command) || command.includes("\x01") || !continuedLines(command))
+    return null;
   let rest = command.trimStart();
   while (LEADING_ASSIGNMENT.test(rest)) rest = rest.replace(LEADING_ASSIGNMENT, "");
   const first = /^\S+/.exec(rest)?.[0];
@@ -376,40 +378,66 @@ export const bashProbeText = (literal: string): string | null => {
 };
 
 /**
+ * Probes per bash process. One spawn per command took 3.9 s for the corpus on a
+ * dev machine, and a third of it took 3.7 s on a CI runner (#1237); batched, 0.1 s.
+ */
+const BASH_BATCH = 200;
+
+/** `text` as one single-quoted bash word. */
+const singleQuoted = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
+
+/**
  * Real bash's argv for each probe-able command, or null. It never runs the
  * command: the text follows a printer function (`__p <words>`), so bash only
  * splits, unquotes and brace-expands the words and prints them NUL-separated.
  * Belt and braces: restricted mode (no output redirects, no `/` in command
  * names), globbing off, an empty PATH and environment, a temp cwd, a timeout.
+ *
+ * Batched: each probe is `eval`ed from a single-quoted word, so a probe bash
+ * cannot parse fails alone (eval returns 2, the batch goes on), and ends with
+ * a `\x01<status>` record; a probe never holds `\x01`, so records split
+ * unambiguously.
  */
 export const bashArgv = (commands: string[]): Map<string, string[][]> => {
   const cwd = mkdtempSync(path.join(tmpdir(), "workit-shell-oracle-"));
   const found = new Map<string, string[][]>();
+  const probes = commands.flatMap((command) => {
+    const text = bashProbeText(command);
+    return text === null ? [] : [{ command, text }];
+  });
   try {
-    for (const command of commands) {
-      const text = bashProbeText(command);
-      if (text === null) continue;
-      const run = spawnSync(
-        "bash",
-        [
-          "--noprofile",
-          "--norc",
-          "-r",
-          "-c",
-          `set -f\n__p() { for a in "$@"; do printf '%s\\0' "$a"; done; }\n__p ${text}`,
-        ],
-        {
-          cwd,
-          env: { PATH: "", LC_ALL: "C" },
-          encoding: "utf8",
-          stdio: ["ignore", "pipe", "pipe"],
-          timeout: 5_000,
-        },
-      );
-      if (run.status !== 0) continue;
-      // A comment alone prints nothing: no command.
-      const argv = run.stdout.split("\0").slice(0, -1);
-      found.set(command, argv.length ? [argv] : []);
+    for (let start = 0; start < probes.length; start += BASH_BATCH) {
+      const batch = probes.slice(start, start + BASH_BATCH);
+      const script = [
+        "set -f",
+        `__p() { for a in "$@"; do printf '%s\\0' "$a"; done; }`,
+        ...batch.map(({ text }) => `eval ${singleQuoted(`__p ${text}`)}; printf '\\001%s\\0' "$?"`),
+      ].join("\n");
+      const run = spawnSync("bash", ["--noprofile", "--norc", "-r", "-c", script], {
+        cwd,
+        env: { PATH: "", LC_ALL: "C" },
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        timeout: 30_000,
+      });
+      const records = run.stdout.split("\0").slice(0, -1);
+      let argv: string[] = [];
+      let at = 0;
+      for (const record of records) {
+        if (!record.startsWith("\x01")) {
+          argv.push(record);
+          continue;
+        }
+        // A comment alone prints nothing: no command. A probe bash cannot parse is left out.
+        if (record === "\x010" && at < batch.length)
+          found.set(batch[at].command, argv.length ? [argv] : []);
+        at++;
+        argv = [];
+      }
+      if (run.status !== 0 || at !== batch.length)
+        throw new Error(
+          `bash argv probe failed (exit ${run.status}${run.error ? `, ${run.error.message}` : ""}; ${at} of ${batch.length} probes ended)\nstderr: ${run.stderr}`,
+        );
     }
   } finally {
     rmSync(cwd, { recursive: true, force: true });

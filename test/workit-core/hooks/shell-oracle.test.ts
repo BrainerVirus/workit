@@ -133,14 +133,12 @@ describe.each(["posix", "powershell"] as const)("%s", (dialect) => {
     `${shell} settles each allowlisted entry it can read, and agrees where both parsers agree`,
     () => {
       const { compared, disagreements } = outcomes[dialect];
-      // A sample of the agreeing commands: every 3rd bash can probe, every 4th PowerShell
-      // reads without a variable, sub-expression, block, array or escape.
+      // Every agreeing command the shell can be asked: bash those it can probe, PowerShell those without a variable, sub-expression, block, array or escape. Never a sample: the corpus order and size change, and a sample would surface a miss by luck (#1237).
       const agreeing = compared
         .filter((row) => !disagreements.has(row.command))
         .filter((row) =>
           dialect === "posix" ? bashProbeText(row.command) !== null : !/[$@({,`]/.test(row.command),
-        )
-        .filter((_, index) => index % (dialect === "posix" ? 3 : 4) === 0);
+        );
       const asked = [
         ...entries.map((entry) => entry.command),
         ...agreeing.map((row) => row.command),

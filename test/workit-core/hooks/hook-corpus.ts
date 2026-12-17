@@ -44,8 +44,10 @@ const literals = (file: string): string[] => {
   return found;
 };
 
-/** The guards' test files and their unique literals, in file order. */
+/** The guards' test files and their unique literals, files sorted by path. */
 export const hookCorpus = (): { files: string[]; corpus: string[] } => {
-  const files = SOURCES.flatMap((pattern) => [...new Bun.Glob(pattern).scanSync({ cwd: ROOT })]);
+  const files = SOURCES.flatMap((pattern) =>
+    [...new Bun.Glob(pattern).scanSync({ cwd: ROOT })].toSorted(),
+  );
   return { files, corpus: [...new Set(files.flatMap(literals))] };
 };
