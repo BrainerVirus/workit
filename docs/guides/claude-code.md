@@ -91,9 +91,15 @@ Claude Code discards the output of a hook it times out. So each hook has its own
 deadline, counted from the start of its process: 8 seconds, or 16 for
 `SessionStart` and `Stop`. A hook past that
 deadline answers `workit context skipped: host under load` instead of its usual
-context, and that turn gets no gates or nudges. `workit doctor` counts these
-skips over the last day in its `hook_deadline` row. To change the deadline, set
-`WORKIT_HOOK_DEADLINE_MS`.
+context, and that turn gets no gates or nudges. A tool call is still judged
+until a 12 second hard limit. Past it, a call only the hook gates (a raw
+`gh pr merge`, `glab mr merge` or `git push`, a `gh api` or `glab api` write,
+`ytrack`, a write naming a Workit registry, or a confined subagent's write) is
+denied with `workit: host under load, this call was not judged. Retry once…`;
+retry it once, and if it repeats, run the workit verb (`workit pr merge`).
+Every other call goes through. `workit doctor` counts these skips and denies
+over the last day in its `hook_deadline` row. To change the deadline and the
+hard limit together, set `WORKIT_HOOK_DEADLINE_MS`.
 
 ## Sessions pane
 

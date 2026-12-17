@@ -36,11 +36,15 @@ by the forge where it can be, and by the CLI's own refusal where it cannot:
   refuse at the point of effect, the same on every host.
 - **Hooks steer, they do not fence.** A hook adds guidance or denies one of the
   few concrete mistakes listed below; it never denies a command because it
-  cannot read it.
-- **Under load.** A hook that starts late still judges a tool call until a
-  hard limit below the host's timeout (Claude Code 12 s of 15 s); past it, the
-  call passes unjudged and is recorded (`hook_deadline`). A hook the host kills
-  at its own timeout fails open; nothing in the hook can change that.
+  cannot read it, except a sole-gate call past the hard limit (next bullet).
+- **Under load.** A hook that starts late still judges a tool call while the
+  host's timeout allows. Past that, it denies unjudged only where no other
+  gate stands: a raw merge, push, forge API write or ytrack call, a write
+  naming a Workit registry, and a confined subagent's write. Every other call
+  passes and is recorded (`hook_deadline`). This is the one case where a hook
+  denies a command it has not read; it is a retry, not a verdict. A hook the
+  host kills at its own timeout still fails open, and nothing in the hook can
+  change that.
 
 After a merge on GitHub, `workit pr merge` posts a `workit/verdict` commit
 status on the merged head naming the verdict it accepted, the lane, and any override
