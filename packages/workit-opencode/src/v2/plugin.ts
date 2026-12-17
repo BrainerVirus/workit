@@ -15,7 +15,8 @@ import { capabilitiesFor, OPENCODE_DESCRIPTOR } from "@workit-dev/core/hooks";
 import { executeInitApply, initApplyRuntime } from "../shared/init-apply";
 import { sameWorkspace } from "../shared/session";
 import { WORKIT_TOOL_CATALOG, workitFamilyOf } from "../shared/tools";
-import { nativeWorkerFor, workerCoordinatorFor, type DirectChildren } from "../tools/workit";
+import { boundInput, nativeWorkerFor, toolCallerFor } from "../tools/workit";
+import type { WorkerBinding } from "@workit-dev/core/src/core/worker-binding";
 import { createContextTool } from "../tools/context";
 import { createV2Lifecycle } from "./lifecycle";
 import {
@@ -94,32 +95,6 @@ const resultContent = (value: unknown): { content: string } => ({
   content: JSON.stringify(value, null, 2),
 });
 
-/** A child session may run family tools only as a validated running worker of
- * its coordinator; anything else stays denied. */
-const workerIdFor = (
-  store: TaskStore,
-  actor: string,
-  parentID: string | undefined,
-  directChildren: DirectChildren,
-): string | null => {
-  if (parentID === undefined) return null;
-  const tasks = store.listTasks();
-  if (!tasks.ok) return null;
-  const matches = tasks.data.flatMap((task) => {
-    if (task.status !== "active") return [];
-    if (directChildren.get(actor) !== parentID) return [];
-    return task.workers.filter(
-      (worker) =>
-        worker.data.state === "running" &&
-        worker.data.session?.kind === "host" &&
-        worker.data.session.host === "opencode" &&
-        worker.data.session.handle === actor &&
-        workerCoordinatorFor(task, worker) === parentID,
-    );
-  });
-  return matches.length === 1 ? matches[0].id : null;
-};
-
 const setup = async (ctx: Context): Promise<() => void> => {
   const root = ctx.location.directory;
   const sourceMarker = markSourcesLoaded(pluginSourceFiles);
@@ -149,8 +124,13 @@ const setup = async (ctx: Context): Promise<() => void> => {
     store: TaskStore,
     workerId: string | null,
     readOnlyChild = false,
+    binding: WorkerBinding | null = null,
   ): unknown => {
-    const parsed = parseAdvertisedOperation(family, input, "opencode");
+    const parsed = parseAdvertisedOperation(
+      family,
+      binding ? boundInput(family, input, binding) : input,
+      "opencode",
+    );
     if (!parsed.ok) return parsed;
     const core = new WorkitCore(store, {
       root,
@@ -159,6 +139,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
       constraints: [],
       now: () => new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
       workerId,
+      ...(binding ? { binding } : {}),
       ...(readOnlyChild ? { readOnlyChild } : {}),
       nativeWorker: nativeWorkerFor(lifecycle.directChildren, session.id),
     });
@@ -192,13 +173,28 @@ const setup = async (ctx: Context): Promise<() => void> => {
               content: await contextTool.execute(input, { directory: root, sessionID: session.id }),
             };
           const store = new TaskStore(root);
-          const workerId = workerIdFor(
+          const caller = toolCallerFor(
             store,
             session.id,
             session.parentID,
             lifecycle.directChildren,
           );
           const family = workitFamilyOf(spec.name);
+          if (caller.kind === "refused") return respond(failure("permission_denied", caller.text));
+          if (caller.kind === "bound" && family !== null)
+            return respond(
+              runFamily(
+                family,
+                input,
+                { ...session, id: caller.actor },
+                store,
+                caller.workerId,
+                false,
+                caller.binding,
+              ),
+            );
+          const workerId =
+            caller.kind === "legacy" || caller.kind === "bound" ? caller.workerId : null;
           if (session.parentID !== undefined && workerId === null) {
             const identity = childSessionId(session.parentID, session.id);
             const lead = await sessionFacts(ctx, session.parentID);

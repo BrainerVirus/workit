@@ -342,10 +342,23 @@ open `workit fanout brief`. Its shell hook denies direct, unquoted
 literal branch-creation commands that break the workspace naming policy and
 the raw git/forge gate bypasses above.
 
-A subagent launch binds the assigned worker its prompt names: a
-`WORKER: <id>` or `WORKIT WORKER ID: <id>` line (or the fanout pointer's
-`WORKER: <slice>`). To launch several at once, give each prompt its own
-worker's line. A launch that names none, with several workers assigned, is
+A subagent launch binds the assigned worker its prompt names. Paste the
+brief `workit fanout brief` renders: its `BINDING:` line names the slice, the
+task and this repository, so briefs launched together each bind their own
+worker. A brief from another repository or task, or one whose slice no
+assigned worker names, is refused with the brief or assign call that fixes
+it; launching a brief whose worker another call is still launching is
+refused with the wait-or-cancel call. With both a `BINDING:` line and a
+`WORKER:` line naming another worker, the `BINDING:` line wins. Without a
+`BINDING:` line, a `WORKER: <id>` or `WORKIT WORKER ID: <id>` line (or the
+fanout pointer's `WORKER: <slice>`) still binds; to launch several at once,
+give each prompt its own worker's line. Either way the started worker gets a
+binding kept on its record, so its Workit tools keep working after OpenCode
+restarts the plugin, and its `workit_worker` `report` may leave out its
+worker id. A `workit-verifier` or `workit-reviewer` launched
+without an assignment can record evidence and findings and report its
+verdict with `workit_worker` `report` on the lead's task; every other task
+call from it is refused. A launch that names none, with several workers assigned, is
 refused, and the refusal lists every assigned worker id with its objective so
 the whole batch is relaunched in one step. A `sessionID` only continues a
 subagent this session launched: one that names no such child is refused with
