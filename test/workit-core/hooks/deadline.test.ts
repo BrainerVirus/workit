@@ -293,7 +293,7 @@ test("Given a late Claude Code PreToolUse whose judgement overruns the hard limi
 
 test.each([
   ["Claude Code UserPromptSubmit", "user-prompt-submit", 8_100],
-  ["Claude Code SubagentStart", "subagent-start", 8_100],
+  ["Claude Code PreCompact", "pre-compact", 8_100],
   ["Claude Code PostToolUse", "post-tool-use-bash", 8_100],
 ] as const)(
   "Given a %s past the deadline but before the hard limit, When it runs, Then it still skips (context events are not judged late)",
