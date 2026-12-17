@@ -1,5 +1,6 @@
 // Where the event store keeps a checkout's files, for tests that inspect or
 // tamper with them (see packages/workit-core/src/core/task-store.ts).
+import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { lockPathFor } from "@/packages/workit-core/src/core/store-lock";
@@ -48,7 +49,9 @@ export const rewriteTaskLog = (
       v: 1,
       seq: 1,
       at: "2026-01-01T00:00:00.000Z",
-      id: "00000000-0000-4000-8000-0000000000aa",
+      // A fresh id, as a real writer mints: store.db keeps a task while its
+      // last event id is unchanged, so a reused id would serve the old record (#1209).
+      id: randomUUID(),
       task: taskId,
       actor: null,
       type: "task.opened",

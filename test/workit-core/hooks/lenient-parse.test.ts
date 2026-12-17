@@ -3,6 +3,8 @@ import { readFileSync, rmSync } from "node:fs";
 import { Readable } from "node:stream";
 import * as z from "zod";
 import { TaskStore, WorkitCore } from "@/packages/workit-core/src/core";
+// Registers store.db's opener, so `storeDb: true` reads through it as the CLI does.
+import "@/packages/workit-core/src/store/clone-db/schema";
 import { parseStoredRecord, taskRecordSchema } from "@/packages/workit-core/src/core/task-contract";
 import {
   claudeCodeAdapter,
@@ -224,52 +226,57 @@ test("a union keeps the branch that drops the fewest keys", () => {
   }
 });
 
-test("a field the writer declares critical makes an older reader fail closed and never write", () => {
-  const root = tempRoot();
-  try {
-    const id = startTask(root, { host: "codex_cli", actor: "reader" });
-    const file = eventsFileOf(root, id);
-    const record = rawRecordOf(root, id);
-    const write = (value: unknown) => writeRecord(root, id, value);
-    // Ignorable: an undeclared field is dropped and the record reads.
-    write({ ...record, ignorable: 1, critical: ["evidence.*.data.observer"] });
-    expect(new TaskStore(root).readTask(id).ok).toBe(true);
-    // Critical: the declared path (here nested under an entry) cannot be dropped.
-    record.intent.data.mustUnderstand = { mode: "strict" };
-    const bytes = write({ ...record, critical: ["intent.data.mustUnderstand"] });
-    const store = new TaskStore(root);
-    const read = store.readTask(id);
-    expect(read).toMatchObject({ ok: false, code: "recovery_required" });
-    expect(!read.ok && read.error).toContain("intent.data.mustUnderstand");
-    expect(!read.ok && read.error).toContain("upgrade Workit");
-    expect(store.listTasks().ok).toBe(false);
-    // A mutation reads first, so it refuses and the file is untouched.
-    const workspace = store.readWorkspace();
-    if (!workspace.ok || !workspace.data) throw new Error("workspace missing");
-    const paused = new WorkitCore(store, {
-      root,
-      caller: { host: "codex_cli", actor: "reader" },
-      capabilities: [],
-      constraints: [],
-      now: "2026-01-02T00:00:00Z",
-    }).task({
-      schemaVersion: 1,
-      action: "pause",
-      taskId: id,
-      expectedRevision: record.revision,
-      expectedWorkspaceRevision: workspace.data.revision,
-      reason: "must not write",
-    });
-    expect(paused.ok).toBe(false);
-    expect(readFileSync(file, "utf8")).toBe(bytes);
-    // A parent key covering a critical path is just as critical.
-    const parent = { ...record, critical: ["intent.data.mustUnderstand.mode"] };
-    write(parent);
-    expect(new TaskStore(root).readTask(id).ok).toBe(false);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
+// Both read paths: the files, and store.db (the CLI's; once any in-process
+// main() ran, a TaskStore without the option uses it too, #1209).
+test.each([false, true])(
+  "a field the writer declares critical makes an older reader fail closed and never write (storeDb %p)",
+  (storeDb) => {
+    const root = tempRoot();
+    try {
+      const id = startTask(root, { host: "codex_cli", actor: "reader" });
+      const file = eventsFileOf(root, id);
+      const record = rawRecordOf(root, id);
+      const write = (value: unknown) => writeRecord(root, id, value);
+      // Ignorable: an undeclared field is dropped and the record reads.
+      write({ ...record, ignorable: 1, critical: ["evidence.*.data.observer"] });
+      expect(new TaskStore(root, { storeDb }).readTask(id).ok).toBe(true);
+      // Critical: the declared path (here nested under an entry) cannot be dropped.
+      record.intent.data.mustUnderstand = { mode: "strict" };
+      const bytes = write({ ...record, critical: ["intent.data.mustUnderstand"] });
+      const store = new TaskStore(root, { storeDb });
+      const read = store.readTask(id);
+      expect(read).toMatchObject({ ok: false, code: "recovery_required" });
+      expect(!read.ok && read.error).toContain("intent.data.mustUnderstand");
+      expect(!read.ok && read.error).toContain("upgrade Workit");
+      expect(store.listTasks().ok).toBe(false);
+      // A mutation reads first, so it refuses and the file is untouched.
+      const workspace = store.readWorkspace();
+      if (!workspace.ok || !workspace.data) throw new Error("workspace missing");
+      const paused = new WorkitCore(store, {
+        root,
+        caller: { host: "codex_cli", actor: "reader" },
+        capabilities: [],
+        constraints: [],
+        now: "2026-01-02T00:00:00Z",
+      }).task({
+        schemaVersion: 1,
+        action: "pause",
+        taskId: id,
+        expectedRevision: record.revision,
+        expectedWorkspaceRevision: workspace.data.revision,
+        reason: "must not write",
+      });
+      expect(paused.ok).toBe(false);
+      expect(readFileSync(file, "utf8")).toBe(bytes);
+      // A parent key covering a critical path is just as critical.
+      const parent = { ...record, critical: ["intent.data.mustUnderstand.mode"] };
+      write(parent);
+      expect(new TaskStore(root, { storeDb }).readTask(id).ok).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
 
 test("shell wrappers yield their script after the first script flag", () => {
   const script = "git checkout -b main";
@@ -314,25 +321,28 @@ test("Codex denies protected branches inside shell wrappers", async () => {
   });
 });
 
-test("a critical path declared with an array index covers every element", () => {
-  const root = tempRoot();
-  try {
-    const id = startTask(root, { host: "codex_cli", actor: "reader" });
-    const record = rawRecordOf(root, id);
-    record.intent.data.authorityRefs = [
-      { kind: "external", url: "https://example.com/a", future: true },
-    ];
-    writeRecord(root, id, record);
-    // Undeclared, the unknown key inside the array element is ignorable.
-    expect(new TaskStore(root).readTask(id).ok).toBe(true);
-    writeRecord(root, id, { ...record, critical: ["intent.data.authorityRefs.0.future"] });
-    const read = new TaskStore(root).readTask(id);
-    expect(read).toMatchObject({ ok: false, code: "recovery_required" });
-    expect(!read.ok && read.error).toContain("intent.data.authorityRefs.*.future");
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
+test.each([false, true])(
+  "a critical path declared with an array index covers every element (storeDb %p)",
+  (storeDb) => {
+    const root = tempRoot();
+    try {
+      const id = startTask(root, { host: "codex_cli", actor: "reader" });
+      const record = rawRecordOf(root, id);
+      record.intent.data.authorityRefs = [
+        { kind: "external", url: "https://example.com/a", future: true },
+      ];
+      writeRecord(root, id, record);
+      // Undeclared, the unknown key inside the array element is ignorable.
+      expect(new TaskStore(root, { storeDb }).readTask(id).ok).toBe(true);
+      writeRecord(root, id, { ...record, critical: ["intent.data.authorityRefs.0.future"] });
+      const read = new TaskStore(root, { storeDb }).readTask(id);
+      expect(read).toMatchObject({ ok: false, code: "recovery_required" });
+      expect(!read.ok && read.error).toContain("intent.data.authorityRefs.*.future");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
 
 test("a Codex session without an id gets no writer-acquire actor and no shared offer key", () => {
   const root = tempRoot();
