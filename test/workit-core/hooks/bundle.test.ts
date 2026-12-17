@@ -249,8 +249,11 @@ const HOOK_ENTRIES = [
 // ceiling is core run plus ~3%, rounded to 694,000 B.
 // #1204 S2 (2026-12-16, Bun 1.4.5, on 8e170c2): the ledger guard reads effectsOf, the one shell-effects
 // resolver (~19.6 KB minified), next to the parsers it replaces. Core run 680,006 B -> 700,137 B
-// (+20,131 B). The user raised the ceiling to 720,000 B for S2 and S3 (decision 83114f17); S4 deletes
-// the duplicate parsers and must bring core run back under 700,000 B.
+// (+20,131 B). The user raised the ceiling to 720,000 B for S2 and S3 (decision 83114f17).
+// S4 (one wrapper table, one effects module): core run 705,528 B -> 704,620 B. The guards' own walks
+// still decide allow/deny, and the 107 KB fs-safe sync lock stays (a hook read can adopt an old local
+// store under it), so the ceiling stays until S5 moves the guards onto effectsOf, deletes their walks,
+// and must bring core run under 700,000 B with this back at 700_000 (decision 1825103e).
 const BUDGET = 720_000;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }

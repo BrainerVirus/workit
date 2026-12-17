@@ -42,10 +42,7 @@ const SCRIPT_LOADED: Record<string, string> = {};
 // Seams a slice lands ahead of its first runtime consumer (design §5 waves).
 // Each line names the slices that will import it; delete the line when the
 // first of them merges, so the file is then policed like any other.
-const AWAITING_CONSUMER: Record<string, string> = {
-  // Types only (shell-effects.ts re-exports them): no bundle's metafile lists it.
-  "packages/workit-core/src/hooks/shell-effects-types.ts": "#1204 S4",
-};
+const AWAITING_CONSUMER: Record<string, string> = {};
 
 const reached = new Set<string>([...Object.keys(SCRIPT_LOADED), ...Object.keys(AWAITING_CONSUMER)]);
 const out = mkdtempSync(path.join(os.tmpdir(), "workit-reachability-"));

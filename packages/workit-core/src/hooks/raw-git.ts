@@ -47,6 +47,7 @@ import { resolveStore, resolveTaskKey, type StoreLocation } from "../store/paths
 import type { HookDecision, HookInput } from "./protocol";
 import { readSessionMarker, sessionMarkerFile, writeSessionMarker } from "./session-marker";
 import { segmentsOf, ShellAnalysisError, type Segment, type ShellDialect } from "./shell-words";
+import { takesValue, WRAPPERS as ALL_WRAPPERS, wrapperName, type Wrapper } from "./shell-wrappers";
 
 const NONE: HookDecision = { kind: "none" };
 
@@ -79,36 +80,11 @@ export const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "ash", "mksh"
 export const POWERSHELLS = new Set(["pwsh", "powershell"]);
 export const EVALS = new Set(["eval", "iex", "invoke-expression"]);
 /**
- * Wrappers that run the command after their options: the options that take
- * a value, and how many operands come before the command (`timeout 30`).
+ * Wrappers that run the command after their options (shell-wrappers.ts),
+ * less `chrt`, the package runners, `busybox` and `!` (a keyword here).
  */
-export const WRAPPERS: Record<string, { values: string; operands?: number }> = {
-  sudo: {
-    values: "-u -g -h -p -C -D -R -T -r -t -U --user --group --host --prompt --chdir",
-  },
-  doas: { values: "-u -C" },
-  command: { values: "" },
-  builtin: { values: "" },
-  env: { values: "-u -C --unset --chdir" },
-  nohup: { values: "" },
-  setsid: { values: "" },
-  time: { values: "-f -o --format --output" },
-  exec: { values: "-a" },
-  nice: { values: "-n --adjustment" },
-  ionice: { values: "-c -n -p --class --classdata" },
-  stdbuf: { values: "-i -o -e --input --output --error" },
-  chronic: { values: "" },
-  unbuffer: { values: "" },
-  wsl: { values: "-d -u --cd --distribution --user" },
-  timeout: { values: "-s -k --signal --kill-after", operands: 1 },
-  flock: { values: "-w -E --timeout --conflict-exit-code", operands: 1 },
-  coproc: { values: "" },
-  taskset: { values: "", operands: 1 },
-  watch: { values: "-n -d --interval --differences -q --equexit" },
-  "&": { values: "" },
-};
-const WRAPPER_VALUES = new Map(
-  Object.entries(WRAPPERS).map(([name, wrapper]) => [name, new Set(wrapper.values.split(" "))]),
+export const WRAPPERS: Readonly<Record<string, Wrapper>> = Object.fromEntries(
+  Object.entries(ALL_WRAPPERS).filter(([name]) => !/^(?:chrt|npx|bunx|busybox|!)$/.test(name)),
 );
 /** Shell keywords that open a compound command: the command follows them. */
 export const KEYWORDS = new Set(["if", "then", "else", "elif", "while", "until", "do", "!", "{"]);
@@ -189,21 +165,16 @@ const stripPrefixes = (input: string[]): { words: string[]; env: Record<string, 
     else if (first === "function") words = words.slice(2);
     else if (Object.hasOwn(WRAPPERS, commandName(first))) {
       const name = commandName(first);
-      const values = WRAPPER_VALUES.get(name)!;
       words = words.slice(1);
-      // A short cluster takes a value when its last option does (`sudo -iu root`).
-      const takesValue = (option: string) =>
-        values.has(option) || (/^-[a-zA-Z]{2,}$/.test(option) && values.has(`-${option.at(-1)}`));
       while (words[0]?.startsWith("-") && words[0] !== "--")
-        words = words.slice(takesValue(words[0]) ? 2 : 1);
+        words = words.slice(takesValue(WRAPPERS[name].values, words[0]) ? 2 : 1);
       if (words[0] === "--") words = words.slice(1);
       words = words.slice(WRAPPERS[name].operands ?? 0);
     } else return { words, env };
   }
 };
 
-export const commandName = (word: string | undefined) =>
-  (word?.split(/[\\/]/).at(-1) ?? "").toLowerCase().replace(/\.exe$/, "");
+export const commandName = wrapperName;
 
 const VARIABLE = /\$(?:\{(\w+)\}|(\w+))/g;
 

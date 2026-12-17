@@ -1,7 +1,6 @@
 // The one table of command wrappers the hooks read past (`sudo`, `env -i`,
-// `timeout 30`, `flock -w 5 lock`, `nice -n 5`, `npx`): the union of the
-// tables raw-git.ts and write-gate.ts keep today, which #1204 S4 replaces
-// with this one. Pure string handling, no I/O.
+// `timeout 30`, `flock -w 5 lock`, `nice -n 5`, `npx`); raw-git.ts and
+// write-gate.ts read their subsets from it. Pure string handling, no I/O.
 
 /** How a wrapper reads its words: the options that take a value, and how many operands come before the command. */
 export type Wrapper = { values: readonly string[]; operands?: number };
@@ -68,6 +67,11 @@ export type Unwrapped = {
   split?: string;
 };
 
+/** Whether a wrapper option takes the next word; a short cluster does when its last option does (`sudo -iu root`). */
+export const takesValue = (values: readonly string[], option: string): boolean =>
+  values.includes(option) ||
+  (/^-[a-zA-Z]{2,}$/.test(option) && values.includes(`-${option.at(-1)}`));
+
 const CHDIR = /^(?:-C|-D|--chdir|--cd)$/;
 
 /** Read past leading assignments, compound keywords and wrappers with their options and operands. */
@@ -84,9 +88,6 @@ export const unwrap = (words: readonly string[]): Unwrapped => {
     } else if (LEADS.has(word)) found.at++;
     else if (Object.hasOwn(WRAPPERS, name)) {
       const { values, operands = 0 } = WRAPPERS[name];
-      const takes = (option: string) =>
-        values.includes(option) ||
-        (/^-[a-zA-Z]{2,}$/.test(option) && values.includes(`-${option.at(-1)}`));
       found.wrappers.push(name);
       found.at++;
       for (
@@ -111,7 +112,7 @@ export const unwrap = (words: readonly string[]): Unwrapped => {
         if (value) {
           if (CHDIR.test(value[1])) found.chdir = value[2];
           found.at++;
-        } else if (takes(option)) {
+        } else if (takesValue(values, option)) {
           if (CHDIR.test(option) && words[found.at + 1] !== undefined)
             found.chdir = words[found.at + 1];
           found.at += 2;
