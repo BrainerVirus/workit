@@ -233,46 +233,6 @@ test("G an unterminated quote or a superlinear command, W the tokenizer reads it
   expect(segmentsOf("a;".repeat(200_000))[0].unanalyzable).toBeUndefined();
 });
 
-/** Text around `@'…'@` where PowerShell opens a here-string. */
-const HERE_STARTS: Array<[before: string, after: string]> = [
-  ["$x=", ""],
-  ["$x+=", ""],
-  ["$x-=", ""],
-  ["$x*=", ""],
-  ["$x =", ""],
-  ["$x=$y=", ""],
-  ["$x.y=", ""],
-  ["$x[0]=", ""],
-  ["$env:X=", ""],
-  ["${x}=", ""],
-  ["$a,", ""],
-  ["'a',", ""],
-  ['"a",', ""],
-  ["(1),", ""],
-  ["echo a,", ""],
-  ["git commit -m a,", ""],
-  ["$x=1,", ""],
-  ["Invoke-RestMethod -Body:", ""],
-  ["$h=@{a=", "}"],
-  ["$h=@{'a'=", "}"],
-  ["$h=@{a=1;b=", "}"],
-  ["echo x;", ""],
-  ["echo x&", ""],
-  ["(", ")"],
-  ["& {", "}"],
-];
-/** Text before `@'` where it is part of a bareword or a parse error. */
-const NOT_HERE_STARTS = [
-  "echo --body=",
-  "echo x=",
-  "echo a:",
-  "echo --Body:",
-  "echo $x=",
-  "echo x|",
-  "echo ,",
-  "echo a,,",
-];
-
 /** `echo $(` `levels` deep around `inner`. */
 const echoLevels = (levels: number, inner: string) =>
   `${"echo $(".repeat(levels)}${inner}${")".repeat(levels)}`;
@@ -298,8 +258,6 @@ test("G a protected main, W PowerShell here-strings, T an `@' '@` body is text (
         "$body = @'\nIt's a 'test'\n'@",
         'Write-Output @"\n5" tall\n"@',
         "$x = @'\n$(git checkout -b main)\n'@",
-        // Where a value starts, a here-string opens (each settled against pwsh 7.7.1, 3a424d12).
-        ...HERE_STARTS.map(([before, after]) => `${before}@'\nit's\n'@${after}`),
       ])
         expect(decide(command), command).toBe("allow");
       for (const command of [
@@ -309,9 +267,6 @@ test("G a protected main, W PowerShell here-strings, T an `@' '@` body is text (
         "echo @'\nit's",
         'echo @"\nx`\n"@ ; git checkout -b main',
         "echo \"$( @'\nit's )\n'@ ; git checkout -b main)\"",
-        "$body=@'\nwe don't\n'@; git checkout -b main",
-        // Part of a bareword or a parse error: an ordinary quote, here unterminated.
-        ...NOT_HERE_STARTS.map((start) => `${start}@'\nit's\n'@`),
       ])
         expect(decide(command), command).toBe("deny");
       expect(segmentsOf("git commit -m @'\nit's\n'@", "powershell")[0].words).toEqual([

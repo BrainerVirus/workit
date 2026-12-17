@@ -331,41 +331,12 @@ const scanString = (command: string, start: number, nesting: number): number => 
 };
 
 /**
- * An assignment's left side at a statement's start (or chained, `$x=$y=`): `$x`, `${x}`,
- * `$env:X`, `$x.y`, `$x[0]`. An argument (`echo $x=@'`) is a bareword, not an assignment.
- */
-const ASSIGNED = /(?:^|[;{(&\n=])\s*\$(?:\{[^}]*\}|[\w:]+)(?:\.\w+|\[[^\]]*\])*\s*$/u;
-/** Inside `@{ … }` (no `}` since), right after a key (`name`, `'name'`) that starts an entry. */
-const HASH_KEY = /@\{(?:[^{}]*[;\s])?\s*(?:[\w-]+|'[^']*'|"[^"]*")\s*$/u;
-
-/**
- * PowerShell: whether the `@` at `at` starts a value, where a here-string can
- * open (settled against pwsh 7.7.1's parser): the start, a blank, `;`, `&`,
- * `{`, `(`; a `,` after an element (not after a blank or another `,`); an
- * assignment (`=`, `+=`, …) to a variable or a hashtable key; the `:` ending a
- * `-Parameter:`. Elsewhere (`--body=@'`, `x=@'`, `a:@'`, `|@'`) it is part of a
- * bareword or a parse error, so the quote is read as an ordinary one.
- */
-const startsValue = (command: string, at: number): boolean => {
-  if (at === 0) return true;
-  const before = command[at - 1];
-  if (/[\s;&{(]/.test(before)) return true;
-  if (before === ",") return at >= 2 && !/[\s,]/.test(command[at - 2]);
-  if (before === ":") return /(?:^|\s)-[A-Za-z]\w*$/u.test(command.slice(0, at - 1));
-  if (before !== "=") return false;
-  const end = /[-+*/%]/.test(command[at - 2] ?? "") ? at - 2 : at - 1;
-  // A bounded look back: a left side past it reads as an ordinary quote (fail closed).
-  const left = (end > 256 ? "\0" : "") + command.slice(Math.max(0, end - 256), end);
-  return ASSIGNED.test(left) || HASH_KEY.test(left);
-};
-
-/**
  * PowerShell: the here-string whose quote is at `quote` (`@'` or `@"` starting a
  * token, then only blanks to the line's end): its body `[from, to)` and the index
  * of the footer's `@`, or null when it is an ordinary quote.
  */
 const hereString = (command: string, quote: number, nesting: number) => {
-  if (command[quote - 1] !== "@" || !startsValue(command, quote - 1)) return null;
+  if (command[quote - 1] !== "@" || (quote >= 2 && !/[\s(]/.test(command[quote - 2]))) return null;
   const header = /[ \t]*\r?\n/y;
   header.lastIndex = quote + 1;
   const blank = header.exec(command);
