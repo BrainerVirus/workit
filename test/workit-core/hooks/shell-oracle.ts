@@ -8,7 +8,7 @@
 // whether a substitution runs with it), sorted, so two parsers that walk the
 // tree in a different order still compare equal.
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Language, type Node, Parser } from "web-tree-sitter";
@@ -422,53 +422,94 @@ export const bashArgv = (commands: string[]): Map<string, string[][]> => {
 // parameter or any other expression as written; script blocks are dropped (their
 // commands are listed on their own) and a name that is not a constant skips the
 // command, as the tree-sitter reading does.
+//
+// Run with -File, never `-Command -`: fed on stdin, pwsh's interactive host writes
+// cursor-mode escapes (ESC[?1h) to stdout around every line it reads (#1237 CI).
+// The JSON goes to a file, so no host output can mix into it, written as UTF-8
+// without a BOM on every OS. The input is read with -Raw and parsed with
+// -InputObject inside @( ), so a one-command list stays a list. The output is
+// built from List objects and passed with -InputObject (no pipeline unrolling of a
+// one-element list), with -Depth past ConvertTo-Json's default of 2 (results >
+// commands > argv).
 const PWSH_SCRIPT = String.raw`
 $ErrorActionPreference = 'Stop'
-$A = [System.Management.Automation.Language.StringConstantExpressionAst]
-$E = [System.Management.Automation.Language.ExpandableStringExpressionAst]
-$S = [System.Management.Automation.Language.ScriptBlockExpressionAst]
-$C = [System.Management.Automation.Language.CommandAst]
+Set-StrictMode -Version 3
+$StringAst = [System.Management.Automation.Language.StringConstantExpressionAst]
+$ExpandableAst = [System.Management.Automation.Language.ExpandableStringExpressionAst]
+$BlockAst = [System.Management.Automation.Language.ScriptBlockExpressionAst]
+$CommandAst = [System.Management.Automation.Language.CommandAst]
+$texts = @(ConvertFrom-Json -InputObject (Get-Content -Raw -LiteralPath $env:WORKIT_ORACLE_IN))
 $results = [System.Collections.Generic.List[object]]::new()
-foreach ($text in (Get-Content -Raw -LiteralPath $env:WORKIT_ORACLE_IN | ConvertFrom-Json)) {
-  $tokens = $null; $errors = $null
+foreach ($text in $texts) {
+  $tokens = $null
+  $errors = $null
   $ast = [System.Management.Automation.Language.Parser]::ParseInput([string]$text, [ref]$tokens, [ref]$errors)
   if ($errors.Count -gt 0) { $results.Add($null); continue }
   $commands = [System.Collections.Generic.List[object]]::new()
-  foreach ($command in $ast.FindAll({ param($n) $n -is $C }, $true)) {
+  foreach ($command in $ast.FindAll({ param($node) $node -is $CommandAst }, $true)) {
     $elements = @($command.CommandElements)
-    if (-not ($elements[0] -is $A)) { continue }
+    if (-not ($elements[0] -is $StringAst)) { continue }
     $argv = [System.Collections.Generic.List[string]]::new()
     foreach ($element in $elements) {
-      if ($element -is $S) { continue }
-      if ($element -is $A -or $element -is $E) { $argv.Add([string]$element.Value) }
+      if ($element -is $BlockAst) { continue }
+      if ($element -is $StringAst -or $element -is $ExpandableAst) { $argv.Add([string]$element.Value) }
       else { $argv.Add($element.Extent.Text) }
     }
     $commands.Add($argv)
   }
   $results.Add($commands)
 }
-ConvertTo-Json -InputObject $results -Depth 6 -Compress
+$json = ConvertTo-Json -InputObject $results -Depth 8 -Compress
+[System.IO.File]::WriteAllText($env:WORKIT_ORACLE_OUT, $json, [System.Text.UTF8Encoding]::new($false))
 `;
 
-/** Real PowerShell's argv lists per command (its parser, nothing run); a parse error leaves it out. */
+/**
+ * Real PowerShell's argv lists per command (its parser, nothing run); a parse
+ * error leaves it out. Throws with pwsh's output when the oracle itself fails:
+ * a non-zero exit, anything on stderr, no output, or output that is not one
+ * result per command.
+ */
 export const pwshArgv = (commands: string[]): Map<string, string[][]> => {
   const dir = mkdtempSync(path.join(tmpdir(), "workit-shell-oracle-"));
   try {
     const input = path.join(dir, "in.json");
+    const output = path.join(dir, "out.json");
+    const script = path.join(dir, "oracle.ps1");
     writeFileSync(input, JSON.stringify(commands));
-    const run = spawnSync("pwsh", ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "-"], {
-      cwd: dir,
-      env: { ...process.env, WORKIT_ORACLE_IN: input },
-      input: PWSH_SCRIPT,
-      encoding: "utf8",
-      timeout: 120_000,
-      maxBuffer: 64 * 1024 * 1024,
-    });
-    if (run.status !== 0) throw new Error(`pwsh parser oracle failed: ${run.stderr || run.stdout}`);
-    const results = JSON.parse(run.stdout) as Array<string[][] | null>;
+    writeFileSync(script, PWSH_SCRIPT);
+    const run = spawnSync(
+      "pwsh",
+      ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script],
+      {
+        cwd: dir,
+        env: { ...process.env, WORKIT_ORACLE_IN: input, WORKIT_ORACLE_OUT: output },
+        stdio: ["ignore", "pipe", "pipe"],
+        encoding: "utf8",
+        timeout: 120_000,
+        maxBuffer: 64 * 1024 * 1024,
+      },
+    );
+    const text = existsSync(output) ? readFileSync(output, "utf8") : "";
+    const fail = (why: string) =>
+      new Error(
+        `pwsh parser oracle failed (${why}; exit ${run.status}${run.error ? `, ${run.error.message}` : ""})\nstderr: ${run.stderr}\nstdout: ${run.stdout}\noutput: ${text.slice(0, 2_000)}`,
+      );
+    if (run.status !== 0) throw fail("non-zero exit");
+    if (run.stderr.trim()) throw fail("stderr");
+    if (!text.trim()) throw fail("no output");
+    let results: unknown;
+    try {
+      results = JSON.parse(text);
+    } catch (error) {
+      throw fail(`unparseable output: ${(error as Error).message}`);
+    }
+    if (!Array.isArray(results) || results.length !== commands.length)
+      throw fail(
+        `${Array.isArray(results) ? results.length : "no"} results for ${commands.length} commands`,
+      );
     const found = new Map<string, string[][]>();
     commands.forEach((command, index) => {
-      const argv = results[index];
+      const argv = (results as Array<string[][] | null>)[index];
       if (argv) found.set(command, argv);
     });
     return found;

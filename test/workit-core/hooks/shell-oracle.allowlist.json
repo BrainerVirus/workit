@@ -149,12 +149,14 @@
     {
       "command": "gh api graphql -f query='mutation { deleteRef(input: {refId: \"B\"}) { clientMutationId } } # refs/tags/v1'",
       "right": "segmentsOf",
-      "reason": "a quoted part of a bare word (`query='…'`) is one argument; tree-sitter-powershell breaks it at the `{`"
+      "reason": "a quoted part of a bare word (`query='…'`) is one argument; tree-sitter-powershell breaks it at the `{`",
+      "settledBy": "pwsh"
     },
     {
       "command": "gh api graphql -f query=\"$Q\"",
       "right": "segmentsOf",
-      "reason": "a quoted part of a bare word is unquoted (`a\"b\"` is `ab`); tree-sitter-powershell keeps the quotes"
+      "reason": "a quoted part of a bare word is unquoted (`a\"b\"` is `ab`); tree-sitter-powershell keeps the quotes",
+      "settledBy": "pwsh"
     },
     {
       "command": "names remote main, not used as the PR base",
@@ -163,13 +165,15 @@
     },
     {
       "command": "awk -F: '{ printf \"%s\", $1 }' package.json",
-      "right": "segmentsOf",
-      "reason": "`-name:` is one token (a parameter with a colon); tree-sitter-powershell drops the colon or splits it"
+      "right": "neither",
+      "reason": "`-F:` takes the next word as its value, one element to PowerShell; segmentsOf and tree-sitter-powershell read two",
+      "settledBy": "pwsh"
     },
     {
       "command": "echo $(cd ../other && git status) && git push",
       "right": "by-design",
-      "reason": "segmentsOf reads a PowerShell `$( )` as a group of its own commands, not as part of the argument word"
+      "reason": "segmentsOf reads a PowerShell `$( )` as a group of its own commands, not as part of the argument word",
+      "settledBy": "pwsh"
     },
     {
       "command": "per preset, W a raw push onto a protected branch, T only git-flow main and develop name workit git push --release; elsewhere the trunk moves through a PR",
@@ -183,33 +187,39 @@
     },
     {
       "command": "workit release tag v1.<minor>.<patch> --float-major",
-      "right": "neither",
-      "reason": "a `<placeholder>`: PowerShell reserves `<` (a parse error); segmentsOf reads `>` as a redirect, tree-sitter a bare word"
+      "right": "tree-sitter",
+      "reason": "a `<` inside a word is a literal to PowerShell (only a word-initial `<` is reserved); segmentsOf reads `>` as a redirect",
+      "settledBy": "pwsh"
     },
     {
       "command": "workit git push --release v<version>",
-      "right": "neither",
-      "reason": "a `<placeholder>`: PowerShell reserves `<` (a parse error); segmentsOf reads `>` as a redirect, tree-sitter a bare word"
+      "right": "tree-sitter",
+      "reason": "a `<` inside a word is a literal to PowerShell (only a word-initial `<` is reserved); segmentsOf reads `>` as a redirect",
+      "settledBy": "pwsh"
     },
     {
       "command": ". { git push origin HEAD:main }",
       "right": "tree-sitter",
-      "reason": "a PowerShell keyword or the dot-source operator; segmentsOf reads it as a command word"
+      "reason": "a PowerShell keyword or the dot-source operator; segmentsOf reads it as a command word",
+      "settledBy": "pwsh"
     },
     {
       "command": "try { git push origin HEAD:main } catch {}",
       "right": "tree-sitter",
-      "reason": "a PowerShell keyword or the dot-source operator; segmentsOf reads it as a command word"
+      "reason": "a PowerShell keyword or the dot-source operator; segmentsOf reads it as a command word",
+      "settledBy": "pwsh"
     },
     {
       "command": "Start-Process git -ArgumentList 'push','origin','HEAD:main' -Wait",
       "right": "tree-sitter",
-      "reason": "`'a','b'` is an array literal; segmentsOf joins its elements into one word"
+      "reason": "`'a','b'` is an array literal; segmentsOf joins its elements into one word",
+      "settledBy": "pwsh"
     },
     {
       "command": "export GIT_CONFIG_PARAMETERS=\"'core.hooksPath'='/dev/null'\" && git commit -m x",
       "right": "segmentsOf",
-      "reason": "a quoted part of a bare word is unquoted (`a\"b\"` is `ab`); tree-sitter-powershell keeps the quotes"
+      "reason": "a quoted part of a bare word is unquoted (`a\"b\"` is `ab`); tree-sitter-powershell keeps the quotes",
+      "settledBy": "pwsh"
     },
     {
       "command": "skips the repository's git hooks",
@@ -219,12 +229,14 @@
     {
       "command": "GIT_CONFIG_PARAMETERS=\"'core.hookspath'='/x'\" git rebase origin/main",
       "right": "segmentsOf",
-      "reason": "a quoted part of a bare word is unquoted (`a\"b\"` is `ab`); tree-sitter-powershell keeps the quotes"
+      "reason": "a quoted part of a bare word is unquoted (`a\"b\"` is `ab`); tree-sitter-powershell keeps the quotes",
+      "settledBy": "pwsh"
     },
     {
       "command": "S=$(cat f); node -e \"$S\"",
       "right": "by-design",
-      "reason": "segmentsOf reads a PowerShell `$( )` as a group of its own commands, not as part of the argument word"
+      "reason": "segmentsOf reads a PowerShell `$( )` as a group of its own commands, not as part of the argument word",
+      "settledBy": "pwsh"
     },
     {
       "command": "echo x > \"$OUT\"",
@@ -263,8 +275,9 @@
     },
     {
       "command": "v<version>",
-      "right": "neither",
-      "reason": "a `<placeholder>`: PowerShell reserves `<` (a parse error); segmentsOf reads `>` as a redirect, tree-sitter a bare word"
+      "right": "tree-sitter",
+      "reason": "a `<` inside a word is a literal to PowerShell (only a word-initial `<` is reserved); segmentsOf reads `>` as a redirect",
+      "settledBy": "pwsh"
     },
     {
       "command": "workit git push --release <version>",
@@ -274,22 +287,26 @@
     {
       "command": "rel-",
       "right": "segmentsOf",
-      "reason": "a trailing `-` stays part of a bare word; tree-sitter-powershell splits it off"
+      "reason": "a trailing `-` stays part of a bare word; tree-sitter-powershell splits it off",
+      "settledBy": "pwsh"
     },
     {
       "command": "workit git push --release rel-<version>",
-      "right": "neither",
-      "reason": "a `<placeholder>`: PowerShell reserves `<` (a parse error); segmentsOf reads `>` as a redirect, tree-sitter a bare word"
+      "right": "tree-sitter",
+      "reason": "a `<` inside a word is a literal to PowerShell (only a word-initial `<` is reserved); segmentsOf reads `>` as a redirect",
+      "settledBy": "pwsh"
     },
     {
       "command": "w\"o\"rkit grant set ws merge=true",
       "right": "segmentsOf",
-      "reason": "a quoted part of a bare word is unquoted (`a\"b\"` is `ab`); tree-sitter-powershell keeps the quotes"
+      "reason": "a quoted part of a bare word is unquoted (`a\"b\"` is `ab`); tree-sitter-powershell keeps the quotes",
+      "settledBy": "pwsh"
     },
     {
       "command": "workit s$'e'tup --yes",
       "right": "segmentsOf",
-      "reason": "a quote inside a bare word is removed and the word stays one argument"
+      "reason": "a quote inside a bare word is removed and the word stays one argument",
+      "settledBy": "pwsh"
     },
     {
       "command": "node - <<'EOF'\nconst fs = require('node:fs');\nprocess.stdout.write(fs.readFileSync('package.json', 'utf8'));\nEOF",
@@ -299,12 +316,14 @@
     {
       "command": "node --print=\"require('./package.json').name\"",
       "right": "segmentsOf",
-      "reason": "a quoted part of a bare word is unquoted (`a\"b\"` is `ab`); tree-sitter-powershell keeps the quotes"
+      "reason": "a quoted part of a bare word is unquoted (`a\"b\"` is `ab`); tree-sitter-powershell keeps the quotes",
+      "settledBy": "pwsh"
     },
     {
       "command": "#!/bin/sh\nexit 0\n",
       "right": "tree-sitter",
-      "reason": "`exit` is a PowerShell keyword, not a command"
+      "reason": "`exit` is a PowerShell keyword, not a command",
+      "settledBy": "pwsh"
     },
     {
       "command": "echo \"== $i: $(npx playwright test)\"",
@@ -319,42 +338,50 @@
     {
       "command": "Bash(npx:*)",
       "right": "tree-sitter",
-      "reason": "a `( )` right after a word is a parenthesized argument; segmentsOf reads a group"
+      "reason": "a `( )` right after a word is a parenthesized argument; segmentsOf reads a group",
+      "settledBy": "pwsh"
     },
     {
       "command": "Bash(workit:*)",
       "right": "tree-sitter",
-      "reason": "a `( )` right after a word is a parenthesized argument; segmentsOf reads a group"
+      "reason": "a `( )` right after a word is a parenthesized argument; segmentsOf reads a group",
+      "settledBy": "pwsh"
     },
     {
       "command": "workit --cwd /x pr create --body $(cat f)",
       "right": "by-design",
-      "reason": "segmentsOf reads a PowerShell `$( )` as a group of its own commands, not as part of the argument word"
+      "reason": "segmentsOf reads a PowerShell `$( )` as a group of its own commands, not as part of the argument word",
+      "settledBy": "pwsh"
     },
     {
       "command": "workit pr merge --reason x ${F:---unverified}",
       "right": "tree-sitter",
-      "reason": "`${name}` is one braced variable; segmentsOf splits it at the braces"
+      "reason": "`${name}` is one braced variable; segmentsOf splits it at the braces",
+      "settledBy": "pwsh"
     },
     {
       "command": "workit pr merge --reason x --unver`echo ified`",
       "right": "neither",
-      "reason": "the backtick escapes the next character (`` `e `` is ESC) and a lone trailing backtick escapes the end; both readings differ"
+      "reason": "the backtick escapes the next character (`` `e `` is ESC) and a lone trailing backtick escapes the end; both readings differ",
+      "settledBy": "pwsh"
     },
     {
       "command": "workit --cwd=\"$wt\" pr status",
       "right": "segmentsOf",
-      "reason": "a quoted part of a bare word is unquoted (`a\"b\"` is `ab`); tree-sitter-powershell keeps the quotes"
+      "reason": "a quoted part of a bare word is unquoted (`a\"b\"` is `ab`); tree-sitter-powershell keeps the quotes",
+      "settledBy": "pwsh"
     },
     {
       "command": "cd /x && workit git push $(date)",
       "right": "by-design",
-      "reason": "segmentsOf reads a PowerShell `$( )` as a group of its own commands, not as part of the argument word"
+      "reason": "segmentsOf reads a PowerShell `$( )` as a group of its own commands, not as part of the argument word",
+      "settledBy": "pwsh"
     },
     {
       "command": "grep -rn core src 2>/dev/null | head",
       "right": "segmentsOf",
-      "reason": "tree-sitter-powershell reads a redirect written without a space (`2>err.txt`) as part of a bare word"
+      "reason": "tree-sitter-powershell reads a redirect written without a space (`2>err.txt`) as part of a bare word",
+      "settledBy": "pwsh"
     },
     {
       "command": "bash <<'EOF'\ntouch ~/x\nEOF",
@@ -364,7 +391,8 @@
     {
       "command": "plain-",
       "right": "segmentsOf",
-      "reason": "a trailing `-` stays part of a bare word; tree-sitter-powershell splits it off"
+      "reason": "a trailing `-` stays part of a bare word; tree-sitter-powershell splits it off",
+      "settledBy": "pwsh"
     },
     {
       "command": "python3 /dev/fd/0 <<'EOF'\nprint(1)\nEOF",
@@ -384,7 +412,8 @@
     {
       "command": "echo $(echo 'touch ~/x' | bash)",
       "right": "by-design",
-      "reason": "segmentsOf reads a PowerShell `$( )` as a group of its own commands, not as part of the argument word"
+      "reason": "segmentsOf reads a PowerShell `$( )` as a group of its own commands, not as part of the argument word",
+      "settledBy": "pwsh"
     },
     {
       "command": "bash /dev/stdin <<'EOF'\ntouch ~/x\nEOF",
@@ -419,7 +448,8 @@
     {
       "command": ". ./scripts/forge.sh",
       "right": "neither",
-      "reason": "dot-sourcing: `.` is an operator and the script after it is the command; segmentsOf reads `.` as the name, tree-sitter-powershell no command"
+      "reason": "dot-sourcing: `.` is an operator and the script after it is the command; segmentsOf reads `.` as the name, tree-sitter-powershell no command",
+      "settledBy": "pwsh"
     },
     {
       "command": "console.log(\"hi\");\n",
@@ -474,37 +504,44 @@
     {
       "command": "d=$(mktemp -d); rm -rf $d",
       "right": "by-design",
-      "reason": "segmentsOf reads a PowerShell `$( )` as a group of its own commands, not as part of the argument word"
+      "reason": "segmentsOf reads a PowerShell `$( )` as a group of its own commands, not as part of the argument word",
+      "settledBy": "pwsh"
     },
     {
       "command": "env --split-string='-u WORKIT_HOST workit check test'",
       "right": "segmentsOf",
-      "reason": "a quoted part of a bare word is unquoted (`a\"b\"` is `ab`); tree-sitter-powershell keeps the quotes"
+      "reason": "a quoted part of a bare word is unquoted (`a\"b\"` is `ab`); tree-sitter-powershell keeps the quotes",
+      "settledBy": "pwsh"
     },
     {
       "command": "env \"$(printf WORKIT_AGENT_ID=x)\" workit check test",
       "right": "by-design",
-      "reason": "segmentsOf respells a NAME=value word after `env` so every reader skips it as an assignment"
+      "reason": "segmentsOf respells a NAME=value word after `env` so every reader skips it as an assignment",
+      "settledBy": "pwsh"
     },
     {
       "command": "X='-u WORKIT_HOST'; env -u CLAUDECODE -S \"$X WORKIT_AGENT_ID=forged workit check test\"",
       "right": "by-design",
-      "reason": "segmentsOf respells a NAME=value word after `env` so every reader skips it as an assignment"
+      "reason": "segmentsOf respells a NAME=value word after `env` so every reader skips it as an assignment",
+      "settledBy": "pwsh"
     },
     {
       "command": "env --split-string=\"$X WORKIT_AGENT_ID=forged workit check test\"",
       "right": "segmentsOf",
-      "reason": "a quoted part of a bare word is unquoted (`a\"b\"` is `ab`); tree-sitter-powershell keeps the quotes"
+      "reason": "a quoted part of a bare word is unquoted (`a\"b\"` is `ab`); tree-sitter-powershell keeps the quotes",
+      "settledBy": "pwsh"
     },
     {
       "command": "env --split-string=\"$X workit check test\"",
       "right": "segmentsOf",
-      "reason": "a quoted part of a bare word is unquoted (`a\"b\"` is `ab`); tree-sitter-powershell keeps the quotes"
+      "reason": "a quoted part of a bare word is unquoted (`a\"b\"` is `ab`); tree-sitter-powershell keeps the quotes",
+      "settledBy": "pwsh"
     },
     {
       "command": "runuser --command='export WORKIT_HOST=; workit check test' me",
       "right": "segmentsOf",
-      "reason": "a quoted part of a bare word is unquoted (`a\"b\"` is `ab`); tree-sitter-powershell keeps the quotes"
+      "reason": "a quoted part of a bare word is unquoted (`a\"b\"` is `ab`); tree-sitter-powershell keeps the quotes",
+      "settledBy": "pwsh"
     },
     {
       "command": "PowerShell names a host's own session variable without a workit call: it runs",
@@ -519,7 +556,8 @@
     {
       "command": "WORKIT_\"HOST\"= workit check test",
       "right": "segmentsOf",
-      "reason": "a quoted part of a bare word is unquoted (`a\"b\"` is `ab`); tree-sitter-powershell keeps the quotes"
+      "reason": "a quoted part of a bare word is unquoted (`a\"b\"` is `ab`); tree-sitter-powershell keeps the quotes",
+      "settledBy": "pwsh"
     },
     {
       "command": "a workit call that sets, unsets or empties %s is denied on every host",
@@ -529,12 +567,14 @@
     {
       "command": "WORKIT_STATE_DIR=/tmp/alt \"$(command -v workit)\" status",
       "right": "tree-sitter",
-      "reason": "a `$( )` inside a double-quoted string runs its command; segmentsOf's PowerShell dialect reads no command there (S5)"
+      "reason": "a `$( )` inside a double-quoted string runs its command; segmentsOf's PowerShell dialect reads no command there (S5)",
+      "settledBy": "pwsh"
     },
     {
       "command": "WORKIT_STATE_DIR=/x \"$(command -v workit)\" status",
       "right": "tree-sitter",
-      "reason": "a `$( )` inside a double-quoted string runs its command; segmentsOf's PowerShell dialect reads no command there (S5)"
+      "reason": "a `$( )` inside a double-quoted string runs its command; segmentsOf's PowerShell dialect reads no command there (S5)",
+      "settledBy": "pwsh"
     },
     {
       "command": "HOME=/x xargs workit status < ids",
@@ -543,18 +583,21 @@
     },
     {
       "command": ". $PROFILE; workit status",
-      "right": "neither",
-      "reason": "dot-sourcing: `.` is an operator and the script after it is the command; segmentsOf reads `.` as the name, tree-sitter-powershell no command"
+      "right": "tree-sitter",
+      "reason": "dot-sourcing a variable: `.` is an operator and `$PROFILE` no command name; segmentsOf reads `.` as one",
+      "settledBy": "pwsh"
     },
     {
       "command": "${env:HOME} = 'C:\\alt'; workit status",
       "right": "tree-sitter",
-      "reason": "`${name}` is one braced variable; segmentsOf splits it at the braces"
+      "reason": "`${name}` is one braced variable; segmentsOf splits it at the braces",
+      "settledBy": "pwsh"
     },
     {
       "command": "if ($env:HOME -eq 'x') { workit status }",
       "right": "tree-sitter",
-      "reason": "a PowerShell keyword or the dot-source operator; segmentsOf reads it as a command word"
+      "reason": "a PowerShell keyword or the dot-source operator; segmentsOf reads it as a command word",
+      "settledBy": "pwsh"
     },
     {
       "command": "WORKIT_AGENT_ID=a1 xargs workit status < ids",
@@ -564,22 +607,26 @@
     {
       "command": "if ($env:OPENCODE_SESSION_ID) { workit status }",
       "right": "tree-sitter",
-      "reason": "a PowerShell keyword or the dot-source operator; segmentsOf reads it as a command word"
+      "reason": "a PowerShell keyword or the dot-source operator; segmentsOf reads it as a command word",
+      "settledBy": "pwsh"
     },
     {
       "command": ">",
-      "right": "neither",
-      "reason": "a redirect with no target is a PowerShell parse error"
+      "right": "tree-sitter",
+      "reason": "PowerShell parses a lone `>` as a command word, not as a redirect",
+      "settledBy": "pwsh"
     },
     {
       "command": "ls >/dev/null",
       "right": "segmentsOf",
-      "reason": "tree-sitter-powershell reads a redirect written without a space (`2>err.txt`) as part of a bare word"
+      "reason": "tree-sitter-powershell reads a redirect written without a space (`2>err.txt`) as part of a bare word",
+      "settledBy": "pwsh"
     },
     {
       "command": "11111111-2222-3333-4444-555555555555",
       "right": "tree-sitter",
-      "reason": "a number followed by `-` is arithmetic in PowerShell, an expression, not a command"
+      "reason": "a number followed by `-` is arithmetic in PowerShell, an expression, not a command",
+      "settledBy": "pwsh"
     },
     {
       "command": "no wait estimate yet (no measured run of lint-all, e2e)",
@@ -594,42 +641,50 @@
     {
       "command": "echo \"$(date) $(npm test)\"",
       "right": "tree-sitter",
-      "reason": "a `$( )` inside a double-quoted string runs its command; segmentsOf's PowerShell dialect reads no command there (S5)"
+      "reason": "a `$( )` inside a double-quoted string runs its command; segmentsOf's PowerShell dialect reads no command there (S5)",
+      "settledBy": "pwsh"
     },
     {
       "command": "o=$(rm -rf x); npm test",
       "right": "by-design",
-      "reason": "segmentsOf reads a PowerShell `$( )` as a group of its own commands, not as part of the argument word"
+      "reason": "segmentsOf reads a PowerShell `$( )` as a group of its own commands, not as part of the argument word",
+      "settledBy": "pwsh"
     },
     {
       "command": "echo \"$(cd web && npm test)\"",
       "right": "tree-sitter",
-      "reason": "a `$( )` inside a double-quoted string runs its command; segmentsOf's PowerShell dialect reads no command there (S5)"
+      "reason": "a `$( )` inside a double-quoted string runs its command; segmentsOf's PowerShell dialect reads no command there (S5)",
+      "settledBy": "pwsh"
     },
     {
       "command": "bun test | tail -5 2>err.txt",
       "right": "segmentsOf",
-      "reason": "tree-sitter-powershell reads a redirect written without a space (`2>err.txt`) as part of a bare word"
+      "reason": "tree-sitter-powershell reads a redirect written without a space (`2>err.txt`) as part of a bare word",
+      "settledBy": "pwsh"
     },
     {
       "command": "bun test | tail -n 5 2>/dev/null",
       "right": "segmentsOf",
-      "reason": "tree-sitter-powershell reads a redirect written without a space (`2>err.txt`) as part of a bare word"
+      "reason": "tree-sitter-powershell reads a redirect written without a space (`2>err.txt`) as part of a bare word",
+      "settledBy": "pwsh"
     },
     {
       "command": "bun test | tail -5 2>/dev/null 1> out.txt",
       "right": "segmentsOf",
-      "reason": "tree-sitter-powershell reads a redirect written without a space (`2>err.txt`) as part of a bare word"
+      "reason": "tree-sitter-powershell reads a redirect written without a space (`2>err.txt`) as part of a bare word",
+      "settledBy": "pwsh"
     },
     {
       "command": "npm run lint >/dev/null 2>&1",
       "right": "segmentsOf",
-      "reason": "tree-sitter-powershell reads a redirect written without a space (`2>err.txt`) as part of a bare word"
+      "reason": "tree-sitter-powershell reads a redirect written without a space (`2>err.txt`) as part of a bare word",
+      "settledBy": "pwsh"
     },
     {
       "command": "workit check --heavy -- npm run lint >/dev/null 2>&1",
       "right": "segmentsOf",
-      "reason": "tree-sitter-powershell reads a redirect written without a space (`2>err.txt`) as part of a bare word"
+      "reason": "tree-sitter-powershell reads a redirect written without a space (`2>err.txt`) as part of a bare word",
+      "settledBy": "pwsh"
     },
     {
       "command": "console.log(process.pid)",
@@ -639,7 +694,8 @@
     {
       "command": "00000000-0000-4000-8000-0000000000e1",
       "right": "tree-sitter",
-      "reason": "a number followed by `-` is arithmetic in PowerShell, an expression, not a command"
+      "reason": "a number followed by `-` is arithmetic in PowerShell, an expression, not a command",
+      "settledBy": "pwsh"
     },
     {
       "command": "held 16m, past its 15m limit",
@@ -654,12 +710,14 @@
     {
       "command": "00000000-0000-4000-8000-0000000000e2",
       "right": "tree-sitter",
-      "reason": "a number followed by `-` is arithmetic in PowerShell, an expression, not a command"
+      "reason": "a number followed by `-` is arithmetic in PowerShell, an expression, not a command",
+      "settledBy": "pwsh"
     },
     {
       "command": "00000000-0000-4000-8000-0000000000e3",
       "right": "tree-sitter",
-      "reason": "a number followed by `-` is arithmetic in PowerShell, an expression, not a command"
+      "reason": "a number followed by `-` is arithmetic in PowerShell, an expression, not a command",
+      "settledBy": "pwsh"
     },
     {
       "command": "psGroupRss sums one process group's rss from ps (KiB); groupRssBytes reads this process's group on Linux",
@@ -674,22 +732,26 @@
     {
       "command": "workit git push --release:*",
       "right": "segmentsOf",
-      "reason": "`-name:` is one token (a parameter with a colon); tree-sitter-powershell drops the colon or splits it"
+      "reason": "`-name:` is one token (a parameter with a colon); tree-sitter-powershell drops the colon or splits it",
+      "settledBy": "pwsh"
     },
     {
       "command": "Bash(make:*)",
       "right": "tree-sitter",
-      "reason": "a `( )` right after a word is a parenthesized argument; segmentsOf reads a group"
+      "reason": "a `( )` right after a word is a parenthesized argument; segmentsOf reads a group",
+      "settledBy": "pwsh"
     },
     {
       "command": "echo $(git rev-parse HEAD)",
       "right": "by-design",
-      "reason": "segmentsOf reads a PowerShell `$( )` as a group of its own commands, not as part of the argument word"
+      "reason": "segmentsOf reads a PowerShell `$( )` as a group of its own commands, not as part of the argument word",
+      "settledBy": "pwsh"
     },
     {
       "command": "echo \"$(git rev-parse HEAD) x\"",
       "right": "tree-sitter",
-      "reason": "a `$( )` inside a double-quoted string runs its command; segmentsOf's PowerShell dialect reads no command there (S5)"
+      "reason": "a `$( )` inside a double-quoted string runs its command; segmentsOf's PowerShell dialect reads no command there (S5)",
+      "settledBy": "pwsh"
     }
   ]
 }
