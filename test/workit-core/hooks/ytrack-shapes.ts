@@ -11,7 +11,7 @@ const args = "issue comment X-1 --body hi";
 export const POSIX_SHAPES: string[] = [
   ...Object.entries(WRAPPERS).flatMap(([key, { values, operands }]) => {
     const fill = "1 ".repeat(operands ?? 0);
-    const first = values.split(" ").find(Boolean);
+    const [first] = values;
     return [
       `${key} ${fill}${W}`,
       ...(first ? [`${key} ${first}${first.startsWith("--") ? "=" : " "}x ${fill}${W}`] : []),
