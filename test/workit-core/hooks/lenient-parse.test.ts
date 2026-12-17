@@ -16,6 +16,7 @@ import { commandText } from "@/packages/workit-core/src/hooks/hosts/fields";
 import { taskStartRequest } from "@/test/workit-core/task-fixtures";
 import { fixture, startTask, tempRoot, withProtectedMain } from "./hook-fixtures";
 import { eventsFileOf, eventsOf, rawRecordOf, rewriteTaskLog } from "../store-files";
+import { spawnHeavyTimeout } from "../../shared/timeouts";
 
 // Keys a newer host release might add; none of them may change a decision.
 const FUTURE = {
@@ -344,61 +345,66 @@ test.each([false, true])(
   },
 );
 
-test("a Codex session without an id gets no writer-acquire actor and no shared offer key", () => {
-  const root = tempRoot();
-  try {
-    startTask(root, { host: "codex_cli", actor: "someone-else" }, "unbound history");
-    const start = () =>
-      JSON.stringify(
-        dispatchHook(
-          codexAdapter,
-          { hook_event_name: "SessionStart", cwd: root, source: "startup" },
-          {},
-        ).json,
-      );
-    const first = start();
-    expect(first).toContain("<workit-codex-mutations>");
-    expect(first).not.toContain("--actor");
-    expect(first).not.toContain("writer acquire");
-    // Two id-less sessions are not the same session: neither suppresses the other.
-    const withId = (session_id: string) =>
-      JSON.stringify(
-        dispatchHook(
-          codexAdapter,
-          { hook_event_name: "SessionStart", cwd: root, source: "startup", session_id },
-          {},
-        ).json,
-      );
-    expect(withId("codex-a")).toContain("--actor codex-a");
-    const other = tempRoot();
+// Two stores, several task writes and hook dispatches: 17.7 s on a Windows runner (main, 2026-12-17).
+test(
+  "a Codex session without an id gets no writer-acquire actor and no shared offer key",
+  () => {
+    const root = tempRoot();
     try {
-      // Two open tasks: no single active task is shown, so both are offered.
-      startTask(other, { host: "codex_cli", actor: "x" }, "first parked");
-      const store = new TaskStore(other);
-      const workspace = store.readWorkspace();
-      if (!workspace.ok || !workspace.data) throw new Error("workspace missing");
-      const second = new WorkitCore(store, {
-        root: other,
-        caller: { host: "codex_cli", actor: "y" },
-        capabilities: [],
-        constraints: [],
-        now: "2026-01-02T00:00:00Z",
-      }).task(taskStartRequest({ expectedWorkspaceRevision: workspace.data.revision }));
-      expect(second.ok).toBe(true);
-      const idless = () =>
+      startTask(root, { host: "codex_cli", actor: "someone-else" }, "unbound history");
+      const start = () =>
         JSON.stringify(
           dispatchHook(
             codexAdapter,
-            { hook_event_name: "SessionStart", cwd: other, source: "startup" },
+            { hook_event_name: "SessionStart", cwd: root, source: "startup" },
             {},
           ).json,
         );
-      expect(idless()).toContain("<workit-history-offer>");
-      expect(idless()).toContain("<workit-history-offer>");
+      const first = start();
+      expect(first).toContain("<workit-codex-mutations>");
+      expect(first).not.toContain("--actor");
+      expect(first).not.toContain("writer acquire");
+      // Two id-less sessions are not the same session: neither suppresses the other.
+      const withId = (session_id: string) =>
+        JSON.stringify(
+          dispatchHook(
+            codexAdapter,
+            { hook_event_name: "SessionStart", cwd: root, source: "startup", session_id },
+            {},
+          ).json,
+        );
+      expect(withId("codex-a")).toContain("--actor codex-a");
+      const other = tempRoot();
+      try {
+        // Two open tasks: no single active task is shown, so both are offered.
+        startTask(other, { host: "codex_cli", actor: "x" }, "first parked");
+        const store = new TaskStore(other);
+        const workspace = store.readWorkspace();
+        if (!workspace.ok || !workspace.data) throw new Error("workspace missing");
+        const second = new WorkitCore(store, {
+          root: other,
+          caller: { host: "codex_cli", actor: "y" },
+          capabilities: [],
+          constraints: [],
+          now: "2026-01-02T00:00:00Z",
+        }).task(taskStartRequest({ expectedWorkspaceRevision: workspace.data.revision }));
+        expect(second.ok).toBe(true);
+        const idless = () =>
+          JSON.stringify(
+            dispatchHook(
+              codexAdapter,
+              { hook_event_name: "SessionStart", cwd: other, source: "startup" },
+              {},
+            ).json,
+          );
+        expect(idless()).toContain("<workit-history-offer>");
+        expect(idless()).toContain("<workit-history-offer>");
+      } finally {
+        rmSync(other, { recursive: true, force: true });
+      }
     } finally {
-      rmSync(other, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
     }
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
+  },
+  spawnHeavyTimeout(),
+);
