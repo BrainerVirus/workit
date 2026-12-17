@@ -26,10 +26,32 @@ export const HOST_DEADLINES: Readonly<Record<string, Readonly<Record<string, num
   cursor: { "": 45_000 },
 };
 
+/**
+ * Per host, the hard limit for a tool call's judgement (PRE_TOOL events): a
+ * hook that starts past its HOST_DEADLINES value but before this one still
+ * judges the call, since the judgement takes milliseconds and skipping it lets
+ * the call through unjudged. It stays below the host's own timeout (Claude
+ * Code kills a hook at 15 s and fails open). A host without a row, or an event
+ * with its own HOST_DEADLINES row, keeps hard = soft.
+ */
+export const HOST_HARD_LIMITS: Readonly<Record<string, number>> = {
+  claude_code: 12_000,
+  codex_cli: 45_000,
+  codex_desktop: 45_000,
+  cursor: 45_000,
+};
+
+/** The events that judge a tool call; only these run past the soft deadline. */
+const PRE_TOOL: ReadonlySet<HookEventKind | null> = new Set(["shell.pre", "write.pre", "tool.pre"]);
+
 /** One JSON HookSkip per line; `workit doctor` (hook_deadline) reads it. */
 export const HOOK_SKIPS_FILE = "hook-skips.jsonl";
 
-/** `skip`: the hook answered the minimal result; `late`: it answered in full, past the deadline. */
+/**
+ * `skip`: the hook answered the minimal result; `late`: it answered in full,
+ * past the deadline (stage `done`), or started a tool call's judgement past it
+ * (stage `dispatch`, written before the handler runs so a host kill keeps it).
+ */
 export type HookSkip = {
   at: string;
   host: string;
@@ -75,6 +97,18 @@ export const hookDeadlineMs = (env: NodeJS.ProcessEnv, host = "", native?: strin
         : (row[native] ?? row[""])
       : HOOK_DEADLINE_MS)
   );
+};
+
+/**
+ * The hard limit for one native event's tool-call judgement. The
+ * WORKIT_HOOK_DEADLINE_MS override sets both limits, so it stays the one
+ * number a user tunes; an event with its own HOST_DEADLINES row keeps its soft
+ * value.
+ */
+export const hookHardLimitMs = (env: NodeJS.ProcessEnv, host: string, native: string): number => {
+  const soft = hookDeadlineMs(env, host, native);
+  if (override(env) !== null || HOST_DEADLINES[host]?.[native] !== undefined) return soft;
+  return Math.max(soft, HOST_HARD_LIMITS[host] ?? soft);
 };
 
 const skipsFile = (stateDir: string) => path.join(stateDir, HOOK_SKIPS_FILE);
@@ -160,6 +194,17 @@ export const readWithin = async (
   return isTimedOut(text) ? null : text;
 };
 
+/** The payload's native event name and kind, null where it names none. */
+const parsedEvent = (
+  adapter: HostAdapter,
+  raw: unknown,
+  env: NodeJS.ProcessEnv,
+): { native: string | null; event: HookEventKind | null } => {
+  const parsed = raw === undefined ? null : adapter.parse(raw, env);
+  const event = parsed ? (parsed.ok ? parsed.input.event.kind : parsed.event) : null;
+  return { native: parsed?.native ?? null, event };
+};
+
 /** Records one outcome; returns the parsed native event name for rendering. */
 const note = (
   adapter: HostAdapter,
@@ -169,8 +214,7 @@ const note = (
   outcome: HookSkip["outcome"],
   stage: HookSkip["stage"],
 ): { native: string | null; event: HookEventKind | null } => {
-  const parsed = raw === undefined ? null : adapter.parse(raw, env);
-  const event = parsed ? (parsed.ok ? parsed.input.event.kind : parsed.event) : null;
+  const { native, event } = parsedEvent(adapter, raw, env);
   budget.record({
     at: new Date(budget.now()).toISOString(),
     host: adapter.descriptor.host,
@@ -179,7 +223,7 @@ const note = (
     stage,
     elapsedMs: Math.round(budget.now() - budget.startedAt),
   });
-  return { native: parsed?.native ?? null, event };
+  return { native, event };
 };
 
 /** The minimal result for a skipped hook, rendered in the host's own shape. */
@@ -202,7 +246,9 @@ export const skippedHook = (
  * dispatchHook under the deadline: a hook already past it answers the
  * minimal result without running the handler, and a handler that overruns
  * it is abandoned. A synchronous handler cannot be interrupted once started;
- * one that finishes late answers in full and is recorded as late.
+ * one that finishes late answers in full and is recorded as late. A tool
+ * call's judgement (PRE_TOOL) that starts past the deadline but before the
+ * host's hard limit still runs, recorded as late first and bounded by it.
  */
 export const dispatchWithin = async (
   adapter: HostAdapter,
@@ -212,17 +258,32 @@ export const dispatchWithin = async (
   dispatch: NonNullable<HookDeadline["dispatch"]> = dispatchHook,
 ): Promise<DeadlineResult> => {
   const native = (raw as { hook_event_name?: unknown } | null)?.hook_event_name;
+  const hardMs =
+    budget.host !== null && typeof native === "string"
+      ? hookHardLimitMs(env, budget.host, native)
+      : budget.deadlineMs;
   if (budget.host !== null && typeof native === "string")
     budget.deadlineMs = hookDeadlineMs(env, budget.host, native);
   const remaining = () => budget.startedAt + budget.deadlineMs - budget.now();
-  const result =
-    remaining() > 0
-      ? await within(
-          Promise.resolve().then(() => dispatch(adapter, raw, env)),
-          remaining(),
-        )
-      : TIMED_OUT;
+  const run = () =>
+    within(
+      Promise.resolve().then(() => dispatch(adapter, raw, env)),
+      remaining(),
+    );
+  if (remaining() > 0) {
+    const result = await run();
+    if (isTimedOut(result)) return skippedHook(adapter, raw, env, budget, "dispatch");
+    if (remaining() < 0) note(adapter, raw, env, budget, "late", "done");
+    return { ...result, skipped: false };
+  }
+  const judgeLate =
+    budget.startedAt + hardMs - budget.now() > 0 &&
+    PRE_TOOL.has(parsedEvent(adapter, raw, env).event);
+  if (!judgeLate) return skippedHook(adapter, raw, env, budget, "dispatch");
+  // The row comes first: a host that kills the hook at its own timeout still leaves it.
+  note(adapter, raw, env, budget, "late", "dispatch");
+  budget.deadlineMs = hardMs;
+  const result = await run();
   if (isTimedOut(result)) return skippedHook(adapter, raw, env, budget, "dispatch");
-  if (remaining() < 0) note(adapter, raw, env, budget, "late", "done");
   return { ...result, skipped: false };
 };
