@@ -67,7 +67,7 @@ const MAX_NESTING = 64;
  * The work one `segmentsOf` call may do: scanning steps (one per character a
  * scan visits; a run of plain word characters is one). A scan reads a character
  * once per enclosing substitution re-read for it, so real commands stay near
- * two steps per character (the hook corpus and oracle allowlist peak at 2.05); the base
+ * two steps per character (the hook corpus and oracle allowlist peak under 2); the base
  * covers short commands. Past it the command is unanalyzable and denied, so a
  * superlinear input (`((((…`) cannot outlast the host's hook timeout and run unjudged.
  */
