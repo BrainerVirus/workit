@@ -22,12 +22,20 @@ import { fixture, tempRoot } from "./hook-fixtures";
 
 // This file tests the hosts' own deadlines: drop the run-wide long one the
 // test preload sets (test/shared/state-isolation.ts) while it runs.
+// A confined verifier's payload below: its own WORKIT_STATE_DIR keeps any
+// state the hook writes out of the run-wide one (state-isolation.test.ts).
 const runWide = process.env.WORKIT_HOOK_DEADLINE_MS;
+const runWideState = process.env.WORKIT_STATE_DIR;
+const fileState = mkdtempSync(path.join(tmpdir(), "workit-deadline-file-state-"));
 beforeAll(() => {
   delete process.env.WORKIT_HOOK_DEADLINE_MS;
+  process.env.WORKIT_STATE_DIR = fileState;
 });
 afterAll(() => {
   if (runWide !== undefined) process.env.WORKIT_HOOK_DEADLINE_MS = runWide;
+  if (runWideState === undefined) delete process.env.WORKIT_STATE_DIR;
+  else process.env.WORKIT_STATE_DIR = runWideState;
+  rmSync(fileState, { recursive: true, force: true });
 });
 
 const roots: string[] = [];
@@ -290,6 +298,146 @@ test("Given a late Claude Code PreToolUse whose judgement overruns the hard limi
     ["skip", "dispatch"],
   ]);
 });
+
+const LATE_DENY =
+  "workit: host under load, this call was not judged. Retry once; if it repeats, stop and report (lead: run the workit verb, e.g. workit pr merge).";
+const shellCall = (host: "claude-code" | "codex", command: string, extra = {}) =>
+  fixture(host, "pre-tool-use-bash", root(), { tool_input: { command }, ...extra });
+
+const CLASS_MEMBERS = [
+  "gh pr merge 12 --squash",
+  "glab mr merge 7",
+  "git push origin HEAD",
+  "gh api -X POST repos/o/r/pulls/1/reviews",
+  "ytrack issue update APP-1 --state Done",
+  "echo x > .git/workit/ledger/events.jsonl",
+];
+
+for (const [name, adapter, host, past] of [
+  ["Claude Code", claudeCodeAdapter, "claude-code", 12_100],
+  ["Codex", codexAdapter, "codex", 45_100],
+] as const)
+  test.each(CLASS_MEMBERS)(
+    `Given a ${name} PreToolUse \`%s\` that starts past the hard limit, When it runs, Then it is denied unjudged and a deny row is recorded`,
+    async (command) => {
+      let called = false;
+      const out = await run(adapter, shellCall(host, command), {
+        startedAt: 0,
+        now: () => past,
+        dispatch: () => {
+          called = true;
+          return RAN;
+        },
+      });
+      expect(called).toBe(false);
+      expect(out.json).toEqual({
+        hookSpecificOutput: {
+          hookEventName: "PreToolUse",
+          permissionDecision: "deny",
+          permissionDecisionReason: LATE_DENY,
+        },
+      });
+      expect(out.exitCode).toBe(0);
+      expect(out.skips).toEqual([
+        expect.objectContaining({ event: "shell.pre", outcome: "deny", stage: "dispatch" }),
+      ]);
+    },
+  );
+
+test.each([
+  ["a lead's plain write", "echo hi > notes.txt"],
+  ["a read-only command", "git status"],
+  ["the workit merge verb", "workit pr merge 12"],
+])(
+  "Given a Claude Code PreToolUse with %s past the hard limit, When it runs, Then it skips as before",
+  async (_name, command) => {
+    const out = await run(claudeCodeAdapter, shellCall("claude-code", command), {
+      ...startingAt(12_100),
+    });
+    expect(out.json).toEqual({
+      hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: SKIP },
+    });
+    expect(out.skips).toEqual([expect.objectContaining({ outcome: "skip" })]);
+  },
+);
+
+test("Given a confined verifier's Claude Code write past the hard limit, When it runs, Then it is denied unjudged; the lead's same write skips", async () => {
+  const cwd = root();
+  const write = (extra: Record<string, unknown>) =>
+    fixture("claude-code", "pre-tool-use-write", cwd, extra);
+  const verifier = await run(
+    claudeCodeAdapter,
+    write({ agent_id: "agent-1", agent_type: "workit:verifier" }),
+    startingAt(12_100),
+  );
+  expect(verifier.json).toMatchObject({
+    hookSpecificOutput: { permissionDecision: "deny", permissionDecisionReason: LATE_DENY },
+  });
+  expect(verifier.skips).toEqual([
+    expect.objectContaining({ event: "write.pre", outcome: "deny" }),
+  ]);
+  const lead = await run(claudeCodeAdapter, write({}), startingAt(12_100));
+  expect(lead.skips).toEqual([expect.objectContaining({ outcome: "skip" })]);
+});
+
+test("Given a Codex verifier's shell write past the hard limit, When it runs, Then it is denied unjudged", async () => {
+  const out = await run(
+    codexAdapter,
+    fixture("codex", "pre-tool-use-bash-subagent", root(), {
+      agent_type: "workit-verifier",
+      tool_input: { command: "echo x > out.txt" },
+    }),
+    startingAt(45_100),
+  );
+  expect(out.skips).toEqual([expect.objectContaining({ outcome: "deny" })]);
+});
+
+test.each([
+  ["inside the hard limit", 9_000],
+  ["at the hard limit", 12_000],
+])(
+  "Given a Claude Code raw push %s, When it runs, Then nothing is denied unjudged",
+  async (_name, at) => {
+    const out = await run(claudeCodeAdapter, shellCall("claude-code", "git push"), startingAt(at));
+    expect(out.skips.map((skip) => skip.outcome)).not.toContain("deny");
+  },
+);
+
+test("Given a late Claude Code raw push whose judgement overruns the hard limit, When it returns, Then it is denied unjudged after the late row", async () => {
+  const out = await run(claudeCodeAdapter, shellCall("claude-code", "git push"), {
+    startedAt: Date.now() - 12_000 + 20,
+    dispatch: NEVER,
+  });
+  expect(out.json).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } });
+  expect(out.skips.map((skip) => [skip.outcome, skip.stage])).toEqual([
+    ["late", "dispatch"],
+    ["deny", "dispatch"],
+  ]);
+});
+
+test("Given a Claude Code raw push whose in-time judgement overruns only the soft deadline, When it returns, Then it skips (under the hard limit)", async () => {
+  const out = await run(claudeCodeAdapter, shellCall("claude-code", "git push"), {
+    startedAt: Date.now() - 8_000 + 20,
+    dispatch: NEVER,
+  });
+  expect(out.skips).toEqual([expect.objectContaining({ outcome: "skip" })]);
+});
+
+test.each([
+  ["Claude Code UserPromptSubmit", "user-prompt-submit"],
+  ["Claude Code PostToolUse", "post-tool-use-bash"],
+  ["Claude Code PreCompact", "pre-compact"],
+] as const)(
+  "Given a %s past the hard limit, When it runs, Then it skips (context events are never denied)",
+  async (_name, name) => {
+    const out = await run(
+      claudeCodeAdapter,
+      fixture("claude-code", name, root(), { tool_input: { command: "git push" } }),
+      startingAt(12_100),
+    );
+    expect(out.skips).toEqual([expect.objectContaining({ outcome: "skip" })]);
+  },
+);
 
 test.each([
   ["Claude Code UserPromptSubmit", "user-prompt-submit", 8_100],

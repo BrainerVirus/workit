@@ -56,6 +56,33 @@ test("Given a Codex PreToolUse past the hook deadline, When Codex runs the hook,
   });
 });
 
+test("Given a Codex raw push past the hard limit, When Codex runs the hook, Then it is denied unjudged and the deny is recorded", () => {
+  const state = dir(() => mkdtempSync(path.join(tmpdir(), "workit-codex-deadline-state-")));
+  const payload = fixture(
+    "codex",
+    "pre-tool-use-bash",
+    dir(() => tempRoot("workit-codex-deadline-")),
+    {
+      tool_input: { command: "git push origin HEAD" },
+    },
+  );
+  const run = runCodex(payload, { WORKIT_HOOK_DEADLINE_MS: "1", WORKIT_STATE_DIR: state });
+  expect(run.status).toBe(0);
+  expect(run.json).toEqual({
+    hookSpecificOutput: {
+      hookEventName: "PreToolUse",
+      permissionDecision: "deny",
+      permissionDecisionReason:
+        "workit: host under load, this call was not judged. Retry once; if it repeats, stop and report (lead: run the workit verb, e.g. workit pr merge).",
+    },
+  });
+  expect(JSON.parse(readFileSync(path.join(state, "hook-skips.jsonl"), "utf8"))).toMatchObject({
+    host: "codex_cli",
+    event: "shell.pre",
+    outcome: "deny",
+  });
+});
+
 test("Given a fast Codex PreToolUse, When Codex runs the hook, Then its output is the plain dispatch output", () => {
   const cwd = dir(() => tempRoot("workit-codex-deadline-"));
   const state = dir(() => mkdtempSync(path.join(tmpdir(), "workit-codex-deadline-state-")));

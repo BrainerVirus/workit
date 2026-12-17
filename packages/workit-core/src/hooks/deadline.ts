@@ -5,8 +5,9 @@
 import { appendFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { resolveStateDir } from "../core/logger";
+import { deniedUnjudged, LATE_DENY_REASON, type DeadlineCallKind } from "./deadline-class";
 import { dispatchHook } from "./handle";
-import type { HookDecision, HookEventKind, HostAdapter, RenderedHook } from "./protocol";
+import type { HookDecision, HookEventKind, HookInput, HostAdapter, RenderedHook } from "./protocol";
 
 export const HOOK_SKIP_TEXT = "workit context skipped: host under load";
 
@@ -50,13 +51,15 @@ export const HOOK_SKIPS_FILE = "hook-skips.jsonl";
 /**
  * `skip`: the hook answered the minimal result; `late`: it answered in full,
  * past the deadline (stage `done`), or started a tool call's judgement past it
- * (stage `dispatch`, written before the handler runs so a host kill keeps it).
+ * (stage `dispatch`, written before the handler runs so a host kill keeps it);
+ * `deny`: past the hard limit, a tool call where the hook is the only gate was
+ * denied unjudged (deadline-class.ts).
  */
 export type HookSkip = {
   at: string;
   host: string;
   event: HookEventKind | null;
-  outcome: "skip" | "late";
+  outcome: "skip" | "late" | "deny";
   stage: "input" | "dispatch" | "done";
   elapsedMs: number;
 };
@@ -199,10 +202,27 @@ const parsedEvent = (
   adapter: HostAdapter,
   raw: unknown,
   env: NodeJS.ProcessEnv,
-): { native: string | null; event: HookEventKind | null } => {
+): { native: string | null; event: HookEventKind | null; input: HookInput | null } => {
   const parsed = raw === undefined ? null : adapter.parse(raw, env);
   const event = parsed ? (parsed.ok ? parsed.input.event.kind : parsed.event) : null;
-  return { native: parsed?.native ?? null, event };
+  return { native: parsed?.native ?? null, event, input: parsed?.ok ? parsed.input : null };
+};
+
+/** A parsed tool call as deadline-class.ts reads it; null for every other event. */
+const deadlineCall = (
+  input: HookInput | null,
+): { kind: DeadlineCallKind; text: string; agentType: string | null } | null => {
+  const event = input?.event;
+  const agentType = input?.session.agentType ?? null;
+  if (event?.kind === "shell.pre") return { kind: "shell", text: event.command, agentType };
+  if (event?.kind === "write.pre")
+    return {
+      kind: "write",
+      text: [...(event.paths ?? []), event.text ?? ""].join("\n"),
+      agentType,
+    };
+  if (event?.kind === "tool.pre") return { kind: "tool", text: event.tool, agentType };
+  return null;
 };
 
 /** Records one outcome; returns the parsed native event name for rendering. */
@@ -243,12 +263,42 @@ export const skippedHook = (
 };
 
 /**
+ * The answer for a tool call left unjudged: past the hard limit, a call where
+ * the hook is the only gate (deadline-class.ts) is denied with a retry, every
+ * other call skips. `overran`: a judgement bounded by the hard limit timed
+ * out. Under the hard limit it always skips.
+ */
+const unjudged = (
+  adapter: HostAdapter,
+  raw: unknown,
+  env: NodeJS.ProcessEnv,
+  budget: Budget,
+  hardMs: number,
+  overran = false,
+): DeadlineResult => {
+  const past = overran || budget.now() - budget.startedAt > hardMs;
+  const parsed = past ? parsedEvent(adapter, raw, env) : null;
+  const call = parsed && PRE_TOOL.has(parsed.event) ? deadlineCall(parsed.input) : null;
+  if (!call || !deniedUnjudged(call.kind, call.text, call.agentType))
+    return skippedHook(adapter, raw, env, budget, "dispatch");
+  const { native } = note(adapter, raw, env, budget, "deny", "dispatch");
+  return {
+    ...adapter.render({ kind: "deny", reason: LATE_DENY_REASON, unblock: null }, native),
+    error: `workit denied an unjudged tool call (past the ${hardMs} ms hard limit)`,
+    skipped: true,
+  };
+};
+
+/**
  * dispatchHook under the deadline: a hook already past it answers the
  * minimal result without running the handler, and a handler that overruns
  * it is abandoned. A synchronous handler cannot be interrupted once started;
  * one that finishes late answers in full and is recorded as late. A tool
  * call's judgement (PRE_TOOL) that starts past the deadline but before the
  * host's hard limit still runs, recorded as late first and bounded by it.
+ * Past the hard limit, a call only the hook gates is denied unjudged
+ * (`unjudged`). The payload read before this has no event to judge by yet, so
+ * a read that overruns keeps the plain skip.
  */
 export const dispatchWithin = async (
   adapter: HostAdapter,
@@ -272,18 +322,19 @@ export const dispatchWithin = async (
     );
   if (remaining() > 0) {
     const result = await run();
-    if (isTimedOut(result)) return skippedHook(adapter, raw, env, budget, "dispatch");
+    if (isTimedOut(result))
+      return unjudged(adapter, raw, env, budget, hardMs, budget.deadlineMs >= hardMs);
     if (remaining() < 0) note(adapter, raw, env, budget, "late", "done");
     return { ...result, skipped: false };
   }
   const judgeLate =
     budget.startedAt + hardMs - budget.now() > 0 &&
     PRE_TOOL.has(parsedEvent(adapter, raw, env).event);
-  if (!judgeLate) return skippedHook(adapter, raw, env, budget, "dispatch");
+  if (!judgeLate) return unjudged(adapter, raw, env, budget, hardMs);
   // The row comes first: a host that kills the hook at its own timeout still leaves it.
   note(adapter, raw, env, budget, "late", "dispatch");
   budget.deadlineMs = hardMs;
   const result = await run();
-  if (isTimedOut(result)) return skippedHook(adapter, raw, env, budget, "dispatch");
+  if (isTimedOut(result)) return unjudged(adapter, raw, env, budget, hardMs, true);
   return { ...result, skipped: false };
 };
