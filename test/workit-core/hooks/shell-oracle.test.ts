@@ -101,14 +101,18 @@ describe.each(["posix", "powershell"] as const)("%s", (dialect) => {
     expect(outcomes[dialect].compared.length).toBeGreaterThan(dialect === "posix" ? 2_000 : 1_700);
   });
 
-  test("every disagreement with tree-sitter is allowlisted, and every entry still disagrees", () => {
-    const { disagreements } = outcomes[dialect];
-    const unlisted = [...disagreements.values()].filter((row) => !listed.has(row.command));
-    const stale = entries.filter((entry) => !disagreements.has(entry.command));
+  test("every disagreement with tree-sitter is allowlisted", () => {
+    const unlisted = [...outcomes[dialect].disagreements.values()].filter(
+      (row) => !listed.has(row.command),
+    );
     expect(
       unlisted.map(describeRow),
       `segmentsOf and tree-sitter read these ${dialect} commands differently; fix the tokenizer or add an entry to ${path.basename(ALLOWLIST_FILE)} (who is right and why)`,
     ).toEqual([]);
+  });
+
+  test("every allowlist entry still disagrees", () => {
+    const stale = entries.filter((entry) => !outcomes[dialect].disagreements.has(entry.command));
     expect(
       stale.map((entry) => entry.command),
       `these ${path.basename(ALLOWLIST_FILE)} entries no longer disagree: remove them`,
@@ -116,10 +120,13 @@ describe.each(["posix", "powershell"] as const)("%s", (dialect) => {
   });
 
   const shell = SHELLS[dialect];
-  const present = onPath(shell);
+  // Windows `bash` is Git Bash or the WSL launcher, neither of which runs in an empty
+  // environment: the Linux and macOS jobs settle posix.
+  const windowsBash = shell === "bash" && process.platform === "win32";
+  const present = !windowsBash && onPath(shell);
   if (!present)
     console.log(
-      `shell-oracle: ${shell} is not on PATH; the real-shell check for ${dialect} is skipped`,
+      `shell-oracle: ${windowsBash ? "bash on Windows is not used" : `${shell} is not on PATH`}; the real-shell check for ${dialect} is skipped`,
     );
 
   test.skipIf(!present)(
