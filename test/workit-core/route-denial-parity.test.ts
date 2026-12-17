@@ -474,6 +474,17 @@ test("Given a PR body in a quoted heredoc substitution, When it mentions raw com
   }
 });
 
+test("Given a raw merge nested five scripts deep, When any host analyzes it, Then every host denies it as unanalyzable (verifier f5a40c3f)", async () => {
+  const root = workspace();
+  try {
+    const command = `${"echo $(".repeat(5)}gh pr merge 1${")".repeat(5)}`;
+    expect(await denialsByHost(root, command), command).toEqual(allHosts(true));
+    expect(String(await opencodeDenial(root, command))).toContain("nest too deep");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("Given a pathological command, When any host analyzes it, Then it answers in bounded time, and one it cannot analyze is denied with an unblock (review B1)", async () => {
   const root = workspace();
   try {

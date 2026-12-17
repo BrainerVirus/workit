@@ -192,10 +192,19 @@ test("G plain writes auto without autoHosts, W any raw write, unanalysable or no
     `ytrack --host ${WORK} issue comment W-1 --body x`,
     "ytrack issue comment DEMO-1 --body x",
     "YTRACK_CONFIG_DIR=/tmp/yt ytrack issue comment DEMO-1 --body x",
-    `${"eval ".repeat(8)}ytrack --host ${SANDBOX} issue comment DEMO-1 --body x`,
   ])
     for (const [host, run] of Object.entries(HOSTS))
       expect(run(command), `${host}: ${command}`).toBe("pass");
+  // Nested past the readers' depth, a command is unanalyzable on every host (f5a40c3f).
+  const deep = `${"eval ".repeat(8)}ytrack --host ${SANDBOX} issue comment DEMO-1 --body x`;
+  for (const [host, run] of Object.entries(HOSTS)) expect(run(deep), host).toBe("deny");
+  const reason = (
+    dispatchHook(
+      claudeCodeAdapter,
+      fixture("claude-code", "pre-tool-use-bash", root, { tool_input: { command: deep } }),
+    ).json as { hookSpecificOutput?: { permissionDecisionReason?: string } }
+  ).hookSpecificOutput?.permissionDecisionReason;
+  expect(reason).toContain("nest too deep");
 });
 
 test("G writes ask with autoHosts set, W a raw write naming an allowed host, T it still asks", () => {

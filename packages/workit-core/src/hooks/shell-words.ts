@@ -304,7 +304,8 @@ const scanSubexpression = (command: string, start: number, nesting: number): num
     const char = command[index];
     if (char === "`") index++;
     else if (char === "'" || char === '"') {
-      const end = closingQuote(command, index, "powershell", nesting);
+      const here = hereString(command, index, nesting);
+      const end = here ? here.end : closingQuote(command, index, "powershell", nesting);
       if (end < 0) return command.length;
       index = end;
     } else if (char === "(") depth++;
@@ -327,6 +328,36 @@ const scanString = (command: string, start: number, nesting: number): number => 
     else if (char === '"') return index;
   }
   return -1;
+};
+
+/**
+ * PowerShell: the here-string whose quote is at `quote` (`@'` or `@"` starting a
+ * token, then only blanks to the line's end): its body `[from, to)` and the index
+ * of the footer's `@`, or null when it is an ordinary quote.
+ */
+const hereString = (command: string, quote: number, nesting: number) => {
+  if (command[quote - 1] !== "@" || (quote >= 2 && !/[\s(]/.test(command[quote - 2]))) return null;
+  const header = /[ \t]*\r?\n/y;
+  header.lastIndex = quote + 1;
+  const blank = header.exec(command);
+  if (!blank) return null;
+  const newline = quote + blank[0].length;
+  const footer = `\n${command[quote]}@`;
+  const plain = command.indexOf(footer, newline);
+  if (plain < 0) throw new ShellAnalysisError("an unterminated here-string");
+  if (command[quote] === '"') {
+    let index = newline;
+    for (; index < command.length; index++) {
+      step();
+      const char = command[index];
+      if (char === "\n" && command.startsWith(footer, index)) break;
+      if (char === "`") index++;
+      else if (char === "$" && command[index + 1] === "(")
+        index = powershellSubEnd(command, index + 1, nesting + 1);
+    }
+    if (index !== plain) throw new ShellAnalysisError("a here-string whose end is unclear");
+  }
+  return { from: newline + 1, to: Math.max(newline + 1, plain), end: plain + 2 };
 };
 
 /** A heredoc delimiter written with a quote or backslash: its body is not expanded. */
@@ -610,6 +641,17 @@ const tokenize = (
     } else if (posix && char === "$" && next === '"') {
       if (wordStart < 0) wordStart = index;
       continue;
+    } else if (!posix && (char === "'" || char === '"') && hereString(command, index, nesting)) {
+      const here = hereString(command, index, nesting)!;
+      const body = command.slice(here.from, here.to);
+      word = word.slice(0, -1);
+      if (char === '"') {
+        subexpressions(here.from, body.length);
+        if (expandsInQuotes(body, dialect)) expanding = true;
+      }
+      word += char === '"' ? unquote(body, char, dialect) : body;
+      inWord = true;
+      index = here.end;
     } else if (char === "'" || char === '"') {
       const end = closingQuote(command, index, dialect, nesting);
       // An unterminated quote is a syntax error the shell may read otherwise: never guess.

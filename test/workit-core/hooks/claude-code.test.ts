@@ -233,6 +233,84 @@ test("G an unterminated quote or a superlinear command, W the tokenizer reads it
   expect(segmentsOf("a;".repeat(200_000))[0].unanalyzable).toBeUndefined();
 });
 
+/** `echo $(` `levels` deep around `inner`. */
+const echoLevels = (levels: number, inner: string) =>
+  `${"echo $(".repeat(levels)}${inner}${")".repeat(levels)}`;
+
+test("G a protected main, W PowerShell here-strings, T an `@' '@` body is text (apostrophes and quotes too), an `@\" \"@` body runs its `$( )`, and a doubtful end is unanalyzable (verifier 8432f6b0)", async () => {
+  await withProtectedMain(() => {
+    const root = tempRoot();
+    try {
+      const decide = (command: string) =>
+        (
+          dispatchHook(
+            claudeCodeAdapter,
+            fixture("claude-code", "pre-tool-use-bash", root, {
+              tool_name: "PowerShell",
+              tool_input: { command },
+            }),
+            {},
+          ).json as { hookSpecificOutput?: { permissionDecision?: string } }
+        ).hookSpecificOutput?.permissionDecision ?? "allow";
+      for (const command of [
+        "git commit -m @'\nit's\n'@",
+        "gh pr create --title x --body @'\nwe don't\n'@",
+        "$body = @'\nIt's a 'test'\n'@",
+        'Write-Output @"\n5" tall\n"@',
+        "$x = @'\n$(git checkout -b main)\n'@",
+      ])
+        expect(decide(command), command).toBe("allow");
+      for (const command of [
+        "echo @'\nit's\n'@; git checkout -b main",
+        'echo @"\n5" $(git checkout -b main)\n"@',
+        "echo x=@'\n' ; git checkout -b main ; echo '\n'@",
+        "echo @'\nit's",
+        'echo @"\nx`\n"@ ; git checkout -b main',
+        "echo \"$( @'\nit's )\n'@ ; git checkout -b main)\"",
+      ])
+        expect(decide(command), command).toBe("deny");
+      expect(segmentsOf("git commit -m @'\nit's\n'@", "powershell")[0].words).toEqual([
+        "git",
+        "commit",
+        "-m",
+        "it's",
+      ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+test("G a protected main, W a command nested more than four scripts deep, T it is unanalyzable and denied; four deep is still judged (verifier f5a40c3f)", async () => {
+  await withProtectedMain(() => {
+    const root = tempRoot();
+    try {
+      const reason = (command: string) =>
+        (
+          dispatchHook(
+            claudeCodeAdapter,
+            fixture("claude-code", "pre-tool-use-bash", root, { tool_input: { command } }),
+            {},
+          ).json as { hookSpecificOutput?: { permissionDecisionReason?: string } }
+        ).hookSpecificOutput?.permissionDecisionReason ?? null;
+      const branch = "git checkout -b main";
+      for (const command of [
+        echoLevels(5, branch),
+        `cat <<EOF\n${echoLevels(5, branch)}\nEOF`,
+        `echo \`${echoLevels(4, branch)}\``,
+        `${"eval ".repeat(5)}${branch}`,
+      ])
+        expect(reason(command), command).toContain("nest too deep");
+      const plain = reason(branch);
+      expect(plain).toContain("protected_ref");
+      expect(reason(echoLevels(4, branch))).toBe(plain);
+      expect(reason(echoLevels(4, "date"))).toBeNull();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
 test("permissionDecision hosts never receive allow, for any fixture or command", async () => {
   await withProtectedMain(() => {
     const root = tempRoot();
