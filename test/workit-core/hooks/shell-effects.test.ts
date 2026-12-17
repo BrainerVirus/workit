@@ -91,6 +91,24 @@ describe("paths", () => {
     ]);
   });
 
+  test("temp and scratch roots resolve only when a path needs a cause (#1231)", () => {
+    const resolutions = (command: string) => {
+      let count = 0;
+      const effects = of(command, {
+        scratchDirs: [P("/tmp/claude-1000/p/scratchpad")],
+        fs: { realpath: (file) => (count++, file), exists: () => true },
+      });
+      return { count, effects };
+    };
+    expect(resolutions("echo hi && git status").count).toBe(0);
+
+    const one = resolutions("rm -rf /tmp/a");
+    const two = resolutions("rm -rf /tmp/a /tmp/b");
+    expect(two.effects.removes.map((effect) => effect.cause)).toEqual(["tmp", "tmp"]);
+    // The roots resolve once per call; each further path adds only its own.
+    expect(two.count - one.count).toBe(1);
+  });
+
   test("a /tmp path that embeds the repo path is under tmp, not the repo (#1185)", () => {
     const [removed] = of("rm -rf /tmp/-home-u-repo-x").removes;
     expect(removed).toEqual({

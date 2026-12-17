@@ -189,21 +189,34 @@ class Walk {
     opaque: false,
   };
   private readonly fs: EffectsFs;
-  private readonly tmp: string[];
-  private readonly scratch: string[];
+  // Resolved on the first path that needs a cause, not per call: most commands
+  // name no path, and three realpaths per call made the corpus test time out on
+  // macOS, where /tmp is a link (#1231).
+  private tmpDirs: string[] | null = null;
+  private scratchDirs: string[] | null = null;
 
   constructor(
     private readonly command: string,
     private readonly ctx: EffectsEnv,
   ) {
     this.fs = ctx.fs ?? realFs;
-    const temp = [os.tmpdir(), ctx.env.TMPDIR, "/tmp"].filter(
-      (dir): dir is string => !!dir && path.isAbsolute(dir),
-    );
-    this.tmp = [...new Set(temp.map((dir) => this.real(dir)))];
-    this.scratch = (ctx.scratchDirs ?? [])
+  }
+
+  private get tmp(): string[] {
+    if (this.tmpDirs === null) {
+      const temp = [os.tmpdir(), this.ctx.env.TMPDIR, "/tmp"].filter(
+        (dir): dir is string => !!dir && path.isAbsolute(dir),
+      );
+      this.tmpDirs = [...new Set(temp.map((dir) => this.real(dir)))];
+    }
+    return this.tmpDirs;
+  }
+
+  private get scratch(): string[] {
+    this.scratchDirs ??= (this.ctx.scratchDirs ?? [])
       .filter((dir) => path.isAbsolute(dir))
       .map((dir) => this.real(dir));
+    return this.scratchDirs;
   }
 
   /** The real path of `file`: its deepest existing ancestor resolved, the rest appended. */
