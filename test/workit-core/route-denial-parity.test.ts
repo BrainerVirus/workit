@@ -461,10 +461,14 @@ test("Given a PR body in a quoted heredoc substitution, When it mentions raw com
       "gh pr create --title 'x' --body \"$(cat <<'EOF'\n## Summary\n1) Run `gh pr merge` only via workit\n2) `git push origin HEAD:main` is denied\nEOF\n)\"",
       "workit pr create --title x --body \"$(cat <<'EOF'\nNote :) then `gh pr merge 1` here\nEOF\n)\"",
       'gh pr create --title x --body "$(cat <<\'EOF\'\nquote "it\'s" (see 3) `git push origin main`\nEOF\n)"',
-      'gh pr create --title x --body "$(cat <<EOF\na) b) c) `gh pr merge 2`\nEOF\n)"',
+      "gh pr create --title x --body \"$(cat <<'EOF'\na) b) c) `gh pr merge 2`\nEOF\n)\"",
       "gh pr create --title x --body \"$(printf '%s\\n' '1) `gh pr merge 1`')\"",
     ])
       expect(await denialsByHost(root, command), command).toEqual(allHosts(false));
+    // An unquoted delimiter expands the body: bash runs its backticks, so the merge is judged.
+    const unquoted =
+      'gh pr create --title x --body "$(cat <<EOF\na) b) c) `gh pr merge 2`\nEOF\n)"';
+    expect(await denialsByHost(root, unquoted), unquoted).toEqual(allHosts(true));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
