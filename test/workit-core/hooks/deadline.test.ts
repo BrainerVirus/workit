@@ -214,6 +214,120 @@ test.each([
   },
 );
 
+const denyWorthy = () =>
+  fixture("claude-code", "pre-tool-use-bash", root(), {
+    tool_input: { command: "git checkout -b main" },
+  });
+
+test("Given a Claude Code PreToolUse that starts past the deadline but before the hard limit, When it runs, Then the real judgement answers and a late row is recorded before it", async () => {
+  const payload = denyWorthy();
+  const judged = dispatchHook(claudeCodeAdapter, payload, process.env).json;
+  expect(judged).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } });
+  const order: string[] = [];
+  let stdout = "";
+  const skips: HookSkip[] = [];
+  await runHookProcess(
+    claudeCodeAdapter,
+    [JSON.stringify(payload)],
+    { write: (chunk: string) => (stdout += chunk) },
+    { write: () => true },
+    process.env,
+    {
+      startedAt: 0,
+      now: () => 9_000,
+      record: (skip) => {
+        order.push("record");
+        skips.push(skip);
+      },
+      dispatch: (adapter, raw, env) => {
+        order.push("dispatch");
+        return dispatchHook(adapter, raw, env);
+      },
+    },
+  );
+  expect(JSON.parse(stdout)).toEqual(judged);
+  expect(order).toEqual(["record", "dispatch"]);
+  expect(skips).toEqual([
+    expect.objectContaining({
+      host: "claude_code",
+      event: "shell.pre",
+      outcome: "late",
+      stage: "dispatch",
+      elapsedMs: 9_000,
+    }),
+  ]);
+});
+
+test("Given a Claude Code PreToolUse that starts past the hard limit, When it runs, Then it skips as before", async () => {
+  let called = false;
+  const out = await run(claudeCodeAdapter, denyWorthy(), {
+    startedAt: 0,
+    now: () => 12_100,
+    dispatch: () => {
+      called = true;
+      return RAN;
+    },
+  });
+  expect(called).toBe(false);
+  expect(out.json).toEqual({
+    hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: SKIP },
+  });
+  expect(out.stderr).toContain("past the 8000 ms hook deadline");
+  expect(out.skips).toEqual([expect.objectContaining({ outcome: "skip", stage: "dispatch" })]);
+});
+
+test("Given a late Claude Code PreToolUse whose judgement overruns the hard limit, When it returns, Then it skips naming the hard limit after the late row", async () => {
+  const out = await run(claudeCodeAdapter, denyWorthy(), {
+    startedAt: Date.now() - 12_000 + 20,
+    dispatch: NEVER,
+  });
+  expect(out.json).toEqual({
+    hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: SKIP },
+  });
+  expect(out.stderr).toContain("past the 12000 ms hook deadline");
+  expect(out.skips.map((skip) => [skip.outcome, skip.stage])).toEqual([
+    ["late", "dispatch"],
+    ["skip", "dispatch"],
+  ]);
+});
+
+test.each([
+  ["Claude Code UserPromptSubmit", "user-prompt-submit", 8_100],
+  ["Claude Code PreCompact", "pre-compact", 8_100],
+  ["Claude Code PostToolUse", "post-tool-use-bash", 8_100],
+] as const)(
+  "Given a %s past the deadline but before the hard limit, When it runs, Then it still skips (context events are not judged late)",
+  async (_name, name, at) => {
+    const out = await run(claudeCodeAdapter, fixture("claude-code", name, root()), startingAt(at));
+    expect(out.json).not.toEqual({ ran: true });
+    expect(out.skips).toEqual([expect.objectContaining({ outcome: "skip" })]);
+  },
+);
+
+test("Given WORKIT_HOOK_DEADLINE_MS, When a Claude Code PreToolUse starts past it, Then the override sets the hard limit too and it skips", async () => {
+  let stdout = "";
+  const skips: HookSkip[] = [];
+  await runHookProcess(
+    claudeCodeAdapter,
+    [JSON.stringify(denyWorthy())],
+    { write: (chunk: string) => (stdout += chunk) },
+    { write: () => true },
+    { WORKIT_HOOK_DEADLINE_MS: "2000" },
+    { ...startingAt(2_100), record: (skip) => skips.push(skip) },
+  );
+  expect(JSON.parse(stdout)).not.toEqual({ ran: true });
+  expect(skips).toEqual([expect.objectContaining({ outcome: "skip" })]);
+});
+
+test("Given an explicit deadlineMs, When a PreToolUse starts past it, Then it skips with no hard-limit grace", async () => {
+  const out = await run(claudeCodeAdapter, denyWorthy(), {
+    ...startingAt(150),
+    deadlineMs: 100,
+  });
+  expect(out.json).not.toEqual({ ran: true });
+  expect(out.skips).toEqual([expect.objectContaining({ outcome: "skip" })]);
+});
+
 test("Given WORKIT_HOOK_DEADLINE_MS, When a Codex hook starts past it, Then the override wins over the host's deadline", async () => {
   let stdout = "";
   const skips: HookSkip[] = [];

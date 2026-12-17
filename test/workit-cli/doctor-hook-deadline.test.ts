@@ -17,12 +17,16 @@ const emptyBin = path.join(scratch, "empty-bin");
 mkdirSync(emptyBin, { recursive: true });
 
 const HOUR = 60 * 60 * 1000;
-const row = (agoMs: number, outcome: HookSkip["outcome"]): HookSkip => ({
+const row = (
+  agoMs: number,
+  outcome: HookSkip["outcome"],
+  stage: HookSkip["stage"] = outcome === "late" ? "done" : "dispatch",
+): HookSkip => ({
   at: new Date(Date.now() - agoMs).toISOString(),
   host: "claude_code",
   event: "context.turn",
   outcome,
-  stage: "dispatch",
+  stage,
   elapsedMs: 8_400,
 });
 
@@ -59,6 +63,18 @@ test("Given only late answers in the last day, When doctor runs, Then hook_deadl
   expect(check.detail).toContain("no hook skipped in the last day; 1 answered past it in full");
 });
 
+test("Given tool calls judged after a late start, When doctor runs, Then hook_deadline reports them apart from skips and does not warn", () => {
+  const state = path.join(scratch, "judged");
+  recordHookSkip({ ...row(HOUR, "late", "dispatch"), event: "shell.pre" }, state);
+  recordHookSkip({ ...row(2 * HOUR, "late", "dispatch"), event: "write.pre" }, state);
+  expect(countHookSkips(state, Date.now() - 24 * HOUR)).toEqual({ skip: 0, judged: 2, late: 0 });
+  const check = deadlineRow(state);
+  expect(check.status).toBe("info");
+  expect(check.detail).toContain(
+    "no hook skipped in the last day; 2 tool calls judged after a late start",
+  );
+});
+
 test("Given no recorded skips, When doctor runs, Then hook_deadline passes", () => {
   const check = deadlineRow(path.join(scratch, "none"));
   expect(check).toEqual({
@@ -78,9 +94,17 @@ test("Given skips written by the hook, When doctor counts them since a time, The
   recordHookSkip(at("2026-10-21T09:00:00Z", "skip"), state);
   recordHookSkip(at("2026-10-21T09:30:00Z", "late"), state);
   appendFileSync(path.join(state, "hook-skips.jsonl"), '{"at":"2026-10-21T09:40:00Z","outc\n');
-  expect(countHookSkips(state, Date.parse("2026-10-20T12:00:00Z"))).toEqual({ skip: 1, late: 1 });
+  expect(countHookSkips(state, Date.parse("2026-10-20T12:00:00Z"))).toEqual({
+    skip: 1,
+    judged: 0,
+    late: 1,
+  });
 });
 
 test("Given no state dir, When doctor counts skips, Then the count is zero", () => {
-  expect(countHookSkips(path.join(scratch, "no-such-state-dir"), 0)).toEqual({ skip: 0, late: 0 });
+  expect(countHookSkips(path.join(scratch, "no-such-state-dir"), 0)).toEqual({
+    skip: 0,
+    judged: 0,
+    late: 0,
+  });
 });

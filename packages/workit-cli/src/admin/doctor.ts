@@ -2656,8 +2656,12 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const HOOK_SKIPS_FILE = "hook-skips.jsonl";
 
 /** Skips and late answers recorded since `since` (epoch ms); torn lines are ignored. */
-export const countHookSkips = (stateDir: string, since: number): { skip: number; late: number } => {
-  const counts = { skip: 0, late: 0 };
+/** `skip`: answered the minimal result; `judged`: a tool call judged after a late start; `late`: answered in full past the deadline. */
+export const countHookSkips = (
+  stateDir: string,
+  since: number,
+): { skip: number; judged: number; late: number } => {
+  const counts = { skip: 0, judged: 0, late: 0 };
   let text = "";
   try {
     text = readFileSync(path.join(stateDir, HOOK_SKIPS_FILE), "utf8");
@@ -2666,9 +2670,10 @@ export const countHookSkips = (stateDir: string, since: number): { skip: number;
   }
   for (const line of text.split("\n")) {
     try {
-      const row = JSON.parse(line) as { at?: unknown; outcome?: unknown };
+      const row = JSON.parse(line) as { at?: unknown; outcome?: unknown; stage?: unknown };
       if (!(Date.parse(String(row.at)) >= since)) continue;
       if (row.outcome === "skip") counts.skip += 1;
+      else if (row.outcome === "late" && row.stage === "dispatch") counts.judged += 1;
       else if (row.outcome === "late") counts.late += 1;
     } catch {
       // A blank or torn line (a concurrent append) is not a skip.
@@ -2679,8 +2684,11 @@ export const countHookSkips = (stateDir: string, since: number): { skip: number;
 
 const checkHookDeadline = (res: Resolved): DoctorCheck => {
   const file = path.join(res.hookStateDir, HOOK_SKIPS_FILE);
-  const { skip, late } = countHookSkips(res.hookStateDir, Date.now() - DAY_MS);
-  const lateText = late > 0 ? `; ${late} answered past it in full` : "";
+  const { skip, judged, late } = countHookSkips(res.hookStateDir, Date.now() - DAY_MS);
+  const lateText = [
+    judged > 0 ? `; ${judged} tool call${judged === 1 ? "" : "s"} judged after a late start` : "",
+    late > 0 ? `; ${late} answered past it in full` : "",
+  ].join("");
   if (skip > 0)
     return {
       id: "hook_deadline",
@@ -2688,7 +2696,7 @@ const checkHookDeadline = (res: Resolved): DoctorCheck => {
       detail: `${skip} hook${skip === 1 ? "" : "s"} skipped past the hook deadline in the last day (host under load: Workit context, gates and nudges were not applied)${lateText} (${file})`,
       fix: "Lower the machine load: run heavy commands through `workit check` (the lease serializes them) and fewer parallel agents; WORKIT_HOOK_DEADLINE_MS raises the deadline",
     };
-  if (late > 0)
+  if (judged + late > 0)
     return {
       id: "hook_deadline",
       status: "info",
