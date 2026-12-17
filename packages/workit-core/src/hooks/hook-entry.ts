@@ -23,6 +23,7 @@ import path from "node:path";
 import { userHome } from "../core/workit-paths.mjs";
 import { shellScript } from "./delivery-verbs";
 import { expandGlob, globPattern } from "./path-glob";
+import { MAX_SCRIPT_DEPTH, ScriptDepthError } from "./shell-wrappers";
 import { segmentsOf, type Segment, type ShellDialect } from "./shell-words";
 import { pastOptions, WRAPPERS } from "./write-gate";
 
@@ -495,7 +496,6 @@ const segmentEntry = (
         .map((token) => (token ? tokenEntry(token, scan) : null))
         .find(Boolean) ?? null;
   noteLink(words, scan);
-  if (scan.depth >= 4) return null;
   const nested = (script: string) =>
     scanCommand(script, dialect, {
       ...scan,
@@ -516,6 +516,8 @@ const segmentEntry = (
     verb === "batch"
   )
     scripts.push(...(segment.stdin ?? []));
+  // Past the cap the command is unanalyzable: the caller denies it.
+  if (scripts.length && scan.depth >= MAX_SCRIPT_DEPTH) throw new ScriptDepthError();
   for (const text of scripts) {
     const hit = nested(text);
     if (hit) return hit;
@@ -562,7 +564,7 @@ const substitutions = (command: string): string[] => {
   return found;
 };
 
-/** The Workit hook entry `command` runs from `cwd`, or null when it runs none. */
+/** The Workit hook entry `command` runs from `cwd`, or null when it runs none. Throws ScriptDepthError past MAX_SCRIPT_DEPTH. */
 export const hookEntryRun = (
   cwd: string,
   command: string,

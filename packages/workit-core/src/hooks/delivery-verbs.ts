@@ -12,6 +12,7 @@
 // `uninstall`, `launch`), delete data (`gc`), import state (`state`) or write
 // outside the forge flow (`youtrack`, `changelog`, `knowledge`, `handoff`).
 // Pure string work: the OpenCode plugin bundles it.
+import { MAX_SCRIPT_DEPTH, ScriptDepthError } from "./shell-wrappers";
 import { segmentsOf, type ShellDialect } from "./shell-words";
 
 export const WORKIT_ALLOWED_VERBS = [
@@ -148,9 +149,6 @@ export const shellScript = (all: readonly string[]): string | null => {
   return words[words[flag + 1] === "--" ? flag + 2 : flag + 1] ?? null;
 };
 
-/** Shell scripts nest at most this deep before the reading stops. */
-const SCRIPT_DEPTH = 4;
-
 /**
  * Is `words` one Workit call of an allowed verb? Global `--json` and
  * `--cwd <dir>` may come first (they mean the same anywhere before `--`);
@@ -254,6 +252,7 @@ export const userOnlyWorkitCall = (
  * The asked verb (`WORKIT_ASKED_VERBS`) a Workit call in `command` runs, with
  * `plain` true when nothing but the verb follows `workit` (the spelling host
  * rules match: no env assignment, wrapper or global option before it), or null.
+ * Throws ScriptDepthError past MAX_SCRIPT_DEPTH.
  */
 export const askedWorkitCall = (
   command: string,
@@ -265,9 +264,10 @@ export const askedWorkitCall = (
     if (segment.unanalyzable) continue;
     // A shell's `-c` script, an `eval` and a command substitution run their own calls (#916).
     const script = shellScript(segment.words);
-    for (const inner of depth < SCRIPT_DEPTH
-      ? [...(script ? [script] : []), ...(segment.subs ?? [])]
-      : []) {
+    const inners = [...(script ? [script] : []), ...(segment.subs ?? [])];
+    // Past the cap the call is unanalyzable: the caller denies it.
+    if (inners.length && depth >= MAX_SCRIPT_DEPTH) throw new ScriptDepthError();
+    for (const inner of inners) {
       const found = askedWorkitCall(inner, "posix", depth + 1);
       if (found) return { ...found, plain: false };
     }

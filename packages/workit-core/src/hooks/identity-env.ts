@@ -33,6 +33,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { shellScript } from "./delivery-verbs";
+import { MAX_SCRIPT_DEPTH, ScriptDepthError } from "./shell-wrappers";
 import { segmentsOf, type ShellDialect } from "./shell-words";
 import { pastOptions, WRAPPERS } from "./write-gate";
 
@@ -196,7 +197,7 @@ const scanEnv = (
   const unset = (name: string | undefined) => note(scan, seg, name);
   /** `-S line`: the line is more of env's arguments (a `$` or backtick in it is never read). */
   const split = (line: string | undefined, rest: number, built: boolean) => {
-    if (line === undefined || depth >= 4) return risky(UNREADABLE);
+    if (line === undefined || depth >= MAX_SCRIPT_DEPTH) return risky(UNREADABLE);
     if (built || /[$`]/u.test(line)) risky(UNREADABLE);
     const tokens: string[] = [];
     const expanded = new Set<number>();
@@ -392,7 +393,9 @@ const scanCommand = (command: string, dialect: ShellDialect, depth: number, scan
       continue;
     }
     commandAt(words, scan, seg, expanded, at);
-    const script = depth < 4 ? (shellScript(words) ?? loginScript(words)) : null;
+    const script = shellScript(words) ?? loginScript(words);
+    // Past the cap the command is unanalyzable: the caller denies it.
+    if (script && depth >= MAX_SCRIPT_DEPTH) throw new ScriptDepthError();
     if (script) {
       // A script this command runs sees its prefix assignments.
       const before = scan.runs;
@@ -439,7 +442,8 @@ const powershellChange = (command: string, identity: boolean): string | null => 
  * The identity variable `command` changes, the state-location variable a
  * command that runs `workit` changes, or what it does there Workit cannot
  * read; null when none. `identity: false` (a host whose hooks stamp no agent)
- * reads only the state-location variables.
+ * reads only the state-location variables. Throws ScriptDepthError past
+ * MAX_SCRIPT_DEPTH.
  */
 export const identityEnvChange = (
   command: string,

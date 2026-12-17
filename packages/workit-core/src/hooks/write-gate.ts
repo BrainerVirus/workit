@@ -44,9 +44,11 @@ import {
   skipWorkitGlobals,
   workitInvocations,
   type RawInvocation,
+  analysisDenial,
 } from "./raw-git";
 import { expandGlob, globPattern } from "./path-glob";
 import { effectsOf, type Effects } from "./shell-effects";
+import { MAX_SCRIPT_DEPTH, ScriptDepthError } from "./shell-wrappers";
 import { segmentsOf, type Segment, type ShellDialect } from "./shell-words";
 import { CMD_VAR } from "./windows-reads";
 
@@ -1361,12 +1363,18 @@ const linkReach = (
   return [];
 };
 
+/** A nested script, read one level deeper: past MAX_SCRIPT_DEPTH the command is unanalyzable. */
+const deeper = <T>(script: T | null, depth: number): T | null => {
+  if (script !== null && depth >= MAX_SCRIPT_DEPTH) throw new ScriptDepthError();
+  return script;
+};
+
 /**
  * Whether a shell command recognizably edits files (redirects, `>& file`,
  * tee, sponge, touch, mkdir, cp/mv/rm, `sed -i`/`perl -i`, dd, and working-tree git: apply,
  * restore, checkout --, mv, rm). `targets` lists the files when they are all
  * known, else null. Interpreters and formatters are not detected; Workit's
- * own commands never count.
+ * own commands never count. Throws ScriptDepthError past MAX_SCRIPT_DEPTH.
  */
 export const shellWrites = (
   command: string,
@@ -1375,7 +1383,7 @@ export const shellWrites = (
   const targets: string[] = [];
   let unknown = false;
   for (const segment of segmentsOf(command)) {
-    const inner = depth < 4 ? wrappedScript(segment.words) : null;
+    const inner = deeper(wrappedScript(segment.words), depth);
     if (inner !== null) {
       const nested = shellWrites(inner, depth + 1);
       if (nested.writes && nested.targets === null) unknown = true;
@@ -2088,8 +2096,10 @@ const segmentTargets = (
       moved(plain);
       continue;
     }
-    const literal =
-      depth < 4 ? (wrappedScript(words) ?? (strict ? shellScript(pastLead(words)) : null)) : null;
+    const literal = deeper(
+      wrappedScript(words) ?? (strict ? shellScript(pastLead(words)) : null),
+      depth,
+    );
     // `S='…'; bash -c "$S"`: the script a variable set in this command holds.
     const held = literal !== null && strict === "registry" ? expansions(literal, vars, loops) : [];
     const inner = held.length === 1 ? held[0] : literal;
@@ -2108,7 +2118,7 @@ const segmentTargets = (
           ),
         );
     // `cmd /c "cd x && mklink …"`, `pwsh -c "a; b"`: every statement of the script.
-    const windows = strict && depth < 4 ? windowsScript(words, segment.stdin?.join("\n")) : null;
+    const windows = strict ? deeper(windowsScript(words, segment.stdin?.join("\n")), depth) : null;
     // A cmd target spelled `%X%` or `!X!` (`set X=…&& mklink /J %X% …`) is a value Workit does not read.
     const cmd = /^cmd(?:\.exe)?$/.test(commandName(pastLead(words)[0] ?? ""));
     // `pwsh -c "$S"`: a script the shell expands first is text Workit does not read.
@@ -2118,7 +2128,7 @@ const segmentTargets = (
       for (const file of segmentTargets(dir, windows, "powershell", depth + 1, strict, vars))
         targets.push(cmd && CMD_VAR.test(file) ? placeholderIn(dir, `${OPAQUE_TARGET}cmd`) : file);
     // `sudo -u U cp …`, `timeout 5 bash -c …`, `! cp …`: the wrapped command, judged on its own.
-    const bare = strict && depth < 4 ? unwrapped(words) : null;
+    const bare = strict ? deeper(unwrapped(words), depth) : null;
     if (bare?.length && dir !== undefined)
       targets.push(
         ...segmentTargets(
@@ -2133,7 +2143,8 @@ const segmentTargets = (
           vars,
         ),
       );
-    if (strict === "registry" && dir !== undefined && depth < 4) {
+    // At MAX_SCRIPT_DEPTH a segment is read as before; a script it runs is one level too deep.
+    if (strict === "registry" && dir !== undefined) {
       const run = words.slice(
         Math.max(
           0,
@@ -2217,6 +2228,7 @@ const segmentTargets = (
         // `./x.sh`: its shebang names the interpreter.
         for (const text of read(run[0]))
           (/^#!.*\b(?:python|node|bun|deno|ruby|perl|php)/.test(text) ? others : shells).push(text);
+      deeper(shells.length || others.length ? shells : null, depth);
       for (const script of shells)
         targets.push(...segmentTargets(dir, script, "posix", depth + 1, strict, vars));
       for (const raw of others) {
@@ -2252,6 +2264,7 @@ const segmentTargets = (
       }
       // An editor writes only when it runs commands: `-c`, `+cmd`, `-s`, ex mode or stdin.
       if (
+        depth < MAX_SCRIPT_DEPTH &&
         /^(?:n?vim?|ex|ed|emacs)$/.test(verb) &&
         (segment.stdin ||
           inputs.length > 0 ||
@@ -2268,13 +2281,13 @@ const segmentTargets = (
       // in this command, before the link exists.
       // `xargs` or `parallel` fills in the words its stdin feeds it (a heredoc, a here-string, `echo … |`).
       const feed = fed === undefined && !piped.length ? undefined : [fed, ...piped].join("\n");
-      for (const [linker = "", ...rest] of fedRuns(words, feed))
+      for (const [linker = "", ...rest] of depth < MAX_SCRIPT_DEPTH ? fedRuns(words, feed) : [])
         for (const source of linkReach(commandName(linker), rest, at, atAll))
           targets.push(path.join(source, LINK_SOURCE));
     }
     if (strict && dir !== undefined) {
       const runIn = dir;
-      for (const sub of depth < 4 ? (segment.subs ?? []) : [])
+      for (const sub of (segment.subs?.length && deeper(segment.subs, depth)) || [])
         targets.push(...segmentTargets(runIn, sub, dialect, depth + 1, strict, vars));
       const expanding = new Set(segment.expands ?? []);
       const stdin = segment.stdin?.join("\n");
@@ -2339,17 +2352,17 @@ const segmentTargets = (
         shellScript([verb, ...shellArgs]) === null
           ? (scriptArgs(verb, shellArgs).named ?? "")
           : null;
-      if (depth < 4 && verb === "eval")
+      if (verb === "eval" && deeper(shellArgs.length ? shellArgs : null, depth))
         targets.push(
           ...segmentTargets(runIn, shellArgs.join(" "), dialect, depth + 1, strict, vars),
         );
       else if (named !== null && /^<\(|^\/dev\/fd\/[1-9]/.test(named))
         targets.push(placeholderIn(runIn, `${OPAQUE_TARGET}${verb}`));
       else if (
-        depth < 4 &&
         segment.stdin &&
         named !== null &&
-        /^(?:-|\/dev\/stdin|\/dev\/fd\/0|\/proc\/self\/fd\/0)?$/.test(named)
+        /^(?:-|\/dev\/stdin|\/dev\/fd\/0|\/proc\/self\/fd\/0)?$/.test(named) &&
+        deeper(segment.stdin, depth)
       )
         for (const script of segment.stdin)
           targets.push(...segmentTargets(runIn, script, dialect, depth + 1, strict, vars));
@@ -2432,7 +2445,8 @@ const workitCwd = (
  * `strict` (an implementer's confinement) also reads `-c` shell scripts and
  * `$(…)`, counts writers the analysis cannot see in the directory they run
  * in, and judges `ln` sources. Absolute paths; [] when the command cannot be
- * analysed (fail open).
+ * analysed (fail open), except a script nested past MAX_SCRIPT_DEPTH, which
+ * throws ScriptDepthError (fail closed).
  */
 export const shellMutationTargets = (
   cwd: string,
@@ -2458,7 +2472,8 @@ export const shellMutationTargets = (
       ...gitMutationDirs(cwd, command, dialect).map((dir) => placeholderIn(dir, DIR_TARGET)),
     ]);
   } catch (error) {
-    if (strict === "registry") throw error;
+    // Past the nesting cap the command is unanalyzable for every guard, not only the registry's.
+    if (strict === "registry" || error instanceof ScriptDepthError) throw error;
     return [];
   }
 };
@@ -3234,7 +3249,8 @@ export function writeGate(
  * and mutating git commands in the directories they run in, then the
  * before-write gate on its writes. A command that is only
  * `WORKIT_LIVE_SESSION=override <command>` skips the guard and leaves a
- * ledger row. An allowed mutation refreshes the owner's marker.
+ * ledger row. An allowed mutation refreshes the owner's marker. A script
+ * nested past MAX_SCRIPT_DEPTH is unanalyzable: denied.
  */
 export function shellGate(
   cwd: string,
@@ -3244,12 +3260,28 @@ export function shellGate(
   deps?: LiveDeps,
 ): HookDecision {
   try {
+    return shellGates(cwd, command, owner, dialect, deps);
+  } catch (error) {
+    if (error instanceof ScriptDepthError) return analysisDenial(error);
+    throw error;
+  }
+}
+
+function shellGates(
+  cwd: string,
+  command: string,
+  owner: LiveOwner | null,
+  dialect: ShellDialect,
+  deps: LiveDeps | undefined,
+): HookDecision {
+  try {
     const windows = unquotedWindowsRegistry(command);
     const forged =
       ledgerVerdict(cwd, command, dialect) ??
       (windows ? { file: `the ${windows} registry`, registry: windows } : null);
     if (forged) return registryDeny(forged);
-  } catch {
+  } catch (error) {
+    if (error instanceof ScriptDepthError) throw error;
     // The registry check is never dropped: a command it could not analyse that
     // names a guarded path is denied.
     const text = command.replaceAll("\\", "/").replace(/['"]/g, "").toLowerCase();

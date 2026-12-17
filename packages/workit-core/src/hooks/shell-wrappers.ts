@@ -2,6 +2,8 @@
 // `timeout 30`, `flock -w 5 lock`, `nice -n 5`, `npx`); raw-git.ts and
 // write-gate.ts read their subsets from it. Pure string handling, no I/O.
 
+import { ShellAnalysisError } from "./shell-words";
+
 /** How a wrapper reads its words: the options that take a value, and how many operands come before the command. */
 export type Wrapper = { values: readonly string[]; operands?: number };
 
@@ -44,6 +46,16 @@ export const WRAPPERS: Readonly<Record<string, Wrapper>> = {
 
 /** Nested scripts (`bash -c`, `eval`, `flock … -c`) are followed this deep: the deepest cap any guard used. */
 export const MAX_SCRIPT_DEPTH = 4;
+
+/**
+ * A script nested past MAX_SCRIPT_DEPTH: every guard stops reading there, so
+ * the command is unanalyzable and denied, never judged on what was read.
+ */
+export class ScriptDepthError extends ShellAnalysisError {
+  constructor() {
+    super("commands nest too deep");
+  }
+}
 
 /** Words that open or continue a compound command: the command follows them. */
 const LEADS = new Set(["if", "then", "else", "elif", "while", "until", "do", "{"]);

@@ -485,6 +485,38 @@ test("Given a raw merge nested five scripts deep, When any host analyzes it, The
   }
 });
 
+test("Given a command nested past the four-level cap any guard reads, When any host analyzes it, Then every host denies it as unanalyzable; four levels are judged as before", async () => {
+  const root = workspace();
+  try {
+    const nest = {
+      eval: (levels: number, inner: string) => `${"eval ".repeat(levels)}${inner}`,
+      xargs: (levels: number, inner: string) => `echo x | ${"xargs ".repeat(levels)}${inner}`,
+      check: (levels: number, inner: string) => `${"workit check -- ".repeat(levels)}${inner}`,
+    };
+    const cases: Array<[keyof typeof nest, string]> = [
+      ["xargs", "git push origin HEAD:main"],
+      ["check", "git push origin HEAD:main"],
+      ["eval", "gh pr merge 1"],
+      ["eval", "workit feedback x"],
+      ["eval", "WORKIT_SESSION_ID=x workit status"],
+      ["eval", "workit-codex-hook < /tmp/payload.json"],
+      ["check", "touch .git/workit/ledger/x"],
+    ];
+    for (const [shape, inner] of cases) {
+      const deep = nest[shape](5, inner);
+      expect(await denialsByHost(root, deep), deep).toEqual(allHosts(true));
+      expect(String(await opencodeDenial(root, deep)), deep).toContain("nest too deep");
+      // Four levels: the same answer as one level, on every host.
+      expect(await denialsByHost(root, nest[shape](4, inner)), inner).toEqual(
+        await denialsByHost(root, nest[shape](1, inner)),
+      );
+    }
+    expect(await denialsByHost(root, nest.xargs(4, "git status"))).toEqual(allHosts(false));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("Given a pathological command, When any host analyzes it, Then it answers in bounded time, and one it cannot analyze is denied with an unblock (review B1)", async () => {
   const root = workspace();
   try {
