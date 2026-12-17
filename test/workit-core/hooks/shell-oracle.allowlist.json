@@ -115,29 +115,14 @@
       "reason": "segmentsOf respells a NAME=value word after `env` so every reader skips it as an assignment"
     },
     {
-      "command": "cat <<EOF\n$(git commit -m x)\nEOF",
-      "right": "tree-sitter",
-      "reason": "an unquoted heredoc body runs its `$( )`; segmentsOf reads the body as plain stdin (S5)"
-    },
-    {
       "command": "{ git commit -m x; }",
       "right": "tree-sitter",
       "reason": "`{` and `}` are reserved words that group commands; segmentsOf reads them as words (S5)"
     },
     {
-      "command": "cat <<EOF\n$(rm -rf build)\nEOF",
-      "right": "tree-sitter",
-      "reason": "an unquoted heredoc body runs its `$( )`; segmentsOf reads the body as plain stdin (S5)"
-    },
-    {
       "command": "{ rm -rf build; }",
       "right": "tree-sitter",
       "reason": "`{` and `}` are reserved words that group commands; segmentsOf reads them as words (S5)"
-    },
-    {
-      "command": "cat <<EOF\n$(workit check test)\nEOF",
-      "right": "tree-sitter",
-      "reason": "an unquoted heredoc body runs its `$( )`; segmentsOf reads the body as plain stdin (S5)"
     },
     {
       "command": "{ workit check test; }",
@@ -324,16 +309,6 @@
       "right": "tree-sitter",
       "reason": "`exit` is a PowerShell keyword, not a command",
       "settledBy": "pwsh"
-    },
-    {
-      "command": "echo \"== $i: $(npx playwright test)\"",
-      "right": "tree-sitter",
-      "reason": "a `$( )` inside a double-quoted string runs its command; segmentsOf's PowerShell dialect reads no command there (S5)"
-    },
-    {
-      "command": "echo \"== $i: $(workit check --heavy -- npx playwright test)\"",
-      "right": "tree-sitter",
-      "reason": "a `$( )` inside a double-quoted string runs its command; segmentsOf's PowerShell dialect reads no command there (S5)"
     },
     {
       "command": "Bash(npx:*)",
@@ -565,18 +540,6 @@
       "reason": "prose, not a command"
     },
     {
-      "command": "WORKIT_STATE_DIR=/tmp/alt \"$(command -v workit)\" status",
-      "right": "tree-sitter",
-      "reason": "a `$( )` inside a double-quoted string runs its command; segmentsOf's PowerShell dialect reads no command there (S5)",
-      "settledBy": "pwsh"
-    },
-    {
-      "command": "WORKIT_STATE_DIR=/x \"$(command -v workit)\" status",
-      "right": "tree-sitter",
-      "reason": "a `$( )` inside a double-quoted string runs its command; segmentsOf's PowerShell dialect reads no command there (S5)",
-      "settledBy": "pwsh"
-    },
-    {
       "command": "HOME=/x xargs workit status < ids",
       "right": "neither",
       "reason": "`<` is reserved in PowerShell (a parse error); segmentsOf and tree-sitter-powershell each guess"
@@ -639,21 +602,9 @@
       "reason": "prose, not a command"
     },
     {
-      "command": "echo \"$(date) $(npm test)\"",
-      "right": "tree-sitter",
-      "reason": "a `$( )` inside a double-quoted string runs its command; segmentsOf's PowerShell dialect reads no command there (S5)",
-      "settledBy": "pwsh"
-    },
-    {
       "command": "o=$(rm -rf x); npm test",
       "right": "by-design",
       "reason": "segmentsOf reads a PowerShell `$( )` as a group of its own commands, not as part of the argument word",
-      "settledBy": "pwsh"
-    },
-    {
-      "command": "echo \"$(cd web && npm test)\"",
-      "right": "tree-sitter",
-      "reason": "a `$( )` inside a double-quoted string runs its command; segmentsOf's PowerShell dialect reads no command there (S5)",
       "settledBy": "pwsh"
     },
     {
@@ -745,12 +696,6 @@
       "command": "echo $(git rev-parse HEAD)",
       "right": "by-design",
       "reason": "segmentsOf reads a PowerShell `$( )` as a group of its own commands, not as part of the argument word",
-      "settledBy": "pwsh"
-    },
-    {
-      "command": "echo \"$(git rev-parse HEAD) x\"",
-      "right": "tree-sitter",
-      "reason": "a `$( )` inside a double-quoted string runs its command; segmentsOf's PowerShell dialect reads no command there (S5)",
       "settledBy": "pwsh"
     },
     {

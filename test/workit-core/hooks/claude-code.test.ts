@@ -81,6 +81,60 @@ test("Claude PowerShell commands get the same branch policy as Bash", async () =
   });
 });
 
+// #1235: the shell expands an unquoted heredoc body and a PowerShell
+// double-quoted string, so a `$( )` (or backtick) there runs like a plain one.
+const HIDDEN_RUNS: Array<[tool: string, command: string]> = [
+  ["Bash", "cat <<EOF\n$(git checkout -b main)\nEOF"],
+  ["Bash", "cat <<EOF\n`git checkout -b main`\nEOF"],
+  ["Bash", "cat <<-EOF\n\tx $(echo $(git checkout -b main))\n\tEOF"],
+  ["Bash", "<<EOF cat\n$(git checkout -b main)\nEOF"],
+  ["Bash", "<<EOF\n$(git checkout -b main)\nEOF"],
+  ["PowerShell", 'echo "$(git checkout -b main)"'],
+  ["PowerShell", 'echo "x $(git checkout -b "main") y"'],
+  ["PowerShell", '$x = @"\n$(git checkout -b main)\n"@'],
+];
+const QUOTED_TEXT: Array<[tool: string, command: string]> = [
+  ["Bash", "cat <<'EOF'\n$(git checkout -b main)\nEOF"],
+  ["Bash", 'cat <<"EOF"\n$(git checkout -b main)\nEOF'],
+  ["Bash", "cat <<\\EOF\n$(git checkout -b main)\nEOF"],
+  ["Bash", 'cat <<E"OF"\n$(git checkout -b main)\nEOF'],
+  ["Bash", "cat <<-'EOF'\n\t`git checkout -b main`\n\tEOF"],
+  ["Bash", "cat <<EOF\n\\$(git checkout -b main)\nEOF"],
+  ["PowerShell", "echo '$(git checkout -b main)'"],
+  ["PowerShell", "$x = @'\n$(git checkout -b main)\n'@"],
+  ["PowerShell", 'echo "`$(git checkout -b main)"'],
+];
+
+test("G a protected main, W a branch creation hidden in an unquoted heredoc or a PowerShell expandable string, T it is denied like the plain one; quoted text still runs", async () => {
+  await withProtectedMain(() => {
+    const root = tempRoot();
+    try {
+      const reason = (tool_name: string, command: string) =>
+        (
+          dispatchHook(
+            claudeCodeAdapter,
+            fixture("claude-code", "pre-tool-use-bash", root, {
+              tool_name,
+              tool_input: { command },
+            }),
+            {},
+          ).json as { hookSpecificOutput?: { permissionDecisionReason?: string } }
+        ).hookSpecificOutput?.permissionDecisionReason ?? null;
+      const plain = {
+        Bash: reason("Bash", "git checkout -b main"),
+        PowerShell: reason("PowerShell", "git checkout -b main"),
+      };
+      expect(plain.Bash).toContain("protected_ref");
+      expect(plain.PowerShell).toContain("protected_ref");
+      for (const [tool, command] of HIDDEN_RUNS)
+        expect(reason(tool, command), command).toBe(plain[tool as keyof typeof plain]);
+      for (const [tool, command] of QUOTED_TEXT) expect(reason(tool, command), command).toBeNull();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
 test("permissionDecision hosts never receive allow, for any fixture or command", async () => {
   await withProtectedMain(() => {
     const root = tempRoot();

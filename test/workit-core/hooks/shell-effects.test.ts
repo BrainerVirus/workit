@@ -230,6 +230,34 @@ describe("commands past wrappers", () => {
     expect(effects.heavy.chain).toBe(false);
   });
 
+  test("an unquoted heredoc body's substitutions run; a quoted delimiter's body is text", () => {
+    expect(argvs("cat <<EOF\n$(rm -rf build) `make test`\nEOF")).toEqual([
+      "cat",
+      "rm -rf build",
+      "make test",
+    ]);
+    expect(argvs("cat <<-EOF\n\t$(echo $(make test))\n\tEOF")).toEqual([
+      "cat",
+      "echo $(make test)",
+      "make test",
+    ]);
+    for (const delimiter of ["'EOF'", '"EOF"', "\\EOF", 'E"OF"'])
+      expect(argvs(`cat <<${delimiter}\n$(rm -rf build)\nEOF`), delimiter).toEqual(["cat"]);
+    expect(argvs("cat <<EOF\n\\$(rm -rf build)\nEOF")).toEqual(["cat"]);
+  });
+
+  test("PowerShell: a `$( )` in a double-quoted string or here-string runs; single quotes are text", () => {
+    const ps = (command: string) => argvs(command, { dialect: "powershell" });
+    expect(ps('echo "== $i: $(npx playwright test)"')).toEqual([
+      "playwright test",
+      "echo == $i: $(npx playwright test)",
+    ]);
+    expect(ps('echo "$(git commit -m "x")"')).toContain("git commit -m x");
+    expect(ps('$x = @"\n$(rm -rf build)\n"@')).toContain("rm -rf build");
+    expect(ps("echo '$(rm -rf build)'")).toEqual(["echo $(rm -rf build)"]);
+    expect(ps('echo "`$(rm -rf build)"')).toEqual(["echo $(rm -rf build)"]);
+  });
+
   test("nested scripts past the depth cap are a depth fact", () => {
     const deep = 'bash -c \'bash -c "bash -c \\"bash -c \\\\\\"bash -c true\\\\\\"\\""\'';
     const effects = of(deep);

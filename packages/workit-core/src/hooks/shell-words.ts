@@ -249,6 +249,42 @@ const substitutionEnd = (command: string, start: number, nesting = 0): number =>
   return command.length;
 };
 
+/**
+ * PowerShell: the index of the `)` closing the `$(` whose `(` is at `start`.
+ * Its quoted strings (and their own `$( … )`) do not count.
+ */
+const powershellSubEnd = (command: string, start: number, nesting = 0): number => {
+  if (nesting > MAX_NESTING) throw new ShellAnalysisError("substitutions nest too deep");
+  let depth = 0;
+  for (let index = start; index < command.length; index++) {
+    const char = command[index];
+    if (char === "`") index++;
+    else if (char === "'") {
+      const end = closingQuote(command, index, "powershell");
+      if (end < 0) return command.length;
+      index = end;
+    } else if (char === '"') index = powershellStringEnd(command, index, nesting + 1);
+    else if (char === "(") depth++;
+    else if (char === ")" && --depth === 0) return index;
+  }
+  return command.length;
+};
+
+/** PowerShell: the `"` closing the expandable string at `start`, past its `$( … )`, or the end. */
+const powershellStringEnd = (command: string, start: number, nesting: number): number => {
+  for (let index = start + 1; index < command.length; index++) {
+    const char = command[index];
+    if (char === "`") index++;
+    else if (char === "$" && command[index + 1] === "(")
+      index = powershellSubEnd(command, index + 1, nesting + 1);
+    else if (char === '"') return index;
+  }
+  return command.length;
+};
+
+/** A heredoc delimiter written with a quote or backslash: its body is not expanded. */
+const QUOTED_DELIMITER = /['"\\]/u;
+
 /** The text of a quoted span without its quotes, escapes resolved. */
 const unquote = (body: string, quote: string, dialect: ShellDialect): string => {
   if (quote === "'") return dialect === "powershell" ? body.replaceAll("''", "'") : body;
@@ -346,7 +382,7 @@ export const segmentsOf = (
   options: SegmentOptions = {},
 ): Segment[] => {
   try {
-    return tokenize(command, dialect, options.spans === true);
+    return tokenize(command, dialect, options.spans === true, 0);
   } catch (error) {
     const why = error instanceof ShellAnalysisError ? error.message : String(error);
     return [{ words: [], redirects: [], unanalyzable: why }];
@@ -368,7 +404,23 @@ const afterEnv = (words: readonly string[]): boolean => {
   );
 };
 
-const tokenize = (command: string, dialect: ShellDialect, spans: boolean): Segment[] => {
+/** Segments read from `start` on in the command: their spans moved by `start`. */
+const shifted = (segments: Segment[], start: number): Segment[] => {
+  const shift = (span: [number, number]): [number, number] => [span[0] + start, span[1] + start];
+  for (const segment of segments) {
+    if (segment.spans) segment.spans = segment.spans.map(shift);
+    if (segment.redirectSpans) segment.redirectSpans = segment.redirectSpans.map(shift);
+  }
+  return segments;
+};
+
+const tokenize = (
+  command: string,
+  dialect: ShellDialect,
+  spans: boolean,
+  nesting: number,
+): Segment[] => {
+  if (nesting > MAX_NESTING) throw new ShellAnalysisError("substitutions nest too deep");
   const posix = dialect === "posix";
   const segments: Segment[] = [];
   let current: Segment = { words: [], redirects: [] };
@@ -382,7 +434,7 @@ const tokenize = (command: string, dialect: ShellDialect, spans: boolean): Segme
   let pending: "redirect" | "input" | "heredoc" | "herestring" | null = null;
   // `>&word`, `>& word`: an fd number (`2`, `3-`) or `-` duplicates or closes; any other word is a file.
   let duplicate = false;
-  const heredocs: Array<{ delimiter: string; owner: Segment }> = [];
+  const heredocs: Array<{ delimiter: string; owner: Segment; expands: boolean }> = [];
   const escape = posix ? "\\" : "`";
   const flushWord = () => {
     if (!inWord) return;
@@ -394,7 +446,12 @@ const tokenize = (command: string, dialect: ShellDialect, spans: boolean): Segme
         if (spans) (current.redirectSpans ??= []).push(span);
       }
     } else if (pending === "heredoc")
-      heredocs.push({ delimiter: text.replace(/^-/, ""), owner: current });
+      heredocs.push({
+        delimiter: text.replace(/^-/, ""),
+        owner: current,
+        // `<<EOF` expands its body (`$( … )`, backticks); `<<'EOF'`, `<<"EOF"`, `<<\EOF` do not.
+        expands: !QUOTED_DELIMITER.test(command.slice(wordStart, cursor)),
+      });
     else if (pending === "herestring") (current.stdin ??= []).push(text);
     else if (pending === "input") (current.inputs ??= []).push(text);
     else {
@@ -435,6 +492,25 @@ const tokenize = (command: string, dialect: ShellDialect, spans: boolean): Segme
     word += text;
     inWord = true;
   };
+  /**
+   * PowerShell: each `$( … )` in the expandable string body at `[from, from + length)`
+   * (here-strings too) runs before its command, read like an unquoted one: a group of
+   * its own segments. The body still ends where the string's first closing quote is.
+   */
+  const subexpressions = (from: number, length: number) => {
+    for (let at = from; at < from + length; at++) {
+      if (command[at] === "`") at++;
+      else if (command[at] === "$" && command[at + 1] === "(") {
+        const close = powershellSubEnd(command, at + 1, nesting + 1);
+        segments.push(
+          { words: [], redirects: [], group: "open" },
+          ...shifted(tokenize(command.slice(at + 2, close), dialect, spans, nesting + 1), at + 2),
+          { words: [], redirects: [], group: "close" },
+        );
+        at = close;
+      }
+    }
+  };
   const plain = posix ? PLAIN_POSIX : PLAIN_POWERSHELL;
   for (let index = 0; index < command.length; index++) {
     cursor = index;
@@ -473,6 +549,7 @@ const tokenize = (command: string, dialect: ShellDialect, spans: boolean): Segme
       const body = command.slice(index + 1, end < 0 ? undefined : end);
       if (posix && char === '"' && /\$\(|`/.test(body))
         (current.subs ??= []).push(...substitutions(body));
+      if (!posix && char === '"') subexpressions(index + 1, body.length);
       if (char === '"' && expandsInQuotes(body, dialect)) expanding = true;
       word += unquote(body, char, dialect);
       inWord = true;
@@ -490,10 +567,17 @@ const tokenize = (command: string, dialect: ShellDialect, spans: boolean): Segme
       afterOperator = false;
       // Each heredoc body, up to its delimiter line, is its command's stdin.
       while (heredocs.length) {
-        const { delimiter, owner } = heredocs.shift()!;
+        const { delimiter, owner, expands } = heredocs.shift()!;
         const lines = command.slice(index + 1).split("\n");
         const at = lines.findIndex((line) => line.trim() === delimiter);
-        (owner.stdin ??= []).push((at < 0 ? lines : lines.slice(0, at)).join("\n"));
+        const body = (at < 0 ? lines : lines.slice(0, at)).join("\n");
+        (owner.stdin ??= []).push(body);
+        // An unquoted delimiter's body runs its substitutions before the command does.
+        const runs = expands && /\$\(|`/.test(body) ? substitutions(body) : [];
+        if (runs.length) {
+          (owner.subs ??= []).push(...runs);
+          if (!segments.includes(owner)) segments.push(owner);
+        }
         index += (at < 0 ? lines : lines.slice(0, at + 1)).join("\n").length + 1;
       }
     } else if (/\s/.test(char)) flushWord();
