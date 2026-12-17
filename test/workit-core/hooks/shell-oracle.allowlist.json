@@ -207,11 +207,6 @@
       "settledBy": "pwsh"
     },
     {
-      "command": "skips the repository's git hooks",
-      "right": "not-shell",
-      "reason": "prose, not a command"
-    },
-    {
       "command": "GIT_CONFIG_PARAMETERS=\"'core.hookspath'='/x'\" git rebase origin/main",
       "right": "segmentsOf",
       "reason": "a quoted part of a bare word is unquoted (`a\"b\"` is `ab`); tree-sitter-powershell keeps the quotes",
@@ -519,11 +514,6 @@
       "settledBy": "pwsh"
     },
     {
-      "command": "PowerShell names a host's own session variable without a workit call: it runs",
-      "right": "not-shell",
-      "reason": "prose, not a command"
-    },
-    {
       "command": "Codex is judged like Claude Code; OpenCode stamps no agent, so its hook leaves identity variables alone",
       "right": "not-shell",
       "reason": "prose, not a command"
@@ -672,11 +662,6 @@
     },
     {
       "command": "psGroupRss sums one process group's rss from ps (KiB); groupRssBytes reads this process's group on Linux",
-      "right": "not-shell",
-      "reason": "prose, not a command"
-    },
-    {
-      "command": "psGroupCpu sums one process group's cputime and returns null for an absent group",
       "right": "not-shell",
       "reason": "prose, not a command"
     },

@@ -46,8 +46,11 @@ export type Segment = {
   redirectSpans?: Array<[number, number]>;
 };
 
-/** What `segmentsOf` records beyond the words: `spans` adds each word's place in the command. */
-export type SegmentOptions = { spans?: boolean };
+/**
+ * What `segmentsOf` records beyond the words: `spans` adds each word's place in the command.
+ * `budget` replaces the default work budget (scanning steps) for this call.
+ */
+export type SegmentOptions = { spans?: boolean; budget?: number };
 
 export type ShellDialect = "posix" | "powershell";
 
@@ -59,6 +62,36 @@ export class ShellAnalysisError extends Error {}
 
 /** Substitutions and quotes nest at most this deep. */
 const MAX_NESTING = 64;
+
+/**
+ * The work one `segmentsOf` call may do: scanning steps (one per character a
+ * scan visits; a run of plain word characters is one). A scan reads a character
+ * once per enclosing substitution re-read for it, so real commands stay near
+ * two steps per character (the hook corpus and oracle allowlist peak at 2.05); the base
+ * covers short commands. Past it the command is unanalyzable and denied, so a
+ * superlinear input (`((((…`) cannot outlast the host's hook timeout and run unjudged.
+ */
+const STEP_BASE = 1_000_000;
+const STEPS_PER_CHAR = 16;
+let steps = 0;
+let stepLimit = Number.POSITIVE_INFINITY;
+/**
+ * PowerShell: each string's or subexpression's end, by its start in the whole
+ * command (`offset` places the text being read), so a nested reading finds an
+ * end the outer one already found instead of scanning for it again.
+ */
+let ends = new Map<number, number>();
+let offset = 0;
+const remembered = (command: string, start: number, find: () => number): number => {
+  const known = ends.get(offset + start);
+  if (known !== undefined) return known < 0 ? known : Math.min(known - offset, command.length);
+  const end = find();
+  ends.set(offset + start, end < 0 ? end : offset + end);
+  return end;
+};
+const step = () => {
+  if (++steps > stepLimit) throw new ShellAnalysisError("the command takes too much work to read");
+};
 
 // Unquoted brace characters, told apart from quoted ones until a word ends.
 const OPEN = "\uE000";
@@ -138,7 +171,11 @@ const closingQuote = (
   nesting = 0,
 ): number => {
   const quote = command[start];
+  // PowerShell: an expandable string's `$( … )` holds statements, whose own quotes restart.
+  if (dialect === "powershell" && quote === '"')
+    return powershellStringEnd(command, start, nesting);
   for (let index = start + 1; index < command.length; index++) {
+    step();
     const char = command[index];
     if (quote === "'") {
       if (char !== "'") continue;
@@ -170,6 +207,7 @@ const closingQuote = (
 /** The index of the backtick closing the one at `start`, or the end. */
 const backtickEnd = (command: string, start: number): number => {
   for (let index = start + 1; index < command.length; index++) {
+    step();
     if (command[index] === "\\") index++;
     else if (command[index] === "`") return index;
   }
@@ -201,6 +239,7 @@ const skipHeredocs = (command: string, newline: number, delimiters: string[]): n
   while (delimiters.length) {
     const delimiter = delimiters.shift()!;
     for (;;) {
+      step();
       const lineEnd = command.indexOf("\n", index + 1);
       const line = command.slice(index + 1, lineEnd < 0 ? undefined : lineEnd);
       index = lineEnd < 0 ? command.length : lineEnd;
@@ -221,6 +260,7 @@ const substitutionEnd = (command: string, start: number, nesting = 0): number =>
   let wordStart = true;
   const heredocs: string[] = [];
   for (let index = start; index < command.length; index++) {
+    step();
     const char = command[index];
     const atWordStart = wordStart;
     wordStart = /[\s;&|()]/.test(char);
@@ -253,33 +293,40 @@ const substitutionEnd = (command: string, start: number, nesting = 0): number =>
  * PowerShell: the index of the `)` closing the `$(` whose `(` is at `start`.
  * Its quoted strings (and their own `$( … )`) do not count.
  */
-const powershellSubEnd = (command: string, start: number, nesting = 0): number => {
+const powershellSubEnd = (command: string, start: number, nesting = 0): number =>
+  remembered(command, start, () => scanSubexpression(command, start, nesting));
+
+const scanSubexpression = (command: string, start: number, nesting: number): number => {
   if (nesting > MAX_NESTING) throw new ShellAnalysisError("substitutions nest too deep");
   let depth = 0;
   for (let index = start; index < command.length; index++) {
+    step();
     const char = command[index];
     if (char === "`") index++;
-    else if (char === "'") {
-      const end = closingQuote(command, index, "powershell");
+    else if (char === "'" || char === '"') {
+      const end = closingQuote(command, index, "powershell", nesting);
       if (end < 0) return command.length;
       index = end;
-    } else if (char === '"') index = powershellStringEnd(command, index, nesting + 1);
-    else if (char === "(") depth++;
+    } else if (char === "(") depth++;
     else if (char === ")" && --depth === 0) return index;
   }
   return command.length;
 };
 
-/** PowerShell: the `"` closing the expandable string at `start`, past its `$( … )`, or the end. */
-const powershellStringEnd = (command: string, start: number, nesting: number): number => {
+/** PowerShell: the `"` closing the expandable string at `start`, past its `$( … )`, or -1. */
+const powershellStringEnd = (command: string, start: number, nesting: number): number =>
+  remembered(command, start, () => scanString(command, start, nesting));
+
+const scanString = (command: string, start: number, nesting: number): number => {
   for (let index = start + 1; index < command.length; index++) {
+    step();
     const char = command[index];
     if (char === "`") index++;
     else if (char === "$" && command[index + 1] === "(")
       index = powershellSubEnd(command, index + 1, nesting + 1);
     else if (char === '"') return index;
   }
-  return command.length;
+  return -1;
 };
 
 /** A heredoc delimiter written with a quote or backslash: its body is not expanded. */
@@ -310,6 +357,7 @@ const ansiC = (command: string, start: number): { text: string; end: number } =>
   let text = "";
   let index = start + 1;
   for (; index < command.length && command[index] !== "'"; index++) {
+    step();
     const char = command[index];
     if (char !== "\\" || index + 1 >= command.length) {
       text += char;
@@ -326,6 +374,7 @@ const ansiC = (command: string, start: number): { text: string; end: number } =>
       index += octal[0].length - 1;
     } else text += C_ESCAPES[rest[0]] ?? rest[0];
   }
+  if (index >= command.length) throw new ShellAnalysisError("an unterminated $' quote");
   return { text, end: index };
 };
 
@@ -333,6 +382,7 @@ const ansiC = (command: string, start: number): { text: string; end: number } =>
 const substitutions = (body: string): string[] => {
   const found: string[] = [];
   for (let index = 0; index < body.length; index++) {
+    step();
     const char = body[index];
     if (char === "\\") index++;
     else if (char === "`") {
@@ -381,11 +431,18 @@ export const segmentsOf = (
   dialect: ShellDialect = "posix",
   options: SegmentOptions = {},
 ): Segment[] => {
+  const saved = { steps, stepLimit, ends, offset };
+  steps = 0;
+  ends = new Map();
+  offset = 0;
+  stepLimit = options.budget ?? STEP_BASE + STEPS_PER_CHAR * command.length;
   try {
     return tokenize(command, dialect, options.spans === true, 0);
   } catch (error) {
     const why = error instanceof ShellAnalysisError ? error.message : String(error);
     return [{ words: [], redirects: [], unanalyzable: why }];
+  } finally {
+    ({ steps, stepLimit, ends, offset } = saved);
   }
 };
 
@@ -499,20 +556,29 @@ const tokenize = (
    */
   const subexpressions = (from: number, length: number) => {
     for (let at = from; at < from + length; at++) {
+      step();
       if (command[at] === "`") at++;
       else if (command[at] === "$" && command[at + 1] === "(") {
         const close = powershellSubEnd(command, at + 1, nesting + 1);
-        segments.push(
-          { words: [], redirects: [], group: "open" },
-          ...shifted(tokenize(command.slice(at + 2, close), dialect, spans, nesting + 1), at + 2),
-          { words: [], redirects: [], group: "close" },
-        );
+        offset += at + 2;
+        let inner: Segment[];
+        try {
+          inner = tokenize(command.slice(at + 2, close), dialect, spans, nesting + 1);
+        } finally {
+          offset -= at + 2;
+        }
+        segments.push({ words: [], redirects: [], group: "open" }, ...shifted(inner, at + 2), {
+          words: [],
+          redirects: [],
+          group: "close",
+        });
         at = close;
       }
     }
   };
   const plain = posix ? PLAIN_POSIX : PLAIN_POWERSHELL;
   for (let index = 0; index < command.length; index++) {
+    step();
     cursor = index;
     // A run of characters no rule treats specially joins the word at once.
     plain.lastIndex = index;
@@ -545,15 +611,17 @@ const tokenize = (
       if (wordStart < 0) wordStart = index;
       continue;
     } else if (char === "'" || char === '"') {
-      const end = closingQuote(command, index, dialect);
-      const body = command.slice(index + 1, end < 0 ? undefined : end);
+      const end = closingQuote(command, index, dialect, nesting);
+      // An unterminated quote is a syntax error the shell may read otherwise: never guess.
+      if (end < 0) throw new ShellAnalysisError(`an unterminated ${char} quote`);
+      const body = command.slice(index + 1, end);
       if (posix && char === '"' && /\$\(|`/.test(body))
         (current.subs ??= []).push(...substitutions(body));
       if (!posix && char === '"') subexpressions(index + 1, body.length);
       if (char === '"' && expandsInQuotes(body, dialect)) expanding = true;
       word += unquote(body, char, dialect);
       inWord = true;
-      index = end < 0 ? command.length : end;
+      index = end;
     } else if (posix && char === "`") {
       const end = backtickEnd(command, index);
       const inner = command.slice(index + 1, end);
