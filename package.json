@@ -75,7 +75,10 @@
     "react-devtools-core": "8.0.0",
     "react-doctor": "0.9.23",
     "semantic-release": "25.0.9",
-    "typescript": "7.0.2"
+    "tree-sitter-bash": "0.25.1",
+    "tree-sitter-powershell": "0.26.6",
+    "typescript": "7.0.2",
+    "web-tree-sitter": "0.27.3"
   },
   "dependenciesMeta": {
     "lefthook": {

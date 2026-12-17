@@ -260,9 +260,39 @@ const PINNED_BUN = (
 ).packageManager?.replace(/^bun@/, "");
 const sizeCheckApplies = Bun.version === PINNED_BUN;
 // The task store's write side: hooks only read (core/task-read.ts, #807). Classic zod and its
-// JSON Schema emitter: hook-loaded schemas import zod from core/zod-mini.ts.
+// JSON Schema emitter: hook-loaded schemas import zod from core/zod-mini.ts. tree-sitter: the
+// shell-parser oracles are test-only (#1235; ~2 MB of wasm per dialect).
 const FORBIDDEN =
-  /\/(doctor|setup|setup-state|uninstall|host-install|init)\.ts$|\/src\/core\.ts$|\/core\/task-store\.ts$|\/zod\/v4\/(classic\/|core\/(to-json-schema|json-schema-processors|json-schema-generator)\.js$)/;
+  /\/(doctor|setup|setup-state|uninstall|host-install|init)\.ts$|\/src\/core\.ts$|\/core\/task-store\.ts$|\/zod\/v4\/(classic\/|core\/(to-json-schema|json-schema-processors|json-schema-generator)\.js$)|\/node_modules\/(web-tree-sitter|tree-sitter-[^/]+)\//;
+
+// #1235: tree-sitter and its grammars are dev-only test oracles (shell-oracle.ts). No package
+// source imports them and no package depends on them, so no hook, plugin or CLI ships them.
+const ORACLE_PACKAGES = /^(?:web-tree-sitter|tree-sitter-[\w-]+)$/;
+const ORACLE_IMPORT =
+  /\b(?:from|import|require)\s*\(?\s*["'](?:web-tree-sitter|tree-sitter-[\w-]+)["'/]/;
+
+test("no package source imports tree-sitter and no package depends on it", () => {
+  const sources = [...new Bun.Glob("packages/*/src/**/*.{ts,tsx,mts,js}").scanSync({ cwd: ROOT })];
+  expect(sources.length).toBeGreaterThan(100);
+  expect(
+    sources.filter((file) => ORACLE_IMPORT.test(readFileSync(path.join(ROOT, file), "utf8"))),
+  ).toEqual([]);
+  const manifests = [...new Bun.Glob("packages/*/package.json").scanSync({ cwd: ROOT })];
+  expect(manifests.length).toBeGreaterThan(3);
+  const depending = manifests.flatMap((file) => {
+    const manifest = JSON.parse(readFileSync(path.join(ROOT, file), "utf8")) as Record<
+      string,
+      unknown
+    >;
+    return ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"].flatMap(
+      (field) =>
+        Object.keys((manifest[field] as Record<string, string> | undefined) ?? {})
+          .filter((name) => ORACLE_PACKAGES.test(name))
+          .map((name) => `${file}: ${field}.${name}`),
+    );
+  });
+  expect(depending).toEqual([]);
+});
 
 test("a hook bundle loads no doctor/setup modules, the core barrel, the task store's write side or classic zod, within its size budget", () => {
   const out = mkdtempSync(path.join(tmpdir(), "workit-hook-bundle-"));

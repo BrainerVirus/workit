@@ -1,12 +1,14 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
 
-  "ignoreBinaries": ["glab"],
+  "ignoreBinaries": ["glab", "pwsh"],
   "ignoreDependencies": [
     "@semantic-release/github",
     "@semantic-release/npm",
     "@semantic-release/release-notes-generator",
-    "conventional-changelog-conventionalcommits"
+    "conventional-changelog-conventionalcommits",
+    "tree-sitter-bash",
+    "tree-sitter-powershell"
   ],
   "ignoreUnresolved": [
     "packages/workit-cli/scripts/build.ts",
