@@ -708,7 +708,8 @@ function walk(
   let prefix: Record<string, string> = {};
   const sessionConfig: string[] = [];
   const nested = (script: string | null | undefined, inner: ShellDialect) => {
-    if (!script || depth >= MAX_DEPTH) return;
+    if (!script) return;
+    if (depth >= MAX_DEPTH) throw new ShellAnalysisError("commands nest too deep");
     const env = { ...exported, ...prefix };
     const inside = seen
       ? walk(script, inner, depth + 1, seen, env)
