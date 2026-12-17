@@ -75,6 +75,68 @@ for (const [runtime, plugin] of RUNTIMES) {
   });
 }
 
+const LATE_DENY = {
+  hookSpecificOutput: {
+    hookEventName: "PreToolUse",
+    permissionDecision: "deny",
+    permissionDecisionReason:
+      "workit: host under load, this call was not judged. Retry once; if it repeats, stop and report (lead: run the workit verb, e.g. workit pr merge).",
+  },
+};
+
+test.each([
+  ["a raw push", { tool_input: { command: "git push origin HEAD" } }],
+  ["a raw merge", { tool_input: { command: "gh pr merge 3 --squash" } }],
+  [
+    "a confined verifier's write",
+    { tool_input: { command: "echo x > out.txt" }, agent_id: "a-1", agent_type: "workit:verifier" },
+  ],
+])(
+  "Given a PreToolUse with %s past the hard limit, When the launcher runs, Then it denies unjudged before the runtime loads and records the deny",
+  (_name, extra) => {
+    const state = scratch("workit-claude-deadline-state-");
+    // A runtime that cannot start: reaching it would fail open with `{}`.
+    const run = runHook(
+      PLUGIN_DIR,
+      fixture("claude-code", "pre-tool-use-bash", scratch("root"), extra),
+      {
+        WORKIT_HOOK_DEADLINE_MS: "1",
+        WORKIT_STATE_DIR: state,
+        WORKIT_CLAUDE_RUNTIME: "source",
+        WORKIT_BUN: path.join(state, "no-bun-here"),
+      },
+    );
+    expect(run.status).toBe(0);
+    expect(outputProblem("PreToolUse", run.json)).toBeNull();
+    expect(run.json).toEqual(LATE_DENY);
+    expect(run.stderr).not.toContain("hook unavailable");
+    const rows = readFileSync(path.join(state, "hook-skips.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(rows).toEqual([
+      expect.objectContaining({
+        host: "claude_code",
+        event: "shell.pre",
+        outcome: "deny",
+        stage: "dispatch",
+      }),
+    ]);
+  },
+);
+
+test("Given a lead's `workit pr merge` past the hard limit, When the launcher runs, Then it is not denied unjudged", () => {
+  const run = runHook(
+    PLUGIN_DIR,
+    fixture("claude-code", "pre-tool-use-bash", scratch("root"), {
+      tool_input: { command: "workit pr merge 3" },
+    }),
+    { WORKIT_HOOK_DEADLINE_MS: "1", WORKIT_STATE_DIR: scratch("workit-claude-deadline-state-") },
+  );
+  expect(run.status).toBe(0);
+  expect(run.json).not.toEqual(LATE_DENY);
+});
+
 test("Given the shipped hooks.json, When Claude reads it, Then prompt, tool and subagent hooks allow 15 s, SessionStart and Stop 20 s and SessionEnd 10 s", () => {
   const hooks = JSON.parse(readFileSync(path.join(PLUGIN_DIR, "hooks", "hooks.json"), "utf8"))
     .hooks as Record<string, Array<{ hooks: Array<{ timeout: number }> }>>;

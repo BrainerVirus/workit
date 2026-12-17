@@ -750,6 +750,97 @@ const budgetDue = (() => {
   }
 })();
 
+// Past the hard limit for a tool call's judgement (workit-core hooks/deadline.ts
+// HOST_HARD_LIMITS, which WORKIT_HOOK_DEADLINE_MS sets too), the runtime would
+// load too late to judge: a call only the hook gates is denied unjudged here,
+// before it loads, and every other call goes on as before. A copy of
+// workit-core hooks/deadline-class.ts between its markers, types removed
+// (test/workit-core/hooks/deadline-class.test.ts holds them equal).
+const HARD_LIMIT_MS = 12_000;
+// deadline-class:begin
+/** A late tool call's deny, when it falls in the class. */
+const LATE_DENY_REASON =
+  "workit: host under load, this call was not judged. Retry once; if it repeats, stop and report (lead: run the workit verb, e.g. workit pr merge).";
+
+/** A `workit` call, from its segment start (after any `NAME=value` prefix) to the next separator. */
+const WORKIT_SEGMENT =
+  /(^|[;&|(`\n]|\$\()(\s*(?:\w+=\S*\s+)*)(?:\S*[\\/])?workit(?:-cli)?(?:\.exe|\.cmd)?(?=\s|$)[^;&|`)\n]*/g;
+const RAW_MERGE = /\bgh\b[^\n;&|]*\bpr\s+merge\b|\bglab\b[^\n;&|]*\bmr\s+merge\b/i;
+const RAW_PUSH = /\bgit\b[^\n;&|]*\bpush\b/i;
+const FORGE_API = /\b(?:gh|glab)\b[^\n;&|]*\bapi\b[^\n;&|]*/gi;
+const API_WRITE =
+  /\s(?:-X\s*|--method[\s=]+)(?!GET\b)\w|\s-[a-zA-Z]*[fF](?=\s|$|=)|\s--(?:field|raw-field|input)\b/i;
+const YTRACK = /ytrack(?![\w/-]|\.(?!exe|cmd))/i;
+// The registries write-reach.ts guards, by name: a repo ledger or store, the
+// state dir's issued, approvals, verdicts and agent stamps, the config dir. Not
+// the state dir itself: Workit worktrees live under it.
+const REGISTRY =
+  /[\\/]workit[\\/](?:ledger|store\.db|folders[\\/])|(?:^|[\\/\s"'=])(?:issued[^\\/\s"']*|approvals|verdicts|agent-stamps)(?:[\\/\s"']|$)|workspaces\.json|\.config[\\/]workit(?:[\\/\s"']|$)/i;
+// A shell command that may write or run a script (launcher MAYBE_GATED and IMPLEMENTER_GATED).
+const FD_ONLY_REDIRECT =
+  /\d*>&(?:\d+|-)(?![^\s;&|()<>])|[\d&]*>>?\s*\/dev\/(?:null|stdout|stderr|tty)(?![^\s;&|()<>])/g;
+const MAY_WRITE =
+  />|\b(?:git|gh|glab|tee|sponge|touch|mkdir|rm|rmdir|mv|cp|truncate|install|ln|patch|dd|sed|perl|set-content|add-content|out-file|new-item|ni|remove-item|del|copy-item|move-item|unlink|chmod|chown|chgrp|shred|chattr|setfacl|rsync|find|xargs|g?awk|python[\d.]*|node|bunx?|deno|npx|tsx|ruby|php|sh|bash|zsh|dash|ksh|pwsh|powershell|mkfifo|wget|curl|tar|unzip|eval|source|exec)\b|\$\(|`|<\(|\/dev\/(?:stdin|fd)|(?:^|[;&|(\n])\s*(?:\.\s+\S|\.{0,2}\/)/i;
+const CONFINED = /(?:^|[:/-])(?:implementer|verifier|reviewer)$/i;
+
+/** The command with every `workit …` call blanked, as written and with quotes and backslashes gone. */
+const spellings = (text) => {
+  const joined = text.replace(/\\\r?\n/g, "");
+  return [joined, joined.replace(/['"\\]/g, "")].map((form) =>
+    form.replace(WORKIT_SEGMENT, (_all, start, prefix) => `${start}${prefix}`),
+  );
+};
+
+/**
+ * Whether a tool call past the hard limit is denied unjudged: `kind` the call
+ * (shell, write, other tool), `text` its command or, for a write, its paths
+ * and input, `agentType` the subagent's type (null for the lead).
+ */
+const deniedUnjudged = (kind, text, agentType) => {
+  const confined = typeof agentType === "string" && CONFINED.test(agentType);
+  if (kind === "write") return confined || REGISTRY.test(text);
+  if (kind !== "shell") return false;
+  return spellings(text).some(
+    (form) =>
+      RAW_MERGE.test(form) ||
+      RAW_PUSH.test(form) ||
+      [...form.matchAll(FORGE_API)].some(([call]) => API_WRITE.test(call)) ||
+      YTRACK.test(form) ||
+      YTRACK.test(form.replace(/`/g, "")) ||
+      REGISTRY.test(form) ||
+      (confined && MAY_WRITE.test(form.replace(FD_ONLY_REDIRECT, " "))),
+  );
+};
+// deadline-class:end
+/** The late deny's hook-skips row (deadline.ts HookSkip), or null to go on. */
+const lateDeny = (() => {
+  try {
+    const value = parsed;
+    if (value?.hook_event_name !== "PreToolUse" || typeof value.tool_name !== "string") return null;
+    const override = Number(process.env.WORKIT_HOOK_DEADLINE_MS);
+    const hardMs = Number.isFinite(override) && override > 0 ? override : HARD_LIMIT_MS;
+    const elapsedMs = Date.now() - performance.timeOrigin;
+    if (!(elapsedMs > hardMs)) return null;
+    const input = value.tool_input ?? {};
+    const shell = SHELLS.has(value.tool_name) && typeof input.command === "string";
+    const kind = shell ? "shell" : EDITS.has(value.tool_name) ? "write" : "tool";
+    const text =
+      kind === "shell" ? input.command : kind === "write" ? JSON.stringify(input) : value.tool_name;
+    const agentType = typeof value.agent_type === "string" ? value.agent_type : null;
+    if (!deniedUnjudged(kind, text, agentType)) return null;
+    return {
+      at: new Date().toISOString(),
+      host: "claude_code",
+      event: `${kind}.pre`,
+      outcome: "deny",
+      stage: "dispatch",
+      elapsedMs: Math.round(elapsedMs),
+    };
+  } catch {
+    return null;
+  }
+})();
+
 // The plugin dir this hook runs from (`<config>/plugins/cache/<mkt>/workit/<version>`)
 // against the newest version the registry lists beside it: while the line has not
 // been given this session, the runtime runs (src/stale-plugin.ts holds the same test).
@@ -787,7 +878,7 @@ const markerFor = (session, installed) =>
 
 const fastAllow = (() => {
   try {
-    if (parsed === undefined) return false;
+    if (parsed === undefined || lateDeny) return false;
     const value = parsed;
     const command = value?.tool_input?.command;
     if (
@@ -959,7 +1050,26 @@ const quietStop =
   );
 
 process.env.WORKIT_PLUGIN_ROOT = root;
-if (quietStop || fastAllow) {
+if (lateDeny) {
+  try {
+    mkdirSync(stateDir(), { recursive: true });
+    appendFileSync(path.join(stateDir(), "hook-skips.jsonl"), `${JSON.stringify(lateDeny)}\n`);
+  } catch {
+    // The deny still reaches Claude; only the doctor count is lost.
+  }
+  process.stderr.write(
+    `[workit] workit denied an unjudged tool call (past the hard limit, ${lateDeny.elapsedMs} ms)\n`,
+  );
+  process.stdout.write(
+    `${JSON.stringify({
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "deny",
+        permissionDecisionReason: LATE_DENY_REASON,
+      },
+    })}\n`,
+  );
+} else if (quietStop || fastAllow) {
   process.stdout.write("{}\n");
 } else if (fromSource) {
   const run = spawnSync(process.env.WORKIT_BUN ?? "bun", [source], {
