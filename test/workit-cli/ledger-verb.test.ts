@@ -336,7 +336,7 @@ test("handoff prints a resume brief, and --record makes it the next brief's last
   expect(second.code).toBe(0);
   expect(second.stdout).toContain("branch: feature/x @ ");
   expect(second.stdout).toContain("finish parser (note: parser half done)");
-  expect(second.stdout).toContain("next:   workit ledger verdict verified --branch feature/x");
+  expect(second.stdout).toContain("gates:  workit ledger verdict verified --branch feature/x");
   expect((await run(root, ["handoff", "--last", "x", "--json"])).code).toBe(2);
 });
 
