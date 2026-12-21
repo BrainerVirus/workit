@@ -6,8 +6,11 @@
 // sandbox), so neither tier needs `bun run build` first. Plain `bun test`
 // still runs everything. Extra arguments pass through to `bun test`.
 //
+// Locally a tier's files run across workers (`localWorkers`), as CI's shards do.
+//
 // `ci <leg> <i>/<n>` runs one shard of a CI leg (.github/workflows/ci.yml).
 import { spawnSync } from "node:child_process";
+import os from "node:os";
 import { LOADED_TIMEOUT_MS } from "../test/shared/timeouts";
 
 export const PACKAGING = [
@@ -71,19 +74,92 @@ export function ciShardArgs(leg: string | undefined, spec: string | undefined): 
   ];
 }
 
+/** Peak memory of one `bun test` worker on the heavy CLI files (measured 2026-12-21: 221 MB). */
+const WORKER_MB = 220;
+/** More workers than this starve the other agents and hosts on a developer's machine. */
+const MAX_WORKERS = 4;
+const WORKERS_ENV = "WORKIT_TEST_WORKERS";
+
+type Machine = { cpus: number; availableMb: number; env: NodeJS.ProcessEnv };
+
+const thisMachine = (): Machine => ({
+  cpus: os.availableParallelism(),
+  availableMb: Math.floor(process.availableMemory() / 1024 ** 2),
+  env: process.env,
+});
+
+/**
+ * How many workers a local run uses, and the line that says so: at most
+ * MAX_WORKERS, one per core and per file, WORKER_MB of available memory each.
+ * WORKIT_TEST_WORKERS=<n> wins. CI stays serial here: its parallel legs go
+ * through `ciShardArgs`, and its packaging job shares this tier's command.
+ */
+export function localWorkers(
+  machine: Machine = thisMachine(),
+  files = Number.POSITIVE_INFINITY,
+): { workers: number; note: string } {
+  const { cpus, availableMb, env } = machine;
+  const override = env[WORKERS_ENV];
+  if (override) {
+    if (!/^[1-9]\d*$/.test(override)) {
+      throw new Error(`${WORKERS_ENV} must be a whole number of 1 or more, not "${override}"`);
+    }
+    return { workers: Number(override), note: `test workers: ${override} (${WORKERS_ENV})` };
+  }
+  if (env.CI) return { workers: 1, note: "test workers: 1 (CI)" };
+  const workers = Math.max(
+    1,
+    Math.min(MAX_WORKERS, files, cpus, Math.floor(availableMb / WORKER_MB)),
+  );
+  return {
+    workers,
+    note:
+      `test workers: ${workers} (at most ${MAX_WORKERS}; ${cpus} cores, ${availableMb} MB available ` +
+      `at ${WORKER_MB} MB each; ${WORKERS_ENV}=<n> overrides)`,
+  };
+}
+
+const picksMode = (rest: readonly string[]): boolean =>
+  rest.some((arg) => arg.startsWith("--parallel") || arg.endsWith("isolate"));
+
 /** The `bun test` arguments for a file selection; every file runs isolated unless the caller picked a mode. */
-export function runArgs(selection: readonly string[], rest: readonly string[]): string[] {
-  const chosen = rest.some((arg) => arg.startsWith("--parallel") || arg.endsWith("isolate"));
-  return [...selection, ...(chosen ? [] : ["--isolate"]), ...timeoutFlag(rest), ...rest];
+export function runArgs(
+  selection: readonly string[],
+  rest: readonly string[],
+  workers = 1,
+): string[] {
+  const mode = workers > 1 ? `--parallel=${workers}` : "--isolate";
+  return [...selection, ...(picksMode(rest) ? [] : [mode]), ...timeoutFlag(rest), ...rest];
 }
 
 /** The `bun test` arguments for a local tier. */
-export function tierArgs(tier: "unit" | "packaging", rest: readonly string[]): string[] {
+export function tierArgs(
+  tier: "unit" | "packaging",
+  rest: readonly string[],
+  workers = 1,
+): string[] {
   const selection =
     tier === "packaging"
       ? PACKAGING.map((pattern) => `./${pattern.replace(/\/\*\*$/, "")}`)
       : PACKAGING.map((pattern) => `--path-ignore-patterns=${pattern}`);
-  return runArgs(selection, rest);
+  return runArgs(selection, rest, workers);
+}
+
+/** Runs `bun test` with the arguments `build` makes for this machine's worker count, printed first. */
+export function runLocal(
+  rest: readonly string[],
+  build: (workers: number) => string[],
+  files?: number,
+): number {
+  if (picksMode(rest)) return bunTest(build(1));
+  try {
+    const { workers, note } = localWorkers(thisMachine(), files);
+    console.log(note);
+    return bunTest(build(workers));
+  } catch (error) {
+    console.error((error as Error).message);
+    return 2;
+  }
 }
 
 export const CI_LEGS = Object.keys(LEGS);
@@ -103,5 +179,5 @@ if (import.meta.main) {
     console.error("       bun scripts/test.ts ci <ubuntu|macos|windows> <i>/<n>");
     process.exit(2);
   }
-  process.exit(bunTest(tierArgs(tier, rest)));
+  process.exit(runLocal(rest, (workers) => tierArgs(tier, rest, workers)));
 }
