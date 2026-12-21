@@ -3362,6 +3362,17 @@ export type CheckFreshness = {
 
 type VerdictSummary = Omit<VerdictEntry, "verdict"> & { summary: string };
 
+/** A next step a session recorded with `workit handoff --record --next`. */
+export type RecordedNext = {
+  id: string;
+  at: string;
+  text: string;
+  note: string | null;
+  session: string | null;
+  /** Why the step may no longer apply (its branch landed or is gone), or null. */
+  outdated: string | null;
+};
+
 export type HandoffBrief = {
   store: { root: string; shared: boolean; ledger: string };
   branch: string | null;
@@ -3381,8 +3392,15 @@ export type HandoffBrief = {
   };
   checks: CheckFreshness[];
   rulings: RowSummary[];
-  recent: RowSummary[];
+  /** `outdated` is set on a handoff row whose branch landed or is gone. */
+  recent: Array<RowSummary & { outdated?: string }>;
   lastHandoff: { at: string; note: string | null; next: string } | null;
+  /** The newest recorded step on this branch: the headline of the printed brief. */
+  recordedNext: RecordedNext | null;
+  /** Other sessions' newest recorded steps on this branch, newest first, at most MAX_OTHER_NEXTS. */
+  otherNexts: RecordedNext[];
+  /** How many other sessions' steps there are, listed or not. */
+  otherNextCount: number;
   note: string | null;
   next: string;
   nextCommand: string;
@@ -3430,9 +3448,87 @@ const nextCommandFor = (brief: Omit<HandoffBrief, "nextCommand" | "next">): stri
 };
 
 /**
+ * The commands `nextCommandFor` prints. `handoff --record` without `--next`
+ * stores one as the row's `next`: that is no step anybody recorded.
+ */
+const COMPUTED_NEXT = [
+  /^make the first commit on this branch, then: workit handoff$/u,
+  /^commit or stash the \d+ changed file\(s\), then: workit handoff$/u,
+  /^workit check \S+$/u,
+  /^(?:fix what the failing verdict found, then get a new independent verdict: )?workit ledger verdict verified .*--how "<method and evidence>"/u,
+  /^workit pr create$/u,
+  /^workit pr status --pr \d+$/u,
+];
+
+const MAX_OTHER_NEXTS = 4;
+
+/** The newest recorded step of each session, newest first; rows with no session each count. */
+const recordedSteps = (rows: readonly ReadRow[]): ReadRow[] => {
+  const sessions = new Set<string>();
+  return rows.toReversed().filter((row) => {
+    const next = str(row.next)?.trim();
+    if (row.type !== "handoff" || !next || COMPUTED_NEXT.some((shape) => shape.test(next)))
+      return false;
+    const { session } = row.actor;
+    if (session === null) return true;
+    if (sessions.has(session)) return false;
+    sessions.add(session);
+    return true;
+  });
+};
+
+/**
+ * Did a merge commit bring `tip` into `base`? A tip on the base's first-parent
+ * line is not called merged: a branch with no commits of its own looks the
+ * same as a fast-forwarded one.
+ */
+const mergedIntoBase = (cwd: string, tip: string, base: string): boolean => {
+  if (!gitRun(cwd, ["merge-base", "--is-ancestor", tip, base]).ok) return false;
+  const line = git(cwd, ["rev-list", "--first-parent", "--parents", base, `^${tip}`]);
+  const oldest = line?.split("\n").at(-1)?.split(" ");
+  return oldest !== undefined && oldest[1] !== tip;
+};
+
+/** What git says ended a branch: gone, or already in the base; null when neither. */
+const branchEnded = (cwd: string, branch: string, base: string | null): string | null => {
+  const tip = branchHead(cwd, branch);
+  if (!tip) return `${branch} no longer exists`;
+  const upstream = git(cwd, [
+    "for-each-ref",
+    "--format=%(upstream) %(upstream:track)",
+    `refs/heads/${branch}`,
+  ]);
+  if (upstream?.endsWith(`/${branch} [gone]`)) return `${branch} was deleted on its remote`;
+  return base && mergedIntoBase(cwd, tip, base)
+    ? `every commit of ${branch} is already in ${base}`
+    : null;
+};
+
+/** Why a handoff row's step may no longer apply; git is asked once per branch. */
+const outdatedReasons = (cwd: string, rows: readonly ReadRow[], base: string | null) => {
+  const ended = new Map<string, string | null>();
+  return (row: ReadRow): string | null => {
+    const { branch } = row;
+    // With no recorded head the branch had no commit yet: nothing can have landed.
+    if (!branch || !row.head) return null;
+    const landed = rows.findLast(
+      (other) =>
+        other.seq > row.seq &&
+        other.branch === branch &&
+        other.observer === "workit_cli" &&
+        (other.type === "pr.merged" || (other.type === "pr.status" && other.state === "merged")),
+    );
+    if (landed)
+      return `PR ${landed.pr === undefined ? "" : `#${landed.pr} `}of ${branch} merged after it was recorded`;
+    if (!ended.has(branch)) ended.set(branch, branchEnded(cwd, branch, base));
+    return ended.get(branch) ?? null;
+  };
+};
+
+/**
  * A compact resume brief for the checked-out branch: code state, dirty files,
  * stack position, verdict acceptance, check freshness, rulings, the newest
- * ledger rows, and one next command.
+ * ledger rows, the steps sessions recorded, and one computed next command.
  */
 export function buildHandoff(
   cwd: string,
@@ -3490,6 +3586,18 @@ export function buildHandoff(
     }),
   );
   const lastHandoffRow = mine.findLast((row) => row.type === "handoff");
+  const outdated = outdatedReasons(cwd, ledger.rows, base);
+  const steps = recordedSteps(mine);
+  const [recordedNext = null, ...otherNexts] = steps
+    .slice(0, MAX_OTHER_NEXTS + 1)
+    .map((row): RecordedNext => ({
+      id: row.id,
+      at: row.at,
+      text: (str(row.next) ?? "").trim(),
+      note: str(row.note),
+      session: row.actor.session,
+      outdated: outdated(row),
+    }));
   const partial: Omit<HandoffBrief, "nextCommand" | "next"> = {
     store: {
       root: store.value.root,
@@ -3519,7 +3627,10 @@ export function buildHandoff(
       .filter((row) => row.type === "ruling" && !row.superseded)
       .slice(-5)
       .map(summarizeRow),
-    recent: ledger.rows.slice(-(options.last ?? 10)).map(summarizeRow),
+    recent: ledger.rows.slice(-(options.last ?? 10)).map((row) => {
+      const reason = row.type === "handoff" ? outdated(row) : null;
+      return { ...summarizeRow(row), ...(reason ? { outdated: reason } : {}) };
+    }),
     lastHandoff: lastHandoffRow
       ? {
           at: lastHandoffRow.at,
@@ -3527,6 +3638,9 @@ export function buildHandoff(
           next: str(lastHandoffRow.next) ?? "",
         }
       : null,
+    recordedNext,
+    otherNexts,
+    otherNextCount: Math.max(0, steps.length - 1),
     note: options.note?.trim() || null,
     skippedRows: ledger.skipped,
   };

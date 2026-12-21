@@ -40,7 +40,7 @@ text.
 | `workit workspace list\|add\|set\|rm\|seal` | List, add, edit or remove workspace entries without the wizard (never raises a grant); `seal` accepts the authority fields at your terminal |
 | `workit models show` | The model and effort each role (decider, implementer tiers, verifier, reviewer, explore, babysit) runs on for a host, how it reaches a spawn there (`agent file`, `spawn fill` or `advisory`) and the `models.enforce` mode |
 | `workit task status\|start\|note\|close\|adopt` | The current branch's task |
-| `workit handoff` | Resume brief: branch, HEAD, dirty state, verdict, next command |
+| `workit handoff` | Resume brief: branch, HEAD, dirty state, verdict, then `next:`, the newest step recorded with `--record --next` (its age, and why it may be outdated once the branch landed or is gone), and `gates:`, the computed command; other sessions' steps on the branch are listed below. With no recorded step, `next:` is the computed command |
 | `workit check <name>` | Run a configured check and record observed evidence |
 | `workit lock status\|reap\|cancel\|wait\|run\|heavy` | The machine-wide heavy-check lease: holders and waiters, freeing a stuck holder's slot, dropping queued checks, waiting, running a command under it, heavy patterns |
 | `workit run --bg [--port <n>] [--name <n>] -- <cmd…>` | Start a dev server or `docker compose up` under the process registry: one server per repo and name, its memory charged to the heavy-check budget ([background processes](processes.md)) |

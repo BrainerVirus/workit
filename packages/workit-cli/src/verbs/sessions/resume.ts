@@ -21,7 +21,7 @@ import {
 } from "@workit-dev/core/src/store/index-db/schema";
 import type { SessionSummary } from "@workit-dev/core/src/store/index-db/sync";
 import { emit, fail, ok, type Io } from "../../output";
-import { MAX_BRIEF_BYTES } from "../handoff";
+import { MAX_BRIEF_BYTES, nextLines } from "../handoff";
 import { timeOf, withIndex, withWarnings, type SessionsArgs } from "./shared";
 
 export const RESUME_USAGE = "workit sessions resume <id|prefix> [--print]";
@@ -120,7 +120,7 @@ export const resumeBrief = (
           ? `dirty: ${built.value.dirty.files} file(s): ${built.value.dirty.paths.join(", ")}`
           : "dirty: clean",
         ...(built.value.pr === null ? [] : [`pr: #${built.value.pr}`]),
-        `next: ${built.value.next}`,
+        ...nextLines(built.value, 200),
         ...built.value.rulings.map((row) => `ruling #${row.seq}: ${row.summary}`),
         ...built.value.recent.map((row) => `ledger #${row.seq} ${row.type}: ${row.summary}`),
       ]
