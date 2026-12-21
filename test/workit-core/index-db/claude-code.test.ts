@@ -299,6 +299,67 @@ test("Given an index read by an older reader version, When it syncs, Then every 
   expect(sync(env).read).toBe(0);
 });
 
+const TWIN = "44444444-4444-4444-8444-444444444444";
+/** A transcript line as the host writes it: `entrypoint` names what started the session. */
+const from = (entrypoint: string, line: string) =>
+  `${JSON.stringify({ ...JSON.parse(line), entrypoint })}\n`;
+
+test("Given transcripts from OpenCode, the CLI and one whose tool input names an opencode entrypoint, When the index syncs, Then only OpenCode's own copy is left out", () => {
+  const { env, transcript } = setup();
+  const dir = path.dirname(transcript);
+  // The first lines carry no entrypoint (a queue operation), as in a real transcript.
+  const queued = `${JSON.stringify({ type: "queue-operation", timestamp: "2026-12-01T11:00:00.000Z" })}\n`;
+  writeFileSync(
+    path.join(dir, `${TWIN}.jsonl`),
+    queued + from("opencode", assistantLine("msg_T1", 1, 10)),
+  );
+  writeFileSync(path.join(dir, "cli.jsonl"), from("cli", assistantLine("msg_T2", 1, 10)));
+  const nested = JSON.parse(assistantLine("msg_T3", 1, 10));
+  nested.message.content = [
+    { type: "tool_use", id: "t", name: "Edit", input: { entrypoint: "opencode" } },
+  ];
+  writeFileSync(path.join(dir, "nested.jsonl"), `${JSON.stringify(nested)}\n`);
+
+  const { sessions } = sync(env);
+  // The fixture's own transcripts have no entrypoint field: still Claude Code's.
+  expect(sessions.map((session) => session.id).toSorted()).toEqual(
+    [LEAD, OTHER, "agent-a1", "cli", "nested"].toSorted(),
+  );
+  // The twin is not parsed again, and stays out.
+  const again = sync(env);
+  expect(again.read).toBe(0);
+  expect(again.sessions).toHaveLength(5);
+});
+
+test("Given a twin indexed as a Claude Code lead by an older reader, When the index syncs, Then its row, refusals and watermark are gone and its subagent keeps its own row", () => {
+  const { env, transcript } = setup();
+  sync(env);
+  const lines = readFileSync(transcript, "utf8").split("\n").filter(Boolean);
+  writeFileSync(transcript, lines.map((line) => from("opencode", line)).join(""));
+  const store = openIndexDb(env);
+  try {
+    store.write((db) => db.run("UPDATE meta SET value = '2' WHERE key = 'reader_version'"));
+    syncIndex(store, env);
+    const sessions = listSessions(store);
+    expect(sessions.map((session) => session.id).toSorted()).toEqual(
+      [OTHER, "agent-a1"].toSorted(),
+    );
+    expect(store.db.get("SELECT count(*) AS n FROM session_refusals")?.n).toBe(0);
+    expect(store.db.get("SELECT count(*) AS n FROM sources")?.n).toBe(2);
+  } finally {
+    store.close();
+  }
+});
+
+test("Given a transcript indexed before a line named its entrypoint, When a line naming OpenCode is appended, Then the session is dropped", () => {
+  const { env, transcript } = setup();
+  const file = path.join(path.dirname(transcript), `${TWIN}.jsonl`);
+  writeFileSync(file, assistantLine("msg_T1", 1, 10));
+  expect(byId(sync(env).sessions, TWIN).tokens.total).toBe(40);
+  appendFileSync(file, from("opencode", assistantLine("msg_T2", 2, 10)));
+  expect(sync(env).sessions.map((session) => session.id)).not.toContain(TWIN);
+});
+
 test("Given a transcript holding a canary secret in user text, tool input and tool output, When it is indexed, Then index.db and its -wal and -shm never hold the canary", () => {
   const { env, transcript } = setup();
   const source = readFileSync(transcript, "utf8");
