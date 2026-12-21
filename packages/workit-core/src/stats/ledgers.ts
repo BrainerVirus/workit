@@ -43,8 +43,8 @@ const gitCommonDir = (cwd: string): string | null => {
   }
 };
 
-/** Where a session ran: no clone, a clone without a Workit ledger, or one with it. */
-export type Clone = { repo: string; ledger: string | null };
+/** Where a session ran: a clone (its git common dir) with or without a Workit ledger. */
+export type Clone = { repo: string; common: string; ledger: string | null };
 
 /**
  * The clone's display name: the work tree's folder (a bare repo's own) and its
@@ -69,13 +69,49 @@ export const cloneResolver = (): ((cwd: string | null) => Clone | null) => {
       clone = byCommon.get(common) ?? null;
       if (!clone) {
         const ledger = path.join(common, "workit", "ledger", "ledger.jsonl");
-        clone = { repo: repoName(common), ledger: fs.existsSync(ledger) ? ledger : null };
+        clone = { repo: repoName(common), common, ledger: fs.existsSync(ledger) ? ledger : null };
         byCommon.set(common, clone);
       }
     }
     byCwd.set(cwd, clone);
     return clone;
   };
+};
+
+/** At most this many folders beside a clone are looked at (ledger.ts siblingsWithBranch's bound). */
+const MAX_SIBLINGS = 200;
+
+/**
+ * The clones with a ledger in the folders beside `clones`, themselves left
+ * out: the workspace's other repos, where a session merges a PR without ever
+ * running in them. `resolve` is the resolver that gave `clones`.
+ */
+export const siblingClones = (
+  clones: Iterable<Clone>,
+  resolve: ReturnType<typeof cloneResolver>,
+): Clone[] => {
+  const known = new Set(clones);
+  const parents = new Set(
+    [...known]
+      .filter((clone) => path.basename(clone.common) === ".git")
+      .map((clone) => path.dirname(path.dirname(clone.common))),
+  );
+  const found = new Set<Clone>();
+  for (const parent of parents) {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(parent, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries.filter((item) => item.isDirectory()).slice(0, MAX_SIBLINGS)) {
+      const dir = path.join(parent, entry.name);
+      // Only a checkout's own folder: resolving a plain one would walk up past `parent`.
+      const clone = fs.existsSync(path.join(dir, ".git")) ? resolve(dir) : null;
+      if (clone?.ledger && !known.has(clone)) found.add(clone);
+    }
+  }
+  return [...found];
 };
 
 const CHUNK = 4 * 1024 * 1024;
@@ -111,8 +147,11 @@ export const eachLine = (file: string, onLine: (line: string) => void): void => 
  */
 export type CheckRun = { name: string; ms: number; key: string | null; passed: boolean };
 
-/** What one ledger holds for the window: merged PR numbers and check runs in ledger order. */
-export type LedgerWindow = { merged: Set<string>; checks: CheckRun[] };
+/**
+ * What one ledger holds for the window: merged PR numbers, each with its merge
+ * commit (null when the row has none), and check runs in ledger order.
+ */
+export type LedgerWindow = { merged: Map<string, string | null>; checks: CheckRun[] };
 
 const checkRun = (row: Record<string, unknown>, ms: number): CheckRun => ({
   name: typeof row.name === "string" && row.name ? row.name : "(ad hoc)",
@@ -130,7 +169,7 @@ const CHECK = '"type":"check"';
  * test before any parse. An unreadable ledger reads as empty.
  */
 export const scanLedger = (file: string, sinceMs: number, untilMs: number): LedgerWindow => {
-  const found: LedgerWindow = { merged: new Set(), checks: [] };
+  const found: LedgerWindow = { merged: new Map(), checks: [] };
   const onLine = (line: string): void => {
     const merged = line.includes(MERGED);
     if (!merged && !line.includes(CHECK)) return;
@@ -142,14 +181,17 @@ export const scanLedger = (file: string, sinceMs: number, untilMs: number): Ledg
     }
     const at = typeof row.at === "string" ? Date.parse(row.at) : Number.NaN;
     if (!(at >= sinceMs && at < untilMs)) return;
-    if (row.type === "pr.merged") found.merged.add(String(row.pr ?? row.id));
-    else if (row.type === "check" && typeof row.durationMs === "number")
+    if (row.type === "pr.merged") {
+      const pr = String(row.pr ?? row.id);
+      const sha = typeof row.mergeSha === "string" && row.mergeSha ? row.mergeSha : null;
+      found.merged.set(pr, sha ?? found.merged.get(pr) ?? null);
+    } else if (row.type === "check" && typeof row.durationMs === "number")
       found.checks.push(checkRun(row, row.durationMs));
   };
   try {
     eachLine(file, onLine);
   } catch {
-    return { merged: new Set(), checks: [] };
+    return { merged: new Map(), checks: [] };
   }
   return found;
 };
