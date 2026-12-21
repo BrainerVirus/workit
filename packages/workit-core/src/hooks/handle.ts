@@ -636,8 +636,23 @@ export const failureDecision = (
 };
 
 /**
- * Renders `decision`; a deny also appends its numeric line to the denial
- * spool (deny-spool.ts). Any other decision writes nothing.
+ * Whether a host launched this process as a hook: its script is one of the
+ * entries the hook guard keeps agents from running (hook-entry.ts). A script
+ * that calls dispatchHook as a library (a probe, a test) is none of them.
+ */
+const inHostEntry = (): boolean => {
+  const script = process.argv[1];
+  if (!script) return false;
+  try {
+    return hookEntryRun(process.cwd(), `node '${script.replaceAll("'", `'\\''`)}'`) !== null;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Renders `decision`; in a host's hook process a deny also appends its numeric
+ * line to the denial spool (deny-spool.ts). Any other decision writes nothing.
  */
 const rendered = (
   adapter: HostAdapter,
@@ -647,7 +662,7 @@ const rendered = (
   env: NodeJS.ProcessEnv,
 ): RenderedHook => {
   const out = adapter.render(decision, native);
-  if (decision.kind === "deny") spoolDenial(host, decision.reason, env);
+  if (decision.kind === "deny" && inHostEntry()) spoolDenial(host, decision.reason, env);
   return out;
 };
 
