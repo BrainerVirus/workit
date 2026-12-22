@@ -283,6 +283,10 @@ const alive = (pid: number): boolean => {
 const DRAIN_MS = 250;
 /** Once both pipes closed without an `exit` event, how often the child's own status is read. */
 const STATUS_POLL_MS = 100;
+/** After the timeout's kill, how long the command's end may take to be reported before the run settles without it. */
+const KILL_GRACE_MS = 2_000;
+/** How long Windows' taskkill may take, so it cannot hold up the timeout either. */
+const TASKKILL_MS = 5_000;
 const FORWARDED_SIGNALS: NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
 /** How often a running check's process tree has its resident memory summed (Linux). */
 const RSS_SAMPLE_MS = 200;
@@ -342,7 +346,9 @@ const treeRssKb = (pid: number): number | null => {
  * it started; Ctrl-C and SIGTERM sent to workit are forwarded to the group.
  * On Windows the tree is killed with `taskkill /T /F`. The run settles on
  * the child's exit plus a short drain, so a leftover holding the pipes open
- * cannot hang it.
+ * cannot hang it. With `timeoutMs` it settles at that limit plus
+ * KILL_GRACE_MS (on Windows also taskkill's own limit), whatever events the
+ * runtime loses.
  */
 export function runCheckCommand(argv: readonly string[], options: RunOptions): Promise<CheckRun> {
   const started = Date.now();
@@ -368,6 +374,8 @@ export function runCheckCommand(argv: readonly string[], options: RunOptions): P
     let timer: NodeJS.Timeout | null = null;
     let poll: NodeJS.Timeout | null = null;
     let exited = false;
+    let openPipes = 0;
+    const flushDecoders: Array<() => void> = [];
     let sampler: NodeJS.Timeout | null = null;
     let maxRssKb: number | null = null;
     const killTree = () => {
@@ -376,13 +384,33 @@ export function runCheckCommand(argv: readonly string[], options: RunOptions): P
         spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
           stdio: "ignore",
           windowsHide: true,
+          timeout: TASKKILL_MS,
         });
       else
         try {
           process.kill(-child.pid, "SIGKILL");
         } catch {
-          // The group is already gone.
+          // The group is gone or refuses the signal. An unreaped child still owns its pid.
+          if (!exited && child.exitCode === null && child.signalCode === null)
+            try {
+              process.kill(child.pid, "SIGKILL");
+            } catch {
+              // Already gone.
+            }
         }
+    };
+    /** Pass on output while the run settles: a sink that throws must not stop it. */
+    const lastWords = (sink: ((text: string) => void) | undefined, text: string) => {
+      try {
+        sink?.(text);
+      } catch {
+        // The captured log still has it.
+      }
+    };
+    /** One line of Workit's own, at the end of the captured log and on the stderr stream. */
+    const note = (text: string) => {
+      redactor.write("workit", `workit: ${text}\n`);
+      lastWords(options.onStderr, `workit: ${text}\n`);
     };
     const forwarders = new Map<NodeJS.Signals, () => void>();
     const finish = (code: number | null, signal: NodeJS.Signals | null, spawnError?: string) => {
@@ -393,8 +421,11 @@ export function runCheckCommand(argv: readonly string[], options: RunOptions): P
       if (poll) clearInterval(poll);
       if (sampler) clearInterval(sampler);
       for (const [name, handler] of forwarders) process.off(name, handler);
+      for (const flush of flushDecoders) flush();
       child?.stdout?.destroy();
       child?.stderr?.destroy();
+      // A child the runtime never reports as ended must not keep workit alive.
+      child?.unref();
       if (spawnError) redactor.write("workit", `workit: cannot start ${argv[0]}: ${spawnError}\n`);
       redactor.end();
       const cpuAfter = reapedChildCpuMs();
@@ -464,7 +495,17 @@ export function runCheckCommand(argv: readonly string[], options: RunOptions): P
       }
     if (options.timeoutMs && options.timeoutMs > 0)
       timer = setTimeout(() => {
+        // The command already ended: its drain settles the run.
+        if (exited) return;
         timedOut = true;
+        // Armed before the kill, so nothing the kill does can leave the run unbounded.
+        timer = setTimeout(() => {
+          killTree();
+          note(
+            `the command's end was not reported within ${KILL_GRACE_MS} ms of the timeout's kill; its output may be incomplete`,
+          );
+          finish(child.exitCode, child.signalCode ?? (child.exitCode === null ? "SIGKILL" : null));
+        }, KILL_GRACE_MS);
         killTree();
       }, options.timeoutMs);
     const forward = (
@@ -479,13 +520,15 @@ export function runCheckCommand(argv: readonly string[], options: RunOptions): P
         redactor.write(name, text);
         if (sink) sink(text);
       });
-      stream.on("end", () => {
+      const flush = () => {
         const rest = decoder.end();
         if (rest) {
           redactor.write(name, rest);
-          if (sink) sink(rest);
+          lastWords(sink, rest);
         }
-      });
+      };
+      flushDecoders.push(flush);
+      stream.on("end", flush);
       stream.on("error", () => {
         // A destroyed pipe after the drain: the captured output stands.
       });
@@ -495,36 +538,57 @@ export function runCheckCommand(argv: readonly string[], options: RunOptions): P
     child.on("error", (error: NodeJS.ErrnoException) =>
       finish(null, null, error.code ?? error.message),
     );
+    const ended = (code: number | null, signal: NodeJS.Signals | null) => {
+      if (exited || settled) return;
+      // Leftovers of the command die with it; then give the pipes a moment.
+      if (!windows) killTree();
+      exited = true;
+      if (openPipes === 0) {
+        finish(code, signal);
+        return;
+      }
+      drain = setTimeout(() => {
+        if (openPipes > 0)
+          note(
+            `the command's output was still open ${DRAIN_MS} ms after it exited; output may be incomplete`,
+          );
+        finish(code, signal);
+      }, DRAIN_MS);
+    };
     // The run must not hang on a lost `exit` event (#730: a 30 s stall on
     // macOS CI that `exit` and `close` never ended): once both pipes closed,
     // read the child's own status; a child that is gone without one settles
     // as a failure that says so. A live child keeps waiting (the timeout and
     // the normal events still apply).
-    let open = (child.stdout ? 1 : 0) + (child.stderr ? 1 : 0);
     const pipeClosed = () => {
-      open -= 1;
-      if (open > 0 || exited || settled || poll) return;
+      openPipes -= 1;
+      if (openPipes > 0 || exited || settled || poll) return;
       poll = setInterval(() => {
         if (exited || settled) return;
         if (child.exitCode !== null || child.signalCode !== null) {
-          finish(child.exitCode, child.signalCode);
+          ended(child.exitCode, child.signalCode);
           return;
         }
         if (child.pid && !alive(child.pid)) {
-          redactor.write("workit", "workit: the command ended without reporting its exit status\n");
+          note("the command ended without reporting its exit status");
           finish(1, null);
         }
       }, STATUS_POLL_MS);
     };
-    child.stdout?.on("close", pipeClosed);
-    child.stderr?.on("close", pipeClosed);
-    child.on("exit", (code, signal) => {
-      exited = true;
-      // Leftovers of the command die with it; then give the pipes a moment.
-      if (!windows) killTree();
-      drain = setTimeout(() => finish(code, signal), DRAIN_MS);
-    });
+    for (const stream of [child.stdout, child.stderr])
+      if (stream && !stream.closed) {
+        openPipes += 1;
+        stream.on("close", pipeClosed);
+      }
+    child.on("exit", ended);
     child.on("close", (code, signal) => finish(code, signal));
+    // Bun on macOS can emit `exit` and `close` before spawn() returns
+    // (oven-sh/bun#45483), so no listener above ever hears them: the status
+    // the child already has is then the only report of its end.
+    if (child.pid && (child.exitCode !== null || child.signalCode !== null)) {
+      note("the command ended before its output could be read; output may be incomplete");
+      ended(child.exitCode, child.signalCode);
+    }
   });
 }
 
