@@ -242,6 +242,9 @@ test("G TIER text that declares no tier, W roleForAgentType reads it, T prose an
     "TIER: hard.",
     "  TIER: hard",
     "TIER: `hard`",
+    "TIER: hard - three packages",
+    "TIER: hard — a migration",
+    "Tier: hard",
   ])
     expect(tierOf(`GOAL: x\n${line}\nWORKTREE: /w/x`), line).toEqual({
       role: "implementer",

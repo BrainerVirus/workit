@@ -632,11 +632,13 @@ const AGENT_ROLE =
 const ROLE_LINE = /^[ \t]*ROLE:[ \t]*(decider|implementer|verifier|reviewer|explore|babysit)\b/imu;
 /**
  * A tier declaration as the brief prints it: `TIER:` in upper case, one word,
- * then the line's end or a separator the brief uses (`;`, `,`, `:`, `.`, two
+ * then the line's end or a separator (`;`, `,`, `:`, `.`, a spaced dash, two
  * spaces, a parenthesis). Prose and the template's `<mundane | …>` are not one.
  */
 const TIER_LINE =
-  /^[ \t]*TIER:[ \t]*[*_`"']*([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*?)[*_`"']*(?=[ \t]*$|[;,:.](?:[ \t]|$)|[ \t]{2}|[ \t]*\()/gmu;
+  /^[ \t]*TIER:[ \t]*[*_`"']*([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*?)[*_`"']*(?=[ \t]*$|[;,:.](?:[ \t]|$)|[ \t]{2}|[ \t]+[-–—][ \t]|[ \t]*\()/gmu;
+/** A line in any case that holds nothing but a tier's own name is one too (`Tier: hard`). */
+const PLAIN_TIER_LINE = /^[ \t]*TIER:[ \t]*(mundane|standard|hard)[ \t]*$/gimu;
 /** Any spelling of a TIER line naming a tier: with a WORKTREE line it marks a brief, whatever tier is read. */
 const BRIEF_TIER = /^[ \t]*TIER:[ \t]*(?:mundane|standard|hard)\b/imu;
 /** Words agents write for a tier, read as the tier they mean (as policy/judgment.ts reads risk). */
@@ -663,7 +665,9 @@ const TIER_WORDS: Record<string, ModelTier> = {
 };
 /** The words of a prompt's TIER lines, lowercase. */
 const tierWords = (text: string): string[] =>
-  [...text.matchAll(TIER_LINE)].map((match) => match[1].toLowerCase());
+  [...text.matchAll(TIER_LINE), ...text.matchAll(PLAIN_TIER_LINE)].map((match) =>
+    match[1].toLowerCase(),
+  );
 /** The tier of a prompt: a TIER line naming one, else the first mapped word, else `standard`. */
 const tierOf = (text: string): Pick<RoleSelector, "tier" | "tierWord" | "unknownTier"> => {
   const words = tierWords(text);

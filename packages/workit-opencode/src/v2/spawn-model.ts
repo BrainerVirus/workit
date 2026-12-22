@@ -30,6 +30,26 @@ const opencodeSubagentModel = (value: string): string | null => {
 /** Notes for a lead session, delivered on its next context build. */
 export type SpawnNotes = Map<string, string[]>;
 
+/** Refuse a spawn whose TIER names no tier, before the launch gate reserves a worker for it. */
+export const refuseUnknownTier = (root: string, input: unknown): void => {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return;
+  const fields = input as Record<string, unknown>;
+  if (fields.sessionID !== undefined) return;
+  const selector = roleForAgentType(fields.agent, fields.prompt);
+  if (!selector?.unknownTier) return;
+  const { refusal } = chooseSpawnModel(
+    root,
+    selector,
+    "opencode",
+    { model: fields.model },
+    opencodeSubagentModel,
+  );
+  if (!refusal) return;
+  spoolDenial("opencode", refusal);
+  // The host fails a tool call whose before-hook throws, with this text.
+  throw new Error(refusal);
+};
+
 export const applySpawnModel = (
   root: string,
   event: { sessionID: string; input: unknown },
@@ -48,11 +68,6 @@ export const applySpawnModel = (
     { model: fields.model },
     opencodeSubagentModel,
   );
-  // The host fails a tool call whose before-hook throws, with this text.
-  if (choice.refusal) {
-    spoolDenial("opencode", choice.refusal);
-    throw new Error(choice.refusal);
-  }
   // A role agent already runs on its primary model: nothing to fill or say.
   const agentModel =
     typeof fields.agent === "string" &&

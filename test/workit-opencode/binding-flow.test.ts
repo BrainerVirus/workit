@@ -262,6 +262,27 @@ test("Given 10 parallel launches whose prompts are generated briefs with BINDING
   }
 });
 
+test("Given an assigned worker, When its launch is refused for an unknown TIER, Then the corrected launch still binds it", async () => {
+  const value = await fixture();
+  try {
+    const id = value.assign("docs");
+    const input = (tier: string) => ({
+      description: "docs",
+      prompt: value
+        .brief("docs")
+        .replace(/^TIER:.*$/mu, "")
+        .concat(`\n${tier}`),
+      agent: "workit-implementer",
+    });
+    expect(await value.host.launch("call_bad", input("TIER: urgent"))).toContain("is not a tier");
+    expect(await value.host.launch("call_docs", input("TIER: standard"))).toBeNull();
+    await value.host.started("call_docs", input("TIER: standard"), "ses_docs");
+    expect(value.worker(id)?.data).toMatchObject({ state: "running" });
+  } finally {
+    value.cleanup();
+  }
+});
+
 test("Given a launched child, When the plugin is rebuilt with no in-memory lineage, Then the child still resolves to its worker from the persisted binding and reports", async () => {
   const value = await fixture();
   try {
