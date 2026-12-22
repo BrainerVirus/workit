@@ -3,8 +3,8 @@
 // the CLI) inherit it, so their logs and heartbeats never land in the real
 // ~/.local/state/workit. Tests that need a specific state dir still set
 // WORKIT_STATE_DIR (or HOME/XDG_STATE_HOME after clearing it) themselves.
-import { afterAll, afterEach } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { afterEach } from "bun:test";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import os, { tmpdir } from "node:os";
 import path from "node:path";
 import { TEST_RUN_ENV, grantsHome } from "@/packages/workit-core/src/core/account-home";
@@ -67,7 +67,9 @@ for (const key of Object.keys(process.env))
 // inherit the coordinator's env, and a shared dir made every worker share one
 // ledger and its locks, and the first worker to finish deleted it under the
 // rest (CI hangs, #415).
-const dir = mkdtempSync(path.join(tmpdir(), "wk-test-state-"));
+// Both dirs sit in this run's temp root, which run-temp-setup.ts removes.
+const dir = path.join(tmpdir(), "state");
+mkdirSync(dir);
 process.env.WORKIT_STATE_DIR = dir;
 // Never let a test reach the developer's real, logged-in ytrack (youtrack-ytrack.ts findYtrack).
 process.env.WORKIT_NO_YTRACK = "1";
@@ -81,7 +83,6 @@ process.env.WORKIT_HOOK_DEADLINE_MS = "120000";
 // Never let the runner's own load hold a heavy check back (core/pressure.ts):
 // the pressure gate's tests inject their own reading.
 process.env.WORKIT_NO_PRESSURE_GATE = "1";
-afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 // Workit falls back to $HOME, else os.homedir(), for a state dir when an env
 // has no WORKIT_STATE_DIR: a test that hands a hook an empty env
@@ -100,11 +101,11 @@ process.env.BUN_INSTALL_CACHE_DIR ??= process.env.BUN_INSTALL
   ? path.join(process.env.BUN_INSTALL, "install", "cache")
   : path.join(realHome, ".bun", "install", "cache");
 if (process.platform !== "win32") process.env.npm_config_cache ??= path.join(realHome, ".npm");
-const home = mkdtempSync(path.join(tmpdir(), "wk-test-home-"));
+const home = path.join(tmpdir(), "home");
+mkdirSync(home);
 process.env.HOME = home;
 if (process.platform === "win32") process.env.USERPROFILE = home;
 os.homedir = () => home;
-afterAll(() => rmSync(home, { recursive: true, force: true }));
 assertIsolatedState(dir, home);
 
 // A test (or a hook or CLI child it spawned) that resolved a folder store at

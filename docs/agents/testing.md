@@ -151,6 +151,16 @@ auto-maintenance (`GIT_CONFIG_*`) in throwaway repos. Aggregator jobs
 keep the required check names (`test (ubuntu-latest)`, `test (macos-latest)`,
 `test (windows-latest)`).
 
+Each run has one temp root, `<temp dir>/wkt-*` (`test/shared/run-temp.ts`): the
+preload points `TMPDIR`, `TMP` and `TEMP` there, so a test need not remove what
+it makes under `os.tmpdir()`. Under `--isolate` and `--parallel` it is one root
+per file, so no worker removes another's. It goes when the file or run ends;
+after `--bail`, Ctrl-C or a kill, a small watcher outside the run removes it
+within seconds (not on Windows). A root left even so is removed by a later run
+once it is a day old and its process is gone. A child whose env drops `TMPDIR`
+still writes to the system temp dir: spread `process.env` into a child's env,
+and never write `/tmp` by hand. Nothing else in the temp dir is touched.
+
 The test preload (`test/shared/state-isolation.ts`) also sets the run marker
 `WORKIT_TEST_RUN` to its temp dir, which every child process inherits, and
 `WORKIT_NO_PRESSURE_GATE=1`, so the runner's own load never holds a heavy
