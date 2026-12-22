@@ -284,6 +284,10 @@ function configuredVerify(root: string, lines: readonly string[]): string[] {
     : [];
 }
 
+/** What a judge's prompt says about findings: the record tools refuse it a resolve. */
+const JUDGE_FINDINGS =
+  "record findings, never resolve one: a judge cannot, so report whether each is fixed and the lead resolves it";
+
 /**
  * The SPAWN lines a Claude Code lead copies into its Agent calls: the exact
  * args its spawn hook passes as written (retro 2026-11-07 R1: a spawn the hook
@@ -363,7 +367,7 @@ function spawnLines(
       "  verifier SPAWN",
       "workit:verifier",
       { role: "verifier" },
-      `the candidate branch with this slice's ACCEPTANCE and VERIFY; probes go in ${scratch}; ${deps ? `${deps}; ` : ""}record the verdict as \`workit ledger verdict --cwd ${candidate} …\` from any shell directory`,
+      `the candidate branch with this slice's ACCEPTANCE and VERIFY; probes go in ${scratch}; ${deps ? `${deps}; ` : ""}record the verdict as \`workit ledger verdict --cwd ${candidate} …\` from any shell directory; ${JUDGE_FINDINGS}`,
     ),
   ];
 }
@@ -582,6 +586,10 @@ export function renderBrief(
       ? [
           `  verifier: model ${verifier.model}${verifier.effort ? `  effort ${verifier.effort}` : ""}  (${verifier.source})`,
         ]
+      : []),
+    // Claude Code's verifier SPAWN line carries it in the prompt.
+    ...(identity === "derived"
+      ? [`  judges: tell the verifier or reviewer you launch: ${JUDGE_FINDINGS}`]
       : []),
     ...spawnLines(
       cwd,

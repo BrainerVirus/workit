@@ -288,3 +288,29 @@ test("Given a helper's finding the lead reopened or dismissed, When the helper r
   if (late.ok) throw new Error("expected a refusal");
   expect(late.error).toContain("the lead now owns this finding");
 });
+
+test("Given a refused dismissal with no evidence, When the evidence call it prints runs and the printed resolve is retried with that id, Then the finding is dismissed", () => {
+  const world = started(["."], "pi");
+  const findingId = recordFinding(world.lead, world.taskId);
+  const refused = resolve(world.lead, world.taskId, findingId, [], "dismissed");
+  if (refused.ok) throw new Error("expected a refusal");
+  const payload = /--payload '(\{.*?\})' \(or/u.exec(refused.error)?.[1];
+  const example = /Example: (\{.*\})$/u.exec(refused.error)?.[1];
+  if (!payload || !example) throw new Error(refused.error);
+  const evidence = world.lead.evidence({ action: "record", ...JSON.parse(payload) });
+  if (!evidence.ok) throw new Error(evidence.error);
+  const retry = { ...JSON.parse(example), evidenceIds: [evidence.data.id] };
+  expect(world.lead.finding(retry)).toMatchObject({
+    ok: true,
+    data: { data: { disposition: "dismissed" } },
+  });
+});
+
+test("Given a finding id no finding has, When resolved, Then the error lists the task's open findings", () => {
+  const world = started();
+  const findingId = recordFinding(world.lead, world.taskId);
+  const refused = resolve(world.lead, world.taskId, "deadbeef", []);
+  if (refused.ok) throw new Error("expected a refusal");
+  expect(refused.code).toBe("not_found");
+  expect(refused.error).toContain(`its open findings: ${findingId}`);
+});

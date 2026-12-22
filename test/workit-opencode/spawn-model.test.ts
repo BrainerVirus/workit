@@ -184,3 +184,28 @@ test("G a configured value that is not providerID/modelID, W a verifier spawn ru
     host.close();
   }
 });
+
+test("G implementer.standard configured under enforce strict, W the lead spawns TIER: urgent with its own model, T the plugin refuses with the tiers and the corrected line; that line and prose get the configured model", async () => {
+  config({ enforce: "strict", roles: { implementer: { standard: "openai/mid" } } });
+  const host = await plugin();
+  try {
+    const spawn = (line: string) =>
+      host.spawn({
+        agent: "workit-implementer",
+        description: "slice",
+        prompt: `${line}\nWORKTREE: /w/x`,
+        model: "openai/lead",
+      });
+    const refused = await spawn("TIER: urgent").then(
+      () => "ran",
+      (error: Error) => error.message,
+    );
+    expect(refused).toContain("TIER: urgent is not a tier");
+    expect(refused).toContain("mundane, standard, hard");
+    expect(refused).toContain("`TIER: standard`");
+    for (const line of ["TIER: standard", "Tier: free users see a banner"])
+      expect(await spawn(line), line).toMatchObject({ model: "openai/mid" });
+  } finally {
+    host.close();
+  }
+});

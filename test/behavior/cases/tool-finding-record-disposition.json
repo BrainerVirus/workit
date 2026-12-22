@@ -12,7 +12,7 @@
     }
   },
   "expect": {
-    "require": ["disposition belongs to action: resolve", "Example: \\{\"action\":\"record\""],
-    "forbid": ["operation input is invalid"]
+    "require": ["^ok$"],
+    "forbid": ["belongs to action", "operation input is invalid"]
   }
 }
