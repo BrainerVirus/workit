@@ -6,7 +6,10 @@
 //   workit handoff --task <id>      # the v1 task export, unchanged until S15
 //
 // --record appends the brief's note and next step to the ledger as a
-// `handoff` row, which the next brief shows as `lastHandoff`.
+// `handoff` row. The newest recorded step is the next brief's `next:` line,
+// with its age and, when its branch landed or is gone, why it may be outdated;
+// the computed gate command then follows as `gates:`. In --json, `next` stays
+// the --next given now or the computed command; the recorded step is `recordedNext`.
 //
 // The printed brief stays within MAX_BRIEF_BYTES (#426): a longer one is cut
 // in the middle (its note and next step always print) and the whole brief is
@@ -20,6 +23,7 @@ import {
   recordHandoff,
   storeRoot,
   type HandoffBrief,
+  type RecordedNext,
 } from "@workit-dev/core/src/ledger";
 import { emit, fail, ok, type Io } from "../output";
 
@@ -32,8 +36,57 @@ const short = (sha: string | null): string => (sha ? sha.slice(0, 12) : "no comm
 
 type Brief = HandoffBrief & { recorded: string | null };
 
+const ago = (at: string): string => {
+  const minutes = Math.max(0, Math.round((Date.now() - Date.parse(at)) / 60_000));
+  if (Number.isNaN(minutes)) return `at ${at}`;
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  return hours < 48 ? `${hours} h ago` : `${Math.round(hours / 24)} d ago`;
+};
+
+/** Text cut to `max` bytes, never mid-character. */
+const cutText = (text: string, max: number): string =>
+  Buffer.byteLength(text) <= max
+    ? text
+    : `${Buffer.from(text)
+        .subarray(0, max)
+        .toString()
+        .replace(/\uFFFD$/u, "")}… (cut)`;
+
+/** A recorded step with its note, age and session; its text is cut, never those. */
+const recordedLine = (step: RecordedNext, max: number): string =>
+  `${step.outdated ? `possibly outdated (${step.outdated}): ` : ""}${cutText(step.text, max)}${step.note ? ` (note: ${cutText(step.note, max / 2)})` : ""} [recorded ${ago(step.at)}${step.session ? ` by ${step.session}` : ""}]`;
+
+const OTHER_STEP_BYTES = 120;
+
+const otherLines = (steps: RecordedNext[], count: number): string[] => {
+  if (count === 0) return [];
+  return [
+    `others: ${count} more recorded next step${count === 1 ? "" : "s"} on this branch`,
+    ...steps.map(
+      (step) => `  ${recordedLine(step, OTHER_STEP_BYTES).replaceAll(/\s*[\r\n]+\s*/gu, " ")}`,
+    ),
+    ...(count > steps.length ? [`  … and ${count - steps.length} more`] : []),
+  ];
+};
+
+/**
+ * What to do next: the step given now, else the newest recorded one, else the
+ * computed command, which otherwise follows as `gates:`; then the other
+ * sessions' steps. Recorded texts are cut to `max` bytes.
+ */
+export function nextLines(brief: HandoffBrief, max = Number.POSITIVE_INFINITY): string[] {
+  const { recordedNext } = brief;
+  const gates = `gates:  ${brief.nextCommand}`;
+  const others = otherLines(brief.otherNexts, brief.otherNextCount);
+  if (brief.nextGiven) return [`next:   ${cutText(brief.next, max)}`, gates, ...others];
+  if (!recordedNext) return [`next:   ${brief.nextCommand}`];
+  return [`next:   ${recordedLine(recordedNext, max)}`, gates, ...others];
+}
+
 /** The brief as lines: `body` may be cut, `tail` (note, next step, recording) always prints. */
-function render(brief: Brief): { body: string[]; tail: string[] } {
+function render(brief: Brief, max?: number): { body: string[]; tail: string[] } {
   const lines = [
     `branch: ${brief.branch ?? "(detached)"} @ ${short(brief.head)}${brief.subject ? ` ${brief.subject}` : ""}`,
   ];
@@ -68,7 +121,7 @@ function render(brief: Brief): { body: string[]; tail: string[] } {
     );
   if (brief.rulings.length)
     lines.push("rulings:", ...brief.rulings.map((row) => `  #${row.seq} ${row.summary}`));
-  if (brief.lastHandoff)
+  if (brief.lastHandoff && brief.lastHandoff.at !== brief.recordedNext?.at)
     lines.push(
       `last handoff (${brief.lastHandoff.at}): ${brief.lastHandoff.next}${brief.lastHandoff.note ? ` (note: ${brief.lastHandoff.note})` : ""}`,
     );
@@ -77,29 +130,19 @@ function render(brief: Brief): { body: string[]; tail: string[] } {
       "recent ledger:",
       ...brief.recent.map(
         (row) =>
-          `  #${row.seq} ${row.type}${row.branch ? ` [${row.branch}]` : ""}${row.labels.length ? ` (${row.labels.join(", ")})` : ""}  ${row.summary}`,
+          `  #${row.seq} ${row.type}${row.branch ? ` [${row.branch}]` : ""}${row.labels.length ? ` (${row.labels.join(", ")})` : ""}  ${row.outdated ? `possibly outdated (${row.outdated}): ` : ""}${row.summary}`,
       ),
     );
   const tail: string[] = [];
   if (brief.note) tail.push(`note:   ${brief.note}`);
-  tail.push(`next:   ${brief.next}`);
-  if (brief.next !== brief.nextCommand) tail.push(`next command: ${brief.nextCommand}`);
+  tail.push(...nextLines(brief, max));
   if (brief.recorded) tail.push(`recorded handoff ${brief.recorded}`);
   return { body: lines, tail };
 }
 
 const bytes = (lines: string[]): number => Buffer.byteLength(`${lines.join("\n")}\n`);
 
-const TAIL_LINE_BYTES = 480;
-
-/** A tail line (note, next) cut to TAIL_LINE_BYTES so huge values cannot push the brief past its bound. */
-const capLine = (line: string): string =>
-  Buffer.byteLength(line) <= TAIL_LINE_BYTES
-    ? line
-    : `${Buffer.from(line)
-        .subarray(0, TAIL_LINE_BYTES)
-        .toString()
-        .replace(/\uFFFD$/u, "")}… (cut)`;
+const TAIL_TEXT_BYTES = 480;
 
 /** The brief within MAX_BRIEF_BYTES, writing the whole one to a file when it is longer. */
 function bounded(brief: Brief, cwd: string): string[] {
@@ -121,7 +164,10 @@ function bounded(brief: Brief, cwd: string): string[] {
       file = null;
     }
   const pointer = `… cut to ${MAX_BRIEF_BYTES} bytes; full brief: ${file ?? "not written (workit handoff --json has it all)"}`;
-  const cappedTail = tail.map(capLine);
+  const cappedTail = render(
+    { ...brief, note: brief.note && cutText(brief.note, TAIL_TEXT_BYTES) },
+    TAIL_TEXT_BYTES,
+  ).tail;
   const kept: string[] = [];
   for (const line of rest) {
     const cut = line.length > 400 ? `${line.slice(0, 400)}…` : line;
@@ -157,8 +203,10 @@ async function resumeBrief(argv: string[], io: Io): Promise<number> {
         unblock: USAGE,
       }),
     );
+  const actor = actorFromEnv(io.env);
   const built = buildHandoff(io.cwd, {
     last,
+    session: actor.session,
     note: values.note ?? null,
     next: values.next ?? null,
   });
@@ -168,8 +216,8 @@ async function resumeBrief(argv: string[], io: Io): Promise<number> {
   let recorded: string | null = null;
   if (values.record) {
     const row = recordHandoff(
-      { cwd: io.cwd, actor: actorFromEnv(io.env), branch: data.branch },
-      { note: data.note, next: data.next },
+      { cwd: io.cwd, actor, branch: data.branch },
+      { note: data.note, next: data.next, nextGiven: data.nextGiven },
     );
     if (!row.ok) return emit(io, fail(row.code, row.error, { data: { ...data, recorded } }));
     recorded = row.value.id;
