@@ -84,7 +84,10 @@ type Machine = { cpus: number; availableMb: number; env: NodeJS.ProcessEnv };
 
 const thisMachine = (): Machine => ({
   cpus: os.availableParallelism(),
-  availableMb: Math.floor(process.availableMemory() / 1024 ** 2),
+  // Bun's availableMemory() ignores a cgroup limit (a container, a systemd scope).
+  availableMb: Math.floor(
+    Math.min(process.availableMemory(), process.constrainedMemory() || Infinity) / 1024 ** 2,
+  ),
   env: process.env,
 });
 
