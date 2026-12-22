@@ -56,6 +56,13 @@ for (const key of [
 ])
   delete process.env[key];
 
+// An agent's shell (or a git hook) exports git settings that beat a test's own
+// `git -c`: GIT_EDITOR=false failed `git merge --continue`, and a GIT_DIR would
+// aim every fixture at the real repo. Tests set what they need themselves.
+// GIT_TERMINAL_PROMPT stays: it only stops git from waiting on a prompt.
+for (const key of Object.keys(process.env))
+  if (/^GIT_/i.test(key) && key.toUpperCase() !== "GIT_TERMINAL_PROMPT") delete process.env[key];
+
 // Always a fresh dir, never an inherited one: `bun test --parallel` workers
 // inherit the coordinator's env, and a shared dir made every worker share one
 // ledger and its locks, and the first worker to finish deleted it under the

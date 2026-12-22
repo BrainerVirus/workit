@@ -1,9 +1,13 @@
 // The test-affected selection (scripts/test-affected.ts): which unit-tier test
 // files a diff runs, when it falls back to the full tier, and when it runs none.
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { DOCS_TESTS, localWorkers, runArgs } from "@/scripts/test";
 import {
   importSpecifiers,
   listTests,
+  namedDocs,
   selectTests,
   workspacePackages,
 } from "@/scripts/test-affected";
@@ -129,4 +133,96 @@ test("Given this repo, When stats.ts changes, Then its own tests run and not the
   const files = selection.kind === "some" ? selection.files : [];
   expect(files).toContain("test/workit-core/stats/stats.test.ts");
   expect(files.length).toBeLessThan(tests.length / 10);
+});
+
+describe("Given this repo and a docs change", () => {
+  const tests = listTests(REPO_ROOT, "test");
+  const packages = workspacePackages(REPO_ROOT);
+  const select = (...changed: string[]) => selectTests(changed, tests, packages);
+  const docsTests = DOCS_TESTS.toSorted();
+
+  test("When CHANGELOG.md changes next to a source file, Then the selection is the same as without it", () => {
+    const source = "packages/workit-core/src/stats/stats.ts";
+    expect(select(source).kind).toBe("some");
+    expect(select("CHANGELOG.md", source)).toEqual(select(source));
+  });
+
+  test("When only CHANGELOG.md changes, Then the docs tests and the test that reads the real file run", () => {
+    expect(select("CHANGELOG.md")).toEqual({
+      kind: "some",
+      files: [...docsTests, "test/scripts/roll-changelog-real.test.ts"].toSorted(),
+    });
+  });
+
+  test("When only a guide no test names changes, Then only the docs tests run", () => {
+    // Joined so this file does not itself name the guide.
+    const guide = ["docs", "guides", "x.md"].join("/");
+    expect(select(guide)).toEqual({ kind: "some", files: docsTests });
+    expect(select("README.md")).toEqual({ kind: "some", files: docsTests });
+  });
+
+  test("When a file that a test or its helper names changes, Then that test runs too", () => {
+    const filesOf = (file: string) => {
+      const selection = select(file);
+      return selection.kind === "some" ? selection.files : [];
+    };
+    expect(filesOf(".gitattributes")).toContain("test/workit-core/gitattributes.test.ts");
+    expect(filesOf("docs/qualification/context-budget.json")).toContain(
+      "test/behavior/context-budget.test.ts",
+    );
+  });
+
+  test("When a doc changes next to an unmapped file or a skill, Then the full tier still runs", () => {
+    expect(select("README.md", "bun.lock").kind).toBe("full");
+    expect(select("CHANGELOG.md", "tsconfig.json").kind).toBe("full");
+    expect(select("packages/workit-core/skills/workit-ship/SKILL.md").kind).toBe("full");
+  });
+
+  test("Then the docs tests are the ones CI's fast checks run", () => {
+    const ci = readFileSync(path.join(REPO_ROOT, ".github/workflows/ci.yml"), "utf8");
+    expect(ci).toContain('"bun scripts/test.ts docs"');
+  });
+});
+
+test("namedDocs ignores a root Markdown name that belongs to a fixture repo", () => {
+  expect(
+    namedDocs('path.join(REPO_ROOT, "SECURITY.md"); repo.write("CHANGELOG.md", "x");'),
+  ).toEqual(["SECURITY.md"]);
+});
+
+describe("Given a local run", () => {
+  const machine = { cpus: 14, availableMb: 16_000, env: {} };
+
+  test("When memory and cores are plentiful, Then it uses four workers", () => {
+    expect(localWorkers(machine).workers).toBe(4);
+    expect(runArgs(["./a.test.ts"], [], 4)).toContain("--parallel=4");
+  });
+
+  test("When little memory is available, Then it uses fewer workers and says how many", () => {
+    const low = localWorkers({ ...machine, availableMb: 500 });
+    expect(low.workers).toBe(2);
+    expect(low.note).toContain("test workers: 2 ");
+    expect(low.note).toContain("500 MB available");
+    expect(localWorkers({ ...machine, availableMb: 50 }).workers).toBe(1);
+  });
+
+  test("When there are few cores, Then it uses one worker per core", () => {
+    expect(localWorkers({ ...machine, cpus: 2 }).workers).toBe(2);
+  });
+
+  test("When fewer files than workers are selected, Then it uses one worker per file", () => {
+    expect(localWorkers(machine, 2).workers).toBe(2);
+  });
+
+  test("When WORKIT_TEST_WORKERS is set, Then it wins, and a bad value is refused", () => {
+    const withEnv = (value: string) =>
+      localWorkers({ ...machine, availableMb: 50, env: { WORKIT_TEST_WORKERS: value } });
+    expect(withEnv("6").workers).toBe(6);
+    expect(() => withEnv("many")).toThrow("WORKIT_TEST_WORKERS");
+  });
+
+  test("When it runs in CI, Then the tier stays serial and isolated", () => {
+    expect(localWorkers({ ...machine, env: { CI: "true" } }).workers).toBe(1);
+    expect(runArgs(["./a.test.ts"], [], 1)).toContain("--isolate");
+  });
 });
