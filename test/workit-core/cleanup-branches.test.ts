@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import os from "node:os";
 import path from "node:path";
 import { sweepBranches, type BranchForge } from "@/packages/workit-core/src/core/cleanup";
-import type { PrRef, PrState } from "@/packages/workit-core/src/forge/types";
+import type { PrState } from "@/packages/workit-core/src/forge/types";
 import { readLedger } from "@/packages/workit-core/src/ledger";
 import { useConfigHome, type ConfigHome } from "@/test/shared/grant-home";
 import { spawnHeavyTimeout } from "@/test/shared/timeouts";
@@ -77,37 +77,37 @@ const unmerged = (main: string, branch: string) => {
 /** A fake forge: `prs` maps a branch to its PR (state, head, base). */
 const fakeForge = (
   prs: Record<string, { number: number; state: PrState; head: string; base: string }>,
-): BranchForge => ({
-  headRepo: "o/r",
-  headProjectId: null,
-  forge: {
-    findPr: (head) => {
-      const pr = prs[head];
-      const ref: PrRef | null = pr
-        ? { number: pr.number, url: "", state: pr.state, headBranch: head, headSha: pr.head }
-        : null;
-      return { ok: true, data: ref };
-    },
-    prMeta: (n) => {
-      const [head, pr] = Object.entries(prs).find(([, item]) => item.number === n) ?? [];
-      if (!pr || !head) return { ok: false, code: "not_found", error: `no PR ${n}` };
+): BranchForge & { calls: string[][] } => {
+  const calls: string[][] = [];
+  return {
+    calls,
+    listPrs: (names) => {
+      calls.push([...names]);
       return {
         ok: true,
-        data: {
-          number: n,
-          url: "",
-          state: pr.state,
-          draft: false,
-          title: "t",
-          base: pr.base,
-          headBranch: head,
-          author: null,
-          fork: false,
-        },
+        data: new Map(
+          names.map((name) => {
+            const pr = prs[name];
+            return [
+              name,
+              pr
+                ? [
+                    {
+                      number: pr.number,
+                      state: pr.state,
+                      base: pr.base,
+                      headSha: pr.head,
+                      ours: true,
+                    },
+                  ]
+                : [],
+            ];
+          }),
+        ),
       };
     },
-  },
-});
+  };
+};
 
 const branches = (main: string) =>
   git(main, "for-each-ref", "--format=%(refname:short)", "refs/heads").split("\n").toSorted();
@@ -267,4 +267,31 @@ test("Given no policy or track, Then release/*, hotfix/*, develop, production, s
     new Set(["a long-lived branch of the branch policy"]),
   );
   expect(branches(env.main)).toEqual([...names, "main"].toSorted());
+});
+
+test("Given a fork's open PR and a fork's merged PR on same-named branches, Then neither says anything about ours; a list cut short or a failed call keeps the branch", () => {
+  const env = setup();
+  const tip = squashMerged(env.main, "feature/s");
+  const pr = { number: 3, base: "main", headSha: "f".repeat(40), ours: false };
+  const sweep = (listPrs: BranchForge["listPrs"]) =>
+    sweepBranches(env.main, { apply: false, actor, forge: { listPrs }, now: later() });
+  const forks = sweep(() => ({
+    ok: true,
+    data: new Map([
+      [
+        "feature/s",
+        [
+          { ...pr, state: "open" as const },
+          { ...pr, state: "merged" as const },
+        ],
+      ],
+    ]),
+  }));
+  expect(forks.deletable).toEqual([{ name: "feature/s", tip, reason: "squash-merged" }]);
+  const cutShort = sweep(() => ({ ok: true, data: new Map([["feature/s", "truncated"]]) }));
+  expect(cutShort.kept).toEqual([
+    { name: "feature/s", reason: "it has more PRs than one lookup reads" },
+  ]);
+  const down = sweep(() => ({ ok: false, code: "unavailable", error: "offline" }));
+  expect(down.kept).toEqual([{ name: "feature/s", reason: "PR lookup failed (offline)" }]);
 });

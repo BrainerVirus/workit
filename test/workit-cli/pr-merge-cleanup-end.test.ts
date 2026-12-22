@@ -197,14 +197,14 @@ const setup = (options: Options = {}) => {
   return { repo, remote };
 };
 
-const merge = async (repo: ForgeRepo) => {
+const merge = async (repo: ForgeRepo, cwd = repo.cwd) => {
   const verdict = await run(
     ["ledger", "verdict", "verified", "--how", "exercised it", "--branch", "feature/x"],
     repo.cwd,
     "reviewer-2",
   );
   expect(verdict.code, verdict.stdout).toBe(0);
-  return run(["pr", "merge", "--pr", "12", "--json"], repo.cwd);
+  return run(["pr", "merge", "--pr", "12", "--json"], cwd);
 };
 
 /** A slice worktree on feature/x under the managed root, the main checkout back on main. */
@@ -484,4 +484,35 @@ test("Given a commit lands in the checkout this runs in while its server stops, 
   expect(out.notes.join("\n")).toContain("feature/x moved during cleanup");
   expect(repo.git("branch", "--show-current")).toBe("feature/x");
   expect(repo.git("log", "-1", "--format=%s")).toBe("late work");
+});
+
+test("Given pr merge run inside the slice's own clean worktree with a registered server, When the verb ends, Then the server stopped and the worktree and branch are gone (Linux; elsewhere the next gc takes it)", async () => {
+  const { repo } = setup();
+  const dir = sliceWorktree(repo);
+  const dev = server(dir);
+  const result = await merge(repo, dir);
+  expect(result.code, result.stdout).toBe(0);
+  const cleanup = result.json().data.localCleanup;
+  expect(cleanup).toMatchObject({ branchDeleted: true, procsStopped: [{ id: dev.id }] });
+  if (process.platform !== "linux") {
+    const swept = await run(["gc", "--worktrees", "--apply", "--json"], repo.cwd);
+    expect(swept.code, swept.stdout).toBe(0);
+  } else expect(cleanup).toMatchObject({ switched: null, notes: [] });
+  expect(running(dev)).toBe(false);
+  expect(existsSync(dir)).toBe(false);
+  expect(repo.git("branch", "--list", "feature/x")).toBe("");
+  expect(cleanupRows(repo).flatMap((row) => row.worktrees)).toHaveLength(1);
+});
+
+test("Given pr merge run inside the slice with uncommitted work, Then the worktree and branch stay and the output says why", async () => {
+  const { repo } = setup();
+  const dir = sliceWorktree(repo);
+  writeFileSync(path.join(dir, "wip.txt"), "unsaved\n");
+  const result = await merge(repo, dir);
+  expect(result.code, result.stdout).toBe(0);
+  const cleanup = result.json().data.localCleanup;
+  expect(cleanup).toMatchObject({ branchDeleted: false, worktreeRemoved: null });
+  expect(cleanup.notes.join("\n")).toContain("1 uncommitted change (wip.txt)");
+  expect(existsSync(path.join(dir, "wip.txt"))).toBe(true);
+  expect(repo.git("branch", "--list", "feature/x")).not.toBe("");
 });

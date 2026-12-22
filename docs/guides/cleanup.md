@@ -47,8 +47,10 @@ and deletes its remote branch, Workit also:
 3. moves the checkout you ran the command in off the merged branch, when it is
    on it and clean (see [Your own checkout](#your-own-checkout));
 4. deletes the local branch, once nothing has it checked out;
-5. writes one `cleanup.removed` ledger row that lists the stopped processes,
-   the removed worktree, the switched checkout and the deleted branch.
+5. removes the worktrees of earlier merges that were still in use back then
+   (see [Merging from inside the worktree](#merging-from-inside-the-worktree));
+6. writes `cleanup.removed` ledger rows that list the stopped processes, the
+   removed worktrees, the switched checkout and the deleted branch.
 
 `workit verify-delivery merge` does the same once it confirms the merge and
 the remote no longer has the branch, so a PR merged on the forge's website is
@@ -62,7 +64,8 @@ Some things are always kept, and the merge output says why:
   `.env` or a local config. The output names them. Ignored files under
   `node_modules`, `.workit-scratch`, `dist`, `build`, `bin`, `target`,
   `coverage`, `.turbo`, `.next` or `.cache` are rebuilt by tools, so they never
-  keep a worktree. Only ignored files count: a committed `bin/` of scripts is
+  keep a worktree, and neither does a `node_modules` symlink (the link goes, its
+  target stays). Only ignored files count: a committed `bin/` of scripts is
   part of the branch and is never touched.
   An old `.workit/` directory that an earlier Workit left in the checkout does
   not keep a worktree either, as long as every file in it is one of Workit's
@@ -80,6 +83,12 @@ Some things are always kept, and the merge output says why:
   `<state>/scratch/<repo>/<slice>` and goes with its worktree (removed only
   when it is a real directory you own there, never through a symlink), so
   Workit never asks a repository to ignore anything.
+- A worker's scratch dir that holds a file named `KEEP`, at any depth (inside
+  `node_modules` and `.git` does not count). Its worktree goes, the whole
+  scratch dir stays, and the output names it. Put a `KEEP` file there when a
+  handoff needs those files, and delete the dir yourself afterwards. This holds
+  for merges and `workit gc --worktrees`; `workit fanout worktree release`
+  still removes the scratch dir.
 - A worktree that runs a registered process this session may not stop:
   another session's, one started from a plain terminal, or one kept by a
   decision or by workspace `cleanup: keep`. The output names the process and
@@ -111,11 +120,31 @@ when all of these hold:
 
 Workit then stops the registered processes in the checkout, runs `git switch
 <trunk>` and fast-forwards it to the remote trunk. It never resets, forces a
-checkout or stashes, and the directory always stays. When the trunk is checked
-out in another worktree, a linked worktree is detached at the remote trunk
-instead, and the output names `workit gc --worktrees --apply` to remove it once
-you are done. Otherwise the checkout stays on the branch and the output says
-why, for example `it has 1 uncommitted change (wip.txt)`.
+checkout or stashes. When the trunk is checked out in another worktree, a
+linked worktree is detached at the remote trunk instead, and the output names
+`workit gc --worktrees --apply` to remove it once you are done. Otherwise the
+checkout stays on the branch and the output says why, for example `it has 1
+uncommitted change (wip.txt)`. The directory stays, unless it is a worktree
+Workit made.
+
+### Merging from inside the worktree
+
+A worktree Workit made is detached at the remote trunk, marked as landed, and
+removed as soon as no process has its working directory in it:
+
+- at the end of the same command, when nothing is in it;
+- otherwise (usually your own shell is still there) by the next `workit pr
+  merge` or `workit verify-delivery merge` in the repository, or by `workit gc
+  --worktrees --apply`. The output names the process that holds it.
+
+Workit reads working directories from `/proc`, so on macOS and Windows the
+worktree always waits for that next command, which then cannot see other
+processes in it.
+
+A merged worktree that was kept for another reason (uncommitted changes, an
+active session) is marked too, so a later merge removes it once the reason is
+gone. If you commit or switch branch in a marked worktree, it is yours again:
+the mark is dropped and the output says `it moved since its merge`.
 
 ### Keeping things
 
@@ -163,6 +192,8 @@ removal only when all of these hold:
   (see above), and is not locked.
 - It is not in use (see [In use](#in-use)), and no rebase, bisect, merge,
   cherry-pick or revert is in progress in it (the output says which).
+- No decision keeps it or its branch, and it runs no registered process this
+  session may not stop.
 - It holds finished work: its branch has commits of its own or its remote
   branch is gone, or it is a Workit worktree detached on a trunk commit (what
   is left once its branch merged). A worktree with none of these (a detached
@@ -173,8 +204,10 @@ removal only when all of these hold:
 Registrations whose directory no longer exists are listed as `stale`, and
 `--apply` prunes them.
 
-With `--apply`, Workit removes each listed worktree with
-`git worktree remove`, deletes its local branch, and deletes the legacy `-wt`
+With `--apply`, Workit checks each listed worktree again right before it
+removes it: one that moved, got a change or came into use meanwhile is kept.
+It removes the worktree with `git worktree remove`, deletes its local branch
+(never a long-lived one), and deletes the legacy `-wt`
 directory or managed `<repo>` directory if that leaves it empty (and the old
 `~/.cache/workit-wt/` root once nothing is left in it). An already empty
 `<repo>-wt/` directory beside the project is removed too (the dry run lists
@@ -197,15 +230,15 @@ use, however merged it is. It is kept, with the reason, when:
 
 - a check holding the heavy machine lease (`workit lock status`) runs with its
   working directory inside it;
-- another session's live-session marker names it, and that session's process
-  still runs: the recorded process id is running and its start time matches
-  the recorded one. A quiet session counts as live however old its last
-  heartbeat is; only the process ending (or its id being reused) frees the
-  worktree. A marker without a process to check (written on another machine,
-  or where Workit cannot read a process id) counts for 15 minutes after its
-  last heartbeat.
+- a process has its working directory in it (Linux only);
+- another session was active in it in the last 15 minutes: its live-session
+  marker, written on edits and commands that change files, has a heartbeat that
+  recent. A session whose recorded process has ended does not count. A process
+  that still runs proves nothing by itself, because all OpenCode sessions share
+  one server process.
 
-The session running the command never holds a worktree against itself.
+The session running the command never holds a worktree against itself, and
+neither does its family: its lead, and the lead's subagents and workers.
 
 ## Sweeping branches: `workit gc --branches`
 
@@ -220,7 +253,8 @@ when its work is provably on the trunk:
 - **Merged PR.** Its tip is exactly the head of a PR that was merged into the
   trunk or a long-lived branch. This covers squash merges. The check needs the
   forge; without it (no push remote, no credentials, offline), the output says
-  `merged-PR check skipped` and only the git proofs below apply.
+  `merged-PR check skipped` and only the git proofs below apply. One call reads
+  the PRs of every branch.
 - **Every commit on the trunk.** `git cherry` finds no commit missing from the
   trunk by patch id, including a branch with no commits off the trunk at all.
 - **Squash proof.** The whole branch diff equals one trunk commit's patch.
@@ -236,7 +270,7 @@ A branch is kept, with the reason, when:
   (Claude Code's `.claude/worktrees/agent-*`, branch `worktree-agent-*`). Those
   directories belong to the host: Workit deletes their branch once nothing has
   it checked out, and never removes the directory;
-- it has an open PR;
+- it has an open PR, more than 50 PRs, or the PR lookup failed;
 - its PR was merged into another work branch (a stack parent), not into the
   trunk or a long-lived branch;
 - it has a commit that is not on the trunk by patch id;

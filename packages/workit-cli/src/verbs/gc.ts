@@ -38,10 +38,13 @@ import {
   sweepBranches,
   sweepWorktrees,
   type BranchForge,
+  type BranchPr,
   type BranchSweep,
   type WorktreeSweep,
 } from "@workit-dev/core/src/core/cleanup";
-import { resolveForge } from "@workit-dev/core/src/forge/resolve";
+import { apiJson } from "@workit-dev/core/src/forge/exec";
+import { resolveForge, type ResolvedForge } from "@workit-dev/core/src/forge/resolve";
+import { failure, success } from "@workit-dev/core/src/forge/types";
 import { actorFromEnv, readLedger, storeRoot } from "@workit-dev/core/src/ledger";
 import {
   gcStoreDb,
@@ -64,6 +67,100 @@ const GC_USAGE =
 /** Bound on reaching the forge for the merged-PR check. */
 const FORGE_BUDGET_MS = 15_000;
 
+/** PRs read per branch name, newest first; a name with more is kept. */
+const PRS_PER_BRANCH = 50;
+
+type PrNode = {
+  number: number | string;
+  state: string;
+  base: string;
+  headSha: string | null;
+  /** GitHub: the head repository's owner. */
+  owner?: { login: string } | null;
+  /** GitLab: the source project's id. */
+  project?: number | null;
+};
+type PrList = { pageInfo: { hasNextPage: boolean }; nodes: PrNode[] };
+type PrLists = {
+  data?: { repo: Record<string, PrList | undefined> | null };
+  errors?: { message?: string }[];
+};
+
+/** One GraphQL query with a `b<i>` list per branch name, passed as `$h<i>`. */
+const prListQuery = (kind: ResolvedForge["forge"]["kind"], count: number): string => {
+  const heads = Array.from({ length: count }, (_, index) => index);
+  const vars = heads.map((index) => `$h${index}: String!`).join(", ");
+  const list = (index: number): string =>
+    kind === "github"
+      ? `b${index}: pullRequests(headRefName: $h${index}, first: ${PRS_PER_BRANCH}, orderBy: { field: CREATED_AT, direction: DESC }) { pageInfo { hasNextPage } nodes { number state base: baseRefName headSha: headRefOid owner: headRepositoryOwner { login } } }`
+      : `b${index}: mergeRequests(sourceBranches: [$h${index}], first: ${PRS_PER_BRANCH}, sort: CREATED_DESC) { pageInfo { hasNextPage } nodes { number: iid state base: targetBranch headSha: diffHeadSha project: sourceProjectId } }`;
+  const lists = heads.map(list).join(" ");
+  return kind === "github"
+    ? `query($owner: String!, $name: String!, ${vars}) { repo: repository(owner: $owner, name: $name) { ${lists} } }`
+    : `query($path: ID!, ${vars}) { repo: project(fullPath: $path) { ${lists} } }`;
+};
+
+const prStateOf = (state: string): BranchPr["state"] => {
+  const value = state.toLowerCase();
+  return value === "merged" ? "merged" : value === "closed" ? "closed" : "open";
+};
+
+/** The PRs of every branch in `names`, in one call. */
+const listBranchPrs = (
+  resolved: ResolvedForge,
+  names: readonly string[],
+): ReturnType<BranchForge["listPrs"]> => {
+  const { kind, apiHost, repo } = resolved.forge;
+  const [owner, name] = repo.split("/");
+  const what = `pull requests of ${names.length} branches`;
+  const fields = [
+    ...(kind === "github" ? [`owner=${owner}`, `name=${name}`] : [`path=${repo}`]),
+    ...names.map((head, index) => `h${index}=${head}`),
+  ];
+  const answer = apiJson<PrLists>(
+    resolved.runner,
+    kind === "github" ? "gh" : "glab",
+    apiHost,
+    [
+      "api",
+      "graphql",
+      "-f",
+      `query=${prListQuery(kind, names.length)}`,
+      ...fields.flatMap((field) => ["-f", field]),
+    ],
+    what,
+    FORGE_BUDGET_MS,
+    { graphql: true },
+  );
+  if (!answer.ok) return answer;
+  const lists = answer.data.data?.repo;
+  if (answer.data.errors?.length || !lists)
+    return failure("failed", `${what}: ${answer.data.errors?.[0]?.message ?? "no answer"}`);
+  const headOwner = resolved.headRepo.split("/")[0].toLowerCase();
+  const ours = (node: PrNode): boolean =>
+    kind === "github"
+      ? node.owner?.login.toLowerCase() === headOwner
+      : resolved.headProjectId !== null && node.project === resolved.headProjectId;
+  const out = new Map<string, BranchPr[] | "truncated">();
+  for (const [index, head] of names.entries()) {
+    const list = lists[`b${index}`];
+    if (!list) continue;
+    out.set(
+      head,
+      list.pageInfo.hasNextPage
+        ? "truncated"
+        : list.nodes.map((node) => ({
+            number: Number(node.number),
+            state: prStateOf(node.state),
+            base: node.base,
+            headSha: node.headSha,
+            ours: ours(node),
+          })),
+    );
+  }
+  return success(out);
+};
+
 /** How `gc --branches` reaches the forge; tests swap it for a fake. */
 export const gcDeps = {
   forge: (io: Io): BranchForge | { skipped: string } => {
@@ -75,7 +172,7 @@ export const gcDeps = {
     });
     if (!resolved.ok) return { skipped: resolved.error };
     announceResolution(io, resolved.data);
-    return resolved.data;
+    return { listPrs: (names) => listBranchPrs(resolved.data, names) };
   },
 };
 

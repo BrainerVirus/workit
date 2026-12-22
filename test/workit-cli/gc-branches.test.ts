@@ -9,7 +9,7 @@ import { readLedger } from "@/packages/workit-core/src/ledger";
 import type { Io } from "@/packages/workit-cli/src/output";
 import { gcDeps, run as gc } from "@/packages/workit-cli/src/verbs/gc";
 import { connect, forgeDeps } from "@/packages/workit-cli/src/verbs/forge-common";
-import { replayRunner } from "@/test/shared/helpers/forge-replay";
+import { replayRunner, type Call } from "@/test/shared/helpers/forge-replay";
 import { useConfigHome, type ConfigHome } from "../shared/grant-home";
 import { spawnHeavyTimeout } from "@/test/shared/timeouts";
 import { removeDir } from "@/test/shared/helpers/remove-dir";
@@ -71,31 +71,17 @@ const setup = () => {
 };
 
 const fakeForge = (tip: string): BranchForge => ({
-  headRepo: "o/r",
-  headProjectId: null,
-  forge: {
-    findPr: (head) => ({
-      ok: true,
-      data:
-        head === "feature/s"
-          ? { number: 12, url: "", state: "merged", headBranch: head, headSha: tip }
-          : null,
-    }),
-    prMeta: (n) => ({
-      ok: true,
-      data: {
-        number: n,
-        url: "",
-        state: "merged",
-        draft: false,
-        title: "t",
-        base: "main",
-        headBranch: "feature/s",
-        author: null,
-        fork: false,
-      },
-    }),
-  },
+  listPrs: (names) => ({
+    ok: true,
+    data: new Map(
+      names.map((name) => [
+        name,
+        name === "feature/s"
+          ? [{ number: 12, state: "merged", base: "main", headSha: tip, ours: true }]
+          : [],
+      ]),
+    ),
+  }),
 });
 
 const run = async (argv: string[], cwd: string) => {
@@ -212,3 +198,70 @@ test("Given a gh set-default remote that is missing, When gc --branches and the 
     forgeDeps.runner = saved;
   }
 });
+
+/** The aliases `b<i>` of a branch-list query, answered from the names in `$h<i>`. */
+const listReply =
+  (nodes: (head: string) => unknown[]) =>
+  (call: Call): string =>
+    JSON.stringify({
+      data: {
+        repo: Object.fromEntries(
+          Object.entries(call.vars)
+            .filter(([key]) => /^h\d+$/u.test(key))
+            .map(([key, head]) => [
+              `b${key.slice(1)}`,
+              { pageInfo: { hasNextPage: false }, nodes: nodes(head) },
+            ]),
+        ),
+      },
+    });
+
+for (const kind of ["github", "gitlab"] as const)
+  test(`Given 15 local branches on ${kind}, When gc --branches runs, Then it asks for their PRs in one call and no lookup fails`, async () => {
+    const env = setup();
+    const heads = Array.from({ length: 13 }, (_, index) => `feature/n${index}`);
+    for (const head of heads) git(env.main, "branch", head, "feature/u");
+    git(env.main, "remote", "add", "origin", `https://${kind}.com/me/r.git`);
+    git(env.main, "update-ref", "refs/remotes/origin/main", "main");
+    const saved = forgeDeps.runner;
+    const merged = (head: string) =>
+      head === "feature/s"
+        ? [
+            kind === "github"
+              ? {
+                  number: 12,
+                  state: "MERGED",
+                  base: "main",
+                  headSha: env.tip,
+                  owner: { login: "Me" },
+                }
+              : { number: "12", state: "merged", base: "main", headSha: env.tip, project: 7 },
+          ]
+        : head === "feature/n3"
+          ? [
+              kind === "github"
+                ? { number: 13, state: "OPEN", base: "main", headSha: "x", owner: { login: "me" } }
+                : { number: "13", state: "opened", base: "main", headSha: "x", project: 7 },
+            ]
+          : [];
+    const runner = replayRunner({
+      "GET repos/me/r": JSON.stringify({ id: 7, fork: false }),
+      "GET projects/me%2Fr": JSON.stringify({ id: 7 }),
+      "graphql find": listReply(merged),
+      "graphql status": listReply(merged),
+    });
+    forgeDeps.runner = runner;
+    try {
+      const result = await run(["gc", "--branches"], env.main);
+      expect(result.code, result.stdout).toBe(0);
+      expect(result.stdout).toContain("would delete branch feature/s: merged PR #12");
+      expect(result.stdout).toContain("kept branch feature/n3: open PR #13");
+      expect(result.stdout).not.toContain("lookup failed");
+      const lists = runner.calls.filter((call) => call.endpoint === "graphql");
+      expect(lists).toHaveLength(1);
+      expect(Object.keys(lists[0].vars).filter((key) => /^h\d+$/u.test(key))).toHaveLength(15);
+      expect(runner.calls.length).toBeLessThanOrEqual(2);
+    } finally {
+      forgeDeps.runner = saved;
+    }
+  });

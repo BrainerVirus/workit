@@ -9,9 +9,10 @@
 // Ignored files under a regenerable dir (the built-in list, plus the repo's
 // `cleanup.regenerable` globs in .workit/checks.json) do not keep a worktree.
 // Never forced: a dirty, locked or unmerged worktree, the main checkout and
-// the checkout the command runs in are kept and named.
+// the checkout the command runs in are kept and named. A slice worktree the
+// merge ran inside is marked landed and goes once no process has its cwd
+// there: at the end of that merge, else at the next merge or gc.
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -24,7 +25,7 @@ import {
   workerScratchesOf,
   type WorktreeEntry,
 } from "../fanout-worktree";
-import type { Forge } from "../forge/types";
+import type { ForgeResult, PrState } from "../forge/types";
 import { GIT_TIMEOUTS, pushRemoteName } from "../git/rev";
 import { FANOUT_TOKEN_FILE } from "../hooks/worktree-confine";
 import {
@@ -35,7 +36,7 @@ import {
   type LedgerActor,
 } from "../ledger";
 import { gitFlowOf, isProtectedTarget, resolveBranchPolicyFor } from "./branch";
-import { LIVE_SESSION_TTL_MS, checkoutKey, liveProbe } from "./live-session";
+import { activeSession } from "./live-session";
 import { workspaceReleaseTracks, trackBranches } from "./release-tracks";
 import { heldWithin, stopProcesses } from "./procs";
 import { leaseDir, parseLease, staleReason } from "./resources";
@@ -254,28 +255,44 @@ const regenerablePath = (file: string, globs: readonly string[]): boolean => {
 };
 
 /**
- * Ignored paths that are not regenerable (a `.env`, a local config): `git
- * status` omits them and `git worktree remove` deletes them, so they keep the
- * worktree. `regenerable` adds repo globs to the built-in list. Null when git
- * cannot say.
+ * Ignored paths that are not regenerable (a `.env`, a local config): plain
+ * `git status` omits them and `git worktree remove` deletes them, so they keep
+ * the worktree. `matching` names the path an ignore rule matched, never an
+ * unignored parent that holds nothing else (`pkg/dist/`, not `pkg/`).
+ * `regenerable` adds repo globs to the built-in list. Null when git cannot say.
  */
 export function ignoredKeepers(
   worktree: string,
   regenerable: readonly string[] = [],
 ): string[] | null {
-  const listed = gitRun(worktree, [
-    "ls-files",
+  const status = gitRun(worktree, [
+    "status",
+    "--porcelain=v1",
     "-z",
-    "--others",
-    "--ignored",
-    "--exclude-standard",
-    "--directory",
+    "--untracked-files=all",
+    "--ignored=matching",
   ]);
-  if (!listed.ok) return null;
-  return nulList(listed.stdout).filter(
-    (file) => !regenerablePath(file, regenerable) && !isWorkitMarkerPath(worktree, file),
-  );
+  if (!status.ok) return null;
+  return nulList(status.stdout)
+    .filter((line) => line.startsWith("!! "))
+    .map((line) => line.slice(3))
+    .filter((file) => !regenerablePath(file, regenerable) && !isWorkitMarkerPath(worktree, file));
 }
+
+/**
+ * An untracked path that is nobody's work: an old-runtime marker, or a
+ * `node_modules` symlink (the rule `node_modules/` matches only directories,
+ * so git calls the link untracked). Only the link goes, never its target.
+ */
+const isLeftover = (worktree: string, file: string): boolean => {
+  if (isWorkitMarkerPath(worktree, file)) return true;
+  if (path.posix.basename(file) !== "node_modules") return false;
+  try {
+    return fs.lstatSync(path.join(worktree, file)).isSymbolicLink();
+  } catch {
+    return false;
+  }
+};
 
 const IGNORED_REASON = "ignored files that are not regenerable";
 
@@ -286,8 +303,8 @@ type Held = { paths: string[]; reason: string };
 
 /**
  * Why the worktree must stay (uncommitted or valuable ignored files), or the
- * untracked old-runtime `.workit/` markers to delete before it goes (`git
- * worktree remove` refuses untracked files; ignored ones go with it).
+ * untracked leftovers (isLeftover) to delete before it goes (`git worktree
+ * remove` refuses untracked files; ignored ones go with it).
  */
 function keepReason(
   worktree: string,
@@ -296,7 +313,7 @@ function keepReason(
   const entries = statusEntries(worktree);
   if (entries === null) return { held: { paths: ["unreadable"], reason: "unreadable state" } };
   const markers = entries
-    .filter((entry) => entry.code === "??" && isWorkitMarkerPath(worktree, entry.file))
+    .filter((entry) => entry.code === "??" && isLeftover(worktree, entry.file))
     .map((entry) => entry.file);
   const dirty = entries.map((entry) => entry.file).filter((file) => !markers.includes(file));
   if (dirty.length > 0)
@@ -313,10 +330,10 @@ function keepReason(
   return { held: null, markers };
 }
 
-/** Delete the untracked marker files keepReason found, each checked again; false when one changed. */
+/** Delete the untracked leftovers keepReason found, each checked again; false when one changed. */
 const dropMarkers = (worktree: string, markers: readonly string[]): boolean => {
   for (const file of markers) {
-    if (!isWorkitMarkerPath(worktree, file)) return false;
+    if (!isLeftover(worktree, file)) return false;
     try {
       fs.rmSync(path.join(worktree, file));
     } catch {
@@ -326,30 +343,50 @@ const dropMarkers = (worktree: string, markers: readonly string[]): boolean => {
   return true;
 };
 
-/** A process start time as recorded; a reader that cannot tell gives null. */
-const startOf = (pid: number): string | null => {
-  try {
-    return liveProbe.start(pid);
-  } catch {
-    return null;
-  }
+export type ProcessCwd = { pid: number; name: string; cwd: string };
+
+/** What reads the running processes' working directories; tests swap it. */
+export const cwdProbe = {
+  /** Every process whose cwd this user may read; null where Workit cannot tell (not Linux). */
+  list: (): ProcessCwd[] | null => {
+    if (process.platform !== "linux") return null;
+    let names: string[];
+    try {
+      names = fs.readdirSync("/proc").filter((name) => /^\d+$/u.test(name));
+    } catch {
+      return null;
+    }
+    return names.flatMap((pid) => {
+      try {
+        const cwd = fs.readlinkSync(`/proc/${pid}/cwd`);
+        const name = fs.readFileSync(`/proc/${pid}/comm`, "utf8").trim();
+        return [{ pid: Number(pid), name, cwd }];
+      } catch {
+        // gone meanwhile, or another user's
+        return [];
+      }
+    });
+  },
 };
 
-const running = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
+/** Why `worktree` cannot go yet: a process has its cwd in it (this one counts), or null. */
+const processHold = (worktree: string): string | null => {
+  const own = { pid: process.pid, name: "workit", cwd: process.cwd() };
+  const root = canonical(worktree);
+  const held = (cwdProbe.list() ?? [own]).filter(
+    ({ cwd }) =>
+      cwd === root || cwd.startsWith(`${root}/`) || (cwd === own.cwd && inside(cwd, root)),
+  );
+  return held.length
+    ? `a process runs in it (${held[0].name}, pid ${held[0].pid}${held.length > 1 ? `, and ${held.length - 1} more` : ""})`
+    : null;
 };
 
 /**
  * Why `worktree` is in use right now, or null: a live heavy-lease holder's
- * cwd is inside it, or another session's live-session marker names it. A
- * marker whose recorded pid is still that process (same start time) is live
- * at any heartbeat age; one whose process cannot be read (another machine,
- * no pid) counts while its heartbeat is fresh.
+ * cwd is inside it, or a session outside `options.session`'s family was
+ * active there within the TTL (activeSession; a running host pid alone does
+ * not count).
  */
 export function liveHold(
   worktree: string,
@@ -374,28 +411,118 @@ export function liveHold(
     if (lease?.cwd && inside(lease.cwd, worktree) && !staleReason(lease))
       return `a heavy lease holder runs in it (${lease.check}, pid ${lease.pid})`;
   }
-  const file = path.join(
+  const active = activeSession(
+    worktree,
+    options.session ?? null,
     stateDir(env),
-    "live-sessions",
-    `${createHash("sha256").update(checkoutKey(worktree)).digest("hex").slice(0, 32)}.json`,
+    options.now === undefined ? {} : { now: new Date(options.now) },
   );
-  let marker: Record<string, unknown>;
+  return active
+    ? `another live session works in it (${active.session}${active.pid ? `, pid ${active.pid}` : ""})`
+    : null;
+}
+
+/** In the worktree's own git dir, so it goes with the worktree: the state its merge left it in. */
+const LANDED_FILE = "workit-landed.json";
+
+/** The branch ref (null: detached) and commit a landed worktree was left at. */
+type Landed = { branch: string | null; head: string };
+
+const landedFile = (worktree: string): string | null => {
+  const dir = gitRun(worktree, ["rev-parse", "--absolute-git-dir"]);
+  return dir.ok ? path.join(dir.stdout.trim(), LANDED_FILE) : null;
+};
+
+/** Mark a managed worktree whose change merged: the next merge or gc may remove it unasked. */
+const markLanded = (worktree: string, state: Landed): void => {
+  const file = landedFile(worktree);
   try {
-    marker = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>;
+    if (file) fs.writeFileSync(file, JSON.stringify(state));
+  } catch {
+    // Unmarked, it waits for `gc --worktrees`.
+  }
+};
+
+const landedState = (worktree: string): Landed | null => {
+  const file = landedFile(worktree);
+  try {
+    const value = file ? (JSON.parse(fs.readFileSync(file, "utf8")) as Partial<Landed>) : null;
+    return typeof value?.head === "string"
+      ? { head: value.head, branch: typeof value.branch === "string" ? value.branch : null }
+      : null;
   } catch {
     return null;
   }
-  const session = typeof marker.session === "string" ? marker.session : null;
-  if (!session || session === options.session) return null;
-  const pid = typeof marker.pid === "number" ? marker.pid : null;
-  const pidStart = typeof marker.pidStart === "string" ? marker.pidStart : null;
-  const here = marker.machine === os.hostname();
-  const live =
-    here && pid !== null
-      ? running(pid) && (pidStart === null || [null, pidStart].includes(startOf(pid)))
-      : (options.now ?? Date.now()) - Date.parse(String(marker.heartbeatAt)) <= LIVE_SESSION_TTL_MS;
-  return live ? `another live session works in it (${session}${pid ? `, pid ${pid}` : ""})` : null;
+};
+
+const unmarkLanded = (worktree: string): void => {
+  const file = landedFile(worktree);
+  if (file) fs.rmSync(file, { force: true });
+};
+
+/**
+ * What only the moment of removal can tell, read last: the worktree is still
+ * on `branch` (null: detached) at `head`, nothing is under way in it, it is
+ * clean, and no process or session is in it. The reason it stays, or the
+ * leftovers to delete first.
+ */
+function removalCheck(
+  worktree: string,
+  at: Landed,
+  regenerable: readonly string[],
+  use: { env: NodeJS.ProcessEnv; session: string | null },
+): { reason: string } | { reason: null; markers: string[] } {
+  const head = gitRun(worktree, ["rev-parse", "--verify", "--quiet", "HEAD"]);
+  const branch = gitRun(worktree, ["symbolic-ref", "--quiet", "HEAD"]);
+  if (!head.ok) return { reason: "unreadable state" };
+  if (head.stdout.trim() !== at.head || (branch.ok ? branch.stdout.trim() : null) !== at.branch)
+    return { reason: "it moved during cleanup" };
+  const state = keepReason(worktree, regenerable);
+  if (state.held) return { reason: state.held.reason };
+  const reason =
+    operationInProgress(worktree) ??
+    processHold(worktree) ??
+    liveHold(worktree, { env: use.env, session: use.session });
+  return reason ? { reason } : { reason: null, markers: state.markers };
 }
+
+/** A file of this name anywhere in a worker's scratch dir keeps the whole dir. */
+const KEEP_FILE = "KEEP";
+
+/** `dir` holds a KEEP file, or a directory that cannot be read; dependencies and git dirs are not searched. */
+const holdsKeep = (dir: string): boolean => {
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ENOENT";
+  }
+  return (
+    entries.some((entry) => entry.name === KEEP_FILE) ||
+    entries.some(
+      (entry) =>
+        entry.isDirectory() &&
+        entry.name !== "node_modules" &&
+        entry.name !== ".git" &&
+        holdsKeep(path.join(dir, entry.name)),
+    )
+  );
+};
+
+/** Remove a gone worktree's worker scratch dirs; one that holds a KEEP file stays, with a note. */
+const dropScratches = (
+  dirs: readonly string[],
+  env: NodeJS.ProcessEnv,
+  notes: string[],
+): string[] =>
+  dirs.filter((dir) => {
+    // A symlink in its place is never followed (removeWorkerScratch refuses it).
+    if (fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() && holdsKeep(dir)) {
+      notes.push(`kept worker scratch ${dir}: it holds a ${KEEP_FILE} file`);
+      return false;
+    }
+    return removeWorkerScratch(dir, env);
+  });
 
 /** Bytes under a directory, symlinks not followed. */
 export function directoryBytes(dir: string): number {
@@ -526,6 +653,8 @@ export type MergeCleanup = {
   procsStopped: Array<{ id: string; cmd: string }>;
   /** The checkout this ran in, moved off the merged branch: onto the trunk, or detached at the remote trunk. */
   switched: { path: string; to: string; head: string } | null;
+  /** Worktrees earlier merges marked landed, removed now that nothing uses them. */
+  landedRemoved: string[];
   /** Why anything was kept: one line each. */
   notes: string[];
   /** The ledger row that lists what was removed, when anything was. */
@@ -576,6 +705,19 @@ const keptBy = (
 const procLine = (proc: { id: string; cmd: string; reason: string }): string =>
   `process ${proc.id} (${proc.cmd}) ${proc.reason}`;
 
+/** Why a registered process this caller may not stop keeps `dir`; a registry that cannot be read keeps it too. */
+const registeredHold = (
+  dir: string,
+  env: NodeJS.ProcessEnv,
+  caller: string | null,
+): string | null => {
+  try {
+    return heldWithin(dir, { env, caller }).map(procLine).join("; ") || null;
+  } catch (error) {
+    return `its registered processes cannot be read (${firstLine((error as Error).message)})`;
+  }
+};
+
 /**
  * Stop the registered processes in `dir` (rows under `except` left out)
  * before it goes or switches branch; null when all stopped, else why the
@@ -620,7 +762,12 @@ const movedFrom = (cwd: string, worktree: string, branch: string, head: string):
 /** Tracked or untracked, non-ignored changes in a checkout; null when git cannot say. */
 const checkoutChanges = (checkout: string): string[] | null => {
   const status = gitRun(checkout, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]);
-  return status.ok ? nulList(status.stdout).filter((entry) => /^.. /u.test(entry)) : null;
+  return status.ok
+    ? nulList(status.stdout).filter(
+        (entry) =>
+          /^.. /u.test(entry) && !(entry.startsWith("?? ") && isLeftover(checkout, entry.slice(3))),
+      )
+    : null;
 };
 
 /**
@@ -628,8 +775,9 @@ const checkoutChanges = (checkout: string): string[] | null => {
  * clean, nothing under way, no other live session or lease holder, the
  * change on the remote trunk by patch id, the local trunk behind the remote
  * one. Then its processes stop, it switches to the trunk and fast-forwards
- * (or, with the trunk checked out elsewhere, detaches at the remote trunk).
- * Never a reset, a forced checkout or a stash; the directory always stays.
+ * (or detaches at the remote trunk: with the trunk checked out elsewhere, and
+ * always in a `slice` worktree, which is then marked landed so it can go).
+ * Never a reset, a forced checkout or a stash.
  * Returns why it was kept, or null once it moved.
  */
 async function leaveMergedBranch(
@@ -641,6 +789,7 @@ async function leaveMergedBranch(
   options: CleanupOptions,
   env: NodeJS.ProcessEnv,
   out: MergeCleanup,
+  slice: boolean,
 ): Promise<string | null> {
   const checkout = entry.path;
   const busy = operationInProgress(checkout);
@@ -658,11 +807,7 @@ async function leaveMergedBranch(
   if (trunk === branch) return `${branch} is the trunk`;
   const remote = pushRemoteName(cwd, trunk) ?? "origin";
   const remoteRef = `refs/remotes/${remote}/${trunk}`;
-  const fetched = gitRun(
-    cwd,
-    ["fetch", "--quiet", "--no-tags", remote, `+refs/heads/${trunk}:${remoteRef}`],
-    GIT_TIMEOUTS.network,
-  );
+  const fetched = fetchTrunk(cwd, remote, trunk);
   if (!fetched.ok) return `could not fetch ${remote}/${trunk} (${firstLine(fetched.stderr)})`;
   if (!mergeProof(cwd, tip, remoteRef))
     return `its change is not on ${remote}/${trunk} by patch id yet`;
@@ -686,13 +831,14 @@ async function leaveMergedBranch(
   const trunkElsewhere = worktrees.some(
     (other) => other.path !== checkout && other.branch === `refs/heads/${trunk}`,
   );
-  if (trunkElsewhere) {
+  if (slice || trunkElsewhere) {
     const detached = gitRun(checkout, ["switch", "--quiet", "--detach", remoteRef], SLOW);
     if (!detached.ok) return `git switch --detach failed (${firstLine(detached.stderr)})`;
     out.switched = { path: checkout, to: `${remote}/${trunk} (detached)`, head: "" };
-    out.notes.push(
-      `${checkout} is detached at ${remote}/${trunk}: ${trunk} is checked out in another worktree; \`${RELEASE_COMMAND}\` removes this one once you are done`,
-    );
+    if (!slice)
+      out.notes.push(
+        `${checkout} is detached at ${remote}/${trunk}: ${trunk} is checked out in another worktree; \`${RELEASE_COMMAND}\` removes this one once you are done`,
+      );
   } else {
     const switched = gitRun(
       checkout,
@@ -710,7 +856,91 @@ async function leaveMergedBranch(
       );
   }
   out.switched.head = gitRun(checkout, ["rev-parse", "HEAD"]).stdout.trim();
+  if (slice) markLanded(checkout, { branch: null, head: out.switched.head });
   return null;
+}
+
+const fetchTrunk = (cwd: string, remote: string, trunk: string) =>
+  gitRun(
+    cwd,
+    [
+      "fetch",
+      "--quiet",
+      "--no-tags",
+      remote,
+      `+refs/heads/${trunk}:refs/remotes/${remote}/${trunk}`,
+    ],
+    GIT_TIMEOUTS.network,
+  );
+
+const NEXT_SWEEP = `the next \`workit pr merge\` or \`${RELEASE_COMMAND}\` removes it once nothing holds it`;
+
+/**
+ * Remove, from the main checkout, the worktrees merges marked landed and
+ * nothing uses any more: the slice this merge ran inside (`own`) and what
+ * earlier merges had to leave. `held` are the ones this merge handled and
+ * already named. One that stays is named with the reason.
+ */
+function sweepLanded(
+  main: string,
+  own: string | null,
+  held: ReadonlySet<string>,
+  options: CleanupOptions,
+  env: NodeJS.ProcessEnv,
+  out: MergeCleanup,
+): void {
+  const marked = nativeWorktrees(main)
+    .slice(1)
+    .filter((entry) => !entry.prunable && !held.has(entry.path) && landedState(entry.path));
+  if (!marked.length) return;
+  // Only a branch merged while its worktree was in use still needs its proof fetched.
+  if (marked.some((entry) => entry.branch)) {
+    const trunk = defaultTrunk(main);
+    fetchTrunk(main, pushRemoteName(main, trunk) ?? "origin", trunk);
+  }
+  // Where processes' cwds cannot be read, the caller's shell may still be in it: the next sweep takes it.
+  const blind = own !== null && cwdProbe.list() === null;
+  const only = new Set(marked.map((entry) => entry.path).filter((dir) => !blind || dir !== own));
+  if (blind) out.notes.push(`worktree ${own} has landed; ${NEXT_SWEEP}`);
+  const sweep = sweepWorktrees(main, {
+    apply: true,
+    actor: options.actor,
+    env,
+    landed: { only, trigger: options.trigger },
+  });
+  for (const removed of sweep.removed.map((dir) => path.resolve(dir))) {
+    if (removed === own) {
+      out.worktreeRemoved = removed;
+      out.switched = null;
+    } else out.landedRemoved.push(removed);
+  }
+  out.scratchRemoved.push(...sweep.removedScratch);
+  for (const entry of sweep.kept)
+    out.notes.push(
+      `worktree ${path.resolve(entry.path)} has landed: ${entry.reason}; ${NEXT_SWEEP}`,
+    );
+  out.notes.push(...sweep.notes);
+  if (sweep.recorded && (!out.recorded || "error" in sweep.recorded)) out.recorded = sweep.recorded;
+}
+
+/**
+ * cleanMergedBranch for the branch that just merged, then sweepLanded.
+ * Workspace `cleanup: keep` turns both off.
+ */
+export async function cleanupAfterMerge(
+  cwd: string,
+  branch: string,
+  mergedHead: string,
+  options: CleanupOptions,
+): Promise<MergeCleanup> {
+  const env = options.env ?? process.env;
+  // Read first: the checkout this runs in may be gone at the end.
+  const main = nativeWorktrees(cwd)[0]?.path;
+  const keep = workspaceCleanup(cwd).mode === "keep";
+  const held = new Set<string>();
+  const out = await cleanMergedBranch(cwd, branch, mergedHead, options, env, held);
+  if (main && !keep) sweepLanded(main, out.switched?.path ?? null, held, options, env, out);
+  return out;
 }
 
 /**
@@ -724,13 +954,14 @@ async function leaveMergedBranch(
  * not stop, a local branch with commits beyond the merged head, and one an
  * open PR uses are kept and named.
  */
-export async function cleanupAfterMerge(
+async function cleanMergedBranch(
   cwd: string,
   branch: string,
   mergedHead: string,
   options: CleanupOptions,
+  env: NodeJS.ProcessEnv,
+  held: Set<string>,
 ): Promise<MergeCleanup> {
-  const env = options.env ?? process.env;
   const out: MergeCleanup = {
     branchDeleted: false,
     worktreeRemoved: null,
@@ -738,6 +969,7 @@ export async function cleanupAfterMerge(
     dirty: null,
     procsStopped: [],
     switched: null,
+    landedRemoved: [],
     notes: [],
     recorded: null,
   };
@@ -809,12 +1041,30 @@ export async function cleanupAfterMerge(
       out.notes.push(`local ${branch} is checked out in ${entry.path}, ${HOST_OWNED}; kept both`);
       return done();
     }
+    const place = placeOf(entry.path, env);
+    const slice = index > 0 && (place === "managed" || isFanoutWorktree(entry.path));
+    // Merged, so whatever keeps it now, a later merge or gc may take it.
+    if (slice) {
+      markLanded(entry.path, { branch: ref, head });
+      held.add(entry.path);
+    }
     if (entry === own) {
-      const kept = await leaveMergedBranch(cwd, entry, worktrees, branch, head, options, env, out);
+      const kept = await leaveMergedBranch(
+        cwd,
+        entry,
+        worktrees,
+        branch,
+        head,
+        options,
+        env,
+        out,
+        slice,
+      );
       if (kept) {
         out.notes.push(`local ${branch} is checked out in ${entry.path}: ${kept}; kept both`);
         return done();
       }
+      held.delete(entry.path);
       continue;
     }
     if (index === 0) {
@@ -826,8 +1076,7 @@ export async function cleanupAfterMerge(
       out.notes.push(`worktree ${entry.path}: ${busy}; kept it and local ${branch}`);
       return done();
     }
-    const place = placeOf(entry.path, env);
-    if (place !== "managed" && !isFanoutWorktree(entry.path)) {
+    if (!slice) {
       out.notes.push(
         `local ${branch} is checked out in ${entry.path}, not a Workit worktree; kept both`,
       );
@@ -865,7 +1114,15 @@ export async function cleanupAfterMerge(
       );
       return done();
     }
-    if (!dropMarkers(entry.path, after.markers)) {
+    const late = removalCheck(entry.path, { branch: ref, head }, repoRegenerable(cwd), {
+      env,
+      session: options.actor.session,
+    });
+    if (late.reason !== null) {
+      out.notes.push(`worktree ${entry.path}: ${late.reason}; kept it and local ${branch}`);
+      return done();
+    }
+    if (!dropMarkers(entry.path, late.markers)) {
       out.notes.push(`worktree ${entry.path} changed meanwhile; kept it and local ${branch}`);
       return done();
     }
@@ -878,7 +1135,7 @@ export async function cleanupAfterMerge(
       return done();
     }
     out.worktreeRemoved = entry.path;
-    out.scratchRemoved = scratches.filter((dir) => removeWorkerScratch(dir, env));
+    out.scratchRemoved = dropScratches(scratches, env, out.notes);
     tidyParent(entry.path, place, env);
   }
   const left = nativeWorktrees(cwd);
@@ -921,6 +1178,7 @@ export function cleanupLines(cleanup: MergeCleanup, branch: string | null): stri
         ]
       : []),
     ...(cleanup.branchDeleted ? [`deleted local ${branch}`] : []),
+    ...cleanup.landedRemoved.map((dir) => `removed worktree ${dir} (landed earlier)`),
     ...cleanup.notes,
     ...(cleanup.recorded && "error" in cleanup.recorded
       ? [`ledger: cleanup not recorded (${cleanup.recorded.error})`]
@@ -962,8 +1220,6 @@ export type SweepCandidate = {
   /** merged / squash-merged into the trunk, or stale (its directory is gone). */
   reason: MergeProof | "stale";
   bytes: number;
-  /** Untracked old-runtime `.workit/` markers deleted before the worktree goes. */
-  markers?: string[];
 };
 
 export type SweepKept = { path: string; branch: string | null; reason: string };
@@ -1012,14 +1268,21 @@ function goneUpstreams(cwd: string): Map<string, string> {
 /**
  * List (and with `apply`, remove) what finished changes left: clean worktrees
  * in Workit's places whose commit landed on the trunk, stale registrations,
- * and merged local branches whose remote is gone. Every removal is recorded
- * in one ledger row.
+ * and merged local branches whose remote is gone. `landed` narrows it to
+ * those worktrees, marked by a merge, and nothing else. Every removal is
+ * recorded in one ledger row.
  */
 export function sweepWorktrees(
   cwd: string,
-  options: { apply: boolean; actor: LedgerActor; env?: NodeJS.ProcessEnv },
+  options: {
+    apply: boolean;
+    actor: LedgerActor;
+    env?: NodeJS.ProcessEnv;
+    landed?: { only: ReadonlySet<string>; trigger: string };
+  },
 ): WorktreeSweep {
   const env = options.env ?? process.env;
+  const { landed } = options;
   const trunkName = defaultTrunk(cwd);
   const trunk = trunkRef(cwd, trunkName);
   const out: WorktreeSweep = {
@@ -1042,10 +1305,14 @@ export function sweepWorktrees(
   const trees = listWorktrees(cwd);
   const gone = goneUpstreams(cwd);
   const regenerable = repoRegenerable(cwd);
+  const keeps = keepDecisions(cwd);
+  // keepDecisions reads an unreadable ledger as "no keeps"; here that would remove a kept worktree.
+  const ledger = readLedger(cwd);
   for (const [index, entry] of trees.entries()) {
     if (index === 0) continue;
     const branch = shortBranch(entry.branch);
     const keep = (reason: string) => out.kept.push({ path: entry.path, branch, reason });
+    if (landed && !landed.only.has(path.resolve(entry.path))) continue;
     if (entry.prunable) {
       out.removable.push({
         ...pick(entry, branch),
@@ -1067,6 +1334,26 @@ export function sweepWorktrees(
       keep(HOST_OWNED);
       continue;
     }
+    if (!ledger.ok) {
+      keep(`the keep decisions cannot be read (${ledger.error})`);
+      continue;
+    }
+    const kept =
+      keptBy(keeps, "worktree", (target) => canonical(target) === canonical(entry.path)) ??
+      keptBy(keeps, "branch", (target) => target === branch);
+    if (kept) {
+      keep(`decision ${kept.decision} keeps it`);
+      continue;
+    }
+    if (landed) {
+      const mark = landedState(entry.path);
+      if (mark?.head !== entry.head || mark?.branch !== entry.branch) {
+        // Someone went on working in it: it is theirs until it merges again.
+        unmarkLanded(entry.path);
+        keep("it moved since its merge");
+        continue;
+      }
+    }
     const busy = operationInProgress(entry.path);
     if (busy) {
       keep(busy);
@@ -1084,9 +1371,15 @@ export function sweepWorktrees(
       );
       continue;
     }
-    const live = liveHold(entry.path, { env, session: options.actor.session });
+    const live =
+      liveHold(entry.path, { env, session: options.actor.session }) ?? processHold(entry.path);
     if (live) {
       keep(live);
+      continue;
+    }
+    const procs = registeredHold(entry.path, env, options.actor.session);
+    if (procs) {
+      keep(procs);
       continue;
     }
     const state = keepReason(entry.path, regenerable);
@@ -1101,7 +1394,10 @@ export function sweepWorktrees(
     const detachedOnTrunk =
       !branch && proof === "merged" && (place === "managed" || isFanoutWorktree(entry.path));
     const finished =
-      detachedOnTrunk || (branch && (gone.has(branch) || committedOn(cwd, branch))) || false;
+      landed ||
+      detachedOnTrunk ||
+      (branch && (gone.has(branch) || committedOn(cwd, branch))) ||
+      false;
     if (!finished && Date.now() - lastUsedMs(entry.path) < FRESH_MS) {
       keep("no commits of its own and used in the last 24 hours");
       continue;
@@ -1110,14 +1406,13 @@ export function sweepWorktrees(
       ...pick(entry, branch),
       place,
       reason: proof,
-      bytes: directoryBytes(entry.path),
-      ...(state.markers.length ? { markers: state.markers } : {}),
+      bytes: landed ? 0 : directoryBytes(entry.path),
     });
   }
   const sweptBranches = new Set(out.removable.map((entry) => entry.branch).filter(Boolean));
   const checkedOut = new Set(trees.map((entry) => shortBranch(entry.branch)));
-  const isLongLived = gone.size ? longLived(cwd, trunkName) : () => false;
-  for (const [name, tip] of gone) {
+  const isLongLived = gone.size || sweptBranches.size ? longLived(cwd, trunkName) : () => false;
+  for (const [name, tip] of landed ? [] : gone) {
     if (name === trunkName || sweptBranches.has(name) || checkedOut.has(name)) continue;
     if (isLongLived(name)) {
       out.kept.push({
@@ -1145,7 +1440,7 @@ export function sweepWorktrees(
       return false;
     }
   };
-  if (legacyDir && isEmptyDir(legacyDir)) out.emptyLegacyDirs.push(legacyDir);
+  if (!landed && legacyDir && isEmptyDir(legacyDir)) out.emptyLegacyDirs.push(legacyDir);
   if (!options.apply) {
     for (const dir of out.emptyLegacyDirs)
       out.notes.push(`would remove empty legacy dir ${dir} (--apply)`);
@@ -1156,16 +1451,26 @@ export function sweepWorktrees(
   const scratches = new Map(
     out.removable.map((candidate) => [candidate.path, workerScratchesOf(cwd, candidate.path, env)]),
   );
-  const dropScratch = (worktree: string) => {
-    for (const dir of scratches.get(worktree) ?? [])
-      if (removeWorkerScratch(dir, env)) out.removedScratch.push(dir);
-  };
+  const dropScratch = (worktree: string) =>
+    out.removedScratch.push(...dropScratches(scratches.get(worktree) ?? [], env, out.notes));
   for (const candidate of out.removable) {
     if (candidate.reason === "stale") {
       stale = true;
       continue;
     }
-    if (!dropMarkers(candidate.path, candidate.markers ?? [])) {
+    const at = {
+      branch: candidate.branch ? `refs/heads/${candidate.branch}` : null,
+      head: candidate.head ?? "",
+    };
+    const late = removalCheck(candidate.path, at, regenerable, {
+      env,
+      session: options.actor.session,
+    });
+    if (late.reason !== null) {
+      out.kept.push({ path: candidate.path, branch: candidate.branch, reason: late.reason });
+      continue;
+    }
+    if (!dropMarkers(candidate.path, late.markers)) {
       out.notes.push(`could not remove ${candidate.path}: its .workit/ changed meanwhile`);
       continue;
     }
@@ -1180,9 +1485,10 @@ export function sweepWorktrees(
     if (parent) out.removedDirs.push(parent);
     if (
       candidate.branch &&
+      !isLongLived(candidate.branch) &&
       !listWorktrees(cwd).some((entry) => entry.branch === `refs/heads/${candidate.branch}`)
     )
-      deleteBranch(cwd, candidate.branch, out);
+      deleteBranch(cwd, candidate.branch, at.head, out);
   }
   if (stale) {
     const pruned = gitRun(cwd, ["worktree", "prune"], SLOW);
@@ -1193,13 +1499,14 @@ export function sweepWorktrees(
       }
     else out.notes.push(`git worktree prune failed: ${firstLine(pruned.stderr)}`);
   }
-  for (const entry of out.goneBranches) deleteBranch(cwd, entry.name, out);
+  for (const entry of out.goneBranches)
+    deleteBranch(cwd, entry.name, gone.get(entry.name) ?? "", out);
   for (const dir of out.emptyLegacyDirs) if (removeIfEmpty(dir)) out.removedDirs.push(dir);
   if (out.removed.length || out.deletedBranches.length || out.removedDirs.length) {
     const row = appendObserved(cwd, {
       type: "cleanup.removed",
       actor: options.actor,
-      trigger: "gc --worktrees",
+      trigger: landed?.trigger ?? "gc --worktrees",
       worktrees: out.removed,
       branches: out.deletedBranches,
       dirs: out.removedDirs,
@@ -1216,18 +1523,33 @@ const pick = (entry: WorktreeEntry, branch: string | null) => ({
   head: entry.head,
 });
 
-const deleteBranch = (cwd: string, branch: string, out: WorktreeSweep): void => {
+const deleteBranch = (cwd: string, branch: string, tip: string, out: WorktreeSweep): void => {
   if (branch.startsWith("-")) return;
+  const now = gitRun(cwd, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
+  if (now.stdout.trim() !== tip) {
+    out.notes.push(`${branch} moved meanwhile; kept it`);
+    return;
+  }
   const deleted = gitRun(cwd, ["branch", "-D", "--", branch]);
   if (deleted.ok) out.deletedBranches.push(branch);
   else out.notes.push(`could not delete local ${branch}: ${firstLine(deleted.stderr)}`);
 };
 
-/** The forge calls the branch sweep makes; a ResolvedForge fits. */
+/** A PR/MR whose head branch has the asked name; `ours`: opened from the push repository, not a fork. */
+export type BranchPr = {
+  number: number;
+  state: PrState;
+  base: string;
+  headSha: string | null;
+  ours: boolean;
+};
+
+/**
+ * The PRs of every branch in `names`, asked in one call (a call per branch
+ * ran out of time). A name whose list was cut short is `"truncated"`.
+ */
 export type BranchForge = {
-  forge: Pick<Forge, "findPr" | "prMeta">;
-  headRepo: string;
-  headProjectId: number | null;
+  listPrs: (names: readonly string[]) => ForgeResult<Map<string, BranchPr[] | "truncated">>;
 };
 
 export type BranchSweep = {
@@ -1297,31 +1619,30 @@ const unlandedCommits = (cwd: string, trunk: string, tip: string): number | null
 
 type PrProof = { proof: string } | { keep: string } | null;
 
-/** What the forge says of `name` at `tip`: a merged PR into the trunk or a policy branch, an open PR, or nothing. */
+/** What the forge's `answer` says of `name` at `tip`: a merged PR into the trunk or a policy branch, an open PR, or nothing. */
 function prProof(
-  forge: BranchForge,
+  answer: ReturnType<BranchForge["listPrs"]>,
   name: string,
   tip: string,
   trunkName: string,
   isLongLived: (name: string) => boolean,
 ): PrProof {
-  const found = forge.forge.findPr(name, {
-    owner: forge.headRepo.split("/")[0] || null,
-    projectId: forge.headProjectId,
-    sha: tip,
-  });
-  if (!found.ok) return { keep: `PR lookup failed (${firstLine(found.error)})` };
-  const pr = found.data;
-  if (!pr) return null;
-  if (pr.state === "open") return { keep: `open PR #${pr.number}` };
-  if (pr.state !== "merged" || pr.headSha !== tip) return null;
-  const meta = forge.forge.prMeta(pr.number);
-  if (!meta.ok) return { keep: `PR #${pr.number} merged, but its base could not be read` };
-  const base = meta.data.base;
-  if (base === trunkName || isLongLived(base)) return { proof: `merged PR #${pr.number}` };
-  return {
-    keep: `PR #${pr.number} merged into ${base}, not ${trunkName} or a long-lived branch (a stack parent)`,
-  };
+  if (!answer.ok) return { keep: `PR lookup failed (${firstLine(answer.error)})` };
+  const found = answer.data.get(name);
+  if (!found) return { keep: "PR lookup failed (the forge did not answer for it)" };
+  if (found === "truncated") return { keep: "it has more PRs than one lookup reads" };
+  // A same-named branch in a fork is not ours, unless it is this very commit.
+  const prs = found.filter((pr) => pr.ours || pr.headSha === tip);
+  const open = prs.find((pr) => pr.state === "open");
+  if (open) return { keep: `open PR #${open.number}` };
+  const merged = prs.filter((pr) => pr.state === "merged" && pr.headSha === tip);
+  const landed = merged.find((pr) => pr.base === trunkName || isLongLived(pr.base));
+  if (landed) return { proof: `merged PR #${landed.number}` };
+  return merged.length
+    ? {
+        keep: `PR #${merged[0].number} merged into ${merged[0].base}, not ${trunkName} or a long-lived branch (a stack parent)`,
+      }
+    : null;
 }
 
 /**
@@ -1378,6 +1699,7 @@ export function sweepBranches(
   const isLongLived = longLived(cwd, trunkName);
   const now = options.now ?? Date.now();
   const patches = new Map<string, Set<string>>();
+  const candidates: { name: string; tip: string; unlanded: number | null; noneOwn: boolean }[] = [];
   for (const line of refs.stdout.split("\n")) {
     const [name, tip] = line.split("\t");
     if (!name || !tip || name === trunkName || name.startsWith("-")) continue;
@@ -1398,17 +1720,22 @@ export function sweepBranches(
       keep("no commits of its own and created or moved in the last 24 hours (fresh)");
       continue;
     }
-    const pr = options.forge ? prProof(options.forge, name, tip, trunkName, isLongLived) : null;
+    candidates.push({ name, tip, unlanded, noneOwn: own.ok && own.stdout.trim() === "0" });
+  }
+  const answer =
+    options.forge && candidates.length
+      ? options.forge.listPrs(candidates.map((entry) => entry.name))
+      : null;
+  for (const { name, tip, unlanded, noneOwn } of candidates) {
+    const keep = (reason: string) => out.kept.push({ name, reason });
+    const pr = answer ? prProof(answer, name, tip, trunkName, isLongLived) : null;
     if (pr && "keep" in pr) {
       keep(pr.keep);
       continue;
     }
     let reason: string | null = pr?.proof ?? null;
     if (!reason && unlanded === 0)
-      reason =
-        own.ok && own.stdout.trim() === "0"
-          ? `no commits off ${trunk}`
-          : `every commit is on ${trunk} (git cherry)`;
+      reason = noneOwn ? `no commits off ${trunk}` : `every commit is on ${trunk} (git cherry)`;
     if (!reason) reason = mergeProof(cwd, tip, trunk, patches);
     if (!reason) {
       keep(

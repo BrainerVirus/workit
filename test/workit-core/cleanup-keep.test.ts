@@ -177,10 +177,11 @@ test("Given the main checkout on the merged branch with a local main ahead of or
   expect(git(world.main, "branch", "--show-current")).toBe("feature/x");
 });
 
-test("Given a linked worktree on the merged branch running the command while main is checked out elsewhere, Then it is detached at origin/main, the branch goes, and the note names the release command", async () => {
+test("Given a linked worktree Workit did not make, on the merged branch and running the command while main is checked out elsewhere, Then it is detached at origin/main and stays, the branch goes, and the note names the release command", async () => {
   const world = setup();
   const remoteMain = squash(world);
-  const dir = slice(world);
+  const dir = path.join(world.root, "mine");
+  git(world.main, "worktree", "add", "-q", dir, "feature/x");
   const out = await cleanup(world, dir);
   expect(out.branchDeleted).toBe(true);
   expect(out.switched).toEqual({ path: dir, to: "origin/main (detached)", head: remoteMain });
