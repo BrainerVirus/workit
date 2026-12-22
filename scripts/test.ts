@@ -27,6 +27,23 @@ export const PACKAGING = [
   "test/workit-core/install-scripts.test.ts",
 ];
 
+/**
+ * The tests that read the repo's docs, as a set or by scanning every tracked
+ * file. CI's fast checks run them on every PR (`bun scripts/test.ts docs`),
+ * since a docs-only PR skips the test legs; `test:affected` runs them for a
+ * docs change. The test/artifacts ones pack nothing.
+ */
+export const DOCS_TESTS = [
+  "test/artifacts/docs-commands.test.ts",
+  "test/artifacts/docs-links.test.ts",
+  "test/artifacts/diagram-twins.test.ts",
+  "test/behavior/command-drift.test.ts",
+  "test/behavior/eval-privacy.test.ts",
+  "test/workit-cli/docs-cli-table.test.ts",
+  "test/workit-cli/dir.test.ts",
+  "test/workit-core/no-legacy-name.test.ts",
+];
+
 // Every run gets LOADED_TIMEOUT_MS per test instead of bun's 5 s default:
 // spawn- and git-heavy tests timed out at 5 s when files shared the machine,
 // in CI shards (2026-10-28) and in local full runs (2026-11-04, #415). Windows
@@ -56,7 +73,7 @@ export const bunTest = (args: string[]): number =>
 
 // bun picks this shard's files, balanced by the per-file durations in
 // test/timings/<leg>.json, then rewrites that file with what this shard
-// measured; CI uploads it so the committed timings can be refreshed.
+// measured; CI uploads it, and scripts/refresh-timings.ts reads those back.
 /** The `bun test` arguments for one CI shard; null for an unknown leg or a bad spec. */
 export function ciShardArgs(leg: string | undefined, spec: string | undefined): string[] | null {
   const config = LEGS[leg as keyof typeof LEGS];
@@ -177,8 +194,12 @@ if (import.meta.main) {
     }
     process.exit(bunTest(args));
   }
+  if (tier === "docs") {
+    const files = DOCS_TESTS.map((file) => `./${file}`);
+    process.exit(runLocal(rest, (workers) => runArgs(files, rest, workers), files.length));
+  }
   if (tier !== "unit" && tier !== "packaging") {
-    console.error("usage: bun scripts/test.ts <unit|packaging> [bun test args]");
+    console.error("usage: bun scripts/test.ts <unit|packaging|docs> [bun test args]");
     console.error("       bun scripts/test.ts ci <ubuntu|macos|windows> <i>/<n>");
     process.exit(2);
   }

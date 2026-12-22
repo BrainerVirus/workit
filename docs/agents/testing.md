@@ -179,11 +179,10 @@ keyed by OS, Bun version and the `bun.lock` hash with no fallback key (a cold
 `bun install --frozen-lockfile` still runs after the restore.
 
 Every shard uploads the durations it measured (`timings-<leg>-<i>` artifacts).
-Refresh the committed files when the balance drifts: `gh run download <run>
---pattern 'timings-*'` from a green main run, then for each file keep the value
-from the shard that ran it (the one whose value differs from the committed
-file) into `test/timings/<leg>.json`. A file missing from the timings lands on
-a shard unweighted, which is how the Windows shards drifted from 2 to 4.5 min.
+`bun scripts/refresh-timings.ts` writes the median of the last three green main
+runs into `test/timings/<leg>.json`. A file missing from the timings lands on a
+shard unweighted, which is how the Windows shards drifted twice; more than 15%
+missing fails `test/scripts/timings.test.ts`.
 
 ### Timeouts
 

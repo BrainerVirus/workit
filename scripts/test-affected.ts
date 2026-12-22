@@ -12,7 +12,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
-import { PACKAGING, runArgs, runLocal, tierArgs } from "./test";
+import { DOCS_TESTS, PACKAGING, runArgs, runLocal, tierArgs } from "./test";
 
 type Selection =
   | { kind: "none"; note: string }
@@ -21,19 +21,6 @@ type Selection =
 
 /** One test file, the module specifiers it imports, as written, and the repo docs it names. */
 type TestFile = { file: string; specifiers: string[]; docs?: string[] };
-
-/**
- * The tests that read the repo's docs as a set, which CI runs on every PR
- * (`docs-tests` in .github/workflows/ci.yml). Three are packaging-tier files,
- * but they pack nothing, so a docs change runs them here too.
- */
-export const DOCS_TESTS = [
-  "test/artifacts/docs-commands.test.ts",
-  "test/artifacts/docs-links.test.ts",
-  "test/artifacts/diagram-twins.test.ts",
-  "test/workit-cli/docs-cli-table.test.ts",
-  "test/workit-cli/dir.test.ts",
-];
 
 // Markdown elsewhere (skills, agents, templates, fixtures) is product content
 // that tests read by directory: it stays unmapped and runs the full tier.

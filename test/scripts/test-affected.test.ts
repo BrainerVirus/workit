@@ -3,9 +3,8 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { localWorkers, runArgs } from "@/scripts/test";
+import { DOCS_TESTS, localWorkers, runArgs } from "@/scripts/test";
 import {
-  DOCS_TESTS,
   importSpecifiers,
   listTests,
   namedDocs,
@@ -181,8 +180,7 @@ describe("Given this repo and a docs change", () => {
 
   test("Then the docs tests are the ones CI's fast checks run", () => {
     const ci = readFileSync(path.join(REPO_ROOT, ".github/workflows/ci.yml"), "utf8");
-    const command = /"bun test (test\/artifacts\/docs-commands[^"]*)"/.exec(ci)?.[1] ?? "";
-    expect(command.split(" ").toSorted()).toEqual(docsTests);
+    expect(ci).toContain('"bun scripts/test.ts docs"');
   });
 });
 
