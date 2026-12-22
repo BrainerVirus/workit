@@ -3,9 +3,10 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync 
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { TaskStore, WorkitCore } from "@/packages/workit-core/src/core";
+import { TaskStore, WorkitCore, success } from "@/packages/workit-core/src/core";
 import { taskStartRequest } from "@/test/workit-core/task-fixtures";
 import { createWorkitTools } from "@/packages/workit-opencode/src/tools/workit";
+import definition from "@/packages/workit-opencode/src/v2/plugin";
 
 const decisionFixture = (actor: string) => {
   const root = mkdtempSync(join(tmpdir(), `workit-opencode-decision-${actor}-`));
@@ -305,5 +306,275 @@ test("stated design choices need no receipt and never authorize an action", asyn
     expect(JSON.parse(typeof action === "string" ? action : action.output).ok).toBe(false);
   } finally {
     fixture.cleanup();
+  }
+});
+
+/** The real V2 plugin on a fake host: `ses_lead` owns a task, `ses_child` is its unbound child. */
+const plugin = async () => {
+  const root = mkdtempSync(join(tmpdir(), "workit-opencode-replay-"));
+  for (const args of [
+    ["init", "-q", "-b", "feature/replay"],
+    ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base"],
+  ])
+    spawnSync("git", args, { cwd: root, timeout: 10_000, stdio: ["ignore", "pipe", "pipe"] });
+  const registered = new Map<string, any>();
+  const parents: Record<string, string | undefined> = {
+    ses_lead: undefined,
+    ses_child: "ses_lead",
+  };
+  const noop = async () => ({ dispose: async () => {} });
+  const editor = {
+    list: () => [],
+    get: () => undefined,
+    add: (tool: any) => void registered.set(tool.name, tool),
+    update: () => {},
+    remove: () => {},
+  };
+  const domain = {
+    list: async () => ({ data: [] }),
+    transform: async (fn: (value: unknown) => void) => {
+      fn(editor);
+      return { dispose: async () => {} };
+    },
+    hook: noop,
+  };
+  const teardown = await definition.setup({
+    location: { directory: root },
+    session: {
+      get: async ({ sessionID }: { sessionID: string }) =>
+        sessionID in parents
+          ? { id: sessionID, parentID: parents[sessionID], location: { directory: root } }
+          : null,
+      hook: noop,
+      context: async () => [],
+      synthetic: async () => {},
+    },
+    skill: domain,
+    command: domain,
+    permission: { hook: noop },
+    tool: domain,
+    event: {
+      subscribe: ({ signal }: { signal: AbortSignal }) => ({
+        [Symbol.asyncIterator]: () => ({
+          next: async () => {
+            while (!signal.aborted) await Bun.sleep(5);
+            return { done: true, value: undefined };
+          },
+        }),
+      }),
+    },
+  } as never);
+  const call = async (name: string, input: unknown, sessionID = "ses_lead") =>
+    JSON.parse((await registered.get(name).execute(input, { sessionID })).content);
+  return {
+    root,
+    call,
+    cleanup: () => {
+      if (typeof teardown === "function") void teardown();
+      rmSync(root, { recursive: true, force: true });
+    },
+  };
+};
+
+const SHA = "0535e17c9bdc94c5f93f6078c34f08973fa2b38c";
+const RECORD = { action: "record", claim: "c", consequence: "q", paths: ["src"] };
+
+test("Given each finding record payload OpenCode agents had refused, When replayed through the plugin, Then it is recorded open and the result names every ignored field", async () => {
+  const host = await plugin();
+  try {
+    const seed = await host.call("workit_finding", RECORD);
+    expect(seed.ok, JSON.stringify(seed)).toBe(true);
+    expect(seed).not.toHaveProperty("notes");
+    for (const [extra, ignored] of [
+      [{ candidateId: SHA }, ["candidateId"]],
+      [
+        { candidateId: SHA.slice(0, 12), scope: "the retry loop", refs: ["src/a.ts"] },
+        ["candidateId"],
+      ],
+      [{ candidateId: "0535171" }, ["candidateId"]],
+      [{ candidateId: "e2e-0535e17" }, ["candidateId"]],
+      [{ candidateId: SHA, disposition: "open" }, ["candidateId", "disposition"]],
+      [
+        { disposition: "open", reason: "seen in review", refs: ["src/a.ts"] },
+        ["disposition", "reason"],
+      ],
+      [{ disposition: "deferred", reason: "later" }, ["disposition", "reason"]],
+      [{ reason: "seen in review" }, ["reason"]],
+      [
+        {
+          taskId: "",
+          candidateId: "",
+          scope: "",
+          findingId: "",
+          evidenceIds: [],
+          expectedRevision: "",
+        },
+        ["taskId", "candidateId", "scope", "findingId", "evidenceIds", "expectedRevision"],
+      ],
+    ] as [Record<string, unknown>, string[]][])
+      for (const session of ["ses_lead", "ses_child"]) {
+        const result = await host.call("workit_finding", { ...RECORD, ...extra }, session);
+        const label = `${session} ${JSON.stringify(extra)} ${JSON.stringify(result)}`;
+        expect(result.ok, label).toBe(true);
+        expect(result.data.data, label).toMatchObject({
+          claim: "c",
+          scope: { paths: ["src"] },
+          candidateId: null,
+          disposition: "open",
+        });
+        for (const name of ignored) expect(result.notes.join("; "), label).toContain(name);
+      }
+    const missing = await host.call("workit_finding", {
+      action: "record",
+      claim: "c",
+      candidateId: SHA,
+    });
+    expect(missing.ok).toBe(false);
+    expect(missing.error).toContain("finding record requires consequence");
+  } finally {
+    host.cleanup();
+  }
+});
+
+test("Given a child that sends an empty taskId on a branch with no task, When it records, Then no task is created", async () => {
+  const host = await plugin();
+  try {
+    const refused = await host.call("workit_finding", { ...RECORD, taskId: "" }, "ses_child");
+    expect(refused).toMatchObject({ ok: false, code: "not_found" });
+    const tasks = new TaskStore(host.root).listTasks();
+    expect(tasks.ok && tasks.data).toEqual([]);
+    expect((await host.call("workit_finding", { ...RECORD, taskId: "" })).ok).toBe(true);
+  } finally {
+    host.cleanup();
+  }
+});
+
+test("Given a resolve with a short evidence id, When replayed, Then it resolves; with none or an unknown one, the refusal shows the call that works", async () => {
+  const host = await plugin();
+  try {
+    const finding = await host.call("workit_finding", RECORD);
+    const evidence = await host.call("workit_evidence", {
+      action: "record",
+      kind: "check",
+      claim: "fixed",
+      result: "passed",
+      exitCode: 0,
+    });
+    expect(evidence.ok, JSON.stringify(evidence)).toBe(true);
+    const resolve = {
+      action: "resolve",
+      findingId: finding.data.id.slice(0, 8),
+      disposition: "fixed",
+      reason: "done",
+    };
+    for (const evidenceIds of [undefined, ["deadbeef"]]) {
+      const refused = await host.call("workit_finding", { ...resolve, evidenceIds });
+      expect(refused.ok).toBe(false);
+      const example = JSON.parse(/Example: (\{.*\})$/.exec(refused.error)![1]);
+      expect(example).toMatchObject({
+        findingId: finding.data.id,
+        evidenceIds: [evidence.data.id],
+      });
+    }
+    const done = await host.call("workit_finding", {
+      ...resolve,
+      evidenceIds: [evidence.data.id.slice(0, 8)],
+    });
+    expect(done.ok, JSON.stringify(done)).toBe(true);
+    expect(done.data.data).toMatchObject({
+      disposition: "fixed",
+      resolution: { evidenceIds: [evidence.data.id] },
+    });
+  } finally {
+    host.cleanup();
+  }
+});
+
+test("Given an assign with a workerId and a git SHA, When replayed, Then the worker is assigned unpinned and the result names both", async () => {
+  const host = await plugin();
+  try {
+    const assigned = await host.call("workit_worker", {
+      action: "assign",
+      workerId: "slice-a",
+      role: "implementer",
+      objective: "build slice-a",
+      paths: ["src"],
+      stoppingCondition: "report",
+      candidateId: SHA,
+    });
+    expect(assigned.ok, JSON.stringify(assigned)).toBe(true);
+    expect(assigned.data.id).not.toBe("slice-a");
+    expect(assigned.data.data.assignment.candidateId).toBeNull();
+    expect(assigned.notes.join("; ")).toContain("workerId");
+    expect(assigned.notes.join("; ")).toContain(SHA);
+  } finally {
+    host.cleanup();
+  }
+});
+
+test("Given a worker report citing evidence its task does not hold, When refused, Then the example is the report without it, and that report succeeds", () => {
+  const root = mkdtempSync(join(tmpdir(), "workit-opencode-report-"));
+  try {
+    const store = new TaskStore(root);
+    const core = (actor: string, workerId: string | null = null) =>
+      new WorkitCore(store, {
+        root,
+        caller: { host: "opencode", actor },
+        capabilities: [],
+        constraints: [],
+        now: "2026-01-01T00:00:00Z",
+        workerId,
+        nativeWorker: {
+          verifyWorker: ({ expected, caller }) =>
+            success(null, null, {
+              kind: "host_observed",
+              host: caller.host,
+              session: expected.session,
+              workerId: expected.workerId,
+            }),
+        },
+      });
+    const lead = core("ses_lead");
+    const started = lead.task(taskStartRequest());
+    if (!started.ok) throw new Error(started.error);
+    const taskId = (started.data as { id: string }).id;
+    const assigned = lead.worker({
+      action: "assign",
+      role: "implementer",
+      objective: "o",
+      stoppingCondition: "s",
+      taskId,
+    });
+    if (!assigned.ok) throw new Error(assigned.error);
+    const task = store.readTask(taskId);
+    const workspace = store.readWorkspace();
+    if (!task.ok || !workspace.ok || !workspace.data) throw new Error("state missing");
+    const running = lead.observeWorkerLifecycle({
+      taskId,
+      workerId: assigned.data.id,
+      expectedRevision: task.data.revision,
+      expectedWorkspaceRevision: workspace.data.revision,
+      state: "running",
+      session: { kind: "host", host: "opencode", handle: "ses_worker" },
+      observation: { event: "running" },
+    });
+    if (!running.ok) throw new Error(running.error);
+    const worker = core("ses_worker", assigned.data.id);
+    const unknown = "01234567-89ab-4cde-8f01-23456789abcd";
+    const refused = worker.worker({
+      action: "report",
+      workerId: assigned.data.id,
+      outcome: "completed",
+      summary: "done",
+      evidenceIds: [unknown],
+      candidateId: SHA.slice(0, 12),
+    });
+    if (refused.ok) throw new Error("an unknown evidence id was accepted");
+    expect(refused.error).toContain(unknown);
+    const example = JSON.parse(/Example: (\{.*\})$/.exec(refused.error)![1]);
+    expect(example).not.toHaveProperty("evidenceIds");
+    expect(worker.worker(example)).toMatchObject({ ok: true });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

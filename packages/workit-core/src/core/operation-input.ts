@@ -358,6 +358,105 @@ const ENVELOPE = new Set([
 ]);
 
 /**
+ * Families whose tools ignore stray input instead of refusing it: `finding`
+ * and `worker` calls fill in every advertised field, whatever the action.
+ * What is ignored rides on the request (it survives a spread, never JSON) and
+ * the engine puts it on the result, so nothing is dropped silently. The CLI
+ * stays strict: its human output does not print notes.
+ */
+const LENIENT: ReadonlySet<OperationFamily> = new Set(["finding", "worker"]);
+const INPUT_NOTES = Symbol("workit.inputNotes");
+type InputNotes = {
+  texts: string[];
+  /** Some ignored field belongs to another action. */
+  misplaced: boolean;
+  /** `taskId` was sent empty. */
+  blankTaskId: boolean;
+};
+
+/** What normalization ignored on `request`, or null. */
+export const inputNotes = (request: unknown): InputNotes | null =>
+  isObject(request) ? ((request as { [INPUT_NOTES]?: InputNotes })[INPUT_NOTES] ?? null) : null;
+
+/** A successful `result` naming what was ignored on its `request`. */
+export const withInputNotes = <T>(request: unknown, result: Result<T>): Result<T> => {
+  const notes = inputNotes(request);
+  return notes && result.ok ? { ...result, notes: notes.texts } : result;
+};
+
+const isBlank = (value: unknown): boolean => {
+  const plain = decoded(value);
+  return (
+    plain === null ||
+    plain === undefined ||
+    (typeof plain === "string" && !plain.trim()) ||
+    (Array.isArray(plain) && plain.every(isBlank))
+  );
+};
+
+/** An optional field of the action that counts as left out; `[]` is most lists' own default. */
+const isOmitted = (key: string, value: unknown): boolean => {
+  const plain = decoded(value);
+  if (key === "candidateId" && plain === null) return false;
+  if (Array.isArray(plain) && !plain.length) return key === "paths";
+  return isBlank(plain);
+};
+
+/** Why `value` cannot be a candidate id, or null. A 64-hex value is left to the contract. */
+const notCandidate = (value: unknown): string | null => {
+  if (typeof value !== "string" && typeof value !== "number") return null;
+  const text = String(value).trim();
+  if (/^[0-9a-f]{64}$/iu.test(text)) return null;
+  const what = /^[0-9a-f]{7,40}$/iu.test(text) ? "a git commit" : "not a candidate id";
+  return `ignored candidateId ${JSON.stringify(text.slice(0, 64))}: it is ${what}, and only a captured Workit candidate's SHA-256 id can be pinned; name the commit in the text if it matters`;
+};
+
+/** Take stray fields off `request`, noting each one on it. */
+function ignoreStray(family: OperationFamily, request: Json): void {
+  const action = String(request.action);
+  const own = actionKeys(family, action);
+  if (!own) return;
+  const empty: string[] = [];
+  const foreign = new Map<string, string[]>();
+  const texts: string[] = [];
+  const blankTaskId = "taskId" in request && isBlank(request.taskId);
+  for (const key of Object.keys(request)) {
+    if (NOT_FLAT.has(key)) continue;
+    const accepted = own.accepted.has(key);
+    if (
+      accepted ? !own.required.includes(key) && isOmitted(key, request[key]) : isBlank(request[key])
+    )
+      empty.push(key);
+    else if (!accepted) {
+      const home = OPERATION_ACTIONS[family].find((other) =>
+        actionKeys(family, other)!.accepted.has(key),
+      );
+      if (!home) continue;
+      foreign.set(home, [...(foreign.get(home) ?? []), key]);
+    } else continue;
+    delete request[key];
+  }
+  // The pin sits on the request, or in a canonical assignment.
+  const nested = isObject(request.assignment) ? { ...request.assignment } : null;
+  if (nested) request.assignment = nested;
+  for (const holder of [request, nested]) {
+    const reason = holder && "candidateId" in holder ? notCandidate(holder.candidateId) : null;
+    if (!holder || !reason) continue;
+    texts.push(reason);
+    delete holder.candidateId;
+  }
+  for (const [home, keys] of foreign)
+    texts.push(
+      `ignored ${keys.join(", ")}: ${keys.length === 1 ? "it belongs" : "they belong"} to action: ${home}, not ${action}`,
+    );
+  if (empty.length) texts.push(`ignored empty ${empty.join(", ")}`);
+  if (texts.length)
+    Object.assign(request, {
+      [INPUT_NOTES]: { texts, misplaced: foreign.size > 0, blankTaskId } satisfies InputNotes,
+    });
+}
+
+/**
  * Build the canonical request from a flat (or already canonical) one: add a
  * missing `schemaVersion`, decode stringified values, nest flat fields, and
  * default the empty lists the contract requires. Idempotent on canonical
@@ -374,6 +473,7 @@ export function normalizeOperationInput(
   else request.schemaVersion = decoded(request.schemaVersion);
   for (const key of ["limit", "exitCode"] as const)
     if (key in request) request[key] = decoded(request[key]);
+  if (LENIENT.has(family) && host !== "workit_cli") ignoreStray(family, request);
   const action = request.action;
   const flat = request;
   switch (family) {
@@ -650,7 +750,9 @@ function invalidOperation(
   const fields: { path: string; reason: string }[] = [];
   const sentence: string[] = [];
   const foreign: string[] = [];
-  let misplaced = false;
+  // What was ignored may be the slip itself: a resolve sent as a record.
+  const notes = inputNotes(request);
+  let misplaced = notes?.misplaced ?? false;
   const takes = `it takes ${own.accepted.join(", ")}`;
   for (const issue of error.issues) {
     if (issue.code === "unrecognized_keys") {
@@ -678,6 +780,7 @@ function invalidOperation(
     fields.push({ path: issue.path.join("."), reason });
     sentence.push(reason);
   }
+  if (notes) sentence.push(...notes.texts);
   // One sentence for every unknown key, so the accepted list prints once.
   if (foreign.length)
     sentence.push(

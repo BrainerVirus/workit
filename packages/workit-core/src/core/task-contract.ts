@@ -580,7 +580,7 @@ export type Assignment = z.infer<typeof assignmentSchema>;
 export const workerReportSchema = z.strictObject({
   outcome: z.enum(["completed", "failed", "cancelled"]),
   summary: text,
-  evidenceIds: z.array(id),
+  evidenceIds: z.array(idRef),
   findingIds: z.array(idRef),
 });
 export type WorkerReport = z.infer<typeof workerReportSchema>;
@@ -886,6 +886,8 @@ export type Result<T> =
       revision: Revision | null;
       workspaceRevision: Revision | null;
       data: T;
+      /** What the call sent that was ignored, and why (operation-input.ts). */
+      notes?: string[];
     }
   | { ok: false; schemaVersion: 1; code: ErrorCode; error: string; details: ErrorDetails };
 

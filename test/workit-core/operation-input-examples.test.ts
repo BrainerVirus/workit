@@ -1,16 +1,19 @@
 // #1199: every invalid_input the OpenCode tools return carries an example for
 // the action that was sent, built from that action's schema, and a key of
-// another action names what the sent action takes.
+// another action names what the sent action takes. A finding or worker tool call
+// ignores stray fields instead, and says which.
 import { expect, test } from "bun:test";
 import {
   OPERATION_FAMILIES,
   flatOperationJsonSchema,
   parseAdvertisedOperation,
+  success,
 } from "@/packages/workit-core/src/core";
 import {
   actionOperationJsonSchema,
   exampleOperation,
   flatActionKeys,
+  withInputNotes,
 } from "@/packages/workit-core/src/core/operation-input";
 import { OPERATION_ACTIONS } from "@/packages/workit-core/src/core/operations";
 
@@ -49,28 +52,21 @@ test("Given each OpenCode tool action, When an invalid payload is sent, Then the
     }
 });
 
-test("Given workit_worker report with candidateId, When validated, Then the error names report's own fields and its example is a report", () => {
+test("Given workit_worker report with assign's candidateId, When validated, Then the report is accepted and the note names the field and its action", () => {
   const parsed = parseAdvertisedOperation(
     "worker",
     { action: "report", workerId: ID, outcome: "completed", summary: "s", candidateId: "1e8272b1" },
     "opencode",
   );
-  if (parsed.ok) throw new Error("candidateId accepted on a report");
-  expect(parsed.error).toContain("candidateId belongs to action: assign, not report; drop it");
-  const takes = /worker report takes ([^.;]+)/.exec(parsed.error)?.[1]?.split(", ") ?? [];
-  expect(takes).toEqual(flatActionKeys("worker", "report")!.accepted);
-  expect(takes).toEqual(
-    Object.keys(
-      (actionOperationJsonSchema("worker", "report") as { properties: object }).properties,
-    ).filter((key) => key !== "action"),
-  );
-  expect(takes).not.toContain("candidateId");
-  expect(takes).not.toContain("report");
-  expect(exampleOf(parsed.error)).toMatchObject({ action: "report" });
-  expect(exampleOf(parsed.error)).not.toHaveProperty("role");
+  if (!parsed.ok) throw new Error(parsed.error);
+  expect(parsed.data).toMatchObject({ report: { outcome: "completed", summary: "s" } });
+  expect(parsed.data).not.toHaveProperty("candidateId");
+  expect(withInputNotes(parsed.data, success(null, null, "x"))).toMatchObject({
+    notes: ["ignored candidateId: it belongs to action: assign, not report"],
+  });
 });
 
-test("Given {action: report, candidateId: x}, When normalized, Then the error names report's keys and the example is a report call", () => {
+test("Given {action: report, candidateId: x}, When normalized, Then it is still refused, naming the missing keys, what was ignored and a report example", () => {
   const parsed = parseAdvertisedOperation(
     "worker",
     { action: "report", candidateId: "x" },
@@ -78,7 +74,7 @@ test("Given {action: report, candidateId: x}, When normalized, Then the error na
   );
   if (parsed.ok) throw new Error("a bare report was accepted");
   expect(parsed.error).toContain("worker report requires workerId, outcome, summary");
-  expect(parsed.error).toContain("candidateId belongs to action: assign, not report; drop it");
+  expect(parsed.error).toContain("ignored candidateId: it belongs to action: assign, not report");
   expect(parsed.error).toContain(
     `worker report takes ${flatActionKeys("worker", "report")!.accepted.join(", ")}.`,
   );
@@ -88,6 +84,49 @@ test("Given {action: report, candidateId: x}, When normalized, Then the error na
     outcome: "completed",
     summary: "<summary>",
   });
+});
+
+test("Given a resolve's fields sent as a record, When validated, Then it is refused and the error says they belong to resolve", () => {
+  const parsed = parseAdvertisedOperation(
+    "finding",
+    { action: "record", findingId: ID, disposition: "fixed", reason: "done" },
+    "opencode",
+  );
+  if (parsed.ok) throw new Error("a record without a claim was accepted");
+  expect(parsed.error).toContain("finding record requires claim, consequence");
+  expect(parsed.error).toContain(
+    "ignored findingId, disposition, reason: they belong to action: resolve, not record",
+  );
+});
+
+test("Given a key no action takes, or a stray field on a family outside finding and worker or on the CLI, When validated, Then it is refused as before", () => {
+  const record = { action: "record", claim: "c", consequence: "q" };
+  const refused = [
+    parseAdvertisedOperation("finding", { ...record, severity: "high" }, "opencode"),
+    parseAdvertisedOperation("finding", { ...record, disposition: "open" }, "workit_cli"),
+    parseAdvertisedOperation(
+      "decision",
+      { action: "revoke", decisionId: ID, reason: "r", purpose: "design" },
+      "opencode",
+    ),
+  ];
+  for (const [index, name] of ["severity", "disposition", "purpose"].entries()) {
+    const result = refused[index];
+    if (result.ok) throw new Error(`${name} was accepted`);
+    expect(result.error).toContain(name);
+  }
+});
+
+test("Given a 64-hex candidateId, When validated, Then it is kept: only what cannot be a candidate id is ignored", () => {
+  const candidateId = "a".repeat(64);
+  const parsed = parseAdvertisedOperation(
+    "finding",
+    { action: "record", claim: "c", consequence: "q", candidateId },
+    "opencode",
+  );
+  if (!parsed.ok) throw new Error(parsed.error);
+  expect(parsed.data).toMatchObject({ candidateId });
+  expect(withInputNotes(parsed.data, success(null, null, "x"))).not.toHaveProperty("notes");
 });
 
 type Schema = {
