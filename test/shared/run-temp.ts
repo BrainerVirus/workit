@@ -21,7 +21,7 @@ import { identityAlive, runnerIdentity } from "@/scripts/eval/tripwire";
  * Short on purpose: macOS gives a 49-character TMPDIR and a unix socket path
  * may hold 103 characters.
  */
-export const RUN_ROOT_PREFIX = "wkt-";
+const RUN_ROOT_PREFIX = "wkt-";
 /** The process that owns a root, as `<pid>.<start>`. */
 export const OWNER_FILE = ".owner";
 const MAX_AGE_MS = 24 * 3600 * 1000;
