@@ -7,7 +7,8 @@
 // what is configured. Only `models.enforce: "strict"` holds a spawn to its
 // configured model (a named one too, unless `models.allowLeadOverride`):
 // under auto mode it is denied once with the exact Agent args. A type with no
-// role, or a value the Agent tool cannot take, runs as written. Before
+// role, or a value the Agent tool cannot take, runs as written; a TIER word
+// that names no tier is denied in every mode. Before
 // choosing, the hook reads this project's recent transcripts for a usage
 // limit (model-limit.ts, #655): a role whose list names a model of another
 // provider then runs on it, and the lead learns which worker to re-dispatch.
@@ -119,6 +120,12 @@ export const agentModelDecision = (
   const selector = roleForAgentType(tool.subagent_type, tool.prompt);
   if (!selector) return asWritten(null);
   const choice = chooseSpawnModel(cwd, selector, "claude_code", tool, claudeAgentModel);
+  if (choice.refusal)
+    return {
+      kind: "deny",
+      reason: [choice.refusal, ...change.reasons, limits].filter(Boolean).join("\n"),
+      unblock: "TIER: standard",
+    };
   const file = String(tool.subagent_type).startsWith("workit:")
     ? CLAUDE_AGENT_FILES[selector.role]
     : undefined;

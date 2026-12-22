@@ -121,15 +121,20 @@ test.skipIf(process.platform === "win32")(
     const wrapper = ["env", "WORKIT_WRAPPED=yes"];
     // /bin/sh, not a nested bun: the contract is wrapper + argv + exit code,
     // and a bound per run names the step that stalls instead of a bare test timeout (#730).
+    // The commands outlive spawn(): Bun on macOS loses the events and output of
+    // the first child of a test file that does not (checks-settle.test.ts has that case).
     const bound = { cwd, wrapper, timeoutMs: 10_000 };
-    const argv = await runCheckCommand(["/bin/sh", "-c", 'echo "$WORKIT_WRAPPED"; exit 5'], bound);
+    const argv = await runCheckCommand(
+      ["/bin/sh", "-c", 'sleep 0.3; echo "$WORKIT_WRAPPED"; exit 5'],
+      bound,
+    );
     expect({
       step: "argv",
       timedOut: argv.timedOut,
       code: argv.exitCode,
       log: argv.log.trim(),
     }).toEqual({ step: "argv", timedOut: false, code: 5, log: "yes" });
-    const shell = await runCheckCommand(['echo "$WORKIT_WRAPPED" | tr y Y'], {
+    const shell = await runCheckCommand(['sleep 0.3; echo "$WORKIT_WRAPPED" | tr y Y'], {
       ...bound,
       shell: true,
     });

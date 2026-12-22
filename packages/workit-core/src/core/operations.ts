@@ -129,8 +129,8 @@ const findingOperations = {
     findingId: idRef,
     disposition: z.enum(["open", "fixed", "dismissed", "deferred"]),
     reason: text,
-    evidenceIds: z.array(id),
-    decisionIds: z.array(id),
+    evidenceIds: z.array(idRef),
+    decisionIds: z.array(idRef),
   }),
 };
 const decisionOperations = {

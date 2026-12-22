@@ -48,8 +48,13 @@ import {
 } from "./task-contract";
 import { parseOperation } from "./operations";
 import { diffPolicy, resolvePolicy } from "./policy-resolver";
-import { explainInvalidOperation, normalizeOperationInput } from "./operation-input";
-import { acceptedEvidenceText, type ResolveDisposition } from "./finding-evidence";
+import {
+  explainInvalidOperation,
+  inputNotes,
+  normalizeOperationInput,
+  withInputNotes,
+} from "./operation-input";
+import { acceptedEvidenceText, resolveExample, type ResolveDisposition } from "./finding-evidence";
 import { latestJudgment } from "./policy/derive";
 import {
   givenReason,
@@ -417,6 +422,52 @@ const workerCommand = (taskId: string, request: unknown, checkout?: string): str
   const cwd = checkout ? ` --cwd ${shellWord(checkout)}` : "";
   return `workit${cwd} worker ${String(action)} ${String(workerId)} --task ${taskId}${payload}`;
 };
+/**
+ * Ids or unambiguous prefixes as full ids. One that matches nothing in `ids`
+ * stays as sent, for the caller to refuse by name.
+ */
+const fullIds = (
+  kind: string,
+  refs: readonly string[],
+  ids: readonly string[],
+): Result<string[]> => {
+  const out = new Set<string>();
+  for (const ref of refs) {
+    const found = resolveIdRef(kind, ref, ids);
+    if (!found.ok && found.code !== "not_found") return found;
+    out.add(found.ok ? found.data : ref);
+  }
+  return success(null, null, [...out]);
+};
+
+/** A report citing records its task does not hold: which ones, and the report without them. */
+const unknownReportRecords = (
+  input: { workerId: string; report: WorkerReport },
+  own: { evidence: readonly string[]; findings: readonly string[] },
+  known: { evidence: readonly string[]; findings: readonly string[] },
+): Result<never> => {
+  const { report } = input;
+  const unknown = [
+    ...report.evidenceIds.filter((ref) => !known.evidence.includes(ref)),
+    ...report.findingIds.filter((ref) => !known.findings.includes(ref)),
+  ];
+  const evidenceIds = report.evidenceIds.filter((ref) => own.evidence.includes(ref));
+  const findingIds = report.findingIds.filter((ref) => own.findings.includes(ref));
+  const example = JSON.stringify({
+    action: "report",
+    workerId: input.workerId,
+    outcome: report.outcome,
+    summary: "<summary as sent>",
+    ...(evidenceIds.length ? { evidenceIds } : {}),
+    ...(findingIds.length ? { findingIds } : {}),
+  });
+  return failure(
+    "invalid_input",
+    `worker report references an unknown record (not on this task: ${unknown.join(", ")}); cite only evidence and findings you recorded with workit_evidence or workit_finding, and name anything else in the summary. Example: ${example}`,
+    { guidance: example },
+  );
+};
+
 /** Recording actions that create the implicit task on first use. */
 const CREATING_ACTIONS: ReadonlySet<string> = new Set([
   "task.revise",
@@ -816,7 +867,12 @@ export class WorkitCore {
           `worker ${workerId as string} is on no open task; find its task with \`workit task status --all\`, then run \`${workerCommand("<task-id>", request)}\``,
         );
     }
-    const create = CREATING_ACTIONS.has(action) && (this.context.workerId ?? null) === null;
+    // A child session (`<lead>:<child>`) never creates a task: its host checks
+    // for one only when taskId is absent, not when it came empty.
+    const blankFromChild =
+      inputNotes(request)?.blankTaskId === true && this.context.caller.actor.includes(":");
+    const create =
+      CREATING_ACTIONS.has(action) && (this.context.workerId ?? null) === null && !blankFromChild;
     const found = this.store.implicitTask({
       provenance: provenance(this.context),
       create,
@@ -829,6 +885,14 @@ export class WorkitCore {
         'no task for this branch yet; pass taskId, or record something first (`workit task start "<objective>"`, a note, a check) to create it',
       );
     return success(null, null, { ...request, taskId: found.data.task.id });
+  }
+
+  /** The task a finding or worker call names; an unknown one says how to reach the branch's own. */
+  private addressedTask(taskId: string): Result<TaskRecord> {
+    const task = this.store.readTask(taskId);
+    return task.ok || task.error !== "task not found"
+      ? task
+      : { ...task, error: `${task.error}; leave taskId out to use this branch's task` };
   }
 
   private helperEntry(
@@ -1517,7 +1581,10 @@ export class WorkitCore {
     const resolved = this.implicitTask("finding", request);
     if (!resolved.ok) return resolved;
     const value = resolved.data;
-    return this.retryOmittedRevisions(value, () => this.findingOnce(value));
+    return withInputNotes(
+      value,
+      this.retryOmittedRevisions(value, () => this.findingOnce(value)),
+    );
   }
 
   private findingOnce(request: unknown): Result<Entry<Finding>> {
@@ -1526,7 +1593,7 @@ export class WorkitCore {
     const parsed = parseRequest("finding", request);
     if (!parsed.ok) return parsed;
     const input = parsed.data;
-    const task = this.store.readTask(input.taskId);
+    const task = this.addressedTask(input.taskId);
     if (!task.ok) return task;
     if (task.data.status === "closed")
       return failure("invalid_transition", "closed task cannot mutate findings");
@@ -1537,6 +1604,8 @@ export class WorkitCore {
     if (input.action === "record") {
       if (helper?.ok) {
         const assignment = helper.data.data.assignment;
+        // A pinned helper's finding is about its pin unless it names another candidate.
+        input.candidateId ??= assignment.candidateId ?? null;
         if (
           !bindingCovers(assignment.scope, input.scope) ||
           !bindingCovers(task.data.intent.data.scope, input.scope) ||
@@ -1544,13 +1613,19 @@ export class WorkitCore {
           !refsWithinScope(input.refs, assignment.scope) ||
           !refsWithinScope(input.refs, task.data.intent.data.scope)
         )
-          return failure("permission_denied", "finding is outside the worker assignment");
+          return failure(
+            "permission_denied",
+            `finding is outside the worker assignment: its paths are ${assignment.scope.paths.join(", ")}`,
+          );
       }
       if (
         input.candidateId &&
         !task.data.candidates.some((candidate) => candidate.id === input.candidateId)
       )
-        return failure("invalid_input", "finding candidate is not a captured candidate");
+        return failure(
+          "invalid_input",
+          "finding candidate is not a captured candidate; leave candidateId out",
+        );
       const changed = this.store.mutateTask(
         task.data.id,
         input.expectedRevision,
@@ -1584,7 +1659,20 @@ export class WorkitCore {
       input.findingId,
       task.data.findings.map((entry) => entry.id),
     );
-    if (!findingRef.ok) return findingRef;
+    if (!findingRef.ok) {
+      if (findingRef.code !== "not_found") return findingRef;
+      const open = task.data.findings
+        .filter(
+          (entry) =>
+            entry.data.disposition === "open" &&
+            (!helper?.ok || entry.provenance.workerId === helper.data.id),
+        )
+        .map((entry) => entry.id);
+      return {
+        ...findingRef,
+        error: `${findingRef.error} on task ${task.data.id}; ${open.length ? `its open findings: ${open.join(", ")}` : "it has no open finding you can resolve"}`,
+      };
+    }
     input.findingId = findingRef.data;
     const finding = task.data.findings.find((entry) => entry.id === input.findingId);
     if (!finding) return failure("not_found", "finding not found");
@@ -1628,15 +1716,40 @@ export class WorkitCore {
           ? task.data
           : { evidence: task.data.evidence.filter((e) => e.provenance.workerId === helperId) };
       const text = acceptedEvidenceText(pool, finding, input.disposition as ResolveDisposition);
-      return failure(code, `${message}; ${text}`, { guidance: text });
+      const example = resolveExample(pool, finding, input.disposition as ResolveDisposition);
+      return failure(code, `${message}; ${text}. Example: ${example}`, { guidance: text });
     };
+    const evidenceIds = fullIds(
+      "evidence",
+      input.evidenceIds,
+      task.data.evidence
+        .filter((entry) => helperId === null || entry.provenance.workerId === helperId)
+        .map((entry) => entry.id),
+    );
+    if (!evidenceIds.ok) return evidenceIds;
+    input.evidenceIds = evidenceIds.data;
+    const decisionIds = fullIds(
+      "decision",
+      input.decisionIds,
+      task.data.decisions.map((entry) => entry.id),
+    );
+    if (!decisionIds.ok) return decisionIds;
+    input.decisionIds = decisionIds.data;
     const evidence = task.data.evidence.filter((entry) => input.evidenceIds.includes(entry.id));
     const decisions = task.data.decisions.filter((entry) => input.decisionIds.includes(entry.id));
     if (
       evidence.length !== input.evidenceIds.length ||
       decisions.length !== input.decisionIds.length
     )
-      return refuse("invalid_input", "finding resolution references an unknown record");
+      return refuse(
+        "invalid_input",
+        `finding resolution references an unknown record: ${[
+          ...input.evidenceIds.filter((ref: string) => !evidence.some((entry) => entry.id === ref)),
+          ...input.decisionIds.filter(
+            (ref: string) => !decisions.some((entry) => entry.id === ref),
+          ),
+        ].join(", ")}`,
+      );
     if (helperId !== null) {
       if (evidence.length === 0)
         return refuse("permission_denied", "a helper's resolution requires its own evidence");
@@ -1754,11 +1867,16 @@ export class WorkitCore {
     const resolved = this.implicitTask("worker", request);
     if (!resolved.ok) return resolved;
     const value = resolved.data;
-    const result = this.retryOmittedRevisions(value, () => this.workerOnce(value));
+    const result = withInputNotes(
+      value,
+      this.retryOmittedRevisions(value, () => this.workerOnce(value)),
+    );
     // A cancel/report whose task was resolved from the worker id names the
     // exact command for that task (every host and the CLI see the same text).
     const { action, taskId } = (value ?? {}) as { action?: unknown; taskId?: unknown };
     return result.ok ||
+      // The refusal already names the corrected call; the command repeats the refused one.
+      result.details.guidance !== undefined ||
       this.context.binding ||
       (request as { taskId?: unknown } | null)?.taskId !== undefined ||
       typeof taskId !== "string" ||
@@ -1776,7 +1894,7 @@ export class WorkitCore {
     const parsed = parseRequest("worker", request);
     if (!parsed.ok) return parsed;
     const input = parsed.data;
-    const task = this.store.readTask(input.taskId);
+    const task = this.addressedTask(input.taskId);
     if (!task.ok) return task;
     const workspace = this.store.readWorkspace();
     if (!workspace.ok) return workspace;
@@ -1834,14 +1952,31 @@ export class WorkitCore {
       )
         return failure(
           "invalid_input",
-          "reviewer assignment needs the review requirement ids it will evidence",
+          `reviewer assignment needs the review requirement ids it will evidence. Example: ${JSON.stringify(
+            {
+              action: "assign",
+              role: "reviewer",
+              objective: "<objective as sent>",
+              // Left out, the scope would be the whole checkout.
+              paths: input.assignment.scope.paths,
+              exclusions: input.assignment.scope.exclusions,
+              stoppingCondition: "<stoppingCondition as sent>",
+              ...(input.assignment.candidateId
+                ? { candidateId: input.assignment.candidateId }
+                : {}),
+              requirementIds: reviewRequirements.map((requirement) => requirement.id),
+            },
+          )}`,
           { requirementIds: reviewRequirements.map((requirement) => requirement.id) },
         );
       if (
         input.assignment.candidateId &&
         !task.data.candidates.some((candidate) => candidate.id === input.assignment.candidateId)
       )
-        return failure("invalid_input", "worker assignment references an unknown candidate");
+        return failure(
+          "invalid_input",
+          "worker assignment references an unknown candidate; leave candidateId out",
+        );
       input.assignment.candidateId ??= null;
       const workerId = newId();
       const changed = this.store.mutateTaskAndWorkspace({
@@ -1896,14 +2031,15 @@ export class WorkitCore {
       const ownFindings = task.data.findings
         .filter((candidate) => candidate.provenance.workerId === helperId)
         .map((candidate) => candidate.id);
-      const reported: string[] = [];
-      for (const findingRef of input.report.findingIds) {
-        const found = resolveIdRef("finding", findingRef, ownFindings);
-        if (found.ok) reported.push(found.data);
-        else if (found.code === "not_found") reported.push(findingRef);
-        else return found;
-      }
-      input.report.findingIds = reported;
+      const reported = fullIds("finding", input.report.findingIds, ownFindings);
+      if (!reported.ok) return reported;
+      input.report.findingIds = reported.data;
+      const ownEvidence = task.data.evidence
+        .filter((candidate) => candidate.provenance.workerId === helperId)
+        .map((candidate) => candidate.id);
+      const cited = fullIds("evidence", input.report.evidenceIds, ownEvidence);
+      if (!cited.ok) return cited;
+      input.report.evidenceIds = cited.data;
       const evidence = task.data.evidence.filter((candidate) =>
         input.report.evidenceIds.includes(candidate.id),
       );
@@ -1914,7 +2050,14 @@ export class WorkitCore {
         evidence.length !== input.report.evidenceIds.length ||
         findings.length !== input.report.findingIds.length
       )
-        return failure("invalid_input", "worker report references an unknown record");
+        return unknownReportRecords(
+          input,
+          { evidence: ownEvidence, findings: ownFindings },
+          {
+            evidence: evidence.map((candidate) => candidate.id),
+            findings: findings.map((candidate) => candidate.id),
+          },
+        );
       if (
         evidence.some((candidate) => candidate.provenance.workerId !== helperId) ||
         findings.some((candidate) => candidate.provenance.workerId !== helperId) ||
@@ -2043,18 +2186,32 @@ export class WorkitCore {
     const existing = task.workers.find((entry) => entry.id === lineage.workerId);
     if (existing && !sameSession(existing.data.session, this.context))
       return failure("permission_denied", "worker session does not match the caller");
-    const evidence = task.evidence.filter((entry) => input.report.evidenceIds.includes(entry.id));
-    const findings = task.findings.filter((entry) =>
-      input.report.findingIds.some((ref) => entry.id.startsWith(ref)),
-    );
+    const ids = (entries: readonly Entry<unknown>[]) => entries.map((entry) => entry.id);
+    const ownIds = {
+      evidence: ids(task.evidence.filter(own)),
+      findings: ids(task.findings.filter(own)),
+    };
+    const evidenceIds = fullIds("evidence", input.report.evidenceIds, ownIds.evidence);
+    if (!evidenceIds.ok) return evidenceIds;
+    const findingIds = fullIds("finding", input.report.findingIds, ownIds.findings);
+    if (!findingIds.ok) return findingIds;
+    const report = {
+      ...input.report,
+      evidenceIds: evidenceIds.data,
+      findingIds: findingIds.data,
+    };
+    const evidence = task.evidence.filter((entry) => report.evidenceIds.includes(entry.id));
+    const findings = task.findings.filter((entry) => report.findingIds.includes(entry.id));
     if (
-      evidence.length !== input.report.evidenceIds.length ||
-      findings.length !== input.report.findingIds.length
+      evidence.length !== report.evidenceIds.length ||
+      findings.length !== report.findingIds.length
     )
-      return failure("invalid_input", "worker report references an unknown record");
+      return unknownReportRecords({ workerId: input.workerId, report }, ownIds, {
+        evidence: ids(evidence),
+        findings: ids(findings),
+      });
     if (!evidence.every(own) || !findings.every(own))
       return failure("permission_denied", "worker report is outside the worker assignment");
-    const report = { ...input.report, findingIds: findings.map((entry) => entry.id) };
     const host = this.context.caller.host;
     const update: TaskMutation = (current, mutation) => {
       const entry: Entry<Worker> = {

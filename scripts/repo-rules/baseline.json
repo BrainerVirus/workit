@@ -59,7 +59,6 @@
     "packages/workit-core/scripts/analyze-release-scope.ts": 2,
     "packages/workit-core/scripts/publish-changed-packages.ts": 1,
     "packages/workit-core/scripts/sync-release-manifests.ts": 1,
-    "packages/workit-core/src/checks.ts": 1,
     "packages/workit-core/src/core.ts": 1,
     "packages/workit-core/src/core/branch-policy.ts": 2,
     "packages/workit-core/src/core/branch.ts": 7,

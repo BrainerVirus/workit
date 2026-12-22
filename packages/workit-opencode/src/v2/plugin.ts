@@ -49,6 +49,7 @@ import { injectSkillNudge, observeSkillLoad } from "./skills";
 import { installRoleAgents } from "./agents";
 import {
   applySpawnModel,
+  refuseUnknownTier,
   injectLeadSwitch,
   injectSpawnNotes,
   observeSubagentLimit,
@@ -327,6 +328,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
     }
     if (event.tool === "skill") return observeSkillLoad(root, event);
     if (event.tool !== "subagent") return;
+    refuseUnknownTier(root, event.input);
     await lifecycle.executeBefore({
       tool: event.tool,
       sessionID: String(event.sessionID),
