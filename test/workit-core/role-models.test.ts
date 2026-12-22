@@ -9,6 +9,9 @@ import {
   roleForAgentType,
   roleModelIssues,
 } from "@/packages/workit-core/src/core/role-models";
+import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
+import { applySpawnModel } from "@/packages/workit-opencode/src/v2/spawn-model";
+import { fixture } from "./hooks/hook-fixtures";
 import { useConfigHome, type ConfigHome } from "../shared/grant-home";
 
 // D1: a model the spawn names wins unless models.enforce is strict. Under
@@ -157,5 +160,80 @@ test("G models.enforce set to an unknown mode, W roleModelIssues runs, T it is r
     expect(roleModelIssues(cwd)).toContain(
       'global default models.enforce: not "advise" or "strict"; read as advise',
     );
+  });
+});
+
+const tierSpawn = (prompt: string, input: Record<string, unknown> = {}) =>
+  (
+    dispatchHook(claudeCodeAdapter, {
+      ...fixture("claude-code", "pre-tool-use-bash", cwd),
+      permission_mode: "default",
+      tool_name: "Agent",
+      tool_input: { description: "d", subagent_type: "workit:implementer", prompt, ...input },
+    }).json as {
+      hookSpecificOutput?: { updatedInput?: { model?: string }; additionalContext?: string };
+    }
+  ).hookSpecificOutput;
+
+test("G a Claude Code implementer spawn with TIER: high or low, W PreToolUse runs, T it gets the hard or mundane model and the note says how the word was read", () => {
+  const high = tierSpawn("GOAL: x\nTIER: high\nWORKTREE: /w/x\n");
+  expect(high?.updatedInput?.model).toBe("opus");
+  expect(high?.additionalContext).toContain("TIER: high read as hard");
+  const low = tierSpawn("GOAL: x\nTIER: low\nWORKTREE: /w/x\n");
+  expect(low?.updatedInput?.model).toBe("haiku");
+  expect(low?.additionalContext).toContain("TIER: low read as mundane");
+  const hard = tierSpawn("GOAL: x\nTIER: hard\nWORKTREE: /w/x\n");
+  expect(hard?.updatedInput?.model).toBe("opus");
+  expect(hard?.additionalContext).not.toContain("read as");
+});
+
+test("G TIER: banana, W the model is chosen, T none is, and the refusal the hook shows lists mundane, standard, hard; a model the spawn names still wins", () => {
+  const prompt = "GOAL: x\nTIER: banana\nWORKTREE: /w/x\n";
+  const selector = roleForAgentType("workit:implementer", prompt)!;
+  const choice = chooseSpawnModel(cwd, selector, "claude_code", {}, accept);
+  expect(choice.model).toBeNull();
+  expect(choice.refusal).toContain("TIER: banana is not a tier");
+  expect(choice.refusal).toContain("mundane, standard, hard");
+  const shown = tierSpawn(prompt);
+  expect(shown?.updatedInput).toBeUndefined();
+  expect(shown?.additionalContext).toContain("mundane, standard, hard");
+  expect(
+    chooseSpawnModel(cwd, selector, "claude_code", { model: "opus" }, accept).refusal,
+  ).toBeUndefined();
+});
+
+test("G prompts with and without TIER lines, W roleForAgentType reads them, T a real tier beats a mapped word and no line means standard", () => {
+  const tierOf = (prompt: string) => roleForAgentType("workit-implementer", prompt);
+  expect(tierOf("do it")).toEqual({ role: "implementer", tier: "standard" });
+  expect(tierOf("TIER: **hard**")).toEqual({ role: "implementer", tier: "hard" });
+  expect(tierOf("TIER: high\nTIER: mundane")).toEqual({ role: "implementer", tier: "mundane" });
+  expect(tierOf("TIER: hard\nTIER: mundane")).toEqual({ role: "implementer", tier: "hard" });
+  expect(tierOf("TIER: 3")).toEqual({ role: "implementer", unknownTier: "3" });
+  expect(tierOf("TIER: constructor")).toEqual({
+    role: "implementer",
+    unknownTier: "constructor",
+  });
+  // A judge has no tier: any word is fine.
+  expect(roleForAgentType("workit-verifier", "TIER: banana")).toEqual({ role: "verifier" });
+});
+
+test("G an OpenCode implementer spawn, W its prompt says TIER: high or TIER: banana, T it runs on the hard model with a note, or on no chosen model with the valid tiers", () => {
+  const roles = { implementer: { hard: "openai/big", standard: "openai/mid" } };
+  withConfig({ roles }, () => {
+    const spawn = (tier: string) => {
+      const input: Record<string, unknown> = {
+        agent: "workit-implementer",
+        prompt: `TIER: ${tier}\nWORKTREE: /w/x`,
+      };
+      const notes = new Map<string, string[]>();
+      applySpawnModel(cwd, { sessionID: "ses_lead", input }, notes);
+      return { model: input.model, note: (notes.get("ses_lead") ?? []).join("\n") };
+    };
+    const high = spawn("high");
+    expect(high.model).toBe("openai/big");
+    expect(high.note).toContain("TIER: high read as hard");
+    const banana = spawn("banana");
+    expect(banana.model).toBeUndefined();
+    expect(banana.note).toContain("mundane, standard, hard");
   });
 });

@@ -52,7 +52,14 @@ export type ModelRole = (typeof MODEL_ROLES)[number];
 export const MODEL_TIERS = ["mundane", "standard", "hard"] as const;
 export type ModelTier = (typeof MODEL_TIERS)[number];
 
-export type RoleSelector = { role: ModelRole; tier?: ModelTier };
+export type RoleSelector = {
+  role: ModelRole;
+  tier?: ModelTier;
+  /** The prompt's own TIER word when `tier` was mapped from it (`high` read as `hard`). */
+  tierWord?: string;
+  /** A TIER word that names no tier: no model is chosen for it. */
+  unknownTier?: string;
+};
 export type RoleModel = {
   model: string;
   effort: string | null;
@@ -371,6 +378,8 @@ export type SpawnModelChoice = {
   note: string | null;
   /** Where the chosen model comes from (`role verifier, built-in`), or null when none is chosen. */
   basis: string | null;
+  /** Why the spawn should not run as written (an unknown TIER word); `note` says the same. */
+  refusal?: string;
 };
 
 /** The Claude Code Agent tool's `model` and `effort` enums (claude 2.1.309); anything else fails its schema. */
@@ -391,8 +400,14 @@ export const claudeAgentModel = (value: string): string | null => {
   return FULL_CLAUDE_ID.exec(lower)?.[1] ?? null;
 };
 
-const roleLabel = (selector: RoleSelector): string =>
-  selector.tier ? `${selector.role} ${selector.tier}` : selector.role;
+const roleLabel = (selector: RoleSelector): string => {
+  if (!selector.tier) return selector.role;
+  const read = selector.tierWord ? ` (TIER: ${selector.tierWord} read as ${selector.tier})` : "";
+  return `${selector.role} ${selector.tier}${read}`;
+};
+
+const unknownTierText = (word: string): string =>
+  `TIER: ${word} is not a tier, so Workit chose no model for this spawn: the tiers are ${MODEL_TIERS.join(", ")}. Spawn it again with one of them, such as \`TIER: standard\`.`;
 
 /**
  * The model and effort a spawn for `selector` runs on: a spawn that names no
@@ -416,19 +431,20 @@ export const chooseSpawnModel = (
     note: null,
     basis: null,
   };
+  const givenModel = name(given.model);
+  const yields = enforceMode(cwd, dir) === "advise" || leadOverrideAllowed(cwd, dir);
+  if (selector.unknownTier && !(givenModel && yields)) {
+    const refusal = unknownTierText(selector.unknownTier);
+    return { ...none, note: refusal, refusal };
+  }
   const all = resolveRoleModels(cwd, selector, host, dir);
   // A list for every host may name models this host cannot take: those are passed over.
   const takes = all.filter((one) => accept(one.model));
   const resolved = firstAvailable(takes.length ? takes : all, host);
   if (!resolved) return none;
-  const givenModel = name(given.model);
   const label = roleLabel(selector);
   const configured = resolved.source !== "built-in";
-  if (
-    givenModel &&
-    (!configured || enforceMode(cwd, dir) === "advise" || leadOverrideAllowed(cwd, dir))
-  )
-    return none;
+  if (givenModel && (!configured || yields)) return none;
   const model = accept(resolved.model);
   const effort = resolved.effort && !name(given.effort) ? resolved.effort : null;
   const fallback = fallbackText(resolved);
@@ -616,9 +632,43 @@ const AGENT_ROLE =
   /^(?:workit[:-])?(decider|implementer|verifier|reviewer|explore|babysit)(?:(?<=babysit)ter)?$/iu;
 /** A `ROLE: <role>` line in a spawn prompt, for a host agent Workit does not ship. */
 const ROLE_LINE = /^[ \t]*ROLE:[ \t]*(decider|implementer|verifier|reviewer|explore|babysit)\b/imu;
-const TIER_LINE = /^[ \t]*TIER:[ \t]*(mundane|standard|hard)\b/imu;
+const TIER_LINE = /^[ \t]*TIER:[ \t]*[*_`"'<]*(\w[\w-]*)/gimu;
+/** Words agents write for a tier, read as the tier they mean (as policy/judgment.ts reads risk). */
+const TIER_WORDS: Record<string, ModelTier> = {
+  mundane: "mundane",
+  low: "mundane",
+  trivial: "mundane",
+  minor: "mundane",
+  simple: "mundane",
+  easy: "mundane",
+  mechanical: "mundane",
+  standard: "standard",
+  normal: "standard",
+  medium: "standard",
+  med: "standard",
+  moderate: "standard",
+  default: "standard",
+  hard: "hard",
+  high: "hard",
+  critical: "hard",
+  major: "hard",
+  complex: "hard",
+  difficult: "hard",
+};
+/** The words of a prompt's TIER lines, lowercase. */
+const tierWords = (text: string): string[] =>
+  [...text.matchAll(TIER_LINE)].map((match) => match[1].toLowerCase());
+/** The tier of a prompt: a TIER line naming one, else the first mapped word, else `standard`. */
+const tierOf = (text: string): Pick<RoleSelector, "tier" | "tierWord" | "unknownTier"> => {
+  const words = tierWords(text);
+  const exact = words.find((word) => TIER_WORDS[word] === word);
+  if (exact) return { tier: TIER_WORDS[exact] };
+  const mapped = words.find((word) => Object.hasOwn(TIER_WORDS, word));
+  if (mapped) return { tier: TIER_WORDS[mapped], tierWord: mapped };
+  return words.length ? { unknownTier: words[0] } : { tier: "standard" };
+};
 /** A Workit implementer brief: its TIER and WORKTREE lines. */
-const isBrief = (text: string): boolean => TIER_LINE.test(text) && /^WORKTREE:/mu.test(text);
+const isBrief = (text: string): boolean => tierWords(text).length > 0 && /^WORKTREE:/mu.test(text);
 /** Spawn types with no role of their own: Claude Code's general-purpose (also its default), OpenCode's general. */
 const GENERAL = new Set(["", "general-purpose", "general"]);
 
@@ -628,7 +678,8 @@ const GENERAL = new Set(["", "general-purpose", "general"]);
  * `Explore`), else a `ROLE: <role>` line in the prompt, else an implementer
  * brief (TIER and WORKTREE lines) or `default` for a general spawn. A fork
  * (it inherits its parent's model) and any other type map to none. An
- * implementer's tier is its prompt's `TIER: <tier>` line, `standard` without one.
+ * implementer's tier is its prompt's `TIER: <tier>` line, `standard` without
+ * one; an obvious synonym is mapped (`tierWord`), any other word is `unknownTier`.
  */
 export const roleForAgentType = (agentType: unknown, prompt?: unknown): RoleSelector | null => {
   const type = typeof agentType === "string" ? agentType.trim() : agentType == null ? "" : null;
@@ -639,6 +690,5 @@ export const roleForAgentType = (agentType: unknown, prompt?: unknown): RoleSele
   if (!role) return null;
   const lower = role.toLowerCase() as ModelRole;
   if (lower !== "implementer") return { role: lower };
-  const tier = TIER_LINE.exec(text)?.[1]?.toLowerCase() as ModelTier | undefined;
-  return { role: lower, tier: tier ?? "standard" };
+  return { role: lower, ...tierOf(text) };
 };
