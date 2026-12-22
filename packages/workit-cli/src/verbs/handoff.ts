@@ -62,13 +62,12 @@ const OTHER_STEP_BYTES = 120;
 
 const otherLines = (steps: RecordedNext[], count: number): string[] => {
   if (count === 0) return [];
-  const listed = steps.slice(0, 4);
   return [
     `others: ${count} more recorded next step${count === 1 ? "" : "s"} on this branch`,
-    ...listed.map(
+    ...steps.map(
       (step) => `  ${recordedLine(step, OTHER_STEP_BYTES).replaceAll(/\s*[\r\n]+\s*/gu, " ")}`,
     ),
-    ...(count > listed.length ? [`  … and ${count - listed.length} more`] : []),
+    ...(count > steps.length ? [`  … and ${count - steps.length} more`] : []),
   ];
 };
 
@@ -78,20 +77,12 @@ const otherLines = (steps: RecordedNext[], count: number): string[] => {
  * sessions' steps. Recorded texts are cut to `max` bytes.
  */
 export function nextLines(brief: HandoffBrief, max = Number.POSITIVE_INFINITY): string[] {
-  const { recordedNext, otherNexts, otherNextCount } = brief;
+  const { recordedNext } = brief;
   const gates = `gates:  ${brief.nextCommand}`;
-  if (brief.next !== brief.nextCommand)
-    return [
-      `next:   ${cutText(brief.next, max)}`,
-      gates,
-      ...(recordedNext ? otherLines([recordedNext, ...otherNexts], otherNextCount + 1) : []),
-    ];
+  const others = otherLines(brief.otherNexts, brief.otherNextCount);
+  if (brief.nextGiven) return [`next:   ${cutText(brief.next, max)}`, gates, ...others];
   if (!recordedNext) return [`next:   ${brief.nextCommand}`];
-  return [
-    `next:   ${recordedLine(recordedNext, max)}`,
-    gates,
-    ...otherLines(otherNexts, otherNextCount),
-  ];
+  return [`next:   ${recordedLine(recordedNext, max)}`, gates, ...others];
 }
 
 /** The brief as lines: `body` may be cut, `tail` (note, next step, recording) always prints. */
@@ -212,8 +203,10 @@ async function resumeBrief(argv: string[], io: Io): Promise<number> {
         unblock: USAGE,
       }),
     );
+  const actor = actorFromEnv(io.env);
   const built = buildHandoff(io.cwd, {
     last,
+    session: actor.session,
     note: values.note ?? null,
     next: values.next ?? null,
   });
@@ -223,8 +216,8 @@ async function resumeBrief(argv: string[], io: Io): Promise<number> {
   let recorded: string | null = null;
   if (values.record) {
     const row = recordHandoff(
-      { cwd: io.cwd, actor: actorFromEnv(io.env), branch: data.branch },
-      { note: data.note, next: data.next },
+      { cwd: io.cwd, actor, branch: data.branch },
+      { note: data.note, next: data.next, nextGiven: data.nextGiven },
     );
     if (!row.ok) return emit(io, fail(row.code, row.error, { data: { ...data, recorded } }));
     recorded = row.value.id;

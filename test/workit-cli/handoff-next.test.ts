@@ -193,6 +193,71 @@ test("G --json, T next, nextCommand and lastHandoff keep their meaning and the r
   expect(data.otherNextCount).toBe(1);
 });
 
+test.each(["workit check test", "workit pr create", "workit pr status --pr 12"])(
+  "G a recorded --next that reads like a computed command (%s), T it is the newest step",
+  async (step) => {
+    const root = repo();
+    await record(root, "s-1", "--next", "Write the docs");
+    await record(root, "s-1", "--next", step);
+    const stdout = await run(root, ["handoff"]);
+    expect(line(stdout, "next:")).toBe(`next:   ${step} [recorded just now by s-1]`);
+    expect(line(stdout, "others:")).toBeUndefined();
+  },
+);
+
+test("G a recorded step, W handoff --next names the current gate command, recorded or not, T the step given now is the headline", async () => {
+  const root = repo();
+  await record(root, "s-1", "--next", "Write the docs");
+  const { nextCommand } = await brief(root);
+  const stdout = await run(root, ["handoff", "--next", nextCommand]);
+  expect(line(stdout, "next:")).toBe(`next:   ${nextCommand}`);
+  expect(stdout).toContain("\n  Write the docs [recorded just now by s-1]");
+  await record(root, "s-2", "--next", nextCommand);
+  expect((await brief(root)).recordedNext).toMatchObject({ text: nextCommand, session: "s-2" });
+});
+
+test("G a --record without --next after a recorded step, T the step stays the headline", async () => {
+  const root = repo();
+  await record(root, "s-1", "--next", "Write the docs");
+  await record(root, "s-1", "--note", "half done");
+  await record(root, "s-1", "--next", "  ");
+  expect((await brief(root)).recordedNext?.text).toBe("Write the docs");
+});
+
+test("G rows written before the marker, T a computed command among them is no step", async () => {
+  const root = repo();
+  for (const next of ["Write the docs", "workit check test", "workit pr create"]) {
+    const row = appendObserved(root, {
+      type: "handoff",
+      branch: "feature/x",
+      head: null,
+      actor: { host: "cli", session: "s-1", agentId: null },
+      note: null,
+      next,
+    });
+    expect(row.ok).toBe(true);
+  }
+  expect((await brief(root)).recordedNext?.text).toBe("Write the docs");
+});
+
+test("G this session recorded an earlier step, T others: lists only the other sessions' steps", async () => {
+  const root = repo();
+  await record(root, "s-2", "--next", "review the parser");
+  await record(root, "s-1", "--next", "Write the docs");
+  const others = (stdout: string) => {
+    const lines = stdout.split("\n");
+    const at = lines.findIndex((entry) => entry.startsWith("others:"));
+    return at === -1 ? [] : lines.slice(at, at + 2);
+  };
+  const listed = [
+    "others: 1 more recorded next step on this branch",
+    "  review the parser [recorded just now by s-2]",
+  ];
+  expect(others(await record(root, "s-1", "--next", "publish the docs"))).toEqual(listed);
+  await record(root, "s-3", "--next", "tag the release");
+  expect(others(await run(root, ["handoff"], { WORKIT_SESSION_ID: "s-1" }))).toEqual(listed);
+});
+
 test("G huge recorded steps from many sessions, T the printed brief stays within 4 KB and keeps the headline's age", async () => {
   const root = repo();
   for (let index = 0; index < 6; index += 1)

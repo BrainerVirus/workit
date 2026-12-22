@@ -261,6 +261,8 @@ export type HandoffRow = RowCommon & {
   type: "handoff";
   note: string | null;
   next: string;
+  /** Was `next` given with --next (true) or computed (false)? Absent on older rows. */
+  nextGiven?: boolean;
 };
 /**
  * A lead's standing order for every worker of a fanout ("no new dependencies").
@@ -3165,7 +3167,7 @@ function untrackedField(cwd: string): {
 
 export function recordHandoff(
   context: RecordContext,
-  input: { note: string | null; next: string },
+  input: { note: string | null; next: string; nextGiven: boolean },
 ): LedgerResult<HandoffRow> {
   return appendRow<HandoffRow>(
     context.cwd,
@@ -3174,6 +3176,7 @@ export function recordHandoff(
       type: "handoff",
       note: input.note,
       next: input.next,
+      nextGiven: input.nextGiven,
     },
     { now: context.now },
   );
@@ -3397,12 +3400,17 @@ export type HandoffBrief = {
   lastHandoff: { at: string; note: string | null; next: string } | null;
   /** The newest recorded step on this branch: the headline of the printed brief. */
   recordedNext: RecordedNext | null;
-  /** Other sessions' newest recorded steps on this branch, newest first, at most MAX_OTHER_NEXTS. */
+  /**
+   * The newest recorded step of each other session on this branch, except the
+   * headline and the reading session's own; newest first, at most MAX_OTHER_NEXTS.
+   */
   otherNexts: RecordedNext[];
-  /** How many other sessions' steps there are, listed or not. */
+  /** How many such steps there are, listed or not. */
   otherNextCount: number;
   note: string | null;
   next: string;
+  /** Was `next` given now with --next, or is it the computed `nextCommand`? */
+  nextGiven: boolean;
   nextCommand: string;
   skippedRows: number;
 };
@@ -3432,7 +3440,9 @@ const dirtyState = (cwd: string): HandoffBrief["dirty"] => {
   };
 };
 
-const nextCommandFor = (brief: Omit<HandoffBrief, "nextCommand" | "next">): string => {
+const nextCommandFor = (
+  brief: Omit<HandoffBrief, "nextCommand" | "next" | "nextGiven">,
+): string => {
   const branchFlag = brief.branch ? ` --branch ${brief.branch}` : "";
   const verify = `workit ledger verdict verified${branchFlag} --how "<method and evidence>"  (from a session that did not author the branch, with WORKIT_SESSION_ID set)`;
   if (!brief.head) return "make the first commit on this branch, then: workit handoff";
@@ -3448,8 +3458,8 @@ const nextCommandFor = (brief: Omit<HandoffBrief, "nextCommand" | "next">): stri
 };
 
 /**
- * The commands `nextCommandFor` prints. `handoff --record` without `--next`
- * stores one as the row's `next`: that is no step anybody recorded.
+ * The commands `nextCommandFor` prints, to tell a computed `next` from a given
+ * one in rows written before `nextGiven`; newer rows never go through this.
  */
 const COMPUTED_NEXT = [
   /^make the first commit on this branch, then: workit handoff$/u,
@@ -3460,15 +3470,22 @@ const COMPUTED_NEXT = [
   /^workit pr status --pr \d+$/u,
 ];
 
+/** Did somebody record this row's step, or did `--record` store the computed command? */
+const stepGiven = (row: ReadRow): boolean => {
+  const next = str(row.next)?.trim();
+  if (row.type !== "handoff" || !next) return false;
+  return typeof row.nextGiven === "boolean"
+    ? row.nextGiven
+    : !COMPUTED_NEXT.some((shape) => shape.test(next));
+};
+
 const MAX_OTHER_NEXTS = 4;
 
 /** The newest recorded step of each session, newest first; rows with no session each count. */
 const recordedSteps = (rows: readonly ReadRow[]): ReadRow[] => {
   const sessions = new Set<string>();
   return rows.toReversed().filter((row) => {
-    const next = str(row.next)?.trim();
-    if (row.type !== "handoff" || !next || COMPUTED_NEXT.some((shape) => shape.test(next)))
-      return false;
+    if (!stepGiven(row)) return false;
     const { session } = row.actor;
     if (session === null) return true;
     if (sessions.has(session)) return false;
@@ -3532,7 +3549,13 @@ const outdatedReasons = (cwd: string, rows: readonly ReadRow[], base: string | n
  */
 export function buildHandoff(
   cwd: string,
-  options: { last?: number; note?: string | null; next?: string | null } = {},
+  options: {
+    last?: number;
+    note?: string | null;
+    next?: string | null;
+    /** The reading session: its own earlier step is not one of the others. */
+    session?: string | null;
+  } = {},
 ): LedgerResult<HandoffBrief> {
   const store = storeRoot(cwd);
   if (!store.ok) return store;
@@ -3587,18 +3610,21 @@ export function buildHandoff(
   );
   const lastHandoffRow = mine.findLast((row) => row.type === "handoff");
   const outdated = outdatedReasons(cwd, ledger.rows, base);
+  const recordedNextOf = (row: ReadRow): RecordedNext => ({
+    id: row.id,
+    at: row.at,
+    text: (str(row.next) ?? "").trim(),
+    note: str(row.note),
+    session: row.actor.session,
+    outdated: outdated(row),
+  });
+  const givenNext = options.next?.trim() || null;
   const steps = recordedSteps(mine);
-  const [recordedNext = null, ...otherNexts] = steps
-    .slice(0, MAX_OTHER_NEXTS + 1)
-    .map((row): RecordedNext => ({
-      id: row.id,
-      at: row.at,
-      text: (str(row.next) ?? "").trim(),
-      note: str(row.note),
-      session: row.actor.session,
-      outdated: outdated(row),
-    }));
-  const partial: Omit<HandoffBrief, "nextCommand" | "next"> = {
+  // A step given now is the headline, so the newest recorded one is among the others.
+  const others = (givenNext === null ? steps.slice(1) : steps).filter(
+    (row) => row.actor.session === null || row.actor.session !== options.session,
+  );
+  const partial: Omit<HandoffBrief, "nextCommand" | "next" | "nextGiven"> = {
     store: {
       root: store.value.root,
       shared: store.value.shared,
@@ -3638,9 +3664,9 @@ export function buildHandoff(
           next: str(lastHandoffRow.next) ?? "",
         }
       : null,
-    recordedNext,
-    otherNexts,
-    otherNextCount: Math.max(0, steps.length - 1),
+    recordedNext: steps[0] ? recordedNextOf(steps[0]) : null,
+    otherNexts: others.slice(0, MAX_OTHER_NEXTS).map(recordedNextOf),
+    otherNextCount: others.length,
     note: options.note?.trim() || null,
     skippedRows: ledger.skipped,
   };
@@ -3650,7 +3676,8 @@ export function buildHandoff(
     value: {
       ...partial,
       nextCommand,
-      next: options.next?.trim() || nextCommand,
+      next: givenNext ?? nextCommand,
+      nextGiven: givenNext !== null,
     },
   };
 }
