@@ -394,19 +394,39 @@ const isBlank = (value: unknown): boolean => {
   );
 };
 
-/** An optional field of the action that counts as left out; `[]` is most lists' own default. */
+/**
+ * An optional field of the action that counts as left out; `[]` is most lists'
+ * own default. An empty scope list is a value, not an omission: left out, it
+ * would mean the whole checkout, so the contract judges it as sent.
+ */
 const isOmitted = (key: string, value: unknown): boolean => {
+  if (key === "paths" || key === "exclusions") return value === null || value === undefined;
   const plain = decoded(value);
   if (key === "candidateId" && plain === null) return false;
-  if (Array.isArray(plain) && !plain.length) return key === "paths";
+  if (Array.isArray(plain) && !plain.length) return false;
   return isBlank(plain);
 };
 
-/** Why `value` cannot be a candidate id, or null. A 64-hex value is left to the contract. */
+const CANDIDATE_FORM = "<64 lowercase hex characters>";
+/**
+ * What a mistyped candidate id should read: itself trimmed and lowercase, or
+ * the form when a character is wrong, missing or extra. Null for text that is
+ * no attempt at one: a git SHA (at most 40 hex) or a label.
+ */
+const candidateFix = (value: unknown): string | null => {
+  if (typeof value !== "string") return null;
+  const text = value.trim().toLowerCase();
+  if (/^[0-9a-f]{64}$/u.test(text)) return text;
+  const oneOff =
+    text.length >= 63 && text.length <= 65 && /^[0-9a-f]*[^0-9a-f]?[0-9a-f]*$/u.test(text);
+  return oneOff || /[0-9a-f]{41}/u.test(text) ? CANDIDATE_FORM : null;
+};
+
+/** Why `value` cannot be a candidate id, or null. A real or mistyped one is left to the contract. */
 const notCandidate = (value: unknown): string | null => {
   if (typeof value !== "string" && typeof value !== "number") return null;
+  if (candidateFix(value)) return null;
   const text = String(value).trim();
-  if (/^[0-9a-f]{64}$/iu.test(text)) return null;
   const what = /^[0-9a-f]{7,40}$/iu.test(text) ? "a git commit" : "not a candidate id";
   return `ignored candidateId ${JSON.stringify(text.slice(0, 64))}: it is ${what}, and only a captured Workit candidate's SHA-256 id can be pinned; name the commit in the text if it matters`;
 };
@@ -753,6 +773,8 @@ function invalidOperation(
   // What was ignored may be the slip itself: a resolve sent as a record.
   const notes = inputNotes(request);
   let misplaced = notes?.misplaced ?? false;
+  /** Example values for the fields refused here that no required field shows. */
+  const corrected: Record<string, unknown> = {};
   const takes = `it takes ${own.accepted.join(", ")}`;
   for (const issue of error.issues) {
     if (issue.code === "unrecognized_keys") {
@@ -770,13 +792,24 @@ function invalidOperation(
       }
       continue;
     }
-    const last = String(issue.path.at(-1) ?? "");
+    // An item of a list is named by its list.
+    const last = String(issue.path.findLast((part) => typeof part === "string") ?? "");
     const name = Object.entries(FLAT_NAME).find(([contract]) => contract === last)?.[1] ?? last;
     const missing = issue.code === "invalid_type" && /received undefined/.test(issue.message);
     // A nested container (binding, intent, ...) is absent because its flat fields are.
     const absent = own.required.filter((key) => !(key in request));
     const needs = missing && issue.path.length === 1 && absent.length ? absent.join(", ") : name;
-    const reason = missing ? `${family} ${action} requires ${needs}` : `${name}: ${issue.message}`;
+    let reason = missing ? `${family} ${action} requires ${needs}` : `${name}: ${issue.message}`;
+    const sent = issue.path.reduce<unknown>(
+      (value, part) => (isObject(value) ? value[String(part)] : undefined),
+      request,
+    );
+    const fix = name === "candidateId" ? candidateFix(sent) : null;
+    if (fix) {
+      reason = `candidateId ${JSON.stringify(String(sent).slice(0, 80))} (${String(sent).length} characters) is not a candidate id, which is exactly 64 lowercase hex characters: copy it whole, or leave candidateId out`;
+      corrected.candidateId = fix;
+    }
+    if (name === "paths" || name === "exclusions") corrected[name] = ["<path>"];
     fields.push({ path: issue.path.join("."), reason });
     sentence.push(reason);
   }
@@ -788,7 +821,7 @@ function invalidOperation(
     );
   // A key of another action: name what the sent action takes, so the retry keeps its action.
   else if (misplaced) sentence.push(`${family} ${action} takes ${own.accepted.join(", ")}`);
-  const example = JSON.stringify(exampleOperation(family, action));
+  const example = JSON.stringify({ ...exampleOperation(family, action), ...corrected });
   return failure("invalid_input", `${[...new Set(sentence)].join("; ")}. Example: ${example}`, {
     fields,
   });

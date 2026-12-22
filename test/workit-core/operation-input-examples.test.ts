@@ -129,6 +129,83 @@ test("Given a 64-hex candidateId, When validated, Then it is kept: only what can
   expect(withInputNotes(parsed.data, success(null, null, "x"))).not.toHaveProperty("notes");
 });
 
+const DIGEST = "0123456789abcdef".repeat(4);
+const CALLS = [
+  ["finding", { action: "record", claim: "c", consequence: "q" }],
+  ["worker", { action: "assign", role: "implementer", objective: "o", stoppingCondition: "s" }],
+] as const;
+
+test("Given a candidateId one character off a real one, When a finding or an assign carries it, Then it is refused with the form it needs, never dropped", () => {
+  for (const [family, call] of CALLS)
+    for (const candidateId of [
+      DIGEST.slice(1),
+      `${DIGEST}0`,
+      `${DIGEST.slice(1)}g`,
+      `${DIGEST.slice(0, 30)}-${DIGEST.slice(31)}`,
+      `sha256:${DIGEST}`,
+    ]) {
+      const parsed = parseAdvertisedOperation(family, { ...call, candidateId }, "opencode");
+      const label = `${family} ${candidateId}`;
+      if (parsed.ok) throw new Error(`${label} was accepted`);
+      expect(parsed.error, label).toContain("exactly 64 lowercase hex characters");
+      expect(parsed.error, label).toContain("leave candidateId out");
+      expect(exampleOf(parsed.error), label).toHaveProperty("candidateId");
+    }
+  const upper = parseAdvertisedOperation(
+    "finding",
+    { ...CALLS[0][1], candidateId: DIGEST.toUpperCase() },
+    "opencode",
+  );
+  if (upper.ok) throw new Error("an uppercase digest was accepted");
+  expect(exampleOf(upper.error)).toMatchObject({ candidateId: DIGEST });
+});
+
+test("Given a git SHA or a label as candidateId, When a finding or an assign carries it, Then it is still ignored with a note", () => {
+  const sha = DIGEST.slice(0, 40);
+  for (const [family, call] of CALLS)
+    for (const candidateId of [
+      sha.slice(0, 7),
+      sha,
+      "e2e-0535e17",
+      `e2e-${sha}`,
+      "the last build",
+    ]) {
+      const parsed = parseAdvertisedOperation(family, { ...call, candidateId }, "opencode");
+      if (!parsed.ok) throw new Error(parsed.error);
+      expect(withInputNotes(parsed.data, success(null, null, "x"))).toMatchObject({
+        notes: [expect.stringContaining(candidateId)],
+      });
+    }
+});
+
+test('Given an empty paths or exclusions list, When a finding or an assign carries it, Then [] and "" stay no path, a blank entry is refused by name, and neither becomes the whole checkout', () => {
+  const scopeOf = (data: unknown) => {
+    const { scope, assignment } = data as { scope?: object; assignment?: { scope: object } };
+    return assignment?.scope ?? scope;
+  };
+  for (const [family, call] of CALLS) {
+    for (const paths of [[], "", "[]"]) {
+      const parsed = parseAdvertisedOperation(family, { ...call, paths }, "opencode");
+      if (!parsed.ok) throw new Error(parsed.error);
+      expect(scopeOf(parsed.data), `${family} ${JSON.stringify(paths)}`).toMatchObject({
+        paths: [],
+      });
+    }
+    for (const field of ["paths", "exclusions"]) {
+      const parsed = parseAdvertisedOperation(family, { ...call, [field]: [""] }, "opencode");
+      if (parsed.ok) throw new Error(`${family} ${field} [""] was accepted`);
+      expect(parsed.error).toContain(`${field}: `);
+      expect(exampleOf(parsed.error)).toMatchObject({ [field]: ["<path>"] });
+    }
+    // Left out, or null, is the default scope, as before.
+    for (const sent of [{}, { paths: null }]) {
+      const parsed = parseAdvertisedOperation(family, { ...call, ...sent }, "opencode");
+      if (!parsed.ok) throw new Error(parsed.error);
+      expect(scopeOf(parsed.data)).toMatchObject({ paths: ["."] });
+    }
+  }
+});
+
 type Schema = {
   properties: Record<string, { type: string; enum?: string[]; items?: { type: string } }>;
   required: string[];

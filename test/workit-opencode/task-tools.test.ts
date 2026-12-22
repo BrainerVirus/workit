@@ -512,6 +512,48 @@ test("Given an assign with a workerId and a git SHA, When replayed, Then the wor
   }
 });
 
+test("Given an assign with an empty paths list, When replayed, Then the worker gets no path, never the whole checkout", async () => {
+  const host = await plugin();
+  try {
+    const assign = {
+      action: "assign",
+      role: "implementer",
+      objective: "build slice-a",
+      stoppingCondition: "report",
+    };
+    for (const paths of [[], ""]) {
+      const assigned = await host.call("workit_worker", { ...assign, paths });
+      expect(assigned.ok, JSON.stringify(assigned)).toBe(true);
+      expect(assigned.data.data.assignment.scope.paths).toEqual([]);
+    }
+    const refused = await host.call("workit_worker", { ...assign, paths: [""] });
+    expect(refused).toMatchObject({ ok: false, code: "invalid_input" });
+  } finally {
+    host.cleanup();
+  }
+});
+
+test("Given a reviewer assign without requirement ids, When the printed example is sent, Then it assigns with the same paths, not the whole checkout", async () => {
+  const host = await plugin();
+  try {
+    await host.call("workit_policy", { action: "assess", riskTier: "high", behaviorChange: true });
+    const refused = await host.call("workit_worker", {
+      action: "assign",
+      role: "reviewer",
+      objective: "review slice-a",
+      stoppingCondition: "report",
+      paths: ["src"],
+    });
+    expect(refused.ok).toBe(false);
+    const example = JSON.parse(/Example: (\{.*\})$/.exec(refused.error)![1]);
+    const assigned = await host.call("workit_worker", example);
+    expect(assigned.ok, JSON.stringify(assigned)).toBe(true);
+    expect(assigned.data.data.assignment.scope.paths).toEqual(["src"]);
+  } finally {
+    host.cleanup();
+  }
+});
+
 test("Given a worker report citing evidence its task does not hold, When refused, Then the example is the report without it, and that report succeeds", () => {
   const root = mkdtempSync(join(tmpdir(), "workit-opencode-report-"));
   try {

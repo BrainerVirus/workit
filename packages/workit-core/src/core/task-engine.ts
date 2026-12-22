@@ -1957,7 +1957,13 @@ export class WorkitCore {
               action: "assign",
               role: "reviewer",
               objective: "<objective as sent>",
+              // Left out, the scope would be the whole checkout.
+              paths: input.assignment.scope.paths,
+              exclusions: input.assignment.scope.exclusions,
               stoppingCondition: "<stoppingCondition as sent>",
+              ...(input.assignment.candidateId
+                ? { candidateId: input.assignment.candidateId }
+                : {}),
               requirementIds: reviewRequirements.map((requirement) => requirement.id),
             },
           )}`,
