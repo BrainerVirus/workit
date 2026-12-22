@@ -6,6 +6,15 @@
 // one whose objective or scope paths the prompt carries, else the one its role
 // picks. A launch that fits several assignments equally is refused before
 // anything is recorded, naming each worker's exact `WORKER: <id>` line.
+// A launch that names a Workit worktree (its `WORKTREE:` line, or a planned
+// slice) has a target: only an assignment that is evidently for it binds, and
+// with none the lifecycle assigns the worker itself (#1222).
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import path from "node:path";
+import { parseWorktreeLine } from "@workit-dev/core/src/core/worker-binding";
+import { listFanouts, type Slice } from "@workit-dev/core/src/fanout";
+import { gitCommonDir } from "@workit-dev/core/src/git/rev";
+import { FANOUT_TOKEN_FILE } from "@workit-dev/core/src/hooks/worktree-confine";
 import { roleForAgentType } from "@workit-dev/core/src/core/role-models";
 import type { TaskRecord } from "@workit-dev/core/src/core";
 
@@ -83,6 +92,122 @@ const strength = (text: string, entry: Worker): number => {
   if (goal.length >= MIN_OBJECTIVE && text.includes(goal)) score += 1;
   if (paths.length > 0 && paths.every((item) => mentions(text, item.toLowerCase()))) score += 1;
   return score;
+};
+
+/** The worktree a launch works in, and the planned slice that owns it, if any. */
+export type LaunchTarget = { worktree: string; slice: Slice | null };
+
+const realPath = (value: string): string => {
+  try {
+    return realpathSync.native(value);
+  } catch {
+    return path.resolve(value);
+  }
+};
+
+/**
+ * `named` as a real path when `workit fanout worktree create` made it for
+ * `root`'s repository (its git admin dir holds the fanout token), else null.
+ */
+const workitWorktree = (root: string, named: string): string | null => {
+  try {
+    if (!path.isAbsolute(named)) return null;
+    const real = realpathSync.native(named);
+    const admin = /^gitdir:\s*(.+?)\s*$/mu.exec(readFileSync(path.join(real, ".git"), "utf8"))?.[1];
+    if (!admin || !existsSync(path.resolve(real, admin, FANOUT_TOKEN_FILE))) return null;
+    const [own, other] = [gitCommonDir(root), gitCommonDir(real)];
+    return own !== null && other !== null && realPath(own) === realPath(other) ? real : null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * What a launch prompt works on: the Workit worktree its `WORKTREE:` line
+ * names, else the made worktree of the one planned slice it names (`WORKER:`,
+ * `fanout brief <slice> --name <plan>`, or `binding`, a BINDING: line's name).
+ * `create` is the command that makes a planned slice's missing worktree.
+ */
+export const launchTarget = (
+  root: string,
+  input: unknown,
+  binding: string | null = null,
+): { target: LaunchTarget | null; create: string | null } => {
+  const none = { target: null, create: null };
+  const { prompt } = launchText(input);
+  if (typeof prompt !== "string") return none;
+  const line = parseWorktreeLine(prompt);
+  const names = [...sliceNames(prompt), ...(binding === null ? [] : [binding])];
+  if (line === null && names.length === 0) return none;
+  const worktree = line === null ? null : workitWorktree(root, line);
+  const listed = listFanouts(root);
+  const plan = /\bfanout brief[^\n`]*?--name[ \t]+['"]?([\w.@%+=:,/-]+)/u.exec(prompt)?.[1];
+  const planned = (listed.ok ? listed.data : []).flatMap((entry) =>
+    entry.slices.map((slice) => ({ plan: entry.name, slice })),
+  );
+  if (worktree !== null) {
+    const owners = planned.filter(({ slice }) => realPath(slice.worktree) === worktree);
+    const owner = owners.find((entry) => entry.plan === plan) ?? owners[0];
+    return { target: { worktree, slice: owner?.slice ?? null }, create: null };
+  }
+  const hits = planned.filter(
+    (entry) => names.includes(entry.slice.id) && (plan === undefined || entry.plan === plan),
+  );
+  if (hits.length !== 1) return none;
+  const { slice, plan: name } = hits[0];
+  // A line naming some other directory is not the slice's worktree.
+  if (line !== null && realPath(line) !== realPath(slice.worktree)) return none;
+  const made = workitWorktree(root, slice.worktree);
+  return made === null
+    ? { target: null, create: `workit fanout worktree create ${slice.id} --name ${name}` }
+    : { target: { worktree: made, slice }, create: null };
+};
+
+/** The worktree a worker's assignment records, or null. */
+export const worktreeOf = (entry: Worker): string | null =>
+  parseWorktreeLine(entry.data.assignment.scope.description);
+
+const targetNames = ({ worktree, slice }: LaunchTarget): string[] => [
+  ...(slice ? [slice.id] : []),
+  path.basename(worktree),
+];
+
+/** The prompt's `WORKER:` name when it names neither the target's slice nor one of `workers`. */
+export const unknownWorker = (
+  input: unknown,
+  target: LaunchTarget,
+  workers: string[],
+): string | null => {
+  const name = /^[ \t]*WORKER:[ \t]*(\S+)/mu.exec(launchText(input).text)?.[1];
+  if (!name || workers.includes(name)) return null;
+  return targetNames(target).includes(name.replace(/\+try\d+$/u, "")) ? null : name;
+};
+
+/**
+ * The assignments that are evidently for a launch on `target`: named by id,
+ * else of the launch's role, recorded on no other worktree, and recorded on
+ * this one, naming its slice, or carried by the prompt or its description.
+ */
+export const forTarget = (
+  input: unknown,
+  target: LaunchTarget,
+  role: string,
+  items: LaunchCandidate[],
+): LaunchCandidate[] => {
+  const { text: raw } = launchText(input);
+  const text = normalize(raw);
+  const first = normalize(raw.split("\n")[0] ?? "");
+  return items.filter(({ entry }) => {
+    if (raw.includes(entry.id)) return true;
+    if (entry.data.assignment.role !== role) return false;
+    const recorded = worktreeOf(entry);
+    if (recorded !== null) return recorded === target.worktree;
+    return (
+      targetNames(target).some((name) => namesSlice(entry, name)) ||
+      strength(text, entry) > 0 ||
+      normalize(entry.data.assignment.objective) === first
+    );
+  });
 };
 
 const signature = (entry: Worker): string => {

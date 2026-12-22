@@ -36,4 +36,4 @@ export const childTaskMissing = (store: TaskStore, input: unknown): boolean => {
 };
 
 export const childDenial = (identity: string): string =>
-  `OpenCode child session has no validated Workit worker: as ${identity} it may only inspect the task summary (workit_task action "inspect") or record evidence or findings (workit_evidence/workit_finding action "record") on an existing task; to report a verdict too, the lead launches it as a workit-verifier or workit-reviewer subagent; for anything else the lead assigns it a worker with workit_worker and launches it with the brief \`workit fanout brief\` renders`;
+  `OpenCode child session has no validated Workit worker: as ${identity} it may only inspect the task summary (workit_task action "inspect") or record evidence or findings (workit_evidence/workit_finding action "record") on an existing task; to report a verdict too, the lead launches it as a workit-verifier, workit-reviewer or workit-decider subagent; for anything else the lead launches a workit-implementer with the prompt \`workit fanout worktree create <slice>\` prints, which assigns it a worker`;

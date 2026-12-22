@@ -27,3 +27,22 @@ export function decodeBinding(payload: string): WorkerBinding | null {
 
 export const bindingLine = (binding: WorkerBinding): string =>
   `${BINDING_PREFIX}${encodeBinding(binding)}`;
+
+const WORKTREE_LINE = /^[ \t]*WORKTREE:[ \t]*(\S.*?)[ \t]*$/gmu;
+
+/** The line a worker's assignment keeps in its scope description: the one worktree it works in. */
+export const worktreeLine = (worktree: string): string => `WORKTREE: ${worktree}`;
+
+/**
+ * The path of a text's `WORKTREE:` line (a spawn prompt, a brief with its
+ * `(made by …)` note, or a stored scope description); null when it has none,
+ * or two that differ.
+ */
+export function parseWorktreeLine(text: string): string | null {
+  const paths = new Set(
+    [...text.matchAll(WORKTREE_LINE)].map((match) =>
+      match[1].replace(/[ \t]+\((?:made by|not made yet).*$/u, "").replace(/^`(.*)`$/u, "$1"),
+    ),
+  );
+  return paths.size === 1 ? [...paths][0] : null;
+}
