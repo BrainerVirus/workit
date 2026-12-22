@@ -1287,6 +1287,15 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     return { taskId: made.task.id, workerId: made.entry.id, report: null };
   };
 
+  /** The refusal of an implementer launch on a worktree a live worker holds, or null. */
+  const heldTarget = (coordinator: string, input: unknown): string | null => {
+    if (judgeAgentOf(input) !== null || launchAssignment(input).role !== "implementer") return null;
+    const worktree = launchTarget(root, input).target?.worktree;
+    const listed = new TaskStore(root).listTasks();
+    const holder = worktree && listed.ok ? holderOf(listed.data, worktree) : null;
+    return worktree && holder ? heldWorktree(coordinator, worktree, holder) : null;
+  };
+
   const vetoLaunch = async (event: V2ToolEvent): Promise<void> => {
     const coordinator = event.sessionID;
     const continuation = record(event.input).sessionID;
@@ -1322,10 +1331,12 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
       return;
     }
     // Native subagent use outside Workit stays unmanaged: no slot, no veto,
-    // only the direct-child lineage rule.
+    // only the direct-child lineage rule and the worktrees live workers hold.
     if (!ownsActiveTask(coordinator)) {
       const lead = await trustedLead(coordinator);
       if (!lead) throw new LaunchRefused(lineageDenial(await readSession(coordinator), root));
+      const held = heldTarget(coordinator, event.input);
+      if (held !== null) throw new LaunchRefused(held);
       return;
     }
     await reconcilePending(coordinator);

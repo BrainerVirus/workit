@@ -551,3 +551,18 @@ test("Given a worktree a live worker holds, When a second launch or continuation
   expect((await value.host.call("workit_worker", JSON.parse(printed), LEAD)).ok).toBe(true);
   expect(await value.host.launch("call_6", back)).toBeNull();
 });
+
+test("Given a worktree one lead's worker holds, When a lead with no task of its own launches on it, Then it is refused without a call that continues the other's child", async () => {
+  const value = await fixture();
+  const { prompt } = await value.create("hotfix", "--branch", "fix/hotfix");
+  await value.host.run("call_1", implementer("Hotfix", prompt), "ses_one");
+  value.sessions.ses_other = {};
+  const refused = await value.host.launch("call_2", implementer("Mine", prompt), "ses_other");
+  expect(refused).toContain(`is held by worker ${value.by("ses_one")!.id}`);
+  expect(refused).toContain("belongs to another lead");
+  expect(refused).not.toContain('"sessionID"');
+  const free = await value.create("other", "--branch", "fix/other");
+  expect(
+    await value.host.launch("call_3", implementer("Mine", free.prompt), "ses_other"),
+  ).toBeNull();
+});
