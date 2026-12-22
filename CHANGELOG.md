@@ -14,11 +14,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-- `workit git merge [<base>]` brings the freshly fetched base into a PR branch through the repository's hooks when a rebase is unwanted or conflicts: a conflict stops with the merge in progress and lists the paths, `--continue` commits the resolution (linted message, session trailer) and `--abort` restores the branch; the next push needs no force. In a Workit workspace the shell hook now refuses raw `git commit|merge|push|cherry-pick|revert|am` that skip the hooks (`-c core.hooksPath=…` however spelled, `--no-verify`, `-n` on commit), naming the workit verb to use (#1200).
-- `workit release retag <tag> <sha>|--head` moves a published release tag that went out on the wrong commit to a commit on its release branch, only after you type the tag at your own terminal (an agent's shell gets the exact command to ask you to run). The local and remote tag move, leased and verified; the GitHub release is re-pointed (GitLab's API cannot, and it says so); a `release.retagged` ledger row records the old and new commit. It refuses alias tags, unpublished tags and commits off the release branch (#1197).
-
 ### Fixed
 
 - Claude Code: a finished verifier or reviewer no longer counts as running, so the session is held again for a missing verdict; the hook launcher clears it at `SubagentStop` without loading the runtime
@@ -36,6 +31,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - OpenCode subagent launches bind the worker a pasted `workit fanout brief` names through its `BINDING:` line, so briefs launched in parallel each bind their own worker instead of being refused as ambiguous; a brief from another repository or task, or naming no assigned worker, is refused with the call that fixes it. A `BINDING:` line wins over a conflicting `WORKER:` line, and a brief whose worker another call is still launching is refused with the wait-or-cancel call. Every started worker, whether a `BINDING:` or a `WORKER:` line bound it, keeps a binding on its record, so its Workit tools keep working after a plugin restart and its `workit_worker` `report` may leave out its worker id; a `workit-verifier` or `workit-reviewer` launched without an assignment can report its verdict on the lead's task. `WORKER:` lines still bind (#1205).
 - Commands nested more than four scripts deep are denied by every shell guard (the worktree and scratch confinement, the write, ledger and registry guards, the hook-entry, identity and asked-verb readers), not only by the raw-git reader: each one stops at the same four-level cap and treats what lies past it as unanalyzable instead of skipping it. A command run through more than four wrapper hops (`xargs`, `find -exec`, `workit check --`) is denied the same way. Four levels are judged as before, except that the write guards count a wrapper (`timeout`, `env`, `nice`) as one more level.
 - Past a hook's hard limit (Claude Code 12 s, Codex and Cursor 45 s), a tool call where the hook is the only gate is now denied unjudged instead of passing: a raw `gh pr merge`, `glab mr merge` or `git push`, a `gh api`/`glab api` write, a `ytrack` call, a write naming a Workit registry, and a confined subagent's write. The reason says to retry once and, if it repeats, run the workit verb (`workit pr merge`, never in the class). Every other call still passes unjudged. The Claude Code launcher answers this before loading the runtime. `workit doctor` (`hook_deadline`) names "N denied unjudged, M skipped".
+
+### Added
+
+- `workit git merge [<base>]` brings the freshly fetched base into a PR branch through the repository's hooks when a rebase is unwanted or conflicts: a conflict stops with the merge in progress and lists the paths, `--continue` commits the resolution (linted message, session trailer) and `--abort` restores the branch; the next push needs no force. In a Workit workspace the shell hook now refuses raw `git commit|merge|push|cherry-pick|revert|am` that skip the hooks (`-c core.hooksPath=…` however spelled, `--no-verify`, `-n` on commit), naming the workit verb to use (#1200).
+- `workit release retag <tag> <sha>|--head` moves a published release tag that went out on the wrong commit to a commit on its release branch, only after you type the tag at your own terminal (an agent's shell gets the exact command to ask you to run). The local and remote tag move, leased and verified; the GitHub release is re-pointed (GitLab's API cannot, and it says so); a `release.retagged` ledger row records the old and new commit. It refuses alias tags, unpublished tags and commits off the release branch (#1197).
 
 ## [3.0.0] - 2026-12-11
 

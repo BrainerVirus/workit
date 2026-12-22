@@ -5,6 +5,7 @@ import { Database } from "bun:sqlite";
 import { createHmac } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import fs, {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -17,17 +18,11 @@ import os from "node:os";
 import path from "node:path";
 import { runCheckCommand } from "@/packages/workit-core/src/checks";
 import {
-  claudeCodeAdapter,
-  codexAdapter,
-  dispatchHook,
-} from "@/packages/workit-core/src/hooks/index";
-import {
   DENY_HOSTS,
   DENY_SPOOL_FILE,
   denyRuleId,
   spoolDenial,
 } from "@/packages/workit-core/src/hooks/deny-spool";
-import type { HostAdapter } from "@/packages/workit-core/src/hooks/protocol";
 import {
   CODE_IDS,
   REASON_IDS,
@@ -207,11 +202,10 @@ test("Given another connection holds workit.db's write lock, When a run is recor
   expect(read(state, "SELECT count(*) AS n FROM runs")).toEqual([{ n: 1 }]);
 });
 
-// Each adapter's PreToolUse-style payload for `command`.
-const PAYLOADS: [string, HostAdapter, (cwd: string, command: string) => unknown][] = [
+// Each host's PreToolUse payload for `command`.
+const PAYLOADS: [string, (cwd: string, command: string) => unknown][] = [
   [
     "claude_code",
-    claudeCodeAdapter,
     (cwd, command) => ({
       hook_event_name: "PreToolUse",
       session_id: "session-1",
@@ -225,7 +219,6 @@ const PAYLOADS: [string, HostAdapter, (cwd: string, command: string) => unknown]
   ],
   [
     "codex_cli",
-    codexAdapter,
     (cwd, command) => ({
       session_id: "session-1",
       cwd,
@@ -243,21 +236,66 @@ const PAYLOADS: [string, HostAdapter, (cwd: string, command: string) => unknown]
 
 const DENIED = "cd /tmp && workit pr status || git push";
 
-test.each(PAYLOADS)(
-  "Given a hook deny on the %s adapter, When dispatchHook renders it, Then one numeric spool line is appended; an allow appends nothing",
-  (host, adapter, payload) => {
+const REPO = path.resolve(import.meta.dir, "../../..");
+const CLAUDE = path.join(REPO, "packages/workit-claude-code");
+const CODEX = path.join(REPO, "packages/workit-codex");
+/** The host package built into a temp dir, laid out as its hooks.json runs it. */
+const installed = (source: string, parts: string[]): string => {
+  const dir = tempDir("wk-events-installed-");
+  for (const part of ["package.json", ...parts])
+    cpSync(path.join(source, part), path.join(dir, part), { recursive: true });
+  const built = spawnSync(process.execPath, [path.join(source, "scripts/build.ts"), dir], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 60_000,
+  });
+  expect(built.status, built.stderr).toBe(0);
+  return dir;
+};
+/** What each host runs: from this checkout (a local pin) and from an installed package. */
+const HOST_ENTRIES: Record<string, Record<"source" | "installed", () => string[]>> = {
+  claude_code: {
+    source: () => ["node", path.join(CLAUDE, "bin/workit-hook.mjs")],
+    installed: () => ["node", path.join(installed(CLAUDE, ["bin"]), "bin/workit-hook.mjs")],
+  },
+  codex_cli: {
+    source: () => [process.execPath, path.join(CODEX, "hooks/launcher.ts")],
+    installed: () => ["node", path.join(installed(CODEX, []), "dist/workit-hook.js")],
+  },
+};
+const spoolLines = (state: string): string[] => {
+  const spool = path.join(state, DENY_SPOOL_FILE);
+  return existsSync(spool) ? readFileSync(spool, "utf8").split("\n").filter(Boolean) : [];
+};
+
+test.each(
+  PAYLOADS.flatMap(([host, payload]) =>
+    (["source", "installed"] as const).map((layout) => [host, layout, payload] as const),
+  ),
+)(
+  "Given the real %s hook entry (%s), When the host pipes it a payload it denies, Then one numeric spool line is appended; an allow appends nothing",
+  (host, layout, payload) => {
     const state = tempDir("wk-events-spool-");
     const cwd = tempDir("wk-events-spool-cwd-");
-    const env = { ...process.env, WORKIT_STATE_DIR: state };
-    const spool = path.join(state, DENY_SPOOL_FILE);
+    const [bin, ...args] = HOST_ENTRIES[host][layout]();
+    const hook = (command: string): string => {
+      const run = spawnSync(bin, args, {
+        cwd,
+        env: { ...process.env, WORKIT_STATE_DIR: state },
+        input: JSON.stringify(payload(cwd, command)),
+        encoding: "utf8",
+        timeout: 20_000,
+      });
+      expect(run.status, run.stderr).toBe(0);
+      return run.stdout;
+    };
 
-    dispatchHook(adapter, payload(cwd, "ls"), env);
-    expect(existsSync(spool)).toBe(false);
+    hook("git status");
+    expect(spoolLines(state)).toEqual([]);
 
     const before = Date.now();
-    const denied = dispatchHook(adapter, payload(cwd, DENIED), env);
-    expect(JSON.stringify(denied.json)).toContain("Run one workit verb per call");
-    const lines = readFileSync(spool, "utf8").split("\n").filter(Boolean);
+    expect(hook(DENIED)).toContain("Run one workit verb per call");
+    const lines = spoolLines(state);
     expect(lines).toHaveLength(1);
     const [at, hostId, rule] = lines[0].split(" ").map(Number);
     expect(at).toBeGreaterThanOrEqual(before);
@@ -267,6 +305,33 @@ test.each(PAYLOADS)(
     expect(lines[0]).toMatch(/^\d+ \d+ \d+$/u);
   },
 );
+
+test("Given a script that imports dispatchHook and feeds it payloads each host would deny, When it runs, Then it gets the denials and the state dir holds no spool line and no hook-run stamp", () => {
+  const state = tempDir("wk-events-probe-state-");
+  const cwd = tempDir("wk-events-probe-");
+  const script = path.join(cwd, "probe.ts");
+  const hooks = path.join(REPO, "packages/workit-core/src/hooks/index.ts");
+  writeFileSync(
+    script,
+    `import { claudeCodeAdapter, codexAdapter, dispatchHook } from ${JSON.stringify(hooks)};
+const [claude, codex] = ${JSON.stringify(PAYLOADS.map(([, payload]) => payload(cwd, DENIED)))};
+for (const env of [{}, process.env])
+  for (const out of [dispatchHook(claudeCodeAdapter, claude, env), dispatchHook(codexAdapter, codex, env)])
+    console.log(JSON.stringify(out.json));
+`,
+  );
+  const run = spawnSync(process.execPath, [script], {
+    cwd,
+    env: { ...process.env, WORKIT_STATE_DIR: state },
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 20_000,
+  });
+  expect(run.status, run.stderr).toBe(0);
+  expect(run.stdout.match(/Run one workit verb per call/gu)).toHaveLength(4);
+  expect(spoolLines(state)).toEqual([]);
+  expect(existsSync(path.join(state, "hook-runs"))).toBe(false);
+});
 
 test("Given spooled hook denials, When the next run is recorded, Then they move into workit.db and the spool is gone; a failed write leaves them for the run after", () => {
   const state = tempDir("wk-events-drain-");

@@ -11,7 +11,11 @@ two sources and writes neither host stores nor ledgers:
   `workit sessions list` does. A session belongs to the window when its
   `updated_ms` does.
 - The Workit ledger of each git clone the window's sessions ran in:
-  `<git common dir>/workit/ledger/ledger.jsonl`.
+  `<git common dir>/workit/ledger/ledger.jsonl`, and, for merged PRs only, of
+  the [repos beside those clones](#sibling-repos).
+
+A session OpenCode runs on the Claude Code harness counts once, under OpenCode:
+the transcript copy is [not indexed](index-db.md#readers).
 
 ## `workit stats [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--json]`
 
@@ -30,7 +34,7 @@ Every metric carries its n, so a reader sees the denominator:
 | `handoffs` | `total` = sum of `handoffs` over Claude Code lead sessions (`is_subagent = 0`) in the window; `n` = those sessions; `perWeek` = total / (days / 7). OpenCode and Codex keep no hand-off counter (`limit`: `claude-code only`). The counter is the direction review's loose pattern, one hit per matching text block: 198 on 2026-10-28..2026-12-07, where the review's strict pattern found 98. It stays loose so one instrument measures before and after. |
 | `hookDenials.lead`, `.subagent` | Over sessions with a non-null `hook_denials` (Claude Code): `denials`, `toolCalls`, `per1k` = denials × 1000 / tool calls, `n`. |
 | `refusalRate` | Per model, over sessions with Workit calls: `refusals`, `workitCalls`, `rate` = refusals / Workit calls, `n`. The three models with the most Workit calls. |
-| `tokens` | Over sessions whose cwd resolves to a clone with a ledger: `weightedPerPr` and `rawPerPr` = tokens / `prs`, where `prs` = distinct PR numbers of `pr.merged` rows in the window across those ledgers. `costMicroPerPr` = summed `cost_micro` / prs, over the `costSessions` that have one (OpenCode; no price table). `coverage`: repos with and without a ledger, sessions counted and left out (no clone or no ledger). `repos`: the three with the most weighted tokens, with their own per-PR figure. `byModel`: weighted tokens per model over every session in the window (ledger or not), most first, the three largest named and the rest as `(other)`, with `share` of their sum; `subagentShare` = subagent sessions' share of it (0 when no tokens). |
+| `tokens` | Over sessions whose cwd resolves to a clone with a ledger: `weightedPerPr` and `rawPerPr` = tokens / `prs`, where `prs` = distinct merged PRs (`pr.merged` rows in the window, one per PR number in a ledger and one per merge commit across ledgers) of those ledgers and of the [sibling repos](#sibling-repos), whose part is `siblingPrs`. `costMicroPerPr` = summed `cost_micro` / prs, over the `costSessions` that have one (OpenCode; no price table). `coverage`: repos with and without a ledger, sessions counted and left out (no clone or no ledger). `repos`: the three with the most weighted tokens, with their own per-PR figure. `byModel`: weighted tokens per model over every session in the window (ledger or not), most first, the three largest named and the rest as `(other)`, with `share` of their sum; `subagentShare` = subagent sessions' share of it (0 when no tokens). |
 | `checks` | `p50Ms`, `p95Ms` (nearest rank) of `durationMs` of ledger `check` rows in the window, from the same ledgers; `n`. `byName`: `runs` and `hours` per check name, most hours first, the three largest named and the rest as `(other)` (a run without a name is `(ad hoc)`); `hours` = the sum of those rounded entries. `repeatGreenShare` = the hours of runs whose `tree` and `argv` already had a passing run earlier in the same ledger and window, pass or fail, over all check hours (rows without a `tree` never repeat). With no check rows: 0, `[]`, 0. |
 | `sessions` | Lead and subagent sessions in the window, every host. |
 | `elapsedMs` | Run time, sync included. |
@@ -51,7 +55,9 @@ p95 of check duration, CPU ms and max RSS. workit.db starts empty when this
 version is installed, so `since` names its first recorded run: a window
 before it reads 0 runs, not a zero rate. Transcript-derived numbers above and
 these do not mix: the same window measured two ways, the second exact from
-the step-0 release on. `null` means workit.db could not be opened.
+the step-0 release on. A hook denial counts only when a host ran the hook:
+a script that calls `dispatchHook` itself records none. `null` means workit.db
+could not be opened.
 
 ## Resolving a cwd
 
@@ -63,6 +69,15 @@ Results are cached per cwd and per common dir for the run; the repo's name is
 its work tree's parent and folder (`timezone/mfe`), since folder names alone repeat.
 A subagent whose cwd resolves to no clone (its worktree was removed) takes its
 lead's clone when the lead's cwd resolves; a lead never borrows.
+
+## Sibling repos
+
+A session often merges a PR in another repo of its workspace (an e2e suite, a
+CI template) without running there. For each clone with a ledger that a session
+ran in, the checkouts in the same parent folder (the first 200 folders) that
+have a ledger give their `pr.merged` rows too. Their `check` rows are not read,
+and they do not count in `coverage` or `repos`, so the PRs of `repos` can add up
+to less than `prs`.
 
 ## Reading a ledger
 
@@ -76,6 +91,8 @@ unreadable ledger reads as empty.
   worktree outside the clone), and its subagents, have no clone: their tokens are left out, while the
   clones' merged PRs still count once any session ran in them. The aggregate
   then reads low; the per-repo lines show where.
+- A repo elsewhere in the workspace (not beside a clone a session ran in) is
+  not looked for: its merged PRs are missing until a session runs in it.
 - A repo whose PRs merge outside `workit pr merge` has sessions but 0 PRs: its
   tokens raise the aggregate, and its own line shows no per-PR figure.
 

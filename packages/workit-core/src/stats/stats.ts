@@ -1,9 +1,9 @@
 // `workit stats` (#1047 step 0, docs/specs/stats.md): the baseline metrics of
 // one window, from index.db sessions (updated in the window) and the Workit
-// ledgers of the clones those sessions ran in. Each metric carries its n, so a
+// ledgers of the clones those sessions ran in and of the repos beside them. Each metric carries its n, so a
 // reader sees the denominator. Numbers only; no price table.
 import type { SessionSummary } from "../store/index-db/sync";
-import { cloneResolver, scanLedger, type CheckRun, type Clone } from "./ledgers";
+import { cloneResolver, scanLedger, siblingClones, type CheckRun, type Clone } from "./ledgers";
 
 /** [sinceMs, untilMs) in epoch ms. */
 export type StatsWindow = { sinceMs: number; untilMs: number };
@@ -164,6 +164,8 @@ type RepoTotals = { repo: string; sessions: number; weighted: number; raw: numbe
  * Tokens and cost per merged PR over the sessions whose clone has a ledger,
  * and check durations from those ledgers. A subagent whose cwd is in no clone
  * (a worktree removed since) takes its lead's clone; `leadCwd` names the lead's cwd.
+ * PRs merged in a repo beside those clones count too: a session merges there
+ * without running there.
  */
 const perMergedPr = (
   sessions: readonly SessionSummary[],
@@ -202,19 +204,34 @@ const perMergedPr = (
   }
   const runs: CheckRun[] = [];
   let repeatMs = 0;
+  // Two clones of one repo may both record a merge: its commit counts once.
+  const mergeShas = new Set<string>();
+  const newMerges = (merged: ReadonlyMap<string, string | null>): number => {
+    let added = 0;
+    for (const sha of merged.values()) {
+      if (sha !== null && mergeShas.has(sha)) continue;
+      if (sha !== null) mergeShas.add(sha);
+      added += 1;
+    }
+    return added;
+  };
   for (const [clone, totals] of repos) {
     const found = scanLedger(clone.ledger ?? "", window.sinceMs, window.untilMs);
-    totals.prs = found.merged.size;
+    totals.prs = newMerges(found.merged);
     repeatMs += repeatedMs(found.checks);
     runs.push(...found.checks);
   }
+  let siblingPrs = 0;
+  for (const clone of siblingClones(repos.keys(), resolve))
+    siblingPrs += newMerges(scanLedger(clone.ledger ?? "", window.sinceMs, window.untilMs).merged);
   const all = [...repos.values()];
-  const prs = all.reduce((total, repo) => total + repo.prs, 0);
+  const prs = all.reduce((total, repo) => total + repo.prs, siblingPrs);
   const sum = (key: "weighted" | "raw") => all.reduce((total, repo) => total + repo[key], 0);
   const sorted = runs.map((run) => run.ms).toSorted((a, b) => a - b);
   return {
     tokens: {
       prs,
+      siblingPrs,
       weightedPerPr: ratio(sum("weighted"), prs, 1, 0),
       rawPerPr: ratio(sum("raw"), prs, 1, 0),
       costMicroPerPr: costSessions ? ratio(costMicro, prs, 1, 0) : null,
