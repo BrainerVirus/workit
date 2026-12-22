@@ -38,7 +38,7 @@ afterEach(() => {
 });
 
 const LEAD = "ses_lead";
-type Session = { parentID?: string; outcome?: string };
+type Session = { parentID?: string; outcome?: string; agent?: string };
 type Input = Record<string, unknown>;
 
 const git = (cwd: string, ...args: string[]): string => {
@@ -138,6 +138,8 @@ const plugin = async (root: string, sessions: Record<string, Session>) => {
   /** The call's result as OpenCode 2 gives it: the child works in the background. */
   const started = async (id: string, input: Input, child: string) => {
     sessions[child] ??= { parentID: LEAD };
+    // The host keeps the agent a session was launched as.
+    if (typeof input.agent === "string") sessions[child].agent ??= input.agent;
     await hooks.get("execute.after")!({
       tool: "subagent",
       sessionID: LEAD,
@@ -515,15 +517,17 @@ test("Given a finished implementer of one lead, When another lead continues it, 
   expect(value.by("ses_fix")?.data.state).toBe("stopped");
 });
 
-test("Given an implementer launched before the branch had a task, When the lead continues it, Then it is assigned on its worktree; after a restart its agent is unknown, so it is refused with a new launch", async () => {
+test("Given an implementer launched before the branch had a task, When the lead continues it, Then it is assigned on its worktree, also after a restart; one whose agent the host does not say is refused with a new launch", async () => {
   const value = await fixture({ task: false });
   const made = {
     a: await value.create("early-a", "--branch", "fix/early-a"),
     b: await value.create("early-b", "--branch", "fix/early-b"),
+    c: await value.create("early-c", "--branch", "fix/early-c"),
   };
   await value.host.run("call_a", implementer("Early a", made.a.prompt), "ses_a");
   await value.host.run("call_b", implementer("Early b", made.b.prompt), "ses_b");
-  for (const child of ["ses_a", "ses_b"]) await value.host.ended(child);
+  await value.host.run("call_c", implementer("Early c", made.c.prompt), "ses_c");
+  for (const child of ["ses_a", "ses_b", "ses_c"]) await value.host.ended(child);
   value.startTask();
   const more = (child: string, prompt: string) => ({
     ...implementer("Fix round", prompt),
@@ -537,12 +541,16 @@ test("Given an implementer launched before the branch had a task, When the lead 
   });
   const restarted = await value.restart();
   const line = `WORKTREE: ${made.b.worktree}`;
+  delete value.sessions.ses_b.agent;
   const refused = await restarted.launch("call_b2", more("ses_b", `${line}\nFix one case.`));
   expect(refused).toContain("delegation_lineage_denied");
   expect(refused).toContain("launch a new workit-implementer subagent without a sessionID");
   expect(value.workers()).toHaveLength(1);
   await restarted.run("call_b3", implementer("Fix round", `${line}\nFix one case.`), "ses_b2");
   expect(value.by("ses_b2")?.data.state).toBe("running");
+  const known = more("ses_c", `WORKTREE: ${made.c.worktree}\nFix one case.`);
+  await restarted.run("call_c2", known, "ses_c");
+  expect(value.by("ses_c")?.data.state).toBe("running");
 });
 
 test("Given a worktree a live worker holds, When a second launch or continuation names it, Then it is refused with the calls that go on; once that worker ends it passes", async () => {
