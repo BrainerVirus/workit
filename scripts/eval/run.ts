@@ -90,6 +90,7 @@ import {
   type Scrub,
 } from "./privacy";
 import { makeWorld, promptFor, sweepWorlds, type World } from "./scaffold";
+import { removeWorld } from "./world-procs";
 import {
   accountHome,
   acquire,
@@ -889,7 +890,7 @@ const runOpencode = async (unfilled: EvalCase, opts: Options): Promise<Attempt> 
       // What the host wrote into its world's login never reaches the real home.
       noteCredentials(opts, world.home);
       opts.carried.push(...carryBack(world.home, opts.host, opts.realHome));
-      rmSync(world.dir, { recursive: true, force: true });
+      await removeWorld(world.dir);
     }
     if (last.limit === null || opts.stop) return last;
     opts.limits.push({ provider: provider.name, error: last.limit });
@@ -916,7 +917,7 @@ const runClaude = async (unfilled: EvalCase, opts: Options): Promise<Attempt> =>
     // A token the host rotated by rename sits in the world until it is carried back.
     noteCredentials(opts, world.home);
     opts.carried.push(...carryBack(world.home, opts.host, opts.realHome));
-    rmSync(world.dir, { recursive: true, force: true });
+    await removeWorld(world.dir);
   }
 };
 
@@ -1481,7 +1482,7 @@ const holdTripwire = async (
   }
   try {
     // A dead runner's worlds (its login copies included) go first.
-    const swept = sweepWorlds();
+    const swept = await sweepWorlds();
     for (const dir of swept.removed) print(`tripwire: removed a dead bench run's world ${dir}`);
     for (const why of swept.failed)
       print(`tripwire: could not remove a dead bench run's world: ${why}`);

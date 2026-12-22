@@ -7,7 +7,6 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
-  rmSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
@@ -15,6 +14,7 @@ import path from "node:path";
 import { EVAL_WORLD_MARKER } from "../../packages/workit-core/src/core/eval-world";
 import type { EvalCase } from "./cases";
 import { identityAlive, runnerIdentity } from "./tripwire";
+import { removeWorld } from "./world-procs";
 
 /** The marker a world carries: the identity of the runner that made it. */
 const RUNNER_MARKER = ".runner";
@@ -23,15 +23,15 @@ const WORLD_MAX_AGE_MS = 24 * 3600 * 1000;
 /**
  * Remove bench worlds a dead runner left in the temp dir: real dirs owned by
  * `me` whose marker (a regular file) names a dead runner, or with no such
- * marker and older than 24 h. A symlink is never followed (a link inside a
+ * marker and older than 24 h. What it left running stops first. A symlink is never followed (a link inside a
  * world loses only itself), and a world that cannot be removed is reported
  * in `failed` while the sweep goes on.
  */
-export const sweepWorlds = (
+export const sweepWorlds = async (
   tmp = os.tmpdir(),
   now = Date.now(),
   me: number | undefined = process.getuid?.(),
-): { removed: string[]; failed: string[] } => {
+): Promise<{ removed: string[]; failed: string[] }> => {
   const removed: string[] = [];
   const failed: string[] = [];
   for (const name of readdirSync(tmp)) {
@@ -46,7 +46,7 @@ export const sweepWorlds = (
     const dead = marker ? !identityAlive(marker) : now - stat.mtimeMs > WORLD_MAX_AGE_MS;
     if (!dead) continue;
     try {
-      rmSync(dir, { recursive: true, force: true });
+      await removeWorld(dir);
       removed.push(dir);
     } catch (error) {
       failed.push(`${dir}: ${(error as Error).message}`);
