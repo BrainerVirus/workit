@@ -25,6 +25,7 @@ import {
   readFileSync,
   readlinkSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -1010,6 +1011,43 @@ const settleBudget = () => {
   }
 };
 settleBudget();
+
+// A stopped subagent is no running verifier or reviewer: its id leaves the
+// lead's session marker here, since a quiet stop never loads the runtime (the
+// stop gate asks no verdict while one runs). The file and the write are
+// workit-core hooks/session-marker.ts sessionMarkerFile, trackJudge and
+// updateSessionMarker: temp file and rename, once more when another hook wrote.
+const settleJudge = () => {
+  try {
+    const value = parsed;
+    if (value?.hook_event_name !== "SubagentStop") return;
+    const { session_id: session, agent_id: agent } = value;
+    if (typeof session !== "string" || !session || typeof agent !== "string" || !agent) return;
+    const store = gitStoreDir(realpathSync(String(value.cwd ?? ".")));
+    if (!store) return;
+    const file = path.join(store, "hooks", `skills-${budgetHash(`claude_code\0${session}`)}.json`);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const before = readFileSync(file, "utf8");
+      const marker = JSON.parse(before);
+      if (!Array.isArray(marker?.judges) || !marker.judges.includes(agent)) return;
+      const temp = `${file}.${process.pid}.tmp`;
+      try {
+        writeFileSync(
+          temp,
+          JSON.stringify({ ...marker, judges: marker.judges.filter((id) => id !== agent) }),
+        );
+        if (attempt === 0 && readFileSync(file, "utf8") !== before) continue;
+        renameSync(temp, file);
+        return;
+      } finally {
+        rmSync(temp, { force: true });
+      }
+    }
+  } catch {
+    // No marker: no judge was recorded.
+  }
+};
+settleJudge();
 
 // A finished `workit` call's unclaimed agent stamps go (copy of src/agent-stamp.ts
 // dropAgentStamps): a background call may still claim its own, so it keeps them.
