@@ -392,54 +392,64 @@ test("a fresh managed launch with no assigned worker is denied before spawn", as
   }
 });
 
-test("unproven subagent outcomes retain correlation until a late child is observed", async () => {
-  for (const outcome of [
-    { status: "error" as const, error: { message: "provider failure" } },
-    { status: "completed" as const, result: { content: "missing child metadata" } },
-  ]) {
+const lateChild = (value: ReturnType<typeof fixture>) => {
+  value.sessions.set("ses_child1", {
+    id: "ses_child1",
+    parentID: "coordinator",
+    directory: value.root,
+  });
+  return value.lifecycle.handleEvent({
+    type: "session.created",
+    data: {
+      sessionID: "ses_child1",
+      parentID: "coordinator",
+      location: { directory: value.root },
+    },
+  });
+};
+
+test("a result that names no child retains its launch until a late child is observed", async () => {
+  const value = fixture();
+  const launch = { tool: "subagent", sessionID: "coordinator", input: REVIEWER };
+  try {
+    await value.lifecycle.executeBefore({ ...launch, id: "call_1" });
+    await value.lifecycle.executeAfter({
+      ...launch,
+      id: "call_1",
+      status: "completed",
+      result: { content: "missing child metadata" },
+    });
+    expect(value.worker().data.state).toBe("assigned");
+    expect(value.lifecycle.pendingLaunch("coordinator")).toBe(true);
+    await expect(value.lifecycle.executeBefore({ ...launch, id: "call_2" })).rejects.toThrow(
+      /previous native subagent launch is unsettled.*workit_worker \{"action":"cancel"/,
+    );
+    await lateChild(value);
+    expect(value.worker().data.state).toBe("running");
+    expect(value.lifecycle.pendingLaunch("coordinator")).toBe(false);
+  } finally {
+    value.cleanup();
+  }
+});
+
+test("a failed launch frees its worker at once; its late child binds only while nothing took the worker", async () => {
+  for (const relaunched of [false, true]) {
     const value = fixture();
+    const launch = { tool: "subagent", sessionID: "coordinator", input: REVIEWER };
     try {
-      await value.lifecycle.executeBefore({
-        tool: "subagent",
-        sessionID: "coordinator",
-        id: "call_1",
-        input: REVIEWER,
-      });
+      await value.lifecycle.executeBefore({ ...launch, id: "call_1" });
       await value.lifecycle.executeAfter({
-        tool: "subagent",
-        sessionID: "coordinator",
+        ...launch,
         id: "call_1",
-        input: REVIEWER,
-        ...outcome,
+        status: "error",
+        error: { message: "provider failure" },
       });
       expect(value.worker().data.state).toBe("assigned");
-      expect(value.lifecycle.pendingLaunch("coordinator")).toBe(true);
-      await expect(
-        value.lifecycle.executeBefore({
-          tool: "subagent",
-          sessionID: "coordinator",
-          id: "call_2",
-          input: REVIEWER,
-        }),
-      ).rejects.toThrow(
-        /previous native subagent launch is unsettled.*workit_worker \{"action":"cancel"/,
-      );
-
-      value.sessions.set("ses_child1", {
-        id: "ses_child1",
-        parentID: "coordinator",
-        directory: value.root,
-      });
-      await value.lifecycle.handleEvent({
-        type: "session.created",
-        data: {
-          sessionID: "ses_child1",
-          parentID: "coordinator",
-          location: { directory: value.root },
-        },
-      });
-      expect(value.worker().data.state).toBe("running");
       expect(value.lifecycle.pendingLaunch("coordinator")).toBe(false);
+      if (relaunched) await value.lifecycle.executeBefore({ ...launch, id: "call_2" });
+      await lateChild(value);
+      expect(value.worker().data.state).toBe(relaunched ? "assigned" : "running");
+      expect(value.lifecycle.pendingLaunch("coordinator")).toBe(relaunched);
     } finally {
       value.cleanup();
     }

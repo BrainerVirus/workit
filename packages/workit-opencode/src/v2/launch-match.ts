@@ -11,7 +11,7 @@
 // with none the lifecycle assigns the worker itself.
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
-import { parseWorktreeLine } from "@workit-dev/core/src/core/worker-binding";
+import { parseWorktreeLine, unquoted } from "@workit-dev/core/src/core/worker-binding";
 import { listFanouts, type Slice } from "@workit-dev/core/src/fanout";
 import { gitCommonDir } from "@workit-dev/core/src/git/rev";
 import { FANOUT_TOKEN_FILE } from "@workit-dev/core/src/hooks/worktree-confine";
@@ -60,10 +60,11 @@ const mentions = (text: string, item: string): boolean => {
 };
 
 /**
- * The slice names a launch prompt gives: its `WORKER: <name>` line (a race
+ * The slice names a launch prompt gives, outside its quotes: its `WORKER: <name>` line (a race
  * attempt's `<slice>+try<n>` also as `<slice>`) and a `fanout brief <name>`.
  */
-const sliceNames = (text: string): string[] => {
+const sliceNames = (prompt: string): string[] => {
+  const text = unquoted(prompt);
   const names = [
     /^[ \t]*WORKER:[ \t]*(\S+)/mu.exec(text)?.[1],
     /\bfanout brief[ \t]+([a-z0-9][\w.+-]*)/iu.exec(text)?.[1],
@@ -109,7 +110,7 @@ const realPath = (value: string): string => {
  * `named` as a real path when `workit fanout worktree create` made it for
  * `root`'s repository (its git admin dir holds the fanout token), else null.
  */
-const workitWorktree = (root: string, named: string): string | null => {
+export const workitWorktree = (root: string, named: string): string | null => {
   try {
     if (!path.isAbsolute(named)) return null;
     const real = realpathSync.native(named);
@@ -141,7 +142,9 @@ export const launchTarget = (
   if (line === null && names.length === 0) return none;
   const worktree = line === null ? null : workitWorktree(root, line);
   const listed = listFanouts(root);
-  const plan = /\bfanout brief[^\n`]*?--name[ \t]+['"]?([\w.@%+=:,/-]+)/u.exec(prompt)?.[1];
+  const plan = /\bfanout brief[^\n`]*?--name[ \t]+['"]?([\w.@%+=:,/-]+)/u.exec(
+    unquoted(prompt),
+  )?.[1];
   const planned = (listed.ok ? listed.data : []).flatMap((entry) =>
     entry.slices.map((slice) => ({ plan: entry.name, slice })),
   );
@@ -178,9 +181,24 @@ export const unknownWorker = (
   target: LaunchTarget,
   workers: string[],
 ): string | null => {
-  const name = /^[ \t]*WORKER:[ \t]*(\S+)/mu.exec(launchText(input).text)?.[1];
+  const name = /^[ \t]*WORKER:[ \t]*(\S+)/mu.exec(unquoted(launchText(input).text))?.[1];
   if (!name || workers.includes(name)) return null;
   return targetNames(target).includes(name.replace(/\+try\d+$/u, "")) ? null : name;
+};
+
+/** The worker a launch names by id although its assignment records another worktree than the target's. */
+export const misplacedWorker = (
+  input: unknown,
+  target: LaunchTarget,
+  items: LaunchCandidate[],
+): { workerId: string; recorded: string } | null => {
+  const { text } = launchText(input);
+  for (const { entry } of items) {
+    const recorded = worktreeOf(entry);
+    if (recorded !== null && recorded !== target.worktree && text.includes(entry.id))
+      return { workerId: entry.id, recorded };
+  }
+  return null;
 };
 
 /**

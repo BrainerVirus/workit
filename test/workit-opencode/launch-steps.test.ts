@@ -4,7 +4,15 @@
 // whose directory is the lead's checkout, an `outcome` that keeps the last
 // run's value while the child runs again) on worktrees the CLI really makes.
 import "@/test/shared/state-isolation";
-import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  expect,
+  setDefaultTimeout,
+  setSystemTime,
+  test,
+} from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -25,6 +33,7 @@ afterAll(() => configHome.restore());
 
 const cleanups: Array<() => void> = [];
 afterEach(() => {
+  setSystemTime();
   for (const cleanup of cleanups.splice(0).toReversed()) cleanup();
 });
 
@@ -101,10 +110,10 @@ const plugin = async (root: string, sessions: Record<string, Session>) => {
     },
   } as never);
   cleanups.push(() => void (typeof teardown === "function" && teardown()));
-  const emit = (type: string, sessionID: string) =>
+  const emit = (type: string, sessionID: string, data: Input = {}) =>
     new Promise<void>((resolve) => {
       settled = resolve;
-      queue.push({ type, data: { sessionID } });
+      queue.push({ type, data: { sessionID, ...data } });
     });
   const call = async (name: string, input: unknown, sessionID: string) =>
     JSON.parse((await tools.get(name).execute(input, { sessionID })).content ?? "null");
@@ -116,6 +125,16 @@ const plugin = async (root: string, sessions: Record<string, Session>) => {
       return (error as Error).message;
     }
   };
+  /** The host's `session.created`: a subagent session carries its call's description as title. */
+  const created = (child: string, title: unknown) => {
+    sessions[child] ??= { parentID: LEAD };
+    return emit("session.created", child, {
+      parentID: LEAD,
+      title,
+      location: { directory: root },
+    });
+  };
+  const began = (child: string) => emit("session.execution.started", child);
   /** The call's result as OpenCode 2 gives it: the child works in the background. */
   const started = async (id: string, input: Input, child: string) => {
     sessions[child] ??= { parentID: LEAD };
@@ -155,7 +174,7 @@ const plugin = async (root: string, sessions: Record<string, Session>) => {
     expect(await launch(id, input)).toBeNull();
     await started(id, input, child);
   };
-  return { call, launch, started, failed, ended, run };
+  return { call, launch, created, began, started, failed, ended, run };
 };
 
 const slice = (id: string) => ({
@@ -197,8 +216,10 @@ const fixture = async ({ task = true }: { task?: boolean } = {}) => {
     });
   let taskId = "";
   const startTask = () => {
+    const workspace = store.readWorkspace();
     const made = core(LEAD).task(
       taskStartRequest({
+        expectedWorkspaceRevision: (workspace.ok && workspace.data?.revision) || null,
         intent: { objective: "wave", scope: scope({ paths: ["."] }), authorityRefs: [] },
       }),
     );
@@ -494,7 +515,7 @@ test("Given a finished implementer of one lead, When another lead continues it, 
   expect(value.by("ses_fix")?.data.state).toBe("stopped");
 });
 
-test("Given an implementer launched before the branch had a task, When the lead continues it, Then it is assigned on its worktree; after a restart the refusal asks for the WORKTREE line, which passes", async () => {
+test("Given an implementer launched before the branch had a task, When the lead continues it, Then it is assigned on its worktree; after a restart its agent is unknown, so it is refused with a new launch", async () => {
   const value = await fixture({ task: false });
   const made = {
     a: await value.create("early-a", "--branch", "fix/early-a"),
@@ -515,12 +536,13 @@ test("Given an implementer launched before the branch had a task, When the lead 
     assignment: { scope: { description: `WORKTREE: ${made.a.worktree}` } },
   });
   const restarted = await value.restart();
-  const refused = await restarted.launch("call_b2", more("ses_b", "Fix one case."));
-  expect(refused).toContain("for another round of an implementer, repeat this same call with");
-  expect(refused).not.toContain("workit-verifier");
-  const input = more("ses_b", `WORKTREE: ${made.b.worktree}\nFix one case.`);
-  await restarted.run("call_b3", input, "ses_b");
-  expect((await restarted.call("workit_worker", report("fixed"), "ses_b")).ok).toBe(true);
+  const line = `WORKTREE: ${made.b.worktree}`;
+  const refused = await restarted.launch("call_b2", more("ses_b", `${line}\nFix one case.`));
+  expect(refused).toContain("delegation_lineage_denied");
+  expect(refused).toContain("launch a new workit-implementer subagent without a sessionID");
+  expect(value.workers()).toHaveLength(1);
+  await restarted.run("call_b3", implementer("Fix round", `${line}\nFix one case.`), "ses_b2");
+  expect(value.by("ses_b2")?.data.state).toBe("running");
 });
 
 test("Given a worktree a live worker holds, When a second launch or continuation names it, Then it is refused with the calls that go on; once that worker ends it passes", async () => {
@@ -565,4 +587,218 @@ test("Given a worktree one lead's worker holds, When a lead with no task of its 
   expect(
     await value.host.launch("call_3", implementer("Mine", free.prompt), "ses_other"),
   ).toBeNull();
+});
+
+test("Given a launch OpenCode fails, When the lead launches again, Then it works at once: a worker Workit assigned is stopped, one the lead assigned is free again", async () => {
+  const value = await fixture();
+  const { prompt } = await value.create("hotfix", "--branch", "fix/hotfix");
+  const input = () => implementer("Hotfix", prompt);
+  expect(await value.host.launch("call_1", input())).toBeNull();
+  await value.host.failed("call_1", input());
+  expect(value.workers().map((entry) => entry.data.state)).toEqual(["stopped"]);
+
+  const own = value.assign("Hotfix");
+  const before = value.workers().at(-1)!.data;
+  expect(await value.host.launch("call_2", input())).toBeNull();
+  await value.host.failed("call_2", input());
+  expect(value.workers().at(-1)).toMatchObject({ id: own, data: before });
+
+  await value.host.run("call_3", input(), "ses_fix");
+  expect(value.by("ses_fix")).toMatchObject({ id: own, data: { state: "running" } });
+  expect(value.workers()).toHaveLength(2);
+});
+
+test("Given a failed launch whose child appears late, When nothing took its place, Then it runs bound; When the relaunch did, Then the relaunch keeps its worker and the late child gets none", async () => {
+  const value = await fixture();
+  const { prompt } = await value.create("hotfix", "--branch", "fix/hotfix");
+  const first = implementer("Hotfix", prompt);
+  expect(await value.host.launch("call_1", first)).toBeNull();
+  await value.host.failed("call_1", first);
+  await value.host.created("ses_late", "Hotfix");
+  expect(value.by("ses_late")?.data.state).toBe("running");
+  expect(await value.host.launch("call_2", implementer("Hotfix", prompt))).toContain("is held by");
+  await value.host.ended("ses_late");
+
+  const failing = implementer("Hotfix", prompt);
+  expect(await value.host.launch("call_3", failing)).toBeNull();
+  await value.host.failed("call_3", failing);
+  const again = implementer("Hotfix", prompt);
+  expect(await value.host.launch("call_4", again)).toBeNull();
+  // Only the title tells two children apart at session.created.
+  expect(again.description).not.toBe(failing.description);
+  await value.host.created("ses_later", failing.description);
+  expect(value.by("ses_later")).toBeUndefined();
+  const denied = await value.host.call("workit_worker", report("mine"), "ses_later");
+  expect(denied).toMatchObject({ ok: false, code: "permission_denied" });
+  await value.host.created("ses_real", again.description);
+  await value.host.started("call_4", again, "ses_real");
+  expect(value.by("ses_real")?.data.state).toBe("running");
+  expect(value.workers().filter((entry) => entry.data.state === "running")).toHaveLength(1);
+});
+
+test("Given a verifier that reported, When the plugin restarts and the lead continues it with a WORKTREE line and no agent, Then it stays a judge and can report again", async () => {
+  const value = await fixture();
+  const { prompt, worktree } = await value.create("hotfix", "--branch", "fix/hotfix");
+  const judge = { agent: "workit-verifier", description: "Verify", prompt };
+  await value.host.run("call_1", judge, "ses_v");
+  const said = await value.host.call("workit_worker", report("verified"), "ses_v");
+  expect(said.ok).toBe(true);
+  await value.host.ended("ses_v");
+  const host = await value.restart();
+  const more = {
+    description: "Recheck",
+    prompt: `WORKTREE: ${worktree}\nRecheck.`,
+    sessionID: "ses_v",
+  };
+  await host.run("call_2", more, "ses_v");
+  expect(value.workers().map((entry) => entry.data.assignment.role)).not.toContain("implementer");
+  expect((await host.call("workit_worker", report("round 2"), "ses_v")).ok).toBe(true);
+  // It never holds the worktree.
+  expect(await host.launch("call_3", implementer("Hotfix", prompt))).toBeNull();
+});
+
+test("Given a verifier launched before the branch had a task, When the plugin restarts and the lead continues it with a WORKTREE line, Then it never becomes an implementer", async () => {
+  const value = await fixture({ task: false });
+  const { prompt, worktree } = await value.create("hotfix", "--branch", "fix/hotfix");
+  await value.host.run("c1", { agent: "workit-verifier", description: "V", prompt }, "ses_v");
+  await value.host.ended("ses_v");
+  value.startTask();
+  const more = { description: "x", prompt: `WORKTREE: ${worktree}\nagain`, sessionID: "ses_v" };
+  const refused = await (await value.restart()).launch("c2", more);
+  expect(refused).toContain("delegation_lineage_denied");
+  expect(refused).toContain("workit-verifier");
+  expect(value.workers()).toHaveLength(0);
+});
+
+test("Given a judge whose task closed, When the lead continues it on the next task with a WORKTREE line, Then it never becomes an implementer, with or without an assignment", async () => {
+  for (const assigned of [false, true]) {
+    const value = await fixture();
+    const { prompt, worktree } = await value.create("hotfix", "--branch", "fix/hotfix");
+    if (assigned) value.assign("review the hotfix", "reviewer");
+    await value.host.run("c1", { agent: "workit-reviewer", description: "R", prompt }, "ses_r");
+    await value.host.ended("ses_r");
+    const close = { action: "close", outcome: "stopped", summary: "done" };
+    expect((await value.host.call("workit_task", close, LEAD)).ok).toBe(true);
+    value.startTask();
+    const host = assigned ? value.host : await value.restart();
+    const more = { description: "x", prompt: `WORKTREE: ${worktree}\nagain`, sessionID: "ses_r" };
+    const refused = await host.launch("c2", more);
+    if (assigned) expect(refused).toContain("launch a new workit-verifier");
+    else expect(refused).toBeNull();
+    expect(value.workers()).toHaveLength(0);
+  }
+});
+
+test("Given a plugin reload between a launch and its start, Then the worktree stays held and the call's result still binds its child; a launch that never settles frees it after its time", async () => {
+  const value = await fixture();
+  const { prompt } = await value.create("hotfix", "--branch", "fix/hotfix");
+  const first = implementer("Hotfix", prompt);
+  expect(await value.host.launch("call_1", first)).toBeNull();
+  const second = implementer("Second", prompt);
+  const reloaded = await value.restart();
+  expect(await reloaded.launch("call_2", second)).toContain("already being launched");
+  await reloaded.started("call_1", first, "ses_one");
+  expect(value.by("ses_one")?.data).toMatchObject({
+    state: "running",
+    assignment: { scope: { description: expect.stringMatching(/^WORKTREE: \S+$/u) } },
+  });
+  expect(await reloaded.launch("call_3", second)).toContain("is held by worker");
+  await reloaded.ended("ses_one");
+
+  expect(await reloaded.launch("call_4", implementer("Hotfix", prompt))).toBeNull();
+  const last = await value.restart();
+  expect(await last.launch("call_5", second)).toContain("already being launched");
+  setSystemTime(new Date(Date.now() + 11 * 60_000));
+  await last.run("call_6", second, "ses_two");
+  expect(value.by("ses_two")?.data.state).toBe("running");
+  expect(value.workers()).toHaveLength(2);
+});
+
+test("Given a plugin reload between a launch and its failure, Then the failure frees the worktree", async () => {
+  const value = await fixture();
+  const { prompt } = await value.create("hotfix", "--branch", "fix/hotfix");
+  const input = implementer("Hotfix", prompt);
+  expect(await value.host.launch("call_1", input)).toBeNull();
+  const reloaded = await value.restart();
+  await reloaded.failed("call_1", input);
+  expect(value.workers().map((entry) => entry.data.state)).toEqual(["stopped"]);
+  expect(await reloaded.launch("call_2", implementer("Hotfix", prompt))).toBeNull();
+});
+
+test("Given a worker recorded on one worktree, When a launch names it by id on another, Then it is refused with both paths", async () => {
+  const value = await fixture();
+  const a = await value.create("aa", "--branch", "fix/aa");
+  const b = await value.create("bb", "--branch", "fix/bb");
+  expect(await value.host.launch("call_1", implementer("A", a.prompt))).toBeNull();
+  const { id } = value.workers()[0];
+  const host = await value.restart();
+  setSystemTime(new Date(Date.now() + 11 * 60_000));
+  const mixed = b.prompt.replace(/^WORKER: .*$/mu, `WORKER: ${id}`);
+  const refused = await host.launch("call_2", implementer("B", mixed));
+  expect(refused).toContain("recovery_required");
+  for (const made of [a, b]) expect(refused).toContain(made.worktree);
+  expect(value.workers().map((entry) => entry.data.state)).toEqual(["assigned"]);
+  // Both corrections it names pass.
+  expect(await host.launch("call_3", implementer("B", b.prompt))).toBeNull();
+  const own = a.prompt.replace(/^WORKER: .*$/mu, `WORKER: ${id}`);
+  await host.run("call_4", implementer("A", own), "ses_a");
+  expect(value.by("ses_a")?.id).toBe(id);
+});
+
+test("Given a brief quoted in a code fence or with `>`, When a launch carries it, Then the quoted worktree is not its target", async () => {
+  const value = await fixture();
+  await value.plan("api");
+  const api = await value.create("api");
+  const docs = await value.create("docs", "--branch", "docs/more");
+  const quotes = [
+    `\`\`\`text\n${api.prompt}\n\`\`\``,
+    `~~~~\n\`\`\`\n${api.prompt}\n~~~~`,
+    api.prompt.replace(/^/gmu, "> "),
+  ];
+  for (const quote of quotes) {
+    const refused = await value.host.launch(
+      "call_x",
+      implementer("Docs", `Write the docs. The api brief was:\n${quote}\n`),
+    );
+    expect(refused).toContain("no assigned Workit worker");
+    expect(value.workers()).toHaveLength(0);
+  }
+  const prompt = `${docs.prompt}\n\nThe api brief was:\n${quotes[0]}`;
+  await value.host.run("call_docs", implementer("Docs", prompt), "ses_docs");
+  expect(value.by("ses_docs")?.data.assignment.scope.description).toBe(
+    `WORKTREE: ${docs.worktree}`,
+  );
+});
+
+test("Given a finished implementer whose worktree was removed and its path reused, When the lead continues it, Then it is refused and stays stopped", async () => {
+  const value = await fixture();
+  const { prompt, worktree } = await value.create("hotfix", "--branch", "fix/hotfix");
+  await value.host.run("call_1", implementer("Hotfix", prompt), "ses_fix");
+  await value.host.ended("ses_fix");
+  git(value.root, "worktree", "remove", "--force", worktree);
+  mkdirSync(worktree, { recursive: true });
+  const input = { ...implementer("Hotfix", "One more."), sessionID: "ses_fix" };
+  const refused = await value.host.launch("call_2", input);
+  expect(refused).toContain("delegation_lineage_denied");
+  expect(refused).toContain(worktree);
+  expect(value.by("ses_fix")?.data.state).toBe("stopped");
+});
+
+test("Given a follow-up sent while the implementer runs, When its next run starts after the last one ended, Then the same worker runs and reports; a start nobody asked for reopens nothing", async () => {
+  const value = await fixture();
+  const { prompt } = await value.create("hotfix", "--branch", "fix/hotfix");
+  await value.host.run("call_1", implementer("Hotfix", prompt), "ses_fix");
+  const input = { ...implementer("Hotfix", "One more."), sessionID: "ses_fix" };
+  expect(await value.host.launch("call_2", input)).toBeNull();
+  await value.host.ended("ses_fix");
+  await value.host.started("call_2", input, "ses_fix");
+  expect(value.by("ses_fix")?.data.state).toBe("running");
+  const reported = await value.host.call("workit_worker", report("round 2"), "ses_fix");
+  expect(reported.ok).toBe(true);
+  await value.host.ended("ses_fix");
+  await value.host.began("ses_fix");
+  expect(value.by("ses_fix")?.data).toMatchObject({
+    state: "stopped",
+    report: { summary: "round 2" },
+  });
 });
