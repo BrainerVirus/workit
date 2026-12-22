@@ -429,9 +429,10 @@ use yet), L = host limit (the host has no mechanism for it).
 
 | Feature | Claude Code | OpenCode | Codex |
 | --- | --- | --- | --- |
-| Session-start contract | N `SessionStart` | N per-call `session.hook("context")` (no start event) | N `SessionStart` |
-| Per-turn task context | N `UserPromptSubmit`, resent on change (core) | N every agent-loop call | N `UserPromptSubmit`, resent on change (core) |
-| Skill prompt nudge | N `UserPromptSubmit` | N session context | N `UserPromptSubmit` |
+| Session-start contract | N `SessionStart` | N per-call `session.hook("context")` (no start event); a `claude-agent` model gets it as the next row says | N `SessionStart` |
+| Context on OpenCode's `claude-agent` provider (`createClaudeDelivery`, `v2/injection.ts`) | n/a | N, measured live on opencode 2.6.6 for a lead and a child: that provider's own context hook copies the system parts into `event.options.claudeCodeInstructions` before a plugin's hook runs, so a later `event.system` push is dropped. The plugin appends one copy of the contract, task context, worker context, worker and standing orders and verdict line to that option, frozen per session, because a changed text restarts the Claude process. A later change goes once as a synthetic message (`metadata.source: "workit"`, `resume: false`): before the next user prompt, or after a tool call for everything but the task context. The history offer, spawn, usage-limit and stale-source notes and the skill nudge go the same way. Compaction, a model switch or a plugin reload freezes a fresh copy (no `<workit-model-switch>` block). A request without that option (every other provider) takes the `event.system` path. L: the option is internal to OpenCode, not a documented API; the skill nudge and notes of a first prompt wait when the session names no model yet | n/a |
+| Per-turn task context | N `UserPromptSubmit`, resent on change (core) | N every agent-loop call; on `claude-agent`, resent on change at the next prompt | N `UserPromptSubmit`, resent on change (core) |
+| Skill prompt nudge | N `UserPromptSubmit` | N session context; on `claude-agent`, `session.hook("prompt")` | N `UserPromptSubmit` |
 | Delivery (ship) nudge, skill-load recording | N | N | N (`SKILL.md` reads) |
 | Branch policy / raw git deny + nudge | N `PreToolUse` | P: deny via permission effect; L: the nudge rides the result | N `PreToolUse` |
 | Raw delivery grant deny (#589: raw `git push`, tag push, `gh\|glab` PR/MR create/edit, release, merge, and `gh\|glab api` ref writes (#1027) against the target's grant; `hooks/raw-git.ts` `grantRefusal`) | N `PreToolUse` | N permission `evaluate` | N `PreToolUse` |

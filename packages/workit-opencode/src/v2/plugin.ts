@@ -3,6 +3,7 @@
 // packed-artifact test proves the bundle stays free of @opencode/* imports.
 import { observeBudget } from "./budget";
 import { define, type Context } from "@opencode/plugin/promise/plugin";
+import type { ToolHooks } from "@opencode/plugin/promise/tool";
 import {
   TaskStore,
   WorkitCore,
@@ -20,10 +21,12 @@ import type { WorkerBinding } from "@workit-dev/core/src/core/worker-binding";
 import { createContextTool } from "../tools/context";
 import { createV2Lifecycle } from "./lifecycle";
 import {
+  createClaudeDelivery,
   injectAgentContext,
   injectCompactionContext,
   injectHistoryOffer,
   injectModelSwitch,
+  type SystemPart,
 } from "./injection";
 import { checkWriteArgs, evaluateShellPermission } from "./permissions";
 import {
@@ -70,6 +73,7 @@ type V2Session = {
   parentID?: string;
   directory: string;
   outcome?: "succeeded" | "failed" | "interrupted";
+  model?: { id: string; providerID: string };
 };
 
 const sessionFacts = async (ctx: Context, sessionID: string): Promise<V2Session | null> => {
@@ -85,7 +89,7 @@ const sessionFacts = async (ctx: Context, sessionID: string): Promise<V2Session 
       session.outcome === "interrupted"
         ? session.outcome
         : undefined;
-    return { id, parentID, directory, outcome };
+    return { id, parentID, directory, outcome, model: session.model };
   } catch {
     return null;
   }
@@ -116,6 +120,9 @@ const setup = async (ctx: Context): Promise<() => void> => {
         : null;
     },
   });
+  const claude = createClaudeDelivery(root, lifecycle.directChildren, (message) =>
+    ctx.session.synthetic(message),
+  );
   const contextTool = createContextTool();
   const runFamily = (
     family: OperationFamily,
@@ -233,6 +240,42 @@ const setup = async (ctx: Context): Promise<() => void> => {
   const spawnNotes: SpawnNotes = new Map();
   const switchNotices: SwitchNotices = new Set();
   const approvalAsks: ApprovalAsks = new Map();
+  /** Notes said once: the history offer, spawn notes and the usage-limit switch. */
+  const injectNotes = (session: V2Session | null, model: string | null, system: SystemPart[]) => {
+    injectHistoryOffer(root, session, historyOfferSessions, system);
+    if (!session) return;
+    const parts = system as Array<{ type: "text"; text: string }>;
+    injectSpawnNotes(spawnNotes, session.id, parts);
+    if (session.parentID === undefined)
+      injectLeadSwitch(root, session.id, model, switchNotices, parts);
+  };
+  const injectStaleWarning = (system: SystemPart[]) => {
+    if (staleSourcesWarned) return;
+    const changed = changedSourcesSinceLoad(sourceMarker);
+    if (changed.length === 0) return;
+    staleSourcesWarned = true;
+    system.push({
+      type: "text",
+      text: `<workit-warning>Workit sources changed after plugin load (${changed.map((file) => file.split(/[\\/]/).at(-1)).join(", ")}); restart the session for latest behavior.</workit-warning>`,
+    });
+  };
+  /** What a claude-agent session has not seen yet, before a user prompt or after a tool. */
+  const updateClaude = async (
+    sessionID: string,
+    prompt?: { text: string; delivery: "steer" | "queue" },
+  ): Promise<void> => {
+    try {
+      const session = await sessionFacts(ctx, sessionID);
+      if (!session || !claude.serves(sessionID, session.model?.providerID)) return;
+      const notes: SystemPart[] = [];
+      injectNotes(session, modelKey(session.model), notes);
+      if (prompt) injectSkillNudge(root, session, [{ role: "user", content: prompt.text }], notes);
+      injectStaleWarning(notes);
+      await claude.update(session, notes, prompt?.delivery);
+    } catch {
+      // Fail open: a throw here would refuse the user's prompt or fail the tool.
+    }
+  };
   await ctx.tool.hook("execute.before", async (event) => {
     // A write naming an approval ticket is refused before it runs (#864).
     checkWriteArgs(event.tool, event.input);
@@ -283,7 +326,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
       applyApprovalTicket(approvalAsks, shellSession, event);
     });
   else useOwnedCliInOpencode();
-  await ctx.tool.hook("execute.after", async (event) => {
+  const observeAfter = async (event: ToolHooks["execute.after"]) => {
     if (event.tool === "shell") {
       settleShellCall(pendingShells, { sessionID: String(event.sessionID), input: event.input });
       settleShellApproval(approvalAsks, {
@@ -311,38 +354,32 @@ const setup = async (ctx: Context): Promise<() => void> => {
         ? { status: "completed" as const, result: event.result as never }
         : { status: "error" as const, error: event.error }),
     });
+  };
+  await ctx.tool.hook("execute.after", async (event) => {
+    await observeAfter(event);
+    // A model call follows every tool: what changed reaches a claude-agent session there.
+    if (claude.has(String(event.sessionID))) await updateClaude(String(event.sessionID));
   });
   await ctx.permission.hook("evaluate", (event) => {
     evaluateShellPermission(root, event, shellWorkdirs, approvalAsks);
   });
+  await ctx.session.hook("prompt", (event) =>
+    updateClaude(String(event.sessionID), { text: event.prompt.text, delivery: event.delivery }),
+  );
   await ctx.session.hook("context", async (event) => {
     const session = await sessionFacts(ctx, String(event.sessionID));
+    const switched = modelSwitched(sessionModels, String(event.sessionID), modelKey(event.model));
+    // A new model starts on a fresh copy, so it needs no switch block.
+    if (switched) claude.drop(String(event.sessionID));
+    if (claude.context(session, event)) return;
     injectAgentContext(root, session, lifecycle.directChildren, event.system);
-    injectHistoryOffer(root, session, historyOfferSessions, event.system);
-    injectSpawnNotes(spawnNotes, String(event.sessionID), event.system);
-    if (session && session.parentID === undefined)
-      injectLeadSwitch(
-        root,
-        String(event.sessionID),
-        modelKey(event.model),
-        switchNotices,
-        event.system,
-      );
+    injectNotes(session, modelKey(event.model), event.system);
     if (session) injectSkillNudge(root, session, event.messages, event.system);
-    if (modelSwitched(sessionModels, String(event.sessionID), modelKey(event.model)))
-      injectModelSwitch(root, session, lifecycle.directChildren, event.system);
-    if (!staleSourcesWarned) {
-      const changed = changedSourcesSinceLoad(sourceMarker);
-      if (changed.length > 0) {
-        staleSourcesWarned = true;
-        (event.system as Array<{ type: "text"; text: string }>).push({
-          type: "text",
-          text: `<workit-warning>Workit sources changed after plugin load (${changed.map((file) => file.split(/[\\/]/).at(-1)).join(", ")}); restart the session for latest behavior.</workit-warning>`,
-        });
-      }
-    }
+    if (switched) injectModelSwitch(root, session, lifecycle.directChildren, event.system);
+    injectStaleWarning(event.system);
   });
   await ctx.session.hook("compaction", (event) => {
+    if (claude.compaction(String(event.sessionID), event)) return;
     injectCompactionContext(root, String(event.sessionID), event.system);
   });
   const registeredSkills = await registerSkills(ctx as never);
