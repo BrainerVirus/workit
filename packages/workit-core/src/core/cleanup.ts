@@ -1,4 +1,4 @@
-// Nothing a finished change made stays on disk (#653). After a merge, the
+// Nothing a finished change made stays in the way (#653). After a merge, the
 // branch's clean worktree (made by `workit fanout worktree create`, or under
 // the managed root) and its local branch go, and the ledger says what went.
 // `workit gc --worktrees` sweeps what earlier changes left: merged or
@@ -6,13 +6,16 @@
 // `<state>/worktrees`, the pre-move root `~/.cache/workit-wt`, legacy
 // `<repo>-wt`/`workit-wt` dirs beside a project, the temp dir), stale
 // registrations, and local branches whose remote is gone once merged.
+// A worktree is not deleted but moved to the trash beside it (trashWorktree)
+// and a deleted branch keeps a backup ref, both for TRASH_DAYS: git can hide
+// work from every check, so a miss costs a restore (`workit gc --restore`).
 // Ignored files under a regenerable dir (the built-in list, plus the repo's
-// `cleanup.regenerable` globs in .workit/checks.json) do not keep a worktree.
-// Never forced, and what cannot be read is kept: a worktree with work git
-// hides or that only it holds (keepReason), a locked or unmerged one, the main checkout and
-// the checkout the command runs in are kept and named. A slice worktree the
-// merge ran inside is marked landed and goes once no process has its cwd
-// there: at the end of that merge, else at the next merge or gc.
+// `cleanup.regenerable` globs in .workit/checks.json) do not keep a worktree
+// and are deleted at once. What cannot be read is kept: a dirty, locked or
+// unmerged worktree, the main checkout and the checkout the command runs in
+// are kept and named. A slice worktree the merge ran inside is marked landed
+// and goes once no process has its cwd there: at the end of that merge, else
+// at the next merge or gc.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -21,14 +24,16 @@ import { loadCheckConfig } from "../check-config";
 import { defaultTrunk, gitRun, nulList, trunkRef } from "../fanout";
 import {
   SCRATCH_DIR,
+  TRASH_REASON,
+  isTrashed,
   listWorktrees,
+  registeredWorktrees,
   removeWorkerScratch,
   workerScratchesOf,
   type WorktreeEntry,
 } from "../fanout-worktree";
 import type { ForgeResult, PrState } from "../forge/types";
 import { gitRedirectsIn } from "../git/env-redirect";
-import { BACKUP_DIR } from "../git/hide-unstaged";
 import { GIT_TIMEOUTS, pushRemoteName } from "../git/rev";
 import { FANOUT_TOKEN_FILE } from "../hooks/worktree-confine";
 import {
@@ -43,6 +48,7 @@ import { gitFlowOf, isProtectedTarget, resolveBranchPolicyFor } from "./branch";
 import { activeSession } from "./live-session";
 import { workspaceReleaseTracks, trackBranches } from "./release-tracks";
 import { heldWithin, stopProcesses } from "./procs";
+import { removeTree } from "./remove-tree";
 import { leaseDir, parseLease, staleReason } from "./resources";
 import { isWorkitMarkerPath } from "./task-store";
 import { legacyWorktreesDir, stateDir, worktreesDir } from "./workit-paths.mjs";
@@ -233,12 +239,8 @@ export function operationsUnderway(
 
 /** `workit fanout worktree create` marked this worktree's admin dir with its token. */
 const isFanoutWorktree = (worktree: string): boolean => {
-  try {
-    const dir = gitDirOf(worktree);
-    return !!dir && fs.readFileSync(path.join(dir, FANOUT_TOKEN_FILE), "utf8").trim() !== "";
-  } catch {
-    return false;
-  }
+  const dir = gitDirOf(worktree);
+  return dir !== null && fs.existsSync(path.join(dir, FANOUT_TOKEN_FILE));
 };
 
 /**
@@ -279,47 +281,6 @@ function statusOf(checkout: string, flags: readonly string[]): StatusEntry[] | n
     out.push({ code: line.slice(0, 2), file: line.slice(3) });
   }
   return out;
-}
-
-type IndexEntry = { flagged: boolean; mode: string; sha: string; file: string };
-
-/** Every index entry, with whether assume-unchanged or skip-worktree hides it from `git status`. */
-function indexEntries(worktree: string): IndexEntry[] | null {
-  const files = gitRun(worktree, [...FULL_READ, "ls-files", "-s", "-v", "-z"]);
-  if (!files.ok) return null;
-  return nulList(files.stdout).map((line) => {
-    const tab = line.indexOf("\t");
-    const [tag, mode, sha] = line.slice(0, tab).split(" ");
-    return { flagged: /^[a-zS]/u.test(tag), mode, sha, file: line.slice(tab + 1) };
-  });
-}
-
-/**
- * Files flagged assume-unchanged or skip-worktree whose content on disk is
- * not the index's: `git status` never names them. One that is not on disk
- * (sparse checkout) holds nothing; one that cannot be compared counts.
- */
-function hiddenEdits(worktree: string, index: readonly IndexEntry[]): string[] {
-  const edited: string[] = [];
-  const compare: IndexEntry[] = [];
-  for (const entry of index.filter((item) => item.flagged)) {
-    try {
-      const stat = fs.lstatSync(path.join(worktree, entry.file));
-      // `--stdin-paths` takes one path per line and unquotes one that starts with a quote.
-      const plain = stat.isFile() && entry.mode.startsWith("100") && !/^"|[\r\n]/u.test(entry.file);
-      if (plain) compare.push(entry);
-      else edited.push(entry.file);
-    } catch (error) {
-      if (!missing(error)) edited.push(entry.file);
-    }
-  }
-  if (!compare.length) return edited;
-  const paths = Buffer.from(compare.map((entry) => `${entry.file}\n`).join("")).toString("latin1");
-  const hashes = gitBytes(worktree, ["hash-object", "--stdin-paths"], paths)?.split("\n") ?? [];
-  return [
-    ...edited,
-    ...compare.filter((entry, at) => hashes[at] !== entry.sha).map((entry) => entry.file),
-  ];
 }
 
 /**
@@ -389,303 +350,55 @@ type Held = { paths: string[]; reason: string };
 
 const UNREADABLE: Held = { paths: ["unreadable"], reason: "unreadable state" };
 
-/**
- * The first repository under `start` (relative to `worktree`): a `.git` file
- * or directory, or a bare repository. Dependencies under `node_modules` are
- * not searched and symlinks not followed. Null: none; `unreadable`: a
- * directory cannot be listed.
- */
-function repositoryIn(worktree: string, start: string): { found: string } | "unreadable" | null {
-  const pending = [start.replace(/\/+$/u, "")];
-  while (pending.length) {
-    const dir = pending.pop() as string;
-    if (dir.split("/").includes("node_modules")) continue;
-    let entries: fs.Dirent[];
-    try {
-      if (!fs.lstatSync(path.join(worktree, dir)).isDirectory()) continue;
-      entries = fs.readdirSync(path.join(worktree, dir), { withFileTypes: true });
-    } catch (error) {
-      if (missing(error)) continue;
-      return "unreadable";
-    }
-    const names = new Set(entries.map((entry) => entry.name));
-    if (names.has(".git") || ["HEAD", "objects", "refs"].every((name) => names.has(name)))
-      return { found: dir };
-    for (const entry of entries) if (entry.isDirectory()) pending.push(`${dir}/${entry.name}`);
-  }
-  return null;
-}
-
-/** Another registered worktree or a repository inside `worktree`, which would go with it. */
-function nestedHold(worktree: string, suspects: readonly string[]): Held | null {
-  const registered = nativeWorktrees(worktree);
+/** Another registered worktree inside `worktree`: moving this one would break it. */
+function nestedHold(worktree: string): Held | null {
   const own = canonical(worktree);
-  if (!registered.some((entry) => canonical(entry.path) === own)) return UNREADABLE;
-  const inner = registered
-    .map((entry) => entry.path)
-    .filter((dir) => canonical(dir) !== own && inside(dir, worktree) && fs.existsSync(dir));
-  if (inner.length)
-    return { paths: inner, reason: `another worktree inside it (${listed(inner)})` };
-  for (const suspect of suspects) {
-    const repository = repositoryIn(worktree, suspect);
-    if (repository === "unreadable") return UNREADABLE;
-    if (repository)
-      return {
-        paths: [repository.found],
-        reason: `a repository of its own inside it (${repository.found})`,
-      };
-  }
-  return null;
-}
-
-/** Settings git writes by itself for a sparse checkout; they choose what is on disk, nothing more. */
-const VIEW_SETTINGS = new Set(["core.sparsecheckout", "core.sparsecheckoutcone", "index.sparse"]);
-
-/** `key\nvalue` of each setting in a `config.worktree`; none when it does not exist, null when unreadable. */
-const settingsIn = (cwd: string, gitDir: string): string[] | null => {
-  const file = path.join(gitDir, "config.worktree");
-  const names = namesIn(gitDir);
-  if (!names) return null;
-  if (!names.includes("config.worktree")) return [];
-  const config = gitRun(cwd, ["config", "--file", file, "--list", "-z"]);
-  return config.ok ? nulList(config.stdout) : null;
-};
-
-/** What the worktree's own git dir holds that goes with it, commits aside (`strayCommits`). */
-function gitDirHold(worktree: string): Held | null {
-  const dir = gitDirOf(worktree);
-  const names = dir === null ? null : namesIn(dir);
-  const backups = dir === null ? null : namesIn(path.join(dir, "workit"));
-  const common = gitRun(worktree, ["rev-parse", "--git-common-dir"]);
-  if (dir === null || !names || !backups || !common.ok) return UNREADABLE;
-  const lock = ["index.lock", "HEAD.lock"].find((name) => names.includes(name));
-  if (lock) return { paths: [lock], reason: `a git command runs in it or was cut short (${lock})` };
-  if (backups.some((name) => BACKUP_DIR.test(name)))
-    return {
-      paths: backups,
-      reason:
-        "changes a killed `workit git commit` set aside (`workit gc --unstaged` lists them, `--apply` puts them back)",
-    };
-  const own = settingsIn(worktree, dir);
-  // `git worktree add` copies the main checkout's settings into a new worktree.
-  const shared = settingsIn(worktree, path.resolve(worktree, common.stdout.trim()));
-  if (!own || !shared) return UNREADABLE;
-  const settings = own
-    .filter((entry) => !shared.includes(entry))
-    .map((entry) => entry.split("\n")[0])
-    .filter((key) => !VIEW_SETTINGS.has(key));
-  return settings.length
-    ? { paths: settings, reason: `git settings of its own (${listed(settings)})` }
+  const registered = registeredWorktrees(worktree).map((entry) => path.resolve(entry.path));
+  if (!registered.some((dir) => canonical(dir) === own)) return UNREADABLE;
+  const inner = registered.filter(
+    (dir) => canonical(dir) !== own && inside(dir, worktree) && fs.existsSync(dir),
+  );
+  return inner.length
+    ? { paths: inner, reason: `another worktree inside it (${listed(inner)})` }
     : null;
 }
 
-/** Every commit the reflogs under `<gitDir>/logs` name; null when one cannot be read. */
-function reflogCommits(worktree: string, gitDir: string): Set<string> | null {
-  const out = new Set<string>();
-  const pending = [path.join(gitDir, "logs")];
-  const names = namesIn(gitDir);
-  if (!names) return null;
-  if (!names.includes("logs")) {
-    // Another ref storage, or no reflog at all: git says which.
-    const log = gitRun(worktree, ["reflog", "show", "--format=%H", "HEAD"]);
-    return log.ok ? new Set(log.stdout.split("\n").filter(Boolean)) : null;
-  }
-  try {
-    while (pending.length) {
-      const current = pending.pop() as string;
-      if (fs.lstatSync(current).isDirectory()) {
-        pending.push(...fs.readdirSync(current).map((name) => path.join(current, name)));
-        continue;
-      }
-      for (const line of fs.readFileSync(current, "utf8").split("\n").filter(Boolean)) {
-        const move = /^([0-9a-f]{40,64}) ([0-9a-f]{40,64}) /u.exec(line);
-        if (!move) return null;
-        for (const sha of [move[1], move[2]]) if (/[^0]/u.test(sha)) out.add(sha);
-      }
-    }
-  } catch {
-    return null;
-  }
-  return out;
-}
-
-/** Refs each worktree has for itself: they go with it. */
-const OWN_REFS = ["refs/worktree", "refs/bisect", "refs/rewritten"];
-/** Merge proofs asked per worktree before its commits count as stray. */
-const PROOFS = 40;
-
-/** What proves that commits landed: the trunk, its patch ids, and a commit the merge itself took. */
-type Proof = { trunk: string | null; patches: TrunkPatches; merged: string | null };
-
 /**
- * Commits that only this worktree reaches (its HEAD, its reflogs, its own
- * refs), so removing it would leave them to git's garbage collection. Left
- * out: what a shared ref (branch, remote, tag, stash) reaches, what landed
- * (`proof`), and a rebased copy of a commit that landed. Null when git cannot say.
+ * Why the worktree must stay, or null: uncommitted changes, ignored files no
+ * tool rebuilds, a KEEP file, or another worktree inside it. Work git hides
+ * from `git status` is not looked for: it goes to the trash with the tree.
  */
-function strayCommits(worktree: string, proof: Proof): string[] | null {
-  const dir = gitDirOf(worktree);
-  const tips = dir === null ? null : reflogCommits(worktree, dir);
-  const refs = gitRun(worktree, ["for-each-ref", "--format=%(objectname)", ...OWN_REFS]);
-  if (!tips || !refs.ok) return null;
-  for (const name of ["HEAD", "ORIG_HEAD"]) {
-    const at = gitRun(worktree, ["rev-parse", "--verify", "--quiet", name]);
-    if (at.ok) tips.add(at.stdout.trim());
-  }
-  for (const sha of refs.stdout.split("\n").filter(Boolean)) tips.add(sha);
-  const landed = proof.merged ? [proof.merged] : [];
-  const left = (): string[] | null =>
-    gitBytes(
-      worktree,
-      [
-        "rev-list",
-        "--topo-order",
-        "--ignore-missing",
-        "--stdin",
-        "--not",
-        ...OWN_REFS.map((ref) => `--exclude=${ref}/*`),
-        "--glob=refs/*",
-      ],
-      [...tips, ...landed.map((sha) => `^${sha}`), ""].join("\n"),
-    )
-      ?.split("\n")
-      .filter(Boolean) ?? null;
-  let stray = left();
-  const tried = new Set<string>();
-  while (stray?.length && proof.trunk && tried.size < PROOFS) {
-    const next = stray.find((sha) => tips.has(sha) && !tried.has(sha));
-    if (!next) break;
-    tried.add(next);
-    if (!mergeProof(worktree, next, proof.trunk, proof.patches)) continue;
-    landed.push(next);
-    stray = left();
-  }
-  if (!stray?.length || !proof.trunk) return stray;
-  // A rebase leaves the old commits in the reflog: the same patches landed under other names.
-  const known = new Set([...proof.patches.values()].flatMap((ids) => [...ids]));
-  if (landed.length)
-    for (const id of (
-      commitPatches(worktree, ["--stdin"], [...landed, `^${proof.trunk}`, ""].join("\n")) ??
-      new Map<string, string | null>()
-    ).values())
-      if (id) known.add(id);
-  const own = commitPatches(worktree, ["--no-walk", "--stdin"], [...stray, ""].join("\n"));
-  return stray.filter((sha) => !settled(own?.get(sha), known));
-}
-
-/**
- * Why the worktree must stay: uncommitted or hidden edits, valuable ignored
- * files, a repository inside it, or git state and commits that only it holds.
- * Else the untracked leftovers (isLeftover) to delete before it goes (`git
- * worktree remove` refuses untracked files; ignored ones go with it).
- */
-function keepReason(
-  worktree: string,
-  regenerable: readonly string[],
-  proof: Proof,
-): { held: Held } | { held: null; leftovers: string[] } {
+function keepReason(worktree: string, regenerable: readonly string[]): Held | null {
   const all = statusOf(worktree, ["--ignore-submodules=none", "--ignored=matching"]);
-  const index = indexEntries(worktree);
-  if (all === null || index === null) return { held: UNREADABLE };
-  const entries = all.filter(
-    (entry) => entry.code !== "!!" && !entry.file.startsWith(`${SCRATCH_DIR}/`),
-  );
-  const leftovers = entries
-    .filter((entry) => entry.code === "??" && isLeftover(worktree, entry.file))
+  if (all === null) return UNREADABLE;
+  const dirty = all
+    .filter(
+      (entry) =>
+        entry.code !== "!!" &&
+        !entry.file.startsWith(`${SCRATCH_DIR}/`) &&
+        !(entry.code === "??" && isLeftover(worktree, entry.file)),
+    )
     .map((entry) => entry.file);
-  const dirty = entries.map((entry) => entry.file).filter((file) => !leftovers.includes(file));
   if (dirty.length > 0)
     return {
-      held: {
-        paths: dirty,
-        reason: `${count(dirty.length, "uncommitted change")} (${listed(dirty)})`,
-      },
+      paths: dirty,
+      reason: `${count(dirty.length, "uncommitted change")} (${listed(dirty)})`,
     };
-  const hidden = hiddenEdits(worktree, index);
-  if (hidden.length > 0)
-    return {
-      held: {
-        paths: hidden,
-        reason: `${count(hidden.length, "edit")} git status does not show (${listed(hidden)}): flagged assume-unchanged or skip-worktree`,
-      },
-    };
-  const ignored = all.filter((entry) => entry.code === "!!").map((entry) => entry.file);
   // `matching` names the path a rule matched, never an unignored parent that holds nothing else.
-  const valuable = ignored.filter(
-    (file) => !regenerablePath(file, regenerable) && !isWorkitMarkerPath(worktree, file),
-  );
+  const valuable = all
+    .filter(
+      (entry) =>
+        entry.code === "!!" &&
+        !regenerablePath(entry.file, regenerable) &&
+        !isWorkitMarkerPath(worktree, entry.file),
+    )
+    .map((entry) => entry.file);
   if (valuable.length > 0)
-    return { held: { paths: valuable, reason: `${IGNORED_REASON} (${listed(valuable)})` } };
+    return { paths: valuable, reason: `${IGNORED_REASON} (${listed(valuable)})` };
   if (holdsKeep(path.join(worktree, SCRATCH_DIR)))
-    return {
-      held: { paths: [SCRATCH_DIR], reason: `a ${KEEP_FILE} file in ${SCRATCH_DIR}` },
-    };
-  const submodules = index.filter((entry) => entry.mode === "160000").map((entry) => entry.file);
-  const nested = nestedHold(worktree, [...ignored, SCRATCH_DIR, ...submodules]);
-  if (nested) return { held: nested };
-  const kept = gitDirHold(worktree);
-  if (kept) return { held: kept };
-  const stray = strayCommits(worktree, proof);
-  if (stray === null) return { held: UNREADABLE };
-  if (stray.length > 0)
-    return {
-      held: {
-        paths: stray,
-        reason: `${count(stray.length, "commit")} no branch, remote, tag or stash holds (${listed(stray.map((sha) => sha.slice(0, 12)))})`,
-      },
-    };
-  return { held: null, leftovers };
+    return { paths: [SCRATCH_DIR], reason: `a ${KEEP_FILE} file in ${SCRATCH_DIR}` };
+  return nestedHold(worktree);
 }
-
-/**
- * Delete the untracked leftovers keepReason found, each checked again. Null
- * when one changed; else a function that puts them back, for when git then
- * does not remove the worktree.
- */
-const dropLeftovers = (worktree: string, files: readonly string[]): (() => void) | null => {
-  const undo: (() => void)[] = [];
-  const restore = () => {
-    for (const step of undo.splice(0))
-      try {
-        step();
-      } catch {
-        // Still there, or its directory is gone.
-      }
-  };
-  for (const file of files) {
-    const target = path.join(worktree, file);
-    try {
-      if (!isLeftover(worktree, file)) throw new Error(`${file} changed`);
-      const stat = fs.lstatSync(target);
-      if (stat.isSymbolicLink()) {
-        const link = fs.readlinkSync(target);
-        undo.push(() => fs.symlinkSync(link, target, "junction"));
-      } else {
-        const body = fs.readFileSync(target);
-        undo.push(() => fs.writeFileSync(target, body, { mode: stat.mode, flag: "wx" }));
-      }
-      fs.rmSync(target);
-    } catch {
-      restore();
-      return null;
-    }
-  }
-  return restore;
-};
-
-/** `git worktree remove` (never forced) after its leftovers; why it stayed, or null once it is gone. */
-const removeWorktree = (
-  cwd: string,
-  worktree: string,
-  leftovers: readonly string[],
-): string | null => {
-  const restore = dropLeftovers(worktree, leftovers);
-  if (!restore) return "it changed meanwhile";
-  const removed = gitRun(cwd, [...FULL_READ, "worktree", "remove", worktree], SLOW);
-  if (removed.ok) return null;
-  restore();
-  return firstLine(removed.stderr) || "git worktree remove failed";
-};
 
 export type ProcessCwd = { pid: number; name: string; cwd: string };
 
@@ -723,8 +436,8 @@ const processHold = (dir: string): string | null => {
 };
 
 /**
- * Why `worktree` is in use right now, or null: a live heavy-lease holder's
- * cwd is inside it, or a session outside `options.session`'s family was
+ * Why `worktree` is in use right now, or null: it came back from the trash
+ * less than a day ago, a live heavy-lease holder's cwd is inside it, or a session outside `options.session`'s family was
  * active there within the TTL (activeSession; a running host pid alone does
  * not count).
  */
@@ -733,6 +446,8 @@ export function liveHold(
   options: { env?: NodeJS.ProcessEnv; session?: string | null; now?: number } = {},
 ): string | null {
   const env = options.env ?? process.env;
+  const restored = restoredHold(worktree);
+  if (restored) return restored;
   const dir = leaseDir(env);
   const slots = namesIn(dir);
   if (!slots) return `the heavy leases cannot be read (${dir})`;
@@ -804,31 +519,32 @@ const unmarkLanded = (worktree: string): void => {
   if (file) fs.rmSync(file, { force: true });
 };
 
+const GONE = "another cleanup took it";
+
 /**
  * What only the moment of removal can tell, read last: the worktree is still
  * on `branch` (null: detached) at `head`, nothing is under way in it, it
  * holds no work (keepReason), and no process or session is in it. The reason
- * it stays, or the leftovers to delete first.
+ * it stays, or null.
  */
 function removalCheck(
   worktree: string,
   at: Omit<Landed, "merged">,
   regenerable: readonly string[],
-  proof: Proof,
   use: { env: NodeJS.ProcessEnv; session: string | null },
-): { reason: string } | { reason: null; leftovers: string[] } {
+): string | null {
+  if (!fs.existsSync(worktree)) return GONE;
   const head = gitRun(worktree, ["rev-parse", "--verify", "--quiet", "HEAD"]);
   const branch = gitRun(worktree, ["symbolic-ref", "--quiet", "HEAD"]);
-  if (!head.ok) return { reason: "unreadable state" };
+  if (!head.ok) return "unreadable state";
   if (head.stdout.trim() !== at.head || (branch.ok ? branch.stdout.trim() : null) !== at.branch)
-    return { reason: "it moved during cleanup" };
-  const state = keepReason(worktree, regenerable, proof);
-  if (state.held) return { reason: state.held.reason };
-  const reason =
+    return "it moved during cleanup";
+  return (
+    keepReason(worktree, regenerable)?.reason ??
     operationInProgress(worktree) ??
     processHold(worktree) ??
-    liveHold(worktree, { env: use.env, session: use.session });
-  return reason ? { reason } : { reason: null, leftovers: state.leftovers };
+    liveHold(worktree, { env: use.env, session: use.session })
+  );
 }
 
 /** A file of this name anywhere in a worker's scratch dir keeps the whole dir. */
@@ -902,7 +618,8 @@ export function directoryBytes(dir: string): number {
 
 /**
  * Patches in one form whatever the user's config says: no external diff,
- * textconv or colour, and submodule changes included.
+ * textconv or colour, submodule changes included, and whole from a
+ * subdirectory too (`diff.relative` cuts it).
  */
 const PATCH = [
   "-p",
@@ -912,6 +629,7 @@ const PATCH = [
   "--no-color",
   "--submodule=short",
   "--ignore-submodules=none",
+  "--no-relative",
 ];
 
 /**
@@ -930,21 +648,17 @@ const patchIds = (cwd: string, diff: string): string[][] =>
  * changes nothing, null for one git gives no id for. A merge counts by what it
  * holds beyond merging its parents cleanly. Null when git cannot say.
  */
-function commitPatches(cwd: string, args: string[], input = ""): Map<string, string | null> | null {
-  const log = gitBytes(
-    cwd,
-    [
-      "-c",
-      "log.showRoot=true",
-      "log",
-      ...PATCH,
-      "--diff-merges=remerge",
-      "--no-show-signature",
-      "--format=commit %H",
-      ...args,
-    ],
-    input,
-  );
+function commitPatches(cwd: string, args: string[]): Map<string, string | null> | null {
+  const log = gitBytes(cwd, [
+    "-c",
+    "log.showRoot=true",
+    "log",
+    ...PATCH,
+    "--diff-merges=remerge",
+    "--no-show-signature",
+    "--format=commit %H",
+    ...args,
+  ]);
   if (log === null) return null;
   const ids = new Map(patchIds(cwd, log).map(([id, sha]) => [sha, id]));
   // In a patch every other line starts with a sign, a space or a header word.
@@ -1050,10 +764,425 @@ export function remoteBranchGone(cwd: string, branch: string): boolean {
   return found.status === 2;
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** How long a merged worktree and a deleted branch can be restored. */
+const TRASH_DAYS = 14;
+/** Beside the worktree, so the move never crosses volumes (it would fail). */
+const TRASH_DIR = ".trash";
+/** `<TRASH_REFS>/<yyyymmdd>[_<n>]/<branch>`: a deleted branch's tip. Local: Workit pushes and fetches named refs only. */
+const TRASH_REFS = "refs/workit/trash";
+
+/** A merged worktree in the trash; its lock reason (`git worktree list`) is all the state there is. */
+export type TrashEntry = {
+  /** What `workit gc --restore` takes. */
+  name: string;
+  path: string;
+  /** Where it was, and where a restore puts it. */
+  from: string;
+  /** The branch it was on, or null when detached. */
+  branch: string | null;
+  /** The commit it was on. */
+  head: string;
+  /** When it was trashed (ISO), and the last day it is kept. */
+  at: string;
+  until: string;
+};
+
+export type TrashedBranch = { name: string; tip: string; ref: string; at: string; until: string };
+
+/** The day `days` after `at`, as yyyy-mm-dd; "unknown" when `at` is no date. */
+const dayAfter = (at: string, days: number): string => {
+  const time = Date.parse(at);
+  return Number.isNaN(time) ? "unknown" : new Date(time + days * DAY_MS).toISOString().slice(0, 10);
+};
+
+/** Why git refused `args`, or null when it ran. */
+const gitError = (cwd: string, args: string[], timeoutMs?: number): string | null => {
+  const run = gitRun(cwd, args, timeoutMs);
+  return run.ok ? null : firstLine(run.stderr).replace(/^fatal: /u, "") || `git ${args[0]} failed`;
+};
+
+/** The directory name a stamp carries; `fallback` when it is no plain name. */
+const slugOf = (stamped: string, fallback: string): string => {
+  try {
+    return path.basename(decodeURIComponent(stamped)) || fallback;
+  } catch {
+    return fallback;
+  }
+};
+
+/** Still where it was: a trash move that has not happened yet, or was cut short. */
+const unmoved = (entry: TrashEntry): boolean => entry.path === entry.from;
+
+/** The worktrees in the trash: locked ones whose reason starts with TRASH_REASON. */
+export const trashEntries = (cwd: string): TrashEntry[] =>
+  registeredWorktrees(cwd)
+    .filter(isTrashed)
+    .map((entry) => {
+      const [, at = "", branch = "-", head = "", slug = ""] = (entry.lockReason ?? "").split(" ");
+      const now = path.resolve(entry.path);
+      const dir = path.dirname(now);
+      return {
+        name: path.basename(now),
+        path: now,
+        from:
+          path.basename(dir) === TRASH_DIR
+            ? path.join(path.dirname(dir), slugOf(slug, path.basename(now)))
+            : now,
+        branch: branch === "-" ? null : branch,
+        head,
+        at,
+        until: dayAfter(at, TRASH_DAYS),
+      };
+    });
+
+/** The deleted branches with a backup ref, oldest first. */
+export const trashedBranches = (cwd: string): TrashedBranch[] =>
+  gitRun(cwd, ["for-each-ref", "--format=%(refname)%09%(objectname)", TRASH_REFS])
+    .stdout.split("\n")
+    .flatMap((line) => {
+      const [ref, tip] = line.split("\t");
+      const [, y, m, d, name] =
+        /^refs\/workit\/trash\/(\d{4})(\d\d)(\d\d)(?:_\d)?\/(.+)$/u.exec(ref) ?? [];
+      if (!name) return [];
+      const at = `${y}-${m}-${d}`;
+      return [{ name, tip, ref, at, until: dayAfter(at, TRASH_DAYS) }];
+    });
+
+/** Keep `tip` under TRASH_REFS before its branch is deleted; why it cannot, or null. */
+function backupBranch(cwd: string, branch: string, tip: string): string | null {
+  const day = new Date().toISOString().slice(0, 10).replaceAll("-", "");
+  let failed: string | null = null;
+  // Another tip of the same name today, or `x` beside `x/y`, needs a place of its own (`_` sorts after `/`).
+  for (let nth = 1; nth < 10; nth++) {
+    const ref = `${TRASH_REFS}/${day}${nth > 1 ? `_${nth}` : ""}/${branch}`;
+    const there = gitRun(cwd, ["rev-parse", "--verify", "--quiet", ref]);
+    if (there.ok && there.stdout.trim() === tip) return null;
+    failed = gitError(cwd, ["update-ref", ref, tip, ""]);
+    if (failed === null) return null;
+  }
+  return `no backup ref (${failed})`;
+}
+
+/** Refs each worktree has for itself. */
+const OWN_REFS = ["refs/worktree", "refs/bisect", "refs/rewritten"];
+
+/** Where a trashed worktree's own refs are pinned, by its stamp. */
+const pinsOf = (at: string, head: string): string =>
+  `refs/workit/trashed/${at.replace(/\D/gu, "")}-${head.slice(0, 12)}`;
+
+/**
+ * `git gc` run in one worktree does not see another's own refs, so what only
+ * they reach would be pruned: a shared ref holds each while it is in the
+ * trash. Why one cannot be made, or null.
+ */
+const pinOwnRefs = (worktree: string, pins: string): string | null => {
+  const own = gitRun(worktree, ["for-each-ref", "--format=%(refname) %(objectname)", ...OWN_REFS]);
+  if (!own.ok) return firstLine(own.stderr);
+  for (const line of own.stdout.split("\n").filter(Boolean)) {
+    const [ref, sha] = line.split(" ");
+    const failed = gitError(worktree, ["update-ref", ref.replace(/^refs/u, pins), sha]);
+    if (failed) return failed;
+  }
+  return null;
+};
+
+const unpin = (cwd: string, pins: string): void => {
+  const refs = gitRun(cwd, ["for-each-ref", "--format=%(refname)", pins]);
+  for (const ref of refs.stdout.split("\n").filter(Boolean)) gitRun(cwd, ["update-ref", "-d", ref]);
+};
+
+/** Delete the ignored files a tool rebuilds: nearly all of a trashed tree's size. */
+const dropRegenerable = (tree: string, globs: readonly string[]): void => {
+  for (const { code, file } of statusOf(tree, ["--ignored=matching"]) ?? [])
+    if (code === "!!" && regenerablePath(file, globs))
+      try {
+        // Without the slash: a link goes, never what it points at.
+        removeTree(path.join(tree, file.replace(/\/+$/u, "")));
+      } catch {
+        // It goes with the tree.
+      }
+};
+
+/**
+ * Move a merged worktree to the trash beside it, detached at `head`. It stays
+ * registered and locked, so git keeps its commits, reflog and index through
+ * any gc (its own refs need pinOwnRefs). The lock comes first: only one cleanup can take it, and no
+ * sweep sees it half moved. A step that fails is undone; `kept` says why.
+ */
+export function trashWorktree(
+  cwd: string,
+  worktree: string,
+  branch: string | null,
+  head: string,
+): { trashed: TrashEntry } | { kept: string } {
+  const slug = path.basename(worktree);
+  const at = new Date().toISOString();
+  const reason = [TRASH_REASON, at, branch ?? "-", head, encodeURIComponent(slug)].join(" ");
+  const names = new Set(trashEntries(cwd).map((entry) => entry.name));
+  const dir = path.join(path.dirname(worktree), TRASH_DIR);
+  let name = slug;
+  for (let nth = 2; names.has(name) || fs.existsSync(path.join(dir, name)); nth++)
+    name = `${slug}-${nth}`;
+  const target = path.join(dir, name);
+  const locked = gitError(cwd, ["worktree", "lock", "--reason", reason, worktree]);
+  if (locked) {
+    if (!fs.existsSync(worktree)) return { kept: GONE };
+    return {
+      kept: locked.includes(`reason: ${TRASH_REASON}`) ? "another cleanup is moving it" : locked,
+    };
+  }
+  const move = (from: string, to: string): string | null =>
+    gitError(cwd, ["worktree", "move", "--force", "--force", from, to], SLOW);
+  let failed: string | null;
+  const pins = pinsOf(at, head);
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    failed = pinOwnRefs(worktree, pins) ?? move(worktree, target);
+  } catch (error) {
+    failed = (error as Error).message;
+  }
+  if (failed === null) {
+    // Not `git switch --detach`: that runs the post-checkout hook.
+    failed = gitError(target, ["update-ref", "--no-deref", "HEAD", head, head]);
+    if (failed !== null && move(target, worktree) !== null)
+      return { kept: `${failed}; it is in the trash: workit gc --restore ${name}` };
+  }
+  if (failed !== null) {
+    unpin(cwd, pins);
+    gitRun(cwd, ["worktree", "unlock", worktree]);
+    removeIfEmpty(dir);
+    return { kept: failed };
+  }
+  dropRegenerable(target, repoRegenerable(cwd));
+  return {
+    trashed: {
+      name,
+      path: target,
+      from: worktree,
+      branch,
+      head,
+      at,
+      until: dayAfter(at, TRASH_DAYS),
+    },
+  };
+}
+
+export type TrashPurge = {
+  purged: { name: string; at: string }[];
+  branches: { name: string; at: string }[];
+  kept: { name: string; reason: string }[];
+  /** Directories left empty, removed. */
+  dirs: string[];
+};
+
+/** Why an expired trash entry stays: kept by decision, changed since, or in use; null when it may go. */
+const purgeHold = (
+  cwd: string,
+  entry: TrashEntry,
+  keeps: readonly KeepDecision[],
+  env: NodeJS.ProcessEnv,
+): string | null => {
+  const kept =
+    keptBy(keeps, "worktree", (target) =>
+      [entry.path, entry.from].some((dir) => canonical(dir) === canonical(target)),
+    ) ?? keptBy(keeps, "branch", (target) => target === entry.branch);
+  if (kept) return `decision ${kept.decision} keeps it`;
+  const now = registeredWorktrees(cwd).find((tree) => path.resolve(tree.path) === entry.path);
+  if (now?.head !== entry.head) return "it moved since it was trashed";
+  if (!fs.existsSync(entry.path)) return null;
+  return (
+    keepReason(entry.path, repoRegenerable(cwd))?.reason ??
+    operationInProgress(entry.path) ??
+    processHold(entry.path) ??
+    liveHold(entry.path, { env })
+  );
+};
+
+/**
+ * Delete for good what has been in the trash for `days`: worktrees nobody
+ * changed, uses or keeps, and backup refs of branches nobody keeps.
+ */
+export function purgeTrash(
+  cwd: string,
+  days: number = TRASH_DAYS,
+  env: NodeJS.ProcessEnv = process.env,
+): TrashPurge {
+  const out: TrashPurge = { purged: [], branches: [], kept: [], dirs: [] };
+  const expired = (at: string, after: number) => Date.now() - Date.parse(at) >= after * DAY_MS;
+  const entries = trashEntries(cwd).filter((entry) => expired(entry.at, days));
+  // A ref knows its day, not its hour: it stays through the last one.
+  const branches = trashedBranches(cwd).filter((entry) => expired(entry.at, days + 1));
+  if (!entries.length && !branches.length) return out;
+  const { keeps, error } = readKeeps(cwd);
+  const stop = redirected() ?? error;
+  for (const entry of entries) {
+    const reason =
+      stop ??
+      purgeHold(cwd, entry, keeps, env) ??
+      gitError(cwd, ["worktree", "remove", "--force", "--force", entry.path], SLOW);
+    if (reason) {
+      out.kept.push({ name: entry.name, reason });
+      continue;
+    }
+    out.purged.push({ name: entry.name, at: entry.at });
+    unpin(cwd, pinsOf(entry.at, entry.head));
+    removeIfEmpty(path.dirname(entry.path));
+    const parent = tidyParent(entry.from, placeOf(entry.from, env), env);
+    if (parent) out.dirs.push(parent);
+  }
+  for (const { name, ref, tip, at } of branches) {
+    const kept = keptBy(keeps, "branch", (target) => target === name);
+    const reason =
+      stop ??
+      (kept ? `decision ${kept.decision} keeps it` : null) ??
+      gitError(cwd, ["update-ref", "-d", ref, tip]);
+    if (reason) out.kept.push({ name, reason });
+    else out.branches.push({ name, at });
+  }
+  return out;
+}
+
+/** What a purge adds to its `cleanup.removed` ledger row, or null when nothing went. */
+const purgeRow = (purge: TrashPurge): Record<string, string[]> | null =>
+  purge.purged.length || purge.branches.length
+    ? {
+        purged: purge.purged.map((entry) => entry.name),
+        purgedBranches: purge.branches.map((entry) => entry.name),
+      }
+    : null;
+
+export const trashedLine = (entry: TrashEntry): string =>
+  `moved ${entry.name} to the trash (kept until ${entry.until}); undo: workit gc --restore ${entry.name}`;
+
+const keptLine = (worktree: string, reason: string): string =>
+  `kept ${path.basename(worktree)}: ${reason}`;
+
+export const purgeLines = (purge: TrashPurge): string[] => [
+  ...purge.purged.map(
+    ({ name, at }) => `purged ${name} from the trash (trashed ${at.slice(0, 10)})`,
+  ),
+  ...purge.branches.map(({ name, at }) => `purged branch ${name} from the trash (trashed ${at})`),
+  ...purge.kept.map(({ name, reason }) => `kept ${name}: ${reason}`),
+];
+
+/** In the worktree's own git dir: the commit it was restored at, so the next sweep does not take it right back. */
+const RESTORED_FILE = "workit-restored";
+
+const restoredHold = (worktree: string): string | null => {
+  const dir = gitDirOf(worktree);
+  if (dir === null) return null;
+  try {
+    const file = path.join(dir, RESTORED_FILE);
+    if (Date.now() - fs.statSync(file).mtimeMs >= FRESH_MS) return null;
+    const head = gitRun(worktree, ["rev-parse", "--verify", "--quiet", "HEAD"]).stdout.trim();
+    return fs.readFileSync(file, "utf8").trim() === head
+      ? "restored from the trash in the last 24 hours"
+      : null;
+  } catch {
+    return null;
+  }
+};
+
+export type TrashRestore = {
+  /** Where the worktree is again; null when only a branch came back. */
+  path: string | null;
+  /** The branch that is back, or null. */
+  branch: string | null;
+  notes: string[];
+};
+
+/** Make the local branch `name` at `tip` again and drop its backup refs; why it cannot, or null. */
+const reviveBranch = (cwd: string, name: string, tip: string): string | null => {
+  const ref = `refs/heads/${name}`;
+  const now = gitRun(cwd, ["rev-parse", "--verify", "--quiet", ref]);
+  if (now.ok && now.stdout.trim() !== tip)
+    return `${name} is at ${now.stdout.trim().slice(0, 12)} now`;
+  const failed = now.ok ? null : gitError(cwd, ["update-ref", ref, tip, ""]);
+  if (failed) return failed;
+  for (const backup of trashedBranches(cwd))
+    if (backup.name === name && backup.tip === tip)
+      gitRun(cwd, ["update-ref", "-d", backup.ref, tip]);
+  return null;
+};
+
+/** The branch step of a restore: back on `entry.branch` at its commit, else detached there with a note. */
+const restoreBranchOf = (cwd: string, entry: TrashEntry, out: TrashRestore): void => {
+  if (!entry.branch) {
+    // Its merge had detached it on the trunk and deleted the branch.
+    const merged = landedState(entry.from)?.merged;
+    const backup = trashedBranches(cwd).findLast((branch) => branch.tip === merged);
+    if (!backup || reviveBranch(cwd, backup.name, backup.tip)) return;
+    out.branch = backup.name;
+    out.notes.push(`it is detached, as it was; git switch ${backup.name} puts it on its branch`);
+    return;
+  }
+  const head = gitRun(entry.from, ["rev-parse", "--verify", "--quiet", "HEAD"]).stdout.trim();
+  const ref = `refs/heads/${entry.branch}`;
+  const elsewhere = listWorktrees(cwd).find((tree) => tree.branch === ref);
+  const failed =
+    (head === entry.head ? null : `it moved to ${head.slice(0, 12)} in the trash`) ??
+    (elsewhere ? `${entry.branch} is checked out in ${elsewhere.path}` : null) ??
+    reviveBranch(cwd, entry.branch, entry.head) ??
+    gitError(entry.from, ["symbolic-ref", "-m", "workit gc --restore", "HEAD", ref]);
+  if (failed) out.notes.push(`${failed}; the worktree stays detached`);
+  else out.branch = entry.branch;
+};
+
+/** Longer than a trash move can take. */
+const MOVING_MS = 2 * SLOW;
+
+/**
+ * Undo trashWorktree for the trash entry `name`: back at its old path, on its
+ * branch, which is made again when missing. When no worktree has that name, a
+ * deleted branch that has comes back from its backup ref.
+ */
+export function restoreTrash(cwd: string, name: string): TrashRestore | { error: string } {
+  const stop = redirected();
+  if (stop) return { error: stop };
+  const out: TrashRestore = { path: null, branch: null, notes: [] };
+  const entry = trashEntries(cwd).find((item) => item.name === name);
+  if (!entry) {
+    const backup = trashedBranches(cwd).findLast((item) => item.name === name);
+    if (!backup) return { error: `nothing in the trash is named ${name}` };
+    const failed = reviveBranch(cwd, name, backup.tip);
+    return failed ? { error: `cannot restore ${name}: ${failed}` } : { ...out, branch: name };
+  }
+  if (!fs.existsSync(entry.path))
+    return {
+      error: `${entry.path} was deleted by hand; its commit is ${entry.head} (git branch <name> ${entry.head})`,
+    };
+  if (unmoved(entry)) {
+    if (Date.now() - Date.parse(entry.at) < MOVING_MS)
+      return { error: `a cleanup is moving ${name} right now; try again` };
+  } else {
+    if (fs.existsSync(entry.from))
+      return { error: `${entry.from} is taken; move that away, then restore ${name} again` };
+    // It stays locked, so still in the trash for every sweep, until all is back.
+    const failed = gitError(
+      cwd,
+      ["worktree", "move", "--force", "--force", entry.path, entry.from],
+      SLOW,
+    );
+    if (failed) return { error: `cannot restore ${name}: ${failed}` };
+    removeIfEmpty(path.dirname(entry.path));
+  }
+  out.path = entry.from;
+  restoreBranchOf(cwd, entry, out);
+  unmarkLanded(entry.from);
+  const dir = gitDirOf(entry.from);
+  const head = gitRun(entry.from, ["rev-parse", "HEAD"]).stdout.trim();
+  if (dir) fs.writeFileSync(path.join(dir, RESTORED_FILE), `${head}\n`);
+  const failed = gitError(cwd, ["worktree", "unlock", entry.from]);
+  if (failed) out.notes.push(`git worktree unlock failed: ${failed}`);
+  else unpin(cwd, pinsOf(entry.at, entry.head));
+  return out;
+}
+
 export type MergeCleanup = {
   /** The local branch was deleted. */
   branchDeleted: boolean;
-  /** The clean Workit worktree that was on the branch, removed. */
+  /** The clean Workit worktree that was on the branch, moved to the trash. */
   worktreeRemoved: string | null;
   /** Its out-of-tree worker scratch dirs, removed with it. */
   scratchRemoved: string[];
@@ -1063,8 +1192,10 @@ export type MergeCleanup = {
   procsStopped: Array<{ id: string; cmd: string }>;
   /** The checkout this ran in, moved off the merged branch: onto the trunk, or detached at the remote trunk. */
   switched: { path: string; to: string; head: string } | null;
-  /** Worktrees earlier merges marked landed, removed now that nothing uses them. */
+  /** Worktrees earlier merges marked landed, moved to the trash now that nothing uses them. */
   landedRemoved: string[];
+  /** Where those worktrees are in the trash. */
+  trashed: TrashEntry[];
   /** Why anything was kept: one line each. */
   notes: string[];
   /** The ledger row that lists what was removed, when anything was. */
@@ -1350,6 +1481,7 @@ function sweepLanded(
       out.switched = null;
     } else out.landedRemoved.push(removed);
   }
+  out.trashed.push(...sweep.trashed);
   out.scratchRemoved.push(...sweep.removedScratch);
   for (const entry of sweep.kept)
     out.notes.push(
@@ -1360,8 +1492,8 @@ function sweepLanded(
 }
 
 /**
- * cleanMergedBranch for the branch that just merged, then sweepLanded.
- * Workspace `cleanup: keep` turns both off.
+ * cleanMergedBranch for the branch that just merged, then sweepLanded and
+ * purgeTrash. Workspace `cleanup: keep` turns all of them off.
  */
 export async function cleanupAfterMerge(
   cwd: string,
@@ -1375,7 +1507,20 @@ export async function cleanupAfterMerge(
   const keep = workspaceCleanup(cwd).mode === "keep";
   const held = new Set<string>();
   const out = await cleanMergedBranch(cwd, branch, mergedHead, options, env, held);
-  if (main && !keep) sweepLanded(main, out.switched?.path ?? null, held, options, env, out);
+  if (!main || keep) return out;
+  sweepLanded(main, out.switched?.path ?? null, held, options, env, out);
+  const purge = purgeTrash(main, TRASH_DAYS, env);
+  out.notes.push(...purgeLines(purge));
+  const row = purgeRow(purge);
+  if (row)
+    appendObserved(main, {
+      type: "cleanup.removed",
+      actor: options.actor,
+      trigger: options.trigger,
+      worktrees: [],
+      branches: [],
+      ...row,
+    });
   return out;
 }
 
@@ -1406,6 +1551,7 @@ async function cleanMergedBranch(
     procsStopped: [],
     switched: null,
     landedRemoved: [],
+    trashed: [],
     notes: [],
     recorded: null,
   };
@@ -1457,6 +1603,7 @@ async function cleanMergedBranch(
         branch,
         head,
         worktrees: out.worktreeRemoved ? [out.worktreeRemoved] : [],
+        ...(out.trashed.length ? { trash: out.trashed.map((entry) => entry.path) } : {}),
         branches: out.branchDeleted ? [branch] : [],
         procs: out.procsStopped.map((proc) => proc.id),
         ...(out.switched ? { switched: out.switched } : {}),
@@ -1466,8 +1613,6 @@ async function cleanMergedBranch(
     return out;
   };
   const regenerable = repoRegenerable(cwd);
-  const trunk = trunkRef(cwd, defaultTrunk(cwd));
-  const proof: Proof = { trunk, patches: new Map(), merged: head };
   // The checkout this runs in: the deepest worktree holding cwd (one nested in the main checkout wins).
   const own = worktrees
     .filter((entry) => inside(cwd, entry.path))
@@ -1535,11 +1680,11 @@ async function cleanMergedBranch(
       out.notes.push(`worktree ${entry.path}: ${live}; kept it and local ${branch}`);
       return done();
     }
-    const state = keepReason(entry.path, regenerable, proof);
-    if (state.held) {
-      out.dirty = { path: entry.path, paths: state.held.paths.slice(0, DIRTY_SHOWN) };
+    const state = keepReason(entry.path, regenerable);
+    if (state) {
+      out.dirty = { path: entry.path, paths: state.paths.slice(0, DIRTY_SHOWN) };
       out.notes.push(
-        `worktree ${entry.path} has ${state.held.reason}; kept it and local ${branch}. Commit, move or discard them, then \`${RELEASE_COMMAND}\``,
+        `worktree ${entry.path} has ${state.reason}; kept it and local ${branch}. Commit, move or discard them, then \`${RELEASE_COMMAND}\``,
       );
       return done();
     }
@@ -1554,23 +1699,23 @@ async function cleanMergedBranch(
       out.notes.push(`worktree ${entry.path}: ${moved}; kept it and local ${branch}`);
       return done();
     }
-    const late = removalCheck(entry.path, { branch: ref, head }, regenerable, proof, {
+    const late = removalCheck(entry.path, { branch: ref, head }, regenerable, {
       env,
       session: options.actor.session,
     });
-    if (late.reason !== null) {
-      out.notes.push(`worktree ${entry.path}: ${late.reason}; kept it and local ${branch}`);
+    if (late) {
+      out.notes.push(`worktree ${entry.path}: ${late}; kept it and local ${branch}`);
       return done();
     }
     const scratches = workerScratchesOf(cwd, entry.path, env);
-    const failed = removeWorktree(cwd, entry.path, late.leftovers);
-    if (failed) {
-      out.notes.push(`could not remove worktree ${entry.path} (${failed}); kept local ${branch}`);
+    const trash = trashWorktree(cwd, entry.path, branch, head);
+    if ("kept" in trash) {
+      out.notes.push(`${keptLine(entry.path, trash.kept)}; local ${branch} stays too`);
       return done();
     }
     out.worktreeRemoved = entry.path;
+    out.trashed.push(trash.trashed);
     out.scratchRemoved = dropScratches(scratches, env, out.notes);
-    tidyParent(entry.path, place, env);
   }
   const left = nativeWorktrees(cwd);
   // A worktree mid-rebase or mid-bisect shows a detached HEAD, so it never
@@ -1589,13 +1734,14 @@ async function cleanMergedBranch(
     );
   else if (!left.some((entry) => entry.branch === ref)) {
     // Compare-and-delete: a commit that lands after the last check keeps the branch.
-    const deleted = gitRun(cwd, ["update-ref", "-d", ref, head]);
-    if (deleted.ok) {
+    const failed =
+      backupBranch(cwd, branch, head) ?? gitError(cwd, ["update-ref", "-d", ref, head]);
+    if (failed === null) {
       out.branchDeleted = true;
       gitRun(cwd, ["config", "--remove-section", `branch.${branch}`]);
     } else
       out.notes.push(
-        `could not delete local ${branch} at ${head.slice(0, 12)}: ${firstLine(deleted.stderr)}; kept it`,
+        `could not delete local ${branch} at ${head.slice(0, 12)}: ${failed}; kept it`,
       );
   }
   return done();
@@ -1605,14 +1751,13 @@ async function cleanMergedBranch(
 export function cleanupLines(cleanup: MergeCleanup, branch: string | null): string[] {
   return [
     ...cleanup.procsStopped.map((proc) => `stopped process ${proc.id} (${proc.cmd})`),
-    ...(cleanup.worktreeRemoved ? [`removed worktree ${cleanup.worktreeRemoved}`] : []),
+    ...cleanup.trashed.map(trashedLine),
     ...(cleanup.switched
       ? [
           `switched ${cleanup.switched.path} to ${cleanup.switched.to} at ${cleanup.switched.head.slice(0, 12)}`,
         ]
       : []),
     ...(cleanup.branchDeleted ? [`deleted local ${branch}`] : []),
-    ...cleanup.landedRemoved.map((dir) => `removed worktree ${dir} (landed earlier)`),
     ...cleanup.notes,
     ...(cleanup.recorded && "error" in cleanup.recorded
       ? [`ledger: cleanup not recorded (${cleanup.recorded.error})`]
@@ -1668,8 +1813,12 @@ export type WorktreeSweep = {
   /** Local branches whose remote is gone, merged, checked out nowhere. */
   goneBranches: SweepBranch[];
   kept: SweepKept[];
-  /** --apply only: what went. */
+  /** --apply only: what went (a stale registration for good, the rest to the trash). */
   removed: string[];
+  /** --apply only: where the removed worktrees are in the trash. */
+  trashed: TrashEntry[];
+  /** --apply only: what the trash kept for its 14 days and let go. */
+  purge: TrashPurge | null;
   deletedBranches: string[];
   removedDirs: string[];
   /** Empty legacy `<repo>-wt` dirs beside the project: removed with --apply, listed without. */
@@ -1726,6 +1875,8 @@ export function sweepWorktrees(
     goneBranches: [],
     kept: [],
     removed: [],
+    trashed: [],
+    purge: null,
     deletedBranches: [],
     removedDirs: [],
     emptyLegacyDirs: [],
@@ -1739,8 +1890,6 @@ export function sweepWorktrees(
     return out;
   }
   const patches: TrunkPatches = new Map();
-  /** The branch tip each marked worktree merged. */
-  const merged = new Map<string, string>();
   const proven = (tip: string | null): MergeProof | null =>
     tip && trunk ? mergeProof(cwd, tip, trunk, patches) : null;
   const trees = nativeWorktrees(cwd);
@@ -1784,8 +1933,8 @@ export function sweepWorktrees(
       keep(`decision ${kept.decision} keeps it`);
       continue;
     }
-    const mark = landedState(entry.path);
     if (landed) {
+      const mark = landedState(entry.path);
       if (mark?.head !== entry.head || mark?.branch !== entry.branch) {
         // Someone went on working in it: it is theirs until it merges again.
         unmarkLanded(entry.path);
@@ -1821,13 +1970,9 @@ export function sweepWorktrees(
       keep(procs);
       continue;
     }
-    const state = keepReason(entry.path, regenerable, {
-      trunk,
-      patches,
-      merged: mark?.merged ?? null,
-    });
-    if (state.held) {
-      keep(state.held.reason);
+    const state = keepReason(entry.path, regenerable);
+    if (state) {
+      keep(state.reason);
       continue;
     }
     // A worktree with no landed work of its own (a branch never committed to)
@@ -1845,7 +1990,6 @@ export function sweepWorktrees(
       keep("no commits of its own and used in the last 24 hours");
       continue;
     }
-    if (mark?.merged) merged.set(entry.path, mark.merged);
     out.removable.push({
       ...pick(entry, branch),
       place,
@@ -1900,6 +2044,11 @@ export function sweepWorktrees(
     return out;
   }
 
+  const dropBranch = (name: string, tip: string) => {
+    const failed = deleteBranch(cwd, name, tip);
+    if (failed) out.notes.push(failed);
+    else out.deletedBranches.push(name);
+  };
   let stale = false;
   const scratches = new Map(
     out.removable.map((candidate) => [candidate.path, workerScratchesOf(cwd, candidate.path, env)]),
@@ -1915,32 +2064,28 @@ export function sweepWorktrees(
       branch: candidate.branch ? `refs/heads/${candidate.branch}` : null,
       head: candidate.head ?? "",
     };
-    const late = removalCheck(
-      candidate.path,
-      at,
-      regenerable,
-      { trunk, patches, merged: merged.get(candidate.path) ?? null },
-      { env, session: options.actor.session },
-    );
-    if (late.reason !== null) {
-      out.kept.push({ path: candidate.path, branch: candidate.branch, reason: late.reason });
+    const late = removalCheck(candidate.path, at, regenerable, {
+      env,
+      session: options.actor.session,
+    });
+    if (late) {
+      out.kept.push({ path: candidate.path, branch: candidate.branch, reason: late });
       continue;
     }
-    const failed = removeWorktree(cwd, candidate.path, late.leftovers);
-    if (failed) {
-      out.notes.push(`could not remove ${candidate.path}: ${failed}`);
+    const trash = trashWorktree(cwd, candidate.path, candidate.branch, at.head);
+    if ("kept" in trash) {
+      out.notes.push(keptLine(candidate.path, trash.kept));
       continue;
     }
     out.removed.push(candidate.path);
+    out.trashed.push(trash.trashed);
     dropScratch(candidate.path);
-    const parent = tidyParent(candidate.path, candidate.place, env);
-    if (parent) out.removedDirs.push(parent);
     if (
       candidate.branch &&
       !isLongLived(candidate.branch) &&
       !listWorktrees(cwd).some((entry) => entry.branch === `refs/heads/${candidate.branch}`)
     )
-      deleteBranch(cwd, candidate.branch, at.head, out);
+      dropBranch(candidate.branch, at.head);
   }
   if (stale) {
     const pruned = gitRun(cwd, ["worktree", "prune"], SLOW);
@@ -1951,10 +2096,14 @@ export function sweepWorktrees(
       }
     else out.notes.push(`git worktree prune failed: ${firstLine(pruned.stderr)}`);
   }
-  for (const entry of out.goneBranches)
-    deleteBranch(cwd, entry.name, gone.get(entry.name) ?? "", out);
+  for (const entry of out.goneBranches) dropBranch(entry.name, gone.get(entry.name) ?? "");
+  if (!landed) {
+    out.purge = purgeTrash(cwd, TRASH_DAYS, env);
+    out.removedDirs.push(...out.purge.dirs);
+  }
+  const purged = out.purge && purgeRow(out.purge);
   for (const dir of out.emptyLegacyDirs) if (removeIfEmpty(dir)) out.removedDirs.push(dir);
-  if (out.removed.length || out.deletedBranches.length || out.removedDirs.length) {
+  if (out.removed.length || out.deletedBranches.length || out.removedDirs.length || purged) {
     const row = appendObserved(cwd, {
       type: "cleanup.removed",
       actor: options.actor,
@@ -1962,6 +2111,8 @@ export function sweepWorktrees(
       worktrees: out.removed,
       branches: out.deletedBranches,
       dirs: out.removedDirs,
+      ...(out.trashed.length ? { trash: out.trashed.map((entry) => entry.path) } : {}),
+      ...purged,
       ...(out.removedScratch.length ? { scratch: out.removedScratch } : {}),
     });
     out.recorded = row.ok ? { id: String(row.value.id) } : { error: row.error };
@@ -1975,16 +2126,12 @@ const pick = (entry: WorktreeEntry, branch: string | null) => ({
   head: entry.head,
 });
 
-const deleteBranch = (cwd: string, branch: string, tip: string, out: WorktreeSweep): void => {
-  if (branch.startsWith("-")) return;
+/** Delete a local branch still at `tip`, its backup ref made first; why it stayed, or null. */
+const deleteBranch = (cwd: string, branch: string, tip: string): string | null => {
   const now = gitRun(cwd, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
-  if (now.stdout.trim() !== tip) {
-    out.notes.push(`${branch} moved meanwhile; kept it`);
-    return;
-  }
-  const deleted = gitRun(cwd, ["branch", "-D", "--", branch]);
-  if (deleted.ok) out.deletedBranches.push(branch);
-  else out.notes.push(`could not delete local ${branch}: ${firstLine(deleted.stderr)}`);
+  if (!now.ok || now.stdout.trim() !== tip) return `${branch} moved meanwhile; kept it`;
+  const failed = backupBranch(cwd, branch, tip) ?? gitError(cwd, ["branch", "-D", "--", branch]);
+  return failed && `could not delete local ${branch}: ${failed}`;
 };
 
 /** A PR/MR whose head branch has the asked name; `ours`: opened from the push repository, not a fork. */
@@ -2223,14 +2370,9 @@ export function sweepBranches(
   }
   if (!options.apply) return out;
   for (const entry of out.deletable) {
-    const current = gitRun(cwd, ["rev-parse", "--verify", "--quiet", `refs/heads/${entry.name}`]);
-    if (!current.ok || current.stdout.trim() !== entry.tip) {
-      out.notes.push(`${entry.name} moved meanwhile; kept it`);
-      continue;
-    }
-    const deleted = gitRun(cwd, ["branch", "-D", "--", entry.name]);
-    if (deleted.ok) out.deleted.push(entry.name);
-    else out.notes.push(`could not delete local ${entry.name}: ${firstLine(deleted.stderr)}`);
+    const failed = deleteBranch(cwd, entry.name, entry.tip);
+    if (failed) out.notes.push(failed);
+    else out.deleted.push(entry.name);
   }
   if (out.deleted.length) {
     const row = appendObserved(cwd, {

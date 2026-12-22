@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   realpathSync,
   rmSync,
   utimesSync,
@@ -18,6 +19,7 @@ import {
   managedWorktreeRoot,
   managedWorktreeRoots,
   placeOf,
+  purgeTrash,
   remoteBranchGone,
   sweepWorktrees,
 } from "@/packages/workit-core/src/core/cleanup";
@@ -166,7 +168,7 @@ test("Given merged clean worktrees under both managed roots, When gc --worktrees
   );
 });
 
-test("gc --worktrees --apply removes the pre-move root once its last worktree is gone", () => {
+test("the pre-move root goes once its last worktree is purged from the trash", () => {
   const env = setup();
   const old = managedWorktreeRoots(env.env)[1];
   const dir = worktree(env.main, path.join(old, "proj", "a"), "feature/a", "a\n");
@@ -175,7 +177,8 @@ test("gc --worktrees --apply removes the pre-move root once its last worktree is
   const applied = sweepWorktrees(env.main, { apply: true, actor, env: env.env });
 
   expect(norm(applied.removed)).toEqual([key(dir)]);
-  expect(norm(applied.removedDirs)).toEqual([key(path.join(old, "proj"))]);
+  expect(applied.removedDirs).toEqual([]);
+  expect(purgeTrash(env.main, 0, env.env).dirs.map(key)).toEqual([key(path.join(old, "proj"))]);
   expect(existsSync(old)).toBe(false);
 });
 
@@ -195,7 +198,7 @@ test("after a merge, a clean worktree under the managed root and its branch go, 
   expect(out).toMatchObject({ branchDeleted: true, dirty: null, notes: [] });
   expect(path.basename(String(out.worktreeRemoved))).toBe("slice");
   expect(existsSync(dir)).toBe(false);
-  expect(existsSync(repoDir)).toBe(false);
+  expect(readdirSync(repoDir)).toEqual([".trash"]);
   expect(branchExists(env.main, "feature/x")).toBe(false);
   const rows = cleanupRows(env.main);
   expect(rows).toHaveLength(1);
@@ -291,7 +294,7 @@ test("after a merge, a local branch with commits beyond the merged head is kept 
   expect(existsSync(dir)).toBe(true);
 });
 
-test("gc --worktrees lists a merged legacy <repo>-wt worktree with its size; --apply removes it, its branch and the empty -wt dir", () => {
+test("gc --worktrees lists a merged legacy <repo>-wt worktree with its size; --apply removes it and its branch, and the -wt dir goes with the purge", () => {
   const env = setup();
   const legacy = path.join(env.root, "proj-wt");
   const dir = worktree(env.main, path.join(legacy, "a"), "feature/a", "a work\n");
@@ -313,7 +316,7 @@ test("gc --worktrees lists a merged legacy <repo>-wt worktree with its size; --a
   const applied = sweepWorktrees(env.main, { apply: true, actor, env: env.env });
   expect(norm(applied.removed)).toEqual([key(dir)]);
   expect(norm(applied.deletedBranches)).toEqual(["feature/a"]);
-  expect(norm(applied.removedDirs)).toEqual([key(legacy)]);
+  expect(purgeTrash(env.main, 0, env.env).dirs.map(key)).toEqual([key(legacy)]);
   expect(existsSync(legacy)).toBe(false);
   expect(branchExists(env.main, "feature/a")).toBe(false);
   expect(norm(cleanupRows(env.main))).toEqual([

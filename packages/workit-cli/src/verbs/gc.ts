@@ -8,7 +8,10 @@
 //
 // `workit gc --worktrees [--apply]` (#653) instead lists what finished
 // changes left on disk: merged clean worktrees in Workit's places, stale
-// registrations, merged branches whose remote is gone. Dry run unless --apply.
+// registrations, merged branches whose remote is gone. Dry run unless --apply,
+// which moves the worktrees to the trash and deletes what has been in it for
+// 14 days. `workit gc --trash` lists the trash; `workit gc --restore <name>`
+// puts a worktree back in its place, or a deleted branch on its tip.
 //
 // `workit gc --branches [--apply]` (#835) lists local branches whose work is
 // on the trunk (a merged PR at the tip, every patch, a squash proof) and
@@ -35,11 +38,20 @@ import { TaskStore } from "@workit-dev/core/src/core/task-store";
 import { emit, fail, ok, type Io } from "../output";
 import { workspaceRootFor } from "../task";
 import {
+  directoryBytes,
+  purgeLines,
+  restoreTrash,
   sweepBranches,
   sweepWorktrees,
+  trashEntries,
+  trashedBranches,
+  trashedLine,
   type BranchForge,
   type BranchPr,
   type BranchSweep,
+  type TrashEntry,
+  type TrashRestore,
+  type TrashedBranch,
   type WorktreeSweep,
 } from "@workit-dev/core/src/core/cleanup";
 import { apiJson } from "@workit-dev/core/src/forge/exec";
@@ -62,7 +74,7 @@ import {
 
 /** The usage line (the registry's gc entry carries the same text). */
 const GC_USAGE =
-  "workit gc [--dry-run | --apply] [--prune-recovery --yes] | --worktrees [--apply] | --branches [--apply] | --procs [--apply] | --unstaged [--apply] | --store [--apply]";
+  "workit gc [--dry-run | --apply] [--prune-recovery --yes] | --worktrees [--apply] | --trash | --restore <name> | --branches [--apply] | --procs [--apply] | --unstaged [--apply] | --store [--apply]";
 
 /** Bound on reaching the forge for the merged-PR check. */
 const FORGE_BUDGET_MS = 15_000;
@@ -176,13 +188,23 @@ export const gcDeps = {
   },
 };
 
-type Form = "worktrees" | "branches" | "procs" | "unstaged" | "storeDb" | "store";
+type Form =
+  | "worktrees"
+  | "trash"
+  | "restore"
+  | "branches"
+  | "procs"
+  | "unstaged"
+  | "storeDb"
+  | "store";
 
 const ALLOWED: Record<Form, ReadonlySet<string>> = {
   unstaged: new Set(["--unstaged", "--apply", "--dry-run", "--json"]),
   storeDb: new Set(["--store", "--apply", "--dry-run", "--json"]),
   procs: new Set(["--procs", "--apply", "--dry-run", "--json"]),
   worktrees: new Set(["--worktrees", "--apply", "--dry-run", "--json"]),
+  trash: new Set(["--trash", "--json"]),
+  restore: new Set(["--restore", "--json"]),
   branches: new Set(["--branches", "--apply", "--dry-run", "--json"]),
   store: new Set(["--dry-run", "--apply", "--prune-recovery", "--yes", "--json"]),
 };
@@ -239,22 +261,25 @@ const markerLine = (data: MarkerPrune): string => {
 };
 
 const sweepLines = (data: WorktreeSweep): string[] => {
-  const verb = data.apply ? "removed" : "would remove";
+  const trashed = new Map(data.trashed.map((entry) => [entry.from, entry]));
   const done = new Set(data.removed);
   const deleted = new Set(data.deletedBranches);
   return [
-    `workit gc --worktrees${data.apply ? "" : " (dry run; --apply removes)"}`,
+    `workit gc --worktrees${data.apply ? "" : " (dry run; --apply moves them to the trash)"}`,
     ...(data.removable.length || data.goneBranches.length || data.emptyLegacyDirs.length
       ? []
       : ["nothing to remove"]),
-    ...data.removable.map(
-      (entry) =>
-        `${data.apply && !done.has(entry.path) ? "not removed" : verb} ${entry.path}${entry.branch ? ` [${entry.branch}]` : ""}: ${entry.reason}, ${megabytes(entry.bytes)} MB`,
-    ),
+    ...data.removable.map((entry) => {
+      const moved = trashed.get(entry.path);
+      if (moved) return trashedLine(moved);
+      const verb = !data.apply ? "would remove" : done.has(entry.path) ? "removed" : "not removed";
+      return `${verb} ${entry.path}${entry.branch ? ` [${entry.branch}]` : ""}: ${entry.reason}, ${megabytes(entry.bytes)} MB`;
+    }),
     ...data.goneBranches.map(
       (entry) =>
         `${data.apply && !deleted.has(entry.name) ? "not deleted" : data.apply ? "deleted" : "would delete"} branch ${entry.name}: remote gone, ${entry.reason}`,
     ),
+    ...(data.purge ? purgeLines(data.purge) : []),
     ...data.removedScratch.map((dir) => `removed worker scratch ${dir}`),
     ...data.removedDirs.map((dir) => `removed empty ${dir}`),
     ...data.kept.map(
@@ -267,6 +292,28 @@ const sweepLines = (data: WorktreeSweep): string[] => {
       : []),
   ];
 };
+
+type Trash = { worktrees: (TrashEntry & { bytes: number })[]; branches: TrashedBranch[] };
+
+const trashLines = (data: Trash): string[] => [
+  "workit gc --trash (workit gc --restore <name> puts one back)",
+  ...(data.worktrees.length || data.branches.length ? [] : ["the trash is empty"]),
+  ...data.worktrees.map(
+    (entry) =>
+      `${entry.name}${entry.branch ? ` [${entry.branch}]` : ""}: trashed ${entry.at.slice(0, 10)}, ${megabytes(entry.bytes)} MB, kept until ${entry.until}, was ${entry.from}`,
+  ),
+  ...data.branches.map(
+    (entry) =>
+      `branch ${entry.name}: deleted ${entry.at} at ${entry.tip.slice(0, 12)}, kept until ${entry.until}`,
+  ),
+];
+
+const restoreLines = (data: TrashRestore): string[] => [
+  data.path
+    ? `restored ${data.path}${data.branch ? ` and ${data.branch}` : ""}; ignored build output and node_modules are not back: install and build again`
+    : `restored branch ${data.branch}`,
+  ...data.notes,
+];
 
 type StoreDbGc = { apply: boolean } & (StoreDbGcReport | { blobs: null });
 
@@ -310,19 +357,41 @@ export async function run(argv: string[], io: Io): Promise<number> {
   // Any other second form is an unknown argument of the first.
   const form: Form = argv.includes("--worktrees")
     ? "worktrees"
-    : argv.includes("--branches")
-      ? "branches"
-      : argv.includes("--procs")
-        ? "procs"
-        : argv.includes("--unstaged")
-          ? "unstaged"
-          : argv.includes("--store")
-            ? "storeDb"
-            : "store";
-  const unknown = argv.find((arg) => !ALLOWED[form].has(arg));
+    : argv.includes("--trash")
+      ? "trash"
+      : argv.includes("--restore")
+        ? "restore"
+        : argv.includes("--branches")
+          ? "branches"
+          : argv.includes("--procs")
+            ? "procs"
+            : argv.includes("--unstaged")
+              ? "unstaged"
+              : argv.includes("--store")
+                ? "storeDb"
+                : "store";
+  const name = form === "restore" ? argv[argv.indexOf("--restore") + 1] : undefined;
+  if (form === "restore" && (!name || name.startsWith("-")))
+    return emit(io, fail("invalid_input", `--restore needs a name (workit gc --trash lists them)`));
+  const unknown = argv.find(
+    (arg, at) => !ALLOWED[form].has(arg) && !(name && argv[at - 1] === "--restore"),
+  );
   if (unknown) return emit(io, fail("invalid_input", `unknown argument ${unknown}: ${GC_USAGE}`));
   if (argv.includes("--apply") && argv.includes("--dry-run"))
     return emit(io, fail("invalid_input", "pass --apply or --dry-run, not both"));
+  if (form === "trash") {
+    const worktrees = trashEntries(io.cwd).map((entry) => ({
+      ...entry,
+      bytes: directoryBytes(entry.path),
+    }));
+    return emit(io, ok({ worktrees, branches: trashedBranches(io.cwd) }), trashLines);
+  }
+  if (name) {
+    const restored = restoreTrash(io.cwd, name);
+    return "error" in restored
+      ? emit(io, fail("blocked", restored.error, { unblock: "workit gc --trash" }))
+      : emit(io, ok(restored), restoreLines);
+  }
   if (form === "storeDb") return storeDbGc(io, argv.includes("--apply"));
   if (form === "unstaged")
     return emit(

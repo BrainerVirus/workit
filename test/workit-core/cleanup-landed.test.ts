@@ -189,8 +189,10 @@ test.if(process.platform === "linux")(
     const next = slice(world, "y");
     const second = await merged(world, next, world.main);
     expect(second).toMatchObject({ worktreeRemoved: next.dir, landedRemoved: [item.dir] });
-    expect(cleanupLines(second, next.branch)).toContain(
-      `removed worktree ${item.dir} (landed earlier)`,
+    expect(cleanupLines(second, next.branch)).toContainEqual(
+      expect.stringMatching(
+        /^moved x to the trash \(kept until .+\); undo: workit gc --restore x$/u,
+      ),
     );
     expect(existsSync(item.dir)).toBe(false);
   },
