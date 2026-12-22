@@ -4,7 +4,8 @@
 // so the plugin's execute.before only fills a spawn that names no model: an
 // implementer's tier, a general or explore spawn's role, and a role agent's
 // usage-limit fallback (core/role-models.ts chooseSpawnModel). A model the
-// spawn names wins unless `models.enforce` is `strict`. A continuation (input
+// spawn names wins unless `models.enforce` is `strict`. A TIER word that names
+// no tier refuses the spawn. A continuation (input
 // `sessionID`) keeps its child's model. The lead learns what changed on its
 // next turn, through the session context hook. A subagent whose result or
 // error is a usage limit marks its provider exhausted (#655): the next spawn
@@ -17,6 +18,7 @@ import {
   resolveRoleModels,
   roleForAgentType,
 } from "@workit-dev/core/src/core/role-models";
+import { spoolDenial } from "@workit-dev/core/src/hooks/deny-spool";
 import { recordUsageLimit, redispatchNote } from "@workit-dev/core/src/hooks/model-limit";
 
 /** What the subagent tool's `model` takes: `providerID/modelID`, optionally `#variant`. */
@@ -46,6 +48,11 @@ export const applySpawnModel = (
     { model: fields.model },
     opencodeSubagentModel,
   );
+  // The host fails a tool call whose before-hook throws, with this text.
+  if (choice.refusal) {
+    spoolDenial("opencode", choice.refusal);
+    throw new Error(choice.refusal);
+  }
   // A role agent already runs on its primary model: nothing to fill or say.
   const agentModel =
     typeof fields.agent === "string" &&

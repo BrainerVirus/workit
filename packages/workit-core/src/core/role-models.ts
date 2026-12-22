@@ -378,7 +378,7 @@ export type SpawnModelChoice = {
   note: string | null;
   /** Where the chosen model comes from (`role verifier, built-in`), or null when none is chosen. */
   basis: string | null;
-  /** Why the spawn should not run as written (an unknown TIER word); `note` says the same. */
+  /** Why the spawn must not run (an unknown TIER word), with the corrected line. */
   refusal?: string;
 };
 
@@ -407,7 +407,7 @@ const roleLabel = (selector: RoleSelector): string => {
 };
 
 const unknownTierText = (word: string): string =>
-  `TIER: ${word} is not a tier, so Workit chose no model for this spawn: the tiers are ${MODEL_TIERS.join(", ")}. Spawn it again with one of them, such as \`TIER: standard\`.`;
+  `workit spawn gate: TIER: ${word.slice(0, 40)} is not a tier; the tiers are ${MODEL_TIERS.join(", ")}.\nRetry as: \`TIER: standard\` (or another of them) in place of that line, then spawn again.`;
 
 /**
  * The model and effort a spawn for `selector` runs on: a spawn that names no
@@ -433,10 +433,8 @@ export const chooseSpawnModel = (
   };
   const givenModel = name(given.model);
   const yields = enforceMode(cwd, dir) === "advise" || leadOverrideAllowed(cwd, dir);
-  if (selector.unknownTier && !(givenModel && yields)) {
-    const refusal = unknownTierText(selector.unknownTier);
-    return { ...none, note: refusal, refusal };
-  }
+  if (selector.unknownTier && !(givenModel && yields))
+    return { ...none, refusal: unknownTierText(selector.unknownTier) };
   const all = resolveRoleModels(cwd, selector, host, dir);
   // A list for every host may name models this host cannot take: those are passed over.
   const takes = all.filter((one) => accept(one.model));
@@ -632,7 +630,15 @@ const AGENT_ROLE =
   /^(?:workit[:-])?(decider|implementer|verifier|reviewer|explore|babysit)(?:(?<=babysit)ter)?$/iu;
 /** A `ROLE: <role>` line in a spawn prompt, for a host agent Workit does not ship. */
 const ROLE_LINE = /^[ \t]*ROLE:[ \t]*(decider|implementer|verifier|reviewer|explore|babysit)\b/imu;
-const TIER_LINE = /^[ \t]*TIER:[ \t]*[*_`"'<]*(\w[\w-]*)/gimu;
+/**
+ * A tier declaration as the brief prints it: `TIER:` in upper case, one word,
+ * then the line's end or a separator the brief uses (`;`, `,`, `:`, `.`, two
+ * spaces, a parenthesis). Prose and the template's `<mundane | …>` are not one.
+ */
+const TIER_LINE =
+  /^[ \t]*TIER:[ \t]*[*_`"']*([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*?)[*_`"']*(?=[ \t]*$|[;,:.](?:[ \t]|$)|[ \t]{2}|[ \t]*\()/gmu;
+/** Any spelling of a TIER line naming a tier: with a WORKTREE line it marks a brief, whatever tier is read. */
+const BRIEF_TIER = /^[ \t]*TIER:[ \t]*(?:mundane|standard|hard)\b/imu;
 /** Words agents write for a tier, read as the tier they mean (as policy/judgment.ts reads risk). */
 const TIER_WORDS: Record<string, ModelTier> = {
   mundane: "mundane",
@@ -668,7 +674,8 @@ const tierOf = (text: string): Pick<RoleSelector, "tier" | "tierWord" | "unknown
   return words.length ? { unknownTier: words[0] } : { tier: "standard" };
 };
 /** A Workit implementer brief: its TIER and WORKTREE lines. */
-const isBrief = (text: string): boolean => tierWords(text).length > 0 && /^WORKTREE:/mu.test(text);
+const isBrief = (text: string): boolean =>
+  /^WORKTREE:/mu.test(text) && (BRIEF_TIER.test(text) || tierWords(text).length > 0);
 /** Spawn types with no role of their own: Claude Code's general-purpose (also its default), OpenCode's general. */
 const GENERAL = new Set(["", "general-purpose", "general"]);
 

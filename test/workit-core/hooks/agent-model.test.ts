@@ -380,3 +380,35 @@ test("G auto mode and a general-purpose spawn with a ROLE: decider line, W PreTo
     );
   });
 });
+
+test("G implementer.standard configured under enforce strict, W a spawn says TIER: urgent, T it is denied in every mode with the tiers and the corrected line, and that line then gets the configured model", () => {
+  withConfig({ enforce: "strict", roles: { implementer: { standard: "haiku" } } }, () => {
+    const input = (tier: string) => ({
+      subagent_type: "workit:implementer",
+      model: "opus",
+      prompt: `GOAL: x\n${tier}\nWORKTREE: /w/x\n`,
+    });
+    for (const mode of ["default", "auto"]) {
+      const out = spawn("Agent", input("TIER: urgent"), mode).hookSpecificOutput;
+      expect(out?.permissionDecision, mode).toBe("deny");
+      expect(out?.permissionDecisionReason, mode).toContain("mundane, standard, hard");
+      expect(out?.permissionDecisionReason, mode).toContain("`TIER: standard`");
+      expect(out?.updatedInput, mode).toBeUndefined();
+    }
+    for (const line of ["TIER: standard", "Tier: free users see a banner", "Tier: simple plan"])
+      expect(spawn("Agent", input(line)).hookSpecificOutput?.updatedInput?.model, line).toBe(
+        "haiku",
+      );
+  });
+});
+
+test("G an unknown tier on a spawn that also asks for isolation, W it is denied, T the one deny names both corrections", () => {
+  const out = spawn("Agent", {
+    subagent_type: "workit:implementer",
+    isolation: "worktree",
+    prompt: "TIER: urgent\nWORKTREE: /w/x\n",
+  }).hookSpecificOutput;
+  expect(out?.permissionDecision).toBe("deny");
+  expect(out?.permissionDecisionReason).toContain("`TIER: standard`");
+  expect(out?.permissionDecisionReason).toContain("Isolation goes");
+});
