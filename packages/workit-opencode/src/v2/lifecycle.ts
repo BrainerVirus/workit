@@ -78,12 +78,12 @@ type PreparedDispatch = {
   title: string | null;
   /** Persisted on the worker when its child starts (#1205); none when the store has no repository identity. */
   binding: WorkerBinding | null;
-  /** The worktree an implementer works in, recorded on its row when its child starts (#1222). */
+  /** The worktree an implementer works in, recorded on its row when its child starts. */
   worktree: string | null;
   completionReport?: { outcome: "completed"; summary: string; evidenceIds: []; findingIds: [] };
 };
 
-/** A finished child the lead continues by its sessionID: its worker, reopened for one more round (#1222). */
+/** A finished child the lead continues by its sessionID: its worker, reopened for one more round. */
 type Continuation = {
   taskId: string;
   workerId: string;
@@ -456,7 +456,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
           .join("; ")}`;
   };
 
-  /** An implementer launch needs no assign call once its prompt names a Workit worktree (#1222). */
+  /** An implementer launch needs no assign call once its prompt names a Workit worktree. */
   const implementerHint = (input: unknown): string => {
     if (launchAssignment(input).role !== "implementer") return "";
     const create = launchTarget(root, input).create ?? "workit fanout worktree create <slice>";
@@ -505,7 +505,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
   };
 
   /**
-   * Assigns the worker a launch on `target` is for (#1222): from its planned
+   * Assigns the worker a launch on `target` is for: from its planned
    * slice, else from the launch's own description. Its scope is the task's,
    * as for an assign call that names none, and records the worktree.
    */
@@ -1181,7 +1181,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
   };
 
   /**
-   * Lets the lead continue a child whose run ended (#1222): a finished
+   * Lets the lead continue a child whose run ended: a finished
    * implementer or investigator runs again as the same worker on the same
    * worktree; a child no row covers (launched before this branch had a task)
    * is assigned one on the worktree its launch or this prompt names. Throws

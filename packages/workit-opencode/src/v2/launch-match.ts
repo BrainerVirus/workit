@@ -8,7 +8,7 @@
 // anything is recorded, naming each worker's exact `WORKER: <id>` line.
 // A launch that names a Workit worktree (its `WORKTREE:` line, or a planned
 // slice) has a target: only an assignment that is evidently for it binds, and
-// with none the lifecycle assigns the worker itself (#1222).
+// with none the lifecycle assigns the worker itself.
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { parseWorktreeLine } from "@workit-dev/core/src/core/worker-binding";

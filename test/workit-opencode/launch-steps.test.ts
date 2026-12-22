@@ -1,4 +1,4 @@
-// #1222: on OpenCode a lead launches and continues Workit subagents with no
+// #1244: on OpenCode a lead launches and continues Workit subagents with no
 // separate workit_worker call. Every case runs the plugin's registered hooks
 // with the payloads OpenCode sends (a background `subagent` result, a child
 // whose directory is the lead's checkout, an `outcome` that keeps the last
