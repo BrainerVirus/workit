@@ -402,7 +402,10 @@ export const claudeAgentModel = (value: string): string | null => {
 
 const roleLabel = (selector: RoleSelector): string => {
   if (!selector.tier) return selector.role;
-  const read = selector.tierWord ? ` (TIER: ${selector.tierWord} read as ${selector.tier})` : "";
+  const read =
+    selector.tierWord && selector.tierWord !== selector.tier
+      ? ` (TIER: ${selector.tierWord} read as ${selector.tier})`
+      : "";
   return `${selector.role} ${selector.tier}${read}`;
 };
 
@@ -435,7 +438,12 @@ export const chooseSpawnModel = (
   const yields = enforceMode(cwd, dir) === "advise" || leadOverrideAllowed(cwd, dir);
   if (selector.unknownTier && !(givenModel && yields))
     return { ...none, refusal: unknownTierText(selector.unknownTier) };
-  const all = resolveRoleModels(cwd, selector, host, dir);
+  let all = resolveRoleModels(cwd, selector, host, dir);
+  // A mapped word (`TIER: high`) must not free a spawn that `standard` would hold.
+  if (selector.tierWord && !yields && !all.some((one) => one.source !== "built-in")) {
+    const standard = resolveRoleModels(cwd, { role: selector.role, tier: "standard" }, host, dir);
+    if (standard.some((one) => one.source !== "built-in")) all = standard;
+  }
   // A list for every host may name models this host cannot take: those are passed over.
   const takes = all.filter((one) => accept(one.model));
   const resolved = firstAvailable(takes.length ? takes : all, host);
@@ -637,10 +645,12 @@ const ROLE_LINE = /^[ \t]*ROLE:[ \t]*(decider|implementer|verifier|reviewer|expl
  */
 const TIER_LINE =
   /^[ \t]*TIER:[ \t]*[*_`"']*([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*?)[*_`"']*(?=[ \t]*$|[;,:.](?:[ \t]|$)|[ \t]{2}|[ \t]+[-–—][ \t]|[ \t]*\()/gmu;
-/** A line in any case that holds nothing but a tier's own name is one too (`Tier: hard`). */
-const PLAIN_TIER_LINE = /^[ \t]*TIER:[ \t]*(mundane|standard|hard)[ \t]*$/gimu;
-/** Any spelling of a TIER line naming a tier: with a WORKTREE line it marks a brief, whatever tier is read. */
-const BRIEF_TIER = /^[ \t]*TIER:[ \t]*(?:mundane|standard|hard)\b/imu;
+/**
+ * A tier's own name after `TIER:`, in any case and with any text behind it.
+ * Read first, and what it matches is final: under `models.enforce: "strict"` a
+ * prompt held to a tier's model must not escape it by its spelling.
+ */
+const TIER_NAME = /^[ \t]*TIER:[ \t]*(mundane|standard|hard)\b/imu;
 /** Words agents write for a tier, read as the tier they mean (as policy/judgment.ts reads risk). */
 const TIER_WORDS: Record<string, ModelTier> = {
   mundane: "mundane",
@@ -665,21 +675,18 @@ const TIER_WORDS: Record<string, ModelTier> = {
 };
 /** The words of a prompt's TIER lines, lowercase. */
 const tierWords = (text: string): string[] =>
-  [...text.matchAll(TIER_LINE), ...text.matchAll(PLAIN_TIER_LINE)].map((match) =>
-    match[1].toLowerCase(),
-  );
-/** The tier of a prompt: a TIER line naming one, else the first mapped word, else `standard`. */
+  [...text.matchAll(TIER_LINE)].map((match) => match[1].toLowerCase());
+/** The tier of a prompt: the first TIER_NAME, else the first mapped word, else `standard`. */
 const tierOf = (text: string): Pick<RoleSelector, "tier" | "tierWord" | "unknownTier"> => {
+  const named = TIER_NAME.exec(text)?.[1].toLowerCase();
+  if (named) return { tier: named as ModelTier };
   const words = tierWords(text);
-  const exact = words.find((word) => TIER_WORDS[word] === word);
-  if (exact) return { tier: TIER_WORDS[exact] };
   const mapped = words.find((word) => Object.hasOwn(TIER_WORDS, word));
   if (mapped) return { tier: TIER_WORDS[mapped], tierWord: mapped };
   return words.length ? { unknownTier: words[0] } : { tier: "standard" };
 };
-/** A Workit implementer brief: its TIER and WORKTREE lines. */
-const isBrief = (text: string): boolean =>
-  /^WORKTREE:/mu.test(text) && (BRIEF_TIER.test(text) || tierWords(text).length > 0);
+/** A Workit implementer brief: a WORKTREE line and a TIER line naming a tier by its own name. */
+const isBrief = (text: string): boolean => /^WORKTREE:/mu.test(text) && TIER_NAME.test(text);
 /** Spawn types with no role of their own: Claude Code's general-purpose (also its default), OpenCode's general. */
 const GENERAL = new Set(["", "general-purpose", "general"]);
 

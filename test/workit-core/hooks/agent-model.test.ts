@@ -381,6 +381,31 @@ test("G auto mode and a general-purpose spawn with a ROLE: decider line, W PreTo
   });
 });
 
+test("G one implementer tier configured under enforce strict, W a spawn names haiku and spells its tier in any way, T the configured model still wins", () => {
+  const modelOf = (line: string) =>
+    spawn("Agent", {
+      subagent_type: "workit:implementer",
+      prompt: `${line}\nWORKTREE: /w/x`,
+      model: "haiku",
+    }).hookSpecificOutput?.updatedInput?.model;
+  withConfig({ enforce: "strict", roles: { implementer: { hard: "opus" } } }, () => {
+    for (const line of [
+      "TIER: hard",
+      "TIER: high",
+      "TIER: hard because it is a race",
+      "TIER: hard—race",
+      "TIER: hard!",
+      "Tier: hard - race",
+      "Tier: hard.",
+    ])
+      expect(modelOf(line), line).toBe("opus");
+  });
+  withConfig({ enforce: "strict", roles: { implementer: { standard: "opus" } } }, () => {
+    for (const line of ["TIER: high", "TIER: **hard**", "TIER: low", "Tier: simple plan"])
+      expect(modelOf(line), line).toBe("opus");
+  });
+});
+
 test("G implementer.standard configured under enforce strict, W a spawn says TIER: urgent, T it is denied in every mode with the tiers and the corrected line, and that line then gets the configured model", () => {
   withConfig({ enforce: "strict", roles: { implementer: { standard: "haiku" } } }, () => {
     const input = (tier: string) => ({

@@ -203,7 +203,6 @@ test("G TIER: banana, W the model is chosen, T none is, and the refusal lists mu
 test("G prompts with and without TIER lines, W roleForAgentType reads them, T a real tier beats a mapped word and no line means standard", () => {
   const tierOf = (prompt: string) => roleForAgentType("workit-implementer", prompt);
   expect(tierOf("do it")).toEqual({ role: "implementer", tier: "standard" });
-  expect(tierOf("TIER: **hard**")).toEqual({ role: "implementer", tier: "hard" });
   expect(tierOf("TIER: high\nTIER: mundane")).toEqual({ role: "implementer", tier: "mundane" });
   expect(tierOf("TIER: hard\nTIER: mundane")).toEqual({ role: "implementer", tier: "hard" });
   expect(tierOf("TIER: 3")).toEqual({ role: "implementer", unknownTier: "3" });
@@ -226,7 +225,6 @@ test("G TIER text that declares no tier, W roleForAgentType reads it, T prose an
     "TIER: free users see a banner",
     "TIER: <mundane | standard | hard: how much model the slice needs>",
     "TIER: <mundane>",
-    "TIER: mundane | standard | hard",
     "TIER:",
     "The TIER: hard line",
   ])
@@ -241,24 +239,41 @@ test("G TIER text that declares no tier, W roleForAgentType reads it, T prose an
     "TIER: hard  model: opus",
     "TIER: hard.",
     "  TIER: hard",
-    "TIER: `hard`",
     "TIER: hard - three packages",
-    "TIER: hard — a migration",
+    "TIER: hard—race",
+    "TIER: hard because it is a race",
+    "TIER: hard!",
+    "TIER: hard/complex",
+    "TIER: hard -race",
     "Tier: hard",
+    "Tier: hard - race",
+    "Tier: hard.",
+    "Tier: hard - x\nTIER: standard",
+    "TIER: banana\nTIER: hard",
   ])
     expect(tierOf(`GOAL: x\n${line}\nWORKTREE: /w/x`), line).toEqual({
       role: "implementer",
       tier: "hard",
     });
+  expect(tierOf("TIER: mundane | standard | hard")).toEqual({
+    role: "implementer",
+    tier: "mundane",
+  });
+  // Quoted, main read `standard`: the word is kept so strict can still hold it to that model.
+  expect(tierOf("TIER: **hard**")).toEqual({ role: "implementer", tier: "hard", tierWord: "hard" });
+  expect(tierOf("TIER: high\nTIER: banana")).toEqual({
+    role: "implementer",
+    tier: "hard",
+    tierWord: "high",
+  });
   for (const word of ["difícil", "difi\u0301cil", "élevé", "高"])
     expect(tierOf(`TIER: ${word}`)).toEqual({ role: "implementer", unknownTier: word });
 });
 
 test("G a general spawn whose brief spells the tier as main read it, W roleForAgentType reads it, T it is still an implementer; an unfilled brief stays a default spawn", () => {
   expect(roleForAgentType("general", "Tier: hard\nWORKTREE: /w/x")?.role).toBe("implementer");
-  expect(roleForAgentType("general", "TIER: <mundane | hard>\nWORKTREE: /w/x")).toEqual({
-    role: "default",
-  });
+  for (const line of ["TIER: <mundane | hard>", "TIER: high"])
+    expect(roleForAgentType("general", `${line}\nWORKTREE: /w/x`)).toEqual({ role: "default" });
 });
 
 test("G an OpenCode implementer spawn, W its prompt says TIER: high, T it runs on the hard model with a note", () => {
