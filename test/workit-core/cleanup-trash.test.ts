@@ -388,6 +388,20 @@ test("Given a cleanup killed after it locked a worktree and before it moved it, 
   expect(names(world)).toEqual([]);
 });
 
+test("Given a restore or a cleanup of 15 days ago that was cut short, so that its worktree is locked in its own place, Then the purge keeps it and names the restore", () => {
+  const world = setup();
+  const { dir, path: at } = trashed(world);
+  age(world, "x", 15);
+  git(world.main, "worktree", "move", "--force", "--force", at, dir);
+  const purge = purgeTrash(world.main, 14, world.env);
+  expect(purge.purged).toEqual([]);
+  expect(purgeLines(purge)).toContain(
+    `kept x: it is in its own place, ${dir}; workit gc --restore x finishes that`,
+  );
+  expect(existsSync(dir)).toBe(true);
+  expect(restoreTrash(world.main, "x")).toMatchObject({ path: dir, branch: "feature/x" });
+});
+
 test("Given a restore while a sweep is about to take the same worktree, Then the sweep leaves it", () => {
   const world = setup();
   const item = slice(world, "x");

@@ -414,6 +414,8 @@ until it is fixed.
 - On macOS and Windows Workit cannot see which processes have their working
   directory in a worktree, and on Linux not those of another user.
 - A clean filter that drops part of a file hides edits to that part from git,
-  and from Workit: a restore within 14 days has them.
+  and from Workit: a restore within 14 days has them. The exception is
+  `workit pr merge` run inside the worktree when the trunk changed that file
+  too: git overwrites it when it leaves the branch, before the move.
 - `workit fanout worktree release` and `git worktree remove` do not use the
   trash.

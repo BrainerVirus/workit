@@ -988,6 +988,9 @@ const purgeHold = (
       [entry.path, entry.from].some((dir) => canonical(dir) === canonical(target)),
     ) ?? keptBy(keeps, "branch", (target) => target === entry.branch);
   if (kept) return `decision ${kept.decision} keeps it`;
+  // A restore or a cleanup that was cut short: a worktree in its place is no trash.
+  if (unmoved(entry) && fs.existsSync(entry.path))
+    return `it is in its own place, ${entry.path}; workit gc --restore ${entry.name} finishes that`;
   const now = registeredWorktrees(cwd).find((tree) => path.resolve(tree.path) === entry.path);
   if (now?.head !== entry.head) return "it moved since it was trashed";
   if (!fs.existsSync(entry.path)) return null;
@@ -1119,7 +1122,7 @@ const restoreBranchOf = (cwd: string, entry: TrashEntry, out: TrashRestore): voi
   }
   const head = gitRun(entry.from, ["rev-parse", "--verify", "--quiet", "HEAD"]).stdout.trim();
   const ref = `refs/heads/${entry.branch}`;
-  const elsewhere = listWorktrees(cwd).find((tree) => tree.branch === ref);
+  const elsewhere = nativeWorktrees(cwd).find((tree) => tree.branch === ref);
   const failed =
     (head === entry.head ? null : `it moved to ${head.slice(0, 12)} in the trash`) ??
     (elsewhere ? `${entry.branch} is checked out in ${elsewhere.path}` : null) ??
