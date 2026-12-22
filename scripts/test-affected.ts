@@ -5,21 +5,27 @@
 // runs itself; a changed source file under packages/<pkg>/src/ runs the test
 // files under test/<pkg>/ named after it and every test file that imports it,
 // by path alias, relative path or package name; a changed helper under test/
-// runs its importers. Anything else (root config, scripts/, bun.lock, a
-// package's entry, a fixture) runs the full unit tier. The full `test` check
-// still runs once before a verdict: this selection is a grep, not a proof.
+// runs its importers; a changed doc runs the tests that
+// read docs. Anything else (root config, scripts/, bun.lock, a package's entry,
+// a fixture) runs the full unit tier. The full `test` check still runs once
+// before a verdict: this selection is a grep, not a proof.
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
-import { PACKAGING, bunTest, runArgs, tierArgs } from "./test";
+import { DOCS_TESTS, PACKAGING, runArgs, runLocal, tierArgs } from "./test";
 
 type Selection =
   | { kind: "none"; note: string }
   | { kind: "full"; reason: string }
   | { kind: "some"; files: string[] };
 
-/** One test file and the module specifiers it imports, as written. */
-type TestFile = { file: string; specifiers: string[] };
+/** One test file, the module specifiers it imports, as written, and the repo docs it names. */
+type TestFile = { file: string; specifiers: string[]; docs?: string[] };
+
+// Markdown elsewhere (skills, agents, templates, fixtures) is product content
+// that tests read by directory: it stays unmapped and runs the full tier.
+const DOC = /^(docs\/.+|(\.github\/)?[^/]+\.md|packages\/[^/]+\/README\.md|\.gitattributes)$/;
+const CHANGELOG = "CHANGELOG.md";
 
 const SOURCE = /\.(ts|tsx|mts|mjs|js)$/;
 const TEST = /\.test\.(ts|tsx)$/;
@@ -28,6 +34,19 @@ const SPECIFIER = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\brequire\s*\(\s*)[
 /** The module specifiers a source text imports, re-exports or requires. */
 export function importSpecifiers(text: string): string[] {
   return [...text.matchAll(SPECIFIER)].map((match) => match[1]);
+}
+
+const DOC_PATH = /docs\/[\w./-]+\.\w+|\.gitattributes/g;
+// Fixture repos write a README.md or CHANGELOG.md of their own, so a root file
+// counts only where it is joined to this repo's root.
+const ROOT_DOC = /\b(?:REPO_ROOT|repoRoot|ROOT)\s*,\s*["']([^"'/]+\.md)["']/g;
+
+/** The repo docs a source text names: paths under docs/, .gitattributes, and root Markdown it reads. */
+export function namedDocs(text: string): string[] {
+  return [
+    ...[...text.matchAll(DOC_PATH)].map((match) => match[0]),
+    ...[...text.matchAll(ROOT_DOC)].map((match) => match[1]),
+  ];
 }
 
 const isPackaging = (file: string): boolean =>
@@ -99,7 +118,15 @@ export function selectTests(
   if (changed.length === 0) return { kind: "none", note: "no changed file" };
   const known = new Set(testFiles.map((test) => test.file));
   const selected = new Set<string>();
-  for (const file of changed) {
+  const docs = new Set<string>();
+  // Nearly every change adds a changelog entry, so next to other files it selects nothing.
+  const others = changed.filter((file) => file !== CHANGELOG);
+  for (const file of others.length > 0 ? others : changed) {
+    if (DOC.test(file)) {
+      for (const test of DOCS_TESTS) if (known.has(test)) docs.add(test);
+      for (const test of testFiles) if (test.docs?.includes(file)) selected.add(test.file);
+      continue;
+    }
     const reason = unmappable(file);
     if (reason) return { kind: "full", reason };
     if (TEST.test(file)) {
@@ -120,7 +147,8 @@ export function selectTests(
     }
     for (const test of hits) selected.add(test.file);
   }
-  const files = [...selected].filter((file) => !isPackaging(file)).toSorted();
+  const unit = [...selected].filter((file) => !isPackaging(file));
+  const files = [...new Set([...unit, ...docs])].toSorted();
   return files.length === 0
     ? {
         kind: "none",
@@ -150,12 +178,24 @@ function changedFiles(root: string, against: string): string[] | string {
   return [...new Set([...lines(diff), ...lines(untracked)])].toSorted();
 }
 
+/** The docs a test names, itself or through a helper it imports (a budget file's path lives in one). */
+function docsOf(root: string, file: string, text: string, specifiers: readonly string[]): string[] {
+  const helpers = specifiers.flatMap((specifier) => {
+    const target = resolveSpecifier(specifier, file, new Map());
+    const helper = path.join(root, `${target}.ts`);
+    return target?.startsWith("test/") && existsSync(helper) ? [readFileSync(helper, "utf8")] : [];
+  });
+  return [...new Set([text, ...helpers].flatMap(namedDocs))];
+}
+
 export function listTests(root: string, dir: string): TestFile[] {
   return readdirSync(path.join(root, dir), { withFileTypes: true }).flatMap((entry) => {
     const file = `${dir}/${entry.name}`;
     if (entry.isDirectory()) return entry.name === "node_modules" ? [] : listTests(root, file);
     if (!TEST.test(entry.name)) return [];
-    return [{ file, specifiers: importSpecifiers(readFileSync(path.join(root, file), "utf8")) }];
+    const text = readFileSync(path.join(root, file), "utf8");
+    const specifiers = importSpecifiers(text);
+    return [{ file, specifiers, docs: docsOf(root, file, text, specifiers) }];
   });
 }
 
@@ -189,17 +229,11 @@ if (import.meta.main) {
   }
   if (selection.kind === "full") {
     console.log(`test-affected: running the full unit tier: ${selection.reason}.`);
-    process.exit(bunTest(tierArgs("unit", rest)));
+    process.exit(runLocal(rest, (workers) => tierArgs("unit", rest, workers)));
   }
   console.log(
     `test-affected: ${selection.files.length} of ${tests.length} test files selected for ${changed.length} changed files.`,
   );
-  process.exit(
-    bunTest(
-      runArgs(
-        selection.files.map((file) => `./${file}`),
-        rest,
-      ),
-    ),
-  );
+  const files = selection.files.map((file) => `./${file}`);
+  process.exit(runLocal(rest, (workers) => runArgs(files, rest, workers), files.length));
 }

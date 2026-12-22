@@ -3,7 +3,8 @@
 // test/fixtures/stats/ledger.jsonl, and the metrics checked against values
 // computed by hand in the comments.
 import { afterEach, expect, test } from "bun:test";
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { Database } from "bun:sqlite";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
@@ -28,11 +29,17 @@ type Spec = {
   usage: Usage;
   text?: string;
   calls?: Call[];
+  entrypoint?: string;
 };
 
 /** One Claude Code transcript: a prompt, one assistant message, its tool results. */
 const transcript = (spec: Spec): string => {
-  const base = { sessionId: spec.id, cwd: spec.cwd, timestamp: spec.at };
+  const base = {
+    sessionId: spec.id,
+    cwd: spec.cwd,
+    timestamp: spec.at,
+    ...(spec.entrypoint ? { entrypoint: spec.entrypoint } : {}),
+  };
   const calls = spec.calls ?? [];
   const content = [
     ...(spec.text ? [{ type: "text", text: spec.text }] : []),
@@ -175,7 +182,7 @@ const setup = () => {
     WORKIT_CODEX_DIR: path.join(root, "no-codex"),
     WORKIT_OPENCODE_DATA_DIR: path.join(root, "no-opencode"),
   };
-  return { root, env, project, write, opus };
+  return { root, clone, env, project, write, opus };
 };
 
 const cli = async (root: string, env: NodeJS.ProcessEnv, argv: string[]) => {
@@ -221,6 +228,7 @@ test("Given 3 lead sessions with 2 hand-offs in a 1-week window, 1 outside, and 
   // Weighted 300 + 20 + 300 + 150 = 770 and raw 1150 + 12 + 220 + 560 = 1942 over PRs 10 and 11.
   expect(data.tokens).toEqual({
     prs: 2,
+    siblingPrs: 0,
     weightedPerPr: 385,
     rawPerPr: 971,
     costMicroPerPr: null,
@@ -293,6 +301,47 @@ test("Given sessions whose cwd has no Workit ledger, When stats runs, Then their
     "coverage: 4 sessions in 1 repos with a Workit ledger; left out 2 sessions (1 repos without a ledger",
   );
   expect(human.stdout).toContain("hand-offs per week: 2 (2 over n 5 lead sessions");
+});
+
+test("Given one OpenCode subagent session and its Claude Code transcript copy, and a PR merged in the repo beside the clone, When stats runs, Then the session counts once, under OpenCode, and the PR counts once", async () => {
+  const { root, clone, env, write, opus } = setup();
+  const ms = Date.parse("2026-11-04T09:00:00.000Z");
+  const opencode = path.join(root, "opencode");
+  mkdirSync(opencode);
+  const db = new Database(path.join(opencode, "opencode.db"));
+  try {
+    const sql = readFileSync(
+      path.resolve(import.meta.dir, "../fixtures/index-db/opencode.sql"),
+      "utf8",
+    );
+    db.exec(sql.slice(0, sql.indexOf("INSERT INTO `session_v2`")));
+    const insert = db.query(
+      `INSERT INTO session_v2 (id, project_id, parent_id, slug, directory, tokens_input, model,
+         time_created, time_updated) VALUES (?, 'p', ?, 's', ?, ?, '{"id":"opus"}', ?, ?)`,
+    );
+    insert.run("ses_lead", null, clone, 0, ms, ms);
+    insert.run("ses_child", "ses_lead", clone, 1000, ms, ms);
+  } finally {
+    db.close();
+  }
+  write("twin.jsonl", {
+    id: "twin",
+    cwd: clone,
+    at: "2026-11-04T09:00:00.000Z",
+    model: opus,
+    usage: { input: 1000, output: 0, cacheRead: 0, cacheWrite: 0 },
+    entrypoint: "opencode",
+  });
+  const sibling = path.join(root, "clone-e2e", ".git", "workit", "ledger");
+  mkdirSync(sibling, { recursive: true });
+  const merged = { at: "2026-11-04T10:00:00.000Z", type: "pr.merged", pr: 10, mergeSha: "e2e" };
+  writeFileSync(path.join(sibling, "ledger.jsonl"), `${JSON.stringify(merged)}\n`.repeat(2));
+
+  const { data } = await statsJson(root, { ...env, WORKIT_OPENCODE_DATA_DIR: opencode });
+  // setup()'s 3 leads and 1 subagent, plus OpenCode's own lead and child.
+  expect(data.sessions).toEqual({ lead: 4, subagent: 2 });
+  // Weighted 770 + 1000 once, over PRs 10 and 11 of the clone and 10 of its sibling.
+  expect(data.tokens).toMatchObject({ prs: 3, siblingPrs: 1, weightedPerPr: 590 });
 });
 
 test("Given any window, When `workit stats --json` runs, Then stdout is one envelope under 2,000 bytes", async () => {

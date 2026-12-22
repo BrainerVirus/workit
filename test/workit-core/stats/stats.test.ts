@@ -68,10 +68,15 @@ test("Given a clone, its linked worktree (relative gitdir), a git dir without a 
   mkdirSync(path.join(root, "plain"));
   const resolve = cloneResolver();
   const main = resolve(path.join(repo, "deleted", "subdir"));
-  expect(main).toEqual({ repo: `${path.basename(root)}/repo`, ledger });
+  expect(main).toEqual({
+    repo: `${path.basename(root)}/repo`,
+    common: path.join(repo, ".git"),
+    ledger,
+  });
   expect(resolve(worktree)).toBe(main);
   expect(resolve(path.join(root, "other"))).toEqual({
     repo: `${path.basename(root)}/other`,
+    common: path.join(root, "other", ".git"),
     ledger: null,
   });
   expect(resolve(path.join(root, "plain"))).toBeNull();
@@ -90,7 +95,7 @@ test("Given a ledger past one read chunk with multi-byte text, When it is scanne
   ];
   writeFileSync(file, rows.join(""));
   const found = scanLedger(file, SINCE, UNTIL);
-  expect([...found.merged]).toEqual(["7"]);
+  expect([...found.merged.keys()]).toEqual(["7"]);
   expect(found.checks).toEqual([{ name: "(ad hoc)", ms: 5, key: null, passed: false }]);
   expect(scanLedger(path.join(root, "missing.jsonl"), SINCE, UNTIL).checks).toEqual([]);
 });
@@ -199,6 +204,65 @@ test("Given sessions updated exactly at the window's start, 1 ms before its end,
     lead: 2,
     subagent: 0,
   });
+});
+
+/** A repo at `<root>/<name>` whose ledger holds `rows`. */
+const repoWith = (root: string, name: string, rows: object[]): string => {
+  const ledgerDir = path.join(root, name, ".git", "workit", "ledger");
+  mkdirSync(ledgerDir, { recursive: true });
+  writeFileSync(
+    path.join(ledgerDir, "ledger.jsonl"),
+    rows.map((row) => `${JSON.stringify(row)}\n`).join(""),
+  );
+  return path.join(root, name);
+};
+const mergedRow = (pr: number, mergeSha: string | null, at = "2026-11-04T00:00:00.000Z") => ({
+  at,
+  type: "pr.merged",
+  pr,
+  mergeSha,
+});
+
+test("Given a session in one repo and merges in the repos beside it, When stats are computed, Then each merged PR counts once, a second clone's copy of a merge and other folders add none, and sibling checks stay out", () => {
+  const root = tempRoot();
+  const home = path.join(root, "workspace");
+  const repo = repoWith(home, "app", [mergedRow(1, "aaa")]);
+  repoWith(home, "app-e2e", [
+    // The same number as app's PR, but another repo's merge.
+    mergedRow(1, "bbb"),
+    mergedRow(2, null),
+    mergedRow(2, null),
+    mergedRow(3, "ccc", "2026-11-20T00:00:00.000Z"),
+    { at: "2026-11-04T00:00:00.000Z", type: "check", name: "test", durationMs: 5 },
+  ]);
+  repoWith(home, "app-second-clone", [mergedRow(1, "aaa")]);
+  mkdirSync(path.join(home, "notes"));
+  // Not beside the session's repo.
+  repoWith(root, "elsewhere", [mergedRow(9, "ddd")]);
+  const tokens = { input: 90, output: 0, reasoning: null, cacheRead: 0, cacheWrite: 0, total: 90 };
+  const stats = computeStats(
+    [session({ id: "a", cwd: repo, tokens }), session({ id: "b", cwd: repo })],
+    { sinceMs: SINCE, untilMs: UNTIL },
+  );
+  expect(stats.tokens).toMatchObject({
+    prs: 3,
+    siblingPrs: 2,
+    weightedPerPr: 30,
+    coverage: { reposWithLedger: 1 },
+    repos: [{ prs: 1 }],
+  });
+  expect(stats.checks.n).toBe(0);
+});
+
+test("Given sessions in two sibling repos, When stats are computed, Then neither repo's merges count again as a sibling's", () => {
+  const root = tempRoot();
+  const one = repoWith(root, "one", [mergedRow(1, null)]);
+  const two = repoWith(root, "two", [mergedRow(2, null)]);
+  const stats = computeStats([session({ id: "a", cwd: one }), session({ id: "b", cwd: two })], {
+    sinceMs: SINCE,
+    untilMs: UNTIL,
+  });
+  expect(stats.tokens).toMatchObject({ prs: 2, siblingPrs: 0 });
 });
 
 const HOUR = 3_600_000;

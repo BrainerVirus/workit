@@ -149,7 +149,7 @@ jobs:
             "bun run doctor"
             "actionlint"
             "zizmor --offline --no-progress --config .github/zizmor.yml .github/workflows"
-            "bun test test/artifacts/docs-commands.test.ts test/artifacts/docs-links.test.ts test/artifacts/diagram-twins.test.ts test/workit-cli/docs-cli-table.test.ts test/workit-cli/dir.test.ts"
+            "bun scripts/test.ts docs"
           )
           out="$RUNNER_TEMP/gates"
           mkdir -p "$out"

@@ -29,7 +29,7 @@ export const SESSION_HOSTS = [
 export type SessionHost = (typeof SESSION_HOSTS)[number];
 export const isSessionHost = (host: string): host is SessionHost =>
   (SESSION_HOSTS as readonly string[]).includes(host);
-const hostId = (host: HostName): number => HOSTS.indexOf(host) + 1;
+export const hostId = (host: HostName): number => HOSTS.indexOf(host) + 1;
 export const hostName = (id: number): HostName | "unknown" => HOSTS[id - 1] ?? "unknown";
 
 /**

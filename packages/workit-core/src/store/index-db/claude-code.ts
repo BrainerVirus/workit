@@ -14,7 +14,7 @@ import path from "node:path";
 import { userHome } from "../../core/workit-paths.mjs";
 import type { SqlDb } from "../threads/sqlite";
 import type { ThreadsStore } from "../threads/store";
-import { REFUSAL_CODES, sessionRow, type RefusalCode } from "./schema";
+import { hostId, REFUSAL_CODES, sessionRow, type RefusalCode } from "./schema";
 import type { HostSync } from "./sync";
 
 /** `WORKIT_CLAUDE_PROJECTS_DIR`, else `<CLAUDE_CONFIG_DIR or ~/.claude>/projects`. */
@@ -281,21 +281,19 @@ const headHash = (file: string, upTo: number): number => {
 type ReadLimits = { chunk: number; maxLine: number };
 
 /**
- * Parses `file` from `offset` to `size`; returns the delta and the offset
- * after the last full line. A line longer than a chunk is kept as the list of
- * its chunks and joined once, at its newline; a line over `maxLine` is dropped
- * as it grows and never parsed, and the offset still moves past it.
+ * Calls `onLine` with each full line of `file` from `offset` to `size` until it
+ * answers true; returns the offset after the last full line. A line longer
+ * than a chunk is kept as the list of its chunks and joined once, at its
+ * newline; a line over `maxLine` is dropped as it grows and never passed on,
+ * and the offset still moves past it.
  */
-export const readTail = (
+const eachLine = (
   file: string,
   offset: number,
   size: number,
-  lastMessage: number | null,
-  limits: ReadLimits = { chunk: CHUNK, maxLine: MAX_LINE },
-): { delta: Delta; end: number } => {
-  const delta = emptyDelta(lastMessage);
-  const seen = new Set<number>();
-  const commands = new Map<string, string>();
+  limits: ReadLimits,
+  onLine: (raw: string) => boolean | void,
+): number => {
   const fd = fs.openSync(file, "r");
   let end = offset;
   try {
@@ -326,13 +324,13 @@ export const readTail = (
       if (!skipping && carried + first <= limits.maxLine) {
         const line = carried ? Buffer.concat([...carry, data.subarray(0, first)]) : data;
         const raw = line.toString("utf8", 0, carried + first);
-        if (raw) readLine(delta, raw, seen, commands);
+        if (raw && onLine(raw)) return end;
       }
       skipping = false;
       const last = data.lastIndexOf(0x0a);
       if (last > first)
         for (const raw of data.toString("utf8", first + 1, last).split("\n"))
-          if (raw) readLine(delta, raw, seen, commands);
+          if (raw && onLine(raw)) return end;
       end = position - (got - last - 1);
       carry = last + 1 < got ? [data.subarray(last + 1)] : [];
       carried = got - last - 1;
@@ -340,7 +338,62 @@ export const readTail = (
   } finally {
     fs.closeSync(fd);
   }
+  return end;
+};
+
+/** Parses `file` from `offset` to `size`; returns the delta and the offset after the last full line. */
+export const readTail = (
+  file: string,
+  offset: number,
+  size: number,
+  lastMessage: number | null,
+  limits: ReadLimits = { chunk: CHUNK, maxLine: MAX_LINE },
+): { delta: Delta; end: number } => {
+  const delta = emptyDelta(lastMessage);
+  const seen = new Set<number>();
+  const commands = new Map<string, string>();
+  const end = eachLine(file, offset, size, limits, (raw) => readLine(delta, raw, seen, commands));
   return { delta, end };
+};
+
+/** The entrypoint of a session OpenCode runs on the Claude Code harness. */
+const OPENCODE_ENTRYPOINT = "opencode";
+/** The entrypoint sits in a transcript's first lines: a small chunk usually finds it. */
+const PROBE = { chunk: 64 * 1024, maxLine: MAX_LINE };
+
+/**
+ * Whether the transcript is OpenCode's own copy of a session its reader
+ * already counts: the first line that names an `entrypoint` names OpenCode.
+ */
+const isOpencodeTwin = (file: string, size: number): boolean => {
+  let entrypoint = "";
+  eachLine(file, 0, size, PROBE, (raw) => {
+    if (!raw.includes('"entrypoint"')) return false;
+    try {
+      const line: unknown = JSON.parse(raw);
+      if (isBlock(line)) entrypoint = text(line.entrypoint);
+    } catch {
+      // Not a transcript line: the next one may name it.
+    }
+    return entrypoint !== "";
+  });
+  return entrypoint === OPENCODE_ENTRYPOINT;
+};
+
+/** Drops the Claude Code session `nativeId` with its counts and watermark, if it was indexed. */
+const dropSession = (store: ThreadsStore, nativeId: string): void => {
+  const row = store.db.get("SELECT id FROM sessions WHERE host = $host AND native_id = $native", {
+    host: hostId("claude-code"),
+    native: nativeId,
+  });
+  if (!row) return;
+  const id = Number(row.id);
+  store.write((db) => {
+    for (const table of ["session_refusals", "sources"])
+      db.run(`DELETE FROM ${table} WHERE session_id = $id`, { id });
+    db.run("UPDATE sessions SET lead_id = NULL WHERE lead_id = $id", { id });
+    db.run("DELETE FROM sessions WHERE id = $id", { id });
+  });
 };
 
 const resetSession = (db: SqlDb, id: number): void => {
@@ -402,7 +455,8 @@ const applyDelta = (db: SqlDb, id: number, delta: Delta): void => {
 
 /**
  * Brings every transcript's session up to date; `read` is the bytes parsed.
- * A transcript not written since `sinceMs` (the retention cutoff) is skipped.
+ * A transcript not written since `sinceMs` (the retention cutoff) is skipped,
+ * and one OpenCode wrote is never a Claude Code session.
  */
 export const syncClaudeCode = (
   store: ThreadsStore,
@@ -435,6 +489,14 @@ export const syncClaudeCode = (
       }
     }
     if (!fresh && known && stat.size === Number(known.size)) continue;
+    try {
+      if (isOpencodeTwin(transcript.file, stat.size)) {
+        dropSession(store, transcript.nativeId);
+        continue;
+      }
+    } catch {
+      continue;
+    }
     const offset = fresh || !known ? 0 : Number(known.offset);
     const lastMessage =
       fresh || !known || known.last_message === null ? null : Number(known.last_message);

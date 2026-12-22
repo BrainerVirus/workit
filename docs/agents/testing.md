@@ -48,6 +48,12 @@ work and close that host before you switch it, and switch it back after.
 `PACKAGING` list in `scripts/test.ts` defines the split. Plain `bun test`
 runs everything; `bun test <path>` runs one file.
 
+Local runs (both tiers and `test:affected`) spread their files across workers
+(`bun test --parallel=<n>`) and print the count: at most 4, one per core, and
+one per 220 MB of available memory. `WORKIT_TEST_WORKERS=<n>` overrides it;
+`--parallel` or `--isolate` passed as an argument wins. With `CI` set these
+commands stay serial; the CI shards choose their own mode ([below](#ci-shards)).
+
 - `bun run test`: the unit tier, everything not in `PACKAGING`, including
   `test/acceptance/` (`bun run test:acceptance` runs just
   `test/acceptance/deterministic.test.ts`).
@@ -56,8 +62,11 @@ runs everything; `bun test <path>` runs one file.
   against its merge base with `origin/main`, untracked files included, and
   runs each changed test file, the tests under `test/<pkg>/` that mirror a
   changed `packages/<pkg>/src/` module, and every test file that imports a
-  changed module or test helper. A change it cannot map (root config,
-  `scripts/`, `bun.lock`, a package's `index` or `core.ts`, a fixture, or a
+  changed module or test helper. A docs change (`docs/**`, root or `.github/`
+  Markdown, a package README, `.gitattributes`) runs the docs tests CI's fast
+  checks run (`DOCS_TESTS`) and any test that names the file; `CHANGELOG.md`
+  next to other changes adds nothing. A change it cannot map (root config,
+  `scripts/`, `bun.lock`, a skill or template, a package's `index` or `core.ts`, a fixture, or a
   module no test mirrors or imports) runs the whole unit tier and prints why;
   no diff runs nothing and exits 0. `--base=<ref>` diffs against another
   ref, such as a stacked branch's parent. Implementers run it while iterating, then
@@ -136,7 +145,9 @@ since its spawn-heavy tests timed out under parallel load (#415), with
 `--parallel` gives each worker's files. Without it a file's leftover env (a
 `WORKIT_CONFIG`, `PATH` or `HOME`) failed later, unrelated files by shard
 order. The local `unit` and `packaging` tiers isolate too. The test preload
-also turns off git auto-maintenance (`GIT_CONFIG_*`) in throwaway repos. Aggregator jobs
+also drops every inherited `GIT_*` variable except `GIT_TERMINAL_PROMPT` (an
+agent shell's `GIT_EDITOR=false` failed merges) and turns off git
+auto-maintenance (`GIT_CONFIG_*`) in throwaway repos. Aggregator jobs
 keep the required check names (`test (ubuntu-latest)`, `test (macos-latest)`,
 `test (windows-latest)`).
 
@@ -168,11 +179,10 @@ keyed by OS, Bun version and the `bun.lock` hash with no fallback key (a cold
 `bun install --frozen-lockfile` still runs after the restore.
 
 Every shard uploads the durations it measured (`timings-<leg>-<i>` artifacts).
-Refresh the committed files when the balance drifts: `gh run download <run>
---pattern 'timings-*'` from a green main run, then for each file keep the value
-from the shard that ran it (the one whose value differs from the committed
-file) into `test/timings/<leg>.json`. A file missing from the timings lands on
-a shard unweighted, which is how the Windows shards drifted from 2 to 4.5 min.
+`bun scripts/refresh-timings.ts` writes the median of the last three green main
+runs into `test/timings/<leg>.json`. A file missing from the timings lands on a
+shard unweighted, which is how the Windows shards drifted twice; more than 15%
+missing fails `test/scripts/timings.test.ts`.
 
 ### Timeouts
 
@@ -202,7 +212,7 @@ Markdown skip the test legs (`changes` job, covered by
 (`test/artifacts/docs-commands.test.ts`, `docs-links.test.ts` and `diagram-twins.test.ts`,
 `test/workit-cli/docs-cli-table.test.ts` and `dir.test.ts`) run in
 "fast checks" as `docs-tests`, which every PR runs; add a new docs-reading test
-there.
+there and to `DOCS_TESTS` in `scripts/test-affected.ts`.
 
 ### Line endings
 

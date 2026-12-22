@@ -34,9 +34,9 @@ export const INDEXED_HOSTS: readonly HostName[] = READERS.map(([host]) => host);
  * What the readers count and how. Bump it whenever a reader counts something
  * differently: the next sync reads every host store again from the start
  * instead of keeping old counts. 2: a hook-deny result is no longer also a
- * refusal.
+ * refusal. 3: a transcript OpenCode wrote is no longer a Claude Code session.
  */
-export const READER_VERSION = 2;
+export const READER_VERSION = 3;
 
 /**
  * Drops the watermarks when the rows were read by another reader version, so

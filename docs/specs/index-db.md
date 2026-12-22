@@ -74,7 +74,8 @@ disk is read again from the start: a Claude Code session is reset before its
 re-read, and Codex and OpenCode rows are overwritten. A change to what a reader
 counts bumps it, so a session still on disk never mixes old and new counts. A
 session whose transcript the host has since pruned keeps its row, counted by
-the reader of its day: the index is the only record left of it.
+the reader of its day: the index is the only record left of it (so an OpenCode
+copy indexed before version 3 stays when its transcript is already gone).
 
 ## Readers
 
@@ -96,8 +97,11 @@ failure.
   tool results mentioning Workit or a host denial); other lines give their
   timestamp. Tokens are counted once per message id (Claude Code writes one
   line per content block, each with the message's usage); the last id is kept
-  across syncs. A subagent's id is its file stem (`agent-<id>`) and its lead
-  the session directory it sits in. Counters: `tool_use` blocks, Bash commands
+  across syncs. A transcript whose first line naming an `entrypoint` says
+  `opencode` is OpenCode's own copy of a session its reader already counts: it
+  is not indexed, and a row an earlier sync gave it is deleted. One without the
+  field counts as Claude Code. A subagent's id is its file stem (`agent-<id>`)
+  and its lead the session directory it sits in. Counters: `tool_use` blocks, Bash commands
   naming `workit`, tool results holding `hook error: workit <rule>:` (hook
   denials), and Workit refusals (any other tool result of a Workit call naming
   a refusal code). A hook denial is never also counted as a refusal, even when
