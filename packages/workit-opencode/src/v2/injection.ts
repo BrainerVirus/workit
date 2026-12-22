@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { childSessionId, judgeBranch, verdictCommand } from "@workit-dev/core/src/host-session";
 import { standingSinceStart } from "@workit-dev/core/src/hooks/standing";
 import { budgetStanding } from "@workit-dev/core/src/hooks/budget-signal";
@@ -175,12 +176,14 @@ const FORWARDED = "claudeCodeInstructions";
 const CLAUDE_AGENT = "claude-agent";
 const MESSAGE_SOURCE = "workit";
 const MAX_SESSIONS = 256;
+/** A send that takes longer goes on alone: it must not block a prompt or a tool call. */
+const SEND_LIMIT_MS = 2_000;
 
 const UPDATE_NOTE =
   "Workit context, not a user message: act on it, but do not reply to it. A block here replaces the earlier one of the same name.";
 
 type RequestOptions = Record<string, unknown>;
-type RequestMessage = { content?: unknown; metadata?: Record<string, unknown> };
+type RequestMessage = { metadata?: Record<string, unknown> };
 
 /** Append to the text claude-agent forwards; false when this request has none (any other provider). */
 const forward = (options: RequestOptions | undefined, text: string): boolean => {
@@ -190,7 +193,6 @@ const forward = (options: RequestOptions | undefined, text: string): boolean => 
   return true;
 };
 
-const BLOCK = /<(workit-[a-z-]+)>[\s\S]*?<\/\1>/gu;
 const block = (marker: string, text: string): string => `<${marker}>${text}</${marker}>`;
 const texts = (parts: SystemPart[]): string[] =>
   parts.map((part) => part.text).filter((text): text is string => typeof text === "string");
@@ -201,31 +203,56 @@ const asUpdate = (text: string): string =>
     ? block("workit-standing", "Nothing beyond your worker orders stands now.")
     : text.replace(`${WORKER_ORDERS}\n`, "");
 
-/** Each state block by marker, in the form an update would carry. */
-const stateBlocks = (parts: SystemPart[]): Map<string, string> =>
+/** State blocks by marker, in the form an update carries. */
+type Blocks = Map<string, string>;
+
+const stateBlocks = (parts: SystemPart[]): Blocks =>
   new Map(
     texts(parts).map((text) => [/^<([a-z-]+)>/u.exec(text)?.[1] ?? text, asUpdate(text)] as const),
   );
 
-/** The blocks earlier update messages of this conversation carried, the last one per marker. */
-const deliveredBlocks = (messages: readonly RequestMessage[]): Array<[string, string]> =>
+/** What an update message stores beside its text: its key and the state blocks it carries. */
+type UpdateMetadata = { source: string; update: string; blocks: Record<string, string> };
+
+/** The update messages a history still holds, oldest first. */
+const updatesIn = (messages: readonly RequestMessage[]): UpdateMetadata[] =>
   messages
-    .filter((message) => message.metadata?.source === MESSAGE_SOURCE)
-    .flatMap((message) => (Array.isArray(message.content) ? (message.content as SystemPart[]) : []))
-    .flatMap((part) =>
-      typeof part.text === "string"
-        ? [...part.text.matchAll(BLOCK)].map((hit): [string, string] => [hit[1], hit[0]])
-        : [],
+    .map((message) => message.metadata as Partial<UpdateMetadata> | undefined)
+    .filter(
+      (metadata): metadata is UpdateMetadata =>
+        metadata?.source === MESSAGE_SOURCE &&
+        typeof metadata.update === "string" &&
+        typeof metadata.blocks === "object" &&
+        metadata.blocks !== null,
     );
 
 type Send = (message: {
   sessionID: string;
   text: string;
   description: string;
-  metadata: { source: string };
-  delivery: "steer" | "queue";
+  metadata: UpdateMetadata;
+  delivery: "steer";
   resume: false;
 }) => Promise<unknown>;
+
+/** An update that was sent and that no request's history has shown yet. */
+type Pending = { key: string; notes: string[]; blocks: Blocks; missed: number };
+
+type Delivery = {
+  /** The copy in the forwarded text, and the updates the last request's history held. */
+  frozen?: { text: string; blocks: Blocks; updates: UpdateMetadata[] };
+  pending: Pending[];
+  /** One-time notes that wait for the next update. */
+  held: string[];
+};
+
+/**
+ * Where an update stands. `prompt`: before a prompt that starts a run. `tool`:
+ * after a tool, where the task context waits for the next prompt, as on Claude
+ * Code. `hold`: a message now could run as a turn of its own, or be lost, so
+ * the notes wait; state blocks need no keeping, they are compared each time.
+ */
+export type UpdatePoint = "prompt" | "tool" | "hold";
 
 /** Workit context for the sessions a claude-agent model serves. */
 export const createClaudeDelivery = (
@@ -233,18 +260,62 @@ export const createClaudeDelivery = (
   directChildren: Map<string, string>,
   send: Send,
 ) => {
-  const sessions = new Map<string, { frozen: string; last: Map<string, string> }>();
+  const sessions = new Map<string, Delivery>();
+  /** The session's record, now the most recently used one. */
+  const recordOf = (sessionID: string): Delivery => {
+    const record = sessions.get(sessionID) ?? { pending: [], held: [] };
+    sessions.delete(sessionID);
+    sessions.set(sessionID, record);
+    if (sessions.size > MAX_SESSIONS) sessions.delete(sessions.keys().next().value!);
+    return record;
+  };
+  const thaw = (sessionID: string): void => {
+    const record = sessions.get(sessionID);
+    if (record) record.frozen = undefined;
+  };
   const stateOf = (session: InjectionSession): SystemPart[] => {
     const parts: SystemPart[] = [];
     injectAgentContext(root, session, directChildren, parts);
     return parts;
   };
+  /** An update that never arrived: its blocks count as unsent and its notes wait again. */
+  const undelivered = (record: Delivery, update: Pending): void => {
+    if (!record.pending.includes(update)) return;
+    record.pending = record.pending.filter((other) => other !== update);
+    record.held.unshift(...update.notes);
+  };
+  /** The state blocks that differ from what the model last got: frozen copy, history, then sent. */
+  const changedBlocks = (
+    session: InjectionSession,
+    record: Delivery,
+    point: UpdatePoint,
+  ): Blocks => {
+    if (!record.frozen) return new Map();
+    const last: Blocks = new Map([
+      ...record.frozen.blocks,
+      ...record.frozen.updates.flatMap((update) => Object.entries(update.blocks)),
+      ...record.pending.flatMap((update) => [...update.blocks]),
+    ]);
+    const now = stateBlocks(stateOf(session));
+    const changed: Blocks = new Map();
+    for (const marker of new Set([...last.keys(), ...now.keys()])) {
+      if (point === "tool" && marker === "workit-task-context") continue;
+      const text = now.get(marker) ?? block(marker, "No longer applies.");
+      if (last.get(marker) !== text) changed.set(marker, text);
+    }
+    return changed;
+  };
   return {
-    /** Forget a session: its next request freezes a fresh copy. */
-    drop: (sessionID: string): void => void sessions.delete(sessionID),
-    has: (sessionID: string): boolean => sessions.has(sessionID),
+    /** Forget what a session got: its next request freezes a fresh copy. */
+    drop: thaw,
+    has: (sessionID: string): boolean => sessions.get(sessionID)?.frozen !== undefined,
     serves: (sessionID: string, providerID: string | undefined): boolean =>
-      providerID === undefined ? sessions.has(sessionID) : providerID === CLAUDE_AGENT,
+      providerID === undefined
+        ? sessions.get(sessionID)?.frozen !== undefined
+        : providerID === CLAUDE_AGENT,
+    /** The notes still waiting, for a session that moved to another provider. */
+    takeHeld: (sessionID: string): SystemPart[] =>
+      (sessions.get(sessionID)?.held.splice(0) ?? []).map(textPart),
     /** The context hook: true when this request is claude-agent's and carries the frozen copy. */
     context: (
       session: InjectionSession | null,
@@ -252,66 +323,74 @@ export const createClaudeDelivery = (
     ): boolean => {
       if (!forward(event.options, "")) return false;
       if (!session || !sameWorkspace(root, session.directory)) return true;
-      let state = sessions.get(session.id);
-      if (!state) {
+      const record = recordOf(session.id);
+      const updates = updatesIn(event.messages ?? []);
+      const present = new Set(updates.map((update) => update.update));
+      // An undo removed an update the model had: this turn starts on a fresh
+      // copy, so nothing that message said is missing from it.
+      const undone = record.frozen?.updates.some((update) => !present.has(update.update));
+      if (!record.frozen || undone) {
         const parts = stateOf(session);
-        // After a plugin reload the history may end on an older block than the
-        // fresh copy: it counts as the last one, so the next update corrects it.
-        const last = new Map([...stateBlocks(parts), ...deliveredBlocks(event.messages ?? [])]);
-        state = { frozen: texts(parts).join("\n\n"), last };
-        sessions.set(session.id, state);
-        if (sessions.size > MAX_SESSIONS) sessions.delete(sessions.keys().next().value!);
+        record.frozen = {
+          text: texts(parts).join("\n\n"),
+          blocks: stateBlocks(parts),
+          updates,
+        };
       }
-      return forward(event.options, state.frozen);
+      // An older block still in the history is what the model read last; the
+      // next update corrects it.
+      record.frozen.updates = updates;
+      record.pending = record.pending.filter((update) => !present.has(update.key));
+      // Sent while this request was being built, it shows in the next one;
+      // absent there too, it was cancelled or never accepted.
+      for (const update of record.pending) if (++update.missed > 1) undelivered(record, update);
+      return forward(event.options, record.frozen.text);
     },
     /** The compaction hook: the task context in the forwarded text; history shrinks, so start over. */
     compaction: (sessionID: string, event: { options?: RequestOptions }): boolean => {
       if (!forward(event.options, "")) return false;
       const context = compactContextFor(root, sessionID);
-      sessions.delete(sessionID);
+      thaw(sessionID);
       return forward(event.options, context ? block("workit-task-context", context) : "");
     },
-    /**
-     * One message with `notes` and every state block that changed since the
-     * session last got it; nothing changed sends nothing. Called where a model
-     * call is sure to follow: before a user prompt (with its delivery, so the
-     * message stays ahead of it) or after a tool ran, where the task context
-     * waits for the next prompt, as on Claude Code.
-     */
+    /** One message with the waiting notes, `notes` and every changed state block; none sends nothing. */
     update: async (
       session: InjectionSession,
       notes: SystemPart[],
-      delivery?: "steer" | "queue",
+      point: UpdatePoint,
     ): Promise<void> => {
       if (!sameWorkspace(root, session.directory)) return;
-      const changed = texts(notes);
-      const last = sessions.get(session.id)?.last;
-      const sent: string[] = [];
-      if (last) {
-        const now = stateBlocks(stateOf(session));
-        for (const marker of new Set([...last.keys(), ...now.keys()])) {
-          if (!delivery && marker === "workit-task-context") continue;
-          const text = now.get(marker) ?? block(marker, "No longer applies.");
-          if (last.get(marker) === text) continue;
-          last.set(marker, text);
-          sent.push(marker);
-          changed.push(text);
+      const record = recordOf(session.id);
+      record.held.push(...texts(notes));
+      if (point === "hold") return;
+      const blocks = changedBlocks(session, record, point);
+      if (record.held.length === 0 && blocks.size === 0) return;
+      const update = { key: randomUUID(), notes: record.held.splice(0), blocks, missed: 0 };
+      record.pending.push(update);
+      const attempt = (async () => {
+        try {
+          await send({
+            sessionID: session.id,
+            text: [UPDATE_NOTE, ...update.notes, ...blocks.values()].join("\n"),
+            description: "Workit context",
+            metadata: {
+              source: MESSAGE_SOURCE,
+              update: update.key,
+              blocks: Object.fromEntries(blocks),
+            },
+            delivery: "steer",
+            resume: false,
+          });
+        } catch {
+          undelivered(record, update);
         }
-      }
-      if (changed.length === 0) return;
-      try {
-        await send({
-          sessionID: session.id,
-          text: [UPDATE_NOTE, ...changed].join("\n"),
-          description: "Workit context",
-          metadata: { source: MESSAGE_SOURCE },
-          delivery: delivery ?? "steer",
-          resume: false,
-        });
-      } catch {
-        // Not delivered: the next update tries these blocks again.
-        for (const marker of sent) last?.set(marker, "");
-      }
+      })();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const limit = new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, SEND_LIMIT_MS);
+      });
+      await Promise.race([attempt, limit]);
+      clearTimeout(timer);
     },
   };
 };

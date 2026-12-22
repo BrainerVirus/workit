@@ -27,6 +27,7 @@ import {
   injectHistoryOffer,
   injectModelSwitch,
   type SystemPart,
+  type UpdatePoint,
 } from "./injection";
 import { checkWriteArgs, evaluateShellPermission } from "./permissions";
 import {
@@ -74,6 +75,10 @@ type V2Session = {
   directory: string;
   outcome?: "succeeded" | "failed" | "interrupted";
   model?: { id: string; providerID: string };
+  /** Whether a run is in progress; undefined when the host does not say. */
+  running?: boolean;
+  /** An undo the next prompt will commit, which also deletes messages sent before that. */
+  undoStaged?: boolean;
 };
 
 const sessionFacts = async (ctx: Context, sessionID: string): Promise<V2Session | null> => {
@@ -89,7 +94,17 @@ const sessionFacts = async (ctx: Context, sessionID: string): Promise<V2Session 
       session.outcome === "interrupted"
         ? session.outcome
         : undefined;
-    return { id, parentID, directory, outcome, model: session.model };
+    const { busy, idle } = session.time ?? {};
+    return {
+      id,
+      parentID,
+      directory,
+      outcome,
+      model: session.model,
+      // While a run lasts, `idle` still holds the previous run's end.
+      running: busy === undefined ? undefined : idle === undefined || idle < busy,
+      undoStaged: session.revert !== undefined,
+    };
   } catch {
     return null;
   }
@@ -259,7 +274,17 @@ const setup = async (ctx: Context): Promise<() => void> => {
       text: `<workit-warning>Workit sources changed after plugin load (${changed.map((file) => file.split(/[\\/]/).at(-1)).join(", ")}); restart the session for latest behavior.</workit-warning>`,
     });
   };
-  /** What a claude-agent session has not seen yet, before a user prompt or after a tool. */
+  /**
+   * OpenCode promotes all steer messages together but queued ones one at a
+   * time, and runs whatever waits when a turn ends. So a message sent for a
+   * queued prompt, for one that arrives during a run, or after a background
+   * tool of an idle session could cost a model call of its own.
+   */
+  const updatePoint = (session: V2Session, delivery?: "steer" | "queue"): UpdatePoint => {
+    if (!delivery) return session.running === false ? "hold" : "tool";
+    return delivery === "queue" || session.running || session.undoStaged ? "hold" : "prompt";
+  };
+  /** What a claude-agent session has not seen yet, at a user prompt or after a tool. */
   const updateClaude = async (
     sessionID: string,
     prompt?: { text: string; delivery: "steer" | "queue" },
@@ -271,7 +296,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
       injectNotes(session, modelKey(session.model), notes);
       if (prompt) injectSkillNudge(root, session, [{ role: "user", content: prompt.text }], notes);
       injectStaleWarning(notes);
-      await claude.update(session, notes, prompt?.delivery);
+      await claude.update(session, notes, updatePoint(session, prompt?.delivery));
     } catch {
       // Fail open: a throw here would refuse the user's prompt or fail the tool.
     }
@@ -374,6 +399,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
     if (claude.context(session, event)) return;
     injectAgentContext(root, session, lifecycle.directChildren, event.system);
     injectNotes(session, modelKey(event.model), event.system);
+    event.system.push(...(claude.takeHeld(String(event.sessionID)) as typeof event.system));
     if (session) injectSkillNudge(root, session, event.messages, event.system);
     if (switched) injectModelSwitch(root, session, lifecycle.directChildren, event.system);
     injectStaleWarning(event.system);

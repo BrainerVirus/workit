@@ -51,6 +51,16 @@ const payload = (sessionID: string, model: typeof OTHER, messages: Message[]) =>
     : {}) as Record<string, string>,
 });
 
+/** What the fake host answers: the session's state, and how it takes a message. */
+type Host = {
+  model: typeof OTHER;
+  send: "accept" | "reject" | "hang";
+  time?: { busy?: number; idle?: number };
+  revert?: { messageID: string };
+};
+const RUNNING = { busy: 30, idle: 20 };
+const IDLE = { busy: 30, idle: 40 };
+
 const boot = async (root: string, model: typeof OTHER) => {
   const hooks = new Map<string, (event: any) => Promise<void> | void>();
   const sent: Sent[] = [];
@@ -63,7 +73,7 @@ const boot = async (root: string, model: typeof OTHER) => {
     list: async () => ({ data: [] }),
     transform: async (fn: (editor: unknown) => void) => fn(registry),
   };
-  const current = { model, failSend: false };
+  const current: Host = { model, send: "accept" };
   const stop = await definition.setup({
     location: { directory: root },
     session: {
@@ -71,12 +81,15 @@ const boot = async (root: string, model: typeof OTHER) => {
         id: sessionID,
         ...(sessionID === CHILD ? { parentID: LEAD } : {}),
         model: current.model,
+        time: current.time,
+        revert: current.revert,
         location: { directory: root },
       }),
       hook: on("session"),
       context: async () => [],
       synthetic: async (message: Sent) => {
-        if (current.failSend) throw new Error("inbox closed");
+        if (current.send === "reject") throw new Error("inbox closed");
+        if (current.send === "hang") await new Promise(() => {});
         sent.push(message);
       },
     },
@@ -126,6 +139,12 @@ const boot = async (root: string, model: typeof OTHER) => {
       }),
   };
 };
+
+/** A sent message as the next request's history shows it. */
+const landed = (message: Sent): Message => ({
+  ...user(message.text),
+  metadata: message.metadata,
+});
 
 const count = (text: string, piece: string): number => text.split(piece).length - 1;
 const systemText = (event: { system: Part[] }): string =>
@@ -204,9 +223,9 @@ test("Given the message could not be delivered, When the next tool ends, Then it
   const plugin = await boot(root, CLAUDE);
   await plugin.context(CHILD);
   addOrder(root, "close every browser tab");
-  plugin.current.failSend = true;
+  plugin.current.send = "reject";
   await plugin.tool(CHILD);
-  plugin.current.failSend = false;
+  plugin.current.send = "accept";
   await plugin.tool(CHILD);
   expect(plugin.sent).toHaveLength(1);
   expect(plugin.sent[0].text).toContain("new: close every browser tab");
@@ -218,7 +237,7 @@ test("Given a reloaded plugin whose history ends on an older order message, When
   await first.context(CHILD);
   addOrder(root, "first order");
   await first.tool(CHILD);
-  const old = { ...user(first.sent[0].text), metadata: first.sent[0].metadata };
+  const old = landed(first.sent[0]);
   addOrder(root, "second order");
 
   const reloaded = await boot(root, CLAUDE);
@@ -253,15 +272,159 @@ test("Given a session moves from another provider to claude-agent, When its next
   expect(options.claudeCodeInstructions).not.toContain("<workit-model-switch>");
 });
 
-test("Given a queued prompt that names a skill's trigger, When a claude-agent lead submits it, Then the nudge goes ahead of it once, with the prompt's delivery", async () => {
+const REVIEW = "please review this PR before we merge";
+const NUDGE = `this request ("`;
+
+test("Given a prompt that names a skill's trigger, When an idle claude-agent lead submits it, Then the nudge goes ahead of it once, in the same steer batch", async () => {
   const { root } = standingRepo();
   const plugin = await boot(root, CLAUDE);
-  await plugin.prompt(LEAD, "please review this PR before we merge", "queue");
+  plugin.current.time = IDLE;
+  await plugin.prompt(LEAD, REVIEW);
   await plugin.context(LEAD);
-  await plugin.prompt(LEAD, "please review this PR before we merge", "queue");
+  await plugin.prompt(LEAD, REVIEW);
   expect(plugin.sent).toHaveLength(1);
-  expect(plugin.sent[0].text).toContain("workit-review");
-  expect(plugin.sent[0]).toMatchObject({ delivery: "queue", resume: false });
+  expect(plugin.sent[0].text).toContain(NUDGE);
+  expect(plugin.sent[0]).toMatchObject({ delivery: "steer", resume: false });
+});
+
+test.each([
+  ["queued", { time: IDLE }, "queue"],
+  ["steered into a running turn", { time: RUNNING }, "steer"],
+  ["sent over a staged undo", { time: IDLE, revert: { messageID: "msg_0" } }, "steer"],
+])(
+  "Given a changed order and a nudge, When a prompt is %s, Then no message is sent at it and the next tool call sends both once",
+  async (_name, host, delivery) => {
+    const { root } = standingRepo();
+    const plugin = await boot(root, CLAUDE);
+    for (const session of [CHILD, LEAD]) await plugin.context(session);
+    addOrder(root, "close every browser tab");
+    Object.assign(plugin.current, host);
+    // Only a lead is nudged, and only a child has standing orders.
+    for (const session of [CHILD, LEAD]) await plugin.prompt(session, REVIEW, delivery);
+    expect(plugin.sent).toEqual([]);
+
+    plugin.current.time = RUNNING;
+    plugin.current.revert = undefined;
+    for (const session of [CHILD, CHILD, LEAD, LEAD]) await plugin.tool(session);
+    expect(plugin.sent.map((message) => message.sessionID)).toEqual([CHILD, LEAD]);
+    expect(plugin.sent[0].text).toContain("new: close every browser tab");
+    expect(plugin.sent[1].text).toContain(NUDGE);
+  },
+);
+
+test("Given a queued prompt held an update, When a steer prompt starts the next turn, Then the update goes with that prompt", async () => {
+  const { root } = standingRepo();
+  const plugin = await boot(root, CLAUDE);
+  plugin.current.time = IDLE;
+  await plugin.context(CHILD);
+  addOrder(root, "close every browser tab");
+  await plugin.prompt(CHILD, "one", "queue");
+  await plugin.prompt(CHILD, "two");
+  expect(plugin.sent).toHaveLength(1);
+  expect(plugin.sent[0]).toMatchObject({ delivery: "steer", resume: false });
+  expect(plugin.sent[0].text).toContain("new: close every browser tab");
+});
+
+test("Given a background tool ends after its session went idle, When an order changed, Then nothing waits in the inbox ahead of a queued prompt", async () => {
+  const { root } = standingRepo();
+  const plugin = await boot(root, CLAUDE);
+  await plugin.context(CHILD);
+  addOrder(root, "close every browser tab");
+  plugin.current.time = IDLE;
+  await plugin.tool(CHILD);
+  expect(plugin.sent).toEqual([]);
+});
+
+test("Given an undo removed a delivered stop order, When the next turn starts, Then its forwarded text holds the order", async () => {
+  const { root } = standingRepo();
+  const plugin = await boot(root, CLAUDE);
+  await plugin.context(CHILD);
+  addOrder(root, "", true);
+  await plugin.tool(CHILD);
+  const order = landed(plugin.sent[0]);
+  const before = await plugin.context(CHILD, [user("hello"), order]);
+  expect(before.options.claudeCodeInstructions).not.toContain("Stop now");
+
+  const undone = await plugin.context(CHILD, [user("after the undo")]);
+  expect(undone.options.claudeCodeInstructions).toContain("Stop now");
+  await plugin.tool(CHILD);
+  expect(plugin.sent).toHaveLength(1);
+});
+
+test("Given an accepted message that no request ever shows, When two requests went by, Then the next tool call sends it again", async () => {
+  const { root } = standingRepo();
+  const plugin = await boot(root, CLAUDE);
+  await plugin.context(CHILD);
+  addOrder(root, "close every browser tab");
+  await plugin.tool(CHILD);
+  // The first may have been under construction when the message was accepted.
+  await plugin.context(CHILD);
+  await plugin.tool(CHILD);
+  expect(plugin.sent).toHaveLength(1);
+  await plugin.context(CHILD);
+  await plugin.tool(CHILD);
+  expect(plugin.sent).toHaveLength(2);
+  expect(plugin.sent[1].text).toContain("new: close every browser tab");
+});
+
+test("Given a rejected message with a one-time note, When the next update goes out, Then it carries the note once", async () => {
+  const { root } = standingRepo();
+  const plugin = await boot(root, CLAUDE);
+  plugin.current.send = "reject";
+  await plugin.prompt(LEAD, REVIEW);
+  plugin.current.send = "accept";
+  await plugin.context(LEAD);
+  await plugin.tool(LEAD);
+  await plugin.tool(LEAD);
+  expect(plugin.sent).toHaveLength(1);
+  expect(plugin.sent[0].text).toContain(NUDGE);
+});
+
+test("Given a held note, When the session moves to another provider, Then event.system carries it once", async () => {
+  const { root } = standingRepo();
+  const plugin = await boot(root, CLAUDE);
+  await plugin.prompt(LEAD, REVIEW, "queue");
+  plugin.current.model = OTHER;
+  expect(systemText(await plugin.context(LEAD))).toContain(NUDGE);
+  expect(systemText(await plugin.context(LEAD))).not.toContain(NUDGE);
+});
+
+test("Given a host that never answers a message, When a prompt or a tool call waits on it, Then it goes on within the limit", async () => {
+  const { root } = standingRepo();
+  const plugin = await boot(root, CLAUDE);
+  await plugin.context(CHILD);
+  addOrder(root, "close every browser tab");
+  plugin.current.send = "hang";
+  const late = new Promise((resolve) => setTimeout(resolve, 4_000, "blocked"));
+  const calls = Promise.all([plugin.prompt(CHILD), plugin.prompt(LEAD, REVIEW)]);
+  expect(await Promise.race([calls.then(() => "went on"), late])).toBe("went on");
+});
+
+test("Given a reloaded plugin whose history holds a note and an offer, When the session goes on, Then neither is cancelled", async () => {
+  const { root } = standingRepo();
+  const first = await boot(root, CLAUDE);
+  await first.prompt(LEAD, REVIEW);
+  const note = landed(first.sent[0]);
+  note.content[0].text +=
+    "\n<workit-note>re-dispatch it</workit-note>\n<workit-history-offer>a task</workit-history-offer>";
+
+  const reloaded = await boot(root, CLAUDE);
+  await reloaded.context(LEAD, [note, user("hello")]);
+  await reloaded.tool(LEAD);
+  await reloaded.prompt(LEAD, "go on");
+  expect(reloaded.sent).toEqual([]);
+});
+
+test("Given more sessions than the plugin remembers, When one stays in use, Then it keeps its frozen text", async () => {
+  const { root } = standingRepo();
+  const plugin = await boot(root, CLAUDE);
+  const before = await plugin.context(CHILD);
+  for (let index = 0; index < 255; index++) await plugin.context(`ses_${index}`);
+  await plugin.context(CHILD);
+  await plugin.context("ses_one_more");
+  addOrder(root, "close every browser tab");
+  const after = await plugin.context(CHILD);
+  expect(after.options.claudeCodeInstructions).toBe(before.options.claudeCodeInstructions);
 });
 
 test("Given a child moves from claude-agent to another provider, When an order changed meanwhile, Then it arrives in event.system only", async () => {
