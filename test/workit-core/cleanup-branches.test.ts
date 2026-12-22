@@ -12,7 +12,7 @@ import { removeDir } from "@/test/shared/helpers/remove-dir";
 
 // #835: `gc --branches` deletes a local branch only on proof its work is on
 // the trunk (a merged PR at its tip into the trunk or a long-lived branch,
-// `git cherry`, a squash proof) and keeps every other one with the reason.
+// every patch on it, a squash proof) and keeps every other one with the reason.
 
 setDefaultTimeout(spawnHeavyTimeout());
 

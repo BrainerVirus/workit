@@ -11,7 +11,7 @@
 // registrations, merged branches whose remote is gone. Dry run unless --apply.
 //
 // `workit gc --branches [--apply]` (#835) lists local branches whose work is
-// on the trunk (a merged PR at the tip, `git cherry`, a squash proof) and
+// on the trunk (a merged PR at the tip, every patch, a squash proof) and
 // deletes them with --apply; see core/cleanup.ts sweepBranches.
 //
 // `workit gc --procs [--apply]` (#328) lists registered background processes

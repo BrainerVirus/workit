@@ -77,8 +77,10 @@ Some things are always kept, and the merge output says why:
   (see [Regenerable directories](#regenerable-directories)).
 - A worktree in use: a heavy check holds the machine lease from inside it, or
   another session is working in it (see [In use](#in-use)).
-- A worktree with a rebase, bisect, merge, cherry-pick or revert in progress:
-  removing it would lose that operation's state.
+- A worktree with a rebase, `git am`, bisect, merge, cherry-pick or revert in
+  progress: removing it would lose that operation's state.
+- A worktree holding work `git status` does not show, or that only its directory
+  holds (see [Work git hides](#work-git-hides)).
   A fanout worker's scratch dir is not in the worktree at all: it lives in
   `<state>/scratch/<repo>/<slice>` and goes with its worktree (removed only
   when it is a real directory you own there, never through a symlink), so
@@ -86,7 +88,8 @@ Some things are always kept, and the merge output says why:
 - A worker's scratch dir that holds a file named `KEEP`, at any depth (inside
   `node_modules` and `.git` does not count). Its worktree goes, the whole
   scratch dir stays, and the output names it. Put a `KEEP` file there when a
-  handoff needs those files, and delete the dir yourself afterwards. This holds
+  handoff needs those files, and delete the dir yourself afterwards. On Linux a
+  scratch dir some process has as its working directory stays too. This holds
   for merges and `workit gc --worktrees`; `workit fanout worktree release`
   still removes the scratch dir.
 - A worktree that runs a registered process this session may not stop:
@@ -102,7 +105,30 @@ Some things are always kept, and the merge output says why:
 - A branch the merge kept on the remote: a stack parent, a fork's branch, or a
   merge run with `--keep-branch` or workspace `deleteBranch: false`.
 - Anything the workspace or a decision keeps (see
-  [Keeping things](#keeping-things)).
+  [Keeping things](#keeping-things)). When the ledger cannot be read, or has a
+  damaged row, a keep may be in it: nothing is removed until it is repaired.
+- Everything, when the command runs with `GIT_DIR`, `GIT_INDEX_FILE` or a
+  similar variable set, as inside a git hook.
+
+### Work git hides
+
+Workit reads every file itself for this check, without git's fsmonitor or
+untracked cache. A worktree also stays, with the reason, when it holds:
+
+- a file flagged `assume-unchanged` or `skip-worktree` whose content differs
+  from the index;
+- another registered worktree, at any depth, or a repository of its own (a
+  clone, a bare repository, a submodule's checkout), ignored directories such as
+  `dist/` included. Only repositories under `node_modules` are dependencies;
+- commits that no branch, remote, tag or stash reaches: in the worktree's
+  reflog, on its detached HEAD, or under `refs/worktree/` or `refs/bisect/`. The
+  output names them. Commits that landed, and the old copies a rebase leaves of
+  them, do not count. The old version of an amended commit does;
+- git settings of its own (`git config --worktree`), except sparse checkout's;
+- changes a killed `workit git commit` set aside, or a git lock file;
+- a directory that cannot be read.
+
+If you do not need what the output names, run `git worktree remove <path>`.
 
 ### Your own checkout
 
@@ -120,7 +146,7 @@ when all of these hold:
 
 Workit then stops the registered processes in the checkout, runs `git switch
 <trunk>` and fast-forwards it to the remote trunk. It never resets, forces a
-checkout or stashes. When the trunk is checked out in another worktree, a
+checkout, stashes or overwrites an ignored file that the trunk now tracks. When the trunk is checked out in another worktree, a
 linked worktree is detached at the remote trunk instead, and the output names
 `workit gc --worktrees --apply` to remove it once you are done. Otherwise the
 checkout stays on the branch and the output says why, for example `it has 1
@@ -144,7 +170,8 @@ processes in it.
 A merged worktree that was kept for another reason (uncommitted changes, an
 active session) is marked too, so a later merge removes it once the reason is
 gone. If you commit or switch branch in a marked worktree, it is yours again:
-the mark is dropped and the output says `it moved since its merge`.
+the mark is dropped, the output says `it moved since its merge`, and no later
+merge removes it. `workit gc --worktrees --apply` does once the new work landed.
 
 ### Keeping things
 
@@ -187,9 +214,10 @@ removal only when all of these hold:
   beside a project, or the temp directory (scratch worktrees). A worktree elsewhere qualifies only if
   `workit fanout worktree create` made it.
 - Its commit is on the trunk. That means either merged normally, or
-  squash-merged with the whole branch diff equal to one trunk commit.
+  squash-merged with the whole branch diff equal to one trunk commit,
+  whitespace included (this needs git 2.39; an older git keeps the worktree).
 - It has no uncommitted changes, no gitignored files that cannot be rebuilt
-  (see above), and is not locked.
+  (see above), no [work git hides](#work-git-hides), and is not locked.
 - It is not in use (see [In use](#in-use)), and no rebase, bisect, merge,
   cherry-pick or revert is in progress in it (the output says which).
 - No decision keeps it or its branch, and it runs no registered process this
@@ -255,8 +283,9 @@ when its work is provably on the trunk:
   forge; without it (no push remote, no credentials, offline), the output says
   `merged-PR check skipped` and only the git proofs below apply. One call reads
   the PRs of every branch.
-- **Every commit on the trunk.** `git cherry` finds no commit missing from the
-  trunk by patch id, including a branch with no commits off the trunk at all.
+- **Every commit on the trunk.** No commit is missing from the trunk by patch
+  id, whitespace included, and no merge commit holds an edit of its own. A
+  branch with no commits off the trunk at all counts too.
 - **Squash proof.** The whole branch diff equals one trunk commit's patch.
 
 A branch is kept, with the reason, when:
@@ -266,6 +295,7 @@ A branch is kept, with the reason, when:
   protected name, and, whatever the policy, `main`, `master`, `develop`,
   `production`, `staging`, `release/*` and `hotfix/*`. Delete one of those by
   hand when you are done with it;
+- a decision keeps it. A ledger that cannot be read keeps every branch;
 - it is checked out in any worktree, including a host's own isolated worktree
   (Claude Code's `.claude/worktrees/agent-*`, branch `worktree-agent-*`). Those
   directories belong to the host: Workit deletes their branch once nothing has
@@ -343,3 +373,11 @@ until it is fixed.
   check and the delete is not seen; its worktree still holds the commits it
   started from, and `git reflog` in it finds them.
 - An admin dir Workit cannot read keeps the branch, with a note.
+- Files under a regenerable directory go with the worktree, whatever they are.
+- An edit made in the milliseconds between the last check and `git worktree
+  remove` is seen only by git's own check, which does not look at ignored or
+  flagged files.
+- On macOS and Windows Workit cannot see which processes have their working
+  directory in a worktree, and on Linux not those of another user.
+- A clean filter that drops part of a file hides edits to that part from git,
+  and from Workit.
