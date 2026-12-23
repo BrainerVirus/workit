@@ -43,6 +43,11 @@
 //   gives up at once (#508).
 //   `--timeout` bounds the whole check, the lease wait included (#645): a
 //   queued check never outlives the timeout its caller set.
+// - A red test run reruns only its failing files, once, within the same lease
+//   and --timeout (core/check-rerun.ts), for advice: the check stays failed,
+//   and files that pass alone are named as `flaky` in the output and the row.
+// - The command runs on the Node the repo pins when the active one does not
+//   match and a matching one is installed (core/check-node.ts).
 // - Exit code: the command's own (4 on --timeout, on --no-wait with the lease
 //   busy, or a lease wait that timed out, was cancelled or left less than
 //   runFloorMs of --timeout to run, 2 on usage). Both timeouts exit 4 (the CLI
@@ -75,6 +80,8 @@ import {
   storeLog,
   tailLines,
 } from "@workit-dev/core/src/checks";
+import { nodeMismatch, type NodeMismatch } from "@workit-dev/core/src/check-node";
+import { rerunFailures, type Rerun } from "@workit-dev/core/src/check-rerun";
 import { worktreeSignal, worktreeTree } from "@workit-dev/core/src/git/rev";
 import pkg from "../../package.json" with { type: "json" };
 import {
@@ -917,6 +924,30 @@ async function prepareHeavy(
   };
 }
 
+/** "workit: running on Node 24.1.0: …" before the run; null when the active Node stays. */
+const nodeSwitchNote = (node: NodeMismatch | null): string | null =>
+  node?.env
+    ? `running on Node ${node.version}: ${node.source} pins ${node.pinned}, and the active one is ${node.active}`
+    : null;
+
+/** Why a failed check may be the wrong Node's fault; null when it ran on a matching one. */
+const nodeMissingNote = (node: NodeMismatch | null): string | null =>
+  node && !node.env
+    ? `this ran on Node ${node.active}, but ${node.source} pins ${node.pinned} and no matching one is installed (fnm, nvm, volta, mise)`
+    : null;
+
+/** What the rerun of a failed check's files suggests; never that the check passed. */
+function rerunAdvice({ flaky, failed }: Rerun): string {
+  if (!flaky.length && !failed.length)
+    return "workit: the rerun of the failing files did not finish, so it says nothing about them\n";
+  const passes = flaky.length
+    ? `workit: likely flaky: ${flaky.join(", ")} passed when run alone\n`
+    : "";
+  return failed.length
+    ? `${passes}workit: ${failed.join(", ")} ${failed.length === 1 ? "fails" : "fail"} alone too; the output above is from that rerun\n`
+    : `${passes}workit: the check still failed. Do not rerun the suite: push, and let CI decide (without CI, rerun it)\n`;
+}
+
 /** The io of a running group: its members leave the unbound-run note to the group. */
 const grouped = new WeakSet<Io>();
 
@@ -1277,8 +1308,14 @@ export async function run(argv: string[], io: Io): Promise<number> {
           sink(...args);
         }
       : sink;
+  const node = nodeMismatch([...new Set([runCwd, top])], io.env);
+  const switched = nodeSwitchNote(node);
+  if (switched) io.stderr(`workit: ${switched}\n`);
+  const runEnv = { ...(heavy?.env ?? io.env), ...(node?.env ? { PATH: node.env.PATH } : {}) };
   let result: Awaited<ReturnType<typeof runCheckCommand>>;
-  let stderrTail = "";
+  let rerun: Rerun | null = null;
+  /** The last stderr of each run, for the bounded output of the one that is shown. */
+  const stderrTails = new WeakMap<object, string>();
   // The time queued for the lease counts toward --timeout (#645).
   const queuedMs = heavy?.leaseReport?.waitedMs ?? 0;
   // prepareHeavy gave up when the wait left less than runFloorMs.
@@ -1294,16 +1331,17 @@ export async function run(argv: string[], io: Io): Promise<number> {
   );
   statusTimer.unref?.();
   const interrupts = watchInterrupts();
-  try {
+  const execute = async (words: readonly string[], env: NodeJS.ProcessEnv, timeoutMs: number) => {
+    let stderrTail = "";
     const scoped = await runScoped(
       (wrapper, sinks) =>
-        runCheckCommand(command, {
+        runCheckCommand(words, {
           // Each group member's usage is recorded under its own name (docs/specs/events-db.md).
           ...(name ? { name } : {}),
           cwd: runCwd,
           shell: options.shell,
-          timeoutMs: runTimeoutMs,
-          env: heavy?.env ?? io.env,
+          timeoutMs,
+          env,
           ...sinks,
           ...(wrapper ? { wrapper } : {}),
           // The check's group keeps the lease held if workit itself is killed.
@@ -1320,19 +1358,49 @@ export async function run(argv: string[], io: Io): Promise<number> {
             }),
           },
     );
-    result = scoped.result;
     if (heavy && scoped.fallback) {
       io.stderr(
         `workit: the memory/CPU scope could not start (${scoped.fallback}); ran without it\n`,
       );
       heavy.scope = { unit: null, reason: `systemd-run failed: ${scoped.fallback}` };
     }
+    stderrTails.set(scoped.result, stderrTail);
+    return scoped.result;
+  };
+  try {
+    const first = await execute(command, runEnv, runTimeoutMs);
+    result = first;
+    if (!options.shell)
+      rerun = await rerunFailures(first, {
+        argv: command,
+        cwd: runCwd,
+        run: async (again, files, limitMs) => {
+          const leftMs = runTimeoutMs ? runTimeoutMs - first.durationMs : limitMs;
+          if (interrupts.received() || (runTimeoutMs && leftMs < runFloorMs(runTimeoutMs)))
+            return null;
+          io.stderr(
+            `workit: check ${label}: failed; rerunning alone, for advice only: ${files.join(", ")}\n`,
+          );
+          const PATH = [...again.binDirs, runEnv.PATH].filter(Boolean).join(path.delimiter);
+          // CI keeps a runner a repo script starts out of watch mode.
+          const env = { ...runEnv, CI: "true", ...again.env, PATH };
+          const alone = await execute(again.argv, env, Math.min(leftMs, limitMs));
+          return interrupts.received() ? null : alone;
+        },
+      });
   } finally {
     interrupts.stop();
     clearInterval(statusTimer);
     heartbeat?.stop();
     lease?.release();
   }
+  /** What to read: the short output of files that fail alone, else the check's own. */
+  const shown = rerun?.failed.length ? rerun.run : result;
+  const flaky = rerun?.flaky ?? [];
+  const durationMs = result.durationMs + (rerun?.run.durationMs ?? 0);
+  const log = rerun
+    ? `${result.log}\nworkit: rerun alone: ${rerun.files.join(", ")}\n${rerun.run.log}`
+    : result.log;
   const passed = result.exitCode === 0 && !result.timedOut;
   const received = interrupts.received();
   // #881: a run the caller stopped (workit got the signal and the command died
@@ -1354,10 +1422,11 @@ export async function run(argv: string[], io: Io): Promise<number> {
     const message = `${top} no longer exists (removed while the check ran); the result was not recorded`;
     if (io.json)
       io.stdout(
-        `${JSON.stringify({ ok: false, code: passed ? "unavailable" : "failed", data: { name, argv: command, exitCode: result.exitCode, timedOut: result.timedOut, durationMs: result.durationMs, recorded: false, removed: top }, error: message })}\n`,
+        `${JSON.stringify({ ok: false, code: passed ? "unavailable" : "failed", data: { name, argv: command, exitCode: result.exitCode, timedOut: result.timedOut, durationMs, recorded: false, removed: top }, error: message })}\n`,
       );
     else {
-      if (!options.full) io.stdout(boundedOutput(result.log, OUTPUT_LINES, stderrTail, !passed));
+      if (!options.full)
+        io.stdout(boundedOutput(shown.log, OUTPUT_LINES, stderrTails.get(shown), !passed));
       io.stderr(`workit check ${label}: ${message}\n`);
     }
     return commandExit;
@@ -1365,9 +1434,9 @@ export async function run(argv: string[], io: Io): Promise<number> {
   // Fail safe: a command that changed the worktree leaves stale evidence.
   const treeAfter = key.tree === null ? null : (worktreeTree(io.cwd)?.key ?? null);
   const modifiedWorktree = key.tree !== null && treeAfter !== key.tree;
-  const blob = store.ok ? storeLog(store.value.root, result.log) : null;
+  const blob = store.ok ? storeLog(store.value.root, log) : null;
   const logPath = store.ok && blob ? path.join(store.value.root, blob.ref) : null;
-  const tail = tailLines(result.log, TAIL_LINES);
+  const tail = tailLines(shown.log, TAIL_LINES);
   const bounded = boundedArgv(command);
   const row = {
     type: "check",
@@ -1387,7 +1456,9 @@ export async function run(argv: string[], io: Io): Promise<number> {
     ...(interruptedBy || killedBy ? { signal: interruptedBy ?? killedBy } : {}),
     exitCode: result.exitCode,
     timedOut: result.timedOut,
-    durationMs: result.durationMs,
+    durationMs,
+    ...(flaky.length ? { flaky } : {}),
+    ...(node ? { node: { pinned: node.pinned, active: node.active, ran: node.version } } : {}),
     logDigest: blob?.digest ?? null,
     logRef: blob?.ref ?? null,
     attestation: null,
@@ -1408,7 +1479,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
     shell: options.shell,
     cwd: relCwd,
     exitCode: result.exitCode,
-    durationMs: result.durationMs,
+    durationMs,
     timedOut: result.timedOut,
     head: key.head,
     tree: key.tree,
@@ -1421,7 +1492,10 @@ export async function run(argv: string[], io: Io): Promise<number> {
     environment: environmentFingerprint(io.env),
     logDigest: blob?.digest ?? null,
     logRef: blob?.ref ?? null,
-    logTail: tailLines(result.log, RECORD_TAIL_LINES).map((line) =>
+    logTail: [
+      ...flaky.map((file) => `likely flaky: ${file} failed, and passed when run alone`),
+      ...tailLines(shown.log, RECORD_TAIL_LINES),
+    ].map((line) =>
       line.length > RECORD_TAIL_CHARS ? `${line.slice(0, RECORD_TAIL_CHARS)}…` : line,
     ),
     ledgerRowId: ledger.ok ? String(ledger.value.id) : null,
@@ -1452,7 +1526,10 @@ export async function run(argv: string[], io: Io): Promise<number> {
     exitCode: result.exitCode,
     timedOut: result.timedOut,
     interrupted: interruptedBy,
-    durationMs: result.durationMs,
+    durationMs,
+    ...(flaky.length ? { flaky } : {}),
+    ...(rerun ? { rerun: { files: rerun.files, failed: rerun.failed } } : {}),
+    ...(node ? { node: { ...node, env: undefined } } : {}),
     head: key.head,
     tree: key.tree,
     dirty: key.dirty,
@@ -1493,13 +1570,14 @@ export async function run(argv: string[], io: Io): Promise<number> {
               : `killed by ${killedBy} (exit ${result.exitCode}; no signal reached workit)`
             : `exited ${result.exitCode}`
     : recordError?.message;
-  const summary = `workit check ${label}: ${passed ? "passed, exit 0" : (error ?? "failed")} in ${result.durationMs} ms (${configured ? "configured" : "ad-hoc"}${warnings ? `; warnings: ${warnings}` : ""}${name && !configured && config.checks.some((item) => item.name === name) ? `; not the configured command for "${name}"` : ""}); ${task.evidenceId ? `evidence ${task.evidenceId} on task ${task.task?.id}` : (task.note ?? (task.error ? `task: ${task.error.message}` : "ledger only"))}; ran in ${top}${key.head ? ` @ ${key.head.slice(0, 12)}` : ""}; log: ${logPath ?? "not stored"}`;
+  const summary = `workit check ${label}: ${passed ? "passed, exit 0" : (error ?? "failed")} in ${durationMs} ms (${configured ? "configured" : "ad-hoc"}${warnings ? `; warnings: ${warnings}` : ""}${name && !configured && config.checks.some((item) => item.name === name) ? `; not the configured command for "${name}"` : ""}); ${task.evidenceId ? `evidence ${task.evidenceId} on task ${task.task?.id}` : (task.note ?? (task.error ? `task: ${task.error.message}` : "ledger only"))}; ran in ${top}${key.head ? ` @ ${key.head.slice(0, 12)}` : ""}; log: ${logPath ?? "not stored"}`;
   if (io.json)
     io.stdout(
       `${JSON.stringify({ ok: code === "ok", code, data, ...(error ? { error } : {}), ...(task.stillUnsatisfied[0] ? { unblock: task.stillUnsatisfied[0].unblock } : {}) })}\n`,
     );
   else {
-    if (!options.full) io.stdout(boundedOutput(result.log, OUTPUT_LINES, stderrTail, !passed));
+    if (!options.full)
+      io.stdout(boundedOutput(shown.log, OUTPUT_LINES, stderrTails.get(shown), !passed));
     io.stderr(`${summary}\n`);
     if (recordError && passed) io.stderr(`workit: ${recordError.message}\n`);
     // The pre-run note already said an ad-hoc run of a configured name leaves its gate open.
@@ -1507,8 +1585,11 @@ export async function run(argv: string[], io: Io): Promise<number> {
       for (const gap of task.stillUnsatisfied)
         io.stderr(`  still unsatisfied: ${gap.ruleId}: ${gap.reason}\n`);
   }
+  const missingNode = passed ? null : nodeMissingNote(node);
+  if (missingNode) io.stderr(`workit: ${missingNode}\n`);
   if (interruptedBy) io.stderr(`${interruptedHint(interruptedBy)}\n`);
   if (!grouped.has(io)) unboundNote(io, name);
+  if (rerun) io.stderr(rerunAdvice(rerun));
   if (!passed) return commandExit;
   if (recordError)
     return recordError.code === "busy" ? 4 : recordError.code === "invalid_input" ? 2 : 5;

@@ -84,6 +84,54 @@ Every other ending is the command's own result:
 }
 ```
 
+## Failing test files run once more, for advice
+
+When a test check fails, Workit reruns the files that failed, alone and once,
+inside the same lease and `--timeout`. The check stays failed with its own exit
+code: the rerun only says how to read the failure.
+
+- **They pass alone:** they are likely flaky, and the last lines say so. The
+  ledger row and `--json` name them under `flaky`, beside the `failed` result.
+  No gate, verdict or reuse counts the run as a pass.
+
+  ```text
+  workit: likely flaky: test/a.test.ts passed when run alone
+  workit: the check still failed. Do not rerun the suite: push, and let CI decide (without CI, rerun it)
+  ```
+
+- **They fail alone too:** you see that short output instead of the long one.
+  The full log holds both.
+
+Workit reads the output of Bun, Vitest, Jest, `node --test` and pytest. It
+reruns nothing when:
+
+- the check is not a test run, used `--shell`, timed out or was killed;
+- more than 10 files failed, or none can be named;
+- the command starts no runner Workit can find, or more than one. A repo script
+  that starts the runner (`bun scripts/test.ts`) gets the files as arguments;
+- the command has a workspace or prefix flag (`npm test -w a`), or a watch flag;
+- it writes coverage or report files, which a rerun would overwrite;
+- the machine runs Windows.
+
+Without `--timeout`, a rerun gets as long as the whole run took, and at least a
+minute.
+
+## The Node a check runs on
+
+A check runs on the Node its repo pins: `.node-version`, else `.nvmrc`, else
+`engines.node` in package.json. When the active `node` does not match and fnm,
+nvm, volta, mise or asdf has a matching one installed, the command gets that one
+first on its PATH:
+
+```text
+workit: running on Node 24.22.3: .node-version pins 24, and the active one is 22.23.4
+```
+
+Of several matching installs, it takes the newest of the lowest matching major.
+Nothing is ever installed: with no match the check runs on the active Node, and
+if it fails, the last line names the mismatch. An alias such as `lts/*` is not
+read, and Windows always keeps the active Node.
+
 ## Mirror CI locally
 
 Declare the checks your CI workflow runs as the `ci` group, then run

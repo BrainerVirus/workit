@@ -149,7 +149,14 @@ export function runArgs(
   workers = 1,
 ): string[] {
   const mode = workers > 1 ? `--parallel=${workers}` : "--isolate";
-  return [...selection, ...(picksMode(rest) ? [] : [mode]), ...timeoutFlag(rest), ...rest];
+  // Test files named by the caller (a `workit check` rerun) replace the selection.
+  const named = rest.some((arg) => /^[^-].*\.test\.tsx?$/u.test(arg));
+  return [
+    ...(named ? [] : selection),
+    ...(picksMode(rest) ? [] : [mode]),
+    ...timeoutFlag(rest),
+    ...rest,
+  ];
 }
 
 /** The `bun test` arguments for a local tier. */
