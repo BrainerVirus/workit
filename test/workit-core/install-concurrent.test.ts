@@ -217,8 +217,11 @@ test("Given Windows refuses to put the new link in place, Then current still poi
   const rename = guarded.renameSync;
   let refused = 0;
   const spy = spyOn(guarded, "renameSync").mockImplementation((from, to) => {
-    if (String(to) === current && (refused += 1) === 1)
+    // Every try: the real Windows retries. The old link going back is let through.
+    if (String(to) === current && path.basename(String(from)) !== ".current-old") {
+      refused += 1;
       throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" });
+    }
     rename(from, to);
   });
   let result;
