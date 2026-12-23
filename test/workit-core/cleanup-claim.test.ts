@@ -1102,3 +1102,143 @@ for (const at of ["1e300", "1e999", "9000000000000000"])
     expect(sweepBranch(world).deleted).toEqual(["feature/x"]);
     expect(marks(world)).toEqual([]);
   });
+
+/** Merges and trashes a second worktree at the place of `x`, after the first one is in the trash. */
+const twice = (world: World) => {
+  const { dir } = swept(world);
+  git(world.main, "worktree", "add", "-q", "-b", "feature/again", dir, "main");
+  const head = commit(dir, "again.txt");
+  return { dir, head, branch: "feature/again" } satisfies Slice;
+};
+
+/** The command that trashes one worktree in a process of its own; what came out is in `log`. */
+const taker = (world: World, item: Slice) => {
+  const file = path.join(world.root, `take-${path.basename(item.dir)}.ts`);
+  const log = `${file}.log`;
+  const args = [world.main, item.dir, item.branch, item.head].map((arg) => JSON.stringify(arg));
+  writeFileSync(
+    file,
+    `import { writeFileSync } from "node:fs";
+import { trashWorktree } from ${JSON.stringify(SOURCE)};
+writeFileSync(${JSON.stringify(log)}, JSON.stringify(trashWorktree(${args.join(", ")})));
+`,
+  );
+  return { file, log, out: () => JSON.parse(readFileSync(log, "utf8")) };
+};
+
+for (const match of ["worktree move", "update-ref --no-deref HEAD"])
+  for (const when of ["before", "after"] as const)
+    for (const held of ["x", "x-2"])
+      test.skipIf(process.platform === "win32")(
+        `Given an x in the trash, and a cleanup of ${held} held ${when} its \`git ${match}\`, When another x and a worktree called x-2 are trashed at once, Then both are whole in the trash and both restore`,
+        () => {
+          const world = setup();
+          const again = twice(world);
+          const real = slice(world, "x-2");
+          const [first, second] = held === "x" ? [again, real] : [real, again];
+          const [one, two] = [taker(world, first), taker(world, second)];
+          const { PATH, hit } = shim(world, match, when, `"${process.execPath}" "${two.file}"`);
+          expect(start(world, one.file, { PATH }).status).toBe(0);
+          expect(existsSync(hit)).toBe(true);
+          for (const [item, taken] of [
+            [first, one.out()],
+            [second, two.out()],
+          ]) {
+            expect(taken).toMatchObject({ trashed: { from: item.dir } });
+            const { name, path: at } = taken.trashed;
+            expect(path.dirname(at)).toBe(path.dirname(trash(world)));
+            if (item === real) expect(name).toBe("x-2");
+            expect(git(at, "status", "--porcelain")).toBe("");
+            expect(restoreTrash(world.main, name)).toMatchObject({
+              path: item.dir,
+              branch: item.branch,
+            });
+            expect(git(item.dir, "rev-parse", "HEAD")).toBe(item.head);
+            expect(git(item.dir, "status", "--porcelain")).toBe("");
+          }
+        },
+      );
+
+test.skipIf(process.platform === "win32")(
+  "Given a directory that comes to be at the name a cleanup chose, right before its move, Then the worktree is back in its place, unlocked, and the directory is untouched",
+  () => {
+    const world = setup();
+    const item = slice(world, "x");
+    const { file, out } = taker(world, item);
+    const { PATH, hit } = shim(
+      world,
+      "worktree move",
+      "before",
+      `mkdir "${trash(world)}"; : > "${trash(world)}/theirs"`,
+    );
+    start(world, file, { PATH });
+    expect(existsSync(hit)).toBe(true);
+    expect(out()).toEqual({ kept: `${trash(world)} was taken meanwhile` });
+    expect(readdirSync(trash(world))).toEqual(["theirs"]);
+    expect(trashEntries(world.main)).toEqual([]);
+    comesBack(world, item);
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "Given two trash entries of one place, When the second is restored while the restore of the first is about to move it, Then the first stays whole in the trash and the second is untouched",
+  () => {
+    const world = setup();
+    const again = twice(world);
+    const { file, out } = taker(world, again);
+    start(world, file);
+    const held = job(world, again, "restore");
+    const other = path.join(world.root, "other.ts");
+    writeFileSync(
+      other,
+      readFileSync(held, "utf8").replace('"x")', `${JSON.stringify(out().trashed.name)})`),
+    );
+    const { PATH, hit } = shim(
+      world,
+      "worktree move",
+      "before",
+      `"${process.execPath}" "${other}" > /dev/null 2>&1`,
+    );
+    const run = start(world, held, { PATH });
+    expect(existsSync(hit)).toBe(true);
+    expect(JSON.parse(run.stdout)).toEqual({
+      error: `cannot restore x: ${again.dir} was taken meanwhile`,
+    });
+    expect(git(again.dir, "status", "--porcelain", "--branch")).toBe("## feature/again");
+    expect(git(again.dir, "rev-parse", "HEAD")).toBe(again.head);
+    expect(trashEntries(world.main)).toMatchObject([{ name: "x", path: trash(world) }]);
+    expect(git(trash(world), "status", "--porcelain")).toBe("");
+  },
+);
+
+test("Given a purge killed while it deleted, and a second one killed while it writes its record, Then a restore says that the tree is not whole and names the commit, and the next purge finishes it", () => {
+  const world = setup();
+  const item = swept(world);
+  const kill = `process.kill(process.pid, "SIGKILL");`;
+  start(world, job(world, item, "purge", midway(kill)));
+  const cut = `
+const write = fs.writeFileSync;
+fs.writeFileSync = (file, text, options) => {
+  if (!String(text).includes('"purging"')) return write(file, text, options);
+  write(file, String(text).slice(0, 9), options);
+  ${kill}
+};`;
+  expect(start(world, job(world, item, "purge", cut)).status).not.toBe(0);
+  expect(restoreTrash(world.main, "x")).toEqual({
+    error: `the purge of x was cut short, so its files are not whole; its commit is ${item.head} (git branch <name> ${item.head})`,
+  });
+  expect(purgeTrash(world.main, 14, world.env)).toMatchObject({ purged: [{ name: "x" }] });
+});
+
+for (const lost of ["x.txt", ".git", null])
+  test(`Given a record that an older Workit left cut off, and ${lost ?? "nothing"} missing from the tree, Then a restore ${lost ? "is refused with the commit" : "brings it back"}`, () => {
+    const world = setup();
+    const item = swept(world);
+    writeFileSync(path.join(gitDir(trash(world)), "workit-trashed.json"), '{"dir":12');
+    if (lost) rmSync(path.join(trash(world), lost));
+    if (!lost) return comesBack(world, item);
+    expect(restoreTrash(world.main, "x")).toEqual({
+      error: expect.stringContaining(`its files are not whole; its commit is ${item.head}`),
+    });
+    expect(existsSync(item.dir)).toBe(false);
+  });

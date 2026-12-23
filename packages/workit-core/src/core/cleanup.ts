@@ -887,6 +887,12 @@ export const trashEntries = (cwd: string): TrashEntry[] =>
       };
     });
 
+/** Where git has the worktree of the git dir `admin`, or null when it cannot be read. */
+const treeOf = (admin: string): string | null => {
+  const link = textOf(path.join(admin, "gitdir"))?.trim();
+  return link ? path.dirname(path.resolve(admin, link)) : null;
+};
+
 /** The git dir of every linked worktree, by worktree path; read from the admin dirs, so of one that is away too. */
 const adminDirs = (cwd: string): Map<string, string> => {
   const out = new Map<string, string>();
@@ -895,8 +901,8 @@ const adminDirs = (cwd: string): Map<string, string> => {
   const root = path.join(path.resolve(cwd, common.stdout.trim()), "worktrees");
   for (const name of namesIn(root) ?? []) {
     const admin = path.join(root, name);
-    const link = textOf(path.join(admin, "gitdir"));
-    if (link) out.set(path.dirname(path.resolve(admin, link.trim())), admin);
+    const tree = treeOf(admin);
+    if (tree) out.set(tree, admin);
   }
   return out;
 };
@@ -904,9 +910,24 @@ const adminDirs = (cwd: string): Map<string, string> => {
 /** What linkSync says where the filesystem has no hard links. */
 const NO_LINKS = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EINVAL"]);
 
+/** A name beside `file` that no other process writes, on another machine or after this pid is used again either. */
+const draftOf = (file: string): string =>
+  path.join(path.dirname(file), `workit-draft-${process.pid}-${randomUUID().slice(0, 8)}`);
+
+/** Write `file` whole or not at all: who reads it, also after a kill, finds the old text or the new one. */
+const writeWhole = (file: string, text: string): void => {
+  const draft = draftOf(file);
+  try {
+    fs.writeFileSync(draft, text);
+    fs.renameSync(draft, file);
+  } finally {
+    fs.rmSync(draft, { force: true });
+  }
+};
+
 /** Create `file` with its text in one step, so nobody sees it empty; throws EEXIST when it is there. */
 const createWhole = (file: string, text: string): void => {
-  const draft = path.join(path.dirname(file), `workit-draft-${process.pid}`);
+  const draft = draftOf(file);
   try {
     fs.writeFileSync(draft, text);
     fs.linkSync(draft, file);
@@ -1014,12 +1035,8 @@ const readMark = (file: string): Restored | null => {
   }
 };
 
-/** Whole or not at all: who reads it meanwhile must not find half a mark. A killed write leaves a draft that tidyBranchClaims removes. */
-const writeMark = (file: string, mark: Restored): void => {
-  const draft = path.join(path.dirname(file), `workit-draft-${process.pid}`);
-  fs.writeFileSync(draft, JSON.stringify(mark));
-  fs.renameSync(draft, file);
-};
+/** A killed write leaves a draft that tidyBranchClaims removes. */
+const writeMark = (file: string, mark: Restored): void => writeWhole(file, JSON.stringify(mark));
 
 /** Why no cleanup takes `branch` at `tip`: it was restored there in the last RESTORED_DAYS; else null. */
 const restoredBranchHold = (cwd: string, branch: string, tip: string): string | null => {
@@ -1101,7 +1118,7 @@ const tidyBranchClaims = (cwd: string): void => {
         () => {},
       );
     }
-    if (!/^workit-draft-\d+$/u.test(name)) continue;
+    if (!/^workit-draft-\d+(?:-[\da-f]+)?$/u.test(name)) continue;
     const at = fs.statSync(path.join(common, name), { throwIfNoEntry: false })?.mtimeMs;
     if (at !== undefined && Date.now() - at > 60_000) remove(name);
   }
@@ -1129,7 +1146,26 @@ const readRecord = (admin: string | undefined): TrashRecord | null => {
 
 const writeRecord = (admin: string, tree: string, bytes: number | null, purging: boolean): void => {
   const record: TrashRecord = { dir: fs.statSync(path.dirname(tree)).ino, bytes, purging };
-  fs.writeFileSync(path.join(admin, TRASHED_FILE), JSON.stringify(record));
+  writeWhole(path.join(admin, TRASHED_FILE), JSON.stringify(record));
+};
+
+/**
+ * The record is there but unreadable (Workit 3.2.1 and older wrote it in
+ * place, so a kill could cut it), and a tracked file is missing or git cannot
+ * list them: a purge may have deleted part of the tree.
+ */
+const maybeHalfDeleted = (tree: string, admin: string): boolean => {
+  if (readRecord(admin) || !fs.existsSync(path.join(admin, TRASHED_FILE))) return false;
+  const own = gitDirOf(tree);
+  // Without its .git file, git would answer for a repository around it.
+  if (own === null || canonical(own) !== canonical(admin)) return true;
+  const files = gitBytes(tree, ["ls-files", "-z"]);
+  return (
+    files === null ||
+    nulList(Buffer.from(files, "latin1").toString()).some(
+      (file) => !fs.lstatSync(path.join(tree, file), { throwIfNoEntry: false }),
+    )
+  );
 };
 
 /**
@@ -1280,6 +1316,30 @@ const takeLock = (worktree: string, admin: string, reason: string): string | nul
   }
 };
 
+const isAt = (admin: string, place: string): boolean => {
+  const tree = treeOf(admin);
+  return tree !== null && canonical(tree) === canonical(place);
+};
+
+/**
+ * Move the worktree of `admin`; why it is not at `to`, or null. Git puts it
+ * inside a directory that came to be at `to` meanwhile and calls that done, so
+ * where it is now is read from its own git dir, and only that goes back.
+ */
+const moveTree = (cwd: string, admin: string, from: string, to: string): string | null => {
+  const move = (source: string, target: string) =>
+    gitError(cwd, ["worktree", "move", "--force", "--force", source, target], SLOW);
+  const failed = move(from, to);
+  if (failed !== null || isAt(admin, to)) return failed;
+  const taken = `${to} was taken meanwhile`;
+  const now = treeOf(admin);
+  if (now === null) return `${taken}, and its git dir cannot be read`;
+  // An empty trash dir may have been removed since.
+  fs.mkdirSync(path.dirname(from), { recursive: true });
+  const stuck = fs.existsSync(from) ? `${from} is taken too` : move(now, from);
+  return stuck === null ? taken : `${taken}; it is in ${now} now: ${stuck}`;
+};
+
 /**
  * Move a merged worktree to the trash beside it, detached at `head`. It stays
  * registered and locked, so git keeps its commits, reflog and index through
@@ -1321,28 +1381,29 @@ function moveToTrash(
   const reason = [TRASH_REASON, at, branch ?? "-", head, encodeURIComponent(slug)].join(" ");
   const names = new Set(trashEntries(cwd).map((entry) => entry.name));
   const dir = path.join(path.dirname(worktree), TRASH_DIR);
+  // Only the worktree is claimed, not the name: a plain `-2` may be the name of another worktree that is trashed right now.
   let name = slug;
-  for (let nth = 2; names.has(name) || fs.existsSync(path.join(dir, name)); nth++)
-    name = `${slug}-${nth}`;
+  while (names.has(name) || fs.existsSync(path.join(dir, name)))
+    name = `${slug}-${randomUUID().slice(0, 8)}`;
   const target = path.join(dir, name);
   const locked = takeLock(worktree, admin, reason);
   if (locked) return { kept: locked };
-  const move = (from: string, to: string): string | null =>
-    gitError(cwd, ["worktree", "move", "--force", "--force", from, to], SLOW);
   let failed: string | null;
   const pins = pinsOf(at, head);
   try {
     fs.mkdirSync(dir, { recursive: true });
-    failed = pinOwnRefs(worktree, pins) ?? move(worktree, target);
+    failed = pinOwnRefs(worktree, pins) ?? moveTree(cwd, admin, worktree, target);
   } catch (error) {
     failed = (error as Error).message;
   }
   if (failed === null) {
     failed = detachTrashed(target, head);
-    if (failed !== null && move(target, worktree) !== null)
+    if (failed !== null && moveTree(cwd, admin, target, worktree) !== null)
       return { kept: `${failed}; it is in the trash: workit gc --restore ${name}` };
   }
   if (failed !== null) {
+    // Not back in its place: it stays locked, with its commits.
+    if (!isAt(admin, worktree)) return { kept: failed };
     unpin(cwd, pins);
     gitRun(cwd, ["worktree", "unlock", worktree]);
     tidyTrash(cwd, dir);
@@ -1724,7 +1785,7 @@ function restoreEntry(
     return {
       error: `${entry.path} was deleted by hand; its commit is ${entry.head} (git branch <name> ${entry.head})`,
     };
-  if (record?.purging)
+  if (record?.purging || (!unmoved(entry) && maybeHalfDeleted(entry.path, admin)))
     return {
       error: `the purge of ${name} was cut short, so its files are not whole; its commit is ${entry.head} (git branch <name> ${entry.head})`,
     };
@@ -1732,11 +1793,7 @@ function restoreEntry(
     if (fs.existsSync(entry.from))
       return { error: `${entry.from} is taken; move that away, then restore ${name} again` };
     // It stays locked, so still in the trash for every sweep, until all is back.
-    const failed = gitError(
-      cwd,
-      ["worktree", "move", "--force", "--force", entry.path, entry.from],
-      SLOW,
-    );
+    const failed = moveTree(cwd, admin, entry.path, entry.from);
     if (failed) return { error: `cannot restore ${name}: ${failed}` };
     tidyTrash(cwd, path.dirname(entry.path));
   }
