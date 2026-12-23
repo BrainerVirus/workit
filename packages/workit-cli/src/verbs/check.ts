@@ -19,8 +19,9 @@
 //   (.workit/checks.json, else detected ecosystem defaults) and argv is exactly
 //   that name's command, run from the repo top; --shell runs never are. Only
 //   configured runs satisfy gates; `workit check -- true` never does.
-// - The tree key is taken before and after the run: a command that changed
-//   the worktree leaves stale evidence (`modifiedWorktree`).
+// - The tree key is taken before the run (again once a queued check gets its
+//   lease) and after it: a worktree that changed meanwhile leaves stale
+//   evidence (`modifiedWorktree`).
 // - A heavy check (a named check listed in `resources.heavy` or configured
 //   with its own `heavy`, default test/build; an ad-hoc one only with --heavy
 //   or --io) first takes a machine-wide lease (core/resources.ts), queueing
@@ -82,7 +83,8 @@ import {
 } from "@workit-dev/core/src/checks";
 import { nodeMismatch, type NodeMismatch } from "@workit-dev/core/src/check-node";
 import { rerunFailures, type Rerun } from "@workit-dev/core/src/check-rerun";
-import { worktreeSignal, worktreeTree } from "@workit-dev/core/src/git/rev";
+import { runGit } from "@workit-dev/core/src/git/hide-unstaged";
+import { headSha, worktreeSignal, worktreeTree } from "@workit-dev/core/src/git/rev";
 import pkg from "../../package.json" with { type: "json" };
 import {
   MAX_LINE_BYTES,
@@ -948,8 +950,11 @@ function rerunAdvice({ flaky, failed }: Rerun): string {
     : `${passes}workit: the check still failed. Do not rerun the suite: push, and let CI decide (without CI, rerun it)\n`;
 }
 
-/** The io of a running group: its members leave the unbound-run note to the group. */
-const grouped = new WeakSet<Io>();
+/**
+ * The io of a running group, with the members whose pass counts for no tree:
+ * its members leave the unbound-run note to the group.
+ */
+const grouped = new WeakMap<Io, string[]>();
 
 /**
  * On a stamping host, a run no hook stamp named (a `workit` inside `bash -c`,
@@ -989,7 +994,8 @@ async function runGroup(
   const failed: string[] = [];
   // A caller that stopped one member stopped the group: the rest never start.
   const interrupts = watchInterrupts();
-  grouped.add(io);
+  const uncounted: string[] = [];
+  grouped.set(io, uncounted);
   try {
     for (const member of ordered) {
       io.stderr(
@@ -1012,6 +1018,12 @@ async function runGroup(
       `workit: check ${group}: FAILED ${failed.join(", ")} (${ordered.length - failed.length}/${ordered.length} passed)\n`,
     );
     return 1;
+  }
+  if (uncounted.length) {
+    io.stderr(
+      `workit: check ${group}: ${ordered.length} passed, but not as evidence: ${uncounted.join(", ")} (the reason is above)\n`,
+    );
+    return 0;
   }
   io.stderr(`workit: check ${group}: all ${ordered.length} passed (${ordered.join(", ")})\n`);
   return 0;
@@ -1043,11 +1055,92 @@ function listChecks(io: Io, config: CheckConfig): number {
 export const interruptedHint = (signal: string): string =>
   `interrupted by ${signal} (the caller stopped it, likely a tool timeout): run long checks in the background`;
 
+/** How often a read of the tree starts over because a commit moved HEAD under it. */
+const SETTLE_TRIES = 4;
+
+/** `read` with HEAD the same before and after it; the last try, not `still`, when it keeps moving. */
+function withStillHead<T>(cwd: string, read: () => T): { value: T; still: boolean } {
+  for (let left = SETTLE_TRIES; ; left -= 1) {
+    const head = headSha(cwd);
+    const value = read();
+    const still = headSha(cwd) === head;
+    if (still || left <= 1) return { value, still };
+  }
+}
+
+type ObservedCode = {
+  key: CodeKey;
+  signal: string | null;
+  /** Why no run on this key is clean evidence for its head (the key then says dirty). */
+  unsure: string | null;
+};
+
+/** The code a run is keyed to, read from the checkout as it is now. */
+function observeCode(cwd: string, base: string | null): ObservedCode {
+  const { value, still } = withStillHead(cwd, () => {
+    const branchKey = codeKey(cwd, { base });
+    // codeKey keys the tree only on a checked-out branch; a detached HEAD is
+    // still a worktree whose state the run observed.
+    const detached = branchKey.tree === null ? worktreeTree(cwd) : null;
+    const key: CodeKey = detached
+      ? { ...branchKey, tree: detached.key, dirty: detached.dirty }
+      : branchKey;
+    return { key, signal: key.tree === null ? null : worktreeSignal(cwd) };
+  });
+  const unsure = !still
+    ? "HEAD kept moving while Workit read the worktree"
+    : value.key.head && value.key.tree === null
+      ? "git could not read the worktree (`git add -A --dry-run` names the file)"
+      : null;
+  return { ...value, key: unsure ? { ...value.key, dirty: true } : value.key, unsure };
+}
+
+/** Changed files the advice names. */
+const CHANGED_SHOWN = 5;
+
+/** What to do about the files that changed while a check ran, for its last lines. */
+function changedAdvice(top: string, before: string | null, after: string | null): string {
+  const list = (args: string[]): string[] | null => {
+    const out = runGit(top, args);
+    return out.status === 0 ? out.stdout.split("\0").filter(Boolean) : null;
+  };
+  // A key over an oversized untracked file is no git tree: then every uncommitted file is named.
+  const isTree = (key: string | null): key is string => key !== null && !key.includes(":");
+  const between =
+    isTree(before) && isTree(after)
+      ? list(["diff-tree", "-r", "-z", "--name-only", "--no-renames", before, after])
+      : null;
+  const changed = between && new Set(between);
+  const status = (
+    list(["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"]) ?? []
+  )
+    .map((entry) => ({ untracked: entry.startsWith("??"), file: entry.slice(3) }))
+    .filter(({ file }) => !changed || changed.has(file));
+  // Tracked files first; a file since committed, restored or removed needs nothing.
+  const shown = [
+    ...status.filter((entry) => !entry.untracked),
+    ...status.filter((entry) => entry.untracked),
+  ].slice(0, CHANGED_SHOWN);
+  const names = (untracked: boolean) =>
+    shown
+      .filter((entry) => entry.untracked === untracked)
+      .map(({ file }) => file.replace(/\p{Cc}/gu, "?"))
+      .join(", ");
+  const steps = [
+    names(false) && `commit them: ${names(false)}`,
+    names(true) && `ignore them in git: ${names(true)}`,
+  ].filter(Boolean);
+  const more = status.length - shown.length;
+  return steps.length
+    ? `If the check wrote them, ${steps.join("; ")}${more > 0 ? ` (${more} more file${more === 1 ? "" : "s"} changed)` : ""}. Then run it again`
+    : "Run it again";
+}
+
 export async function run(argv: string[], io: Io): Promise<number> {
   const options = parse(argv);
   if (options instanceof Error)
     return emit(io, fail("invalid_input", options.message, { unblock: USAGE }));
-  const config: CheckConfig = loadCheckConfig(io.cwd);
+  let config: CheckConfig = loadCheckConfig(io.cwd);
   if (config.note) io.stderr(`note: ${config.note}\n`);
   if (
     options.list ||
@@ -1137,7 +1230,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
       );
   }
   const relCwd = posix(path.relative(top, runCwd));
-  const configured = !options.shell && matchesNamedCheck(config, name, command, relCwd);
+  let configured = !options.shell && matchesNamedCheck(config, name, command, relCwd);
   // Say before the run, not after it, that an ad-hoc run of a configured
   // name will not satisfy that name's gate.
   const shadowed =
@@ -1151,14 +1244,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
   // command removed would recreate it as a new per-directory store (#835).
   const store = storeRoot(io.cwd);
   const actor = actorFromEnv(io.env);
-  const branchKey: CodeKey = codeKey(io.cwd, { base: options.base });
-  // codeKey keys the tree only on a checked-out branch; a detached HEAD is
-  // still a worktree whose state the run observed.
-  const detached = branchKey.tree === null ? worktreeTree(io.cwd) : null;
-  const key: CodeKey = detached
-    ? { ...branchKey, tree: detached.key, dirty: detached.dirty }
-    : branchKey;
-  const signal = key.tree === null ? null : worktreeSignal(io.cwd);
+  let { key, signal, unsure } = observeCode(io.cwd, options.base);
   const unblockFor = (dimension: string): string => {
     const version = (pkg as { version: string }).version;
     if (config.error) return `fix ${CHECKS_FILE}, then ${checkCommand("<name>", version)}`;
@@ -1171,11 +1257,12 @@ export async function run(argv: string[], io: Io): Promise<number> {
   // #1053: a configured check whose exact tree and argv already passed here
   // spawns nothing; the new row names that run and carries no duration;
   // the task records it as a zero-duration observation of that row.
-  const prior =
-    options.command === null && configured && !options.force && key.tree && key.dirty === false
-      ? reusablePass(io.cwd, { name: label, argv: command, cwd: relCwd, tree: key.tree })
-      : null;
-  if (prior) {
+  const reusePass = async (): Promise<number | null> => {
+    const prior =
+      options.command === null && configured && !options.force && key.tree && key.dirty === false
+        ? reusablePass(io.cwd, { name: label, argv: command, cwd: relCwd, tree: key.tree })
+        : null;
+    if (!prior) return null;
     const reusedFrom = typeof prior.reusedFrom === "string" ? prior.reusedFrom : prior.id;
     const logDigest = typeof prior.logDigest === "string" ? prior.logDigest : null;
     const logRef = typeof prior.logRef === "string" ? prior.logRef : null;
@@ -1199,56 +1286,57 @@ export async function run(argv: string[], io: Io): Promise<number> {
       logRef,
       attestation: null,
     });
-    if (appended.ok) {
-      const age = formatWait(Date.now() - Date.parse(prior.at));
-      const line = `workit check ${label}: reused passing run ${reusedFrom} (same tree ${key.tree?.slice(0, 12)}, ${age} ago); --force reruns`;
-      const ledgerRowId = String(appended.value.id);
-      const task = await recordInTask(
-        io,
-        storeDir,
-        options.task,
-        {
-          observer: "workit_cli",
-          name,
-          configured,
-          argv: command,
-          shell: false,
-          cwd: relCwd,
-          exitCode: 0,
-          // The observation schema needs a number; the ledger row (ledgerRowId) says reusedFrom.
-          durationMs: 0,
-          timedOut: false,
-          head: key.head,
-          tree: key.tree,
-          dirty: key.dirty,
-          signal,
-          treeAfter: key.tree,
-          modifiedWorktree: false,
-          base: key.base,
-          patchId: key.patchId,
-          environment: environmentFingerprint(io.env),
-          logDigest,
-          logRef,
-          logTail: [`reused passing run ${reusedFrom}`],
-          ledgerRowId,
-          attestation: null,
-        },
-        unblockFor,
+    if (!appended.ok) return null;
+    const age = formatWait(Date.now() - Date.parse(prior.at));
+    const line = `workit check ${label}: reused passing run ${reusedFrom} (same tree ${key.tree?.slice(0, 12)}, ${age} ago); --force reruns`;
+    const ledgerRowId = String(appended.value.id);
+    const task = await recordInTask(
+      io,
+      storeDir,
+      options.task,
+      {
+        observer: "workit_cli",
+        name,
+        configured,
+        argv: command,
+        shell: false,
+        cwd: relCwd,
+        exitCode: 0,
+        // The observation schema needs a number; the ledger row (ledgerRowId) says reusedFrom.
+        durationMs: 0,
+        timedOut: false,
+        head: key.head,
+        tree: key.tree,
+        dirty: key.dirty,
+        signal,
+        treeAfter: key.tree,
+        modifiedWorktree: false,
+        base: key.base,
+        patchId: key.patchId,
+        environment: environmentFingerprint(io.env),
+        logDigest,
+        logRef,
+        logTail: [`reused passing run ${reusedFrom}`],
+        ledgerRowId,
+        attestation: null,
+      },
+      unblockFor,
+    );
+    if (io.json)
+      io.stdout(
+        `${JSON.stringify({ ok: !task.error, code: task.error?.code ?? "ok", data: { name, argv: command, configured, exitCode: 0, reusedFrom, ledgerRowId, evidenceId: task.evidenceId, task: task.task, satisfies: task.satisfies, stillUnsatisfied: task.stillUnsatisfied, checkout: top, head: key.head, tree: key.tree, dirty: key.dirty, durationMs: null }, ...(task.error ? { error: task.error.message } : {}) })}\n`,
       );
-      if (io.json)
-        io.stdout(
-          `${JSON.stringify({ ok: !task.error, code: task.error?.code ?? "ok", data: { name, argv: command, configured, exitCode: 0, reusedFrom, ledgerRowId, evidenceId: task.evidenceId, task: task.task, satisfies: task.satisfies, stillUnsatisfied: task.stillUnsatisfied, checkout: top, head: key.head, tree: key.tree, dirty: key.dirty, durationMs: null }, ...(task.error ? { error: task.error.message } : {}) })}\n`,
-        );
-      else {
-        io.stderr(`${line}\n`);
-        if (task.error) io.stderr(`workit: ${task.error.message}\n`);
-      }
-      if (!grouped.has(io)) unboundNote(io, name);
-      if (task.error)
-        return task.error.code === "busy" ? 4 : task.error.code === "invalid_input" ? 2 : 5;
-      return 0;
+    else {
+      io.stderr(`${line}\n`);
+      if (task.error) io.stderr(`workit: ${task.error.message}\n`);
     }
-  }
+    if (!grouped.has(io)) unboundNote(io, name);
+    if (task.error)
+      return task.error.code === "busy" ? 4 : task.error.code === "invalid_input" ? 2 : 5;
+    return 0;
+  };
+  const reused = await reusePass();
+  if (reused !== null) return reused;
   announce(
     io,
     `check ${label}: starting (${options.timeoutMs ? `timeout ${Math.ceil(options.timeoutMs / 1000)}s` : "no timeout; --timeout <s> sets one"}); the result prints when it ends, a status line every ${CHECK_STATUS_MS / 1000}s until then; ${BACKGROUND_HINT}`,
@@ -1300,6 +1388,25 @@ export async function run(argv: string[], io: Io): Promise<number> {
   if (options.noLease)
     io.stderr(`workit: running without the heavy-check lease: ${options.reason}\n`);
   const lease = heavy?.lease ?? null;
+  // The wait can last many minutes: the run is keyed to the code as it is now
+  // that its turn came, and a pass recorded meanwhile is reused.
+  if (lease && lease.waitedMs > 0 && fs.existsSync(top)) {
+    const queuedTree = key.tree;
+    config = loadCheckConfig(io.cwd);
+    if (options.command === null)
+      command = config.checks.find((item) => item.name === name)?.argv ?? command;
+    configured = !options.shell && matchesNamedCheck(config, name, command, relCwd);
+    ({ key, signal, unsure } = observeCode(io.cwd, options.base));
+    if (key.tree !== queuedTree)
+      io.stderr(
+        `workit: the worktree changed while check ${label} was queued; it counts for the tree it starts on now (${key.tree?.slice(0, 12) ?? "unknown"})\n`,
+      );
+    const passedMeanwhile = await reusePass();
+    if (passedMeanwhile !== null) {
+      lease.release();
+      return passedMeanwhile;
+    }
+  }
   const heartbeat = lease ? startHeartbeat(lease) : null;
   const beat = <T extends unknown[]>(sink: (...args: T) => void) =>
     heartbeat
@@ -1388,11 +1495,13 @@ export async function run(argv: string[], io: Io): Promise<number> {
           return interrupts.received() ? null : alone;
         },
       });
+  } catch (error) {
+    lease?.release();
+    throw error;
   } finally {
     interrupts.stop();
     clearInterval(statusTimer);
     heartbeat?.stop();
-    lease?.release();
   }
   /** What to read: the short output of files that fail alone, else the check's own. */
   const shown = rerun?.failed.length ? rerun.run : result;
@@ -1419,6 +1528,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
   // #835: a checkout removed while the command ran gets no record at all, so
   // no write can recreate its path; the command's exit code still stands.
   if (!fs.existsSync(top)) {
+    lease?.release();
     const message = `${top} no longer exists (removed while the check ran); the result was not recorded`;
     if (io.json)
       io.stdout(
@@ -1432,7 +1542,8 @@ export async function run(argv: string[], io: Io): Promise<number> {
     return commandExit;
   }
   // Fail safe: a command that changed the worktree leaves stale evidence.
-  const treeAfter = key.tree === null ? null : (worktreeTree(io.cwd)?.key ?? null);
+  const after = key.tree === null ? null : withStillHead(io.cwd, () => worktreeTree(io.cwd));
+  const treeAfter = after?.still ? (after.value?.key ?? null) : null;
   const modifiedWorktree = key.tree !== null && treeAfter !== key.tree;
   const blob = store.ok ? storeLog(store.value.root, log) : null;
   const logPath = store.ok && blob ? path.join(store.value.root, blob.ref) : null;
@@ -1445,6 +1556,9 @@ export async function run(argv: string[], io: Io): Promise<number> {
     // a verdict is held only to stamped rows (ledger.ts sessionOwnsRun).
     agentFrom: io.agentFrom ?? "env",
     ...key,
+    // A pass that saw two trees is clean evidence for neither. A failure keeps
+    // its key: an earlier pass of the head must not hide it.
+    ...(modifiedWorktree ? { modifiedWorktree, treeAfter, dirty: passed ? true : key.dirty } : {}),
     name,
     configured,
     argv: bounded.argv,
@@ -1471,6 +1585,8 @@ export async function run(argv: string[], io: Io): Promise<number> {
       : row,
     store.ok ? { store: store.value } : {},
   );
+  // Only now: the next waiter wakes at once, and looks for this row to reuse.
+  lease?.release();
   const observation = {
     observer: "workit_cli",
     name,
@@ -1584,6 +1700,14 @@ export async function run(argv: string[], io: Io): Promise<number> {
     if (!shadowed)
       for (const gap of task.stillUnsatisfied)
         io.stderr(`  still unsatisfied: ${gap.ruleId}: ${gap.reason}\n`);
+  }
+  if (!interruptedBy && (modifiedWorktree || unsure)) {
+    if (passed) grouped.get(io)?.push(label);
+    io.stderr(
+      modifiedWorktree
+        ? `workit: the worktree changed while check ${label} ran (tree ${key.tree?.slice(0, 12)}, now ${treeAfter?.slice(0, 12) ?? "unknown"}), so this run is not evidence for the current tree. ${changedAdvice(top, key.tree, treeAfter)}\n`
+        : `workit: ${unsure}, so check ${label} is not evidence for its head; run it again once that is fixed\n`,
+    );
   }
   const missingNode = passed ? null : nodeMissingNote(node);
   if (missingNode) io.stderr(`workit: ${missingNode}\n`);

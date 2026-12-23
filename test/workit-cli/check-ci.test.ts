@@ -84,6 +84,17 @@ test("Given a ci group that all passes, When workit check ci runs, Then it exits
   expect(run.stderr).toContain("all 2 passed");
 });
 
+test("Given a ci group whose member writes into the worktree, When every member passes, Then the last line names the pass that does not count", async () => {
+  const { root, env } = setup({
+    checks: { lint: node("require('fs').writeFileSync('out.txt','x')"), test: node("0") },
+    groups: { ci: ["lint", "test"] },
+  });
+  const run = await check(["ci"], root, env);
+  expect(run.code, run.stderr).toBe(0);
+  expect(run.stderr).not.toContain("all 2 passed");
+  expect(run.stderr.trim().split("\n").at(-1)).toContain("2 passed, but not as evidence: lint");
+});
+
 test("Given a repo without a ci group, When workit check ci runs, Then it exits 2 and lists the configured names", async () => {
   const { root, env } = setup({ checks: { lint: node("0"), test: node("0") } });
   const run = await check(["ci"], root, env);
