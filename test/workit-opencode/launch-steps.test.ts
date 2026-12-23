@@ -11,6 +11,7 @@ import {
   expect,
   setDefaultTimeout,
   setSystemTime,
+  spyOn,
   test,
 } from "bun:test";
 import { spawnSync } from "node:child_process";
@@ -18,7 +19,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import os from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
-import { TaskStore, WorkitCore, type TaskRecord } from "@/packages/workit-core/src/core";
+import { TaskStore, WorkitCore, failure, type TaskRecord } from "@/packages/workit-core/src/core";
 import definition from "@/packages/workit-opencode/src/v2/plugin";
 import { useConfigHome, type ConfigHome } from "../shared/grant-home";
 import { scope, taskStartRequest } from "../workit-core/task-fixtures";
@@ -64,16 +65,20 @@ const plugin = async (root: string, sessions: Record<string, Session>) => {
   const tools = new Map<string, any>();
   const hooks = new Map<string, (event: any) => Promise<void>>();
   const queue: unknown[] = [];
+  /** A session lookup the host answers only once its promise settles. */
+  const slow: Record<string, Promise<void>> = {};
   let settled = () => {};
   const noop = async () => ({ dispose: async () => {} });
   const editor = { list: () => [], add: () => {}, get: () => undefined, update: () => {} };
   const teardown = await definition.setup({
     location: { directory: root },
     session: {
-      get: async ({ sessionID }: { sessionID: string }) =>
-        sessions[sessionID]
+      get: async ({ sessionID }: { sessionID: string }) => {
+        await slow[sessionID];
+        return sessions[sessionID]
           ? { id: sessionID, ...sessions[sessionID], location: { directory: root } }
-          : null,
+          : null;
+      },
       hook: noop,
       context: async () => [],
       synthetic: async () => {},
@@ -168,6 +173,19 @@ const plugin = async (root: string, sessions: Record<string, Session>) => {
       status: "error",
       error: { type: "unknown", message: "model not found" },
     });
+  /** The call's result where the host runs the child in the foreground. */
+  const finished = (id: string, input: Input, child: string) => {
+    sessions[child] = { parentID: LEAD, agent: String(input.agent), outcome: "succeeded" };
+    const text = `<subagent id="${child}" state="completed">done</subagent>`;
+    return hooks.get("execute.after")!({
+      tool: "subagent",
+      sessionID: LEAD,
+      id,
+      input,
+      status: "completed",
+      result: { content: [{ type: "text", text }], metadata: { sessionID: child } },
+    });
+  };
   const ended = async (child: string) => {
     sessions[child].outcome = "succeeded";
     await emit("session.execution.succeeded", child);
@@ -177,7 +195,7 @@ const plugin = async (root: string, sessions: Record<string, Session>) => {
     expect(await launch(id, input)).toBeNull();
     await started(id, input, child);
   };
-  return { call, launch, created, began, started, failed, ended, run };
+  return { slow, call, launch, created, began, started, finished, failed, ended, run };
 };
 
 const slice = (id: string) => ({
@@ -1160,6 +1178,304 @@ for (const kind of ["with", "without"])
       kind === "with" ? `WORKTREE: ${a.worktree}` : undefined,
     );
   });
+
+test("Given a launch from before a reload that is over ten minutes old with no result, When its child appears beside a newer launch of the same title, Then it does not take the newer launch's worker", async () => {
+  const value = await fixture();
+  const a = await value.create("aa", "--branch", "fix/aa");
+  const b = await value.create("bb", "--branch", "fix/bb");
+  const first = implementer("Fix", a.prompt);
+  const next = implementer("Fix", b.prompt);
+  expect(await value.host.launch("call_1", first)).toBeNull();
+  const host = await value.restart();
+  setSystemTime(new Date(Date.now() + 11 * 60_000));
+  expect(await host.launch("call_2", next)).toBeNull();
+  await host.created("ses_a", "Fix", "workit-implementer");
+  expect(value.by("ses_a")).toBeUndefined();
+  await host.started("call_1", first, "ses_a");
+  await host.started("call_2", next, "ses_b");
+  for (const [child, { worktree }] of [
+    ["ses_a", a],
+    ["ses_b", b],
+  ] as const)
+    expect(value.by(child)?.data).toMatchObject({
+      state: "running",
+      assignment: { scope: { description: `WORKTREE: ${worktree}` } },
+    });
+});
+
+test("Given two launches with one title, When another plugin puts the second's description back, Then its child does not take the first one's worker", async () => {
+  const value = await fixture();
+  pastStart();
+  const [a, b] = [value.assign("rewrite the parser"), value.assign("rewrite the exporter")];
+  const first = implementer("Fix", `WORKER: ${a}`);
+  const second = implementer("Fix", `WORKER: ${b}`);
+  expect(await value.host.launch("call_a", first)).toBeNull();
+  expect(await value.host.launch("call_b", second)).toBeNull();
+  second.description = "Fix";
+  await value.host.created("ses_b", "Fix", "workit-implementer");
+  expect(value.by("ses_b")).toBeUndefined();
+  await value.host.started("call_b", second, "ses_b");
+  await value.host.started("call_a", first, "ses_a");
+  expect(value.by("ses_b")?.id).toBe(b);
+  expect(value.by("ses_a")?.id).toBe(a);
+});
+
+test("Given a reviewer assignment, When a judge names an implementer that is being launched, or a second judge comes beside the first, Then each runs without a worker", async () => {
+  const value = await fixture();
+  const work = value.assign("rewrite the parser");
+  const review = value.assign("review the parser", "reviewer");
+  expect(await value.host.launch("call_w", implementer("Parser", `WORKER: ${work}`))).toBeNull();
+  const naming = { ...failedJudge, prompt: `Verify the work.\nWORKER: ${work}` };
+  await value.host.run("call_n", naming, "ses_n");
+  expect(value.by("ses_n")).toBeUndefined();
+  expect(value.workers().find((entry) => entry.id === review)?.data.state).toBe("assigned");
+
+  const [one, two] = [{ ...failedJudge }, { ...failedJudge, description: "Verify again" }];
+  expect(await value.host.launch("call_1", one)).toBeNull();
+  expect(await value.host.launch("call_2", two)).toBeNull();
+  await value.host.started("call_2", two, "ses_2");
+  await value.host.started("call_1", one, "ses_1");
+  expect(value.by("ses_1")?.id).toBe(review);
+  expect(value.by("ses_2")).toBeUndefined();
+  expect(value.by(`${LEAD}:ses_2`)?.data.binding).toMatchObject({ role: "reviewer" });
+});
+
+/** Runs `act` while the `nth` ledger write fails; whether that write was reached. */
+const failingWrite = async (nth: number, act: () => Promise<unknown>): Promise<boolean> => {
+  let writes = 0;
+  const spies = (["mutateTask", "mutateTaskAndWorkspace"] as const).map((name) => {
+    const write = TaskStore.prototype[name] as (...args: unknown[]) => unknown;
+    return spyOn(TaskStore.prototype, name).mockImplementation(function (
+      this: TaskStore,
+      ...args: unknown[]
+    ) {
+      writes += 1;
+      return (writes === nth ? failure("busy", "locked") : write.apply(this, args)) as never;
+    });
+  });
+  try {
+    await act();
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+  }
+  return writes >= nth;
+};
+
+for (const nth of [1, 2])
+  test(`Given ledger write ${nth} of an implementer launch fails, When it is refused, Then no row is left, and the same launch then works`, async () => {
+    const value = await fixture();
+    const { prompt } = await value.create("hotfix", "--branch", "fix/hotfix");
+    let refused: string | null = null;
+    await failingWrite(nth, async () => {
+      refused = await value.host.launch("call_1", implementer("Hotfix", prompt));
+    });
+    expect(value.workers()).toHaveLength(refused === null ? 1 : 0);
+    const again = refused === null ? "call_1" : "call_2";
+    const input = implementer("Hotfix", prompt);
+    if (refused !== null) expect(await value.host.launch(again, input)).toBeNull();
+    await value.host.started(again, input, "ses_fix");
+    expect(value.workers()).toHaveLength(1);
+    expect(value.by("ses_fix")?.data.state).toBe("running");
+  });
+
+for (const nth of [1, 2])
+  test(`Given ledger write ${nth} of a child's start fails, Then its worktree stays held, also after a restart`, async () => {
+    const value = await fixture();
+    const { worktree } = await value.create("hotfix", "--branch", "fix/hotfix");
+    const id = value.assign("take the hotfix over");
+    const input = implementer("Hotfix", `WORKTREE: ${worktree}\nWORKER: ${id}`);
+    expect(await value.host.launch("call_1", input)).toBeNull();
+    // The start event that follows the call's result would write again.
+    const reached = await failingWrite(nth, () => value.host.started("call_1", input, "ses_one"));
+    expect(reached).toBe(true);
+    const second = implementer("Second", `WORKTREE: ${worktree}\nGo on.`);
+    const host = await value.restart();
+    for (const one of [value.host, host])
+      expect(await one.launch("call_2", second)).toMatch(/is held by worker/u);
+  });
+
+test("Given a worker left on another branch's task, When its move to this branch fails half-way, Then no copy of it is left here", async () => {
+  const value = await fixture();
+  const id = value.assign("the old work");
+  git(value.root, "switch", "-q", "-c", "feature/next");
+  value.startTask();
+  const input = () => implementer("Old work", `WORKER: ${id}`);
+  const reached = await failingWrite(2, async () => {
+    expect(await value.host.launch("call_1", input())).not.toBeNull();
+  });
+  expect(reached).toBe(true);
+  expect(value.workers().filter((entry) => entry.data.state !== "stopped")).toEqual([]);
+  expect(await value.host.launch("call_2", input())).toBeNull();
+});
+
+test("Given an implementer launched before the branch had a task, When its continuation cannot start it as a worker, Then no assigned row is left and the same call then works", async () => {
+  const value = await fixture({ task: false });
+  const { prompt, worktree } = await value.create("hotfix", "--branch", "fix/hotfix");
+  await value.host.run("call_1", implementer("Hotfix", prompt), "ses_old");
+  await value.host.ended("ses_old");
+  value.startTask();
+  const more = { ...implementer("More", `WORKTREE: ${worktree}\nGo on.`), sessionID: "ses_old" };
+  const reached = await failingWrite(2, async () => {
+    expect(await value.host.launch("call_2", more)).toContain("recovery_required");
+  });
+  expect(reached).toBe(true);
+  expect(value.workers().filter((entry) => entry.data.state !== "stopped")).toEqual([]);
+  expect(await value.host.launch("call_3", more)).toBeNull();
+  expect(value.by("ses_old")?.data.state).toBe("running");
+});
+
+type Fixture = Awaited<ReturnType<typeof fixture>>;
+
+/** `ses_a` at work, beside `ses_b`, each on its own worktree. */
+const pair = async () => {
+  const value = await fixture();
+  const a = await value.create("aa", "--branch", "fix/aa");
+  const b = await value.create("bb", "--branch", "fix/bb");
+  await value.host.run("call_a", implementer("A", a.prompt), "ses_a");
+  await value.host.run("call_b", implementer("B", b.prompt), "ses_b");
+  return { value, prompt: a.prompt };
+};
+
+/** Runs `act` while no ledger write is taken. */
+const locked = async (act: () => Promise<unknown>) => {
+  const spies = (["mutateTask", "mutateTaskAndWorkspace"] as const).map((name) =>
+    spyOn(TaskStore.prototype, name).mockReturnValue(failure("busy", "locked") as never),
+  );
+  try {
+    await act();
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+  }
+};
+
+/** An end the plugin has seen while the host does not answer; the result lets the host answer. */
+const slowEnd = async (value: Fixture, end: () => Promise<unknown>) => {
+  let answer = () => {};
+  value.host.slow.ses_a = new Promise((resolve) => (answer = resolve));
+  const written = end();
+  await Bun.sleep(30);
+  delete value.host.slow.ses_a;
+  return () => {
+    answer();
+    return written;
+  };
+};
+
+const cancelled = async (value: Fixture, host = value.host) => {
+  const cancel = { action: "cancel", workerId: value.by("ses_a")!.id, reason: "its run ended" };
+  expect(await host.call("workit_worker", cancel, LEAD)).toMatchObject({ ok: true });
+};
+const more = { ...implementer("More", "Go on."), sessionID: "ses_a" };
+
+/** Continues `ses_a`, lets the old end come `between` that and its start; it must run and hold its worktree. */
+const runsOn = async (
+  value: Fixture,
+  prompt: string,
+  between: () => Promise<unknown>,
+  host = value.host,
+) => {
+  expect(await host.launch("call_more", more)).toBeNull();
+  await between();
+  await host.started("call_more", more, "ses_a");
+  expect(value.by("ses_a")?.data.state).toBe("running");
+  const rival = await host.launch("call_rival", implementer("Rival", prompt));
+  expect(rival).toMatch(/is held by worker/u);
+  await host.ended("ses_a");
+  expect(value.by("ses_a")?.data.state).toBe("stopped");
+};
+
+test("Given an end that waits on a slow host, When the lead cancels and continues the child meanwhile, Then the old end does not stop the new run", async () => {
+  const { value, prompt } = await pair();
+  const answer = await slowEnd(value, () => value.host.ended("ses_a"));
+  await cancelled(value);
+  await runsOn(value, prompt, answer);
+});
+
+test("Given a second end of one run that waits on a slow host, When the child is continued meanwhile, Then it does not stop the new run", async () => {
+  const { value, prompt } = await pair();
+  await value.host.ended("ses_a");
+  const answer = await slowEnd(value, () => value.host.ended("ses_a"));
+  await runsOn(value, prompt, answer);
+});
+
+test("Given a foreground result that ended the run, When its end event waits on a slow host and the child is continued, Then the event does not stop the new run", async () => {
+  const value = await fixture();
+  const { prompt } = await value.create("aa", "--branch", "fix/aa");
+  const input = implementer("A", prompt);
+  expect(await value.host.launch("call_a", input)).toBeNull();
+  await value.host.finished("call_a", input, "ses_a");
+  expect(value.by("ses_a")?.data.report).toMatchObject({ outcome: "completed" });
+  const answer = await slowEnd(value, () => value.host.ended("ses_a"));
+  await runsOn(value, prompt, answer);
+});
+
+test("Given an end still owed, When the lead cancels and continues the child and another run ends, Then the owed end does not stop the new run", async () => {
+  const { value, prompt } = await pair();
+  await locked(() => value.host.ended("ses_a"));
+  await cancelled(value);
+  await runsOn(value, prompt, () => value.host.ended("ses_b"));
+});
+
+test("Given a second end the host does not answer for, When the child is continued and another run ends, Then nothing is owed that stops the new run", async () => {
+  const { value, prompt } = await pair();
+  await value.host.ended("ses_a");
+  value.host.slow.ses_a = Promise.reject(new Error("down"));
+  value.host.slow.ses_a.catch(() => {});
+  await value.host.ended("ses_a");
+  delete value.host.slow.ses_a;
+  await runsOn(value, prompt, () => value.host.ended("ses_b"));
+});
+
+test("Given a plugin reload between an end and its write, When the new plugin continues the child, Then neither the waiting nor an owed end of the old one stops the new run", async () => {
+  for (const kind of ["waiting", "owed"]) {
+    const { value, prompt } = await pair();
+    let late = () => value.host.ended("ses_b") as Promise<unknown>;
+    if (kind === "waiting") late = await slowEnd(value, () => value.host.ended("ses_a"));
+    else await locked(() => value.host.ended("ses_a"));
+    const host = await value.restart();
+    await cancelled(value, host);
+    await runsOn(value, prompt, late, host);
+  }
+});
+
+test("Given a foreground result that waits on a slow host, When the child is cancelled and continued meanwhile, Then the result does not stop the new run", async () => {
+  const { value, prompt } = await pair();
+  await value.host.ended("ses_a");
+  await value.host.run("call_2", more, "ses_a");
+  const answer = await slowEnd(value, () => value.host.finished("call_2", more, "ses_a"));
+  await cancelled(value);
+  await runsOn(value, prompt, answer);
+});
+
+test("Given a store no one can read when an end comes, When the child is cancelled and continued, Then the owed end does not stop the new run", async () => {
+  const { value, prompt } = await pair();
+  const spy = spyOn(TaskStore.prototype, "listTasks");
+  spy.mockReturnValue(failure("storage_error", "unreadable"));
+  await value.host.ended("ses_a");
+  spy.mockRestore();
+  await cancelled(value);
+  await runsOn(value, prompt, () => value.host.ended("ses_b"));
+});
+
+test("Given a launch lost before a plugin reload, When the lead's own run has ended, Then a later child binds at its session.created again", async () => {
+  const value = await fixture();
+  const a = await value.create("aa", "--branch", "fix/aa");
+  const b = await value.create("bb", "--branch", "fix/bb");
+  expect(await value.host.launch("call_lost", implementer("Lost", a.prompt))).toBeNull();
+  const host = await value.restart();
+  pastStart();
+  const next = implementer("Next", b.prompt);
+  expect(await host.launch("call_next", next)).toBeNull();
+  await host.created("ses_early", "Next", "workit-implementer");
+  expect(value.by("ses_early")).toBeUndefined();
+  await host.started("call_next", next, "ses_early");
+  await host.ended("ses_early");
+  await host.ended(LEAD);
+  const last = implementer("Last", b.prompt);
+  expect(await host.launch("call_last", last)).toBeNull();
+  await host.created("ses_last", "Last", "workit-implementer");
+  expect(value.by("ses_last")?.data.state).toBe("running");
+});
 
 test("Given a brief with a BINDING line and no waiting worker, When general or explore launches it, Then it runs without a worker and holds nothing", async () => {
   const value = await fixture();

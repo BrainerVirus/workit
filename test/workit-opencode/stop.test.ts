@@ -142,7 +142,7 @@ const boot = async (root: string, sessions: Record<string, Facts>, instances = 1
     transform: async (fn: (editor: unknown) => void) => fn(registry),
     hook: noop,
   };
-  const host = { last: "Committed the change.", down: false };
+  const host = { last: "Committed the change.", down: false, onRead: () => {} };
   const resumed: Array<{ sessionID: string; text: string; delivery: string; resume: boolean }> = [];
   const queues: unknown[][] = [];
   const context = {
@@ -160,7 +160,10 @@ const boot = async (root: string, sessions: Record<string, Facts>, instances = 1
         cursor: {},
       }),
       hook: noop,
-      context: async () => [assistant(host.last)],
+      context: async () => {
+        host.onRead();
+        return [assistant(host.last)];
+      },
       synthetic: async (message: (typeof resumed)[number]) => void resumed.push(message),
     },
     skill: domain,
@@ -256,6 +259,17 @@ test("Given a run that failed or was interrupted, When its event arrives, Then n
   commit(root, "b.txt", ["ses_retried"]);
   sessions.ses_retried.outcome = "succeeded";
   expect(await plugin.ended("ses_retried")).toEqual(["ses_retried"]);
+});
+
+test("Given a lead that owes a push, When the user sends a message while its stop is judged, Then nothing is queued behind that run, and the run's own end is judged", async () => {
+  const root = repo();
+  const sessions: Record<string, Facts> = { ses_main: { outcome: "succeeded" } };
+  const plugin = await boot(root, sessions);
+  plugin.host.onRead = () => void (sessions.ses_main.time = { idle: 20, busy: 30 });
+  expect(await plugin.ended("ses_main")).toEqual([]);
+  plugin.host.onRead = () => {};
+  sessions.ses_main.time = { busy: 30, idle: 40 };
+  expect(await plugin.ended("ses_main")).toEqual(["ses_main"]);
 });
 
 const HOUR = 3_600_000;
