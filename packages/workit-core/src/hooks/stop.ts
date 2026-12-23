@@ -20,8 +20,8 @@
 //       (core/policy/lane.ts): none owes nothing, self the author's own
 //       `--self` verdict, focused and full an accepted non-author verdict.
 //       Under `self`: the author's own at normal risk; at high risk or under
-//       `independent`: a non-author one, and not raised when the task's
-//       latest judgment records no behavior change at normal risk
+//       `independent`: a non-author one, and not raised when the branch's
+//       latest recorded judgment has no behavior change at normal risk
 //       (policy/derive.ts asks for none either). Never raised while a
 //       verifier or reviewer this lead started still runs.
 // Each obligation blocks once per head and session (a marker keyed by kind
