@@ -134,6 +134,21 @@ test("Given a swept worktree, When workit gc --trash and --restore run, Then the
   expect((await cli(["gc", "--trash"], env.main)).stdout).toContain("the trash is empty");
 });
 
+test("Given a swept worktree, When workit gc --trash --purge-now runs, Then it and its branch's backup are gone for good; without --trash it is refused", async () => {
+  const env = setup();
+  await run(["gc", "--worktrees", "--apply"], env.main);
+  expect((await run(["gc", "--worktrees", "--purge-now"], env.main)).code).toBe(2);
+  const purged = await run(["gc", "--trash", "--purge-now"], env.main);
+  expect(purged.code, purged.stdout).toBe(0);
+  expect(purged.stdout).toMatch(/^purged a from the trash \(trashed \d{4}-\d\d-\d\d\)$/mu);
+  expect(purged.stdout).toMatch(/^purged branch feature\/a from the trash /mu);
+  expect((await run(["gc", "--trash"], env.main)).stdout).toContain("the trash is empty");
+  expect((await run(["gc", "--trash", "--purge-now"], env.main)).stdout).toContain(
+    "nothing purged",
+  );
+  expect(existsSync(env.unmerged)).toBe(true);
+});
+
 test("workit gc --restore without a name, with one too many, or with an unknown one changes nothing", async () => {
   const env = setup();
   for (const argv of [["--restore"], ["--restore", "--json"], ["--restore", "a", "b"]])

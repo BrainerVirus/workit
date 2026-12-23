@@ -453,9 +453,7 @@ console.log(JSON.stringify(trashWorktree(${JSON.stringify(world.main)}, dir, bra
     const out = await Promise.all(Array.from({ length: 6 }, run));
     const kept = out.flatMap((one) => ("kept" in one ? [one.kept] : []));
     expect(kept).toHaveLength(5);
-    // "it is locked": seen between the lock's creation and its text.
-    for (const why of kept)
-      expect(why).toMatch(/^(?:another cleanup (?:took it|is moving it)|it is locked)$/u);
+    for (const why of kept) expect(why).toMatch(/^another cleanup (?:took it|is moving it)$/u);
     expect(names(world)).toContain(name);
     expect(existsSync(path.join(trashDir(world), name, `${name}.txt`))).toBe(true);
   }
