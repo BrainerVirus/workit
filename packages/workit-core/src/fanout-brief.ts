@@ -37,7 +37,7 @@ import {
 import { mintBinding, repoIdentity } from "./core/lineage";
 import { TaskReader } from "./core/task-read";
 import { bindingLine } from "./core/worker-binding";
-import { activeStanding, readLedger, type LedgerActor } from "./ledger";
+import { activeStanding, type LedgerActor } from "./ledger";
 import {
   branchRef,
   fanoutFail,
@@ -58,6 +58,7 @@ import {
 } from "./fanout-worktree";
 import { workerOrders } from "./worker-orders";
 import { frozenInstall, installCommand, linkedFrom } from "./worktree-deps";
+import { fanoutRows, standingRows } from "./ledger-queries";
 
 export type BriefMode = "new" | "resume";
 
@@ -471,7 +472,7 @@ export function renderBrief(
   const found = findSlice(plan, input.slice);
   if (!found.ok) return found;
   const slice = found.data;
-  const ledger = readLedger(cwd);
+  const ledger = fanoutRows(cwd, plan);
   if (!ledger.ok) return fanoutFail(ledger.code, ledger.error, ledger.unblock);
   if (!input.actor.session)
     return fanoutFail(
@@ -489,7 +490,7 @@ export function renderBrief(
     );
   const head = branchRef(cwd, branch);
   const planned = `${slicePath(cwd, slice)}${input.attempt === null ? "" : `+try${input.attempt}`}`;
-  const made = ledger.value.rows.findLast(
+  const made = ledger.value.findLast(
     (row) =>
       row.type === "fanout.worktree.created" &&
       row.fanout === plan.name &&
@@ -524,7 +525,9 @@ export function renderBrief(
     ? `SCRATCH: ${scratch}  (yours alone, outside the repo; temp files go here, never a shared path)`
     : `SCRATCH: ${scratch}  (mkdir -p it; yours alone, outside the repo; never a shared path)`;
 
-  const standing = activeStanding(ledger.value.rows, plan.name, planLeads(plan)).map((row) => ({
+  const orders = standingRows(cwd);
+  if (!orders.ok) return fanoutFail(orders.code, orders.error, orders.unblock);
+  const standing = activeStanding(orders.value, plan.name, planLeads(plan)).map((row) => ({
     id: row.id,
     what: String(row.what),
   }));
