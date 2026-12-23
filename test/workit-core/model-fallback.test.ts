@@ -1,10 +1,23 @@
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import {
+  claimRedispatch,
   exhaustedProviders,
+  firstSighting,
   LIMITS_FILE,
   markExhausted,
   providerOf,
@@ -299,4 +312,151 @@ test("G Anthropic exhausted, W workit models show runs, T it lists the provider 
   const data = JSON.parse(stdout).data;
   expect(data.exhausted[0].provider).toBe("anthropic");
   expect(data.roles.verifier.fallback).toContain("fell back past anthropic/claude-sonnet-5");
+});
+
+// The store is shared by every hook process of the machine, and a usage limit
+// makes many of them write at the same moment.
+const STORE_MODULE = path.join(
+  import.meta.dir,
+  "../../packages/workit-core/src/core/model-fallback.ts",
+);
+
+/** Start `count` real processes on `body` (it sees `store` and `me`), all released at once; their outputs. */
+const race = async (count: number, body: string): Promise<string[]> => {
+  const gate = temp("wk-model-fallback-gate-");
+  const script = `
+    import * as store from ${JSON.stringify(STORE_MODULE)};
+    import { existsSync, writeFileSync } from "node:fs";
+    const [gate, me] = process.argv.slice(-2);
+    writeFileSync(gate + "/ready-" + me, "");
+    while (!existsSync(gate + "/go")) {}
+    ${body}
+  `;
+  const runs = Array.from(
+    { length: count },
+    (_, me) =>
+      new Promise<string>((done, fail) => {
+        const child = spawn(process.execPath, ["-e", script, gate, String(me)], {
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+        let out = "";
+        let err = "";
+        child.stdout.on("data", (chunk) => (out += chunk));
+        child.stderr.on("data", (chunk) => (err += chunk));
+        child.on("close", (code) => (code === 0 ? done(out) : fail(new Error(err))));
+      }),
+  );
+  const ready = (async () => {
+    while (readdirSync(gate).length < count) await Bun.sleep(5);
+    writeFileSync(path.join(gate, "go"), "");
+  })();
+  const [outputs] = await Promise.all([Promise.all(runs), ready]);
+  return outputs;
+};
+
+test("G ten processes, W each records other limits at the same moment, T every mark is there", async () => {
+  await race(
+    10,
+    `for (let i = 0; i < 10; i++)
+      store.markExhausted("p" + me + "-" + i, new Date(Date.now() + 3_600_000), "limit");`,
+  );
+  const expected = Array.from({ length: 100 }, (_, n) => `p${Math.floor(n / 10)}-${n % 10}`);
+  expect(
+    exhaustedProviders()
+      .map((one) => one.provider)
+      .toSorted(),
+  ).toEqual(expected);
+}, 60_000);
+
+test("G ten processes that see the same deaths, W each claims the sighting and the re-dispatch, T each claim is given once", async () => {
+  const outputs = await race(
+    10,
+    `const won = [];
+    for (let i = 0; i < 20; i++) {
+      if (store.firstSighting("death-" + i)) won.push("seen-" + i);
+      if (store.claimRedispatch("prompt-" + i)) won.push("again-" + i);
+    }
+    process.stdout.write(JSON.stringify(won));`,
+  );
+  const won = outputs.flatMap((out) => JSON.parse(out) as string[]);
+  expect(won).toHaveLength(40);
+  expect(new Set(won).size).toBe(40);
+}, 60_000);
+
+test("G a process killed while it records limits, W the store is read and written again, T every mark it reported is there and so is the next", async () => {
+  const child = spawn(
+    process.execPath,
+    [
+      "-e",
+      `import { markExhausted } from ${JSON.stringify(STORE_MODULE)};
+      import { writeSync } from "node:fs";
+      for (let i = 0; ; i++) {
+        markExhausted("k" + i, new Date(Date.now() + 3_600_000), "limit");
+        writeSync(1, "k" + i + "\\n");
+      }`,
+    ],
+    { stdio: ["ignore", "pipe", "inherit"] },
+  );
+  let out = "";
+  child.stdout.on("data", (chunk) => {
+    out += chunk;
+    if (out.split("\n").length > 20) child.kill("SIGKILL");
+  });
+  await new Promise((done) => child.on("close", done));
+  const reported = out.split("\n").slice(0, -1);
+  expect(reported.length).toBeGreaterThanOrEqual(20);
+  markExhausted("next", new Date(Date.now() + HOUR), "limit");
+  const kept = new Set(exhaustedProviders().map((one) => one.provider));
+  expect([...reported, "next"].filter((key) => !kept.has(key))).toEqual([]);
+}, 60_000);
+
+test("G a write cut in the middle, W the next limit is recorded, T the marks before and after it are there", () => {
+  const until = new Date(Date.now() + HOUR);
+  markExhausted("anthropic", until, "limit");
+  appendFileSync(path.join(state, LIMITS_FILE), '\n{"kind":"exhausted","id":"open');
+  markExhausted("openai", until, "limit");
+  expect(
+    exhaustedProviders()
+      .map((one) => one.provider)
+      .toSorted(),
+  ).toEqual(["anthropic", "openai"]);
+});
+
+test("G limits an older Workit recorded in model-limits.json, W this one reads the store, T the marks and the claims still count", () => {
+  const at = new Date().toISOString();
+  writeFileSync(
+    path.join(state, "model-limits.json"),
+    JSON.stringify({
+      exhausted: {
+        openai: { until: new Date(Date.now() + HOUR).toISOString(), since: at, reason: "limit" },
+      },
+      seen: { "death-1": at },
+      redispatched: { "prompt-1": at },
+    }),
+  );
+  expect(exhaustedProviders().map((one) => one.provider)).toEqual(["openai"]);
+  expect([firstSighting("death-1"), claimRedispatch("prompt-1")]).toEqual([false, false]);
+  expect([firstSighting("death-2"), claimRedispatch("prompt-2")]).toEqual([true, true]);
+});
+
+test("G a store grown past its size, W more limits are recorded, T it is set aside once, nothing young is lost, and an old set-aside file gives way", () => {
+  const file = path.join(state, LIMITS_FILE);
+  const filler = `\n${"x".repeat(1000)}`.repeat(300);
+  const until = new Date(Date.now() + HOUR);
+  markExhausted("anthropic", until, "limit");
+  appendFileSync(file, filler);
+  markExhausted("openai", until, "limit");
+  expect(existsSync(`${file}.old`)).toBe(true);
+  appendFileSync(file, filler);
+  markExhausted("google", until, "limit");
+  const providers = () =>
+    exhaustedProviders()
+      .map((one) => one.provider)
+      .toSorted();
+  // The set-aside file is young: replacing it would lose its marks.
+  expect(providers()).toEqual(["anthropic", "google", "openai"]);
+  const old = new Date(Date.now() - 40 * 24 * HOUR);
+  utimesSync(`${file}.old`, old, old);
+  markExhausted("mistral", until, "limit");
+  expect(providers()).toEqual(["google", "mistral"]);
 });

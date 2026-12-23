@@ -1,28 +1,40 @@
 // Model fallback on a usage limit (#655): a subscription that hits its usage
 // limit (Anthropic 5-hour or weekly, OpenAI usage limit, a 429 quota) is
-// marked exhausted until its reset, per user, in `model-limits.json` under the
+// marked exhausted until its reset, per user, in `model-limits.jsonl` under the
 // state dir. A role whose `models.roles` value is an ordered list then runs on
 // the first model whose provider is not exhausted (core/role-models.ts), and
 // on its primary again once the reset passes.
-import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+//
+// A limit makes many hook processes write at the same moment, so a record is
+// one appended line and nothing is read, changed and written back: no mark is
+// lost, no lock is waited for, and the first line of a claim wins it.
+import { createHash, randomUUID } from "node:crypto";
+import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync } from "node:fs";
 import path from "node:path";
+import { withLedgerLock } from "../ledger";
 import { resolveStateDir } from "./logger";
 import { hostFamily, modelSources } from "./workspaces";
 
-export const LIMITS_FILE = "model-limits.json";
+export const LIMITS_FILE = "model-limits.jsonl";
+/** What an older Workit wrote, and may still write from another host: only read here. */
+const LEGACY_FILE = "model-limits.json";
 export const DEFAULT_LIMIT_WINDOW_MS = 5 * 3_600_000;
-/** Entries older than this are dropped on the next write. */
+/** Claims older than this no longer count. */
 const KEEP_MS = 9 * 86_400_000;
+/** Past this size the file is set aside, so a hook never reads a long history. */
+const ROTATE_BYTES = 256 * 1024;
+/** A set-aside file is replaced once its last line is this old: past a monthly limit's reset. */
+const SET_ASIDE_MS = 35 * 86_400_000;
 
 export type Exhaustion = { until: string; since: string; reason: string };
-type Store = {
-  exhausted: Record<string, Exhaustion>;
-  /** Limit evidence already counted (a transcript tail, an OpenCode call). */
-  seen: Record<string, string>;
-  /** Worker prompts already re-dispatched once after a limit. */
-  redispatched: Record<string, string>;
-};
+/**
+ * `seen`: limit evidence already counted (a transcript tail, an OpenCode call).
+ * `redispatched`: worker prompts already re-dispatched once after a limit.
+ */
+type ClaimKind = "seen" | "redispatched";
+type Line =
+  | ({ kind: "exhausted"; id: string } & Exhaustion)
+  | { kind: ClaimKind; id: string; at: string; by: string };
 
 const FAMILIES = ["fable", "opus", "sonnet", "haiku"] as const;
 
@@ -48,39 +60,116 @@ export const providerOf = (model: string, host?: string | null): string | null =
   return null;
 };
 
-const empty = (): Store => ({ exhausted: {}, seen: {}, redispatched: {} });
-
 const storePath = (stateDir?: string) => path.join(stateDir ?? resolveStateDir(), LIMITS_FILE);
 
-const readStore = (stateDir?: string): Store => {
+const readText = (file: string): string => {
   try {
-    const parsed = JSON.parse(readFileSync(storePath(stateDir), "utf8")) as Partial<Store>;
-    const store = empty();
-    for (const key of ["exhausted", "seen", "redispatched"] as const)
-      if (parsed[key] && typeof parsed[key] === "object") Object.assign(store[key], parsed[key]);
-    return store;
+    return readFileSync(file, "utf8");
   } catch {
-    return empty();
+    return "";
   }
 };
 
-/** Best effort: a read-only state dir never fails a hook. */
-const writeStore = (store: Store, now: Date, stateDir?: string): void => {
-  const cutoff = now.getTime() - KEEP_MS;
-  for (const key of ["seen", "redispatched"] as const)
-    for (const [id, at] of Object.entries(store[key]))
-      if (!(Date.parse(at) > cutoff)) delete store[key][id];
-  for (const [id, entry] of Object.entries(store.exhausted))
-    if (!(Date.parse(entry.until) > cutoff)) delete store.exhausted[id];
+const parseObject = (text: string): Record<string, unknown> | null => {
   try {
-    const file = storePath(stateDir);
-    mkdirSync(path.dirname(file), { recursive: true });
-    const temp = `${file}.${process.pid}.tmp`;
-    writeFileSync(temp, `${JSON.stringify(store, null, 2)}\n`);
-    renameSync(temp, file);
+    const value: unknown = JSON.parse(text);
+    return value && typeof value === "object" ? (value as Record<string, unknown>) : null;
   } catch {
-    // The limit is noticed again next time.
+    return null;
   }
+};
+
+const legacyLines = (file: string): Line[] => {
+  const store = parseObject(readText(file)) ?? {};
+  const entries = (key: string) => Object.entries((store[key] as object | null | undefined) ?? {});
+  return [
+    ...entries("exhausted").map(([id, entry]) => ({ kind: "exhausted" as const, id, ...entry })),
+    ...(["seen", "redispatched"] as const).flatMap((kind) =>
+      entries(kind).map(([id, at]) => ({ kind, id, at, by: "" })),
+    ),
+  ];
+};
+
+/** Every record, oldest first. A line a killed writer cut short is skipped. */
+const readLines = (stateDir?: string): Line[] => {
+  const file = storePath(stateDir);
+  // The live file before the set-aside one: a rotation in between is read twice, never missed.
+  const live = readText(file);
+  const lines = `${readText(`${file}.old`)}\n${live}`.split("\n").flatMap((text) => {
+    const line = text ? parseObject(text) : null;
+    return line && typeof line.id === "string" ? [line as Line] : [];
+  });
+  return [...legacyLines(path.join(path.dirname(file), LEGACY_FILE)), ...lines];
+};
+
+const replaceable = (file: string): boolean => {
+  try {
+    return Date.now() - statSync(file).mtimeMs > SET_ASIDE_MS;
+  } catch {
+    return true;
+  }
+};
+
+/**
+ * Set a full file aside by a rename, which takes a concurrent append along.
+ * It replaces the last one only when everything in that is past SET_ASIDE_MS. The
+ * lock is never waited for: another process is rotating then.
+ */
+const rotate = (file: string): void => {
+  if (statSync(file).size < ROTATE_BYTES || !replaceable(`${file}.old`)) return;
+  withLedgerLock(
+    file,
+    () => {
+      if (statSync(file).size >= ROTATE_BYTES && replaceable(`${file}.old`))
+        renameSync(file, `${file}.old`);
+    },
+    0,
+  );
+};
+
+/** One write in append mode; false when the state dir takes none, which never fails a hook. */
+const append = (line: Line, stateDir?: string): boolean => {
+  const file = storePath(stateDir);
+  try {
+    mkdirSync(path.dirname(file), { recursive: true });
+    // The leading newline ends a line a killed writer cut short.
+    appendFileSync(file, `\n${JSON.stringify(line)}\n`);
+  } catch {
+    return false;
+  }
+  try {
+    rotate(file);
+  } catch {
+    // The next record tries again.
+  }
+  return true;
+};
+
+/** Claim `id` once among all processes: the first line in the file wins. */
+const claim = (kind: ClaimKind, id: string, now: Date, stateDir?: string): boolean => {
+  const cutoff = now.getTime() - KEEP_MS;
+  const holder = () =>
+    readLines(stateDir).find(
+      (line) => line.kind === kind && line.id === id && Date.parse(line.at) > cutoff,
+    );
+  if (holder()) return false;
+  const mine: Line = { kind, id, at: now.toISOString(), by: randomUUID() };
+  if (!append(mine, stateDir)) return true;
+  const first = holder();
+  return !first || (first.kind === kind && first.by === mine.by);
+};
+
+/** The latest reset on record for each key. */
+const exhaustions = (stateDir?: string): Map<string, Exhaustion> => {
+  const latest = new Map<string, Exhaustion>();
+  for (const line of readLines(stateDir)) {
+    if (line.kind !== "exhausted" || !(Date.parse(line.until) > 0)) continue;
+    const { id, until, since, reason } = line;
+    const previous = latest.get(id);
+    if (!previous || Date.parse(until) > Date.parse(previous.until))
+      latest.set(id, { until, since, reason });
+  }
+  return latest;
 };
 
 /**
@@ -95,18 +184,14 @@ export const markExhausted = (
   now: Date = new Date(),
   stateDir?: string,
 ): Exhaustion => {
-  const store = readStore(stateDir);
-  const previous = store.exhausted[key];
-  const entry =
-    previous && Date.parse(previous.until) >= until.getTime()
-      ? previous
-      : {
-          until: until.toISOString(),
-          since: now.toISOString(),
-          reason: reason.slice(0, 200),
-        };
-  store.exhausted[key] = entry;
-  writeStore(store, now, stateDir);
+  const previous = exhaustions(stateDir).get(key);
+  if (previous && Date.parse(previous.until) >= until.getTime()) return previous;
+  const entry = {
+    until: until.toISOString(),
+    since: now.toISOString(),
+    reason: reason.slice(0, 200),
+  };
+  append({ kind: "exhausted", id: key, ...entry }, stateDir);
   return entry;
 };
 
@@ -115,7 +200,7 @@ export const exhaustedProviders = (
   now: Date = new Date(),
   stateDir?: string,
 ): Array<Exhaustion & { provider: string }> =>
-  Object.entries(readStore(stateDir).exhausted)
+  [...exhaustions(stateDir)]
     .filter(([, entry]) => Date.parse(entry.until) > now.getTime())
     .map(([provider, entry]) => ({ provider, ...entry }))
     .toSorted((a, b) => Date.parse(a.until) - Date.parse(b.until));
@@ -135,13 +220,8 @@ export const exhaustionFor = (
 };
 
 /** Record a piece of limit evidence once; false when it was already counted. */
-export const firstSighting = (id: string, now: Date = new Date(), stateDir?: string): boolean => {
-  const store = readStore(stateDir);
-  if (store.seen[id]) return false;
-  store.seen[id] = now.toISOString();
-  writeStore(store, now, stateDir);
-  return true;
-};
+export const firstSighting = (id: string, now: Date = new Date(), stateDir?: string): boolean =>
+  claim("seen", id, now, stateDir);
 
 /** A stable key for a worker's prompt. */
 export const promptKey = (prompt: string): string =>
@@ -151,17 +231,8 @@ export const promptKey = (prompt: string): string =>
  * Whether a worker whose prompt is `key` may be re-dispatched after dying on a
  * limit: true the first time (and recorded), false once it was re-dispatched.
  */
-export const claimRedispatch = (
-  key: string,
-  now: Date = new Date(),
-  stateDir?: string,
-): boolean => {
-  const store = readStore(stateDir);
-  if (store.redispatched[key]) return false;
-  store.redispatched[key] = now.toISOString();
-  writeStore(store, now, stateDir);
-  return true;
-};
+export const claimRedispatch = (key: string, now: Date = new Date(), stateDir?: string): boolean =>
+  claim("redispatched", key, now, stateDir);
 
 const UNITS: Record<string, number> = {
   d: 86_400_000,
