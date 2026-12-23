@@ -1023,6 +1023,51 @@ test("Given two names of one keep that share a claim, Then it is recorded", () =
 });
 
 test.skipIf(process.platform === "win32")(
+  "Given somebody who writes in an entry's git dir while git deletes it, When a purge runs, Then the entry is gone with that directory",
+  () => {
+    const world = setup();
+    const item = swept(world);
+    const admin = path.join(world.main, ".git", "worktrees", "x");
+    // What git leaves then: the tree and its files gone, the directory not empty, exit 255.
+    const { PATH, hit } = shim(
+      world,
+      "worktree remove",
+      "after",
+      `mkdir -p "${admin}"; : > "${admin}/workit-draft-1"; exit 255`,
+    );
+    const run = start(world, job(world, item, "purge"), { PATH });
+    expect(existsSync(hit)).toBe(true);
+    expect(JSON.parse(run.stdout)).toMatchObject({ purged: [{ name: "x" }], kept: [] });
+    expect(existsSync(admin)).toBe(false);
+    expect(git(world.main, "worktree", "list")).not.toContain("trash");
+  },
+);
+
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "Given a claim that somebody holds, When a keep looks at it, Then it writes nothing beside it",
+  async () => {
+    const world = setup();
+    const item = swept(world);
+    const admin = path.join(world.main, ".git", "worktrees", "x");
+    const value = `worktree:${item.dir}`;
+    const first = keeper(world, "first", [value], 30_000);
+    const child = Bun.spawn([process.execPath, first.file], { cwd: world.root, env: world.env });
+    try {
+      while (!existsSync(`${first.log}.held`)) await Bun.sleep(10);
+      // A draft would fail here, with another text than that of a claim that is taken.
+      chmodSync(admin, 0o555);
+      const second = keeper(world, "second", [value]);
+      spawnSync(process.execPath, [second.file], { env: world.env, timeout: 60_000 });
+      expect(readFileSync(second.log, "utf8")).toMatch(/^busy: .*is working on it/u);
+    } finally {
+      chmodSync(admin, 0o755);
+      child.kill();
+      await child.exited;
+    }
+  },
+);
+
+test.skipIf(process.platform === "win32")(
   "Given a purge that still checks an entry, When a keep waits for it and the purge deletes the entry meanwhile, Then the keep came too late",
   async () => {
     const world = setup();

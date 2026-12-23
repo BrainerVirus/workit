@@ -925,8 +925,13 @@ const writeWhole = (file: string, text: string): void => {
   }
 };
 
-/** Create `file` with its text in one step, so nobody sees it empty; throws EEXIST when it is there. */
+/**
+ * Create `file` with its text in one step, so nobody sees it empty; throws
+ * EEXIST when it is there, before it writes a draft: whoever only waits leaves
+ * nothing in a directory that the owner may be deleting.
+ */
 const createWhole = (file: string, text: string): void => {
+  if (fs.existsSync(file)) throw Object.assign(new Error(`${file} exists`), { code: "EEXIST" });
   const draft = draftOf(file);
   try {
     fs.writeFileSync(draft, text);
@@ -1474,7 +1479,11 @@ const purgeEntry = (
       writeRecord(admin, entry.path, record?.bytes ?? null, true);
       removeTree(entry.path);
     }
-    return gitError(cwd, ["worktree", "remove", "--force", "--force", entry.path], SLOW);
+    const failed = gitError(cwd, ["worktree", "remove", "--force", "--force", entry.path], SLOW);
+    // Git deletes the claim with the rest: somebody who waits for it can write there before the
+    // directory goes, and git then leaves it, no longer a worktree it knows.
+    if (failed && !fs.existsSync(entry.path) && fs.existsSync(admin)) removeTree(admin);
+    return fs.existsSync(admin) || fs.existsSync(entry.path) ? failed : null;
   } catch (error) {
     return (error as Error).message;
   } finally {
