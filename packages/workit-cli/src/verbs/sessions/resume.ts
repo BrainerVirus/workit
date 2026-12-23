@@ -3,13 +3,13 @@
 // in host <h> whose first prompt is a short resume brief (<= MAX_BRIEF_BYTES)
 // pointing at the source transcript. Both run from the session's cwd as an
 // argv array (no shell); `--print` prints the command instead.
+import { personLine, personStepsIn } from "@workit-dev/core/src/core/person-command";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import { buildHandoff } from "@workit-dev/core/src/ledger";
 import {
   resumeArgv,
   SESSION_ID,
-  shellLine,
   startArgv,
   transcriptPointer,
 } from "@workit-dev/core/src/sessions/launch";
@@ -110,7 +110,7 @@ export const resumeBrief = (
     `source: ${session.host} session ${session.id}, last active ${timeOf(session.updatedMs)}`,
     `transcript: ${transcript ?? "not found on this machine"} (read it for detail; never edit it)`,
     `cwd: ${session.cwd}${session.branch ? `, branch ${session.branch}` : ""}`,
-    `resume the original: ${shellLine(resumeArgv(session.host, session.id))}`,
+    `resume the original: ${personLine(resumeArgv(session.host, session.id))}`,
   ];
   const built = buildHandoff(session.cwd, { last: 5 });
   const state = built.ok
@@ -146,8 +146,7 @@ const capBytes = (text: string, cut: string): string => {
   return `${kept}\n${cut}`;
 };
 
-const commandLine = (data: Launch): string =>
-  `cd ${shellLine([data.cwd])} && ${shellLine(data.argv)}`;
+const commandLine = (data: Launch): string => personStepsIn(data.cwd, [data.argv]);
 
 /**
  * Runs the host interactively until it exits, with no timeout: the session is

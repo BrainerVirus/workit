@@ -303,7 +303,8 @@ test("Given the changelog-only conflict but push not granted, When pr merge runs
   const envelope = result.json();
   expect(envelope.data).toMatchObject({ reason: "not_ready", conflicts: ["CHANGELOG.md"] });
   expect(envelope.error).toContain("was not rebased automatically: pushing needs the push grant");
-  expect(envelope.unblock).toContain("workit grant set w push=");
+  // The user's command comes last, with no note after it.
+  expect(envelope.unblock).toEndWith("in their own terminal: workit grant set w push=true");
   expect(envelope.unblock).toContain(
     "by hand: workit git rebase --onto origin/main, workit git push --force-with-lease, workit ci wait, and workit pr merge",
   );

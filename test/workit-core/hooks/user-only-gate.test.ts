@@ -1,3 +1,6 @@
+import { printedAfter, FOLDER, pasteBoard, posix, SHELLS } from "@/test/shared/helpers/paste";
+import { parseGlobals } from "@/packages/workit-cli/src/main";
+import { mkdirSync as makeDir } from "node:fs";
 import { afterAll, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
@@ -236,3 +239,70 @@ test.each([
   },
   120_000,
 );
+
+test.skipIf(!posix)(
+  "Given a user-only call on a checkout on Codex, When the hook denies it, Then the call it names runs whole pasted elsewhere",
+  () => {
+    const root = path.join(repo(), FOLDER);
+    makeDir(root);
+    const board = pasteBoard();
+    try {
+      for (const [command, cwd, words] of [
+        [
+          `workit ledger void v1 --reason "it's wrong"`,
+          root,
+          ["ledger", "void", "v1", "--reason", "it's wrong"],
+        ],
+        [
+          "workit --json release --cwd .. notes approve 1.0.0",
+          path.dirname(root),
+          ["release", "notes", "approve", "1.0.0"],
+        ],
+      ] as const) {
+        const reason = codex(root, command).permissionDecisionReason ?? "";
+        const named = printedAfter(reason.split(" (its help:")[0].replace(/`$/u, ""), ", as `");
+        for (const shell of SHELLS) {
+          const parsed = parseGlobals(board.workitCalls(shell, named)[0] ?? []);
+          expect(parsed.cwd, `${shell}: ${named}`).toBe(cwd);
+          expect(parsed.rest, shell).toEqual([...words]);
+        }
+      }
+      // A word the shell would still expand is never handed over as text.
+      const unknown = codex(root, 'workit ledger void "$ID" --reason x').permissionDecisionReason;
+      expect(unknown).not.toContain("$ID");
+      expect(unknown).toContain("in the checkout it is about");
+    } finally {
+      board.cleanup();
+    }
+  },
+);
+
+test("Given a cd before a user-only call on Codex, When the hook denies it, Then it names the checkout the cd enters, or none when that is not certain", () => {
+  const root = repo();
+  const named = (command: string) =>
+    /--cwd (\S+)/u.exec(codex(path.join(root), command).permissionDecisionReason ?? "")?.[1];
+  const call = "workit release notes approve 1.0.0";
+  const b = path.join(path.dirname(root), "b");
+  if (posix) {
+    expect(named(call)).toBe(root);
+    expect(named(`cd ../b && ${call}`)).toBe(b);
+    expect(named(`cd "${b}" && ${call}`)).toBe(b);
+    expect(named(`cd ${b} && ${call.replace("approve", "approve --cwd sub")}`)).toBe(`${b}/sub`);
+  }
+  for (const command of [
+    `cd "$B" && ${call}`,
+    `cd ~/b && ${call}`,
+    `cd b && ${call}`,
+    `cd - && ${call}`,
+    `cd ../b; cd ../c && ${call}`,
+    `pushd ../b && ${call}`,
+    `env -C ../b ${call}`,
+    `workit --version && cd ../b && ${call}`,
+    `cd ../b && workit --version; cd ../c; ${call}`,
+  ]) {
+    const reason = codex(root, command).permissionDecisionReason ?? "";
+    expect(reason, command).toContain("Only the user runs");
+    expect(reason, command).toContain("in the checkout it is about");
+    expect(reason, command).not.toContain(root);
+  }
+});

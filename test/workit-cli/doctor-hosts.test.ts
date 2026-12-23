@@ -194,5 +194,9 @@ test("Given a Codex plugin that predates bundled agents, When doctor runs, Then 
   const { home, cwd } = codexInstall({ agents: false, trust: OBSERVED });
   const agents = check(doctor(home, cwd), "codex_agents");
   expect(agents.status).toBe("warn");
-  expect(agents.fix).toBe(`codex plugin remove ${ID} && codex plugin add ${ID}`);
+  expect(agents.fix).toBe(
+    process.platform === "win32"
+      ? `in PowerShell: codex plugin remove ${ID}; if ($?) { codex plugin add ${ID} }`
+      : `codex plugin remove ${ID} && codex plugin add ${ID}`,
+  );
 });

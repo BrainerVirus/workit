@@ -12,6 +12,8 @@
 // `uninstall`, `launch`), delete data (`gc`), import state (`state`) or write
 // outside the forge flow (`youtrack`, `changelog`, `knowledge`, `handoff`).
 // Pure string work: the OpenCode plugin bundles it.
+import path from "node:path";
+import { shellLine } from "../core/person-command";
 import { MAX_SCRIPT_DEPTH, ScriptDepthError } from "./shell-wrappers";
 import { segmentsOf, type ShellDialect } from "./shell-words";
 
@@ -244,6 +246,55 @@ export const userOnlyWorkitCall = (
       (needle) => call[0] === needle[0] && hasWordsInOrder(call, needle),
     );
     if (found && !helpOnly(call, found)) return [...found];
+  }
+  return null;
+};
+
+/** `cd <one literal path> && workit …`: the path in single quotes, double quotes or bare. */
+const LEADING_CD = /^\s*cd\s+(?:'([^'\n]+)'|"([^"$`\\!\n]+)"|([\w./@%+:,-]+))\s*&&\s*workit\s/u;
+
+/**
+ * What a user-only call passes besides its verb: its `--cwd` and the other
+ * words in order, and `from`: the directory it starts in when the shell is in
+ * `cwd`, following one `cd <literal path> &&`, or null when another step may
+ * have moved it. Null when the shell expands a word, or it runs none.
+ */
+export const userOnlyArgs = (
+  command: string,
+  dialect: ShellDialect = "posix",
+): {
+  cwd: string | null;
+  rest: string[];
+  from: (cwd: string) => string | null;
+} | null => {
+  // `position`: the call's segment. A wrapper (`env -C`) or any other step before it may move the shell.
+  const from = (position: number, cwd: string): string | null => {
+    if (position === 0 && /^\s*workit\s/u.test(command)) return cwd;
+    if (position !== 1) return null;
+    const [, single, double, bare] = LEADING_CD.exec(command) ?? [];
+    const dir = single ?? double ?? bare;
+    // A name CDPATH may find elsewhere (`cd app`) is not one certain path.
+    return dir && /^(?:\.{0,2}\/|\.{1,2}$|[A-Za-z]:[\\/])/u.test(dir)
+      ? path.resolve(cwd, dir)
+      : null;
+  };
+  for (const [position, segment] of segmentsOf(command, dialect).entries()) {
+    const start = segment.words.findIndex(isWorkitWord);
+    if (start < 0) continue;
+    const verb = [...(userOnlyWorkitCall(shellLine(segment.words)) ?? [])];
+    if (!verb.length) continue;
+    if (segment.unanalyzable || segment.expands?.length || segment.subs?.length) return null;
+    const rest: string[] = [];
+    let cwd: string | null = null;
+    const words = segment.words.slice(start + 1);
+    for (let at = 0; at < words.length; at += 1) {
+      const word = words[at];
+      if (word === "--cwd") cwd = words[(at += 1)] ?? null;
+      else if (word.startsWith("--cwd=")) cwd = word.slice("--cwd=".length);
+      else if (word === verb[0]) verb.shift();
+      else if (word !== "--json") rest.push(word);
+    }
+    return { cwd, rest, from: (dir) => from(position, dir) };
   }
   return null;
 };

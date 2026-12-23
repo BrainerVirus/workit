@@ -217,7 +217,7 @@ test.skipIf(process.platform === "win32")(
     expect(agent.code).toBe(3);
     expect(agent.json().error).toContain("approval_refused: nothing moved");
     expect(agent.json().unblock).toBe(
-      `ask the user to run in a terminal outside the agent host: workit release retag 1.2.0 ${right}`,
+      `ask the user to run in a terminal outside the agent host: workit release retag --cwd ${repo.cwd} 1.2.0 ${right}`,
     );
     const declined = await asUser(["1.2.0", right], repo.cwd, "no");
     expect(declined.code).toBe(3);

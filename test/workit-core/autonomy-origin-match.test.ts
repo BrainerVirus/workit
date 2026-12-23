@@ -411,3 +411,42 @@ test("Given remotes patterns, When workspaces.json is validated, Then host-less 
   workspaces(work({ remotes: ["acme/*"] }));
   expect(readWorkspacesResult(configHome.configDir).status).toBe("valid");
 });
+
+test("Given remotes whose URLs carry credentials, When the remotes command is suggested, Then no text has them and the workspace's patterns stay", async () => {
+  const secret = /alice|s3cret/u;
+  workspaces(work({ remotes: ["acme/*", "git@github.com:other/repo.git"] }));
+  const clone = checkout(`${root}/creds`, "https://alice:s3cret@github.com/acme/repo.git");
+  git(clone, "remote", "add", "fork", "https://alice:s3cret@github.com/fork/x.git");
+  git(clone, "config", "remote.pushDefault", "fork");
+  const refused = requireGrant(clone, "merge");
+  if (refused.allowed) throw new Error("a push target no pattern claims was granted");
+  expect(refused.unblock).toEndWith(
+    `workit workspace set work 'remotes=["acme/*","git@github.com:other/repo.git","https://github.com/fork/x.git"]'`,
+  );
+  expect(JSON.stringify(refused)).not.toMatch(secret);
+  expect((await show(clone)).stdout).not.toMatch(secret);
+
+  // A workspace that claims nothing yet: the note suggests its origin.
+  workspaces(work());
+  const inside = checkout(`${root}/work/creds`, "https://alice:s3cret@github.com/acme/repo.git");
+  const notes = remoteFindings(inside).notes.join("\n");
+  expect(notes).toEndWith(
+    `workit workspace set work 'remotes=["https://github.com/acme/repo.git"]'`,
+  );
+  expect(notes).not.toMatch(secret);
+
+  // An error that quotes the URL.
+  const odd = checkout(`${root}/odd`, "https://alice:s3cret@github.com/a/../b");
+  expect(String(pushTarget(odd, "origin"))).not.toMatch(secret);
+});
+
+test("Given a push remote and a listed path with a comma, When the remotes command is suggested, Then each stays one claim", () => {
+  workspaces(work({ remotes: ["acme/*", "/srv/a,b/x"] }));
+  const clone = checkout(`${root}/comma`, "git@github.com:acme/repo.git");
+  git(clone, "remote", "add", "fork", "https://github.com/fork/x,evil/*");
+  git(clone, "config", "remote.pushDefault", "fork");
+  const refused = requireGrant(clone, "merge");
+  if (refused.allowed) throw new Error("a push target no pattern claims was granted");
+  const value = /'remotes=(.*)'$/u.exec(refused.unblock)?.[1] ?? "";
+  expect(JSON.parse(value)).toEqual(["acme/*", "/srv/a,b/x", "https://github.com/fork/x,evil/*"]);
+});

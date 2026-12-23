@@ -309,7 +309,9 @@ test("per preset, W a raw push onto a protected branch, T only git-flow main and
         expect(out?.permissionDecisionReason, `${label} ${branch}`).toContain(
           `workit git push --release ${branch} [--release v<version>]`,
         );
-        expect(out?.permissionDecisionReason, branch).toContain("release=true");
+        expect(out?.permissionDecisionReason, branch).toContain(
+          "its unblock is the command to ask the user",
+        );
       }
       for (const branch of other) {
         const out = claudeOut(root, `git push origin ${branch}`);

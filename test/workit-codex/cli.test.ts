@@ -62,7 +62,7 @@ test("SessionStart restores one context for startup, resume, and compact", () =>
     const root = cwd();
     const result = handleCodexHook(official({ hook_event_name: "SessionStart", source }, root));
     expect(result.hookSpecificOutput).toMatchObject({ hookEventName: "SessionStart" });
-    expect(JSON.stringify(result)).toContain("Workit is optional coordination");
+    expect(JSON.stringify(result)).toContain("Workit is optional: you decide");
   }
 });
 

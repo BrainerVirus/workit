@@ -70,9 +70,3 @@ export const transcriptPointer = (
     return null;
   }
 };
-
-/** `argv` as one line a person can paste into a POSIX shell. */
-export const shellLine = (argv: string[]): string =>
-  argv
-    .map((word) => (/^[\w./:=@%+-]+$/u.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`))
-    .join(" ");

@@ -22,6 +22,7 @@
 //   worktree has no node_modules of its own and git ignores node_modules
 //   there (else the links would show as changes and block release).
 //   `git worktree remove` unlinks the links and never follows them.
+import { personLine } from "./core/person-command";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -197,7 +198,7 @@ export function installCommand(install: FrozenInstall, dir: string): string {
       : install.bin === "npm"
         ? ["--prefix", dir]
         : ["--cwd", dir];
-  return [install.bin, ...install.args, ...where].join(" ");
+  return personLine([install.bin, ...install.args, ...where]);
 }
 
 /** `bin` on the PATH of `env` (PATHEXT-aware on Windows), or null. */

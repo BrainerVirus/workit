@@ -347,8 +347,7 @@ test("Given an agent shell or no terminal, When release notes approve runs, Then
   workspace(repo, { releaseNotes: "review" });
   await started(repo);
   await run(["release", "notes", "draft", "1.0.0"], repo.cwd);
-  const terminal =
-    "ask the user to run in a terminal outside the agent host: workit release notes approve 1.0.0";
+  const terminal = `ask the user to run in a terminal outside the agent host: workit release notes approve --cwd ${repo.cwd} 1.0.0`;
   // Claude Code asks on the plain call: that retry first, the terminal only last (#1019).
   const claude = await approve(repo.cwd, "1.0.0", {
     interactive: true,
@@ -601,7 +600,7 @@ test("Given no host prompt (bypassPermissions, or a host without a recorder), Wh
     const refused = await approve(repo.cwd, "1.0.0", { interactive: false, env });
     expect(refused.code).toBe(3);
     expect(refused.json().unblock).toBe(
-      "ask the user to run in a terminal outside the agent host: workit release notes approve 1.0.0",
+      `ask the user to run in a terminal outside the agent host: workit release notes approve --cwd ${repo.cwd} 1.0.0`,
     );
     expect(JSON.stringify(refused.json())).not.toMatch(/ap_[a-z2-7]{8}/u);
   }

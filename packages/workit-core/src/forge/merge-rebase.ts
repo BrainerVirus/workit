@@ -260,7 +260,7 @@ export function rebaseChangelogConflict(
   if (!grant.allowed)
     return notAuto(
       `pushing needs the push grant as well as merge (${grant.error})`,
-      `${grant.unblock}  # then: ${again}; or the user, by hand: ${steps}`,
+      `${again} once pushing is granted, or the user, by hand: ${steps}; to grant it, ${grant.unblock}`,
     );
 
   const rebased = rebaseOnto(cwd, process.env, onto, input.actor);

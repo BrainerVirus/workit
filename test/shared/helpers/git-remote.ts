@@ -36,10 +36,14 @@ const configure = (cwd: string, hooks: string) => {
   runGit(cwd, "config", "core.hooksPath", hooks);
 };
 
-export function makeRemoteRepo(subjects: readonly string[] = ["chore: base"]): RemoteRepo {
+/** `work` names the checkout's folder: a space or an apostrophe in it tests how a command quotes the path. */
+export function makeRemoteRepo(
+  subjects: readonly string[] = ["chore: base"],
+  work = "work",
+): RemoteRepo {
   const root = mkdtempSync(path.join(os.tmpdir(), "wk-git-"));
   const bare = path.join(root, "remote.git");
-  const cwd = path.join(root, "work");
+  const cwd = path.join(root, work);
   const hooks = path.join(root, "hooks");
   mkdirSync(cwd);
   mkdirSync(hooks);

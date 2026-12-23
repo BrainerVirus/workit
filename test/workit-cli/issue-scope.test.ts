@@ -122,7 +122,7 @@ test("Given --repo of another owner and no grant naming it, When issue create an
     expect(result.json().error).toContain(
       "outside_owner: acme/tool is outside this workspace's forge owners (o) and no externalRepos grant names it",
     );
-    expect(result.json().unblock).toContain(`workit workspace set w externalRepos='["acme/tool"]'`);
+    expect(result.json().unblock).toContain(`workit workspace set w 'externalRepos=["acme/tool"]'`);
   }
   const close = await run(
     ["issue", "close", "7", "--repo", "acme/tool", "--reason", "completed", "--json"],

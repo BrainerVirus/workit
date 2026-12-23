@@ -1,6 +1,8 @@
 // Outside every git repository Workit keeps a folder's state in the state dir,
 // keyed by the folder, never in `<folder>/.workit` (#892); an older one there
 // moves once, and `workit doctor` names any still in the cwd or its parents.
+import { printedAfter, FOLDER, pasteBoard, posix, SHELLS } from "@/test/shared/helpers/paste";
+import { parseGlobals } from "@/packages/workit-cli/src/main";
 import { afterEach, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import {
@@ -167,7 +169,27 @@ test("Given a stray .workit in a parent folder outside git, When doctor runs bel
   expect(found.status).toBe("warn");
   expect(found.detail).toContain(workit);
   expect(found.detail).toContain(folderStoreDir(parent));
-  expect(found.fix).toContain(`workit --cwd ${parent} dir notes`);
+  expect(found.fix).toContain(`workit dir notes --cwd ${parent}`);
+
+  // Two strays, one in a folder a shell would split: each is named from anywhere.
+  const inner = path.join(parent, FOLDER);
+  oldStore(inner);
+  const below = path.join(inner, "child");
+  mkdirSync(below);
+  const both = doctorRow(below);
+  const board = pasteBoard();
+  try {
+    for (const shell of posix ? SHELLS : []) {
+      const calls = board.workitCalls(shell, printedAfter(both.fix ?? "", "MOVED-TO-STATE.txt): "));
+      expect(calls.map((argv) => parseGlobals(argv).cwd).slice(0, 2), shell).toEqual([
+        inner,
+        parent,
+      ]);
+      for (const argv of calls) expect(parseGlobals(argv).rest).toEqual(["dir", "notes"]);
+    }
+  } finally {
+    board.cleanup();
+  }
 
   const repo = tempDir();
   spawnSync("git", ["init", "-q"], { cwd: repo });

@@ -14,6 +14,11 @@ those projects.
 | Install and usage | README, `docs/guides/`, package READMEs |
 | Release history | GitHub release notes and `CHANGELOG.md` |
 
+A text that asks a person to run something builds the command with
+`packages/workit-core/src/core/person-command.ts`: their terminal may stand in
+any directory, and an interactive zsh reads a trailing `# note` as arguments.
+A command for the agent, whose shell stands in the checkout, stays short.
+
 ## Skills
 
 - Skills have one source, `packages/workit-core/skills/`. Each package's

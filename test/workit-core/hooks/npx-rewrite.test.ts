@@ -148,7 +148,11 @@ test.each(GATED.flatMap((plain) => HOSTS.map(([d, host]) => [plain, host, d] as 
       expect(got.kind === "deny" && got.unblock).toBe(plain);
       return;
     }
-    if (want.kind !== "none" && want.kind !== "context") return expect(got).toEqual(want);
+    // Each call gets a repo of its own, which a user-only deny names.
+    const sameRepo = (decision: unknown) =>
+      JSON.stringify(decision).replace(/workit-npx-repo-\w+/gu, "repo");
+    if (want.kind !== "none" && want.kind !== "context")
+      return expect(sameRepo(got)).toBe(sameRepo(want));
     if (REWRITERS.some(([, h]) => h === host))
       expect(got).toMatchObject({ kind: "rewrite", command: plain });
     else expect(got).toMatchObject({ kind: "deny", unblock: plain });

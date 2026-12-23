@@ -8,10 +8,10 @@ import os from "node:os";
 import path from "node:path";
 import {
   resumeArgv,
-  shellLine,
   startArgv,
   transcriptPointer,
 } from "@/packages/workit-core/src/sessions/launch";
+import { shellLine } from "@/packages/workit-core/src/core/person-command";
 
 const FIXTURES = path.resolve(import.meta.dir, "../../fixtures/index-db");
 
