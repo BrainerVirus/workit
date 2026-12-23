@@ -28,8 +28,10 @@ import { localLockHost } from "@/packages/workit-core/src/core/store-lock";
 import { spawnHeavyTimeout } from "@/test/shared/timeouts";
 import {
   actor,
+  commit,
   git,
   gitDir,
+  land,
   merged,
   put,
   reset,
@@ -410,7 +412,10 @@ for (const [index, { op, match, when }] of BRANCH_STEPS.entries()) {
       expect(git(world.main, "worktree", "list").split("\n")).toHaveLength(1);
       const there = holders(world, item).includes("refs/heads/feature/x");
       if (next === "merge")
-        expect((await merged(world, item, world.main)).branchDeleted).toBe(there);
+        expect((await merged(world, item, world.main)).branchDeleted).toBe(
+          // No cleanup undoes a restore.
+          there && op !== "restore-branch",
+        );
       if (op === "purge" && when === "after") expect(holders(world, item)).toEqual([]);
       else {
         if (holders(world, item).some((ref) => ref.startsWith("refs/workit/")))
@@ -462,9 +467,14 @@ test("Given a stack's merged branch, When it is pruned, Then a restore brings it
   expect(holders(world, item)).toEqual(["refs/heads/feature/x"]);
 });
 
+const DAY = 24 * 60 * 60 * 1000;
+const marks = (world: World) =>
+  readdirSync(path.join(world.main, ".git")).filter((name) => name.startsWith("workit-restored-"));
+
 /** What a user does while a cleanup that already judged the branch still runs. */
 const meanwhile = {
   "another sweep deletes it and a restore brings it back": (world: World) => {
+    for (const name of marks(world)) rmSync(path.join(world.main, ".git", name));
     expect(sweepBranch(world).deleted).toEqual(["feature/x"]);
     expect(restoreTrash(world.main, "feature/x")).toMatchObject({ branch: "feature/x" });
   },
@@ -476,10 +486,10 @@ const meanwhile = {
 
 for (const [what, act] of Object.entries(meanwhile))
   for (const reflogs of ["true", "false"])
-    test(`Given a sweep and a merge that judged a branch, When ${what} (reflogs: ${reflogs}), Then both keep it, and the next sweep judges it anew`, async () => {
+    test(`Given a sweep and a merge that judged a branch, When ${what} (reflogs: ${reflogs}), Then both keep it`, async () => {
       const { world, item } = branchOnly();
       git(world.main, "config", "core.logAllRefUpdates", reflogs);
-      const kept = "it was restored meanwhile";
+      const kept = "restored ";
       const out = sweepBranches(world.main, {
         apply: true,
         actor,
@@ -492,7 +502,11 @@ for (const [what, act] of Object.entries(meanwhile))
       });
       expect(out).toMatchObject({
         deleted: [],
-        notes: [`could not delete local feature/x: ${kept}`],
+        notes: [
+          expect.stringMatching(
+            /^could not delete local feature\/x: restored \d{4}-\d\d-\d\d, kept until \d{4}-\d\d-\d\d$/u,
+          ),
+        ],
       });
       const merge = await cleanupAfterMerge(world.main, "feature/x", item.head, {
         actor,
@@ -506,8 +520,66 @@ for (const [what, act] of Object.entries(meanwhile))
       expect(merge.branchDeleted).toBe(false);
       expect(merge.notes.join("\n")).toContain(kept);
       expect(git(world.main, "rev-parse", "feature/x")).toBe(item.head);
-      expect(sweepBranch(world).deleted).toEqual(["feature/x"]);
     });
+
+/** feature/x swept and restored `days` ago. */
+const restoredBranch = (days: number) => {
+  const { world, item } = branchOnly();
+  expect(sweepBranch(world).deleted).toEqual(["feature/x"]);
+  expect(restoreTrash(world.main, "feature/x")).toMatchObject({ branch: "feature/x" });
+  const [name] = marks(world);
+  const file = path.join(world.main, ".git", name);
+  const since = Date.now() - days * DAY;
+  const text = readFileSync(file, "utf8");
+  writeFileSync(file, text.replace(/\d{13}/u, String(since)));
+  utimesSync(file, new Date(since), new Date(since));
+  return { world, item, since };
+};
+
+test("Given a merged branch restored six days ago, Then a branch sweep, a worktree sweep, a stack and a merge all keep it and say until when", async () => {
+  const { world, item, since } = restoredBranch(6);
+  const day = (at: number) => new Date(at).toISOString().slice(0, 10);
+  const reason = `restored ${day(since)}, kept until ${day(since + 7 * DAY)}`;
+  for (const apply of [false, true])
+    expect(sweepBranches(world.main, { apply, actor, forge: null })).toMatchObject({
+      deletable: [],
+      kept: [{ name: "feature/x", reason }],
+    });
+  const stack = start(world, job(world, item, "stack"));
+  expect(JSON.parse(stack.stdout).kept[0].reason).toContain(reason);
+  expect((await merged(world, item, world.main)).notes.join("\n")).toContain(reason);
+  git(world.main, "push", "-q", "origin", "feature/x");
+  git(world.main, "branch", "-q", "--set-upstream-to=origin/feature/x", "feature/x");
+  git(world.main, "push", "-q", "origin", ":feature/x");
+  expect(sweep(world).kept).toContainEqual({ path: "", branch: "feature/x", reason });
+  expect(git(world.main, "rev-parse", "feature/x")).toBe(item.head);
+});
+
+test("Given a branch restored eight days ago, or one with a new commit since, Then a sweep takes it once merged, and its mark goes with it", () => {
+  const old = restoredBranch(8);
+  expect(sweepBranch(old.world).deleted).toEqual(["feature/x"]);
+  expect(marks(old.world)).toEqual([]);
+
+  const { world } = restoredBranch(1);
+  const dir = path.join(world.root, "again");
+  git(world.main, "worktree", "add", "-q", dir, "feature/x");
+  commit(dir, "more.txt");
+  land(world, dir, "x");
+  git(world.main, "worktree", "remove", dir);
+  git(world.main, "fetch", "-q", "origin");
+  git(world.main, "reset", "-q", "--hard", "origin/main");
+  expect(sweepBranch(world).deleted).toEqual(["feature/x"]);
+  expect(marks(world)).toEqual([]);
+});
+
+test("Given a restored branch that the user deleted, Then the next cleanup drops its mark", () => {
+  const { world } = restoredBranch(1);
+  sweepBranch(world);
+  expect(marks(world)).toHaveLength(1);
+  git(world.main, "branch", "-q", "-D", "feature/x");
+  sweepBranch(world);
+  expect(marks(world)).toEqual([]);
+});
 
 for (const what of ["rebase", "bisect"])
   test(`Given a merged branch in the middle of a ${what}, and one with an upstream, When a sweep runs, Then the first stays and the other goes with its config`, () => {
@@ -856,5 +928,81 @@ test.skipIf(process.platform === "win32")(
       ],
     });
     expect(holders(world, item)).toEqual(["refs/heads/feature/x"]);
+  },
+);
+
+/** A process that runs `underKeeps` for `values`, holds it \`hold\` ms, and writes what came out to a log. */
+const keeper = (world: World, name: string, values: string[], hold = 0) => {
+  const file = path.join(world.root, `${name}.ts`);
+  const log = path.join(world.root, `${name}.log`);
+  writeFileSync(
+    file,
+    `import { writeFileSync } from "node:fs";
+import { underKeeps } from ${JSON.stringify(SOURCE)};
+const out = underKeeps(
+  ${JSON.stringify(world.main)},
+  ${JSON.stringify(values)},
+  () => {
+    writeFileSync(${JSON.stringify(`${log}.held`)}, "");
+    Bun.sleepSync(${hold});
+    return "recorded";
+  },
+  (why, busy) => (busy ? "busy: " : "late: ") + why,
+);
+writeFileSync(${JSON.stringify(log)}, out);
+`,
+  );
+  return { file, log };
+};
+
+for (const [hold, outcome] of [
+  [700, /^recorded$/u],
+  [30_000, /^busy: .*is working on it \(pid \d+\); try again$/u],
+] as const)
+  for (const kind of ["worktree", "branch"] as const)
+    test(`Given another process that holds the same ${kind} for ${hold} ms and deletes nothing, When a keep comes, Then it is ${hold < 1000 ? "recorded after a short wait" : "refused as busy, not as too late"}`, async () => {
+      const world = setup();
+      const item = swept(world);
+      const value = kind === "branch" ? `branch:${item.branch}` : `worktree:${item.dir}`;
+      const first = keeper(world, "first", [value], hold);
+      const child = Bun.spawn([process.execPath, first.file], { cwd: world.root, env: world.env });
+      try {
+        while (!existsSync(`${first.log}.held`)) await Bun.sleep(10);
+        const second = keeper(world, "second", [value]);
+        spawnSync(process.execPath, [second.file], { env: world.env, timeout: 60_000 });
+        expect(readFileSync(second.log, "utf8")).toMatch(outcome);
+      } finally {
+        child.kill();
+        await child.exited;
+      }
+    });
+
+test("Given two names of one keep that share a claim, Then it is recorded", () => {
+  const world = setup();
+  const late = (why: string) => why;
+  const keep = (...values: string[]) => underKeeps(world.main, values, () => "recorded", late);
+  expect(keep("branch:Foo", "branch:foo", "branch:foo")).toBe("recorded");
+  expect(claimsLeft(world)).toEqual([]);
+});
+
+test.skipIf(process.platform === "win32")(
+  "Given a purge that still checks an entry, When a keep waits for it and the purge deletes the entry meanwhile, Then the keep came too late",
+  async () => {
+    const world = setup();
+    const item = swept(world);
+    const { file, log } = keeper(world, "waits", [`worktree:${item.dir}`]);
+    const { PATH, hit } = shim(
+      world,
+      "status --porcelain",
+      "before",
+      `(cd / && exec "${process.execPath}" "${file}" > /dev/null 2>&1) & sleep 1`,
+    );
+    const run = start(world, job(world, item, "purge"), { PATH });
+    expect(existsSync(hit)).toBe(true);
+    expect(JSON.parse(run.stdout)).toMatchObject({ purged: [{ name: "x" }] });
+    for (let nth = 0; nth < 500 && !existsSync(log); nth++) await Bun.sleep(20);
+    expect(readFileSync(log, "utf8")).toBe(
+      `late: ${trash(world)}: its deletion has begun; its commit is ${item.head} (git branch <name> ${item.head})`,
+    );
   },
 );

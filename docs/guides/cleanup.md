@@ -270,7 +270,9 @@ Two opt-outs leave finished work in place:
   Each cleanup reads the keeps again right before it removes an item, so one
   recorded while a cleanup runs still counts. A keep of something whose
   deletion has begun came too late: the command says so, names the commit,
-  records nothing and exits with an error.
+  records nothing and exits with an error. While another command works on the
+  same item the keep waits, 3 seconds at most, and then says who is busy. A keep
+  of a name that is not here is recorded, and the output says so.
 
 ## Sweeping leftovers: `workit gc --worktrees`
 
@@ -377,6 +379,8 @@ A branch is kept, with the reason, when:
   `production`, `staging`, `release/*` and `hotfix/*`. Delete one of those by
   hand when you are done with it;
 - a decision keeps it. A ledger that cannot be read keeps every branch;
+- `workit gc --restore` brought it back in the last 7 days and it got no new
+  commit since (`restored <day>, kept until <day>`): no other cleanup takes it either;
 - it is checked out in any worktree, including a host's own isolated worktree
   (Claude Code's `.claude/worktrees/agent-*`, branch `worktree-agent-*`). Those
   directories belong to the host: Workit deletes their branch once nothing has

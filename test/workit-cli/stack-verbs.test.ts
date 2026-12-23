@@ -6,6 +6,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   utimesSync,
   writeFileSync,
@@ -2057,4 +2058,33 @@ test("stack land (#939): given header-max-length 100 and PR 13's 96-char title, 
   );
   expect(data.preflight[2].refused.unblock).toMatch(/^workit pr edit --pr 13 --title '/u);
   expect(forge.writes).toEqual([]);
+});
+
+test("stack sync: a worktree whose directory is away stays registered while a decision keeps it, and on a dry run also without one", async () => {
+  const forge = setup("github");
+  await plan(forge);
+  const away = `${forge.cwd}-away`;
+  forge.git("worktree", "add", "-q", "--detach", away);
+  mkdirSync(path.join(forge.cwd, ".git", "workit", "stacks", "worktrees"), { recursive: true });
+  renameSync(away, `${away}.moved`);
+  const registered = () => forge.git("worktree", "list", "--porcelain").includes("prunable");
+  const sync = async (...more: string[]) => {
+    const out = await run(["stack", "sync", "--local", ...more], forge.cwd);
+    expect(out.code, out.stderr + out.stdout).toBe(0);
+  };
+  await sync("--dry-run");
+  expect(registered()).toBe(true);
+  const keep = await run(
+    ["ledger", "decision", "k", "--why", "the user", "--keep", `worktree:${away}`, "--json"],
+    forge.cwd,
+  );
+  await sync();
+  expect(registered()).toBe(true);
+  await run(
+    ["ledger", "decision", "d", "--why", "the user", "--supersedes", keep.json().data.id],
+    forge.cwd,
+  );
+  await sync();
+  expect(registered()).toBe(false);
+  rmSync(`${away}.moved`, { recursive: true, force: true });
 });

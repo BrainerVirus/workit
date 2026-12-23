@@ -946,23 +946,26 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
         io,
         fail("not_found", procs.message, { unblock: "workit ps lists the registered processes" }),
       );
+    let absent: string[] = [];
     const decision = await recorded(
       underKeeps<LedgerResult<DecisionRow>>(
         io.cwd,
         values.keep ?? [],
-        () =>
-          recordDecision(context, {
+        (missing) => {
+          absent = missing;
+          return recordDecision(context, {
             what: text,
             why: values.why,
             refs: values.ref,
             by: values.by,
             views: values.view,
             keep: values.keep,
-          }),
-        (why) => ({
+          });
+        },
+        (why, busy) => ({
           ok: false,
-          code: "blocked",
-          error: `the keep came too late, nothing was recorded: ${why}`,
+          code: busy ? "busy" : "blocked",
+          error: `${busy ? "the keep has to wait" : "the keep came too late"}, nothing was recorded: ${why}`,
         }),
       ),
     );
@@ -971,10 +974,17 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
       markKept(io, procs, decision.value.id);
       lifted.push(...liftSuperseded(io, rows, decision.value.supersedes, procs));
     }
-    return fromResult(io, decision, (row) =>
+    const shown =
+      decision.ok && absent.length
+        ? { ...decision, value: { ...decision.value, absent } }
+        : decision;
+    return fromResult(io, shown, (row) =>
       [
         `recorded decision ${row.id}`,
         ...(row.keep ?? []).map((item) => `keep ${item}: cleanup leaves it (decision ${row.id})`),
+        ...absent.map(
+          (item) => `${item}: nothing by that name is here now; the keep holds once there is`,
+        ),
         ...lifted.map(
           (id) => `proc:${id} is no longer kept (decision ${row.supersedes} superseded)`,
         ),
