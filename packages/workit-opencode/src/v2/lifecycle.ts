@@ -1348,7 +1348,9 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     { starts, deleted = false, report = null }: Seen = {},
   ): boolean => {
     const shown = deleted ? null : runsBy(entry, { now: at, serverStart, child, calls });
-    const runs = shown === "call" && !leasesOf(entry).some(isFollowed) ? null : shown;
+    const ran = (lease: Lease) => child !== null && hasRun(lease, child, calls, starts);
+    const follows = leasesOf(entry).some((lease) => isFollowed(lease) && !ran(lease));
+    const runs = shown === "call" && !follows ? null : shown;
     if (runs === undefined || (runs === "call" && entry.data.state === "stopped")) return true;
     if (runs !== null && entry.data.state === "cancelling") return true;
     if (runs === "busy" && entry.data.state === "stopped") {
@@ -1364,7 +1366,6 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     let same = true;
     const next = (row: Worker, recordedAt: string): Worker => {
       const { state, report: last } = row.data;
-      const ran = (lease: Lease) => child !== null && hasRun(lease, child, calls, starts);
       const waits = (lease: Lease) => !deleted && isAwaited(lease, calls, at) && !ran(lease);
       if (runs === null)
         return state === "stopped" && (last || !report) ? row : stoppedRow(row, at, report, waits);

@@ -53,7 +53,7 @@
 // - a message that a busy child does not take, though the host shows it running at the result
 // - a dead run that the service starts again after the lead sent, launched or cancelled something (#1326)
 // - a first look at a row about whose child the host is silent
-// - two messages with a mishap, or with a late answer but to the first one's result
+// - two messages with a mishap, with a late answer but to the first one's result, or with a wait before the host has one
 // - two mishaps in one search
 // - more than two messages, one to the rival, a call that fails after the host took its message
 // - a hook or event that waits on the host while the plugin reloads or the lead goes on
@@ -253,7 +253,8 @@ const startsRow = (starts: number) =>
 
 /** Code: `writeRow`, and what `syncRow` keeps for a later event. */
 const write = (at: number, starts: number) => {
-  const follows = followed("a") || followed("b");
+  const follows =
+    (followed("a") && !hasRun("a", at, starts)) || (followed("b") && !hasRun("b", at, starts));
   const said = runsBy(at);
   const now = said === "call" && !follows ? "no" : said;
   const keeps = {
@@ -466,6 +467,10 @@ export const settleSync = (call: Call, how: Answer) => {
 /** A look is due once no call stands for a message on the row. */
 const isDue = () =>
   (due !== "nothing" || lease.a >= 0 || lease.b >= 0) && !followed("a") && !followed("b");
+/** Once the starts it does not count are handled, any start counts: one state for both. */
+const forgets = (call: Call) => {
+  if (lease[call] >= CUT && heard >= lease[call] - CUT) lease[call] = 0;
+};
 /** What `handleEvent` awaits next. */
 const goOn = (from: "start" | "first look" | "due") => {
   asked.event = ask();
@@ -477,6 +482,8 @@ const goOn = (from: "start" | "first look" | "due") => {
     event = "idle";
     eventOf = "lead";
     asked.event = 0;
+    forgets("a");
+    forgets("b");
   }
 };
 

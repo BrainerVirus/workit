@@ -2856,3 +2856,17 @@ test("Given a message whose run starts and ends while the host answers about its
   await answer();
   expect(value.by("ses_a")?.data.state).toBe("stopped");
 });
+
+test("Given a message cut off with its lead's run, When another one's run starts and ends within its second, Then the row is stopped", async () => {
+  const { value, host } = await idleA();
+  expect(await host.launch("call_1", more)).toBeNull();
+  await host.emit("session.execution.interrupted", LEAD);
+  expect(await host.launch("call_2", more)).toBeNull();
+  await host.accepted("call_2", more, "ses_a");
+  says(value, "starts");
+  const began = Date.now();
+  says(value, "ends");
+  await host.emit("session.execution.started", "ses_a", {}, began);
+  await host.emit("session.execution.succeeded", "ses_a");
+  expect(value.by("ses_a")?.data.state).toBe("stopped");
+});
