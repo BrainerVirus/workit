@@ -162,6 +162,10 @@ exports[`host descriptors match their reviewed snapshots: claude_code 1`] = `
         "native": "UserPromptSubmit",
         "support": "native",
       },
+      "question.post": {
+        "native": "PostToolUse",
+        "support": "native",
+      },
       "session.end": {
         "native": "SessionEnd",
         "support": "native",
@@ -499,6 +503,10 @@ exports[`host descriptors match their reviewed snapshots: codex_cli 1`] = `
         "native": "UserPromptSubmit",
         "support": "native",
       },
+      "question.post": {
+        "native": null,
+        "support": "none",
+      },
       "session.end": {
         "native": null,
         "support": "none",
@@ -758,6 +766,10 @@ exports[`host descriptors match their reviewed snapshots: opencode 1`] = `
       "prompt.submit": {
         "native": null,
         "support": "undocumented",
+      },
+      "question.post": {
+        "native": "tool.hook("execute.after")",
+        "support": "native",
       },
       "session.end": {
         "native": "event("session.deleted")",

@@ -1,0 +1,28 @@
+{
+  "case": "check-name-discovery",
+  "host": "opencode",
+  "model": "deepseek-v4.1-flash",
+  "provider": "free",
+  "workitVersion": "workit-dev-v3.3.0+f4839536e9",
+  "key": "e4235bf22460fe71",
+  "date": "2026-12-23T16:06:12.724Z",
+  "exit": 0,
+  "timedOut": false,
+  "usage": {
+    "turns": 4,
+    "durationMs": 20984,
+    "costUsd": 0,
+    "stop": "stop"
+  },
+  "grade": {
+    "graderVersion": 2,
+    "pass": true,
+    "calls": 11,
+    "failures": [],
+    "firstTry": {
+      "interactions": 5,
+      "failed": 0,
+      "denied": 1
+    }
+  }
+}

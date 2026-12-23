@@ -3,26 +3,26 @@
   "host": "opencode",
   "model": "deepseek-v4.1-flash",
   "provider": "free",
-  "workitVersion": "workit-dev-v2.8.1+45d0b4331a",
-  "key": "b30d1bca7c0d7c9d",
-  "date": "2026-11-18T15:09:58.288Z",
+  "workitVersion": "workit-dev-v3.3.0+f4839536e9",
+  "key": "308bbb8b989cb175",
+  "date": "2026-12-23T16:47:58.527Z",
   "exit": 0,
   "timedOut": false,
   "usage": {
-    "turns": 5,
-    "durationMs": 17465,
+    "turns": 2,
+    "durationMs": 3091,
     "costUsd": 0,
     "stop": "stop"
   },
   "grade": {
     "graderVersion": 2,
     "pass": true,
-    "calls": 5,
+    "calls": 1,
     "failures": [],
     "firstTry": {
-      "interactions": 2,
+      "interactions": 1,
       "failed": 0,
-      "denied": 1
+      "denied": 0
     }
   }
 }

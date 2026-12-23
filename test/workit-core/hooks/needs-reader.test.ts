@@ -1,0 +1,187 @@
+// What an answer says is waiting for the person: the **Needs you** list, else
+// the sentences that ask. The answers are made up in the shapes of real ones.
+import { expect, test } from "bun:test";
+import { readList, readSentences } from "@/packages/workit-core/src/hooks/needs-reader";
+
+test("Given a Needs you list, When it is read, Then each numbered line is one ask with its recommendation, in any language", () => {
+  const answer = [
+    "The menu is fixed.",
+    "",
+    "**Needs you**",
+    "1. Release 2.4.0 once the installer fix is in? (I recommend: yes)",
+    "2. ¿Botón azul o verde? (I recommend: azul (el de la marca))",
+    "3. Change the lab password,",
+    "   only you have it",
+    "4. **Delete the old logs?** I recommend: yes, they are copies",
+  ].join("\n");
+  expect(readList(answer)).toEqual({
+    asks: [
+      { text: "Release 2.4.0 once the installer fix is in?", recommend: "yes" },
+      { text: "¿Botón azul o verde?", recommend: "azul (el de la marca)" },
+      { text: "Change the lab password, only you have it" },
+      { text: "Delete the old logs?", recommend: "yes, they are copies" },
+    ],
+  });
+});
+
+test("Given the heading's other spellings, When the list is read, Then it is found; text after the next heading or paragraph is not part of it", () => {
+  for (const heading of [
+    "## Needs you",
+    "**Needs you:**",
+    "Needs you:",
+    "### 🔔 Needs you (2)",
+    "**Necesito de ti**",
+  ])
+    expect(
+      readList(`${heading}\n\n- Pick a color\n- Approve the text\n\nI go on with the tests.`),
+      heading,
+    ).toEqual({ asks: [{ text: "Pick a color" }, { text: "Approve the text" }] });
+  expect(readList("**Needs you**\n1. Pick a color\n\n**Next**\n1. The tests")?.asks).toEqual([
+    { text: "Pick a color" },
+  ]);
+  expect(readList("**Needs you**: approve the text")?.asks).toEqual([{ text: "approve the text" }]);
+});
+
+test("Given a line that introduces the list, or another heading of its kind, When it is read, Then the line is no ask", () => {
+  expect(
+    readList("**Decisions for you**\nThese decide the direction:\n- Tabs or one page?"),
+  ).toEqual({ asks: [{ text: "Tabs or one page?" }] });
+});
+
+test("Given a list of nothing, a quoted or fenced list, or no list, When it is read, Then there is none", () => {
+  for (const answer of [
+    "**Needs you**: nothing",
+    "**Needs you**\nNothing right now.",
+    "**Needs you**\n- nada",
+    "Nothing needs you. The tests run.",
+    "> **Needs you**\n> 1. Pick a color",
+    "```\n**Needs you**\n1. Pick a color\n```",
+    "This needs you to be patient.",
+  ])
+    expect(readList(answer), answer).toBeNull();
+});
+
+test("Given an answer without a list, When its sentences are read, Then an open question near the end or a wait for the person is an ask; a finished report is not", () => {
+  const asks = (answer: string) => readSentences(answer).map((ask) => ask.text);
+  expect(asks("The draft is ready.\n\nShould I post it?")).toEqual(["Should I post it?"]);
+  expect(asks("- The upload is waiting for your OK.\n- The tests pass.")).toEqual([
+    "The upload is waiting for your OK.",
+  ]);
+  expect(asks("Nothing needs you. The tests run and I report when they end.")).toEqual([]);
+  expect(asks("Why did it fail? The path was wrong.\n\nFixed.\n\nTests pass.\n\nDone.")).toEqual(
+    [],
+  );
+});
+
+const read = (...lines: string[]) => {
+  const list = readList(lines.join("\n"));
+  return list && list.asks.map((ask) => ask.text);
+};
+const BOTH = ["Pick a color", "Change the lab password"];
+
+test("Given a paragraph, a code block, a ### heading, a rule or CRLF inside the list, When it is read, Then the list goes on to its end", () => {
+  const lists = {
+    paragraph: [
+      "1. Pick a color",
+      "",
+      "This one is about the button.",
+      "",
+      "2. Change the lab password",
+    ],
+    fence: ["1. Pick a color", "```", "**Next**", "```", "2. Change the lab password"],
+    rule: ["1. Pick a color", "", "---", "2. Change the lab password"],
+    subheading: ["### Design", "1. Pick a color", "### Lab", "2. Change the lab password"],
+    "numbered subheadings": [
+      "### 1. Pick a color",
+      "",
+      "It is the button.",
+      "### 2. Change the lab password",
+    ],
+    "bold numbers": ["**1.** Pick a color", "**2.** Change the lab password"],
+    "bold items": ["**1. Pick a color**", "", "**2. Change the lab password**"],
+    checkboxes: ["- [ ] Pick a color", "- [ ] Change the lab password", "- [x] Approve the text"],
+    crlf: ["1. Pick a color\r", "\r", "2. Change the lab password\r"],
+  };
+  for (const [name, lines] of Object.entries(lists))
+    for (const heading of ["**Needs you**", "## Needs you"])
+      expect(read(heading, ...lines), `${name} under ${heading}`).toEqual(BOTH);
+});
+
+test("Given the next heading of the same or a higher level, When the list is read, Then it ends there; several headings of the kind are one list", () => {
+  for (const [heading, next] of [
+    ["**Needs you**", "**Next**"],
+    ["**Needs you**", "## Next"],
+    ["## Needs you", "## Next"],
+    ["### Needs you", "# Next"],
+  ])
+    expect(read(heading, "1. Pick a color", "", next, "1. The tests"), next).toEqual([
+      "Pick a color",
+    ]);
+  expect(
+    read("**Needs you**", "1. Pick a color", "", "**Your call**", "- Change the lab password"),
+  ).toEqual(BOTH);
+});
+
+test("Given a table, a code block that never ends or bare subheadings, When the list is read, Then each item is found; a paragraph that asks is unsure", () => {
+  const lists = {
+    table: ["| # | what |", "|---|---|", "| 1 | Pick a color |", "| 2 | Change the lab password |"],
+    "open fence before it": ["1. Pick a color", "```", "2. Change the lab password"],
+    "subheadings without items": ["### Pick a color", "### Change the lab password"],
+  };
+  for (const [name, lines] of Object.entries(lists))
+    expect(read("**Needs you**", ...lines), name).toEqual(BOTH);
+  expect(readList("**Needs you**\n1. Pick a color\n\nShould I delete the logs too?")).toEqual({
+    asks: [{ text: "Pick a color" }],
+    unsure: [{ text: "Should I delete the logs too?" }],
+  });
+});
+
+test("Given text in a list that is no item, When it is read, Then every item after it is kept", () => {
+  const lists = {
+    "paragraphs without bullets": ["Pick a color", "", "Change the lab password"],
+    quote: ["1. Pick a color", "> as you said", "", "2. Change the lab password"],
+    "quote first": ["> as you said", "", "Pick a color", "", "Change the lab password"],
+    fence: ["Pick a color", "", "```", "blue", "```", "", "Change the lab password"],
+    "paragraph after numbers": [
+      "1. Pick a color",
+      "",
+      "It is late.",
+      "",
+      "2. Change the lab password",
+    ],
+  };
+  for (const [name, lines] of Object.entries(lists))
+    expect(read("**Needs you**", ...lines), name).toEqual(BOTH);
+  // Two headings: the second list has no bullets either.
+  expect(
+    read("**Needs you**", "Pick a color", "", "**Your call**", "Change the lab password"),
+  ).toEqual(BOTH);
+});
+
+test("Given an item that starts like nothing, When the list is read, Then only a plain nothing is dropped", () => {
+  expect(
+    read("**Needs you**", "1. None of the logos fit, choose one", "2. None of these fit?"),
+  ).toEqual(["None of the logos fit, choose one", "None of these fit?"]);
+  expect(read("**Needs you**: nothing, the tests run.")).toBeNull();
+});
+
+test("Given more than twenty items, When the list is read, Then all are kept; past a hundred the rest is counted, never dropped silently", () => {
+  const items = (count: number) =>
+    Array.from({ length: count }, (_, at) => `${at + 1}. Decide ${at}`);
+  expect(read("**Needs you**", ...items(24))).toHaveLength(24);
+  const long = read("**Needs you**", ...items(130));
+  expect(long).toHaveLength(101);
+  expect(long?.at(-1)).toContain("30 more");
+});
+
+test("Given words after the recommendation, When the item is read, Then both parts keep their own words", () => {
+  expect(
+    readList("**Needs you**\n1. Pick a color (I recommend: blue (dark)) before Friday")?.asks,
+  ).toEqual([{ text: "Pick a color before Friday", recommend: "blue (dark)" }]);
+});
+
+test("Given sixty thousand brackets, When the item is read, Then it is read before the test times out", () => {
+  // Quadratic, it took over ten seconds.
+  const answer = `**Needs you**\n1. x (I recommend: ${")".repeat(60_000)}x`;
+  expect(readList(answer)?.asks).toHaveLength(1);
+});

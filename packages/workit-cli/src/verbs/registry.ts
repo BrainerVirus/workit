@@ -1399,6 +1399,15 @@ export const VERBS: readonly VerbEntry[] = [
       "Print a resume brief (branch, HEAD, dirty state, verdict, rulings, next command); --task exports v1 task state",
     load: () => import("./handoff"),
   },
+  {
+    name: "catch-up",
+    group: "delivery",
+    usage: "workit catch-up [--expired] [--done <id>]",
+    summary:
+      "What waits for you: the questions and to-dos of this session, or of the repository in a terminal (`?`: read from an answer's text); --expired adds the expired guesses; --done <id> closes one",
+    examples: ["workit catch-up", "workit catch-up --done a1b2c3"],
+    load: () => import("./catch-up"),
+  },
 ];
 
 /**

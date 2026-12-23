@@ -393,10 +393,41 @@ export const lastReleased = (cwd: string, tag: string): LedgerResult<StoredRow |
   newest(cwd, { types: ["released"] }, (row) => row.tag === tag);
 
 // ---------------------------------------------------------------------------
+// what waits for the person
+
+const ASK_TYPES = ["needs.asked", "needs.settled", "person.seen"] as const;
+/** The rows that may say that what an ask names was merged or released. */
+const FACT_TYPES = ["pr.merged", "pr.status", "delivery.verified", "released"] as const;
+
+/** What was asked of the person in `session`, what settled it and when they wrote, oldest first. */
+export const sessionAskRows = (cwd: string, session: string): LedgerResult<StoredRow[]> => {
+  const read = scan(
+    cwd,
+    { types: ASK_TYPES, text: session },
+    (row) => row.actor.session === session || row.session === session,
+  );
+  return read.ok ? { ok: true, value: read.value.toReversed() } : read;
+};
+
+/** How many rows `ledger list` leaves out unless it is asked for their type. */
+export const hiddenRowCount = (cwd: string): number => {
+  let count = 0;
+  select(cwd, ({ places }) => {
+    count = places.filter((place) => !isStep(place)).length;
+    return [];
+  });
+  return count;
+};
+
+/** The same of every session, with the merges and releases that settle an ask by themselves. */
+export const askRows = (cwd: string): LedgerResult<StoredRow[]> =>
+  every(cwd, { types: [...ASK_TYPES, ...FACT_TYPES] });
+
+// ---------------------------------------------------------------------------
 // a branch, a fanout, the newest rows
 
-/** When the person typed something: for the catch-up, no step of the work. */
-const isStep = (place: Place): boolean => place.type !== "person.seen";
+/** For the catch-up, no step of the work: when the person typed something, and what waits for them. */
+const isStep = (place: Place): boolean => !(ASK_TYPES as readonly string[]).includes(place.type);
 
 /** Everything recorded on `branch` that verifies in the hash chain, oldest first. */
 export const branchRows = (cwd: string, branch: string): LedgerResult<ReadRow[]> =>
