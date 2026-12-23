@@ -2546,3 +2546,14 @@ for (const [version, line] of [
     expect(state).toBe("stopped");
     expect(assignment.scope.description).not.toMatch(/RUN:|CONTINUING CALL:/u);
   });
+
+test("Given a host that does not say when a session runs, and a follow-up open when the run ends, When the plugin reloads and the call fails, Then the worker is stopped and its worktree free", async () => {
+  const { value, prompt } = await pair();
+  expect(await value.host.launch("call_more", more)).toBeNull();
+  await value.host.ended("ses_a");
+  expect(value.by("ses_a")?.data.state).toBe("running");
+  const host = await value.restart();
+  await host.failed("call_more", more);
+  expect(value.by("ses_a")?.data.state).toBe("stopped");
+  expect(await rivalOf(host, prompt)).toBeNull();
+});

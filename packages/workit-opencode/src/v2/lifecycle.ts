@@ -406,6 +406,15 @@ const withoutCalls = (entry: Worker, stays: (lease: Lease) => boolean = () => fa
     (lines) => lines.filter((line) => isLeaseLine(line) || !CONTINUATION_LINE.test(line)),
   );
 
+/** `entry` as its child is idle: where the host cannot say so later, each waiting call's own line does. */
+const idleRow = (entry: Worker, child: ChildFacts | null): Worker =>
+  rescoped(entry, (lines) => [
+    ...lines,
+    ...leasesOf(entry)
+      .map(({ callID }) => callLine(callID))
+      .filter((line) => child?.heard && !lines.includes(line)),
+  ]);
+
 const stoppedRow = (
   entry: Worker,
   recordedAt: string,
@@ -1313,7 +1322,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
           ? row
           : stoppedRow(row, recordedAt, report, waits);
       const nextRound = runs === "call" || leasesOf(row).some(ran);
-      const kept = runs === "call" ? row : withoutCalls(row, waits);
+      const kept = runs === "call" ? idleRow(row, child) : withoutCalls(row, waits);
       if (state === "running" && kept === row && !(nextRound && last)) return row;
       if (runs === "call" && last) lastReports.set(childOf(row)!, last);
       const data = { ...kept.data, state: "running" as const, report: nextRound ? null : last };
