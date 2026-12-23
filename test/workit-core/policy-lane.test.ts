@@ -284,7 +284,7 @@ test("comments: code after a block comment, an HTML comment or a continuation st
       { "web/page.html": "<p>hi</p>\n" },
       { "web/page.html": "<p>hi</p>\n<!-- x --><script>alert(1)</script>\n" },
     ).lane,
-  ).toBe("self");
+  ).toBe("focused");
   expect(
     laneOf(
       { "src/app/t.ts": "export const ms = 60\n  * 60;\n" },
@@ -696,6 +696,108 @@ test("this repository's .workit/risk-paths names real gate files", () => {
 test("lockfile-only and binary-only changes are focused, not self", () => {
   expect(lane([file("bun.lock", 4)])).toBe("focused");
   expect(lane([file("assets/logo.png", 0, { binary: true })])).toBe("focused");
+});
+
+// #1261: the lane reads the changed code, not only the file's name.
+
+test("Given a login or permission change in a file with an ordinary name, Then the lane is full and names the line", () => {
+  const users = (tries: number) =>
+    `export function login(u: User) {\n  if (u.tries > ${tries}) return null;\n  return u;\n}\n`;
+  const assessed = laneOf({ "src/users.ts": users(5) }, { "src/users.ts": users(50) });
+  expect(assessed).toMatchObject({ lane: "full", riskFiles: [] });
+  expect(assessed.reasons[0]).toBe(
+    "the changed code touches authentication or permission: src/users.ts:2 (inside login)",
+  );
+  expect(assessed.signals).toContainEqual({
+    kind: "auth",
+    file: "src/users.ts",
+    line: 2,
+    side: "added",
+    match: "inside login",
+  });
+  // New, deleted and untracked files are read too.
+  expect(laneOf({ "a.md": "x\n" }, { "src/users.ts": users(5) }).lane).toBe("full");
+  expect(laneOf({ "src/users.ts": users(5) }, { "src/users.ts": null }).lane).toBe("full");
+  const root = repoWith({ "a.md": "x\n" });
+  write(root, "src/users.ts", users(5));
+  expect(branchLane(root, { base: "main", head: null, workingTree: true }).lane).toBe("full");
+});
+
+test("Given one other kind of signal the lane is focused, and given two it is full; tests raise nothing", () => {
+  const spawn = 'spawnSync("ls");\n';
+  const change = (text: string, name = "src/run.ts") =>
+    laneOf({ "a.md": "x\n" }, { [name]: text }).lane;
+  expect(change("run();\n")).toBe("self");
+  expect(change(spawn)).toBe("focused");
+  expect(change(`${spawn}rmSync(dir);\n`)).toBe("full");
+  expect(change(`${spawn}rmSync(dir);\n`, "test/run.test.ts")).toBe("self");
+});
+
+test("Given a component under hooks/ or auth/ whose diff is only markup or text, Then the lane is not full", () => {
+  const form = (label: string, handler = "go") =>
+    `export const Form = ({ go, stop }: P) => (\n  <form onSubmit={${handler}}>\n    <button className="a">${label}</button>\n  </form>\n);\n`;
+  for (const name of ["src/auth/LoginForm.tsx", "src/hooks/SaveLabel.tsx"]) {
+    const assessed = laneOf({ [name]: form("Log in") }, { [name]: form("Sign in") });
+    expect(assessed).toMatchObject({ lane: "self", riskFiles: [], signals: [] });
+    expect(assessed.reasons).toEqual(["only text, layout or images changed in 1 file"]);
+    // The same label with a changed handler is code on a risk path.
+    expect(laneOf({ [name]: form("Log in") }, { [name]: form("Sign in", "stop") }).lane).toBe(
+      "full",
+    );
+    // A repo's own risk path never softens.
+    expect(
+      laneOf(
+        { ".workit/risk-paths": "src/**\n", [name]: form("Log in") },
+        { [name]: form("Sign in") },
+      ).lane,
+    ).toBe("full");
+  }
+});
+
+test("Given a file Workit cannot parse or a language it does not know, Then the lane is as before and the file is unread", () => {
+  expect(
+    laneOf({ "src/auth/a.rs": "fn a() {}\n" }, { "src/auth/a.rs": "fn b() {}\n" }),
+  ).toMatchObject({ lane: "full" });
+  expect(laneOf({ "src/a.rs": "fn a() {}\n" }, { "src/a.rs": "fn b() {}\n" })).toMatchObject({
+    lane: "self",
+    unread: ["src/a.rs"],
+  });
+  const broken = (word: string) => `export const a = <p>${word}</b>;\n`;
+  expect(laneOf({ "src/hooks/a.tsx": broken("x") }, { "src/hooks/a.tsx": broken("y") }).lane).toBe(
+    "full",
+  );
+});
+
+test("Given a PR that drops its own risk path or marks its code generated, Then the base revision still counts beside the signals", () => {
+  const base = {
+    ".workit/risk-paths": "src/billing/**\n",
+    "src/billing/Fee.tsx": "export const Fee = () => <p>Fee</p>;\n",
+    "src/run.ts": "run();\n",
+  };
+  expect(
+    laneOf(base, {
+      ".workit/risk-paths": "# none\n",
+      "src/billing/Fee.tsx": "export const Fee = () => <p>Price</p>;\n",
+    }).riskFiles,
+  ).toEqual([".workit/risk-paths", "src/billing/Fee.tsx"]);
+  expect(
+    laneOf(base, {
+      ".gitattributes": "src/** linguist-generated\n",
+      "src/run.ts": 'spawnSync("ls");\n',
+    }).signals,
+  ).toMatchObject([{ kind: "exec", file: "src/run.ts", line: 1 }]);
+});
+
+test("Given an image, Then the lane is self when its bytes are one, and focused when only its name is", () => {
+  const root = repoWith({ "a.md": "x\n" });
+  const commitBytes = (name: string, bytes: number[]) => {
+    writeFileSync(path.join(root, name), Buffer.from(bytes));
+    return branchLane(root, { base: "main", head: commitAll(root) }).lane;
+  };
+  expect(commitBytes("logo.png", [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0])).toBe(
+    "self",
+  );
+  expect(commitBytes("fake.png", [0x7f, 0x45, 0x4c, 0x46, 0, 0, 0, 0])).toBe("focused");
 });
 
 const lines = (count: number, tag: string) =>

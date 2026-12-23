@@ -4,17 +4,27 @@
 // lane: `pr merge`, `stack land`, the Stop hook and `policy assess`.
 //
 //   none     docs, comment or formatting-only, or generated copies: no verdict
-//   self     a small, low-risk behavior change: the author's `--self` verdict
-//   focused  a normal behavior change, or any lockfile or binary change: an
-//            accepted non-author verdict
-//   full     a risk path, a large diff or a high-risk judgment: an accepted
-//            non-author verdict (a high-risk task also asks `--kind live`)
+//   self     a small, low-risk behavior change, or only text, layout or
+//            images: the author's `--self` verdict
+//   focused  a normal behavior change, one risk signal, or any lockfile or
+//            unread binary change: an accepted non-author verdict
+//   full     a risk path, a login or permission signal, two kinds of signal, a
+//            large diff or a high-risk judgment: an accepted non-author
+//            verdict (a high-risk task also asks `--kind live`)
 //
 // The lane fails closed (review finding mvkcoxgb): any doubt about a file
 // makes it a behavior change, and a file on a risk path is never below full,
 // whatever else it is (cosmetic, generated, docs or a lockfile). Generated
 // copies and repo risk paths are read from the base revision only, so a
 // change can neither mark its own code generated nor drop a risk path.
+//
+// The changed code decides too (#1261). Raising takes one signal: a changed
+// line that logs in, checks a permission, runs a process, builds SQL, deletes
+// files, handles a secret or adds a dependency (signals.ts), whatever the file
+// is called. Lowering takes proof on every changed line: a built-in risk word
+// in a component's path (`hooks/`, `auth/`) does not make a change full when
+// both sides of the file prove it is only text or layout (text-only.ts); the
+// author's own verdict is still asked. A repo's own risk paths never soften.
 //
 // Two content rules soften a risk path or an opaque lockfile (#891), each
 // read from both sides of the file and failing closed: a GitHub workflow
@@ -47,7 +57,9 @@ import { defaultBase } from "../../git/default-base";
 import type { VerdictCheck } from "../../ledger";
 import { generatedByAttributes } from "./attributes";
 import { isManifest, manifestEdit, type ManifestEdit } from "./dep-bump";
-import { cosmeticChange, hasOpaqueLineBreak } from "./substance";
+import { riskSignals, SIGNAL_LABELS, type RiskSignal } from "./signals";
+import { cosmeticChange, hasOpaqueLineBreak, textOf } from "./substance";
+import { textOnlyChange } from "./text-only";
 import { isWorkflowFile, workflowEdit, type WorkflowEdit } from "./workflow-edit";
 
 export const REVIEW_LANES = ["none", "self", "focused", "full"] as const;
@@ -153,6 +165,14 @@ export type ChangedFile = {
   binary?: boolean;
   /** Only whitespace, blank-line or comment changes. */
   cosmetic?: boolean;
+  /** Proven on both sides to change only visible text or layout (text-only.ts). */
+  text?: boolean;
+  /** An image or font by its own bytes: a binary that runs nothing. */
+  asset?: boolean;
+  /** What the changed lines do (signals.ts). */
+  signals?: readonly RiskSignal[];
+  /** A behavior file in a language signals.ts does not read. */
+  unread?: boolean;
   /** Marked `linguist-generated` by the base revision's `.gitattributes`. */
   generated?: boolean;
   /** A CI workflow changed on both sides: whether the edit is purely additive (workflow-edit.ts). */
@@ -178,6 +198,10 @@ export type LaneAssessment = {
   /** Files that change behavior. */
   files: number;
   riskFiles: string[];
+  /** Every risk signal of the changed lines, with its file and line. */
+  signals: RiskSignal[];
+  /** Behavior files no signal rule could read: no signal there proves nothing. */
+  unread: string[];
   /**
    * `dependency-bump`: only manifest version pins, lockfiles, a changelog,
    * new package.json scripts and additive workflow edits changed. Its self
@@ -189,7 +213,15 @@ export type LaneAssessment = {
 /** Why a dependency bump is self: CI ran what the bump touches. */
 export const DEPENDENCY_BUMP_EVIDENCE = "green CI on the head";
 
-export type FileKind = "doc" | "cosmetic" | "generated" | "lockfile" | "test" | "behavior";
+export type FileKind =
+  | "doc"
+  | "cosmetic"
+  | "generated"
+  | "lockfile"
+  | "test"
+  | "text"
+  | "asset"
+  | "behavior";
 
 const plural = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? "" : "s"}`;
 
@@ -201,12 +233,14 @@ const isDoc = (file: string): boolean =>
 
 /** What a file off risk paths is; risk paths are decided before (see computeLane). */
 export function kindOf(file: ChangedFile): FileKind {
+  if (file.asset) return "asset";
   if (file.binary) return "behavior";
   if (file.generated) return "generated";
   if (LOCKFILES.has(basename(file.path))) return "lockfile";
   if (isDoc(file.path)) return "doc";
   if (file.cosmetic) return "cosmetic";
-  return TEST_PATH.test(file.path) ? "test" : "behavior";
+  if (TEST_PATH.test(file.path)) return "test";
+  return file.text ? "text" : "behavior";
 }
 
 const globCache = new Map<string, RegExp>();
@@ -238,19 +272,23 @@ export function globMatch(pattern: string, file: string): boolean {
 export function isRiskPath(file: string, extra: readonly string[] = []): boolean {
   if (extra.some((pattern) => globMatch(pattern, file))) return true;
   if (RISK_FILES.has(file) || RISK_NAMES.has(basename(file))) return true;
-  if (TEST_PATH.test(file) || isDoc(file)) return false;
-  return file
-    .split("/")
-    .map((segment, index, all) =>
-      index === all.length - 1 ? segment.replace(/\.[^.]+$/u, "") : segment,
-    )
-    .some((segment) =>
-      segment
-        .toLowerCase()
-        .split(/[-_.]/u)
-        .some((token) => RISK_TOKENS.has(token)),
-    );
+  return !TEST_PATH.test(file) && !isDoc(file) && hasRiskWord(file);
 }
+
+/** Whether a directory or the name (extension aside) of `file` holds a risk token. */
+const hasRiskWord = (file: string): boolean =>
+  file
+    .replace(/\.[^./]+$/u, "")
+    .toLowerCase()
+    .split(/[-_./]/u)
+    .some((token) => RISK_TOKENS.has(token));
+
+/**
+ * A risk path by a built-in word alone, whose change is proven to be text or
+ * layout: its name says nothing about what changed.
+ */
+const softened = (file: ChangedFile, extra: readonly string[]): boolean =>
+  file.text === true && !file.binary && !extra.some((pattern) => globMatch(pattern, file.path));
 
 /** The globs of a risk-paths file: one per line, `#` comments and blank lines skipped. */
 export const parseRiskPaths = (text: string): string[] =>
@@ -301,6 +339,29 @@ function dependencyBump(
   return `dependency-bump: ${plural(bumped, "version pin")} in ${list(manifests.map((file) => file.path))}${scripts.length ? `, ${plural(scripts.length, "new script")} (${list(scripts)})` : ""}${locks.length ? `, lockfile ${list(locks)}` : ""}; ${DEPENDENCY_BUMP_EVIDENCE} is its evidence`;
 }
 
+/** Kinds of signal in the diff that make it full; one other kind makes it focused. */
+const FULL_SIGNAL_KINDS = 2;
+
+/** The lane the signals ask for on their own, and one reason naming a line per kind. */
+function signalLane(signals: readonly RiskSignal[]): { lane: ReviewLane; reason: string } | null {
+  if (!signals.length) return null;
+  const first = new Map<string, RiskSignal>();
+  for (const signal of signals) if (!first.has(signal.kind)) first.set(signal.kind, signal);
+  const kinds = [...first.values()].toSorted(
+    (left, right) => Number(right.kind === "auth") - Number(left.kind === "auth"),
+  );
+  return {
+    lane: first.has("auth") || first.size >= FULL_SIGNAL_KINDS ? "full" : "focused",
+    reason: `the changed code touches ${kinds
+      .slice(0, 3)
+      .map(
+        (signal) =>
+          `${SIGNAL_LABELS[signal.kind]}: ${signal.file}:${signal.line}${signal.side === "removed" ? " (removed)" : ""} (${signal.match})`,
+      )
+      .join(", ")}${kinds.length > 3 ? ", …" : ""}`,
+  };
+}
+
 /** The review lane for a set of changed files (pure; thresholds in LANE_THRESHOLDS). */
 export function computeLane(input: LaneInput): LaneAssessment {
   const extra = input.riskPaths ?? [];
@@ -317,6 +378,7 @@ export function computeLane(input: LaneInput): LaneAssessment {
   // A risk path is decided first and overrides every other kind.
   const riskFiles = input.files
     .filter((file) => isRiskPath(file.path, extra) && !relaxed.has(file.path))
+    .filter((file) => !softened(file, extra))
     .map((file) => file.path);
   const risky = new Set(riskFiles);
   const kinds = input.files.map((file) => ({
@@ -324,29 +386,47 @@ export function computeLane(input: LaneInput): LaneAssessment {
     kind: risky.has(file.path) ? ("behavior" as const) : kindOf(file),
   }));
   const behavior = kinds.filter(
-    (entry) => entry.kind === "behavior" || entry.kind === "test" || entry.kind === "lockfile",
+    (entry) => entry.kind !== "doc" && entry.kind !== "cosmetic" && entry.kind !== "generated",
   );
-  const lines = behavior
+  /** Files with behavior to read: text and images change what is shown, never what runs. */
+  const running = behavior.filter((entry) => entry.kind !== "text" && entry.kind !== "asset");
+  const lines = running
     .filter((entry) => entry.kind !== "lockfile")
     .reduce((sum, entry) => sum + entry.file.added + entry.file.deleted, 0);
-  const opaque = behavior.filter((entry) => entry.kind === "lockfile" || entry.file.binary);
+  const opaque = running.filter((entry) => entry.kind === "lockfile" || entry.file.binary);
+  const read = running
+    .filter((entry) => entry.kind === "behavior" && !relaxed.has(entry.file.path))
+    .map((entry) => entry.file);
+  const signals = read.flatMap((file) => file.signals ?? []);
+  // A risk path is its own reason: its signals are listed, not repeated.
+  const signalled = signalLane(signals.filter((signal) => !risky.has(signal.file)));
   const diffLines = input.files.reduce((sum, file) => sum + file.added + file.deleted, 0);
   const counted =
     diffLines === lines && input.files.length === behavior.length
       ? ""
-      : ` counted (the whole diff is ${plural(diffLines, "line")} in ${plural(input.files.length, "file")}; docs, comments, formatting, generated copies and lockfile lines are not counted)`;
+      : ` counted (the whole diff is ${plural(diffLines, "line")} in ${plural(input.files.length, "file")}; docs, comments, formatting, ${behavior.length === running.length ? "" : "text, images, "}generated copies and lockfile lines are not counted)`;
   const result = (
     lane: ReviewLane,
     reasons: string[],
     classification?: "dependency-bump",
   ): LaneAssessment => {
-    const floor = additive.length > 0 && !classification && (lane === "none" || lane === "self");
+    const low = lane === "none" || lane === "self";
+    const floor = additive.length > 0 && !classification && low;
+    const raised = signalled && REVIEW_LANES.indexOf(signalled.lane) > REVIEW_LANES.indexOf(lane);
     return {
-      lane: floor ? "focused" : lane,
-      reasons: [...(floor ? [ADDITIVE_CI_FLOOR] : []), ...reasons, ...workflowNote],
+      lane: raised ? signalled.lane : floor ? "focused" : lane,
+      reasons: [
+        ...(raised ? [signalled.reason] : []),
+        ...(floor ? [ADDITIVE_CI_FLOOR] : []),
+        ...reasons,
+        ...(signalled && !raised ? [signalled.reason] : []),
+        ...workflowNote,
+      ],
       lines,
       files: behavior.length,
       riskFiles,
+      signals,
+      unread: read.filter((file) => file.unread).map((file) => file.path),
       ...(classification ? { classification } : {}),
     };
   };
@@ -364,7 +444,7 @@ export function computeLane(input: LaneInput): LaneAssessment {
         .join(", ")}${riskFiles.length > 3 ? ", …" : ""}`,
     ]);
   const bump = dependencyBump(input.files, relaxed);
-  if (bump && lines < fullMinLines) return result("self", [bump], "dependency-bump");
+  if (bump && !signalled && lines < fullMinLines) return result("self", [bump], "dependency-bump");
   if (!behavior.length)
     return result("none", [
       input.files.length
@@ -375,8 +455,8 @@ export function computeLane(input: LaneInput): LaneAssessment {
     return result("full", [`large diff: ${lines} lines (≥ ${fullMinLines})${counted}`]);
   if (lines > selfMaxLines)
     return result("focused", [`${lines} lines changed (> ${selfMaxLines})${counted}`]);
-  if (behavior.length > selfMaxFiles)
-    return result("focused", [`${behavior.length} behavior files changed (> ${selfMaxFiles})`]);
+  if (running.length > selfMaxFiles)
+    return result("focused", [`${running.length} behavior files changed (> ${selfMaxFiles})`]);
   // A lockfile or a binary has no lines to read: the author cannot vouch for it alone.
   if (opaque.length)
     return result("focused", [
@@ -385,85 +465,146 @@ export function computeLane(input: LaneInput): LaneAssessment {
         .map((entry) => entry.file.path)
         .join(", ")}${opaque.length > 3 ? ", …" : ""}`,
     ]);
+  if (!running.length)
+    return result("self", [
+      `only text, layout or images changed in ${plural(behavior.length, "file")}`,
+    ]);
   return result("self", [
     `small change: ${plural(lines, "line")} in ${plural(behavior.length, "file")}${counted}, no risk path`,
   ]);
 }
 
-/** Lines of an untracked file; binary (or unreadable) when it holds a NUL byte. */
-function untrackedStat(cwd: string, file: string): ChangedFile {
+/** The two sides of a changed file; empty where the file does not exist. */
+type Sides = { before: Uint8Array; after: Uint8Array };
+const NOTHING = new Uint8Array();
+
+/** Past this a file is not read for signals (it stays `unread`). */
+const MAX_SIGNAL_BYTES = 2 * 1024 * 1024;
+
+/** What the changed lines of a behavior file do, from both of its sides. */
+function signalsOf(
+  file: string,
+  sides: Sides | undefined,
+): Pick<ChangedFile, "signals" | "unread"> {
+  const small = sides && sides.before.length + sides.after.length <= MAX_SIGNAL_BYTES;
+  const before = small ? textOf(sides.before) : null;
+  const after = small ? textOf(sides.after) : null;
+  if (before === null || after === null) return { signals: [], unread: true };
+  return riskSignals(file, before, after);
+}
+
+/** The leading bytes, in hex, of the image and font formats browsers read; none runs code. */
+const ASSET_BYTES: readonly (readonly [RegExp, RegExp])[] = [
+  [/\.png$/iu, /^89504e470d0a1a0a/u],
+  [/\.jpe?g$/iu, /^ffd8ff/u],
+  [/\.gif$/iu, /^47494638(?:37|39)61/u],
+  [/\.webp$/iu, /^52494646.{8}57454250/u],
+  [/\.ico$/iu, /^00000100/u],
+  [/\.woff2?$/iu, /^774f46(?:46|32)/u],
+];
+
+/** Whether every side that exists is an image or a font, by name and by content. */
+function isAsset(file: string, sides: Sides): boolean {
+  const magic = ASSET_BYTES.find(([name]) => name.test(file))?.[1];
+  const present = [sides.before, sides.after].filter((bytes) => bytes.length > 0);
+  return (
+    magic !== undefined &&
+    present.length > 0 &&
+    present.every((bytes) => magic.test(Buffer.from(bytes.subarray(0, 16)).toString("hex")))
+  );
+}
+
+/** An untracked file: its lines, and binary (or unreadable) when it holds a NUL byte. */
+function untrackedStat(cwd: string, file: string): { stat: ChangedFile; sides?: Sides } {
+  const opaque: ChangedFile = { path: file, added: 0, deleted: 0, binary: true };
   try {
     const bytes = readFileSync(path.join(cwd, file));
-    if (bytes.includes(0)) return { path: file, added: 0, deleted: 0, binary: true };
+    const sides = { before: NOTHING, after: bytes };
+    if (bytes.includes(0))
+      return { stat: { ...opaque, ...(isAsset(file, sides) ? { asset: true } : {}) } };
     const text = bytes.toString("utf8");
-    if (hasOpaqueLineBreak(text)) return { path: file, added: 0, deleted: 0, binary: true };
+    if (hasOpaqueLineBreak(text)) return { stat: opaque, sides };
     const lines = text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
-    return { path: file, added: lines, deleted: 0 };
+    return { stat: { path: file, added: lines, deleted: 0 }, sides };
   } catch {
-    return { path: file, added: 0, deleted: 0, binary: true };
+    return { stat: opaque };
   }
 }
 
 const REGULAR = new Set(["100644", "100755"]);
 const ABSENT = /^0+$/u;
 
+type ContentFacts = Pick<
+  ChangedFile,
+  "binary" | "cosmetic" | "text" | "asset" | "workflow" | "manifest"
+>;
+
 /**
- * The files of `fork..head` (or the working tree) whose change is cosmetic:
- * a regular file on both sides, same mode, and equal substance (comments
- * and insignificant whitespace aside; see substance.ts). A file git lists
- * but this cannot read is not cosmetic. Workflows and manifests changed on
- * both sides also get their content reading (`facts`).
+ * What the content of each file of `fork..head` (or the working tree) says,
+ * and its two sides. A change is cosmetic (substance.ts) or text (text-only.ts)
+ * only for a regular file on both sides with the same mode; workflows and
+ * manifests get their own reading. A file git lists but this cannot read has
+ * no facts, so it stays a behavior change.
  */
-function cosmeticFiles(
+function readContents(
   cwd: string,
   fork: string,
   head: string | null,
-): {
-  cosmetic: Set<string>;
-  opaque: Set<string>;
-  facts: Map<string, Pick<ChangedFile, "workflow" | "manifest">>;
-} | null {
+): { facts: Map<string, ContentFacts>; sides: Map<string, Sides> } | null {
   const raw = diffRaw(cwd, fork, head);
   if (!raw) return null;
-  const candidates = raw.filter(
+  const regular = raw.filter(
     (entry) =>
-      REGULAR.has(entry.oldMode) &&
-      entry.oldMode === entry.newMode &&
-      !ABSENT.test(entry.oldBlob) &&
-      (head === null || !ABSENT.test(entry.newBlob)),
+      (REGULAR.has(entry.oldMode) || ABSENT.test(entry.oldMode)) &&
+      (REGULAR.has(entry.newMode) || ABSENT.test(entry.newMode)),
   );
   const blobs = readBlobs(
     cwd,
-    candidates.flatMap((entry) => [entry.oldBlob, entry.newBlob]),
+    regular.flatMap((entry) => [entry.oldBlob, entry.newBlob]).filter((id) => !ABSENT.test(id)),
   );
   if (!blobs) return null;
-  const out = new Set<string>();
-  const opaque = new Set<string>();
-  const facts = new Map<string, Pick<ChangedFile, "workflow" | "manifest">>();
-  for (const entry of candidates) {
-    const before = blobs.get(entry.oldBlob);
-    let after = blobs.get(entry.newBlob);
+  const facts = new Map<string, ContentFacts>();
+  const sides = new Map<string, Sides>();
+  for (const entry of regular) {
+    const before = ABSENT.test(entry.oldMode) ? NOTHING : blobs.get(entry.oldBlob);
+    let after = ABSENT.test(entry.newMode) ? NOTHING : blobs.get(entry.newBlob);
     if (!after && head === null && ABSENT.test(entry.newBlob))
       try {
         after = readFileSync(path.join(cwd, entry.path));
       } catch {
         after = undefined;
       }
-    if (before && after && isWorkflowFile(entry.path))
-      facts.set(entry.path, {
-        workflow: workflowEdit(before.toString("utf8"), after.toString("utf8")),
-      });
-    else if (before && after && isManifest(entry.path))
-      facts.set(entry.path, {
-        manifest: manifestEdit(entry.path, before.toString("utf8"), after.toString("utf8")),
-      });
-    if (before && after && cosmeticChange(entry.path, before, after)) out.add(entry.path);
-    // A lone CR, U+2028 or U+2029 ends a line for some readers and not for
-    // others: such a file is read as opaque, like a binary.
-    else if ([before, after].some((bytes) => bytes && hasOpaqueLineBreak(bytes.toString("utf8"))))
-      opaque.add(entry.path);
+    if (!before || !after) continue;
+    sides.set(entry.path, { before, after });
+    facts.set(
+      entry.path,
+      entry.oldMode === entry.newMode
+        ? editFacts(entry.path, { before, after })
+        : isAsset(entry.path, { before, after })
+          ? { asset: true }
+          : {},
+    );
   }
-  return { cosmetic: out, opaque, facts };
+  return { facts, sides };
+}
+
+/** The facts of a regular file edited in place. */
+function editFacts(file: string, { before, after }: Sides): ContentFacts {
+  const old = Buffer.from(before).toString("utf8");
+  const now = Buffer.from(after).toString("utf8");
+  const cosmetic = cosmeticChange(file, before, after);
+  return {
+    ...(isWorkflowFile(file) ? { workflow: workflowEdit(old, now) } : {}),
+    ...(isManifest(file) ? { manifest: manifestEdit(file, old, now) } : {}),
+    ...(isAsset(file, { before, after }) ? { asset: true } : {}),
+    ...(cosmetic
+      ? { cosmetic }
+      : // A lone CR, U+2028 or U+2029 ends a line for some readers and not for
+        // others: such a file is read as opaque, like a binary.
+        hasOpaqueLineBreak(old) || hasOpaqueLineBreak(now)
+        ? { binary: true }
+        : { text: textOnlyChange(file, before, after) }),
+  };
 }
 
 /** Of `paths`, those the `.gitattributes` files at `fork` mark generated (none when unreadable). */
@@ -491,26 +632,35 @@ export function laneFiles(
   attributesAt: string = fork,
 ): ChangedFile[] | null {
   const stats = diffNumstat(cwd, fork, head);
-  const cosmetic = stats ? cosmeticFiles(cwd, fork, head) : null;
-  if (!stats || !cosmetic) return null;
+  const contents = stats ? readContents(cwd, fork, head) : null;
+  if (!stats || !contents) return null;
+  const untracked = (head === null ? untrackedFiles(cwd) : []).map((file) =>
+    untrackedStat(cwd, file),
+  );
+  for (const { stat, sides } of untracked) if (sides) contents.sides.set(stat.path, sides);
   const files: ChangedFile[] = [
-    ...stats.map((entry) => ({
-      ...entry,
-      ...(cosmetic.opaque.has(entry.path) ? { binary: true } : {}),
-      cosmetic: !entry.binary && cosmetic.cosmetic.has(entry.path),
-      ...cosmetic.facts.get(entry.path),
-    })),
-    ...(head === null ? untrackedFiles(cwd).map((file) => untrackedStat(cwd, file)) : []),
+    ...stats.map((entry) => {
+      const facts = contents.facts.get(entry.path) ?? {};
+      return {
+        ...entry,
+        ...facts,
+        binary: entry.binary || facts.binary === true,
+        cosmetic: !entry.binary && facts.cosmetic === true,
+      };
+    }),
+    ...untracked.map(({ stat }) => stat),
   ];
   const generated = generatedAt(
     cwd,
     attributesAt,
     files.map((entry) => entry.path),
   );
-  return files.map((entry) => ({
-    ...entry,
-    generated: generated.has(entry.path),
-  }));
+  return files.map((entry) => {
+    const file = { ...entry, generated: generated.has(entry.path) };
+    return kindOf(file) === "behavior"
+      ? { ...file, ...signalsOf(file.path, contents.sides.get(file.path)) }
+      : file;
+  });
 }
 
 /**
@@ -598,6 +748,8 @@ export function branchLane(
       lines: 0,
       files: 0,
       riskFiles: [],
+      signals: [],
+      unread: [],
       base,
       head: options.head,
     };
