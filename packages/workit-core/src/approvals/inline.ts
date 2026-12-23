@@ -1,7 +1,6 @@
 // The calls a host asks about on the action itself (#864, decisions
 // mwf752f2 and mwf752sv): one prompt on the call, showing its full text, and
 // a yes runs it in that same call: the `workit youtrack` writes,
-// `workit sessions time … --log` (#1057 step 10),
 // `workit release notes approve <v>` and `workit pr merge --unreported-ok`
 // (#1038: merging a head whose CI never reported).
 //
@@ -34,12 +33,7 @@ import {
   releaseNotesCheckout,
 } from "./release-notes-ask";
 import type { ApprovalKind } from "./store";
-import {
-  isSessionsLogCall,
-  isYouTrackWriteVerb,
-  sessionsTimeAsk,
-  youTrackAsk,
-} from "./youtrack-ask";
+import { isYouTrackWriteVerb, youTrackAsk } from "./youtrack-ask";
 
 export type InlineCall =
   /**
@@ -82,7 +76,6 @@ export const isUnreportedMergeCall = (words: readonly string[]): boolean => {
 /** Whether `words` (past `workit`) is a call asked on itself. */
 const asked = (words: readonly string[]): boolean =>
   (words[0] === "youtrack" && isYouTrackWriteVerb(words[1])) ||
-  isSessionsLogCall(words) ||
   isReleaseNotesCall(words) ||
   isUnreportedMergeCall(words);
 
@@ -464,9 +457,7 @@ export const inlineAskFor = (words: readonly string[], cwd: string): InlineAsk |
   if (isUnreportedMergeCall(words))
     return unreportedChecksMode(cwd) === "allow" ? null : unreportedMergeAsk(words.slice(2), cwd);
   if (!asked(words) || youTrackWritesMode(cwd) === "auto") return null;
-  return isSessionsLogCall(words)
-    ? sessionsTimeAsk(words.slice(1))
-    : youTrackAsk(words.slice(1), cwd);
+  return youTrackAsk(words.slice(1), cwd);
 };
 
 /** Text one code span shows as is: no backtick, no control character but a newline (#1020). */

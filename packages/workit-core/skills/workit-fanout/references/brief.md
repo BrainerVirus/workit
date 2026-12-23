@@ -18,7 +18,7 @@ ACCEPTANCE:
   - Given <state>, When <action>, Then <observable result>
 VERIFY: <exact commands, e.g. `workit check test`, the verify-<app> feature to drive>
 TIER: <mundane | standard | hard: how much model the slice needs>
-TIMEBOX: <wall clock, N tool calls (hard: 180, else 120) and the call by which the full gates ran (60%); past it without a new commit you will be replaced>
+TIMEBOX: <wall clock; past it without a new commit you will be replaced>
 SCRATCH: <your own temp dir, outside the repo: the one `fanout worktree create` printed, else `mktemp -d`; never a shared path>
 FORBIDDEN: <no edits outside SCOPE; no new dependencies; ...>
 FAN-IN: <one PR per slice: no rebase, retarget, merge or force-push | integration: rebase onto the integration tip, nothing else>
@@ -45,7 +45,7 @@ ACCEPTANCE:
   - Given no auth header, When GET /v1/usage, Then the status is 401
 VERIFY: `workit check test`; verify-api feature "usage"
 TIER: standard
-TIMEBOX: 45 minutes, 120 tool calls (run your full VERIFY gates by call 72)
+TIMEBOX: 45 minutes
 SCRATCH: ~/.local/state/workit/scratch/app/usage-endpoint
 FORBIDDEN: no edits outside SCOPE; no schema migration; no new packages
 FAN-IN: one PR per slice. Never rebase, retarget, merge or force-push: the lead owns topology.

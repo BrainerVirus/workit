@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { childSessionId, judgeBranch, verdictCommand } from "@workit-dev/core/src/host-session";
 import { standingSinceStart } from "@workit-dev/core/src/hooks/standing";
-import { budgetStanding } from "@workit-dev/core/src/hooks/budget-signal";
 import { WORKER_ORDERS } from "@workit-dev/core/src/worker-orders";
 import { getWorkitBootstrap } from "../bootstrap";
 import { compactContextFor, unfinishedTaskOfferFor, workerContextFor } from "../runtime";
@@ -26,7 +25,7 @@ const hasMarker = (system: SystemPart[], marker: string): boolean =>
  * Model-visible Workit context for one agent-loop call: the contract
  * bootstrap for leads, the compact task context whenever one applies, the
  * worker context for validated direct children, and for every child the
- * worker orders, its new standing orders and its budget line. Markers dedupe within this
+ * worker orders and its new standing orders. Markers dedupe within this
  * event only, never across later policy changes.
  */
 export const injectAgentContext = (
@@ -52,13 +51,7 @@ export const injectAgentContext = (
     system.push(textPart(`<workit-verdict-line>${verdict}</workit-verdict-line>`));
   // OpenCode names no child's agent type here: every child of the lead gets the worker orders.
   const standing = session.parentID
-    ? [
-        WORKER_ORDERS,
-        standingFor(root, session),
-        budgetStanding(session.directory ?? root, session.parentID, session.id),
-      ]
-        .filter(Boolean)
-        .join("\n")
+    ? [WORKER_ORDERS, standingFor(root, session)].filter(Boolean).join("\n")
     : null;
   if (standing && !hasMarker(system, "<workit-standing>"))
     system.push(textPart(`<workit-standing>${standing}</workit-standing>`));

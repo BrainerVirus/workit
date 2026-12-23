@@ -308,7 +308,7 @@ const pointer = (slice: string) =>
     `WORKTREE: /home/u/.local/state/workit/worktrees/repo/${slice}`,
     `WORKER: ${slice}`,
     "TIER: standard",
-    "TIMEBOX: 30 minutes, 120 tool calls",
+    "TIMEBOX: 30 minutes",
     `Run \`workit fanout brief ${slice} --name wave5\` and follow it exactly.`,
   ].join("\n");
 

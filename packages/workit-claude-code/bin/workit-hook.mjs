@@ -569,63 +569,11 @@ const procNoticeFile = (env, session) =>
 const procNoticePending = (session) =>
   typeof session === "string" && !!session && existsSync(procNoticeFile(process.env, session));
 
-// The worker tool-call budget: a copy of spawnBudget, noteSpawnBudget and
-// tickBudget in workit-core/src/hooks/budget-signal.ts (a test holds them
-// equal). A spawn whose brief names `N tool calls` queues N for the next
-// subagent of its type; each pre-tool call of a budgeted agent appends one
-// byte to its counter, and only the call that reaches the next multiple of N
-// loads the runtime, which tells the agent once.
-const budgetHash = (text) => createHash("sha256").update(text).digest("hex").slice(0, 32);
-const spawnBudget = (prompt) => {
-  const found = /^TIMEBOX:[^\n]*?\b(\d+)\s+tool calls\b/mu.exec(prompt);
-  const n = found ? Number(found[1]) : NaN;
-  return Number.isInteger(n) && n > 0 ? n : null;
-};
-const noteSpawnBudget = (cwd, session, type, prompt) => {
-  try {
-    const store = session ? gitStoreDir(cwd) : null;
-    if (!store) return;
-    mkdirSync(path.join(store, "budget"), { recursive: true });
-    appendFileSync(
-      path.join(store, "budget", `spawns-${budgetHash(session)}.jsonl`),
-      `${JSON.stringify({ type: type ?? "", n: spawnBudget(prompt) })}\n`,
-    );
-  } catch {
-    // Without the note the worker runs unbudgeted.
-  }
-};
-const tickBudget = (cwd, session, agentId) => {
-  try {
-    const store = session ? gitStoreDir(cwd) : null;
-    if (!store) return false;
-    const base = path.join(store, "budget", budgetHash(`${session}\0${agentId ?? ""}`));
-    const budget = readJson(`${base}.json`);
-    if (typeof budget?.limit !== "number" || budget.limit <= 0) return false;
-    const told = typeof budget.told === "number" ? budget.told : 0;
-    appendFileSync(`${base}.calls`, ".");
-    return statSync(`${base}.calls`).size >= budget.limit * (told + 1);
-  } catch {
-    return false;
-  }
-};
 const parsed = (() => {
   try {
     return JSON.parse(payload);
   } catch {
     return undefined;
-  }
-})();
-// Counted before any fast path, so a call the fast path answers counts too.
-const budgetDue = (() => {
-  try {
-    const value = parsed;
-    if (value?.hook_event_name !== "PreToolUse" || typeof value.session_id !== "string")
-      return false;
-    return typeof value.agent_id === "string" && value.agent_id !== ""
-      ? tickBudget(String(value.cwd ?? "."), value.session_id, value.agent_id)
-      : false;
-  } catch {
-    return false;
   }
 })();
 
@@ -771,7 +719,6 @@ const fastAllow = (() => {
         typeof command === "string" && !/\bcommit\b/.test(command) && !WORKIT_APPROVE.test(command)
       );
     if (value?.hook_event_name !== "PreToolUse") return false;
-    if (budgetDue) return false;
     if (mentionsGuarded(JSON.stringify(value.tool_input ?? {}))) return false;
     if (namesTicket(value.tool_input)) return false;
     if (standingPending(String(value.cwd ?? "."), value.session_id, value.agent_id)) return false;
@@ -844,39 +791,6 @@ const fastAllow = (() => {
   }
 })();
 
-// A lead's spawn the fast path allows queues its budget or none (the runtime
-// queues one its gate lets through); a stopped subagent's budget files go.
-// Copies of handle.ts noteClaudeSpawn and budget-signal.ts dropBudget.
-const settleBudget = () => {
-  try {
-    const value = parsed;
-    const session = value?.session_id;
-    if (typeof session !== "string" || !session) return;
-    const cwd = String(value.cwd ?? ".");
-    if (value.hook_event_name === "SubagentStop") {
-      const store = gitStoreDir(cwd);
-      if (!store || typeof value.agent_id !== "string" || !value.agent_id) return;
-      const base = path.join(store, "budget", budgetHash(`${session}\0${value.agent_id}`));
-      rmSync(`${base}.json`, { force: true });
-      rmSync(`${base}.calls`, { force: true });
-      return;
-    }
-    const spawn = value.tool_input;
-    if (fastAllow && !value.agent_id && (value.tool_name === "Agent" || value.tool_name === "Task"))
-      noteSpawnBudget(
-        cwd,
-        session,
-        typeof spawn?.subagent_type === "string" && spawn.subagent_type
-          ? spawn.subagent_type
-          : "general-purpose",
-        typeof spawn?.prompt === "string" ? spawn.prompt : "",
-      );
-  } catch {
-    // Budgets fail open.
-  }
-};
-settleBudget();
-
 // A stopped subagent is no running verifier or reviewer: its id leaves the
 // lead's session marker here, since a quiet stop never loads the runtime (the
 // stop gate asks no verdict while one runs). The file and the write are
@@ -890,7 +804,8 @@ const settleJudge = () => {
     if (typeof session !== "string" || !session || typeof agent !== "string" || !agent) return;
     const store = gitStoreDir(realpathSync(String(value.cwd ?? ".")));
     if (!store) return;
-    const file = path.join(store, "hooks", `skills-${budgetHash(`claude_code\0${session}`)}.json`);
+    const key = createHash("sha256").update(`claude_code\0${session}`).digest("hex").slice(0, 32);
+    const file = path.join(store, "hooks", `skills-${key}.json`);
     for (let attempt = 0; attempt < 2; attempt++) {
       const before = readFileSync(file, "utf8");
       const marker = JSON.parse(before);

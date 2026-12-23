@@ -1,17 +1,10 @@
 // threads.db v2 (docs/specs/threads.md#v2): a v1 file a released Workit wrote
-// migrates in place, keeping its process rows, and gains the session link
-// and time entry tables.
+// migrates in place, keeping its process rows, and stays open to older builds.
 import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { chmodSync, mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import {
-  linkSession,
-  loggedTime,
-  recordLogged,
-  sessionLink,
-} from "@/packages/workit-core/src/store/threads/session-links";
 import { openThreadsStore } from "@/packages/workit-core/src/store/threads/store";
 
 const dirs: string[] = [];
@@ -34,7 +27,7 @@ const v1File = (state: string): void => {
   chmodSync(file, 0o600);
 };
 
-test("Given a v1 threads.db with a process row, When this build opens it, Then it is at v2 with the row kept, and links replace while the first logged entry wins", () => {
+test("Given a v1 threads.db with a process row, When this build opens it, Then it is at v2 with the row kept and v1 builds still allowed", () => {
   const state = mkdtempSync(path.join(os.tmpdir(), "wk-threads-v2-"));
   dirs.push(state);
   v1File(state);
@@ -44,24 +37,6 @@ test("Given a v1 threads.db with a process row, When this build opens it, Then i
     // v2 only adds tables, so an older build that knows v1 keeps opening the file.
     expect(store.db.get("SELECT value FROM meta WHERE key = 'compat_version'")?.value).toBe("1");
     expect(store.db.get("SELECT cmd FROM procs WHERE id = 'p1'")?.cmd).toBe("bun dev");
-
-    const key = { host: "claude-code" as const, session: "s1" };
-    expect(sessionLink(store, key)).toBeNull();
-    linkSession(store, { ...key, issue: "APP-123", source: "branch", linkedMs: 1 });
-    linkSession(store, { ...key, issue: "OPS-7", source: "manual", linkedMs: 2 });
-    expect(sessionLink(store, key)).toEqual({
-      ...key,
-      issue: "OPS-7",
-      source: "manual",
-      linkedMs: 2,
-    });
-    expect(sessionLink(store, { host: "codex", session: "s1" })).toBeNull();
-
-    const entry = { ...key, issue: "OPS-7", minutes: 8, dayMs: 0, remoteId: "4-21", loggedMs: 3 };
-    recordLogged(store, entry);
-    recordLogged(store, { ...entry, minutes: 99, remoteId: "4-22" });
-    expect(loggedTime(store, { ...key, issue: "OPS-7" })).toEqual(entry);
-    expect(loggedTime(store, { ...key, issue: "APP-123" })).toBeNull();
   } finally {
     store.close();
   }
