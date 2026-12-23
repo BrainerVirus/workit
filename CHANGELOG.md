@@ -14,6 +14,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The review lane also reads the changed code: login, permission, SQL, process, file-deletion, secret, CI and new-dependency lines make it stricter and are named with file and line; a change of PNG files only needs the author's own verdict, and a check the merge base does not configure counts as new
+- A branch that you restore is safe from cleanup for 7 days, and `workit stack sync` no longer drops a kept worktree
+- Workit's worktree cleanup is model checked with TLA-ts (`bun run models`), in CI when it changes and before a release
+
+### Changed
+
+- `workit check` runs a red test run's failing files again alone, once, and says which are likely flaky; the check stays failed. It also runs on the Node version the repository pins when that one is installed
+- A passing `workit ledger verdict` that is not `--self` must name the commit it judged with `--head <sha>`, and is refused when the branch has moved since, unless the patch is the same
+- The git guard and subagent confinement read literal commands and paths, and a raw `git cherry-pick`, `revert`, `am` or `merge` on a protected branch is refused with the workit command to use
+- The ledger, registry and config guards refuse only an edit tool or a shell write to a literal path; the identity-variable and hook-entry scans are gone, so scratch cleanups and isolated test runs are no longer denied by mistake
+
+### Fixed
+
+- OpenCode: a subagent that ends right after its launch, for example on a usage limit, no longer keeps its worker running and its worktree held
+- Two cleanups at the same moment no longer put one worktree inside another in the trash, and `workit gc --restore` says which tracked files are missing and how to bring them back, also for entries of 3.2.1 and older
+- A raw `git push --follow-tags` or a refspec for every tag is refused like `--tags`, and each refusal, also by `workit git push`, names the push of one tag
+- Cleanup: a slice merged next to a later trunk change no longer stays for ever, a killed cleanup or a moved state directory loses nothing, the trash is limited to 5 GB per repository, and `workit gc --trash --purge-now` empties it
+- OpenCode: skill loads are recorded, a finished run with an open obligation such as unpushed commits is held once, after its subagents ended, a background worker that hits a usage limit moves the next launch to the next model (on `claude-agent` per Claude family), and event delivery survives an error
+- OpenCode: `general`, `explore` and your own agents launch without a worker assignment, refusals are short and print calls that run as they stand, a judge is never bound as an implementer's worker, and only implementers hold a worktree
+- `workit pr merge --squash` lands the PR title as its header, a forge 5xx is reported with its status and request id, reads are retried and a create is looked up before it is sent again, `workit pr <verb> <n>` means `--pr <n>`, unknown values name the nearest valid one, and `workit ledger verdict --pr <n>` is refused unless the checkout stands on the PR's current head
+- A file edited while the hooks of a partly staged `workit git commit` run keeps that edit and its unstaged changes, and two `workit run --bg` starts of one server at the same moment leave one running
+- Two `workit stats` or `workit sessions` runs at once no longer double a Claude Code session's token and call counts, and the next sync repairs counts already doubled while the transcript is still on disk; `workit gc` keeps an old log or capture that was just stored again
+- `workit stack plan` and `workit fanout plan` no longer overwrite what another session recorded meanwhile: a landed slice stays recorded, and a conflicting re-plan is refused with a retry
+- Overlapping or killed upgrades always leave a `workit` that starts, on Windows too; `grant set`, `workspace set`, `--set-updates`, setup and branch-policy changes made at the same moment no longer overwrite each other or truncate the file; moving a folder's old `.workit` store to another disk keeps rows written meanwhile
+- `workit check` keys a check that waited in the queue to the tree it runs on, reuses a pass recorded while it waited, and no longer counts a pass whose worktree changed during the run
+- `workit release start`, `finish`, `retag` and `publish --draft` go on from where they stopped when run again, a finish merges in a base that moved before its push, and `release tag` names the command that clears a tag only this checkout has
+- Usage limits hit by several subagents at once are all kept, a dead worker is sent again only once, and a nudge no longer undoes what another hook recorded for the session
+- Calls running at the same time no longer rerun one head's CI twice or lose a changelog entry or a `workit lock heavy` pattern, and a YouTrack comment or time entry that got no clear answer is no longer reported as failed or posted twice when it lands late
+- OpenCode: a worker's end is no longer lost when another write comes in between, a launch that fails half way leaves no half-made worker, a judge is not refused because it names an implementer being launched, and nothing is created in repositories Workit does not manage
+- A cleanup no longer deletes a branch that got a new commit or was restored in the same moment, and a merged parent that `workit stack` deletes has a backup for 14 days
+- OpenCode: a continuation that fails after a plugin reload frees its worktree, a late end or failure of an older run no longer stops a continued worker, and a scope line such as `RUN: bun test only` is kept
+- A keep recorded while a cleanup or purge is running is honored until the deletion of that item begins; a later one is refused with the commit to restore from
+- `workit uninstall` replaces host config files whole, keeps a backup and never overwrites another program's change; an interrupted Codex marketplace move keeps Workit loaded and finishes at the next `workit upgrade`
+- OpenCode: a follow-up that comes too late for a worker's run keeps its worktree until its own run ends, so another launch can no longer start there in between
+- `workit fanout worktree create` or `release` that was killed or failed part way can be run again and finishes, and two at once on one slice no longer collide, and they delete only what is proven to be Workit's
+
+## [3.2.1] - 2026-12-22
+
 ### Fixed
 
 - OpenCode: a launch that names a Workit worktree or a planned slice assigns its own worker, `workit-decider` needs no assignment, a finished implementer continues by its `sessionID`, a worktree held by a live worker is refused, and a judge can no longer be continued as an implementer
@@ -29,6 +69,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `workit gc --trash` lists the worktrees and branches that cleanup removed in the last 14 days, and `workit gc --restore <name>` brings one back
+
 ### Changed
 
 - Merged worktrees go to that trash by themselves once nothing uses them, even when `workit pr merge` ran inside one; before, they stayed on disk until `workit gc --worktrees --apply`
@@ -2386,7 +2427,8 @@ acquire --actor <id>` binds a writer to a Codex session the hook matches,
 
 - Hardened workflow boundaries, repository mutations, changelog roots, branch contracts, handoff selection, runtime safety, and time-log validation.
 
-[Unreleased]: https://github.com/BrainerVirus/workit/compare/workit-dev-v3.2.0...HEAD
+[Unreleased]: https://github.com/BrainerVirus/workit/compare/workit-dev-v3.2.1...HEAD
+[3.2.1]: https://github.com/BrainerVirus/workit/compare/workit-dev-v3.2.0...workit-dev-v3.2.1
 [3.2.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v3.1.0...workit-dev-v3.2.0
 [3.1.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v3.0.0...workit-dev-v3.1.0
 [3.0.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v2.45.0...workit-dev-v3.0.0
