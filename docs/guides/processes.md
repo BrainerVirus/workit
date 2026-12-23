@@ -37,8 +37,8 @@ stop it: workit stop p1abc2def3
   server's directory, branch and owner: use it, stop it, or pick another
   `--name`. The name is taken before anything is spawned, so of two starts at
   the same moment one runs; the other waits until that one is up and names it.
-  A start that fails or dies frees the name, and `workit stop` on a process
-  that is still starting keeps its command from running on.
+  A start that fails or dies frees the name. `workit stop` on a process that
+  is still starting cancels the start: its command does not run on.
 - `docker compose up`, `docker-compose up` and `docker run` are docker rows,
   outside that one-per-name rule: each start runs. Workit records the containers the start created (the difference in
   `docker ps -q` before and after) and a stop runs `docker stop` on exactly

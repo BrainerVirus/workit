@@ -74,7 +74,7 @@ const stopLines = (data: StopReport & Partial<OrphanReport>): string[] => [
   ...(data.orphans ?? []).map((entry) => `orphan ${entry.id}: ${entry.reason} -- ${entry.cmd}`),
   ...data.stopped.map(
     (entry) =>
-      `${entry.outcome === "stopped" ? `stopped (${entry.signal})` : entry.outcome === "reused" ? "ended; its pid now belongs to another process, nothing signalled" : "already gone; ended"} ${entry.id} -- ${entry.cmd}${entry.containers.length ? ` [containers ${entry.containers.map((id) => id.slice(0, 12)).join(", ")}]` : ""}${"error" in entry.recorded ? ` (ledger: not recorded: ${entry.recorded.error})` : ""}`,
+      `${entry.outcome === "stopped" ? `stopped (${entry.signal})` : entry.outcome === "cancelled" ? "cancelled the start of" : entry.outcome === "reused" ? "ended; its pid now belongs to another process, nothing signalled" : "already gone; ended"} ${entry.id} -- ${entry.cmd}${entry.containers.length ? ` [containers ${entry.containers.map((id) => id.slice(0, 12)).join(", ")}]` : ""}${"error" in entry.recorded ? ` (ledger: not recorded: ${entry.recorded.error})` : ""}`,
   ),
   ...data.skipped.map((entry) => `skipped ${entry.id}: ${entry.reason}`),
   ...(data.unknown ?? []).map((entry) => `listed ${entry.id}: ${entry.reason}`),

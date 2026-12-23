@@ -464,7 +464,8 @@ export type StoppedProc = {
   id: string;
   cmd: string;
   cwd: string;
-  outcome: "stopped" | "gone" | "reused";
+  /** `cancelled`: it was still starting, and its command does not run on. */
+  outcome: "stopped" | "cancelled" | "gone" | "reused";
   signal: "SIGTERM" | "SIGKILL" | null;
   containers: string[];
   /** The ledger row, or why it was not written. */
@@ -587,13 +588,37 @@ const withStore = async <T>(
   }
 };
 
+/** Wait until the supervisor of the ended start `id` has seen that and ended a command it had spawned. */
+async function startEnded(env: NodeJS.ProcessEnv, id: string, graceMs: number): Promise<void> {
+  const deadline = procTree.now() + graceMs + procsDeps.answerMs;
+  while (
+    procTree.now() < deadline &&
+    readExtra(env, id)?.state === "starting" &&
+    supervisorAlive(env, id)
+  )
+    await procTree.sleep(50);
+}
+
 /** Stop one row (no ownership or keep check: the caller made it) and record proc.stopped. */
 export async function stopProc(
   store: ThreadsStore,
-  row: ProcRow,
+  read: ProcRow,
   reason: string,
   context: StopContext,
 ): Promise<StoppedProc | SkippedProc> {
+  let row = read;
+  let cancelled = false;
+  if (row.pid === null && row.pgid === null && row.kind !== "docker") {
+    // Still starting when it was read. In one transaction: end it while it has
+    // no process, or see the one its supervisor registered meanwhile.
+    row = upsertProc(store, row.id, (current) =>
+      current?.endedAt === null && current.pid === null
+        ? { endedAt: new Date(context.now?.() ?? Date.now()).toISOString(), endReason: reason }
+        : {},
+    );
+    cancelled = row.pid === null;
+    if (cancelled) await startEnded(context.env, row.id, context.graceMs ?? procsDeps.graceMs);
+  }
   const extra = readExtra(context.env, row.id);
   const containers = row.kind === "docker" ? (extra?.containers ?? null) : [];
   if (containers?.length) {
@@ -625,6 +650,7 @@ export async function stopProc(
       );
   if (result.outcome === "refused") return { id: row.id, cmd: row.cmd, reason: result.detail };
   const signal = result.outcome === "stopped" ? result.signal : null;
+  const outcome = cancelled ? "cancelled" : result.outcome;
   const endReason =
     result.outcome === "reused" ? `${reason} (pid reused: nothing signalled)` : reason;
   endProc(store, row.id, endReason, context.now?.() ?? Date.now(), true);
@@ -637,7 +663,7 @@ export async function stopProc(
     pid: row.pid,
     owner: row.session,
     reason,
-    outcome: result.outcome,
+    outcome,
     signal,
     containers: containers ?? [],
   });
@@ -645,7 +671,7 @@ export async function stopProc(
     id: row.id,
     cmd: row.cmd,
     cwd: row.cwd,
-    outcome: result.outcome,
+    outcome,
     signal,
     containers: containers ?? [],
     recorded: row2.ok ? { id: String(row2.value.id) } : { error: row2.error },

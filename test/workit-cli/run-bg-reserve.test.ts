@@ -1,7 +1,7 @@
 // Audit N6: a reserved name is held only while its start is alive, and a start
 // whose reservation was ended runs nothing.
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -11,8 +11,10 @@ import {
   openProcs,
   readExtra,
   reserveServer,
+  stopProc,
 } from "@/packages/workit-core/src/core/procs";
-import { readProc } from "@/packages/workit-core/src/store/threads/procs";
+import { procTree } from "@/packages/workit-core/src/core/proc-tree";
+import { readProc, upsertProc } from "@/packages/workit-core/src/store/threads/procs";
 
 setDefaultTimeout(60_000);
 
@@ -108,6 +110,33 @@ test.skipIf(process.platform === "win32")(
       expect(() => process.kill(-pid!, 0)).toThrow();
       expect(readProc(store, "p1")?.endReason).toBe("stopped");
     } finally {
+      store.close();
+    }
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "Given a stop that read the row before the command was registered, Then it stops the command",
+  async () => {
+    const { dir, env } = setup();
+    const store = openProcs(env);
+    const server = spawn("sleep", ["60"], { detached: true, stdio: "ignore" });
+    const ended = new Promise((resolve) => server.once("exit", resolve));
+    try {
+      reserveServer(store, env, "p1", row(dir), { name: "dev" });
+      const stale = readProc(store, "p1")!;
+      const pid = server.pid!;
+      upsertProc(store, "p1", () => ({ pid, pgid: pid, pidStart: procTree.start(pid) }));
+      const stopped = await stopProc(store, stale, "stopped", {
+        env,
+        actor: { host: "cli", session: null, agentId: null, observer: "workit_cli" } as never,
+        caller: null,
+      });
+      expect(stopped).toMatchObject({ outcome: "stopped", signal: "SIGTERM" });
+      await ended;
+      expect(server.signalCode).toBe("SIGTERM");
+    } finally {
+      server.kill("SIGKILL");
       store.close();
     }
   },
