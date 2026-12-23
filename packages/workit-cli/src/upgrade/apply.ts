@@ -5,7 +5,6 @@ import {
   copyFileSync,
   hostCommandRefusal,
   mkdirSync,
-  writeFileAtomic,
   writeRefusal,
 } from "../admin/guarded-fs";
 import { createHash } from "node:crypto";
@@ -25,6 +24,7 @@ import {
   type SetupResult,
 } from "../admin/setup";
 
+import { editConfigFile } from "@workit-dev/core/src/core/config";
 import { stateDir as workitStateDir } from "@workit-dev/core/src/core/workit-paths.mjs";
 import { describeInstall, describeInstallAt, listInstalls } from "../install/discover";
 import { leftLines, migrateCopies, migrationCopies } from "../install/migrate";
@@ -58,7 +58,7 @@ import {
   type UpgradeDeps,
   type UpgradePlan,
 } from "./shared";
-import { CODEX_LEGACY_MARKETPLACE } from "./codex-marketplace";
+import { CODEX_LEGACY_MARKETPLACE, codexPluginRegistered } from "./codex-marketplace";
 
 /**
  * Apply a host-only setup preview: its host commands run on the async runner
@@ -356,8 +356,13 @@ const applyEntry = async (
   )
     return fail("Codex did not report the requested Workit version");
   if (
+    // The inventory lists no plugin whose marketplace is gone; config.toml does.
+    codexPluginRegistered(paths.codexConfig, CODEX_LEGACY_MARKETPLACE) ||
     installed.some(
-      (plugin) => plugin.name === "workit" && plugin.marketplaceName === CODEX_LEGACY_MARKETPLACE,
+      (plugin) =>
+        plugin.name === "workit" &&
+        plugin.marketplaceName === CODEX_LEGACY_MARKETPLACE &&
+        plugin.source?.package === "@workit-dev/codex",
     )
   )
     return fail(
@@ -495,16 +500,22 @@ export async function applyUpgrade(
       chmodSync(target, 0o600);
     }
   for (const migration of plan.migrations) {
-    const value = object(migration.file);
-    if (migration.id !== "2.0-remove-ignored-trusted-paths" || !value)
+    const migrated =
+      migration.id === "2.0-remove-ignored-trusted-paths" &&
+      editConfigFile(migration.file, ({ write }) => {
+        const value = object(migration.file);
+        if (!value) return false;
+        delete value.trustedPaths;
+        write(JSON.stringify(value, null, 2) + "\n");
+        return true;
+      });
+    if (!migrated)
       return {
         ok: false,
         backup,
         error: "Unknown configuration migration; upgrade the CLI before applying",
         hosts,
       };
-    delete value.trustedPaths;
-    writeFileAtomic(migration.file, JSON.stringify(value, null, 2) + "\n", 0o600);
   }
   const runAsync = asyncRunner(deps);
   const progress = deps.progress ?? createProgress({ json: true });

@@ -23,7 +23,8 @@
         "scripts/*.ts!",
         "scripts/eval/run.ts!",
         "test/**/*.test.{ts,tsx}",
-        "test/opencode-v2/mock-provider.ts"
+        "test/opencode-v2/mock-provider.ts",
+        "test/models/*.tla.ts"
       ],
       "project": ["scripts/**/*.ts!", "test/**/*.{ts,tsx}"]
     },

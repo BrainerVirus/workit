@@ -5,26 +5,36 @@ import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
+  closeSync,
   existsSync,
   mkdirSync,
-  readdirSync,
+  openSync,
   readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
 import {
+  cleanupAfterMerge,
   managedWorktreeRoot,
   purgeTrash,
   restoreTrash,
   sweepBranches,
   trashEntries,
+  underKeeps,
 } from "@/packages/workit-core/src/core/cleanup";
+import { localLockHost } from "@/packages/workit-core/src/core/store-lock";
 import { spawnHeavyTimeout } from "@/test/shared/timeouts";
 import {
   actor,
+  added,
+  commit,
   git,
   gitDir,
+  land,
   merged,
   put,
   reset,
@@ -39,26 +49,40 @@ setDefaultTimeout(spawnHeavyTimeout());
 afterEach(reset);
 
 const SOURCE = path.resolve(import.meta.dir, "../../packages/workit-core/src/core/cleanup.ts");
+const STACK = path.resolve(import.meta.dir, "../../packages/workit-core/src/stack.ts");
 const trash = (world: World) => path.join(managedWorktreeRoot(world.env), "proj", ".trash", "x");
 
-/** A script that runs `op` in a process of its own; \`prelude\` runs first. */
-const job = (world: World, item: Slice, op: string, prelude = "") => {
-  const file = path.join(world.root, `${op}.ts`);
+/** A stack whose one branch merged, as `stack restack` prunes it. */
+const stackOf = (item: Slice) =>
+  JSON.stringify({
+    name: "s",
+    trunk: "main",
+    branches: [{ branch: "feature/x", parent: "main", pr: null, lastHead: item.head, merged: {} }],
+  });
+
+/** A script that runs `ops` in a process of its own, a line of output each; \`prelude\` runs first. */
+const job = (world: World, item: Slice, ops: string | string[], prelude = "") => {
+  const list = [ops].flat();
+  const file = path.join(world.root, `${list.join("-")}.ts`);
   const main = JSON.stringify(world.main);
-  const run = {
+  const runs: Record<string, string> = {
     sweep: `core.sweepWorktrees(${main}, { apply: true, actor })`,
     merge: `await core.cleanupAfterMerge(${main}, "feature/x", ${JSON.stringify(item.head)}, { actor, trigger: "pr merge" })`,
     restore: `core.restoreTrash(${main}, "x")`,
     purge: `core.purgeTrash(${main}, -1)`,
-  }[op];
+    "sweep-branch": `core.sweepBranches(${main}, { apply: true, actor, forge: null })`,
+    "restore-branch": `core.restoreTrash(${main}, "feature/x")`,
+    stack: `stack.pruneMergedBranches(${main}, null, ${stackOf(item)}, { dryRun: false, actor })`,
+  };
   writeFileSync(
     file,
     `import fs from "node:fs";
 import { spawnSync } from "node:child_process";
 import * as core from ${JSON.stringify(SOURCE)};
+${list.includes("stack") ? `import * as stack from ${JSON.stringify(STACK)};` : ""}
 const actor = ${JSON.stringify(actor)};
 ${prelude}
-console.log(JSON.stringify(${run}));
+${list.map((op) => `console.log(JSON.stringify(${runs[op]}));`).join("\n")}
 `,
   );
   return file;
@@ -109,9 +133,9 @@ const STEPS = [
   { op: "sweep", match: "worktree move" },
   { op: "sweep", match: "update-ref --no-deref HEAD" },
   { op: "sweep", match: "update-ref refs/workit/trash" },
-  { op: "sweep", match: "branch -D" },
+  { op: "sweep", match: "update-ref --no-deref -d refs/heads" },
   { op: "merge", match: "update-ref refs/workit/trash" },
-  { op: "merge", match: "update-ref -d refs/heads" },
+  { op: "merge", match: "update-ref --no-deref -d refs/heads" },
 ] as const;
 
 for (const { op, match } of STEPS)
@@ -275,4 +299,1080 @@ test("Given a claim that a dead process left, and one more that took over and di
   );
   expect(out.filter((one) => one.path)).toHaveLength(1);
   comesBack(world, item);
+});
+
+/** A merged branch that never had a worktree, so there is no trash entry to claim. */
+const branchOnly = () => {
+  const world = setup();
+  const { main } = world;
+  const made = (parent: string, subject: string) =>
+    git(main, "commit-tree", "-p", parent, "-m", subject, tree);
+  put(main, "x.txt", "x.txt\n");
+  git(main, "add", "x.txt");
+  const tree = git(main, "write-tree");
+  git(main, "rm", "-q", "-f", "x.txt");
+  const head = made("main", "change x.txt");
+  git(main, "branch", "feature/x", head);
+  git(main, "push", "-q", "origin", `${made("main", "feat: x")}:refs/heads/main`, "feature/x");
+  return { world, item: { dir: "", head, branch: "feature/x" } satisfies Slice };
+};
+
+const sweepBranch = (world: World) =>
+  sweepBranches(world.main, { apply: true, actor, forge: null });
+
+/** The refs that hold the slice's commit: the branch, a backup, or none. */
+const holders = (world: World, item: Slice) =>
+  git(
+    world.main,
+    "for-each-ref",
+    `--points-at=${item.head}`,
+    "--format=%(refname)",
+    "refs/heads",
+    "refs/workit",
+  )
+    .split("\n")
+    .filter(Boolean);
+
+const claimsLeft = (world: World) =>
+  readdirSync(path.join(world.main, ".git")).filter((name) =>
+    /^workit-(?:branch|draft)-/u.test(name),
+  );
+
+const BRANCH_STEPS = [
+  { op: "sweep-branch", match: "update-ref refs/workit/trash", when: "before" },
+  { op: "sweep-branch", match: "update-ref --no-deref -d refs/heads", when: "before" },
+  { op: "sweep-branch", match: "update-ref --no-deref -d refs/heads", when: "after" },
+  { op: "merge", match: "update-ref refs/workit/trash", when: "before" },
+  { op: "merge", match: "update-ref --no-deref -d refs/heads", when: "before" },
+  { op: "merge", match: "update-ref --no-deref -d refs/heads", when: "after" },
+  { op: "purge", match: "update-ref -d refs/workit/trash", when: "before" },
+  { op: "purge", match: "update-ref -d refs/workit/trash", when: "after" },
+  { op: "restore-branch", match: "update-ref refs/heads", when: "before" },
+  { op: "restore-branch", match: "update-ref refs/heads", when: "after" },
+  { op: "restore-branch", match: "update-ref -d refs/workit/trash", when: "after" },
+] as const;
+
+/** Where a deletion backs feature/x up today. */
+const backupRef = () =>
+  `refs/workit/trash/${new Date().toISOString().slice(0, 10).replaceAll("-", "")}/feature/x`;
+
+/** The branch as if nothing had run; before a purge or a restore, a sweep has deleted it. */
+const readyFor = (world: World, item: Slice, op: string) => {
+  for (const ref of holders(world, item)) git(world.main, "update-ref", "-d", ref);
+  rmSync(path.join(world.root, "shim"), { recursive: true, force: true });
+  const deleted = op === "purge" || op === "restore-branch";
+  git(world.main, "update-ref", deleted ? backupRef() : "refs/heads/feature/x", item.head);
+};
+
+for (const [index, { op, match, when }] of BRANCH_STEPS.entries()) {
+  test.skipIf(process.platform === "win32")(
+    `Given a branch without a worktree and a ${op} held ${when} its \`git ${match}\`, When a sweep, a merge, a purge or a restore runs right then, Then a ref holds its commit and a restored branch stays`,
+    () => {
+      const { world, item } = branchOnly();
+      for (const others of [
+        ["sweep-branch", "restore-branch"],
+        ["merge", "restore-branch"],
+        ["purge"],
+      ]) {
+        readyFor(world, item, op);
+        const log = path.join(world.root, "between.log");
+        const { PATH, hit } = shim(
+          world,
+          match,
+          when,
+          `"${process.execPath}" "${job(world, item, others)}" > "${log}" 2>&1`,
+        );
+        const run = start(world, job(world, item, op), { PATH });
+        expect(run.status, run.stderr).toBe(0);
+        expect(existsSync(hit)).toBe(true);
+        const between = readFileSync(log, "utf8")
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line));
+        const restored = between.at(-1)?.branch === "feature/x" || op === "restore-branch";
+        const order = `${op} held, then ${others.join(" and ")}: ${JSON.stringify(between)}`;
+        const held = holders(world, item);
+        if (restored) expect(held, order).toContain("refs/heads/feature/x");
+        // A purge the user runs on a deleted branch is the one that may let its commit go.
+        else if (op !== "purge") expect(held, order).not.toEqual([]);
+        expect(claimsLeft(world), order).toEqual([]);
+      }
+    },
+  );
+
+  // The next command is a restore after one kill and a merge after the other.
+  const next = index % 2 ? "merge" : "restore";
+  test.skipIf(process.platform === "win32")(
+    `Given a branch without a worktree and a ${op} killed ${when} its \`git ${match}\`, Then the next ${next} goes on, the branch can be had again, and no claim is left`,
+    async () => {
+      const { world, item } = branchOnly();
+      readyFor(world, item, op);
+      const { PATH, hit } = shim(world, match, when, "kill -9 $PPID; exit 1");
+      expect(start(world, job(world, item, op), { PATH }).signal).toBe("SIGKILL");
+      expect(existsSync(hit)).toBe(true);
+      expect(claimsLeft(world)).toHaveLength(1);
+      expect(git(world.main, "for-each-ref")).not.toContain("workit-branch");
+      expect(git(world.main, "worktree", "list").split("\n")).toHaveLength(1);
+      const there = holders(world, item).includes("refs/heads/feature/x");
+      if (next === "merge")
+        expect((await merged(world, item, world.main)).branchDeleted).toBe(
+          // No cleanup undoes a restore.
+          there && op !== "restore-branch",
+        );
+      if (op === "purge" && when === "after") expect(holders(world, item)).toEqual([]);
+      else {
+        if (holders(world, item).some((ref) => ref.startsWith("refs/workit/")))
+          expect(restoreTrash(world.main, "feature/x")).toMatchObject({ branch: "feature/x" });
+        expect(holders(world, item)).toContain("refs/heads/feature/x");
+      }
+      // A restore clears the claim of its own branch; the next cleanup every dead one.
+      if (next === "restore") sweepBranch(world);
+      expect(claimsLeft(world)).toEqual([]);
+    },
+  );
+}
+
+for (const op of ["sweep-branch", "merge", "stack"])
+  test.skipIf(process.platform === "win32")(
+    `Given a commit made on the branch after a ${op} backed it up and before it deletes it, Then the branch stays at that commit`,
+    () => {
+      const { world, item } = branchOnly();
+      const late = git(
+        world.main,
+        "commit-tree",
+        "-p",
+        item.head,
+        "-m",
+        "late",
+        `${item.head}^{tree}`,
+      );
+      const { PATH, hit } = shim(
+        world,
+        "update-ref refs/workit/trash",
+        "after",
+        `git -C "${world.main}" update-ref refs/heads/feature/x ${late}`,
+      );
+      const run = start(world, job(world, item, op), { PATH });
+      expect(run.status, run.stderr).toBe(0);
+      expect(existsSync(hit)).toBe(true);
+      expect(git(world.main, "rev-parse", "feature/x")).toBe(late);
+    },
+  );
+
+test("Given a stack's merged branch, When it is pruned, Then a restore brings it back", () => {
+  const { world, item } = branchOnly();
+  const run = start(world, job(world, item, "stack"));
+  expect(JSON.parse(run.stdout), run.stderr).toEqual({
+    deleted: [{ branch: "feature/x", sha: item.head }],
+    kept: [],
+  });
+  expect(restoreTrash(world.main, "feature/x")).toMatchObject({ branch: "feature/x" });
+  expect(holders(world, item)).toEqual(["refs/heads/feature/x"]);
+});
+
+const DAY = 24 * 60 * 60 * 1000;
+const marks = (world: World) =>
+  readdirSync(path.join(world.main, ".git")).filter((name) => name.startsWith("workit-restored-"));
+
+/** What a user does while a cleanup that already judged the branch still runs. */
+const meanwhile = {
+  "another sweep deletes it and a restore brings it back": (world: World) => {
+    for (const name of marks(world)) rmSync(path.join(world.main, ".git", name));
+    expect(sweepBranch(world).deleted).toEqual(["feature/x"]);
+    expect(restoreTrash(world.main, "feature/x")).toMatchObject({ branch: "feature/x" });
+  },
+  "a restore finds it still there": (world: World) => {
+    git(world.main, "update-ref", backupRef(), "feature/x");
+    expect(restoreTrash(world.main, "feature/x")).toMatchObject({ branch: "feature/x" });
+  },
+};
+
+for (const [what, act] of Object.entries(meanwhile))
+  for (const reflogs of ["true", "false"])
+    test(`Given a sweep and a merge that judged a branch, When ${what} (reflogs: ${reflogs}), Then both keep it`, async () => {
+      const { world, item } = branchOnly();
+      git(world.main, "config", "core.logAllRefUpdates", reflogs);
+      const kept = "restored ";
+      const out = sweepBranches(world.main, {
+        apply: true,
+        actor,
+        forge: {
+          listPrs: () => {
+            act(world);
+            return { ok: true, data: new Map([["feature/x", []]]) };
+          },
+        },
+      });
+      expect(out).toMatchObject({
+        deleted: [],
+        notes: [
+          expect.stringMatching(
+            /^could not delete local feature\/x: restored \d{4}-\d\d-\d\d, kept until \d{4}-\d\d-\d\d$/u,
+          ),
+        ],
+      });
+      const merge = await cleanupAfterMerge(world.main, "feature/x", item.head, {
+        actor,
+        trigger: "pr merge",
+        env: world.env,
+        openPr: () => {
+          act(world);
+          return null;
+        },
+      });
+      expect(merge.branchDeleted).toBe(false);
+      expect(merge.notes.join("\n")).toContain(kept);
+      expect(git(world.main, "rev-parse", "feature/x")).toBe(item.head);
+    });
+
+/** feature/x swept and restored `days` ago. */
+const restoredBranch = (days: number) => {
+  const { world, item } = branchOnly();
+  expect(sweepBranch(world).deleted).toEqual(["feature/x"]);
+  expect(restoreTrash(world.main, "feature/x")).toMatchObject({ branch: "feature/x" });
+  const [name] = marks(world);
+  const file = path.join(world.main, ".git", name);
+  const since = Date.now() - days * DAY;
+  const text = readFileSync(file, "utf8");
+  writeFileSync(file, text.replace(/\d{13}/u, String(since)));
+  utimesSync(file, new Date(since), new Date(since));
+  return { world, item, since };
+};
+
+// Windows does not replace a file that somebody holds open.
+test.skipIf(process.platform === "win32")(
+  "Given somebody who reads a restore's mark, When a later restore writes it again, Then the reader never sees half of one",
+  () => {
+    const { world } = restoredBranch(1);
+    const file = path.join(world.main, ".git", marks(world)[0]);
+    const before = readFileSync(file, "utf8");
+    const reader = openSync(file, "r");
+    try {
+      expect(sweepBranch(world).deleted).toEqual([]);
+      git(world.main, "update-ref", backupRef(), "feature/x");
+      expect(restoreTrash(world.main, "feature/x")).toMatchObject({ branch: "feature/x" });
+      // The old file is whole behind the new one: nothing was cut and written in place.
+      expect(readFileSync(reader, "utf8")).toBe(before);
+      expect(readFileSync(file, "utf8")).not.toBe(before);
+    } finally {
+      closeSync(reader);
+    }
+  },
+);
+
+test("Given a restore's mark that nobody can read, When a purge runs, Then it leaves the file: a restore may be writing it", () => {
+  const { world } = restoredBranch(1);
+  const file = path.join(world.main, ".git", marks(world)[0]);
+  writeFileSync(file, "");
+  purgeTrash(world.main, 14, world.env);
+  expect(existsSync(file)).toBe(true);
+});
+
+test("Given a merged branch restored six days ago, Then a branch sweep, a worktree sweep, a stack and a merge all keep it and say until when", async () => {
+  const { world, item, since } = restoredBranch(6);
+  const day = (at: number) => new Date(at).toISOString().slice(0, 10);
+  const reason = `restored ${day(since)}, kept until ${day(since + 7 * DAY)}`;
+  for (const apply of [false, true])
+    expect(sweepBranches(world.main, { apply, actor, forge: null })).toMatchObject({
+      deletable: [],
+      kept: [{ name: "feature/x", reason }],
+    });
+  const stack = start(world, job(world, item, "stack"));
+  expect(JSON.parse(stack.stdout).kept[0].reason).toContain(reason);
+  expect((await merged(world, item, world.main)).notes.join("\n")).toContain(reason);
+  git(world.main, "push", "-q", "origin", "feature/x");
+  git(world.main, "branch", "-q", "--set-upstream-to=origin/feature/x", "feature/x");
+  git(world.main, "push", "-q", "origin", ":feature/x");
+  expect(sweep(world).kept).toContainEqual({ path: "", branch: "feature/x", reason });
+  expect(git(world.main, "rev-parse", "feature/x")).toBe(item.head);
+});
+
+test("Given a branch restored eight days ago, or one with a new commit since, Then a sweep takes it once merged, and its mark goes with it", () => {
+  const old = restoredBranch(8);
+  expect(sweepBranch(old.world).deleted).toEqual(["feature/x"]);
+  expect(marks(old.world)).toEqual([]);
+
+  const { world } = restoredBranch(1);
+  const dir = path.join(world.root, "again");
+  git(world.main, "worktree", "add", "-q", dir, "feature/x");
+  commit(dir, "more.txt");
+  land(world, dir, "x");
+  git(world.main, "worktree", "remove", dir);
+  git(world.main, "fetch", "-q", "origin");
+  git(world.main, "reset", "-q", "--hard", "origin/main");
+  expect(sweepBranch(world).deleted).toEqual(["feature/x"]);
+  expect(marks(world)).toEqual([]);
+});
+
+test("Given a restored branch that the user deleted, Then the next cleanup drops its mark", () => {
+  const { world } = restoredBranch(1);
+  sweepBranch(world);
+  expect(marks(world)).toHaveLength(1);
+  git(world.main, "branch", "-q", "-D", "feature/x");
+  sweepBranch(world);
+  expect(marks(world)).toEqual([]);
+});
+
+for (const what of ["rebase", "bisect"])
+  test(`Given a merged branch in the middle of a ${what}, and one with an upstream, When a sweep runs, Then the first stays and the other goes with its config`, () => {
+    const world = setup();
+    const item = slice(world, "x");
+    git(world.main, "fetch", "-q", "origin");
+    git(world.main, "branch", "feature/y", item.head);
+    git(world.main, "config", "branch.feature/x.remote", "origin");
+    git(world.main, "config", "branch.feature/y.remote", "origin");
+    if (what === "rebase")
+      spawnSync("git", ["rebase", "--exec", "false", "HEAD~1"], {
+        cwd: item.dir,
+        stdio: ["ignore", "pipe", "pipe"],
+        timeout: 30_000,
+      });
+    else {
+      git(item.dir, "bisect", "start");
+      git(item.dir, "switch", "-q", "--detach");
+    }
+    const out = sweepBranch(world);
+    expect(out.deleted).toEqual(["feature/y"]);
+    expect(out.notes.join("\n")).toContain(`a ${what} is in progress`);
+    expect(git(world.main, "rev-parse", "feature/x")).toBe(item.head);
+    expect(git(world.main, "config", "--get-regexp", "^branch\\.")).toBe(
+      "branch.feature/x.remote origin",
+    );
+  });
+
+test("Given a branch name that points at another one, When a sweep deletes it, Then the other one stays", () => {
+  const { world, item } = branchOnly();
+  git(world.main, "symbolic-ref", "refs/heads/feature/y", "refs/heads/feature/x");
+  git(world.main, "worktree", "add", "-q", path.join(world.root, "wt"), "feature/x");
+  sweepBranch(world);
+  expect(git(world.main, "rev-parse", "feature/x")).toBe(item.head);
+});
+
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "Given a git dir that cannot be written and the draft of a dead claim, When a sweep, a purge or a merge runs, Then none of them throws and the branch stays",
+  async () => {
+    const { world, item } = branchOnly();
+    const dir = path.join(world.main, ".git");
+    writeFileSync(path.join(dir, "workit-draft-1"), "{");
+    const then = new Date(Date.now() - 120_000);
+    utimesSync(path.join(dir, "workit-draft-1"), then, then);
+    chmodSync(dir, 0o555);
+    try {
+      expect(sweepBranch(world).deleted).toEqual([]);
+      expect(purgeTrash(world.main, 14, world.env)).toMatchObject({ purged: [] });
+      expect((await merged(world, item, world.main)).branchDeleted).toBe(false);
+    } finally {
+      chmodSync(dir, 0o755);
+    }
+    expect(git(world.main, "rev-parse", "feature/x")).toBe(item.head);
+  },
+);
+
+test("Given claims of branches nobody asks for again, When a cleanup runs, Then the dead ones go with their chain and drafts, and a live one stays", () => {
+  const { world } = branchOnly();
+  const dir = path.join(world.main, ".git");
+  const claim = (pid: number, nonce: string) =>
+    JSON.stringify({ pid, processStart: null, host: localLockHost(), nonce });
+  const [dead, cut, live] = ["a", "b", "c"].map((one) => `workit-branch-${one.repeat(32)}`);
+  writeFileSync(path.join(dir, dead), claim(2 ** 30, "one"));
+  writeFileSync(path.join(dir, `${dead}-one`), claim(2 ** 30, "two"));
+  writeFileSync(path.join(dir, `${cut}-one`), claim(2 ** 30, "two"));
+  writeFileSync(path.join(dir, live), claim(process.pid, "one"));
+  writeFileSync(path.join(dir, "workit-draft-1"), "{");
+  const then = new Date(Date.now() - 120_000);
+  utimesSync(path.join(dir, "workit-draft-1"), then, then);
+  purgeTrash(world.main, 14, world.env);
+  expect(claimsLeft(world)).toEqual([live]);
+});
+
+const LEDGER = path.resolve(import.meta.dir, "../../packages/workit-core/src/ledger.ts");
+
+/** The command that records a keep of `value` in a process of its own, as another session does. */
+const keepNow = (world: World, value: string) => {
+  const file = path.join(world.root, "keep.ts");
+  writeFileSync(
+    file,
+    `import { recordDecision } from ${JSON.stringify(LEDGER)};
+const row = recordDecision(
+  { cwd: ${JSON.stringify(world.main)}, actor: ${JSON.stringify(actor)}, branch: null },
+  { what: "keep it", why: "the user: keep it", keep: [${JSON.stringify(value)}] },
+);
+if (!row.ok) throw new Error(row.error);
+`,
+  );
+  return `"${process.execPath}" "${file}"`;
+};
+
+/** x and y are in the trash, x the older one. */
+const twoSwept = () => {
+  const world = setup();
+  const [x, y] = ["x", "y"].map((name) => {
+    const item = slice(world, name);
+    git(world.main, "fetch", "-q", "origin");
+    expect(sweep(world).removed).toEqual([item.dir]);
+    return item;
+  });
+  return { world, x, y };
+};
+
+for (const kind of ["worktree", "branch"] as const)
+  test.skipIf(process.platform === "win32")(
+    `Given a purge of two entries held in the first one, When a ${kind} keep of the second is recorded meanwhile, Then the second stays, with its backup, and names the decision`,
+    () => {
+      const { world, x, y } = twoSwept();
+      const value = kind === "branch" ? `branch:${y.branch}` : `worktree:${y.dir}`;
+      const { PATH, hit } = shim(world, "worktree remove", "before", keepNow(world, value));
+      const run = start(world, job(world, x, "purge"), { PATH });
+      expect(run.status, run.stderr).toBe(0);
+      expect(existsSync(hit)).toBe(true);
+      expect(JSON.parse(run.stdout)).toMatchObject({
+        purged: [{ name: "x" }],
+        branches: [{ name: "feature/x" }],
+        kept: [
+          { name: "y", reason: expect.stringMatching(/^decision \S+ keeps it$/u) },
+          { name: "feature/y" },
+        ],
+      });
+      expect(restoreTrash(world.main, "y")).toMatchObject({ path: y.dir, branch: y.branch });
+      expect(readFileSync(path.join(y.dir, "y.txt"), "utf8")).toBe("y.txt\n");
+    },
+  );
+
+test.skipIf(process.platform === "win32")(
+  "Given a purge of two branch backups held in the first one, When the second branch is kept meanwhile, Then its backup stays",
+  () => {
+    const { world, x } = twoSwept();
+    // The worktrees go first, so only the backups are left to purge.
+    for (const name of ["x", "y"])
+      git(
+        world.main,
+        "worktree",
+        "remove",
+        "--force",
+        "--force",
+        trash(world).replace(/x$/u, name),
+      );
+    const { PATH, hit } = shim(
+      world,
+      "update-ref -d refs/workit/trash",
+      "before",
+      keepNow(world, "branch:feature/y"),
+    );
+    const run = start(world, job(world, x, "purge"), { PATH });
+    expect(existsSync(hit)).toBe(true);
+    expect(JSON.parse(run.stdout)).toMatchObject({
+      branches: [{ name: "feature/x" }],
+      kept: [{ name: "feature/y", reason: expect.stringMatching(/^decision \S+ keeps it$/u) }],
+    });
+    expect(restoreTrash(world.main, "feature/y")).toMatchObject({ branch: "feature/y" });
+  },
+);
+
+for (const value of ["worktree", "branch"] as const)
+  test.skipIf(process.platform === "win32")(
+    `Given a sweep of two worktrees held in the first one, When a ${value} keep of the second is recorded meanwhile, Then it stays in its place on its branch`,
+    () => {
+      const world = setup();
+      const [x, y] = ["x", "y"].map((name) => slice(world, name));
+      git(world.main, "fetch", "-q", "origin");
+      const { PATH, hit } = shim(
+        world,
+        "worktree move",
+        "before",
+        keepNow(world, value === "branch" ? `branch:${y.branch}` : `worktree:${y.dir}`),
+      );
+      const run = start(world, job(world, x, "sweep"), { PATH });
+      expect(run.status, run.stderr).toBe(0);
+      expect(existsSync(hit)).toBe(true);
+      const out = JSON.parse(run.stdout);
+      expect(out.removed).toEqual([x.dir]);
+      expect(out.notes).toEqual([expect.stringMatching(/^kept y: decision \S+ keeps it$/u)]);
+      expect(git(y.dir, "status", "--porcelain", "--branch")).toBe("## feature/y");
+    },
+  );
+
+test.skipIf(process.platform === "win32")(
+  "Given a branch sweep held in its first branch, When the second is kept meanwhile, Then the second stays",
+  () => {
+    const world = setup();
+    const [x, y] = ["x", "y"].map((name) => slice(world, name));
+    git(world.main, "fetch", "-q", "origin");
+    for (const { dir } of [x, y]) git(world.main, "worktree", "remove", dir);
+    const { PATH, hit } = shim(
+      world,
+      "-d refs/heads/",
+      "before",
+      keepNow(world, "branch:feature/y"),
+    );
+    const run = start(world, job(world, x, "sweep-branch"), { PATH });
+    expect(run.status, run.stderr).toBe(0);
+    expect(existsSync(hit)).toBe(true);
+    const out = JSON.parse(run.stdout);
+    expect(out.deleted).toEqual(["feature/x"]);
+    expect(out.notes).toEqual([
+      expect.stringMatching(/^could not delete local feature\/y: decision \S+ keeps it$/u),
+    ]);
+    expect(git(world.main, "rev-parse", "feature/y")).toBe(y.head);
+  },
+);
+
+for (const when of ["before the sweep", "while it moves another"] as const)
+  test.skipIf(process.platform === "win32")(
+    `Given a worktree whose directory is away and that is kept ${when}, Then the sweep does not prune its registration`,
+    () => {
+      const world = setup();
+      const [x, y] = ["x", "y"].map((name) => slice(world, name));
+      git(world.main, "fetch", "-q", "origin");
+      renameSync(y.dir, `${y.dir}.away`);
+      const keep = keepNow(world, `worktree:${y.dir}`);
+      const early = when === "before the sweep";
+      const { PATH } = shim(world, "worktree move", "before", early ? ":" : keep);
+      if (early) expect(spawnSync("sh", ["-c", keep], { timeout: 60_000 }).status).toBe(0);
+      const run = start(world, job(world, x, "sweep"), { PATH });
+      expect(run.status, run.stderr).toBe(0);
+      expect(JSON.parse(run.stdout).removed).toEqual([x.dir]);
+      renameSync(`${y.dir}.away`, y.dir);
+      expect(git(y.dir, "status", "--porcelain", "--branch")).toBe("## feature/y");
+    },
+  );
+
+test.skipIf(process.platform === "win32")(
+  "Given a trash over its limit by one entry and a purge that is deleting that one, When a second purge runs right then, Then it does not take the next one for it",
+  () => {
+    const { world, x } = twoSwept();
+    const old = (name: string, days: number) => {
+      const entry = trashEntries(world.main).find((one) => one.name === name);
+      const at = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+      const file = path.join(gitDir(entry?.path ?? ""), "locked");
+      writeFileSync(file, readFileSync(file, "utf8").replace(entry?.at ?? "", at));
+      return JSON.parse(readFileSync(path.join(path.dirname(file), "workit-trashed.json"), "utf8"))
+        .bytes as number;
+    };
+    old("x", 3);
+    const bytes = old("y", 2);
+    const file = job(world, x, "purge");
+    writeFileSync(
+      file,
+      readFileSync(file, "utf8").replace(", -1)", `, 14, process.env, { bytes: ${bytes} })`),
+    );
+    const log = path.join(world.root, "second.log");
+    const { PATH, hit } = shim(
+      world,
+      "status --porcelain",
+      "before",
+      `"${process.execPath}" "${file}" > "${log}" 2>&1`,
+    );
+    const run = start(world, file, { PATH });
+    expect(run.status, run.stderr).toBe(0);
+    expect(existsSync(hit)).toBe(true);
+    expect(JSON.parse(readFileSync(log, "utf8")).purged).toEqual([]);
+    expect(trashEntries(world.main).map((entry) => entry.name)).toEqual(["y"]);
+  },
+);
+
+for (const kind of ["worktree", "branch"] as const)
+  for (const end of ["runs", "was killed"] as const)
+    test(`Given a purge that has begun to delete an entry and ${end}, When a ${kind} keep of it is recorded, Then it says that it came too late, names the commit and records nothing`, () => {
+      const world = setup();
+      const item = swept(world);
+      const value = kind === "branch" ? `branch:${item.branch}` : `worktree:${item.dir}`;
+      const log = path.join(world.root, "keep.log");
+      const file = path.join(world.root, "late.ts");
+      writeFileSync(
+        file,
+        `import { writeFileSync } from "node:fs";
+import { underKeeps } from ${JSON.stringify(SOURCE)};
+const out = underKeeps(${JSON.stringify(world.main)}, [${JSON.stringify(value)}], () => "recorded", (why) => why);
+writeFileSync(${JSON.stringify(log)}, out);
+`,
+      );
+      const late = `spawnSync(process.execPath, [${JSON.stringify(file)}], { timeout: 60_000 });`;
+      const kill = `process.kill(process.pid, "SIGKILL");`;
+      start(world, job(world, item, "purge", midway(end === "runs" ? late : kill)));
+      if (end === "was killed") spawnSync(process.execPath, [file], { timeout: 60_000 });
+      expect(readFileSync(log, "utf8")).toBe(
+        `${trash(world)}: its deletion has begun; its commit is ${item.head} (git branch <name> ${item.head})`,
+      );
+    });
+
+test("Given a keep that is being recorded, When a purge runs right then, Then it leaves the entry and its backup, and no claim stays", () => {
+  const world = setup();
+  const item = swept(world);
+  const value = [`worktree:${item.dir}`, `branch:${item.branch}`];
+  const during = underKeeps(
+    world.main,
+    value,
+    () => purgeTrash(world.main, -1, world.env),
+    (why) => {
+      throw new Error(why);
+    },
+  );
+  expect(during).toMatchObject({ purged: [], branches: [] });
+  expect(claimsLeft(world)).toEqual([]);
+  expect(restoreTrash(world.main, "x")).toMatchObject({ path: item.dir, branch: item.branch });
+  comesBack(world, item);
+});
+
+test("Given a purge killed while it deleted an entry, and its branch and place in use again, Then a keep of those is recorded, one of the old entry is refused, and the next purge ends that", () => {
+  const world = setup();
+  const item = swept(world);
+  start(world, job(world, item, "purge", midway(`process.kill(process.pid, "SIGKILL");`)));
+  const keep = (...values: string[]) =>
+    underKeeps(
+      world.main,
+      values,
+      () => "recorded",
+      (why) => why,
+    );
+  const begun = expect.stringContaining("its deletion has begun");
+  expect(keep(`worktree:${item.dir}`)).toEqual(begun);
+  expect(keep(`branch:${item.branch}`)).toEqual(begun);
+  git(world.main, "worktree", "add", "-q", "-b", item.branch, item.dir, item.head);
+  expect(keep(`worktree:${item.dir}`)).toBe("recorded");
+  expect(keep(`branch:${item.branch}`)).toBe("recorded");
+  expect(keep(`worktree:${trash(world)}`)).toEqual(begun);
+  expect(purgeTrash(world.main, 14, world.env)).toMatchObject({ purged: [{ name: "x" }] });
+  expect(keep(`worktree:${item.dir}`, `branch:${item.branch}`)).toBe("recorded");
+  expect(git(item.dir, "status", "--porcelain", "--branch")).toBe("## feature/x");
+});
+
+test.skipIf(process.platform === "win32")(
+  "Given a stack that prunes its merged branch, When the user keeps the branch while the stack still looks at it, Then it stays, the reason names the decision, and no backup is made",
+  () => {
+    const { world, item } = branchOnly();
+    readyFor(world, item, "stack");
+    const { PATH, hit } = shim(
+      world,
+      "worktree list",
+      "before",
+      keepNow(world, "branch:feature/x"),
+    );
+    const run = start(world, job(world, item, "stack"), { PATH });
+    expect(run.status, run.stderr).toBe(0);
+    expect(existsSync(hit)).toBe(true);
+    expect(JSON.parse(run.stdout)).toEqual({
+      deleted: [],
+      kept: [
+        {
+          branch: "feature/x",
+          reason: expect.stringMatching(/^could not delete it: decision \S+ keeps it$/u),
+        },
+      ],
+    });
+    expect(holders(world, item)).toEqual(["refs/heads/feature/x"]);
+  },
+);
+
+/** A process that runs `underKeeps` for `values`, holds it \`hold\` ms, and writes what came out to a log; `<log>.waits` says that it waits. */
+const keeper = (world: World, name: string, values: string[], hold = 0) => {
+  const file = path.join(world.root, `${name}.ts`);
+  const log = path.join(world.root, `${name}.log`);
+  writeFileSync(
+    file,
+    `import { writeFileSync } from "node:fs";
+import { underKeeps } from ${JSON.stringify(SOURCE)};
+const pause = Atomics.wait;
+Atomics.wait = (...args) => {
+  writeFileSync(${JSON.stringify(`${log}.waits`)}, "");
+  return pause(...args);
+};
+const out = underKeeps(
+  ${JSON.stringify(world.main)},
+  ${JSON.stringify(values)},
+  () => {
+    writeFileSync(${JSON.stringify(`${log}.held`)}, "");
+    Bun.sleepSync(${hold});
+    return "recorded";
+  },
+  (why, busy) => (busy ? "busy: " : "late: ") + why,
+);
+writeFileSync(${JSON.stringify(log)}, out);
+`,
+  );
+  return { file, log };
+};
+
+for (const [hold, outcome] of [
+  [700, /^recorded$/u],
+  [30_000, /^busy: .*is working on it \(pid \d+\); try again$/u],
+] as const)
+  for (const kind of ["worktree", "branch"] as const)
+    test(`Given another process that holds the same ${kind} for ${hold} ms and deletes nothing, When a keep comes, Then it is ${hold < 1000 ? "recorded after a short wait" : "refused as busy, not as too late"}`, async () => {
+      const world = setup();
+      const item = swept(world);
+      const value = kind === "branch" ? `branch:${item.branch}` : `worktree:${item.dir}`;
+      const first = keeper(world, "first", [value], hold);
+      const child = Bun.spawn([process.execPath, first.file], { cwd: world.root, env: world.env });
+      try {
+        while (!existsSync(`${first.log}.held`)) await Bun.sleep(10);
+        const second = keeper(world, "second", [value]);
+        spawnSync(process.execPath, [second.file], { env: world.env, timeout: 60_000 });
+        expect(readFileSync(second.log, "utf8")).toMatch(outcome);
+      } finally {
+        child.kill();
+        await child.exited;
+      }
+    });
+
+test("Given two names of one keep that share a claim, Then it is recorded", () => {
+  const world = setup();
+  const late = (why: string) => why;
+  const keep = (...values: string[]) => underKeeps(world.main, values, () => "recorded", late);
+  expect(keep("branch:Foo", "branch:foo", "branch:foo")).toBe("recorded");
+  expect(claimsLeft(world)).toEqual([]);
+});
+
+test.skipIf(process.platform === "win32")(
+  "Given a purge that still checks an entry, When a keep waits for it and the purge deletes the entry meanwhile, Then the keep came too late",
+  async () => {
+    const world = setup();
+    const item = swept(world);
+    const { file, log } = keeper(world, "waits", [`worktree:${item.dir}`]);
+    const { PATH, hit } = shim(
+      world,
+      "status --porcelain",
+      "before",
+      `(cd / && exec "${process.execPath}" "${file}" > /dev/null 2>&1) & for n in $(seq 1500); do [ -e "${log}.waits" ] && break; sleep 0.02; done`,
+    );
+    const run = start(world, job(world, item, "purge"), { PATH });
+    expect(existsSync(hit)).toBe(true);
+    expect(JSON.parse(run.stdout)).toMatchObject({ purged: [{ name: "x" }] });
+    for (let nth = 0; nth < 500 && !existsSync(log); nth++) await Bun.sleep(20);
+    expect(readFileSync(log, "utf8")).toBe(
+      `late: ${trash(world)}: its deletion has begun; its commit is ${item.head} (git branch <name> ${item.head})`,
+    );
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "Given a sweep that moves a worktree to the trash while a keep looks it up, Then the keep is recorded and the worktree restores",
+  () => {
+    const world = setup();
+    const item = slice(world, "x");
+    git(world.main, "fetch", "-q", "origin");
+    const { file, log } = keeper(world, "keep", [`worktree:${item.dir}`]);
+    // The keep has listed the worktrees and not read their git dirs yet.
+    const { PATH, hit } = shim(
+      world,
+      "rev-parse --git-common-dir",
+      "before",
+      `"${process.execPath}" "${job(world, item, "sweep")}" > /dev/null 2>&1`,
+    );
+    start(world, file, { PATH });
+    expect(existsSync(hit)).toBe(true);
+    expect(existsSync(trash(world))).toBe(true);
+    expect(readFileSync(log, "utf8")).toBe("recorded");
+    comesBack(world, item);
+  },
+);
+
+test.skipIf(process.platform !== "linux")(
+  "Given two restored branches whose names differ only in case, Then the next cleanup keeps both, and one that goes leaves the hold of the other",
+  () => {
+    const { world, item } = branchOnly();
+    git(world.main, "branch", "feature/X", item.head);
+    expect(sweepBranch(world).deleted.toSorted()).toEqual(["feature/X", "feature/x"]);
+    for (const name of ["feature/x", "feature/X"])
+      expect(restoreTrash(world.main, name)).toMatchObject({ branch: name });
+    expect(sweepBranch(world)).toMatchObject({ deleted: [], notes: [] });
+    git(world.main, "branch", "-q", "-D", "feature/X");
+    expect(sweepBranch(world).deleted).toEqual([]);
+    expect(marks(world)).toHaveLength(1);
+    expect(git(world.main, "rev-parse", "feature/x")).toBe(item.head);
+  },
+);
+
+test("Given a restore mark with a date years ahead, Then a cleanup counts its 7 days from now and writes that down", () => {
+  const { world, item } = restoredBranch(-3000);
+  const day = (at: number) => new Date(at).toISOString().slice(0, 10);
+  const before = Date.now();
+  const [kept] = sweepBranch(world).kept;
+  const now = Date.now();
+  expect(
+    [before, now].map((at) => `restored ${day(at)}, kept until ${day(at + 7 * DAY)}`),
+  ).toContain(kept.reason);
+  const text = readFileSync(path.join(world.main, ".git", marks(world)[0]), "utf8");
+  const { at } = JSON.parse(text) as { at: number };
+  expect(at).toBeGreaterThanOrEqual(before);
+  expect(at).toBeLessThanOrEqual(now);
+  expect(git(world.main, "rev-parse", "feature/x")).toBe(item.head);
+});
+
+for (const at of ["1e300", "1e999", "9000000000000000"])
+  test(`Given a restore mark dated ${at}, Then neither a dry run nor a sweep throws, and the mark holds nothing and goes`, () => {
+    const { world } = restoredBranch(0);
+    const file = path.join(world.main, ".git", marks(world)[0]);
+    writeFileSync(file, readFileSync(file, "utf8").replace(/\d{13}/u, at));
+    const dry = sweepBranches(world.main, { apply: false, actor, forge: null });
+    expect(dry.deletable).toMatchObject([{ name: "feature/x" }]);
+    expect(sweepBranch(world).deleted).toEqual(["feature/x"]);
+    expect(marks(world)).toEqual([]);
+  });
+
+/** Merges and trashes a second worktree at the place of `x`, after the first one is in the trash. */
+const twice = (world: World) => {
+  const { dir } = swept(world);
+  git(world.main, "worktree", "add", "-q", "-b", "feature/again", dir, "main");
+  const head = commit(dir, "again.txt");
+  return { dir, head, branch: "feature/again" } satisfies Slice;
+};
+
+/** The command that trashes one worktree in a process of its own; what came out is in `log`. */
+const taker = (world: World, item: Slice) => {
+  const file = path.join(world.root, `take-${path.basename(item.dir)}.ts`);
+  const log = `${file}.log`;
+  const args = [world.main, item.dir, item.branch, item.head].map((arg) => JSON.stringify(arg));
+  writeFileSync(
+    file,
+    `import { writeFileSync } from "node:fs";
+import { trashWorktree } from ${JSON.stringify(SOURCE)};
+writeFileSync(${JSON.stringify(log)}, JSON.stringify(trashWorktree(${args.join(", ")})));
+`,
+  );
+  return { file, log, out: () => JSON.parse(readFileSync(log, "utf8")) };
+};
+
+for (const match of ["worktree move", "update-ref --no-deref HEAD"])
+  for (const when of ["before", "after"] as const)
+    for (const held of ["x", "x-2"])
+      test.skipIf(process.platform === "win32")(
+        `Given an x in the trash, and a cleanup of ${held} held ${when} its \`git ${match}\`, When another x and a worktree called x-2 are trashed at once, Then both are whole in the trash and both restore`,
+        () => {
+          const world = setup();
+          const again = twice(world);
+          const real = slice(world, "x-2");
+          const [first, second] = held === "x" ? [again, real] : [real, again];
+          const [one, two] = [taker(world, first), taker(world, second)];
+          const { PATH, hit } = shim(world, match, when, `"${process.execPath}" "${two.file}"`);
+          expect(start(world, one.file, { PATH }).status).toBe(0);
+          expect(existsSync(hit)).toBe(true);
+          for (const [item, taken] of [
+            [first, one.out()],
+            [second, two.out()],
+          ]) {
+            expect(taken).toMatchObject({ trashed: { from: item.dir } });
+            const { name, path: at } = taken.trashed;
+            expect(path.dirname(at)).toBe(path.dirname(trash(world)));
+            if (item === real) expect(name).toBe("x-2");
+            expect(git(at, "status", "--porcelain")).toBe("");
+            expect(restoreTrash(world.main, name)).toMatchObject({
+              path: item.dir,
+              branch: item.branch,
+            });
+            expect(git(item.dir, "rev-parse", "HEAD")).toBe(item.head);
+            expect(git(item.dir, "status", "--porcelain")).toBe("");
+          }
+        },
+      );
+
+test.skipIf(process.platform === "win32")(
+  "Given a directory that comes to be at the name a cleanup chose, right before its move, Then the worktree is back in its place, unlocked, and the directory is untouched",
+  () => {
+    const world = setup();
+    const item = slice(world, "x");
+    const { file, out } = taker(world, item);
+    const { PATH, hit } = shim(
+      world,
+      "worktree move",
+      "before",
+      `mkdir "${trash(world)}"; : > "${trash(world)}/theirs"`,
+    );
+    start(world, file, { PATH });
+    expect(existsSync(hit)).toBe(true);
+    expect(out()).toEqual({ kept: `${trash(world)} was taken meanwhile` });
+    expect(readdirSync(trash(world))).toEqual(["theirs"]);
+    expect(trashEntries(world.main)).toEqual([]);
+    comesBack(world, item);
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "Given two trash entries of one place, When the second is restored while the restore of the first is about to move it, Then the first stays whole in the trash and the second is untouched",
+  () => {
+    const world = setup();
+    const again = twice(world);
+    const { file, out } = taker(world, again);
+    start(world, file);
+    const held = job(world, again, "restore");
+    const other = path.join(world.root, "other.ts");
+    writeFileSync(
+      other,
+      readFileSync(held, "utf8").replace('"x")', `${JSON.stringify(out().trashed.name)})`),
+    );
+    const { PATH, hit } = shim(
+      world,
+      "worktree move",
+      "before",
+      `"${process.execPath}" "${other}" > /dev/null 2>&1`,
+    );
+    const run = start(world, held, { PATH });
+    expect(existsSync(hit)).toBe(true);
+    expect(JSON.parse(run.stdout)).toEqual({
+      error: `cannot restore x: ${again.dir} was taken meanwhile`,
+    });
+    expect(git(again.dir, "status", "--porcelain", "--branch")).toBe("## feature/again");
+    expect(git(again.dir, "rev-parse", "HEAD")).toBe(again.head);
+    expect(trashEntries(world.main)).toMatchObject([{ name: "x", path: trash(world) }]);
+    expect(git(trash(world), "status", "--porcelain")).toBe("");
+  },
+);
+
+test("Given a purge killed while it deleted, and a second one killed while it writes its record, Then a restore says that the tree is not whole and names the commit, and the next purge finishes it", () => {
+  const world = setup();
+  const item = swept(world);
+  const kill = `process.kill(process.pid, "SIGKILL");`;
+  start(world, job(world, item, "purge", midway(kill)));
+  const cut = `
+const write = fs.writeFileSync;
+fs.writeFileSync = (file, text, options) => {
+  if (!String(text).includes('"purging"')) return write(file, text, options);
+  write(file, String(text).slice(0, 9), options);
+  ${kill}
+};`;
+  expect(start(world, job(world, item, "purge", cut)).status).not.toBe(0);
+  expect(restoreTrash(world.main, "x")).toEqual({
+    error: `the purge of x was cut short, so its files are not whole; its commit is ${item.head} (git branch <name> ${item.head})`,
+  });
+  expect(purgeTrash(world.main, 14, world.env)).toMatchObject({ purged: [{ name: "x" }] });
+});
+
+/** The note of a restore that finds `names` missing, `total` in all. */
+const missingNote = (item: Slice, total: string, names: string) =>
+  `${total} missing (${names}); git -C ${process.platform === "win32" ? `'${item.dir}'` : item.dir} checkout-index --all --index --quiet brings back what is missing and changes no other file (it exits 1 when it left an edited file alone). Files that git does not track may be gone too.`;
+
+const RECORD = "workit-trashed.json";
+const RECORDS: Record<string, (file: string) => void> = {
+  "no record, as 3.2.1 leaves it": (file) => rmSync(file),
+  "a record that names no purge": (file) =>
+    expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ purging: false }),
+  "a cut record": (file) => writeFileSync(file, '{"dir":12'),
+};
+
+for (const [what, record] of Object.entries(RECORDS))
+  test(`Given a half-deleted trash entry with ${what}, Then a restore gives it back, first names what is missing, and its command brings back only that`, () => {
+    const world = setup();
+    const dir = added(world, "x");
+    for (const name of ["a", "b", "c", "d", "edited", "hidden"]) put(dir, `${name}.txt`);
+    commit(dir, "x.txt");
+    const item = land(world, dir, "x");
+    git(world.main, "fetch", "-q", "origin");
+    expect(sweep(world).removed).toEqual([dir]);
+    record(path.join(gitDir(trash(world)), RECORD));
+    for (const name of ["a", "b", "c", "d"]) rmSync(path.join(trash(world), `${name}.txt`));
+    expect(restoreTrash(world.main, "x")).toEqual({
+      path: dir,
+      branch: "feature/x",
+      missing: 4,
+      notes: [missingNote(item, "4 tracked files", "a.txt, b.txt, c.txt, ...")],
+    });
+    expect(existsSync(path.join(dir, "a.txt"))).toBe(false);
+    put(dir, "edited.txt", "mine\n");
+    git(dir, "update-index", "--assume-unchanged", "hidden.txt");
+    put(dir, "hidden.txt", "mine too\n");
+    const back = spawnSync("git", ["-C", dir, "checkout-index", "--all", "--index", "--quiet"], {
+      timeout: 30_000,
+    });
+    expect(back.status).toBe(1);
+    expect(readFileSync(path.join(dir, "a.txt"), "utf8")).toBe("x\n");
+    expect(git(dir, "status", "--porcelain")).toBe("M edited.txt");
+    for (const [name, text] of [
+      ["edited", "mine\n"],
+      ["hidden", "mine too\n"],
+    ])
+      expect(readFileSync(path.join(dir, `${name}.txt`), "utf8")).toBe(text);
+  });
+
+test.skipIf(process.platform === "win32")(
+  "Given a half-deleted trash entry whose directory name has a space, an apostrophe and a command, When the printed command runs in a shell, Then the files are back and nothing else ran",
+  () => {
+    const world = setup();
+    const name = "a b'c $(touch PWNED)";
+    const dir = path.join(managedWorktreeRoot(world.env), "proj", name);
+    mkdirSync(path.dirname(dir), { recursive: true });
+    git(world.main, "worktree", "add", "-q", "-b", "feature/x", dir, "main");
+    commit(dir, "x.txt");
+    land(world, dir, "x");
+    git(world.main, "fetch", "-q", "origin");
+    expect(sweep(world).removed).toEqual([dir]);
+    rmSync(path.join(path.dirname(trash(world)), name, "x.txt"));
+    const back = restoreTrash(world.main, name);
+    if ("error" in back) throw new Error(back.error);
+    const command = /; (git -C .+ --quiet) brings back/u.exec(back.notes[0])?.[1] ?? "";
+    const cwd = path.join(world.root, "empty");
+    mkdirSync(cwd);
+    const run = spawnSync("sh", ["-c", command], { cwd, encoding: "utf8", timeout: 30_000 });
+    expect(run.status, `${command}: ${run.stderr}`).toBe(0);
+    expect(readFileSync(path.join(dir, "x.txt"), "utf8")).toBe("x.txt\n");
+    expect(readdirSync(cwd)).toEqual([]);
+    expect(git(dir, "status", "--porcelain")).toBe("");
+    const all = readdirSync(world.root, { recursive: true, encoding: "utf8" });
+    expect(all.filter((file) => path.basename(file) === "PWNED")).toEqual([]);
+  },
+);
+
+test("Given a cut record and a sparse checkout with a skip-worktree file that the user deleted, Then a restore brings it back without a word", () => {
+  const world = setup();
+  const dir = added(world, "x");
+  for (const file of ["in/a.txt", "out/b.txt", "in/flagged.txt"]) put(dir, file);
+  commit(dir, "x.txt");
+  land(world, dir, "x");
+  git(dir, "sparse-checkout", "set", "in");
+  git(dir, "update-index", "--skip-worktree", "in/flagged.txt");
+  rmSync(path.join(dir, "in/flagged.txt"));
+  expect(existsSync(path.join(dir, "out/b.txt"))).toBe(false);
+  git(world.main, "fetch", "-q", "origin");
+  expect(sweep(world).removed).toEqual([dir]);
+  writeFileSync(path.join(gitDir(trash(world)), RECORD), '{"dir":12');
+  expect(restoreTrash(world.main, "x")).toEqual({ path: dir, branch: "feature/x", notes: [] });
+});
+
+test.skipIf(process.platform !== "linux")(
+  "Given a cut record and a file name that is not UTF-8, Then a restore is silent while the file is there and counts it when it is not",
+  () => {
+    for (const gone of [false, true]) {
+      const world = setup();
+      const dir = added(world, "x");
+      const name = (at: string) =>
+        Buffer.concat([Buffer.from(`${at}/caf`), Buffer.from([0xe9]), Buffer.from(".txt")]);
+      writeFileSync(name(dir), "x\n");
+      commit(dir, "x.txt");
+      const item = land(world, dir, "x");
+      git(world.main, "fetch", "-q", "origin");
+      expect(sweep(world).removed).toEqual([dir]);
+      writeFileSync(path.join(gitDir(trash(world)), RECORD), '{"dir":12');
+      if (gone) rmSync(name(trash(world)));
+      expect(restoreTrash(world.main, "x")).toEqual({
+        path: dir,
+        branch: "feature/x",
+        ...(gone ? { missing: 1 } : {}),
+        notes: gone ? [missingNote(item, "1 tracked file", "caf\uFFFD.txt")] : [],
+      });
+    }
+  },
+);
+
+test("Given a tracked file that the user deleted, hidden from git, before the cleanup, Then a restore names it and does not bring it back", () => {
+  const world = setup();
+  const item = slice(world, "x");
+  git(item.dir, "update-index", "--assume-unchanged", "x.txt");
+  rmSync(path.join(item.dir, "x.txt"));
+  git(world.main, "fetch", "-q", "origin");
+  expect(sweep(world).removed).toEqual([item.dir]);
+  expect(restoreTrash(world.main, "x")).toMatchObject({
+    path: item.dir,
+    missing: 1,
+    notes: [missingNote(item, "1 tracked file", "x.txt")],
+  });
+  expect(existsSync(path.join(item.dir, "x.txt"))).toBe(false);
+});
+
+test("Given a trash entry whose .git file is gone, Then a restore is refused with its commit and moves nothing", () => {
+  const world = setup();
+  const item = swept(world);
+  rmSync(path.join(trash(world), ".git"));
+  expect(restoreTrash(world.main, "x")).toEqual({
+    error: `${trash(world)} has no .git file, so git cannot restore it; its commit is ${item.head} (git branch <name> ${item.head})`,
+  });
+  expect(existsSync(item.dir)).toBe(false);
+  expect(existsSync(path.join(trash(world), "x.txt"))).toBe(true);
 });

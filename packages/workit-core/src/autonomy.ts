@@ -32,10 +32,15 @@
 // - Protected-branch pushes stay denied by the git verbs (except the git-flow
 //   release push above), and the host
 //   permission prompt applies in addition: a host deny always wins.
-import { closeSync, copyFileSync, existsSync, openSync } from "node:fs";
+import { closeSync, existsSync, openSync } from "node:fs";
 import path from "node:path";
-import { grantsHome, testRunWriteRefusal } from "./core/account-home";
-import { configFilePath, resolveConfigDir } from "./core/config";
+import { grantsHome } from "./core/account-home";
+import {
+  configFilePath,
+  editConfigFile,
+  resolveConfigDir,
+  type OpenConfigFile,
+} from "./core/config";
 import { configDir as workitConfigDir } from "./core/workit-paths.mjs";
 import { evalWorld, evalWorldEntry } from "./core/eval-world";
 import {
@@ -51,7 +56,6 @@ import {
   type SealCheck,
   type SealVersion,
 } from "./core/grant-seal";
-import { writeFileAtomic } from "./core/safe-write";
 import {
   checkoutRemotes,
   pushTarget,
@@ -1313,9 +1317,38 @@ export type GrantWrite =
     })
   | {
       ok: false;
-      code: "not_found" | "invalid_input" | "failed";
+      /** `changed`: `judge` refused the file as it is under the lock; nothing was written. */
+      code: "not_found" | "invalid_input" | "failed" | "changed";
       error: string;
     };
+
+/** One workspace's grants as configured: what a raise is judged against. */
+export type GrantRow = EndpointView & {
+  name: string;
+  glob: string;
+  grants: Grants;
+  configured: GrantKind[];
+  verification: VerificationMode;
+};
+
+const grantRow = (entry: WorkspaceConfig): GrantRow => {
+  const { grants } = configuredGrants(entry);
+  const full = { ...DEFAULT_GRANTS, ...grants };
+  const configured = GRANT_KINDS.filter((kind) => grants[kind] !== undefined);
+  return {
+    name: entry.name,
+    glob: entry.glob,
+    grants: full,
+    configured,
+    ...endpointView(entry, {
+      workspace: entry.name,
+      grants: full,
+      configured,
+      accountConfigured: Boolean(entry.vcs?.account),
+    }),
+    verification: verificationOf(entry),
+  };
+};
 
 /** What a write did to the seal (see sealAfterWrite). */
 export type SealAfter = "unchanged" | "resealed" | "mismatch";
@@ -1323,7 +1356,9 @@ export type SealAfter = "unchanged" | "resealed" | "mismatch";
 /**
  * Set (`value`) or unset (`undefined`) grants of a named workspace in the
  * user's workspaces.json. The caller decides whether raising is allowed (an
- * interactive terminal only); this only writes, atomically, after copying
+ * interactive terminal only) in `judge`, which gets the very row being
+ * replaced, under the lock: a decision on an earlier read could undo what the
+ * user lowered since. Without a `false` from it this writes, atomically, after copying
  * the previous file to `workspaces.json.bak`. A legacy `autoApprove` is
  * folded into `autonomy` on the first write and removed.
  */
@@ -1337,16 +1372,38 @@ export function writeGrants(
   verification?: VerificationMode | null,
   /** The user at an interactive terminal outside an agent (see sealAfterWrite). */
   terminal = false,
+  judge: (row: GrantRow) => boolean = () => true,
 ): GrantWrite {
   if (dir === null) return { ok: false, code: "failed", error: accountUnread() ?? NO_ACCOUNT };
-  const before = sealBefore(dir);
-  const current = readWorkspacesResult(dir);
-  if (current.status === "missing")
+  const file = path.join(dir, "workspaces.json");
+  // Nothing to change: no lock, and no config dir made for one.
+  if (!existsSync(file)) return { ok: false, code: "not_found", error: `${file} does not exist` };
+  try {
+    return editConfigFile(file, (open) =>
+      writeGrantsLocked(workspaceName, changes, dir, endpoint, verification, terminal, judge, open),
+    );
+  } catch (error) {
     return {
       ok: false,
-      code: "not_found",
-      error: `${current.path} does not exist`,
+      code: "failed",
+      error: `failed to write ${file}: ${error instanceof Error ? error.message : String(error)}`,
     };
+  }
+}
+
+/** writeGrants under the file's lock: the file and its seal are read, written and resealed here. */
+function writeGrantsLocked(
+  workspaceName: string,
+  changes: readonly { kind: GrantKind; value: GrantValue | undefined }[],
+  dir: string,
+  endpoint: DefaultEndpoint | null | undefined,
+  verification: VerificationMode | null | undefined,
+  terminal: boolean,
+  judge: (row: GrantRow) => boolean,
+  { write }: OpenConfigFile,
+): GrantWrite {
+  const before = sealBefore(dir);
+  const current = readWorkspacesResult(dir);
   if (current.status !== "valid" || !current.document)
     return {
       ok: false,
@@ -1363,6 +1420,9 @@ export function writeGrants(
       code: "not_found",
       error: `no workspace named "${workspaceName}" in ${current.path}`,
     };
+  const row = current.entries.find((item) => item.name === workspaceName);
+  if (!row || !judge(grantRow(row)))
+    return { ok: false, code: "changed", error: `${current.path} changed` };
   const { grants } = configuredGrants(entry);
   for (const { kind, value } of changes)
     if (value === undefined) delete grants[kind];
@@ -1395,31 +1455,8 @@ export function writeGrants(
       code: "invalid_input",
       error: validated.error ?? "invalid result",
     };
-  // Re-read just before writing: a concurrent edit wins over this one.
-  const latest = readWorkspacesResult(dir);
-  if (latest.revision !== current.revision)
-    return {
-      ok: false,
-      code: "failed",
-      error: `${current.path} changed; retry`,
-    };
-  // A test run never writes the real account's file (#859).
-  const real = testRunWriteRefusal(current.path);
-  if (real) return { ok: false, code: "failed", error: real };
-  let backup: string | null = null;
-  try {
-    if (existsSync(current.path)) {
-      backup = `${current.path}.bak`;
-      copyFileSync(current.path, backup);
-    }
-    writeFileAtomic(current.path, `${JSON.stringify(document, null, 2)}\n`);
-  } catch (error) {
-    return {
-      ok: false,
-      code: "failed",
-      error: `failed to write ${current.path}: ${error instanceof Error ? error.message : String(error)}`,
-    };
-  }
+  const backup = `${current.path}.bak`;
+  write(`${JSON.stringify(document, null, 2)}\n`, backup);
   const full = { ...DEFAULT_GRANTS, ...grants };
   const configured = GRANT_KINDS.filter((kind) => grants[kind] !== undefined);
   return {
@@ -1505,7 +1542,12 @@ export function sealAfterWrite(
     ? before.check.state === "valid"
     : sealed !== null && lowersOnly(sealed, written, version ?? SEAL_VERSION);
   if (!reseal) return "mismatch";
-  writeSeal(before.dir, written, undefined, undefined, terminal ? SEAL_VERSION : version);
+  try {
+    writeSeal(before.dir, written, undefined, undefined, terminal ? SEAL_VERSION : version);
+  } catch {
+    // The entries are written already (a config dir behind a link takes no seal): stricter until sealed.
+    return "mismatch";
+  }
   return "resealed";
 }
 
@@ -1699,38 +1741,12 @@ export function identityDenial(
 /** Every workspace's grants, for `workit grant show --all`. */
 export function listGrants(dir: string | null = shownGrantsDir()): {
   path: string;
-  workspaces: (EndpointView & {
-    name: string;
-    glob: string;
-    grants: Grants;
-    configured: GrantKind[];
-    verification: VerificationMode;
-  })[];
+  workspaces: GrantRow[];
   error?: string;
 } {
   if (dir === null) return { path: "", workspaces: [], error: accountUnread() ?? NO_ACCOUNT };
   const current = readWorkspacesResult(dir);
   if (current.status === "malformed" || current.status === "invalid")
     return { path: current.path, workspaces: [], error: current.error };
-  return {
-    path: current.path,
-    workspaces: current.entries.map((entry) => {
-      const { grants } = configuredGrants(entry);
-      const full = { ...DEFAULT_GRANTS, ...grants };
-      const configured = GRANT_KINDS.filter((kind) => grants[kind] !== undefined);
-      return {
-        name: entry.name,
-        glob: entry.glob,
-        grants: full,
-        configured,
-        ...endpointView(entry, {
-          workspace: entry.name,
-          grants: full,
-          configured,
-          accountConfigured: Boolean(entry.vcs?.account),
-        }),
-        verification: verificationOf(entry),
-      };
-    }),
-  };
+  return { path: current.path, workspaces: current.entries.map(grantRow) };
 }

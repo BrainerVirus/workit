@@ -21,7 +21,7 @@ import {
 import { appendHookObserved, readLedger } from "../ledger";
 import type { HookDecision, HookInput, HostId } from "./protocol";
 import { inWorkitWorkspace, rawDelivery, rawGitPre, workitInvocations } from "./raw-git";
-import { readSessionMarker, sessionMarkerFile, writeSessionMarker } from "./session-marker";
+import { readSessionMarker, sessionMarkerFile, updateSessionMarker } from "./session-marker";
 import { segmentsOf, type ShellDialect } from "./shell-words";
 
 /** Skills the user starts; a nudge says to offer them, never to load them. */
@@ -159,9 +159,10 @@ export function recordSkillLoad(
     if (!inWorkitWorkspace(input.cwd)) return;
     const file = sessionMarkerFile(input, session);
     if (!file) return;
-    const marker = readSessionMarker(file);
-    if (marker.loaded.includes(skill)) return;
-    writeSessionMarker(file, { ...marker, loaded: [...marker.loaded, skill] });
+    if (readSessionMarker(file).loaded.includes(skill)) return;
+    updateSessionMarker(file, (marker) =>
+      marker.loaded.includes(skill) ? marker : { ...marker, loaded: [...marker.loaded, skill] },
+    );
     if (loadedSkills(input.cwd, session).has(skill)) return;
     appendHookObserved(input.cwd, {
       type: "skill.loaded",
@@ -186,8 +187,12 @@ const nudgeOnce = (
   const marker = readSessionMarker(file);
   if (marker.nudged.includes(skill) || marker.loaded.includes(skill)) return null;
   if (loadedSkills(input.cwd, session).has(skill)) return null;
-  writeSessionMarker(file, { ...marker, nudged: [...marker.nudged, skill] });
-  return line;
+  let mine = false;
+  updateSessionMarker(file, (fresh) => {
+    mine = !fresh.nudged.includes(skill) && !fresh.loaded.includes(skill);
+    return mine ? { ...fresh, nudged: [...fresh.nudged, skill] } : fresh;
+  });
+  return mine ? line : null;
 };
 
 const nudgeText = (input: HookInput, skill: WorkitSkill, why: string): string =>

@@ -135,14 +135,28 @@ path deny rule: the row warns when its sandbox is `danger-full-access` or a
 plugin files and registrations, the MCP entry, the permission block above and
 the ytrack skill Workit installed. `--preview` prints each file, config key
 (`- mcpServers.workit`, `- permissions.allow[] "Shell(workit git)"`) and host
-command (`claude plugin uninstall …`) and changes nothing; `--yes` applies it.
+command (`claude plugin uninstall …`, `codex plugin remove …`) and changes
+nothing; `--yes` applies it.
 A JSON file of yours is rewritten with only Workit's keys removed, in its own
 indent and line endings (an object written on one line inside it comes back one
-entry per line). Workit's Codex rules file is kept and named when it differs
-from what this Workit version writes: `workit upgrade` rewrites an older
+entry per line), and its row says `edited`; `removed` means the file, plugin or
+marketplace is gone. Every host's files are then as they were before the
+install, apart from these:
+
+- An `opencode.json` or `settings.json` that Workit's install made stays as
+  `{}`, and an empty `plugins` list you had in `opencode.json` goes.
+- Codex keeps its trust record of the Workit hooks you reviewed
+  (`[hooks.state."workit@workit:…"]` in `config.toml`) and empty folders.
+- Claude Code keeps empty `enabledPlugins` and `extraKnownMarketplaces` objects
+  in its `settings.json` and its own cached copy of the plugin.
+
+Workit's Codex rules file is kept and named when it differs from what this
+Workit version writes: `workit upgrade` rewrites an older
 Workit's file, and rules you added are yours to move out before you delete it.
-A host whose file cannot be read, or Claude Code with `claude` not on PATH, is
-left untouched and the preview lists that row alone, as apply reports it.
+A host whose file cannot be read, or whose `claude` or `codex` command is needed
+and not on PATH, is left untouched and the preview lists that row alone, as apply
+reports it. For Codex the row says what is still there and the commands that
+remove it.
 The CLI refuses `--yes` and the picker in an agent session, with
 `workit uninstall --hosts=<h,…> --yes` to run yourself; the host asks about or
 denies an agent's call. With no flags it opens the interactive picker.
@@ -419,13 +433,23 @@ the agent files (it finds the plugin in any configured marketplace, without
 fetching Codex's remote catalog). The Codex app-server daemon keeps running: Codex checks the
 installed plugin version each time it resolves plugins, so a new thread (desktop,
 IDE or CLI) loads the new version without a restart. Open interactive Codex
-sessions are never killed; that host is skipped with its pid. Uninstall with
-`workit uninstall`.
+sessions are never killed; that host is skipped with its pid.
+
+Uninstall with `workit uninstall`. It runs `codex plugin remove workit@workit`
+and `codex plugin marketplace remove workit` (and the same for an install under
+the earlier marketplace name), then deletes the agent files the plugin copied to
+`~/.codex/agents/`. Your own plugins, marketplaces and agents stay, also
+under the names Workit uses: a plugin goes when its files or its marketplace name
+Workit's repository, and a marketplace when it is Workit's repository and no
+other plugin comes from it. For one that stays, the row says why and which
+command removes it. Claude Code's follow the same rule. `workit upgrade` also
+leaves a marketplace of yours under the earlier name alone.
 
 An install registered under the marketplace's earlier name is moved by
-`workit upgrade` (and `workit setup`): it removes that plugin and marketplace
-with `codex plugin remove` and `codex plugin marketplace remove`, then
-registers `workit@workit` once, so Workit's hooks never run twice. Trust the
+`workit upgrade` (and `workit setup`): it removes that marketplace, registers
+`workit@workit`, and removes the old plugin last, so Codex keeps Workit if the
+move stops half way. `workit doctor` (`plugin_files`) then names the command that
+finishes it, `workit upgrade --hosts=codex`. Trust the
 re-registered plugin's hooks in `/hooks` in the next Codex session.
 
 A thread that was already open keeps the hooks and MCP servers it started with.

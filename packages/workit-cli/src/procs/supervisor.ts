@@ -25,7 +25,9 @@ import {
   type ResourceSource,
 } from "@workit-dev/core/src/core/resources";
 import {
+  claimStart,
   dockerIds,
+  dropStart,
   endProc,
   openProcs,
   procLogFile,
@@ -37,7 +39,7 @@ import {
   type StopRequest,
 } from "@workit-dev/core/src/core/procs";
 import { readProc, upsertProc } from "@workit-dev/core/src/store/threads/procs";
-import { groupRss, procTree, stopGroup } from "@workit-dev/core/src/core/proc-tree";
+import { groupRss, procTree, STOP_GRACE_MS, stopGroup } from "@workit-dev/core/src/core/proc-tree";
 
 /** The env var carrying the spec to a supervisor process. */
 export const SUPERVISE_ENV = "WORKIT_PROC_SPEC";
@@ -73,6 +75,9 @@ export type SupervisorSpec = {
  */
 export const checkoutBudget = (sources: ResourceSource[]): Budget =>
   withGate(resolveResourceSettings(sources, hostShape()).budget);
+
+/** Why a start gave up: its row was ended before its command was registered. */
+const STOPPED_EARLY = "it was stopped before its command was up";
 
 /** How often the supervisor looks for a stop request. */
 const STOP_POLL_MS = 200;
@@ -137,10 +142,10 @@ export async function supervise(spec: SupervisorSpec, env: NodeJS.ProcessEnv): P
   const ceiling = spec.ceilingBytes ?? budget.defaultBytes;
   let admission: Admission | null = null;
   try {
-    updateExtra(env, spec.id, {
-      supervisorPid: process.pid,
-      supervisorStart: procTree.start(process.pid),
-    });
+    if (!claimStart(store, env, spec.id)) {
+      updateExtra(env, spec.id, { state: "failed", message: STOPPED_EARLY });
+      return 1;
+    }
     if (!spec.noLease) {
       const admitted = admit({
         dir: leaseDir(env),
@@ -160,6 +165,7 @@ export async function supervise(spec: SupervisorSpec, env: NodeJS.ProcessEnv): P
           message: admitted.line,
           unblock: admitted.unblock,
         });
+        dropStart(store, spec.id, "refused");
         return 3;
       }
       admission = admitted.admission;
@@ -188,11 +194,12 @@ export async function supervise(spec: SupervisorSpec, env: NodeJS.ProcessEnv): P
         state: "failed",
         message: `could not start ${spec.argv[0]}: ${failed?.message ?? "no pid"}`,
       });
+      dropStart(store, spec.id, "could not start");
       return 1;
     }
     const pid = child.pid;
     const startedAt = new Date().toISOString();
-    upsertProc(store, spec.id, () => ({
+    const registered = upsertProc(store, spec.id, () => ({
       session: spec.session,
       lead: spec.lead,
       host: spec.host,
@@ -208,6 +215,12 @@ export async function supervise(spec: SupervisorSpec, env: NodeJS.ProcessEnv): P
       port: spec.port,
       startedAt,
     }));
+    // Stopped between the claim and here: that stop found no process to signal.
+    if (registered.endedAt !== null) {
+      await endChild(pid, registered.pidStart, STOP_GRACE_MS, exited);
+      updateExtra(env, spec.id, { state: "failed", message: STOPPED_EARLY });
+      return 1;
+    }
     updateExtra(env, spec.id, { state: "running" });
 
     const sampleContainers = () => {
@@ -264,6 +277,7 @@ export async function supervise(spec: SupervisorSpec, env: NodeJS.ProcessEnv): P
     return 0;
   } catch (error) {
     updateExtra(env, spec.id, { state: "failed", message: (error as Error).message });
+    dropStart(store, spec.id, "the start failed");
     return 1;
   } finally {
     admission?.release();

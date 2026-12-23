@@ -12,6 +12,7 @@ import {
   type Reply,
 } from "@/test/shared/helpers/forge-replay";
 import { useConfigHome, type ConfigHome } from "../shared/grant-home";
+import { judgingTip } from "@/test/shared/helpers/judging-tip";
 
 // #384: `workit pr merge` deletes the head branch by default (workspace
 // setting `deleteBranch`, `--keep-branch` opts out) and skips, with a note and
@@ -44,7 +45,7 @@ const run = async (argv: string[], cwd: string, session = "author-1") => {
     stdout: (text) => void (stdout += text),
     stderr: () => {},
   };
-  const code = await main(argv, io);
+  const code = await main(judgingTip(io.cwd, argv), io);
   return { code, stdout, json: () => JSON.parse(stdout) };
 };
 

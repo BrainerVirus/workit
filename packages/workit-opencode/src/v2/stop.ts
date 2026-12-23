@@ -122,6 +122,10 @@ export const createStopControl = (root: string, port: StopPort) => {
         if (session.outcome !== "succeeded" || session.running) return false;
         if (await port.childRuns(sessionID)) return false;
         const lastMessage = lastAssistantText(await port.messages(sessionID));
+        // A message sent meanwhile runs now: that run's own end is judged. Asked
+        // last, since stopDecision counts the obligation as raised.
+        const latest = await port.getSession(sessionID);
+        if (!latest || latest.running) return false;
         const decision = stopDecision(input(lastMessage), OPENCODE_DESCRIPTOR);
         if (decision.kind !== "continue" || !takeRunEnd(marker, order, true)) return false;
         await port.resume(sessionID, decision.reason);

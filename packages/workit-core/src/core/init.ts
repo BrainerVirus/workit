@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { configDir, isConfigObject } from "./config";
+import { configDir, editConfigFile, isConfigObject } from "./config";
 import { applyWorkspaceBranchPolicy } from "./workspace-branch-policy";
 import {
   findYtrack,
@@ -95,6 +95,10 @@ const vcsJsonContent = (): Record<string, any> => {
   };
 };
 
+/** Write one scaffold whole, under the file's lock. */
+const writeScaffold = (file: string, content: Record<string, any>): void =>
+  editConfigFile(file, ({ write }) => write(JSON.stringify(content, null, 2) + "\n"));
+
 /** Port of scripts/init/apply.sh — confirmed scaffold actions. */
 export function initApplyData(
   action: string,
@@ -106,7 +110,7 @@ export function initApplyData(
   switch (action) {
     case "youtrack_json": {
       const out = path.join(dir, "youtrack.json");
-      fs.writeFileSync(out, JSON.stringify(youtrackJsonContent(), null, 2) + "\n", "utf8");
+      writeScaffold(out, youtrackJsonContent());
       return { action, ok: true, path: out };
     }
     case "youtrack_token_placeholder": {
@@ -121,7 +125,7 @@ export function initApplyData(
     }
     case "youtrack_scaffold": {
       const jsonOut = path.join(dir, "youtrack.json");
-      fs.writeFileSync(jsonOut, JSON.stringify(youtrackJsonContent(), null, 2) + "\n", "utf8");
+      writeScaffold(jsonOut, youtrackJsonContent());
       const configPath = path.resolve(jsonOut);
       const cfg = readJson(configPath) ?? {};
       const base = String(cfg.baseUrl ?? "").replace(/\/+$/, "");
@@ -161,7 +165,7 @@ export function initApplyData(
     }
     case "vcs_scaffold": {
       const jsonOut = path.join(dir, "vcs.json");
-      fs.writeFileSync(jsonOut, JSON.stringify(vcsJsonContent(), null, 2) + "\n", "utf8");
+      writeScaffold(jsonOut, vcsJsonContent());
       const configPath = path.resolve(jsonOut);
       const prev = process.env.WORKIT_VCS_CONFIG;
       process.env.WORKIT_VCS_CONFIG = configPath;

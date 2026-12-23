@@ -7,6 +7,9 @@ import { LAUNCHER_MARKER, entryOf } from "./paths";
 
 const FLOOR_MAJOR = 24;
 
+/** Where a Windows swap keeps the old `current` until the new one is in place (owned.ts swapCurrent). */
+export const CURRENT_OLD = ".current-old";
+
 const shSingle = (value: string): string => `'${value.replaceAll("'", `'\\''`)}'`;
 
 /**
@@ -72,6 +75,7 @@ exec "$pick" "$entry" "$@"
 /**
  * The Windows launcher (a .cmd: no version-manager scan in batch). Order:
  * %WORKIT_NODE%, the node that installed this version, then the PATH `node`.
+ * Without `current` (an install killed inside its swap) it runs the old one.
  */
 export const launcherCmd = (options: { root: string; installNode: string }): string =>
   [
@@ -79,6 +83,7 @@ export const launcherCmd = (options: { root: string; installNode: string }): str
     `rem ${LAUNCHER_MARKER} 1: written by workit upgrade; runs the Workit-owned install.`,
     "setlocal",
     `set "WORKIT_ENTRY=${entryOf(`${options.root}\\current`).replaceAll("/", "\\")}"`,
+    `if not exist "%WORKIT_ENTRY%" set "WORKIT_ENTRY=${entryOf(`${options.root}\\${CURRENT_OLD}`).replaceAll("/", "\\")}"`,
     'set "WORKIT_PICK="',
     'if defined WORKIT_NODE if exist "%WORKIT_NODE%" set "WORKIT_PICK=%WORKIT_NODE%"',
     `if not defined WORKIT_PICK if exist "${options.installNode}" set "WORKIT_PICK=${options.installNode}"`,

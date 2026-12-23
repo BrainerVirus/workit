@@ -10,6 +10,7 @@ import { readLedger } from "@/packages/workit-core/src/ledger";
 import { stackDeps } from "@/packages/workit-core/src/stack";
 import { makeStackForge, type StackForge } from "@/test/shared/helpers/stack-forge";
 import { useConfigHome, type ConfigHome } from "../shared/grant-home";
+import { judgingTip } from "@/test/shared/helpers/judging-tip";
 
 // #1050: `pr merge` and `stack land` decide CI readiness through the
 // readiness reducer, and the forge merge sends only the head the ready
@@ -45,7 +46,7 @@ const run = async (argv: string[], cwd: string, session = "lander-1") => {
     stdout: (text) => void (stdout += text),
     stderr: (text) => void (stderr += text),
   };
-  const code = await main(argv, io);
+  const code = await main(judgingTip(io.cwd, argv), io);
   return { code, stdout, stderr, json: () => JSON.parse(stdout) };
 };
 

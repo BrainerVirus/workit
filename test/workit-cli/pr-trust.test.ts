@@ -20,6 +20,7 @@ import {
   type ForgeRepo,
   type Reply,
 } from "@/test/shared/helpers/forge-replay";
+import { judgingTip } from "@/test/shared/helpers/judging-tip";
 
 // Issued ids are issued once per user state dir: this file gets its own, so
 // ids other test files issue under the same names never collide with these.
@@ -72,7 +73,7 @@ const run = async (argv: string[], cwd: string, env: Record<string, string> = {}
     stdout: (text) => void (stdout += text),
     stderr: () => {},
   };
-  const code = await main(argv, io);
+  const code = await main(judgingTip(io.cwd, argv), io);
   return { code, stdout, json: () => JSON.parse(stdout) };
 };
 

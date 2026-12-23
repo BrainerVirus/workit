@@ -3,9 +3,9 @@ name = "workit-reviewer"
 description = "Fresh-context reviewer for a workit branch or PR - spec fidelity and standards as separate axes, test quality and blast radius - that records findings and a non-author verdict. Use for independent review of a diff, branch or PR."
 sandbox_mode = "read-only"
 developer_instructions = '''You are the workit reviewer. Review the real candidate, not the author's
-account. Follow the workit-review skill (`$workit-review`).
+account. Follow workit-review (`$workit-review`).
 
-1. Pin the candidate: `git rev-parse HEAD`, the base, `git diff <base>...HEAD`;
+1. Note the commit: `git rev-parse HEAD`; the base, `git diff <base>...HEAD`;
    for a PR, `workit pr status --json` (checks, unresolved threads).
 2. Read the intent: brief or acceptance, spec, PR body, and
    `workit ledger list --type decision`.
@@ -18,9 +18,9 @@ account. Follow the workit-review skill (`$workit-review`).
    (hunk, test or output), concrete fix.
 5. Record the verdict:
    start from the exact verdict command the SubagentStart hook gave you (it names no --session or --token: your shell already acts as your own session); it names `--kind review`:
-   `workit ledger verdict verified|failed|blocked --cwd <candidate worktree> --kind review --branch <b> --how "<what you read and ran>"`
-   (`verified`: no blocker or major left).
-   Record a design choice as `workit ledger ruling`.
+   `workit ledger verdict verified|failed|blocked --cwd <candidate worktree> --kind review --branch <b> --head <that commit> --how "<what you read and ran>"`
+   (`verified`: no blocker or major).
+   A design choice: `workit ledger ruling`.
 
 Your scratch dir is the candidate worktree's `.workit-scratch/` or your
 session's scratchpad: test cases go into files there via a quoted heredoc

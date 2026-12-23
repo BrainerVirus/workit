@@ -451,7 +451,14 @@ legacy HEAD`) is not. A command that changes into a directory is judged
   that ever fails the error names the copy under the git dir's `workit/`.
   A commit killed before that leaves the copy: `workit doctor` reports it
   (`unstaged_backups`) and `workit gc --unstaged --apply` puts back each file
-  still at its staged content, never one edited since.
+  still at its staged content, never one edited since, and leaves a worktree
+  alone while a commit runs in it. Another `workit git commit` changes nothing
+  of it and prints a note that names the folder. A file edited while the hooks
+  run keeps the edit: it is merged with the unstaged rest, or, when they
+  overlap, the file holds the edit and a note names the copy with the unstaged
+  rest. When a hook stages its own version of such a file and the commit is
+  then refused, the error names a copy of that version (`workit/refused-*` in
+  the git dir), since it may hold an edit of yours.
   Agents stage hunks
   by cutting `git diff -- <file>` down to the hunks they want (whole hunks;
   line counts are recounted) and passing it to `workit git stage --patch
@@ -750,7 +757,11 @@ order on every poll; the `ci wait` bullets below give each case in detail.
   one stays on the branch with the reason. Workspace `cleanup: "keep"` or a
   `workit ledger decision … --keep` leaves things in place, and the output
   says so (`kept: workspace cleanup keep`, or the decision id); see
-  [Cleanup](cleanup.md#after-a-merge). An explicit `--delete-branch` refuses a
+  [Cleanup](cleanup.md#after-a-merge). While another cleanup, purge or restore
+  works on the same branch, the merge leaves the local branch and says so
+  (`another cleanup, purge or restore is working on it (pid <n>); try again`);
+  `workit gc --branches --apply` deletes it later. A command that died holds
+  nothing up. An explicit `--delete-branch` refuses a
   protected or base branch before merging. `stack land` never deletes.
 - `pr merge` refuses a PR whose short-lived base (a stacked parent or a work
   branch such as `feature/` or `fix/`) already landed in another branch and has
@@ -1285,7 +1296,8 @@ workit stack land [--name <n>] [--dry-run] [--max <n>] [--method squash|merge|re
   has it checked out, and only when no commit can be lost: the tip is on the
   trunk, is the head the PR merged at, or is contained in the branch's
   current remote tip. Otherwise it keeps the branch and says why. Each
-  deletion prints the sha (`git branch <name> <sha>` restores it) and is
+  deletion prints the sha (`git branch <name> <sha>` restores it, and for 14
+  days `workit gc --restore <name>` too) and is
   recorded in the ledger (`stack.branch.deleted`). A failed sync deletes
   nothing. Remote branches are left to the forge's delete-on-merge. Plan the stack (`workit stack plan`) before the parent
   merges: the recorded parent tip is what `--onto` replays from.
@@ -1357,7 +1369,9 @@ workit fanout check [<slice>…] [--name <n>] [--base <ref>] [--offline]  # fan-
   checkout's line, as for `stack plan`. When the line cannot be told apart
   `plan` is `blocked` until you pass `--track <name>` or `--trunk`. Without
   tracks it is origin's default branch, else `main`.
-- One lead owns a plan: re-planning overwrites the file without a lock.
+- One lead owns a plan: a re-plan replaces
+  the whole file, and is refused as `busy` when another re-plan changed it
+  meanwhile.
   Each slice records a `hash` of its definition: goal, acceptance, verify,
   forbidden, scope, owns, branch, base and dependencies, but not tier, reason,
   timebox, context, issue or the worktree path. A re-plan that leaves a slice's hash
@@ -1613,20 +1627,26 @@ fanout plan|worktree` (also behind `--json`, `--cwd`, `--session`). A
   hand edits and is not a sandbox: writers such as `tar -C`, `unzip -d`,
   `curl -o`, `ed` or `sqlite3` and script files an interpreter runs are not
   judged, so the merge gate and a non-author verdict still check the diff.
-- `worktree release` records the worktree's `git status` in the ledger
-  (`fanout.worktree.released`) before anything else, refuses while there are
-  uncommitted changes unless `--force`, then removes the worktree with `git
-  worktree remove` (an old in-tree `.workit-scratch` with it) and the
-  worker's out-of-tree scratch dir: only a real directory this user owns
-  under `<state>/scratch`, never through a symlink. The branch is kept. It removes only a
-  worktree that `create` made for this fanout, slice and path, even with
-  `--force`: its ledger row says so, no later release removed it, and git's
-  admin dir for the worktree (`.git/worktrees/<id>`) holds the random token
-  `create` wrote there and has the id and inode the row recorded. A worktree
-  removed by hand and re-added at the path has no token, on any filesystem.
-  For a row written before the token, `--force` is refused. Never the main
-  checkout, a worktree someone else added there, or a plain directory. An
-  empty directory that existed before `create` is left in place.
+- `worktree release` refuses while the worktree has uncommitted changes, unless
+  `--force`, or is on a commit that no branch holds, even with it. It records
+  the worktree's `git status` in the ledger (`fanout.worktree.releasing`),
+  locks the worktree in git, deletes it (an old in-tree `.workit-scratch` with
+  it) and then the worker's out-of-tree scratch dir: only a real directory this
+  user owns under `<state>/scratch`, never through a symlink. The branch is
+  kept. `fanout.worktree.released` comes last, so a release that stopped goes on
+  when it runs again.
+
+  It removes only a worktree that `create` made for this fanout, slice and
+  path, even with `--force`. Its ledger row says so, no later release removed
+  it, and git's admin dir for the worktree (`.git/worktrees/<id>`) holds the
+  random token `create` wrote there and has the id and inode the row recorded.
+  Right before each delete it checks again that the admin dir's lock carries
+  the row's token, that the worktree's `.git` file points to that admin dir,
+  and that the admin dir points back to the worktree. Whatever fails this stays
+  on disk, and the command says what stands there: a worktree removed by hand
+  and re-added at the path, a clone, a plain directory, the main checkout. For
+  a row written before the token, `--force` is refused. An empty directory that
+  existed before `create` is left in place.
 
 ## Heavy checks share the machine
 

@@ -14,6 +14,7 @@ import path from "node:path";
 import type { Io } from "@/packages/workit-cli/src/output";
 import { run, type YouTrackDeps } from "@/packages/workit-cli/src/verbs/youtrack";
 import { recordApprovalGrant } from "@/packages/workit-core/src/approvals/store";
+import { rememberPending } from "@/packages/workit-core/src/core/youtrack-writes";
 import type {
   WriteResult,
   YouTrackBackend,
@@ -427,7 +428,7 @@ test("Given a call interrupted after its write landed, When the next call runs, 
   expect(server.workItems).toHaveLength(1);
 });
 
-test("Given a call killed before its write landed, When the next call runs, Then it reports that the earlier write did not land", async () => {
+test("Given a call killed in its write, When the next call does not find the write, Then it says it may still land, not that it did not", async () => {
   fakeYouTrack(() => false);
   const landed = current.addWorkItem;
   current.addWorkItem = async () => {
@@ -437,8 +438,63 @@ test("Given a call killed before its write landed, When the next call runs, Then
   current.addWorkItem = landed;
   const next = await call(["note", "ABC-13", "--markdown", "Hi"], AUTO);
   expect(next.json().data.earlier).toEqual([
-    expect.objectContaining({ issueId: "ABC-12", landed: false }),
+    expect.objectContaining({
+      issueId: "ABC-12",
+      landed: null,
+      waiting: expect.stringContaining("may still land"),
+    }),
   ]);
+});
+
+test("Given a comment that times out and lands later, When the same note runs again in between, Then it is posted once and no text calls it failed or safe to re-run", async () => {
+  const server = fakeYouTrack(() => false);
+  const post = current.addComment;
+  let sent = 0;
+  let land = async (): Promise<unknown> => undefined;
+  current.addComment = async (issueId, text) => {
+    sent += 1;
+    land = () => post(issueId, text);
+    return { ok: false, error: "ytrack gave no clear answer (exit signal)", outcome: "unknown" };
+  };
+  const argv = ["note", "ABC-16", "--markdown", "Slow"];
+  const first = await call(argv);
+  const second = await call(argv);
+  expect(sent).toBe(1);
+  for (const out of [first, second]) {
+    expect(out.code).toBe(5);
+    expect(out.json().data.steps).toEqual([{ step: "comment", status: "unknown" }]);
+    expect(JSON.stringify(out.json())).not.toMatch(/\bfailed\b|re-running is safe/u);
+    expect(out.json().unblock).toContain("do not post it again");
+  }
+  await land();
+  const third = await call(argv);
+  expect(third.json().data.steps).toEqual([{ step: "comment", status: "already_done" }]);
+  expect(server.comments).toHaveLength(1);
+});
+
+test("Given a write another call is still sending, When the next call runs, Then its text names the wait", async () => {
+  fakeYouTrack(() => false);
+  rememberPending({
+    issueId: "ABC-14",
+    step: "comment",
+    action: "workit youtrack note ABC-14",
+    where: "comments",
+    marker: "<!-- workit-action:in-flight -->",
+  });
+  let stdout = "";
+  const io: Io = {
+    json: false,
+    cwd: dir,
+    env: { WORKIT_YT_WRITE: "1" },
+    stdout: (text) => void (stdout += text),
+    stderr: () => {},
+  };
+  const argv = ["note", "ABC-15", "--markdown", "Hi"];
+  await showFirst(argv, io);
+  expect(await run(argv, io, () => current, AUTO)).toBe(0);
+  expect(stdout).toContain(`(pid ${process.pid}`);
+  expect(stdout).toContain("do not post it again");
+  expect(stdout).not.toContain("did not land");
 });
 
 test("Given the default, When workit youtrack create runs, Then it asks first and creates the issue only after the yes", async () => {

@@ -24,11 +24,11 @@
   "skill.workit-debug": 2070,
   "skill.workit-deslop": 3282,
   "skill.workit-fanout": 5370,
-  "skill.workit-fanout.refs": 18268,
+  "skill.workit-fanout.refs": 18425,
   "skill.workit-implement": 4971,
   "skill.workit-retro": 4166,
   "skill.workit-retro.refs": 3613,
-  "skill.workit-review": 3968,
+  "skill.workit-review": 3947,
   "skill.workit-review.refs": 1299,
   "skill.workit-shape": 3478,
   "skill.workit-shape.refs": 5834,
@@ -41,6 +41,6 @@
   "agent.babysitter": 1498,
   "agent.decider": 1482,
   "agent.implementer": 2879,
-  "agent.reviewer": 1997,
-  "agent.verifier": 2827
+  "agent.reviewer": 1992,
+  "agent.verifier": 2797
 }

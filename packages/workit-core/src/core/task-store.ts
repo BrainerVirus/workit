@@ -789,7 +789,9 @@ export class TaskStore extends TaskReader {
   /** Runs `body` with store.db held open for it (null: files only); the outermost call closes it. */
   private withTaskDb<T>(body: (db: ThreadsStore | null) => T): T {
     if (!(this.storeDb ?? migrationReporterInstalled()) || !this.location().ok) return body(null);
-    return withStoreDb(this.paths().dir, body);
+    // A read makes no store: with no directory there is nothing to read.
+    const { dir } = this.paths();
+    return fs.existsSync(dir) ? withStoreDb(dir, body) : body(null);
   }
 
   // Bulk reads load many tasks: one connection for the whole call.

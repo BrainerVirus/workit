@@ -29,6 +29,7 @@
 // seal matched before, and anywhere when it only lowers the sealed values;
 // otherwise the terminal shows the change and offers to seal, and the output
 // names `workit workspace seal` (autonomy.ts sealAfterWrite).
+import { isDeepStrictEqual } from "node:util";
 import {
   DEFAULT_ENDPOINT,
   DEFAULT_ENDPOINTS,
@@ -56,6 +57,7 @@ import {
   type SealAfter,
   type EndpointView,
   type GrantKind,
+  type GrantRow,
   type VerificationMode,
   type GrantValue,
   type Grants,
@@ -126,6 +128,44 @@ export const terminalDeps: GrantDeps = {
 /** The user at an interactive terminal, outside an agent's shell. */
 export const atTerminal = (io: Io, deps: GrantDeps): boolean =>
   deps.interactive() && !agentMarker(io.env);
+
+/** workspaces.json is no longer what a verb judged: it wrote nothing and starts over (startOver). */
+export class FileChanged extends Error {}
+
+/**
+ * Run a verb again when another writer changed the file after it was judged:
+ * a raise or a gate is judged, and asked, on the file that is replaced. A
+ * person is asked in at most two rounds. A verb prints only after its write.
+ */
+export const startOver = async (
+  io: Io,
+  deps: GrantDeps,
+  verb: (deps: GrantDeps) => Promise<number>,
+): Promise<number> => {
+  let rounds = 0;
+  for (let attempt = 1; ; attempt += 1) {
+    let asked = false;
+    const { ask, confirm } = deps;
+    const noting =
+      <T>(question: (text: string) => Promise<T>) =>
+      (text: string): Promise<T> => {
+        asked = true;
+        return question(text);
+      };
+    try {
+      return await verb({
+        ...deps,
+        ask: noting(ask),
+        ...(confirm ? { confirm: noting(confirm) } : {}),
+      });
+    } catch (error) {
+      if (!(error instanceof FileChanged)) throw error;
+      if (asked) rounds += 1;
+      if (rounds >= 2 || attempt >= 5)
+        return emit(io, fail("failed", `${error.message}: the file keeps changing, run it again`));
+    }
+  }
+};
 
 export type SealOffer = "sealed" | "declined" | "cancelled" | "failed" | "skipped";
 
@@ -496,9 +536,10 @@ async function change(
   if (!workspace || specs.length === 0) return usage(io, `${verb} needs <workspace> and a kind`);
   const listed = listGrants();
   if (listed.error) return emit(io, fail("invalid_input", listed.error));
-  const entry = listed.workspaces.find((item) => item.name === workspace);
-  if (!entry)
+  const found = listed.workspaces.find((item) => item.name === workspace);
+  if (!found)
     return emit(io, fail("not_found", `no workspace named "${workspace}" in ${listed.path}`));
+  let entry: GrantRow = found;
   const changes: { kind: GrantKind; value: GrantValue | undefined }[] = [];
   let endpoint: DefaultEndpoint | null | undefined;
   let verification: VerificationMode | null | undefined;
@@ -526,20 +567,27 @@ async function change(
     if (value === null) return usage(io, `${spec}: value must be true, false or verified`);
     changes.push({ kind, value });
   }
-  const raised: { kind: string; value: string }[] = changes
-    .filter(({ kind, value }) => raises(kind, entry.grants[kind], value ?? DEFAULT_GRANTS[kind]))
-    .map(({ kind, value }) => ({
-      kind,
-      value: String(value ?? DEFAULT_GRANTS[kind]),
-    }));
-  if (endpoint && raisesEndpoint(entry.defaultEndpoint, endpoint))
-    raised.push({ kind: "defaultEndpoint", value: endpoint });
   // Strictest first: independent > proportional > self (the author's own
   // verdict satisfies even lanes proportional sends to a verifier).
   const strictness = (mode: VerificationMode) => VERIFICATION_STRICTNESS.indexOf(mode);
   const target = verification === null ? DEFAULT_VERIFICATION : verification;
-  if (target !== undefined && strictness(target) > strictness(entry.verification))
-    raised.push({ kind: "verification", value: target });
+  /** What this change raises above `row`, and from which value. */
+  const raisedAbove = (row: GrantRow): { kind: string; from: string; value: string }[] => [
+    ...changes
+      .filter(({ kind, value }) => raises(kind, row.grants[kind], value ?? DEFAULT_GRANTS[kind]))
+      .map(({ kind, value }) => ({
+        kind,
+        from: String(row.grants[kind]),
+        value: String(value ?? DEFAULT_GRANTS[kind]),
+      })),
+    ...(endpoint && raisesEndpoint(row.defaultEndpoint, endpoint)
+      ? [{ kind: "defaultEndpoint", from: row.defaultEndpoint, value: endpoint }]
+      : []),
+    ...(target !== undefined && strictness(target) > strictness(row.verification)
+      ? [{ kind: "verification", from: row.verification, value: target }]
+      : []),
+  ];
+  const raised = raisedAbove(entry);
   if (raised.length > 0) {
     const command = `workit grant ${verb} ${workspace} ${specs.join(" ")}`;
     const agent = agentMarker(io.env);
@@ -572,8 +620,17 @@ async function change(
     endpoint,
     verification,
     atTerminal(io, deps),
+    // Under the lock, on the row that is replaced: no raise but the ones the user just accepted.
+    (row) => {
+      entry = row;
+      const now = raisedAbove(row);
+      return now.length === 0 || isDeepStrictEqual(now, raised);
+    },
   );
-  if (!written.ok) return emit(io, fail(written.code, written.error));
+  if (!written.ok) {
+    if (written.code === "changed") throw new FileChanged(listed.path);
+    return emit(io, fail(written.code, written.error));
+  }
   const seal = await settleSeal(io, deps, written.seal);
   // Old -> new for every key the command named, so the output shows what moved.
   const moves: { key: string; from: string; to: string; mark: Mark }[] = [
@@ -638,7 +695,8 @@ export async function runGrant(argv: string[], io: Io, deps: GrantDeps = termina
   if (sub === "show") return show(rest, io);
   // `--help`/`-h` never reach here: the router answers them (help.ts).
   if (sub === undefined || sub.startsWith("--")) return show(argv, io);
-  if (sub === "set" || sub === "unset") return change(sub, rest, io, deps);
+  if (sub === "set" || sub === "unset")
+    return startOver(io, deps, (asking) => change(sub, rest, io, asking));
   return usage(io, `unknown subcommand "${sub}"`);
 }
 

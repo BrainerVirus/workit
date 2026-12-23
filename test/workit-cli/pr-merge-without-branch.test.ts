@@ -13,6 +13,7 @@ import {
   type ForgeRepo,
   type Reply,
 } from "@/test/shared/helpers/forge-replay";
+import { judgingTip } from "@/test/shared/helpers/judging-tip";
 
 // #311: `pr merge --pr N` from a checkout without the PR's branch reads the
 // head from the forge, fetches it for the gate (a ref it removes afterwards),
@@ -51,7 +52,7 @@ const run = async (argv: string[], cwd: string, session: string) => {
     stdout: (text) => void (stdout += text),
     stderr: () => {},
   };
-  const code = await main(argv, io);
+  const code = await main(judgingTip(io.cwd, argv), io);
   return { code, json: () => JSON.parse(stdout) };
 };
 

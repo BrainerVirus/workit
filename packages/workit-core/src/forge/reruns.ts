@@ -5,9 +5,11 @@
 //
 // It lives in the git common dir (`<common>/workit/ci-reruns.jsonl`, design
 // §0 #5) so every worktree of the repository shares it and `git clean` does
-// not drop it. Append-only; unreadable lines are skipped.
+// not drop it. Append-only, except that a rerun the forge refused is taken
+// back; unreadable lines are skipped.
 import fs from "node:fs";
 import path from "node:path";
+import { withOwnedLock } from "../core/owned-lock";
 import { gitCommonDir } from "../git/rev";
 
 export type RerunRow = {
@@ -26,6 +28,8 @@ export type RerunRow = {
   check: string;
   reason: string;
   forced: boolean;
+  /** The forge never answered the request: the rerun may be under way. */
+  unanswered?: boolean;
 };
 
 export function rerunLogPath(cwd: string): string | null {
@@ -47,19 +51,16 @@ const isRow = (value: unknown): value is RerunRow => {
   );
 };
 
-/**
- * How often each check was rerun on commit `head` in `repo`, whether through
- * its PR or its branch: one commit's checks are one allowance.
- */
-export function rerunCounts(cwd: string, key: { repo: string; head: string }): Map<string, number> {
-  const counts = new Map<string, number>();
+/** The reruns recorded for commit `head` in `repo`, oldest first. */
+export function rerunRows(cwd: string, key: { repo: string; head: string }): RerunRow[] {
+  const rows: RerunRow[] = [];
   const file = rerunLogPath(cwd);
-  if (!file) return counts;
+  if (!file) return rows;
   let text: string;
   try {
     text = fs.readFileSync(file, "utf8");
   } catch {
-    return counts;
+    return rows;
   }
   for (const raw of text.split("\n")) {
     if (!raw.trim()) continue;
@@ -69,66 +70,52 @@ export function rerunCounts(cwd: string, key: { repo: string; head: string }): M
     } catch {
       continue;
     }
-    if (isRow(row) && row.repo === key.repo && row.head === key.head)
-      counts.set(row.check, (counts.get(row.check) ?? 0) + 1);
+    if (isRow(row) && row.repo === key.repo && row.head === key.head) rows.push(row);
   }
+  return rows;
+}
+
+/**
+ * How often each check was rerun on commit `head` in `repo`, whether through
+ * its PR or its branch: one commit's checks are one allowance.
+ */
+export function rerunCounts(cwd: string, key: { repo: string; head: string }): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const row of rerunRows(cwd, key)) counts.set(row.check, (counts.get(row.check) ?? 0) + 1);
   return counts;
 }
 
-/** Append rows (one write, O_APPEND). Returns false when the file cannot be written. */
-export function recordReruns(cwd: string, rows: readonly RerunRow[]): boolean {
-  if (rows.length === 0) return true;
+/**
+ * Append rows (one write, O_APPEND) and return how to take them back; null
+ * when the file cannot be written. Call both under `withRerunLock`: a rerun is
+ * recorded before the forge is asked, so a call killed in between still
+ * counts, and only a refusal takes the rows back.
+ */
+export function recordReruns(cwd: string, rows: readonly RerunRow[]): (() => void) | null {
   const file = rerunLogPath(cwd);
-  if (!file) return false;
+  if (!file) return null;
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
+    const size = fs.statSync(file, { throwIfNoEntry: false })?.size ?? 0;
     fs.appendFileSync(file, rows.map((row) => `${JSON.stringify(row)}\n`).join(""));
-    return true;
+    return () => {
+      if (size === 0) fs.rmSync(file, { force: true });
+      else fs.truncateSync(file, size);
+    };
   } catch {
-    return false;
+    return null;
   }
 }
 
 const LOCK_WAIT_MS = 2_000;
-const LOCK_STALE_MS = 60_000;
-
-const pause = (ms: number): void => {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-};
 
 /**
- * Run `fn` holding `<common>/workit/ci-reruns.lock` (atomic create). Two
- * concurrent `ci rerun`s therefore cannot both pass the once-per-head check.
- * A lock older than a minute is from a dead process and is taken over.
- * Null when the lock stays held past the wait (the caller reports busy).
+ * Run `fn` holding `<common>/workit/ci-reruns.lock`. Two concurrent `ci
+ * rerun`s therefore cannot both pass the once-per-head check, however long
+ * one waits for the forge. Null when the lock stays held past the wait (the
+ * caller reports busy).
  */
 export function withRerunLock<T>(cwd: string, fn: () => T): T | null {
   const file = rerunLogPath(cwd);
-  if (!file) return fn();
-  const lock = `${file.slice(0, -".jsonl".length)}.lock`;
-  fs.mkdirSync(path.dirname(lock), { recursive: true });
-  const until = Date.now() + LOCK_WAIT_MS;
-  for (;;) {
-    try {
-      fs.closeSync(fs.openSync(lock, "wx"));
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      try {
-        if (Date.now() - fs.statSync(lock).mtimeMs > LOCK_STALE_MS) {
-          fs.rmSync(lock, { force: true });
-          continue;
-        }
-      } catch {
-        continue;
-      }
-      if (Date.now() >= until) return null;
-      pause(50);
-    }
-  }
-  try {
-    return fn();
-  } finally {
-    fs.rmSync(lock, { force: true });
-  }
+  return file ? withOwnedLock(`${file.slice(0, -".jsonl".length)}.lock`, LOCK_WAIT_MS, fn) : fn();
 }

@@ -31,6 +31,7 @@ import { readLedger } from "@/packages/workit-core/src/ledger";
 import { worktreeDeps } from "@/packages/workit-core/src/fanout-worktree";
 import { makeStackForge, type StackForge } from "@/test/shared/helpers/stack-forge";
 import { useConfigHome, type ConfigHome } from "../shared/grant-home";
+import { judgingTip } from "@/test/shared/helpers/judging-tip";
 
 // G3 + G4: `workit fanout status` (liveness, PR/CI, verdict, landed, landing
 // order) and `workit fanout worktree create|release`, on real git
@@ -63,7 +64,7 @@ const git = (cwd: string, ...args: string[]): string => {
 const run = async (cwd: string, argv: string[], session = "lead-1") => {
   let stdout = "";
   let stderr = "";
-  const code = await main(argv, {
+  const code = await main(judgingTip(cwd, argv), {
     cwd,
     env: { ...process.env, WORKIT_SESSION_ID: session },
     stdout: (text) => void (stdout += text),

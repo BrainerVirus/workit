@@ -2,10 +2,15 @@
 // doctor reads them without the launch check's prompt, styles and runners.
 import { readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
-import { mkdirSync, renameSync, writeFileSync } from "./admin/guarded-fs";
+import { mkdirSync, renameSync, writeFileSync, writeRefusal } from "./admin/guarded-fs";
 import { stateDir } from "@workit-dev/core/src/core/heavy-words";
 import { configDir } from "@workit-dev/core/src/core/workit-paths.mjs";
-import { isConfigObject, isUpdatesMode, type UpdatesMode } from "@workit-dev/core/src/core/config";
+import {
+  editConfigFile,
+  isConfigObject,
+  isUpdatesMode,
+  type UpdatesMode,
+} from "@workit-dev/core/src/core/config";
 
 /** Workit's global config dir, resolved the way `workit upgrade` resolves it. */
 export const workitConfigDir = (env: NodeJS.ProcessEnv): string => configDir(env);
@@ -71,19 +76,20 @@ export const readUpdatesMode = (env: NodeJS.ProcessEnv, dir?: string): UpdatesMo
 /** Set `updates` in config.json, keeping every other key. Returns an error text or null. */
 export const writeUpdatesMode = (env: NodeJS.ProcessEnv, mode: UpdatesMode): string | null => {
   const file = configFile(env);
-  let data: Record<string, unknown> = {};
+  const refused = writeRefusal(file);
+  if (refused) return refused;
   try {
-    const raw = readFileSync(file, "utf8");
-    const parsed: unknown = JSON.parse(raw);
-    if (!isConfigObject(parsed)) return `${file} is not a JSON object`;
-    data = parsed as Record<string, unknown>;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") return `${file} is not valid JSON`;
-  }
-  try {
-    mkdirSync(path.dirname(file), { recursive: true });
-    writeFileSync(file, JSON.stringify({ ...data, updates: mode }, null, 2) + "\n", "utf8");
-    return null;
+    return editConfigFile(file, ({ raw, write }) => {
+      let data: unknown = {};
+      try {
+        if (raw !== null) data = JSON.parse(raw);
+      } catch {
+        return `${file} is not valid JSON`;
+      }
+      if (!isConfigObject(data)) return `${file} is not a JSON object`;
+      write(JSON.stringify({ ...(data as object), updates: mode }, null, 2) + "\n");
+      return null;
+    });
   } catch (error) {
     return error instanceof Error ? error.message : `cannot write ${file}`;
   }

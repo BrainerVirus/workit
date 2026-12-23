@@ -12,6 +12,7 @@ import { main } from "@/packages/workit-cli/src/main";
 import type { Io } from "@/packages/workit-cli/src/output";
 import { recordIssuedSession } from "@/packages/workit-core/src/host-session";
 import { unboundRecovery } from "@/packages/workit-core/src/ledger";
+import { judgingTip } from "@/test/shared/helpers/judging-tip";
 
 // Issued ids live in the user state dir: this file gets its own.
 const runState = process.env.WORKIT_STATE_DIR;
@@ -70,7 +71,7 @@ const run = async (argv: string[], cwd: string, env: Record<string, string>) => 
     stdout: (text) => void (stdout += text),
     stderr: () => {},
   };
-  const code = await main(argv, io);
+  const code = await main(judgingTip(io.cwd, argv), io);
   return { code, json: () => JSON.parse(stdout) };
 };
 

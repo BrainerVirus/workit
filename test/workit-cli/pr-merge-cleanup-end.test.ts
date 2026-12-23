@@ -38,6 +38,7 @@ import {
   type Reply,
 } from "@/test/shared/helpers/forge-replay";
 import { useConfigHome, type ConfigHome } from "../shared/grant-home";
+import { judgingTip } from "@/test/shared/helpers/judging-tip";
 
 setDefaultTimeout(60_000);
 
@@ -96,7 +97,7 @@ const run = async (argv: string[], cwd: string, session = SESSION) => {
     stdout: (text) => void (stdout += text),
     stderr: () => {},
   };
-  const code = await main(argv, io);
+  const code = await main(judgingTip(io.cwd, argv), io);
   return { code, stdout, json: () => JSON.parse(stdout) };
 };
 

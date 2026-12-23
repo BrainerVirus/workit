@@ -2680,7 +2680,7 @@ export function branchNotInRepo(cwd: string, branch: string): LedgerError | null
   return err(
     "invalid_input",
     `branch_not_in_repo: ${top} has no branch ${branch}${siblings.length ? ` (${siblings.join(", ")} has it)` : ""}; a verdict is filed in the repo whose branch it judges, so nothing was recorded`,
-    `record it in that repo: workit --cwd ${siblings.length === 1 ? siblings[0] : `<the checkout that has ${branch}>`} ledger verdict <result> --how "<what you ran>" --branch ${branch}`,
+    `record it in that repo: workit --cwd ${siblings.length === 1 ? siblings[0] : `<the checkout that has ${branch}>`} ledger verdict <result> --head <commit judged> --how "<what you ran>" --branch ${branch}`,
   );
 }
 
@@ -2933,8 +2933,123 @@ function unstampedRerun(
   );
 }
 
+/** `author_verdict` when `session`, or the one an `--as` id derives from, authored `branch`; else null. */
+export function authorVerdict(
+  cwd: string,
+  rows: readonly ReadRow[],
+  input: {
+    branch: string;
+    base: string | null;
+    head: string | null;
+    session: string | null;
+    derivedFrom?: string | null;
+  },
+): LedgerError | null {
+  const { branch, session, derivedFrom } = input;
+  const authors = authorSessions(cwd, rows, branch, input);
+  const authoring = [session, derivedFrom].find(
+    (candidate): candidate is string =>
+      typeof candidate === "string" && authoredBy(authors, candidate),
+  );
+  if (!authoring) return null;
+  return err(
+    "blocked",
+    `author_verdict: session ${authoring} authored ${branch}; a verdict must come from a different session`,
+    derivedFrom === undefined
+      ? `have a non-author session record the verdict: spawn a verifier subagent, which gets its own host-derived session (${HOST_DERIVED_SESSIONS}); or, as the author, pass --self (self-reviewed, never accepted)`
+      : `run the verifier as a separate session: spawn a verifier subagent, which gets its own host-derived session (${HOST_DERIVED_SESSIONS})`,
+  );
+}
+
+/** A commit's subject and when it was committed (epoch seconds), or null. */
+export function commitLine(cwd: string, sha: string): { subject: string; at: number } | null {
+  const [at = "", ...subject] = (git(cwd, ["log", "-1", "--format=%ct %s", sha, "--"]) ?? "").split(
+    " ",
+  );
+  return at ? { subject: subject.join(" "), at: Number(at) } : null;
+}
+
+/** Whether a result passes, so the verdict must name its commit (`--head`): a failure is for the tip whatever it names. */
+export const passes = (result: string): boolean => PASSING.has(result);
+
+/** `head_moved`: a pass on `was`, which `tip` has left; a verdict row is always for the tip. */
+function headMoved(
+  cwd: string,
+  branch: string,
+  was: string,
+  tip: string,
+  files: readonly string[] = [],
+): LedgerError {
+  const size = git(cwd, ["diff", "--shortstat", was, tip, "--"]) ?? "no file changed";
+  const [read, now] = [was.slice(0, 12), tip.slice(0, 12)];
+  const changed = files.length
+    ? files
+    : (git(cwd, ["diff", "--name-only", was, tip, "--"]) ?? "").split("\n").filter(Boolean);
+  return err(
+    "blocked",
+    `head_moved: ${read} is not the tip of ${branch}; since then: ${size}${changed.length ? ` (${listPaths(changed)})` : ""}`,
+    `read \`git diff ${read} ${now}\`; if your verdict holds, record it again with --head ${now} and say so in --how; else record failed`,
+  );
+}
+
+/** The tip a verdict that names a commit is recorded for, and what to say when it named another. */
+export type NamedHead = { ok: true; head: string; note: string | null };
+
 /**
- * Record an agent-asserted verdict on a branch's committed head. Refused on
+ * What a verdict on `branch` that names `wanted` (at least 7 hex characters)
+ * records: always the tip, since a row for an older commit would displace the
+ * current one. A commit whose patch against the base is the tip's (a rebase,
+ * amend, squash or empty commit) stands for it; so does a failure on any
+ * commit the branch had. Any other pass is refused (`head_moved`). Null when
+ * `wanted` is no commit of the branch: neither under its tip nor known to its
+ * reflog or a ledger row.
+ */
+export function namedHead(
+  cwd: string,
+  rows: readonly ReadRow[],
+  input: { branch: string; tip: string; wanted: string; base: string | null; result: string },
+): NamedHead | LedgerError | null {
+  const { branch, tip, wanted } = input;
+  if (tip.startsWith(wanted)) return { ok: true, head: tip, note: null };
+  const sha = resolveCommit(cwd, wanted);
+  // A branch may be named like a commit id: only the id itself counts.
+  if (!sha?.startsWith(wanted)) return null;
+  const within = (older: string, newer: string): boolean =>
+    gitRun(cwd, ["merge-base", "--is-ancestor", older, newer]).ok;
+  const base = input.base ?? defaultBase(cwd);
+  const baseSha = base ? resolveCommit(cwd, base) : null;
+  if (baseSha && within(sha, baseSha)) return null;
+  const [was, now] = [sha.slice(0, 12), tip.slice(0, 12)];
+  const older = within(sha, tip);
+  const drift = baseSha
+    ? verdictDrift(cwd, { from: sha, to: tip, fromBase: baseSha, toBase: baseSha, kind: "review" })
+    : null;
+  const keys = (head: string) => ({ head, ...rangeKeys(cwd, baseSha ?? "", head) });
+  const same =
+    baseSha !== null &&
+    ((drift?.carries && drift.rule === "rebase") ||
+      verdictBasis(keys(sha), keys(tip)) === "carried");
+  if (!same && !older && !wasOn(cwd, rows, branch, sha)) return null;
+  if (!passes(input.result))
+    return { ok: true, head: tip, note: `recorded for the tip ${now}; you read ${was}` };
+  if (!same) return headMoved(cwd, branch, sha, tip, drift?.files ?? []);
+  return {
+    ok: true,
+    head: tip,
+    note: `${was} is ${older ? "an older commit of" : "no longer in"} ${branch}, but its patch against ${base} is the tip's: recorded for the tip ${now}`,
+  };
+}
+
+/** Whether `sha` was once on `branch`: a reflog of it, or a ledger row, names it. */
+const wasOn = (cwd: string, rows: readonly ReadRow[], branch: string, sha: string): boolean =>
+  rows.some((row) => row.branch === branch && row.head === sha) ||
+  [`refs/heads/${branch}`, `refs/remotes/origin/${branch}`].some((ref) =>
+    (git(cwd, ["log", "-g", "--format=%H", ref, "--"]) ?? "").split("\n").includes(sha),
+  );
+
+/**
+ * Record an agent-asserted verdict on a branch's committed head. Refused when
+ * that is no longer `input.head`, the commit the judge named; on
  * uncommitted changes to tracked files (the head would not be what was
  * judged; untracked files are listed on the row), when its evidence ran on
  * another head (the branch moved after the checks), for an author session
@@ -2961,6 +3076,8 @@ export function recordVerdict(
      * the verdict self. An author's derived id is refused like the author.
      */
     derivedFrom?: string | null;
+    /** The tip the judge named (`namedHead`): refused when the branch left it before the write. */
+    head?: string;
   },
 ): LedgerResult<VerdictRow> {
   if (!(VERDICT_RESULTS as readonly string[]).includes(input.result))
@@ -3060,22 +3177,16 @@ export function recordVerdict(
   const selfReason: SelfReason | null =
     input.self === true ? "flag" : session && input.derivedFrom !== null ? null : "no_session";
   const self = selfReason !== null;
-  const authors = authorSessions(context.cwd, ledger.value.rows, branch, {
-    base: key.base,
-    head: key.head,
-  });
-  const authoring = [session, input.derivedFrom].find(
-    (candidate): candidate is string =>
-      typeof candidate === "string" && authoredBy(authors, candidate),
-  );
-  if (!self && authoring)
-    return err(
-      "blocked",
-      `author_verdict: session ${authoring} authored ${branch}; a verdict must come from a different session`,
-      input.derivedFrom === undefined
-        ? `have a non-author session record the verdict: spawn a verifier subagent, which gets its own host-derived session (${HOST_DERIVED_SESSIONS}); or, as the author, pass --self (self-reviewed, never accepted)`
-        : `run the verifier as a separate session: spawn a verifier subagent, which gets its own host-derived session (${HOST_DERIVED_SESSIONS})`,
-    );
+  const authored = self
+    ? null
+    : authorVerdict(context.cwd, ledger.value.rows, {
+        branch,
+        base: key.base,
+        head: key.head,
+        session,
+        derivedFrom: input.derivedFrom,
+      });
+  if (authored) return authored;
   const captureFiles = input.captures ?? [];
   if (
     input.result === "verified" &&
@@ -3109,6 +3220,9 @@ export function recordVerdict(
     }
     storeCapturesInDb(store.value.root, captures, (context.now ?? new Date()).getTime());
   }
+  const now = input.head === undefined ? key.head : branchHead(context.cwd, branch);
+  if (input.head !== undefined && (key.head !== input.head || now !== input.head))
+    return headMoved(context.cwd, branch, input.head, now ?? key.head);
   const recorded = appendRow<VerdictRow>(
     context.cwd,
     {
@@ -3444,7 +3558,7 @@ const nextCommandFor = (
   brief: Omit<HandoffBrief, "nextCommand" | "next" | "nextGiven">,
 ): string => {
   const branchFlag = brief.branch ? ` --branch ${brief.branch}` : "";
-  const verify = `workit ledger verdict verified${branchFlag} --how "<method and evidence>"  (from a session that did not author the branch, with WORKIT_SESSION_ID set)`;
+  const verify = `workit ledger verdict verified${branchFlag} --head <commit judged> --how "<method and evidence>"  (from a session that did not author the branch, with WORKIT_SESSION_ID set)`;
   if (!brief.head) return "make the first commit on this branch, then: workit handoff";
   if (brief.dirty.dirty)
     return `commit or stash the ${brief.dirty.files} changed file(s), then: workit handoff`;

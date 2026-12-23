@@ -46,8 +46,8 @@ units of ~100+ lines each. Coupled work stays with one owner. Workit never spawn
    of the slices, or you if you wrote none. `independent` or high risk: a
    separate verifier session, never yours (doctrine: the ledger only refuses
    authors). One verifier may take a batch of slices, one verdict per branch
-   (`workit ledger verdict <result> --branch <b> --how "<evidence>"`), in a
-   session never chosen by the author. Spawn it with the brief's `verifier:` model (`workit models show --role verifier`). A review panel on separate models only at high risk.
+   (`workit ledger verdict <result> --branch <b> --head <sha> --how "<evidence>"`), in a
+   session never chosen by the author. Spawn it with the brief's `verifier:` model. A review panel on separate models only at high risk.
 8. **Fan in** with `workit fanout check`: out-of-scope files (any file outside
    it stops the fan-in) and `git merge-tree` conflicts with trunk and between
    siblings. Fix what it names until it exits 0; a merged slice reads as

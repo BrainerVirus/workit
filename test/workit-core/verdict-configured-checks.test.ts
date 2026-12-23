@@ -12,6 +12,7 @@ import { ledgerDeps } from "@/packages/workit-cli/src/verbs/ledger";
 import { appendObserved } from "@/packages/workit-core/src/ledger";
 import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
 import { fixture, tempRoot } from "./hooks/hook-fixtures";
+import { judgingTip } from "@/test/shared/helpers/judging-tip";
 
 const roots: string[] = [];
 afterAll(() => {
@@ -87,6 +88,7 @@ const verify = async (text: string, root: string) => {
   const argv = line
     .replace("<verified|failed|blocked>", "verified")
     .replace("<live|unit>", "live")
+    .replace("--head <commit you read>", "")
     .replace('--how "<what you ran and saw>"', "")
     .split(" ")
     .filter(Boolean)
@@ -97,7 +99,14 @@ const verify = async (text: string, root: string) => {
   roots.push(dir);
   writeFileSync(path.join(dir, "run.log"), "observed\n");
   const code = await main(
-    [...argv, "--how", "ran it", "--capture", path.join(dir, "run.log"), "--json"],
+    judgingTip(root, [
+      ...argv,
+      "--how",
+      "ran it",
+      "--capture",
+      path.join(dir, "run.log"),
+      "--json",
+    ]),
     {
       cwd: root,
       env: {

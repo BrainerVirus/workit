@@ -65,6 +65,8 @@ import {
   type WaitEstimate,
 } from "@workit-dev/core/src/core/heavy-eta";
 import { hostSessionFromEnv } from "@workit-dev/core/src/host-session";
+import { withOwnedLock } from "@workit-dev/core/src/core/owned-lock";
+import { hostAwareLockTimeout } from "@workit-dev/core/src/core/store-lock";
 import { emit, fail, ok, type Io } from "../output";
 import { recordReaped, workspaceResources } from "./check";
 
@@ -463,10 +465,27 @@ function readPatterns(file: string): PatternFile {
 }
 
 function writePatterns(file: string, value: PatternFile): void {
-  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const temp = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
   fs.renameSync(temp, file);
+}
+
+const PATTERNS_WAIT_MS = 5_000;
+
+/** Add or remove one pattern, read and written under one lock; null when another call keeps it. */
+function changePatterns(file: string, action: "add" | "remove", pattern: string) {
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  return withOwnedLock(`${file}.lock`, hostAwareLockTimeout(PATTERNS_WAIT_MS), () => {
+    const current = readPatterns(file);
+    const changed = current.patterns.includes(pattern) === (action === "remove");
+    if (!changed) return { changed, patterns: current.patterns };
+    const patterns =
+      action === "add"
+        ? [...current.patterns, pattern]
+        : current.patterns.filter((item) => item !== pattern);
+    writePatterns(file, { ...current, patterns });
+    return { changed, patterns };
+  });
 }
 
 const commandText = (args: string[]): string => {
@@ -496,21 +515,21 @@ async function heavy(args: string[], io: Io): Promise<number> {
           unblock: `workit lock heavy ${action} '<command words>'`,
         }),
       );
-    const current = readPatterns(file);
     const normalized = pattern.split(/\s+/u).join(" ");
-    const has = current.patterns.includes(normalized);
-    const patterns =
-      action === "add"
-        ? has
-          ? current.patterns
-          : [...current.patterns, normalized]
-        : current.patterns.filter((item) => item !== normalized);
+    let done: ReturnType<typeof changePatterns>;
     try {
-      if (patterns !== current.patterns) writePatterns(file, { ...current, patterns });
+      done = changePatterns(file, action, normalized);
     } catch (error) {
       return emit(io, fail("unavailable", `cannot write ${file}: ${(error as Error).message}`));
     }
-    const changed = action === "add" ? !has : has;
+    if (!done)
+      return emit(
+        io,
+        fail("busy", `another workit call is changing ${file}; nothing was written`, {
+          unblock: "retry in a moment",
+        }),
+      );
+    const { changed, patterns } = done;
     return emit(io, ok({ file, pattern: normalized, changed, patterns }), () => [
       action === "add"
         ? `workit: ${changed ? "added" : "already had"} heavy pattern "${normalized}" (machine-wide, ${file})`

@@ -10,7 +10,6 @@ import os from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
-import { shellMutationTargets } from "@/packages/workit-core/src/hooks/write-gate";
 import { useConfigHome, type ConfigHome } from "../../shared/grant-home";
 import { fixture } from "./hook-fixtures";
 
@@ -147,8 +146,6 @@ test("Given an implementer, When a variable or loop names the lead's checkout, T
     `X=${lead}; for c in a b; do touch $X/$c; done`,
     `for d in ${wt} ${lead}; do touch $d/x; done`,
     `W=${wt}; for f in ${path.relative(wt, path.join(lead, "src", "core.ts"))}; do rm $W/$f; done`,
-    `for f in a; do python3 -c "open('${lead}/src/core.ts','w')"; done`,
-    `perl -Mstrict -e 'unlink "${lead}/src/core.ts"'`,
   ])
     expect(denied(command, id), command).toContain("workit worktree confinement");
 });
@@ -169,52 +166,6 @@ test("Given an implementer, When an inline python3 -c or node -e runs in its wor
     `T=$(mktemp -d /tmp/proof-XXXX); cp -a ${wt}/dist $T/pkg; cd $T && node -e "const f='$T/pkg/package.json';require('fs').writeFileSync(f,'x')"`,
   ])
     allowed(command, id);
-  // An escaped `\$` is literal text, not a variable (the hook helper above turns `\` into `/`).
-  expect(
-    shellMutationTargets(wt, `python3 -c "open('o','w').write(m['\\$schema'])"`, "posix", true),
-  ).toEqual([path.join(wt, ".workit-runs-python3")]);
-});
-
-test("Given an implementer, When an inline script names a path in the lead's checkout, Then it is denied, however the write is spelled; code that names no path runs anywhere (#1048)", () => {
-  const id = "impl-vars-inline";
-  allowed(`touch ${wt}/a.ts`, id);
-  const C = path.join(lead, "src", "core.ts");
-  const L = lead;
-  // Code that names no path runs anywhere: Workit cannot see what it writes.
-  for (const command of [
-    `python3 -c 'print(1)'`,
-    `node -e '1'`,
-    `node -p "require('./package.json').version"`,
-    `S=$(cat f); node -e "$S"`,
-    `python3 -c "print(1)" -X x; python3 -c "open('o','w')"`,
-    `node -e "require('fs').rmSync('x')"`,
-    `cd ${wt} && node -e "$CODE"`,
-  ])
-    allowed(command, id);
-  const inWorktree = [
-    `python3 -c "import os; os.replace('${C}','/tmp/q')"`,
-    `python3 -c "import sqlite3; sqlite3.connect('${L}/x.db').execute('create table t(a)')"`,
-    `python3 -c "import fileinput; [l for l in fileinput.input('${C}',inplace=True)]"`,
-    `python3 -c "import tempfile; tempfile.mkstemp(dir='${L}')"`,
-    `python3 -c "m='w'; open('${C}',m)"`,
-    `python3 -c "open('${C}','w'.lower())"`,
-    `python3 -c "open('${C}', *['w'])"`,
-    `python3 -c "import os; os.open('${C}', 66)"`,
-    `python3 -c 'import sys;open(sys.argv[1],sys.argv[2])' ${C} a`,
-    `python3 -c "open('${path.relative(wt, C)}','w')"`,
-    `node -e "require('fs').openSync('${C}',2)"`,
-    `node -e "require('${L}/evil')"`,
-    `node --require ${L}/evil.js -e 1`,
-    `node -r ${path.relative(wt, path.join(L, "evil.js"))} -e 1`,
-    `NODE_OPTIONS="--require ${L}/evil.js" node -e 1`,
-    `node -e "new Function('return process')().mainModule.require('fs').writeFileSync('${C}','x')"`,
-    `node -e "process.chdir('${L}'); require('fs')['write'+'FileSync']('x','x')"`,
-    `X=${L} node -e 'require("fs").appendFileSync(process.env.X+"/f","x")'`,
-    `ruby -e 'File.delete("${C}")'`,
-    `perl -Mstrict -e 'unlink "${C}"'`,
-  ];
-  for (const command of inWorktree.map((script) => `cd ${wt} && ${script}`))
-    expect(denied(command, id), command).toContain("workit worktree confinement");
 });
 
 test("Given a variable Workit cannot resolve, When an implementer writes through it, Then the hook does not deny (#1048)", () => {

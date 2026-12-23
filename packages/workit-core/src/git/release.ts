@@ -102,6 +102,37 @@ const record = (cwd: string, actor: LedgerActor, row: ReleaseRow): void => {
   appendObserved(cwd, { ...row, actor });
 };
 
+/**
+ * What a release verb was doing when it stopped: its newest `<step>_started`
+ * row for `key` with no `<step>_done` row after it. Written before the act,
+ * so a verb run again tells its own unfinished branch, publish or retag from
+ * somebody else's.
+ */
+export function unfinishedStep(
+  cwd: string,
+  step: ReleaseStep,
+  key: { tag: string } | { branch: string },
+): ReleaseRow | null {
+  const [[field, value]] = Object.entries(key);
+  const last = releaseRows(cwd).findLast(
+    (row) =>
+      row[field] === value &&
+      (row.type === `release.${step}_started` || row.type === `release.${step}_done`),
+  );
+  return last?.type === `release.${step}_started` ? last : null;
+}
+
+/** `draft`: publishing a draft; `branch`: `release start`; `retag`: moving a published tag. */
+export type ReleaseStep = "draft" | "branch" | "retag";
+
+export const recordStep = (
+  cwd: string,
+  actor: LedgerActor,
+  step: ReleaseStep,
+  at: "started" | "done",
+  row: Record<string, unknown>,
+): void => record(cwd, actor, { ...row, type: `release.${step}_${at}` });
+
 // ---------------------------------------------------------------------------
 // start
 
@@ -162,20 +193,33 @@ export function releaseStart(
   const existing = git(cwd, ["for-each-ref", "--format=%(refname:short)", "refs/heads"])
     .stdout.split("\n")
     .filter((name) => name && versionIn(template, name) !== null);
-  if (existing.length)
+  const tag = `${line.tagPrefix}${version}`;
+  const base = kind === "hotfix" ? line.production : line.integration;
+  const wanted = branchFor(line, kind, version);
+  if (existing.length) {
+    const resumed =
+      existing.length === 1 &&
+      existing[0] === wanted &&
+      unfinishedStep(cwd, "branch", { branch: wanted })
+        ? resumeStart(
+            cwd,
+            { version, kind, branch: wanted, base, track: line.track, tag },
+            input.actor,
+          )
+        : null;
+    if (resumed) return resumed;
     return failure(
       "blocked",
       `release_exists: ${existing[0]} is still open; git-flow finishes one ${kind} before starting the next`,
       `workit release finish  # on ${existing[0]}`,
     );
-  const tag = `${line.tagPrefix}${version}`;
+  }
   if (resolveRef(cwd, `refs/tags/${tag}`))
     return failure(
       "blocked",
       `tag_exists: ${tag} already exists`,
       "start the next version instead",
     );
-  const base = kind === "hotfix" ? line.production : line.integration;
   // The release starts from the fetched remote base (gitBranch); local
   // commits on it that the remote lacks would silently stay out of it.
   const remote = pushRemoteName(cwd, base);
@@ -195,8 +239,9 @@ export function releaseStart(
         `land them on ${remote}/${base} first, or: git switch ${base} && git reset --keep ${remote}/${base}`,
       );
   }
+  recordStep(cwd, input.actor, "branch", "started", { branch: wanted, version, base });
   const branched = gitBranch(cwd, {
-    name: branchFor(line, kind, version),
+    name: wanted,
     base,
     ...(line.track ? { track: line.track } : {}),
   });
@@ -220,6 +265,34 @@ export function releaseStart(
     track: line.track,
     tag,
     notes: branched.data.notes,
+  });
+}
+
+/**
+ * A start that stopped after it made the branch: check it out and record what
+ * is missing. Where it began is the base commit it shares with its base.
+ */
+function resumeStart(
+  cwd: string,
+  release: Omit<ReleaseStartOutcome, "baseSha" | "notes">,
+  actor: LedgerActor,
+): ForgeResult<ReleaseStartOutcome> | null {
+  const { branch, base } = release;
+  const remote = pushRemoteName(cwd, base);
+  const from = [remote ? `refs/remotes/${remote}/${base}` : null, `refs/heads/${base}`].find(
+    (ref) => ref !== null && resolveRef(cwd, ref),
+  );
+  const shared = from ? git(cwd, ["merge-base", from, `refs/heads/${branch}`]) : null;
+  if (!shared?.ok) return null;
+  const baseSha = shared.stdout.trim();
+  const on = switchTo(cwd, branch);
+  if (!on.ok) return on;
+  if (!releaseRows(cwd).some((row) => row.type === "release.started" && row.branch === branch))
+    record(cwd, actor, { type: "release.started", ...release, head: baseSha });
+  return success({
+    ...release,
+    baseSha,
+    notes: [`${branch} was already made by a start that stopped; this run finished it`],
   });
 }
 
@@ -264,6 +337,11 @@ export type FinishPlan = {
   changelog: string | null;
   /** Local branches strictly behind their remote: the finish fast-forwards them. */
   behind: string[];
+  /**
+   * Local branches that hold only this release's merges while their remote
+   * moved on (a finish push it refused): the finish merges the remote in.
+   */
+  moved: string[];
   notes: string[];
   /** Said before merging, never blocking (integration mode pr). */
   warnings: string[];
@@ -293,7 +371,11 @@ function locate(cwd: string, version: string | null, track: string | null): Forg
   );
   /** The started row of `branch`, newest first: it names the release's line. */
   const startedRow = (branch: string) =>
-    started.findLast((row) => row.branch === branch && !finished.has(branch));
+    started.findLast((row) => row.branch === branch && !finished.has(branch)) ??
+    // No start recorded it, but a finish merged it and stopped.
+    rows.findLast(
+      (row) => row.type === "release.merged" && row.release === branch && !finished.has(branch),
+    );
   const lineOf = (branch: string, candidates: ReleaseLine[]): ReleaseLine => {
     const row = startedRow(branch);
     const byRow = row ? candidates.find((line) => line.track === (row.track ?? null)) : undefined;
@@ -459,6 +541,7 @@ export function planReleaseFinish(
   const { line, kind, version, branch } = located.data;
   const notes: string[] = [];
   const behind: string[] = [];
+  const moved: string[] = [];
   const dirty = git(cwd, ["status", "--porcelain", "--untracked-files=no"]).stdout.trim();
   if (dirty)
     return failure(
@@ -524,18 +607,13 @@ export function planReleaseFinish(
       return failure("not_found", `${name} exists neither locally nor on ${remote ?? "a remote"}`);
     if (!tracked || name === openRelease) continue;
     if (!isAncestor(cwd, tracked, local)) {
-      const behindFailure = failure(
-        "blocked",
-        `branch_behind: local ${name} is behind or diverged from ${remote}/${name}; git-flow finishes only onto up-to-date branches`,
-        `git switch ${name} && git merge --ff-only ${remote}/${name}  # then: workit release finish ${version}`,
-      );
-      // Strictly behind (no local commit the remote lacks): fast-forward, as the
-      // manual `git merge --ff-only` would. Divergence still refuses.
-      if (!isAncestor(cwd, local, tracked)) return behindFailure;
-      // Planning never moves a branch: the finish fast-forwards after its gates pass.
-      behind.push(name);
-      notes.push(`local ${name} is behind ${remote}/${name}; the finish fast-forwards it`);
-      continue;
+      // Planning never moves a branch: the finish does, after its gates pass.
+      if (isAncestor(cwd, local, tracked)) {
+        behind.push(name);
+        notes.push(`local ${name} is behind ${remote}/${name}; the finish fast-forwards it`);
+        continue;
+      }
+      moved.push(name);
     }
     // Published production commits arrive through the merge-back; not new.
     const productionTracked = remote
@@ -556,6 +634,14 @@ export function planReleaseFinish(
             git(cwd, ["rev-parse", "-q", "--verify", `${sha}^2`]).ok &&
             isAncestor(cwd, releaseTip, sha)
           ),
+      );
+    if (!foreign.length && moved.includes(name))
+      notes.push(`${remote}/${name} moved since the finish stopped; it is merged into ${name}`);
+    if (foreign.length && moved.includes(name))
+      return failure(
+        "blocked",
+        `branch_behind: local ${name} diverged from ${remote}/${name} with ${foreign.length} commit(s) that are not part of ${branch}; git-flow finishes only onto up-to-date branches`,
+        `land them through review first, or: git switch ${name} && git reset --keep ${remote}/${name}  # then: workit release finish ${version}`,
       );
     if (foreign.length)
       return failure(
@@ -622,6 +708,7 @@ export function planReleaseFinish(
     tagPrefix: line.tagPrefix,
     changelog: changelogSection(cwd, branchTip ?? production, version),
     behind,
+    moved,
     notes,
     warnings: integrationPrWarning(cwd, line.production),
   });
@@ -717,6 +804,14 @@ export function finishLocally(
         `git switch ${name} && git merge --ff-only ${plan.remote}/${name}  # then: workit release finish ${plan.version}`,
       );
     ran.push(`fast-forward ${name}`);
+  }
+  // Merged in, never reset: a merge-back conflict resolved by hand stays resolved.
+  for (const name of plan.moved) {
+    const on = switchTo(cwd, name);
+    if (!on.ok) return on;
+    const merged = mergeNoFf(cwd, `${plan.remote}/${name}`, name, plan.version);
+    if (!merged.ok) return merged;
+    ran.push(`merge ${plan.remote}/${name}`);
   }
   const base = {
     version: plan.version,

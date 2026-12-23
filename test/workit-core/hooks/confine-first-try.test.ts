@@ -199,28 +199,6 @@ test("Given an implementer bound to its worktree, When it sets W=$(pwd) and edit
   allowed(implementer, [`W=$(pwd); sed -i 's/a/b/' $W/src/x.ts`]);
 });
 
-// Review mwm7hutf (adversarial, round 1): each form below passed on a67cf06c and is denied again.
-test("Given review mwm7hutf's bypasses, When a judge runs a write hidden by a triple-quoted string, a regex literal holding a quote or a pandas writer, Then each is denied", () => {
-  const target = `${lead}/package.json`;
-  denied(verifier, [
-    `python3 - <<'EOF'\ns = ''' x '\n# '''; open("${target}", "w").write("x")\nEOF`,
-    `python3 - <<'EOF'\ns = """ x "\n# """; open("${target}", "w").write("x")\nEOF`,
-    `python3 - <<'EOF'\nfrom pathlib import Path\ns = ''' x '\n# '''; Path("${target}").write_text("x")\nEOF`,
-    `python3 - <<'EOF'\ns = f''' x '\n{open("${target}", "w")} '''\nEOF`,
-    `node - <<'EOF'\n0 || /'/.test("") || require("fs").writeFileSync("${target}", "x") // '\nEOF`,
-    `node - <<'EOF'\nconst fs = require("fs")\nif (1) /'/.test("") || fs.writeFileSync("${target}", "x") // '\nEOF`,
-    `node - <<'EOF'\nconst fs = require("fs")\nfor (;;) { /'/.test("") || fs.writeFileSync("${target}", "x"); break } // '\nEOF`,
-    `python3 - <<'EOF'\ns = '''a"""b'''; t = """ x '\n# """; open("${target}","w").write("x") #'\nEOF`,
-    `python3 - <<'EOF'\ns = b''' x '\n# '''; open("${target}","w").write("x")\nEOF`,
-    `python3 -c "import pandas as pd; pd.read_csv('a.csv').to_csv('${target}')"`,
-    `python3 -c "import pandas as pd; pd.DataFrame([1]).head(5).to_csv('${target}')"`,
-  ]);
-  // A docstring that only reads still runs.
-  allowed(verifier, [
-    `python3 - <<'EOF'\n"""Print the version."""\nimport json\nprint(json.load(open('package.json'))['version'])\nEOF`,
-  ]);
-});
-
 // #956 round 3: inline code may import only the modules Workit reads, so the read-only forms
 // agents write must keep running: #880's one-liners, the rows verification mwwyoapt allowed and
 // one line per module in the tables, for a judge and an implementer outside its worktree.

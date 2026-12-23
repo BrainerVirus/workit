@@ -2,6 +2,7 @@
 // a temp HOME, no real host, process list, registry or ~/.config.
 import { expect, test } from "bun:test";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -651,7 +652,10 @@ const OLD_MARKETPLACE = ["workflow", "toolkit"].join("-");
 const codexWithConfig = (
   w: ReturnType<typeof world>,
   start: { marketplaces: string[]; plugins: Record<string, string> },
+  /** Die at the n-th changing command: before it, half way through it, or once it is done. */
+  kill?: { step: number; when: "before" | "during" | "after" },
 ) => {
+  let steps = 0;
   const configFile = path.join(w.home, ".codex/config.toml");
   const marketplaces = new Set(start.marketplaces);
   const plugins = new Map(Object.entries(start.plugins));
@@ -682,20 +686,38 @@ const codexWithConfig = (
     );
     if (answer) return answer;
     const line = args.join(" ");
+    const clone = path.join(w.home, ".codex/.tmp/marketplaces/workit");
+    const step = (steps += 1);
+    const dies = () => {
+      throw new Error("killed");
+    };
+    if (kill?.step === step && kill.when === "before") dies();
     if (line === `plugin remove workit@${OLD_MARKETPLACE}`)
       plugins.delete(`workit@${OLD_MARKETPLACE}`);
     else if (line === `plugin marketplace remove ${OLD_MARKETPLACE}`)
       marketplaces.delete(OLD_MARKETPLACE);
-    else if (line === "plugin marketplace add https://github.com/BrainerVirus/workit.git")
-      marketplaces.add("workit");
-    else if (line === "plugin add workit@workit --json") {
+    else if (line === "plugin marketplace remove workit") {
+      rmSync(clone, { recursive: true, force: true });
+      marketplaces.delete("workit");
+    } else if (line === "plugin marketplace add https://github.com/BrainerVirus/workit.git") {
+      // codex-cli 0.179.0: one source is one marketplace, so while the old name
+      // has it this adds nothing; and a clone no config names refuses the add.
+      if (!marketplaces.has(OLD_MARKETPLACE)) {
+        if (existsSync(clone) && !marketplaces.has("workit"))
+          return { status: 1, stdout: "", stderr: "already added from a different source" };
+        mkdirSync(clone, { recursive: true });
+        if (kill?.step === step && kill.when === "during") dies();
+        marketplaces.add("workit");
+      }
+    } else if (line === "plugin add workit@workit --json") {
       if (!marketplaces.has("workit")) return { status: 1, stdout: "", stderr: "no marketplace" };
       plugins.set("workit@workit", "2.0.0");
     }
     save();
+    if (kill?.step === step && kill.when === "after") dies();
     return { status: 0, stdout: "" };
   };
-  return { run, configFile };
+  return { run, configFile, plugins };
 };
 
 test("Given Codex registered under the old marketplace name, When upgrade runs, Then the old registration is removed and workit@workit is registered once", async () => {
@@ -708,10 +730,10 @@ test("Given Codex registered under the old marketplace name, When upgrade runs, 
     const plan = previewUpgrade(["codex"], { ...w.deps, run: codex.run });
     expect(plan.entries).toHaveLength(1);
     expect(plan.entries[0].commands.map((c) => [c.command, ...c.args].join(" "))).toEqual([
-      `codex plugin remove workit@${OLD_MARKETPLACE}`,
       `codex plugin marketplace remove ${OLD_MARKETPLACE}`,
       "codex plugin marketplace add https://github.com/BrainerVirus/workit.git",
       "codex plugin add workit@workit --json",
+      `codex plugin remove workit@${OLD_MARKETPLACE}`,
     ]);
     expect(await runUpgradeCommand(["--hosts=codex", "--yes"], { ...w.deps, run: codex.run })).toBe(
       0,
@@ -726,6 +748,37 @@ test("Given Codex registered under the old marketplace name, When upgrade runs, 
   }
 });
 
+test.each([
+  ...[1, 2, 3, 4].flatMap((step) => [
+    { step, when: "before" as const },
+    { step, when: "after" as const },
+  ]),
+  { step: 2, when: "during" as const },
+])(
+  "Given the Codex move dies $when command $step, Then Codex still has a Workit plugin and the next upgrade finishes the move",
+  async (kill) => {
+    const w = world();
+    try {
+      const codex = codexWithConfig(
+        w,
+        {
+          marketplaces: [OLD_MARKETPLACE],
+          plugins: { [`workit@${OLD_MARKETPLACE}`]: "1.0.0" },
+        },
+        kill,
+      );
+      const deps = { ...w.deps, run: codex.run };
+      await runUpgradeCommand(["--hosts=codex", "--yes"], deps);
+      expect(codex.plugins.size).toBeGreaterThan(0);
+      expect(await runUpgradeCommand(["--hosts=codex", "--yes"], deps), w.text()).toBe(0);
+      expect([...codex.plugins]).toEqual([["workit@workit", "2.0.0"]]);
+      expect(readFileSync(codex.configFile, "utf8")).not.toContain(OLD_MARKETPLACE);
+    } finally {
+      w.cleanup();
+    }
+  },
+);
+
 test("Given an old-name Codex install already at the published version and workit already a marketplace, Then upgrade still migrates it, refreshing instead of re-adding the marketplace", () => {
   const w = world();
   try {
@@ -736,10 +789,10 @@ test("Given an old-name Codex install already at the published version and worki
     const plan = previewUpgrade(["codex"], { ...w.deps, run: codex.run });
     expect(plan.skipped).toEqual([]);
     expect(plan.entries[0].commands.map((c) => c.args.join(" "))).toEqual([
-      `plugin remove workit@${OLD_MARKETPLACE}`,
       `plugin marketplace remove ${OLD_MARKETPLACE}`,
       "plugin marketplace upgrade workit",
       "plugin add workit@workit --json",
+      `plugin remove workit@${OLD_MARKETPLACE}`,
     ]);
     expect(plan.entries[0].fix).toContain(`codex plugin remove workit@${OLD_MARKETPLACE}`);
   } finally {
@@ -751,7 +804,7 @@ test("Given apply leaves the old Codex registration in place, Then the row fails
   const w = world();
   try {
     const codex = codexWithConfig(w, {
-      marketplaces: [OLD_MARKETPLACE],
+      marketplaces: [OLD_MARKETPLACE, "workit"],
       plugins: { [`workit@${OLD_MARKETPLACE}`]: "1.0.0" },
     });
     // A Codex whose removals do nothing: both registrations would load hooks.
@@ -765,6 +818,26 @@ test("Given apply leaves the old Codex registration in place, Then the row fails
     w.cleanup();
   }
 });
+
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "Given a read-only config.json that holds trustedPaths, When upgrade applies, Then the key goes and the host steps run",
+  async () => {
+    const w = world();
+    const config = path.join(w.home, ".config/workit/config.json");
+    try {
+      write(config, { locale: "en", trustedPaths: ["/old"] });
+      chmodSync(config, 0o400);
+      const result = await applyUpgrade(previewUpgrade(["codex"], w.deps), w.deps);
+      expect(result.ok, result.error).toBe(true);
+      expect(result.hosts).toContainEqual(
+        expect.objectContaining({ host: "codex", status: "updated" }),
+      );
+      expect(JSON.parse(readFileSync(config, "utf8"))).toEqual({ locale: "en" });
+    } finally {
+      w.cleanup();
+    }
+  },
+);
 
 test("Given a host launched as `node …/codex.js`, Then the process is detected by its script basename", () => {
   expect(

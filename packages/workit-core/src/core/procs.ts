@@ -29,7 +29,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { appendObserved, type LedgerActor } from "../ledger";
 import { openThreadsStore, type ThreadsStore } from "../store/threads/store";
-import { readProc, upsertProc, type ProcKind, type ProcRow } from "../store/threads/procs";
+import {
+  readProc,
+  upsertProc,
+  type ProcKind,
+  type ProcPatch,
+  type ProcRow,
+} from "../store/threads/procs";
 import { scanBrowsers, type FoundBrowser } from "./browsers";
 import { leadOf } from "./live-session";
 import {
@@ -79,6 +85,9 @@ export type ProcExtra = {
   argv: string[] | null;
   /** The host pid's start time, so a reused host pid does not keep the owner alive (ruling B). */
   hostPidStart: string | null;
+  /** The `workit run --bg` that reserved the row, and its start time: the row is live before its command is. */
+  starterPid: number | null;
+  starterStart: string | null;
   /** The supervisor that runs the command and samples its memory. */
   supervisorPid: number | null;
   /** The supervisor's start time, so a reused supervisor pid is never taken for it. */
@@ -102,6 +111,8 @@ const blankExtra = (name: string): ProcExtra => ({
   state: "starting",
   argv: null,
   hostPidStart: null,
+  starterPid: null,
+  starterStart: null,
   supervisorPid: null,
   supervisorStart: null,
   stopSignal: null,
@@ -185,6 +196,24 @@ export const endProc = (
       : {},
   );
 
+/** How long a start may take where a pid's start time cannot be read (Windows), so a reused pid never holds a name. */
+const START_HOLD_MS = 60_000;
+
+/** Whether a row with no process yet is a start in progress: its starter or its supervisor still runs. */
+function starting(env: NodeJS.ProcessEnv, row: ProcRow): boolean {
+  const extra = readExtra(env, row.id);
+  if (extra?.state !== "starting") return false;
+  const recent = Date.now() - Date.parse(row.startedAt) < START_HOLD_MS;
+  return [
+    [extra.starterPid, extra.starterStart] as const,
+    [extra.supervisorPid, extra.supervisorStart] as const,
+  ].some(([pid, start]) => {
+    if (pid === null) return false;
+    const who = identity(pid, start);
+    return who === "same" || (who === "unknown" && recent);
+  });
+}
+
 /**
  * Is the row's process still there? A docker row with containers counts as
  * running while they may be (only `workit stop` ends it). A row whose leader
@@ -193,7 +222,8 @@ export const endProc = (
 export function rowRunning(env: NodeJS.ProcessEnv, row: ProcRow): "running" | "gone" | "reused" {
   if (row.kind === "docker" && (readExtra(env, row.id)?.containers ?? [null]).length)
     return "running";
-  if (row.pid === null) return row.pgid !== null && groupAlive(row.pgid) ? "running" : "gone";
+  if (row.pid === null)
+    return (row.pgid !== null && groupAlive(row.pgid)) || starting(env, row) ? "running" : "gone";
   const who = identity(row.pid, row.pidStart);
   if (who === "reused") return "reused";
   if (who === "gone") return row.pgid !== null && groupAlive(row.pgid) ? "running" : "gone";
@@ -206,11 +236,18 @@ export function settleProcs(
   env: NodeJS.ProcessEnv,
   rows: ProcRow[] = liveProcs(store),
 ): ProcRow[] {
-  return rows.filter((row) => {
-    const state = rowRunning(env, row);
-    if (state === "running") return true;
-    endProc(store, row.id, state === "reused" ? "found gone (pid reused)" : "found gone");
-    return false;
+  return rows.flatMap((row) => {
+    if (rowRunning(env, row) === "running") return [row];
+    // Looked at again under the write lock: a start may have registered its process meanwhile.
+    const settled = upsertProc(store, row.id, (current) => {
+      const state = current && current.endedAt === null ? rowRunning(env, current) : "running";
+      if (state === "running") return {};
+      return {
+        endedAt: new Date().toISOString(),
+        endReason: state === "reused" ? "found gone (pid reused)" : "found gone",
+      };
+    });
+    return settled.endedAt === null ? [settled] : [];
   });
 }
 
@@ -223,18 +260,81 @@ const inside = (child: string, parent: string): boolean => {
 export const processesWithin = (store: ThreadsStore, dir: string): ProcRow[] =>
   liveProcs(store).filter((row) => inside(row.cwd, dir));
 
-/** The live dev server of `repo` (its git common dir) under `name`, after dropping dead rows. */
-export function serverFor(
+/** Thrown out of the reserving transaction: the name is taken. */
+class NameTaken extends Error {
+  constructor(readonly row: ProcRow) {
+    super(`${row.id} already runs`);
+  }
+}
+
+/**
+ * Take the name `extra.name` in `row.repo` for the start `id`, before anything
+ * is spawned: one transaction looks for a live server of that repo and name
+ * and, when there is none, inserts the row. Returns the live one (nothing
+ * reserved), or null once the name is ours. The row has no pid until its
+ * supervisor starts the command, and is live only while this process or that
+ * supervisor runs, so a start that dies holds nothing.
+ */
+export function reserveServer(
   store: ThreadsStore,
   env: NodeJS.ProcessEnv,
-  repo: string,
-  name: string,
-): ProcRow | undefined {
-  const rows = liveProcs(store).filter(
-    (row) => row.repo === repo && row.kind !== "docker" && procName(env, row) === name,
-  );
-  return settleProcs(store, env, rows)[0];
+  id: string,
+  row: ProcPatch & Pick<ProcRow, "repo" | "cwd" | "cmd" | "kind">,
+  extra: Partial<ProcExtra> & { name: string },
+): ProcRow | null {
+  const holders = () =>
+    liveProcs(store).filter(
+      (held) =>
+        held.repo === row.repo && held.kind !== "docker" && procName(env, held) === extra.name,
+    );
+  // Dead rows end first, in their own transactions.
+  const live = settleProcs(store, env, holders())[0];
+  if (live) return live;
+  try {
+    upsertProc(store, id, () => {
+      const [held] = holders();
+      // Taken since the look above; one that died since is ended by the next look.
+      if (held) throw new NameTaken(held);
+      updateExtra(env, id, {
+        ...extra,
+        state: "starting",
+        starterPid: process.pid,
+        starterStart: procTree.start(process.pid),
+      });
+      return { ...row, startedAt: new Date().toISOString() };
+    });
+    return null;
+  } catch (error) {
+    if (error instanceof NameTaken) return error.row;
+    throw error;
+  }
 }
+
+/**
+ * The supervisor takes over the start `id`, in one transaction with the look
+ * of any other start: false when its reservation was ended meanwhile (stopped,
+ * or its starter died and another start took the name).
+ */
+export const claimStart = (store: ThreadsStore, env: NodeJS.ProcessEnv, id: string): boolean =>
+  store.write(() => {
+    const row = readProc(store, id);
+    if (row && row.endedAt !== null) return false;
+    updateExtra(env, id, {
+      supervisorPid: process.pid,
+      supervisorStart: procTree.start(process.pid),
+    });
+    return true;
+  });
+
+/** End the reservation `id` of a start that failed; a row whose command runs is left alone. */
+export const dropStart = (store: ThreadsStore, id: string, reason: string): void => {
+  if (!readProc(store, id)) return;
+  upsertProc(store, id, (current) =>
+    current?.endedAt === null && current.pid === null
+      ? { endedAt: new Date().toISOString(), endReason: reason }
+      : {},
+  );
+};
 
 /** `docker compose … up`, `docker-compose up` and `docker run` start containers. */
 export function procKind(argv: readonly string[]): ProcKind {
@@ -364,7 +464,8 @@ export type StoppedProc = {
   id: string;
   cmd: string;
   cwd: string;
-  outcome: "stopped" | "gone" | "reused";
+  /** `cancelled`: it was still starting, and its command does not run on. */
+  outcome: "stopped" | "cancelled" | "gone" | "reused";
   signal: "SIGTERM" | "SIGKILL" | null;
   containers: string[];
   /** The ledger row, or why it was not written. */
@@ -487,13 +588,37 @@ const withStore = async <T>(
   }
 };
 
+/** Wait until the supervisor of the ended start `id` has seen that and ended a command it had spawned. */
+async function startEnded(env: NodeJS.ProcessEnv, id: string, graceMs: number): Promise<void> {
+  const deadline = procTree.now() + graceMs + procsDeps.answerMs;
+  while (
+    procTree.now() < deadline &&
+    readExtra(env, id)?.state === "starting" &&
+    supervisorAlive(env, id)
+  )
+    await procTree.sleep(50);
+}
+
 /** Stop one row (no ownership or keep check: the caller made it) and record proc.stopped. */
 export async function stopProc(
   store: ThreadsStore,
-  row: ProcRow,
+  read: ProcRow,
   reason: string,
   context: StopContext,
 ): Promise<StoppedProc | SkippedProc> {
+  let row = read;
+  let cancelled = false;
+  if (row.pid === null && row.pgid === null && row.kind !== "docker") {
+    // Still starting when it was read. In one transaction: end it while it has
+    // no process, or see the one its supervisor registered meanwhile.
+    row = upsertProc(store, row.id, (current) =>
+      current?.endedAt === null && current.pid === null
+        ? { endedAt: new Date(context.now?.() ?? Date.now()).toISOString(), endReason: reason }
+        : {},
+    );
+    cancelled = row.pid === null;
+    if (cancelled) await startEnded(context.env, row.id, context.graceMs ?? procsDeps.graceMs);
+  }
   const extra = readExtra(context.env, row.id);
   const containers = row.kind === "docker" ? (extra?.containers ?? null) : [];
   if (containers?.length) {
@@ -525,6 +650,7 @@ export async function stopProc(
       );
   if (result.outcome === "refused") return { id: row.id, cmd: row.cmd, reason: result.detail };
   const signal = result.outcome === "stopped" ? result.signal : null;
+  const outcome = cancelled ? "cancelled" : result.outcome;
   const endReason =
     result.outcome === "reused" ? `${reason} (pid reused: nothing signalled)` : reason;
   endProc(store, row.id, endReason, context.now?.() ?? Date.now(), true);
@@ -537,7 +663,7 @@ export async function stopProc(
     pid: row.pid,
     owner: row.session,
     reason,
-    outcome: result.outcome,
+    outcome,
     signal,
     containers: containers ?? [],
   });
@@ -545,7 +671,7 @@ export async function stopProc(
     id: row.id,
     cmd: row.cmd,
     cwd: row.cwd,
-    outcome: result.outcome,
+    outcome,
     signal,
     containers: containers ?? [],
     recorded: row2.ok ? { id: String(row2.value.id) } : { error: row2.error },

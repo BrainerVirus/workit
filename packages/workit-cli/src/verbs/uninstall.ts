@@ -163,7 +163,7 @@ async function uninstallHosts(args: Args, io: Io): Promise<number> {
   const lines = [
     ...result.entries.map(
       (e) =>
-        `${e.status === "removed" ? style.ok(e.status) : e.status} ${style.path(e.path)}${e.detail ? ` (${e.detail})` : ""}`,
+        `${e.status === "removed" || e.status === "edited" ? style.ok(e.status) : e.status} ${style.path(e.path)}${e.detail ? ` (${e.detail})` : ""}`,
     ),
     ...result.skipped.map(
       (host) =>
@@ -195,7 +195,7 @@ async function uninstallHosts(args: Args, io: Io): Promise<number> {
   }
   return emit(io, ok(data), () => [
     ...lines,
-    result.entries.some((e) => e.status === "removed")
+    result.entries.some((e) => e.status !== "skipped")
       ? "Restart the host sessions to unload Workit."
       : "Nothing removed.",
   ]);

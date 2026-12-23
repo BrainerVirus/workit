@@ -1,9 +1,9 @@
-import { expect, setSystemTime, test } from "bun:test";
+import { expect, setSystemTime, spyOn, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { TaskStore, WorkitCore } from "@/packages/workit-core/src/core";
+import { TaskStore, WorkitCore, failure } from "@/packages/workit-core/src/core";
 import { parseAdvertisedOperation } from "@/packages/workit-core/src/core/operation-input";
 import { scope, taskStartRequest } from "@/test/workit-core/task-fixtures";
 import { planFanout } from "@/packages/workit-core/src/fanout";
@@ -258,6 +258,40 @@ test("a fresh managed launch correlates in memory, then binds the observed child
     expect(value.lifecycle.pendingLaunch("coordinator")).toBe(false);
   } finally {
     value.cleanup();
+  }
+});
+
+test("a normal launch looks its child up at most twice, whichever of its result and its creation comes first", async () => {
+  for (const createdFirst of [true, false]) {
+    const value = fixture();
+    try {
+      const child = { id: "ses_child1", parentID: "coordinator", directory: value.root };
+      const call = { tool: "subagent", sessionID: "coordinator", id: "call_1", input: REVIEWER };
+      await value.lifecycle.executeBefore(call);
+      value.sessions.set(child.id, { ...child, running: true, busy: 1 });
+      const looks = spyOn(value.sessions, "get");
+      const created = () =>
+        value.lifecycle.handleEvent({
+          type: "session.created",
+          data: {
+            sessionID: child.id,
+            parentID: child.parentID,
+            agent: REVIEWER.agent,
+            location: { directory: value.root },
+          },
+        });
+      if (createdFirst) await created();
+      await value.lifecycle.executeAfter({
+        ...call,
+        status: "completed",
+        result: { metadata: { sessionID: child.id }, content: [] },
+      });
+      if (!createdFirst) await created();
+      expect(value.worker().data.state).toBe("running");
+      expect(looks.mock.calls.filter(([id]) => id === child.id).length).toBeLessThanOrEqual(2);
+    } finally {
+      value.cleanup();
+    }
   }
 });
 
@@ -1005,6 +1039,111 @@ test("execution.succeeded and sparse deletion stop bound children", async () => 
       host: "opencode",
       handle: "ses_child1",
     });
+  } finally {
+    value.cleanup();
+  }
+});
+
+/** The fixture's worker bound to its running child `ses_child1`. */
+const runningChild = async (value: ReturnType<typeof fixture>) => {
+  const call = { tool: "subagent", sessionID: "coordinator", id: "call_1", input: REVIEWER };
+  await value.lifecycle.executeBefore(call);
+  value.sessions.set("ses_child1", {
+    id: "ses_child1",
+    parentID: "coordinator",
+    directory: value.root,
+  });
+  const result = { metadata: { sessionID: "ses_child1" }, content: [] };
+  await value.lifecycle.executeAfter({ ...call, status: "completed", result });
+  expect(value.worker().data.state).toBe("running");
+};
+
+test("Given a worker that ends while another write bumps the revisions, Then its row is stopped", async () => {
+  const value = fixture();
+  try {
+    await runningChild(value);
+    const lookup = value.sessions.get.bind(value.sessions);
+    // Assigning another worker writes the task and the workspace.
+    value.sessions.get = (sessionID) => {
+      if (sessionID === "ses_child1") value.assignWorker("investigator");
+      return lookup(sessionID);
+    };
+    await value.lifecycle.handleEvent({
+      type: "session.execution.succeeded",
+      data: { sessionID: "ses_child1" },
+    });
+    expect(value.worker().data.state).toBe("stopped");
+  } finally {
+    value.cleanup();
+  }
+});
+
+test("Given another process that writes between the read and the write of a worker's end, Then its row is stopped", async () => {
+  const value = fixture();
+  try {
+    await runningChild(value);
+    const write = TaskStore.prototype.mutateTaskAndWorkspace;
+    const spy = spyOn(TaskStore.prototype, "mutateTaskAndWorkspace");
+    spy.mockImplementationOnce(function (this: TaskStore, input) {
+      spy.mockRestore();
+      value.assignWorker("investigator");
+      return write.call(this, input);
+    });
+    await value.lifecycle.handleEvent({
+      type: "session.execution.succeeded",
+      data: { sessionID: "ses_child1" },
+    });
+    expect(value.worker().data.state).toBe("stopped");
+  } finally {
+    value.cleanup();
+  }
+});
+
+const END = { type: "session.execution.succeeded", data: { sessionID: "ses_child1" } };
+const DELETED = { type: "session.deleted", data: { sessionID: "ses_child1" } };
+const LEAD_END = { type: "session.execution.failed", data: { sessionID: "coordinator" } };
+for (const [name, end, next] of [
+  ["its session's next event", END, { ...END, type: "session.updated" }],
+  ["another session's run end", END, LEAD_END],
+  ["another session's run end, for a deleted session", DELETED, LEAD_END],
+] as const)
+  for (const cause of ["store", "host"])
+    test.skipIf(cause === "host" && end === DELETED)(
+      `Given a worker's end that the ${cause} does not take for a moment, When ${name} comes, Then the end is written`,
+      async () => {
+        const value = fixture();
+        try {
+          await runningChild(value);
+          const lookup = value.sessions.get.bind(value.sessions);
+          const spy = spyOn(TaskStore.prototype, "mutateTaskAndWorkspace");
+          if (cause === "store") spy.mockReturnValue(failure("busy", "locked"));
+          else value.sessions.get = () => undefined;
+          await value.lifecycle.handleEvent(end);
+          // Still not taken: it stays owed.
+          await value.lifecycle.handleEvent(next);
+          spy.mockRestore();
+          expect(value.worker().data.state).toBe("running");
+          value.sessions.get = lookup;
+          if (end === DELETED) value.sessions.delete("ses_child1");
+          await value.lifecycle.handleEvent(next);
+          expect(value.worker().data.state).toBe("stopped");
+        } finally {
+          value.cleanup();
+        }
+      },
+    );
+
+test("Given a worker's end that could not be written, When its session runs again, Then the old end does not stop the new run", async () => {
+  const value = fixture();
+  try {
+    await runningChild(value);
+    const spy = spyOn(TaskStore.prototype, "mutateTaskAndWorkspace");
+    spy.mockReturnValue(failure("busy", "locked"));
+    await value.lifecycle.handleEvent(END);
+    spy.mockRestore();
+    await value.lifecycle.handleEvent({ ...END, type: "session.execution.started" });
+    await value.lifecycle.handleEvent(LEAD_END);
+    expect(value.worker().data.state).toBe("running");
   } finally {
     value.cleanup();
   }

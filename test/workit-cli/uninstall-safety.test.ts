@@ -296,7 +296,9 @@ const promised = (rows: Row[]) =>
           ? [row.host, row.path, "skipped", row.detail]
           : row.kind === "unreadable"
             ? [row.host, row.path, "failed", row.detail]
-            : [row.host, row.path, "removed"],
+            : row.kind === "edit-json-remove" || row.kind === "forget-ownership"
+              ? [row.host, row.path, "edited"]
+              : [row.host, row.path, "removed"],
       ),
     )
     .toSorted();
@@ -305,7 +307,7 @@ const reported = (outcomes: Outcome[]) =>
   outcomes
     .map((entry) =>
       JSON.stringify(
-        entry.status === "removed"
+        entry.status === "removed" || entry.status === "edited"
           ? [entry.host, entry.path, entry.status]
           : [entry.host, entry.path, entry.status, entry.detail],
       ),

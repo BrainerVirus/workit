@@ -13,6 +13,7 @@ import os from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import { appendObserved, codeKey } from "@/packages/workit-core/src/ledger";
+import { judgingTip } from "@/test/shared/helpers/judging-tip";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -77,12 +78,15 @@ const cli = async (cwd: string, args: string[], extra: NodeJS.ProcessEnv = {}) =
   let stdout = "";
   let stderr = "";
   const split = args.includes("--") ? args.indexOf("--") : args.length;
-  const code = await main([...args.slice(0, split), "--json", ...args.slice(split)], {
-    cwd,
-    env: { ...env(), ...extra },
-    stdout: (text) => void (stdout += text),
-    stderr: (text) => void (stderr += text),
-  });
+  const code = await main(
+    judgingTip(cwd, [...args.slice(0, split), "--json", ...args.slice(split)]),
+    {
+      cwd,
+      env: { ...env(), ...extra },
+      stdout: (text) => void (stdout += text),
+      stderr: (text) => void (stderr += text),
+    },
+  );
   return { code, stderr, json: () => JSON.parse(stdout) };
 };
 

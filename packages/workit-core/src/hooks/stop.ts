@@ -330,7 +330,7 @@ const unverified = (
   const has = check.review === "self-reviewed" ? "only a self verdict" : "no current verdict";
   const verifier = `${descriptor.subagents.agentPrefix}verifier`;
   const how = independent
-    ? `hand it to a session that did not author it (the ${verifier} agent records \`workit ledger verdict <result> --branch ${branch} --how "<evidence>"\`), or tell the user it is unverified. Never record a verdict on your own work as independent.`
+    ? `hand it to a session that did not author it (the ${verifier} agent records \`workit ledger verdict <result> --branch ${branch} --head <commit judged> --how "<evidence>"\`), or tell the user it is unverified. Never record a verdict on your own work as independent.`
     : `after an observed passing \`workit check test\`, record your own: \`workit ledger verdict tests-verified --self --branch ${branch} --how "<what you ran>"\` (shown as self-reviewed), or tell the user it is unverified.`;
   return {
     kind: "verdict",

@@ -3,7 +3,8 @@
 // under a detached supervisor and register it, so `workit ps` lists it and
 // `workit stop` (or the session's end) stops it.
 //
-//   - One dev server per repo and name: a second start in the same checkout
+//   - One dev server per repo and name, its row reserved before anything is
+//     spawned, so two starts at once cannot both run: a second start in the same checkout
 //     prints the live one's id and port and starts nothing; from another
 //     checkout of the repo it fails naming the live one's cwd, branch and
 //     owner (ruling D).
@@ -26,13 +27,14 @@ import { repoResources } from "@workit-dev/core/src/core/resources";
 import { procTree } from "@workit-dev/core/src/core/proc-tree";
 import {
   DEFAULT_PROC_NAME,
+  dropStart,
   newProcId,
   openProcs,
   procKind,
   procLogFile,
   procName,
   readExtra,
-  serverFor,
+  reserveServer,
   stopProcesses,
   updateExtra,
 } from "@workit-dev/core/src/core/procs";
@@ -221,11 +223,53 @@ export async function run(argv: string[], io: Io): Promise<number> {
   const top = dirs?.top ? realpath(dirs.top) : null;
   const kind = procKind(argvToRun);
 
+  const workspace = await workspaceResources(io);
+  const sources = [
+    { label: "workspaces.json", trust: "machine" as const, value: workspace.value },
+    { label: CHECKS_FILE, trust: "repo" as const, value: repoResources(loadCheckConfig(cwd)) },
+  ];
+  const id = newProcId();
+  const owner = agent === null ? null : runDeps.hostPid();
+  const lead = acting.session ? leadOf(acting.session) : null;
+  const host = real.kind === "none" ? null : (acting.host ?? real.host);
+  const branch = top ? currentBranch(top) : null;
+  const facts = {
+    name,
+    argv: argvToRun,
+    hostPidStart: owner === null ? null : procTree.start(owner),
+  };
+  const drop = (reason: string): void => {
+    const store = openProcs(env);
+    try {
+      dropStart(store, id, reason);
+    } finally {
+      store.close();
+    }
+  };
+
   if (repo && kind !== "docker") {
+    const row = {
+      session: acting.session,
+      lead,
+      host,
+      hostPid: owner,
+      repo,
+      cwd,
+      branch,
+      cmd: argvToRun.join(" "),
+      kind,
+      port,
+    };
     const store = openProcs(env);
     let live;
     try {
-      live = serverFor(store, env, repo, name);
+      const waited = Date.now();
+      live = reserveServer(store, env, id, row, facts);
+      // A start in progress: wait for its pid, or take the name if it fails.
+      while (live?.pid === null && Date.now() - waited < runDeps.startBoundMs) {
+        await runDeps.sleep(100);
+        live = reserveServer(store, env, id, row, facts);
+      }
     } finally {
       store.close();
     }
@@ -258,13 +302,6 @@ export async function run(argv: string[], io: Io): Promise<number> {
     }
   }
 
-  const workspace = await workspaceResources(io);
-  const sources = [
-    { label: "workspaces.json", trust: "machine" as const, value: workspace.value },
-    { label: CHECKS_FILE, trust: "repo" as const, value: repoResources(loadCheckConfig(cwd)) },
-  ];
-  const id = newProcId();
-  const owner = agent === null ? null : runDeps.hostPid();
   if (parsed.noLease) {
     const recorded = appendObserved(cwd, {
       type: "proc.no_lease",
@@ -273,18 +310,15 @@ export async function run(argv: string[], io: Io): Promise<number> {
       cmd: argvToRun.join(" "),
       reason: parsed.reason,
     });
-    if (!recorded.ok)
+    if (!recorded.ok) {
+      drop("not started: its reason could not be recorded");
       return emit(
         io,
         fail("unavailable", `--no-lease needs its reason in the ledger: ${recorded.error}`),
       );
+    }
   }
-  updateExtra(env, id, {
-    name,
-    state: "starting",
-    argv: argvToRun,
-    hostPidStart: owner === null ? null : procTree.start(owner),
-  });
+  updateExtra(env, id, { ...facts, state: "starting" });
   const spec: SupervisorSpec = {
     id,
     argv: argvToRun,
@@ -293,11 +327,11 @@ export async function run(argv: string[], io: Io): Promise<number> {
     kind,
     port,
     session: acting.session,
-    lead: acting.session ? leadOf(acting.session) : null,
-    host: real.kind === "none" ? null : (acting.host ?? real.host),
+    lead,
+    host,
     hostPid: owner,
     repo,
-    branch: top ? currentBranch(top) : null,
+    branch,
     noLease: parsed.noLease,
     sources,
     expectedRssBytes: EXPECTED_RSS_BYTES,
@@ -314,6 +348,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
       windowsHide: true,
     }).unref();
   } catch (error) {
+    drop("its supervisor could not start");
     return emit(io, fail("failed", `could not start the supervisor: ${(error as Error).message}`));
   }
 
@@ -383,13 +418,15 @@ export async function run(argv: string[], io: Io): Promise<number> {
     }
   }
   const extra = readExtra(env, id);
-  if (extra?.state !== "running")
+  if (extra?.state !== "running") {
+    drop("its supervisor did not start it in time");
     return emit(
       io,
       fail("failed", `the supervisor did not start ${argvToRun.join(" ")} within the start bound`, {
         data: { id },
       }),
     );
+  }
   const store = openProcs(env);
   try {
     const row = readProc(store, id);

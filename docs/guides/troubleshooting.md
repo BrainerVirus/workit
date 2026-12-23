@@ -13,6 +13,7 @@ maps common symptoms to those ids.
 | Hook answers "workit context skipped: host under load" | `hook_deadline` | Rare under normal load; see the [Claude Code guide](claude-code.md) for `WORKIT_HOOK_DEADLINE_MS` |
 | A tool call is denied with "workit: host under load, this call was not judged" | `hook_deadline` (denied unjudged) | Past the hook's hard limit, a raw merge, push, forge API write, `ytrack` call, registry write or confined subagent write is denied unjudged. Retry once; if it repeats, lower the load or run the workit verb (`workit pr merge`) |
 | A partly staged file shows only its staged hunks after a `workit git commit` was killed | `unstaged_backups` | The rest is kept under the git dir's `workit/unstaged-*`: `workit gc --unstaged` lists it, `--apply` puts back each file nobody edited since; an edited file is never overwritten, so copy it back from the folder by hand |
+| `fanout worktree create` or `release` was killed, or failed part way | none | Run the same command again; see [A slice worktree was left half made or half removed](#a-slice-worktree-was-left-half-made-or-half-removed) |
 | Store grows large | none | `workit gc --dry-run`, then `workit gc` |
 | `recovery` copies from 2.x reported | none | `workit gc --prune-recovery --yes` |
 | A hook prints `[workit] <host> hook unavailable` | `hook_node`, `hook_runs` | The hook failed open: see [Workit hooks are off](#workit-hooks-are-off) (a Node 24+ for the hooks, or `workit upgrade` and a host restart) |
@@ -81,6 +82,27 @@ row as skipped. The steps that do not need it still run: Workit installs the
 Codex role agents from the newest cached plugin, and the row says whether that
 worked or why it was skipped.
 
+An install under Workit's earlier Codex marketplace name is moved in steps, and
+the old plugin is removed last. If the move stops half way, Codex keeps running
+the old plugin: run `workit upgrade --hosts=codex` again and it goes on.
+
+## An uninstall stopped half way
+
+`workit uninstall` replaces each host config file whole, so a stopped run leaves
+the old file or the new one. Run it again to finish. A file that another program
+changed at the same moment is left alone and its row says so.
+
+For Codex and Claude Code, Workit runs the host's own commands first. When one
+fails, the later steps of that host do not run and `workit uninstall` exits 1.
+Codex's row says what is still there and the commands that remove it. If `codex`
+is not on PATH, nothing of Codex changes: put it on PATH and run the uninstall
+again.
+
+The file as it was before each edit is in
+`~/.local/state/workit/upgrades/<time>-uninstall/`; the row names the copy.
+These copies can hold secrets and Workit never removes them: delete the folder
+once you no longer need it.
+
 ## OpenCode stays one Workit version behind
 
 `workit doctor` reports `stale_install` when OpenCode's Workit plugin is older
@@ -120,3 +142,38 @@ the old copies once merged.
 as `stray_workit`, with the command that moves it (`workit --cwd <folder> dir
 notes`). The [file locations](../agents/file-locations.md#a-workit-outside-git)
 reference has the details.
+
+## A slice worktree was left half made or half removed
+
+`workit fanout worktree create` and `release` can be killed at any step (a
+shell's time limit during the dependency install is the usual one). Run either
+command again:
+
+- After a killed `create`, `create` finishes the same worktree and installs its
+  dependencies from the start, and `release` removes it. When its files were
+  deleted meanwhile, `create` makes it again.
+- After a `release` that failed or was killed, `release` goes on where it
+  stopped (with `--force` again, if it had that), and `create` finishes the
+  release before it makes the worktree again. When the message names a file or
+  directory that cannot be deleted, close what has it open or fix its
+  permissions first.
+- Until then `git worktree list --verbose` shows the worktree as locked, with
+  the reason `workit-creating` or `workit-releasing`, so no cleanup takes it.
+- `busy` (exit 4) with "another workit command is at work on slice" means the
+  other command is still running: let it finish. The lock of a killed command
+  is taken over at once, or after 30 seconds when it was killed while it took
+  the lock.
+
+Workit never deletes work it cannot tell from its own, so it refuses, changes
+nothing and names the way out when:
+
+| What it finds | Way out |
+| --- | --- |
+| Files someone wrote in the half-made worktree | Commit them, or `release --force` to drop them |
+| Commits made there | `release` when they are on the slice's branch, which is kept; else `git -C <worktree> branch <name>` first |
+| Something else at the path (a clone, another worktree, a directory) | Move it away, then run the command again |
+| The worktree is gone, but git's record of it has staged changes or a commit no branch holds | `git worktree repair <where it is now>` when it was moved with `mv` |
+
+A worktree left half made by a Workit version before this one has no record to
+go on from: remove it with `git worktree remove <path>` once you know what it
+holds.
