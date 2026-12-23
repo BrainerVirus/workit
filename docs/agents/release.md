@@ -131,6 +131,55 @@ bundle inlined a registry copy from `packages/*/node_modules/@workit-dev`
 instead of the tagged source; the release job sets
 `NPM_CONFIG_WORKSPACES_UPDATE=false` so `npm version` never installs one.
 
+## Tag rulesets
+
+The hooks refuse a raw push of tags, but a hook only sees what it can read: a
+fixture script whose `cd` failed once pushed four test tags to the real origin
+(#1229). The server should refuse them too. The owner sets two tag rulesets,
+once, signed in as an admin of the repository. An agent never runs these calls
+(the shell hook denies a ruleset change).
+
+1. No tag outside `workit-dev-v*` can be created or moved. Nobody bypasses it,
+   because agents push with the owner's own login. The release job is not
+   affected: its tags are excluded, so it needs no bypass either.
+
+   ```bash
+   gh api -X POST repos/BrainerVirus/workit/rulesets --input - <<'JSON'
+   {
+     "name": "Only release tags",
+     "target": "tag",
+     "enforcement": "active",
+     "bypass_actors": [],
+     "conditions": {
+       "ref_name": { "include": ["~ALL"], "exclude": ["refs/tags/workit-dev-v*"] }
+     },
+     "rules": [{ "type": "creation" }, { "type": "update" }]
+   }
+   JSON
+   ```
+
+2. A release tag, once made, never moves and is never deleted. Creating one
+   stays allowed.
+
+   ```bash
+   gh api -X POST repos/BrainerVirus/workit/rulesets --input - <<'JSON'
+   {
+     "name": "Release tags never move",
+     "target": "tag",
+     "enforcement": "active",
+     "bypass_actors": [],
+     "conditions": {
+       "ref_name": { "include": ["refs/tags/workit-dev-v*", "refs/tags/v*"], "exclude": [] }
+     },
+     "rules": [{ "type": "update" }, { "type": "deletion" }]
+   }
+   JSON
+   ```
+
+`gh api repos/BrainerVirus/workit/rulesets` lists them. A stray tag can still
+be deleted. A 14.x maintenance release (`v*`) needs `refs/tags/v14.*` added to
+the first ruleset's `exclude` before it runs.
+
 ## npm trusted publishing
 
 Releases publish with npm trusted publishing: npm authenticates
