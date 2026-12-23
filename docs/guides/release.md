@@ -53,7 +53,8 @@ In order, it:
    `ci_unknown`. On GitLab the commit date counts. The default,
    `trunkCi=required`, refuses an empty set (`ci_unknown`).
 4. Refuses a tag that already exists here or on the remote (`tag_exists`):
-   a release tag never moves.
+   a release tag never moves. The exception is a tag this command made itself
+   in a run that stopped (see [below](#a-release-that-stopped)).
 5. When the repository keeps a changelog (`CHANGELOG.md` or the workspace's
    `changelogPath`), requires a `## [X.Y.Z]` section at that commit
    (`changelog_section_missing`, which names the heading it looked for: the
@@ -69,7 +70,8 @@ In order, it:
    branch moves, so the checkout can be on any branch, even behind.
 7. Pushes the tag through `workit git push --release`, with the same grant,
    identity and remote-tip checks. When the push is refused, it deletes the
-   local tag it made so a rerun can tag again.
+   local tag it made so a rerun can tag again. When it cannot tell whether
+   the remote has the tag, it keeps it, and a rerun goes on from there.
 8. With `--wait` (`--timeout`, default 30m, one deadline for the CI wait
    and this one; `--interval`, default 30s), it polls the workflow runs on the tag (GitHub Actions runs, GitLab tag
    pipelines), showing each run and its state. It fails when one fails, and
@@ -151,6 +153,24 @@ resolves it to a laxer line, and a tag that a `review` track without a
 
 Workit never creates the forge release itself. The tag's release workflow
 does.
+
+## A release that stopped
+
+A release command that was killed, timed out or lost the network is run again
+as it was: it goes on from where it stopped. This holds for `release start`,
+`release finish`, `release publish`, `release tag` and `release package`.
+Each one records what it is about to make before it makes it, so on the next
+run it knows its own work:
+
+- `release tag` and `release package` go on from the tag they made, here or on
+  the remote, on the commit they recorded, even when the trunk moved since.
+  That commit's checks passed before it was tagged, so CI is not read again.
+  The grants and, under `releaseNotes: review`, your approval of the current
+  draft are. A tag at another commit, a tag somebody else made and a finished
+  release are refused `tag_exists`, as before.
+- `release publish --draft` that published the draft but never got the answer,
+  or stopped in `--wait`, records it and goes on waiting.
+- `release start` checks out the branch it made and records it.
 
 ## `workit release tag <vX.Y.Z> --float-major`
 
@@ -255,8 +275,16 @@ so on a GitLab repository the verb refuses `no_draft_releases`.
 
 When a local production or merge-back branch (for example `develop`) is strictly
 behind its remote, `workit release finish` fast-forwards it and says so. A local
-branch that has commits its remote lacks (diverged) is still refused with
+branch that also has commits of its own (diverged) is still refused with
 `branch_behind`.
+
+A finish push is refused when somebody pushed to one of those branches after the
+finish read them. Run `workit release finish <version>` again: it merges the
+remote branch into the local one, which then holds only this release's merges
+and what moved, and pushes. When production is what moved, the tag that was
+never pushed is made again on the new production commit, so the release holds
+everything production has. A tag the remote has never moves. `--dry-run` lists
+these merges.
 
 A finish merges, tags, pushes and publishes, which can outlast a host's shell
 timeout: its first line (on stderr) says to run it in the background, like

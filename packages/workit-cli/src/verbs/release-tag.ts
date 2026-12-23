@@ -29,14 +29,23 @@ import {
   tagWorkflowRuns,
   trunkCiPresence,
   writeReleaseBody,
+  type ReleaseTagPlan,
   type ReleaseWorkflow,
   type WorkflowRun,
 } from "@workit-dev/core/src/core/release-tag";
+import {
+  changelogSection,
+  recordStep,
+  restoreTag,
+  unfinishedStep,
+  unfinishedTag,
+} from "@workit-dev/core/src/git/release";
+import { parseRemoteUrl, pushRemoteName, pushUrl } from "@workit-dev/core/src/git/rev";
 import { workspaceChangelog, workspaceTrunkCi } from "@workit-dev/core/src/core/workspaces";
 import { NO_CHECKS_GRACE_MS } from "@workit-dev/core/src/forge/ci-presence";
 import type { ResolvedForge } from "@workit-dev/core/src/forge/resolve";
 import { verifyReleased } from "@workit-dev/core/src/forge/verify";
-import { actorFromEnv, appendObserved } from "@workit-dev/core/src/ledger";
+import { actorFromEnv, appendObserved, readLedger } from "@workit-dev/core/src/ledger";
 import { emit, fail, ok, type Envelope, type Io } from "../output";
 import { progressFor } from "../progress";
 import {
@@ -78,6 +87,34 @@ const blocked = (
  * release, to `remote.name` (the trunk `remote.branch`'s push remote).
  */
 export type TagPush = (tag: string, remote: { name: string; branch: string }) => Promise<Envelope>;
+
+/**
+ * The plan of a run that stopped after it made `tag`: the commit it recorded,
+ * whose checks (trunk, changelog, CI) passed before it was tagged. Null when
+ * there is none, and planReleaseTag decides as for any tag.
+ */
+function stoppedTagPlan(
+  cwd: string,
+  tag: string,
+  at: string | null,
+  parsed: { version: string; tagPrefix: string; production: string },
+): ReleaseTagPlan | null {
+  const remote = pushRemoteName(cwd, parsed.production);
+  const row = remote ? unfinishedTag(cwd, { tag, remote, at }) : null;
+  if (!remote || !row) return null;
+  const target = String(row.head);
+  return {
+    ...parsed,
+    tag,
+    remote,
+    at: String(row.at),
+    target,
+    trunkTip: target,
+    changelog: changelogSection(cwd, target, parsed.version),
+    changelogFiles: [],
+    local: parseRemoteUrl(pushUrl(cwd, remote) ?? "")?.protocol === "file",
+  };
+}
 
 type Waited =
   | { ok: true; runs: WorkflowRun[]; release: { url: string | null } }
@@ -232,9 +269,14 @@ export async function releaseTag(argv: string[], io: Io, pushTag: TagPush): Prom
       io,
       `release tag ${tag} --wait waits for pending CI on the trunk, then for the release workflow, up to ${Math.round(timeoutMs / 60_000)}m in all; ${BACKGROUND_HINT}`,
     );
+  // A run that stopped after the tag goes on from it: its checks passed then.
+  const stopped = stoppedTagPlan(io.cwd, tag, flags.values.at ?? null, parsed.data);
   const planned = progressFor(io).runSync(
     "Fetching the trunk and checking the tag",
-    () => planReleaseTag(io.cwd, { tag, at: flags.values.at ?? null }),
+    () =>
+      stopped
+        ? { ok: true as const, data: stopped }
+        : planReleaseTag(io.cwd, { tag, at: flags.values.at ?? null }),
     (r) => (r.ok ? "done" : "failed"),
   );
   if (!planned.ok) return forgeFail(io, planned, { tag });
@@ -247,7 +289,7 @@ export async function releaseTag(argv: string[], io: Io, pushTag: TagPush): Prom
   if ("blocked" in decision)
     return emit(
       io,
-      fail("blocked", `${decision.blocked}; nothing was tagged or pushed`, {
+      fail("blocked", `${decision.blocked}; nothing was ${stopped ? "" : "tagged or "}pushed`, {
         unblock: decision.unblock,
         data: { ...plan, reason: "release_notes_unapproved", step: "release-notes" },
       }),
@@ -263,7 +305,6 @@ export async function releaseTag(argv: string[], io: Io, pushTag: TagPush): Prom
     if (!connected.ok) return forgeFail(io, connected, { tag, step: "ci" });
     resolved = connected.data;
     const forge = connected.data.forge;
-    const trunk = `${plan.remote}/${plan.production}`;
     workflow = releaseWorkflowOn(io.cwd, forge.kind, plan.target, tag);
     // --wait watches the workflow the tag push starts: with none, fail before anything waits.
     if (wait && workflow.present === false)
@@ -271,13 +312,24 @@ export async function releaseTag(argv: string[], io: Io, pushTag: TagPush): Prom
         io,
         fail(
           "blocked",
-          `no_release_workflow: ${workflow.why}, so --wait has no release workflow to watch; nothing was tagged`,
+          `no_release_workflow: ${workflow.why}, so --wait has no release workflow to watch; nothing was ${stopped ? "pushed" : "tagged"}`,
           {
             unblock: `workit release tag ${tag}  # without --wait (after: workit ci wait --branch ${plan.production}, while its CI runs); then publish the forge release from the changelog: workit git push --release ${tag}`,
             data: { ...plan, reason: "no_release_workflow", step: "workflow" },
           },
         ),
       );
+    if (workflow.present === false)
+      notes.push(
+        `${workflow.why}: no release workflow publishes the forge release; publish it from the changelog: workit git push --release ${tag}`,
+      );
+  }
+  if (stopped)
+    notes.push(`${tag} was already made by a run that stopped; this run goes on from it`);
+  else if (resolved) {
+    const trunk = `${plan.remote}/${plan.production}`;
+    const connected = { data: resolved };
+    const forge = resolved.forge;
     const trunkCi = workspaceTrunkCi(io.cwd).mode;
     // --wait: pending (or not yet reported) CI on the target is waited out first.
     const read =
@@ -326,7 +378,7 @@ export async function releaseTag(argv: string[], io: Io, pushTag: TagPush): Prom
     const verdict = releaseCiVerdict(checks.data, plan, rerun, {
       mode: trunkCi,
       presence: read.data.presence,
-      releaseWorkflow: workflow.present !== false,
+      releaseWorkflow: workflow?.present !== false,
       workspace: workspaceChangelog(io.cwd).workspace,
     });
     if (!verdict.green)
@@ -339,10 +391,6 @@ export async function releaseTag(argv: string[], io: Io, pushTag: TagPush): Prom
       );
     ci = { passing: verdict.passing };
     if (verdict.noCi) notes.push(verdict.noCi);
-    if (workflow.present === false)
-      notes.push(
-        `${workflow.why}: no release workflow publishes the forge release; publish it from the changelog: workit git push --release ${tag}`,
-      );
   }
   const steps = [
     ...(decision.mode === "review"
@@ -350,7 +398,7 @@ export async function releaseTag(argv: string[], io: Io, pushTag: TagPush): Prom
           `release notes of ${plan.version}: the user approved the current draft (releaseNotes review)`,
         ]
       : []),
-    `tag ${tag} (annotated) on ${plan.at} (${short(plan.target)}); no local branch moves`,
+    `tag ${tag} (annotated) on ${plan.at} (${short(plan.target)}); ${stopped ? "already made" : "no local branch moves"}`,
     `push ${tag} (workit git push --release; remote tip verified)`,
     wait
       ? `wait for the release workflow on ${tag} and verify the forge release`
@@ -365,7 +413,11 @@ export async function releaseTag(argv: string[], io: Io, pushTag: TagPush): Prom
       ...notes.map((note) => `note: ${note}`),
     ]);
   const actor = actorFromEnv(io.env);
-  const tagged = createReleaseTag(io.cwd, plan, actor);
+  if (!stopped)
+    recordStep(io.cwd, actor, "tag", "started", { tag, head: plan.target, at: plan.at });
+  const tagged = stopped
+    ? restoreTag(io.cwd, tag, plan.remote)
+    : createReleaseTag(io.cwd, plan, actor);
   if (!tagged.ok) return forgeFail(io, tagged, { tag, step: "tag" });
   const pushed = await progressFor(io).run(
     `Pushing ${tag}`,
@@ -381,7 +433,7 @@ export async function releaseTag(argv: string[], io: Io, pushTag: TagPush): Prom
             error: `${pushed.error}; deleted the local tag ${tag} this run made (the remote never had it), so a rerun can tag again`,
             unblock: `fix what the push refused, then rerun: workit release tag ${tag}`,
           }
-        : { unblock: pushed.unblock ?? `workit git push --release ${tag}` }),
+        : { unblock: pushed.unblock ?? `workit release tag ${tag}  # goes on from the tag` }),
       data: { ...pushed.data, step: "push", ...(dropped ? { untagged: tag } : {}) },
     });
   }
@@ -416,6 +468,7 @@ export async function releaseTag(argv: string[], io: Io, pushTag: TagPush): Prom
       created: false,
     });
   } else if (wait) notes.push("--wait needs a forge remote: nothing to watch");
+  recordStep(io.cwd, actor, "tag", "done", { tag });
   return emit(io, ok({ ...plan, ci, push: pushed.data, forgeRelease, notes }), () => [
     `tagged ${tag} on ${plan.at} (${short(plan.target)}) and pushed it to ${plan.remote}; remote tag verified; no local branch moved`,
     ...(forgeRelease
@@ -488,6 +541,18 @@ function floatMajor(io: Io, tag: string, dryRun: boolean): number {
   ]);
 }
 
+/** Whether the newest publish of the draft `tag` got as far as its ledger row. */
+function publishRecorded(cwd: string, tag: string): boolean {
+  const ledger = readLedger(cwd);
+  if (!ledger.ok) return false;
+  const last = ledger.value.rows.findLast(
+    (row) =>
+      row.tag === tag &&
+      (row.type === "release.draft_started" || row.type === "release.draft_published"),
+  );
+  return last?.type === "release.draft_published";
+}
+
 /**
  * `workit release publish --draft <tag> [--latest] [--wait]` (#1011): under
  * the release grant, publish the tested draft forge release of a tag on the
@@ -525,29 +590,52 @@ export async function publishDraft(
       const plan = planPublishDraft(io.cwd, tag);
       if (!plan.ok) return plan;
       const draft = findDraftRelease(resolved, tag);
-      return draft.ok ? { ok: true as const, data: { plan: plan.data, draft: draft.data } } : draft;
+      if (draft.ok) return { ok: true as const, data: { plan: plan.data, draft: draft.data } };
+      // Published by a run of this same call that stopped before it said so.
+      const stopped = unfinishedStep(io.cwd, "draft", { tag });
+      if (
+        !draft.error.startsWith("not_a_draft") ||
+        stopped?.head !== plan.data.sha ||
+        stopped.latest !== options.latest
+      )
+        return draft;
+      const live = readReleaseBody(resolved, tag);
+      if (!live.ok) return live;
+      return live.data
+        ? { ok: true as const, data: { plan: plan.data, draft: null, url: live.data.url } }
+        : draft;
     },
     (r) => (r.ok ? "done" : "failed"),
   );
   if (!planned.ok) return forgeFail(io, planned, { tag });
   const { plan, draft } = planned.data;
-  const published = publishDraftRelease(resolved, tag, draft, options.latest);
-  if (!published.ok) return forgeFail(io, published, { tag, step: "publish" });
   const actor = actorFromEnv(io.env);
-  appendObserved(io.cwd, {
-    type: "release.draft_published",
-    actor,
-    version: plan.version,
-    tag,
-    sha: plan.sha,
-    url: published.data.url,
-    latest: options.latest,
-    grant: scoped.source,
-  });
+  if (draft)
+    recordStep(io.cwd, actor, "draft", "started", { tag, head: plan.sha, latest: options.latest });
+  const published = draft
+    ? publishDraftRelease(resolved, tag, draft, options.latest)
+    : { ok: true as const, data: { url: planned.data.url } };
+  if (!published.ok) return forgeFail(io, published, { tag, step: "publish" });
+  // One row per publish: a run that stopped in --wait had recorded it.
+  if (draft || !publishRecorded(io.cwd, tag))
+    appendObserved(io.cwd, {
+      type: "release.draft_published",
+      actor,
+      version: plan.version,
+      tag,
+      sha: plan.sha,
+      url: published.data.url,
+      latest: options.latest,
+      grant: scoped.source,
+    });
   const next = `workit verify-delivery release --tag ${tag} --published`;
   const data = { ...plan, url: published.data.url, latest: options.latest, next };
   const said = `published the draft release ${tag} (${short(plan.sha)} on ${plan.remote}/${plan.production})${options.latest ? " as Latest" : ""}${published.data.url ? `: ${published.data.url}` : ""}`;
-  if (!options.wait) return emit(io, ok(data), () => [said, `next: ${next}`]);
+  const done = () => recordStep(io.cwd, actor, "draft", "done", { tag });
+  if (!options.wait) {
+    done();
+    return emit(io, ok(data), () => [said, `next: ${next}`]);
+  }
   const waited = await waitForRelease(io, resolved, tag, deadline, options.intervalMs, true);
   if (!waited.ok) return emit(io, waited.envelope);
   // What verify-delivery --published observes: the tag on the remote and its published release.
@@ -575,6 +663,7 @@ export async function publishDraft(
         { data: { tag, step: "verify", report: verified.data } },
       ),
     );
+  done();
   return emit(io, ok({ ...data, runs: waited.runs }), () => [
     said,
     `the workflow publishing started passed: ${waited.runs.map((entry) => `${entry.name} (run ${entry.id})`).join(", ")}`,

@@ -39,6 +39,7 @@ import {
   recordPackageStep,
   recordReleaseNotesApproval,
   recordReleaseStep,
+  recordStep,
   releaseNotesContext,
   releaseNotesDecision,
   latestReleaseNotesApproval,
@@ -158,6 +159,7 @@ async function start(argv: string[], io: Io): Promise<number> {
     head: result.data.baseSha,
     why: "the release branch stays local until `workit release finish`",
   });
+  recordStep(io.cwd, actorFromEnv(io.env), "branch", "done", { branch: result.data.branch });
   return emit(io, ok(result.data), (data) => [
     `started ${data.branch} from ${data.base} (${short(data.baseSha)}), local only (held: the Stop hook does not ask to push it); it will be tagged ${data.tag}`,
     `next: commit the version bump, changelog and docs on ${data.branch} (workit git commit), then: workit release finish`,
@@ -172,6 +174,10 @@ const isLocalRemote = (cwd: string, remote: string | null): boolean => {
 
 /** What a finish will do, step by step, from the plan's state. */
 const stepsOf = (plan: FinishPlan, forgeStep: string) => [
+  ...plan.moved.map((name) => ({
+    step: `merge ${plan.remote}/${name} into ${name} (it moved on the remote)`,
+    done: false,
+  })),
   {
     step: `merge ${plan.branch} into ${plan.production} (--no-ff)`,
     done: plan.state.merged,
@@ -337,6 +343,11 @@ async function finish(argv: string[], io: Io): Promise<number> {
   if (!pushed.ok)
     return emit(io, {
       ...pushed,
+      // A base moved since it was read: the push's own advice (a fast-forward)
+      // cannot work on the merges made here; the finish itself merges it in.
+      ...(pushed.error?.startsWith("non_fast_forward") || !pushed.unblock
+        ? { unblock: `${resume}  # goes on from here, and merges in what moved on the remote` }
+        : {}),
       data: { ...pushed.data, step: "push", resume },
     });
   // A published release branch goes too, as git-flow does (only at the tip it had).
@@ -792,8 +803,7 @@ async function releasePackage(argv: string[], io: Io): Promise<number> {
   const plan = planned.data;
   const local = isLocalRemote(io.cwd, plan.remote);
   const decision = releaseNotesDecision(io.cwd, plan);
-  // Once tagged, a rerun refuses the existing tag: the push path finishes the job.
-  const resume = `workit git push --release ${plan.tag}`;
+  const resume = `workit release package ${plan.package} ${plan.version}${latest ? " --latest" : ""}`;
   const forgeStep = decision.publish
     ? `forge release ${plan.tag} (notes: ${decision.source === "draft" ? "the draft" : "built from the changelog"}; ${latest ? "Latest" : "not Latest"})`
     : `forge release ${plan.tag}: skipped (releaseNotes ${decision.mode}${decision.mode === "review" ? ": unapproved" : ""})`;
@@ -852,7 +862,7 @@ async function releasePackage(argv: string[], io: Io): Promise<number> {
     if (!untagged)
       return emit(io, {
         ...pushed,
-        unblock: `${resume}  # or drop the local tag: git tag -d ${plan.tag}`,
+        unblock: `${resume}  # goes on from the tag; or drop it: git tag -d ${plan.tag}`,
         data: { ...pushed.data, step: "push", resume },
       });
     return emit(io, {
@@ -901,14 +911,16 @@ async function releasePackage(argv: string[], io: Io): Promise<number> {
     });
   }
   const verified = verifyReleased(io.cwd, { tag: plan.tag, actor }, forgeDeps.npm);
-  if (!verified.ok) return forgeFail(io, verified, { step: "verify" });
+  if (!verified.ok) return forgeFail(io, verified, { step: "verify", resume });
   if (!verified.data.delivered)
     return emit(
       io,
       fail("failed", `release_unverified: ${plan.tag} is not on ${plan.remote ?? "the remote"}`, {
-        data: { step: "verify", report: verified.data },
+        unblock: resume,
+        data: { step: "verify", resume, report: verified.data },
       }),
     );
+  recordStep(io.cwd, actor, "tag", "done", { tag: plan.tag });
   return emit(io, ok({ ...plan, latest, push: pushed.data, forgeRelease, notes }), () => [
     `tagged ${plan.tag} on ${plan.at} (${short(plan.target)}) and pushed it to ${plan.remote ?? "the remote"}; remote tag verified`,
     ...(forgeRelease
