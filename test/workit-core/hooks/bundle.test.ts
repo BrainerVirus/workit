@@ -254,7 +254,11 @@ const HOOK_ENTRIES = [
 // still decide allow/deny, and the 107 KB fs-safe sync lock stays (a hook read can adopt an old local
 // store under it), so the ceiling stays until S5 moves the guards onto effectsOf, deletes their walks,
 // and must bring core run under 700,000 B with this back at 700_000 (decision 1825103e).
-const BUDGET = 720_000;
+// Guards read literals (#1204, 2026-12-23, Bun 1.4.5): the git guard's own literal reader, and
+// confinement on the paths a command writes, drop the inline-code, archive and Windows-script
+// readers. Core run 664,398 B -> 644,999 B (-19,399 B; Claude Code 663,227 -> 643,828, Codex
+// 643,359 -> 623,980). The ceiling ratchets down to core run plus ~3 KB.
+const BUDGET = 648_000;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");

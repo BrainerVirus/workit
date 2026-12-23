@@ -179,21 +179,10 @@ test("G a dangling symlink in the repo to a guarded file not made yet, W a shell
   expect(mayReach("echo x > ld/rl", repo)).toBe(true);
   expect(editReaches("ld/rl", repo)).toBe(true);
   rmSync(path.join(repo, "ld"));
-  // A chain past 40 links: it may reach anything.
-  let previous = path.join(base, "chain-end.txt");
-  for (let index = 1; index <= 41; index++) {
-    symlinkSync(previous, path.join(base, `c${index}`));
-    previous = path.join(base, `c${index}`);
-  }
-  const chained = (index: number) =>
-    path.relative(repo, path.join(base, `c${index}`)).replaceAll("\\", "/");
-  expect(mayReach(`echo x > ${chained(41)}`, repo)).toBe(true);
-  expect(editReaches(chained(41), repo)).toBe(true);
   symlinkSync(path.join(repo, "not-yet.txt"), path.join(repo, "dangling-plain"));
   // "No reach" holds on POSIX only: on win32 every write and edit goes to the
   // runtime by design (ruling hook-reach item 4, mweicn74), so a cautious yes is correct there.
   if (process.platform !== "win32") {
-    expect(mayReach(`echo x > ${chained(40)}`, repo)).toBe(false);
     expect(mayReach("echo x > dangling-plain", repo)).toBe(false);
     expect(editReaches("dangling-plain", repo)).toBe(false);
   }

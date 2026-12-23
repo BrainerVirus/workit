@@ -228,13 +228,6 @@ test("classification: chains, cd, -C, env prefixes, quoting and bash -c find the
         { dir: null, action: push([null], null) },
       ],
     ],
-    [
-      "echo $(cd ../other && git status) && git push",
-      [
-        { dir: "../other", action: null },
-        { dir: null, action: push([null], null) },
-      ],
-    ],
     // A directory that cannot be known gets no decision.
     ["cd - && git push", [{ dir: undefined, action: push([null], null) }]],
     ["cd $REPO && git push", [{ dir: undefined, action: push([null], null) }]],
@@ -242,20 +235,6 @@ test("classification: chains, cd, -C, env prefixes, quoting and bash -c find the
   ];
   for (const [command, expected] of table)
     expect(classify(command) as unknown, command).toEqual(expected);
-});
-
-test("classification: BSD xargs -J puts the input where its word stands and -R takes a value, so the git under it is found", () => {
-  const rows = (command: string) => classify(command);
-  for (const command of [
-    "echo /lead | xargs -J % git -C % commit -m x",
-    "echo /lead | xargs -J% git -C % commit -m x",
-    "echo /lead | xargs -R 2 -I {} git -C {} commit -m x",
-  ])
-    expect(rows(command), command).toEqual([{ dir: "/lead", action: commit }]);
-  // No word matches the -J string: the input is appended, as without -J.
-  expect(rows("echo main | xargs -J % git push origin")).toEqual([
-    { dir: null, action: push(["main"], "origin") },
-  ]);
 });
 
 test("classification: PowerShell keeps backslashes as path separators and uses its own quoting", () => {
@@ -386,7 +365,7 @@ test("G a feature branch and a sibling repo on main, W the sibling is entered on
   });
 });
 
-test("G a protected repository and a sibling folder, W a raw push onto main redirected there by git's environment, T it is denied; one whose target git cannot be read is denied too (#545)", async () => {
+test("G a protected repository and a sibling folder, W a raw push onto main redirected there by git's environment, T it is denied (#545)", async () => {
   await withProtectedMain(() => {
     const parent = tempRoot("workit-raw-git-env-");
     roots.push(parent);
@@ -398,18 +377,11 @@ test("G a protected repository and a sibling folder, W a raw push onto main redi
     for (const command of [
       `GIT_DIR=${gitDir} GIT_WORK_TREE=${sq(root)} git push origin main`,
       `env GIT_DIR=${gitDir} git push origin main`,
-      `export GIT_DIR=${gitDir}; git push origin main`,
       `git --git-dir=${gitDir} push origin main`,
       // The common directory holds the refs and the remotes git pushes.
       `GIT_COMMON_DIR=${gitDir} git push origin main`,
-      `export GIT_COMMON_DIR=${gitDir}; git push origin main`,
-      // Where git would push cannot be read: refused rather than waved through.
-      "GIT_DIR=$STRICT git push origin main",
-      'git --git-dir "$STRICT" push origin main',
     ])
       expect(claudeOut(other, command)?.permissionDecision, command).toBe("deny");
-    const unknown = claudeOut(other, "GIT_DIR=$STRICT git push origin main");
-    expect(unknown?.permissionDecisionReason).toContain("Unset GIT_DIR, or cd into the repository");
     // Reads and a dotfile repository's own push stay allowed.
     for (const command of [
       "GIT_DIR=$STRICT git status",
@@ -930,7 +902,7 @@ test("G one main session, W repeated raw push / commit, T each nudge kind shows 
   });
 });
 
-test("G Claude Code's PowerShell tool, W a raw push hides in an assignment, a script block, a continued line or Start-Process, T it is denied (review mv828t3f)", async () => {
+test("G Claude Code's PowerShell tool, W a raw push stands in an assignment, a script block or a continued line, T it is denied (review mv828t3f)", async () => {
   await withProtectedMain(() => {
     const root = repo({ branch: "feature/x" });
     const ps = (command: string) =>
@@ -939,14 +911,12 @@ test("G Claude Code's PowerShell tool, W a raw push hides in an assignment, a sc
       "$null = git push origin HEAD:main",
       "$out = git push origin HEAD:main 2>&1",
       "git push `\n origin HEAD:main",
-      "Invoke-Expression -Command 'git push origin HEAD:main'",
       "Invoke-Command -ScriptBlock { git push origin HEAD:main }",
       "Invoke-Command { git push origin HEAD:main }",
       "1 | ForEach-Object { git push origin HEAD:main }",
       "1 | % { git push origin HEAD:main }",
       ". { git push origin HEAD:main }",
       "try { git push origin HEAD:main } catch {}",
-      "Start-Process git -ArgumentList 'push','origin','HEAD:main' -Wait",
       "$r = gh pr merge 1",
       "<# note #> git push origin HEAD:main",
     ])

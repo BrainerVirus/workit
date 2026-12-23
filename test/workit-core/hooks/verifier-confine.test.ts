@@ -188,7 +188,7 @@ test("Given a verifier, When it writes in its scratch dir, records a verdict or 
     expect(call()?.permissionDecision, call.toString()).toBeUndefined();
 });
 
-test("Given a verifier, When an unquoted heredoc body runs a command substitution, or a shell reads a script on stdin that writes outside, Then it is denied even when the file lands in scratch", () => {
+test("Given a verifier, When an unquoted heredoc body runs a command substitution, Then it is denied even when the file lands in scratch", () => {
   const agent = { id: "ver-heredoc" };
   const heredoc = bash(
     `cat > ${path.join(scratch, "case.sh")} <<EOF\nsed -i s/a/b/ $(sed -i s/a/b/ ~/f)\nEOF`,
@@ -198,11 +198,6 @@ test("Given a verifier, When an unquoted heredoc body runs a command substitutio
   expect(heredoc?.permissionDecisionReason).toContain("quote the delimiter (<<'EOF')");
   const backtick = bash(`cat > ${path.join(scratch, "x")} <<END\n\`touch ~/q\`\nEND`, agent);
   expect(backtick?.permissionDecision).toBe("deny");
-  for (const command of ["bash <<'EOF'\ntouch ~/x\nEOF", "sh -e <<< 'rm ~/x'"]) {
-    const out = bash(command, agent);
-    expect(out?.permissionDecision, command).toBe("deny");
-    expect(out?.permissionDecisionReason, command).toContain(`scratch dir ${named}`);
-  }
   expect(
     bash(`bash <<'EOF'\ncat ${path.join(lead, "src", "core.ts")}\nEOF`, agent)?.permissionDecision,
   ).toBeUndefined();
@@ -271,12 +266,9 @@ test("Given a Claude Code verifier in a checkout without tasks, When it edits or
     ["Write", { file_path: path.join(cwd, "a.ts"), content: "x" }],
     ["Bash", { command: "echo x > /tmp/other/x" }],
     ["Bash", { command: `chmod 600 ${posix(path.join(cwd, "a.ts"))}` }],
-    ...[
-      "mkfifo /tmp/zz",
-      "wget -O /tmp/f http://x",
-      "tar xf a.tar -C /tmp",
-      "unzip a.zip -d /tmp",
-    ].map((command) => ["Bash", { command }] as const),
+    ...["mkfifo /tmp/zz", "wget -O /tmp/f http://x"].map(
+      (command) => ["Bash", { command }] as const,
+    ),
   ] as const) {
     const label = `${tool} ${JSON.stringify(input)}`;
     const denied = pre(tool, input, true).hookSpecificOutput;
@@ -300,42 +292,7 @@ const allows = (commands: readonly string[], agent: Agent = { id: "ver-x" }) => 
     expect(bash(command, agent)?.permissionDecision, command).toBeUndefined();
 };
 
-test("Given a judge, When a shell or interpreter runs a script fed by a pipe, stdin, a process substitution or eval, Then it passes (#1048) unless the script Workit reads names a path outside scratch", () => {
-  const fed = [
-    "echo 'touch ~/x' | bash",
-    "printf 'touch ~/x' | sh -s",
-    "echo 'touch ~/x' | bash -s --",
-    "echo 'touch ~/x' | env bash",
-    "(echo 'touch ~/x') | sudo -u me bash",
-    `echo "open('/tmp/f','w')" | python3 -`,
-    "python3 /dev/fd/0 <<'EOF'\nprint(1)\nEOF",
-    "source <(echo 'touch ~/x')",
-    ". <(echo 'touch ~/x')",
-    "bash <(echo 'touch ~/x')",
-    "builtin eval true",
-    "echo $(echo 'touch ~/x' | bash)",
-    `bash -c "echo 'touch ~/x' | sh"`,
-    `bash -ec "echo 'touch ~/x' | sh"`,
-  ];
-  allows(fed);
-  // A script the analysis reads (a heredoc on stdin, eval's words) is judged by the paths it names.
-  denies(
-    [
-      "bash /dev/stdin <<'EOF'\ntouch ~/x\nEOF",
-      ". /dev/stdin <<'EOF'\ntouch ~/x\nEOF",
-      `eval "echo x > ~/f"`,
-    ],
-    "workit scratch confinement: verifier ver-x",
-  );
-  allows(["echo 'touch ~/x' | bash"], { id: "rev-x", type: "workit:reviewer" });
-  // A heredoc an interpreter reads is judged like an inline script: by the calls in it.
-  denies(
-    [
-      "python3 <<'EOF'\nopen('/tmp/f','w')\nEOF",
-      "node <<'EOF'\nrequire('fs').writeFileSync('/tmp/f','x')\nEOF",
-    ],
-    "outside it",
-  );
+test("Given a judge, When it runs the candidate or a read-only script, Then it passes", () => {
   allows([
     "python3 - <<'EOF'\nimport json\nprint(json.load(open('package.json'))['name'])\nEOF",
     "node - <<'EOF'\nconsole.log(require('./package.json').version)\nEOF",
@@ -344,7 +301,6 @@ test("Given a judge, When a shell or interpreter runs a script fed by a pipe, st
     `python3 ${path.join(scratch, "case.py")}`,
     "node --version",
     "git log --oneline | head -5",
-    "python3 - <<EOF\n$CODE\nEOF",
   ]);
 });
 
@@ -368,31 +324,18 @@ test("Given a verifier, When it writes to /dev/null, fetches quietly or makes a 
   denies([`mkdir ${pad("other-session")}`], `scratch dir ${named}`);
 });
 
-test("Given a judge, When it runs writers that name their output elsewhere (mkfifo, wget, tar, unzip, git init/config/branch/fetch/gc/clone and git output files), Then each is denied outside scratch and allowed inside it", () => {
+test("Given a judge, When a command names its output elsewhere (mkfifo, wget, git init/clone) or git changes the judged repository, Then each is denied outside scratch and allowed inside it", () => {
   denies(
     [
       "mkfifo /tmp/zz",
       "wget -O /tmp/f http://x",
       "wget --output-document=/tmp/f http://x",
-      "tar xf a.tar -C /tmp",
-      "tar czf /tmp/a.tgz src",
-      "unzip a.zip -d /tmp",
       "git init /tmp/zzz",
       "git config user.name x",
       "git config --global user.name x",
       "git branch -D x",
-      "git branch topic",
-      "git fetch origin main:main",
-      "git fetch origin +refs/heads/main",
-      "git fetch --prune origin",
-      "git fetch /tmp/elsewhere",
       "git gc",
       `git clone ${lead} /tmp/c`,
-      "git format-patch -o /tmp/d HEAD~1",
-      "git archive -o /tmp/a.tar HEAD",
-      "git bundle create /tmp/b HEAD",
-      "git diff --output=/tmp/f",
-      `git -C ${lead} log --output /tmp/f`,
       "bash -ce 'touch ~/x'",
     ],
     `scratch dir ${named}`,
@@ -420,9 +363,7 @@ test("Given a bound implementer, When it runs those writers against the lead's c
   const agent = { id: "impl-writers", type: "workit:implementer" };
   expect(write(path.join(wt, "a.ts"), agent)?.permissionDecision).toBeUndefined();
   for (const command of [
-    `git -C ${lead} fetch origin main:main`,
     `wget -O ${path.join(lead, "x")} http://x`,
-    `tar xf a.tar -C ${path.join(lead, "src")}`,
     `mkfifo ${path.join(lead, "p")}`,
   ])
     expect(bash(command, agent)?.permissionDecision, command).toBe("deny");
@@ -543,13 +484,4 @@ test("Given a verifier or reviewer, When it writes a probe in the candidate work
           );
       }
     }
-});
-
-test("Given a judge or an implementer in the lead's checkout, When a cmd /c or pwsh -c script writes there, Then it is denied; a read-only script runs", () => {
-  const implementer = { id: "impl-cmd", type: "workit:implementer" };
-  expect(bash(`cmd /c "cd src && echo a > f"`, { id: "ver-cmd" })?.permissionDecision).toBe("deny");
-  expect(bash(`pwsh -c "Set-Content f a"`, implementer)?.permissionDecision).toBe("deny");
-  for (const agent of [{ id: "ver-cmd" }, implementer])
-    for (const command of ["cmd /c dir", "pwsh -c Get-ChildItem"])
-      expect(bash(command, agent)?.permissionDecision, command).toBeUndefined();
 });

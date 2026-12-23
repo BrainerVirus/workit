@@ -28,10 +28,8 @@
 // denied naming the scratch dir, and so is an unquoted heredoc whose body runs
 // a command substitution (the 2026-11-10 incident).
 //
-// Both judge only a target Workit is sure of (#1048): one built from a
-// variable or a directory change it cannot resolve (`$OUT`, `eval`, `cd -`),
-// or the directory an opaque writer runs in (an inline script, a `-c` shell),
-// passes silently. The agent makes mistakes; it is not an adversary.
+// Both judge the literal paths a command writes (#1048, #1204). The agent makes
+// mistakes; it is not an adversary.
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -39,22 +37,14 @@ import path from "node:path";
 import { resolveStateDir } from "../core/logger";
 import { appendHookObserved } from "../ledger";
 import type { HookDecision, HookInput } from "./protocol";
-import {
-  analysisDenial,
-  inWorkitWorkspace,
-  rawInvocations,
-  skipWorkitGlobals,
-  workitInvocations,
-} from "./raw-git";
-import { ScriptDepthError } from "./shell-wrappers";
+import { inWorkitWorkspace, rawInvocations, skipWorkitGlobals, workitInvocations } from "./raw-git";
 import { segmentsOf, type ShellDialect } from "./shell-words";
 import {
   configWrites,
-  OPAQUE_TARGET,
+  DIR_TARGET,
+  gitBashPaths,
   placeholdersOf,
   shellMutationTargets,
-  UNKNOWN_DIR,
-  UNKNOWN_VAR,
 } from "./write-gate";
 
 /** Written by `workit fanout worktree create` into git's admin dir for the worktree. */
@@ -118,17 +108,22 @@ const within = (child: string, parent: string): boolean => {
   return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
 };
 
-/**
- * Whether a write to `target` lands where Workit says (#1048): not a path
- * built from a variable or a directory change it cannot resolve, nor the
- * directory an opaque writer runs in. git run in a directory is sure: it
- * writes that checkout's repository.
- */
-const certain = (target: string): boolean => {
-  const resolved = path.resolve(target);
-  if (within(resolved, UNKNOWN_VAR) || within(resolved, UNKNOWN_DIR)) return false;
-  const base = path.basename(resolved);
-  return !base.startsWith(OPAQUE_TARGET) || base === `${OPAQUE_TARGET}git`;
+/** The absolute literal paths `command` writes, and those that stand for the directory git runs in. */
+const writtenBy = (
+  cwd: string,
+  command: string,
+  dialect: ShellDialect,
+): { targets: string[]; placeholders: ReadonlySet<string> } => {
+  try {
+    const found = shellMutationTargets(cwd, gitBashPaths(command, dialect), dialect, true);
+    return {
+      targets: found.filter((target) => !/[$`]/.test(target)),
+      placeholders: placeholdersOf(found),
+    };
+  } catch {
+    // Nested too deep to read: the before-write gate answers it.
+    return { targets: [], placeholders: new Set() };
+  }
 };
 
 /**
@@ -278,9 +273,7 @@ export const hostIsolated = (cwd: string, agentId: string | null): boolean => {
 
 /** A target as the agent spelled it, in the platform's separators (Git Bash spells `C:/…`). */
 const shown = (target: string): string => {
-  const named = /^\.workit-(?:live-target$|runs-)/.test(path.basename(target))
-    ? path.dirname(target)
-    : target;
+  const named = path.basename(target) === DIR_TARGET ? path.dirname(target) : target;
   return path.sep === "\\" ? named.replaceAll("/", "\\") : named;
 };
 
@@ -305,7 +298,7 @@ const outsideDeny = (input: HookInput, worktree: string, target: string): HookDe
 
 /**
  * Judge an implementer's edit or mutating command by the absolute paths it
- * changes (`targets`). Only certain targets inside a git checkout, or
+ * changes (`targets`). Only targets inside a git checkout, or
  * Workit's binding records, are judged (scratch and temp files elsewhere are
  * host policy). Binds on the first target inside a Workit worktree; denies a
  * target outside the bound worktree (or, unbound, outside every Workit
@@ -316,7 +309,6 @@ export function confineImplementer(input: HookInput, targets: readonly string[])
     if (!input.session.agentId || hostIsolated(input.cwd, input.session.agentId)) return NONE;
     const bindings = canonical(bindingDir());
     const judged = targets
-      .filter(certain)
       .map((named) => ({ named, real: canonical(named) }))
       .filter(({ real }) => within(real, bindings) || checkoutOf(real) !== null);
     if (judged.length === 0) return NONE;
@@ -418,7 +410,7 @@ const leadOwnedDeny = (input: HookInput, command: string): HookDecision =>
 
 /**
  * Judge an implementer's shell command: deny what the lead owns, then confine
- * every path it may change (the strict analysis, see `shellMutationTargets`).
+ * every literal path it writes.
  */
 export function confineImplementerShell(
   input: HookInput,
@@ -437,12 +429,7 @@ export function confineImplementerShell(
   } catch {
     // An unanalysable command falls through to the path confinement.
   }
-  try {
-    return confineImplementer(input, shellMutationTargets(input.cwd, command, dialect, true));
-  } catch (error) {
-    if (error instanceof ScriptDepthError) return analysisDenial(error);
-    throw error;
-  }
+  return confineImplementer(input, writtenBy(input.cwd, command, dialect).targets);
 }
 
 // --- judges: verifiers and reviewers write only in a scratch dir (#790) ----
@@ -544,7 +531,7 @@ const movedInto = (command: string, cwd: string, target: string, dir: string): s
 
 /**
  * Judge a verifier's or reviewer's edit or command by the absolute paths it
- * changes: each certain one must be in the scratch dir of a checkout of the
+ * changes: each one must be in the scratch dir of a checkout of the
  * judged repository (the hook cwd's). git is judged by the repository it
  * runs against, so only a scratch repository's own git writes pass.
  */
@@ -567,12 +554,9 @@ export function confineJudge(
         return /^claude-\d+$/.test(host) && session === input.session.id;
       });
     for (const target of targets) {
-      if (!certain(target)) continue;
       const real = canonical(target);
       // git writes the git dir it finds from where it runs, not that directory.
-      const runsGit =
-        placeholders.has(target) &&
-        /^\.workit-(?:runs-git|live-target)$/.test(path.basename(target));
+      const runsGit = placeholders.has(target);
       const gitDirs = runsGit ? gitDirsAt(path.dirname(real)) : [];
       if (
         gitDirs === null ||
@@ -595,8 +579,8 @@ export function confineJudge(
 
 /**
  * Judge a verifier's or reviewer's shell command: an unquoted heredoc that
- * runs a command substitution, then every path it may change (the strict
- * analysis, a push and git's ref, config and worktree writes).
+ * runs a command substitution, then every literal path it writes and the
+ * repository a push or git's ref, config and worktree writes change.
  */
 export function confineJudgeShell(
   input: HookInput,
@@ -617,21 +601,15 @@ export function confineJudgeShell(
     try {
       git = rawInvocations(command, dialect).flatMap(({ tool, dir, args }) =>
         tool === "git" && dir !== undefined && (args[0] === "push" || leadOwnedGit(args))
-          ? [path.join(path.resolve(input.cwd, dir ?? "."), `${OPAQUE_TARGET}git`)]
+          ? [path.join(path.resolve(input.cwd, dir ?? "."), DIR_TARGET)]
           : [],
       );
     } catch {
-      // The strict analysis below still judges the command.
+      // The paths below are still judged.
     }
-    const targets = shellMutationTargets(input.cwd, command, dialect, true);
-    return confineJudge(
-      input,
-      [...targets, ...git],
-      new Set([...git, ...placeholdersOf(targets)]),
-      command,
-    );
-  } catch (error) {
-    // A script nested past the cap is unanalyzable: denied, not judged on what was read.
-    return error instanceof ScriptDepthError ? analysisDenial(error) : NONE;
+    const { targets, placeholders } = writtenBy(input.cwd, command, dialect);
+    return confineJudge(input, [...targets, ...git], new Set([...git, ...placeholders]), command);
+  } catch {
+    return NONE;
   }
 }

@@ -11,11 +11,6 @@
       "reason": "tree-sitter-bash drops a lone `-` argument before a heredoc; bash passes it"
     },
     {
-      "command": "python3 - <<'EOF'\n\"\"\"Print the version.\"\"\"\nimport json\nprint(json.load(open('package.json'))['version'])\nEOF",
-      "right": "segmentsOf",
-      "reason": "tree-sitter-bash drops a lone `-` argument before a heredoc; bash passes it"
-    },
-    {
       "command": "python3 - <<'EOF'\nimport json\n# the candidate's version\nprint(json.load(open('package.json'))['version'])\nEOF",
       "right": "segmentsOf",
       "reason": "tree-sitter-bash drops a lone `-` argument before a heredoc; bash passes it"
@@ -83,11 +78,6 @@
       "reason": "tree-sitter-bash drops a lone `-` argument before a heredoc; bash passes it"
     },
     {
-      "command": "python3 - <<EOF\n$CODE\nEOF",
-      "right": "segmentsOf",
-      "reason": "tree-sitter-bash drops a lone `-` argument before a heredoc; bash passes it"
-    },
-    {
       "command": "{}",
       "right": "segmentsOf",
       "reason": "`{}` alone is a plain word to bash, a command named `{}`; tree-sitter-bash reads no command",
@@ -140,18 +130,7 @@
       "settledBy": "pwsh"
     },
     {
-      "command": "echo $(cd ../other && git status) && git push",
-      "right": "by-design",
-      "reason": "segmentsOf reads a PowerShell `$( )` as a group of its own commands, not as part of the argument word",
-      "settledBy": "pwsh"
-    },
-    {
       "command": "per preset, W a raw push onto a protected branch, T only git-flow main and develop name workit git push --release; elsewhere the trunk moves through a PR",
-      "right": "not-shell",
-      "reason": "prose, not a command"
-    },
-    {
-      "command": "Unset GIT_DIR, or cd into the repository",
       "right": "not-shell",
       "reason": "prose, not a command"
     },
@@ -180,27 +159,9 @@
       "settledBy": "pwsh"
     },
     {
-      "command": "Start-Process git -ArgumentList 'push','origin','HEAD:main' -Wait",
-      "right": "tree-sitter",
-      "reason": "`'a','b'` is an array literal; segmentsOf joins its elements into one word",
-      "settledBy": "pwsh"
-    },
-    {
-      "command": "export GIT_CONFIG_PARAMETERS=\"'core.hooksPath'='/dev/null'\" && git commit -m x",
-      "right": "segmentsOf",
-      "reason": "a quoted part of a bare word is unquoted (`a\"b\"` is `ab`); tree-sitter-powershell keeps the quotes",
-      "settledBy": "pwsh"
-    },
-    {
       "command": "GIT_CONFIG_PARAMETERS=\"'core.hookspath'='/x'\" git rebase origin/main",
       "right": "segmentsOf",
       "reason": "a quoted part of a bare word is unquoted (`a\"b\"` is `ab`); tree-sitter-powershell keeps the quotes",
-      "settledBy": "pwsh"
-    },
-    {
-      "command": "S=$(cat f); node -e \"$S\"",
-      "right": "by-design",
-      "reason": "segmentsOf reads a PowerShell `$( )` as a group of its own commands, not as part of the argument word",
       "settledBy": "pwsh"
     },
     {
@@ -339,46 +300,10 @@
       "settledBy": "pwsh"
     },
     {
-      "command": "bash <<'EOF'\ntouch ~/x\nEOF",
-      "right": "neither",
-      "reason": "a posix heredoc: PowerShell has none and reserves `<` (a parse error)"
-    },
-    {
       "command": "plain-",
       "right": "segmentsOf",
       "reason": "a trailing `-` stays part of a bare word; tree-sitter-powershell splits it off",
       "settledBy": "pwsh"
-    },
-    {
-      "command": "python3 /dev/fd/0 <<'EOF'\nprint(1)\nEOF",
-      "right": "neither",
-      "reason": "a posix heredoc: PowerShell has none and reserves `<` (a parse error)"
-    },
-    {
-      "command": "source <(echo 'touch ~/x')",
-      "right": "neither",
-      "reason": "`<` is reserved in PowerShell (a parse error); segmentsOf and tree-sitter-powershell each guess"
-    },
-    {
-      "command": "bash <(echo 'touch ~/x')",
-      "right": "neither",
-      "reason": "`<` is reserved in PowerShell (a parse error); segmentsOf and tree-sitter-powershell each guess"
-    },
-    {
-      "command": "echo $(echo 'touch ~/x' | bash)",
-      "right": "by-design",
-      "reason": "segmentsOf reads a PowerShell `$( )` as a group of its own commands, not as part of the argument word",
-      "settledBy": "pwsh"
-    },
-    {
-      "command": "bash /dev/stdin <<'EOF'\ntouch ~/x\nEOF",
-      "right": "neither",
-      "reason": "a posix heredoc: PowerShell has none and reserves `<` (a parse error)"
-    },
-    {
-      "command": "python3 <<'EOF'\nopen('/tmp/f','w')\nEOF",
-      "right": "neither",
-      "reason": "a posix heredoc: PowerShell has none and reserves `<` (a parse error)"
     },
     {
       "command": "echo x > \"$TMP/x\"",
