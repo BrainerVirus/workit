@@ -35,8 +35,10 @@ export const INDEXED_HOSTS: readonly HostName[] = READERS.map(([host]) => host);
  * differently: the next sync reads every host store again from the start
  * instead of keeping old counts. 2: a hook-deny result is no longer also a
  * refusal. 3: a transcript OpenCode wrote is no longer a Claude Code session.
+ * 4: two syncs at once no longer add the same part of a transcript twice; the
+ * counts they doubled before are read again.
  */
-export const READER_VERSION = 3;
+export const READER_VERSION = 4;
 
 /**
  * Drops the watermarks when the rows were read by another reader version, so

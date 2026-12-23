@@ -7,10 +7,22 @@ import fs from "node:fs";
 import path from "node:path";
 import { redactText } from "../forge/redact";
 
+/** Sets the file's time to now; false when there is no such file. */
+const renewed = (file: string): boolean => {
+  const now = new Date();
+  try {
+    fs.utimesSync(file, now, now);
+    return true;
+  } catch {
+    return fs.existsSync(file);
+  }
+};
+
 /**
  * Store `content` under `<storeRoot>/blobs/<dir>/<hex><ext>` (content
- * addressed, so concurrent writers of the same blob agree). Returns the path
- * relative to the store root, or null when the write fails.
+ * addressed, so concurrent writers of the same blob agree). A blob already
+ * there only gets a new time: gc prunes by age, and it was just cited again.
+ * Returns the path relative to the store root, or null when the write fails.
  */
 export function storeFileBlob(
   storeRoot: string,
@@ -22,7 +34,7 @@ export function storeFileBlob(
   const ref = `blobs/${dir}/${digest.slice("sha256:".length)}${ext}`;
   const file = path.join(storeRoot, ref);
   try {
-    if (!fs.existsSync(file)) {
+    if (!renewed(file)) {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
       fs.writeFileSync(temp, content, { mode: 0o600 });

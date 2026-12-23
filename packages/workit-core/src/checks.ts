@@ -675,6 +675,8 @@ function pruneBlobs(dir: string, options: PruneOptions): LogPruneReport {
     if (temp && now - file.mtimeMs < 3_600_000) continue;
     if (!options.dryRun)
       try {
+        // Stored again since it was listed: it is new now.
+        if (fs.statSync(path.join(dir, file.name)).mtimeMs !== file.mtimeMs) continue;
         fs.rmSync(path.join(dir, file.name), { force: true });
       } catch {
         continue;

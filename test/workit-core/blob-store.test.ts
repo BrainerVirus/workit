@@ -2,11 +2,12 @@
 // back by digest; a blob stored before store.db (a file under blobs/) still
 // reads, and a read never creates store.db.
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { storeLog } from "@/packages/workit-core/src/checks";
+import { pruneCaptures, pruneCheckLogs, storeLog } from "@/packages/workit-core/src/checks";
+import { storeCapture } from "@/packages/workit-core/src/core/blob-file";
 import { readBlob } from "@/packages/workit-core/src/core/blob-store";
 import { openStoreDb, storeDbFile } from "@/packages/workit-core/src/store/clone-db/schema";
 
@@ -65,4 +66,33 @@ test("G a blob in both store.db and a file, W read, T store.db answers first", (
   storeLog(root, log);
   writeFileSync(path.join(root, "blobs", "logs", `${sha(log)}.log`), "a stale file copy\n");
   expect(readBlob(root, `sha256:${sha(log)}`)?.toString()).toBe(log);
+});
+
+/** Past the 30 days gc keeps a file blob. */
+const age = (file: string) => {
+  const old = new Date(Date.now() - 40 * 86_400_000);
+  utimesSync(file, old, old);
+};
+
+test("Given two logs stored 40 days ago, When one is stored again and gc prunes, Then that one stays and the other goes", () => {
+  const root = temp();
+  const cited = storeLog(root, "cited again\n")!;
+  const forgotten = storeLog(root, "not cited\n")!;
+  for (const { ref } of [cited, forgotten]) age(path.join(root, ref));
+  expect(storeLog(root, "cited again\n")).toEqual(cited);
+  expect(pruneCheckLogs(root)).toMatchObject({ removed: 1, kept: 1 });
+  expect(existsSync(path.join(root, cited.ref))).toBe(true);
+  expect(existsSync(path.join(root, forgotten.ref))).toBe(false);
+});
+
+test("Given a capture stored 40 days ago, When a new verdict stores the same capture and gc prunes, Then it stays", () => {
+  const root = temp();
+  const file = path.join(root, "shot.png");
+  writeFileSync(file, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00]));
+  const first = storeCapture(root, file);
+  if (first instanceof Error) throw first;
+  age(path.join(root, first.ref));
+  expect(storeCapture(root, file)).toEqual(first);
+  expect(pruneCaptures(root)).toMatchObject({ removed: 0, kept: 1 });
+  expect(readBlob(root, first.digest)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00]));
 });

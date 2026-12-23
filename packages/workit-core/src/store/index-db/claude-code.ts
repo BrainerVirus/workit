@@ -11,8 +11,9 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { userHome } from "../../core/workit-paths.mjs";
-import type { SqlDb } from "../threads/sqlite";
+import type { SqlDb, SqlRow } from "../threads/sqlite";
 import type { ThreadsStore } from "../threads/store";
 import { hostId, REFUSAL_CODES, sessionRow, type RefusalCode } from "./schema";
 import type { HostSync } from "./sync";
@@ -382,13 +383,17 @@ const isOpencodeTwin = (file: string, size: number): boolean => {
 
 /** Drops the Claude Code session `nativeId` with its counts and watermark, if it was indexed. */
 const dropSession = (store: ThreadsStore, nativeId: string): void => {
-  const row = store.db.get("SELECT id FROM sessions WHERE host = $host AND native_id = $native", {
-    host: hostId("claude-code"),
-    native: nativeId,
-  });
-  if (!row) return;
-  const id = Number(row.id);
+  const find = (db: SqlDb) =>
+    db.get("SELECT id FROM sessions WHERE host = $host AND native_id = $native", {
+      host: hostId("claude-code"),
+      native: nativeId,
+    });
+  if (!find(store.db)) return;
   store.write((db) => {
+    // Read again under the write lock: another sync may have dropped it, and SQLite reuses a freed id.
+    const row = find(db);
+    if (!row) return;
+    const id = Number(row.id);
     for (const table of ["session_refusals", "sources"])
       db.run(`DELETE FROM ${table} WHERE session_id = $id`, { id });
     db.run("UPDATE sessions SET lead_id = NULL WHERE lead_id = $id", { id });
@@ -453,6 +458,82 @@ const applyDelta = (db: SqlDb, id: number, delta: Delta): void => {
     );
 };
 
+/** The watermark of the transcript `key`, or undefined before its first sync. */
+const watermark = (db: SqlDb, key: number): SqlRow | undefined =>
+  db.get("SELECT inode, size, offset, head, last_message FROM sources WHERE path_hash = $key", {
+    key,
+  });
+
+/**
+ * Adds what `transcript` gained since its watermark; answers the bytes
+ * parsed. Null, with nothing written, when another sync moved the watermark
+ * since it was read here: the counts are added to the session, so a part may
+ * only go on top of the watermark it was read from.
+ */
+const syncTranscript = (
+  store: ThreadsStore,
+  transcript: Transcript,
+  sinceMs?: number,
+): number | null => {
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(transcript.file);
+  } catch {
+    return 0;
+  }
+  if (sinceMs !== undefined && stat.mtimeMs < sinceMs) return 0;
+  const key = hash48(transcript.file);
+  const known = watermark(store.db, key);
+  let fresh = !known || Number(known.inode) !== stat.ino || stat.size < Number(known.offset);
+  if (!fresh && known && known.head !== null && Number(known.offset) > 0) {
+    // The bytes under the watermark are no longer the ones read (replaced in place, inode reused).
+    try {
+      fresh = headHash(transcript.file, Number(known.offset)) !== Number(known.head);
+    } catch {
+      return 0;
+    }
+  }
+  if (!fresh && known && stat.size === Number(known.size)) return 0;
+  try {
+    if (isOpencodeTwin(transcript.file, stat.size)) {
+      dropSession(store, transcript.nativeId);
+      return 0;
+    }
+  } catch {
+    return 0;
+  }
+  const offset = fresh || !known ? 0 : Number(known.offset);
+  const lastMessage =
+    fresh || !known || known.last_message === null ? null : Number(known.last_message);
+  const { delta, end } = readTail(transcript.file, offset, stat.size, lastMessage);
+  let head: number | null = null;
+  try {
+    head = end > 0 ? headHash(transcript.file, end) : null;
+  } catch {
+    // Gone since the read: the next sync starts it again.
+  }
+  return store.write((db) => {
+    if (!isDeepStrictEqual(watermark(db, key), known)) return null;
+    const id = sessionRow(db, "claude-code", transcript.nativeId);
+    if (fresh) resetSession(db, id);
+    if (transcript.leadId !== undefined)
+      db.run("UPDATE sessions SET lead_id = $lead, is_subagent = 1 WHERE id = $id", {
+        id,
+        lead: sessionRow(db, "claude-code", transcript.leadId),
+      });
+    applyDelta(db, id, delta);
+    db.run(
+      `INSERT INTO sources (path_hash, session_id, inode, size, offset, head, last_message)
+         VALUES ($key, $id, $inode, $size, $offset, $head, $last)
+       ON CONFLICT (path_hash) DO UPDATE SET session_id = excluded.session_id,
+         inode = excluded.inode, size = excluded.size, offset = excluded.offset,
+         head = excluded.head, last_message = excluded.last_message`,
+      { key, id, inode: stat.ino, size: stat.size, offset: end, head, last: delta.lastMessage },
+    );
+    return end - offset;
+  });
+};
+
 /**
  * Brings every transcript's session up to date; `read` is the bytes parsed.
  * A transcript not written since `sinceMs` (the retention cutoff) is skipped,
@@ -467,73 +548,10 @@ export const syncClaudeCode = (
   if (!fs.existsSync(root)) return { host: "claude-code", found: false, read: 0 };
   let read = 0;
   for (const transcript of transcripts(root)) {
-    let stat: fs.Stats;
-    try {
-      stat = fs.statSync(transcript.file);
-    } catch {
-      continue;
-    }
-    if (sinceMs !== undefined && stat.mtimeMs < sinceMs) continue;
-    const key = hash48(transcript.file);
-    const known = store.db.get(
-      "SELECT inode, size, offset, head, last_message FROM sources WHERE path_hash = $key",
-      { key },
-    );
-    let fresh = !known || Number(known.inode) !== stat.ino || stat.size < Number(known.offset);
-    if (!fresh && known && known.head !== null && Number(known.offset) > 0) {
-      // The bytes under the watermark are no longer the ones read (replaced in place, inode reused).
-      try {
-        fresh = headHash(transcript.file, Number(known.offset)) !== Number(known.head);
-      } catch {
-        continue;
-      }
-    }
-    if (!fresh && known && stat.size === Number(known.size)) continue;
-    try {
-      if (isOpencodeTwin(transcript.file, stat.size)) {
-        dropSession(store, transcript.nativeId);
-        continue;
-      }
-    } catch {
-      continue;
-    }
-    const offset = fresh || !known ? 0 : Number(known.offset);
-    const lastMessage =
-      fresh || !known || known.last_message === null ? null : Number(known.last_message);
-    const { delta, end } = readTail(transcript.file, offset, stat.size, lastMessage);
-    let head: number | null = null;
-    try {
-      head = end > 0 ? headHash(transcript.file, end) : null;
-    } catch {
-      // Gone since the read: the next sync starts it again.
-    }
-    read += end - offset;
-    store.write((db) => {
-      const id = sessionRow(db, "claude-code", transcript.nativeId);
-      if (fresh) resetSession(db, id);
-      if (transcript.leadId !== undefined)
-        db.run("UPDATE sessions SET lead_id = $lead, is_subagent = 1 WHERE id = $id", {
-          id,
-          lead: sessionRow(db, "claude-code", transcript.leadId),
-        });
-      applyDelta(db, id, delta);
-      db.run(
-        `INSERT INTO sources (path_hash, session_id, inode, size, offset, head, last_message)
-           VALUES ($key, $id, $inode, $size, $offset, $head, $last)
-         ON CONFLICT (path_hash) DO UPDATE SET session_id = excluded.session_id,
-           inode = excluded.inode, size = excluded.size, offset = excluded.offset,
-           head = excluded.head, last_message = excluded.last_message`,
-        {
-          key,
-          id,
-          inode: stat.ino,
-          size: stat.size,
-          offset: end,
-          head,
-          last: delta.lastMessage,
-        },
-      );
-    });
+    // Null means another sync committed this transcript first: go on from where it stopped.
+    let added = syncTranscript(store, transcript, sinceMs);
+    while (added === null) added = syncTranscript(store, transcript, sinceMs);
+    read += added;
   }
   return { host: "claude-code", found: true, read };
 };
