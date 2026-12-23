@@ -963,7 +963,7 @@ export function askFirst(
 const earlierLines = (earlier: EarlierWrite[]): string[] =>
   earlier.map(
     (write) =>
-      `earlier ${write.action} (${write.step}, ${write.at}): ${write.landed === null ? "still unknown; check the issue in YouTrack" : write.landed ? "it landed" : "it did not land"}`,
+      `earlier ${write.action} (${write.step}, ${write.at}): ${write.landed === null ? (write.waiting ?? "still unknown; check the issue in YouTrack") : write.landed ? "it landed" : "it did not land"}`,
   );
 
 /** A backend write in writeOnce's shape: the outcome rides in data. */

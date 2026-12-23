@@ -188,7 +188,9 @@ Before asking, Workit reads the issue back:
   already have on the issue is refused with `duplicate_entry` and its id.
 - A call that was interrupted or lost its reply is settled by the next
   `note`, `time` or `meeting` call, which reports whether it landed
-  (`earlier` in `--json`).
+  (`earlier` in `--json`). While another call may still be sending the write,
+  it says so and how long to wait (`waiting`), and the same write is not
+  posted again.
 
 A PR backlink (`issues.backlink: true`) asks the same way: `workit pr create`
 reports it `pending`. On Claude Code the note names the
