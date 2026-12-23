@@ -956,7 +956,7 @@ export const VERBS: readonly VerbEntry[] = [
       },
       {
         name: "push",
-        deferredFlags: ["force", "tags", "mirror", "follow-tags"],
+        deferredFlags: ["force", "tag", "tags", "mirror", "follow-tags"],
         usage:
           "workit git push [-u|--set-upstream] [--force-with-lease [--expect <sha>] [--overwrite-unintegrated]] [--release <main|develop|v-tag>[,…]]",
         summary:

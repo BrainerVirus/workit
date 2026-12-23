@@ -133,10 +133,9 @@ instead of the tagged source; the release job sets
 
 ## Tag rulesets
 
-The hooks refuse a raw push of tags, but a hook only sees what it can read: a
-fixture script whose `cd` failed once pushed four test tags to the real origin
-(#1229). The server should refuse them too. The owner sets two tag rulesets,
-once, signed in as an admin of the repository. An agent never runs these calls
+The hooks refuse a raw push of tags nobody named; the server should refuse them
+too, since four test tags once reached the real origin (#1229). The owner sets
+two tag rulesets, once, signed in as an admin of the repository. An agent never runs these calls
 (the shell hook denies a ruleset change).
 
 1. No tag outside `workit-dev-v*` can be created or moved. Nobody bypasses it,
@@ -159,7 +158,8 @@ once, signed in as an admin of the repository. An agent never runs these calls
    ```
 
 2. A release tag, once made, never moves and is never deleted. Creating one
-   stays allowed.
+   stays allowed. This holds for a wrong one too: a mistaken `workit-dev-v*`
+   tag cannot be deleted, by anyone, until the owner disables this ruleset.
 
    ```bash
    gh api -X POST repos/BrainerVirus/workit/rulesets --input - <<'JSON'
@@ -176,8 +176,8 @@ once, signed in as an admin of the repository. An agent never runs these calls
    JSON
    ```
 
-`gh api repos/BrainerVirus/workit/rulesets` lists them. A stray tag can still
-be deleted. A 14.x maintenance release (`v*`) needs `refs/tags/v14.*` added to
+`gh api repos/BrainerVirus/workit/rulesets` lists them. A stray tag
+outside both patterns can still be deleted. A 14.x maintenance release (`v*`) needs `refs/tags/v14.*` added to
 the first ruleset's `exclude` before it runs.
 
 ## npm trusted publishing

@@ -373,8 +373,8 @@ release=true` from your own terminal) and the `push` grant with its account
 check. Inside a Workit workspace, every host's pre-shell hook denies a raw
 `git push` onto git-flow main or develop and a raw tag push (`git push origin
 v1.0`, `refs/tags/…`, `--tags`), naming this command and the grant;
-`--follow-tags` is denied when it would send an annotated tag the remote
-lacks. Outside git-flow a raw push of the trunk gets
+`--follow-tags` is denied like `--tags`, naming the same push without it.
+Outside git-flow a raw push of the trunk gets
 the plain protected-branch deny. `--mirror` is denied. A raw push that would
 create a branch name the policy does not allow (`HEAD:chore/x`,
 `HEAD:refs/heads/chore/x`, `-u origin chore/x`, the current branch, or any

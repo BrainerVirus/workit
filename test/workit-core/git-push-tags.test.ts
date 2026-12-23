@@ -3,7 +3,7 @@
 import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { run } from "@/packages/workit-cli/src/verbs/git";
+import { main } from "@/packages/workit-cli/src/main";
 import { makeRemoteRepo, type RemoteRepo } from "@/test/shared/helpers/git-remote";
 import { useConfigHome, type ConfigHome } from "../shared/grant-home";
 
@@ -34,8 +34,7 @@ const setup = () => {
 
 const push = async (...flags: string[]) => {
   let out = "";
-  const code = await run(["push", ...flags], {
-    json: false,
+  const code = await main(["git", "push", ...flags], {
     cwd: repo.cwd,
     env: { ...process.env, WORKIT_SESSION_ID: "author-1" },
     stdout: (text) => void (out += text),
@@ -53,9 +52,9 @@ test("Given push.followTags=true and an annotated tag on the branch, When workit
   expect(repo.git("ls-remote", "--tags", "origin")).toBe("");
 });
 
-test("Given --tags, --mirror or --follow-tags, When workit git push runs, Then it pushes nothing and names the push of one tag", async () => {
+test("Given --tags, --tag, --mirror or --follow-tags, When workit git push runs, Then it pushes nothing and names the push of one tag", async () => {
   setup();
-  for (const flag of ["--tags", "--mirror", "--follow-tags"]) {
+  for (const flag of ["--tags", "--tag", "--mirror", "--follow-tags"]) {
     const { code, out } = await push(flag);
     expect(code, flag).not.toBe(0);
     expect(out, flag).toContain("workit git push --release <tag>");

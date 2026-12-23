@@ -391,7 +391,7 @@ async function push(
       PUSH_USAGE,
     );
   // #1229: one push once sent every local tag, test tags included.
-  const tags = argv.find((arg) => /^--(?:tags|mirror|follow-tags)$/u.test(arg));
+  const tags = argv.find((arg) => /^--(?:tags?|mirror|follow-tags)$/u.test(arg));
   if (tags)
     return usage(
       io,

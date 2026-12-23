@@ -96,7 +96,7 @@ Each one answers a mistake seen in real work:
 | An unquoted heredoc whose body runs a command substitution, from a verifier or reviewer | 2026-11-10: a verifier's heredoc in `$HOME` ran `sed -i` over eight of the user's files; one could not be restored. |
 | An implementer's lead-owned git operations (`git worktree remove`, `branch -D`, `update-ref`, a delete push) | The lead owns topology; a worker that removes a worktree loses work. |
 | A raw git command that skips the repository's hooks: `-c core.hooksPath=…` however spelled, `--no-verify` on `commit`, `merge`, `push`, `pull` or `rebase`, `-n` on `commit`, and a `git config` write of `core.hooksPath` in any scope (`--unset` passes) | Agents skipped the commit-msg and pre-commit hooks with `-c core.hooksPath=/dev/null` (#1200); the #1206 verifier found that a `git config core.hooksPath` write left a lasting bypass, and that `pull` and `rebase` run hooks too (#1204). |
-| A raw push that sends tags nobody named: `--tags`, `--mirror`, or `--follow-tags` with an annotated tag the remote lacks | A fixture script pushed four test tags to the real origin (#1229). |
+| A raw push that sends tags nobody named: `--tags` or a refspec for every tag, `--mirror`, `--follow-tags` | A fixture script pushed four test tags to the real origin (#1229). |
 | `pgrep -f` or `pkill -f` whose pattern matches its own shell, denied once with the bracketed pattern as the retry (`pkill -f '[p]laywright'`) | The first `pkill -f <pattern>` matched the agent's own shell every time: 35 corrections in 30 OpenCode sessions in one week (#1182). |
 
 The heavy gate does not scan `bun -e`/`--eval`/`--print` code for heavy

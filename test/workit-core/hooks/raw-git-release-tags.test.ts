@@ -131,6 +131,8 @@ test("Given local tags, When a raw push would send all of them, Then it is refus
       "git push -q origin main --tags",
       "git push --mirror",
       "git push --mirror origin",
+      "git push origin 'refs/tags/*'",
+      "git push origin '+refs/tags/*:refs/tags/*'",
     ]) {
       const reason = denial(root, command);
       expect(reason, command).toContain(SINGLE);
@@ -139,34 +141,34 @@ test("Given local tags, When a raw push would send all of them, Then it is refus
   });
 });
 
-test("Given --follow-tags, When an annotated tag the push reaches is missing on the remote, Then it is refused naming the tag; once the remote has it, or it is out of reach, the push runs", async () => {
+test("Given --follow-tags, When a raw push runs, Then it is refused whatever tags exist, naming the same push without it and the push of one tag", async () => {
   await withProtectedMain(() => {
-    const root = workspace(["light"]);
-    const follow = "git push --follow-tags origin feature/x";
-    // A lightweight tag never follows.
-    allowed(root, follow);
+    // An annotated tag on a commit the remote has and feature/x lacks still goes along.
+    const root = workspace([]);
+    git(root, "checkout", "-q", "main");
+    git(root, "commit", "-q", "--allow-empty", "-m", "on main");
+    git(root, "push", "-q", "origin", "main");
     git(root, "tag", "-a", "nightly", "-m", "x");
-    for (const command of [
-      follow,
-      "git push --follow-tags",
-      "git push --follow-tags origin HEAD:feature/x",
+    git(root, "checkout", "-q", "feature/x");
+    const follow = "git push --follow-tags origin feature/x";
+    for (const [command, plain] of [
+      [follow, "git push origin feature/x"],
+      ["git push --follow", "git push"],
+      ["git push --no-follow-tags --follow-tags -u origin feature/x", "-u origin feature/x`"],
+      ['git push --follow-tags origin "$B"', 'git push origin "$B"'],
     ]) {
       const reason = denial(root, command);
-      expect(reason, command).toContain("nightly");
+      expect(reason, command).toContain("tags nobody named");
+      expect(reason, command).toContain(plain);
       expect(reason, command).toContain(SINGLE);
-      expect(reason, command).not.toContain("light,");
     }
     allowed(root, `${follow} --no-follow-tags`);
     allowed(root, `${follow} --dry-run`);
     allowed(root, "git push origin feature/x");
-    git(root, "push", "-q", "origin", "refs/tags/nightly");
-    allowed(root, follow);
-    // A tag on another branch is not reached by this push.
-    git(root, "checkout", "-q", "-b", "feature/other");
-    git(root, "commit", "-q", "--allow-empty", "-m", "other");
-    git(root, "tag", "-a", "elsewhere", "-m", "x");
-    git(root, "checkout", "-q", "feature/x");
-    allowed(root, follow);
-    expect(denial(root, "git push --follow-tags origin feature/other")).toContain("elsewhere");
+    expect(denial(root, "git push --follow-tags origin main")).toContain(SINGLE);
+    // No tag at all and a remote that cannot be read: the same answer.
+    git(root, "tag", "-d", "nightly");
+    git(root, "remote", "set-url", "origin", path.join(root, "gone.git"));
+    expect(denial(root, follow)).toContain("tags nobody named");
   });
 });

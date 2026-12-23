@@ -152,7 +152,7 @@ redirected by `pushurl`, `pushInsteadOf`, `pushRemote`, an include or
 
 Grants govern only what leaves the machine or changes shared state: a raw
 `git push` of branches (force and deletes included) needs `push`; a push of
-tags (`refs/tags/*`, `--tags`, a local tag's name) and `gh release
+tags (`refs/tags/*`, `--tags`, `--follow-tags`, a local tag's name) and `gh release
 create|edit|delete` or `glab release create` need `release`; `gh pr
 create|edit|ready` and `glab mr create|update` need `pr`; `gh pr merge` and
 `glab mr merge` need `merge`. The shell hook denies such a command when the
