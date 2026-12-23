@@ -2735,7 +2735,8 @@ const checkGrantRemotes = (res: Resolved): DoctorCheck => {
   // A stricter workspace's remote here is the risk (warn); a workspace with no
   // remotes is every entry's starting point, so it informs only.
   const lines = [...warnings, ...notes];
-  const command = /workit workspace set .+$/u;
+  // With the shell it names on Windows.
+  const command = /(?:in (?:PowerShell|Git Bash): )?workit workspace set .+$/u;
   const fix = lines.map((line) => command.exec(line)?.[0]).find(Boolean);
   return {
     id: "grant_remotes",
