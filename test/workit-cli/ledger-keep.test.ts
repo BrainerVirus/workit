@@ -4,10 +4,11 @@
 // before anything is recorded.
 import { afterEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
+import { managedWorktreeRoot, trashWorktree } from "@/packages/workit-core/src/core/cleanup";
 import { openProcs } from "@/packages/workit-core/src/core/procs";
 import { readLedger } from "@/packages/workit-core/src/ledger";
 import { readProc, upsertProc } from "@/packages/workit-core/src/store/threads/procs";
@@ -199,4 +200,105 @@ test("Given two decisions keeping one process, When the later one is superseded,
   expect(keepRef()).toMatchObject({ keep: true, keepRef: `decision ${first}` });
   await decide("the demo is done", "--supersedes", first);
   expect(keepRef()).toMatchObject({ keep: false, keepRef: null });
+});
+
+/** feature/x's worktree, merged and moved to the trash. */
+const trashedSlice = () => {
+  const { repo, env } = world();
+  const git = (...args: string[]) => {
+    const out = spawnSync("git", args, { cwd: repo, encoding: "utf8", timeout: 30_000 });
+    if (out.status !== 0) throw new Error(out.stderr);
+    return out.stdout.trim();
+  };
+  git("config", "user.email", "t@t");
+  git("config", "user.name", "t");
+  git("commit", "-q", "--allow-empty", "-m", "base");
+  const dir = path.join(managedWorktreeRoot(env), "repo", "x");
+  mkdirSync(path.dirname(dir), { recursive: true });
+  git("worktree", "add", "-q", "-b", "feature/x", dir);
+  const head = git("rev-parse", "HEAD");
+  expect(trashWorktree(repo, dir, "feature/x", head)).toHaveProperty("trashed");
+  git("branch", "-q", "-D", "feature/x");
+  const record = path.join(repo, ".git", "worktrees", "x", "workit-trashed.json");
+  const keep = (value: string) =>
+    run(repo, env, [
+      "ledger",
+      "decision",
+      "keep x",
+      "--why",
+      "the user: keep x",
+      "--keep",
+      value,
+      "--json",
+    ]);
+  return { repo, env, dir, head, record, keep };
+};
+
+test("Given a worktree in the trash and no purge running, When the user keeps it, Then the decision is recorded", async () => {
+  const { repo, dir, keep } = trashedSlice();
+  const result = await keep(`worktree:${dir}`);
+  expect(result.code, result.stdout).toBe(0);
+  const [row] = decisions(repo);
+  expect(row.keep).toEqual([`worktree:${dir}`]);
+  expect(result.json().data.id).toBe(row.id);
+});
+
+for (const kind of ["worktree", "branch"] as const)
+  test(`Given a purge that has begun to delete a trashed worktree, When a ${kind} keep of it comes, Then the command exits 3, says that it came too late, names the commit and records nothing`, async () => {
+    const { repo, dir, head, record, keep } = trashedSlice();
+    const text = readFileSync(record, "utf8");
+    writeFileSync(record, text.replace('"purging":false', '"purging":true'));
+    expect(readFileSync(record, "utf8")).not.toBe(text);
+    const result = await keep(kind === "worktree" ? `worktree:${dir}` : "branch:feature/x");
+    expect(result.code).toBe(3);
+    const { error } = result.json();
+    expect(error).toStartWith("the keep came too late, nothing was recorded: ");
+    expect(error).toEndWith(
+      `its deletion has begun; its commit is ${head} (git branch <name> ${head})`,
+    );
+    expect(decisions(repo)).toEqual([]);
+  });
+
+test("Given keeps of the same items recorded by several processes at once and no cleanup running, Then each one is recorded", async () => {
+  const { repo, env, dir } = trashedSlice();
+  const cli = path.resolve(import.meta.dir, "../../packages/workit-cli/src/main.ts");
+  const sets = [
+    ["branch:feature/x"],
+    [`worktree:${dir}`],
+    ["branch:feature/x", "branch:feature/y"],
+    ["branch:feature/y", "branch:feature/x"],
+  ];
+  for (let round = 0; round < 5; round++) {
+    const out = await Promise.all(
+      [...sets, ...sets].map(async (values) => {
+        const argv = ["ledger", "decision", "k", "--why", "the user", "--json"];
+        const child = Bun.spawn(
+          [process.execPath, cli, ...argv, ...values.flatMap((value) => ["--keep", value])],
+          { cwd: repo, env, stdout: "pipe", stderr: "ignore" },
+        );
+        const text = await new Response(child.stdout).text();
+        return { code: await child.exited, text };
+      }),
+    );
+    for (const { code, text } of out) expect(code, text).toBe(0);
+  }
+  expect(decisions(repo)).toHaveLength(40);
+}, 60_000);
+
+test("Given a keep of a branch and a worktree that are not there, Then it is recorded and the output says that nothing by that name is here; one in the trash is here", async () => {
+  const { repo, env, dir } = trashedSlice();
+  const gone = path.join(repo, "nowhere");
+  const argv = ["ledger", "decision", "k", "--why", "the user"];
+  const values = ["branch:feature/nope", `worktree:${gone}`, `worktree:${dir}`, "branch:feature/x"];
+  const keeps = values.flatMap((value) => ["--keep", value]);
+  const text = await run(repo, env, [...argv, ...keeps]);
+  expect(text.code, text.stdout).toBe(0);
+  const lines = text.stdout.split("\n").filter((line) => line.includes("nothing by that name"));
+  expect(lines).toEqual([
+    "branch:feature/nope: nothing by that name is here now; the keep holds once there is",
+    `worktree:${gone}: nothing by that name is here now; the keep holds once there is`,
+  ]);
+  const json = await run(repo, env, [...argv, ...keeps, "--json"]);
+  expect(json.json().data.absent).toEqual(["branch:feature/nope", `worktree:${gone}`]);
+  expect(decisions(repo)).toHaveLength(2);
 });

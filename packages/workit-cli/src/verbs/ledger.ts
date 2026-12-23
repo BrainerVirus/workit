@@ -102,6 +102,7 @@ import {
   voidCommand,
   dirtyRunRemedy,
   type LedgerRead,
+  type DecisionRow,
   type LedgerResult,
   type ReadRow,
   type RecordContext,
@@ -138,7 +139,7 @@ import {
   verdictEvidence,
   type CheckEvidenceDoc,
 } from "@workit-dev/core/src/core/policy/check-evidence";
-import { keepDecisions } from "@workit-dev/core/src/core/cleanup";
+import { keepDecisions, underKeeps } from "@workit-dev/core/src/core/cleanup";
 import { keepProc, openProcs, unkeepProc } from "@workit-dev/core/src/core/procs";
 import { readProc } from "@workit-dev/core/src/store/threads/procs";
 import { checkLedgerCopy, type LedgerParity } from "@workit-dev/core/src/store/clone-db/ledger";
@@ -945,25 +946,45 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
         io,
         fail("not_found", procs.message, { unblock: "workit ps lists the registered processes" }),
       );
+    let absent: string[] = [];
     const decision = await recorded(
-      recordDecision(context, {
-        what: text,
-        why: values.why,
-        refs: values.ref,
-        by: values.by,
-        views: values.view,
-        keep: values.keep,
-      }),
+      underKeeps<LedgerResult<DecisionRow>>(
+        io.cwd,
+        values.keep ?? [],
+        (missing) => {
+          absent = missing;
+          return recordDecision(context, {
+            what: text,
+            why: values.why,
+            refs: values.ref,
+            by: values.by,
+            views: values.view,
+            keep: values.keep,
+          });
+        },
+        (why, busy) => ({
+          ok: false,
+          code: busy ? "busy" : "blocked",
+          error: `${busy ? "the keep has to wait" : "the keep came too late"}, nothing was recorded: ${why}`,
+        }),
+      ),
     );
     const lifted: string[] = [];
     if (decision.ok) {
       markKept(io, procs, decision.value.id);
       lifted.push(...liftSuperseded(io, rows, decision.value.supersedes, procs));
     }
-    return fromResult(io, decision, (row) =>
+    const shown =
+      decision.ok && absent.length
+        ? { ...decision, value: { ...decision.value, absent } }
+        : decision;
+    return fromResult(io, shown, (row) =>
       [
         `recorded decision ${row.id}`,
         ...(row.keep ?? []).map((item) => `keep ${item}: cleanup leaves it (decision ${row.id})`),
+        ...absent.map(
+          (item) => `${item}: nothing by that name is here now; the keep holds once there is`,
+        ),
         ...lifted.map(
           (id) => `proc:${id} is no longer kept (decision ${row.supersedes} superseded)`,
         ),

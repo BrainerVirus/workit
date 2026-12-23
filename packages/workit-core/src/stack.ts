@@ -43,7 +43,7 @@ import path from "node:path";
 import { requireGrant, type GrantDecision } from "./autonomy";
 import { pushTarget } from "./core/remotes";
 import { isProtectedTarget } from "./core/branch";
-import { dropRef } from "./core/cleanup";
+import { dropRef, pruneStale } from "./core/cleanup";
 import { classifyLockOwner, localLockHost, processStartOf } from "./core/store-lock";
 import {
   baseTarget,
@@ -374,7 +374,7 @@ function pruneScratch(cwd: string): void {
     if (!rebaseInProgress(dir) && !trackedDirt(dir))
       gitRun(cwd, ["worktree", "remove", "--force", dir]);
   }
-  gitRun(cwd, ["worktree", "prune"]);
+  pruneStale(cwd);
 }
 
 const firstLine = (run: GitRun): string =>
@@ -1867,7 +1867,7 @@ export function syncStack(
     merged: merged.data,
     steps: [],
   };
-  pruneScratch(cwd);
+  if (!options.dryRun) pruneScratch(cwd);
 
   let parent = { name: stack.trunk, tip: trunkSha as string | null };
   let processed = 0;
@@ -2183,7 +2183,6 @@ export function pruneMergedBranches(
   stack: StackFile,
   options: { dryRun: boolean; actor: LedgerActor },
 ): PruneOutcome {
-  const judged = Date.now();
   const outcome: PruneOutcome = { deleted: [], kept: [] };
   const remote = remoteFor(cwd, ctx?.resolved ?? null, stack.trunk);
   const trunkSha = trunkTip(cwd, remote, stack.trunk);
@@ -2220,7 +2219,7 @@ export function pruneMergedBranches(
       continue;
     }
     if (!options.dryRun) {
-      const failed = dropRef(cwd, entry.branch, tip, judged);
+      const failed = dropRef(cwd, entry.branch, tip);
       if (failed) {
         keep(entry.branch, `could not delete it: ${failed}`);
         continue;
