@@ -33,7 +33,7 @@ models show [--role r] [--host h]` prints per host whether it comes from the
 `agent file`, a `spawn fill` or is `advisory` (pass it yourself), and the
 `models.enforce` mode. Under `strict` a configured role model beats a named
 one and Claude Code's auto mode denies a spawn that lacks it. A role with no
-model runs on the host's model, and TIER only sizes the timebox and decides
+model runs on the host's model, and TIER only decides
 whether to race. `models.lead` (your own model) is advisory.
 
 ## Rolling window
