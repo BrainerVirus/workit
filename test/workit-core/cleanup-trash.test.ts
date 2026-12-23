@@ -154,8 +154,10 @@ test("Given a trashed slice whose name is used and merged again, Then both are i
   const again = land(world, dir, "x");
   git(world.main, "fetch", "-q", "origin");
   sweep(world);
-  expect(names(world).toSorted()).toEqual(["x", "x-2"]);
-  expect(restoreTrash(world.main, "x-2")).toMatchObject({ path: dir, branch: "feature/x" });
+  const second = names(world).find((name) => name !== "x") ?? "";
+  expect(second).toMatch(/^x-[\da-f]{8}$/u);
+  expect(names(world).toSorted()).toEqual(["x", second]);
+  expect(restoreTrash(world.main, second)).toMatchObject({ path: dir, branch: "feature/x" });
   expect(git(dir, "rev-parse", "HEAD")).toBe(again.head);
   expect(restoreTrash(world.main, "x")).toEqual({
     error: `${dir} is taken; move that away, then restore x again`,
@@ -493,4 +495,16 @@ console.log(JSON.stringify(out.removed));
     });
     expect(git(item.dir, "rev-parse", "HEAD")).toBe(item.head);
   }
+});
+
+test("Given a second entry that an older Workit named x-2, Then it is listed under that name, restored to its place, and purged", () => {
+  const world = setup();
+  const { path: at, dir } = trashed(world);
+  // Its lock reason has the old place; only the name in the trash differs.
+  git(world.main, "worktree", "move", "--force", "--force", at, `${at}-2`);
+  expect(trashEntries(world.main)).toMatchObject([{ name: "x-2", from: dir }]);
+  expect(restoreTrash(world.main, "x-2")).toMatchObject({ path: dir, branch: "feature/x" });
+  const other = trashed(world, "y");
+  git(world.main, "worktree", "move", "--force", "--force", other.path, `${other.path}-2`);
+  expect(purgeTrash(world.main, -1, world.env).purged).toMatchObject([{ name: "y-2" }]);
 });

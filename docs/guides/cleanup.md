@@ -125,7 +125,7 @@ Some things are always kept, and the merge output says why:
 
 A merged worktree is moved, not deleted: to `.trash/<name>` beside it, so
 `<state>/worktrees/<repo>/.trash/<name>` for a slice. A second one of the same
-name becomes `<name>-2`. The output says how to undo it:
+name gets a random ending, as `<name>-3f9a2c1b`. The output says how to undo it:
 
 ```text
 moved login-form to the trash (kept until 2027-01-05); undo: workit gc --restore login-form
@@ -165,6 +165,16 @@ worktree's own refs, also when `git gc --prune=now` ran meanwhile.
 - A purge that was killed while it deleted a worktree is finished by the next
   one. Until then a restore of it is refused with its commit, since files are
   missing.
+- A restore looks for tracked files that are not there, whichever version of
+  Workit made or purged the entry: 3.2.1 and older leave no trace of a purge that
+  was killed. It still puts the worktree back, and says how many are missing, the
+  first three names and the command that brings them back without changing any
+  other file (`missing` in `--json`). That command exits 1 when it left an edited
+  file alone, and stops with 128 when a file stands where a tracked directory
+  was. Files git does not track may be gone too.
+  Files left out by a sparse checkout or flagged `skip-worktree` do not count.
+- A worktree whose `.git` file is gone cannot be restored: the output names its
+  commit.
 
 After 14 days the next merge cleanup or `workit gc --worktrees --apply` deletes
 it for good, together with the branch's backup: `purged <name> from the trash`.
