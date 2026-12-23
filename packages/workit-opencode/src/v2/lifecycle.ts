@@ -86,8 +86,10 @@ export type V2SessionInfo = {
 export type V2LifecycleDeps = {
   root: string;
   getSession: (sessionID: string) => Promise<V2SessionInfo | null>;
-  /** Whether a direct child of the session runs now, asked of the host. */
-  childRuns?: (sessionID: string) => Promise<boolean>;
+  /** The direct children of the session, asked of the host. */
+  childrenOf?: (sessionID: string) => Promise<ChildFacts[]>;
+  /** When the server this plugin runs in started (epoch ms). */
+  serverStart?: number;
 };
 
 type V2ToolEvent = {
@@ -188,7 +190,7 @@ const record = (value: unknown): Record<string, unknown> =>
 class LaunchRefused extends Error {}
 
 /** Rows that name one worktree, as they were when the host was asked about their children. */
-type Look = { worktree: string; rows: string; children: Map<string, ChildFacts | null> };
+type Look = { worktree: string; rows: string; children: Map<string, ChildFacts> };
 
 /** A launch needs the host's word on `rows` first; thrown before anything is written. */
 class HostNotAsked extends Error {
@@ -204,6 +206,8 @@ class HostNotAsked extends Error {
 
 /** How often a launch asks the host when the rows change meanwhile. */
 const LOOKS = 3;
+/** How long a launch waits for all the host's answers about a worktree; then the rows decide. */
+const ANSWERS_MS = 2_000;
 
 /** The children of `rows`, and all that a change of would make the host's answer old. */
 const rowsKey = (rows: Candidate[]): string =>
@@ -465,7 +469,7 @@ const contentText = (content: unknown): string => {
  * description) names exactly one open launch.
  */
 export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
-  const { root } = deps;
+  const { root, serverStart = Date.now() - process.uptime() * 1000 } = deps;
   const directChildren: DirectChildren = new Map();
   /** Children launched as judges without an assignment (#1150): they continue unmanaged. */
   const judgeChildren = new Set<string>();
@@ -662,7 +666,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     for (const { task, entry } of rows) {
       const child = look.children.get(childOf(entry)!) ?? null;
       const closed = task.status === "closed";
-      const facts = { child, closed, open: openCalls, known: knownCalls };
+      const facts = { serverStart, child, closed, open: openCalls, known: knownCalls };
       const why = holds(entry, { ...facts, now: Date.now() });
       if (why === null) continue;
       // A message no one follows any more: whether its run comes shows in a moment.
@@ -674,16 +678,17 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     return null;
   };
 
-  /** What the host says of `child`; its own subagents are asked for only while it is idle. */
-  const factsOf = async (child: string): Promise<ChildFacts | null> => {
+  /** Tells `heard` what the host says of `child`; its own subagents are asked for only while it is idle. */
+  const askAbout = async (child: string, heard: (facts: ChildFacts) => void): Promise<void> => {
     const shown = await readSession(child);
-    if (!shown) return null;
+    if (!shown) return;
     const { running, busy, updated } = shown;
-    if (running !== false) return { running, busy, updated };
+    heard({ running, busy, updated });
+    if (running !== false) return;
     try {
-      return { running, busy, updated, below: await deps.childRuns?.(child) };
+      heard({ running, busy, updated, below: await deps.childrenOf?.(child) });
     } catch {
-      return { running, busy, updated };
+      // The child itself was heard.
     }
   };
 
@@ -693,6 +698,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     asked: () => Promise<void> = async () => {},
   ): Promise<T> => {
     let look: Look | null = null;
+    let left = ANSWERS_MS;
     for (let looks = 0; ; looks += 1) {
       try {
         return section(look);
@@ -705,13 +711,18 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
           );
         if (wait > 0) await setTimeout(wait);
         const children = [...new Set(rows.map(({ entry }) => childOf(entry)!))];
-        const facts = await Promise.all(children.map(factsOf));
-        look = {
-          worktree,
-          rows: rowsKey(rows),
-          children: new Map(children.map((child, at) => [child, facts[at]])),
-        };
-        await asked();
+        const facts = new Map<string, ChildFacts>();
+        const began = performance.now();
+        // Neither rejects, so an answer that comes too late goes unheard.
+        const answers = children.map((child) =>
+          askAbout(child, (heard) => facts.set(child, heard)),
+        );
+        await Promise.race([
+          Promise.all([...answers, asked()]),
+          setTimeout(left, undefined, { ref: false }),
+        ]);
+        left = Math.max(0, left - (performance.now() - began));
+        look = { worktree, rows: rowsKey(rows), children: new Map(facts) };
       }
     }
   };
@@ -732,7 +743,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
   const heldByHost = (coordinator: string, worktree: string, holder: Holder): string => {
     const { task, entry, why } = holder;
     const child = childOf(entry)!;
-    const cancel = `workit_worker ${JSON.stringify({ action: "cancel", taskId: task.id, workerId: entry.id, reason: "its message is not wanted" })}`;
+    const cancel = `workit_worker ${JSON.stringify({ action: "cancel", taskId: task.id, workerId: entry.id, reason: why === "call" ? "its message is not wanted" : "its server died" })}`;
     const [what, end] =
       why === "call"
         ? [
@@ -743,7 +754,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
             why === "busy"
               ? `OpenCode shows its session ${child} still running`
               : `OpenCode shows a subagent of its session ${child} still running`,
-            `launch again unchanged once it is over; to stop it, open session ${child} in OpenCode and press Esc`,
+            `launch again unchanged once it is over; to stop it, open session ${child} in OpenCode and press Esc${task.status === "closed" ? "" : `; if that does nothing, its server died: ${cancel}, then launch again unchanged`}`,
           ];
     const other =
       workerCoordinatorFor(task, entry) === coordinator
@@ -1347,7 +1358,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
   /** A launch is a look too: its lead is past every call that has its result. */
   const settleAtLaunch = async (coordinator: string): Promise<void> => {
     for (const [child, open] of toCome ?? [])
-      if (open.owed && open.lead === coordinator && !openFollowUps.has(open.call))
+      if (open.owed && open.lead === coordinator && !openCalls.has(open.call))
         await lookAt(child, open);
   };
 
@@ -2204,9 +2215,13 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     for (const [, write] of due) await write();
     if (sessionID && (starts || terminal || type === "session.step.started"))
       await settleForgotten(sessionID, type);
-    // A lead that steps on or ends has the result of every call it made.
+    // A lead that steps on or ends is past every call it made: one with no result may never start a run.
     if (starts || terminal || type === "session.step.started")
-      for (const [call, lead] of openCalls) if (lead === sessionID) openCalls.delete(call);
+      for (const [call, lead] of openCalls)
+        if (lead === sessionID) {
+          openCalls.delete(call);
+          knownCalls.delete(call);
+        }
     if (!starts && !terminal && type !== "session.deleted") return;
     if (!sessionID) return;
     if (terminal) endedLeads.add(sessionID);
@@ -2245,8 +2260,15 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     workerCancelled: (workerId: string) => {
       const listed = new TaskStore(root).listTasks();
       const row = rowsOf(listed.ok ? listed.data : []).find(({ entry }) => entry.id === workerId);
-      const child = row && childOf(row.entry);
+      if (!row) return;
+      const child = childOf(row.entry);
       if (child) dropLeases(child, () => true);
+      // A repeated cancel is a new word: what the host showed before it no longer counts.
+      changeWorker(row.task.id, workerId, (entry, _, recordedAt) =>
+        entry.data.state !== "stopped" || entry.recordedAt === recordedAt
+          ? entry
+          : { ...entry, recordedAt },
+      );
     },
   };
 };

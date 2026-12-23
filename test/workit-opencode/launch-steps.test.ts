@@ -50,7 +50,7 @@ type Session = {
   parentID?: string;
   outcome?: string;
   agent?: string;
-  time?: { busy?: number; idle?: number };
+  time?: { busy?: number; idle?: number; updated?: number };
 };
 type Input = Record<string, unknown>;
 
@@ -2392,4 +2392,72 @@ test("Given a message whose run is slow to start, When the refused launch is sen
   await Bun.sleep(150);
   value.sessions.ses_a.time = { busy: Date.now(), idle: Date.now() - 1 };
   expect(await rival).toContain("its session ses_a still running");
+});
+
+test("Given a child whose server was killed, When the lead cancels it after the restart, Then its worktree is free though the host shows it busy; a later step of its run holds it until the cancel is repeated", async () => {
+  const { value, prompt } = await pair();
+  const busy = Date.now() - 60_000;
+  value.sessions.ses_a.time = { busy, updated: busy + 1000 };
+  const uptime = spyOn(process, "uptime").mockReturnValue(30);
+  cleanups.push(() => uptime.mockRestore());
+  const host = await value.restart();
+  await cancelled(value, host);
+  expect(await rivalOf(host, prompt)).toBeNull();
+  await host.failed("call_rival", implementer("Rival", prompt));
+
+  // Another server runs it after all.
+  setSystemTime(new Date(Date.now() + 5000));
+  value.sessions.ses_a.time = { busy, updated: Date.now() };
+  const refused = await rivalOf(host, prompt, "call_2");
+  expect(refused).toContain("its session ses_a still running");
+  expect(refused!.length).toBeLessThan(900);
+  setSystemTime(new Date(Date.now() + 5000));
+  const printed = /workit_worker (\{.*?\})/u.exec(refused!)![1];
+  expect(await host.call("workit_worker", JSON.parse(printed), LEAD)).toMatchObject({ ok: true });
+  expect(await rivalOf(host, prompt, "call_3")).toBeNull();
+});
+
+test("Given a host that never answers about an ended worker, When the lead launches there, Then the row decides after two seconds", async () => {
+  const { value, prompt, host } = await atWork();
+  at(value, host, "ends", 1);
+  await host.emit("session.updated", "ses_a");
+  let answer: (error: Error) => void = () => {};
+  host.slow.ses_a = new Promise((_, reject) => (answer = reject));
+  const waited = Bun.sleep(10_000).then(() => "still waits");
+  expect(await Promise.race([rivalOf(host, prompt), waited])).toBeNull();
+  // The late answer is an error: no one may trip over it.
+  answer(new Error("host gone"));
+  await Bun.sleep(5);
+});
+
+test("Given a follow-up cut off with its lead's run, When the child then ends, Then the launch the refusal asks to send again goes through", async () => {
+  const { value, prompt, host } = await atWork();
+  value.sessions[LEAD].time = { busy: Date.now() - 2000 };
+  expect(await host.launch("call_more", more)).toBeNull();
+  value.sessions[LEAD].time = { busy: Date.now() - 2000, idle: Date.now() };
+  await host.emit("session.execution.interrupted", LEAD);
+  const { busy } = value.sessions.ses_a.time!;
+  Object.assign(value.sessions.ses_a, { time: { busy, idle: Date.now() }, outcome: "succeeded" });
+  void host.emit("session.execution.succeeded", "ses_a");
+  await host.emit("session.updated", "ses_a");
+  value.sessions[LEAD].time = { busy: Date.now() + 1, idle: Date.now() };
+  await host.emit("session.step.started", LEAD);
+  const first = await rivalOf(host, prompt);
+  expect(first).toContain("launch again unchanged now");
+  expect(await rivalOf(host, prompt, "call_again")).toBeNull();
+});
+
+test("Given a second message the lead steps past without a result, When its child does not run, Then the worktree is free once the lead went on", async () => {
+  const { value, prompt } = await atWork();
+  expect(await value.host.launch("call_1", more)).toBeNull();
+  const { busy } = value.sessions.ses_a.time!;
+  Object.assign(value.sessions.ses_a, { time: { busy, idle: Date.now() }, outcome: "succeeded" });
+  await value.host.emit("session.execution.succeeded", "ses_a");
+  const host = await value.restart();
+  await host.emit("session.step.started", LEAD);
+  expect(await host.launch("call_2", more)).toBeNull();
+  for (const type of ["step.started", "execution.succeeded", "execution.started"])
+    await host.emit(`session.${type}`, LEAD);
+  expect(value.by("ses_a")?.data.state).toBe("stopped");
+  expect(await rivalOf(host, prompt)).toBeNull();
 });

@@ -23,6 +23,7 @@ const row = (
 ) =>
   ({
     id: "worker",
+    recordedAt: new Date(NOW - MINUTE).toISOString(),
     data: {
       state,
       session: state === "assigned" ? null : { kind: "host", host, handle: "ses_a" },
@@ -38,6 +39,8 @@ const RUNS = { running: true, busy: NOW - 1000 };
 const IDLE = { running: false, busy: 5 };
 const LATER = { running: false, busy: 6 };
 const DEAD = { running: true, busy: NOW - 4 * HOUR };
+/** It began 10 minutes ago; the row was stopped one minute ago. */
+const OLD = { running: true, busy: NOW - 10 * MINUTE, updated: NOW - 9 * MINUTE };
 const open = new Set(["call_1"]);
 const known = new Set(["call_1", "call_2"]);
 
@@ -97,7 +100,31 @@ const table: [string, Row, Omit<Facts, "now">, ReturnType<typeof holds>][] = [
     { child: IDLE },
     null,
   ],
-  ["a subagent below runs", row("stopped"), { child: { ...IDLE, below: true } }, "below"],
+  ["a subagent below runs", row("stopped"), { child: { ...IDLE, below: [LATER, RUNS] } }, "below"],
+  [
+    "a run from a dead server, cancelled since",
+    row("stopped"),
+    { child: OLD, serverStart: NOW - 2 * MINUTE },
+    null,
+  ],
+  [
+    "a run from before this server, a step since the cancel",
+    row("stopped"),
+    { child: { ...OLD, updated: NOW - 30_000 }, serverStart: NOW - 2 * MINUTE },
+    "busy",
+  ],
+  [
+    "a run this server began, no step since the cancel",
+    row("stopped"),
+    { child: OLD, serverStart: NOW - HOUR },
+    "busy",
+  ],
+  [
+    "a subagent below left by a dead server",
+    row("stopped"),
+    { child: { ...IDLE, below: [OLD] }, serverStart: NOW - 2 * MINUTE },
+    null,
+  ],
   ["a closed task, child idle", row("running", [sent(0)]), { child: IDLE, closed: true }, null],
   ["a closed task, child busy", row("stopped"), { child: RUNS, closed: true }, "busy"],
   ["a reviewer at work", row("running", [], { role: "reviewer" }), { child: RUNS }, null],

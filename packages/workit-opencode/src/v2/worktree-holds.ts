@@ -117,15 +117,18 @@ export type ChildFacts = {
   /** Undefined when the host does not say: before OpenCode 2.2.2, or no run yet. */
   running?: boolean;
   busy?: number;
+  /** Moves at each step of a run, also for one on another server; not during a tool call. */
   updated?: number;
-  /** A subagent of the child runs. */
-  below?: boolean;
+  /** The child's own subagents. */
+  below?: ChildFacts[];
 };
 
 type Calls = Pick<ReadonlySet<string>, "has">;
 
 type Facts = {
   now: number;
+  /** When this OpenCode server started: a run from before it may have died with its server. */
+  serverStart?: number;
   /** Null when the host was not asked or did not answer. */
   child: ChildFacts | null;
   /** The row's task is closed: the row itself holds nothing any more. */
@@ -144,10 +147,25 @@ export const childOf = ({ data: { session } }: Worker): string | null =>
 
 export type HoldReason = "launching" | "row" | "busy" | "call" | "below";
 
+/** Whether a run shown as going on began before this server and gave no sign of life since `row` was stopped. */
+const isLeftBehind = (row: Worker, { busy = 0, updated = 0 }: ChildFacts, serverStart: number) =>
+  row.data.state === "stopped" &&
+  busy < serverStart &&
+  // A row keeps whole seconds.
+  Math.max(busy, updated) < Date.parse(row.recordedAt) + 1000;
+
 /** Why `row` keeps its worktree from another worker; null when it does not. */
 export const holds = (
   row: Worker,
-  { now, child, closed = false, seen = false, open = new Set<string>(), known = open }: Facts,
+  {
+    now,
+    serverStart = 0,
+    child,
+    closed = false,
+    seen = false,
+    open = new Set<string>(),
+    known = open,
+  }: Facts,
 ): HoldReason | null => {
   // Every role but the implementer only reads there.
   if (row.data.assignment.role !== "implementer") return null;
@@ -157,12 +175,15 @@ export const holds = (
   }
   // Another host's row, or a host that does not say: the row alone decides.
   if (childOf(row) === null || child?.running === undefined) return null;
-  if (child.running && now - Math.max(child.busy ?? 0, child.updated ?? 0) < SILENT_MS)
-    return "busy";
+  const works = (shown: ChildFacts): boolean =>
+    shown.running === true &&
+    now - Math.max(shown.busy ?? 0, shown.updated ?? 0) < SILENT_MS &&
+    !isLeftBehind(row, shown, serverStart);
+  if (works(child)) return "busy";
   const waits = ({ callID, at, busy }: Lease): boolean =>
     !holdIsOver(at, now) &&
     (known.has(callID) || now - at <= STARTS_WITHIN_MS) &&
     (open.has(callID) || child.busy === busy);
   if (!closed && leasesOf(row).some(waits)) return "call";
-  return child.below ? "below" : null;
+  return child.below?.some(works) ? "below" : null;
 };

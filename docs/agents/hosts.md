@@ -807,7 +807,8 @@ absent from the types of `@opencode/schema` 2.2.1).
   here. A plain `serve` does not: still busy after 6 to 11 s, the last look.
 - **Two servers, one database:** the second saw every stamp at once (50
   reads), but gets no events of the other, and `session/active` lists only its
-  own runs. A second plain `serve` left a running child alone (1 round). A
+  own runs. `time.updated` moves at each step of a run, seen by the other server
+  too, but not during a tool call. A second plain `serve` left a running child alone (1 round). A
   service that starts runs it again: the child then read idle while the first
   server still ran it (3 of 3).
 - **Plugin reload** (5 rounds): the new instance read the running child as
@@ -832,7 +833,11 @@ is true:
 Rows that change while the host answers make it ask again, three times at most.
 A silent host, one before 2.2.2 and a row of Claude Code or Codex leave the
 decision to the row. A cancel frees the worktree unless the host still shows the
-child busy: the refusal then names the session. A cancel from the CLI leaves the
+child busy: the refusal then names the session. A child that still reads busy
+from before this server started, with no `time.busy` or `time.updated` since the
+cancel, does not hold: its server died. One that another live server runs is
+free the same way until its next step. The host gets 2 seconds for all its
+answers; then the rows decide. A cancel from the CLI leaves the
 message lines, so those hold until they run out or the plugin's cancel is made.
 
 ## Design background

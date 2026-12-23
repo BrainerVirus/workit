@@ -20,6 +20,7 @@ import { boundInput, nativeWorkerFor, toolCallerFor } from "../tools/workit";
 import type { WorkerBinding } from "@workit-dev/core/src/core/worker-binding";
 import { createContextTool } from "../tools/context";
 import { createV2Lifecycle } from "./lifecycle";
+import type { ChildFacts } from "./worktree-holds";
 import {
   createClaudeDelivery,
   injectAgentContext,
@@ -126,6 +127,16 @@ const childRuns = async (ctx: Context, parentID: string): Promise<boolean> => {
   return data.some((child) => childStillRuns(child.time, Date.now()));
 };
 
+/** What the host shows of the session's direct children, one just launched as running. */
+const childrenOf = async (ctx: Context, parentID: string): Promise<ChildFacts[]> => {
+  const { data } = await ctx.session.list({ parentID, limit: 100 });
+  return data.map(({ time }) => ({
+    running: childStillRuns(time, Date.now()),
+    busy: time.busy ?? time.created,
+    updated: time.updated,
+  }));
+};
+
 /** The pause before the event stream is opened again, doubled per try without an event. */
 const RECONNECT_MS = 1_000;
 const RECONNECT_MAX_MS = 30_000;
@@ -164,7 +175,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
           }
         : null;
     },
-    childRuns: (sessionID) => childRuns(ctx, sessionID),
+    childrenOf: (sessionID) => childrenOf(ctx, sessionID),
   });
   const claude = createClaudeDelivery(root, lifecycle.directChildren, (message) =>
     ctx.session.synthetic(message),
