@@ -487,11 +487,13 @@ test("given each lockfile, then the frozen install is the one its package manage
     for (const [name, text] of Object.entries(files)) writeFileSync(path.join(root, name), text);
     return root;
   };
+  // A Windows path has a backslash, so it is quoted.
+  const word = (at: string) => (process.platform === "win32" ? `'${at}'` : at);
   const npm = dir({ "package-lock.json": "{}" });
-  expect(installCommand(frozenInstall(npm)!, npm)).toBe(`npm ci --prefix ${npm}`);
+  expect(installCommand(frozenInstall(npm)!, npm)).toBe(`npm ci --prefix ${word(npm)}`);
   const pnpm = dir({ "pnpm-lock.yaml": "lockfileVersion: '9.0'\n" });
   expect(installCommand(frozenInstall(pnpm)!, pnpm)).toBe(
-    `pnpm install --frozen-lockfile --dir ${pnpm}`,
+    `pnpm install --frozen-lockfile --dir ${word(pnpm)}`,
   );
   const yarn1 = dir({ "yarn.lock": "# yarn lockfile v1\n" });
   expect(frozenInstall(yarn1)?.args).toEqual(["install", "--frozen-lockfile"]);

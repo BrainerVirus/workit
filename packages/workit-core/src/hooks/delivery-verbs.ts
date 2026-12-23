@@ -12,6 +12,7 @@
 // `uninstall`, `launch`), delete data (`gc`), import state (`state`) or write
 // outside the forge flow (`youtrack`, `changelog`, `knowledge`, `handoff`).
 // Pure string work: the OpenCode plugin bundles it.
+import path from "node:path";
 import { shellLine } from "../core/person-command";
 import { MAX_SCRIPT_DEPTH, ScriptDepthError } from "./shell-wrappers";
 import { segmentsOf, type ShellDialect } from "./shell-words";
@@ -249,15 +250,35 @@ export const userOnlyWorkitCall = (
   return null;
 };
 
+/** `cd <one literal path> && workit …`: the path in single quotes, double quotes or bare. */
+const LEADING_CD = /^\s*cd\s+(?:'([^'\n]+)'|"([^"$`\\!\n]+)"|([\w./@%+:,-]+))\s*&&\s*workit\s/u;
+
 /**
  * What a user-only call passes besides its verb: its `--cwd` and the other
- * words in order. Null when the shell expands one of them, or it runs none.
+ * words in order, and `from`: the directory it starts in when the shell is in
+ * `cwd`, following one `cd <literal path> &&`, or null when another step may
+ * have moved it. Null when the shell expands a word, or it runs none.
  */
 export const userOnlyArgs = (
   command: string,
   dialect: ShellDialect = "posix",
-): { cwd: string | null; rest: string[] } | null => {
-  for (const segment of segmentsOf(command, dialect)) {
+): {
+  cwd: string | null;
+  rest: string[];
+  from: (cwd: string) => string | null;
+} | null => {
+  // `position`: the call's segment. A wrapper (`env -C`) or any other step before it may move the shell.
+  const from = (position: number, cwd: string): string | null => {
+    if (position === 0 && /^\s*workit\s/u.test(command)) return cwd;
+    if (position !== 1) return null;
+    const [, single, double, bare] = LEADING_CD.exec(command) ?? [];
+    const dir = single ?? double ?? bare;
+    // A name CDPATH may find elsewhere (`cd app`) is not one certain path.
+    return dir && /^(?:\.{0,2}\/|\.{1,2}$|[A-Za-z]:[\\/])/u.test(dir)
+      ? path.resolve(cwd, dir)
+      : null;
+  };
+  for (const [position, segment] of segmentsOf(command, dialect).entries()) {
     const start = segment.words.findIndex(isWorkitWord);
     if (start < 0) continue;
     const verb = [...(userOnlyWorkitCall(shellLine(segment.words)) ?? [])];
@@ -273,7 +294,7 @@ export const userOnlyArgs = (
       else if (word === verb[0]) verb.shift();
       else if (word !== "--json") rest.push(word);
     }
-    return { cwd, rest };
+    return { cwd, rest, from: (dir) => from(position, dir) };
   }
   return null;
 };

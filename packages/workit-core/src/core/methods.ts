@@ -107,7 +107,7 @@ export const FEEDBACK_LINE =
   "Workit friction: offer `workit feedback` once per problem; keep working.";
 
 const BOOTSTRAP = `
-Workit is optional: you decide what and whether, the CLI does how.
+Workit is optional: you decide what and whether.
 Native host allow/ask/deny, sandbox and org rules stay authoritative. Never
 switch paths to evade a denial, never claim enforcement a host cannot provide,
 and never fabricate an approval or verdict. A question answer is not
@@ -151,9 +151,9 @@ verb per shell call, never \`cd <dir> && workit\`. zsh-safe: no \`echo =====\`
 (\`printf '%s\\n' ---\`), quote globs and URLs, no variable named \`status\` or \`path\`.
 Add Co-Authored-By via \`workit git commit --trailer "K: v" -- <paths>\`, never
 an amend.
-The task families (task, evidence, finding, decision, worker) are optional;
-a solo edit needs no task. A decision records a user choice; it never
-authorizes an effect. Judge work once with
+The task families (task, evidence, finding, decision, worker) are optional
+continuity for tracked work; a solo edit needs no task. A decision records
+a user choice; it never authorizes an effect. Judge work once with
 \`workit policy assess --judge risk= behavior= product-choice= plan=\`.
 Across repositories, bind items to checkout, branch and endpoint, resolve
 competing targets before a mutation, and reconcile an uncertain

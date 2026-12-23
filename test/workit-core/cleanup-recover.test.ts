@@ -15,6 +15,7 @@ import {
   trashedBranches,
 } from "@/packages/workit-core/src/core/cleanup";
 import { recordDecision } from "@/packages/workit-core/src/ledger";
+import { pasteBoard, posix, printedAfter, SHELLS } from "@/test/shared/helpers/paste";
 import { spawnHeavyTimeout } from "@/test/shared/timeouts";
 import {
   actor,
@@ -286,6 +287,17 @@ test("Given an entry without a record whose state dir was replaced by a new one,
   expect(purge.purged).toEqual([]);
   expect(purge.kept[0].reason).toContain(`${item.path} cannot be reached`);
   expect(names(world)).toEqual(["x"]);
+  // The command it leaves to the user forgets the entry, pasted anywhere.
+  const board = pasteBoard();
+  try {
+    const [shell] = posix ? SHELLS : [];
+    if (!shell) return;
+    const ran = board.paste(shell, printedAfter(purge.kept[0].reason, "the user runs `"));
+    expect(ran.code, ran.out).toBe(0);
+    expect(git(world.main, "worktree", "list")).not.toContain(item.path);
+  } finally {
+    board.cleanup();
+  }
 });
 
 /** A slice with a 100 kB file, so a trash of them has a known size. */

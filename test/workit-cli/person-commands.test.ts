@@ -18,6 +18,7 @@ import { ledgerDeps } from "@/packages/workit-cli/src/verbs/ledger";
 import { runRelease } from "@/packages/workit-cli/src/verbs/release";
 import { grantHint } from "@/packages/workit-core/src/autonomy";
 import {
+  personLine,
   personSteps,
   shellQuote,
   workitAt,
@@ -328,7 +329,7 @@ test.skipIf(!posix)(
       ],
       [
         printedAfter(shown.stdout, "the user runs in their own terminal: ").split("\n")[0],
-        ["workspace", "set", name, `remotes=${repo.bare}`],
+        ["workspace", "set", name, `remotes=${JSON.stringify([repo.bare])}`],
       ],
     ];
     for (const [command, words] of cases)
@@ -439,7 +440,7 @@ test("Given Windows, Then no command for a person joins steps with && unless it 
     "in PowerShell: one; if ($?) { two; if ($?) { three } }",
   );
   expect(personStepsIn(elsewhere, ["git status"], "win32")).toMatch(
-    /^in PowerShell: cd '.+'; if \(\$\?\) \{ git status \}$/u,
+    /^in PowerShell: cd '?.+'?; if \(\$\?\) \{ git status \}$/u,
   );
   // An apostrophe has one spelling per shell: PowerShell's, and the line says so.
   expect(workitAt("/it's", "ledger void", ["v1", "--reason", "it's"], "win32")).toMatch(
@@ -448,8 +449,16 @@ test("Given Windows, Then no command for a person joins steps with && unless it 
   expect(workitAt("/a b", "ledger void", ["v1"], "win32")).toMatch(
     /^workit ledger void --cwd '.*a b' v1$/u,
   );
-  expect(personSteps([workitAt("/it's", "a", [], "win32"), "b"], "win32")).toMatch(
-    /^in PowerShell: workit a --cwd '.*it''s'; if \(\$\?\) \{ b \}$/u,
+  // Every value, not only a path: a name that closes a POSIX quote runs nothing in PowerShell.
+  expect(personLine(["workit", "grant", "set", "a'; calc; '", "merge=true"], "win32")).toBe(
+    "in PowerShell: workit grant set 'a''; calc; ''' merge=true",
+  );
+  expect(personLine(["workit", "install", "--hosts=codex,opencode"], "win32")).toBe(
+    "workit install '--hosts=codex,opencode'",
+  );
+  // PowerShell 5 drops a double quote from an argument, so a JSON array names Git Bash.
+  expect(personSteps([["workit", "set", "it's", '["a"]'], "b"], "win32")).toBe(
+    `in Git Bash: workit set 'it'\\''s' '["a"]' && b`,
   );
   expect(posixLine("mv a b && ls b", "win32")).toBe("in Git Bash: mv a b && ls b");
   const copy = { kind: "wrapper", path: "a", realpath: "a", version: "1.0.0" } as never;

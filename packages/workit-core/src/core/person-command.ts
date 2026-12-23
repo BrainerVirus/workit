@@ -14,56 +14,64 @@ export const shellQuote = (text: string): string =>
 /** `argv` as one line a person can paste into a POSIX shell. */
 export const shellLine = (argv: readonly string[]): string => argv.map(shellQuote).join(" ");
 
-const powerShellQuote = (text: string): string => `'${text.replaceAll("'", "''")}'`;
-
-const POWERSHELL = "in PowerShell: ";
+/** A step of a line for a person: its words, or literal text no shell reads differently. */
+type Step = string | readonly string[];
 
 /**
- * A Workit call that acts on the checkout `cwd`, from any directory: `verb`,
- * `--cwd`, then `rest`. On Windows a word with an apostrophe has one spelling
- * per shell, so the line is written for PowerShell and says so.
+ * `text` as one word on Windows, the same for PowerShell and Git Bash unless
+ * it holds an apostrophe. PowerShell reads a bare `a,b` as a list.
  */
-export const workitAt = (
-  cwd: string,
-  verb: string,
-  rest: readonly string[] = [],
-  platform: NodeJS.Platform = process.platform,
-): string => {
-  const words = ["--cwd", path.resolve(cwd), ...rest];
-  const powerShell = platform === "win32" && words.some((word) => word.includes("'"));
-  const quoted = powerShell
-    ? words.map((word) => (plain(word) ? word : powerShellQuote(word))).join(" ")
-    : shellLine(words);
-  return `${powerShell ? POWERSHELL : ""}workit ${verb} ${quoted}`;
-};
+const windowsQuote = (text: string): string =>
+  /^(?![=@])[\w@%+=:./-]+$/u.test(text) ? text : `'${text.replaceAll("'", "''")}'`;
 
 /**
- * `commands` as one line that stops at the first error. Windows PowerShell 5 has
- * no `&&`, so on Windows several steps are written for PowerShell and say so.
+ * `commands` as one line that stops at the first error. On Windows a line two
+ * shells would read differently names its shell: PowerShell for several steps
+ * (its version 5 has no `&&`) and for a word with an apostrophe; Git Bash for
+ * a word with a double quote, which PowerShell 5 drops from an argument.
  */
 export const personSteps = (
-  commands: readonly string[],
+  commands: readonly Step[],
   platform: NodeJS.Platform = process.platform,
 ): string => {
-  if (platform !== "win32" || commands.length < 2) return commands.join(" && ");
-  const [last = "", ...before] = commands
-    .map((command) => (command.startsWith(POWERSHELL) ? command.slice(POWERSHELL.length) : command))
-    .toReversed();
-  return `${POWERSHELL}${before.reduce((rest, step) => `${step}; if ($?) { ${rest} }`, last)}`;
+  const written = (quote: (word: string) => string) =>
+    commands.map((step) => (typeof step === "string" ? step : step.map(quote).join(" ")));
+  const holds = (char: string) =>
+    commands.some((step) => typeof step !== "string" && step.some((word) => word.includes(char)));
+  if (platform !== "win32") return written(shellQuote).join(" && ");
+  if (holds('"')) return posixLine(written(shellQuote).join(" && "), platform);
+  const [last = "", ...before] = written(windowsQuote).toReversed();
+  if (!before.length && !holds("'")) return last;
+  return `in PowerShell: ${before.reduce((rest, step) => `${step}; if ($?) { ${rest} }`, last)}`;
 };
+
+/** `words` as one command for a person to paste. */
+export const personLine = (words: readonly string[], platform?: NodeJS.Platform): string =>
+  personSteps([words], platform);
 
 /** `commands` run in the directory `dir`, from any other. */
 export const personStepsIn = (
   dir: string,
-  commands: readonly string[],
-  platform: NodeJS.Platform = process.platform,
-): string => {
-  const at = path.resolve(dir);
-  return personSteps(
-    [`cd ${platform === "win32" ? powerShellQuote(at) : shellQuote(at)}`, ...commands],
-    platform,
-  );
-};
+  commands: readonly Step[],
+  platform?: NodeJS.Platform,
+): string => personSteps([["cd", path.resolve(dir)], ...commands], platform);
+
+/** The words of a Workit call that acts on the checkout `cwd`, from any directory. */
+export const workitWords = (cwd: string, verb: string, rest: readonly string[] = []): string[] => [
+  "workit",
+  ...verb.split(" "),
+  "--cwd",
+  path.resolve(cwd),
+  ...rest,
+];
+
+/** That call as one command for a person to paste. */
+export const workitAt = (
+  cwd: string,
+  verb: string,
+  rest: readonly string[] = [],
+  platform?: NodeJS.Platform,
+): string => personLine(workitWords(cwd, verb, rest), platform);
 
 /** A line of POSIX tools (`cp -R`, `ln`, `&&`): on Windows it names the shell that reads it. */
 export const posixLine = (command: string, platform: NodeJS.Platform = process.platform): string =>

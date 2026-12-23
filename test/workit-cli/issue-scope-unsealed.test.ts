@@ -81,7 +81,7 @@ test("Given externalRepos lists the repository but the seal is not valid, When i
         board.workitCalls(shell, printedAfter(result.unblock, "outside the agent host: ")),
         shell,
       ).toEqual([
-        ["workspace", "set", "ann's work", "externalRepos=acme/*,acme/tool"],
+        ["workspace", "set", "ann's work", 'externalRepos=["acme/*","acme/tool"]'],
         ["workspace", "seal"],
       ]);
   } finally {

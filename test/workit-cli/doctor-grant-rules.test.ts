@@ -228,7 +228,7 @@ test("Given a workspace that claims no remotes, When doctor runs in its checkout
   expect(row.status).toBe("info");
   expect(row.detail).toContain("workspace w claims no remotes");
   expect(row.fix).toBe(
-    "in your own terminal: workit workspace set w remotes=git@github.com:me/app.git",
+    `in your own terminal: ${process.platform === "win32" ? "in Git Bash: " : ""}workit workspace set w 'remotes=["git@github.com:me/app.git"]'`,
   );
 });
 

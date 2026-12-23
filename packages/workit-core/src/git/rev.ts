@@ -161,10 +161,11 @@ export const gitNetwork = (cwd: string, args: string[], timeoutMs: number): GitR
 const UNPARSEABLE = "<unparseable remote>";
 
 /**
- * A remote (URL or name) that is safe to print: userinfo (except an SSH login
- * name), query and fragment removed. Anything that does not parse as a URL,
- * an scp-like `user@host:path`, a remote name or a local path prints as
- * `<unparseable remote>`.
+ * A remote (URL or name) that is safe to print: userinfo (except the SSH login
+ * `git`), query and fragment removed. Anything that does not parse as a URL,
+ * an scp-like `git@host:path`, a remote name or a local path prints as
+ * `<unparseable remote>`, and so does one with an `@` in its path: there a
+ * password with a `/` reads as a host and a path.
  */
 export function redactRemote(raw: string): string {
   const value = raw.trim();
@@ -174,18 +175,22 @@ export function redactRemote(raw: string): string {
   if (/^[A-Za-z]:[\\/]/u.test(value) || value.startsWith("/") || value.startsWith("."))
     return value;
   // A remote name (origin) or a relative path carries no userinfo.
-  if (!/[:@]/u.test(value)) return value;
+  if (!/[:@]/u.test(value)) return value.replace(/[?#].*$/u, "") || UNPARSEABLE;
   if (!value.includes("://")) {
-    // `user:secret@host:path` is not scp syntax; refuse rather than guess.
-    if (/^[^/@]*:[^/]*@/u.test(value)) return UNPARSEABLE;
-    const scp = /^(?:([^@\s/:]+)@)?([^:/\s]+):([^?#]+)/u.exec(value);
-    return scp ? `${scp[1] ? `${scp[1]}@` : ""}${scp[2]}:${scp[3]}` : UNPARSEABLE;
+    // The login ends at the last `@`: a token may hold a `:`, a `/` or another `@`.
+    const at = value.lastIndexOf("@");
+    const scp = /^([^:/@\s]+):([^?#\s]+)/u.exec(value.slice(at + 1));
+    if (!scp) return UNPARSEABLE;
+    return `${value.slice(0, at + 1) === "git@" ? "git@" : ""}${scp[1]}:${scp[2]}`;
   }
+  const rest = value.slice(value.indexOf("://") + 3);
+  if (!/^file:/iu.test(value) && rest.slice(rest.search(/[/\\?#]|$/u)).includes("@"))
+    return UNPARSEABLE;
   try {
     const url = new URL(value);
     const ssh = /^(?:ssh|git\+ssh|ssh\+git):$/u.test(url.protocol);
     url.password = "";
-    if (!ssh) url.username = "";
+    if (!ssh || url.username !== "git") url.username = "";
     url.search = "";
     url.hash = "";
     return url.toString();

@@ -254,7 +254,9 @@ test("doctor warns only when a newer Claude Code plugin version is published wit
     // is not a finding, whatever this CLI's version.
     expect(check({ WORKIT_DOCTOR_STALE_REGISTRY_VERSION: "0.0.1" }).status).toBe("pass");
     expect(stale.fix).toBe(
-      "claude plugin marketplace update workit && claude plugin update workit@workit",
+      posix
+        ? "claude plugin marketplace update workit && claude plugin update workit@workit"
+        : "in PowerShell: claude plugin marketplace update workit; if ($?) { claude plugin update workit@workit }",
     );
     // A project install: its update runs in that project, pasted anywhere.
     const project = path.join(home, FOLDER);
@@ -277,7 +279,8 @@ test("doctor warns only when a newer Claude Code plugin version is published wit
           "plugin marketplace update workit",
           "plugin update workit@workit --scope project",
         ]);
-        expect(calls.at(-1)?.cwd, shell).toBe(realpathSync(project));
+        // macOS: the shell keeps the /var spelling of its temp dir.
+        expect(realpathSync(calls.at(-1)?.cwd ?? ""), shell).toBe(realpathSync(project));
         expect(board.recorded(shell, stale.fix ?? "")).toHaveLength(2);
       }
     } finally {

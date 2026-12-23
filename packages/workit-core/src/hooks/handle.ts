@@ -62,7 +62,7 @@ import { modelSwitchedOnDisk, trackJudge } from "./session-marker";
 import { parseUsageLimit, recordUsageLimit } from "./model-limit";
 import { firstSighting } from "../core/model-fallback";
 import { invariantBootstrap } from "../core/methods";
-import { shellQuote, workitAt } from "../core/person-command";
+import { workitAt } from "../core/person-command";
 import { stopDecision } from "./stop";
 import { liveOwner } from "../core/live-session";
 import { liveTargets, shellGate, writeGate } from "./write-gate";
@@ -91,8 +91,8 @@ const stampsAgents = (descriptor: HostDescriptor): boolean =>
 const NONE: HookDecision = { kind: "none" };
 /**
  * The refused call as the user runs it from any directory: its own words and
- * checkout. A word the shell would still expand is not known here, so then
- * only the checkout is named.
+ * checkout. When the shell decides either (a word it expands, a `cd` that is
+ * not one literal path, a step before the call), none is named.
  */
 const userTerminalCall = (
   cwd: string,
@@ -103,9 +103,10 @@ const userTerminalCall = (
   const name = verb.join(" ");
   if (!CHECKOUT_BOUND.has(name)) return "";
   const call = userOnlyArgs(command, dialect);
-  return call
-    ? `, as \`${workitAt(path.resolve(cwd, call.cwd ?? "."), name, call.rest)}\``
-    : `, with \`--cwd ${shellQuote(cwd)}\` after the verb`;
+  const dir = call && (call.cwd && path.isAbsolute(call.cwd) ? call.cwd : call.from(cwd));
+  return call && dir
+    ? `, as \`${workitAt(path.resolve(dir, call.cwd ?? "."), name, call.rest)}\``
+    : ", in the checkout it is about (or with its path in `--cwd`)";
 };
 
 /** The user-only calls that act on the checkout they run in; the others read the account's own files. */

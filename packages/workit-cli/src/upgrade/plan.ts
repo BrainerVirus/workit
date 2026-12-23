@@ -316,8 +316,8 @@ export function previewUpgrade(
           { command: "claude", args: ["plugin", "update", source.selector] },
         ],
         fix: personSteps([
-          `claude plugin marketplace update ${market ?? "workit"}`,
-          `claude plugin update ${source.selector}`,
+          ["claude", "plugin", "marketplace", "update", market ?? "workit"],
+          ["claude", "plugin", "update", source.selector],
         ]),
       });
       continue;

@@ -270,9 +270,39 @@ test.skipIf(!posix)(
       // A word the shell would still expand is never handed over as text.
       const unknown = codex(root, 'workit ledger void "$ID" --reason x').permissionDecisionReason;
       expect(unknown).not.toContain("$ID");
-      expect(unknown).toContain("--cwd '");
+      expect(unknown).toContain("in the checkout it is about");
     } finally {
       board.cleanup();
     }
   },
 );
+
+test("Given a cd before a user-only call on Codex, When the hook denies it, Then it names the checkout the cd enters, or none when that is not certain", () => {
+  const root = repo();
+  const named = (command: string) =>
+    /--cwd (\S+)/u.exec(codex(path.join(root), command).permissionDecisionReason ?? "")?.[1];
+  const call = "workit release notes approve 1.0.0";
+  const b = path.join(path.dirname(root), "b");
+  if (posix) {
+    expect(named(call)).toBe(root);
+    expect(named(`cd ../b && ${call}`)).toBe(b);
+    expect(named(`cd "${b}" && ${call}`)).toBe(b);
+    expect(named(`cd ${b} && ${call.replace("approve", "approve --cwd sub")}`)).toBe(`${b}/sub`);
+  }
+  for (const command of [
+    `cd "$B" && ${call}`,
+    `cd ~/b && ${call}`,
+    `cd b && ${call}`,
+    `cd - && ${call}`,
+    `cd ../b; cd ../c && ${call}`,
+    `pushd ../b && ${call}`,
+    `env -C ../b ${call}`,
+    `workit --version && cd ../b && ${call}`,
+    `cd ../b && workit --version; cd ../c; ${call}`,
+  ]) {
+    const reason = codex(root, command).permissionDecisionReason ?? "";
+    expect(reason, command).toContain("Only the user runs");
+    expect(reason, command).toContain("in the checkout it is about");
+    expect(reason, command).not.toContain(root);
+  }
+});

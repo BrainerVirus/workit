@@ -1,6 +1,7 @@
 // The `ytrack` executable (BrainerVirus/youtrack-cli, #263): found on PATH,
 // run without a shell, never handed a token (it keeps its own in the OS
 // keyring). Workit reaches YouTrack only through it.
+import { personLine } from "./person-command";
 import { spawnSync } from "node:child_process";
 import { findExecutable } from "../forge/exec";
 
@@ -299,22 +300,11 @@ export function ytrackSupports(run: YtrackRun, feature: YtrackFeature): "ok" | "
 export const ytrackUpgradeUnblock = (what: string): string =>
   `ytrack upgrade (this ytrack has no ${what}), then run the same command again`;
 
-/** A word for a POSIX shell: always single-quoted unless it is plainly safe. */
-const shellWord = (word: string): string =>
-  /^[\w@%+=:,./-]+$/u.test(word) && !word.includes("*")
-    ? word
-    : `'${word.replaceAll("'", `'\\''`)}'`;
-
 /** `ytrack auth paths --host <host> [--add '<glob>']… [--remove '<glob>']…`, ready to paste. */
 export const ytrackAuthPathsCommand = (
   host: string,
   change: { add?: readonly string[]; remove?: readonly string[] },
-): string =>
-  [
-    `ytrack auth paths --host ${ytrackHostName(host)}`,
-    ...(change.add ?? []).map((glob) => `--add ${shellWord(glob)}`),
-    ...(change.remove ?? []).map((glob) => `--remove ${shellWord(glob)}`),
-  ].join(" ");
+): string => personLine(["ytrack", ...ytrackAuthPathsArgs(host, change)]);
 
 /** The argv of the same call, run without a shell. */
 export const ytrackAuthPathsArgs = (

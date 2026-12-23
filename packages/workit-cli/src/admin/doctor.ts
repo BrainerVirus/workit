@@ -10,7 +10,7 @@ import {
   personStepsIn,
   posixLine,
   shellQuote,
-  workitAt,
+  workitWords,
 } from "@workit-dev/core/src/core/person-command";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -1002,7 +1002,10 @@ const codexWorkitInstalls = (res: Resolved): CodexWorkitInstall[] => {
 const codexReinstall = ({ id, marketplace }: CodexWorkitInstall): string =>
   marketplace === CODEX_LEGACY_MARKETPLACE
     ? "workit upgrade --hosts=codex"
-    : personSteps([`codex plugin remove ${id}`, `codex plugin add ${id}`]);
+    : personSteps([
+        ["codex", "plugin", "remove", id],
+        ["codex", "plugin", "add", id],
+      ]);
 
 const snakeEvent = (event: string): string =>
   event.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
@@ -2928,7 +2931,7 @@ const checkStrayWorkit = (res: Resolved): DoctorCheck => {
     status: "warn",
     detail: `Workit state outside a repo: ${found.map((row) => `${row.dir} (belongs in ${row.to})`).join("; ")}`,
     fix: `moves each once, never replacing what is there (what stays is named in its MOVED-TO-STATE.txt): ${personSteps(
-      found.map((row) => workitAt(path.dirname(row.dir), "dir notes")),
+      found.map((row) => workitWords(path.dirname(row.dir), "dir notes")),
     )}`,
   };
 };
@@ -3047,7 +3050,13 @@ const checkClaudePlugin = (res: Resolved): DoctorCheck & { registryProbed?: bool
   const fix = (install: ClaudeWorkitInstall) =>
     (install.projectPath ? personStepsIn.bind(null, install.projectPath) : personSteps)([
       `claude plugin marketplace update ${CLAUDE_MARKETPLACE_NAME}`,
-      `claude plugin update ${install.id}${install.scope === "user" ? "" : ` --scope ${install.scope}`}`,
+      [
+        "claude",
+        "plugin",
+        "update",
+        install.id,
+        ...(install.scope === "user" ? [] : ["--scope", install.scope]),
+      ],
     ]);
   const latest = registryLatestVersion(res, CLAUDE_PLUGIN_PACKAGE);
   const problems: string[] = [];
@@ -3262,7 +3271,7 @@ const checkHookIssuedSessions = (res: Resolved): DoctorCheck => {
       root: install.installPath,
       fix: personSteps([
         `claude plugin marketplace update ${CLAUDE_MARKETPLACE_NAME}`,
-        `claude plugin update ${install.id}`,
+        ["claude", "plugin", "update", install.id],
       ]),
     })),
     ...codexWorkitInstalls(res).flatMap((install) =>

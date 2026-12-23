@@ -55,7 +55,7 @@ import { pushTargetIsStable } from "../core/pr-create";
 import { readReleaseTracks, recordBranchBase, trackBranchName } from "../core/release-tracks";
 import { packageOfTag, packageTagShapes, workspaceReleasePackages } from "../core/release-packages";
 import { configFilePath } from "../core/config";
-import { personStepsIn, shellQuote, workitAt } from "../core/person-command";
+import { personStepsIn, workitAt } from "../core/person-command";
 import { vcsConfig, type ResolvedReleaseTrack } from "../core/vcs-config";
 import {
   resolveRuntimeReleaseTracks,
@@ -1527,7 +1527,7 @@ function initialPushRefusal(
   if (!protectedTips.length)
     return protectedFailure(
       `${plan.remote} already has refs but no protected branch, and that history is not reviewed protected history, so workit git push refuses this first push; the user makes it in a terminal`,
-      `the user runs, in their own terminal: ${personStepsIn(cwd, [`git push -u ${shellQuote(plan.remote)} ${shellQuote(plan.branch)}`])}`,
+      `the user runs, in their own terminal: ${personStepsIn(cwd, [["git", "push", "-u", plan.remote, plan.branch]])}`,
     );
   const reviewed = [...new Set(protectedTips)].some(
     (tip) => git(cwd, ["merge-base", "--is-ancestor", plan.sha, tip]).ok,

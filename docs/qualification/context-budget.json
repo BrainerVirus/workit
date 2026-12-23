@@ -1,7 +1,7 @@
 {
-  "bootstrap.invariant": 4288,
-  "hook.session-start.claude-code": 4670,
-  "hook.session-start.codex": 5124,
+  "bootstrap.invariant": 4298,
+  "hook.session-start.claude-code": 4680,
+  "hook.session-start.codex": 5134,
   "hook.subagent-start.implementer": 1965,
   "hook.subagent-start.implementer-isolated": 2081,
   "hook.subagent-start.verifier": 1785,

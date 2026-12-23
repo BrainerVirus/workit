@@ -13,7 +13,12 @@
 // (squash only) set the message instead.
 // A bare `<n>` after any verb but create and template is `--pr <n>` (#1173).
 // ready/edit/threads/reply: the lifecycle steps `next` names (audit M13).
-import { shellLine, shellQuote, workitAt } from "@workit-dev/core/src/core/person-command";
+import {
+  personLine,
+  shellLine,
+  shellQuote,
+  workitAt,
+} from "@workit-dev/core/src/core/person-command";
 import { progressFor } from "../progress";
 import { endpointMismatch, resolveAutonomy } from "@workit-dev/core/src/autonomy";
 import { existsSync, readFileSync } from "node:fs";
@@ -603,7 +608,9 @@ function parsePrFlags(argv: readonly string[], spec: FlagSpec): ParsedFlags | st
 
 /** The command that sets the workspace's prTemplate. */
 const prTemplateHint = (workspace: string | null, value: string): string =>
-  `workit workspace set ${workspace ? shellQuote(workspace) : "<workspace>"} prTemplate=${value}`;
+  workspace
+    ? personLine(["workit", "workspace", "set", workspace, `prTemplate=${value}`])
+    : `workit workspace set <workspace> prTemplate=${value}`;
 
 /**
  * The workspace's PR template, or the exit code of the refusal when its
@@ -1638,7 +1645,7 @@ function unreportedConsent(io: Io, argv: readonly string[]): UnreportedConsent {
   const args = argv.filter((arg) => arg !== "--json");
   const call = `workit pr merge ${shellLine(args)}`;
   const { workspace } = workspacePrTemplate(io.cwd);
-  const setting = `or the user pre-authorizes it in their own terminal: workit workspace set ${workspace ? shellQuote(workspace) : "<workspace>"} unreportedChecks=allow`;
+  const setting = `or the user pre-authorizes it in their own terminal: ${workspace ? personLine(["workit", "workspace", "set", workspace, "unreportedChecks=allow"]) : "workit workspace set <workspace> unreportedChecks=allow"}`;
   const ticket = io.env[INLINE_TICKET_ENV];
   if (ticket) {
     const ask = unreportedMergeAsk(argv, io.cwd);

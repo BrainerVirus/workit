@@ -60,7 +60,7 @@ import {
   type LinkedDependencies,
 } from "./worktree-deps";
 import { heldWithin, stopProcesses } from "./core/procs";
-import { personStepsIn, shellQuote } from "./core/person-command";
+import { personStepsIn } from "./core/person-command";
 import { removeTree } from "./core/remove-tree";
 import { recordBranchBase } from "./core/release-tracks";
 import { stateDir } from "./core/workit-paths.mjs";
@@ -1089,7 +1089,7 @@ function scratchProblem(dir: string, env: NodeJS.ProcessEnv): string | null {
 
 /** The commands a person removes a worktree with that workit refuses to: from any directory, ending on what is left. */
 const removeByHand = (cwd: string, target: string): string =>
-  personStepsIn(cwd, [`git worktree remove ${shellQuote(target)}`, "git worktree list"]);
+  personStepsIn(cwd, [["git", "worktree", "remove", target], "git worktree list"]);
 
 const scratchBlocked = (problem: Error) =>
   fanoutFail(

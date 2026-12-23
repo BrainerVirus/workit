@@ -43,7 +43,7 @@ import {
 } from "./core/config";
 import { configDir as workitConfigDir } from "./core/workit-paths.mjs";
 import { evalWorld, evalWorldEntry } from "./core/eval-world";
-import { shellQuote } from "./core/person-command";
+import { personLine } from "./core/person-command";
 import {
   checkSeal,
   identityOf,
@@ -1000,16 +1000,21 @@ function capAtOwnClaim(
     autonomy,
     autonomyOf(null),
     `${unclaimed.map((remote) => `remote ${remote.name} ${remote.url}`).join(", ") || "no target"}: not in workspace ${own.name}'s remotes, which matched this checkout by its origin; grants capped at the defaults`,
-    `ask the user to add that repository to workspace ${own.name}'s remotes, in their own terminal: workit workspace set ${shellQuote(own.name)} ${unclaimed.length ? remotesValue([...(own.remotes ?? []), ...unclaimed.map((remote) => remote.url)]) : "remotes=<patterns>"}`,
+    `ask the user to add that repository to workspace ${own.name}'s remotes, in their own terminal: ${setRemotes(own.name, unclaimed.length ? [...(own.remotes ?? []), ...unclaimed.map((remote) => remote.url)] : [])}`,
   );
 }
 
-/** `remotes=` with `patterns` as one shell word, never with a credential a URL carries. */
-const remotesValue = (patterns: readonly string[]): string => {
+/**
+ * The command that sets a workspace's `remotes` to `patterns`: a JSON array,
+ * so a comma in a URL or path never splits one into two claims, and never
+ * with a credential a URL carries. A placeholder when none can be shown.
+ */
+const setRemotes = (workspace: string, patterns: readonly string[]): string => {
   const shown = patterns.map(redactRemote);
-  return shown.some((pattern) => pattern.startsWith("<"))
-    ? "remotes=<patterns>"
-    : shellQuote(`remotes=${shown.join(",")}`);
+  const set = ["workit", "workspace", "set", workspace];
+  return shown.length === 0 || shown.some((pattern) => pattern.startsWith("<"))
+    ? `${personLine(set)} remotes=<url>`
+    : personLine([...set, `remotes=${JSON.stringify(shown)}`]);
 };
 
 /** Every entry whose `remotes` claims one of `listed` caps at its grants (#549). */
@@ -1174,7 +1179,7 @@ export function remoteFindings(
     const free = listed.filter((remote) => !others.some((claim) => claim.url === remote.url));
     const suggest = free.find((remote) => remote.name === "origin") ?? free[0];
     notes.push(
-      `workspace ${own.name} claims no remotes, so a folder outside it whose origin is ${suggest ? suggest.url : "one of its remotes"} keeps that folder's grants; to claim it, the user runs in their own terminal: workit workspace set ${shellQuote(own.name)} ${suggest ? remotesValue([suggest.url]) : "remotes=<url>"}`,
+      `workspace ${own.name} claims no remotes, so a folder outside it whose origin is ${suggest ? suggest.url : "one of its remotes"} keeps that folder's grants; to claim it, the user runs in their own terminal: ${setRemotes(own.name, suggest ? [suggest.url] : [])}`,
     );
   }
   return { warnings, notes };
@@ -1190,7 +1195,7 @@ const accountHint = (workspace: string | null): string =>
 
 /** The one way to clear a missing grant: the user raises it from a terminal. */
 export const grantHint = (workspace: string | null, kind: GrantKind): string =>
-  `ask the user to run, in their own terminal: workit grant set ${workspace ? shellQuote(workspace) : "<workspace>"} ${kind}=${suggested(kind)}`;
+  `ask the user to run, in their own terminal: ${workspace ? personLine(["workit", "grant", "set", workspace, `${kind}=${suggested(kind)}`]) : `workit grant set <workspace> ${kind}=${suggested(kind)}`}`;
 
 /**
  * The seam every delivery verb consults before an external effect. `forge`
