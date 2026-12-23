@@ -1,0 +1,149 @@
+# The working record: save, recap, catch-up, away
+
+Status: proposal (#1203, #1252, #1322, #1323). Nothing here is built.
+
+One record, four uses. Work is **saved** as it goes on and at a compaction; the agent gets a **recap**; the person gets
+a **catch-up**; **away** lets the agent go on without the person. No model turn of its own, no daemon, no second store.
+
+## What was measured
+
+30 days of one person's lead sessions (75) on OpenCode and Claude Code. An absence: 30 min or more between two typed messages while the agent worked 20 min or more. There were 116; 100 lasted under 3 h.
+
+| Part of a catch-up | Would have been used in | Why |
+| --- | --- | --- |
+| Needs you | 55 of 116 returns | the first message answered, approved or reported a to-do |
+| Done | 32 | closing the day, a question about a result |
+| Running | 17 | "is it still going" |
+| Next | 12 | "what is left" |
+| Trouble / none of them | 10 / 27 | none: new work or a correction |
+
+- One night had 164 closing answers. 158 said that nothing needed the person, while at least six things did.
+- Text to scroll after an absence: median 9,400 characters, p90 26,000; 87% of it before the last answer.
+- Five real compactions: open questions (12 of 12) and running work survived the summary. Lost: 9 of 66 lasting wishes, rules and
+  decisions, and 13 of 57 sampled reasons and lessons. Two summaries asked for what was already answered.
+- **Built-in recaps.** Claude Code: one line for the person (400 characters), 3 min after a turn in an unfocused terminal; it sends the whole context
+  to the session's model, and stays silent while background work runs: 4 of 41 absences had one. Codex has a similar one, OpenCode none found.
+  Taken over: short, goal first, ends with the next step. Added here: facts, questions that stay, several sessions and repositories. Leave theirs on.
+
+## The record
+
+Rows in the ledger now, tables of the new store later; they import as they are. They hang on the session, and on the piece of work once #1252 has it.
+
+| Kind | Saved by | Leaves the views when |
+| --- | --- | --- |
+| merged (with title), released, failed, running, next step | the verbs, leases and `handoff`; the title and the release row are missing today | computed each time; a failure when a later run passes |
+| `person.seen` | the prompt hook, typed messages only | the next one |
+| question or to-do, with the recommendation | the question tool's hook, the stop hook | answered, see below |
+| decision, with its reason | the question tool's answer; `ledger ruling`; the compaction | replaced by a newer one, or its piece landed |
+| lesson: what failed, what works | `ledger ruling`; the compaction | its piece landed, or 30 days |
+| rule of the person | `standing`; the compaction | the person revokes it |
+| wish, not in an issue | the compaction | it has an issue, or the person drops it; after 30 days the catch-up asks once |
+| `away.set`, `away.ended`, `decided` | [away](#i-am-away) | the person is back and saw it |
+
+What leaves the views stays in the history and can be searched. A kind shows at most 9 entries, then a count.
+
+### Questions: in and out
+
+| Way in | On 41 real asks in 180 answers read by hand | Verdict |
+| --- | --- | --- |
+| The host's question tool, seen by a hook | exact; 144 calls beside about 800 answers with an ask in the text | take it |
+| A **Needs you** list at the end of an answer | 7 without any rule, 0 false; with the rule a weak model did 8 of 8 short turns right | **main way** |
+| Asking sentences found in the text | 34, 2 false (fresh sample: 10 of 14, 0 false) | fallback, marked `?` |
+| A verb the agent calls | one tool call each, and easily forgotten | only to close or correct |
+
+The rule (about 60 tokens of standing text): when something waits for the person, end with **Needs you**, one numbered line each with
+`(I recommend: …)`, and repeat all that is still open. The heading stays English, the items do not.
+
+Out: the question tool returned an answer; a fact settles it (merged, released); a newer list leaves it out **and** the person wrote in between; or `--done <n>`.
+An answer without a list changes nothing, whatever it says. Left out with no typed message in between: it stays (in real lists 4 of 6 such items vanished, at least one still open).
+
+### What only the model knows: the compaction asks
+
+A compaction is a model turn that is paid anyway. Workit adds to its request: end with `## For the record`, one line each for a new decision (why), lesson
+(what works), rule, wish, open question, only what is not in this list (the entries it has), never invent. A hook reads the lines and saves the new ones.
+
+| Host | Ask | Read | Tried |
+| --- | --- | --- | --- |
+| Claude Code | `PreCompact` stdout | `PostCompact` `compact_summary` | yes, scripted provider |
+| OpenCode | compaction hook, **after the last message**: in `system` it would break the prompt cache | `session.compaction.ended` | yes, scripted provider |
+| Codex | `PreCompact` output is ignored | no summary in `PostCompact` | docs only: facts and notes, no lines |
+
+A weak model filled the form right in 3 of 3 turns and left out what was listed. Cost: about 100 output tokens. A note at the moment (`ledger ruling`) is exact and survives a crash,
+but costs a call and must be thought of; a session that never compacts has only notes. Keep both.
+
+## The verb
+
+`workit catch-up [--session <id> | --repo | --all] [--agent] [--since <time>] [--done <n>] [--json]`
+
+**One verb, two outputs** from one builder, so they cannot disagree. `--agent` prints the recap; hooks, `resume` and `handoff` print the same text. No verb is called `recap`: two hosts own that word. Default: this session inside a host, the repository in a terminal.
+
+```
+You were away 8 h 54 min. The agent worked the whole time.
+
+Needs you
+  1. Release 2.4.0 once the installer fix is in?     I recommend: yes
+  2. Only you: change the lab password
+Done      50 since yesterday morning, 37 new (+)
+  + 24 fixes     agents 6, cleanup 5, install 2, 11 more
+  +  2 new       check names flaky tests; risky lines get a stricter review
+  + 11 inside    tests 8, less code 2, changelog 1
+  earlier: 13 merged, 2.3.1 released
+Running   installer fix · 40 min, usually 60
+Trouble   the 2.4.0 trial failed on the installer · the fix is running
+Next      2.4.0, then the storage work
+```
+
+**Done is the whole session.** Up to 5 results: a line each. Above that: groups by the kind in the PR title, the three largest areas, the rest a count. `+` marks what
+came after the last `person.seen` before the absence and stands first; the older part folds into `earlier`.
+
+| | Catch-up (person) | Recap (agent) |
+| --- | --- | --- |
+| Order | needs you, done, running, trouble, next, decided for you | next, open questions, last request, rules, decisions and lessons, running, dirty paths, failed |
+| Detail | plain words, at most a PR number | ids, paths, commands, commits |
+| Size | 25 lines, 300 tokens | 4 KB (1,200 tokens) in a new session or host; 300 tokens after a compaction |
+| Language | labels in the configured locale, items as written | as recorded |
+| By itself | first typed message after 30 min with 20 min of work; a session opens | after a compaction, a switch of agent or model, in a new session |
+
+After a compaction the summary is there, so the recap has only open questions, rules, what runs now, and facts newer than the summary; on OpenCode entries already in the summary's text
+are left out too (Claude Code gives the context back before a hook can read the summary). Over 25 lines Done shrinks first. Budget: 200 ms to build, 5 ms for a hook to write. Secrets are removed on write.
+
+| Host | To the person, no model turn |
+| --- | --- |
+| Claude Code | `systemMessage` of `UserPromptSubmit` and `SessionStart`: tried, shown at once |
+| OpenCode | `session.synthetic` with `resume: false`: tried in the TUI, all lines of the `description` show at once, the model gets one short line. Desktop: **not tried**, first proof of slice 4 |
+| Codex | `systemMessage`: documented, not tried |
+
+## I am away
+
+13 messages in 30 days said "go on without me". Of 14 stops over 1 h with a question, 7 had other work (35 h). The question tool held sessions for 15 h, 20 times over 10 min.
+
+- **State**: `away.set`: since, until if said, what was allowed. One line in the context of every agent and helper. The agent sets it when the person says so (`workit away`), never from silence.
+- **Park**: a question or an action only the person can do goes to Needs you with the piece it blocks. That piece and what depends on it wait.
+- **Next piece**: plan slices with `dependsOn` met and not parked, then the recorded next step, then issues the person named. Hosts' todo lists: 0 calls in 30 days, not read.
+- **Question tool**: the hook refuses it: "parked with your recommendation, go on with <piece>". OpenCode `execute.before`: tried. Claude Code `PreToolUse` on `AskUserQuestion`: documented. Codex documents none: context line only.
+- **Stops**: with a free piece left, the stop hook continues once per parked item. All parked: say it once, end; no polling, no invented work.
+- **Decided for you**: a choice that can be undone inside an unpublished branch is taken and listed with its undo command.
+- **It allows nothing**: no gate, grant or approval reads this state; a test compares them with and without it.
+- **End**: the first typed message after 30 min of silence, or `workit away --end`. Not any message (in 6 of 11 cases the person wrote again before leaving), not a word (5 of 11 came back without one), not a time (`until` is only shown). Then the catch-up comes first, and an answer makes its piece the next one.
+
+## Left out
+
+A model-written summary; progress messages; commit ids and check names for the person (used in no return); a notification per question; guessed end times.
+
+## Slices, one PR each
+
+| # | PR | Before the new store | Proof |
+| --- | --- | --- | --- |
+| 1 | `feat(ledger): merges carry their title, releases get a row` | yes | fixtures; old rows still read |
+| 2 | `feat(hooks): keep what waits for the person` | yes | captured stop events of three hosts; "nothing needs you" keeps an open item |
+| 3 | `feat(cli): workit catch-up`, both outputs, session and repository | yes: the ledger's last 2 MB read in 70 ms | golden output for a short, a night and a two-day fixture; 25 lines; 200 ms |
+| 4 | `feat(hooks): show it when the person is back` | yes | live per host, no model call; Desktop first |
+| 5 | `feat(hooks): save at a compaction, give the recap back` | yes, per session | scripted provider: ask, read, save once, give back; the cached prefix is unchanged |
+| 6 | `feat(autonomy): workit away` | yes | three pieces, the first parked: two get done; gates unchanged; weak-model eval |
+| 7 | `feat(resume): recap for another session or host; catch-up --all` | no: needs #1252 and one query over all repositories | two hosts, two repositories |
+
+## Questions for the user
+
+1. **Show it by itself after 30 min away with 20 min of work?** About four times a day. Recommended: yes, with a setting to turn it off.
+2. **Does "I am away" hold for all sessions on the machine?** Recommended: yes; the return in any of them ends it.
+3. **May the agent take undoable choices while you are away?** Recommended: yes, inside an unpublished branch only; the rest is parked.
