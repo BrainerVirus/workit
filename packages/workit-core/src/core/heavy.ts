@@ -204,7 +204,7 @@ const baseName = (word: string | undefined): string =>
   (word?.split(/[\\/]/u).at(-1) ?? "").toLowerCase().replace(/\.(?:exe|cmd|bat|ps1)$/u, "");
 
 const WORKIT = /^(?:workit|@workit-dev\/cli(?:@.*)?)$/u;
-const DOCKER = /^(?:docker|podman|nerdctl|docker-compose|podman-compose)$/u;
+const DOCKER = /^(?:docker|podman|nerdctl|docker-compose)$/u;
 const PYTHONS = /^(?:python[\d.]*|py)$/u;
 
 const NPM_INSTALL = new Set([
