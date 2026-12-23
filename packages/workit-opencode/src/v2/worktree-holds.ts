@@ -113,6 +113,15 @@ export const withLease = (entry: Worker, lease: Lease | null): Worker =>
         (lines) => [...lines, leaseLine(lease)],
       );
 
+/** `entry` with the lease of `callID` as one of `at`, after the run that began at `busy`, if that is known. */
+export const rebased = (entry: Worker, callID: string, at: number, busy?: number): Worker =>
+  rescoped(entry, (lines) =>
+    lines.map((line) => {
+      const lease = leaseIn(line);
+      return lease?.callID === callID ? leaseLine({ callID, at, busy: busy ?? lease.busy }) : line;
+    }),
+  );
+
 /** What the host says of a row's child. */
 export type ChildFacts = {
   /** Undefined when the host does not say: before OpenCode 2.2.2, or no run yet. */
@@ -146,13 +155,16 @@ type Facts = {
 export const isAwaited = ({ callID, at }: Lease, calls: Calls, now = Date.now()): boolean =>
   !holdIsOver(at, now) && (calls.has(callID) || now - at <= STARTS_WITHIN_MS);
 
-/** Whether a run came after the message was sent; `starts`: one was just seen to start. */
+/** Whether a run came after the message was sent; `starts`: when one that was just seen to start did so. */
 export const hasRun = (
-  { callID, busy }: Lease,
+  { callID, at, busy }: Lease,
   child: ChildFacts,
   calls: Calls,
-  starts = false,
-): boolean => !calls.get(callID)?.open && (busy === 0 ? starts : child.busy !== busy);
+  starts?: number,
+): boolean =>
+  !calls.get(callID)?.open &&
+  // The start of an earlier run can wait in the queue.
+  (busy === 0 ? starts !== undefined && (child.heard || starts >= at) : child.busy !== busy);
 
 /** The OpenCode session of the row's child; a row of another host has none. */
 export const childOf = ({ data: { session } }: Worker): string | null =>
@@ -172,16 +184,15 @@ const QUIET_MS = 10 * 60_000;
 
 /**
  * What the stamps say of a run this server sends no events of: `alive`, a step
- * of late, since this server started; else whether it began `before` this
- * server, so that a cancel frees its worktree (isLeftBehind), or `since`.
+ * of late; else whether it began `before` this server, so that a cancel frees
+ * its worktree (isLeftBehind), or `since`.
  */
 export const runOrigin = (
   { busy = 0, updated = 0 }: ChildFacts,
   serverStart: number,
   now: number,
 ): "alive" | "before" | "since" => {
-  const last = Math.max(busy, updated);
-  if (last >= serverStart && now - last < QUIET_MS) return "alive";
+  if (now - Math.max(busy, updated) < QUIET_MS) return "alive";
   return busy < serverStart ? "before" : "since";
 };
 

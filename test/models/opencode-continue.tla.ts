@@ -22,7 +22,7 @@
 // | handleEvent      | settleDue 1          | `settleEvent`, then the event's own `settleEvent` |
 // | handleEvent      | syncRow 3            | `settleEvent`; not modelled: a deletion, an event that is no start, end or step |
 // | messageAccepted  | readSession 1        | `result`, then `settleResult` |
-// | messageAccepted  | syncRow 1            | not modelled: a result that comes when the child ends |
+// | messageAccepted  | syncRow 1            | `settleResult`, then `settleSync`; not modelled: a result with the child's report |
 // | messageFailed    | readSession 1        | `failure`, then `settleFailure` |
 // | messageFailed    | syncRow 1            | `settleFailure`, then `settleSync` |
 // | readSession      | Promise 1            | the host is silent: `Answer` |
@@ -40,7 +40,7 @@
 // | withLook         | Promise 1            | `rivalLaunches` |
 //
 // Not modelled, or let in only by a constant that scripts/models.ts sets:
-// - a run that starts more than a second after its message, unknown to a reloaded plugin (#1326; `STARTS`)
+// - a run that starts more than a second after its message was let through, unknown to a reloaded plugin (#1326; `STARTS`)
 // - a message that the lead cancels and that runs all the same (#1326; `CANCELLED`)
 // - a launch about whose child the host is silent (#1326; `SILENT`)
 // - a run that a second server began and that died with it (#1326)
@@ -49,9 +49,12 @@
 // - a clock that is set back (#1326)
 // - a call with no result for ten minutes, a run that is silent for three hours (#1326)
 // - a run nobody sent a message for, also beside a rival (#1326)
+// - a cancelled child that a second live server runs (#1326)
+// - a message that a busy child does not take, though the host shows it running at the result
 // - a dead run that the service starts again after the lead sent, launched or cancelled something (#1326)
 // - a first look at a row about whose child the host is silent
-// - two messages with a mishap, or with a late answer but to the first one's result
+// - two messages with a mishap, with a late answer but to the first one's result, or with a wait before the host has one
+// - two mishaps in one search
 // - more than two messages, one to the rival, a call that fails after the host took its message
 // - a hook or event that waits on the host while the plugin reloads or the lead goes on
 // - a row that changed and changed back while the host was asked, or three times in one look
@@ -98,21 +101,11 @@ const LATE_START = "changes nothing" as "changes nothing" | "runs again";
 /** When the run of an accepted message comes. */
 const STARTS = "within a second" as "within a second" | "at any time";
 
-/** How long a call waits, say for a permission, before the host has its message. */
-const WAIT = "under a second" as "under a second" | "any time";
-/** How old a message gets while the host answers. */
-const ANSWER = "under a second" as "under a second" | "any time";
-/** The host answers what it was asked first, first. */
-const ANSWERS = "in order" as "in order" | "in any order";
-/** The answer to one result, from before a run's end, is no word on a message that came later. */
-const TAKES = "its own message" as "its own message" | "any message";
-/** A message sent before the child's first run. */
-const EARLY = "joins that run" as "joins that run" | "comes at any time";
-/** The run before a message that starts one is the run that its lease names. */
-const STAMP = "of the run before" as "of the run before" | "of an older run";
 /** A launch about whose child the host is silent. */
 const SILENT = "meets nobody" as "meets nobody" | "meets a run";
 type Call = "a" | "b";
+/** More than any run. */
+const CUT = 100;
 
 /** The searches with a second message; when the first call is let through, and what comes of it, splits them. */
 const second = () =>
@@ -138,10 +131,15 @@ let inbox = MISHAP === "a message before the first run";
 let dead = false;
 
 let row = "running" as "running" | "stopped";
-/** The run that the host showed when the message was let through; -1 without a lease. */
+/**
+ * The run that the host showed when the message was let through; -1 without a
+ * lease. `CUT` and more: it names no run, and only a start after that many counts.
+ */
 let lease = { a: -1, b: -1 };
-/** The lease is older than a second. */
-let aged = { a: false, b: false };
+/** The lease is older than a second; `since asked`: it was not yet when the rival's launch asked the host. */
+let aged = { a: "no", b: "no" } as Record<Call, "no" | "since asked" | "yes">;
+/** The lease got older than a second after the event under way asked the host. */
+let kept = { a: false, b: false };
 /** The call that set the worker running again. */
 let line = "none" as Call | "none";
 
@@ -153,7 +151,16 @@ let reloads = 0;
 
 let hook = { a: "no", b: "no" } as Record<
   Call,
-  "no" | "asked" | "let through" | "accepted" | "result asked" | "failure asked" | "syncs" | "over"
+  | "no"
+  | "asked"
+  | "let through"
+  | "accepted"
+  | "result asked"
+  | "result old"
+  | "failure asked"
+  | "syncs"
+  | "syncs old"
+  | "over"
 >;
 let event = "idle" as "idle" | "first look" | "due" | "syncs";
 /** The event is the child's own, a start of it, or the lead's. */
@@ -177,51 +184,58 @@ type Answer = "now" | "late" | "none";
 const comes = (how: Answer, at: number) =>
   how === "none" ? may("a silent host") : how === "now" || (at !== 0 && at !== emitted);
 const answer = (at: number, how: Answer) => (how === "late" ? at : emitted);
-const since = (question: number, at: number) => (question !== 0 && question < at ? at : question);
-/** What the host was asked before this has its answer by now. */
-const inTurn = (at: number) => {
-  if (ANSWERS === "in any order") return;
-  asked = {
-    a: since(asked.a, at),
-    b: since(asked.b, at),
-    event: since(asked.event, at),
-    rival: since(asked.rival, at),
-  };
-};
 
 /** Code: `isAwaited` */
-const awaited = (call: Call) => calls[call] !== "unknown" || !aged[call];
+const awaited = (call: Call) => calls[call] !== "unknown" || aged[call] === "no";
+/** Code: `keeperOf`, by the time at which the host was asked. */
+const awaitedThen = (call: Call) => awaited(call) || aged[call] === "since asked";
 /** Code: `isFollowed` */
 const followed = (call: Call) => lease[call] >= 0 && calls[call] !== "unknown";
-/** Code: `hasRun` */
-const hasRun = (call: Call, at: number, starts: boolean) =>
-  calls[call] !== "open" && (lease[call] === 0 ? starts : busy(at) !== lease[call]);
-const waits = (call: Call, at: number, starts: boolean) =>
+/** Code: `hasRun`; `starts` is the start that was heard, 0 for none. */
+const hasRun = (call: Call, at: number, starts: number) => {
+  if (calls[call] === "open") return false;
+  if (lease[call] === 0) return starts > 0;
+  return lease[call] >= CUT ? starts > lease[call] - CUT : busy(at) !== lease[call];
+};
+const waits = (call: Call, at: number, starts: number) =>
   lease[call] >= 0 && awaited(call) && !hasRun(call, at, starts);
+const waited = (call: Call, at: number) =>
+  lease[call] >= 0 && awaitedThen(call) && !hasRun(call, at, 0);
 
 /** Code: `runsBy`; without a run yet, the host does not say. */
 const runsBy = (at: number): "unsaid" | "busy" | "call" | "no" => {
   if (at === 0) return "unsaid";
   if (runs(at) && !(dead && row === "stopped" && cancelled && DEAD_RUN === "is over"))
     return "busy";
-  return waits("a", at, false) || waits("b", at, false) ? "call" : "no";
+  return waited("a", at) || waited("b", at) ? "call" : "no";
 };
 
 const drop = (call: Call) => {
   lease[call] = -1;
-  aged[call] = false;
+  aged[call] = "no";
+  kept[call] = false;
   // An accepted call says something only of its lease: one state with and without.
   if (calls[call] === "closed") calls[call] = "unknown";
 };
+/** The rival's launch is not on its way any more. */
+const rivalStops = () => {
+  rival = "no";
+  asked.rival = 0;
+  if (aged.a === "since asked") aged.a = "yes";
+  if (aged.b === "since asked") aged.b = "yes";
+};
+const asksAgain = (call: Call) => {
+  if (hook[call] !== "syncs" && hook[call] !== "syncs old") return;
+  hook[call] = "syncs";
+  asked[call] = ask();
+};
 /** The row is written: who asked the host about it before asks again. */
 const rowChanges = () => {
-  if (hook.a === "syncs") asked.a = ask();
-  if (hook.b === "syncs") asked.b = ask();
+  asksAgain("a");
+  asksAgain("b");
   if (event === "due" || event === "syncs") asked.event = ask();
-  if (rival === "asks" && LOOK === "of the rows now") {
-    rival = "no";
-    asked.rival = 0;
-  }
+  kept = { a: false, b: false };
+  if (rival === "asks" && LOOK === "of the rows now") rivalStops();
 };
 const stop = () => {
   row = "stopped";
@@ -234,17 +248,18 @@ const tidy = () => {
 };
 
 /** Code: `writeRow`: a start runs a stopped worker again, but not the start of a run that was cancelled since. */
-const startsRow = (starts: boolean) =>
-  starts && rival !== "there" && (!cancelled || LATE_START === "runs again");
+const startsRow = (starts: number) =>
+  starts > 0 && rival !== "there" && (!cancelled || LATE_START === "runs again");
 
 /** Code: `writeRow`, and what `syncRow` keeps for a later event. */
-const write = (at: number, starts: boolean) => {
-  const follows = followed("a") || followed("b");
+const write = (at: number, starts: number) => {
+  const follows =
+    (followed("a") && !hasRun("a", at, starts)) || (followed("b") && !hasRun("b", at, starts));
   const said = runsBy(at);
   const now = said === "call" && !follows ? "no" : said;
   const keeps = {
-    a: waits("a", at, starts),
-    b: waits("b", at, starts),
+    a: waits("a", at, starts) || (kept.a && !hasRun("a", at, starts)),
+    b: waits("b", at, starts) || (kept.b && !hasRun("b", at, starts)),
   };
   if (now === "no" && row === "running") {
     rowChanges();
@@ -332,7 +347,6 @@ export const veto = (call: Call, how: Answer) => {
       return;
   const at = answer(asked[call], how);
   asked[call] = 0;
-  inTurn(at);
   if (row === "stopped" && rival === "there" && HOLDER !== "nobody") {
     hook[call] = "over";
     return;
@@ -356,12 +370,9 @@ export const accept = (call: Call) => {
   if (hook[call] !== "let through") return;
   if (call === "a" && MISHAP === "a second message, the first fails") return;
   if (call === "b" && MISHAP === "a second message, only it fails") return;
-  if (lease[call] === 0 && emitted > 1 && EARLY === "joins that run") return;
   if (call === "a" && MISHAP === "a second message, the first joins a run" && !runs(emitted))
     return;
   if (call === "a" && startsOne() && runs(emitted)) return;
-  const older = !runs(emitted) && lease[call] > 0 && lease[call] !== busy(emitted);
-  if (older && STAMP === "of the run before") return;
   hook[call] = "accepted";
   if (line === call) line = "none";
   if (!runs(emitted) || dead) inbox = true;
@@ -383,37 +394,42 @@ export const failure = (call: Call) => {
 export const result = (call: Call) => {
   if (hook[call] !== "accepted") return;
   hook[call] = "result asked";
-  calls[call] = lease[call] < 0 ? "unknown" : "closed";
+  calls[call] = lease[call] < 0 ? "unknown" : "open";
   asked[call] = call === "a" ? emitted : ask();
 };
 
-/** Code: `messageAccepted`: the run that lasts took the message. */
+/** Code: `rebased` */
+const rebase = (call: Call, busyThen: number) => {
+  if (lease[call] < 0) return;
+  rowChanges();
+  lease[call] = busyThen;
+  aged[call] = "no";
+};
+
+/**
+ * Code: `messageAccepted`: the run that lasts took the message, or its own is to
+ * come from now on. It goes on to `syncRow` when an event was handled meanwhile.
+ */
 export const settleResult = (call: Call, how: Answer) => {
-  if (hook[call] !== "result asked" || !comes(how, asked[call])) return;
+  if (hook[call] !== "result asked" && hook[call] !== "result old") return;
+  if (!comes(how, asked[call])) return;
   const at = answer(asked[call], how);
-  hook[call] = "over";
-  asked[call] = 0;
-  inTurn(at);
+  hook[call] = hook[call] === "result old" ? "syncs" : "over";
+  asked[call] = hook[call] === "syncs" ? ask() : 0;
   // Without a run yet the host does not say, and the events heard do.
   const on = how !== "none" && (at === 0 ? heard === 0 || runs(heard) : runs(at));
-  const taken = (of: Call) =>
-    on &&
-    (of === call || how === "now" || TAKES === "any message") &&
-    lease[of] >= 0 &&
-    (lease[of] === 0 || busy(at) === lease[of]) &&
-    calls[of] !== "open";
-  const a = taken("a");
-  const b = taken("b");
-  if (a || b) rowChanges();
-  if (a) drop("a");
-  if (b) drop("b");
+  calls[call] = lease[call] < 0 ? "unknown" : "closed";
+  if (!on) rebase(call, how === "none" || at === 0 ? lease[call] : busy(at));
+  else {
+    if (lease[call] >= 0) rowChanges();
+    drop(call);
+  }
 };
 
 /** Code: `messageFailed` stops a worker that ran again for this call alone, and goes on to `syncRow`. */
 export const settleFailure = (call: Call, how: Answer) => {
   if (hook[call] !== "failure asked" || !comes(how, asked[call])) return;
   const at = answer(asked[call], how);
-  inTurn(at);
   if (FAILED_CALL === "changes nothing") {
     hook[call] = "over";
     asked[call] = 0;
@@ -432,23 +448,33 @@ export const settleFailure = (call: Call, how: Answer) => {
   asked[call] = ask();
 };
 
-/** Code: `syncRow` after a failure. */
+/** Code: `syncRow` after a failure, or after a result whose answer was old. */
 export const settleSync = (call: Call, how: Answer) => {
-  if (hook[call] !== "syncs" || !comes(how, asked[call])) return;
+  if (hook[call] !== "syncs" && hook[call] !== "syncs old") return;
+  if (!comes(how, asked[call])) return;
   const at = answer(asked[call], how);
+  const left = hook[call] === "syncs old" ? due : "nothing";
   hook[call] = "over";
   asked[call] = 0;
-  inTurn(at);
   if (how === "none") due = "a look";
-  else write(at, false);
+  else {
+    write(at, 0);
+    // What a later look left open is not settled by this answer.
+    due = left;
+  }
 };
 
 /** A look is due once no call stands for a message on the row. */
 const isDue = () =>
   (due !== "nothing" || lease.a >= 0 || lease.b >= 0) && !followed("a") && !followed("b");
+/** Once the starts it does not count are handled, any start counts: one state for both. */
+const forgets = (call: Call) => {
+  if (lease[call] >= CUT && heard >= lease[call] - CUT) lease[call] = 0;
+};
 /** What `handleEvent` awaits next. */
 const goOn = (from: "start" | "first look" | "due") => {
   asked.event = ask();
+  kept = { a: false, b: false };
   if (from === "start" && !looked) event = "first look";
   else if (from !== "due" && isDue()) event = "due";
   else if (eventOf !== "lead" && event !== "syncs") event = "syncs";
@@ -456,6 +482,8 @@ const goOn = (from: "start" | "first look" | "due") => {
     event = "idle";
     eventOf = "lead";
     asked.event = 0;
+    forgets("a");
+    forgets("b");
   }
 };
 
@@ -482,6 +510,8 @@ export const leadGoesOn = (what: "steps" | "runs") => {
   if (looked && due === "nothing" && !closed && lease.a < 0 && lease.b < 0) return;
   if (underWay("a")) hook.a = "over";
   if (underWay("b")) hook.b = "over";
+  if (calls.a === "open") rebase("a", CUT + emitted);
+  if (calls.b === "open") rebase("b", CUT + emitted);
   if (calls.a === "open" || old) calls.a = "unknown";
   if (calls.b === "open" || old) calls.b = "unknown";
   tidy();
@@ -495,7 +525,6 @@ export const leadGoesOn = (what: "steps" | "runs") => {
 export const firstLook = (how: Answer) => {
   if (event !== "first look" || !comes(how, asked.event)) return;
   const at = answer(asked.event, how);
-  inTurn(at);
   looked = true;
   const said = runsBy(at);
   const starts = said === "busy" && row === "stopped";
@@ -511,16 +540,25 @@ export const firstLook = (how: Answer) => {
   goOn("first look");
 };
 
+/** Code: `messageAccepted` waits while an event looks at the child. An answer of now needs no other. */
+const makesOld = () => {
+  if (hook.a === "result asked" && asked.a !== emitted) hook.a = "result old";
+  if (hook.b === "result asked" && asked.b !== 0 && asked.b !== emitted) hook.b = "result old";
+};
+
 /** Code: `syncRow`, by `settleDue` or for the event itself. */
 export const settleEvent = (how: Answer) => {
   if (event !== "due" && event !== "syncs") return;
   if (!comes(how, asked.event)) return;
   const at = answer(asked.event, how);
-  inTurn(at);
-  const starts = event === "due" ? due === "a start" : eventOf === "start";
+  const heardOf = event === "due" ? due === "a start" : eventOf === "start";
+  const starts = !heardOf ? 0 : event === "due" ? 2 * busy(at) - 1 : heard;
   if (how !== "none") write(at, starts);
-  else if (OWED === "is kept") due = starts ? "a start" : "a look";
+  else if (OWED === "is kept") due = heardOf ? "a start" : "a look";
   else due = "nothing";
+  makesOld();
+  if (how === "none" && hook.a === "syncs") hook.a = "syncs old";
+  if (how === "none" && hook.b === "syncs") hook.b = "syncs old";
   goOn("due");
 };
 
@@ -528,21 +566,19 @@ export const settleEvent = (how: Answer) => {
 export const rivalLaunches = (how: Answer) => {
   if (rival === "there" || !comes(how, asked.rival) || startsAgain()) return;
   const at = answer(asked.rival, how);
-  inTurn(at);
-  rival = "no";
-  asked.rival = 0;
+  const said = how === "none" ? "unsaid" : runsBy(at);
+  rivalStops();
   if (how === "none" && (runs(emitted) || inbox) && row === "stopped" && SILENT === "meets nobody")
     return;
   if (letGo && CANCELLED === "meets nobody") {
     tidy();
     return;
   }
-  const said = how === "none" ? "unsaid" : runsBy(at);
   if (HOLDER === "nobody") rival = "there";
   else if (HOLDER === "the row says" || said === "unsaid")
     rival = row === "running" ? "no" : "there";
   else if (said === "no") {
-    write(at, false);
+    write(at, 0);
     rival = "there";
   } else if (said === "call") {
     // A message that no call stands for holds for a second, one that was accepted for one refusal.
@@ -559,17 +595,16 @@ export const rivalEnds = () => {
   if (rival === "there" && !runs(emitted)) rival = "no";
 };
 
-const asksFor = (call: Call) => hook[call] === "failure asked" || hook[call] === "syncs";
+/** A plugin that reloaded does not know that the call of this message can still give it to the host. */
+const unheardOf = (call: Call) => calls[call] === "unknown" && hook[call] === "let through";
 /** Code: `isAwaited` no longer counts a message that is older than a second. */
 export const secondPasses = (call: Call) => {
-  if (lease[call] < 0 || aged[call]) return;
-  if (hook[call] === "let through" && WAIT === "under a second") return;
-  const looks = rival === "asks" || event !== "idle" || asksFor("a") || asksFor("b");
-  if (looks && ANSWER === "under a second") return;
-  if (inbox && STARTS === "within a second") return;
-  // While its call is known only a wait before the host has it matters.
-  if (calls[call] !== "unknown" && hook[call] !== "let through") return;
-  aged[call] = true;
+  if (lease[call] < 0 || aged[call] !== "no") return;
+  if ((inbox || unheardOf(call)) && STARTS === "within a second") return;
+  // While its call is known only a wait before the host has it matters; the searches with one message have it.
+  if (calls[call] !== "unknown" && (hook[call] !== "let through" || !late())) return;
+  aged[call] = rival === "asks" ? "since asked" : "yes";
+  kept[call] = late() && (event === "due" || event === "syncs");
 };
 
 /** Code: `heldByHost` and `heldWorktree` tell the lead to cancel the worker; its messages go with it, by `changeRows`. */
@@ -601,6 +636,8 @@ const waitsOnHost = () => onHost("a") || onHost("b") || event !== "idle" || riva
 /** Code: `createV2Lifecycle` starts over; the results of calls that came meanwhile are unheard too. */
 export const reload = (unheard: boolean) => {
   if (reloads > 0 || waitsOnHost() || !may("a reload")) return;
+  const old = (call: Call) => underWay(call) && aged[call] === "yes";
+  if ((old("a") || old("b")) && STARTS === "within a second") return;
   if (unheard && hook.a === "accepted") hook.a = "over";
   if (unheard && hook.b === "accepted") hook.b = "over";
   starting();
@@ -636,7 +673,11 @@ export const endedIsFree = () => {
   return said === "call" && calls.a !== "open" && calls.b !== "open";
 };
 
-/** The row follows the host once the child's events and one look are handled. */
+/**
+ * The row follows the host once the child's events and one look are handled. It
+ * says nothing while another look is due, a rival is there, a dead run is shown
+ * or a message still has its lease; of a cancelled run, that the row is stopped.
+ */
 export const rowFollowsHost = () => {
   if (!handled() || !looked || due !== "nothing" || rival === "there") return true;
   if (cancelled) return row === "stopped";

@@ -45,7 +45,7 @@ const awaitsIn = (source: string): string[] => {
         text,
       );
     owner = declared?.[1] ?? owner;
-    for (const [, callee = ""] of text.matchAll(/\bawait (\w+)/gu)) {
+    for (const [, callee = "(…)"] of text.matchAll(/\bawait\b(?:\s+(\w+))?/gu)) {
       const key = `${owner} ${callee}`;
       counts.set(key, (counts.get(key) ?? 0) + 1);
     }
@@ -89,9 +89,11 @@ for (const { file, sources, invariants } of MODELS) {
       ...listed.map((row) => row.split(" ")[0]),
     ]);
     const awaits = sources.flatMap((source) => awaitsIn(read(source)));
-    expect(listed.toSorted()).toEqual(
-      awaits.filter((row) => names.has(row.split(" ")[0])).toSorted(),
-    );
+    // How often each is there, not in which order: that is for the reader of the change.
+    expect(
+      listed.toSorted(),
+      `an await came or went in ${sources.join(", ")}: give what comes after it a step of its own in ${file}, or say in the table why it needs none`,
+    ).toEqual(awaits.filter((row) => names.has(row.split(" ")[0])).toSorted());
   });
 }
 
