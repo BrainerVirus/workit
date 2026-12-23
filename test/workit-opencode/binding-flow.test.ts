@@ -420,7 +420,7 @@ test("Given a BINDING: line from another repository or naming an unassigned work
       unassigned ?? "",
     );
     const assign = JSON.parse(printed?.[1] ?? printed?.[2] ?? "null");
-    expect(assign).toMatchObject({ action: "assign", taskId: value.taskId });
+    expect(assign).toMatchObject({ action: "assign", objective: "ghost: ghost" });
     expect((await value.host.call("workit_worker", assign, "ses_lead")).ok).toBe(true);
     expect(await value.host.launch("call_ghost", input)).toBeNull();
   } finally {

@@ -51,6 +51,8 @@ type Session = {
   outcome?: string;
   agent?: string;
   time?: { busy?: number; idle?: number; updated?: number };
+  /** The session's last answer. */
+  says?: string;
 };
 type Input = Record<string, unknown>;
 
@@ -103,7 +105,10 @@ const plugin = async (root: string, sessions: Record<string, Session>) => {
         return { data: data.map(([id, { time }]) => ({ id, time: { created: 0, ...time } })) };
       },
       hook: noop,
-      context: async () => [],
+      context: async ({ sessionID }: { sessionID: string }) => {
+        const text = sessions[sessionID]?.says;
+        return text ? [{ type: "assistant", content: [{ type: "text", text }] }] : [];
+      },
       synthetic: async () => {},
     },
     skill: {
@@ -150,7 +155,10 @@ const plugin = async (root: string, sessions: Record<string, Session>) => {
       await hooks.get("execute.before")!({ tool: "subagent", sessionID, id, input });
       return null;
     } catch (error) {
-      return (error as Error).message;
+      const { message } = error as Error;
+      // Whatever the case, a lead reads a refusal in its context.
+      expect(message.length, message).toBeLessThan(600);
+      return message;
     }
   };
   /** The host's `session.created`: a subagent session carries its call's description as title. */
@@ -1123,6 +1131,120 @@ test("Given eight running workers, When the lead launches a general agent, Then 
   expect(value.workers()).toEqual(before);
 });
 
+test("Given an active task, When nine general agents and an implementer launch in one step, Then all start, none is refused and the implementer gets the assigned worker", async () => {
+  const value = await fixture();
+  const id = value.assign("rewrite the parser");
+  const readers = Array.from({ length: 9 }, (_, index) => [`call_${index}`, `ses_${index}`]);
+  const work = implementer("Parser", "rewrite the parser");
+  const answers = await Promise.all([
+    ...readers.map(([call]) => value.host.launch(call, audit("general"))),
+    value.host.launch("call_w", work),
+  ]);
+  expect(answers.filter((refused) => refused !== null)).toEqual([]);
+  for (const [call, child] of readers) await value.host.started(call, audit("general"), child);
+  await value.host.started("call_w", work, "ses_w");
+  expect(value.workers()).toHaveLength(1);
+  expect(value.by("ses_w")).toMatchObject({ id, data: { state: "running" } });
+});
+
+for (const state of ["cancelling", "unknown"] as const)
+  test(`Given a worker whose stop is ${state}, When the lead launches, Then a general agent runs, and an implementer is refused with a call that frees it`, async () => {
+    const value = await fixture();
+    // Its launch was never seen to start, so the row is still the lead's own.
+    const id = value.assign("rewrite the parser");
+    rewrite(value, (row) => void (row.data.state = state), id);
+    await value.host.run("call_2", audit("general"), "ses_b");
+    const spare = await value.create("spare", "--branch", "fix/spare");
+    const refused = await value.host.launch("call_3", implementer("Spare", spare.prompt));
+    expect(refused).toContain("a cancelled worker remains uncertain");
+    const call = JSON.parse(/workit_worker (\{.*?\})/u.exec(refused!)![1]);
+    expect(await value.host.call("workit_worker", call, LEAD)).toMatchObject({ ok: true });
+    expect(await value.host.launch("call_4", implementer("Spare", spare.prompt))).toBeNull();
+  });
+
+/** An implementer at work, on a host that says when a session runs. */
+const working = async () => {
+  const value = await fixture();
+  const { prompt } = await value.create("hotfix", "--branch", "fix/hotfix");
+  value.sessions.ses_a = { parentID: LEAD, agent: "workit-implementer", time: {} };
+  await value.host.run("call_1", implementer("Hotfix", prompt), "ses_a");
+  const row = () => value.by("ses_a")?.data;
+  const says = (text: string) => void (value.sessions.ses_a.says = text);
+  return { value, row, says, host: value.host };
+};
+const result = (text: string) => ({
+  state: "stopped",
+  report: { outcome: "completed", summary: `Its last message: ${text}` },
+});
+
+test("Given a worker whose child ends without a report, Then its row says completed with the child's last answer, and a later run's answer replaces it", async () => {
+  const { row, says, host } = await working();
+  says("Waiting for the tests.");
+  await host.ended("ses_a");
+  expect(row()).toMatchObject(result("Waiting for the tests."));
+  // The child wakes by itself.
+  await host.began("ses_a");
+  expect(row()?.state).toBe("running");
+  says("Fixed in abc123.");
+  await host.ended("ses_a");
+  expect(row()).toMatchObject(result("Fixed in abc123."));
+});
+
+test("Given a worker that reported itself, When its child ends, Then its own report stays", async () => {
+  const { row, says, host } = await working();
+  expect(await host.call("workit_worker", report("mine"), "ses_a")).toMatchObject({ ok: true });
+  says("Bye.");
+  await host.ended("ses_a");
+  expect(row()).toMatchObject({ state: "stopped", report: { summary: "mine" } });
+});
+
+test("Given a child that ended while no plugin listened, When the lead goes on after a reload, Then the row has its answer", async () => {
+  const { value, row, says } = await working();
+  const reloaded = await value.restart();
+  says("Done.");
+  Object.assign(value.sessions.ses_a, { outcome: "succeeded", time: { busy: 1, idle: 2 } });
+  await reloaded.emit("session.step.started", LEAD);
+  await reloaded.emit("session.step.started", LEAD);
+  expect(row()).toMatchObject(result("Done."));
+});
+
+test("Given an end first seen by a launch on the same worktree, Then the ended worker's row still gets its answer", async () => {
+  const { value, row, says, host } = await working();
+  says("Done.");
+  Object.assign(value.sessions.ses_a, { outcome: "succeeded", time: { busy: 1, idle: 2 } });
+  const { prompt } = await value.create("hotfix", "--branch", "fix/hotfix");
+  expect(await host.launch("call_2", implementer("Next", prompt))).toBeNull();
+  await host.emit("session.step.started", LEAD);
+  expect(row()).toMatchObject(result("Done."));
+});
+
+test("Given a worker the lead cancelled, When its child's run then succeeds, Then its row says no result", async () => {
+  const { value, row, says, host } = await working();
+  const cancel = { action: "cancel", workerId: value.by("ses_a")!.id, reason: "not needed" };
+  expect(await host.call("workit_worker", cancel, LEAD)).toMatchObject({ ok: true });
+  says("Done all the same.");
+  await host.ended("ses_a");
+  expect(row()).toMatchObject({ state: "stopped", report: null });
+});
+
+for (const outcome of ["failed", "interrupted"])
+  test(`Given a child whose run ${outcome}, Then its worker stops and is not completed`, async () => {
+    const { value, row, says, host } = await working();
+    says("Half way.");
+    Object.assign(value.sessions.ses_a, { outcome, time: { busy: 1, idle: 2 } });
+    await host.emit(`session.execution.${outcome}`, "ses_a");
+    expect(row()).toMatchObject({ state: "stopped", report: null });
+  });
+
+test("Given an answer of any length cut inside a character, Then the row keeps its start", async () => {
+  const { row, says, host } = await working();
+  says(`${"a".repeat(1998)}${"😀".repeat(2000)}`);
+  await host.ended("ses_a");
+  const { summary } = row()!.report!;
+  expect(summary).toStartWith("Its last message: aaa");
+  expect(summary.length).toBeLessThan(2100);
+});
+
 test("Given one waiting assignment, When a general agent does not name it, Then it runs without a worker and the assignment waits; When it names it by id, Then it binds and holds its worktree", async () => {
   const value = await fixture();
   const { prompt, worktree } = await value.create("hotfix", "--branch", "fix/hotfix");
@@ -1152,7 +1274,7 @@ test("Given a general agent with a worker and one without, launched together wit
   expect(value.by("ses_a")).toBeUndefined();
 });
 
-test("Given ten running workers, When a launch or continuation is refused, Then the refusal has at most 900 characters, three workers by id and no objective", async () => {
+test("Given ten running workers, When a launch or continuation is refused, Then the refusal has under 600 characters, three workers by id and no objective", async () => {
   const value = await fixture();
   const made = await crowd(value, 10);
   const free = await value.create("spare", "--branch", "fix/spare");
@@ -1182,7 +1304,7 @@ test("Given ten running workers, When a launch or continuation is refused, Then 
   refusals.unsettled = await value.host.launch("c9", implementer("Go", "Go on."));
   for (const [name, refused] of Object.entries(refusals)) {
     expect(refused, name).toMatch(/^(?:recovery_required|delegation_lineage_denied): /u);
-    expect(refused!.length, `${name}: ${refused}`).toBeLessThanOrEqual(900);
+    expect(refused!.length, `${name}: ${refused}`).toBeLessThan(600);
     expect(refused, name).not.toContain("a long objective");
     const named = [...value.workers()].filter((entry) => refused!.includes(entry.id));
     expect(named.length, name).toBeLessThanOrEqual(3);
@@ -2225,7 +2347,7 @@ test("Given two messages sent after a run whose end is still queued, When the fi
   await go();
   const waits = await rivalOf(host, prompt);
   expect(waits).toContain("has not started a run yet");
-  expect(waits!.length).toBeLessThan(900);
+  expect(waits!.length).toBeLessThan(600);
   await host.accepted("call_2", more, "ses_a");
   expect(await rivalOf(host, prompt)).toContain("has not started a run yet");
   at(value, host, "starts", 2);
@@ -2302,7 +2424,7 @@ test("Given a cancelled worker, When the host still shows its child busy, Then a
   // This server runs it: a cancel would not free the worktree.
   expect(refused).not.toContain('"action":"cancel"');
   expect(printedCalls(refused)).toMatchObject([{ sessionID: "ses_a" }]);
-  expect(refused!.length).toBeLessThan(900);
+  expect(refused!.length).toBeLessThan(600);
   value.sessions.ses_a.time = { busy: 1, idle: 2 };
   expect(await rivalOf(host, prompt)).toBeNull();
 });
@@ -2431,7 +2553,7 @@ test("Given a child whose server was killed, When the lead cancels it after the 
   pastStart();
   const refused = await rivalOf(host, prompt, "call_2");
   expect(refused).toContain("no step for 11 minutes");
-  expect(refused!.length).toBeLessThan(900);
+  expect(refused!.length).toBeLessThan(600);
   const printed = /workit_worker (\{.*?\})/u.exec(refused!)![1];
   expect(await host.call("workit_worker", JSON.parse(printed), LEAD)).toMatchObject({ ok: true });
   expect(await rivalOf(host, prompt, "call_3")).toBeNull();
@@ -2484,12 +2606,16 @@ test("Given a second message the lead steps past without a result, When its chil
 });
 
 /** Changes the row of `ses_a` as another plugin or an older version would. */
-const rewrite = (value: Fixture, change: (row: TaskRecord["workers"][number]) => void) => {
+const rewrite = (
+  value: Fixture,
+  change: (row: TaskRecord["workers"][number]) => void,
+  id = value.by("ses_a")!.id,
+) => {
   const store = new TaskStore(value.root);
   const { data } = store.listTasks() as { data: TaskRecord[] };
   const written = store.mutateTask(data[0].id, data[0].revision, (task, { revision }) => {
     const workers = structuredClone(task.workers);
-    change(workers.find(({ id }) => id === value.by("ses_a")!.id)!);
+    change(workers.find((entry) => entry.id === id)!);
     return success(revision, null, { ...task, workers });
   });
   expect(written.ok).toBe(true);
@@ -2647,7 +2773,7 @@ for (const state of ["stopped", "running"])
     const refused = await rivalOf(host, prompt);
     expect(refused).toContain("no step for 11 minutes");
     expect(refused).not.toContain('"action":"cancel"');
-    expect(refused!.length).toBeLessThan(900);
+    expect(refused!.length).toBeLessThan(600);
     const [first] = printedCalls(refused);
     expect(first).toMatchObject({ sessionID: "ses_a", agent: "workit-implementer" });
     expect(await host.launch("call_more", first)).toBeNull();
