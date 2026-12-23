@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { isTransientWindowsError } from "./event-log";
 
 /** What `<folder>/.workit` may hold that is the folder's own config, not state. */
 const FOLDER_CONFIG = new Set(["checks.json", "risk-paths"]);
@@ -124,32 +125,6 @@ const tempBeside = (file: string): string =>
     `.${path.basename(file)}.workit-move-${process.pid}-${(tempSeq += 1)}`,
   );
 
-/**
- * Copy `from` to the absent `to` when a rename cannot (another device, a
- * read-only parent): directories are made in place, each file or link goes
- * to a temp name beside its target and is renamed in, so a final path only
- * ever holds a complete file. A failure removes its temp and throws; files
- * already in place are complete, and a rerun drops their source copies.
- */
-const copyInto = (from: string, to: string) => {
-  const stat = fs.lstatSync(from);
-  if (stat.isDirectory()) {
-    fs.mkdirSync(to, { recursive: true });
-    for (const name of fs.readdirSync(from)) copyInto(path.join(from, name), path.join(to, name));
-    return;
-  }
-  if (exists(to)) throw new Error(`${to} appeared during the move`);
-  const temp = tempBeside(to);
-  try {
-    if (stat.isSymbolicLink()) fs.symlinkSync(fs.readlinkSync(from), temp);
-    else folderStoreIo.copyFile(from, temp);
-    folderStoreIo.rename(temp, to);
-  } catch (error) {
-    fs.rmSync(temp, { force: true });
-    throw error;
-  }
-};
-
 /** Two regular files with the same bytes (a copy a failed earlier move left complete). */
 const sameFile = (left: string, right: string): boolean => {
   try {
@@ -161,38 +136,141 @@ const sameFile = (left: string, right: string): boolean => {
   }
 };
 
+/** The name a source file is set aside under while its last bytes move (tempBeside's shape). */
+const ASIDE = /^\.(.+)\.workit-move-\d+-\d+$/u;
+
+/** Put a file set aside back under its name, never over one written there since. */
+const putBack = (aside: string, file: string): void => {
+  try {
+    fs.linkSync(aside, file);
+    fs.rmSync(aside, { force: true });
+  } catch {
+    // No hard links here, or `file` exists again: then `aside` stays for the next move.
+    if (!exists(file))
+      try {
+        fs.renameSync(aside, file);
+      } catch {}
+  }
+};
+
+/** Put `temp` at `to`, never over a file that appeared there during the move. */
+const place = (temp: string, to: string): void => {
+  try {
+    // A link, unlike a rename, refuses an existing target.
+    if (!fs.lstatSync(temp).isSymbolicLink()) {
+      fs.linkSync(temp, to);
+      fs.rmSync(temp, { force: true });
+      return;
+    }
+  } catch {}
+  if (exists(to)) throw new Error(`${to} appeared during the move`);
+  folderStoreIo.rename(temp, to);
+};
+
+const copyOver = (from: string, temp: string): void => {
+  fs.rmSync(temp, { force: true });
+  if (fs.lstatSync(from).isSymbolicLink()) fs.symlinkSync(fs.readlinkSync(from), temp);
+  else folderStoreIo.copyFile(from, temp);
+};
+
+/**
+ * Move one file or link to the absent `to` when a rename cannot (another
+ * device). It is copied to a temp name beside `to`, then the source is set
+ * aside, so a row appended from then on starts a new file there; rows appended
+ * during the copy are in the aside, which is copied again when it differs.
+ * Only then does the copy take its final name and the aside go. A failure
+ * puts the source back; a kill leaves the aside, which the next move puts back.
+ */
+const moveFile = (from: string, to: string): void => {
+  const temp = tempBeside(to);
+  const aside = tempBeside(from);
+  let claimed = false;
+  try {
+    copyOver(from, temp);
+    try {
+      fs.renameSync(from, aside);
+      claimed = true;
+    } catch (error) {
+      // A source that cannot be renamed (a read-only parent) is copied and stays.
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") place(temp, to);
+      throw error;
+    }
+    if (fs.lstatSync(aside).isFile() && !sameFile(aside, temp)) copyOver(aside, temp);
+    place(temp, to);
+  } catch (error) {
+    fs.rmSync(temp, { force: true });
+    if (claimed) putBack(aside, from);
+    throw error;
+  }
+  fs.rmSync(aside, { force: true });
+};
+
+/** Remove `from`, a copy of `to`, unless a row reached it since they were compared. */
+const dropCopy = (from: string, to: string): boolean => {
+  const aside = tempBeside(from);
+  try {
+    fs.renameSync(from, aside);
+  } catch {
+    return !exists(from);
+  }
+  if (sameFile(aside, to)) {
+    fs.rmSync(aside, { force: true });
+    return true;
+  }
+  putBack(aside, from);
+  return false;
+};
+
+/** Put back what a killed move left aside in `dir`. */
+const restoreAsides = (dir: string): void => {
+  for (const name of fs.readdirSync(dir)) {
+    const original = ASIDE.exec(name)?.[1];
+    if (original) putBack(path.join(dir, name), path.join(dir, original));
+  }
+};
+
+/** Where a source entry goes: an aside that could not be put back, to its original name. */
+const targetName = (name: string): string => ASIDE.exec(name)?.[1] ?? name;
+
 /**
  * Move `from` into `to` without replacing anything there: a whole entry when
- * `to` is absent (a rename, else copyInto then a removal), a merge when both
- * are directories; a file the target already holds byte for byte only loses
- * its source. Returns the relative paths left behind; adds those moved to `moved`.
+ * `to` is absent (a rename, else file by file), a merge when both are
+ * directories; a file the target already holds byte for byte only loses its
+ * source. Returns the relative paths left behind; adds those moved to `moved`.
  */
 const merge = (from: string, to: string, rel: string, moved: string[]): string[] => {
   if (isV2TaskStub(rel)) return [];
   if (!exists(to)) {
     try {
       folderStoreIo.rename(from, to);
+      moved.push(rel);
+      return [];
     } catch {
       try {
-        copyInto(from, to);
-        fs.rmSync(from, { recursive: true, force: true });
+        if (isDir(from)) fs.mkdirSync(to, { recursive: true });
+        else {
+          moveFile(from, to);
+          moved.push(rel);
+          return [];
+        }
       } catch {
-        // What copied is complete and stays; a rerun merges the rest.
+        // What moved is complete and stays; a rerun merges the rest.
         return exists(from) ? [rel] : [];
       }
     }
-    moved.push(rel);
-    return [];
   }
   if (sameFile(from, to)) {
-    fs.rmSync(from, { force: true });
+    if (!dropCopy(from, to)) return [rel];
     moved.push(rel);
     return [];
   }
   if (!isDir(from) || !isDir(to)) return [rel];
+  restoreAsides(from);
   const kept = fs
     .readdirSync(from)
-    .flatMap((name) => merge(path.join(from, name), path.join(to, name), `${rel}/${name}`, moved));
+    .flatMap((name) =>
+      merge(path.join(from, name), path.join(to, targetName(name)), `${rel}/${name}`, moved),
+    );
   try {
     if (fs.readdirSync(from).length === 0) fs.rmdirSync(from);
   } catch {}
@@ -211,14 +289,16 @@ type StaleLock = { text: string; mtimeMs: number };
 
 const readLock = (lock: string): string => fs.readFileSync(lock, "utf8");
 
-/** The lock holder is gone (a dead pid) or past LOCK_STALE_MS: what it judged, else null. */
-const staleLock = (lock: string): StaleLock | null => {
+/** The lock holder is gone (a dead pid) or past `staleMs`: what it judged, else null. */
+const staleLock = (lock: string, staleMs: number): StaleLock | null => {
   try {
     const { mtimeMs } = fs.statSync(lock);
     const text = readLock(lock);
-    if (Date.now() - mtimeMs > LOCK_STALE_MS) return { text, mtimeMs };
+    const age = Date.now() - mtimeMs;
+    if (age > staleMs) return { text, mtimeMs };
     const pid = Number(text.trim().split(/\s+/u)[0]);
-    if (!Number.isInteger(pid) || pid <= 0) return null;
+    // No pid: its writer is between the create and the write, or was killed there.
+    if (!Number.isInteger(pid) || pid <= 0) return age > LOCK_STALE_MS ? { text, mtimeMs } : null;
     try {
       process.kill(pid, 0);
       return null;
@@ -262,12 +342,16 @@ const removeStaleLock = (lock: string, judged: StaleLock): boolean => {
  * a stale one is taken over. Null when it stays busy: the caller skips the
  * move this time, so a hook is never held up for long. The release removes
  * the lock only while it still holds this mover's nonce, so a mover whose
- * lock was taken over as stale leaves the new holder's lock alone.
+ * lock was taken over as stale leaves the new holder's lock alone. The CLI's
+ * installer and settings writer take one too, with their own times.
  */
-export const takeMoveLock = (target: string): (() => void) | null => {
+export const takeMoveLock = (
+  target: string,
+  { waitMs = LOCK_WAIT_MS, staleMs = LOCK_STALE_MS }: { waitMs?: number; staleMs?: number } = {},
+): (() => void) | null => {
   const lock = `${target}.lock`;
   const mine = `${process.pid} ${crypto.randomUUID()}\n`;
-  const deadline = Date.now() + LOCK_WAIT_MS;
+  const deadline = Date.now() + waitMs;
   for (;;) {
     try {
       const fd = fs.openSync(lock, "wx", 0o600);
@@ -279,9 +363,11 @@ export const takeMoveLock = (target: string): (() => void) | null => {
         } catch {}
       };
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") return null;
+      // Windows refuses the create while the last holder's delete is pending.
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST" && !isTransientWindowsError(error))
+        return null;
     }
-    const stale = staleLock(lock);
+    const stale = staleLock(lock, staleMs);
     if (stale) {
       folderStoreIo.judgedStale();
       if (removeStaleLock(lock, stale)) continue;
@@ -382,6 +468,9 @@ function moveLocked(
   target: string,
   note: (line: string) => void,
 ): FolderMigration | null {
+  try {
+    restoreAsides(workit);
+  } catch {}
   const names = strayEntries(workit);
   if (names.length === 0 || v2Workspace(workit) === true) return null;
   try {
@@ -392,7 +481,7 @@ function moveLocked(
   const result: FolderMigration = { from: workit, to: target, moved: [], kept: [] };
   for (const name of names) {
     result.kept.push(
-      ...merge(path.join(workit, name), path.join(target, name), name, result.moved),
+      ...merge(path.join(workit, name), path.join(target, targetName(name)), name, result.moved),
     );
   }
   // The marker and a generated .gitignore go once only the folder's config is left.
