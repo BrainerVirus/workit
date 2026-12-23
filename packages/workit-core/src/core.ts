@@ -16,7 +16,6 @@ export {
   decisionDigest,
   candidateDigest,
   requirementId,
-  rewriteRecordRefs,
 } from "./core/task-contract";
 export { operationSchemas, advertisedOperationSchemas, parseOperation } from "./core/operations";
 export {
@@ -54,20 +53,13 @@ export type {
   WorkspaceRecord,
   TaskView,
   TaskSummary,
-  ExportBundle,
-  RefMap,
   Result as ContractResult,
 } from "./core/task-contract";
 export type { OperationRequest, TaskStartRequest } from "./core/operations";
 export { TaskStore, runtimeVersion } from "./core/task-store";
 export type { TaskIndexEntry } from "./core/task-store";
-export { compactTaskContext, reconcileResume } from "./core/task-context";
-export type {
-  CompactTaskContext,
-  ResumeObservation,
-  ResumeObservationInput,
-  ResumeReconciliation,
-} from "./core/task-context";
+export { compactTaskContext } from "./core/task-context";
+export type { CompactTaskContext } from "./core/task-context";
 export { METHODS, invariantBootstrap, selectMethods } from "./core/methods";
 export type { MethodId, SelectedMethod } from "./core/methods";
 export { shellBranchPolicyViolation, shellBranchTarget } from "./core/route-intent";

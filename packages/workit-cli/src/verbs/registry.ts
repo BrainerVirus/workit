@@ -66,7 +66,6 @@ export const TASK_FAMILY_NAMES = [
   "finding",
   "decision",
   "worker",
-  "state",
 ] as const;
 
 type Family = (typeof TASK_FAMILY_NAMES)[number];
@@ -105,10 +104,6 @@ export const FAMILY_ACTIONS: Record<Family, Record<string, string>> = {
     assign: "Assign a worker to a task",
     report: "Report a worker's result",
     cancel: "Cancel a worker assignment",
-  },
-  state: {
-    export: "Export a task's state (v1)",
-    import: "Import an exported task state",
   },
 };
 

@@ -1,5 +1,5 @@
 // The operation request schemas agents send (task, policy, evidence, finding,
-// decision, worker, state). Built at load, so they live apart from the record
+// decision, worker). Built at load, so they live apart from the record
 // schemas in task-contract.ts: hooks read records and never parse operations.
 import * as z from "./zod-mini";
 import {
@@ -7,7 +7,6 @@ import {
   assignmentSchema,
   decisionSchema,
   digest,
-  exportBundleSchema,
   failure,
   id,
   idRef,
@@ -180,15 +179,6 @@ const workerOperations = {
     reason: text,
   }),
 };
-const stateOperations = {
-  export: operation({ action: z.literal("export"), ...taskId }),
-  import: operation({
-    action: z.literal("import"),
-    expectedWorkspaceRevision: z.optional(z.nullable(revision)),
-    bundle: exportBundleSchema,
-  }),
-};
-
 export const operationSchemas = {
   task: z.discriminatedUnion("action", Object.values(taskOperations) as any),
   policy: z.discriminatedUnion("action", Object.values(policyOperations) as any),
@@ -196,7 +186,6 @@ export const operationSchemas = {
   finding: z.discriminatedUnion("action", Object.values(findingOperations) as any),
   decision: z.discriminatedUnion("action", Object.values(decisionOperations) as any),
   worker: z.discriminatedUnion("action", Object.values(workerOperations) as any),
-  state: z.discriminatedUnion("action", Object.values(stateOperations) as any),
 } as const;
 export type OperationRequest = z.infer<(typeof operationSchemas)[OperationFamily]>;
 /** Every action of each family, in contract order: the one action table. */
@@ -207,7 +196,6 @@ export const OPERATION_ACTIONS: Record<OperationFamily, readonly string[]> = {
   finding: Object.keys(findingOperations),
   decision: Object.keys(decisionOperations),
   worker: Object.keys(workerOperations),
-  state: Object.keys(stateOperations),
 };
 
 /**
@@ -228,7 +216,6 @@ export const advertisedOperationSchemas = {
   finding: advertised(findingOperations),
   decision: advertised(decisionOperations),
   worker: advertised(workerOperations),
-  state: advertised(stateOperations),
 } as const;
 export type TaskStartRequest = z.infer<typeof taskOperations.start>;
 

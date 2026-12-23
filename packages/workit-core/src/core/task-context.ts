@@ -1,66 +1,5 @@
-import { isUncertainWorker } from "./workers";
-import {
-  POLICY_VERSION,
-  failure,
-  sha256,
-  success,
-  type Candidate,
-  type Decision,
-  type Provenance,
-  type Progress,
-  type Ref,
-  type Result,
-  type TaskView,
-  type Utc,
-} from "./task-contract";
-import { captureCandidate, evaluateEvidence, treeFreshness } from "./task-evaluation";
+import { type Decision, type Ref, type TaskView, type Utc } from "./task-contract";
 import { selectMethods, type SelectedMethod } from "./methods";
-import type { NativeWorkerObservation } from "./workers";
-
-export type ResumeObservation = {
-  observation: NativeWorkerObservation;
-  authority: Provenance | null;
-};
-export type ResumeObservationInput = ResumeObservation | NativeWorkerObservation;
-
-export type ResumeReconciliation = {
-  candidate: Candidate;
-  staleEvidenceIds: string[];
-  workerUpdates: NativeWorkerObservation[];
-  blockers: Progress["blockers"];
-  reassessmentRequired: boolean;
-};
-
-export function reconcileResume(
-  view: TaskView,
-  observations: ResumeObservationInput[] = [],
-): Result<ResumeReconciliation> {
-  if (observations.length > 0)
-    return failure("permission_denied", "worker observations require native host verification");
-  const candidate = captureCandidate(view.workspace.root, view.task.intent.data.scope, []);
-  if (!candidate.ok) return candidate;
-  const staleEvidenceIds = evaluateEvidence(
-    view.task,
-    candidate.data,
-    treeFreshness(view.workspace.root),
-  )
-    .filter((entry) => entry.status === "stale")
-    .map((entry) => entry.evidenceId);
-  const blockers = [...view.task.progress.blockers];
-  if (view.task.workers.some((entry) => isUncertainWorker(entry.data.state)))
-    blockers.push({
-      reason: "worker state requires reconciliation",
-      dependentAction: "resume",
-      refs: [],
-    });
-  return success(null, null, {
-    candidate: candidate.data,
-    staleEvidenceIds,
-    workerUpdates: [],
-    blockers,
-    reassessmentRequired: view.task.policy?.policyVersion !== POLICY_VERSION,
-  });
-}
 
 type CompactReference = { kind: Ref["kind"] } & Partial<
   Pick<Extract<Ref, { kind: "file" }>, "path">
@@ -232,16 +171,3 @@ export function compactTaskContext(
   }
   return encoded;
 }
-
-export const exportDigest = (bundle: {
-  schemaVersion: 1;
-  exportedAt: Utc;
-  sourceWorkspaceId: string;
-  task: unknown;
-}): string =>
-  sha256({
-    schemaVersion: bundle.schemaVersion,
-    exportedAt: bundle.exportedAt,
-    sourceWorkspaceId: bundle.sourceWorkspaceId,
-    task: bundle.task,
-  });

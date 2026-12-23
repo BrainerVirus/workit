@@ -8,17 +8,16 @@ import {
   WorkitCore,
   compactTaskContext,
   decisionDigest,
-  reconcileResume,
   sha256,
   success,
   type NativeWorkerVerifier,
   type OperationContext,
-  type ExportBundle,
   type Ref,
   type TaskView,
 } from "@/packages/workit-core/src/core";
+import { exportTask } from "@/packages/workit-core/src/core/task-export";
 import { captureCandidate } from "@/packages/workit-core/src/core/task-evaluation";
-import { assessment, caller, scope, taskStartRequest, type Assessment } from "./task-fixtures";
+import { assessment, caller, scope, taskStartRequest } from "./task-fixtures";
 
 const makeRoot = () => mkdtempSync(join(tmpdir(), "workit-continuity-repair-"));
 const makeContext = (root: string, nativeWorker?: NativeWorkerVerifier): OperationContext => ({
@@ -49,153 +48,6 @@ const viewOf = (value: ReturnType<typeof active>): TaskView => ({
   evidence: [],
 });
 
-test("raw caller-built host provenance cannot authorize resume reconciliation", () => {
-  const value = active();
-  const workerId = randomUUID();
-  const observation = {
-    taskId: value.task.id,
-    workerId,
-    expectedRevision: value.task.revision,
-    expectedWorkspaceRevision: value.workspace.revision,
-    state: "unknown" as const,
-    session: null,
-    observation: { event: "forged" },
-  };
-  const forged = {
-    kind: "host_observed" as const,
-    host: "workit_cli" as const,
-    session: null,
-    workerId,
-  };
-  expect(
-    reconcileResume(
-      {
-        ...viewOf(value),
-        task: { ...value.task, workers: [{ id: workerId } as never] },
-      },
-      [{ observation, authority: forged }],
-    ),
-  ).toMatchObject({ ok: false, code: "permission_denied" });
-});
-
-test("imported resume requires destination assessment and reconciliation", () => {
-  const source = active();
-  const exported = source.core.state({
-    schemaVersion: 1,
-    action: "export",
-    taskId: source.task.id,
-  });
-  expect(exported.ok).toBe(true);
-  if (!exported.ok) throw new Error(exported.error);
-  const destinationRoot = makeRoot();
-  const destinationStore = new TaskStore(destinationRoot);
-  const destination = new WorkitCore(destinationStore, makeContext(destinationRoot));
-  const imported = destination.state({
-    schemaVersion: 1,
-    action: "import",
-    expectedWorkspaceRevision: null,
-    bundle: exported.data as any,
-  });
-  expect(imported.ok).toBe(true);
-  if (!imported.ok) throw new Error(imported.error);
-  const destinationTask = destinationStore.readTask((imported.data as { id: string }).id);
-  const destinationWorkspace = destinationStore.readWorkspace();
-  if (!destinationTask.ok || !destinationWorkspace.ok || !destinationWorkspace.data)
-    throw new Error("destination state missing");
-  expect(destinationTask.data.policy).toBeNull();
-  expect(
-    destination.task({
-      schemaVersion: 1,
-      action: "resume",
-      taskId: destinationTask.data.id,
-      expectedRevision: destinationTask.data.revision,
-      expectedWorkspaceRevision: destinationWorkspace.data.revision,
-    }),
-  ).toMatchObject({ ok: false, code: "needs_input" });
-  const assessed = destination.policy({
-    schemaVersion: 1,
-    action: "assess",
-    taskId: destinationTask.data.id,
-    expectedRevision: destinationTask.data.revision,
-    assessment: assessment({
-      signals: {
-        approachUnknown: {
-          value: false,
-          basis: "inferred",
-          reason: "known",
-          refs: [],
-        },
-        productChoiceOpen: {
-          value: false,
-          basis: "inferred",
-          reason: "known",
-          refs: [],
-        },
-        behaviorChange: {
-          value: false,
-          basis: "inferred",
-          reason: "mechanical",
-          refs: [],
-        },
-        mechanicalLowRisk: {
-          value: false,
-          basis: "inferred",
-          reason: "not mechanical",
-          refs: [],
-        },
-        durableAgreementNeeded: {
-          value: false,
-          basis: "inferred",
-          reason: "none",
-          refs: [],
-        },
-        coordinationPlanNeeded: {
-          value: false,
-          basis: "inferred",
-          reason: "none",
-          refs: [],
-        },
-        helperUseful: {
-          value: false,
-          basis: "inferred",
-          reason: "none",
-          refs: [],
-        },
-        testFirstPractical: {
-          value: true,
-          basis: "inferred",
-          reason: "yes",
-          refs: [],
-        },
-      },
-    }),
-  });
-  expect(assessed).toMatchObject({ ok: true });
-  if (!assessed.ok) throw new Error(assessed.error);
-  const currentTask = destinationStore.readTask(destinationTask.data.id);
-  const currentWorkspace = destinationStore.readWorkspace();
-  if (!currentTask.ok || !currentWorkspace.ok || !currentWorkspace.data)
-    throw new Error("assessed destination state missing");
-  const view = destination.task({
-    schemaVersion: 1,
-    action: "inspect",
-    taskId: currentTask.data.id,
-    view: "full",
-  });
-  expect(view).toMatchObject({ ok: true });
-  if (!view.ok) throw new Error(view.error);
-  const reconciled = destination.reconcileResume(view.data as TaskView, []);
-  expect(reconciled).toMatchObject({ ok: true });
-  const resumed = destination.task({
-    schemaVersion: 1,
-    action: "resume",
-    taskId: currentTask.data.id,
-    expectedRevision: currentTask.data.revision,
-    expectedWorkspaceRevision: currentWorkspace.data.revision,
-  });
-  expect(resumed).toMatchObject({ ok: true, data: { status: "active" } });
-});
-
 test("export omits candidate environment values", () => {
   const value = active();
   const candidate = captureCandidate(value.root, value.task.intent.data.scope, [
@@ -210,68 +62,10 @@ test("export omits candidate environment values", () => {
     }),
   );
   expect(changed.ok).toBe(true);
-  const exported = value.core.state({
-    schemaVersion: 1,
-    action: "export",
-    taskId: value.task.id,
-  });
+  const exported = exportTask(value.store, value.task.id, "2026-01-01T00:00:00Z");
   expect(exported.ok).toBe(true);
   if (!exported.ok) throw new Error(exported.error);
   expect(JSON.stringify(exported.data)).not.toContain("TOP_SECRET_VALUE");
-});
-
-test("verified unknown observations remain a reconciliation blocker", () => {
-  let observedWorker = "";
-  const verifier: NativeWorkerVerifier = {
-    verifyWorker: ({ expected, caller: actualCaller }) => {
-      observedWorker = expected.workerId;
-      return success(null, null, {
-        kind: "host_observed",
-        host: actualCaller.host,
-        session: expected.session,
-        workerId: expected.workerId,
-      });
-    },
-  };
-  const value = active(verifier);
-  const workerId = randomUUID();
-  const worker = {
-    id: workerId,
-    recordedAt: value.task.createdAt,
-    provenance: value.task.intent.provenance,
-    data: {
-      assignment: {
-        role: "investigator",
-        objective: "observe",
-        scope: scope(),
-        decisionIds: [],
-        requirementIds: [],
-        candidateId: null,
-        stoppingCondition: "report",
-      },
-      state: "running",
-      session: null,
-      report: null,
-    },
-  } as never;
-  const task = { ...value.task, workers: [worker] } as typeof value.task;
-  const view = { ...viewOf(value), task };
-  const observation = {
-    taskId: task.id,
-    workerId,
-    expectedRevision: task.revision,
-    expectedWorkspaceRevision: value.workspace.revision,
-    state: "unknown" as const,
-    session: null,
-    observation: { event: "worker-unknown" },
-  };
-  const result = value.core.reconcileResume(view, [observation]);
-  expect(result).toMatchObject({ ok: true });
-  if (!result.ok) throw new Error(result.error);
-  expect(observedWorker).toBe(workerId);
-  expect(result.data.blockers.map((item) => item.reason)).toContain(
-    "worker state requires reconciliation",
-  );
 });
 
 test("compact context is bounded, redacts approved text, and reports stale evidence gaps", () => {
@@ -671,11 +465,7 @@ test("export omits host and external refs throughout portable history", () => {
     }),
   );
   expect(changed.ok).toBe(true);
-  const exported = value.core.state({
-    schemaVersion: 1,
-    action: "export",
-    taskId: value.task.id,
-  });
+  const exported = exportTask(value.store, value.task.id, "2026-01-01T00:00:00Z");
   expect(exported.ok).toBe(true);
   if (!exported.ok) throw new Error(exported.error);
   const serialized = JSON.stringify(exported.data);
@@ -683,123 +473,4 @@ test("export omits host and external refs throughout portable history", () => {
   expect(serialized).not.toContain("EXTERNAL_SENTINEL_TOKEN");
   expect(serialized).toContain("historical.txt");
   expect(serialized).toContain(recordRef.id);
-  const destinationRoot = makeRoot();
-  const destinationStore = new TaskStore(destinationRoot);
-  const destination = new WorkitCore(destinationStore, makeContext(destinationRoot));
-  const imported = destination.state({
-    schemaVersion: 1,
-    action: "import",
-    expectedWorkspaceRevision: null,
-    bundle: exported.data,
-  });
-  expect(imported).toMatchObject({ ok: true });
-  if (!imported.ok) throw new Error(imported.error);
-  const importedTask = destinationStore.readTask((imported.data as { id: string }).id);
-  expect(importedTask).toMatchObject({ ok: true });
-  if (!importedTask.ok) throw new Error(importedTask.error);
-  const importedRecord = importedTask.data.intent.data.authorityRefs.find(
-    (authorityRef) => authorityRef.kind === "record",
-  );
-  expect(importedRecord).toMatchObject({ kind: "record" });
-  expect(importedRecord && importedRecord.id).not.toBe(evidenceId);
-});
-
-test("portable assessment state remains truthful and importable after host refs are removed", () => {
-  const value = active();
-  const hostRef: Ref = {
-    kind: "host",
-    host: "workit_cli",
-    handle: "HOST_ONLY",
-  };
-  const fileRef: Ref = {
-    kind: "file",
-    path: "portable.txt",
-    digest: "b".repeat(64),
-  };
-  const base = assessment();
-  const assessmentWithHostOnlyState = {
-    ...base,
-    facts: [
-      {
-        statement: "host-only fact",
-        basis: "observed" as const,
-        refs: [hostRef],
-      },
-      {
-        statement: "mixed fact",
-        basis: "observed" as const,
-        refs: [hostRef, fileRef],
-      },
-    ],
-    signals: {
-      ...base.signals,
-      behaviorChange: {
-        value: false,
-        basis: "observed" as const,
-        reason: "host-only observation",
-        refs: [hostRef],
-      },
-      mechanicalLowRisk: {
-        value: true,
-        basis: "observed" as const,
-        reason: "mixed observation",
-        refs: [hostRef, fileRef],
-      },
-    },
-    consequences: [
-      {
-        area: "security" as const,
-        fact: {
-          statement: "host-only consequence",
-          basis: "observed" as const,
-          refs: [hostRef],
-        },
-      },
-    ],
-  };
-  const changed = value.store.mutateTask(value.task.id, value.task.revision, (task, mutation) =>
-    success(mutation.revision, null, {
-      ...task,
-      assessments: [
-        {
-          id: randomUUID(),
-          recordedAt: mutation.now,
-          provenance: task.intent.provenance,
-          data: assessmentWithHostOnlyState,
-        },
-      ],
-    }),
-  );
-  expect(changed.ok).toBe(true);
-
-  const exported = value.core.state({
-    schemaVersion: 1,
-    action: "export",
-    taskId: value.task.id,
-  });
-  expect(exported).toMatchObject({ ok: true });
-  if (!exported.ok) throw new Error(exported.error);
-  const bundle = exported.data as ExportBundle;
-  // ≤6.x assessments are kept verbatim as history; only unportable refs drop.
-  const portableAssessment = bundle.task.assessments[0].data as unknown as Assessment;
-  expect(portableAssessment.facts[0].refs).toEqual([]);
-  expect(portableAssessment.facts[1]).toMatchObject({ basis: "observed", refs: [fileRef] });
-  expect(portableAssessment.signals.behaviorChange.refs).toEqual([]);
-  expect(portableAssessment.signals.mechanicalLowRisk).toMatchObject({
-    value: true,
-    basis: "observed",
-    refs: [fileRef],
-  });
-  expect(portableAssessment.consequences[0].fact.refs).toEqual([]);
-
-  const destinationRoot = makeRoot();
-  const destination = new WorkitCore(new TaskStore(destinationRoot), makeContext(destinationRoot));
-  expect(
-    destination.state({
-      schemaVersion: 1,
-      action: "import",
-      expectedWorkspaceRevision: null,
-      bundle,
-    }),
-  ).toMatchObject({ ok: true });
 });

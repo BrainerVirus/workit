@@ -15,7 +15,7 @@ import {
 import { OPERATION_ACTIONS, advertisedOperationSchemas } from "./operations";
 
 type Json = Record<string, unknown>;
-type Field = { type: "string" | "integer" | "boolean" | "array" | "object"; enum?: string[] };
+type Field = { type: "string" | "integer" | "boolean" | "array"; enum?: string[] };
 type FamilySpec = { fields: Record<string, Field & { d?: string }> };
 
 const str = (d?: string, values?: string[]): Field & { d?: string } => ({
@@ -121,9 +121,6 @@ const FLAT: Record<OperationFamily, FamilySpec> = {
       reason: str(),
     },
   },
-  state: {
-    fields: { bundle: { type: "object" } },
-  },
 };
 
 const COMMON: Record<string, Field & { d?: string }> = {
@@ -144,7 +141,7 @@ export const operationDescription = (family: ToolFamily): string =>
   `${DESCRIPTIONS[family]} Flat fields; omit taskId and revisions.`;
 
 const READ_TASK_FIELDS = new Set(["status", "query", "limit", "view"]);
-const READ_ONLY_ACTIONS = new Set(["list", "inspect", "preview", "explain", "export"]);
+const READ_ONLY_ACTIONS = new Set(["list", "inspect", "preview", "explain"]);
 
 const fieldsOf = (family: OperationFamily): Record<string, Field & { d?: string }> => ({
   ...COMMON,
@@ -638,10 +635,6 @@ export function normalizeOperationInput(
       }
       break;
     }
-    case "state": {
-      if ("bundle" in request) request.bundle = decoded(request.bundle);
-      break;
-    }
   }
   // Lists the contract requires but agents routinely omit.
   const defaults: Record<string, Partial<Record<string, string[]>>> = {
@@ -703,7 +696,7 @@ export function actionKeys(family: OperationFamily, action: string): ActionKeys 
       const needed = !["optional", "nullable"].includes(defOf(node).type);
       if (key === "scope")
         for (const name of ["scope", "paths", "exclusions"]) out.accepted.add(name);
-      else if (type === "object" && key !== "bundle" && !(key in FLAT_NAME)) {
+      else if (type === "object" && !(key in FLAT_NAME)) {
         out.accepted.add(key);
         walk(defOf(inner).shape!, true);
       } else {
@@ -728,8 +721,7 @@ export function exampleOperation(family: OperationFamily, action: string): Recor
   const keys = flatActionKeys(family, action);
   const fields = fieldsOf(family);
   const example: Record<string, unknown> = { action };
-  for (const name of keys?.required ?? [])
-    example[name] = fields[name]?.type === "object" ? {} : (fields[name]?.enum?.[0] ?? `<${name}>`);
+  for (const name of keys?.required ?? []) example[name] = fields[name]?.enum?.[0] ?? `<${name}>`;
   if (family === "policy" && !keys?.required.length && action !== "explain")
     example.riskTier = "normal";
   return { ...example, ...EXAMPLE_FIELDS[`${family}.${action}`] };

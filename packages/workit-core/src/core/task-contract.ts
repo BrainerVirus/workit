@@ -11,7 +11,6 @@ export const OPERATION_FAMILIES = [
   "finding",
   "decision",
   "worker",
-  "state",
 ] as const;
 export type OperationFamily = (typeof OPERATION_FAMILIES)[number];
 /** The families hosts register as `workit_<family>` tools; the CLI serves every family. */

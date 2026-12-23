@@ -79,7 +79,6 @@ test("flat inputs nest into the canonical contract on every family", () => {
       { action: "assign", taskId: id, role: "reviewer", objective: "o", stoppingCondition: "s" },
     ],
     ["worker", { action: "report", taskId: id, workerId: id, outcome: "completed", summary: "s" }],
-    ["state", { action: "export", taskId: id }],
   ];
   for (const [family, input] of cases) {
     const request = normalizeOperationInput(family, input, "workit_cli") as Record<string, unknown>;
@@ -180,7 +179,6 @@ test("given a family schema, then its properties are exactly its actions' flat k
 test("given a minimal example per action, then it is accepted", () => {
   for (const family of OPERATION_FAMILIES)
     for (const action of OPERATION_ACTIONS[family]) {
-      if (family === "state" && action === "import") continue; // needs a real bundle
       const example = exampleOperation(family, action);
       for (const key of ["findingId", "workerId", "decisionId"])
         if (key in example) example[key] = "01234567-89ab-4cde-8f01-23456789abcd";

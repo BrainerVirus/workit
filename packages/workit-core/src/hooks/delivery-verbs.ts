@@ -9,7 +9,7 @@
 // arbitrary command (`check -- <cmd>`, `lock run -- <cmd>`, `run --bg -- <cmd>`,
 // `test-audit`, `fanout check`), change authority
 // (`grant`), install or remove host config (`init`, `upgrade`, `setup`,
-// `uninstall`, `launch`), delete data (`gc`), import state (`state`) or write
+// `uninstall`, `launch`), delete data (`gc`) or write
 // outside the forge flow (`youtrack`, `changelog`, `knowledge`, `handoff`).
 // Pure string work: the OpenCode plugin bundles it.
 import path from "node:path";

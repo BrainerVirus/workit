@@ -14,6 +14,7 @@ import {
   untrackedRiskPathsWarning,
 } from "@workit-dev/core/src/core/policy/lane";
 import { closeDeliveredTasks } from "@workit-dev/core/src/core/task-delivery";
+import { exportTask } from "@workit-dev/core/src/core/task-export";
 import { sameDirectoryIdentity } from "@workit-dev/core/src/core/task-store";
 import {
   OPERATION_FAMILIES,
@@ -68,7 +69,6 @@ export const TASK_ACTIONS = {
   finding: ["record", "resolve", "list"],
   decision: ["record", "revoke"],
   worker: ["assign", "report", "cancel"],
-  state: ["export", "import"],
 } as const satisfies Record<OperationFamily, readonly string[]>;
 
 type Stream = { write: (chunk: string) => void };
@@ -386,9 +386,9 @@ async function parseHandoffArgs(argv: string[], deps: TaskCliDeps): Promise<Pars
   return {
     ok: true,
     parsed: {
-      family: "state",
-      action: "export",
-      request: { schemaVersion: 1, action: "export", taskId },
+      family: "task",
+      action: "inspect",
+      request: { schemaVersion: 1, action: "inspect", taskId, view: "full" },
       json,
       handoff: true,
       taskId,
@@ -410,8 +410,6 @@ const dispatch = (core: WorkitCore, family: OperationFamily, request: unknown): 
       return core.decision(request);
     case "worker":
       return core.worker(request);
-    case "state":
-      return core.state(request);
   }
 };
 
@@ -760,10 +758,10 @@ export async function runTaskCommand(argv: string[], deps: TaskCliDeps = {}): Pr
   }
   const root = workspaceRootFor(deps);
   const store = new TaskStore(root);
+  const now = () => new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
   try {
     // Delivered tasks close on the next task command (#322); `list` always re-reads the ledger.
-    const now = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
-    closeDeliveredTasks(store, now, {
+    closeDeliveredTasks(store, now(), {
       cached: parsed.parsed.action !== "list",
     });
   } catch {
@@ -780,16 +778,11 @@ export async function runTaskCommand(argv: string[], deps: TaskCliDeps = {}): Pr
   );
   let result: Result<unknown>;
   if (parsed.parsed.handoff) {
-    const exported = dispatch(core, "state", parsed.parsed.request);
+    const exported = exportTask(store, parsed.parsed.taskId!, now());
     if (!exported.ok) result = exported;
     else {
       deps.afterExport?.();
-      const viewed = dispatch(core, "task", {
-        schemaVersion: 1,
-        action: "inspect",
-        taskId: parsed.parsed.taskId,
-        view: "full",
-      });
+      const viewed = dispatch(core, "task", parsed.parsed.request);
       if (!viewed.ok) result = viewed;
       else if (
         viewed.revision !== exported.revision ||

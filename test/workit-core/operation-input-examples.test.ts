@@ -47,7 +47,6 @@ test("Given each OpenCode tool action, When an invalid payload is sent, Then the
       if (parsed.ok) throw new Error(`${label}: an unknown key was accepted`);
       const example = exampleOf(parsed.error);
       expect(example.action, label).toBe(action);
-      if (family === "state" && action === "import") continue; // needs a real bundle
       const again = parseAdvertisedOperation(family, filled(example), "opencode");
       expect(again.ok, `${label}: ${JSON.stringify(again)}`).toBe(true);
     }

@@ -203,40 +203,6 @@ const workerReport = {
   evidenceIds: [],
   findingIds: [],
 };
-const provenance = {
-  kind: "host_observed",
-  host: "workit_cli",
-  session: null,
-  workerId: null,
-};
-const task = {
-  schemaVersion: 1,
-  id: taskId,
-  workspaceId: id,
-  revision,
-  createdAt: "2026-01-01T00:00:00Z",
-  updatedAt: "2026-01-01T00:00:00Z",
-  origin: null,
-  intent: {
-    id,
-    recordedAt: "2026-01-01T00:00:00Z",
-    provenance,
-    data: taskStartRequest().intent,
-  },
-  constraints: [],
-  status: "active",
-  closure: null,
-  progress: { summary: "x", nextAction: null, blockers: [] },
-  assessments: [],
-  policy: null,
-  policyChanges: [],
-  candidates: [],
-  evidence: [],
-  decisions: [],
-  findings: [],
-  workers: [],
-};
-
 export const operationCorpus = (): Array<{
   family: OperationFamily;
   input: OperationRequest;
@@ -360,19 +326,6 @@ export const operationCorpus = (): Array<{
       reason: "x",
     }),
   ].map((input) => ({ family: "worker" as const, input })),
-  ...[
-    operation("export", { taskId }),
-    operation("import", {
-      expectedWorkspaceRevision: null,
-      bundle: {
-        schemaVersion: 1,
-        exportedAt: "2026-01-01T00:00:00Z",
-        sourceWorkspaceId: id,
-        task,
-        digest,
-      },
-    }),
-  ].map((input) => ({ family: "state" as const, input })),
 ];
 
 export { id };

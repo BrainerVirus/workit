@@ -1,21 +1,11 @@
-import { realpathSync } from "node:fs";
 import {
   CHECK_OBSERVATION_PATH,
-  POLICY_VERSION,
   canonicalJson,
   checkObservationSchema,
   failure,
   decisionDigest,
-  exportBundleSchema,
-  decisionSchema,
-  evidenceSchema,
-  findingSchema,
-  intentSchema,
-  judgmentSchema,
-  legacyAssessmentSchema,
   newId,
   resolveIdRef,
-  rewriteRecordRefs,
   success,
   type Candidate,
   type Caller,
@@ -23,7 +13,6 @@ import {
   type Decision,
   type Entry,
   type Evidence,
-  type ExportBundle,
   type Finding,
   type Judgment,
   type Policy,
@@ -42,7 +31,6 @@ import {
   type WorkerReport,
   type OperationFamily,
   type WorkspaceRecord,
-  taskRecordSchema,
   scopeCovers as bindingCovers,
   scopeGap,
 } from "./task-contract";
@@ -92,12 +80,6 @@ import {
   type Lineage,
 } from "./lineage";
 import {
-  exportDigest,
-  reconcileResume as reconcileResumeContext,
-  type ResumeReconciliation,
-} from "./task-context";
-import {
-  isUncertainWorker,
   workerBlocksTransition,
   type NativeWorkerObservation,
   type NativeWorkerVerification,
@@ -400,7 +382,6 @@ const TASK_SCOPED_ACTIONS: ReadonlySet<string> = new Set([
   "worker.assign",
   "worker.report",
   "worker.cancel",
-  "state.export",
 ]);
 /** Worker actions that name their worker: they resolve to that worker's task. */
 const NO_HELPER_CONTROL = "helpers cannot cancel or control workers";
@@ -528,196 +509,6 @@ const retryFilledRevisions = <T>(filled: FilledRevisions, run: () => Result<T>):
 
 const trustedNow = (context: OperationContext): Utc =>
   typeof context.now === "function" ? context.now() : context.now;
-
-const mapRef = (ref: Ref, ids: Map<string, string>): Ref => {
-  if (ref.kind !== "record") return ref;
-  return { ...ref, id: ids.get(ref.id) ?? ref.id };
-};
-
-const portableRef = (ref: Ref | null): Ref | null =>
-  ref && (ref.kind === "file" || ref.kind === "record") ? ref : null;
-const importedProvenance = (context: OperationContext): Provenance => ({
-  kind: "imported",
-  host: context.caller.host,
-  session: null,
-  workerId: null,
-});
-
-const portableTask = (task: TaskRecord): TaskRecord => {
-  // Schema-driven ref stripping: every Ref anywhere in the record is mapped
-  // by shape (arrays drop unportable refs, nullable fields null them), so a
-  // new ref-bearing field can never silently leak across checkouts.
-  const stripped = rewriteRecordRefs(task, taskRecordSchema, portableRef);
-  if (typeof stripped !== "object" || stripped === null || Array.isArray(stripped))
-    throw new TypeError("portable task rewrite produced a non-record");
-  const clone = structuredClone(stripped) as TaskRecord;
-  // Candidate metadata can contain environment-derived paths and digests. The destination
-  // must recapture its own candidate instead of receiving source checkout material.
-  clone.candidates = [];
-  return clone;
-};
-
-const importedTask = (
-  source: TaskRecord,
-  bundle: ExportBundle,
-  destinationWorkspaceId: string,
-  context: OperationContext,
-  timestamp: Utc,
-): TaskRecord => {
-  const ids = new Map<string, string>();
-  const allocate = (id: string) => {
-    const existing = ids.get(id);
-    if (existing) return existing;
-    const value = newId();
-    ids.set(id, value);
-    return value;
-  };
-  for (const entry of [
-    source.intent,
-    ...source.assessments,
-    ...(source.judgments ?? []),
-    ...source.evidence,
-    ...source.decisions,
-    ...source.findings,
-    ...source.workers,
-  ])
-    allocate(entry.id);
-  const fresh = (id: string) => allocate(id);
-  const imported = importedProvenance(context);
-  const remap = (ref: Ref): Ref | null => mapRef(ref, ids);
-  const intent = {
-    ...source.intent,
-    id: fresh(source.intent.id),
-    recordedAt: timestamp,
-    provenance: imported,
-    data: rewriteRecordRefs(source.intent.data, intentSchema, remap) as typeof source.intent.data,
-  };
-  const assessments = source.assessments.map((entry) => {
-    const data = entry.data;
-    return {
-      ...entry,
-      id: fresh(entry.id),
-      recordedAt: timestamp,
-      provenance: imported,
-      data: rewriteRecordRefs(data, legacyAssessmentSchema, remap) as typeof data,
-    };
-  });
-  const judgments = source.judgments?.map((entry) => ({
-    ...entry,
-    id: fresh(entry.id),
-    recordedAt: timestamp,
-    provenance: imported,
-    data: rewriteRecordRefs(entry.data, judgmentSchema, remap) as typeof entry.data,
-  }));
-  const evidence = source.evidence.map((entry) => ({
-    ...entry,
-    id: fresh(entry.id),
-    recordedAt: timestamp,
-    provenance: imported,
-    data: rewriteRecordRefs(entry.data, evidenceSchema, remap) as typeof entry.data,
-  }));
-  const decisions = source.decisions.map((entry) => ({
-    ...entry,
-    id: fresh(entry.id),
-    recordedAt: timestamp,
-    provenance: imported,
-  }));
-  const findings = source.findings.map((entry) => {
-    const data = rewriteRecordRefs(entry.data, findingSchema, remap) as typeof entry.data;
-    return {
-      ...entry,
-      id: fresh(entry.id),
-      recordedAt: timestamp,
-      provenance: imported,
-      data: {
-        ...data,
-        resolution: data.resolution
-          ? {
-              ...data.resolution,
-              evidenceIds: data.resolution.evidenceIds.map((id) => ids.get(id) ?? id),
-              decisionIds: data.resolution.decisionIds.map((id) => ids.get(id) ?? id),
-            }
-          : null,
-      },
-    };
-  });
-  const workers = source.workers.map((entry) => ({
-    ...entry,
-    id: fresh(entry.id),
-    recordedAt: timestamp,
-    provenance: imported,
-    data: {
-      ...entry.data,
-      state: "stopped" as const,
-      session: null,
-      assignment: {
-        ...entry.data.assignment,
-        decisionIds: entry.data.assignment.decisionIds.map((id) => ids.get(id) ?? id),
-      },
-      report: entry.data.report
-        ? {
-            ...entry.data.report,
-            evidenceIds: entry.data.report.evidenceIds.map((id) => ids.get(id) ?? id),
-            findingIds: entry.data.report.findingIds.map((id) => ids.get(id) ?? id),
-          }
-        : null,
-    },
-  }));
-  const task: TaskRecord = {
-    ...source,
-    id: newId(),
-    workspaceId: destinationWorkspaceId,
-    revision: newId(),
-    createdAt: timestamp,
-    updatedAt: timestamp,
-    origin: {
-      workspaceId: bundle.sourceWorkspaceId,
-      taskId: bundle.task.id,
-      exportDigest: bundle.digest,
-    },
-    intent,
-    constraints: context.constraints,
-    status: "paused",
-    closure: null,
-    assessments,
-    ...(judgments ? { judgments } : {}),
-    evidence,
-    decisions: decisions.map((entry) => {
-      const data = rewriteRecordRefs(entry.data, decisionSchema, remap) as typeof entry.data;
-      return {
-        ...entry,
-        data: {
-          ...data,
-          binding: {
-            ...data.binding,
-            taskId: "",
-            workspaceId: destinationWorkspaceId,
-          },
-        },
-      };
-    }),
-    findings,
-    workers,
-    candidates: [],
-    policy: null,
-    progress: {
-      ...source.progress,
-      blockers: source.progress.blockers.map((blocker) => ({
-        ...blocker,
-        refs: blocker.refs.map((ref) => mapRef(ref, ids)),
-      })),
-    },
-  };
-  task.decisions = task.decisions.map((entry) => ({
-    ...entry,
-    data: {
-      ...entry.data,
-      binding: { ...entry.data.binding, taskId: task.id },
-      digest: decisionDigest(entry.data),
-    },
-  }));
-  return task;
-};
 
 export class WorkitCore {
   private readonly authorityOwner = {};
@@ -911,85 +702,6 @@ export class WorkitCore {
     if (task.workers.some((entry) => workerBlocksTransition("close", entry.data.state)))
       return failure("recovery_required", "worker state requires reconciliation");
     return null;
-  }
-
-  state(request: unknown): Result<ExportBundle | TaskSummary | TaskRecord | WorkspaceRecord> {
-    const resolved = this.implicitTask("state", request);
-    if (!resolved.ok) return resolved;
-    const value = resolved.data;
-    return (value as { action?: unknown } | null)?.action === "import"
-      ? this.retryOmittedRevisions(value, () => this.stateOnce(value))
-      : this.stateOnce(value);
-  }
-
-  private stateOnce(
-    request: unknown,
-  ): Result<ExportBundle | TaskSummary | TaskRecord | WorkspaceRecord> {
-    const root = this.contextRootError();
-    if (!root.ok) return root;
-    if ((this.context.workerId ?? null) !== null)
-      return failure("permission_denied", "helpers cannot control task state");
-    const parsed = parseRequest("state", request);
-    if (!parsed.ok) return parsed;
-    const input = parsed.data;
-    if (input.action === "export") {
-      const task = this.store.readTask(input.taskId);
-      if (!task.ok) return task;
-      const workspace = this.store.readWorkspace();
-      if (!workspace.ok) return workspace;
-      if (!workspace.data) return failure("not_found", "workspace not found");
-      const portable = taskRecordSchema.safeParse(portableTask(task.data));
-      if (!portable.success)
-        return failure("storage_error", "portable task is invalid after sanitization");
-      const bundle = {
-        schemaVersion: 1 as const,
-        exportedAt: trustedNow(this.context),
-        sourceWorkspaceId: workspace.data.id,
-        task: portable.data,
-      };
-      const checked = exportBundleSchema.safeParse({
-        ...bundle,
-        digest: exportDigest(bundle),
-      });
-      if (!checked.success) return failure("storage_error", "portable export bundle is invalid");
-      return success(task.data.revision, workspace.data.revision, checked.data);
-    }
-    if (input.action === "import") {
-      const checked = exportBundleSchema.safeParse(input.bundle);
-      if (!checked.success) return failure("invalid_input", "export bundle is invalid");
-      const bundle = checked.data;
-      if (
-        bundle.sourceWorkspaceId !== bundle.task.workspaceId ||
-        exportDigest({
-          schemaVersion: bundle.schemaVersion,
-          exportedAt: bundle.exportedAt,
-          sourceWorkspaceId: bundle.sourceWorkspaceId,
-          task: bundle.task,
-        }) !== bundle.digest
-      )
-        return failure("invalid_input", "export bundle digest is invalid");
-      const workspace = this.store.readWorkspace();
-      if (!workspace.ok) return workspace;
-      const destinationWorkspaceId = workspace.data?.id ?? newId();
-      this.fillRevisions(input, undefined, workspace.data ?? null);
-      const timestamp = trustedNow(this.context);
-      const task = importedTask(
-        bundle.task,
-        bundle,
-        destinationWorkspaceId,
-        this.context,
-        timestamp,
-      );
-      const imported = this.store.importTask({
-        task,
-        expectedWorkspaceRevision: input.expectedWorkspaceRevision,
-        workspaceId: destinationWorkspaceId,
-        now: timestamp,
-      });
-      if (!imported.ok) return imported;
-      return this.summary(imported.data);
-    }
-    return failure("invalid_input", "unknown state action");
   }
 
   task(request: unknown): Result<TaskSummary | TaskBrief | TaskListItem[] | TaskView> {
@@ -2343,98 +2055,6 @@ export class WorkitCore {
     return taskView(this.store, this.context, task, capture, freshness);
   }
 
-  reconcileResume(
-    view: TaskView,
-    observations: NativeWorkerObservation[] = [],
-  ): Result<ResumeReconciliation> {
-    const root = this.contextRootError();
-    if (!root.ok) return root;
-    if ((this.context.workerId ?? null) !== null)
-      return failure("permission_denied", "helpers cannot reconcile task workers");
-    if (view.task.workspaceId !== view.workspace.id)
-      return failure("invalid_input", "task and workspace bindings are invalid");
-    try {
-      if (realpathSync(view.workspace.root) !== this.store.root)
-        return failure("invalid_input", "task view root does not match the task store");
-    } catch {
-      return failure("invalid_input", "task view root cannot be resolved");
-    }
-    const updates: NativeWorkerObservation[] = [];
-    const seen = new Set<string>();
-    const binding: WorkerBinding = {
-      owner: this.authorityOwner,
-      store: this.store,
-      root: this.store.root,
-      caller: this.context.caller,
-    };
-    for (const observation of observations) {
-      if (seen.has(observation.workerId))
-        return failure("invalid_input", "worker observations must be unique");
-      seen.add(observation.workerId);
-      // Anchor on fresh reads, not the passed view: a view captured before
-      // recent mutations must not stale-fail observations that match the
-      // current state. Genuinely stale observations still conflict below.
-      const freshTask = this.store.readTask(view.task.id);
-      const freshWorkspace = this.store.readWorkspace();
-      if (!freshTask.ok) return freshTask;
-      if (!freshWorkspace.ok) return freshWorkspace;
-      if (!freshWorkspace.data) return failure("not_found", "workspace not found");
-      if (
-        observation.taskId !== view.task.id ||
-        observation.expectedRevision !== freshTask.data.revision ||
-        observation.expectedWorkspaceRevision !== freshWorkspace.data.revision
-      )
-        return failure("revision_conflict", "worker observation is stale");
-      if (!view.task.workers.some((entry) => entry.id === observation.workerId))
-        return failure("permission_denied", "worker observation is not assigned");
-      const verified = verifyNativeWorker(
-        this.context.nativeWorker,
-        {
-          observation: observation.observation,
-          expected: { ...observation, workspaceId: view.workspace.id },
-          caller: this.context.caller,
-        },
-        binding,
-      );
-      if (!verified.ok) return verified;
-      if (!takeWorker(verified.data, binding, observation))
-        return failure("permission_denied", "worker observation authority was not retained");
-      updates.push(observation);
-    }
-    const observedStates = new Map(updates.map((entry) => [entry.workerId, entry.state]));
-    const effectiveView: TaskView = {
-      ...view,
-      task: {
-        ...view.task,
-        workers: view.task.workers.map((entry) => {
-          const update = updates.find((item) => item.workerId === entry.id);
-          return update
-            ? {
-                ...entry,
-                data: { ...entry.data, state: update.state, session: update.session },
-              }
-            : entry;
-        }),
-      },
-    };
-    const base = reconcileResumeContext(effectiveView);
-    if (!base.ok) return base;
-    const needsReconciliation = view.task.workers.some((entry) =>
-      isUncertainWorker(observedStates.get(entry.id) ?? entry.data.state),
-    );
-    const blockers = [...base.data.blockers];
-    if (
-      needsReconciliation &&
-      !blockers.some((entry) => entry.reason === "worker state requires reconciliation")
-    )
-      blockers.push({
-        reason: "worker state requires reconciliation",
-        dependentAction: "resume",
-        refs: [],
-      });
-    return success(null, null, { ...base.data, workerUpdates: updates, blockers });
-  }
-
   private transition(input: any, status: "active" | "paused"): Result<TaskSummary> {
     const task = this.store.readTask(input.taskId);
     if (!task.ok) return task;
@@ -2449,48 +2069,6 @@ export class WorkitCore {
     if (!workspace.ok) return workspace;
     if (!workspace.data) return failure("not_found", "workspace not found");
     this.fillRevisions(input, task.data, workspace.data);
-    let resumeCandidate: import("./task-contract").Candidate | null = null;
-    if (status === "active" && task.data.origin) {
-      if (!task.data.policy)
-        return failure("needs_input", "imported task requires a current policy");
-      if (task.data.policy.policyVersion !== POLICY_VERSION)
-        return failure(
-          "needs_input",
-          "stored policy version is unsupported; reassessment is required",
-        );
-      const view = this.view(task.data);
-      if (!view.ok) return view;
-      const current = reconcileResumeContext(view.data);
-      if (!current.ok) return current;
-      const requirements = view.data.requirements;
-      if (
-        requirements.some(
-          (requirement) =>
-            requirement.status === "unsatisfied" || requirement.status === "unavailable",
-        )
-      )
-        return failure("requirements_unsatisfied", "imported task requires current requirements", {
-          requirementIds: requirements
-            .filter(
-              (requirement) =>
-                requirement.status === "unsatisfied" || requirement.status === "unavailable",
-            )
-            .map((requirement) => requirement.requirementId),
-        });
-      if (current.data.reassessmentRequired)
-        return failure("needs_input", "imported task requires destination policy reassessment");
-      if (current.data.staleEvidenceIds.length)
-        return failure("needs_input", "imported task requires fresh destination evidence");
-      if (
-        current.data.blockers.some(
-          (blocker) =>
-            blocker.dependentAction === "resume" ||
-            blocker.reason === "worker state requires reconciliation",
-        )
-      )
-        return failure("recovery_required", "imported task requires resume reconciliation");
-      resumeCandidate = current.data.candidate;
-    }
     const blocker = status === "paused" ? null : this.activeWorkerBlocker(task.data);
     if (blocker) return blocker;
     let pauseCandidate: import("./task-contract").Candidate | null = null;
@@ -2515,11 +2093,9 @@ export class WorkitCore {
           ...current,
           status,
           candidates:
-            (resumeCandidate ?? pauseCandidate) &&
-            !current.candidates.some(
-              (candidate) => candidate.id === (resumeCandidate ?? pauseCandidate)!.id,
-            )
-              ? [...current.candidates, (resumeCandidate ?? pauseCandidate)!]
+            pauseCandidate &&
+            !current.candidates.some((candidate) => candidate.id === pauseCandidate.id)
+              ? [...current.candidates, pauseCandidate]
               : current.candidates,
           progress: current.progress,
           pauseReason: status === "paused" ? (input.reason ?? null) : null,
