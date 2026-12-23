@@ -46,7 +46,7 @@ import {
   settleShellCall,
   type PendingShells,
 } from "./shell-session";
-import { injectSkillNudge, observeSkillLoad } from "./skills";
+import { injectSkillNudge, observePerson, observeSkillLoad } from "./skills";
 import { installRoleAgents } from "./agents";
 import {
   applySpawnModel,
@@ -330,13 +330,14 @@ const setup = async (ctx: Context): Promise<() => void> => {
     if (!delivery) return session.running === false ? "hold" : "tool";
     return delivery === "queue" || session.running || session.undoStaged ? "hold" : "prompt";
   };
-  /** What a claude-agent session has not seen yet, at a user prompt or after a tool. */
+  /** At a user prompt or after a tool: note the person, then what a claude-agent session has not seen yet. */
   const updateClaude = async (
     sessionID: string,
     prompt?: { text: string; delivery: "steer" | "queue" },
   ): Promise<void> => {
     try {
       const session = await sessionFacts(ctx, sessionID);
+      if (session && prompt) observePerson(root, session, prompt.text);
       if (!session || !claude.serves(sessionID, session.model?.providerID)) return;
       const notes: SystemPart[] = [];
       injectNotes(session, modelKey(session.model), notes);

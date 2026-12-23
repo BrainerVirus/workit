@@ -4,6 +4,7 @@
 // payload shape opencode 2.6.6 sent (captured from an isolated instance).
 import { afterEach, expect, test } from "bun:test";
 import definition from "@/packages/workit-opencode/src/v2/plugin";
+import { readLedger } from "@/packages/workit-core/src/ledger";
 import { WORKER_ORDERS } from "@/packages/workit-core/src/worker-orders";
 import { LEAD, addOrder, cleanup, standingRepo } from "../workit-core/hooks/standing-fixture";
 
@@ -436,4 +437,28 @@ test("Given a child moves from claude-agent to another provider, When an order c
   await plugin.prompt(CHILD);
   expect(plugin.sent).toEqual([]);
   expect(systemText(await plugin.context(CHILD))).toContain("new: close every browser tab");
+});
+
+test("Given the prompt hook of any model, When the person types to the lead, Then one person.seen row without the text; a command, a background result, a tool step, a synthetic message or a child's prompt writes none", async () => {
+  for (const model of [CLAUDE, OTHER]) {
+    const { root } = standingRepo();
+    const host = await boot(root, model);
+    const seen = () => {
+      const ledger = readLedger(root);
+      if (!ledger.ok) throw new Error(ledger.error);
+      return ledger.value.rows.filter((row) => row.type === "person.seen");
+    };
+    await host.prompt(CHILD, "build the zebra slice");
+    await host.prompt(LEAD, "Load the workit-ship skill with the skill tool and apply it to it.");
+    await host.prompt(LEAD, '<background-result kind="subagent">done</background-result>');
+    await host.tool(LEAD);
+    // A synthetic message reaches the context hook only, never the prompt hook.
+    await host.context(LEAD, [user("a synthetic zebra")]);
+    expect(seen()).toEqual([]);
+    await host.prompt(LEAD, "rename the zebra column");
+    await host.prompt(LEAD, "and the other one");
+    expect(seen()).toHaveLength(1);
+    expect(seen()[0].actor).toEqual({ host: "opencode", session: LEAD, agentId: null });
+    expect(JSON.stringify(seen())).not.toContain("zebra");
+  }
 });
