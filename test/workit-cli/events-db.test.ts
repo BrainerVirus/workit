@@ -282,18 +282,21 @@ test("Given workit.db is locked by another writer, When a verb runs, Then it exi
   const baseline = Math.min(...free.map((run) => run.ms));
   const holder = new Database(path.join(state, EVENTS_DB));
   holder.exec("BEGIN IMMEDIATE");
-  let locked: Awaited<ReturnType<typeof cli>>;
+  const locked: Awaited<ReturnType<typeof cli>>[] = [];
   try {
-    locked = await cli(argv, env);
+    for (let nth = 0; nth < 3; nth++) locked.push(await cli(argv, env));
   } finally {
     holder.exec("ROLLBACK");
     holder.close();
   }
-  expect(locked.code).toBe(0);
-  expect(locked.stdout).toBe(free[0].stdout);
-  expect(locked.stderr).toBe(free[0].stderr);
-  // ~100 ms over the faster free run, with room for a loaded runner's noise.
-  expect(locked.ms - baseline).toBeLessThan(400);
+  for (const run of locked) {
+    expect(run.code).toBe(0);
+    expect(run.stdout).toBe(free[0].stdout);
+    expect(run.stderr).toBe(free[0].stderr);
+  }
+  // ~100 ms over the fastest free run. A wait for the lock slows every run, a
+  // loaded machine only some, so the fastest locked run is compared.
+  expect(Math.min(...locked.map((run) => run.ms)) - baseline).toBeLessThan(400);
   expect(rows(state, "SELECT count(*) AS n FROM runs")).toEqual([{ n: 3n }]);
 });
 
