@@ -10,7 +10,7 @@ import { UNSAFE_TEXT } from "@workit-dev/core/src/approvals/inline";
 import { git, moveReleaseTag } from "@workit-dev/core/src/git/ops";
 import { recordStep, unfinishedStep } from "@workit-dev/core/src/git/release";
 import { planRetag, repointForgeRelease } from "@workit-dev/core/src/git/release-retag";
-import { parseRemoteUrl } from "@workit-dev/core/src/git/rev";
+import { parseRemoteUrl, resolveRef } from "@workit-dev/core/src/git/rev";
 import { actorFromEnv, appendObserved } from "@workit-dev/core/src/ledger";
 import { shellQuote } from "../install/paths";
 import { emit, fail, ok, type Io } from "../output";
@@ -55,8 +55,11 @@ export async function releaseRetag(flags: ParsedFlags, io: Io, deps: GrantDeps):
   const command = `workit release retag ${word(tag, "<tag>")} ${plan.to}`;
   const actor = actorFromEnv(io.env);
   if (stopped) {
-    // The failed push put the local tag back: it follows the remote again.
-    git(io.cwd, ["update-ref", `refs/tags/${tag}`, previous]);
+    // The failed push put the local tag back: it follows the remote again,
+    // unless the user moved it since.
+    const local = resolveRef(io.cwd, `refs/tags/${tag}`);
+    if (local === null || local === plan.from)
+      git(io.cwd, ["update-ref", `refs/tags/${tag}`, previous]);
     return finishRetag();
   }
   if (plan.from === plan.to)

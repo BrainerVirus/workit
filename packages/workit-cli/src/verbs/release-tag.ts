@@ -35,6 +35,7 @@ import {
 } from "@workit-dev/core/src/core/release-tag";
 import {
   changelogSection,
+  pushRefused,
   recordStep,
   restoreTag,
   unfinishedStep,
@@ -43,6 +44,7 @@ import {
 import { parseRemoteUrl, pushRemoteName, pushUrl } from "@workit-dev/core/src/git/rev";
 import { workspaceChangelog, workspaceTrunkCi } from "@workit-dev/core/src/core/workspaces";
 import { NO_CHECKS_GRACE_MS } from "@workit-dev/core/src/forge/ci-presence";
+import { success, type ForgeResult } from "@workit-dev/core/src/forge/types";
 import type { ResolvedForge } from "@workit-dev/core/src/forge/resolve";
 import { verifyReleased } from "@workit-dev/core/src/forge/verify";
 import { actorFromEnv, appendObserved, readLedger } from "@workit-dev/core/src/ledger";
@@ -98,22 +100,38 @@ function stoppedTagPlan(
   tag: string,
   at: string | null,
   parsed: { version: string; tagPrefix: string; production: string },
-): ReleaseTagPlan | null {
-  const remote = pushRemoteName(cwd, parsed.production);
-  const row = remote ? unfinishedTag(cwd, { tag, remote, at }) : null;
-  if (!remote || !row) return null;
-  const target = String(row.head);
-  return {
-    ...parsed,
+): ForgeResult<ReleaseTagPlan | null> {
+  const { production, tagPrefix, version } = parsed;
+  const remote = pushRemoteName(cwd, production);
+  const found = unfinishedTag(cwd, {
     tag,
+    remote,
+    production,
+    at,
+    next: "workit release tag <next version>",
+    // As createReleaseTag writes it.
+    message: (head) => {
+      const section = changelogSection(cwd, head, version);
+      return section ? `${tag}\n\n${section}` : `Release ${tag}`;
+    },
+  });
+  if (!found.ok) return found;
+  const row = found.data;
+  if (!remote || !row) return success(null);
+  const target = String(row.head);
+  return success({
+    tag,
+    version,
+    tagPrefix,
+    production,
     remote,
     at: String(row.at),
     target,
     trunkTip: target,
-    changelog: changelogSection(cwd, target, parsed.version),
+    changelog: changelogSection(cwd, target, version),
     changelogFiles: [],
     local: parseRemoteUrl(pushUrl(cwd, remote) ?? "")?.protocol === "file",
-  };
+  });
 }
 
 type Waited =
@@ -270,7 +288,9 @@ export async function releaseTag(argv: string[], io: Io, pushTag: TagPush): Prom
       `release tag ${tag} --wait waits for pending CI on the trunk, then for the release workflow, up to ${Math.round(timeoutMs / 60_000)}m in all; ${BACKGROUND_HINT}`,
     );
   // A run that stopped after the tag goes on from it: its checks passed then.
-  const stopped = stoppedTagPlan(io.cwd, tag, flags.values.at ?? null, parsed.data);
+  const resumed = stoppedTagPlan(io.cwd, tag, flags.values.at ?? null, parsed.data);
+  if (!resumed.ok) return forgeFail(io, resumed, { tag });
+  const stopped = resumed.data;
   const planned = progressFor(io).runSync(
     "Fetching the trunk and checking the tag",
     () =>
@@ -419,13 +439,18 @@ export async function releaseTag(argv: string[], io: Io, pushTag: TagPush): Prom
     ? restoreTag(io.cwd, tag, plan.remote)
     : createReleaseTag(io.cwd, plan, actor);
   if (!tagged.ok) return forgeFail(io, tagged, { tag, step: "tag" });
+  // Recorded before it is sent: a run that stops here cannot say the remote never had it.
+  recordStep(io.cwd, actor, "push", "started", { tag, head: plan.target });
   const pushed = await progressFor(io).run(
     `Pushing ${tag}`,
     () => pushTag(tag, { name: plan.remote, branch: plan.production }),
     (r) => (r.ok ? "done" : "failed"),
   );
+  if (pushed.ok) recordStep(io.cwd, actor, "push", "done", { tag });
+  else pushRefused(io.cwd, actor, { tag, remote: plan.remote, error: String(pushed.error) });
   if (!pushed.ok) {
-    const dropped = dropReleaseTag(io.cwd, plan);
+    // A stopped run's tag stays: dropped, the next run would tag the new tip.
+    const dropped = !stopped && dropReleaseTag(io.cwd, plan);
     return emit(io, {
       ...pushed,
       ...(dropped

@@ -39,6 +39,7 @@ import {
   recordPackageStep,
   recordReleaseNotesApproval,
   recordReleaseStep,
+  pushRefused,
   recordStep,
   releaseNotesContext,
   releaseNotesDecision,
@@ -329,6 +330,8 @@ async function finish(argv: string[], io: Io): Promise<number> {
   );
   if (!merged.ok) return forgeFail(io, merged, { step: "merge", resume });
   const notes = [...plan.notes];
+  // Recorded before it is sent: a run that stops here cannot say the remote never had it.
+  recordStep(io.cwd, actor, "push", "started", { tag: plan.tag, head: merged.data.tagTarget });
   const pushed = await progressFor(io).run(
     "Pushing the release branches and tag",
     () =>
@@ -340,6 +343,8 @@ async function finish(argv: string[], io: Io): Promise<number> {
       ),
     (r) => (r.ok ? "done" : "failed"),
   );
+  if (pushed.ok) recordStep(io.cwd, actor, "push", "done", { tag: plan.tag });
+  else pushRefused(io.cwd, actor, { ...plan, error: String(pushed.error) });
   if (!pushed.ok)
     return emit(io, {
       ...pushed,
@@ -845,6 +850,7 @@ async function releasePackage(argv: string[], io: Io): Promise<number> {
   const actor = actorFromEnv(io.env);
   const tagged = tagReleasePackage(io.cwd, plan, actor);
   if (!tagged.ok) return forgeFail(io, tagged, { step: "tag" });
+  recordStep(io.cwd, actor, "push", "started", { tag: plan.tag, head: plan.target });
   const pushed = await progressFor(io).run(
     `Pushing ${plan.tag}`,
     () =>
@@ -856,9 +862,11 @@ async function releasePackage(argv: string[], io: Io): Promise<number> {
       ),
     (r) => (r.ok ? "done" : "failed"),
   );
+  if (pushed.ok) recordStep(io.cwd, actor, "push", "done", { tag: plan.tag });
+  else pushRefused(io.cwd, actor, { ...plan, error: String(pushed.error) });
   if (!pushed.ok) {
-    // Only the tag this run made, and only while the remote lacks it.
-    const untagged = untagReleasePackage(io.cwd, plan);
+    // Only the tag this very run made, and only while the remote lacks it.
+    const untagged = !plan.made && untagReleasePackage(io.cwd, plan);
     if (!untagged)
       return emit(io, {
         ...pushed,

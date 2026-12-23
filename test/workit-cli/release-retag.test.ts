@@ -276,3 +276,21 @@ test.skipIf(process.platform === "win32")(
     expect(replay.inputs).toHaveLength(1);
   },
 );
+
+test.skipIf(process.platform === "win32")(
+  "Given that lost answer and a local tag the user moved since, When the retag runs again, Then it finishes and the user's local tag stays",
+  async () => {
+    const { repo, right } = wrongTag();
+    forge();
+    const ssh = path.join(repo.root, "fake-ssh");
+    const good = readFileSync(ssh, "utf8");
+    writeFileSync(ssh, good.replace(/exec (git receive-pack '[^']+')/u, "$1; exit 1"));
+    expect((await asUser(["1.2.0", right], repo.cwd, "1.2.0")).code).not.toBe(0);
+    writeFileSync(ssh, good);
+    repo.git("tag", "-f", "-a", "1.2.0", "-m", "MY OWN TAG", "1.1.0");
+    const mine = repo.git("rev-parse", "1.2.0");
+    const again = await asUser(["1.2.0", right], repo.cwd, "not asked");
+    expect(again.code, JSON.stringify(again.json())).toBe(0);
+    expect(repo.git("rev-parse", "1.2.0")).toBe(mine);
+  },
+);

@@ -162,15 +162,27 @@ as it was: it goes on from where it stopped. This holds for `release start`,
 Each one records what it is about to make before it makes it, so on the next
 run it knows its own work:
 
-- `release tag` and `release package` go on from the tag they made, here or on
-  the remote, on the commit they recorded, even when the trunk moved since.
-  That commit's checks passed before it was tagged, so CI is not read again.
-  The grants and, under `releaseNotes: review`, your approval of the current
-  draft are. A tag at another commit, a tag somebody else made and a finished
-  release are refused `tag_exists`, as before.
+- `release tag` and `release package` go on from the tag they made, on the
+  commit they recorded, never on a newer trunk tip. That commit's checks
+  passed before it was tagged, so CI is not read again. The grants and, under
+  `releaseNotes: review`, your approval of the current draft are. A tag at
+  another commit, a tag you made yourself and a finished release are refused
+  `tag_exists`, as before. A tag whose commit the trunk no longer has is
+  refused `tag_unreleased` and stays.
 - `release publish --draft` that published the draft but never got the answer,
   or stopped in `--wait`, records it and goes on waiting.
 - `release start` checks out the branch it made and records it.
+
+A version tag names one commit for ever. When the remote had the tag of a run
+that stopped and lacks it now (somebody withdrew the release), `release tag`,
+`release package` and `release finish` are refused `tag_withdrawn`: nothing is
+tagged or pushed. The
+refusal names the next version's command, and the one that publishes the same
+commit again if that is what you want. A run killed while it was pushing the
+tag cannot know whether the remote took it: when the remote lacks the tag on
+the next run, `release tag` and `release package` refuse the same way. A
+finish pushes production and the tag together, so it goes on when the remote's
+production does not have the release merge.
 
 ## `workit release tag <vX.Y.Z> --float-major`
 
@@ -284,10 +296,12 @@ branch that also has commits of its own (diverged) is still refused with
 A finish push is refused when somebody pushed to one of those branches after the
 finish read them. Run `workit release finish <version>` again: it merges the
 remote branch into the local one, which then holds only this release's merges
-and what moved, and pushes. When production is what moved, the tag that was
-never pushed is made again on the new production commit, so the release holds
-everything production has. A tag the remote has never moves. `--dry-run` lists
-these merges.
+and what moved, and pushes. When production is what moved and neither the
+release merge nor its tag ever reached the remote, the tag is made again on the
+new production commit, so the release holds everything production has. A release
+merge the remote's production already has keeps the tag, whatever landed after
+it. A tag you made by hand is never overwritten (`tag_exists`). `--dry-run`
+lists these merges.
 
 A finish merges, tags, pushes and publishes, which can outlast a host's shell
 timeout: its first line (on stderr) says to run it in the background, like
