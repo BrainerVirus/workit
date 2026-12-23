@@ -268,7 +268,7 @@ test("fanout brief: given a planned slice, two standing orders and no worktree y
       "VERIFY: workit check test",
       "REASON: parallel",
       "TIER: mundane",
-      "TIMEBOX: 45 minutes, 120 tool calls (run your full VERIFY gates by call 72); past it without a new commit you will be replaced",
+      "TIMEBOX: 45 minutes; past it without a new commit you will be replaced",
       `SCRATCH: ${managedScratch("a")}  (mkdir -p it; yours alone, outside the repo; never a shared path)`,
       "FORBIDDEN: no edits outside SCOPE; no new packages",
       "FAN-IN: one PR per slice. Never rebase, retarget, merge or force-push: the lead owns topology.",
@@ -1073,25 +1073,14 @@ test("fanout brief: given a lead checkout with no skills check and a slice workt
 });
 
 // ---------------------------------------------------------------------------
-// tool-call budget by tier (retro W2.18)
+// TIMEBOX line
 
-const timeboxLine = (text: string): string =>
-  text.split("\n").find((line) => line.startsWith("TIMEBOX: ")) ?? "";
-
-test("fanout brief: given a hard slice with no budget named, when rendered, then TIMEBOX gives 180 tool calls and the full gates by call 108", async () => {
+test("fanout brief: given a hard slice with no timebox named, when rendered, then TIMEBOX is the default minutes and no tool-call count", async () => {
   const { root, cwd } = repo();
   expect((await plan(cwd, root, "hard", [slice("a", ["a.ts"], { tier: "hard" })])).code).toBe(0);
-  expect(timeboxLine((await brief(cwd, "a")).text)).toBe(
-    "TIMEBOX: 30 minutes, 180 tool calls (run your full VERIFY gates by call 108); past it without a new commit you will be replaced",
-  );
-});
-
-test("fanout brief: given a slice whose TIMEBOX names its own budget, when rendered, then that budget stands and the gate mark is 60% of it", async () => {
-  const { root, cwd } = repo();
-  const own = slice("a", ["a.ts"], { tier: "hard", timebox: "1h, 80 tool calls" });
-  expect((await plan(cwd, root, "own-budget", [own])).code).toBe(0);
-  expect(timeboxLine((await brief(cwd, "a")).text)).toBe(
-    "TIMEBOX: 1h, 80 tool calls (run your full VERIFY gates by call 48); past it without a new commit you will be replaced",
+  const text: string = (await brief(cwd, "a")).text;
+  expect(text.split("\n").find((line) => line.startsWith("TIMEBOX: "))).toBe(
+    "TIMEBOX: 30 minutes; past it without a new commit you will be replaced",
   );
 });
 

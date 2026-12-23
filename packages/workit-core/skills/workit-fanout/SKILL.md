@@ -28,7 +28,7 @@ units of ~100+ lines each. Coupled work stays with one owner. Workit never spawn
 4. **Spawn in a rolling window**, in the background, each in its own worktree:
    keep 4-6 in flight and refill from `spawnable` in `workit fanout status`.
    Assign before spawn (OpenCode: `workit worker assign`); each prompt is the printed one
-   (budget and model hooks read its WORKTREE, WORKER, TIER and TIMEBOX lines), so batched OpenCode launches each bind their worker.
+   (model hooks read its WORKTREE, WORKER and TIER lines), so batched OpenCode launches each bind their worker.
    Claude Code: copy the printed `SPAWN:` args (a model only when the TIER differs from the agent file); the hook drops `isolation` and refuses a prompt naming no Workit worktree with a `Retry as:`.
 5. **Judge liveness by side effects only:** `workit fanout status` (head age,
    PR, CI, verdict, landed; STUCK past the TIMEBOX). Stop a stuck worker and

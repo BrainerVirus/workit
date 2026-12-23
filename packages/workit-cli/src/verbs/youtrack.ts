@@ -887,7 +887,7 @@ const recordConsumed = (io: Io, row: Record<string, unknown>): void => {
  * `approval_needed`, `approval_stale` or `approval_consumed` with the one
  * request for this text. null when the write may go ahead.
  */
-export function askFirst(
+function askFirst(
   io: Io,
   fields: ApprovalFields,
   verb: string,
@@ -950,7 +950,7 @@ export function askFirst(
   const why = unasked
     ? ` The host ran this call in ${unasked.startsWith("sdk") ? `the ${unasked} entrypoint` : `${unasked} mode`}, where no person sees a prompt, so nothing was approved.`
     : io.env.CLAUDECODE || io.env.OPENCODE_SESSION_ID
-      ? ` ${io.env.CLAUDECODE ? "Claude Code" : "OpenCode"} asks the user only on a plain \`workit youtrack …\` or \`workit sessions time … --log\` call it sees: run it as its own call (no script, bash -c, pipe or redirect) and the host shows the user the text.`
+      ? ` ${io.env.CLAUDECODE ? "Claude Code" : "OpenCode"} asks the user only on a plain \`workit youtrack …\` call it sees: run it as its own call (no script, bash -c, pipe or redirect) and the host shows the user the text.`
       : "";
   return emit(
     io,

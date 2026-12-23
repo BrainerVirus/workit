@@ -80,8 +80,6 @@ const { configDir } = await import("@workit-dev/core/src/core/workit-paths.mjs")
 const { standingPending } = await import("@workit-dev/core/src/hooks/standing-signal");
 const { procNoticeFile } = await import("@workit-dev/core/src/hooks/server-gate");
 const { recordHookRun } = await import("@workit-dev/core/src/hooks/hook-runs");
-// The worker tool-call budget: every PreToolUse counts, quiet or not.
-const { observeHookBudget } = await import("@workit-dev/core/src/hooks/budget-signal");
 const { hasTaskStore, mayReach } = await import("@workit-dev/core/src/hooks/write-reach");
 const { dropPostToolStamps, mayRunWorkit } = await import("@workit-dev/core/src/hooks/stamp-hint");
 /** `ytrack` where a command name can end, in any position: a copy of core hooks/ytrack-word.ts. */
@@ -204,7 +202,7 @@ const quietEvent = (): string | null => {
 // PostToolUse: a finished `workit` call's unclaimed stamps go (#994).
 dropPostToolStamps(process.env, payload);
 
-const quiet = observeHookBudget(payload) ? null : quietEvent();
+const quiet = quietEvent();
 if (quiet) {
   // The full path records itself (runHookProcess); the quiet path counts here.
   // PostToolUse follows every shell call and tells doctor nothing PreToolUse does not.

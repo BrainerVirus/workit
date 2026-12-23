@@ -2,7 +2,7 @@
 // Claude Code). The flow mirrors Claude Code's PreToolUse ask:
 //   - `execute.before` (it runs before OpenCode evaluates the shell call's
 //     permission) sees a plain call asked on the action itself (`workit
-//     youtrack note|…`, `workit sessions time … --log`, `workit release notes
+//     youtrack note|…`, `workit release notes
 //     approve <v>`, `workit pr merge … --unreported-ok`, and on OpenCode only
 //     `workit ledger void <id> --reason <why>`, #1130, and a `workit pr merge`
 //     the workspace does not grant, for that one merge, #1149), records the ask in the
