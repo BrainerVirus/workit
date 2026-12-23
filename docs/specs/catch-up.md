@@ -1,6 +1,6 @@
 # The working record: save, recap, catch-up, away
 
-Status: proposal (#1203, #1252, #1322, #1323). Nothing here is built.
+Status: accepted 2026-12-23 (#1203, #1252, #1322, #1323), not built yet.
 
 One record, four uses. Work is **saved** as it goes on and at a compaction; the agent gets a **recap**; the person gets
 a **catch-up**; **away** lets the agent go on without the person. No model turn of its own, no daemon, no second store.
@@ -142,8 +142,8 @@ A model-written summary; progress messages; commit ids and check names for the p
 | 6 | `feat(autonomy): workit away` | yes | three pieces, the first parked: two get done; gates unchanged; weak-model eval |
 | 7 | `feat(resume): recap for another session or host; catch-up --all` | no: needs #1252 and one query over all repositories | two hosts, two repositories |
 
-## Questions for the user
+## Decided by the user (2026-12-23)
 
-1. **Show it by itself after 30 min away with 20 min of work?** About four times a day. Recommended: yes, with a setting to turn it off.
-2. **Does "I am away" hold for all sessions on the machine?** Recommended: yes; the return in any of them ends it.
-3. **May the agent take undoable choices while you are away?** Recommended: yes, inside an unpublished branch only; the rest is parked.
+1. The catch-up shows by itself after 30 min away with 20 min of work; a setting turns it off.
+2. "I am away" holds for all sessions on the machine; the return in any of them ends it.
+3. While the person is away the agent takes choices that can be undone, inside an unpublished branch only; the rest is parked.
