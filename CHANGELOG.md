@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- OpenCode: a subagent that ends right after its launch, for example on a usage limit, no longer keeps its worker running and its worktree held
 - Two cleanups at the same moment no longer put one worktree inside another in the trash, and `workit gc --restore` says which tracked files are missing and how to bring them back, also for entries of 3.2.1 and older
 - A raw `git push --follow-tags` or a refspec for every tag is refused like `--tags`, and each refusal, also by `workit git push`, names the push of one tag
 - Cleanup: a slice merged next to a later trunk change no longer stays for ever, a killed cleanup or a moved state directory loses nothing, the trash is limited to 5 GB per repository, and `workit gc --trash --purge-now` empties it
