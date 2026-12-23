@@ -2,12 +2,14 @@
 // and a change another writer makes meanwhile is never lost.
 import { afterEach, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import fs, {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   renameSync,
   rmSync,
   symlinkSync,
@@ -116,3 +118,66 @@ test("Given no config dir yet, When the setting is written, Then config.json is 
   expect(read(path.join(nested, "config.json"))).toEqual({ updates: "auto" });
   expect(existsSync(path.join(nested, "config.json.lock"))).toBe(false);
 });
+
+test.skipIf(process.platform === "win32")(
+  "Given config.json is a link whose target does not exist yet, Then the link stays and its target is created",
+  () => {
+    const { dir, file, env } = configDir({});
+    const target = path.join(dir, "dotfiles", "workit.json");
+    mkdirSync(path.dirname(target));
+    rmSync(file);
+    symlinkSync(path.join("dotfiles", "workit.json"), file);
+    expect(writeUpdatesMode(env, "off")).toBeNull();
+    expect(lstatSync(file).isSymbolicLink()).toBe(true);
+    expect(read(target)).toEqual({ updates: "off" });
+  },
+);
+
+/** Make a rename onto `file` fail as it does for a bind-mounted file; `also` runs at that moment. */
+const bindMounted = (file: string, also: () => void = () => {}) => {
+  const rename = fs.renameSync;
+  return spyOn(fs, "renameSync").mockImplementation((from, to) => {
+    if (String(to) !== file) return rename(from, to);
+    also();
+    throw Object.assign(new Error("EBUSY: resource busy or locked, rename"), { code: "EBUSY" });
+  });
+};
+
+test("Given config.json is a bind mount, When the setting is written, Then it is written in place", () => {
+  const { dir, file, env } = configDir({ locale: "en" });
+  const inode = lstatSync(file).ino;
+  const spy = bindMounted(realpathSync(file));
+  try {
+    expect(writeUpdatesMode(env, "off")).toBeNull();
+  } finally {
+    spy.mockRestore();
+  }
+  expect(read(file)).toEqual({ locale: "en", updates: "off" });
+  expect(lstatSync(file).ino).toBe(inode);
+  expect(readdirSync(dir)).toEqual(["config.json"]);
+});
+
+test("Given a bind-mounted config.json another writer changes meanwhile, Then the write is refused and that change stays", () => {
+  const { file, env } = configDir({ locale: "en" });
+  const spy = bindMounted(realpathSync(file), () => writeFileSync(file, '{"locale":"es-CL"}'));
+  try {
+    expect(writeUpdatesMode(env, "off")).toContain("run it again");
+  } finally {
+    spy.mockRestore();
+  }
+  expect(read(file)).toEqual({ locale: "es-CL" });
+});
+
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "Given a writable config.json in a read-only folder, When the setting is written, Then it is written in place",
+  () => {
+    const { dir, file, env } = configDir({ locale: "en" });
+    chmodSync(dir, 0o555);
+    try {
+      expect(writeUpdatesMode(env, "off")).toBeNull();
+      expect(read(file)).toEqual({ locale: "en", updates: "off" });
+    } finally {
+      chmodSync(dir, 0o755);
+    }
+  },
+);

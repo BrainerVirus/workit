@@ -250,12 +250,26 @@ export type OpenConfigFile = {
   write: (content: string, backup?: string) => void;
 };
 
-/** The file a config path names: a link (into a dotfiles folder) stays a link. */
+/** The file a config path names: a link (into a dotfiles folder) stays a link, its target made if missing. */
 const linkedFile = (file: string): string => {
   try {
     return fs.realpathSync(file);
   } catch {
-    return file;
+    let target = file;
+    try {
+      for (let links = 0; links < 40; links += 1)
+        target = path.resolve(path.dirname(target), fs.readlinkSync(target));
+    } catch {}
+    return target;
+  }
+};
+
+const readOnlyFolder = (dir: string): boolean => {
+  try {
+    fs.accessSync(dir, fs.constants.W_OK);
+    return false;
+  } catch {
+    return true;
   }
 };
 
@@ -274,6 +288,9 @@ const rawOrNull = (file: string): string | null => {
  * writers never lose each other's change; readers take no lock and always see
  * a whole file. The mode bits stay. A writer that takes no lock (an editor) is
  * noticed by its bytes, and the write is refused. Throws when it cannot write.
+ *
+ * A file that cannot be replaced (a bind mount, a read-only folder) is written
+ * in place after the same compare; in a read-only folder there is no lock.
  */
 export const editConfigFile = <T>(file: string, edit: (open: OpenConfigFile) => T): T => {
   const refused = testRunWriteRefusal(file);
@@ -281,34 +298,46 @@ export const editConfigFile = <T>(file: string, edit: (open: OpenConfigFile) => 
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const target = linkedFile(file);
   const release = takeMoveLock(target, CONFIG_LOCK);
-  if (!release)
-    throw new Error(
-      `cannot lock ${file} (another write is running, or its folder is read-only); run it again`,
-    );
+  const inPlace = !release && readOnlyFolder(path.dirname(target));
+  if (!release && !inPlace)
+    throw new Error(`cannot lock ${file} (another write is running); run it again`);
   const temp = `${target}.${process.pid}.tmp`;
   try {
     const raw = rawOrNull(target);
     return edit({
       raw,
       write: (content, backup) => {
-        const mode = raw === null ? null : fs.statSync(target).mode & 0o777;
-        const fd = fs.openSync(temp, "w", mode ?? 0o666);
-        try {
-          fs.writeFileSync(fd, content, "utf8");
-          if (mode !== null) fs.fchmodSync(fd, mode);
-          fs.fsyncSync(fd);
-        } finally {
-          fs.closeSync(fd);
+        const unchanged = () => {
+          if (rawOrNull(target) !== raw)
+            throw new Error(`${file} changed during this write; run it again`);
+        };
+        if (!inPlace) {
+          const mode = raw === null ? null : fs.statSync(target).mode & 0o777;
+          const fd = fs.openSync(temp, "w", mode ?? 0o666);
+          try {
+            fs.writeFileSync(fd, content, "utf8");
+            if (mode !== null) fs.fchmodSync(fd, mode);
+            fs.fsyncSync(fd);
+          } finally {
+            fs.closeSync(fd);
+          }
         }
-        if (rawOrNull(target) !== raw)
-          throw new Error(`${file} changed during this write; run it again`);
+        unchanged();
         if (backup && raw !== null) fs.copyFileSync(target, backup);
-        retryTransient(() => fs.renameSync(temp, target));
+        if (!inPlace)
+          try {
+            retryTransient(() => fs.renameSync(temp, target));
+            return;
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "EBUSY") throw error;
+            unchanged();
+          }
+        fs.writeFileSync(target, content, "utf8");
       },
     });
   } finally {
-    fs.rmSync(temp, { force: true });
-    release();
+    if (!inPlace) fs.rmSync(temp, { force: true });
+    release?.();
   }
 };
 
