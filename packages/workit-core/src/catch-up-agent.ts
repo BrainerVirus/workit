@@ -3,7 +3,7 @@
 import type { CatchUp } from "./catch-up";
 import { gitRun } from "./fanout";
 import { currentBranch, headSha } from "./git/rev";
-import { shortId } from "./needs-you";
+import { quoted, shortId } from "./needs-you";
 
 /** `full`: a new session or host. `compacted`: the summary is there, so only what it loses or has old. `brief`: inside `workit handoff`, which has the rest. */
 export type RecapFor = "full" | "compacted" | "brief";
@@ -34,7 +34,8 @@ export const readCheckout = (cwd: string): Checkout => {
 };
 
 const oneLine = (text: string, max: number): string => {
-  const letters = Array.from(text.replaceAll(/\s+/gu, " ").trim());
+  // Old words, an agent's or a title's: a quote, never a tag or a line of its own.
+  const letters = Array.from(quoted(text.replaceAll(/\p{Cc}+/gu, " ")).trim());
   return letters.length > max ? `${letters.slice(0, max - 1).join("")}…` : letters.join("");
 };
 
@@ -65,8 +66,9 @@ const sections = (state: CatchUp, max: number, checkout: Checkout | null): Secti
       "next",
       next
         ? [`${cut(next.text)}${on(next.branch)} (recorded ${age(next.at, now)} ago)`]
-        : state.openPrs.map(
-            ({ pr, branch }) => `merge #${pr}${on(branch)}: workit pr status --pr ${pr}`,
+        : state.ready.map(
+            ({ pr, title, branch }) =>
+              `ready to merge: #${pr} ${cut(title)}${on(branch)}: workit pr status --pr ${pr}`,
           ),
       full,
     ),
@@ -74,7 +76,7 @@ const sections = (state: CatchUp, max: number, checkout: Checkout | null): Secti
       "open questions to the person",
       state.needsYou.map(
         (ask) =>
-          `${shortId(ask)} ${ask.via === "text" ? "? " : ""}${cut(ask.text)}${ask.recommend ? ` (you recommended: ${cut(ask.recommend)})` : ""}`,
+          `${shortId(ask)} ${ask.via === "text" ? "? " : ""}"${cut(ask.text)}"${ask.recommend ? ` (you recommended: "${cut(ask.recommend)}")` : ""}`,
       ),
     ),
     section(
@@ -94,7 +96,7 @@ const sections = (state: CatchUp, max: number, checkout: Checkout | null): Secti
       "running",
       state.running.map(
         (item) =>
-          `${item.kind} ${item.name}${on(item.branch)} ${age(item.since, now)}${item.usualMs === null ? "" : `, usually ${Math.max(1, Math.round(item.usualMs / 60_000))}m`} (${item.kind === "check" ? `pid ${item.ref}` : item.ref})`,
+          `${item.kind} ${item.name}${on(item.branch)} ${age(item.since, now)}${item.usualMs !== null && Date.parse(now) - Date.parse(item.since) > item.usualMs ? ", longer than usual" : ""} (${item.kind === "check" ? `pid ${item.ref}` : item.ref})`,
       ),
     ),
     section(
@@ -125,7 +127,10 @@ const sections = (state: CatchUp, max: number, checkout: Checkout | null): Secti
     ),
   ].map((each) =>
     each.title === "done" && done.merged.length
-      ? { ...each, title: `done since ${done.since}: ${done.merged.length} merged, ${fresh} new` }
+      ? {
+          ...each,
+          title: `done since ${done.since}${done.cut ? " (older rows not read)" : ""}: ${done.merged.length} merged${state.away ? `, ${fresh} new` : ""}`,
+        }
       : each,
   );
 };

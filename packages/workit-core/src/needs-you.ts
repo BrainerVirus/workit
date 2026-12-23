@@ -35,6 +35,10 @@ export type Asks = {
 /** What shows an ask and what `--done` takes: the start of its item. */
 export const shortId = (ask: Pick<OpenAsk, "item">): string => ask.item.slice(0, 6);
 
+/** An agent's old words come back as a quote: no tag, no line of its own. */
+export const quoted = (text: string): string =>
+  text.replace(/\s+/g, " ").replaceAll("<", "‹").replaceAll(">", "›").replaceAll('"', "'");
+
 /** After this many messages of the person that no answer met with it again, a guess from the text is hidden at the next one. */
 const UNSURE_TURNS = 2;
 

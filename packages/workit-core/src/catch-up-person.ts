@@ -2,8 +2,7 @@
 // at most 25 lines and 300 tokens, without commit ids or check names. What is
 // too long is shortened from Done on; what waits for the person goes last.
 import type { CatchUp, Trouble } from "./catch-up";
-import { groupMerges, pieceName, readTitle, type Group } from "./catch-up-done";
-import type { RunningItem } from "./catch-up-running";
+import { groupMerges, readTitle, type Group } from "./catch-up-done";
 import { timeOf, type Words } from "./catch-up-words";
 
 export const MAX_LINES = 25;
@@ -12,6 +11,9 @@ export const MAX_CHARS = 1200;
 const MAX_ENTRIES = 9;
 const MAX_TITLES = 5;
 const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
+/** How long the name of a piece may be. */
+const MAX_NAME = 60;
 
 /** `label` stands at the start of the line (the caller may color it); `text` follows it. */
 export type PersonLine = { label: string; text: string };
@@ -45,7 +47,7 @@ const cut = (text: string, max: number): string => {
     : text;
 };
 
-/** An agent's words in one line, without commit ids. */
+/** An agent's words in one line, without commit ids, tags or control characters. */
 const plain = (text: string, max: number): string =>
   cut(
     text
@@ -53,7 +55,9 @@ const plain = (text: string, max: number): string =>
         /(?:\s*\b(?:at|head|commit|en|em))?\s*[(@`]*\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b[`)]*/giu,
         "",
       )
-      .replaceAll(/\s+/gu, " ")
+      .replaceAll(/[\s\p{Cc}]+/gu, " ")
+      .replaceAll("<", "‹")
+      .replaceAll(">", "›")
       .trim(),
     max,
   );
@@ -94,9 +98,6 @@ const checkWord = (name: string, words: Words): string =>
       ? words.build
       : words.checks;
 
-const piece = (branch: string | null): string | null =>
-  branch && /^(?:main|master|develop|trunk)$/u.test(branch) ? null : pieceName(branch);
-
 const versionOf = (tag: string): string => /\d+\.\d+\S*$/u.exec(tag)?.[0] ?? tag;
 
 const listed = (names: readonly string[], max: number, words: Words): string =>
@@ -106,9 +107,11 @@ const listed = (names: readonly string[], max: number, words: Words): string =>
 
 const groupLine = (group: Group, areas: number, words: Words): string => {
   if (areas === 0) return "";
-  if (group.count <= 2) return group.texts.map((text) => plain(text, 60)).join("; ");
+  const texts = (max: number): string[] => group.texts.slice(0, max).map((text) => plain(text, 60));
+  if (group.count <= (group.kind === "other" ? 3 : 2)) return texts(3).join("; ");
   const shown = group.areas.slice(0, areas);
-  if (!shown.length) return "";
+  // No area at all: a number alone says nothing.
+  if (!shown.length) return [...texts(2), words.more(group.count - 2)].join("; ");
   const rest = group.count - shown.reduce((sum, { count }) => sum + count, 0);
   return [
     ...shown.map(({ name, count }) => `${words.areas[name] ?? name} ${count}`),
@@ -117,19 +120,24 @@ const groupLine = (group: Group, areas: number, words: Words): string => {
 };
 
 const doneLines = (state: CatchUp, room: Room, words: Words): string[] => {
-  const { merged, released, commits, since } = state.done;
-  const marked = state.away !== null || merged.some(({ isNew }) => isNew);
+  const { merged, released, commits, since, cut: late } = state.done;
+  const marked = state.away !== null;
   const fresh = marked ? merged.filter(({ isNew }) => isNew) : merged;
   const tags = (isNew: boolean): string[] =>
     released
       .filter((each) => (marked ? each.isNew : true) === isNew)
       .map(({ tag }) => versionOf(tag));
   const older = marked ? merged.length - fresh.length : 0;
-  const when = words.since(daysAgo(since, state.now));
+  const days = daysAgo(since, state.now);
+  const when = late && days <= 1 ? words.sinceClock(clock(since)) : words.since(days);
   const sign = marked ? "+ " : "";
   const out: string[] = [];
   if (merged.length) {
-    const news = !marked ? [] : older ? [words.someNew(fresh.length)] : [words.allNew];
+    const news = !marked
+      ? []
+      : fresh.length === 0
+        ? [words.nothingNew]
+        : [older ? words.someNew(fresh.length) : words.allNew];
     out.push([`${merged.length} ${when}`, ...news].join(", "));
   } else if (released.length) out.push("");
   else out.push(commits ? words.noMerge(commits) : words.nothing);
@@ -156,37 +164,42 @@ const doneLines = (state: CatchUp, room: Room, words: Words): string[] => {
   return out[0] === "" ? out.slice(1).map((line, at) => (at ? line : line.trim())) : out;
 };
 
-const runningLine = (item: RunningItem, now: string, words: Words): string => {
-  const name = piece(item.branch);
+const runningLine = (item: CatchUp["running"][number], now: string, words: Words): string => {
+  const name = item.title && plain(item.title, MAX_NAME);
   const what =
     item.kind === "process"
-      ? words.command(item.name)
+      ? words.command(plain(item.name, MAX_NAME))
       : item.kind === "check"
         ? [name, checkWord(item.name, words)].filter(Boolean).join(": ")
-        : (name ?? item.name);
-  const time = timeOf(Date.parse(now) - Date.parse(item.since), words);
-  return `${what} · ${time}${item.usualMs === null ? "" : `, ${words.usually(timeOf(item.usualMs, words))}`}`;
+        : (name ?? plain(item.name, MAX_NAME));
+  const time = Date.parse(now) - Date.parse(item.since);
+  const longer = item.usualMs !== null && time > item.usualMs;
+  return `${what} · ${timeOf(time, words)}${longer ? `, ${words.longer}` : ""}`;
 };
 
-const troubleLine = (item: Trouble, words: Words): string => {
+const troubleLine = (item: Trouble, now: string, words: Words): string => {
   const what =
     item.kind === "check"
       ? words.failed.check(checkWord(item.name, words))
       : words.failed[item.kind];
-  return `${[piece(item.branch), what].filter(Boolean).join(": ")}${item.inHand ? ` · ${words.inHand}` : ""}`;
+  const time = Date.parse(now) - Date.parse(item.since);
+  return [
+    `${plain(item.title, MAX_NAME)}: ${what}`,
+    ...(time > HOUR_MS ? [words.failingFor(timeOf(time, words))] : []),
+    item.inHand ? words.inHand : words.untouched,
+  ].join(" · ");
 };
 
-const nextLines = (state: CatchUp, room: Room, words: Words): string[] =>
-  state.next
-    ? [plain(state.next.text, room.text)]
-    : state.openPrs.map(({ pr, branch, title }) =>
-        words
-          .merge(
-            plain(title ? readTitle({ title, branch, pr }).text : (piece(branch) ?? ""), 60),
-            pr,
-          )
-          .replaceAll(/\s+/gu, " "),
-      );
+const MAX_NEXT = 3;
+
+const nextLines = (state: CatchUp, room: Room, words: Words): string[] => {
+  if (state.next) return [plain(state.next.text, room.text)];
+  const lines = state.ready.map(({ pr, title }) => words.ready(plain(title, MAX_NAME), pr));
+  const max = Math.min(MAX_NEXT, room.items);
+  return lines.length > max
+    ? [...lines.slice(0, max - 1), words.more(lines.length - max + 1)]
+    : lines;
+};
 
 /** At most `max` lines and then a count; two that read the same are one. */
 const capped = (lines: readonly string[], max: number, words: Words): string[] => {
@@ -257,13 +270,13 @@ const draw = (state: CatchUp, room: Room, words: Words, width: number): PersonLi
     part(
       labels.trouble,
       capped(
-        state.trouble.map((item) => troubleLine(item, words)),
+        state.trouble.map((item) => troubleLine(item, state.now, words)),
         room.items,
         words,
       ),
     );
   const next = nextLines(state, room, words);
-  if (next.length) part(labels.next, capped(next, Math.min(3, room.items), words));
+  if (next.length) part(labels.next, next);
   return lines;
 };
 

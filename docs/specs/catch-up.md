@@ -96,12 +96,12 @@ Done      50 since yesterday morning, 37 new (+)
   +  2 new       check names flaky tests; risky lines get a stricter review
   + 11 inside    tests 8, less code 2, changelog 1
   earlier: 13 merged, 2.3.1 released
-Running   installer fix · 40 min, usually 60
+Running   installer fix · 40 min
 Trouble   the 2.4.0 trial failed on the installer · the fix is running
 Next      2.4.0, then the storage work
 ```
 
-**Done is the whole session.** Up to 5 results: a line each. Above that: groups by the kind in the PR title, the three largest areas, the rest a count. `+` marks what
+**Done starts with the day the person was last here**, in a session's view too. Up to 5 results: a line each. Above that: groups by the kind in the PR title, the three largest areas, the rest a count. `+` marks what
 came after the last `person.seen` before the absence and stands first; the older part folds into `earlier`.
 
 | | Catch-up (person) | Recap (agent) |

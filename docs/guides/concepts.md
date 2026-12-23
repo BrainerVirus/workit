@@ -113,27 +113,34 @@ Done       29 since yesterday, 16 new (+)
   +  2 new       risky lines get a stricter review; name flaky tests
   +  5 inside    tests 3, changelog 1, less code 1
   earlier: 13 merged, 2.3.1 released
-Running    installer · 40 min
-Trouble    installer: the review found a problem · being worked on
+Running    Windows installs without a prompt · 40 min
+Trouble    Windows installs without a prompt: the review found a problem · being worked on
 Next       2.4.0, then the storage work
 ```
 
-- **Done** counts merged PRs by the kind in their titles; up to five new ones get a
-  line each. `+` marks what came after you were last here.
+- **Done** counts merged PRs since the day you were last here, by the kind in their
+  titles; up to five new ones get a line each. `+` marks what came after you left.
 - **Running** has the checks that hold a lease, the registered background commands
-  and the helpers that did something in the last half hour.
-- **Trouble** has the configured checks, reviews and PR checks whose newest run
-  failed. A later pass or the merge clears it.
-- **Next** is the newest step recorded with `workit handoff --record --next`, else the open PRs.
+  and the helpers that did something in the last half hour, "longer than usual" when they are.
+- **Trouble** has the configured checks, reviews and PR checks whose newest run failed
+  at the commit the branch still ends at. A later pass, a new commit or the merge clears
+  it; on the trunk also a release. A check that fails inside a running piece counts after an hour.
+- **Next** is the newest step recorded with `workit handoff --record --next`, else the PRs
+  that are ready to merge: green in the last day and passed by a session that did not write
+  them. What the forge itself still asks for is not known here.
+
+A piece has the title of its PR, else the first sentence of its slice's goal, else its branch.
+You are here when you type in any session of the repository. A part that nothing is known
+about is left out.
 
 It is never longer than 25 lines: Done gives way first. The labels follow `locale` in
 `config.json` (English, Spanish, Portuguese); what the agent wrote stays as written.
 `workit catch-up --agent` gives an agent the same facts with ids, paths and commands,
 and `workit handoff` has their open questions, running work and failures too.
 
-It reads the last 5 MB of the ledger, about two very busy days. An older open question
-still shows, except a `?` one and one that only asks to merge or release something
-more than a week ago: `--expired` lists those.
+It reads the ledger back to the day before you were last here, or a week when it finds no
+sign of you; when that is not far enough, Done says from when it counts. An older open
+question still shows, except a `?` one: `--expired` lists those.
 
 ## Daily workflow
 

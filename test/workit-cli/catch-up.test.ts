@@ -71,7 +71,7 @@ test("Given --agent, --json and the person's text, Then all three name the same 
   const agent = (await run(root, "s-a", ["--agent"])).out;
   expect(agent).toContain("recap of session s-a, on main");
   expect(agent).toContain(
-    "  a1b2c3 Blue or green? (you recommended: blue)\n  a2b2c3 Change the lab password\n",
+    '  a1b2c3 "Blue or green?" (you recommended: "blue")\n  a2b2c3 "Change the lab password"\n',
   );
   expect(agent).toContain("workit catch-up --done <id>");
   const { data } = JSON.parse((await run(root, "s-a", ["--json"])).out);
@@ -130,7 +130,7 @@ test("Given open questions, When `workit handoff` runs, Then its brief has them 
     stderr: () => {},
   });
   expect(code).toBe(0);
-  const at = ["next:   paint it", "  a1b2c3 Blue or green?", "dirty:", "verdict:"].map((text) =>
+  const at = ["next:   paint it", '  a1b2c3 "Blue or green?"', "dirty:", "verdict:"].map((text) =>
     out.indexOf(text),
   );
   expect(at.every((each) => each >= 0)).toBe(true);

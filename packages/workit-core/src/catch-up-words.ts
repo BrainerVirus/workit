@@ -33,7 +33,9 @@ const en = {
     days === 0 ? `at ${time}` : days === 1 ? `yesterday at ${time}` : `${days} days ago`,
   since: (days: number) =>
     days === 0 ? "today" : days === 1 ? "since yesterday" : `in ${days} days`,
+  sinceClock: (time: string) => `since ${time}`,
   nothing: "nothing",
+  nothingNew: "nothing new",
   recommend: (text: string) => `I recommend: ${text}`,
   hidden: (count: number) =>
     `${count} older ${count === 1 ? "guess" : "guesses"} hidden: workit catch-up --expired`,
@@ -57,14 +59,16 @@ const en = {
   build: "build",
   checks: "code checks",
   command: (name: string) => `${name} (in the background)`,
-  usually: (time: string) => `usually ${time}`,
+  longer: "longer than usual",
   failed: {
     check: (what: string) => `${what} failed`,
     review: "the review found a problem",
     ci: "the checks on the server failed",
   } satisfies Record<Trouble["kind"], unknown>,
+  failingFor: (time: string) => `for ${time}`,
   inHand: "being worked on",
-  merge: (piece: string, pr: number) => `merge ${piece} (#${pr})`,
+  untouched: "nothing is running on it",
+  ready: (piece: string, pr: number) => `ready to merge: ${piece} (#${pr})`,
 };
 
 export type Words = typeof en;
@@ -87,7 +91,9 @@ const es: Words = {
   at: (days, time) =>
     days === 0 ? `a las ${time}` : days === 1 ? `ayer a las ${time}` : `hace ${days} días`,
   since: (days) => (days === 0 ? "hoy" : days === 1 ? "desde ayer" : `en ${days} días`),
+  sinceClock: (time) => `desde las ${time}`,
   nothing: "nada",
+  nothingNew: "nada nuevo",
   recommend: (text) => `Recomiendo: ${text}`,
   hidden: (count) =>
     `${count} ${count === 1 ? "duda anterior oculta" : "dudas anteriores ocultas"}: workit catch-up --expired`,
@@ -115,14 +121,16 @@ const es: Words = {
   build: "compilación",
   checks: "revisión del código",
   command: (name) => `${name} (en segundo plano)`,
-  usually: (time) => `normalmente ${time}`,
+  longer: "más de lo normal",
   failed: {
     check: (what) => `falló: ${what}`,
     review: "la revisión encontró un problema",
     ci: "fallaron las comprobaciones del servidor",
   },
+  failingFor: (time) => `hace ${time}`,
   inHand: "ya se está viendo",
-  merge: (piece, pr) => `integrar ${piece} (#${pr})`,
+  untouched: "nada corre sobre esto",
+  ready: (piece, pr) => `listo para integrar: ${piece} (#${pr})`,
 };
 
 const pt: Words = {
@@ -143,7 +151,9 @@ const pt: Words = {
   at: (days, time) =>
     days === 0 ? `às ${time}` : days === 1 ? `ontem às ${time}` : `há ${days} dias`,
   since: (days) => (days === 0 ? "hoje" : days === 1 ? "desde ontem" : `em ${days} dias`),
+  sinceClock: (time) => `desde ${time}`,
   nothing: "nada",
+  nothingNew: "nada novo",
   recommend: (text) => `Recomendo: ${text}`,
   hidden: (count) =>
     `${count} ${count === 1 ? "dúvida anterior oculta" : "dúvidas anteriores ocultas"}: workit catch-up --expired`,
@@ -171,14 +181,16 @@ const pt: Words = {
   build: "compilação",
   checks: "verificação do código",
   command: (name) => `${name} (em segundo plano)`,
-  usually: (time) => `normalmente ${time}`,
+  longer: "mais que o normal",
   failed: {
     check: (what) => `falhou: ${what}`,
     review: "a revisão encontrou um problema",
     ci: "as verificações do servidor falharam",
   },
+  failingFor: (time) => `há ${time}`,
   inHand: "já está sendo visto",
-  merge: (piece, pr) => `integrar ${piece} (#${pr})`,
+  untouched: "nada em curso sobre isso",
+  ready: (piece, pr) => `pronto para integrar: ${piece} (#${pr})`,
 };
 
 const WORDS: Readonly<Record<string, Words>> = { en, es, pt };
