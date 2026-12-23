@@ -19,6 +19,12 @@ export type SessionMarker = {
   judges: string[];
   /** The last model the session reported (Codex #435): a change re-sends the contract. */
   model: string | null;
+  /**
+   * OpenCode, whose stop events carry no loop guard: the order of the last run
+   * end that held or was let go, and whether the next one (the run a hold
+   * started) ends freely.
+   */
+  runEnd: { order: number; free: boolean };
 };
 
 /**
@@ -51,6 +57,7 @@ const EMPTY: SessionMarker = {
   stops: [],
   judges: [],
   model: null,
+  runEnd: { order: 0, free: false },
 };
 
 const readRaw = (file: string): string => {
@@ -64,6 +71,7 @@ const readRaw = (file: string): string => {
 const parseMarker = (text: string): SessionMarker => {
   try {
     const value = JSON.parse(text) as Record<string, unknown>;
+    const runEnd = value.runEnd as { order?: unknown; free?: unknown } | undefined;
     return {
       nudged: list(value.nudged),
       loaded: list(value.loaded),
@@ -71,6 +79,10 @@ const parseMarker = (text: string): SessionMarker => {
       stops: list(value.stops),
       judges: list(value.judges),
       model: typeof value.model === "string" ? value.model : null,
+      runEnd: {
+        order: typeof runEnd?.order === "number" ? runEnd.order : 0,
+        free: runEnd?.free === true,
+      },
     };
   } catch {
     return { ...EMPTY };
@@ -104,23 +116,25 @@ export const writeSessionMarker = (file: string, marker: SessionMarker): void =>
  * Read-modify-write: `change` maps the marker as read to the marker to keep.
  * Another hook's rename between the read and ours is detected (the file's
  * text changed) and `change` runs once more on the fresh marker, so an entry
- * of a concurrent hook is not lost. Fails open like the rest.
+ * of a concurrent hook is not lost. Fails open like the rest; false when
+ * nothing was written.
  */
 export const updateSessionMarker = (
   file: string,
   change: (marker: SessionMarker) => SessionMarker,
-): void => {
+): boolean => {
   try {
     for (let attempt = 0; attempt < 2; attempt++) {
       const before = readRaw(file);
       const next = change(parseMarker(before));
       if (attempt === 0 && readRaw(file) !== before) continue;
       writeAtomic(file, next);
-      return;
+      return true;
     }
   } catch {
     // Fail open: without a marker a later nudge repeats.
   }
+  return false;
 };
 
 /** Record that a verifier or reviewer subagent of this lead started or stopped. */
@@ -132,6 +146,21 @@ export const trackJudge = (input: HookInput, agentId: string | null, running: bo
     const rest = marker.judges.filter((id) => id !== agentId);
     return { ...marker, judges: running ? [...rest, agentId] : rest };
   });
+};
+
+/**
+ * Take one run end for this plugin instance; false when another one took it,
+ * or when the marker cannot be written: a hold without a record would repeat.
+ * `order` grows with each run end of the session, the same in every instance;
+ * `free` lets the next one pass, for the run a hold starts.
+ */
+export const takeRunEnd = (file: string, order: number, free: boolean): boolean => {
+  let mine = false;
+  const written = updateSessionMarker(file, (marker) => {
+    mine = order > marker.runEnd.order;
+    return mine ? { ...marker, runEnd: { order, free } } : marker;
+  });
+  return mine && written;
 };
 
 /**

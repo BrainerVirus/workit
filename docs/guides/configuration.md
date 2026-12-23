@@ -805,8 +805,8 @@ Per host:
   limits, per Opus and Sonnet). Claude Code runs only Anthropic models, so a
   role falls back only to another Claude family on a per-family limit. The
   note on that spawn tells the lead to re-dispatch the dead worker once.
-- OpenCode: after each `subagent` call the plugin reads its error (or a short
-  result) for a usage limit, marks the provider of the model it ran on and
+- OpenCode: when a background subagent's run fails, or its launch does, the
+  plugin reads the error for a usage limit, marks the provider of the model it ran on and
   tells the lead to re-dispatch that worker; the next spawn of that role gets
   the next model in the list. This is where a list across providers pays off,
   e.g. Anthropic, then OpenAI, then OpenCode Go.

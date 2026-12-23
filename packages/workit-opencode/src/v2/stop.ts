@@ -1,11 +1,19 @@
-// Stop control on OpenCode V2: when a main session goes idle with a provable
-// unmet obligation (core stopDecision), one synthetic message names it and
-// resumes the session (`ctx.session.synthetic` with `resume: true`,
+// Stop control on OpenCode V2: when a main session's run succeeds
+// (`session.execution.succeeded`; the host does not publish the deprecated
+// `session.idle`) with a provable unmet obligation (core stopDecision), one
+// synthetic message names it and resumes the session (`ctx.session.synthetic` with `resume: true`,
 // @opencode/client 2.0.18). OpenCode has no stop hook and no loop guard: the
-// run that continuation starts always ends freely. Child sessions, other
-// checkouts, a run that did not succeed (interrupted, failed) and every
-// failure leave the session idle.
-import { OPENCODE_DESCRIPTOR, stopDecision } from "@workit-dev/core/hooks";
+// run that continuation starts always ends freely, which the session marker
+// remembers for every plugin instance. Child sessions, other checkouts, a run
+// that did not succeed (interrupted, failed) and every failure leave the
+// session idle. So does a lead whose own subagent still runs: it has not
+// stopped for good, and that subagent's result wakes it to be judged then.
+import { OPENCODE_DESCRIPTOR, stopDecision, type HookInput } from "@workit-dev/core/hooks";
+import {
+  readSessionMarker,
+  sessionMarkerFile,
+  takeRunEnd,
+} from "@workit-dev/core/src/hooks/session-marker";
 import { sameWorkspace } from "../shared/session";
 
 type IdleSession = {
@@ -13,10 +21,14 @@ type IdleSession = {
   parentID?: string;
   directory: string;
   outcome?: "succeeded" | "failed" | "interrupted";
+  /** A later run is already in progress. */
+  running?: boolean;
 };
 
 export type StopPort = {
   getSession: (sessionID: string) => Promise<IdleSession | null>;
+  /** Whether a direct child of the session is running now, asked of the host. */
+  childRuns: (sessionID: string) => Promise<boolean>;
   /** The session's messages, oldest first (`ctx.session.context`). */
   messages: (sessionID: string) => Promise<readonly unknown[]>;
   /** Queue a synthetic message that resumes the session. */
@@ -25,6 +37,40 @@ export type StopPort = {
 
 const record = (value: unknown): Record<string, unknown> =>
   typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
+
+type RunTime = { created?: number; updated?: number; busy?: number; idle?: number };
+
+/** Whether a run is in progress; undefined when the host does not say. */
+export const runInProgress = ({ busy, idle }: RunTime): boolean | undefined =>
+  // While a run lasts, `idle` still holds the previous run's end.
+  busy === undefined ? undefined : idle === undefined || idle < busy;
+
+/** A run with no sign of life this long died with its server: nothing will end it. */
+const SILENT_MS = 3 * 3_600_000;
+/** A child created this recently was launched and has yet to start. */
+const LAUNCH_MS = 60_000;
+
+/** Whether a child session still works for its lead. */
+export const childStillRuns = (time: RunTime, now: number): boolean => {
+  const running = runInProgress(time);
+  if (running === undefined) return now - (time.created ?? 0) < LAUNCH_MS;
+  return running && now - Math.max(time.busy ?? 0, time.updated ?? 0) < SILENT_MS;
+};
+
+const RUN_ENDS = new Set([
+  "session.execution.succeeded",
+  "session.execution.failed",
+  "session.execution.interrupted",
+]);
+
+/** The place of a run end in its session's durable event log, else its time. */
+const orderOf = (event: { created?: unknown; durable?: unknown }): number => {
+  const { seq } = record(event.durable);
+  if (typeof seq === "number") return seq;
+  return typeof event.created === "number" ? event.created : Date.now();
+};
+
+type HostEvent = { type: string; data?: unknown; created?: unknown; durable?: unknown };
 
 /** The text of the last assistant message, or null. */
 export const lastAssistantText = (messages: readonly unknown[]): string | null => {
@@ -41,33 +87,43 @@ export const lastAssistantText = (messages: readonly unknown[]): string | null =
   return null;
 };
 
-/** One stop controller per plugin: `onIdle` handles a `session.idle` event. */
+/** One stop controller per plugin: `onEvent` takes the host's event stream. */
 export const createStopControl = (root: string, port: StopPort) => {
-  const continued = new Set<string>();
   return {
-    onIdle: async (sessionID: string): Promise<boolean> => {
+    onEvent: async (event: HostEvent): Promise<boolean> => {
       try {
-        if (continued.delete(sessionID)) return false;
+        if (!RUN_ENDS.has(event.type)) return false;
+        const { sessionID } = record(event.data);
+        if (typeof sessionID !== "string") return false;
         const session = await port.getSession(sessionID);
         if (!session || session.parentID !== undefined) return false;
+        if (!sameWorkspace(root, session.directory)) return false;
+        const input = (lastMessage: string | null): HookInput => ({
+          host: "opencode",
+          cwd: root,
+          session: { id: sessionID, agentId: null, agentType: null, parentId: null },
+          permissionMode: null,
+          transcriptPath: null,
+          event: { kind: "stop", lastMessage, stopHookActive: false },
+        });
+        const marker = sessionMarkerFile(input(null), sessionID);
+        if (!marker) return false;
+        const order = orderOf(event);
+        const last = readSessionMarker(marker).runEnd;
+        if (order <= last.order) return false;
+        // The run a hold started: it ends freely, however it ended.
+        if (last.free) {
+          takeRunEnd(marker, order, false);
+          return false;
+        }
         // Only a run that finished on its own: an interrupted (Esc) or failed
         // one is never resumed.
-        if (session.outcome !== "succeeded") return false;
-        if (!sameWorkspace(root, session.directory)) return false;
+        if (event.type !== "session.execution.succeeded") return false;
+        if (session.outcome !== "succeeded" || session.running) return false;
+        if (await port.childRuns(sessionID)) return false;
         const lastMessage = lastAssistantText(await port.messages(sessionID));
-        const decision = stopDecision(
-          {
-            host: "opencode",
-            cwd: root,
-            session: { id: sessionID, agentId: null, agentType: null, parentId: null },
-            permissionMode: null,
-            transcriptPath: null,
-            event: { kind: "stop", lastMessage, stopHookActive: false },
-          },
-          OPENCODE_DESCRIPTOR,
-        );
-        if (decision.kind !== "continue") return false;
-        continued.add(sessionID);
+        const decision = stopDecision(input(lastMessage), OPENCODE_DESCRIPTOR);
+        if (decision.kind !== "continue" || !takeRunEnd(marker, order, true)) return false;
         await port.resume(sessionID, decision.reason);
         return true;
       } catch {

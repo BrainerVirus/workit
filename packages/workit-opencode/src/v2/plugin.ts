@@ -52,11 +52,12 @@ import {
   refuseUnknownTier,
   injectLeadSwitch,
   injectSpawnNotes,
+  observeChildLimit,
   observeSubagentLimit,
   type SpawnNotes,
   type SwitchNotices,
 } from "./spawn-model";
-import { createStopControl } from "./stop";
+import { childStillRuns, createStopControl, runInProgress } from "./stop";
 import { registerCommands, registerSkills } from "./registry";
 import { pluginSourceFiles } from "../stale-sources";
 import { opencodeShellEnv, useOwnedCliInOpencode } from "../cli-path";
@@ -97,7 +98,6 @@ const sessionFacts = async (ctx: Context, sessionID: string): Promise<V2Session 
       session.outcome === "interrupted"
         ? session.outcome
         : undefined;
-    const { busy, idle } = session.time ?? {};
     return {
       id,
       parentID,
@@ -105,14 +105,28 @@ const sessionFacts = async (ctx: Context, sessionID: string): Promise<V2Session 
       outcome,
       agent: typeof session.agent === "string" ? session.agent : undefined,
       model: session.model,
-      // While a run lasts, `idle` still holds the previous run's end.
-      running: busy === undefined ? undefined : idle === undefined || idle < busy,
+      running: runInProgress(session.time ?? {}),
       undoStaged: session.revert !== undefined,
     };
   } catch {
     return null;
   }
 };
+
+/** Whether a direct child of the session runs now; the host lists the latest updated first. */
+const childRuns = async (ctx: Context, parentID: string): Promise<boolean> => {
+  const { data } = await ctx.session.list({ parentID, limit: 100 });
+  return data.some((child) => childStillRuns(child.time, Date.now()));
+};
+
+/** The pause before the event stream is opened again, doubled per try without an event. */
+const RECONNECT_MS = 1_000;
+const RECONNECT_MAX_MS = 30_000;
+
+const pause = (ms: number): Promise<void> =>
+  new Promise((resolve) => {
+    setTimeout(resolve, ms).unref();
+  });
 
 const resultContent = (value: unknown): { content: string } => ({
   content: JSON.stringify(value, null, 2),
@@ -416,9 +430,13 @@ const setup = async (ctx: Context): Promise<() => void> => {
   });
   const registeredSkills = await registerSkills(ctx as never);
   await registerCommands(ctx as never, registeredSkills);
+  const sessionPort = {
+    getSession: (sessionID: string) => sessionFacts(ctx, sessionID),
+    messages: async (sessionID: string) => await ctx.session.context({ sessionID }),
+  };
   const stopControl = createStopControl(root, {
-    getSession: (sessionID) => sessionFacts(ctx, sessionID),
-    messages: async (sessionID) => await ctx.session.context({ sessionID }),
+    ...sessionPort,
+    childRuns: (sessionID) => childRuns(ctx, sessionID),
     resume: (sessionID, text) =>
       ctx.session.synthetic({
         sessionID,
@@ -428,17 +446,26 @@ const setup = async (ctx: Context): Promise<() => void> => {
       }),
   });
   const subscription = new AbortController();
+  const { signal } = subscription;
   void (async () => {
-    try {
-      for await (const event of ctx.event.subscribe({
-        signal: subscription.signal,
-      })) {
-        await lifecycle.handleEvent(event);
-        if (event.type === "session.idle") void stopControl.onIdle(String(event.data.sessionID));
+    // A stream that ends or fails is opened again until teardown aborts it.
+    for (let wait = RECONNECT_MS; !signal.aborted; wait = Math.min(wait * 2, RECONNECT_MAX_MS)) {
+      try {
+        for await (const event of ctx.event.subscribe({ signal })) {
+          wait = RECONNECT_MS;
+          // First: the lead may launch the next worker as soon as it hears of the death.
+          void observeChildLimit(root, event, sessionPort, spawnNotes);
+          try {
+            await lifecycle.handleEvent(event);
+          } catch {
+            // One event that cannot be handled must not cost the later ones.
+          }
+          void stopControl.onEvent(event);
+        }
+      } catch {
+        // Event delivery must never break hook delivery.
       }
-    } catch {
-      // Subscription end and abort are normal teardown; event delivery must
-      // never break hook delivery.
+      if (!signal.aborted) await pause(wait);
     }
   })();
   return () => {

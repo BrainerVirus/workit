@@ -236,7 +236,15 @@ type Send = (message: {
 }) => Promise<unknown>;
 
 /** An update that was sent and that no request's history has shown yet. */
-type Pending = { key: string; notes: string[]; blocks: Blocks; missed: number };
+type Pending = {
+  key: string;
+  notes: string[];
+  blocks: Blocks;
+  /** The host accepted the send; before that no request can show it. */
+  settled: boolean;
+  /** Requests since then whose history did not show it. */
+  missed: number;
+};
 
 type Delivery = {
   /** The copy in the forwarded text, and the updates the last request's history held. */
@@ -343,7 +351,8 @@ export const createClaudeDelivery = (
       record.pending = record.pending.filter((update) => !present.has(update.key));
       // Sent while this request was being built, it shows in the next one;
       // absent there too, it was cancelled or never accepted.
-      for (const update of record.pending) if (++update.missed > 1) undelivered(record, update);
+      for (const update of record.pending)
+        if (update.settled && ++update.missed > 1) undelivered(record, update);
       return forward(event.options, record.frozen.text);
     },
     /** The compaction hook: the task context in the forwarded text; history shrinks, so start over. */
@@ -365,7 +374,13 @@ export const createClaudeDelivery = (
       if (point === "hold") return;
       const blocks = changedBlocks(session, record, point);
       if (record.held.length === 0 && blocks.size === 0) return;
-      const update = { key: randomUUID(), notes: record.held.splice(0), blocks, missed: 0 };
+      const update: Pending = {
+        key: randomUUID(),
+        notes: record.held.splice(0),
+        blocks,
+        settled: false,
+        missed: 0,
+      };
       record.pending.push(update);
       const attempt = (async () => {
         try {
@@ -381,6 +396,7 @@ export const createClaudeDelivery = (
             delivery: "steer",
             resume: false,
           });
+          update.settled = true;
         } catch {
           undelivered(record, update);
         }
