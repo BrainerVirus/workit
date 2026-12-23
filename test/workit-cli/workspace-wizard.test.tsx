@@ -14,7 +14,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import React from "react";
 import { Wizard } from "../../packages/workit-cli/src/steps";
-import { renderInk } from "../shared/helpers/ink-tty";
+import { renderInk, UNWRAPPED } from "../shared/helpers/ink-tty";
 import {
   createInitialDraft,
   reducer,
@@ -970,6 +970,7 @@ test("summary shows the update-workspaces mutation after an add", async () => {
     const exitCalls: boolean[] = [];
     const tty = await renderInk(
       <Wizard onExit={(ok) => exitCalls.push(ok)} detection={availableHosts} />,
+      { columns: UNWRAPPED },
     );
     await gotoWorkspaces(tty);
     await tty.keys(UP, UP, ENTER); // Add workspace
@@ -1155,7 +1156,9 @@ test(
     process.chdir(project);
     try {
       withConfigDir(configDir);
-      const tty = await renderInk(<Wizard onExit={noop} detection={availableHosts} />);
+      const tty = await renderInk(<Wizard onExit={noop} detection={availableHosts} />, {
+        columns: UNWRAPPED,
+      });
       // platforms SPACE+ENTER, then ENTERs to vcs (locale/preset/tracker/youtrack)
       await tty.keys(SPACE, ENTER, ENTER, ENTER, ENTER, ENTER); // -> vcs
       await tty.keys(ENTER); // vcs -> base-path prompt (env unset)
@@ -1195,7 +1198,9 @@ test("with WORKIT_WORKSPACE_ROOT set, current-project and previews derive from i
   process.env.WORKIT_WORKSPACE_ROOT = root;
   try {
     withConfigDir(configDir);
-    const tty = await renderInk(<Wizard onExit={noop} detection={availableHosts} />);
+    const tty = await renderInk(<Wizard onExit={noop} detection={availableHosts} />, {
+      columns: UNWRAPPED,
+    });
     await gotoWorkspaces(tty);
     const menu = tty.lastFrame();
     expect(menu).toContain(`Use current project (${root})`);
@@ -1230,7 +1235,9 @@ test("Step 6 prints the git toplevel of the resolved basePath as the exact hygie
   process.env.WORKIT_WORKSPACE_ROOT = root;
   try {
     withConfigDir(configDir, [entry("work", `${root}/**`)]);
-    const tty = await renderInk(<Wizard onExit={noop} detection={availableHosts} />);
+    const tty = await renderInk(<Wizard onExit={noop} detection={availableHosts} />, {
+      columns: UNWRAPPED,
+    });
     await gotoWorkspaces(tty);
     await tty.keys(ENTER); // Done -> project
     const proj = tty.lastFrame();

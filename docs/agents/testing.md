@@ -161,7 +161,8 @@ once it is a day old and its process is gone. A child whose env drops `TMPDIR`
 still writes to the system temp dir: spread `process.env` into a child's env,
 and never write `/tmp` by hand. `Bun.spawnSync` without `env` drops it too: it
 passes the environment bun started with. A frame or snapshot that wraps a temp
-path needs a root of fixed length (`wizard-golden.test.tsx`).
+path needs a root of fixed length (`wizard-golden.test.tsx`), and a test that
+only looks for text in one renders it `UNWRAPPED` (`ink-tty.ts`).
 Nothing else in the temp dir is touched.
 
 The test preload (`test/shared/state-isolation.ts`) also sets the run marker

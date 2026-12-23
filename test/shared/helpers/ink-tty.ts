@@ -78,9 +78,15 @@ function InputListenerProbe({ counts }: { counts: number[] }): null {
   return null;
 }
 
+/**
+ * `columns` for a test that looks for text on a line that also names a temp
+ * path: at the default width, a longer temp dir would wrap inside that text.
+ */
+export const UNWRAPPED = 1000;
+
 export async function renderInk(
   element: React.ReactElement,
-  options: { exitOnCtrlC?: boolean } = {},
+  options: { exitOnCtrlC?: boolean; columns?: number } = {},
 ): Promise<InkTty> {
   const stdout = new PassThrough() as PassThrough & {
     isTTY: boolean;
@@ -88,7 +94,7 @@ export async function renderInk(
     rows: number;
   };
   stdout.isTTY = true;
-  stdout.columns = 120;
+  stdout.columns = options.columns ?? 120;
   stdout.rows = 40;
 
   const stdin = new PassThrough() as PassThrough & { isTTY: boolean };
