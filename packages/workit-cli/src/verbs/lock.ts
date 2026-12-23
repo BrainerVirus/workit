@@ -65,7 +65,8 @@ import {
   type WaitEstimate,
 } from "@workit-dev/core/src/core/heavy-eta";
 import { hostSessionFromEnv } from "@workit-dev/core/src/host-session";
-import { withLedgerLock } from "@workit-dev/core/src/ledger";
+import { withOwnedLock } from "@workit-dev/core/src/core/owned-lock";
+import { hostAwareLockTimeout } from "@workit-dev/core/src/core/store-lock";
 import { emit, fail, ok, type Io } from "../output";
 import { recordReaped, workspaceResources } from "./check";
 
@@ -469,10 +470,12 @@ function writePatterns(file: string, value: PatternFile): void {
   fs.renameSync(temp, file);
 }
 
+const PATTERNS_WAIT_MS = 5_000;
+
 /** Add or remove one pattern, read and written under one lock; null when another call keeps it. */
 function changePatterns(file: string, action: "add" | "remove", pattern: string) {
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  return withLedgerLock(file, () => {
+  return withOwnedLock(`${file}.lock`, hostAwareLockTimeout(PATTERNS_WAIT_MS), () => {
     const current = readPatterns(file);
     const changed = current.patterns.includes(pattern) === (action === "remove");
     if (!changed) return { changed, patterns: current.patterns };

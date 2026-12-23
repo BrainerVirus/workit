@@ -7,22 +7,10 @@
 // §0 #5) so every worktree of the repository shares it and `git clean` does
 // not drop it. Append-only, except that a rerun the forge refused is taken
 // back; unreadable lines are skipped.
-import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { acquireFileLockSync, type FileLockSyncHandle } from "@openclaw/fs-safe/file-lock";
-import { reclaim } from "../core/resources";
-import {
-  classifyLockOwner,
-  clearAbandonedReclaimGuard,
-  localLockHost,
-  parseMetadataLockOrNull,
-  processStartOf,
-  TASK_STORE_LOCK,
-  type MetadataLock,
-} from "../core/store-lock";
+import { withOwnedLock } from "../core/owned-lock";
 import { gitCommonDir } from "../git/rev";
-import { retryTransient } from "../store/event-log";
 
 export type RerunRow = {
   v: 1;
@@ -120,10 +108,6 @@ export function recordReruns(cwd: string, rows: readonly RerunRow[]): (() => voi
 }
 
 const LOCK_WAIT_MS = 2_000;
-/** Older Workit versions left the lock empty, so only its age can tell. */
-const EMPTY_LOCK_STALE_MS = 60_000;
-
-const isEmpty = (file: string): boolean => fs.statSync(file, { throwIfNoEntry: false })?.size === 0;
 
 /**
  * Run `fn` holding `<common>/workit/ci-reruns.lock`. Two concurrent `ci
@@ -134,54 +118,4 @@ const isEmpty = (file: string): boolean => fs.statSync(file, { throwIfNoEntry: f
 export function withRerunLock<T>(cwd: string, fn: () => T): T | null {
   const file = rerunLogPath(cwd);
   return file ? withOwnedLock(`${file.slice(0, -".jsonl".length)}.lock`, LOCK_WAIT_MS, fn) : fn();
-}
-
-/**
- * Run `fn` holding the lock file `lockPath` (atomic create, with its owner in
- * it); null when a live process keeps it past `waitMs`. Only the lock of a
- * process that is gone is taken over, at once, and a release removes only the
- * caller's own lock.
- */
-export function withOwnedLock<T>(lockPath: string, waitMs: number, fn: () => T): T | null {
-  fs.mkdirSync(path.dirname(lockPath), { recursive: true });
-  clearAbandonedReclaimGuard(lockPath);
-  // fs-safe never removes a lock without an owner in it.
-  if (isEmpty(lockPath))
-    reclaim(lockPath, (_, ageMs) => ageMs > EMPTY_LOCK_STALE_MS && isEmpty(lockPath));
-  let handle: FileLockSyncHandle;
-  try {
-    handle = acquireFileLockSync<MetadataLock>(lockPath, {
-      lockPath,
-      staleMs: Number.MAX_SAFE_INTEGER,
-      timeoutMs: waitMs,
-      retry: { minTimeout: 25, maxTimeout: 100, factor: 1.5, randomize: true },
-      staleRecovery: "remove-if-unchanged",
-      shouldReclaim: ({ payload, nowMs }) => {
-        const held = fs.statSync(lockPath, { throwIfNoEntry: false });
-        const age = held ? nowMs - held.mtimeMs : null;
-        return classifyLockOwner(payload, age, localLockHost(), TASK_STORE_LOCK).state === "stale";
-      },
-      shouldRemoveStaleLock: () => true,
-      parsePayload: parseMetadataLockOrNull,
-      payload: () => ({
-        pid: process.pid,
-        processStart: processStartOf(process.pid),
-        host: localLockHost(),
-        nonce: randomUUID(),
-      }),
-    });
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === "file_lock_timeout" || code === "file_lock_stale") return null;
-    throw error;
-  }
-  try {
-    return fn();
-  } finally {
-    try {
-      retryTransient(() => handle.release());
-    } catch {
-      // `fn` is done; the next call reclaims a lock left here.
-    }
-  }
 }

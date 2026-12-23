@@ -9,10 +9,10 @@
 import { createHash } from "node:crypto";
 import { accessSync, constants, existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
-import { withOwnedLock } from "../forge/reruns";
 import { configuredTagPrefix, git } from "../git/ops";
 import { gitCommonDir } from "../git/rev";
 import { resolveStateDir } from "./logger";
+import { withOwnedLock } from "./owned-lock";
 import { writeFileAtomic } from "./safe-write";
 import { hostAwareLockTimeout } from "./store-lock";
 
