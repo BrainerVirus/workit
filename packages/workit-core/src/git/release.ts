@@ -946,6 +946,44 @@ export function recordReleaseStep(
 }
 
 // ---------------------------------------------------------------------------
+// released
+
+/** The version in a release tag: after its package's namespace or its line's longest prefix. */
+const versionOfTag = (cwd: string, tag: string): { version: string; pkg: boolean } => {
+  const owned = packageOfTag(tag, workspaceReleasePackages(cwd).packages);
+  if (owned) return { version: owned.version, pkg: true };
+  const prefix = releaseLinesOf(cwd)
+    .map((line) => line.tagPrefix)
+    .filter((entry) => tag.startsWith(entry))
+    .toSorted((a, b) => b.length - a.length)[0];
+  return { version: tag.slice(prefix?.length ?? 0), pkg: false };
+};
+
+/**
+ * One `released` row per tag: a release that is out, published by a Workit
+ * verb or, when the verb only saw it on the forge, by CI. The first
+ * observation stands. `head` defaults to the local tag's commit.
+ */
+export function recordReleased(
+  cwd: string,
+  actor: LedgerActor,
+  release: { tag: string; head?: string | null; kind?: ReleaseKind },
+): void {
+  const { tag } = release;
+  const ledger = readLedger(cwd);
+  if (!ledger.ok || ledger.value.rows.some((row) => row.type === "released" && row.tag === tag))
+    return;
+  const { version, pkg } = versionOfTag(cwd, tag);
+  record(cwd, actor, {
+    type: "released",
+    version,
+    tag,
+    head: release.head ?? resolveRef(cwd, `refs/tags/${tag}^{commit}`),
+    kind: pkg ? "package" : (release.kind ?? "release"),
+  });
+}
+
+// ---------------------------------------------------------------------------
 // publish
 
 /** The release branch `workit release publish` pushes: the named version's, else the checkout's. */

@@ -55,6 +55,8 @@ import {
 import {
   appendObserved,
   branchHead,
+  MAX_LINE_BYTES,
+  observedRowBytes,
   failedVerdictUnblock,
   tamperedUnblock,
   readLedger,
@@ -84,6 +86,7 @@ import {
   prReadiness,
   recordPrStatus,
   selectPr,
+  titleField,
   type PrStatusDoc,
 } from "./report";
 import type { ResolvedForge } from "./resolve";
@@ -1505,7 +1508,7 @@ export async function mergePullRequest(
   // Recorded as soon as the forge accepts it (N3): a failed read below must
   // not leave a merge that `pr status`, the stop hook and `verify-delivery
   // merged` cannot see. The post-verify then confirms it in its own row.
-  const row = appendObserved(cwd, {
+  const landed = {
     type: "pr.merged",
     actor: input.actor,
     branch,
@@ -1526,7 +1529,10 @@ export async function mergePullRequest(
     grant: grant.source,
     intent: intentId,
     verified: false,
-  });
+  };
+  // A long title never costs the merge its row.
+  const titled = { ...landed, ...titleField(doc.title) };
+  const row = appendObserved(cwd, observedRowBytes(titled) > MAX_LINE_BYTES ? landed : titled);
   const recorded = row.ok ? { id: String(row.value.id) } : { error: row.error };
   // Post-verify: the forge must report the PR merged.
   let state = "open";

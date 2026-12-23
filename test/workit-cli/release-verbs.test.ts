@@ -263,6 +263,14 @@ test("Given git-flow, When a hotfix starts and finishes, Then it starts from mai
   expect(parents(repo, "main")).toEqual([mainSha, fix]);
   expect(repo.git("merge-base", "--is-ancestor", fix, "develop")).toBe("");
   expect(remoteTag(repo, "v1.0.1")).toBe(repo.git("rev-parse", "main"));
+  expect(rows(repo.cwd, "released")).toEqual([
+    expect.objectContaining({
+      tag: "v1.0.1",
+      version: "1.0.1",
+      head: repo.git("rev-parse", "main"),
+      kind: "hotfix",
+    }),
+  ]);
 });
 
 test("Given a published release branch, When it finishes, Then git-flow's remote branch goes too; publish is the only verb that pushed it", async () => {

@@ -18,6 +18,7 @@ import { readiness, type Readiness, type ReadyHead } from "./readiness";
 import type { ResolvedForge } from "./resolve";
 import { apiJson } from "./exec";
 import { rerunCounts, recordReruns, rerunRows, withRerunLock, type RerunRow } from "./reruns";
+import { redactText } from "./redact";
 import {
   failure,
   success,
@@ -97,6 +98,7 @@ export type PrStatusDoc = {
   /** The push repository when it is a fork of `repo`. */
   headRepo: string | null;
   number: number;
+  title?: string;
   url: string;
   state: PrState;
   draft: boolean;
@@ -496,6 +498,7 @@ export function buildStatusDoc(
     repo: forge.repo,
     headRepo: resolved.fork ? resolved.headRepo : null,
     number: status.number,
+    ...(status.title ? { title: status.title } : {}),
     url: status.url,
     state: status.state,
     draft: status.draft,
@@ -526,6 +529,10 @@ export function buildStatusDoc(
     ),
   });
 }
+
+/** A PR title as a merge row keeps it: secrets removed, cut to 200 characters. */
+export const titleField = (title: string | undefined): { title?: string } =>
+  title?.trim() ? { title: redactText(title.trim()).slice(0, 200) } : {};
 
 /**
  * Record what the forge said about a PR as a CLI-observed `pr.status` row
@@ -571,6 +578,7 @@ export function recordPrStatus(cwd: string, doc: PrStatusDoc, actor: LedgerActor
       state,
       checks,
       base: doc.base,
+      ...(state === "merged" ? titleField(doc.title) : {}),
     });
   } catch {
     // The row is an observation for hooks; the verb's answer stands without it.

@@ -38,6 +38,7 @@ import {
   readReleaseNotesDraft,
   recordPackageStep,
   recordReleaseNotesApproval,
+  recordReleased,
   recordReleaseStep,
   recordStep,
   releaseNotesContext,
@@ -411,6 +412,11 @@ async function finish(argv: string[], io: Io): Promise<number> {
     type: "release.finished",
     branch: plan.branch,
     head: merged.data.tagTarget,
+  });
+  recordReleased(io.cwd, actor, {
+    tag: plan.tag,
+    head: merged.data.tagTarget,
+    kind: plan.kind,
   });
   return emit(
     io,
@@ -920,6 +926,7 @@ async function releasePackage(argv: string[], io: Io): Promise<number> {
         data: { step: "verify", report: verified.data },
       }),
     );
+  recordReleased(io.cwd, actor, { tag: plan.tag, head: plan.target });
   return emit(io, ok({ ...plan, latest, push: pushed.data, forgeRelease, notes }), () => [
     `tagged ${plan.tag} on ${plan.at} (${short(plan.target)}) and pushed it to ${plan.remote ?? "the remote"}; remote tag verified`,
     ...(forgeRelease
