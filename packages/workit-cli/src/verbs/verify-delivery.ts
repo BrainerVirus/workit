@@ -26,11 +26,12 @@ import {
   remoteBranchGone,
   type MergeCleanup,
 } from "@workit-dev/core/src/core/cleanup";
-import { actorFromEnv, readLedger } from "@workit-dev/core/src/ledger";
+import { actorFromEnv } from "@workit-dev/core/src/ledger";
 import { isProtectedBranch } from "@workit-dev/core/src/core/repo-context";
 import { currentBranch } from "@workit-dev/core/src/git/rev";
 import { emit, fail, ok, type Io } from "../output";
 import { connect, forgeDeps, forgeFail, parseFlags, positiveInt, usage } from "./forge-common";
+import { mergeRows } from "@workit-dev/core/src/ledger-queries";
 
 const USAGE =
   "workit verify-delivery [push|pr|merge|release] [--expect pushed|pr|merged|released] [--branch <b>] [--pr <n>] [--sha <sha>] [--tag <t> [--published]] [--package <name[@version]>] [--json]";
@@ -56,13 +57,11 @@ const render = (report: DeliveryReport, notes = true): string[] => [
 /** The PR this session's last `pr merge` landed on `base`, from the ledger; null without one. */
 function lastMergedOnto(cwd: string, base: string, session: string | null): number | null {
   if (!session) return null;
-  const ledger = readLedger(cwd, { integrity: true });
-  if (!ledger.ok) return null;
-  const row = ledger.value.rows.findLast(
+  const merges = mergeRows(cwd);
+  if (!merges.ok) return null;
+  const row = merges.value.findLast(
     (candidate) =>
       candidate.type === "pr.merged" &&
-      candidate.observer === "workit_cli" &&
-      candidate.integrity !== "unverified" &&
       candidate.base === base &&
       candidate.actor.session === session,
   );
