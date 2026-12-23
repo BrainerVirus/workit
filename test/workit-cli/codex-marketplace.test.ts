@@ -28,19 +28,18 @@ test("an inventory-only old install never removes a marketplace config.toml does
   const file = configWith(`[plugins."workit@${OLD}"]\nenabled = true\n`);
   const steps = commands(codexMigrationSteps(file, { installed: true }));
   expect(steps.some((step) => step.startsWith("plugin marketplace remove"))).toBe(false);
-  expect(steps[0]).toBe(`plugin remove workit@${OLD}`);
-  expect(steps.at(-1)).toBe("plugin add workit@workit");
+  expect(steps.slice(-2)).toEqual(["plugin add workit@workit", `plugin remove workit@${OLD}`]);
 });
 
-test("an old marketplace in config.toml is removed before the new one is added", () => {
+test("an old marketplace goes before the new one is added, its plugin only after the new one is in", () => {
   const file = configWith(
     `[marketplaces.${OLD}]\nsource = "x"\n\n[plugins."workit@${OLD}"]\nenabled = true\n`,
   );
   expect(commands(codexMigrationSteps(file))).toEqual([
-    `plugin remove workit@${OLD}`,
     `plugin marketplace remove ${OLD}`,
     "plugin marketplace add https://github.com/BrainerVirus/workit.git",
     "plugin add workit@workit",
+    `plugin remove workit@${OLD}`,
   ]);
 });
 

@@ -282,6 +282,37 @@ const rawOrNull = (file: string): string | null => {
   }
 };
 
+/** Remove the temp files of writers killed before their rename; a live writer's stays. */
+const sweepTemps = (target: string): void => {
+  const [dir, base] = [path.dirname(target), `${path.basename(target)}.`];
+  for (const name of fs.readdirSync(dir)) {
+    if (!name.startsWith(base)) continue;
+    const pid = Number(/^(\d+)\.tmp$/u.exec(name.slice(base.length))?.[1] ?? 0);
+    if (!pid) continue;
+    try {
+      if (pid !== process.pid) process.kill(pid, 0);
+      else fs.rmSync(path.join(dir, name), { force: true });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ESRCH")
+        fs.rmSync(path.join(dir, name), { force: true });
+    }
+  }
+};
+
+/** Why a host's own config file must not be replaced: its user made it read-only. Else null. */
+export const readOnlyRefusal = (file: string): string | null => {
+  if (!existsSync(file)) return null;
+  try {
+    fs.accessSync(file, fs.constants.W_OK);
+    return null;
+  } catch {
+    return `${file} is read-only; make it writable, then run again`;
+  }
+};
+
+const isDirectory = (file: string): boolean =>
+  fs.statSync(file, { throwIfNoEntry: false })?.isDirectory() === true;
+
 /**
  * The one way Workit changes a config file of its own (config.json,
  * workspaces.json): `edit` reads and writes it under the file's lock, so two
@@ -297,12 +328,16 @@ export const editConfigFile = <T>(file: string, edit: (open: OpenConfigFile) => 
   if (refused) throw new Error(refused);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const target = linkedFile(file);
+  // Workit's locks are files, taken over when stale; a directory is someone else's.
+  if (isDirectory(`${target}.lock`))
+    throw new Error(`${target}.lock is a directory Workit did not make; remove it, then run again`);
   const release = takeMoveLock(target, CONFIG_LOCK);
   const inPlace = !release && readOnlyFolder(path.dirname(target));
   if (!release && !inPlace)
     throw new Error(`cannot lock ${file} (another write is running); run it again`);
   const temp = `${target}.${process.pid}.tmp`;
   try {
+    if (!inPlace) sweepTemps(target);
     const raw = rawOrNull(target);
     return edit({
       raw,
@@ -311,22 +346,23 @@ export const editConfigFile = <T>(file: string, edit: (open: OpenConfigFile) => 
           if (rawOrNull(target) !== raw)
             throw new Error(`${file} changed during this write; run it again`);
         };
+        const mode = raw === null ? 0o666 & ~process.umask() : fs.statSync(target).mode & 0o777;
         if (!inPlace) {
-          const mode = raw === null ? null : fs.statSync(target).mode & 0o777;
-          const fd = fs.openSync(temp, "w", mode ?? 0o666);
+          // The owner's alone until it is in place: a kill leaves it, and it can hold secrets.
+          const fd = fs.openSync(temp, "w", mode & 0o600);
           try {
             fs.writeFileSync(fd, content, "utf8");
-            if (mode !== null) fs.fchmodSync(fd, mode);
             fs.fsyncSync(fd);
           } finally {
             fs.closeSync(fd);
           }
         }
-        unchanged();
         if (backup && raw !== null) fs.copyFileSync(target, backup);
+        unchanged();
         if (!inPlace)
           try {
             retryTransient(() => fs.renameSync(temp, target));
+            fs.chmodSync(target, mode);
             return;
           } catch (error) {
             if ((error as NodeJS.ErrnoException).code !== "EBUSY") throw error;

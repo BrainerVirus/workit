@@ -87,10 +87,10 @@ test("Codex setup moves an install registered under the old marketplace name to 
         mode,
       });
       expect(commands.slice(1).map((command) => command.args.slice(-4).join(" "))).toEqual([
-        `plugin remove workit@${oldName}`,
         `plugin marketplace remove ${oldName}`,
         "plugin marketplace add https://github.com/BrainerVirus/workit.git",
         "plugin add workit@workit",
+        `plugin remove workit@${oldName}`,
       ]);
     }
   } finally {

@@ -150,6 +150,7 @@ import {
 import { removalCommand, type MigrationCopy } from "../install/migrate";
 import { ownedPaths, ownedVersion, realpathOr, shellQuote } from "../install/paths";
 import { readUpdateCache, readUpdatesMode } from "../update-settings";
+import { CODEX_LEGACY_MARKETPLACE } from "../upgrade/codex-marketplace";
 import {
   grantedCommands,
   nativeDenyHealth,
@@ -1040,6 +1041,12 @@ const codexWorkitInstalls = (res: Resolved): CodexWorkitInstall[] => {
   return installs;
 };
 
+/** The command that reinstalls one; under the old marketplace name, the move to the new one. */
+const codexReinstall = ({ id, marketplace }: CodexWorkitInstall): string =>
+  marketplace === CODEX_LEGACY_MARKETPLACE
+    ? "workit upgrade --hosts=codex"
+    : `codex plugin remove ${id} && codex plugin add ${id}`;
+
 const snakeEvent = (event: string): string =>
   event.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
 
@@ -1142,7 +1149,7 @@ const checkCodexHooks = (res: Resolved): DoctorCheck => {
     const trust = codexHookTrust(install, tables);
     if (!trust) {
       problems.push(`${install.id}: no installed hooks/hooks.json`);
-      reinstall ??= `codex plugin remove ${install.id} && codex plugin add ${install.id}`;
+      reinstall ??= codexReinstall(install);
       continue;
     }
     total += trust.length;
@@ -1213,10 +1220,13 @@ const checkCodexAgents = (res: Resolved): DoctorCheck => {
         : [];
     if (files.length === 0) {
       problems.push(`${install.id} ${install.version ?? "?"} bundles no agents`);
-      fixes.push(`codex plugin remove ${install.id} && codex plugin add ${install.id}`);
+      fixes.push(codexReinstall(install));
       continue;
     }
-    const install_fix = `node ${JSON.stringify(path.join(install.root!, "dist", "launch-mcp.js"))} --install-agents, then start a new Codex session`;
+    const install_fix =
+      install.marketplace === CODEX_LEGACY_MARKETPLACE
+        ? codexReinstall(install)
+        : `node ${JSON.stringify(path.join(install.root!, "dist", "launch-mcp.js"))} --install-agents, then start a new Codex session`;
     const pluginVersion = readJson(path.join(install.root!, "package.json"))?.version;
     const version =
       typeof pluginVersion === "string" ? (pluginVersion.match(SEMVER)?.[0] ?? null) : null;
@@ -1360,11 +1370,25 @@ const checkLauncher = (res: Resolved): DoctorCheck => {
 };
 
 // A host config that registers the Workit plugin whose files are gone loads
-// nothing, silently. Read-only: the config and the directory, nothing run.
+// nothing, silently; one still under the old Codex marketplace name is a move
+// that was interrupted (upgrade removes that plugin last). Read-only: the config and the directory, nothing run.
 const checkPluginFiles = (res: Resolved): DoctorCheck => {
   const problems: string[] = [];
   const fixes: string[] = [];
   for (const install of codexWorkitInstalls(res)) {
+    if (install.marketplace === CODEX_LEGACY_MARKETPLACE) {
+      // The move removes the old marketplace first and its plugin last.
+      const moving = !readTomlTables(install.configFile).has(
+        ["marketplaces", CODEX_LEGACY_MARKETPLACE].join("\0"),
+      );
+      problems.push(
+        moving
+          ? `Codex still has ${install.id}: the move to workit@workit has not finished`
+          : `Codex's ${install.id} is still under Workit's earlier marketplace name; the upgrade moves it to workit@workit`,
+      );
+      fixes.push(codexReinstall(install));
+      continue;
+    }
     if (install.root) continue;
     problems.push(
       `Codex enables ${install.id} in ${install.configFile}, but no plugin files are cached for it`,
@@ -3291,7 +3315,7 @@ const checkHookIssuedSessions = (res: Resolved): DoctorCheck => {
             {
               label: `Codex ${install.id} ${install.version ?? "?"}`,
               root: install.root,
-              fix: `codex plugin remove ${install.id} && codex plugin add ${install.id}`,
+              fix: codexReinstall(install),
             },
           ]
         : [],

@@ -82,6 +82,21 @@ row as skipped. The steps that do not need it still run: Workit installs the
 Codex role agents from the newest cached plugin, and the row says whether that
 worked or why it was skipped.
 
+An install under Workit's earlier Codex marketplace name is moved in steps, and
+the old plugin is removed last. If the move stops half way, Codex keeps running
+the old plugin: run `workit upgrade --hosts=codex` again and it goes on.
+
+## An uninstall stopped half way
+
+`workit uninstall` replaces each host config file whole, so a stopped run leaves
+the old file or the new one. Run it again to finish. A file that another program
+changed at the same moment is left alone and its row says so.
+
+The file as it was before each edit is in
+`~/.local/state/workit/upgrades/<time>-uninstall/`; the row names the copy.
+These copies can hold secrets and Workit never removes them: delete the folder
+once you no longer need it.
+
 ## OpenCode stays one Workit version behind
 
 `workit doctor` reports `stale_install` when OpenCode's Workit plugin is older
