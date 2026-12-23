@@ -846,7 +846,7 @@ test("given a session's failed verdict on A, when a workit-observed restack carr
 
 test("a PR resolves to a branch only through observed pr rows or a fetched forge ref", () => {
   const root = featureRepo();
-  const resolve = (pr: number) => branchForPr(root, read(root).rows, pr);
+  const resolve = (pr: number) => branchForPr(root, pr);
   // An arbitrary row claiming pr 7 is not a mapping.
   value(recordDecision({ cwd: root, actor: actor("s1"), pr: 7 }, { what: "x", why: "y" }));
   // Nor is a pr.created row that no observing verb wrote.
@@ -869,16 +869,16 @@ test("a forge ref whose tip several branches share, or forge refs that disagree,
   const tip = git(root, "rev-parse", "feature/x");
   git(root, "branch", "feature/copy", tip);
   git(root, "update-ref", "refs/pull/7/head", tip);
-  expect(branchForPr(root, read(root).rows, 7)).toEqual({
+  expect(branchForPr(root, 7)).toEqual({
     ok: false,
     reason: "ambiguous",
     candidates: ["feature/copy", "feature/x"],
   });
   // Each ref alone would resolve (main's tip is only main); together they disagree.
   git(root, "update-ref", "refs/pull/8/head", git(root, "rev-parse", "main"));
-  expect(branchForPr(root, read(root).rows, 8)).toMatchObject({ ok: true, branch: "main" });
+  expect(branchForPr(root, 8)).toMatchObject({ ok: true, branch: "main" });
   git(root, "update-ref", "refs/remotes/origin/pull/8/head", tip);
-  expect(branchForPr(root, read(root).rows, 8)).toMatchObject({ ok: false, reason: "ambiguous" });
+  expect(branchForPr(root, 8)).toMatchObject({ ok: false, reason: "ambiguous" });
 });
 
 // ---------------------------------------------------------------------------
