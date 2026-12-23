@@ -51,7 +51,6 @@ import { spawnDecision } from "./spawn-gate";
 import { seedStanding, standingDelta } from "./standing";
 import { takeProcNotice } from "./server-gate";
 import { endSession, reapAtStart } from "./teardown";
-import type { BudgetHooks } from "./budget-signal";
 import { modelSwitchedOnDisk, trackJudge } from "./session-marker";
 import { parseUsageLimit, recordUsageLimit } from "./model-limit";
 import { firstSighting } from "../core/model-fallback";
@@ -72,15 +71,9 @@ import { agentSteering, judgeChecksLine, workitRole, type WorkitRole } from "./s
 import type { HookDecision, HookEventKind, HookInput, HostAdapter, RenderedHook } from "./protocol";
 import { WORKER_ORDERS } from "../worker-orders";
 
-/**
- * `budget`: the worker tool-call budget (budget-signal.ts budgetHooks), given
- * only by the hosts that count calls in their launcher (Claude Code, Codex),
- * so other hook bundles do not carry it.
- */
 export type HookDeps = {
   descriptor: HostDescriptor;
   addendum: string | null;
-  budget?: BudgetHooks;
 };
 
 const usable = (value: Support) => value === "native" || value === "partial";
@@ -246,10 +239,8 @@ const roleStartText = (
 const PRE_TOOL = new Set<HookEventKind>(["shell.pre", "write.pre", "tool.pre"]);
 
 /**
- * A running worker's standing-order delta, a background process's RSS notice
- * (server-gate.ts, once), and its tool-call budget line once
- * the launcher counted it reached (budget-signal.ts), ride any pre-tool answer
- * that lets the call run. In-process hosts deliver them on their own channel
+ * A running worker's standing-order delta and a background process's RSS notice
+ * (server-gate.ts, once) ride any pre-tool answer that lets the call run. In-process hosts deliver them on their own channel
  * (OpenCode's system context), so they are never spent here
  * for them.
  */
@@ -263,9 +254,7 @@ export function handleHook(input: HookInput, deps: HookDeps): HookDecision {
   )
     return decision;
   const delta =
-    [standingDelta(input), takeProcNotice(input.session.id), deps.budget?.line(input) ?? null]
-      .filter(Boolean)
-      .join("\n") || null;
+    [standingDelta(input), takeProcNotice(input.session.id)].filter(Boolean).join("\n") || null;
   if (!delta) return decision;
   return decision.kind === "rewrite" || decision.kind === "update-input"
     ? { ...decision, text: [decision.text, delta].filter(Boolean).join("\n") }
@@ -562,7 +551,6 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
           agentType: event.agentType,
         },
       });
-      deps.budget?.start(input, event.agentId, event.agentType);
       return {
         kind: "context",
         text: subagentStartText(input, descriptor, event),
@@ -576,13 +564,8 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
     case "tool.pre":
       // Host permission policy owns other tools; a skill load is recorded.
       if (event.skill) recordSkillLoad(input, event.skill, "tool");
-      if (event.agentInput && input.host === "claude_code") {
-        const spawn = spawnDecision(descriptor, input.cwd, event.agentInput, input.permissionMode);
-        // A spawn the gate lets through queues its tool-call budget, or
-        // none; the launcher does so for one its fast path allows.
-        if (spawn.kind !== "deny") deps.budget?.spawn(input, event.agentInput);
-        return spawn;
-      }
+      if (event.agentInput && input.host === "claude_code")
+        return spawnDecision(descriptor, input.cwd, event.agentInput, input.permissionMode);
       return NONE;
     case "stop":
       return usable(descriptor.events.stop.support) ? stopDecision(input, descriptor) : NONE;
@@ -590,7 +573,6 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
     // arrive with the CLI-observed evidence model.
     case "subagent.stop":
       trackJudge(input, event.agentId, false);
-      if (event.agentId) deps.budget?.stop(input, event.agentId);
       if (event.lastMessage) usageLimitOnStop(input, event.agentId, event.lastMessage);
       return NONE;
     case "prompt.submit":
@@ -642,7 +624,7 @@ const rendered = (
 
 /** Parse, handle, and render one native payload. `error` is set on any failure. */
 export const dispatchHook = (
-  adapter: HostAdapter & { budget?: BudgetHooks },
+  adapter: HostAdapter,
   raw: unknown,
   env: NodeJS.ProcessEnv = process.env,
 ): RenderedHook & { error: string | null } => {
@@ -663,7 +645,6 @@ export const dispatchHook = (
     const decision = handleHook(parsed.input, {
       descriptor,
       addendum: adapter.addendum?.(parsed.input) ?? null,
-      budget: adapter.budget,
     });
     return { ...rendered(adapter, descriptor.host, decision, parsed.native, env), error: null };
   } catch (error) {

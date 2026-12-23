@@ -197,7 +197,7 @@ test("G an implementer prompt that points at its brief (WORKER, TIER, TIMEBOX an
   const out = spawn({
     subagent_type: "workit:implementer",
     prompt:
-      "WORKER: slice\nTIER: standard\nTIMEBOX: 30 minutes, 120 tool calls\nWORKTREE: /w/slice\nRun `workit fanout brief slice` and follow its text exactly.\n",
+      "WORKER: slice\nTIER: standard\nTIMEBOX: 30 minutes\nWORKTREE: /w/slice\nRun `workit fanout brief slice` and follow its text exactly.\n",
     model: "opus",
   });
   expect(out.hookSpecificOutput?.permissionDecision).toBeUndefined();

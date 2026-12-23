@@ -34,7 +34,7 @@ import {
 } from "@workit-dev/core/src/git/ops";
 import { gitStage, gitUnstage, type StageOutcome } from "@workit-dev/core/src/git/stage";
 import { workspaceTrailers } from "@workit-dev/core/src/core/workspaces";
-import { actorFromEnv, appendObserved, branchHold, readLedger } from "@workit-dev/core/src/ledger";
+import { actorFromEnv, appendObserved } from "@workit-dev/core/src/ledger";
 import {
   recordReleased,
   releaseNotesForTag,
@@ -49,6 +49,7 @@ import { connect, forgeFail, parseFlags, pushIdentity, readAllStdin, usage } fro
 import { rebase } from "./git-rebase";
 import { merge } from "./git-merge";
 import { hold } from "./git-hold";
+import { liveHold } from "@workit-dev/core/src/ledger-queries";
 
 const BRANCH_USAGE =
   "workit git branch <name> | --kind feature|bugfix|release|hotfix --slug <s>  [--base <b>] [--track <t>] [--carry] [--json]";
@@ -473,8 +474,8 @@ async function push(
         data: { reason: grant.reason },
       }),
     );
-  const ledger = readLedger(io.cwd);
-  const held = ledger.ok && branchHold(ledger.value.rows, plan.data.branch) !== null;
+  const live = liveHold(io.cwd, plan.data.branch);
+  const held = live.ok && live.value !== null;
   const result = executePush(io.cwd, plan.data, {
     forceWithLease: flags.booleans.has("force-with-lease"),
     overwriteUnintegrated: flags.booleans.has("overwrite-unintegrated"),

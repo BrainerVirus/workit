@@ -45,7 +45,7 @@ import path from "node:path";
 import { gitBranch } from "./git/ops";
 import { GIT_TIMEOUTS, gitCommonDir, pushRemoteName, resolveRef } from "./git/rev";
 import type { ResolvedForge } from "./forge/resolve";
-import { appendObserved, readLedger, type LedgerActor } from "./ledger";
+import { appendObserved, type LedgerActor } from "./ledger";
 import { branchCreatedAt, detectLanding, forgeBreaker, sliceStart } from "./fanout-landed";
 import { recordSliceStack } from "./fanout-stack";
 import { FANOUT_TOKEN_FILE } from "./hooks/worktree-confine";
@@ -78,6 +78,7 @@ import {
   type Slice,
 } from "./fanout";
 import { withStackLock, withStackLockSync } from "./stack";
+import { createdWorktrees, fanoutRows } from "./ledger-queries";
 
 const SLOW = GIT_TIMEOUTS.worktree;
 export const SCRATCH_DIR = ".workit-scratch";
@@ -182,9 +183,9 @@ type Row = Record<string, unknown> & { seq: number; at: string };
 
 /** This slice's worktree rows at `target`, oldest first; none when the ledger cannot be read. */
 function rowsAt(cwd: string, plan: FanoutFile, slice: Slice, target: string): Row[] {
-  const ledger = readLedger(cwd);
+  const ledger = fanoutRows(cwd, plan);
   if (!ledger.ok) return [];
-  return ledger.value.rows.filter(
+  return ledger.value.filter(
     (row) =>
       String(row.type).startsWith("fanout.worktree.") &&
       row.fanout === plan.name &&
@@ -1118,10 +1119,9 @@ export function workerScratchesOf(
   // A slice's default place, `<worktree root>/<slice>`, maps to its scratch by name.
   if (samePath(path.dirname(worktree), worktreeRoot(cwd, env)))
     out.add(workerScratch(cwd, path.basename(worktree), env));
-  const ledger = readLedger(cwd);
-  for (const row of ledger.ok ? ledger.value.rows : [])
+  const made = createdWorktrees(cwd);
+  for (const row of made.ok ? made.value : [])
     if (
-      (row.type === "fanout.worktree.created" || row.type === "fanout.worktree.creating") &&
       typeof row.scratch === "string" &&
       typeof row.path === "string" &&
       underRoot(row.scratch, root) &&
@@ -1532,8 +1532,8 @@ function dependenciesLanded(
   if (deps.some((dep) => !dep)) return null;
   const trunk = trunkRef(cwd, plan.trunk);
   if (!trunk) return null;
-  const ledger = readLedger(cwd);
-  const rows = ledger.ok ? ledger.value.rows : [];
+  const ledger = fanoutRows(cwd, plan);
+  const rows = ledger.ok ? ledger.value : [];
   const ctx = { cwd, trunk, forge: forgeBreaker(forge?.() ?? null).forge };
   const landed: string[] = [];
   for (const dep of deps as Slice[]) {
@@ -1569,8 +1569,8 @@ function landedBranch(
   const head = branchRef(cwd, slice.branch);
   const trunk = trunkRef(cwd, plan.trunk);
   if (!head || !trunk) return null;
-  const ledger = readLedger(cwd);
-  const rows = ledger.ok ? ledger.value.rows : [];
+  const ledger = fanoutRows(cwd, plan);
+  const rows = ledger.ok ? ledger.value : [];
   const landing = detectLanding(
     { cwd, trunk, forge: forgeBreaker(forge?.() ?? null).forge },
     slice,

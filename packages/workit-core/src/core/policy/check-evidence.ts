@@ -14,6 +14,7 @@ import {
 } from "../../check-config";
 import { fileAt, mergeBase } from "../../git/rev";
 import { type BranchLane, branchLane, type ReviewLane } from "./lane";
+import { checksAt } from "../../ledger-queries";
 
 export type CheckEvidenceStatus = "fresh" | "failing" | "pre-existing" | "missing";
 
@@ -117,17 +118,18 @@ export function newChecks(cwd: string, base: string | null, head: string): Set<s
 /** The evidence of `head` on `branch` (local runs only; CI is read by `pr status`). */
 export function verdictEvidence(
   cwd: string,
-  input: { head: string; base?: string | null; rows: readonly Record<string, unknown>[] },
+  input: { head: string; base?: string | null },
 ): CheckEvidenceDoc {
   const lane = branchLane(cwd, { base: input.base ?? null, head: input.head });
   const base = laneMergeBase(cwd, lane);
+  const runs = checksAt(cwd, [input.head, ...(base ? [base] : [])]);
   return checkEvidence({
     lane: lane.lane,
     head: input.head,
     base,
     added: newChecks(cwd, base, input.head),
     configured: gateCheckNames(loadCheckConfig(cwd), "verification"),
-    local: localCheckRows(input.rows),
+    local: runs.ok ? localCheckRows(runs.value) : [],
     ci: [],
   });
 }

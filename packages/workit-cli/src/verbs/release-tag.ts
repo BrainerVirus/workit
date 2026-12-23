@@ -37,7 +37,7 @@ import { workspaceChangelog, workspaceTrunkCi } from "@workit-dev/core/src/core/
 import { NO_CHECKS_GRACE_MS } from "@workit-dev/core/src/forge/ci-presence";
 import type { ResolvedForge } from "@workit-dev/core/src/forge/resolve";
 import { verifyReleased } from "@workit-dev/core/src/forge/verify";
-import { actorFromEnv, appendObserved, readLedger } from "@workit-dev/core/src/ledger";
+import { actorFromEnv, appendObserved } from "@workit-dev/core/src/ledger";
 import { emit, fail, ok, type Envelope, type Io } from "../output";
 import { progressFor } from "../progress";
 import {
@@ -51,6 +51,7 @@ import {
   usage,
 } from "./forge-common";
 import { pollBranchChecks } from "./ci-wait";
+import { releaseRows } from "@workit-dev/core/src/ledger-queries";
 
 const TAG_USAGE =
   "workit release tag <vX.Y.Z> [--at <ref>] [--wait [--timeout 30m] [--interval 30s]] [--dry-run] [--json] | <vX.Y.Z> --float-major [--dry-run] [--json]";
@@ -492,9 +493,7 @@ function floatMajor(io: Io, tag: string, dryRun: boolean): number {
 
 /** Whether the newest publish of the draft `tag` got as far as its ledger row. */
 function publishRecorded(cwd: string, tag: string): boolean {
-  const ledger = readLedger(cwd);
-  if (!ledger.ok) return false;
-  const last = ledger.value.rows.findLast(
+  const last = releaseRows(cwd).findLast(
     (row) =>
       row.tag === tag &&
       (row.type === "release.draft_started" || row.type === "release.draft_published"),

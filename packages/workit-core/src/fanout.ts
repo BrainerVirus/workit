@@ -43,7 +43,6 @@ import {
   appendObserved,
   isDelegateSession,
   defaultBase,
-  readLedger,
   storeRoot,
   type LedgerActor,
 } from "./ledger";
@@ -55,6 +54,7 @@ import { repoResources, resolveResourceSettings } from "./core/resources";
 import { worktreesDir } from "./core/workit-paths.mjs";
 import { resolveWorkspace, workspaceDelegation, type DelegationMode } from "./core/workspaces";
 import { stackFileName, withRecordLockSync } from "./stack";
+import { fanoutRows, standingRows } from "./ledger-queries";
 
 export const FANOUT_VERSION = 1;
 export const TIERS = ["mundane", "standard", "hard"] as const;
@@ -1171,15 +1171,11 @@ export function selectFanout(
       "no fanout plan is recorded here",
       "workit fanout plan <plan.json>",
     );
-  let rows: readonly Record<string, unknown>[] | null = null;
   const finished = new Map<string, boolean>();
   const isFinished = (plan: FanoutFile): boolean => {
     if (!finished.has(plan.name)) {
-      if (!rows) {
-        const ledger = readLedger(cwd);
-        rows = ledger.ok ? ledger.value.rows : [];
-      }
-      finished.set(plan.name, planFinished(cwd, plan, rows));
+      const rows = fanoutRows(cwd, plan);
+      finished.set(plan.name, planFinished(cwd, plan, rows.ok ? rows.value : []));
     }
     return finished.get(plan.name) === true;
   };
@@ -1548,8 +1544,8 @@ export function planFanout(
       `the lead stays ${previous.leadSession}; this session is ${session}. Leading from this session now? workit fanout plan <plan.json> --take-lead`,
     );
   if (previous === null) {
-    const ledger = readLedger(cwd);
-    const inForce = ledger.ok ? activeStanding(ledger.value.rows, plan.name, planLeads(plan)) : [];
+    const orders = standingRows(cwd);
+    const inForce = orders.ok ? activeStanding(orders.value, plan.name, planLeads(plan)) : [];
     if (inForce.length)
       warnings.push(
         `${inForce.length} standing order${inForce.length === 1 ? " is" : "s are"} already in force for fanout ${plan.name}, and every brief will carry ${inForce.length === 1 ? "it" : "them"}: ${inForce.map((row) => `"${String(row.what)}"`).join("; ")}. From an earlier run? workit ledger standing clear --fanout ${plan.name}`,

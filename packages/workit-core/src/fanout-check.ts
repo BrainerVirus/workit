@@ -22,7 +22,7 @@
 import { isChangelogPath } from "./core/changelog-gate";
 import { workspaceChangelog } from "./core/workspaces";
 import type { ResolvedForge } from "./forge/resolve";
-import { checkVerdicts, readLedger, type ReadRow } from "./ledger";
+import { checkVerdicts, type ReadRow } from "./ledger";
 import {
   FANOUT_VERSION,
   branchRef,
@@ -45,6 +45,7 @@ import {
   type LandingContext,
   type SliceLanding,
 } from "./fanout-landed";
+import { fanoutRows, verdictRows } from "./ledger-queries";
 
 export type SliceStatus = "ready" | "blocked" | "landed";
 
@@ -145,8 +146,10 @@ export function checkFanout(
   const order = landingOrder(plan.slices);
   const byId = new Map(plan.slices.map((slice) => [slice.id, slice]));
   const tips = new Map(plan.slices.map((slice) => [slice.id, branchRef(cwd, slice.branch)]));
-  const ledger = readLedger(cwd);
-  const rows: readonly ReadRow[] = ledger.ok ? ledger.value.rows : [];
+  const ledger = fanoutRows(cwd, plan);
+  const rows: readonly ReadRow[] = ledger.ok ? ledger.value : [];
+  const judging = verdictRows(cwd);
+  const verdicts = judging.ok ? judging.value : [];
 
   const breaker = forgeBreaker(options.forge ?? null);
   const landings = sliceLandings(cwd, plan, trunk, tips, rows, breaker.forge);
@@ -166,7 +169,7 @@ export function checkFanout(
             cwd,
             plan,
             slice,
-            { trunk, trunkCase, tips, landings, rows, changelogs },
+            { trunk, trunkCase, tips, landings, verdicts, changelogs },
             changedBy,
           ),
     );
@@ -342,7 +345,8 @@ type InspectContext = {
   trunkCase: ReadonlyMap<string, ReadonlySet<string>>;
   tips: ReadonlyMap<string, string | null>;
   landings: ReadonlyMap<string, SliceLanding>;
-  rows: readonly ReadRow[];
+  /** What checkVerdicts judges with. */
+  verdicts: readonly ReadRow[];
   /** The workspace changelog paths: lead-owned, never out of scope. */
   changelogs: readonly string[];
 };
@@ -393,7 +397,7 @@ function inspect(
   ctx: InspectContext,
   changedBy: Map<string, string[]>,
 ): SliceCheck {
-  const { trunk, tips, rows } = ctx;
+  const { trunk, tips, verdicts } = ctx;
   const head = tips.get(slice.id) ?? null;
   const check = blank(slice, head);
   if (!head) {
@@ -446,7 +450,7 @@ function inspect(
     if (trunkResult.length)
       check.reasons.push(`conflicts with ${plan.trunk} on ${trunkResult.join(", ")}`);
   } else check.reasons.push(`cannot merge with ${plan.trunk}: ${trunkResult.error}`);
-  const verdict = checkVerdicts(cwd, slice.branch, rows);
+  const verdict = checkVerdicts(cwd, slice.branch, verdicts);
   check.verdict = { accepted: verdict.accepted.accepted, basis: verdict.current.basis };
   return check;
 }

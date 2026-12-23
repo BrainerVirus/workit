@@ -84,7 +84,6 @@ import {
   failedVerdictUnblock,
   diffHash,
   rangeKeys,
-  readLedger,
   storeRoot,
   type LedgerActor,
   type ReadRow,
@@ -93,6 +92,7 @@ import {
 import type { LaneNeed, ReviewLane } from "./core/policy/lane";
 import { prLaneGate } from "./core/policy/pr-lane";
 import { checkVerdictsCovered, type StackCover } from "./verdict-cover";
+import { verdictRows } from "./ledger-queries";
 
 export const STACK_VERSION = 1;
 
@@ -1525,7 +1525,7 @@ export function qualify(
 export function stackStatus(ctx: Ctx, stack: StackFile): StackResult<StatusOutcome> {
   const mismatch = repoMismatch(ctx, stack);
   if (mismatch) return mismatch;
-  const ledger = readLedger(ctx.cwd, { integrity: true });
+  const ledger = verdictRows(ctx.cwd);
   if (!ledger.ok) return stackFail(ledger.code, ledger.error, ledger.unblock);
   const remote = remoteFor(ctx.cwd, ctx.resolved, stack.trunk);
   const trunkSha = trunkTip(ctx.cwd, remote, stack.trunk);
@@ -1580,7 +1580,7 @@ export function stackStatus(ctx: Ctx, stack: StackFile): StackResult<StatusOutco
             need: "non-author",
             cover: null,
           }
-        : verdictOf(ctx.cwd, entry.branch, ledger.value.rows, doc),
+        : verdictOf(ctx.cwd, entry.branch, ledger.value, doc),
     };
     branches.push(row);
     if (merged) {
@@ -2456,8 +2456,8 @@ export async function landStack(
     absorb(synced.data);
   }
   const ledgerRows = () => {
-    const ledger = readLedger(ctx.cwd, { integrity: true });
-    return ledger.ok ? ledger.value.rows : [];
+    const ledger = verdictRows(ctx.cwd);
+    return ledger.ok ? ledger.value : [];
   };
   let justRestacked = new Set(outcome.restacked);
 

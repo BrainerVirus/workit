@@ -7,7 +7,6 @@ import {
   type CodexHost,
 } from "@workit-dev/core/hooks";
 import { PROCESS_START } from "@workit-dev/core/src/hooks/deadline";
-import { budgetHooks } from "@workit-dev/core/src/hooks/budget-signal";
 
 export {
   detectCodexSurface,
@@ -42,20 +41,16 @@ export const codexCapabilities = (host: CodexHost, availability: Availability = 
     "subagent.stop": availability.subagentStop,
   });
 
-/** Codex counts calls in its launcher, so its adapter carries the tool-call budget (HookDeps.budget). */
-const adapter = { ...codexAdapter, budget: budgetHooks };
-
 export const handleCodexHook = (raw: unknown): Record<string, unknown> =>
-  dispatchHook(adapter, raw, process.env).json;
+  dispatchHook(codexAdapter, raw, process.env).json;
 
 export const runCodexHook = async (
   stdin: AsyncIterable<unknown> | Iterable<unknown> = process.stdin,
 ): Promise<void> => {
   warnOnSurfaceFallback();
-  // The adapter itself, not the surface name (HOOK_ADAPTERS carries no budget):
-  // the parse still names the surface (codex_cli or codex_desktop) from the env.
+  // The parse names the surface (codex_cli or codex_desktop) from the env.
   process.exitCode = await runAdapterHook(
-    adapter,
+    codexAdapter,
     stdin,
     process.stdout,
     process.stderr,

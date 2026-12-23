@@ -90,8 +90,7 @@ test("hooks.json registers the designed events through the exec-form launcher, n
     // Only events whose hook changes Claude's behavior are registered:
     // PreCompact cannot inject context (SessionStart compact restores it).
     // PostToolUse records raw git commits for the session; Stop continues a
-    // turn once on an unmet obligation; SubagentStop is never blocked, the
-    // launcher only drops the stopped agent's tool-call budget files.
+    // turn once on an unmet obligation; SubagentStop is never blocked.
     // SessionEnd stops the ended session's background processes (#328).
     [
       "PostToolUse",

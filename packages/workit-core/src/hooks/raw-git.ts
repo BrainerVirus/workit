@@ -42,7 +42,7 @@ import {
   resolveRuntimeWorkspaceVcs,
   workspaceReleaseTagPrefix,
 } from "../core/workspaces";
-import { appendHookObserved, readLedger } from "../ledger";
+import { appendHookObserved } from "../ledger";
 import { resolveStore, resolveTaskKey, type StoreLocation } from "../store/paths";
 import type { HookDecision, HookInput } from "./protocol";
 import { readSessionMarker, sessionMarkerFile, updateSessionMarker } from "./session-marker";
@@ -55,6 +55,7 @@ import {
   wrapperName,
   type Wrapper,
 } from "./shell-wrappers";
+import { commitRow } from "../ledger-queries";
 
 const NONE: HookDecision = { kind: "none" };
 
@@ -3532,12 +3533,8 @@ const settle = (input: HookInput, repo: Repo, file: string): void => {
   const head = headCommit(repo.dir);
   if (!head || head.sha === marker.head || head.committed < marker.at) return;
   if (head.trailer && head.trailer !== session) return;
-  const ledger = readLedger(repo.dir);
-  if (!ledger.ok) return;
-  const claimed = ledger.value.rows.some(
-    (row) => row.type === "commit.recorded" && (row.sha === head.sha || row.head === head.sha),
-  );
-  if (claimed) return;
+  const claimed = commitRow(repo.dir, head.sha);
+  if (!claimed.ok || claimed.value) return;
   appendHookObserved(repo.dir, {
     type: "commit.recorded",
     actor: { host: input.host, session, agentId: input.session.agentId },

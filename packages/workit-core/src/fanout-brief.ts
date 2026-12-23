@@ -37,7 +37,7 @@ import {
 import { mintBinding, repoIdentity } from "./core/lineage";
 import { TaskReader } from "./core/task-read";
 import { bindingLine } from "./core/worker-binding";
-import { activeStanding, readLedger, type LedgerActor } from "./ledger";
+import { activeStanding, type LedgerActor } from "./ledger";
 import {
   branchRef,
   fanoutFail,
@@ -58,6 +58,7 @@ import {
 } from "./fanout-worktree";
 import { workerOrders } from "./worker-orders";
 import { frozenInstall, installCommand, linkedFrom } from "./worktree-deps";
+import { fanoutRows, standingRows } from "./ledger-queries";
 
 export type BriefMode = "new" | "resume";
 
@@ -90,27 +91,6 @@ export type BriefOutcome = {
 };
 
 export const DEFAULT_TIMEBOX = "30 minutes";
-
-/** The TIMEBOX line's tool-call budget when the slice names none (hooks/budget-signal.ts). */
-export const DEFAULT_TOOL_CALLS = 120;
-
-/** A hard slice's default budget: three hard slices hit 120 before their gates (retro W2.18). */
-export const HARD_TOOL_CALLS = 180;
-
-/** The share of the budget by which a worker has run its full gates, leaving the rest to fix what they find. */
-const GATES_BY = 0.6;
-
-/**
- * The slice's TIMEBOX text plus a tool-call budget unless it already names
- * one (hard slices get more), and the call by which the full gates have run.
- */
-const timeboxText = (timebox: string | null, tier: string): string => {
-  const text = timebox ?? DEFAULT_TIMEBOX;
-  const named = /\b(\d+)\s+tool calls\b/u.exec(text);
-  const budget = named ? Number(named[1]) : tier === "hard" ? HARD_TOOL_CALLS : DEFAULT_TOOL_CALLS;
-  const withBudget = named ? text : `${text}, ${budget} tool calls`;
-  return `${withBudget} (run your full VERIFY gates by call ${Math.round(budget * GATES_BY)})`;
-};
 
 const REPORT = [
   "REPORT: branch, head SHA, files changed, each VERIFY command with its exit code,",
@@ -333,7 +313,7 @@ export function slicePointer(
     `WORKTREE: ${worktree}`,
     `WORKER: ${slice.id}`,
     `TIER: ${slice.tier}`,
-    `TIMEBOX: ${timeboxText(slice.timebox, slice.tier)}`,
+    `TIMEBOX: ${slice.timebox ?? DEFAULT_TIMEBOX}`,
     `Run \`${briefCommand(slice.id, plan.name)}\` and follow it exactly.`,
   ].join("\n");
   const call =
@@ -471,7 +451,7 @@ export function renderBrief(
   const found = findSlice(plan, input.slice);
   if (!found.ok) return found;
   const slice = found.data;
-  const ledger = readLedger(cwd);
+  const ledger = fanoutRows(cwd, plan);
   if (!ledger.ok) return fanoutFail(ledger.code, ledger.error, ledger.unblock);
   if (!input.actor.session)
     return fanoutFail(
@@ -489,7 +469,7 @@ export function renderBrief(
     );
   const head = branchRef(cwd, branch);
   const planned = `${slicePath(cwd, slice)}${input.attempt === null ? "" : `+try${input.attempt}`}`;
-  const made = ledger.value.rows.findLast(
+  const made = ledger.value.findLast(
     (row) =>
       row.type === "fanout.worktree.created" &&
       row.fanout === plan.name &&
@@ -524,7 +504,9 @@ export function renderBrief(
     ? `SCRATCH: ${scratch}  (yours alone, outside the repo; temp files go here, never a shared path)`
     : `SCRATCH: ${scratch}  (mkdir -p it; yours alone, outside the repo; never a shared path)`;
 
-  const standing = activeStanding(ledger.value.rows, plan.name, planLeads(plan)).map((row) => ({
+  const orders = standingRows(cwd);
+  if (!orders.ok) return fanoutFail(orders.code, orders.error, orders.unblock);
+  const standing = activeStanding(orders.value, plan.name, planLeads(plan)).map((row) => ({
     id: row.id,
     what: String(row.what),
   }));
@@ -601,7 +583,7 @@ export function renderBrief(
       exists ? planned : "<candidate worktree>",
       deps?.verifier ?? null,
     ),
-    `TIMEBOX: ${timeboxText(slice.timebox, slice.tier)}; past it without a new commit you will be replaced`,
+    `TIMEBOX: ${slice.timebox ?? DEFAULT_TIMEBOX}; past it without a new commit you will be replaced`,
     scratchLine,
     `FORBIDDEN: ${slice.forbidden.join("; ")}`,
     ...fanIn,

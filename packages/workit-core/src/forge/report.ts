@@ -2,7 +2,7 @@
 // forge-neutral status document, the `next` priority, the CI-wait verdict,
 // and rerun planning with the rerun-once rule.
 import { aheadBehind, currentBranch, fetchRefs, hasCommit, headSha, resolveRef } from "../git/rev";
-import { appendObserved, readLedger, type LedgerActor } from "../ledger";
+import { appendObserved, type LedgerActor } from "../ledger";
 import { loadCheckConfig, gateCheckNames } from "../check-config";
 import { branchLane } from "../core/policy/lane";
 import {
@@ -31,6 +31,7 @@ import {
   type RefChecks,
   type RerunTarget,
 } from "./types";
+import { checksAt, lastPrStatus } from "../ledger-queries";
 
 /**
  * What to do next, in priority order: conflicts > required rebase > threads
@@ -395,19 +396,18 @@ export function evidenceFor(
 ): CheckEvidenceDoc {
   const lane = branchLane(cwd, { base: status.base, head: status.head.sha });
   const configured = gateCheckNames(loadCheckConfig(cwd), "verification");
-  const read = readLedger(cwd);
-  const local = read.ok ? localCheckRows(read.value.rows) : [];
   const ciChecks: CiCheck[] = ci.flatMap((check) =>
     check.state === "skipped" ? [] : [{ name: check.name, state: check.state }],
   );
   const base = laneMergeBase(cwd, lane);
+  const runs = checksAt(cwd, [status.head.sha, ...(base ? [base] : [])]);
   return checkEvidence({
     lane: lane.lane,
     head: status.head.sha,
     base,
     added: newChecks(cwd, base, status.head.sha),
     configured,
-    local,
+    local: runs.ok ? localCheckRows(runs.value) : [],
     ci: ciChecks,
   });
 }
@@ -550,15 +550,9 @@ export function recordPrStatus(cwd: string, doc: PrStatusDoc, actor: LedgerActor
   if (state === "open" && checks !== "passing" && checks !== "failing" && checks !== "pending")
     return;
   try {
-    const ledger = readLedger(cwd);
-    if (!ledger.ok) return;
-    const last = ledger.value.rows.findLast(
-      (row) =>
-        row.type === "pr.status" &&
-        row.observer === "workit_cli" &&
-        row.pr === doc.number &&
-        row.repo === doc.repo,
-    );
+    const seen = lastPrStatus(cwd, doc);
+    if (!seen.ok) return;
+    const last = seen.value;
     if (
       last &&
       last.head === doc.head.sha &&

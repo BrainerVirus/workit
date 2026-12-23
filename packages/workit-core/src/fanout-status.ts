@@ -19,7 +19,7 @@ import { parseDuration } from "./duration";
 import { headChecksState, type ChecksState } from "./forge/report";
 import type { ResolvedForge } from "./forge/resolve";
 import { resolveRoleModel } from "./core/role-models";
-import { actorFromEnv, checkVerdicts, readLedger, type ReadRow, type VerdictBasis } from "./ledger";
+import { actorFromEnv, checkVerdicts, type ReadRow, type VerdictBasis } from "./ledger";
 import { sliceLandings } from "./fanout-check";
 import { forgeBreaker, inSliceRun } from "./fanout-landed";
 import {
@@ -34,6 +34,7 @@ import {
 } from "./fanout";
 import type { LandedHow } from "./fanout-landed";
 import { fanoutStackRows, type FanoutStackRow } from "./fanout-stack";
+import { fanoutRows, verdictRows } from "./ledger-queries";
 
 export const DEFAULT_STUCK_MS = 30 * 60_000;
 
@@ -172,8 +173,10 @@ export function fanoutStatus(
       `trunk ${plan.trunk} does not resolve here`,
       `git fetch origin ${plan.trunk}`,
     );
-  const ledger = readLedger(cwd);
-  const rows: readonly ReadRow[] = ledger.ok ? ledger.value.rows : [];
+  const ledger = fanoutRows(cwd, plan);
+  const rows: readonly ReadRow[] = ledger.ok ? ledger.value : [];
+  const judging = verdictRows(cwd);
+  const verdicts = judging.ok ? judging.value : [];
   const notes: string[] = [];
   if (!ledger.ok) notes.push(`ledger unreadable (${ledger.error}); verdicts read as missing`);
   if (!forge)
@@ -193,7 +196,7 @@ export function fanoutStatus(
     const seen = activity(cwd, plan, slice, rows);
     const threshold = options.stuckAfterMs ?? timeboxMs(slice.timebox) ?? DEFAULT_STUCK_MS;
     const idle = seen.last ? Math.max(0, now.getTime() - Date.parse(seen.last)) : null;
-    const verdict = seen.head ? checkVerdicts(cwd, slice.branch, rows) : null;
+    const verdict = seen.head ? checkVerdicts(cwd, slice.branch, verdicts) : null;
     const row: SliceStatusRow = {
       id,
       branch: slice.branch,

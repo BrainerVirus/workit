@@ -15,7 +15,7 @@ import { externalReposPolicy, requireGrant, targetClaims } from "../autonomy";
 import { forgeTarget } from "../core/remotes";
 import { vcsConfig, type IssueTracker } from "../core/vcs-config";
 import { currentBranch, headSha } from "../git/rev";
-import { appendObserved, readLedger, type LedgerActor } from "../ledger";
+import { appendObserved, type LedgerActor } from "../ledger";
 import {
   githubIssues,
   gitlabIssues,
@@ -25,6 +25,7 @@ import {
 } from "./issue-forge";
 import type { ResolvedForge } from "./resolve";
 import { failure, success, type ForgeErrorCode, type ForgeResult } from "./types";
+import { commentedBefore } from "../ledger-queries";
 
 const same = (left: string, right: string): boolean => left.toLowerCase() === right.toLowerCase();
 
@@ -207,20 +208,15 @@ function postedBefore(
   body: string,
 ): { url: string | null } | undefined {
   if (!actor.session) return undefined;
-  const ledger = readLedger(cwd);
-  if (!ledger.ok) return undefined;
-  const hash = bodyHash(body);
-  const row = ledger.value.rows.findLast((candidate) => {
-    const value = candidate as unknown as Record<string, unknown>;
-    return (
-      value.type === "issue.commented" &&
-      value.forge === api.kind &&
-      value.repo === api.repo &&
-      value.issue === issue &&
-      value.bodyHash === hash &&
-      candidate.actor.session === actor.session
-    );
-  }) as unknown as Record<string, unknown> | undefined;
+  const row = commentedBefore(
+    cwd,
+    bodyHash(body),
+    (candidate) =>
+      candidate.forge === api.kind &&
+      candidate.repo === api.repo &&
+      candidate.issue === issue &&
+      candidate.actor.session === actor.session,
+  );
   if (!row) return undefined;
   return { url: typeof row.url === "string" ? row.url : null };
 }

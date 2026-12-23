@@ -279,6 +279,24 @@ const isPiece = (node: Node): boolean => {
   );
 };
 
+/** What reads the ledger file rather than asking it a question (ledger-file.ts). */
+const LEDGER_READERS: ReadonlySet<string> = new Set([
+  "readLedger",
+  "ledgerKeys",
+  "readLedgerAt",
+  "selectRows",
+  "newestRows",
+]);
+/** Calls that read a file's bytes. */
+const FILE_READS = /^(?:readFile(?:Sync)?|open(?:Sync)?|createReadStream)$/u;
+/** The readers that need every row, and how many times each may read them. */
+const WHOLE_LEDGER_READERS: Readonly<Record<string, number>> = {
+  // `verify-integrity` reports on every row; it and `check` compare each with store.db's copy.
+  "packages/workit-cli/src/verbs/ledger.ts": 2,
+  // `gc --store`: any row may name a blob that must stay.
+  "packages/workit-cli/src/verbs/gc.ts": 1,
+};
+
 export const RULES: Record<string, RepoRule> = {
   "spawn-timeout": {
     cited: "#644/#660: pr create hung past the host timeout on an unbounded spawnSync",
@@ -429,6 +447,42 @@ export const RULES: Record<string, RepoRule> = {
               );
             }
           }
+        },
+      };
+    },
+  },
+  "ledger-queries": {
+    cited:
+      "storage slice 1: about 58 callers each parsed the whole ledger (37 MB, 300 MB of memory) to find a few rows",
+    fix: "ask a named query of packages/workit-core/src/ledger-queries.ts, or add one named by what you want to know",
+    only: PACKAGES,
+    skip: /^packages\/workit-core\/src\/ledger-(?:file|queries)\.ts$/u,
+    visit: (report, file) => {
+      let left = WHOLE_LEDGER_READERS[file] ?? 0;
+      /** Variables that hold `ledgerPath(...)`. */
+      const paths = new Set<string>();
+      return {
+        ImportSpecifier(specifier) {
+          const imported = name(child(specifier, "imported")) ?? "";
+          if (LEDGER_READERS.has(imported) && name(child(specifier, "local")) !== imported)
+            report(specifier, `${imported} is imported under another name`);
+        },
+        VariableDeclarator(declarator) {
+          const init = child(declarator, "init");
+          const id = name(child(declarator, "id"));
+          if (init && id && calleeName(init)?.split(".").at(-1) === "ledgerPath") paths.add(id);
+        },
+        CallExpression(call) {
+          const called = calleeName(call)?.split(".").at(-1) ?? "";
+          if (FILE_READS.test(called)) {
+            const [first] = children(call, "arguments");
+            const at =
+              first?.type === "MemberExpression" ? child(first, "object") : (first ?? null);
+            if (paths.has(name(at) ?? "")) report(call, `${called} on the ledger's path`);
+          }
+          if (!LEDGER_READERS.has(called)) return;
+          if (/^(?:readLedger|ledgerKeys)$/u.test(called) && left-- > 0) return;
+          report(call, `${called} reads the ledger file itself`);
         },
       };
     },

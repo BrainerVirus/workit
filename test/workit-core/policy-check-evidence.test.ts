@@ -8,6 +8,7 @@ import {
   evidenceLines,
   verdictEvidence,
 } from "../../packages/workit-core/src/core/policy/check-evidence";
+import { appendObserved } from "@/packages/workit-core/src/ledger";
 
 const HEAD = "a".repeat(40);
 const configured = ["test", "lint", "typecheck", "packaging", "check"];
@@ -128,15 +129,16 @@ test("G a red check the merge base does not configure, T it is new and stays fai
   const base = commit({ test: "bun test" }, { "a.ts": "a();\n" });
   git("switch", "-q", "-c", "feature/x");
   const head = commit({ test: "bun test", lint: "bun lint" }, { "a.ts": 'spawnSync("ls");\n' });
-  const failed = (name: string) => ({
-    type: "check",
-    observer: "workit_cli",
-    configured: true,
-    result: "failed",
-    name,
-    head,
-  });
-  const doc = verdictEvidence(root, { head, base: "main", rows: [failed("test"), failed("lint")] });
+  for (const name of ["test", "lint"])
+    appendObserved(root, {
+      type: "check",
+      actor: { host: "cli", session: null, agentId: null },
+      configured: true,
+      result: "failed",
+      name,
+      head,
+    });
+  const doc = verdictEvidence(root, { head, base: "main" });
   expect(doc.needed).toMatchObject([
     { name: "test", status: "failing", base: { sha: base, result: "missing" } },
     { name: "lint", status: "failing", base: { sha: base, result: "absent" } },
