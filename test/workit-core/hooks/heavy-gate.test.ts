@@ -18,13 +18,13 @@ import {
 } from "node:fs";
 import os, { tmpdir } from "node:os";
 import path from "node:path";
-import { TaskStore, WorkitCore } from "@/packages/workit-core/src/core";
 import { markerFile } from "@/packages/workit-core/src/core/live-session";
 import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
 import { handleCodexHook } from "@/packages/workit-codex/hooks/workit-hook";
 import { observeShellBefore } from "@/packages/workit-opencode/src/v2/shell";
 import { evaluateShellPermission } from "@/packages/workit-opencode/src/v2/permissions";
 import { main } from "@/packages/workit-cli/src/main";
+import { legacyTask } from "../legacy-task";
 
 const KEYS = [
   "PATH",
@@ -305,14 +305,7 @@ test("Given `workit check -- git checkout -b x`, When the hook runs, Then branch
 
 test("Given an open product choice, When a write runs inside the wrapper, Then the before-write gate denies it like raw touch", () => {
   const root = repo();
-  const core = new WorkitCore(new TaskStore(root), {
-    root,
-    caller: { host: "workit_cli", actor: "cli" },
-    capabilities: [],
-    constraints: [],
-    now: "2026-01-01T00:00:00Z",
-  });
-  expect(core.policy({ action: "assess", productChoiceOpen: "yes" }).ok).toBe(true);
+  legacyTask(root);
   for (const command of [
     "touch src/a.ts",
     "workit check -- touch src/a.ts",

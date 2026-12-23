@@ -63,9 +63,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   CHECKS_FILE,
-  checkCommand,
   checkRoot,
-  gateCheckNames,
   lightCommand,
   loadCheckConfig,
   matchesNamedCheck,
@@ -85,7 +83,6 @@ import { nodeMismatch, type NodeMismatch } from "@workit-dev/core/src/check-node
 import { rerunFailures, type Rerun } from "@workit-dev/core/src/check-rerun";
 import { runGit } from "@workit-dev/core/src/git/hide-unstaged";
 import { headSha, worktreeSignal, worktreeTree } from "@workit-dev/core/src/git/rev";
-import pkg from "../../package.json" with { type: "json" };
 import {
   MAX_LINE_BYTES,
   actorFromEnv,
@@ -313,8 +310,6 @@ type TaskOutcome = {
   task: { id: string; created: boolean } | null;
   note: string | null;
   evidenceId: string | null;
-  satisfies: string[];
-  stillUnsatisfied: Array<{ requirement: string; ruleId: string; reason: string; unblock: string }>;
   error: { code: EnvelopeCode; message: string } | null;
 };
 
@@ -330,14 +325,11 @@ async function recordInTask(
   storeDir: string,
   requested: string | null,
   observation: Record<string, unknown>,
-  unblockFor: (dimension: string) => string,
 ): Promise<TaskOutcome> {
   const empty: TaskOutcome = {
     task: null,
     note: null,
     evidenceId: null,
-    satisfies: [],
-    stillUnsatisfied: [],
     error: null,
   };
   // The engine pulls zod; load it only here.
@@ -389,42 +381,7 @@ async function recordInTask(
         message: `${recorded.code}: ${recorded.error}`,
       },
     };
-  const outcome: TaskOutcome = {
-    ...empty,
-    task: { id: taskId, created },
-    evidenceId: recorded.data.id,
-  };
-  const view = core.task({ schemaVersion: 1, action: "inspect", taskId, view: "summary" });
-  const task = store.readTask(taskId);
-  if (!view.ok || !task.ok) return outcome;
-  const requirements = (view.data as { requirements?: unknown }).requirements;
-  if (!Array.isArray(requirements)) return outcome;
-  const byId = new Map<string, NonNullable<typeof task.data.policy>["requirements"][number]>();
-  for (const entry of task.data.policy?.requirements ?? [])
-    if (!byId.has(entry.id)) byId.set(entry.id, entry);
-  for (const item of requirements as Array<{
-    requirementId: string;
-    status: string;
-    evidenceIds: string[];
-    reason: string;
-  }>) {
-    const requirement = byId.get(item.requirementId);
-    if (!requirement) continue;
-    if (item.status === "satisfied" && item.evidenceIds.includes(recorded.data.id))
-      outcome.satisfies.push(requirement.id);
-    else if (
-      (item.status === "unsatisfied" || item.status === "unavailable") &&
-      (requirement.dimension === "testing" || requirement.dimension === "verification") &&
-      requirement.before === "close"
-    )
-      outcome.stillUnsatisfied.push({
-        requirement: requirement.id,
-        ruleId: requirement.ruleId,
-        reason: item.reason,
-        unblock: unblockFor(requirement.dimension),
-      });
-  }
-  return outcome;
+  return { ...empty, task: { id: taskId, created }, evidenceId: recorded.data.id };
 }
 
 /**
@@ -1242,14 +1199,6 @@ export async function run(argv: string[], io: Io): Promise<number> {
   const store = storeRoot(io.cwd);
   const actor = actorFromEnv(io.env);
   let { key, signal, unsure } = observeCode(io.cwd, options.base);
-  const unblockFor = (dimension: string): string => {
-    const version = (pkg as { version: string }).version;
-    if (config.error) return `fix ${CHECKS_FILE}, then ${checkCommand("<name>", version)}`;
-    const names = gateCheckNames(config, dimension);
-    return names.length
-      ? checkCommand(names[0], version)
-      : `add ${CHECKS_FILE} (e.g. {"checks":{"test":"<your test command>"}}), then ${checkCommand("test", version)}`;
-  };
   const storeDir = io.env.WORKIT_WORKSPACE_ROOT || top;
   // #1053: a configured check whose exact tree and argv already passed here
   // spawns nothing; the new row names that run and carries no duration;
@@ -1287,41 +1236,35 @@ export async function run(argv: string[], io: Io): Promise<number> {
     const age = formatWait(Date.now() - Date.parse(prior.at));
     const line = `workit check ${label}: reused passing run ${reusedFrom} (same tree ${key.tree?.slice(0, 12)}, ${age} ago); --force reruns`;
     const ledgerRowId = String(appended.value.id);
-    const task = await recordInTask(
-      io,
-      storeDir,
-      options.task,
-      {
-        observer: "workit_cli",
-        name,
-        configured,
-        argv: command,
-        shell: false,
-        cwd: relCwd,
-        exitCode: 0,
-        // The observation schema needs a number; the ledger row (ledgerRowId) says reusedFrom.
-        durationMs: 0,
-        timedOut: false,
-        head: key.head,
-        tree: key.tree,
-        dirty: key.dirty,
-        signal,
-        treeAfter: key.tree,
-        modifiedWorktree: false,
-        base: key.base,
-        patchId: key.patchId,
-        environment: environmentFingerprint(io.env),
-        logDigest,
-        logRef,
-        logTail: [`reused passing run ${reusedFrom}`],
-        ledgerRowId,
-        attestation: null,
-      },
-      unblockFor,
-    );
+    const task = await recordInTask(io, storeDir, options.task, {
+      observer: "workit_cli",
+      name,
+      configured,
+      argv: command,
+      shell: false,
+      cwd: relCwd,
+      exitCode: 0,
+      // The observation schema needs a number; the ledger row (ledgerRowId) says reusedFrom.
+      durationMs: 0,
+      timedOut: false,
+      head: key.head,
+      tree: key.tree,
+      dirty: key.dirty,
+      signal,
+      treeAfter: key.tree,
+      modifiedWorktree: false,
+      base: key.base,
+      patchId: key.patchId,
+      environment: environmentFingerprint(io.env),
+      logDigest,
+      logRef,
+      logTail: [`reused passing run ${reusedFrom}`],
+      ledgerRowId,
+      attestation: null,
+    });
     if (io.json)
       io.stdout(
-        `${JSON.stringify({ ok: !task.error, code: task.error?.code ?? "ok", data: { name, argv: command, configured, exitCode: 0, reusedFrom, ledgerRowId, evidenceId: task.evidenceId, task: task.task, satisfies: task.satisfies, stillUnsatisfied: task.stillUnsatisfied, checkout: top, head: key.head, tree: key.tree, dirty: key.dirty, durationMs: null }, ...(task.error ? { error: task.error.message } : {}) })}\n`,
+        `${JSON.stringify({ ok: !task.error, code: task.error?.code ?? "ok", data: { name, argv: command, configured, exitCode: 0, reusedFrom, ledgerRowId, evidenceId: task.evidenceId, task: task.task, checkout: top, head: key.head, tree: key.tree, dirty: key.dirty, durationMs: null }, ...(task.error ? { error: task.error.message } : {}) })}\n`,
       );
     else {
       io.stderr(`${line}\n`);
@@ -1620,11 +1563,9 @@ export async function run(argv: string[], io: Io): Promise<number> {
         task: null,
         note: "interrupted: not recorded in a task",
         evidenceId: null,
-        satisfies: [],
-        stillUnsatisfied: [],
         error: null,
       }
-    : await recordInTask(io, storeDir, options.task, observation, unblockFor);
+    : await recordInTask(io, storeDir, options.task, observation);
 
   const warnings = countWarnings(result.log);
   const data = {
@@ -1662,8 +1603,6 @@ export async function run(argv: string[], io: Io): Promise<number> {
     ...(light ? { light } : {}),
     ...(options.noLease ? { noLease: { reason: options.reason } } : {}),
     ...(task.note ? { taskNote: task.note } : {}),
-    satisfies: task.satisfies,
-    stillUnsatisfied: task.stillUnsatisfied,
     attested: false,
   };
   const recordError = !ledger.ok
@@ -1686,17 +1625,13 @@ export async function run(argv: string[], io: Io): Promise<number> {
   const summary = `workit check ${label}: ${passed ? "passed, exit 0" : (error ?? "failed")} in ${durationMs} ms (${configured ? "configured" : "ad-hoc"}${warnings ? `; warnings: ${warnings}` : ""}${name && !configured && config.checks.some((item) => item.name === name) ? `; not the configured command for "${name}"` : ""}); ${task.evidenceId ? `evidence ${task.evidenceId} on task ${task.task?.id}` : (task.note ?? (task.error ? `task: ${task.error.message}` : "ledger only"))}; ran in ${top}${key.head ? ` @ ${key.head.slice(0, 12)}` : ""}; log: ${logPath ?? "not stored"}`;
   if (io.json)
     io.stdout(
-      `${JSON.stringify({ ok: code === "ok", code, data, ...(error ? { error } : {}), ...(task.stillUnsatisfied[0] ? { unblock: task.stillUnsatisfied[0].unblock } : {}) })}\n`,
+      `${JSON.stringify({ ok: code === "ok", code, data, ...(error ? { error } : {}) })}\n`,
     );
   else {
     if (!options.full)
       io.stdout(boundedOutput(shown.log, OUTPUT_LINES, stderrTails.get(shown), !passed));
     io.stderr(`${summary}\n`);
     if (recordError && passed) io.stderr(`workit: ${recordError.message}\n`);
-    // The pre-run note already said an ad-hoc run of a configured name leaves its gate open.
-    if (!shadowed)
-      for (const gap of task.stillUnsatisfied)
-        io.stderr(`  still unsatisfied: ${gap.ruleId}: ${gap.reason}\n`);
   }
   if (!interruptedBy && (modifiedWorktree || unsure)) {
     if (passed) grouped.get(io)?.push(label);

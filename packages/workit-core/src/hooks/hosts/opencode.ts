@@ -77,7 +77,7 @@ export const OPENCODE_DESCRIPTOR: HostDescriptor = {
       requires: ["event:subagent.start"],
       assurance: "agent_guided",
       reason:
-        "independent review runs as a native child session; evidence evaluation enforces creator and duplicate-reviewer exclusion",
+        "independent review runs as a native child session; the ledger tells its verdicts from the author's",
     },
   ],
 };

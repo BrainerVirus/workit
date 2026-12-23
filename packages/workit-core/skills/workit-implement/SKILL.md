@@ -11,9 +11,8 @@ description: Build a requested change in small verified steps - follow local pat
    neighbour that already does something similar. Copy its patterns, names and
    error handling. Repo rules (AGENTS.md, CLAUDE.md, lint config) win.
 2. On the default branch? Branch first: `workit git branch --kind feature --slug <s>` (host note: a Claude Code host-isolated worktree uses plain `git switch -c`).
-   Tracking it? Judge once: `workit policy assess --judge risk=normal behavior=yes
-   product-choice=no plan=no` (trivial and no for a mechanical fix). Already
-   judged? Cite the plan with `--ref <path>` or record the decision; don't re-judge.
+   A risk the diff does not show (data loss, a rollout): `workit ledger risk
+   high --why "<why>"` raises its review. An open product choice is the user's: ask first.
 3. Small steps that each leave the tree green. Behavior change: write the
    acceptance as Given/When/Then and see a test fail first (workit-bdd).
    Mechanical change: the existing checks are enough. A codemod or schematic
@@ -35,8 +34,8 @@ description: Build a requested change in small verified steps - follow local pat
    when that was requested, or the request implies delivery and the effective
    endpoint in `workit grant show` is `pr`, `green` or `merged`; `green` and
    `merged` keep babysitting. Otherwise it is `commit`.
-7. Verify as far as the review lane asks (`workit policy assess`, `workit pr
-   status`). Lane none: no verdict. Lane self: after `workit check test` passes,
+7. Verify as far as the review lane asks (`workit pr status`; before a PR,
+   `workit deslop scan`). Lane none: no verdict. Lane self: after `workit check test` passes,
    record `workit ledger verdict tests-verified --self --how "<what you ran>"`;
    it reads self-reviewed, never verified, and is enough. Focused, full, high
    risk or `verification: self|independent` merges: one fresh verifier per PR after the last push, its own host-derived session (Claude Code: the `verifier` agent with the `model` (and `effort`) of `workit models show --role verifier`; Codex

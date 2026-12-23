@@ -185,11 +185,6 @@
       "reason": "prose, not a command"
     },
     {
-      "command": "workit policy assess --ref <path>",
-      "right": "neither",
-      "reason": "a `<placeholder>`: PowerShell reserves `<` (a parse error); segmentsOf reads `>` as a redirect, tree-sitter a bare word"
-    },
-    {
       "command": "shell write recognition: working-tree edits only, with their targets; never quotes or history moves",
       "right": "not-shell",
       "reason": "prose, not a command"

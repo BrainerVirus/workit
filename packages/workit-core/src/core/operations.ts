@@ -1,22 +1,18 @@
-// The operation request schemas agents send (task, policy, evidence, finding,
-// decision, worker, state). Built at load, so they live apart from the record
+// The operation request schemas agents send (task, finding,
+// decision, worker). Built at load, so they live apart from the record
 // schemas in task-contract.ts: hooks read records and never parse operations.
 import * as z from "./zod-mini";
 import {
   SCHEMA_VERSION,
   assignmentSchema,
   decisionSchema,
-  digest,
-  exportBundleSchema,
   failure,
   id,
   idRef,
   intentSchema,
-  nullableDigest,
   outcomeSchema,
   progressSchema,
   refSchema,
-  reportedEvidenceSchema,
   revision,
   scopeSchema,
   success,
@@ -91,26 +87,6 @@ const taskOperations = {
     decisionIds: z.optional(z.array(id)),
   }),
 };
-/** Judgment values as sent; core/policy/judgment.ts maps aliases and validates. */
-const rawJudgment = z.record(z.string(), z.unknown());
-const policyOperations = {
-  assess: operation({
-    action: z.literal("assess"),
-    ...taskId,
-    expectedRevision: z.optional(revision),
-    judgment: rawJudgment,
-  }),
-  preview: operation({ action: z.literal("preview"), ...taskId, judgment: rawJudgment }),
-  explain: operation({ action: z.literal("explain"), ...taskId }),
-};
-const evidenceOperations = {
-  record: operation({
-    action: z.literal("record"),
-    ...taskId,
-    expectedRevision: z.optional(revision),
-    evidence: reportedEvidenceSchema,
-  }),
-};
 const findingOperations = {
   record: operation({
     action: z.literal("record"),
@@ -119,7 +95,6 @@ const findingOperations = {
     claim: text,
     consequence: text,
     scope: scopeSchema,
-    candidateId: z.optional(nullableDigest),
     refs: z.array(refSchema),
   }),
   resolve: operation({
@@ -129,7 +104,6 @@ const findingOperations = {
     findingId: idRef,
     disposition: z.enum(["open", "fixed", "dismissed", "deferred"]),
     reason: text,
-    evidenceIds: z.array(idRef),
     decisionIds: z.array(idRef),
   }),
 };
@@ -145,7 +119,6 @@ const decisionOperations = {
       workspaceId: z.optional(id),
     }),
     response: decisionSchema.shape.response,
-    requirementIds: z.array(digest),
   }),
   revoke: operation({
     action: z.literal("revoke"),
@@ -161,7 +134,7 @@ const workerOperations = {
     ...taskId,
     ...revisions,
     expectedWorkspaceRevision: z.optional(revision),
-    assignment: assignmentSchema,
+    assignment: z.omit(assignmentSchema, { requirementIds: true, candidateId: true }),
   }),
   report: operation({
     action: z.literal("report"),
@@ -169,7 +142,7 @@ const workerOperations = {
     expectedRevision: z.optional(revision),
     expectedWorkspaceRevision: z.optional(revision),
     workerId: idRef,
-    report: workerReportSchema,
+    report: z.omit(workerReportSchema, { evidenceIds: true }),
   }),
   cancel: operation({
     action: z.literal("cancel"),
@@ -180,34 +153,19 @@ const workerOperations = {
     reason: text,
   }),
 };
-const stateOperations = {
-  export: operation({ action: z.literal("export"), ...taskId }),
-  import: operation({
-    action: z.literal("import"),
-    expectedWorkspaceRevision: z.optional(z.nullable(revision)),
-    bundle: exportBundleSchema,
-  }),
-};
-
 export const operationSchemas = {
   task: z.discriminatedUnion("action", Object.values(taskOperations) as any),
-  policy: z.discriminatedUnion("action", Object.values(policyOperations) as any),
-  evidence: z.discriminatedUnion("action", Object.values(evidenceOperations) as any),
   finding: z.discriminatedUnion("action", Object.values(findingOperations) as any),
   decision: z.discriminatedUnion("action", Object.values(decisionOperations) as any),
   worker: z.discriminatedUnion("action", Object.values(workerOperations) as any),
-  state: z.discriminatedUnion("action", Object.values(stateOperations) as any),
 } as const;
 export type OperationRequest = z.infer<(typeof operationSchemas)[OperationFamily]>;
 /** Every action of each family, in contract order: the one action table. */
 export const OPERATION_ACTIONS: Record<OperationFamily, readonly string[]> = {
   task: Object.keys(taskOperations),
-  policy: Object.keys(policyOperations),
-  evidence: Object.keys(evidenceOperations),
   finding: Object.keys(findingOperations),
   decision: Object.keys(decisionOperations),
   worker: Object.keys(workerOperations),
-  state: Object.keys(stateOperations),
 };
 
 /**
@@ -223,12 +181,9 @@ const advertised = (options: Record<string, z.ZodMiniObject>) =>
   z.discriminatedUnion("action", withImplicitTask(options) as any);
 export const advertisedOperationSchemas = {
   task: advertised(taskOperations),
-  policy: advertised(policyOperations),
-  evidence: advertised(evidenceOperations),
   finding: advertised(findingOperations),
   decision: advertised(decisionOperations),
   worker: advertised(workerOperations),
-  state: advertised(stateOperations),
 } as const;
 export type TaskStartRequest = z.infer<typeof taskOperations.start>;
 

@@ -4,10 +4,9 @@
 // without a write hook say the gate is advisory.
 import { afterAll, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { TaskStore, WorkitCore } from "@/packages/workit-core/src/core";
 import {
   claudeCodeAdapter,
   codexAdapter,
@@ -16,6 +15,7 @@ import {
 } from "@/packages/workit-core/src/hooks/index";
 import { recordDecision } from "@/packages/workit-core/src/ledger";
 import { evaluateShellPermission } from "@/packages/workit-opencode/src/v2/permissions";
+import { legacyTask } from "../legacy-task";
 import { fixture, tempRoot } from "./hook-fixtures";
 
 const roots: string[] = [];
@@ -23,8 +23,8 @@ afterAll(() => {
   for (const dir of roots) rmSync(dir, { recursive: true, force: true });
 });
 
-/** A git checkout on feature/x whose branch task carries `judgment`. */
-const judged = (judgment: Record<string, unknown>) => {
+/** A git checkout on feature/x whose branch task, of 3.3.0, has an open product choice. */
+const judged = () => {
   const root = tempRoot("workit-write-gate-");
   roots.push(root);
   const git = (...args: string[]) =>
@@ -32,16 +32,8 @@ const judged = (judgment: Record<string, unknown>) => {
   git("init", "-q", "-b", "feature/x");
   git("commit", "-q", "--allow-empty", "-m", "init");
   mkdirSync(path.join(root, "src"));
-  const core = new WorkitCore(new TaskStore(root), {
-    root,
-    caller: { host: "workit_cli", actor: "cli" },
-    capabilities: [],
-    constraints: [],
-    now: "2026-01-01T00:00:00Z",
-  });
-  const assessed = core.policy({ action: "assess", ...judgment });
-  if (!assessed.ok) throw new Error(assessed.error);
-  return { root, core };
+  legacyTask(root);
+  return { root };
 };
 
 const claude = (root: string, toolName: string, toolInput: Record<string, unknown>) =>
@@ -70,7 +62,7 @@ const decide = (root: string) =>
   ).toBe(true);
 
 test("G an open product choice, W Claude Code edits code, T denied with the decision unblock until the decision is recorded", () => {
-  const { root } = judged({ productChoiceOpen: "yes" });
+  const { root } = judged();
   const denied = claude(root, "Write", { file_path: "src/a.ts", content: "x" });
   expect(denied.hookSpecificOutput?.permissionDecision).toBe("deny");
   expect(denied.hookSpecificOutput?.permissionDecisionReason).toContain(
@@ -98,36 +90,8 @@ test("G an open product choice, W Claude Code edits code, T denied with the deci
   expect(claude(root, "Write", { file_path: "src/a.ts" }).hookSpecificOutput).toBeUndefined();
 });
 
-test("G a needed plan, W OpenCode edits code, T denied with the plan unblock until the plan is recorded", () => {
-  const { root, core } = judged({ needsPlan: true });
-  const denied = opencode(root, "edit", ["src/a.ts"]);
-  expect(denied.effect).toBe("deny");
-  expect(denied.message).toContain("workit policy assess --ref <path>");
-  expect(opencode(root, "shell", ["sed -i s/a/b/ src/a.ts"]).effect).toBe("deny");
-  expect(opencode(root, "shell", ["git status"]).effect).toBe("allow");
-  expect(opencode(root, "edit", ["docs/plan.md"]).effect).toBe("allow");
-  writeFileSync(path.join(root, "docs-plan.md"), "# plan\n");
-  // A ref to a missing file does not count; an existing one does.
-  expect(core.policy({ action: "assess", refs: ["docs/missing.md"] }).ok).toBe(true);
-  expect(opencode(root, "edit", ["src/a.ts"]).effect).toBe("deny");
-  expect(core.policy({ action: "assess", refs: "docs-plan.md" }).ok).toBe(true);
-  expect(opencode(root, "edit", ["src/a.ts"]).effect).toBe("allow");
-});
-
-test("G a high-risk judgment, T Claude Code denies code writes before a plan; trivial work is never gated", () => {
-  const { root } = judged({ riskTier: "high" });
-  const denied = claude(root, "Write", { file_path: "src/a.ts", content: "x" });
-  expect(denied.hookSpecificOutput?.permissionDecision).toBe("deny");
-  expect(denied.hookSpecificOutput?.permissionDecisionReason).toContain("plan");
-  expect(claude(root, "Write", { file_path: "docs/plan.md" }).hookSpecificOutput).toBeUndefined();
-  const trivial = judged({ riskTier: "trivial", behaviorChange: true });
-  expect(
-    claude(trivial.root, "Write", { file_path: "src/a.ts" }).hookSpecificOutput,
-  ).toBeUndefined();
-});
-
 test("G an open product choice, W an OpenCode write names no file, T it is gated as an unknown target", () => {
-  const { root } = judged({ productChoiceOpen: "yes" });
+  const { root } = judged();
   expect(opencode(root, "edit", []).effect).toBe("deny");
   expect(opencode(root, "edit", ["docs/notes.md"]).effect).toBe("allow");
 });
@@ -147,7 +111,7 @@ const codexPatch = (root: string, patch?: string) =>
   };
 
 test("G an open product choice, W Codex apply_patch edits code, T denied with the decision unblock; docs stay writable and the session claims no advisory gate", () => {
-  const { root } = judged({ productChoiceOpen: "yes" });
+  const { root } = judged();
   const start = dispatchHook(codexAdapter, fixture("codex", "session-start", root), {}).json as {
     hookSpecificOutput?: { additionalContext?: string };
   };
@@ -198,7 +162,7 @@ test("G an open product choice, W Codex apply_patch edits code, T denied with th
 });
 
 test("G an open product choice, W a Codex shell command writes a source file, T it is denied; reads and doc writes pass", () => {
-  const { root } = judged({ productChoiceOpen: "yes" });
+  const { root } = judged();
   const shell = (command: string) =>
     (
       dispatchHook(
@@ -286,7 +250,7 @@ test("G an open product choice, W a command starts with a keyword or a brace, T 
   };
   for (const [host, run] of Object.entries(hosts)) {
     // A checkout each: a second host in one is another live session, refused on Windows.
-    const { root } = judged({ productChoiceOpen: "yes" });
+    const { root } = judged();
     for (const command of UNCHANGED)
       expect(run(root, command), `${host}: ${command}`).toBe("allow");
     for (const command of ["rm src/core.ts", "echo x > C:\\x\\y"])
@@ -295,7 +259,7 @@ test("G an open product choice, W a command starts with a keyword or a brace, T 
 });
 
 test("the gate never blocks its own unblock path, files outside the checkout, or Markdown/docs/plans; it does gate .txt and nested docs dirs", () => {
-  const { root } = judged({ productChoiceOpen: true, needsPlan: true });
+  const { root } = judged();
   const bash = (command: string) =>
     claude(root, "Bash", { command }).hookSpecificOutput?.permissionDecision ?? "allow";
   const write = (file_path: string) =>
@@ -311,37 +275,8 @@ test("the gate never blocks its own unblock path, files outside the checkout, or
   expect(bash("cp src/a.ts src/b.ts")).toBe("deny");
 });
 
-test("G a needed plan, W an approved limitation waives it, T the write gate clears as close-time evaluation does", () => {
-  const { root, core } = judged({ needsPlan: true });
-  expect(opencode(root, "edit", ["src/a.ts"]).effect).toBe("deny");
-  const plan = core.policy({ action: "explain" });
-  if (!plan.ok || !plan.data) throw new Error("explain failed");
-  const requirement = plan.data.requirements.find((item) => item.ruleId === "plan")!;
-  expect(
-    core.decision({
-      action: "record",
-      purpose: "limitation",
-      response: "approved",
-      presented: "Skip the written plan for this one?",
-      requirementIds: [requirement.id],
-    }).ok,
-  ).toBe(true);
-  expect(opencode(root, "edit", ["src/a.ts"]).effect).toBe("allow");
-});
-
-test("G a long-lived host, W the cited plan file appears without a new revision, T the cached gate re-reads it", () => {
-  const { root, core } = judged({ needsPlan: true, refs: ["docs-plan.txt"] });
-  expect(opencode(root, "edit", ["src/a.ts"]).effect).toBe("deny");
-  writeFileSync(path.join(root, "docs-plan.txt"), "plan\n");
-  expect(opencode(root, "edit", ["src/a.ts"]).effect).toBe("allow");
-  // The cited plan itself is writable even though .txt is not exempt.
-  void core;
-  rmSync(path.join(root, "docs-plan.txt"));
-  expect(opencode(root, "edit", ["docs-plan.txt"]).effect).toBe("allow");
-});
-
 test("G a checkout reached through a symlink (macOS /var → /private/var), T in-checkout edits stay gated and outside ones do not", () => {
-  const { root } = judged({ productChoiceOpen: true });
+  const { root } = judged();
   const link = path.join(tmpdir(), `workit-link-${process.pid}-${Date.now()}`);
   symlinkSync(root, link, "dir");
   roots.push(link);

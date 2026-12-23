@@ -8,6 +8,8 @@
 //                          # the user's keep: cleanup at the end of work leaves
 //                          # that branch, worktree or registered process (#835)
 //   workit ledger ruling   "<what>" --why "<why>" --cost-if-wrong "<…>" [--ref …]
+//   workit ledger risk     high|normal --why "<why>"   # raises the checked-out branch's lane to full;
+//                          # normal takes that back, never below what the diff asks
 //   workit ledger verdict  <result> --how "<method/evidence>" --head <commit judged> [--kind unit|live|perf|review]
 //                          [--pr n|--branch b] [--base <ref>] [--surface ui|cli|api]
 //                          [--evidence <ref>…] [--capture <file>…] [--self]
@@ -137,6 +139,7 @@ import {
   verdictEvidence,
   type CheckEvidenceDoc,
 } from "@workit-dev/core/src/core/policy/check-evidence";
+import { branchLane } from "@workit-dev/core/src/core/policy/lane";
 import { keepDecisions, underKeeps } from "@workit-dev/core/src/core/cleanup";
 import { keepProc, openProcs, unkeepProc } from "@workit-dev/core/src/core/procs";
 import { readProc } from "@workit-dev/core/src/store/threads/procs";
@@ -232,7 +235,7 @@ function liftSuperseded(
 }
 
 const USAGE =
-  "workit ledger decision|ruling|verdict|void|standing|list|check ... (workit help ledger for the grammar)";
+  "workit ledger decision|ruling|risk|verdict|void|standing|list|check ... (workit help ledger for the grammar)";
 const VOID_USAGE = 'workit ledger void <verdict id|#n> --reason "<why>" [--json]';
 const STANDING_USAGE =
   'workit ledger standing add "<order>" | add --stop ["<note>"] | add --clear | list | clear [<id>]  [--fanout <name>] [--json]';
@@ -375,6 +378,7 @@ const usage = (io: Io, error: string): number =>
 const SUBCOMMANDS = [
   "decision",
   "ruling",
+  "risk",
   "verdict",
   "standing",
   "list",
@@ -385,6 +389,54 @@ const SUBCOMMANDS = [
 ];
 
 /** Words a judge uses for a result that no spelling distance reaches (#1173). */
+const RISK_USAGE = 'workit ledger risk high|normal --why "<why>"';
+
+/**
+ * The checked-out branch's risk as its people judge it (`policy.judged`, read
+ * by policy/current-judgment.ts): `high` raises the review lane to full,
+ * `normal` leaves it to the diff.
+ */
+function recordRisk(
+  io: Io,
+  actor: RecordContext["actor"],
+  rest: readonly string[],
+  why: string | undefined,
+): number {
+  const [riskTier] = rest;
+  if (rest.length !== 1 || (riskTier !== "high" && riskTier !== "normal") || !why?.trim())
+    return emit(
+      io,
+      fail("invalid_input", "ledger risk takes high or normal, and --why", { unblock: RISK_USAGE }),
+    );
+  const branch = currentBranch(io.cwd);
+  if (!branch)
+    return emit(
+      io,
+      fail("invalid_input", "HEAD is detached; a risk is recorded on a branch", {
+        unblock: "git switch <branch>",
+      }),
+    );
+  const row = appendObserved(io.cwd, {
+    type: "policy.judged",
+    actor,
+    branch,
+    head: headSha(io.cwd),
+    judgment: { riskTier },
+    why: why.trim(),
+  });
+  if (!row.ok) return failed(io, row);
+  const { lane, reasons } = branchLane(io.cwd, {
+    head: null,
+    workingTree: true,
+    judgment: { riskTier },
+  });
+  return emit(
+    io,
+    ok({ ...row.value, lane, reasons }),
+    () => `recorded risk ${riskTier} on ${branch}: lane ${lane} (${reasons.join("; ")})`,
+  );
+}
+
 const RESULT_WORDS: Readonly<Record<string, string>> = {
   rejected: "failed",
   approved: "verified",
@@ -930,6 +982,7 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
   const acting = actorFor(io, values);
   if (acting instanceof Error) return usage(io, acting.message);
   const { actor } = acting;
+  if (sub === "risk") return recordRisk(io, actor, rest, values.why);
   const context: RecordContext = {
     cwd: io.cwd,
     actor,
@@ -1307,7 +1360,6 @@ async function ledgerFinding(argv: string[], io: Io): Promise<number> {
       claim: text,
       consequence: "<what goes wrong because of it>",
       scope: { description: "checkout", paths: ["."], exclusions: [] },
-      candidateId: null,
       refs: [],
     }).replaceAll("'", "'\\''");
     return emit(

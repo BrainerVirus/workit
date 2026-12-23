@@ -253,6 +253,23 @@ test("the registry's task families match the core contract", () => {
   expect([...TASK_FAMILY_NAMES]).toEqual([...OPERATION_FAMILIES]);
 });
 
+test("a removed task family answers that it is gone and what to use, with the exit code of an unknown verb", () => {
+  const workit = (...args: string[]) =>
+    spawnSync("bun", [mainEntry, ...args], { cwd: repoRoot, encoding: "utf8", timeout: 30_000 });
+  const unknown = workit("not-a-verb");
+  for (const [args, use] of [
+    [["state", "export"], "workit handoff --task"],
+    [["help", "policy"], "workit ledger risk high"],
+    [["evidence", "record", "--json-ish"], "workit check"],
+  ] as const) {
+    const gone = workit(...args);
+    expect(gone.status, args.join(" ")).toBe(unknown.status);
+    expect(gone.stderr.trim().split("\n")).toHaveLength(1);
+    expect(gone.stderr).toContain("is gone since 4.0");
+    expect(gone.stderr).toContain(use);
+  }
+});
+
 test("existing task families still route through the router (with --cwd)", () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "wk-router-task-"));
   try {
@@ -301,14 +318,11 @@ const JSON_ERROR_PATHS: Record<string, string[][]> = {
   install: [[]],
   uninstall: [[]],
   task: [[], ["bogus"]],
-  policy: [["bogus"]],
-  evidence: [["bogus"]],
   finding: [["bogus"]],
   decision: [["bogus"]],
   dir: [["bogus"]],
   completion: [[], ["tcsh"]],
   worker: [["bogus"]],
-  state: [["bogus"]],
   check: [["test"], ["test", "--no-lease"]],
   models: [[], ["bogus"], ["show", "--role", "judge"]],
   lock: [["bogus"], ["heavy", "add"], ["wait", "--timeout", "x"]],

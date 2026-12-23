@@ -1,5 +1,5 @@
 // The verdict gate of one PR head under the workspace's verification mode:
-// what `pr merge`, `stack land` and `pr status` read (#333).
+// what `pr merge`, `stack land`, `pr status` and the Stop hook read (#333).
 import { resolveAutonomy, type VerificationMode } from "../../autonomy";
 import { currentBranch } from "../../git/rev";
 import { type VerdictCheck } from "../../ledger";
@@ -12,8 +12,8 @@ export type PrLaneGate = LaneGate & { verification: VerificationMode; lane: Bran
 
 /**
  * The review lane of `head` against the PR's `base` and what the gate asks
- * for it, with the workspace's sealed additiveRiskPaths applied (#891). The checked-out task's judgment raises the lane only when `branch`
- * is checked out here (it describes that work, not another branch's).
+ * for it, with the workspace's sealed additiveRiskPaths applied (#891). The judgment the ledger holds for the checked-out branch raises the
+ * lane only when that is `branch` (it describes that work, not another's).
  *
  * `ci` is the forge's state of the head's checks; a caller that did not read
  * it gets the newest `pr.status` row Workit recorded for that head (a

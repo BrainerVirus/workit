@@ -6,8 +6,7 @@ import path from "node:path";
 import * as z from "zod/mini";
 import { main } from "@/packages/workit-cli/src/main";
 import { boundedOutput, countWarnings } from "@/packages/workit-cli/src/verbs/check";
-import { TaskStore, WorkitCore } from "@/packages/workit-core/src/core";
-import type { Assessment } from "@/test/workit-core/task-fixtures";
+import { TaskStore, WorkitCore, type TaskView } from "@/packages/workit-core/src/core";
 import {
   CHECK_OBSERVATION_PATH,
   entrySchema,
@@ -19,13 +18,8 @@ import { readLedger } from "@/packages/workit-core/src/ledger";
 import { scopePrefix, scopeSupport } from "@/packages/workit-core/src/core/resources";
 import { SIGNAL_TTL_MS, sessionCompactContext } from "@/packages/workit-core/src/hooks/context";
 import { evaluateEvidence } from "@/packages/workit-core/src/core/task-evaluation";
-import { rawRecordOf, rewriteTaskLog } from "../workit-core/store-files";
-import {
-  assessment,
-  caller,
-  checkObservation,
-  taskStartRequest,
-} from "../workit-core/task-fixtures";
+import { rawRecordOf } from "../workit-core/store-files";
+import { caller, checkObservation, taskStartRequest } from "../workit-core/task-fixtures";
 import { checksPath } from "@/test/workit-core/task-fixtures";
 
 // S9b `workit check` (design §2.1 S9, §5 S9b acceptance; D5, D14).
@@ -61,20 +55,7 @@ const repo = (
   return root;
 };
 
-const behavioral = (): Assessment["signals"] => ({
-  ...assessment().signals,
-  approachUnknown: { value: false, basis: "inferred", reason: "known", refs: [] },
-  productChoiceOpen: { value: false, basis: "inferred", reason: "settled", refs: [] },
-  behaviorChange: {
-    value: true,
-    basis: "observed",
-    reason: "behavior",
-    refs: [{ kind: "external", url: "https://example.test/r" }],
-  },
-  mechanicalLowRisk: { value: false, basis: "inferred", reason: "behavioral", refs: [] },
-});
-
-/** An active task with a close-time `testing` requirement (behavioral-verification). */
+/** An active task; `status` is how its newest evidence reads on the current tree. */
 const startTask = (root: string) => {
   const store = new TaskStore(root);
   const core = new WorkitCore(store, {
@@ -88,27 +69,12 @@ const startTask = (root: string) => {
   const started = core.task(taskStartRequest({ expectedWorkspaceRevision: undefined }));
   if (!started.ok) throw new Error(started.error);
   const taskId = (started.data as { id: string }).id;
-  const assessed = core.policy({
-    schemaVersion: 1,
-    action: "assess",
-    taskId,
-    assessment: assessment({ signals: behavioral() }),
-  });
-  if (!assessed.ok) throw new Error(assessed.error);
-  const task = store.readTask(taskId);
-  if (!task.ok || !task.data.policy) throw new Error("policy missing");
-  const testing = task.data.policy.requirements.find((item) => item.dimension === "testing")!;
-  expect(testing.before).toBe("close");
   const status = () => {
-    const view = core.task({ schemaVersion: 1, action: "inspect", taskId, view: "summary" });
+    const view = core.task({ schemaVersion: 1, action: "inspect", taskId, view: "full" });
     if (!view.ok) throw new Error(view.error);
-    return (
-      view.data as {
-        requirements: Array<{ requirementId: string; status: string; reason: string }>;
-      }
-    ).requirements.find((item) => item.requirementId === testing.id)!;
+    return (view.data as TaskView).evidence.at(-1)?.status;
   };
-  return { store, core, taskId, testing, status };
+  return { store, core, taskId, status };
 };
 
 const run = async (cwd: string, argv: string[]) => {
@@ -123,7 +89,7 @@ const run = async (cwd: string, argv: string[]) => {
   return { code, stdout, stderr, json: () => JSON.parse(stdout) };
 };
 
-test("G `workit check -- bun test` exiting 1, T failing evidence with exit code, log digest, head and tree, and the before:close testing requirement stays unsatisfied", async () => {
+test("G `workit check -- bun test` exiting 1, T failing evidence with exit code, log digest, head and tree", async () => {
   const root = repo();
   const { store, taskId, status } = startTask(root);
   const failing = await run(root, [
@@ -171,13 +137,7 @@ test("G `workit check -- bun test` exiting 1, T failing evidence with exit code,
     observation: { observer: "workit_cli", tree: data.tree, head: data.head, attestation: null },
   });
   expect(task.data.critical).toContain(CHECK_OBSERVATION_PATH);
-  expect(status()).toMatchObject({ status: "unsatisfied" });
-  expect(data.stillUnsatisfied).toEqual([
-    expect.objectContaining({
-      ruleId: "check:test",
-      unblock: expect.stringMatching(/^(workit|npx -y @workit-dev\/cli@\S+) check test$/),
-    }),
-  ]);
+  expect(status()).toBe("failed");
 
   const rows = readLedger(root);
   if (!rows.ok) throw new Error(rows.error);
@@ -193,101 +153,51 @@ test("G `workit check -- bun test` exiting 1, T failing evidence with exit code,
   });
 });
 
-test("G `workit check -- true` while `test` is configured, T the testing requirement stays unsatisfied (configured:false); `workit check test` satisfies it until a file edit makes it stale", async () => {
+test("G `workit check -- true` while `test` is configured, T it is recorded as configured:false; `workit check test` is configured and passes until a file edit makes it stale", async () => {
   const root = repo();
-  const { taskId, status } = startTask(root);
+  const { status } = startTask(root);
   const adhoc = await run(root, ["check", "--json", "--", "true"]);
   expect(adhoc.code).toBe(0);
-  expect(adhoc.json().data).toMatchObject({ configured: false, satisfies: [] });
-  expect(status()).toMatchObject({
-    status: "unsatisfied",
-    reason: expect.stringContaining("ad-hoc checks do not satisfy a configured gate"),
-  });
+  expect(adhoc.json().data).toMatchObject({ configured: false });
   // A configured name with a different command is still ad-hoc.
   const renamed = await run(root, ["check", "--json", "--name", "test", "--", "true"]);
-  expect(renamed.json().data).toMatchObject({ name: "test", configured: false, satisfies: [] });
-  expect(status().status).toBe("unsatisfied");
+  expect(renamed.json().data).toMatchObject({ name: "test", configured: false });
 
   const named = await run(root, ["check", "test", "--json"]);
   expect(named.code).toBe(0);
   expect(named.json()).toMatchObject({ ok: true, code: "ok" });
-  expect(named.json().data).toMatchObject({ name: "test", configured: true, stillUnsatisfied: [] });
-  expect(named.json().data.satisfies).toHaveLength(1);
-  expect(status()).toMatchObject({ status: "satisfied" });
+  expect(named.json().data).toMatchObject({ name: "test", configured: true });
+  expect(status()).toBe("passed");
 
-  // G a passing check, then a file edit, T the requirement reads stale.
+  // G a passing check, then a file edit, T the evidence reads stale.
   writeFileSync(path.join(root, "a.txt"), "two\n");
-  expect(status()).toMatchObject({
-    status: "unsatisfied",
-    reason: expect.stringContaining("stale"),
-  });
+  expect(status()).toBe("stale");
   const handoff = await run(root, ["handoff", "--json"]);
   expect(handoff.json().data.checks).toEqual([
     expect.objectContaining({ name: "test", result: "passed", fresh: false }),
   ]);
   const rerun = await run(root, ["check", "test", "--json"]);
   expect(rerun.json().data.dirty).toBe(true);
-  expect(status()).toMatchObject({ status: "satisfied" });
-
-  // Only the CLI's own observation counts: the same entry imported from
-  // another checkout is history, not evidence here.
-  const stored = rawRecordOf(root, taskId);
-  for (const entry of stored.evidence)
-    if (entry.data.observation) entry.provenance = { ...entry.provenance, kind: "imported" };
-  rewriteTaskLog(root, taskId, stored);
-  expect(status().status).toBe("unsatisfied");
+  expect(status()).toBe("passed");
 });
 
-test("G an agent-recorded `evidence.record {kind:check,result:passed}`, T it does not satisfy the testing requirement and cannot carry an observation", async () => {
+test("G a caller that is not the workit CLI, W it reports a check observation, T it is refused", () => {
   const root = repo();
-  const { core, taskId, testing, status } = startTask(root);
-  const reported = {
-    kind: "check" as const,
-    claim: "tests pass",
-    requirementIds: [testing.id],
-    result: "passed" as const,
-    summary: "tests pass",
-    refs: [],
-    exitCode: 0,
-    reviewContext: null,
-  };
-  expect(core.evidence({ schemaVersion: 1, action: "record", taskId, evidence: reported }).ok).toBe(
-    true,
-  );
-  expect(status()).toMatchObject({
-    status: "unsatisfied",
-    reason: expect.stringContaining("agent-reported checks are notes"),
-  });
-  const observation = checkObservation({
-    name: "test",
-    configured: true,
-    argv: [BUN, "-e", "process.exit(0)"],
-    tree: git(root, "rev-parse", "HEAD^{tree}"),
-  });
-  // An agent cannot smuggle a CLI observation through evidence.record.
-  const forged = core.evidence({
-    schemaVersion: 1,
-    action: "record",
-    taskId,
-    evidence: { ...reported, observation },
-  });
-  expect(forged).toMatchObject({ ok: false, code: "invalid_input" });
-  // Nor through observeCheck from a non-CLI host.
-  const host = new WorkitCore(new TaskStore(root), {
+  const { store, taskId } = startTask(root);
+  const host = new WorkitCore(store, {
     root,
     caller: caller({ host: "opencode", actor: "agent" }),
     capabilities: [],
     constraints: [],
     now: () => new Date().toISOString(),
   });
-  expect(host.observeCheck({ taskId, observation })).toMatchObject({
+  expect(host.observeCheck({ taskId, observation: checkObservation() })).toMatchObject({
     ok: false,
     code: "permission_denied",
   });
-  expect(status().status).toBe("unsatisfied");
 });
 
-test("G a fresh branch with no task, W check runs, T a task bound to the branch exists and the run is in the ledger; with nothing configured or detected an ad-hoc check never satisfies the gate", async () => {
+test("G a fresh branch with no task, W check runs, T a task bound to the branch exists and the run is in the ledger; a --shell run is never configured", async () => {
   const bare = repo(null);
   const first = await run(bare, ["check", "--json", "--", "true"]);
   expect(first.code).toBe(0);
@@ -327,43 +237,11 @@ test("G a fresh branch with no task, W check runs, T a task bound to the branch 
   });
   expect(rows.value.rows).toEqual([row, row]);
 
-  // An explicitly started task takes the branch over from the implicit one.
-  const { status } = startTask(bare);
-  expect((await run(bare, ["check", "--json", "--", "true"])).code).toBe(0);
-  expect(status()).toMatchObject({
-    status: "unsatisfied",
-    reason: expect.stringContaining('add .workit/checks.json, e.g. {"checks":{"test":'),
-  });
   // --shell runs are never configured, even with a matching name.
   writeFileSync(checksPath(bare), JSON.stringify({ checks: { test: ["true"] } }));
   const shell = await run(bare, ["check", "--json", "--shell", "--name", "test", "--", "true"]);
   expect(shell.json().data).toMatchObject({ configured: false });
-  expect(status().status).toBe("unsatisfied");
   expect((await run(bare, ["check", "test", "--json"])).json().data.configured).toBe(true);
-  expect(status().status).toBe("satisfied");
-});
-
-test("a forged configured observation whose argv is not the configured command does not satisfy", async () => {
-  const root = repo();
-  const { store, taskId, status } = startTask(root);
-  const cli = new WorkitCore(store, {
-    root,
-    caller: caller({ actor: "cli" }),
-    capabilities: [],
-    constraints: [],
-    now: () => new Date().toISOString(),
-  });
-  const tree = git(root, "rev-parse", "HEAD^{tree}");
-  expect(
-    cli.observeCheck({
-      taskId,
-      observation: checkObservation({ name: "test", configured: true, argv: ["true"], tree }),
-    }).ok,
-  ).toBe(true);
-  expect(status()).toMatchObject({
-    status: "unsatisfied",
-    reason: expect.stringContaining("ad-hoc checks do not satisfy"),
-  });
 });
 
 test("a check that changes the worktree reports modifiedWorktree and leaves stale evidence", async () => {
@@ -372,10 +250,7 @@ test("a check that changes the worktree reports modifiedWorktree and leaves stal
   const result = await run(root, ["check", "test", "--json"]);
   expect(result.code).toBe(0);
   expect(result.json().data).toMatchObject({ configured: true, modifiedWorktree: true });
-  expect(status()).toMatchObject({
-    status: "unsatisfied",
-    reason: expect.stringContaining("stale"),
-  });
+  expect(status()).toBe("stale");
 });
 
 test("per-turn context judges checks by the cheap signal, never hashes the tree, and its cache sees edits after the signal TTL", async () => {

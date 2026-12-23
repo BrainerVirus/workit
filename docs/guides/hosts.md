@@ -71,8 +71,8 @@ workit setup --hosts=codex,opencode --yes
 ```
 
 It allows only the delivery and state verbs `git`, `pr`, `ci`, `stack`,
-`release`, `task`, `ledger`, `evidence`, `finding`, `decision`, `worker`,
-`verify-delivery`, `policy`, `doctor`, `help`, `ps`, `stop` and
+`release`, `task`, `ledger`, `finding`, `decision`, `worker`,
+`verify-delivery`, `doctor`, `help`, `ps`, `stop` and
 `workit --version`, plus `workit check test|lint|typecheck|build|format|docs`
 and `workit lock status|wait`. Never any other `check` or `lock run` (they
 run any command), `grant` (authority), `fanout`,
@@ -248,10 +248,8 @@ naming the obligation and the workit command that clears it:
   PR opens without one, so `pr` never asks): under `verification:
   proportional` the head's review lane decides (none: nothing; self: your own
   `--self` verdict; focused or full: a verifier that did not author it); under
-  `verification: self` your own is enough at normal risk, and under `self` or
-  `independent` none is owed when the task's recorded judgment shows no
-  behavior change at normal risk; high risk or
-  `verification: independent` needs a verifier that did not author it. Not raised while a
+  `verification: self` or `independent` a merge needs a verifier that did not
+  author it, and so does the hook, which asks the merge gate's own function. Not raised while a
   verifier or reviewer this session started is still running.
 On OpenCode every obligation waits while any subagent of the session still
 runs.
@@ -343,8 +341,8 @@ plugin.list` and `opencode plugin list` there list the Workit plugin before it
 reads the version or updates it. Uninstall with `workit uninstall`, or
 remove the entry from `plugins`.
 
-The plugin (V2 `setup()` API, self-contained bundle) registers six tools:
-`workit_task`, `workit_evidence`, `workit_finding`, `workit_decision`,
+The plugin (V2 `setup()` API, self-contained bundle) registers five tools:
+`workit_task`, `workit_finding`, `workit_decision`,
 `workit_worker` and read-only `workit_context`. It
 adds the thirteen skills with `wk-*` commands (an existing user skill with the
 same id wins), direct-child subagent delegation, and context injection on
@@ -387,7 +385,7 @@ give each prompt its own worker's line. Either way the started worker gets a
 binding kept on its record, so its Workit tools keep working after OpenCode
 restarts the plugin, and its `workit_worker` `report` may leave out its
 worker id. A `workit-verifier`, `workit-reviewer` or `workit-decider`
-launched without an assignment can record evidence and findings and report its
+launched without an assignment can record findings and report its
 verdict with `workit_worker` `report` on the lead's task; every other task
 call from it is refused. A `workit-implementer` launch that names none, with several
 workers assigned, is refused, and the refusal gives the line to add for up to

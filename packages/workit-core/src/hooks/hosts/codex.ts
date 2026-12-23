@@ -142,7 +142,7 @@ export const CODEX_DESCRIPTOR: HostDescriptor = {
       observed: ["subagent.start"],
       assurance: "agent_guided",
       reason:
-        "independent review runs as a bounded subagent; evidence evaluation enforces reviewer exclusivity, and stops remain untrusted",
+        "independent review runs as a bounded subagent; the ledger tells its verdicts from the author's, and stops remain untrusted",
       unavailableReason: "Codex subagent lifecycle hooks are unavailable for independent review",
     },
     {

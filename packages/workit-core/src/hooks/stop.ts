@@ -15,15 +15,13 @@
 //       with a notice instead, and the wait re-invokes the lead when it ends;
 //   (c) verdict: the session opened the PR (or verified delivery) but the
 //       head lacks the verdict the policy asks for, while the endpoint is
-//       green or merged (a PR opens without one). Under `verification:
-//       proportional` (the default) the review lane of the head decides
-//       (core/policy/lane.ts): none owes nothing, self the author's own
-//       `--self` verdict, focused and full an accepted non-author verdict.
-//       Under `self`: the author's own at normal risk; at high risk or under
-//       `independent`: a non-author one, and not raised when the task's
-//       latest judgment records no behavior change at normal risk
-//       (policy/derive.ts asks for none either). Never raised while a
-//       verifier or reviewer this lead started still runs.
+//       green or merged (a PR opens without one). The merge gate's own
+//       function decides (core/policy/pr-lane.ts): under `verification:
+//       proportional` (the default) the review lane of the head (none owes
+//       nothing, self the author's own `--self` verdict, focused and full an
+//       accepted non-author one), under `self` or `independent` a non-author
+//       one. Never raised while a verifier or reviewer this lead started
+//       still runs.
 // Each obligation blocks once per head and session (a marker keyed by kind
 // and head), not once per turn.
 // A branch that landed owes nothing: a recorded merge (`workit pr merge`, or
@@ -37,11 +35,10 @@
 // the ledger, local git and the ci-wait marker only (no forge call), and
 // every failure allows the stop.
 import { spawnSync } from "node:child_process";
-import { resolveAutonomy, type VerificationMode } from "../autonomy";
+import { resolveAutonomy } from "../autonomy";
 import { liveCiWaiter, type CiWaiter } from "../ci-waiter";
-import { currentJudgment } from "../core/policy/current-judgment";
+import { prLaneGate } from "../core/policy/pr-lane";
 import { gateStands } from "../core/verdict-set";
-import { branchLane, laneNeed } from "../core/policy/lane";
 import { currentBranch, pushRemoteName } from "../git/rev";
 import { branchHold, checkVerdicts, type ReadRow } from "../ledger";
 import type { HostDescriptor } from "./descriptor";
@@ -280,24 +277,23 @@ const prBase = (rows: readonly ReadRow[]): string | null => {
 
 /**
  * (c) Delivered by this session, yet the head lacks the verdict the policy
- * asks for. Under `verification: proportional` the review lane of the head
- * decides (core/policy/lane.ts): none owes nothing, self the author's own,
- * focused and full a non-author one. Under `self`, the author's own at
- * normal risk; under `independent` or at high risk, a non-author one.
+ * asks for, as the merge gate reads it (core/policy/pr-lane.ts): under
+ * `verification: proportional` the lane of the head decides, under `self` or
+ * `independent` a merge needs a non-author one.
  */
 const unverified = (
   cwd: string,
   branch: string,
   rows: readonly ReadRow[],
   descriptor: HostDescriptor,
-  verification: VerificationMode,
   head: string | null,
 ): StopObligation | null => {
   const judging = verdictRows(cwd);
   if (!judging.ok) return null;
   const all = judging.value.filter((row) => row.integrity !== "unverified");
   const check = checkVerdicts(cwd, branch, all);
-  if (check.accepted.accepted || check.accepted.reasons.includes("failing_verdict")) return null;
+  if (!head || check.accepted.accepted || check.accepted.reasons.includes("failing_verdict"))
+    return null;
   // The merge gate `pr status` read as met for this head (a set or stack
   // verdict, a sealed additiveRiskPaths, #891): its `pr.gate` row stands
   // until the verdict it cited is voided or its set cover expires.
@@ -308,25 +304,11 @@ const unverified = (
     )
   )
     return null;
-  const judgment = currentJudgment(cwd);
-  const high = judgment?.riskTier === "high";
-  let independent: boolean;
-  if (verification === "proportional") {
-    const lane = branchLane(cwd, {
-      base: prBase(rows),
-      head,
-      judgment,
-    });
-    const need = laneNeed(lane.lane);
-    if (need === "none") return null;
-    independent = need === "non-author";
-  } else {
-    // Like policy/derive.ts: a verdict is asked for a behavior change or high
-    // risk. A recorded judgment with neither (docs only) owes none.
-    if (judgment && !judgment.behaviorChange && !high) return null;
-    independent = verification === "independent" || high;
-  }
-  if (!independent && check.review === "self-reviewed") return null;
+  // The gate of `pr merge`, so the hook never asks for what a merge does not need.
+  const gate = prLaneGate(cwd, check, { branch, base: prBase(rows) ?? "", head });
+  // A dependency bump's own verdict stands; the green CI it still needs is (b)'s.
+  if (gate.need === "none" || gate.satisfied || (gate.missing && check.selfVerdict)) return null;
+  const independent = gate.need === "non-author";
   const has = check.review === "self-reviewed" ? "only a self verdict" : "no current verdict";
   const verifier = `${descriptor.subagents.agentPrefix}verifier`;
   const how = independent
@@ -383,7 +365,7 @@ export function stopObligation(
     }
     // A PR opens without a verdict: only green and merged need one.
     if (!delivered || (endpoint !== "green" && endpoint !== "merged")) return null;
-    const left = unverified(input.cwd, branch, rows, descriptor, autonomy.verification, head);
+    const left = unverified(input.cwd, branch, rows, descriptor, head);
     return left ? { ...left, head } : null;
   } catch {
     return null;
