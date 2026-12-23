@@ -7,7 +7,6 @@
 // per-turn task context only when it changed (descriptor turnResend on-change).
 import { appendFileSync } from "node:fs";
 import { stalePluginNotice } from "./stale-plugin";
-import { budgetHooks, type BudgetHooks } from "@workit-dev/core/src/hooks/budget-signal";
 import { claudeCodeAdapter, type HostAdapter } from "@workit-dev/core/hooks";
 import {
   dispatchWithin,
@@ -30,11 +29,9 @@ export const CLAUDE_ADDENDUM =
   "`reviewer` are read-only non-authors that record `workit ledger verdict` with the " +
   "`--session` the SubagentStart hook names for them (subagents share this session's WORKIT_SESSION_ID).";
 
-// The worker tool-call budget rides the adapter to dispatchHook (HookDeps.budget).
-const adapter: HostAdapter & { budget: BudgetHooks } = {
+const adapter: HostAdapter = {
   ...claudeCodeAdapter,
   addendum: () => CLAUDE_ADDENDUM,
-  budget: budgetHooks,
 };
 type Payload = Record<string, unknown>;
 

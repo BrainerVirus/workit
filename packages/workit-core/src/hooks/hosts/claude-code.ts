@@ -67,8 +67,7 @@ export const CLAUDE_CODE_DESCRIPTOR: HostDescriptor = {
     // SubagentStart output is additionalContext only: it cannot block or bind.
     "subagent.start": { support: "native", native: "SubagentStart" },
     "prompt.submit": { support: "native", native: "UserPromptSubmit" },
-    // SubagentStop is never blocked: the launcher answers it itself, dropping
-    // the stopped agent's tool-call budget files (hooks/budget-signal.ts).
+    // SubagentStop is never blocked: the launcher answers it itself.
     // Claude Code has PreCompact, but the plugin does not register it: events
     // list what workit registers (docs/agents/hosts.md, Host parity);
     // compaction restore runs on SessionStart source=compact.

@@ -92,27 +92,6 @@ export type BriefOutcome = {
 
 export const DEFAULT_TIMEBOX = "30 minutes";
 
-/** The TIMEBOX line's tool-call budget when the slice names none (hooks/budget-signal.ts). */
-export const DEFAULT_TOOL_CALLS = 120;
-
-/** A hard slice's default budget: three hard slices hit 120 before their gates (retro W2.18). */
-export const HARD_TOOL_CALLS = 180;
-
-/** The share of the budget by which a worker has run its full gates, leaving the rest to fix what they find. */
-const GATES_BY = 0.6;
-
-/**
- * The slice's TIMEBOX text plus a tool-call budget unless it already names
- * one (hard slices get more), and the call by which the full gates have run.
- */
-const timeboxText = (timebox: string | null, tier: string): string => {
-  const text = timebox ?? DEFAULT_TIMEBOX;
-  const named = /\b(\d+)\s+tool calls\b/u.exec(text);
-  const budget = named ? Number(named[1]) : tier === "hard" ? HARD_TOOL_CALLS : DEFAULT_TOOL_CALLS;
-  const withBudget = named ? text : `${text}, ${budget} tool calls`;
-  return `${withBudget} (run your full VERIFY gates by call ${Math.round(budget * GATES_BY)})`;
-};
-
 const REPORT = [
   "REPORT: branch, head SHA, files changed, each VERIFY command with its exit code,",
   "  each ACCEPTANCE line met / not met, rulings you made (`workit ledger ruling`),",
@@ -334,7 +313,7 @@ export function slicePointer(
     `WORKTREE: ${worktree}`,
     `WORKER: ${slice.id}`,
     `TIER: ${slice.tier}`,
-    `TIMEBOX: ${timeboxText(slice.timebox, slice.tier)}`,
+    `TIMEBOX: ${slice.timebox ?? DEFAULT_TIMEBOX}`,
     `Run \`${briefCommand(slice.id, plan.name)}\` and follow it exactly.`,
   ].join("\n");
   const call =
@@ -604,7 +583,7 @@ export function renderBrief(
       exists ? planned : "<candidate worktree>",
       deps?.verifier ?? null,
     ),
-    `TIMEBOX: ${timeboxText(slice.timebox, slice.tier)}; past it without a new commit you will be replaced`,
+    `TIMEBOX: ${slice.timebox ?? DEFAULT_TIMEBOX}; past it without a new commit you will be replaced`,
     scratchLine,
     `FORBIDDEN: ${slice.forbidden.join("; ")}`,
     ...fanIn,
