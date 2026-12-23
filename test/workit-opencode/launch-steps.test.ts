@@ -2557,3 +2557,15 @@ test("Given a host that does not say when a session runs, and a follow-up open w
   expect(value.by("ses_a")?.data.state).toBe("stopped");
   expect(await rivalOf(host, prompt)).toBeNull();
 });
+
+test("Given a host that does not say when a session runs, and a continuation beside a message from before a reload, When the plugin reloads again and the continuation fails, Then the worker is stopped", async () => {
+  const { value } = await pair();
+  setSystemTime(new Date());
+  expect(await value.host.launch("call_1", more)).toBeNull();
+  const second = await value.restart();
+  await second.ended("ses_a");
+  expect(value.by("ses_a")?.data.state).toBe("stopped");
+  expect(await second.launch("call_2", more)).toBeNull();
+  await (await value.restart()).failed("call_2", more);
+  expect(value.by("ses_a")?.data.state).toBe("stopped");
+});

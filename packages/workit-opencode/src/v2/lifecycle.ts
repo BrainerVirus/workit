@@ -1825,8 +1825,9 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
       const alone =
         row.data.state === "running" &&
         description.split("\n").includes(callLine(callID)) &&
-        !leasesOf(left).some((lease) => isAwaited(lease, calls));
-      return alone && !runs ? stoppedRow(left, recordedAt, report) : left;
+        !leasesOf(left).some(isFollowed);
+      const stays = (lease: Lease) => isAwaited(lease, calls);
+      return alone && !runs ? stoppedRow(left, recordedAt, report, stays) : left;
     });
     await syncRow(child, { report });
   };
