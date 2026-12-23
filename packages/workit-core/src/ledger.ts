@@ -2943,6 +2943,8 @@ function unstampedRerun(
 
 /** What `ledger check` and `ledger verdict <branch>` leave behind: the tip a session read. */
 const SEEN_TYPE = "judge.seen";
+/** Bookkeeping for `judgedHead` (`judge.started` is the SubagentStart hook's): no news in a brief. */
+const JUDGE_TRACES: ReadonlySet<string> = new Set([SEEN_TYPE, "judge.started"]);
 /** Rows that show which commit of the branch a judge had before it. */
 const SIGHTINGS: ReadonlySet<string> = new Set([SEEN_TYPE, "check", "pr.status", "ruling"]);
 /** Rows of a session that runs the branch: it follows the tip, so its newest sighting counts. */
@@ -4036,10 +4038,13 @@ export function buildHandoff(
       .filter((row) => row.type === "ruling" && !row.superseded)
       .slice(-5)
       .map(summarizeRow),
-    recent: ledger.rows.slice(-(options.last ?? 10)).map((row) => {
-      const reason = row.type === "handoff" ? outdated(row) : null;
-      return { ...summarizeRow(row), ...(reason ? { outdated: reason } : {}) };
-    }),
+    recent: ledger.rows
+      .filter((row) => !JUDGE_TRACES.has(row.type))
+      .slice(-(options.last ?? 10))
+      .map((row) => {
+        const reason = row.type === "handoff" ? outdated(row) : null;
+        return { ...summarizeRow(row), ...(reason ? { outdated: reason } : {}) };
+      }),
     lastHandoff: lastHandoffRow
       ? {
           at: lastHandoffRow.at,
