@@ -1,5 +1,5 @@
 // The verdict gate of one PR head under the workspace's verification mode:
-// what `pr merge`, `stack land` and `pr status` read (#333).
+// what `pr merge`, `stack land`, `pr status` and the Stop hook read (#333).
 import { resolveAutonomy, type VerificationMode } from "../../autonomy";
 import { currentBranch } from "../../git/rev";
 import { type VerdictCheck } from "../../ledger";

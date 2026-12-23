@@ -138,7 +138,7 @@ export const CLAUDE_CODE_DESCRIPTOR: HostDescriptor = {
       observed: ["subagent.start"],
       assurance: "agent_guided",
       reason:
-        "independent review runs as a fresh subagent; evidence evaluation enforces reviewer exclusivity",
+        "independent review runs as a fresh subagent; the ledger tells its verdicts from the author's",
       unavailableReason: "Claude Code SubagentStart is unavailable for independent review",
     },
     {

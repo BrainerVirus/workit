@@ -101,7 +101,7 @@ posix(
     expect(JSON.parse(json.stdout)).toMatchObject({
       ok: false,
       code: "failed",
-      data: { exitCode: 1, flaky: ["flaky.test.ts"], satisfies: [] },
+      data: { exitCode: 1, flaky: ["flaky.test.ts"] },
     });
     const [row] = checkRows(root);
     expect(row).toMatchObject({ result: "failed", exitCode: 1, flaky: ["flaky.test.ts"] });

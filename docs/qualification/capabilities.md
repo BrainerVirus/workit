@@ -27,7 +27,7 @@ Unknown or untested cells fail the applicable baseline rather than reading as su
 ### codex_cli
 
 - **known_product_writes** (unavailable): file writes are host-policy; PreToolUse allows write tools
-- **fresh-context-review** (agent_guided): independent review runs as a bounded subagent; evidence evaluation enforces reviewer exclusivity, and stops remain untrusted
+- **fresh-context-review** (agent_guided): independent review runs as a bounded subagent; the ledger tells its verdicts from the author's, and stops remain untrusted
 - **native_subagents** (agent_guided): Codex reports stable child identities, but cannot block creation
 - **native_subagent_start** (agent_guided): SubagentStart supplies identity and bounded read-only guidance; continue:false cannot stop creation
 - **arbitrary_shell_write** (unavailable): Only covered known tool inputs are interceptable; specialized and write_stdin paths are not complete
@@ -36,7 +36,7 @@ Unknown or untested cells fail the applicable baseline rather than reading as su
 ### codex_desktop
 
 - **known_product_writes** (unavailable): file writes are host-policy; PreToolUse allows write tools
-- **fresh-context-review** (agent_guided): independent review runs as a bounded subagent; evidence evaluation enforces reviewer exclusivity, and stops remain untrusted
+- **fresh-context-review** (agent_guided): independent review runs as a bounded subagent; the ledger tells its verdicts from the author's, and stops remain untrusted
 - **native_subagents** (agent_guided): Codex reports stable child identities, but cannot block creation
 - **native_subagent_start** (agent_guided): SubagentStart supplies identity and bounded read-only guidance; continue:false cannot stop creation
 - **arbitrary_shell_write** (unavailable): Only covered known tool inputs are interceptable; specialized and write_stdin paths are not complete

@@ -17,6 +17,9 @@ import {
   appendObserved,
   recordVerdict,
 } from "@/packages/workit-core/src/ledger";
+import { checkVerdicts } from "@/packages/workit-core/src/ledger";
+import { verdictRows } from "@/packages/workit-core/src/ledger-queries";
+import { prLaneGate } from "@/packages/workit-core/src/core/policy/pr-lane";
 import { recordPrStatus, type PrStatusDoc } from "@/packages/workit-core/src/forge/report";
 import { useConfigHome, type ConfigHome } from "@/test/shared/grant-home";
 import { SLOW_TEST_TIMEOUT_MS } from "@/test/shared/helpers/packages";
@@ -611,20 +614,6 @@ const delivered = (endpoint: "pr" | "green", verification?: "self" | "independen
   return root;
 };
 
-test("G verification self at normal risk and a self verdict at the head, W the agent stops, T no verdict block", () => {
-  const root = delivered("green", "self");
-  const none = claudeStop(root);
-  expect(none.decision).toBe("block");
-  expect(none.reason).toContain("your own is enough");
-  expect(none.reason).toContain("--self");
-  forgetRaised(root);
-  recordVerdict(
-    { cwd: root, actor: actor(SESSION), branch: "feature/x" },
-    { result: "verified", how: "ran the tests", self: true },
-  );
-  expect(claudeStop(root)).toEqual({});
-});
-
 test("G endpoint pr and no verdict, W the agent stops after opening the PR, T no block for the verdict", () => {
   expect(claudeStop(delivered("pr", "independent"))).toEqual({});
 });
@@ -646,20 +635,6 @@ test("G a running issued verifier subagent, W the lead stops, T no verdict block
   expect(claudeStop(root).decision).toBe("block");
 });
 
-test("G verification self and a branch recorded as high risk, W the agent stops, T it asks for a verdict that is not the author's", () => {
-  const root = delivered("green", "self");
-  expect(claudeStop(root).reason).toContain("your own is enough");
-  forgetRaised(root);
-  appendObserved(root, {
-    type: "policy.judged",
-    actor: actor(SESSION),
-    branch: "feature/x",
-    head: null,
-    judgment: { riskTier: "high" },
-  });
-  expect(claudeStop(root).reason).toContain("an independent verdict");
-});
-
 test("G verification independent and no accepted verdict, W stopping at endpoint merged, T it still blocks once", () => {
   const root = repo("merged", "independent");
   commit(root, "a.txt");
@@ -671,9 +646,9 @@ test("G verification independent and no accepted verdict, W stopping at endpoint
   expect(claudeStop(root)).toEqual({});
 });
 
-/** A delivered PR under the default `verification: proportional` whose one commit adds `file`. */
-const deliveredLane = (file: string) => {
-  const root = repo("green");
+/** A delivered PR, by default under `verification: proportional`, whose one commit adds `file`. */
+const deliveredLane = (file: string, verification?: "self" | "independent") => {
+  const root = repo("green", verification);
   mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
   commit(root, file);
   git(root, "push", "-q", "origin", "feature/x");
@@ -748,6 +723,46 @@ test(
     expect(out.decision).toBe("block");
     expect(out.reason).toContain("has only a self verdict");
     expect(out.reason).toContain("an independent verdict");
+  },
+  SLOW_TEST_TIMEOUT_MS,
+);
+
+const CHANGES = [
+  ["docs-only", "README.md"],
+  ["tests-only", "test/a.test.ts"],
+  ["code", "src/a.ts"],
+] as const;
+const SETTINGS = [undefined, "self", "independent"] as const;
+
+test.each(CHANGES.flatMap(([kind, file]) => SETTINGS.map((mode) => [kind, mode, file] as const)))(
+  "G a %s change under verification %p, W the agent stops, T the hook asks for exactly the verdict the merge gate needs, before and after the author's own",
+  (kind, mode, file) => {
+    const root = deliveredLane(file, mode);
+    const ask = () => {
+      const { reason = "" } = claudeStop(root);
+      if (reason.includes("your own is enough")) return "self";
+      return reason.includes("an independent verdict") ? "non-author" : "none";
+    };
+    const gate = () => {
+      const rows = verdictRows(root);
+      if (!rows.ok) throw new Error(rows.error);
+      const head = git(root, "rev-parse", "HEAD");
+      const read = prLaneGate(root, checkVerdicts(root, "feature/x", rows.value), {
+        branch: "feature/x",
+        base: "main",
+        head,
+      });
+      return read.satisfied ? "none" : read.need;
+    };
+    const wanted = mode ? "non-author" : kind === "docs-only" ? "none" : "self";
+    expect([ask(), gate()]).toEqual([wanted, wanted]);
+    forgetRaised(root);
+    recordVerdict(
+      { cwd: root, actor: actor(SESSION), branch: "feature/x" },
+      { result: "tests-verified", how: "bun test", self: true },
+    );
+    const after = mode ? "non-author" : "none";
+    expect([ask(), gate()]).toEqual([after, after]);
   },
   SLOW_TEST_TIMEOUT_MS,
 );

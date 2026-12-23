@@ -248,9 +248,8 @@ naming the obligation and the workit command that clears it:
   PR opens without one, so `pr` never asks): under `verification:
   proportional` the head's review lane decides (none: nothing; self: your own
   `--self` verdict; focused or full: a verifier that did not author it); under
-  `verification: self` your own is enough, unless the branch is recorded as
-  high risk (`workit ledger risk high`); then, and under
-  `verification: independent`, it needs a verifier that did not author it. Not raised while a
+  `verification: self` or `independent` a merge needs a verifier that did not
+  author it, and so does the hook, which asks the merge gate's own function. Not raised while a
   verifier or reviewer this session started is still running.
 On OpenCode every obligation waits while any subagent of the session still
 runs.
