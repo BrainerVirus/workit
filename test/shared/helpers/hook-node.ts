@@ -5,11 +5,12 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll } from "bun:test";
+import { REMOVE_HOOK_MS } from "../timeouts";
 
 const dirs: string[] = [];
 afterAll(() => {
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
-});
+}, REMOVE_HOOK_MS);
 
 export const scratchDir = (prefix = "wk-hook-node-"): string => {
   const dir = mkdtempSync(path.join(tmpdir(), prefix));

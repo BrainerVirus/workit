@@ -18,6 +18,7 @@ import {
   configDir as workitConfigDir,
   workitDir,
 } from "@/packages/workit-core/src/core/workit-paths.mjs";
+import { REMOVE_HOOK_MS } from "./timeouts";
 
 /** The state dir Workit resolves without WORKIT_STATE_DIR: $XDG_STATE_HOME or ~/.local/state, /workit. */
 const realStateDir = (env: NodeJS.ProcessEnv = process.env): string =>
@@ -91,7 +92,7 @@ export const guardRealState = (env: NodeJS.ProcessEnv = process.env): void => {
   afterAll(() => {
     const leaked = leakedWorktrees(stateDir, before);
     if (leaked.length > 0) throw new Error(leakMessage(stateDir, leaked));
-  });
+  }, REMOVE_HOOK_MS);
 };
 
 const inside = (root: string, file: string): boolean => {
