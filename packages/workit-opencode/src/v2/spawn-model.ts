@@ -21,7 +21,12 @@ import {
 } from "@workit-dev/core/src/core/role-models";
 import { spoolDenial } from "@workit-dev/core/src/hooks/deny-spool";
 import { modelKey } from "@workit-dev/core/src/hooks/model-switch";
-import { recordUsageLimit, redispatchNote } from "@workit-dev/core/src/hooks/model-limit";
+import { firstSighting } from "@workit-dev/core/src/core/model-fallback";
+import {
+  recordUsageLimit,
+  redispatchNote,
+  type LimitSeen,
+} from "@workit-dev/core/src/hooks/model-limit";
 import { sameWorkspace } from "../shared/session";
 
 /** What the subagent tool's `model` takes: `providerID/modelID`, optionally `#variant`. */
@@ -29,6 +34,9 @@ const opencodeSubagentModel = (value: string): string | null => {
   const trimmed = value.trim();
   return /^[^\s/#]+\/[^\s#]+(?:#\S+)?$/u.test(trimmed) ? trimmed : null;
 };
+
+const recordOf = (value: unknown): Record<string, unknown> =>
+  typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
 
 /** Notes for a lead session, delivered on its next context build. */
 export type SpawnNotes = Map<string, string[]>;
@@ -84,9 +92,41 @@ export const applySpawnModel = (
   if (choice.note) notes.set(event.sessionID, [...(notes.get(event.sessionID) ?? []), choice.note]);
 };
 
+/** Deaths a lead was told of, by who reported them: its failed call or the child's own event. */
+type Death = { from: "call" | "event"; prompt: string | null; at: number };
+const deaths = new WeakMap<SpawnNotes, Map<string, Death[]>>();
+/** The two reports of one death arrive together. */
+const TWIN_MS = 10_000;
+
+/** Queue the re-dispatch note for `lead`, once per death whichever way it was reported. */
+const noteDeath = (
+  notes: SpawnNotes,
+  lead: string,
+  from: Death["from"],
+  seen: LimitSeen,
+  worker: { label: string; prompt: string | null },
+): void => {
+  const byLead = deaths.get(notes) ?? new Map<string, Death[]>();
+  deaths.set(notes, byLead);
+  const at = Date.now();
+  const recent = (byLead.get(lead) ?? []).filter((death) => at - death.at < TWIN_MS);
+  const twin = recent.find(
+    (death) => death.from !== from && death.prompt !== null && death.prompt === worker.prompt,
+  );
+  byLead.set(
+    lead,
+    twin
+      ? recent.filter((death) => death !== twin)
+      : [...recent, { from, prompt: worker.prompt, at }],
+  );
+  if (!twin) notes.set(lead, [...(notes.get(lead) ?? []), redispatchNote(seen, worker)]);
+};
+
 const textOf = (value: unknown): string => {
   if (typeof value === "string") return value;
   if (value instanceof Error) return value.message;
+  const { message } = recordOf(value);
+  if (typeof message === "string") return message;
   try {
     return JSON.stringify(value) ?? "";
   } catch {
@@ -125,15 +165,11 @@ export const observeSubagentLimit = (
         : null;
   const seen = recordUsageLimit(text, { cwd: root, host: "opencode", model });
   if (!seen) return;
-  const note = redispatchNote(seen, {
+  noteDeath(notes, event.sessionID, "call", seen, {
     label: `subagent ${typeof fields.agent === "string" ? fields.agent : "general"}`,
     prompt: typeof fields.prompt === "string" ? fields.prompt : null,
   });
-  notes.set(event.sessionID, [...(notes.get(event.sessionID) ?? []), note]);
 };
-
-const recordOf = (value: unknown): Record<string, unknown> =>
-  typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
 
 type ChildPort = {
   getSession: (sessionID: string) => Promise<{
@@ -146,11 +182,14 @@ type ChildPort = {
   messages: (sessionID: string) => Promise<readonly unknown[]>;
 };
 
+/** The line the host puts before the prompt a child was launched with. */
+const HOST_LINE = /^You are a subagent spawned by another session\.\n/u;
+
 /** The prompt a child was launched with: its first user message, or null. */
 const launchPrompt = async (port: ChildPort, sessionID: string): Promise<string | null> => {
   try {
     const first = (await port.messages(sessionID)).map(recordOf).find((one) => one.type === "user");
-    return typeof first?.text === "string" ? first.text : null;
+    return typeof first?.text === "string" ? first.text.replace(HOST_LINE, "") : null;
   } catch {
     return null;
   }
@@ -164,7 +203,7 @@ const launchPrompt = async (port: ChildPort, sessionID: string): Promise<string 
  */
 export const observeChildLimit = async (
   root: string,
-  event: { type: string; data?: unknown },
+  event: { type: string; id?: unknown; data?: unknown },
   port: ChildPort,
   notes: SpawnNotes,
 ): Promise<void> => {
@@ -183,11 +222,13 @@ export const observeChildLimit = async (
       retryAfterMs: typeof retryAfterMs === "number" ? retryAfterMs : undefined,
     });
     if (!seen) return;
-    const note = redispatchNote(seen, {
+    // Another plugin instance on this checkout may have told the lead already.
+    if (typeof event.id === "string" && !firstSighting(`opencode:${event.id}`)) return;
+    const prompt = await launchPrompt(port, sessionID);
+    noteDeath(notes, child.parentID, "event", seen, {
       label: `subagent ${child.agent ?? "general"}`,
-      prompt: await launchPrompt(port, sessionID),
+      prompt,
     });
-    notes.set(child.parentID, [...(notes.get(child.parentID) ?? []), note]);
   } catch {
     // Fail open: the limit is noticed again at the next death.
   }

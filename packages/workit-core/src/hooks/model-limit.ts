@@ -187,6 +187,13 @@ export const parseUsageLimit = (text: string, now: Date = new Date()): UsageLimi
   return { provider: providerIn(text), family, resetAt };
 };
 
+const QUOTE_MAX = 300;
+/** The error's first line as a note quotes it. */
+const quoted = (text: string): string => {
+  const line = text.trim().split("\n")[0] ?? "";
+  return line.length > QUOTE_MAX ? `${line.slice(0, QUOTE_MAX - 1)}…` : line;
+};
+
 export type LimitSeen = {
   provider: string;
   key: string;
@@ -226,12 +233,14 @@ export const recordUsageLimit = (
     providerOf("", context.host);
   if (!provider) return null;
   const family = limit.family ?? null;
-  const key = family && provider === "anthropic" ? `${provider}/${family}` : provider;
+  // OpenCode's claude-agent provider runs on the same subscription limits.
+  const perFamily = provider === "anthropic" || provider === "claude-agent";
+  const key = family && perFamily ? `${provider}/${family}` : provider;
   const until =
     resetAt && resetAt.getTime() > now.getTime()
       ? resetAt
       : new Date(now.getTime() + limitWindowMs(context.cwd));
-  const reason = text.trim().split("\n")[0] ?? "";
+  const reason = quoted(text);
   const entry = markExhausted(key, until, reason, now);
   return { provider, key, until: entry.until, reason };
 };

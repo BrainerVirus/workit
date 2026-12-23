@@ -4,9 +4,9 @@
 // The events go through the registered plugin's own subscription.
 import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { appendHookObserved } from "@/packages/workit-core/src/ledger";
+import { appendHookObserved, appendObserved } from "@/packages/workit-core/src/ledger";
 import definition from "@/packages/workit-opencode/src/v2/plugin";
 import { lastAssistantText } from "@/packages/workit-opencode/src/v2/stop";
 import { useConfigHome, type ConfigHome } from "@/test/shared/grant-home";
@@ -63,8 +63,8 @@ const commit = (root: string, file: string, sessions: string[]) => {
     });
 };
 
-/** feature/x with one unpushed commit of `ses_main`, workspace endpoint pr. */
-const repo = () => {
+/** feature/x with one unpushed commit of each session, in a workspace with this endpoint. */
+const repo = (endpoint = "pr") => {
   const parent = tempRoot("workit-oc-stop-");
   roots.push(parent);
   const root = path.join(parent, "work");
@@ -85,8 +85,8 @@ const repo = () => {
           name: "w",
           glob: `${parent.replaceAll("\\", "/")}/**`,
           vcs: { provider: "github", account: "octo" },
-          autonomy: { push: true, pr: true },
-          defaultEndpoint: "pr",
+          autonomy: { push: true, pr: true, merge: true },
+          defaultEndpoint: endpoint,
         },
       ],
     }),
@@ -127,11 +127,14 @@ type Facts = {
   parentID?: string;
   directory?: string;
   outcome?: "succeeded" | "failed" | "interrupted";
-  time?: { busy: number; idle: number };
+  time?: { created?: number; updated?: number; busy?: number; idle?: number };
 };
 
-/** The plugin on a fake OpenCode that streams `emit`ted events to it. */
-const boot = async (root: string, sessions: Record<string, Facts>) => {
+/** The log position of a session's events: the host counts it, so every plugin instance sees the same. */
+let seq = 0;
+
+/** `instances` plugins on one fake OpenCode that streams the same events to each. */
+const boot = async (root: string, sessions: Record<string, Facts>, instances = 1) => {
   const noop = async () => {};
   const registry = { list: () => [], get: () => undefined, add() {}, update() {}, remove() {} };
   const domain = {
@@ -141,8 +144,8 @@ const boot = async (root: string, sessions: Record<string, Facts>) => {
   };
   const host = { last: "Committed the change.", down: false };
   const resumed: Array<{ sessionID: string; text: string; delivery: string; resume: boolean }> = [];
-  const events: unknown[] = [];
-  const stop = await definition.setup({
+  const queues: unknown[][] = [];
+  const context = {
     location: { directory: root },
     session: {
       get: async ({ sessionID }: { sessionID: string }) => {
@@ -150,6 +153,12 @@ const boot = async (root: string, sessions: Record<string, Facts>) => {
         const { directory = root, ...facts } = sessions[sessionID];
         return { id: sessionID, ...facts, location: { directory } };
       },
+      list: async ({ parentID }: { parentID: string }) => ({
+        data: Object.entries(sessions)
+          .filter(([, facts]) => facts.parentID === parentID)
+          .map(([id, facts]) => ({ id, time: {}, ...facts })),
+        cursor: {},
+      }),
       hook: noop,
       context: async () => [assistant(host.last)],
       synthetic: async (message: (typeof resumed)[number]) => void resumed.push(message),
@@ -160,24 +169,39 @@ const boot = async (root: string, sessions: Record<string, Facts>) => {
     shell: domain,
     tool: domain,
     event: {
-      subscribe: ({ signal }: { signal: AbortSignal }) => ({
-        [Symbol.asyncIterator]: () => ({
-          next: async () => {
-            while (events.length === 0 && !signal.aborted) await Bun.sleep(1);
-            return signal.aborted
-              ? { done: true, value: undefined }
-              : { done: false, value: events.shift() };
-          },
-        }),
-      }),
+      subscribe: ({ signal }: { signal: AbortSignal }) => {
+        const events: unknown[] = [];
+        queues.push(events);
+        return {
+          [Symbol.asyncIterator]: () => ({
+            next: async () => {
+              while (events.length === 0 && !signal.aborted) await Bun.sleep(1);
+              return signal.aborted
+                ? { done: true, value: undefined }
+                : { done: false, value: events.shift() };
+            },
+          }),
+        };
+      },
     },
-  } as never);
-  if (typeof stop === "function") teardowns.push(stop);
+  };
+  for (let instance = 0; instance < instances; instance++) {
+    const stop = await definition.setup(context as never);
+    if (typeof stop === "function") teardowns.push(stop);
+  }
   /** The end of a run as the host publishes it, and time for the plugin to judge it. */
   const ended = async (sessionID: string, outcome = "succeeded", data = {}) => {
     const before = resumed.length;
-    events.push({ type: `session.execution.${outcome}`, data: { sessionID, ...data } });
+    const event = {
+      id: `evt_${++seq}`,
+      type: `session.execution.${outcome}`,
+      durable: { aggregateID: sessionID, seq, version: 1 },
+      data: { sessionID, ...data },
+    };
+    for (const events of queues) events.push(event);
     for (let left = 60; left > 0 && resumed.length === before; left--) await Bun.sleep(5);
+    // Another instance may still be judging the same event.
+    if (instances > 1) await Bun.sleep(100);
     return resumed.slice(before).map((message) => message.sessionID);
   };
   return { host, resumed, ended };
@@ -232,4 +256,82 @@ test("Given a run that failed or was interrupted, When its event arrives, Then n
   commit(root, "b.txt", ["ses_retried"]);
   sessions.ses_retried.outcome = "succeeded";
   expect(await plugin.ended("ses_retried")).toEqual(["ses_retried"]);
+});
+
+const HOUR = 3_600_000;
+
+test("Given a lead that opened a PR and ends its run while its verifier works, When that run ends, Then the verdict hold waits, for a continued verifier too, and comes once the verifier is done without a verdict", async () => {
+  const root = repo("merged");
+  git(root, "push", "-q", "origin", "feature/x");
+  const row = appendObserved(root, {
+    type: "pr.created",
+    actor: { host: "opencode", session: "ses_main", agentId: null },
+    branch: "feature/x",
+    pr: 7,
+    head: git(root, "rev-parse", "HEAD"),
+    base: "main",
+    session: "ses_main",
+  });
+  expect(row.ok).toBe(true);
+  const now = Date.now();
+  const judge: Facts = { parentID: "ses_main", time: { created: now } };
+  const plugin = await boot(root, { ses_main: { outcome: "succeeded" }, ses_judge: judge });
+  plugin.host.last = "PR #7 is open and the verifier runs in the background.";
+  const states: Array<[string, Facts["time"]]> = [
+    ["launched, not started", { created: now }],
+    ["running", { created: now - 60, busy: now - 50, updated: now }],
+    ["continued", { created: now - HOUR, idle: now - 900, busy: now - 50, updated: now }],
+  ];
+  for (const [name, time] of states) {
+    judge.time = time;
+    expect(await plugin.ended("ses_main"), name).toEqual([]);
+  }
+  judge.time = { created: now - HOUR, busy: now - 50, idle: now, updated: now };
+  expect(await plugin.ended("ses_main")).toEqual(["ses_main"]);
+  expect(plugin.resumed[0].text).toContain("verdict");
+});
+
+test("Given a lead with an unpushed commit and its own worker still running, When its run ends, Then the hold waits; a worker silent for hours or one of another lead does not delay it", async () => {
+  const root = repo();
+  const now = Date.now();
+  const running = { created: now - HOUR, busy: now - 900, updated: now };
+  const worker: Facts = { parentID: "ses_main", time: running };
+  const plugin = await boot(root, {
+    ses_main: { outcome: "succeeded" },
+    ses_twin: { outcome: "succeeded" },
+    ses_worker: worker,
+  });
+  expect(await plugin.ended("ses_main")).toEqual([]);
+  expect(await plugin.ended("ses_twin")).toEqual(["ses_twin"]);
+  // Its server died in mid-run: no end event will ever come.
+  worker.time = { created: now - 9 * HOUR, busy: now - 8 * HOUR, updated: now - 7 * HOUR };
+  expect(await plugin.ended("ses_main")).toEqual(["ses_main"]);
+});
+
+test("Given two plugin instances on one session, or a reload after a hold, When every run commits and does not push, Then one hold comes per held run and the run it starts ends freely", async () => {
+  const root = repo();
+  const sessions: Record<string, Facts> = { ses_main: { outcome: "succeeded" } };
+  const pair = await boot(root, sessions, 2);
+  const holds: number[] = [];
+  for (let run = 0; run < 6; run++) {
+    commit(root, `run-${run}.txt`, ["ses_main"]);
+    holds.push((await pair.ended("ses_main")).length);
+  }
+  expect(holds).toEqual([1, 0, 1, 0, 1, 0]);
+
+  commit(root, "before-reload.txt", ["ses_main"]);
+  expect(await pair.ended("ses_main")).toEqual(["ses_main"]);
+  for (const stop of teardowns.splice(0)) stop();
+  const reloaded = await boot(root, sessions);
+  commit(root, "after-reload.txt", ["ses_main"]);
+  expect(await reloaded.ended("ses_main")).toEqual([]);
+});
+
+test("Given a repository Workit does not manage, When a run ends in it, Then nothing is written there", async () => {
+  const root = tempRoot("workit-oc-stop-plain-");
+  roots.push(root);
+  git(root, "init", "-q", "-b", "main");
+  const plugin = await boot(root, { ses_main: { outcome: "succeeded" } });
+  expect(await plugin.ended("ses_main")).toEqual([]);
+  expect(existsSync(path.join(root, ".git", "workit", "hooks"))).toBe(false);
 });

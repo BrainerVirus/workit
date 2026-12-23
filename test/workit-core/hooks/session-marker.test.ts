@@ -6,6 +6,7 @@ import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import {
   readSessionMarker,
+  takeRunEnd,
   updateSessionMarker,
   writeSessionMarker,
 } from "@/packages/workit-core/src/hooks/session-marker";
@@ -44,4 +45,16 @@ test("G a marker write, W it completes, T no temporary file is left beside the m
   writeSessionMarker(file, { ...readSessionMarker(file), stops: ["checks:1"] });
   expect(readdirSync(path.dirname(file))).toEqual([path.basename(file)]);
   expect(JSON.parse(readFileSync(file, "utf8")).stops).toEqual(["checks:1"]);
+});
+
+test("G two instances see the same run end, W both take it, T one gets it, and the marker's other lists stay", () => {
+  const file = markerFile();
+  updateSessionMarker(file, (marker) => ({ ...marker, stops: ["unpushed:a"] }));
+  expect([takeRunEnd(file, 4, true), takeRunEnd(file, 4, true)]).toEqual([true, false]);
+  expect(readSessionMarker(file)).toMatchObject({
+    stops: ["unpushed:a"],
+    runEnd: { order: 4, free: true },
+  });
+  expect(takeRunEnd(file, 9, false)).toBe(true);
+  expect(readSessionMarker(file).runEnd).toEqual({ order: 9, free: false });
 });
