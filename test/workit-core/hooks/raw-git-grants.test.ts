@@ -201,6 +201,26 @@ test("Given open with release not granted, When a raw tag push or forge release 
   notDenied(w.own, "git push -u origin feature/x");
 });
 
+test("Given push or release is not granted, When a raw push would send every tag, Then the grant refusal also names the push of one tag (#1229)", () => {
+  const w = world();
+  for (const [command, kind] of [
+    ["git push --tags", "release"],
+    ["git push --mirror", "push"],
+    ["git push --follow-tags origin feature/x", "push"],
+  ]) {
+    const reason = denied(w.inStrict, command);
+    expect(reason, command).toContain(`${kind} grant`);
+    expect(reason, command).toContain("workit git push --release v<version>");
+  }
+  expect(denied(w.inStrict, "git push origin feature/x")).not.toContain("--release");
+  // Push granted, release not: only the option is in the way.
+  const open = world({ openGrants: { push: true, pr: true, release: false } });
+  const reason = denied(open.own, "git push --follow-tags origin feature/x");
+  expect(reason).toContain("release grant");
+  expect(reason).toContain("`git push origin feature/x`");
+  notDenied(open.own, "git push origin feature/x");
+});
+
 test("Given strict's pr and merge are false and its forge repository claimed, When raw PR/MR commands run, Then create, edit and merge are denied naming the grant; an unclaimed -R repository from open runs", () => {
   const w = world();
   for (const command of [

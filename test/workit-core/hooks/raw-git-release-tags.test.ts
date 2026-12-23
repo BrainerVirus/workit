@@ -44,19 +44,25 @@ const workspace = (tags: string[]) => {
 };
 
 let sessions = 0;
+const decision = (cwd: string, command: string) =>
+  (
+    dispatchHook(claudeCodeAdapter, {
+      hook_event_name: "PreToolUse",
+      session_id: `s-${++sessions}`,
+      cwd,
+      tool_name: "Bash",
+      tool_input: { command },
+    }).json as {
+      hookSpecificOutput?: { permissionDecision?: string; permissionDecisionReason?: string };
+    }
+  ).hookSpecificOutput;
 const denial = (cwd: string, command: string): string => {
-  const out = dispatchHook(claudeCodeAdapter, {
-    hook_event_name: "PreToolUse",
-    session_id: `s-${++sessions}`,
-    cwd,
-    tool_name: "Bash",
-    tool_input: { command },
-  }).json as {
-    hookSpecificOutput?: { permissionDecision?: string; permissionDecisionReason?: string };
-  };
-  expect(out.hookSpecificOutput?.permissionDecision, command).toBe("deny");
-  return String(out.hookSpecificOutput?.permissionDecisionReason);
+  const out = decision(cwd, command);
+  expect(out?.permissionDecision, command).toBe("deny");
+  return String(out?.permissionDecisionReason);
 };
+const allowed = (cwd: string, command: string) =>
+  expect(decision(cwd, command)?.permissionDecision, command).toBeUndefined();
 
 test("Given tags 1.14.4 and 2.0.0, When the prefix is detected, Then it is empty; v tags or none give v", () => {
   expect(detectedTagPrefix(workspace(["1.14.4", "2.0.0"]))).toBe("");
@@ -108,5 +114,61 @@ test("Given a configured releaseTagPrefix, When a raw push of a tag runs, Then t
     );
     const reason = denial(root, "git push --tags");
     expect(reason).toContain("workit git push --release rel-<version>");
+  });
+});
+
+// #1229: a fixture script ran `git push -q origin main --tags` in the real
+// checkout and four test tags reached the real origin.
+const SINGLE = "workit git push --release v<version>";
+
+test("Given local tags, When a raw push would send all of them, Then it is refused and names the push of one tag, whatever else it is refused for", async () => {
+  await withProtectedMain(() => {
+    const root = workspace(["v1.0.0", "nightly"]);
+    for (const command of [
+      "git push --tags",
+      "git push origin --tags",
+      "git push --tag origin",
+      "git push -q origin main --tags",
+      "git push --mirror",
+      "git push --mirror origin",
+      "git push origin 'refs/tags/*'",
+      "git push origin '+refs/tags/*:refs/tags/*'",
+    ]) {
+      const reason = denial(root, command);
+      expect(reason, command).toContain(SINGLE);
+      expect(reason, command).toContain("every local tag");
+    }
+  });
+});
+
+test("Given --follow-tags, When a raw push runs, Then it is refused whatever tags exist, naming the same push without it and the push of one tag", async () => {
+  await withProtectedMain(() => {
+    // An annotated tag on a commit the remote has and feature/x lacks still goes along.
+    const root = workspace([]);
+    git(root, "checkout", "-q", "main");
+    git(root, "commit", "-q", "--allow-empty", "-m", "on main");
+    git(root, "push", "-q", "origin", "main");
+    git(root, "tag", "-a", "nightly", "-m", "x");
+    git(root, "checkout", "-q", "feature/x");
+    const follow = "git push --follow-tags origin feature/x";
+    for (const [command, plain] of [
+      [follow, "git push origin feature/x"],
+      ["git push --follow", "git push"],
+      ["git push --no-follow-tags --follow-tags -u origin feature/x", "-u origin feature/x`"],
+      ['git push --follow-tags origin "$B"', 'git push origin "$B"'],
+    ]) {
+      const reason = denial(root, command);
+      expect(reason, command).toContain("tags nobody named");
+      expect(reason, command).toContain(plain);
+      expect(reason, command).toContain(SINGLE);
+    }
+    allowed(root, `${follow} --no-follow-tags`);
+    allowed(root, `${follow} --dry-run`);
+    allowed(root, "git push origin feature/x");
+    expect(denial(root, "git push --follow-tags origin main")).toContain(SINGLE);
+    // No tag at all and a remote that cannot be read: the same answer.
+    git(root, "tag", "-d", "nightly");
+    git(root, "remote", "set-url", "origin", path.join(root, "gone.git"));
+    expect(denial(root, follow)).toContain("tags nobody named");
   });
 });

@@ -152,7 +152,7 @@ redirected by `pushurl`, `pushInsteadOf`, `pushRemote`, an include or
 
 Grants govern only what leaves the machine or changes shared state: a raw
 `git push` of branches (force and deletes included) needs `push`; a push of
-tags (`refs/tags/*`, `--tags`, a local tag's name) and `gh release
+tags (`refs/tags/*`, `--tags`, `--follow-tags`, a local tag's name) and `gh release
 create|edit|delete` or `glab release create` need `release`; `gh pr
 create|edit|ready` and `glab mr create|update` need `pr`; `gh pr merge` and
 `glab mr merge` need `merge`. The shell hook denies such a command when the
@@ -182,8 +182,7 @@ workspace that does not grant the action, and a workspace that grants the action
 and claims nothing costs the hook no git call.
 
 It is not a boundary against an agent that sets out to evade it. Not detected: a
-push through an `ssh` program placed earlier on `PATH` (N1); a `gh` alias; a `git
-push --follow-tags` that carries a new annotated tag; a command the shell builds
+push through an `ssh` program placed earlier on `PATH` (N1); a `gh` alias; a command the shell builds
 (`$(echo git) push`); `curl` or `hub` against the forge API; GraphQL mutations
 other than merges; `.git/hooks` scripts an agent writes; a claimed local path
 spelled `ssh://localhost/<path>`; and `gh pr review|close` or `gh release

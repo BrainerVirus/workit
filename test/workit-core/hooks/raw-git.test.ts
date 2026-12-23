@@ -626,8 +626,6 @@ test("G a Workit workspace, W a raw push of a compliant, deleted or already-remo
     allowed("git push origin --delete chore/old");
     allowed("git push origin :chore/old");
     allowed("git push -u origin feature/x");
-    // --follow-tags only pushes tags the pushed commits reach: not a tag push.
-    allowed("git push --follow-tags origin feature/x");
     // A branch the remote already has (a bot or legacy name) is not new:
     // seen through the tracking ref, or through ls-remote when never fetched.
     git(root, "branch", "dependabot/npm/x");
