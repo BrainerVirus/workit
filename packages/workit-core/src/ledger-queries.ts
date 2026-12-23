@@ -6,11 +6,13 @@
 // A query that answers with ReadRows numbers them (`seq`) and marks superseded
 // ones. One that answers with StoredRows reads the newest lines first and knows
 // neither, which is why it is cheap: use it where the row itself is the answer.
+import fs from "node:fs";
 import { newestRows, selectRows, type LedgerIndex, type Place, type Want } from "./ledger-file";
 import {
   HOLD_DECIDERS,
   PR_ROW_TYPES,
   branchHold,
+  err,
   ledgerPath,
   type LedgerRead,
   type LedgerResult,
@@ -436,6 +438,252 @@ export const hiddenRowCount = (cwd: string): number => {
 /** The same of every session, with the merges and releases that settle an ask by themselves. */
 export const askRows = (cwd: string): LedgerResult<StoredRow[]> =>
   every(cwd, { types: [...ASK_TYPES, ...FACT_TYPES] });
+
+/** What a session or a repository did; check runs are read apart. */
+const WORK_TYPES: ReadonlySet<string> = new Set([
+  ...ASK_TYPES,
+  ...FACT_TYPES,
+  "commit.recorded",
+  "push.verified",
+  "pr.created",
+  "verdict",
+  "verdict.voided",
+  "branch.hold",
+  "branch.hold.cleared",
+  "ruling",
+  "decision",
+  "handoff",
+  "standing",
+  "standing.cleared",
+  "fanout.worktree.created",
+  "fanout.worktree.released",
+  "cleanup.removed",
+]);
+const ASKED: ReadonlySet<string> = new Set([...ASK_TYPES, ...FACT_TYPES]);
+
+const DAY_MS = 24 * 60 * 60_000;
+/** No catch-up reads further back than this, however large the ledger. */
+const MAX_WORK_BYTES = 64 * 1024 * 1024;
+/** An older failed check says nothing about now. */
+const CHECK_DAYS_MS = 2 * DAY_MS;
+/** Rows older than the wanted time end the read only this many in a row: one may have a wrong clock. */
+const WRONG_CLOCKS = 20;
+const CLOCK_SLACK_MS = 60_000;
+
+export type RecentWork = {
+  /** Every step of the work since the wanted time, oldest first, with wrong clocks put right. */
+  rows: StoredRow[];
+  /** Input of `asksIn`, of any age. */
+  asks: StoredRow[];
+  /** When a check run ended (epoch ms); most are in no row above. */
+  checkedAt: number[];
+  /** When the person typed something (epoch ms, oldest first), of any age and session. */
+  seen: number[];
+  /** When the rows start, where that is later than the wanted time. */
+  from: number | null;
+};
+
+type LinePlace = { start: number; end: number };
+
+/** Where each line of `block` with `part` in it starts and ends, first to last. */
+const linesWith = (block: Buffer, part: string): LinePlace[] => {
+  const found: LinePlace[] = [];
+  for (let hit = block.indexOf(part); hit >= 0;) {
+    const next = block.indexOf(0x0a, hit);
+    const end = next < 0 ? block.length : next;
+    found.push({ start: block.lastIndexOf(0x0a, hit) + 1, end });
+    hit = next < 0 ? -1 : block.indexOf(part, end);
+  }
+  return found;
+};
+
+/** A line as a row; null for a damaged one, and for one without an actor, as only very old rows are. */
+const rowIn = (line: string): StoredRow | null => {
+  try {
+    const row = JSON.parse(line) as StoredRow;
+    return typeof row.id === "string" && typeof row.at === "string" && row.actor ? row : null;
+  } catch {
+    return null;
+  }
+};
+
+const TYPE = '"type":"';
+
+/**
+ * The steps of the work, from the end of the file back to the time `wanted`
+ * names; `begin` is where in the file they start. It is asked again after each
+ * `person.seen`, with all seen so far, oldest first. Only the rows it needs are
+ * parsed: a line's type is looked at first. The order in the file counts, not a
+ * clock alone: a row that is much older than those before it gets their time.
+ */
+const stepsBack = (
+  fd: number,
+  size: number,
+  now: number,
+  wanted: (seen: readonly number[]) => number,
+) => {
+  const BLOCK = 1024 * 1024;
+  const rows: StoredRow[] = [];
+  const times: number[] = [];
+  const starts: number[] = [];
+  const checkedAt: number[] = [];
+  const seen: number[] = [];
+  let floor = wanted(seen);
+  let older = 0;
+
+  /** How many rows in a row are older than wanted, this one included. */
+  const add = (row: StoredRow, start: number): number => {
+    const last = times.length - 1;
+    let at = Math.min(Date.parse(row.at), now);
+    let wrong = last;
+    while (wrong >= 0 && times[wrong] < at - CLOCK_SLACK_MS && last - wrong < WRONG_CLOCKS)
+      wrong -= 1;
+    // Many newer rows disagree with this one: its own clock is the wrong one.
+    if (last - wrong >= WRONG_CLOCKS) at = times[last];
+    else for (let each = wrong + 1; each <= last; each += 1) times[each] = at;
+    rows.push(row);
+    times.push(at);
+    starts.push(start);
+    return at < floor ? older + 1 : 0;
+  };
+
+  const buffer = Buffer.allocUnsafe(BLOCK);
+  let to = size;
+  const lowest = Math.max(0, size - MAX_WORK_BYTES);
+  while (to > lowest && older < WRONG_CLOCKS) {
+    const at = Math.max(0, to - BLOCK);
+    const block = buffer.subarray(0, fs.readSync(fd, buffer, 0, to - at, at));
+    // The first line may have started before the block: it is read with the one before.
+    const from = at > 0 ? block.indexOf(0x0a) + 1 : 0;
+    if (at > 0 && from === 0) break;
+    for (const { start, end } of linesWith(block.subarray(from), TYPE).toReversed()) {
+      if (older >= WRONG_CLOCKS) break;
+      const line = block.subarray(from + start, from + end);
+      const named = line.indexOf(TYPE) + TYPE.length;
+      const type = line.toString("latin1", named, line.indexOf(0x22, named));
+      if (type === "check") {
+        const stamp = /"at":"([^"]+)"/u.exec(line.toString("latin1", 0, 120))?.[1];
+        const ended = Date.parse(stamp ?? "");
+        if (!(ended >= floor) || ended > now) continue;
+        checkedAt.push(ended);
+        if (now - ended > CHECK_DAYS_MS || !line.includes('"configured":true')) continue;
+      } else if (!WORK_TYPES.has(type)) continue;
+      const row = rowIn(line.toString("utf8"));
+      if (row?.type !== type) continue;
+      if (type === "person.seen") {
+        const time = Date.parse(row.at);
+        // Only what the newer ones allow: a wrong clock is no absence.
+        if (time <= (seen[0] ?? now)) seen.unshift(time);
+        floor = wanted(seen);
+      }
+      older = add(row, at + from + start);
+    }
+    to = at + from;
+  }
+  const kept = rows.length - older;
+  return {
+    rows: rows
+      .slice(0, kept)
+      .map((row, at) =>
+        Date.parse(row.at) === times[at] ? row : { ...row, at: new Date(times[at]).toISOString() },
+      )
+      .toReversed(),
+    checkedAt: checkedAt.toReversed(),
+    seen,
+    floor,
+    /** Where the kept ones start in the file; the rest of it is not a step. */
+    begin: to > 0 || older > 0 ? (starts[kept - 1] ?? size) : 0,
+    /** The oldest time that was reached. */
+    reached: times[kept - 1] ?? now,
+    whole: older >= WRONG_CLOCKS || to === 0,
+  };
+};
+
+/**
+ * What the part of the file before `end` still says about now, oldest first:
+ * the questions and to-dos, from the first that a merge or a release may settle
+ * on also these, and, when `person` asks for it, when the person was here. Only
+ * those rows are parsed. A guess from an answer's text that old is left out.
+ */
+const olderRows = (
+  fd: number,
+  end: number,
+  byFact: (ask: StoredRow) => boolean,
+  person: boolean,
+): StoredRow[] => {
+  const BLOCK = 1024 * 1024;
+  const rows: StoredRow[] = [];
+  let buffer = Buffer.allocUnsafe(BLOCK);
+  let facts = false;
+  for (let at = Math.max(0, end - MAX_WORK_BYTES); at < end;) {
+    const size = Math.min(buffer.length, end - at);
+    const read = buffer.subarray(0, fs.readSync(fd, buffer, 0, size, at));
+    const last = read.lastIndexOf(0x0a) + 1;
+    if (!last) {
+      // The end, or a line longer than the block.
+      if (at + read.length >= end || !read.length) break;
+      buffer = Buffer.allocUnsafe(buffer.length * 2);
+      continue;
+    }
+    const block = read.subarray(0, last);
+    const take = (part: string): (LinePlace & { row: StoredRow })[] =>
+      linesWith(block, `${TYPE}${part}`).flatMap(({ start, end: stop }) => {
+        const row = rowIn(block.toString("utf8", start, stop));
+        return row && ASKED.has(row.type) && row.via !== "text" ? [{ start, end: stop, row }] : [];
+      });
+    const found = take("needs.");
+    facts ||= found.some(({ row }) => row.type === "needs.asked" && byFact(row));
+    if (facts) found.push(...FACT_TYPES.flatMap((type) => take(`${type}"`)));
+    if (person) found.push(...take('person.seen"'));
+    rows.push(...found.toSorted((a, b) => a.start - b.start).map(({ row }) => row));
+    at += last;
+  }
+  return rows;
+};
+
+/**
+ * What the catch-up is built from, each part of the ledger `file` read once:
+ * the steps back to the time `wanted` names (see `stepsBack`), and of what is
+ * before them only the questions that may still be open.
+ */
+export const recentWork = (
+  file: string,
+  now: number,
+  wanted: (seen: readonly number[]) => number,
+  byFact: (ask: StoredRow) => boolean,
+): LedgerResult<RecentWork> => {
+  let fd: number;
+  try {
+    fd = fs.openSync(file, "r");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT")
+      return { ok: true, value: { rows: [], asks: [], checkedAt: [], seen: [], from: null } };
+    return err("unavailable", `cannot read ${file}: ${(error as Error).message}`);
+  }
+  try {
+    const steps = stepsBack(fd, fs.fstatSync(fd).size, now, wanted);
+    const { rows, checkedAt, begin, floor, reached } = steps;
+    // The wanted time is a guess until the person's last absence is known.
+    const old = olderRows(fd, begin, byFact, wanted([]) === floor);
+    const past = old.flatMap((row) => (row.type === "person.seen" ? [Date.parse(row.at)] : []));
+    const seen = [...past, ...steps.seen];
+    const late = !steps.whole || wanted(seen) < floor;
+    return {
+      ok: true,
+      value: {
+        rows,
+        asks: [...old, ...rows.filter((row) => ASKED.has(row.type))],
+        checkedAt,
+        seen,
+        from: late ? reached : null,
+      },
+    };
+  } catch (error) {
+    return err("unavailable", `cannot read ${file}: ${(error as Error).message}`);
+  } finally {
+    fs.closeSync(fd);
+  }
+};
 
 // ---------------------------------------------------------------------------
 // a branch, a fanout, the newest rows

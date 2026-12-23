@@ -156,10 +156,10 @@ test("Given stale assigned workers on two other branches' tasks and none on B's,
     });
     await expect(refused).rejects.toThrow(/branch-scoped/);
     await expect(refused).rejects.toThrow(
-      `workit_worker {"action":"cancel","taskId":"${taskA}","workerId":"${workerA}"`,
+      `workit_worker {"action":"cancel","workerId":"${workerA}"`,
     );
     await expect(refused).rejects.toThrow(
-      `workit_worker {"action":"cancel","taskId":"${taskC}","workerId":"${workerC}"`,
+      `workit_worker {"action":"cancel","workerId":"${workerC}"`,
     );
     expect(value.workers(taskA)[0].data.state).toBe("assigned");
     expect(value.workers(taskC)[0].data.state).toBe("assigned");
@@ -182,7 +182,7 @@ test("Given a stale assigned worker on branch A, When the lead launches from a f
       input: { agent: "workit-implementer" },
     });
     await expect(refused).rejects.toThrow(/this branch has no Workit task yet; start it/);
-    await expect(refused).rejects.toThrow(`"taskId":"${taskA}","workerId":"${workerA}"`);
+    await expect(refused).rejects.toThrow(`"action":"cancel","workerId":"${workerA}"`);
     expect(value.workers(taskA)[0].data.state).toBe("assigned");
   } finally {
     value.cleanup();
@@ -193,8 +193,10 @@ test("Given workers left on two other branches' tasks, When the lead launches fr
   const value = fixture();
   try {
     const taskA = value.taskWithWorker();
+    const workerA = value.workers(taskA)[0].id;
     value.switchTo("feature/c");
     const taskC = value.taskWithWorker();
+    const workerC = value.workers(taskC)[0].id;
     value.switchTo("feature/d");
     const refused = value.lifecycle.executeBefore({
       tool: "subagent",
@@ -202,8 +204,8 @@ test("Given workers left on two other branches' tasks, When the lead launches fr
       id: "call_d",
       input: { agent: "workit-implementer" },
     });
-    await expect(refused).rejects.toThrow(`"taskId":"${taskA}"`);
-    await expect(refused).rejects.toThrow(`"taskId":"${taskC}"`);
+    await expect(refused).rejects.toThrow(`"action":"cancel","workerId":"${workerA}"`);
+    await expect(refused).rejects.toThrow(`"action":"cancel","workerId":"${workerC}"`);
     expect(value.workers(taskA)[0].data.state).toBe("assigned");
     expect(value.workers(taskC)[0].data.state).toBe("assigned");
   } finally {

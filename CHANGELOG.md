@@ -16,6 +16,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `workit catch-up` says what happened while you were away: what needs you, what is done, what runs, what is in trouble and what comes next. `--agent` prints the same facts as a recap with ids, and `workit handoff` includes the open questions, running work and failures (#1322)
+- Workit keeps the questions and to-dos an agent leaves for you until they are answered, done or closed with `workit catch-up --done <id>`; `--expired` shows older guesses
+- `workit ledger risk high --why "<why>"` asks for a stricter review of a branch
+- `workit youtrack note` and `update` warn, and never refuse, when the comment holds the time spent, and their help says that time goes to `--minutes` (#1334)
+- Merge records keep the PR title, each release gets one `released` record (a retag adds the new commit), and the prompt hook notes when you typed something, never what; `workit ledger list --type person.seen` shows those rows
+
+### Changed
+
+- OpenCode: the host now decides whether a subagent still holds its worktree, so a missed or late event no longer blocks a launch or lets two workers share one. A message to a worker holds its worktree from the moment the host has it, and a refusal names the step that frees a worktree held by a run of another or a dead server
+- Reading the ledger is faster and takes far less memory: `handoff`, `pr status`, `ledger list` and recording a verdict no longer load the whole file
+- `workit gc` removes config backups past a safe limit; the newest always stays (#1308)
+- Internal: a Rust workspace with the schema of a future store, built and tested in CI on Linux, macOS and Windows; nothing ships yet
+
+### Removed
+
+- **Breaking:** `workit policy`, `workit evidence` and `workit state`, and the tools `workit_policy`, `workit_state`, `workit_evidence` and `workit_init_apply`. A review is raised with `workit ledger risk`, findings are dismissed or deferred with a reason, and setup is `workit init` (#1255)
+- **Breaking:** the worker tool-call budget, `workit sessions link` and `workit sessions time`; briefs keep their minutes, and YouTrack time stays in `workit youtrack`
+- The setup wizard's review no longer lists environment variables that nothing reads
+
+### Fixed
+
+- Commands Workit asks you to paste work from any directory, quote paths and names, stop at the first error, keep the workspace's lists and never print a remote's credentials (#1321)
+- Uninstall, upgrade and `workit gc` touch only what is Workit's: your own Pi entries stay, the old `@brainervirus/workit-opencode` entry goes, and every config edit keeps the file's owner and group where the system allows it (else the new group gets no access)
+- A purge no longer stops with "Directory not empty" when a keep waits for the same worktree
+
+## [3.3.0] - 2026-12-23
+
+### Added
+
 - The review lane also reads the changed code: login, permission, SQL, process, file-deletion, secret, CI and new-dependency lines make it stricter and are named with file and line; a change of PNG files only needs the author's own verdict, and a check the merge base does not configure counts as new
 - A branch that you restore is safe from cleanup for 7 days, and `workit stack sync` no longer drops a kept worktree
 - Workit's worktree cleanup is model checked with TLA-ts (`bun run models`), in CI when it changes and before a release
@@ -2428,7 +2457,8 @@ acquire --actor <id>` binds a writer to a Codex session the hook matches,
 
 - Hardened workflow boundaries, repository mutations, changelog roots, branch contracts, handoff selection, runtime safety, and time-log validation.
 
-[Unreleased]: https://github.com/BrainerVirus/workit/compare/workit-dev-v3.2.1...HEAD
+[Unreleased]: https://github.com/BrainerVirus/workit/compare/workit-dev-v3.3.0...HEAD
+[3.3.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v3.2.1...workit-dev-v3.3.0
 [3.2.1]: https://github.com/BrainerVirus/workit/compare/workit-dev-v3.2.0...workit-dev-v3.2.1
 [3.2.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v3.1.0...workit-dev-v3.2.0
 [3.1.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v3.0.0...workit-dev-v3.1.0

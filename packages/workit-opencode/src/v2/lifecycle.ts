@@ -23,6 +23,7 @@ import { CONTINUATION_LINE } from "../runtime";
 import { sameWorkspace } from "../shared/session";
 import { spoolDenial } from "@workit-dev/core/src/hooks/deny-spool";
 import { endSession, reapAtStart } from "@workit-dev/core/src/hooks/teardown";
+import { redactProse, redactText } from "@workit-dev/core/src/forge/redact";
 import { roleForAgentType } from "@workit-dev/core/src/core/role-models";
 import {
   ambiguousLaunch,
@@ -56,6 +57,7 @@ import {
   LAUNCH_HOLD_MINUTES,
   leaseLine,
   leasesOf,
+  rebased,
   rescoped,
   runOrigin,
   runsBy,
@@ -93,6 +95,8 @@ export type V2LifecycleDeps = {
   getSession: (sessionID: string) => Promise<V2SessionInfo | null>;
   /** The direct children of the session, asked of the host. */
   childrenOf?: (sessionID: string) => Promise<ChildFacts[]>;
+  /** The text of the session's last answer; null when it has none. */
+  lastAnswer?: (sessionID: string) => Promise<string | null>;
   /** When the server this plugin runs in started (epoch ms). */
   serverStart?: number;
 };
@@ -196,7 +200,7 @@ const record = (value: unknown): Record<string, unknown> =>
 class LaunchRefused extends Error {}
 
 /** Rows that name one worktree, as they were when the host was asked about their children. */
-type Look = { worktree: string; rows: string; children: Map<string, ChildFacts> };
+type Look = { worktree: string; rows: string; children: Map<string, ChildFacts>; at: number };
 
 /** A launch needs the host's word on `rows` first; thrown before anything is written. */
 class HostNotAsked extends Error {
@@ -261,18 +265,24 @@ const judgeAgentOf = (input: unknown): string | null => {
   return typeof agent === "string" && JUDGE_AGENTS.has(agent) ? agent : null;
 };
 
-/** The exact workit_worker call that assigns `assignment` again on `taskId`, run as printed. */
+/** The exact workit_worker call that assigns `assignment` on this branch's task, run as printed. */
 const assignCall = (
-  taskId: string,
-  assignment: { role: string; objective: string; stoppingCondition: string },
+  { role, objective }: { role: string; objective: string },
+  /** What the objective must hold in full for the next launch to find the worker. */
+  name = "",
 ): string =>
   `workit_worker ${JSON.stringify({
     action: "assign",
-    taskId,
-    role: assignment.role,
-    objective: assignment.objective.slice(0, 60),
-    stoppingCondition: assignment.stoppingCondition.slice(0, 80),
+    role,
+    objective: wellFormed(objective.slice(0, Math.max(MAX_OBJECTIVE, name.length))),
+    stoppingCondition: "report when done",
   })}`;
+
+/** `text` with a half character that a cut left replaced: the ledger refuses one. */
+const wellFormed = (text: string): string => Buffer.from(text).toString();
+
+/** Most characters of an objective a refusal prints. */
+const MAX_OBJECTIVE = 40;
 
 /** The lines that open a brief or its pointer: they name the work, they do not describe it. */
 const HEADER_LINE = /^[ \t]*(?:WORKTREE|WORKER|BINDING|TIER|TIMEBOX|MODE):/u;
@@ -293,7 +303,7 @@ const launchAssignment = (
           ?.trim() ?? "");
   return {
     role: (selector && WORKER_ROLE[selector.role]) || "implementer",
-    objective: (described || "the work this subagent launch describes").slice(0, 200),
+    objective: redactText(described || "the work this subagent launch describes").slice(0, 200),
     stoppingCondition: "report back to the coordinator when the objective is met or blocked",
   };
 };
@@ -304,8 +314,7 @@ const launchAssignment = (
  * launch, and any other worker's the exact assignment of a fresh one.
  */
 const continueWith = (
-  taskId: string,
-  assignment: { role: string; objective: string; stoppingCondition: string },
+  assignment: { role: string; objective: string },
   directory: string | undefined,
   root: string,
 ): string => {
@@ -313,7 +322,7 @@ const continueWith = (
   if (brief) return `continue the slice with a fresh worker: ${brief}`;
   if (assignment.role === "reviewer")
     return "for another round, launch a new workit-verifier (or workit-reviewer) subagent without a sessionID: a judge needs no worker assignment";
-  return `continue with a fresh worker: ${assignCall(taskId, assignment)}, then launch a new subagent without a sessionID`;
+  return `continue with a fresh worker: ${assignCall(assignment)}, then launch a new subagent without a sessionID`;
 };
 
 /** The agent a worker's child runs as when nothing says it: the one its role is launched with. */
@@ -329,15 +338,15 @@ const ROLE_AGENT: Record<string, string> = {
  * switches the child to another agent when `agent` is not its own.
  */
 const continueCall = (childID: string, agent: string): string =>
-  `subagent ${JSON.stringify({ sessionID: childID, agent, description: "Next round", prompt: "<the next round's work>" })}`;
+  `subagent ${JSON.stringify({ sessionID: childID, agent, description: "Next round", prompt: "<its next work>" })}`;
 
 /** The exact workit_worker call that cancels `entry`. */
-const cancelCall = (task: TaskRecord, entry: Worker, reason: string): string =>
-  `workit_worker ${JSON.stringify({ action: "cancel", taskId: task.id, workerId: entry.id, reason })}`;
+const cancelCall = (entry: { id: string }, reason: string): string =>
+  `workit_worker ${JSON.stringify({ action: "cancel", workerId: entry.id, reason })}`;
 
 /** Why a judge is not continued as `asked`, with the call for each thing the lead may want. */
 const judgeStays = (childID: string, agent: string | null, asked: string): string =>
-  `delegation_lineage_denied: this child is a judge (${agent ?? "its launch says so"}) and never becomes ${clip(asked, 60)}: it does not change the work it judged; for another round of it: ${continueCall(childID, agent ?? ROLE_AGENT.reviewer)}; to have the work changed, launch a new workit-implementer subagent without a sessionID, with "WORKTREE: <the worktree>" as the prompt's first line`;
+  `delegation_lineage_denied: this child is a judge (${agent ?? "its launch says so"}) and never becomes ${clip(asked, 40)}; for another round of it: ${continueCall(childID, agent ?? ROLE_AGENT.reviewer)}; to have the work changed, launch a new workit-implementer subagent without a sessionID, with "WORKTREE: <the worktree>" as the prompt's first line`;
 
 /**
  * Why a child no worker row covers cannot be continued, with the next call:
@@ -392,7 +401,32 @@ const unknownContinuation = (input: unknown): string => {
         : value,
     ]),
   );
-  return `delegation_lineage_denied: a continuation sessionID must name an existing direct child of the coordinator, and ${clip(JSON.stringify(sessionID) ?? "", RETRY_FIELD)} names none (a sessionID only continues a subagent this session launched; never invent one). To start a new worker, omit sessionID and launch again with the rest unchanged: subagent ${JSON.stringify(retry)}`;
+  return `delegation_lineage_denied: a continuation sessionID must name an existing direct child of the coordinator, and ${clip(JSON.stringify(sessionID) ?? "", 40)} names none. To start a new worker, omit sessionID and launch again with the rest unchanged: subagent ${JSON.stringify(retry)}`;
+};
+
+/** Opens a report Workit took from the child's last message: a later run's message replaces it, a worker's own never. */
+const LAST_MESSAGE = "Its last message: ";
+/** Most characters of that message a row keeps: the lead got the whole one from OpenCode. */
+const MAX_RESULT = 2_000;
+
+const isLastMessage = (report: Report | null): boolean =>
+  report?.summary.startsWith(LAST_MESSAGE) === true;
+
+/** `row` completed with `answer`, or with none (null), unless it runs again or its worker reported itself. */
+const withResult = (row: Worker, answer: string | null): Worker => {
+  const { state, report } = row.data;
+  if (state !== "stopped" || (report && !isLastMessage(report))) return row;
+  if (answer === null) return report ? { ...row, data: { ...row.data, report: null } } : row;
+  // Masked before it is cut, so that no half of a secret stays at the edge.
+  const summary = wellFormed(`${LAST_MESSAGE}${clip(redactProse(answer), MAX_RESULT)}`);
+  if (report?.summary === summary) return row;
+  return {
+    ...row,
+    data: {
+      ...row.data,
+      report: { outcome: "completed", summary, evidenceIds: [], findingIds: [] },
+    },
+  };
 };
 
 /** The row records `worktree` once, so a restarted plugin still knows who holds it. */
@@ -420,14 +454,19 @@ const idleRow = (entry: Worker, child: ChildFacts | null): Worker =>
       .filter((line) => child?.heard && !lines.includes(line)),
   ]);
 
+/** A time as a row keeps it, in whole seconds. */
+const stampOf = (at: number): string => new Date(at).toISOString().replace(/\.\d{3}Z$/, "Z");
+
+/** `entry` stopped by what the host said when it was asked `at`: a run that began since is a later one. */
 const stoppedRow = (
   entry: Worker,
-  recordedAt: string,
+  at: number,
   report: Report | null,
   stays?: (lease: Lease) => boolean,
 ): Worker => {
   const kept = withoutCalls(entry, stays);
   const data = { ...kept.data, state: "stopped" as const, report: kept.data.report ?? report };
+  const recordedAt = stampOf(Math.max(at, Date.parse(entry.recordedAt)));
   return { ...kept, recordedAt, data };
 };
 
@@ -509,6 +548,8 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
   const cancels = new Map<string, { at: number }>();
   /** Children whose rows are looked at again: once no lease of `leases` is awaited, or at the next event. */
   const unsettled = new Map<string, Seen>();
+  /** Workers just stopped because their child's run was over, whose rows have yet to get its answer. */
+  const resultsDue = new Map<string, { taskId: string; child: string; tries: number }>();
   // Reservation is synchronous (no await between reading the free workers and
   // recording the launch), so two concurrent calls never reserve the same worker.
   const launches = new Set<PreparedDispatch>();
@@ -526,7 +567,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
   /** A launch nothing was heard of for so long that it no longer holds its worktree. */
   const lapsed = (pending: PreparedDispatch): boolean =>
     pending.worktree !== null && pending.childID === null && holdIsOver(pending.at);
-  const now = () => new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+  const now = () => stampOf(Date.now());
   const coreFor = (store: TaskStore, actor: string, native = false): WorkitCore =>
     new WorkitCore(store, {
       root,
@@ -544,6 +585,17 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
       const info = await Promise.race([deps.getSession(sessionID), late]);
       if (!info || typeof info !== "object" || info.id !== sessionID) return null;
       return info;
+    } catch {
+      return null;
+    }
+  };
+
+  /** The child's last answer; undefined when it has none, null when the host did not say. */
+  const answerOf = async (child: string): Promise<string | undefined | null> => {
+    try {
+      const late = setTimeout(ANSWERS_MS, null, { ref: false });
+      const said = deps.lastAnswer?.(child).then((text) => text?.trim() || undefined);
+      return await Promise.race([said, late]);
     } catch {
       return null;
     }
@@ -589,12 +641,9 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
   /** Every assigned worker is already launching: the exact cancel calls that release them (review L3). */
   const unsettledLaunch = (coordinator: string): string => {
     return listing(
-      "recovery_required: a previous native subagent launch is unsettled and holds every assigned worker; wait for it to settle, or assign another worker for this launch",
-      "; or, when it is gone, release a worker and launch again: ",
-      pendingOf(coordinator).map(
-        ({ workerId }) =>
-          `workit_worker {"action":"cancel","workerId":"${workerId}","reason":"launch not observed"}`,
-      ),
+      "recovery_required: unsettled launches hold every assigned worker; wait for them, or assign another worker",
+      "; or release one that is gone and launch again: ",
+      pendingOf(coordinator).map(({ workerId }) => cancelCall({ id: workerId }, "launch is gone")),
     );
   };
 
@@ -607,7 +656,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     const tasks = new TaskStore(root).listTasks();
     return listing(
       head,
-      "; or continue a running worker, this same call with its fields: ",
+      "; or continue a running worker, this call with its fields: ",
       rowsOf(tasks.ok ? tasks.data : [])
         .filter(
           ({ task, entry }) =>
@@ -626,7 +675,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
   const implementerHint = (input: unknown): string => {
     if (launchAssignment(input).role !== "implementer") return "";
     const create = launchTarget(root, input).create ?? "workit fanout worktree create <slice>";
-    return `; or, with no assign call, run \`${create}\` and launch with the prompt it prints`;
+    return `; or run \`${create}\` and launch with the prompt it prints`;
   };
 
   /** The implementer rows that name `worktree`, but for those of `except`. */
@@ -685,13 +734,14 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
       throw new HostNotAsked(worktree, rows);
     for (const item of rows) {
       const child = look.children.get(childOf(item.entry)!) ?? null;
-      const why = whyHeld(item, child);
+      // The answer says nothing of a message that could still start its run when the host was asked.
+      const why = whyHeld(item, child, look.at);
       if (why === null) {
-        writeRow(item, child);
+        writeRow(item, child, look.at);
         continue;
       }
       // A message no one follows any more: whether its run comes shows in a moment.
-      if (why === "call" && whyHeld(item, child, Date.now() + STARTS_WITHIN_MS + 1) === null)
+      if (why === "call" && whyHeld(item, child, look.at + STARTS_WITHIN_MS + 1) === null)
         throw new HostNotAsked(worktree, rows, STARTS_WITHIN_MS + 1);
       // One that was accepted gets one refusal; the next launch waits that moment.
       for (const { callID } of leasesOf(item.entry))
@@ -730,12 +780,13 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
         const { worktree, rows, wait } = error;
         if (looks === LOOKS)
           throw new LaunchRefused(
-            `recovery_required: the workers of worktree ${worktree} changed each of the ${LOOKS} times Workit asked OpenCode whether one still runs there; launch again unchanged in a moment, or give this work its own worktree: \`workit fanout worktree create <slice>\``,
+            `recovery_required: the workers of worktree ${worktree} changed each of the ${LOOKS} times Workit asked OpenCode about them; launch again unchanged in a moment, or give this work its own worktree: \`workit fanout worktree create <slice>\``,
           );
         if (wait > 0) await setTimeout(wait);
         const children = [...new Set(rows.map(({ entry }) => childOf(entry)!))];
         const facts = new Map<string, ChildFacts>();
         const began = performance.now();
+        const at = Date.now();
         // Neither rejects, so an answer that comes too late goes unheard.
         const answers = children.map((child) =>
           askAbout(child, (heard) => facts.set(child, heard)),
@@ -745,7 +796,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
           setTimeout(left, undefined, { ref: false }),
         ]);
         left = Math.max(0, left - (performance.now() - began));
-        look = { worktree, rows: rowsKey(rows), children: new Map(facts) };
+        look = { worktree, rows: rowsKey(rows), children: new Map(facts), at };
       }
     }
   };
@@ -764,11 +815,11 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
   };
 
   /** Changes the rows of `child`; `change` returns the same row to leave it. */
-  const changeRows = (child: string, change: (row: Worker, now: string) => Worker): void => {
+  const changeRows = (child: string, change: (row: Worker) => Worker): void => {
     const listed = new TaskStore(root).listTasks();
     for (const { task, entry } of rowsOf(listed.ok ? listed.data : []))
-      if (childOf(entry) === child && change(entry, entry.recordedAt) !== entry)
-        changeWorker(task.id, entry.id, (row, _, recordedAt) => change(row, recordedAt));
+      if (childOf(entry) === child && change(entry) !== entry)
+        changeWorker(task.id, entry.id, change);
   };
 
   /** The way on from a run this server does not send events of: it may have died with its server. */
@@ -778,21 +829,18 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     const at = Date.now();
     const origin = runOrigin(child, serverStart, at);
     const shown = `OpenCode shows its session ${id} still running`;
-    const own = "give this work its own worktree: `workit fanout worktree create <slice>`";
+    const own =
+      "use another worktree: `workit fanout worktree create <slice>`; or launch again unchanged once it is over";
     if (origin === "alive")
-      return `${shown}, by a run this plugin did not see start (another OpenCode server's, or one from before a plugin reload); launch again unchanged once it is over, or ${own}`;
-    const last = Math.max(child.busy ?? 0, child.updated ?? 0);
-    const quiet =
-      last < serverStart
-        ? "since this server started"
-        : `for ${Math.floor((at - last) / 60_000)} minutes`;
-    const silent = `${shown}, but no step ${quiet}: its server died, or it is in a long tool call. If another OpenCode server is open, wait for it; if none is`;
+      return `${shown}, by a run this plugin did not see start (another OpenCode server's, or from before a plugin reload); ${own}, or after 10 minutes without a step`;
+    const quiet = Math.floor((at - Math.max(child.busy ?? 0, child.updated ?? 0)) / 60_000);
+    const silent = `${shown}, but no step for ${quiet} minutes (its server died, or a long tool call); ${own}; only if no other OpenCode server is open`;
     if (origin === "before" && task.status !== "closed")
-      return `${silent}, ${cancelCall(task, entry, "its server died")}, then launch again unchanged; or ${own}`;
+      return `${silent}, ${cancelCall(entry, "its server died")}, then launch again`;
     // A cancel does not end what OpenCode shows of a run younger than this server; a new run there does.
     return workerCoordinatorFor(task, entry) === coordinator
-      ? `${silent}, ${continueCall(id, agentOf(entry))}: that run ends here, and the worktree is free after it; or ${own}`
-      : `${silent}, only its own lead can end it, by continuing that session; ${own}`;
+      ? `${silent}, ${continueCall(id, agentOf(entry))}: the worktree is free after that run`
+      : `${silent}, its own lead can end it, by continuing that session`;
   };
 
   /** What the host shows that keeps the worktree of a stopped worker, and how to go on. */
@@ -802,8 +850,8 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     const [what, end] =
       why === "call"
         ? [
-            `a message sent to its session ${child} has not started a run yet`,
-            `launch again unchanged: a message that starts no run lets go in a moment (one whose call has no result after ${LAUNCH_HOLD_MINUTES} minutes); or let go of it now: ${cancelCall(task, entry, "its message is not wanted")}`,
+            `a message to its session ${child} has not started a run yet`,
+            `launch again unchanged in a moment; or let go of it now: ${cancelCall(entry, "message not wanted")}`,
           ]
         : [
             `OpenCode shows ${why === "busy" ? "" : "a subagent of "}its session ${child} still running`,
@@ -819,19 +867,19 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
   /** Two workers never share a worktree: who holds it, and the call that goes on. */
   const heldWorktree = (coordinator: string, worktree: string, holder: Holder): string => {
     const { task, entry, why } = holder;
-    const held = `recovery_required: worktree ${worktree} is held by worker ${entry.id}${sliceLabel(entry)}, which is`;
+    const held = `recovery_required: worktree ${worktree} is held by worker ${entry.id}, which is`;
     const elsewhere = why === "row" || why === "busy" ? heldElsewhere(coordinator, holder) : null;
     if (elsewhere !== null) return `${held} ${entry.data.state}; ${elsewhere}`;
     if (why !== "row" && why !== "launching")
       return `${held} ${entry.data.state}, but ${heldByHost(coordinator, holder)}`;
     const launching = why === "launching";
-    const cancel = cancelCall(task, entry, launching ? "launch not observed" : "its run ended");
+    const cancel = cancelCall(entry, launching ? "launch is gone" : "its run ended");
     const lead = workerCoordinatorFor(task, entry);
     const child = handleOf(entry) ?? "ses_<its id>";
     const next = launching
       ? `wait for that launch to settle (one that never does lets go after ${LAUNCH_HOLD_MINUTES} minutes)`
       : lead !== coordinator
-        ? `that worker belongs to another lead (session ${lead ?? "unknown"}), so give this work its own worktree: \`workit fanout worktree create <slice>\``
+        ? `it belongs to another lead (session ${lead ?? "unknown"}), so give this work its own worktree: \`workit fanout worktree create <slice>\``
         : `to give it more work, continue it: ${continueCall(child, agentOf(entry))}`;
     return `${held} ${launching ? "already being launched by another subagent call" : entry.data.state}; ${next}; if that worker is gone, ${cancel}, then launch again unchanged`;
   };
@@ -857,7 +905,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     const objective = slice ? `${slice.id}: ${goal || described.objective}` : described.objective;
     const assignment = { ...described, objective: objective.slice(0, 200) };
     const refused = (error: string) => ({
-      refused: `recovery_required: Workit could not assign the worker for ${worktree}: ${clip(error, 200)}; assign it, then launch again unchanged: ${assignCall(taskId, assignment)}`,
+      refused: `recovery_required: Workit could not assign the worker for ${worktree}: ${clip(error, 120)}; assign it, then launch again unchanged: ${assignCall(assignment)}`,
     });
     if (!task.ok) return refused(task.error);
     const { paths, exclusions } = task.data.intent.data.scope;
@@ -905,8 +953,8 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     const current = currentTaskId(store);
     const base =
       current === null
-        ? 'recovery_required: this branch has no Workit task yet; start it (workit_task start, or `workit task start "<objective>"`), then assign a worker on it with workit_worker before launching a native task'
-        : `recovery_required: no assigned Workit worker is attributable to this launch (assignments are branch-scoped); assign one, then launch again: ${assignCall(current, launchAssignment(input))} (a workit-verifier or another judge needs none)`;
+        ? 'recovery_required: this branch has no Workit task yet; start it (workit_task start, or `workit task start "<objective>"`), then assign a worker on it with workit_worker and launch again'
+        : `recovery_required: no assigned Workit worker fits this launch (they are branch-scoped); assign one, then launch again: ${assignCall(launchAssignment(input))}`;
     const listed = store.listTasks();
     const hinted = current === null ? base : `${base}${implementerHint(input)}`;
     if (!listed.ok) return hinted;
@@ -918,12 +966,9 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
           (entry.data.state === "assigned" || entry.data.state === "running") &&
           assignedBy(entry, coordinator),
       )
-      .map(
-        ({ task, entry }) =>
-          `workit_worker {"action":"cancel","taskId":"${task.id}","workerId":"${entry.id}","reason":"stale worker from another branch"}`,
-      );
+      .map(({ entry }) => cancelCall(entry, "stale"));
     return stale.length > 0
-      ? listing(base, "; cancel your workers on other tasks that are stale: ", stale)
+      ? listing(base, "; or cancel your stale workers on other tasks: ", stale)
       : orContinue(hinted, coordinator);
   };
 
@@ -984,7 +1029,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     target: LaunchTarget,
     free: Candidate[],
   ): string => {
-    const refused = `recovery_required: this launch's \`WORKER: ${clip(name, 60)}\` names no free worker of this coordinator and not the slice of ${target.worktree}; launch again with \`WORKER: ${target.slice?.id ?? path.basename(target.worktree)}\` and Workit assigns the worker`;
+    const refused = `recovery_required: this launch's \`WORKER: ${clip(name, 40)}\` names no free worker and not the slice of ${target.worktree}; launch again with \`WORKER: ${target.slice?.id ?? path.basename(target.worktree)}\` and Workit assigns the worker`;
     return free.length > 0
       ? listing(
           refused,
@@ -1043,6 +1088,10 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
         ),
       );
       if (eligible.length === 0) return "unassigned";
+    }
+    const veto = coordinatorVeto(coordinator);
+    if (veto) return { refused: veto };
+    if (native) {
       role = eligible[0].entry.data.assignment.role;
     }
     const repo = repoOf(store);
@@ -1059,7 +1108,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     const misplaced = target && misplacedWorker(input, target, eligible);
     if (misplaced)
       return {
-        refused: `recovery_required: this launch names worker ${misplaced.workerId}, which is assigned to worktree ${misplaced.recorded}, but its WORKTREE is ${target.worktree}; launch it with \`WORKTREE: ${misplaced.recorded}\`, or for ${target.worktree} with \`WORKER: ${target.slice?.id ?? path.basename(target.worktree)}\``,
+        refused: `recovery_required: worker ${misplaced.workerId} is not assigned to this launch's worktree ${target.worktree}; launch it with \`WORKTREE: ${misplaced.recorded}\`, or keep the worktree and launch with \`WORKER: ${target.slice?.id ?? path.basename(target.worktree)}\``,
       };
     // A judge binds only a reviewer assignment (#1150), a decider only one its prompt names.
     let here = eligible.filter(
@@ -1118,9 +1167,9 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     if (match === null) {
       if (judge) return "unbound";
       const name = carried!.workerId;
-      const assignment = launchAssignment(input);
+      const asked = launchAssignment(input);
       return {
-        refused: `recovery_required: this launch's BINDING: line names worker ${clip(name, 60)}, and no free assigned worker of this coordinator on the current branch's task has that id or slice name; assign it (its objective naming the slice), then launch again with the brief unchanged: ${assignCall(current, { ...assignment, objective: `${name}: ${assignment.objective}`.slice(0, 200) })}`,
+        refused: `recovery_required: this launch's BINDING: line names worker ${clip(name, 40)}, and no free assigned worker on the current branch's task has that id or slice name; assign it, then launch again with the brief unchanged: ${assignCall({ ...asked, objective: `${name}: ${asked.objective}` }, name)}`,
       };
     }
     if (match.kind === "ambiguous")
@@ -1131,7 +1180,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
       if (judge && !here.some(({ entry }) => entry.id === workerId)) return "unassigned";
       return reserved.has(match.workerId)
         ? {
-            refused: `recovery_required: worker ${match.workerId} is already being launched by another subagent call; wait for it to settle, or workit_worker {"action":"cancel","workerId":"${match.workerId}","reason":"launch not observed"} before launching it again`,
+            refused: `recovery_required: worker ${match.workerId} is already being launched by another subagent call; wait for it to settle, or ${cancelCall({ id: workerId }, "launch is gone")} before launching it again`,
           }
         : { refused: unboundLaunch(coordinator, input) };
     }
@@ -1332,16 +1381,20 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
    * Writes whether the worker of `item` runs: `running` while its child does or
    * a message this plugin follows waits, else `stopped`; the lease of any other
    * message stays, and holds the worktree for its moment. Only a start runs a
-   * stopped worker again: a cancel holds for the run it came in. False when the
-   * row is not as in `item` any more, or was not written.
+   * stopped worker again: a cancel holds for the run it came in. `at` is when
+   * the host was asked. False when the row is not as in `item` any more, or was
+   * not written.
    */
   const writeRow = (
     { task, entry }: Candidate,
     child: ChildFacts | null,
+    at: number,
     { starts, deleted = false, report = null }: Seen = {},
   ): boolean => {
-    const shown = deleted ? null : runsBy(entry, { now: Date.now(), serverStart, child, calls });
-    const runs = shown === "call" && !leasesOf(entry).some(isFollowed) ? null : shown;
+    const shown = deleted ? null : runsBy(entry, { now: at, serverStart, child, calls });
+    const ran = (lease: Lease) => child !== null && hasRun(lease, child, calls, starts);
+    const follows = leasesOf(entry).some((lease) => isFollowed(lease) && !ran(lease));
+    const runs = shown === "call" && !follows ? null : shown;
     if (runs === undefined || (runs === "call" && entry.data.state === "stopped")) return true;
     if (runs !== null && entry.data.state === "cancelling") return true;
     if (runs === "busy" && entry.data.state === "stopped") {
@@ -1357,25 +1410,58 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     let same = true;
     const next = (row: Worker, recordedAt: string): Worker => {
       const { state, report: last } = row.data;
-      const ran = (lease: Lease) =>
-        child !== null && hasRun(lease, child, calls, starts !== undefined);
-      const waits = (lease: Lease) => !deleted && isAwaited(lease, calls) && !ran(lease);
+      const waits = (lease: Lease) => !deleted && isAwaited(lease, calls, at) && !ran(lease);
       if (runs === null)
-        return state === "stopped" && (last || !report)
-          ? row
-          : stoppedRow(row, recordedAt, report, waits);
+        return state === "stopped" && (last || !report) ? row : stoppedRow(row, at, report, waits);
       const nextRound = runs === "call" || leasesOf(row).some(ran);
       const kept = runs === "call" ? idleRow(row, child) : withoutCalls(row, waits);
-      if (state === "running" && kept === row && !(nextRound && last)) return row;
+      // What an earlier run said is no result of this one.
+      const stays = nextRound || (runs === "busy" && isLastMessage(last)) ? null : last;
+      if (state === "running" && kept === row && stays === last) return row;
       if (runs === "call" && last) lastReports.set(childOf(row)!, last);
-      const data = { ...kept.data, state: "running" as const, report: nextRound ? null : last };
+      const data = { ...kept.data, state: "running" as const, report: stays };
       return { ...kept, recordedAt, data };
     };
     const written = changeWorker(task.id, entry.id, (row, _, recordedAt) => {
       same = JSON.stringify(row.data) === was;
       return same ? next(row, recordedAt) : row;
     });
+    // A worker the lead cancelled is stopped already, so its run's end gives it no result. One
+    // stopped with a last message can have run since: its start was handled late, or not shown.
+    const due = entry.data.state === "running" || isLastMessage(entry.data.report);
+    if (written && same && runs === null && !deleted && due)
+      resultsDue.set(entry.id, { taskId: task.id, child: childOf(entry)!, tries: 1 });
     return written && same;
+  };
+
+  /**
+   * Puts the last answer of each child whose run just ended on its worker's
+   * row. Apart from the write that stops the row, which waits for nothing. A
+   * run that did not succeed leaves no result; a host that does not answer is
+   * asked again at the next event, `LOOKS` times in all.
+   */
+  const keepResults = async (): Promise<void> => {
+    const due = [...resultsDue];
+    resultsDue.clear();
+    await Promise.all(
+      due.map(async ([workerId, { taskId, child, tries }]) => {
+        const shown = await readSession(child);
+        const over = shown?.outcome === "succeeded" && factsOf(child, shown).running !== true;
+        const put = (said: string | null) =>
+          changeWorker(taskId, workerId, (row, task) =>
+            task.status === "closed" ? row : withResult(row, said),
+          );
+        if (shown && !over) {
+          const bad = shown.outcome === "failed" || shown.outcome === "interrupted";
+          if (bad && factsOf(child, shown).running !== true) put(null);
+          return;
+        }
+        const answer = shown && (await answerOf(child));
+        if (typeof answer === "string") put(answer);
+        else if (answer === null && tries < LOOKS && !resultsDue.has(workerId))
+          resultsDue.set(workerId, { taskId, child, tries: tries + 1 });
+      }),
+    );
   };
 
   /**
@@ -1392,6 +1478,8 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
       const rows = rowsOf(listed.data).filter(
         ({ task, entry }) => task.status !== "closed" && childOf(entry) === child,
       );
+      const at = Date.now();
+      const due = unsettled.get(child);
       const shown = rows.length === 0 || seen.deleted ? null : await readSession(child);
       // A cancel wins over a look that began before it.
       if (cancels.get(child) !== before) seen.starts = undefined;
@@ -1402,15 +1490,14 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
       else if (rows.length === 0 || shown) return unsettled.delete(child) && false;
       else if (!seen.deleted) break;
       const facts = shown && factsOf(child, shown);
-      if (!rows.map((row) => writeRow(row, facts, seen)).every(Boolean)) continue;
+      if (!rows.map((row) => writeRow(row, facts, at, seen)).every(Boolean)) continue;
       if (seen.starts !== undefined) lastReports.delete(child);
       const waits = (lease: Lease) =>
-        facts !== null &&
-        isFollowed(lease) &&
-        !hasRun(lease, facts, calls, seen.starts !== undefined);
+        facts !== null && isFollowed(lease) && !hasRun(lease, facts, calls, seen.starts);
       const leases = rows.flatMap(({ entry }) => leasesOf(entry)).filter(waits);
       if (leases.length > 0) unsettled.set(child, { leases });
-      else unsettled.delete(child);
+      // What a later look left open is not settled by this answer.
+      else if (unsettled.get(child) === due) unsettled.delete(child);
       return true;
     }
     unsettled.set(child, seen);
@@ -1622,18 +1709,22 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     if ((await syncRow(info.id, { report })) && over) launches.delete(pending);
   };
 
+  /** Why no worker is launched while the stop of a cancelled one is not known, with the calls that settle it. */
   const coordinatorVeto = (coordinator: string): string | null => {
     const listed = new TaskStore(root).listTasks();
-    if (
-      listed.ok &&
-      rowsOf(listed.data).some(
-        ({ entry }) =>
-          (entry.data.state === "cancelling" || entry.data.state === "unknown") &&
-          assignedBy(entry, coordinator),
-      )
-    )
-      return "recovery_required: a cancelled worker remains uncertain; repeat worker.cancel on the ended worker to confirm its stop, then retry";
-    return null;
+    const unclear = rowsOf(listed.ok ? listed.data : []).filter(
+      ({ task, entry }) =>
+        // A closed task takes no cancel.
+        task.status !== "closed" &&
+        (entry.data.state === "cancelling" || entry.data.state === "unknown") &&
+        assignedBy(entry, coordinator),
+    );
+    if (unclear.length === 0) return null;
+    return listing(
+      "recovery_required: a cancelled worker remains uncertain; confirm that it stopped, then launch again",
+      ": ",
+      unclear.map(({ entry }) => cancelCall(entry, "its run ended")),
+    );
   };
 
   /**
@@ -1666,14 +1757,14 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     const unclear = active.find(({ entry }) => entry.data.state !== "stopped");
     if (unclear)
       throw new LaunchRefused(
-        `recovery_required: worker ${unclear.entry.id} of this child is ${unclear.entry.data.state}; workit_worker ${JSON.stringify({ action: "cancel", taskId: unclear.task.id, workerId: unclear.entry.id, reason: "its run ended" })}, then launch again unchanged`,
+        `recovery_required: worker ${unclear.entry.id} of this child is ${unclear.entry.data.state}; ${cancelCall(unclear.entry, "its run ended")}, then launch again unchanged`,
       );
     const judged = active.find(({ entry }) => entry.data.assignment.role === "reviewer");
     if (judged) {
       const dirty = child.directory ? (worktreeTree(child.directory)?.dirty ?? null) : null;
       if (holdsLiveState("stopped", dirty)) return;
       throw new LaunchRefused(
-        `delegation_lineage_denied: this worker already reported and holds no live state (no running process, no uncommitted changes); ${continueWith(judged.task.id, judged.entry.data.assignment, child.directory, root)}`,
+        `delegation_lineage_denied: this worker already reported and holds no live state (no running process, no uncommitted changes); ${continueWith(judged.entry.data.assignment, child.directory, root)}`,
       );
     }
     const last = active.at(-1) ?? null;
@@ -1816,8 +1907,6 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
       return;
     }
     await reconcilePending(coordinator);
-    const veto = coordinatorVeto(coordinator);
-    if (veto) throw new LaunchRefused(veto);
     const lead = await trustedLead(coordinator);
     if (!lead) throw new LaunchRefused(lineageDenial(await readSession(coordinator), root));
     const judge = judgeAgentOf(event.input) !== null;
@@ -1852,13 +1941,18 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
 
   const executeAfter = async (event: V2ToolAfterEvent): Promise<void> => {
     if (event.tool !== "subagent") return;
+    await settleCall(event);
+    await keepResults();
+  };
+
+  const settleCall = async (event: V2ToolAfterEvent): Promise<void> => {
     const { sessionID: continued } = record(event.input);
     const { metadata, content } = event.status === "completed" ? event.result : {};
     const { sessionID, sessionId } = record(metadata);
     const child = sessionIDOf(sessionID ?? sessionId);
     const output = contentText(content);
     const over = /<subagent\b[^>]*\bstate="completed"/.test(output);
-    const summary = output.trim() || "Native worker completed.";
+    const summary = redactProse(output.trim()) || "Native worker completed.";
     const report: Report | null = over
       ? { outcome: "completed", summary, evidenceIds: [], findingIds: [] }
       : null;
@@ -1870,11 +1964,12 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
   /** The call of a message has no run to come: a worker that ran again for it alone is stopped as it was. */
   const messageFailed = async (callID: string, child: string): Promise<void> => {
     calls.delete(callID);
+    const at = Date.now();
     const shown = await readSession(child);
     // The start of a child that runs may have come while no plugin listened.
     const runs = shown !== null && factsOf(child, shown).running === true;
     const report = lastReports.get(child) ?? null;
-    changeRows(child, (row, recordedAt) => {
+    changeRows(child, (row) => {
       const { description } = row.data.assignment.scope;
       const left = withoutLeases(row, (lease) => lease.callID === callID);
       const alone =
@@ -1882,19 +1977,21 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
         description.split("\n").includes(callLine(callID)) &&
         !leasesOf(left).some(isFollowed);
       const stays = (lease: Lease) => isAwaited(lease, calls);
-      return alone && !runs ? stoppedRow(left, recordedAt, report, stays) : left;
+      return alone && !runs ? stoppedRow(left, at, report, stays) : left;
     });
     await syncRow(child, { report });
   };
 
-  /** The host has the message: the run it came in takes it, else its own run is to come. */
+  /** The host has the message: the run it came in takes it, else its own run is to come, from now on. */
   const messageAccepted = async (
     { id, sessionID: lead }: V2ToolEvent,
     child: string,
     report: Report | null,
   ): Promise<void> => {
-    calls.set(id, { child, lead, open: false, at: Date.now() });
+    // Until the host's answer sets its time, no refusal uses the message up.
+    calls.set(id, { child, lead, open: true, at: Date.now() });
     if (report) seenRuns.set(child, false);
+    const due = unsettled.get(child);
     const shown = await readSession(child);
     if (parentOf(shown) === lead && sameWorkspace(root, shown?.directory)) {
       directChildren.set(child, lead);
@@ -1905,17 +2002,18 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
       }
     }
     const { running, busy } = shown ? factsOf(child, shown) : { running: false };
-    const taken = (lease: Lease): boolean =>
-      report
-        ? lease.callID === id
-        : running !== false &&
-          (lease.busy === 0 || busy === lease.busy) &&
-          !calls.get(lease.callID)?.open;
-    changeRows(child, (row) => withoutLeases(row, taken));
-    const leases = unsettled.get(child)?.leases?.filter((lease) => !taken(lease));
+    const waits = !report && running === false;
+    calls.set(id, { child, lead, open: false, at: Date.now() });
+    // Another call's lease is not its own to end.
+    const taken = (lease: Lease): boolean => !waits && lease.callID === id;
+    changeRows(child, (row) =>
+      waits ? rebased(row, id, Date.now(), busy) : withoutLeases(row, taken),
+    );
+    // An event handled meanwhile looked at the child too, so this answer may be old.
+    if (report || unsettled.get(child) !== due) return void (await syncRow(child, { report }));
+    const leases = due?.leases?.filter((lease) => !taken(lease));
     if (leases?.length) unsettled.set(child, { leases });
     else if (leases) unsettled.delete(child);
-    if (report) await syncRow(child, { report });
   };
 
   const launchReturned = async (
@@ -2004,10 +2102,13 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
   let looked = false;
   /** A lead that goes on is past every call it made: one with no result may never start a run. */
   const passCalls = (session: string, step: boolean, created = Date.now()): void => {
-    for (const [callID, { lead, open, at }] of calls)
+    for (const [callID, { child, lead, open, at }] of calls)
       // An event from before the call can wait in the queue.
-      if (lead === session && (open ? created >= at : !step && created - at > STARTS_WITHIN_MS))
+      if (lead === session && (open ? created >= at : !step && created - at > STARTS_WITHIN_MS)) {
+        // The host may have its message all the same, only now, and after a run this plugin did not see.
+        if (open) changeRows(child, (row) => rebased(row, callID, Date.now(), 0));
         calls.delete(callID);
+      }
   };
 
   const handleEvent = async (event: V2Event): Promise<void> => {
@@ -2078,7 +2179,10 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     directChildren,
     executeBefore,
     executeAfter,
-    handleEvent,
+    handleEvent: async (event) => {
+      await handleEvent(event);
+      await keepResults();
+    },
     pendingLaunch: (coordinator: string) => pendingOf(coordinator).length > 0,
     workerCancelled: (workerId: string) => {
       const listed = new TaskStore(root).listTasks();

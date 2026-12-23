@@ -1,60 +1,31 @@
-// `workit catch-up` (docs/specs/catch-up.md): for now its first part, what
-// waits for the person. Inside a host it shows the session's own, in a
-// terminal the repository's; `--done <id>` closes the one with that id. A
-// position is no id: another answer may have moved it. Guesses from the text
-// that expired are counted, and listed with `--expired`.
+// `workit catch-up` (docs/specs/catch-up.md): what the person has to know when
+// they are back, or with `--agent` the recap for an agent, both from one state.
+// Inside a host it is about the session, in a terminal about the repository.
+// `--done <id>` closes the question with that id. A position is no id: another
+// answer may have moved it, so a refused one names the ids. Guesses from the
+// text that expired are counted, and listed with `--expired`.
 import { parseArgs } from "node:util";
-import { actorFromEnv } from "@workit-dev/core/src/ledger";
+import { readCatchUp } from "@workit-dev/core/src/catch-up";
+import { readCheckout, recapLines } from "@workit-dev/core/src/catch-up-agent";
+import { personLines } from "@workit-dev/core/src/catch-up-person";
+import { configuredLocale, wordsFor } from "@workit-dev/core/src/catch-up-words";
+import { parseDuration } from "@workit-dev/core/src/duration";
+import { actorFromEnv, type LedgerActor } from "@workit-dev/core/src/ledger";
 import { readAsks, settleAsk, shortId, type OpenAsk } from "@workit-dev/core/src/needs-you";
 import { emit, fail, ok, type Io } from "../output";
+import { createStyle } from "../style";
 
-const USAGE = "workit catch-up [--expired] [--done <id>] [--json]";
+const USAGE =
+  "workit catch-up [--session <id> | --repo] [--agent] [--since <time>] [--expired] [--done <id>] [--json]";
 
 const withId = (ask: OpenAsk) => ({ id: shortId(ask), ...ask });
 const lineOf = (ask: OpenAsk): string =>
   `  ${shortId(ask)}  ${ask.via === "text" ? "? " : ""}${ask.text}${ask.recommend ? `  (recommended: ${ask.recommend})` : ""}`;
 
-export async function run(argv: string[], io: Io): Promise<number> {
-  let values: { done?: string; expired?: boolean };
-  try {
-    ({ values } = parseArgs({
-      args: argv,
-      options: {
-        done: { type: "string" },
-        expired: { type: "boolean" },
-        json: { type: "boolean" },
-      },
-      allowPositionals: false,
-    }));
-  } catch (error) {
-    return emit(io, fail("invalid_input", (error as Error).message, { unblock: USAGE }));
-  }
-  const actor = actorFromEnv(io.env);
-  const read = readAsks(io.cwd, actor.session);
+const closeAsk = (io: Io, actor: LedgerActor, session: string | null, done: string): number => {
+  const read = readAsks(io.cwd, session);
   if (!read.ok) return emit(io, fail(read.code, read.error));
   const { open, expired } = read.value;
-  const { done, expired: list = false } = values;
-  if (done === undefined) {
-    const older = expired.length
-      ? list
-        ? ["Expired guesses", ...expired.map((ask) => `${lineOf(ask)}  (expired)`)]
-        : [
-            `${expired.length} older ${expired.length === 1 ? "guess" : "guesses"} hidden: workit catch-up --expired`,
-          ]
-      : [];
-    return emit(
-      io,
-      ok({
-        needsYou: open.map(withId),
-        expired: expired.length,
-        ...(list ? { expiredGuesses: expired.map(withId) } : {}),
-      }),
-      () => [
-        ...(open.length ? ["Needs you", ...open.map(lineOf)] : ["Needs you   nothing"]),
-        ...older,
-      ],
-    );
-  }
   // Six characters as shown; more of them when two items share those.
   const named =
     done.length < 6 ? [] : [...open, ...expired].filter((ask) => ask.item.startsWith(done));
@@ -71,4 +42,75 @@ export async function run(argv: string[], io: Io): Promise<number> {
   const row = settleAsk(io.cwd, actor, ask);
   if (!row.ok) return emit(io, fail(row.code, row.error));
   return emit(io, ok({ closed: ask }), () => `closed: ${ask.text}`);
+};
+
+/** `8h` ago, or a date and time as ISO 8601 (a date alone starts at local midnight); null for anything else. */
+const sinceOf = (value: string, now: number): number | null => {
+  const at = /^\d{4}-\d{2}-\d{2}/u.test(value)
+    ? Date.parse(value.length === 10 ? `${value}T00:00` : value)
+    : now - (/[a-z]/iu.test(value) ? (parseDuration(value) ?? Number.NaN) : Number.NaN);
+  return Number.isNaN(at) || at > now ? null : at;
+};
+
+export async function run(argv: string[], io: Io): Promise<number> {
+  const invalid = (error: string) => emit(io, fail("invalid_input", error, { unblock: USAGE }));
+  const actor = actorFromEnv(io.env);
+  let values;
+  try {
+    ({ values } = parseArgs({
+      args: argv,
+      options: {
+        session: { type: "string" },
+        repo: { type: "boolean" },
+        agent: { type: "boolean" },
+        since: { type: "string" },
+        done: { type: "string" },
+        expired: { type: "boolean" },
+        json: { type: "boolean" },
+      },
+      allowPositionals: false,
+    }));
+  } catch (error) {
+    return invalid((error as Error).message);
+  }
+  if (values.repo && values.session !== undefined) return invalid("--repo or --session, not both");
+  const session = values.repo ? null : values.session?.trim() || actor.session;
+  if (values.done !== undefined) return closeAsk(io, actor, session, values.done);
+  const now = Date.now();
+  const since = values.since === undefined ? null : sinceOf(values.since.trim(), now);
+  if (values.since !== undefined && since === null)
+    return invalid(`--since takes a past time such as 8h or 2026-01-31, not "${values.since}"`);
+
+  const read = readCatchUp(io.cwd, { session, env: io.env, since, now });
+  if (!read.ok) return emit(io, fail(read.code, read.error));
+  const state = read.value;
+  // Every one there is, also those from before the part of the ledger the view reads.
+  let hidden: OpenAsk[] | null = null;
+  if (values.expired) {
+    const asks = readAsks(io.cwd, session);
+    if (!asks.ok) return emit(io, fail(asks.code, asks.error));
+    const shown = new Set(state.needsYou.map(({ item }) => item));
+    hidden = [...asks.value.open.filter(({ item }) => !shown.has(item)), ...asks.value.expired];
+  }
+  const { expired, needsYou, ...rest } = state;
+  const data = {
+    ...rest,
+    needsYou: needsYou.map(withId),
+    expired: hidden?.length ?? expired.length,
+    ...(hidden ? { expiredGuesses: hidden.map(withId) } : {}),
+  };
+  return emit(io, ok(data), () => {
+    const listed = hidden?.length
+      ? ["Expired guesses", ...hidden.map((ask) => `${lineOf(ask)}  (expired)`)]
+      : [];
+    if (values.agent) return [...recapLines(state, "full", readCheckout(io.cwd)), ...listed];
+    const stdout = io.terminals?.stdout;
+    const style = createStyle({ stream: stdout, env: io.env, json: io.json });
+    const lines = personLines(
+      hidden ? { ...state, expired: [] } : state,
+      wordsFor(configuredLocale()),
+      stdout?.isTTY ? stdout.columns : undefined,
+    );
+    return [...lines.map(({ label, text }) => (label ? style.bold(label) : "") + text), ...listed];
+  });
 }
