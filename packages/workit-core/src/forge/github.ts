@@ -605,7 +605,10 @@ export function createGitHubForge(options: {
       if (!created.ok) return created;
       const value = created.data;
       if (typeof value.number !== "number" || typeof value.html_url !== "string")
-        return failure("failed", "gh api pulls returned no pull request number");
+        return failure("failed", "gh api pulls returned no pull request number", undefined, {
+          resend: false,
+          remainingMs: null,
+        });
       return success({
         number: value.number,
         url: value.html_url,
@@ -617,6 +620,7 @@ export function createGitHubForge(options: {
 
     merge(number, mergeOptions) {
       const squash = mergeOptions.method === "squash" ? mergeOptions.squashMessage : undefined;
+      const message = squash?.body === undefined ? undefined : squash;
       // sha= is GitHub's atomic head guard: 409 when the head moved.
       const merged = apiWrite<{ sha?: string; merged?: boolean; message?: string }>(
         runner,
@@ -627,24 +631,26 @@ export function createGitHubForge(options: {
           "-X",
           "PUT",
           `repos/${repo}/pulls/${number}/merge`,
-          ...(squash
+          ...(message
             ? ["--input", "-"]
             : [
                 "-f",
                 `sha=${mergeOptions.ready.head}`,
                 "-f",
                 `merge_method=${mergeOptions.method}`,
+                // Only the title: GitHub writes the body as the repository sets it.
+                ...(squash ? ["-f", `commit_title=${squash.subject}`] : []),
               ]),
         ],
         `merge of pull request #${number}`,
         undefined,
         // The squash message rides stdin: argv has a size limit (E2BIG).
-        squash
+        message
           ? JSON.stringify({
               sha: mergeOptions.ready.head,
               merge_method: mergeOptions.method,
-              commit_title: squash.subject,
-              commit_message: squash.body,
+              commit_title: message.subject,
+              commit_message: message.body,
             })
           : undefined,
       );

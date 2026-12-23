@@ -15,7 +15,21 @@ export type ForgeErrorCode =
 
 export type ForgeResult<T> =
   | { ok: true; data: T }
-  | { ok: false; code: ForgeErrorCode; error: string; unblock?: string };
+  | {
+      ok: false;
+      code: ForgeErrorCode;
+      error: string;
+      unblock?: string;
+      /**
+       * A write whose outcome the answer does not tell: look before sending it
+       * again. `resend`: the forge answered (a 5xx), so once a lookup finds
+       * nothing the write may be sent again; `remainingMs`: what is left of the
+       * verb's time limit (null: it has none).
+       */
+      unsure?: UnsureWrite;
+    };
+
+export type UnsureWrite = { resend: boolean; remainingMs: number | null };
 
 export const success = <T>(data: T): ForgeResult<T> => ({ ok: true, data });
 
@@ -23,7 +37,14 @@ export const failure = <T = never>(
   code: ForgeErrorCode,
   error: string,
   unblock?: string,
-): ForgeResult<T> => ({ ok: false, code, error, ...(unblock ? { unblock } : {}) });
+  unsure?: UnsureWrite,
+): ForgeResult<T> => ({
+  ok: false,
+  code,
+  error,
+  ...(unblock ? { unblock } : {}),
+  ...(unsure ? { unsure } : {}),
+});
 
 export type PrState = "open" | "closed" | "merged";
 
@@ -165,8 +186,11 @@ export type MergeOptions = {
   /** The ready verdict the gate read; the forge merges only its head. */
   ready: ReadyHead;
   method: MergeMethod;
-  /** Squash only: the commit message the forge writes instead of its default. */
-  squashMessage?: { subject: string; body: string };
+  /**
+   * Squash only: the commit message the forge writes instead of its default.
+   * Without a `body` only the subject is set and the forge writes the rest.
+   */
+  squashMessage?: { subject: string; body?: string };
 };
 
 export type MergeResult = {
