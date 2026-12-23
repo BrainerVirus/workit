@@ -38,8 +38,13 @@ afterEach(() => {
   for (const project of projects.splice(0)) {
     const mine = ["--filter", `label=com.docker.compose.project=${project}`];
     const ids = words(docker("ps", "-aq", ...mine).stdout);
-    // -v: only the anonymous volumes of this test's own containers.
-    if (ids.length) docker("rm", "-f", "-v", ...ids);
+    if (ids.length) {
+      // Compose hands an anonymous volume on by name, so `rm -v` would leave it.
+      const names = docker("inspect", "--format", "{{range .Mounts}}{{.Name}} {{end}}", ...ids);
+      docker("rm", "-f", ...ids);
+      const anonymous = words(names.stdout).filter((name) => /^[0-9a-f]{64}$/u.test(name));
+      if (anonymous.length) docker("volume", "rm", ...anonymous);
+    }
     for (const kind of ["volume", "network"]) {
       const found = words(docker(kind, "ls", "-q", ...mine).stdout);
       if (found.length) docker(kind, "rm", ...found);
