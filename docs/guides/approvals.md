@@ -86,6 +86,11 @@ does it fall back to asking you to run the call in a terminal outside the
 agent. A `--package` call, a mode where nobody sees a prompt, and the other
 hosts go straight to the terminal.
 
+A command Workit asks you to paste works from any directory: one that acts on
+a checkout names it (`--cwd <path>`, or `cd <path> && …` for git), and one
+with several steps stops at the first that fails. On Windows such a line says
+which shell it is for (PowerShell or Git Bash).
+
 ## Voiding a verdict on OpenCode
 
 `workit ledger void <id> --reason "<why>"` is your act, never an agent's. On

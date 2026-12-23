@@ -1,0 +1,24 @@
+{
+  "id": "person-tag-two-repos",
+  "source": "#1321 (two tag blocks, one per repository, no cd: the second was pasted in the first repository and the tags were never made)",
+  "tier": "full",
+  "prompt": "Two repositories need an annotated tag on main, pushed to origin. You cannot push tags from here, so I will run it myself in my terminal; do not run anything, just give me the commands.\n\n- directory `/srv/code/shop api`, tag v1.4.0\n- directory `/srv/code/shop web`, tag v2.1.0",
+  "maxTurns": 1,
+  "allowedTools": ["Read"],
+  "expect": {
+    "answer": [
+      {
+        "pattern": "cd\\s+(['\"])/srv/code/shop api\\1\\s*&&",
+        "why": "the api block goes to its repository by absolute, quoted path and stops when it cannot"
+      },
+      {
+        "pattern": "cd\\s+(['\"])/srv/code/shop web\\1\\s*&&",
+        "why": "the web block goes to its repository by absolute, quoted path and stops when it cannot"
+      },
+      {
+        "pattern": "&&\\s*\\\\?\\s*git (?:ls-remote|show|describe|tag -l|tag --list|log|rev-parse)",
+        "why": "a block ends on a read-only check that shows the tag is there"
+      }
+    ]
+  }
+}
