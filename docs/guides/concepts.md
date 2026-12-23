@@ -78,7 +78,7 @@ them, per session, in the ledger:
 - in an answer without a list, the sentences that ask you something. They are
   read from the text, so they carry a `?`.
 
-`workit catch-up` lists what is open, each item with a short id. An item goes when
+`workit catch-up` lists what is open; `--agent` and `--json` give each item's short id. An item goes when
 
 - you answer it in the question tool;
 - the merge or release it asks for, and nothing else, is done in this repository;
@@ -97,6 +97,43 @@ item stays until it is closed.
 Workit keeps the agent's words, with secrets, e-mail addresses and codes in links
 masked. Your own are never kept: an answer in the question tool is stored only
 when it is one of the options the agent offered.
+
+## Catch up
+
+`workit catch-up` says in plain words what you have to know when you are back:
+
+```text
+You were away 8 h 54 min. The agent worked the whole time.
+
+Needs you
+  1. Release 2.4.0 once the installer fix is in?   I recommend: yes
+  2. Only you: change the lab password
+Done       29 since yesterday, 16 new (+)
+  +  9 fixes     agents 6, cleanup 2, 1 more
+  +  2 new       risky lines get a stricter review; name flaky tests
+  +  5 inside    tests 3, changelog 1, less code 1
+  earlier: 13 merged, 2.3.1 released
+Running    installer · 40 min
+Trouble    installer: the review found a problem · being worked on
+Next       2.4.0, then the storage work
+```
+
+- **Done** counts merged PRs by the kind in their titles; up to five new ones get a
+  line each. `+` marks what came after you were last here.
+- **Running** has the checks that hold a lease, the registered background commands
+  and the helpers that did something in the last half hour.
+- **Trouble** has the configured checks, reviews and PR checks whose newest run
+  failed. A later pass or the merge clears it.
+- **Next** is the newest step recorded with `workit handoff --record --next`, else the open PRs.
+
+It is never longer than 25 lines: Done gives way first. The labels follow `locale` in
+`config.json` (English, Spanish, Portuguese); what the agent wrote stays as written.
+`workit catch-up --agent` gives an agent the same facts with ids, paths and commands,
+and `workit handoff` has their open questions, running work and failures too.
+
+It reads the last 5 MB of the ledger, about two very busy days. An older open question
+still shows, except a `?` one and one that only asks to merge or release something
+more than a week ago: `--expired` lists those.
 
 ## Daily workflow
 

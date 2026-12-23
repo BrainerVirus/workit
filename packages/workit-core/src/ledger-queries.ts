@@ -6,11 +6,13 @@
 // A query that answers with ReadRows numbers them (`seq`) and marks superseded
 // ones. One that answers with StoredRows reads the newest lines first and knows
 // neither, which is why it is cheap: use it where the row itself is the answer.
+import fs from "node:fs";
 import { newestRows, selectRows, type LedgerIndex, type Place, type Want } from "./ledger-file";
 import {
   HOLD_DECIDERS,
   PR_ROW_TYPES,
   branchHold,
+  err,
   ledgerPath,
   type LedgerRead,
   type LedgerResult,
@@ -436,6 +438,173 @@ export const hiddenRowCount = (cwd: string): number => {
 /** The same of every session, with the merges and releases that settle an ask by themselves. */
 export const askRows = (cwd: string): LedgerResult<StoredRow[]> =>
   every(cwd, { types: [...ASK_TYPES, ...FACT_TYPES] });
+
+/** A line as a row; null for a damaged one, and for one without an actor, as only very old rows are. */
+const rowIn = (line: string): StoredRow | null => {
+  try {
+    const row = JSON.parse(line) as StoredRow;
+    return typeof row.id === "string" && typeof row.at === "string" && row.actor ? row : null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * The rows of the questions and to-dos before `until` that no `needs.settled`
+ * row closes, oldest first, by a search of the file that parses only rows of
+ * their kind. A guess from an answer's text that old is left to `--expired`.
+ */
+const oldAsks = (file: string, until: string): StoredRow[] => {
+  const NEEDLE = '"type":"needs.';
+  const BLOCK = 1024 * 1024;
+  const open = new Map<string, StoredRow[]>();
+  const read = (line: string): void => {
+    const row = rowIn(line);
+    if (!row || typeof row.item !== "string") return;
+    const { item, at, via } = row;
+    if (row.type === "needs.settled") open.delete(item);
+    else if (row.type === "needs.asked" && via !== "text" && at < until)
+      open.set(item, [...(open.get(item) ?? []), row]);
+  };
+  const fd = fs.openSync(file, "r");
+  try {
+    let buffer = Buffer.allocUnsafe(BLOCK);
+    for (let at = 0; ;) {
+      const block = buffer.subarray(0, fs.readSync(fd, buffer, 0, buffer.length, at));
+      const end = block.lastIndexOf(0x0a) + 1;
+      if (!end) {
+        // The end, or a line longer than the block.
+        if (block.length < buffer.length) break;
+        buffer = Buffer.allocUnsafe(buffer.length * 2);
+        continue;
+      }
+      for (let hit = block.indexOf(NEEDLE); hit >= 0 && hit < end;) {
+        const tail = block.indexOf(0x0a, hit);
+        read(block.toString("utf8", block.lastIndexOf(0x0a, hit) + 1, tail));
+        hit = block.indexOf(NEEDLE, tail);
+      }
+      at += end;
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+  return [...open.values()].flat();
+};
+
+/** What a session or a repository did. */
+const WORK_TYPES: ReadonlySet<string> = new Set([
+  "check",
+  ...ASK_TYPES,
+  ...FACT_TYPES,
+  "commit.recorded",
+  "push.verified",
+  "pr.created",
+  "verdict",
+  "verdict.voided",
+  "ruling",
+  "decision",
+  "handoff",
+  "standing",
+  "standing.cleared",
+  "fanout.worktree.created",
+  "fanout.worktree.released",
+  "cleanup.removed",
+]);
+
+/** How much of the ledger's end one catch-up reads: about two very busy days. */
+const MAX_WORK_BYTES = 5 * 1024 * 1024;
+/** An older ask to merge or release something is left to `--expired`: finding out whether that happened reads too much. */
+const FACT_DAYS_MS = 7 * 24 * 60 * 60_000;
+
+export type RecentWork = {
+  /** Oldest first. */
+  rows: StoredRow[];
+  /** Input of `asksIn`: the rows, and before them what was asked earlier and may still be open. */
+  asks: StoredRow[];
+  /** The rows start here, not at the ledger's start; null when they are all here. */
+  from: string | null;
+};
+
+/**
+ * The rows of `WORK_TYPES` in the ledger's last `MAX_WORK_BYTES`, oldest first,
+ * back to the first that `enough` ends at; `cut` when there is more before them.
+ * It finds a line's type before it parses the line, since most of the time of
+ * `newestRows` goes into rows that a catch-up only passes by.
+ */
+const workRows = (
+  file: string,
+  enough: (row: StoredRow) => boolean,
+): { rows: StoredRow[]; cut: boolean } => {
+  const BLOCK = 1024 * 1024;
+  let fd: number;
+  try {
+    fd = fs.openSync(file, "r");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { rows: [], cut: false };
+    throw error;
+  }
+  try {
+    const rows: StoredRow[] = [];
+    const { size } = fs.fstatSync(fd);
+    const floor = Math.max(0, size - MAX_WORK_BYTES);
+    const buffer = Buffer.allocUnsafe(BLOCK);
+    for (let to = size; to > floor;) {
+      const at = Math.max(floor, to - BLOCK);
+      const block = buffer.subarray(0, fs.readSync(fd, buffer, 0, to - at, at));
+      // The first line may have started before the block: it is read with the one before.
+      const start = at > 0 ? block.indexOf(0x0a) + 1 : 0;
+      for (const line of block.toString("utf8", start).split("\n").toReversed()) {
+        const type = /"type":"([^"]+)"/u.exec(line)?.[1];
+        const row = type && WORK_TYPES.has(type) ? rowIn(line) : null;
+        if (!row) continue;
+        if (enough(row)) return { rows: rows.toReversed(), cut: true };
+        rows.push(row);
+      }
+      if (at === floor || (at > 0 && start === 0)) break;
+      to = at + start;
+    }
+    return { rows: rows.toReversed(), cut: floor > 0 };
+  } finally {
+    fs.closeSync(fd);
+  }
+};
+
+/**
+ * What the catch-up is built from, read from the end and never further than its
+ * limits. `enough` is asked of each row, newest first. Of what is older only
+ * the open asks are looked up, and, when a merge or a release may have settled
+ * one of them (`byFact`), the merges and releases since.
+ */
+export const recentWork = (
+  cwd: string,
+  enough: (row: StoredRow) => boolean,
+  byFact: (ask: StoredRow) => boolean,
+): LedgerResult<RecentWork> => {
+  const file = ledgerPath(cwd);
+  if (!file.ok) return file;
+  let rows: StoredRow[];
+  let from: string | null;
+  let old: StoredRow[];
+  try {
+    const work = workRows(file.value, enough);
+    rows = work.rows;
+    from = work.cut ? (rows[0]?.at ?? new Date().toISOString()) : null;
+    old = from === null ? [] : oldAsks(file.value, from);
+  } catch (error) {
+    return err("unavailable", `cannot read ${file.value}: ${(error as Error).message}`);
+  }
+  if (from === null) return { ok: true, value: { rows, asks: rows, from } };
+  const start = from;
+  const floor = new Date(Date.now() - FACT_DAYS_MS).toISOString();
+  old = old.filter((ask) => ask.at >= floor || !byFact(ask));
+  const first = old.find(byFact)?.at;
+  const facts = first
+    ? scan(cwd, { types: FACT_TYPES }, ({ at }) => at >= first && at < start)
+    : null;
+  if (facts && !facts.ok) return facts;
+  const earlier = [...old, ...(facts?.value ?? [])].toSorted((a, b) => a.at.localeCompare(b.at));
+  return { ok: true, value: { rows, asks: [...earlier, ...rows], from } };
+};
 
 // ---------------------------------------------------------------------------
 // a branch, a fanout, the newest rows

@@ -1378,10 +1378,16 @@ export const VERBS: readonly VerbEntry[] = [
   {
     name: "catch-up",
     group: "delivery",
-    usage: "workit catch-up [--expired] [--done <id>]",
+    usage:
+      "workit catch-up [--session <id> | --repo] [--agent] [--since <time>] [--expired] [--done <id>]",
     summary:
-      "What waits for you: the questions and to-dos of this session, or of the repository in a terminal (`?`: read from an answer's text); --expired adds the expired guesses; --done <id> closes one",
-    examples: ["workit catch-up", "workit catch-up --done a1b2c3"],
+      "What happened while you were away: what needs you, done, running, trouble, next; of this session, or of the repository in a terminal. --agent prints the recap with ids and commands; --done <id> closes a question",
+    examples: [
+      "workit catch-up",
+      "workit catch-up --repo --since 8h",
+      "workit catch-up --agent",
+      "workit catch-up --done a1b2c3",
+    ],
     load: () => import("./catch-up"),
   },
 ];

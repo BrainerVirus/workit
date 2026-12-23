@@ -1,6 +1,6 @@
 # The working record: save, recap, catch-up, away
 
-Status: accepted 2026-12-23 (#1203, #1252, #1322, #1323), not built yet.
+Status: accepted 2026-12-23 (#1203, #1252, #1322, #1323). Slices 1 to 3 are built; `--all` comes with slice 7.
 
 One record, four uses. Work is **saved** as it goes on and at a compaction; the agent gets a **recap**; the person gets
 a **catch-up**; **away** lets the agent go on without the person. No model turn of its own, no daemon, no second store.

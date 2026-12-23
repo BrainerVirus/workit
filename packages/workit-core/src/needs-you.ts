@@ -59,6 +59,9 @@ const settledBy = (text: string): string[] | null => {
   return release ? [/^\d/.test(release) ? `v${release}` : release] : null;
 };
 
+/** Whether a merge or a release may settle what this `needs.asked` row asks. */
+export const byFact = (row: StoredRow): boolean => settledBy(text(row.text) ?? "") !== null;
+
 /** What a ledger row proves done: `#<pr>` merged, or a release tag that is out. */
 const factOf = (row: StoredRow): string | null => {
   if (row.observer !== "workit_cli") return null;

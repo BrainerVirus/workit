@@ -1,0 +1,499 @@
+// `workit catch-up`: one state, the person's text and the agent's recap, from
+// made-up ledgers written with their own times (docs/specs/catch-up.md).
+import { afterEach, expect, test } from "bun:test";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { lastAbsence, readCatchUp, type CatchUp } from "@/packages/workit-core/src/catch-up";
+import { recapLines } from "@/packages/workit-core/src/catch-up-agent";
+import { groupMerges, type Merged } from "@/packages/workit-core/src/catch-up-done";
+import { personLines } from "@/packages/workit-core/src/catch-up-person";
+import { wordsFor } from "@/packages/workit-core/src/catch-up-words";
+import { openProcs } from "@/packages/workit-core/src/core/procs";
+import { leaseDir, processStart } from "@/packages/workit-core/src/core/resources";
+import { upsertProc } from "@/packages/workit-core/src/store/threads/procs";
+
+const dirs: string[] = [];
+const children: ChildProcess[] = [];
+afterEach(() => {
+  for (const child of children.splice(0)) child.kill("SIGKILL");
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+/** Today at 07:45, local time: the clock times in the texts below stay the same. */
+const NOW = new Date().setHours(7, 45, 0, 0);
+const LEAD = "s-lead";
+
+type Row = { type: string; ago: number; session?: string } & Record<string, unknown>;
+
+/** A repository whose ledger has `rows`, each `ago` before NOW, and a state directory of its own. */
+const repo = (rows: readonly Row[]) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "wk-catch-up-"));
+  dirs.push(root);
+  spawnSync("git", ["init", "-q", "-b", "main", root], { timeout: 30_000 });
+  const ledger = path.join(root, ".git", "workit", "ledger");
+  mkdirSync(ledger, { recursive: true });
+  const lines = rows
+    .toSorted((a, b) => b.ago - a.ago)
+    .map(({ type, ago, session = LEAD, ...rest }, at) =>
+      JSON.stringify({
+        v: 1,
+        id: `row-${at}`,
+        at: new Date(NOW - ago).toISOString(),
+        type,
+        actor: { host: "claude_code", session, agentId: null },
+        branch: null,
+        head: null,
+        observer: "workit_cli",
+        ...rest,
+      }),
+    );
+  writeFileSync(path.join(ledger, "ledger.jsonl"), lines.map((line) => `${line}\n`).join(""));
+  return { root, env: { WORKIT_STATE_DIR: path.join(root, "state") } };
+};
+
+const stateOf = (
+  { root, env }: { root: string; env: NodeJS.ProcessEnv },
+  options: { session?: string; since?: number } = {},
+): CatchUp => {
+  const read = readCatchUp(root, { session: null, env, now: NOW, ...options });
+  if (!read.ok) throw new Error(read.error);
+  return read.value;
+};
+
+const person = (state: CatchUp, columns?: number, locale = "en"): string =>
+  personLines(state, wordsFor(locale), columns)
+    .map(({ label, text }) => label + text)
+    .join("\n");
+
+const seen = (ago: number): Row => ({ type: "person.seen", ago });
+const ask = (ago: number, item: string, text: string, recommend?: string): Row => ({
+  type: "needs.asked",
+  ago,
+  item,
+  text,
+  via: "list",
+  ...(recommend ? { recommend } : {}),
+});
+const merge = (ago: number, pr: number, title: string | null): Row => ({
+  type: "pr.merged",
+  ago,
+  pr,
+  title,
+  branch: `feat/piece-${pr}`,
+  mergeSha: String(pr).padStart(40, "a"),
+});
+/** A step every ten minutes: the agent was at work. */
+const steps = (from: number, to: number): Row[] =>
+  Array.from({ length: Math.floor((from - to) / (10 * MINUTE)) }, (_, at) => ({
+    type: "commit.recorded",
+    ago: from - at * 10 * MINUTE - MINUTE,
+    branch: "feat/other",
+    subject: "wip",
+  }));
+const verdict = (ago: number, result: string, branch = "fix/a"): Row => ({
+  type: "verdict",
+  ago,
+  branch,
+  kind: "live",
+  result,
+});
+const next = (ago: number, text: string): Row => ({
+  type: "handoff",
+  ago,
+  next: text,
+  nextGiven: true,
+  note: null,
+});
+
+/** `worktree`: a directory that exists, as the one of a helper at work does. */
+const night = (worktree: string): Row[] => [
+  seen(23 * HOUR),
+  ...Array.from({ length: 13 }, (_, at) => merge(20 * HOUR + at, 100 + at, "fix(agents): old")),
+  { type: "released", ago: 12 * HOUR, tag: "v2.3.1" },
+  seen(8 * HOUR + 54 * MINUTE),
+  ...steps(8 * HOUR + 54 * MINUTE, 0),
+  ...["agents", "agents", "agents", "agents", "agents", "agents", "cleanup", "cleanup"].map(
+    (area, at) => merge(6 * HOUR + at, 200 + at, `fix(${area}): repair ${at}`),
+  ),
+  merge(5 * HOUR, 210, "fix: a loose end"),
+  merge(5 * HOUR, 211, "feat(checks): name flaky tests"),
+  merge(4 * HOUR, 212, "feat: risky lines get a stricter review"),
+  ...[1, 2, 3].map((at) => merge(3 * HOUR + at, 220 + at, `test(models): case ${at}`)),
+  merge(2 * HOUR, 230, "refactor(cli): one reader"),
+  merge(2 * HOUR, 231, "chore(changelog): roll it"),
+  ask(3 * HOUR, "a1a1a1a1a1a1", "Release 2.4.0 once the installer fix is in?", "yes"),
+  ask(2 * HOUR, "b2b2b2b2b2b2", "Only you: change the lab password"),
+  {
+    type: "fanout.worktree.created",
+    ago: 40 * MINUTE,
+    fanout: "f",
+    slice: "installer",
+    branch: "fix/installer",
+    path: worktree,
+  },
+  verdict(20 * MINUTE, "failed", "fix/installer"),
+  next(30 * MINUTE, "2.4.0, then the storage work"),
+];
+
+const fits = (text: string): void => {
+  expect(text.split("\n").length).toBeLessThanOrEqual(25);
+  expect(text.length / 4).toBeLessThanOrEqual(300);
+};
+
+test("Given a night with many merges, Then Done is grouped, the older part is one line, and what needs the person comes first", () => {
+  const text = person(stateOf(repo(night(repo([]).root))));
+  expect(text).toBe(
+    `You were away 8 h 54 min. The agent worked the whole time.
+
+Needs you
+  1. Release 2.4.0 once the installer fix is in?   I recommend: yes
+  2. Only you: change the lab password
+Done       29 since yesterday, 16 new (+)
+  +  9 fixes     agents 6, cleanup 2, 1 more
+  +  2 new       risky lines get a stricter review; name flaky tests
+  +  5 inside    tests 3, changelog 1, less code 1
+  earlier: 13 merged, 2.3.1 released
+Running    installer · 40 min
+Trouble    installer: the review found a problem · being worked on
+Next       2.4.0, then the storage work`,
+  );
+  fits(text);
+});
+
+test("Given a short absence, Then each result has its line, without its kind, scope or commit", () => {
+  const place = repo([
+    seen(3 * HOUR),
+    seen(100 * MINUTE),
+    ...steps(100 * MINUTE, 0),
+    merge(80 * MINUTE, 7, "feat(approvals): prompts name the file"),
+    { type: "pr.created", ago: 20 * MINUTE, pr: 8, branch: "fix/ledger-guard" },
+  ]);
+  const text = person(stateOf(place));
+  expect(text).toBe(
+    `You were away 1 h 40 min. The agent worked the whole time.
+
+Needs you  nothing
+Done       1 today, all new (+)
+  + prompts name the file
+Running    nothing
+Next       merge ledger guard (#8)`,
+  );
+  fits(text);
+});
+
+test("Given two days away and an agent that stopped, Then it says when, and that it waits", () => {
+  const place = repo([
+    seen(48 * HOUR),
+    ...steps(48 * HOUR, 46 * HOUR),
+    merge(47 * HOUR, 1, "fix(report): the last ten minutes of a day count"),
+    ask(46 * HOUR, "c3c3c3c3c3c3", "Turn the VPN on: the two last runs wait for it"),
+  ]);
+  const text = person(stateOf(place));
+  expect(text).toBe(
+    `You were away 2 days. The agent stopped 2 days ago and waits for you.
+
+Needs you
+  1. Turn the VPN on: the two last runs wait for it
+Done       1 in 2 days, all new (+)
+  + the last ten minutes of a day count
+Running    nothing`,
+  );
+  fits(text);
+});
+
+test("Given an agent that stopped this morning with nothing open, Then the line has the time only", () => {
+  const place = repo([seen(10 * HOUR), { type: "ruling", ago: 154 * MINUTE, what: "x" }]);
+  expect(person(stateOf(place))).toStartWith("You were away 10 h. The agent stopped at 05:11.\n");
+});
+
+test("Given far too much of everything, Then 25 lines and 300 tokens hold at any width, and what is left out is counted", () => {
+  const long = "a rather long sentence that goes on about many things ".repeat(6);
+  const state = stateOf(
+    repo([
+      seen(9 * HOUR),
+      ...Array.from({ length: 50 }, (_, at) =>
+        merge(5 * HOUR + at, at + 1, `fix(a${at}): ${long}`),
+      ),
+      ...Array.from({ length: 14 }, (_, at) => ask(HOUR + at, `${at + 10}`.repeat(6), long, long)),
+      ...Array.from({ length: 8 }, (_, at) =>
+        verdict(HOUR, "failed", `fix/${at}-${"word-".repeat(20)}`),
+      ),
+      next(MINUTE, long),
+    ]),
+  );
+  for (const columns of [undefined, 60, 80]) fits(person(state, columns));
+  const text = person(state);
+  expect(text).toContain("Done       50 since yesterday, all new (+)\n");
+  const shown = text.match(/^ {2}\d+\. /gmu)?.length ?? 0;
+  expect(shown).toBeGreaterThan(1);
+  expect(text).toContain(`     ${14 - shown} more`);
+});
+
+test("Given one part too much, Then Done gives way and all nine questions stay", () => {
+  const text = person(
+    stateOf(
+      repo([
+        seen(9 * HOUR),
+        ...["fix", "feat", "test", "loose"].flatMap((kind, nth) =>
+          Array.from({ length: 5 }, (_, at) =>
+            merge(5 * HOUR + at, nth * 10 + at + 1, `${kind}(area${at}): x`),
+          ),
+        ),
+        ...Array.from({ length: 9 }, (_, at) =>
+          ask(HOUR + at, `${at + 10}`.repeat(6), `Question ${at} ${"about it ".repeat(11)}`),
+        ),
+      ]),
+    ),
+  );
+  fits(text);
+  expect(text.match(/^ {2}\d+\. /gmu)).toHaveLength(9);
+  expect(text).toContain("20 since yesterday, all new (+)");
+  expect(text).not.toContain("area2");
+});
+
+test("Given a loose title, a revert, a release and 50 merges, Then each merge is in one group and the counts add up", () => {
+  const titles = [
+    "Update the readme",
+    'Revert "feat(cli): a flag"',
+    "revert: fix(cli): a repair",
+    null,
+    ...Array.from({ length: 20 }, () => "fix(setup): x"),
+    ...Array.from({ length: 6 }, () => "feat!: y"),
+    ...Array.from({ length: 20 }, () => "docs: z"),
+  ];
+  const merged = titles.map((title, pr): Merged => ({
+    pr,
+    title,
+    at: "",
+    branch: "fix/some-branch",
+    sha: null,
+    isNew: true,
+  }));
+  const groups = groupMerges(merged);
+  expect(groups.map(({ kind, count }) => [kind, count])).toEqual([
+    ["fixes", 20],
+    ["new", 6],
+    ["inside", 20],
+    ["undone", 2],
+    ["other", 2],
+  ]);
+  expect(groups[3].texts).toEqual(["a repair", "a flag"]);
+  expect(groups[4].texts).toEqual(["some branch", "Update the readme"]);
+  const text = person(
+    stateOf(
+      repo([
+        seen(3 * HOUR),
+        ...titles.map((title, at) => merge(HOUR + at, at + 1, title)),
+        { type: "released", ago: HOUR, tag: "cli-v3.0.0" },
+      ]),
+    ),
+  );
+  expect(text).toContain(
+    "Done       50 today, all new (+)\n  + 3.0.0 released\n  + 20 fixes     setup 20\n",
+  );
+  expect(text).toContain("  +  2 undone    a flag; a repair\n");
+});
+
+test("Given both outputs of one state, Then they name the same open, running and failed things, the agent's with ids within 4 KB", () => {
+  const { root } = repo([]);
+  const state = stateOf(repo(night(root)));
+  const recap = recapLines(state).join("\n");
+  expect(Buffer.byteLength(recap)).toBeLessThanOrEqual(4096);
+  expect(recap).toContain(
+    "a1a1a1 Release 2.4.0 once the installer fix is in? (you recommended: yes)",
+  );
+  expect(recap).toContain("b2b2b2 Only you: change the lab password");
+  expect(recap).toContain(`work installer [fix/installer] 40m (${root})`);
+  expect(recap).toMatch(/review live \[fix\/installer\] 20m ago \(row row-\d+\)/u);
+  expect(recap).toContain("#231 chore(changelog): roll it @ aaaaaaaaaaaa");
+  expect(recap).toContain("29 merged, 16 new");
+  const compact = recapLines(state, "compacted").join("\n");
+  expect(compact.length / 4).toBeLessThanOrEqual(300);
+  expect(compact).toContain("a1a1a1");
+  expect(compact).not.toContain("#231");
+});
+
+test("Given huge notes, Then the recap keeps its size and still has every section", () => {
+  const long = "words and more words ".repeat(80);
+  const state = stateOf(
+    repo([
+      ...Array.from({ length: 30 }, (_, at): Row => ({
+        type: "ruling",
+        ago: HOUR + at,
+        what: long,
+        why: long,
+      })),
+      ...Array.from({ length: 30 }, (_, at) => ask(HOUR + at, `${at + 10}`.repeat(6), long, long)),
+      ...Array.from({ length: 60 }, (_, at) => merge(HOUR + at, at + 1, long)),
+      next(MINUTE, long),
+    ]),
+  );
+  const recap = recapLines(state).join("\n");
+  expect(Buffer.byteLength(recap)).toBeLessThanOrEqual(4096);
+  for (const title of ["next:", "open questions to the person:", "decisions:", "done since"])
+    expect(recap).toContain(title);
+  for (const use of ["compacted", "brief"] as const)
+    expect(Buffer.byteLength(recapLines(state, use).join("\n"))).toBeLessThanOrEqual(1200);
+});
+
+test("Given a failure and a later pass of the same thing, or its merge, Then it is no trouble; another check's pass changes nothing", () => {
+  const check = (ago: number, name: string, result: string, branch = "fix/a"): Row => ({
+    type: "check",
+    ago,
+    name,
+    result,
+    branch,
+    configured: true,
+  });
+  const trouble = (...rows: Row[]) =>
+    stateOf(repo(rows)).trouble.map(({ kind, name }) => `${kind} ${name}`);
+  const failed = check(HOUR, "test", "failed");
+  expect(trouble(failed)).toEqual(["check test"]);
+  expect(trouble(failed, check(MINUTE, "test", "passed"))).toEqual([]);
+  expect(trouble(failed, check(MINUTE, "test", "interrupted"))).toEqual(["check test"]);
+  expect(trouble(failed, check(MINUTE, "lint", "passed"))).toEqual(["check test"]);
+  expect(trouble(failed, check(MINUTE, "test", "passed", "fix/b"))).toEqual(["check test"]);
+  expect(trouble(failed, { ...merge(MINUTE, 5, "fix: a"), branch: "fix/a" })).toEqual([]);
+  const ci = (ago: number, checks: string): Row => ({
+    type: "pr.status",
+    ago,
+    pr: 5,
+    state: "open",
+    checks,
+  });
+  expect(trouble(ci(HOUR, "failing"))).toEqual(["ci ci"]);
+  expect(trouble(ci(HOUR, "failing"), ci(MINUTE, "passing"))).toEqual([]);
+  expect(trouble(verdict(HOUR, "failed"), verdict(MINUTE, "verified"))).toEqual([]);
+});
+
+test("Given a check, a background command and a dead one of each, Then Running has the live ones with their time, and the usual time of the check", () => {
+  const place = repo([
+    {
+      type: "check",
+      ago: 5 * HOUR,
+      name: "test",
+      result: "passed",
+      durationMs: 6 * MINUTE,
+      branch: "main",
+    },
+  ]);
+  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+    stdio: "ignore",
+  });
+  children.push(child);
+  const pid = child.pid as number;
+  const gone = spawnSync(process.execPath, ["-e", ""], { timeout: 30_000 }).pid;
+  const leases = leaseDir(place.env);
+  mkdirSync(leases, { recursive: true });
+  const lease = (slot: number, check: string, holder: number, start: string | null) =>
+    writeFileSync(
+      path.join(leases, `slot-${slot}.json`),
+      JSON.stringify({
+        id: `l${slot}`,
+        pid: holder,
+        processStart: start,
+        bootId: null,
+        check,
+        cwd: place.root,
+        session: LEAD,
+        startedAt: new Date(NOW - 4 * MINUTE).toISOString(),
+        scope: null,
+        heartbeatAt: new Date().toISOString(),
+        maxHoldMs: 100 * HOUR,
+      }),
+    );
+  lease(0, "test", pid, processStart(pid));
+  lease(1, "build", gone, "1");
+  const store = openProcs(place.env);
+  const row = {
+    cwd: place.root,
+    cmd: "serve",
+    kind: "server" as const,
+    session: LEAD,
+    startedAt: new Date(NOW - 2 * HOUR).toISOString(),
+  };
+  upsertProc(store, "p-live", () => ({ ...row, pid, pidStart: processStart(pid) }));
+  upsertProc(store, "p-dead", () => ({ ...row, pid: gone, pidStart: "1" }));
+  store.close();
+  const state = stateOf(place);
+  expect(state.running.map(({ kind, ref }) => [kind, ref])).toEqual([
+    ["process", "p-live"],
+    ["check", String(pid)],
+  ]);
+  expect(person(state)).toContain(
+    "Running    dev (in the background) · 2 h\n           tests · 4 min, usually 6 min",
+  );
+  expect(recapLines(state).join("\n")).toContain(`check test [main] 4m, usually 6m (pid ${pid})`);
+});
+
+test("Given two sessions, Then a session's view has its own and its helpers', the repository's has all, and --since counts from there", () => {
+  const place = repo([
+    merge(HOUR, 1, "fix: by the lead"),
+    { ...merge(HOUR, 2, "fix: by its helper"), session: `${LEAD}:agent` },
+    { ...merge(HOUR, 3, "fix: by another"), session: "s-other" },
+    { ...ask(HOUR, "d4d4d4d4d4d4", "Another's question"), session: "s-other" },
+  ]);
+  const prs = (state: CatchUp) => state.done.merged.map(({ pr }) => pr).toSorted((a, b) => a - b);
+  expect(prs(stateOf(place))).toEqual([1, 2, 3]);
+  const own = stateOf(place, { session: LEAD });
+  expect(prs(own)).toEqual([1, 2]);
+  expect(own.needsYou).toEqual([]);
+  expect(prs(stateOf(place, { since: NOW - 30 * MINUTE }))).toEqual([]);
+});
+
+test("Given a person just back or still there, Then an absence is the last gap of half an hour that ended in the last half hour", () => {
+  const at = (...ago: number[]) => ago.map((each) => NOW - each * MINUTE);
+  const [from, to] = at(500, 10);
+  expect(lastAbsence(at(500, 10, 5), NOW)).toEqual({ from, to });
+  expect(lastAbsence(at(500), NOW)).toEqual({ from, to: NOW });
+  expect(lastAbsence(at(500, 90, 70, 50, 25), NOW)).toBeNull();
+  expect(lastAbsence([], NOW)).toBeNull();
+});
+
+test("Given a terminal of 60 columns and each language, Then no line is wider, nothing is lost, and the labels follow the locale", () => {
+  const state = stateOf(repo(night(repo([]).root)));
+  const narrow = person(state, 60);
+  for (const line of narrow.split("\n")) expect(line.length).toBeLessThanOrEqual(60);
+  expect(narrow.replaceAll(/\s+/gu, " ")).toBe(person(state).replaceAll(/\s+/gu, " "));
+  const labels = (locale: string) =>
+    personLines(state, wordsFor(locale)).flatMap(({ label }) => label || []);
+  expect(labels("es-CL")).toEqual(["Te espera", "Hecho", "En curso", "Problemas", "Sigue"]);
+  expect(labels("pt-BR")).toEqual(["Espera você", "Feito", "Em curso", "Problemas", "A seguir"]);
+  expect(labels("fr-FR")).toEqual(["Needs you", "Done", "Running", "Trouble", "Next"]);
+  for (const locale of ["es", "pt"])
+    for (const columns of [undefined, 60]) fits(person(state, columns, locale));
+});
+
+test("Given 40,000 rows, Then an open question at their start is still shown, and it takes under 200 ms of CPU", () => {
+  const place = repo([
+    ask(80 * 24 * HOUR, "e5e5e5e5e5e5", "Renew the certificate"),
+    ask(80 * 24 * HOUR, "f6f6f6f6f6f6", "Already done"),
+    { type: "needs.settled", ago: 79 * 24 * HOUR, item: "f6f6f6f6f6f6", how: "done" },
+    ...Array.from({ length: 40_000 }, (_, at): Row => ({
+      type: "check",
+      ago: (40_000 - at) * 2 * MINUTE,
+      name: "test",
+      result: "passed",
+      branch: `feat/b${at % 50}`,
+      configured: true,
+      durationMs: 1000,
+      logRef: "x".repeat(600),
+    })),
+    seen(9 * HOUR),
+    merge(HOUR, 9, "fix: one"),
+  ]);
+  let least = Number.POSITIVE_INFINITY;
+  for (let run = 0; run < 5; run += 1) {
+    const before = process.cpuUsage();
+    const state = stateOf(place);
+    const { user, system } = process.cpuUsage(before);
+    least = Math.min(least, (user + system) / 1000);
+    expect(state.needsYou.map(({ text }) => text)).toEqual(["Renew the certificate"]);
+    expect(state.done.merged).toHaveLength(1);
+  }
+  expect(least).toBeLessThan(200);
+});
