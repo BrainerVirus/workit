@@ -1,6 +1,6 @@
 // Writes of the `updates` setting (audit S11): config.json is replaced whole,
 // and a change another writer makes meanwhile is never lost.
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { afterEach, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import {
   existsSync,
   lstatSync,
@@ -19,6 +19,9 @@ import path from "node:path";
 import * as guarded from "@/packages/workit-cli/src/admin/guarded-fs";
 import { writeUpdatesMode } from "@/packages/workit-cli/src/update-settings";
 import { takeMoveLock } from "@/packages/workit-core/src/store/folder-store";
+
+// One test builds and spawns a process; a loaded machine needs the room.
+setDefaultTimeout(60_000);
 
 const SETTINGS = path.resolve(import.meta.dir, "../../packages/workit-cli/src/update-settings.ts");
 const dirs: string[] = [];
