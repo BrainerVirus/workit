@@ -100,8 +100,9 @@ again.
 
 The file as it was before each edit is in
 `~/.local/state/workit/upgrades/<time>-uninstall/`; the row names the copy.
-These copies can hold secrets and Workit never removes them: delete the folder
-once you no longer need it.
+These copies can hold secrets. `workit gc` removes old ones past
+[a limit](cleanup.md#config-backups-of-upgrade-and-uninstall) and always keeps
+the newest; delete a folder by hand to have its copies gone sooner.
 
 ## OpenCode stays one Workit version behind
 

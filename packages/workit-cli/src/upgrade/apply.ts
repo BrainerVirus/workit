@@ -1,14 +1,7 @@
 import { posixLine, shellQuote } from "@workit-dev/core/src/core/person-command";
 import { existsSync, readdirSync, lstatSync } from "node:fs";
 import path from "node:path";
-import {
-  chmodSync,
-  copyFileSync,
-  hostCommandRefusal,
-  mkdirSync,
-  writeRefusal,
-} from "../admin/guarded-fs";
-import { createHash } from "node:crypto";
+import { chmodSync, copyFileSync, hostCommandRefusal, writeRefusal } from "../admin/guarded-fs";
 import pkg from "../../package.json" with { type: "json" };
 import {
   claudeConfigDir,
@@ -26,6 +19,7 @@ import {
 } from "../admin/setup";
 
 import { editConfigFile } from "@workit-dev/core/src/core/config";
+import { backupCopy, backupFolder, dropUnchanged, openBackup, stampBackup } from "./backups";
 import { stateDir as workitStateDir } from "@workit-dev/core/src/core/workit-paths.mjs";
 import { describeInstall, describeInstallAt, listInstalls } from "../install/discover";
 import { leftLines, migrateCopies, migrationCopies } from "../install/migrate";
@@ -95,13 +89,6 @@ const applyInstallPreview = async (
       recorded.get(command) ?? { exitCode: 1, stdout: "", stderr: "command did not run" },
   });
 };
-
-/** Where the upgrade backup keeps its copy of a config file. */
-const backupCopy = (backup: string, file: string): string =>
-  path.join(
-    backup,
-    createHash("sha256").update(file).digest("hex").slice(0, 12) + "-" + path.basename(file),
-  );
 
 const CLAUDE_INSTALL = "claude plugin install workit@workit --scope user";
 
@@ -444,9 +431,12 @@ export async function applyUpgrade(
   const hosts: HostOutcome[] = [...plan.failed];
   const done = (backup?: string): UpgradeResult => {
     const failures = hosts.filter((entry) => entry.status === "failed");
+    // A failed row may name its copy: then every copy stays.
+    const kept =
+      backup && (failures.length > 0 || dropUnchanged(backup, Object.keys(plan.configDigests)));
     return {
       ok: failures.length === 0,
-      ...(backup ? { backup } : {}),
+      ...(backup && kept ? { backup } : {}),
       ...(failures.length
         ? {
             error: failures.map((entry) => `${entry.host}: ${entry.reason}`).join("; "),
@@ -473,11 +463,7 @@ export async function applyUpgrade(
       };
   const paths = upgradePaths(deps);
   const { configDir } = paths;
-  const backup = path.join(
-    workitStateDir(paths.env),
-    "upgrades",
-    new Date().toISOString().replaceAll(":", "-"),
-  );
+  const backup = backupFolder(workitStateDir(paths.env), "upgrade");
   // A test run never upgrades the OS account's hosts or CLI (#859): refused
   // before any write or host command, naming what it would have touched.
   const refused =
@@ -493,13 +479,14 @@ export async function applyUpgrade(
   if (refused) return { ok: false, error: refused, hosts };
   // Hook launchers find a Node >= the floor from this record when the PATH node is older.
   recordHookNode(deps.env ?? process.env);
-  mkdirSync(backup, { recursive: true, mode: 0o700 });
+  openBackup(backup);
   for (const file of Object.keys(plan.configDigests))
     if (existsSync(file)) {
       const target = backupCopy(backup, file);
       copyFileSync(file, target);
       chmodSync(target, 0o600);
     }
+  stampBackup(backup);
   for (const migration of plan.migrations) {
     const migrated =
       migration.id === "2.0-remove-ignored-trusted-paths" &&

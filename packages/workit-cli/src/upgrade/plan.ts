@@ -6,7 +6,7 @@ import { OPENCODE_NOT_READY } from "./opencode";
 import path from "node:path";
 import { mkdtempSync, rmSync } from "../admin/guarded-fs";
 import os from "node:os";
-import { isWorkitPlugin } from "../admin/registration";
+import { isCurrentWorkitPlugin } from "../admin/registration";
 import { readSetupState } from "../admin/setup-state";
 import { type HostId } from "../admin/detect-hosts";
 import {
@@ -103,7 +103,8 @@ export const sources = (
     if (oc && [oc.plugins, oc.plugin].some((value) => value !== undefined && !Array.isArray(value)))
       throw new Error("OpenCode plugin registrations must be arrays");
     for (const pin of [...(oc?.plugins ?? []), ...(oc?.plugin ?? [])])
-      if (typeof pin === "string" && isWorkitPlugin(pin)) result.push(classify("opencode", pin));
+      if (typeof pin === "string" && isCurrentWorkitPlugin(pin))
+        result.push(classify("opencode", pin));
   });
   guard("codex", () => {
     const listing = run("codex", CODEX_INVENTORY_ARGS);
