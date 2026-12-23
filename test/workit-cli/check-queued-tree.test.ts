@@ -124,6 +124,7 @@ const setup = (thenIn: string | ((outside: string) => string) = "") => {
   };
   return {
     root,
+    env,
     outside,
     configure,
     hold,
@@ -229,6 +230,32 @@ test("Given two identical checks and one lease, When the first passes while the 
   // The reusing check gave its slot back.
   expect(repo.held()).toBe(false);
 });
+
+// The shim is a POSIX shell script.
+test.skipIf(process.platform === "win32")(
+  "Given a first check slow to record its pass, When the second waits for its lease, Then the lease frees only once the pass can be reused",
+  async () => {
+    // The command arms the shim: the next `git` call, the first check's look at the tree, stalls.
+    const armed = (outside: string) => path.join(outside, "armed");
+    const repo = setup((outside) => `fs.writeFileSync(${JSON.stringify(armed(outside))},"");`);
+    const bin = temp("wk-queued-tree-bin-");
+    const flag = armed(repo.outside);
+    writeFileSync(
+      path.join(bin, "git"),
+      `#!/bin/sh\nif mv '${flag}' '${flag}.used' 2>/dev/null; then sleep 3; fi\nexec '${Bun.which("git")}' "$@"\n`,
+      { mode: 0o755 },
+    );
+    repo.env.PATH = `${bin}${path.delimiter}${repo.env.PATH}`;
+    repo.hold();
+    const checks = [repo.start(), repo.start()];
+    await Promise.all(checks.map((check) => check.queued()));
+    repo.free();
+    for (const check of checks) expect(await check.ended, check.stderr()).toBe(0);
+
+    expect(existsSync(`${flag}.used`)).toBe(true);
+    expect(repo.seen()).toBe("one\n");
+  },
+);
 
 test("Given a check that finds the lease free, When it runs, Then its row has no word of a changed tree", async () => {
   const repo = setup();
