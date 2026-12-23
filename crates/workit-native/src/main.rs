@@ -1,0 +1,47 @@
+//! `workit-native`: proves that a Rust binary with its own SQLite reaches and
+//! runs on every system Workit supports. No product path calls it.
+
+mod doctor;
+mod filesystem;
+mod store_probe;
+
+use std::ffi::OsString;
+use std::path::Path;
+use std::process::ExitCode;
+
+type Failure = Box<dyn std::error::Error>;
+
+const USAGE: &str = "usage: workit-native --version
+       workit-native doctor             this system, and where the store would be
+       workit-native store-probe <dir>  write a throwaway SQLite store in <dir>, print times as JSON";
+
+fn main() -> ExitCode {
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    let words: Vec<&str> = args
+        .iter()
+        .map(|arg| arg.to_str().unwrap_or_default())
+        .collect();
+    let healthy = match (words.as_slice(), args.get(1)) {
+        (["--version"], _) => {
+            println!("workit-native {}", env!("CARGO_PKG_VERSION"));
+            Ok(true)
+        }
+        (["doctor"], _) => doctor::run(),
+        (["store-probe", _], Some(dir)) => store_probe::run(Path::new(dir)),
+        ([store_probe::WRITER, _], Some(database)) => {
+            store_probe::write_until_killed(Path::new(database)).map(|()| true)
+        }
+        _ => {
+            eprintln!("{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    match healthy {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
+        Err(error) => {
+            eprintln!("workit-native: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}

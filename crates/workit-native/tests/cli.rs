@@ -1,0 +1,92 @@
+//! Runs the built binary as a user would.
+// Helpers outside `#[test]` functions may panic too.
+#![allow(clippy::panic)]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+/// A directory of its own per test, removed at the end.
+struct Temp(PathBuf);
+
+impl Temp {
+    fn new(name: &str) -> Self {
+        let dir =
+            Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap_or_else(|error| panic!("{}: {error}", dir.display()));
+        Self(dir)
+    }
+}
+
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn native(args: &[&str], store: &Path) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_workit-native"))
+        .args(args)
+        .env("WORKIT_STORE_DIR", store)
+        .output()
+        .unwrap_or_else(|error| panic!("{error}"))
+}
+
+fn stdout(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+#[test]
+fn an_unknown_command_exits_2_with_the_usage() {
+    let temp = Temp::new("usage");
+    for args in [&[][..], &["nope"], &["store-probe"], &["doctor", "extra"]] {
+        let output = native(args, &temp.0);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).starts_with("usage: workit-native"));
+    }
+}
+
+#[test]
+fn doctor_reports_the_place_and_leaves_nothing_there() {
+    let temp = Temp::new("doctor");
+    let output = native(&["doctor"], &temp.0.join("a").join("store"));
+    let text = stdout(&output);
+    assert!(output.status.success(), "{text}");
+    assert!(text.contains("(not created yet)"), "{text}");
+    assert!(text.contains("writable     yes"), "{text}");
+    assert!(!text.contains("file system  unknown"), "{text}");
+    assert_eq!(fs::read_dir(&temp.0).unwrap().count(), 0);
+}
+
+#[test]
+fn doctor_fails_when_the_store_has_a_file_for_a_parent() {
+    let temp = Temp::new("doctor-file");
+    let file = temp.0.join("file");
+    fs::write(&file, "").unwrap();
+    let output = native(&["doctor"], &file.join("store"));
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stdout(&output).contains("writable     no"));
+}
+
+#[test]
+fn store_probe_survives_a_killed_writer_and_cleans_up() {
+    let temp = Temp::new("probe");
+    let output = native(&["store-probe", temp.0.to_str().unwrap()], &temp.0);
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(output.status.success(), "{report:#}");
+    assert_eq!(report["problems"], serde_json::json!([]));
+    assert_eq!(report["rows"], 1000);
+    assert!(report["killed_process"]["rows"].as_u64().unwrap() >= 1);
+    assert_eq!(fs::read_dir(&temp.0).unwrap().count(), 0);
+}
+
+#[test]
+fn store_probe_names_a_missing_directory() {
+    let temp = Temp::new("probe-missing");
+    let output = native(
+        &["store-probe", temp.0.join("none").to_str().unwrap()],
+        &temp.0,
+    );
+    assert_eq!(output.status.code(), Some(1));
+    assert!(!output.stderr.is_empty());
+}

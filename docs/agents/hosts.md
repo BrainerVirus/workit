@@ -771,6 +771,72 @@ library passes it, and real unforgeability needs another OS principal.
   `workit pr merge --unreported-ok`; the verb refuses `not_approved`, and the
   user runs it in their terminal or sets `unreportedChecks=allow` there.
 
+## What OpenCode says about a session
+
+Measured on opencode 2.6.7 on Linux, with a probe plugin and a scripted
+provider, unless a line says "read". "Busy" is `time.busy` set and `time.idle`
+unset or older. The API carries `time.busy` since 2.2.2 (read: release notes;
+absent from the types of `@opencode/schema` 2.2.1).
+
+- **Inbox:** `ctx.session` has no inbox call. A plugin can read
+  `GET /api/session/<id>/inbox` with basic auth, user `opencode`. The service
+  has its URL and password in `<state>/opencode/service.json`; a plain `serve`
+  only has `OPENCODE_PASSWORD`, when set. Without a password: 401.
+- **`subagent` returns at once** (no foreground mode). In 298 calls the child
+  was busy, or its inbox held the message, or both, at the return; no later
+  look (one per ms or so, longest gap 16 ms) found neither before the run
+  ended. A new or idle child is not busy yet
+  at the return: 1 to 163 ms from message to `execution.started`, which comes
+  before the delivery.
+- **Read the inbox first, then the session.** The other order showed a child
+  with work as free in 68 of 298 rounds; inbox first in none.
+- **Busy** (5 rounds each): a permission question that waits, a retry that
+  waits, a compaction, a child whose lead was interrupted.
+- **Idle, with work of its own left** (5 rounds each): a child whose own
+  subagent runs. A child whose background shell runs: 4 of 5 looks, the fifth
+  came before its turn ended.
+- **Idle after a cancel or a failure**, with `outcome`. A cancel can take a
+  moment to show. A message that waited stays in the inbox and does not run by
+  itself; so does one sent with `resume: false`, also over a service restart.
+  A full inbox alone does not mean that a run will come.
+- **Server killed** (SIGKILL or SIGTERM, 3 rounds each): the child still reads
+  busy. The background service runs it again by itself, over in under 1.5 s
+  here. A plain `serve` does not: still busy after 6 to 11 s, the last look.
+- **Two servers, one database:** the second saw every stamp at once (50
+  reads), but gets no events of the other, and `session/active` lists only its
+  own runs. `time.updated` moves at each step of a run, seen by the other server
+  too, but not during a tool call. A second plain `serve` left a running child alone (1 round). A
+  service that starts runs it again: the child then read idle while the first
+  server still ran it (3 of 3).
+- **Plugin reload** (5 rounds): the new instance read the running child as
+  busy and heard its end; the plugin's memory is gone.
+
+**What the plugin does with it** (`v2/worktree-holds.ts`): before a launch or a
+continuation gets a worktree, it looks up every implementer row that names the
+worktree and asks the host for each child (`session.get`, and for an idle child
+`session.list` for its own subagents). The worktree is held when one of these
+is true:
+
+- the row says so: running, uncertain, or launching;
+- the child is busy and gave a sign of life in the last 3 hours;
+- a message sent to the child has started no run yet. The row keeps each such
+  message as a `CONTINUING CALL: hold:…` line for at most 10 minutes; its
+  failure, or the lead's `workit_worker` cancel through the plugin, removes it.
+  One that no call of this plugin stands for (sent before a reload, or its child
+  was idle at two looks) holds for one second: the launch waits that long and
+  asks again;
+- a subagent of the child runs.
+
+Rows that change while the host answers make it ask again, three times at most.
+A silent host, one before 2.2.2 and a row of Claude Code or Codex leave the
+decision to the row. A cancel frees the worktree unless the host still shows the
+child busy: the refusal then names the session. A child that still reads busy
+from before this server started, with no `time.busy` or `time.updated` since the
+cancel, does not hold: its server died. One that another live server runs is
+free the same way until its next step. The host gets 2 seconds for all its
+answers; then the rows decide. A cancel from the CLI leaves the
+message lines, so those hold until they run out or the plugin's cancel is made.
+
 ## Design background
 
 `docs/workit-next/` holds the research, spec, slice plan and design for the

@@ -1,0 +1,67 @@
+//! What this system would give the store.
+
+use std::env;
+use std::fs::{self, OpenOptions};
+use std::io;
+use std::path::Path;
+
+use wk_core::{sqlite, store_dir::store_dir};
+
+use crate::{Failure, filesystem};
+
+/// Prints the report; `false` when the store could not work here.
+pub fn run() -> Result<bool, Failure> {
+    let store = store_dir(|name| env::var_os(name), cfg!(windows), env::home_dir())
+        .ok_or("no home directory: set HOME or WORKIT_STORE_DIR")?;
+    let store = std::path::absolute(store)?;
+    // The store is not created here, so its nearest existing parent answers.
+    let existing = store
+        .ancestors()
+        .find(|dir| dir.exists())
+        .ok_or_else(|| format!("no parent of {} exists", store.display()))?;
+    let written = write_and_remove(existing);
+    let on = filesystem::of(existing);
+    let sqlite_ok = sqlite::may_write_store(rusqlite::version_number());
+
+    let state = if existing == store {
+        "exists"
+    } else {
+        "not created yet"
+    };
+    println!("version      {}", env!("CARGO_PKG_VERSION"));
+    println!("os           {}", env::consts::OS);
+    println!("arch         {} (of this binary)", env::consts::ARCH);
+    println!("store        {} ({state})", store.display());
+    match &written {
+        Ok(()) => println!("writable     yes (tried in {})", existing.display()),
+        Err(error) => println!("writable     no (tried in {}): {error}", existing.display()),
+    }
+    match &on {
+        Ok(on) if on.network => {
+            println!(
+                "file system  {} (network: SQLite's WAL does not work there)",
+                on.name
+            );
+        }
+        Ok(on) => println!("file system  {}", on.name),
+        Err(error) => println!("file system  unknown: {error}"),
+    }
+    let verdict = if sqlite_ok {
+        ""
+    } else {
+        " (too old to write the store)"
+    };
+    println!("sqlite       {}{verdict}", rusqlite::version());
+
+    Ok(written.is_ok() && sqlite_ok && !on.is_ok_and(|on| on.network))
+}
+
+/// Permission bits do not show a sandbox or a read-only mount; a write does.
+fn write_and_remove(dir: &Path) -> io::Result<()> {
+    let file = dir.join(format!(".workit-doctor-{}", std::process::id()));
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&file)?;
+    fs::remove_file(&file)
+}

@@ -285,6 +285,13 @@ bytes of a file outside those paths needs its own `.gitattributes` rule.
 - The weak-model bench runs locally only (`bun scripts/eval/run.ts`, see
   [eval.md](eval.md)); no workflow calls a model.
 
+## Rust
+
+`crates/` has its own gates, `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`
+and `cargo test`, and its own workflow (`.github/workflows/rust.yml`), which runs only when
+the Rust files change and is not a required check. `bun run check` and `ci.yml` need no Rust.
+How to build and what the workflow proves: [native.md](native.md).
+
 ## CI-only checks
 
 CI also runs `bun run knip` (unused files/exports and reachability),
