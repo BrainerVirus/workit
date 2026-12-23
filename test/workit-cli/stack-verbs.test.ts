@@ -30,6 +30,7 @@ import {
   stackDeps,
   stackFileName,
   stacksDir,
+  withStackLock,
   writeStack,
 } from "@/packages/workit-core/src/stack";
 import { localLockHost, processStartOf } from "@/packages/workit-core/src/core/store-lock";
@@ -2058,3 +2059,152 @@ test("stack land (#939): given header-max-length 100 and PR 13's 96-char title, 
   expect(data.preflight[2].refused.unblock).toMatch(/^workit pr edit --pr 13 --title '/u);
   expect(forge.writes).toEqual([]);
 });
+
+// ---------------------------------------------------------------------------
+// audit S5: a plan never writes over what a land or sync recorded meanwhile
+
+const entryOf = (forge: StackForge, branch: string) => {
+  const read = readStack(forge.cwd, "feature/a");
+  if (!read.ok || !read.data) throw new Error("no stack");
+  const entry = read.data.branches.find((item) => item.branch === branch);
+  if (!entry) throw new Error(`${branch} is not in the stack`);
+  return entry;
+};
+
+const syncInChild = (forge: StackForge) =>
+  spawnSync(
+    "bun",
+    [MAIN, "--cwd", forge.cwd, "stack", "sync", "--local", "--name", "feature/a", "--json"],
+    {
+      encoding: "utf8",
+      timeout: 60_000,
+      stdio: ["ignore", "pipe", "pipe"],
+      env: { ...process.env, WORKIT_CONFIG: configDir },
+    },
+  );
+
+for (const argv of [
+  ["--name", "feature/a"],
+  ["feature/a", "feature/b"],
+])
+  test(`stack plan ${argv.join(" ")} (S5): given another process syncs a landed slice while the plan looks PRs up, then the landed slice stays recorded or that process is refused as busy`, async () => {
+    const forge = setup("github", undefined, ["feature/a", "feature/b"]);
+    await run(["stack", "plan", "feature/a", "feature/b", "--json"], forge.cwd);
+    let other: ReturnType<typeof syncInChild> | null = null;
+    forgeDeps.runner = (bin, args, options) => {
+      const result = forge.runner(bin, args, options);
+      // The plan's first PR lookup: it has read the stack and not written it yet.
+      if (!other && args.some((arg) => arg.includes("pullRequests(headRefName"))) {
+        forge.mergeExternally(11);
+        other = syncInChild(forge);
+      }
+      return result;
+    };
+    const planned = await run(["stack", "plan", ...argv, "--json"], forge.cwd);
+    expect(planned.code, planned.stderr + planned.stdout).toBe(0);
+    const child = other as ReturnType<typeof syncInChild> | null;
+    if (!child) throw new Error("the plan looked no PR up");
+    if (child.status === 0) expect(entryOf(forge, "feature/a").merged).not.toBeNull();
+    else expect(child.status, child.stderr + child.stdout).toBe(4);
+    // Either way the next sync has it, from the forge.
+    const synced = await run(["stack", "sync", "--name", "feature/a", "--json"], forge.cwd);
+    expect(synced.code, synced.stderr + synced.stdout).toBe(0);
+    expect(entryOf(forge, "feature/a").merged).toMatchObject({ pr: 11 });
+  });
+
+for (const argv of [
+  ["--name", "feature/a", "feature/a", "feature/b", "feature/c"],
+  ["feature/a", "feature/b", "feature/c"],
+])
+  test(`stack plan ${argv.join(" ")} (S5): given a land records its merge while the plan waits for the stack, then the merge and a restack in progress stay recorded and the plan's new branch is in`, async () => {
+    const forge = setup("github", undefined, ["feature/a", "feature/b", "feature/c"]);
+    await run(["stack", "plan", "feature/a", "feature/b", "--json"], forge.cwd);
+    const pending = {
+      from: forge.git("rev-parse", "feature/a"),
+      tip: forge.git("rev-parse", "feature/b"),
+      onto: forge.git("rev-parse", "main"),
+    };
+    let planning: ReturnType<typeof run> | null = null;
+    const landed = await withStackLock(forge.cwd, "feature/a", async () => {
+      planning = run(["stack", "plan", ...argv, "--json"], forge.cwd);
+      // Long enough for the plan to have read the stack and wait for the lock.
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      const mergeSha = forge.mergeExternally(11);
+      const read = readStack(forge.cwd, "feature/a");
+      if (!read.ok || !read.data) throw new Error("no stack");
+      read.data.branches[0].merged = { pr: 11, mergeSha, at: "2026-01-01T00:00:00.000Z" };
+      read.data.branches[1].pendingRestack = pending;
+      return writeStack(forge.cwd, read.data);
+    });
+    expect(landed.ok).toBe(true);
+    const planned = await (planning as ReturnType<typeof run> | null);
+    expect(planned?.code, planned?.stdout).toBe(0);
+    expect(entryOf(forge, "feature/a").merged).toMatchObject({ pr: 11 });
+    expect(entryOf(forge, "feature/b").pendingRestack).toEqual(pending);
+    expect(entryOf(forge, "feature/c")).toMatchObject({ parent: "feature/b", pr: 13 });
+  });
+
+test("stack plan (S5): given a re-plan moves the stack to another trunk while a plan that inherits the trunk waits, then the waiting one is refused with a retry", async () => {
+  const forge = setup("github", undefined, ["feature/a", "feature/b"]);
+  forge.git("branch", "develop", "main");
+  await run(["stack", "plan", "feature/a", "feature/b", "--json"], forge.cwd);
+  let planning: ReturnType<typeof run> | null = null;
+  await withStackLock(forge.cwd, "feature/a", async () => {
+    planning = run(["stack", "plan", "--name", "feature/a", "--json"], forge.cwd);
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    const read = readStack(forge.cwd, "feature/a");
+    if (!read.ok || !read.data) throw new Error("no stack");
+    return writeStack(forge.cwd, { ...read.data, trunk: "develop" });
+  });
+  const planned = await (planning as ReturnType<typeof run> | null);
+  expect(planned?.code, planned?.stdout).toBe(4);
+  const read = readStack(forge.cwd, "feature/a");
+  expect(read.ok && read.data?.trunk).toBe("develop");
+});
+
+test("recordStack (S5): given a sibling slice recorded the same stack first, then the second is refused and the first one's branch stays", () => {
+  const forge = setup("github", undefined, ["feature/a", "feature/b", "feature/c"]);
+  const record = (branches: string[]) =>
+    recordStack(forge.cwd, { name: "wave/a", trunk: "main", branches });
+  expect(record(["feature/a", "feature/b"]).ok).toBe(true);
+  // Both `fanout worktree create` calls had read "no stack yet" and chose the bottom's name.
+  expect(record(["feature/a", "feature/c"])).toMatchObject({ ok: false, code: "busy" });
+  const read = readStack(forge.cwd, "wave/a");
+  expect(read.ok && read.data?.branches.map((entry) => entry.branch)).toEqual([
+    "feature/a",
+    "feature/b",
+  ]);
+  expect(record(["feature/a", "feature/b", "feature/c"]).ok).toBe(true);
+});
+
+for (const verb of ["land", "sync"] as const)
+  test(`stack ${verb} (S5): given a land killed after the forge merged and before it recorded that, then the slice counts as merged and nothing is merged twice`, async () => {
+    const forge = setup("github", undefined, ["feature/a", "feature/b"]);
+    await run(["stack", "plan", "feature/a", "feature/b", "--json"], forge.cwd);
+    await verdict(forge, "feature/a");
+    await verdict(forge, "feature/b");
+    forge.mergeExternally(11);
+    // The land's process: it holds the stack and dies there.
+    const lib = path.resolve(import.meta.dir, "../../packages/workit-core/src/stack.ts");
+    const killed = spawnSync(
+      "bun",
+      [
+        "-e",
+        `const { withStackLockSync } = await import(${JSON.stringify(lib)});
+         withStackLockSync(process.argv[1], "feature/a", () => process.kill(process.pid, "SIGKILL"));`,
+        forge.cwd,
+      ],
+      { encoding: "utf8", timeout: 60_000, stdio: ["ignore", "pipe", "pipe"] },
+    );
+    expect(killed.status).not.toBe(0);
+    expect(existsSync(lockOf(forge))).toBe(true);
+    expect(entryOf(forge, "feature/a").merged).toBeNull();
+
+    const next = await run(["stack", verb, "--name", "feature/a", "--json"], forge.cwd);
+    expect(next.code, next.stderr + next.stdout).toBe(0);
+    expect(entryOf(forge, "feature/a").merged).toMatchObject({ pr: 11 });
+    expect(forge.writes.filter((write) => write.startsWith("merge"))).toEqual(
+      verb === "land" ? ["merge 11 (external)", "merge 12"] : ["merge 11 (external)"],
+    );
+    expect(forge.prs.get(12)?.base).toBe("main");
+  });
