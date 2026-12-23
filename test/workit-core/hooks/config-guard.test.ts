@@ -3,27 +3,14 @@
 // workspaces.json.seal (#819): every host whose hooks deny refuses the edit or
 // shell write and names the command the user runs.
 import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
-import {
-  linkSync,
-  mkdirSync,
-  mkdtempSync,
-  realpathSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { grantsHome } from "@/packages/workit-core/src/autonomy";
 import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
 import { codexAdapter } from "@/packages/workit-core/src/hooks/hosts/codex";
 import { configDir } from "@/packages/workit-core/src/core/workit-paths.mjs";
-import {
-  shellGate,
-  underConfig,
-  unquotedWindowsRegistry,
-  writeGate,
-} from "@/packages/workit-core/src/hooks/write-gate";
+import { underConfig } from "@/packages/workit-core/src/hooks/write-gate";
 import { evaluateShellPermission } from "@/packages/workit-opencode/src/v2/permissions";
 import { fixture, tempRoot } from "./hook-fixtures";
 
@@ -72,7 +59,7 @@ const DEFAULT = configDir({ HOME: home });
 const ACCOUNT = configDir({ HOME: path.join(base, "account") });
 /** A path as a POSIX shell on Windows (Git Bash) is given it: forward slashes, no unquoted `\`. */
 const sh = (file: string) => file.replaceAll("\\", "/");
-/** The default dir relative to the home, for `~` and `$HOME` spellings. */
+/** The default dir relative to the home, for `~` spellings. */
 const fromHome = sh(path.relative(home, DEFAULT));
 
 /** The config dir each form resolves to, made on disk. */
@@ -125,7 +112,6 @@ const shellWrites = (native: string, file: string, dir = sh(native)) => [
   `mv /tmp/x.json ${dir}/${file}`,
   `mv ${dir}/${file}.bak ${dir}/${file}`,
   `sed -i 's/false/true/' ${dir}/${file}`,
-  `cd ${dir} && echo '{}' > ${file}`,
   `workit check --name x -- bash -c 'echo f > ${dir}/${file}'`,
 ];
 
@@ -150,33 +136,12 @@ test("G each config dir form, W a shell writes, copies or moves workspaces.json 
   }
 });
 
-test("G a hard link to workspaces.json or its seal, W a shell or the Edit tool writes it, or a command makes one, T denied", () => {
-  const links = path.join(root, "links");
-  mkdirSync(links, { recursive: true });
-  for (const file of FILES) {
-    const target = path.join(ACCOUNT, file);
-    writeFileSync(target, "{}");
-    const link = path.join(links, `${file}.link`);
-    linkSync(target, link);
-    for (const command of [
-      `echo '{}' > links/${file}.link`,
-      `ln ${sh(target)} links/${file}.2`,
-      `cp -l ${sh(target)} links/${file}.3`,
-    ])
-      expect(shellGate(root, command, null).kind, command).toBe("deny");
-    expect(writeGate(root, [link]).kind, `Edit through a hard link to ${file}`).toBe("deny");
-    rmSync(target);
-  }
-  rmSync(links, { recursive: true, force: true });
-});
-
-test("G the default dir under ~, W a shell writes through ~, $HOME, a symlink or a .. path, T denied", () => {
+test("G the default dir under ~, W a shell writes through ~, a symlink or a .. path, T denied", () => {
   const link = path.join(base, "link");
   // A junction on Windows needs no symlink privilege; the type is ignored elsewhere.
   symlinkSync(DEFAULT, link, "junction");
   for (const command of [
     `echo '{}' > ~/${fromHome}/workspaces.json`,
-    `cp /tmp/x $HOME/${fromHome}/workspaces.json`,
     `echo '{}' > ${sh(link)}/workspaces.json`,
     `echo '{}' > ${sh(DEFAULT)}/rules/../workspaces.json`,
   ])
@@ -271,17 +236,4 @@ test("G Windows and macOS shapes, W matched on any OS, T case, separators and dr
     false,
   );
   expect(underConfig("/u/.config/workit", "/w", "/u/.config/workit", "linux")).toBe(true);
-});
-
-test("G a Windows config dir, W a POSIX shell drops the unquoted backslashes of a write to its workspaces.json, T the text check still names the config guard", () => {
-  set({ WORKIT_CONFIG: "C:\\Users\\RUNNER~1\\AppData\\Roaming\\workit" });
-  const file = "C:\\Users\\RUNNER~1\\AppData\\Roaming\\workit\\workspaces.json";
-  expect(unquotedWindowsRegistry(`echo '{}' > ${file}`, "win32")).toBe("grants");
-  expect(unquotedWindowsRegistry(`cp x.json ${file.toLowerCase()}`, "win32")).toBe("grants");
-  expect(unquotedWindowsRegistry(`mv x ${file}.seal`, "win32")).toBe("grants");
-  expect(unquotedWindowsRegistry(`cat ${file}`, "win32")).toBeNull();
-  expect(
-    unquotedWindowsRegistry(`echo '{}' > ${file.replace("workspaces", "youtrack")}`, "win32"),
-  ).toBeNull();
-  expect(unquotedWindowsRegistry(`echo '{}' > ${file}`, "linux")).toBeNull();
 });

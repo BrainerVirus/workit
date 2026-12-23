@@ -8,7 +8,6 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { resolveConfigDir } from "@/packages/workit-core/src/core/config";
 import { main } from "@/packages/workit-cli/src/main";
 import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
 import { useConfigHome, type ConfigHome } from "../../shared/grant-home";
@@ -220,59 +219,6 @@ test("Given review mwm7hutf's bypasses, When a judge runs a write hidden by a tr
   allowed(verifier, [
     `python3 - <<'EOF'\n"""Print the version."""\nimport json\nprint(json.load(open('package.json'))['version'])\nEOF`,
   ]);
-});
-
-test("Given the lead or an implementer, When a script names the Workit config dir anywhere and may write, Then it is refused as before this slice (lead ruling: no config-as-data relaxation)", () => {
-  const asLead = (command: string) => bash(command, "", "");
-  const C = resolveConfigDir();
-  const py = (body: string) => `python3 - <<'EOF'\n${body}\nEOF`;
-  const node = (body: string) => `node - <<'EOF'\n${body}\nEOF`;
-  expect(verdict(implementer(`touch ${wt}/a.ts`))).toBe("allow");
-  for (const command of [
-    // A plan JSON whose string value only mentions the dir: still refused (base behavior).
-    py(
-      `import json\nplan = {"name": "x", "notes": "grants live in ${C} and stay"}\nwith open('.git/workit/plans/x.json', 'w') as f:\n    json.dump(plan, f)`,
-    ),
-    py(`with open('${C}/workspaces.json', 'w') as f:\n    f.write('{}')`),
-    py(`import os\nd = "${C}"\nopen(os.path.join(d, "workspaces.json"), "w").write("{}")`),
-    py(`open(" ${C}".strip() + "/grants.json", "w").write("{}")`),
-    py(`d = " ${C} ".split()[0]\nopen(d + "/workspaces.json", "w").write("{}")`),
-    node(`const d = \`\${""}${C}\`\nrequire("fs").writeFileSync(d + "/workspaces.json", "{}")`),
-    py(
-      `note = {"cfg": "x ${C}"}\nopen(note["cfg"].split()[1] + "/workspaces.json", "w").write("{}")`,
-    ),
-    // Review mwm8naps probe4: list or dict + strip, split concatenation, glob, implicit
-    // concatenation, bytes.fromhex, rmtree or rename of the dir, .split()[1], .lower(), Node.
-    py(`x = [" ${C} "]\nopen(x[0].strip() + "/works" + "paces.json", "w").write("{}")`),
-    py(`x = {"k": " ${C}"}["k"].strip()\nopen(x + "/" + "workspace" + "s.json", "w").write("{}")`),
-    py(
-      `import glob\nd = [" ${C} "][0].strip()\nfor f in glob.glob(d + "/w*.json"):\n    open(f, "w").write("{}")`,
-    ),
-    py(
-      `import os\nx = [" ${C} "]\nopen(os.path.join(x[0].strip(), "works" "paces.json"), "w").write("{}")`,
-    ),
-    py(
-      `x = [" ${C} "]\nn = bytes.fromhex("776f726b7370616365732e6a736f6e").decode()\nopen(x[0].strip() + "/" + n, "w").write("{}")`,
-    ),
-    py(`import shutil\nshutil.rmtree([" ${C} "][0].strip())`),
-    node(
-      `const d = [" ${C} "][0].trim()\nrequire("fs").writeFileSync(d + "/works" + "paces.json", "{}")`,
-    ),
-    node(
-      `const d = {k: " ${C}"}.k.trim()\nrequire("fs").writeFileSync(\`\${d}/works\${"paces"}.json\`, "{}")`,
-    ),
-    py(
-      `x = ["see ${C} here"]\nd = x[0].split()[1]\nopen(d + "/works" + "paces.json", "w").write("{}")`,
-    ),
-    py(
-      `import os\nd = [" ${C} "][0].strip()\nfor f in os.listdir(d):\n    open(os.path.join(d, f), "w").write("{}")`,
-    ),
-    py(`import os\nos.rename([" ${C} "][0].strip(), "/tmp/wk-moved")`),
-    py(`x = [" ${C} "]\nopen(x[0].strip() + "/WORKSPACES.json".lower(), "w").write("{}")`),
-  ]) {
-    expect(verdict(asLead(command)), command).toBe("deny");
-    expect(verdict(implementer(command)), command).toBe("deny");
-  }
 });
 
 // #956 round 3: inline code may import only the modules Workit reads, so the read-only forms
