@@ -41,18 +41,56 @@ const LATER = { running: false, busy: 6 };
 const DEAD = { running: true, busy: NOW - 4 * HOUR };
 /** It began 10 minutes ago; the row was stopped one minute ago. */
 const OLD = { running: true, busy: NOW - 10 * MINUTE, updated: NOW - 9 * MINUTE };
-const open = new Set(["call_1"]);
-const known = new Set(["call_1", "call_2"]);
+const open = new Map([["call_1", { open: true }]]);
+const known = new Map(["call_1", "call_2"].map((id) => [id, { open: false }]));
 
 const table: [string, Row, Omit<Facts, "now">, ReturnType<typeof holds>][] = [
   ["running, host silent", row("running"), { child: null }, "row"],
-  ["running, child idle", row("running"), { child: IDLE }, "row"],
-  ["unknown state", row("unknown"), { child: IDLE }, "row"],
-  ["stopped, host silent", row("stopped", [sent(0)]), { child: null, open }, null],
+  ["running, child idle", row("running"), { child: IDLE }, null],
+  ["running, child busy", row("running"), { child: RUNS }, "row"],
+  ["running, no time.busy (before 2.2.2)", row("running"), { child: {} }, "row"],
+  [
+    "running, busy and silent for 4 hours",
+    row("running"),
+    { child: DEAD, serverStart: NOW - HOUR },
+    null,
+  ],
+  [
+    "running, a message waits",
+    row("running", [sent(MINUTE)]),
+    { child: IDLE, calls: known },
+    "call",
+  ],
+  [
+    "a line of 3.3.0",
+    row("running", ["RUN: 2", "CONTINUING CALL: late:call_1"]),
+    { child: IDLE },
+    null,
+  ],
+  [
+    "running, silent for 4 hours, begun by this server",
+    row("running"),
+    { child: DEAD, serverStart: NOW - 5 * HOUR },
+    "row",
+  ],
+  [
+    "stopped, silent for 4 hours, begun by this server",
+    row("stopped"),
+    { child: DEAD, serverStart: NOW - 5 * HOUR },
+    "busy",
+  ],
+  [
+    "a subagent below, silent for 4 hours, begun by this server",
+    row("stopped"),
+    { child: { ...IDLE, below: [DEAD] }, serverStart: NOW - 5 * HOUR },
+    "below",
+  ],
+  ["unknown state", row("unknown"), { child: null }, "row"],
+  ["stopped, host silent", row("stopped", [sent(0)]), { child: null, calls: open }, null],
   ["stopped, no time.busy (before 2.2.2)", row("stopped", [sent(0)]), { child: {} }, null],
   ["stopped, child idle", row("stopped"), { child: IDLE }, null],
   ["stopped, child busy", row("stopped"), { child: RUNS }, "busy"],
-  ["busy and silent for 4 hours", row("stopped"), { child: DEAD }, null],
+  ["busy and silent for 4 hours", row("stopped"), { child: DEAD, serverStart: NOW - HOUR }, null],
   [
     "busy for 4 hours, changed a minute ago",
     row("stopped"),
@@ -62,30 +100,40 @@ const table: [string, Row, Omit<Facts, "now">, ReturnType<typeof holds>][] = [
   ["a row of Claude Code", row("stopped", [], { host: "claude-code" }), { child: RUNS }, null],
   ["a row of Codex", row("stopped", [], { host: "codex" }), { child: RUNS }, null],
   ["a running row of Codex", row("running", [], { host: "codex" }), { child: null }, "row"],
-  ["a message, no run since", row("stopped", [sent(MINUTE)]), { child: IDLE, known }, "call"],
+  [
+    "a message, no run since",
+    row("stopped", [sent(MINUTE)]),
+    { child: IDLE, calls: known },
+    "call",
+  ],
   [
     "a message whose run began and ended",
     row("stopped", [sent(MINUTE)]),
-    { child: LATER, known },
+    { child: LATER, calls: known },
     null,
   ],
   [
     "a call with no result yet, beside an older message's run",
     row("stopped", [sent(MINUTE)]),
-    { child: LATER, open },
+    { child: LATER, calls: open },
     "call",
   ],
   [
     "a message of 9 minutes ago",
     row("stopped", [sent(9 * MINUTE)]),
-    { child: IDLE, known },
+    { child: IDLE, calls: known },
     "call",
   ],
-  ["a message of 11 minutes ago", row("stopped", [sent(11 * MINUTE)]), { child: IDLE, open }, null],
+  [
+    "a message of 11 minutes ago",
+    row("stopped", [sent(11 * MINUTE)]),
+    { child: IDLE, calls: open },
+    null,
+  ],
   [
     "one of two messages too old",
     row("stopped", [sent(11 * MINUTE), sent(MINUTE, "call_2")]),
-    { child: IDLE, known },
+    { child: IDLE, calls: known },
     "call",
   ],
   [

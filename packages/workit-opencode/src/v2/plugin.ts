@@ -129,7 +129,8 @@ const childRuns = async (ctx: Context, parentID: string): Promise<boolean> => {
 const childrenOf = async (ctx: Context, parentID: string): Promise<ChildFacts[]> => {
   const { data } = await ctx.session.list({ parentID, limit: 100 });
   return data.map(({ time }) => ({
-    running: childStillRuns(time, Date.now()),
+    // Whether a silent run is dead is judged with the server's start (worktree-holds.ts).
+    running: runInProgress(time) ?? childStillRuns(time, Date.now()),
     busy: time.busy ?? time.created,
     updated: time.updated,
   }));
