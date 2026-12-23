@@ -5,10 +5,12 @@ import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
+  closeSync,
   existsSync,
   mkdirSync,
-  readdirSync,
+  openSync,
   readFileSync,
+  readdirSync,
   renameSync,
   rmSync,
   utimesSync,
@@ -535,6 +537,35 @@ const restoredBranch = (days: number) => {
   utimesSync(file, new Date(since), new Date(since));
   return { world, item, since };
 };
+
+// Windows does not replace a file that somebody holds open.
+test.skipIf(process.platform === "win32")(
+  "Given somebody who reads a restore's mark, When a later restore writes it again, Then the reader never sees half of one",
+  () => {
+    const { world } = restoredBranch(1);
+    const file = path.join(world.main, ".git", marks(world)[0]);
+    const before = readFileSync(file, "utf8");
+    const reader = openSync(file, "r");
+    try {
+      expect(sweepBranch(world).deleted).toEqual([]);
+      git(world.main, "update-ref", backupRef(), "feature/x");
+      expect(restoreTrash(world.main, "feature/x")).toMatchObject({ branch: "feature/x" });
+      // The old file is whole behind the new one: nothing was cut and written in place.
+      expect(readFileSync(reader, "utf8")).toBe(before);
+      expect(readFileSync(file, "utf8")).not.toBe(before);
+    } finally {
+      closeSync(reader);
+    }
+  },
+);
+
+test("Given a restore's mark that nobody can read, When a purge runs, Then it leaves the file: a restore may be writing it", () => {
+  const { world } = restoredBranch(1);
+  const file = path.join(world.main, ".git", marks(world)[0]);
+  writeFileSync(file, "");
+  purgeTrash(world.main, 14, world.env);
+  expect(existsSync(file)).toBe(true);
+});
 
 test("Given a merged branch restored six days ago, Then a branch sweep, a worktree sweep, a stack and a merge all keep it and say until when", async () => {
   const { world, item, since } = restoredBranch(6);
