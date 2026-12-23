@@ -41,6 +41,7 @@ beforeAll(async () => {
 import { applyWorkspaceBranchPolicy } from ${from("workit-core/src/core/workspace-branch-policy.ts")};
 import { mergeConfigValues, readConfig, writeConfig } from ${from("workit-core/src/core/config.ts")};
 import { applySetupPreview, buildSetupPreview } from ${from("workit-cli/src/admin/setup.ts")};
+import { runWorkspace } from ${from("workit-cli/src/verbs/workspace.ts")};
 import { writeUpdatesMode } from ${from("workit-cli/src/update-settings.ts")};
 const dir = process.env.WORKIT_CONFIG;
 const must = (result) => { if (!result.ok) throw new Error(JSON.stringify(result)); };
@@ -58,6 +59,11 @@ export const writers = {
   init: () => { const next = mergeConfigValues({ locale: "es-CL" }, readConfig()); return () => writeConfig(next); },
   updates: () => () => { const error = writeUpdatesMode(process.env, "off"); if (error) throw new Error(error); },
   setup: () => setup([]),
+  workspace: () => async () => {
+    let out = "";
+    const io = { cwd: dir, env: process.env, json: false, stdout: (text) => void (out += text), stderr: (text) => void (out += text) };
+    if ((await runWorkspace(["set", "w", "docs=when-user-facing"], io)) !== 0) throw new Error(out);
+  },
 };
 `,
   );
@@ -85,7 +91,7 @@ for (const [call, at] of [["renameSync", 1], ["writeFileSync", 0]]) {
   };
 }
 syncBuiltinESMExports();
-write();
+await write();
 `,
   );
 });
@@ -169,6 +175,21 @@ test.each([
   },
 );
 
+test.each([
+  ["workspace", "grant"],
+  ["grant", "workspace"],
+])(
+  "Given %s set and %s set write workspaces.json at once, Then the docs mode and the grant both survive",
+  async (first, second) => {
+    const w = world("workspaces.json");
+    await together(w, first, second);
+    expect(w.read().workspaces[0]).toMatchObject({
+      docs: "when-user-facing",
+      autonomy: { push: false },
+    });
+  },
+);
+
 test("Given two grant sets at once, Then both survive", async () => {
   const w = world("workspaces.json");
   await together(w, "grant", "endpoint");
@@ -184,6 +205,7 @@ const WRITERS = [
   ["setup", "config.json"],
   ["grant", "workspaces.json"],
   ["policy", "workspaces.json"],
+  ["workspace", "workspaces.json"],
 ] as const;
 
 test.each(WRITERS)(

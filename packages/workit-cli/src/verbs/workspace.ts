@@ -51,7 +51,7 @@
 //   (releaseNotesLowered), is the user's like a grant raise: refused in an
 //   agent or headless shell, a y/N at their terminal. Raising or keeping it
 //   is free. The seal covers it all from seal version 2.
-import { copyFileSync, existsSync } from "node:fs";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import {
   DEFAULT_ENDPOINT,
@@ -73,9 +73,7 @@ import {
   VERIFICATION_STRICTNESS,
   type VerificationMode,
 } from "@workit-dev/core/src/autonomy";
-import { testRunWriteRefusal } from "@workit-dev/core/src/core/account-home";
 import { checkoutRemotes } from "@workit-dev/core/src/core/remotes";
-import { writeFileAtomic } from "@workit-dev/core/src/core/safe-write";
 import {
   CHANGELOG_MODES,
   DOCS_MODES,
@@ -96,9 +94,10 @@ import {
   validateWorkspaceGlob,
   validateWorkspacesDocument,
   workspaceMatches,
+  workspacesRevision,
   type WorkspacesResult,
 } from "@workit-dev/core/src/core/workspaces";
-import { configFilePath, LOCALE_RE } from "@workit-dev/core/src/core/config";
+import { configFilePath, editConfigFile, LOCALE_RE } from "@workit-dev/core/src/core/config";
 import { configDir as workitConfigDir } from "@workit-dev/core/src/core/workit-paths.mjs";
 import { withSchemaRef } from "@workit-dev/core/src/core/config-schemas";
 import { readReleasePackages } from "@workit-dev/core/src/core/release-packages";
@@ -361,10 +360,29 @@ const load = (io: Io): WorkspacesResult | number => {
 
 const entriesOf = (current: WorkspacesResult): Entry[] => current.entries;
 
+/** workspaces.json changed between a verb's read and its write: the verb starts over (startOver). */
+class WorkspacesChanged extends Error {}
+
 /**
- * Validate, re-read for a concurrent edit, back up and write atomically. The
- * seal is read before the write and settled after it (autonomy.ts
- * sealAfterWrite); `terminal` is the user at a terminal outside an agent.
+ * Run a verb again on the file as it is now when another writer changed it
+ * meanwhile: what it judged (a grant raise, the release-notes gate) was the old
+ * file, so it is judged, and asked, again. A verb prints only after its write.
+ */
+const startOver = async (io: Io, verb: () => Promise<number>): Promise<number> => {
+  for (let attempt = 1; ; attempt += 1)
+    try {
+      return await verb();
+    } catch (error) {
+      if (!(error instanceof WorkspacesChanged)) throw error;
+      if (attempt >= 5) return emit(io, fail("invalid_input", error.message));
+    }
+};
+
+/**
+ * Validate, back up and write under the file's lock (editConfigFile). The seal
+ * is read before the write and settled after it (autonomy.ts sealAfterWrite);
+ * `terminal` is the user at a terminal outside an agent. Throws
+ * WorkspacesChanged when the file is no longer the one in `current`.
  */
 const save = (
   current: WorkspacesResult,
@@ -374,7 +392,6 @@ const save = (
 ):
   | { ok: true; path: string; backup: string | null; seal: SealAfter }
   | { ok: false; error: string } => {
-  const before = sealBefore(path.dirname(current.path));
   const document = withSchemaRef("workspaces.json", {
     ...current.document,
     ...topLevel,
@@ -383,31 +400,27 @@ const save = (
   const validated = validateWorkspacesDocument(document, current.path);
   if (validated.status !== "valid")
     return { ok: false, error: validated.error ?? "invalid workspaces.json" };
-  const latest = readWorkspacesResult(path.dirname(current.path));
-  if (latest.revision !== current.revision)
-    return { ok: false, error: `${current.path} changed; retry` };
-  // A test run never writes the real home's file (#859).
-  const real = testRunWriteRefusal(current.path);
-  if (real) return { ok: false, error: real };
-  let backup: string | null = null;
   try {
-    if (existsSync(current.path)) {
-      backup = `${current.path}.bak`;
-      copyFileSync(current.path, backup);
-    }
-    writeFileAtomic(current.path, `${JSON.stringify(document, null, 2)}\n`);
+    return editConfigFile(current.path, ({ raw, write }) => {
+      if (workspacesRevision(raw) !== current.revision)
+        throw new WorkspacesChanged(`${current.path} changed; retry`);
+      const before = sealBefore(path.dirname(current.path));
+      const backup = `${current.path}.bak`;
+      write(`${JSON.stringify(document, null, 2)}\n`, backup);
+      return {
+        ok: true,
+        path: current.path,
+        backup: raw === null ? null : backup,
+        seal: sealAfterWrite(before, terminal, entries),
+      };
+    });
   } catch (error) {
+    if (error instanceof WorkspacesChanged) throw error;
     return {
       ok: false,
       error: `failed to write ${current.path}: ${error instanceof Error ? error.message : String(error)}`,
     };
   }
-  return {
-    ok: true,
-    path: current.path,
-    backup,
-    seal: sealAfterWrite(before, terminal, entries),
-  };
 };
 
 const written = (file: string, backup: string | null) =>
@@ -1384,9 +1397,9 @@ export async function runWorkspace(
   // Names and specs never start with --; a bare `--` before them is dropped.
   const [sub, ...rest] = argv.filter((arg) => arg !== "--json" && arg !== "--");
   if (sub === undefined || sub === "list") return list(rest, io);
-  if (sub === "add") return add(rest, io, deps);
-  if (sub === "set") return set(rest, io, deps);
-  if (sub === "rm") return rm(rest, io, deps);
+  if (sub === "add") return startOver(io, () => add(rest, io, deps));
+  if (sub === "set") return startOver(io, () => set(rest, io, deps));
+  if (sub === "rm") return startOver(io, () => rm(rest, io, deps));
   if (sub === "seal") return sealVerb(rest, io, deps);
   return usage(io, `unknown subcommand "${sub}"`);
 }

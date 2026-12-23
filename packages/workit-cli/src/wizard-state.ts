@@ -909,7 +909,7 @@ export function reducer(draft: WizardDraft, action: WizardAction): WizardDraft {
 /** A workspace's provider follows the wizard's VCS selection; "skip" omits
  *  the section so an unconfigured provider fails closed downstream.
  *  GitHub Issues mode forces github so the linked WorkspaceConfig.issues
- *  entry passes writeWorkspaces validation (github provider required). */
+ *  entry passes validateWorkspacesDocument (github provider required). */
 function defaultWorkspaceProvider(
   vcs: SetupValues["vcsProvider"],
   tracker: SetupValues["issueTracker"],
