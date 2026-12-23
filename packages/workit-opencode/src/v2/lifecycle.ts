@@ -79,13 +79,14 @@ type V2Event = {
   location?: { directory?: unknown };
 };
 
-/** One coordinator `subagent` call correlated with the worker it launches.
+/** One coordinator `subagent` call, with the worker it launches if it has one.
  * In memory; one that works in a worktree is also written on its worker's row
  * (`LaunchHold`), so a reloaded plugin still holds the worktree and binds the
  * call's child. Any other worker stays `assigned` after a restart until the
  * lead launches, cancels or reassigns it. */
 type PreparedDispatch = {
   coordinator: string;
+  /** Both empty for a launch that runs without a worker, or lost it. */
   taskId: string;
   workerId: string;
   callID: string;
@@ -103,6 +104,30 @@ type PreparedDispatch = {
   /** OpenCode reported it failed: it reserves nothing, but its child may still appear. */
   failed: boolean;
   completionReport?: CompletionReport;
+};
+
+/** The launch of call `callID`; `worker` says which worker it is for, if any. */
+const launchOf = (
+  coordinator: string,
+  callID: string,
+  input: unknown,
+  worker: Partial<PreparedDispatch> = {},
+): PreparedDispatch => {
+  const { description, agent } = record(input);
+  return {
+    coordinator,
+    taskId: "",
+    workerId: "",
+    callID,
+    childID: null,
+    title: typeof description === "string" ? description : null,
+    agent: typeof agent === "string" ? agent : null,
+    worktree: null,
+    auto: false,
+    at: Date.now(),
+    failed: false,
+    ...worker,
+  };
 };
 
 type CompletionReport = { outcome: "completed"; summary: string; evidenceIds: []; findingIds: [] };
@@ -252,7 +277,7 @@ const continueCall = (childID: string, agent: string): string =>
 
 /** Why a judge is not continued as `asked`, with the call for each thing the lead may want. */
 const judgeStays = (childID: string, agent: string | null, asked: string): string =>
-  `delegation_lineage_denied: this child is a judge (${agent ?? "its launch says so"}) and never becomes ${asked}: it does not change the work it judged; for another round of it: ${continueCall(childID, agent ?? ROLE_AGENT.reviewer)}; to have the work changed, launch a new workit-implementer subagent without a sessionID, with "WORKTREE: <the worktree>" as the prompt's first line`;
+  `delegation_lineage_denied: this child is a judge (${agent ?? "its launch says so"}) and never becomes ${clip(asked, 60)}: it does not change the work it judged; for another round of it: ${continueCall(childID, agent ?? ROLE_AGENT.reviewer)}; to have the work changed, launch a new workit-implementer subagent without a sessionID, with "WORKTREE: <the worktree>" as the prompt's first line`;
 
 /**
  * Why a child no worker row covers cannot be continued, with the next call:
@@ -263,7 +288,7 @@ const unassignedContinuation = (input: unknown, agent: string | null): string =>
   const { role } = launchAssignment(agent === null ? input : { ...record(input), agent });
   const next =
     role === "implementer" && agent !== IMPLEMENTER_AGENT
-      ? `${agent === null ? "Workit cannot see which agent it runs as" : `it runs as ${agent}`}, so it does not become an implementer; launch a new workit-implementer subagent without a sessionID, with \`WORKTREE: <the worktree>\` as the prompt's first line (for a review, a new workit-verifier or workit-reviewer)`
+      ? `${agent === null ? "Workit cannot see which agent it runs as" : `it runs as ${clip(agent, 60)}`}, so it does not become an implementer; launch a new workit-implementer subagent without a sessionID, with \`WORKTREE: <the worktree>\` as the prompt's first line (for a review, a new workit-verifier or workit-reviewer)`
       : role === "reviewer"
         ? "for another round of a review or decision, launch a new workit-verifier, workit-reviewer or workit-decider subagent without a sessionID"
         : role === "implementer"
@@ -426,18 +451,15 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
   // Reservation is synchronous (no await between reading the free workers and
   // recording the launch), so two concurrent calls never reserve the same worker.
   const launches = new Set<PreparedDispatch>();
-  /** The coordinator's launches whose child may still appear. */
+  /** Launches made before this start are not in `launches`; their children may still appear. */
+  const startedAt = Date.now();
+  /** Every launch of the coordinator whose child may still appear, with or without a worker. */
   const launchesOf = (coordinator: string): PreparedDispatch[] =>
     [...launches].filter(
       (launch) => launch.coordinator === coordinator && !(launch.failed && holdIsOver(launch.at)),
     );
-  /**
-   * Open launches that run without a worker (judges, native agents), by lead
-   * and call: a created child that may be one of them waits for its call's result.
-   */
-  const unassigned = new Map<string, Pick<PreparedDispatch, "coordinator" | "title" | "agent">>();
   const pendingOf = (coordinator: string): PreparedDispatch[] =>
-    launchesOf(coordinator).filter((launch) => !launch.failed);
+    launchesOf(coordinator).filter((launch) => launch.workerId !== "" && !launch.failed);
   const lifecycleBindings = new Map<
     string,
     { parentID: string; taskId: string; workerId: string }
@@ -495,18 +517,6 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     } catch {
       return false;
     }
-  };
-
-  const revisions = (taskId: string) => {
-    const store = new TaskStore(root);
-    const task = store.readTask(taskId);
-    const workspace = store.readWorkspace();
-    return task.ok && workspace.ok && workspace.data
-      ? {
-          expectedRevision: task.data.revision,
-          expectedWorkspaceRevision: workspace.data.revision,
-        }
-      : null;
   };
 
   /** The task bound to this checkout's branch right now (#264), if any. */
@@ -690,15 +700,16 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
    * A lead who switches branches leaves its assigned worker on the old
    * branch's task (#316). With exactly one such unlaunched worker and an
    * active task on this branch, assign the same brief here and cancel the
-   * old entry with a reason that names both tasks. Anything ambiguous or
-   * refused falls back to the branch-scoped hint.
+   * old entry with a reason that names both tasks. Null when it could not.
    */
-  const rebindStaleWorker = (coordinator: string, current: string, stale: Candidate[]): boolean => {
-    if (stale.length !== 1) return false;
-    const { task: from, entry } = stale[0];
+  const rebindStaleWorker = (
+    coordinator: string,
+    current: string,
+    { task: from, entry }: Candidate,
+  ): Candidate | null => {
     const store = new TaskStore(root);
     const target = store.readTask(current);
-    if (!target.ok || target.data.status !== "active") return false;
+    if (!target.ok || target.data.status !== "active") return null;
     const core = coreFor(store, coordinator);
     const assigned = core.worker({
       schemaVersion: 1,
@@ -706,7 +717,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
       taskId: current,
       assignment: entry.data.assignment,
     });
-    if (!assigned.ok) return false;
+    if (!assigned.ok) return null;
     const cancelled = core.worker({
       schemaVersion: 1,
       action: "cancel",
@@ -725,7 +736,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
           summary: `${latest.data.progress.summary} (worker ${assigned.data.id} rebound from task ${from.id} after a branch switch)`,
         },
       });
-    return cancelled.ok;
+    return cancelled.ok ? { task: target.data, entry: assigned.data } : null;
   };
 
   /** A `WORKER:` name that is neither this worktree's slice nor a known worker: who it could be. */
@@ -767,16 +778,12 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     const native = isNativeAgent(fields?.agent);
     const prompt = typeof fields?.prompt === "string" ? fields.prompt : "";
     const carried = parseBindingLine(native ? unquoted(prompt) : prompt);
-    const repo = repoOf(store);
-    if (carried && carried.repo !== repo) return { refused: foreignBinding(carried, repo) };
-    const unlaunched = (tasks: TaskRecord[]): Candidate[] =>
-      rowsOf(tasks).filter(
-        ({ entry }) =>
-          entry.data.state === "assigned" &&
-          entry.data.session === null &&
-          assignedBy(entry, coordinator),
-      );
-    let eligible = unlaunched(managed);
+    let eligible = rowsOf(managed).filter(
+      ({ entry }) =>
+        entry.data.state === "assigned" &&
+        entry.data.session === null &&
+        assignedBy(entry, coordinator),
+    );
     // Only the current branch's task binds a launch (#264): a worker left on
     // another branch's task never blocks or captures one. Without a task
     // here the lead starts this branch's task and assigns a worker first.
@@ -789,15 +796,18 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     let { role } = launchAssignment(input);
     if (native) {
       // It runs without a worker unless it names one, and then works as that one's role.
-      const named = namedWorkers(
+      eligible = namedWorkers(
         carried ? { prompt: `WORKER: ${carried.workerId}` } : input,
         eligible,
-        eligible.filter(({ task, entry }) => task.id === current && !reserved.has(entry.id)),
+        eligible.filter(
+          ({ task, entry }) => task.id === current && (carried !== null || !reserved.has(entry.id)),
+        ),
       );
-      if (named.length === 0 && !carried) return "unassigned";
-      if (!carried) eligible = named;
-      role = named[0]?.entry.data.assignment.role ?? role;
+      if (eligible.length === 0) return "unassigned";
+      role = eligible[0].entry.data.assignment.role;
     }
+    const repo = repoOf(store);
+    if (carried && carried.repo !== repo) return { refused: foreignBinding(carried, repo) };
     const target =
       judge || role === "reviewer"
         ? null
@@ -812,34 +822,30 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
       return {
         refused: `recovery_required: this launch names worker ${misplaced.workerId}, which is assigned to worktree ${misplaced.recorded}, but its WORKTREE is ${target.worktree}; launch it with \`WORKTREE: ${misplaced.recorded}\`, or for ${target.worktree} with \`WORKER: ${target.slice?.id ?? path.basename(target.worktree)}\``,
       };
-    // A judge binds only a reviewer assignment, or the worker its prompt names
-    // (#1150); a decider is no review, so it binds only the latter.
-    const decider = record(input).agent === "workit-decider";
-    const text = judge ? JSON.stringify(input ?? null) : "";
+    // A judge binds only a reviewer assignment (#1150), a decider only one its prompt names.
     let here = eligible.filter(
-      (item) =>
-        item.task.id === current &&
+      ({ task, entry }) =>
+        task.id === current &&
         (!judge ||
-          (!decider && item.entry.data.assignment.role === "reviewer") ||
-          text.includes(item.entry.id)),
+          (entry.data.assignment.role === "reviewer" &&
+            (fields?.agent !== "workit-decider" || prompt.includes(entry.id)))),
     );
     if (here.length === 0 && current !== null && !judge) {
       const others = eligible.filter((item) => item.task.id !== current);
       const stale = target ? forTarget(input, target, role, others) : others;
-      if (rebindStaleWorker(coordinator, current, stale)) {
-        const refreshed = store.readTask(current);
-        here = refreshed.ok ? unlaunched([refreshed.data]) : [];
-      }
+      // The lone worker left on another branch's task moves here once nothing refuses the launch.
+      if (stale.length === 1) here = stale;
     }
     if (current === null || (here.length === 0 && !target)) return "unbound";
     const unreserved = here.filter(({ entry }) => !reserved.has(entry.id));
-    const free =
-      target && !(native && !carried) ? forTarget(input, target, role, unreserved) : unreserved;
+    const free = target && !native ? forTarget(input, target, role, unreserved) : unreserved;
     const taken = [
       ...reserved,
-      ...eligible.filter((item) => item.task.id !== current).map(({ entry }) => entry.id),
+      ...eligible
+        .filter((item) => item.task.id !== current && !here.includes(item))
+        .map(({ entry }) => entry.id),
     ];
-    if (free.length === 0 && !target) return "unsettled";
+    if (free.length === 0 && !target && !native) return "unsettled";
     const matched = carried
       ? matchBinding(
           carried.workerId,
@@ -851,16 +857,16 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     let match = matched;
     let auto = false;
     if (target && free.length === 0 && matched?.kind !== "named_elsewhere") {
-      if (role !== "implementer") return "unbound";
       if (carried && carried.taskKey !== null && carried.taskKey !== current)
         return { refused: staleBinding(carried, current) };
-      const mine = managed.flatMap((task) =>
-        task.workers.filter((entry) => workerCoordinatorFor(task, entry) === coordinator),
+      const ended = rowsOf(managed).filter(
+        ({ task, entry }) =>
+          entry.data.state === "stopped" && workerCoordinatorFor(task, entry) === coordinator,
       );
       const unknown = unknownWorker(
         input,
         target,
-        mine.filter(({ data }) => data.state === "stopped").map(({ id }) => id),
+        ended.map(({ entry }) => entry.id),
       );
       if (unknown !== null)
         return { refused: unknownLaunch(coordinator, unknown, target, unreserved) };
@@ -874,31 +880,33 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
       const name = carried!.workerId;
       const assignment = launchAssignment(input);
       return {
-        refused: `recovery_required: this launch's BINDING: line names worker ${clip(name, 60)}, and no free assigned worker of this coordinator on the current branch's task has that id or slice name; assign it (its objective naming the slice), then launch again with the brief unchanged: ${assignCall(here[0].task.id, { ...assignment, objective: `${name}: ${assignment.objective}`.slice(0, 200) })}`,
+        refused: `recovery_required: this launch's BINDING: line names worker ${clip(name, 60)}, and no free assigned worker of this coordinator on the current branch's task has that id or slice name; assign it (its objective naming the slice), then launch again with the brief unchanged: ${assignCall(current, { ...assignment, objective: `${name}: ${assignment.objective}`.slice(0, 200) })}`,
       };
     }
     if (match.kind === "ambiguous")
-      return {
-        refused: ambiguousLaunch(match.items, match.named, free),
-      };
+      return { refused: ambiguousLaunch(match.items, match.named, free) };
     if (match.kind === "named_elsewhere")
       return reserved.has(match.workerId)
         ? {
             refused: `recovery_required: worker ${match.workerId} is already being launched by another subagent call; wait for it to settle, or workit_worker {"action":"cancel","workerId":"${match.workerId}","reason":"launch not observed"} before launching it again`,
           }
         : { refused: unboundLaunch(coordinator, input) };
-    const { task, entry } = match.item;
-    if (carried && carried.taskKey !== null && carried.taskKey !== task.id)
-      return { refused: staleBinding(carried, task.id) };
-    let title = typeof fields?.description === "string" ? fields.description : null;
+    if (carried && carried.taskKey !== null && carried.taskKey !== current)
+      return { refused: staleBinding(carried, current) };
+    const item =
+      match.item.task.id === current
+        ? match.item
+        : rebindStaleWorker(coordinator, current, match.item);
+    if (item === null) return "unbound";
+    const { task, entry } = item;
     // OpenCode titles the child with the description; two open launches with
     // one title (or a failed one whose child may still appear) could not be
     // told apart at session.created, so this one gets its worker's id appended
     // (in place: the host runs the tool with it).
     const titles = new Set(launchesOf(coordinator).map((launch) => launch.title));
-    if (fields && title !== null && titles.has(title)) {
-      const described = title;
-      title = `${described} [${entry.id}]`;
+    const described = fields?.description;
+    if (fields && typeof described === "string" && titles.has(described)) {
+      let title = `${described} [${entry.id}]`;
       for (let n = 2; titles.has(title); n += 1) title = `${described} [${entry.id} ${n}]`;
       fields.description = title;
     }
@@ -911,19 +919,15 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
       return {
         refused: `recovery_required: Workit could not record the launch of worker ${entry.id} (its task changed meanwhile); launch again unchanged`,
       };
-    launches.add({
-      coordinator,
-      taskId: task.id,
-      workerId: entry.id,
-      callID,
-      childID: null,
-      title,
-      agent: typeof fields?.agent === "string" ? fields.agent : null,
-      worktree,
-      auto,
-      at,
-      failed: false,
-    });
+    launches.add(
+      launchOf(coordinator, callID, input, {
+        taskId: task.id,
+        workerId: entry.id,
+        worktree,
+        auto,
+        at,
+      }),
+    );
     return "prepared";
   };
 
@@ -963,6 +967,12 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
         : { ...task, workers: task.workers.map((entry) => (entry === row ? next! : entry)) };
     });
 
+  /** A failed launch counts for its hold time: its child may still appear. */
+  const rememberFailed = (launch: PreparedDispatch): void => {
+    for (const old of launches) if (old.failed && holdIsOver(old.at)) launches.delete(old);
+    launches.add(Object.assign(launch, { failed: true, at: Date.now() }));
+  };
+
   /**
    * A launch OpenCode failed before any child was seen lets go at once: a
    * worker Workit assigned for it is stopped, one the lead assigned is as it
@@ -974,8 +984,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
       const kept = withHold(row, null);
       return launch.auto ? { ...kept, data: { ...kept.data, state: "stopped" as const } } : kept;
     });
-    for (const old of launches) if (old.failed && holdIsOver(old.at)) launches.delete(old);
-    launches.add(Object.assign(launch, { failed: true, at: Date.now() }));
+    rememberFailed(launch);
   };
 
   /**
@@ -1001,22 +1010,21 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
   };
 
   /** The launch of call `callID` a plugin that has since reloaded let through, from its worker's row. */
-  const heldLaunch = (coordinator: string, callID: string): PreparedDispatch | undefined => {
+  const heldLaunch = (
+    coordinator: string,
+    callID: string,
+    input: unknown,
+  ): PreparedDispatch | undefined => {
     const listed = new TaskStore(root).listTasks();
     for (const { task, entry } of rowsOf(listed.ok ? listed.data : [])) {
       if (task.status !== "active" || entry.data.state !== "assigned") continue;
       const hold = holdOf(entry);
       if (hold?.callID === callID && assignedBy(entry, coordinator))
-        return {
+        return launchOf(coordinator, callID, input, {
           ...hold,
-          coordinator,
           taskId: task.id,
           workerId: entry.id,
-          childID: null,
-          title: null,
-          agent: null,
-          failed: false,
-        };
+        });
     }
     return undefined;
   };
@@ -1158,10 +1166,13 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
       }
     }
     pending.childID = childID;
-    const current = revisions(pending.taskId);
-    if (!current) return false;
-    const committed = coreFor(new TaskStore(root), coordinator, true).observeWorkerLifecycle({
-      ...current,
+    const store = new TaskStore(root);
+    const found = store.readTask(pending.taskId);
+    const workspace = store.readWorkspace();
+    if (!found.ok || !workspace.ok || !workspace.data) return false;
+    const committed = coreFor(store, coordinator, true).observeWorkerLifecycle({
+      expectedRevision: found.data.revision,
+      expectedWorkspaceRevision: workspace.data.revision,
       taskId: pending.taskId,
       workerId: pending.workerId,
       state: "running",
@@ -1260,14 +1271,10 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
   const reconcileOne = async (pending: PreparedDispatch): Promise<void> => {
     const { coordinator } = pending;
     const task = new TaskStore(root).readTask(pending.taskId);
-    if (
-      task.ok &&
-      task.data.workers.find((worker) => worker.id === pending.workerId)?.data.state === "stopped"
-    ) {
-      launches.delete(pending);
-      return;
-    }
-    if (lapsed(pending)) launches.delete(pending);
+    const row = task.ok && task.data.workers.find((worker) => worker.id === pending.workerId);
+    // It lets its worker go, but its call is still open.
+    if ((row && row.data.state === "stopped") || lapsed(pending))
+      return void Object.assign(pending, { taskId: "", workerId: "" });
     if (!pending.childID) return;
     const info = await readSession(pending.childID);
     if (
@@ -1339,7 +1346,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     // A native agent's child that has no worker goes on without one.
     const runsAs = child.agent ?? childAgents.get(child.id);
     const asked = record(event.input).agent ?? runsAs;
-    if (active.length === 0 && isNativeAgent(runsAs) && isNativeAgent(asked)) return;
+    if (active.length === 0 && runsAs && isNativeAgent(runsAs) && isNativeAgent(asked)) return;
     const unsettled = active.find(({ entry }) => entry.data.state !== "stopped");
     if (unsettled)
       throw new LaunchRefused(
@@ -1424,19 +1431,12 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     if (target === null) throw new LaunchRefused(unassignedContinuation(event.input, agent));
     const made = assignTarget(coordinator, current, event.input, target);
     if ("refused" in made) throw new LaunchRefused(made.refused);
-    const pending: PreparedDispatch = {
-      coordinator,
+    const pending = launchOf(coordinator, event.id, event.input, {
       taskId: made.task.id,
       workerId: made.entry.id,
-      callID: event.id,
-      childID: null,
-      title: null,
-      agent,
       worktree,
       auto: true,
-      at: Date.now(),
-      failed: false,
-    };
+    });
     if (!commitDispatchStart(pending, child.id))
       throw new LaunchRefused(
         `recovery_required: worker ${made.entry.id} was assigned, but this child could not start as it; launch a new workit-implementer without a sessionID with \`WORKER: ${made.entry.id}\` and this prompt`,
@@ -1508,15 +1508,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     const prepared = prepareDispatch(coordinator, event.id, event.input, judge);
     if (prepared === "unmanaged" || prepared === "prepared") return;
     // A judge (workit-verifier, workit-reviewer, workit-decider) needs no slice assignment, as on Claude Code (#1150).
-    if (prepared === "unassigned" || (judge && prepared === "unbound")) {
-      const { agent, description } = record(event.input);
-      unassigned.set(`${coordinator} ${event.id}`, {
-        coordinator,
-        title: typeof description === "string" ? description : null,
-        agent: typeof agent === "string" ? agent : null,
-      });
-      return;
-    }
+    if (prepared === "unassigned" || (judge && prepared === "unbound")) return;
     if (prepared === "unsettled") throw new LaunchRefused(unsettledLaunch(coordinator));
     if (prepared === "unbound") throw new LaunchRefused(unboundLaunch(coordinator, event.input));
     throw new LaunchRefused(prepared.refused);
@@ -1528,6 +1520,11 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     if (event.tool !== "subagent") return;
     try {
       await vetoLaunch(event);
+      const { sessionID, id, input } = event;
+      // One let through without a worker counts too (bindCreatedSession).
+      const known = pendingOf(sessionID).some((open) => open.callID === id);
+      if (!known && record(input).sessionID === undefined)
+        launches.add(launchOf(sessionID, id, input));
     } catch (error) {
       if (error instanceof LaunchRefused) spoolDenial("opencode", error.message);
       throw error;
@@ -1537,24 +1534,32 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
   const executeAfter = async (event: V2ToolAfterEvent): Promise<void> => {
     if (event.tool !== "subagent") return;
     const coordinator = event.sessionID;
-    unassigned.delete(`${coordinator} ${event.id}`);
-    const generation =
-      pendingOf(coordinator).findLast((open) => open.callID === event.id) ??
-      heldLaunch(coordinator, event.id);
+    const { agent, sessionID: continued } = record(event.input);
+    const metadata = event.status === "completed" ? record(event.result.metadata) : {};
+    const child = sessionIDOf(metadata.sessionID ?? metadata.sessionId);
+    const open = launchesOf(coordinator).findLast(
+      ({ callID, failed }) => callID === event.id && !failed,
+    );
+    const generation = open?.workerId ? open : heldLaunch(coordinator, event.id, event.input);
+    // Before any await: a session.created handled meanwhile knows this child.
+    if (child && continued === undefined && typeof agent === "string")
+      childAgents.set(child, agent);
+    if (open && open !== generation && (child || event.status === "error")) launches.delete(open);
+    if (event.status === "error" && !generation && continued === undefined)
+      if (open || !holdIsOver(startedAt))
+        rememberFailed(open ?? launchOf(coordinator, event.id, event.input));
     const resumed = continuations.get(event.id);
     continuations.delete(event.id);
     if (resumed && event.status === "error" && !resumed.started) undoContinuation(resumed);
     if (event.status === "error") followUps.delete(String(record(event.input).sessionID));
     // While a continued child runs, its session still shows the last run's
     // outcome: only this call's output or the run's own event ends it.
-    const continues = record(event.input).sessionID !== undefined;
+    const continues = continued !== undefined;
     let started = false;
     let terminalObserved = false;
     let terminalObservationRequired = false;
     let childSession: V2SessionInfo | null = null;
     if (event.status === "completed") {
-      const metadata = record(event.result.metadata);
-      const child = sessionIDOf(metadata.sessionID ?? metadata.sessionId);
       const output = contentText(event.result.content);
       const completedOutput = /<subagent\b[^>]*\bstate="completed"/.test(output);
       if (child) {
@@ -1565,8 +1570,6 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
           sameWorkspace(root, childSession?.directory)
         ) {
           directChildren.set(child, coordinator);
-          const { agent } = record(event.input);
-          if (!continues && typeof agent === "string") childAgents.set(child, agent);
           // A judge no launch bound to a worker (#1150) continues as a native child.
           const judge = continues
             ? isJudge(coordinator, child)
@@ -1630,11 +1633,10 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
   };
 
   /**
-   * A created child binds the open launch it is for: the one whose title it
-   * carries (OpenCode titles a subagent session with the call's description),
-   * or, when one of the two has no title, the only one still waiting for a
-   * child. A child never binds a launch of another agent, and one that may be
-   * a launch without a worker, or matches none, waits for its call's result.
+   * A created child binds a worker only when exactly one launch that can still
+   * be open fits its title (the call's description) and agent, of every launch
+   * of its lead: with a worker, without one, or failed. Otherwise, and while a
+   * launch from before this start may be open, its call's result says whose it is.
    */
   const bindCreatedSession = async (data: {
     sessionID: string;
@@ -1645,23 +1647,20 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
   }): Promise<void> => {
     const { sessionID, parentID, title } = data;
     if (!sameWorkspace(root, data.directory)) return;
-    // Its call's result came first and settled what it is.
-    if (directChildren.has(sessionID)) return;
-    directChildren.set(sessionID, parentID);
     const agent = data.agent ?? (await readSession(sessionID))?.agent ?? null;
+    // Its call's result came first and says what it is.
+    if (directChildren.has(sessionID) || childAgents.has(sessionID)) return;
+    directChildren.set(sessionID, parentID);
     if (agent !== null) childAgents.set(sessionID, agent);
-    const fits = (launch: Pick<PreparedDispatch, "title" | "agent">): boolean =>
-      (agent === null || agent === launch.agent) &&
-      (title === null || launch.title === null || launch.title === title);
-    if ([...unassigned.values()].some((loose) => loose.coordinator === parentID && fits(loose)))
-      return;
-    const open = launchesOf(parentID).filter((launch) => launch.childID === null && fits(launch));
-    // No two open launches share a title (prepareDispatch).
-    const titled = title === null ? undefined : open.find((launch) => launch.title === title);
-    const match = titled ?? (open.length === 1 ? open[0] : undefined);
-    if (!match) return;
+    const fits = launchesOf(parentID).filter(
+      (launch) =>
+        launch.childID === null &&
+        (agent === null || launch.agent === null || launch.agent === agent) &&
+        (title === null || launch.title === null || launch.title === title),
+    );
+    const [match] = fits;
+    if (fits.length !== 1 || match.workerId === "" || !holdIsOver(startedAt)) return;
     if (match.failed) return settleLateChild(match, sessionID);
-    match.childID = sessionID;
     commitDispatchStart(match, sessionID);
   };
 

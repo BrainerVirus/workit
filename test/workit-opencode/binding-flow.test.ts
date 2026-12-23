@@ -416,7 +416,11 @@ test("Given a BINDING: line from another repository or naming an unassigned work
     });
     expect(stale).toContain(`but the current branch's task is ${value.taskId}`);
 
-    const input = { description: "ghost", prompt: value.brief("ghost"), agent: "general" };
+    const input = {
+      description: "ghost",
+      prompt: value.brief("ghost"),
+      agent: "workit-implementer",
+    };
     const unassigned = await value.host.launch("call_ghost", input);
     expect(unassigned).toContain("BINDING: line names worker ghost");
     // The refusal's own assign call, run as printed, lets the same launch through.

@@ -95,9 +95,11 @@ const strength = (text: string, entry: Worker): number => {
   return score;
 };
 
-/** An agent Workit does not ship (`general`, `explore`, a user's own): it needs no assignment. */
-export const isNativeAgent = (agent: unknown): agent is string =>
-  typeof agent === "string" && agent !== "" && !agent.startsWith("workit-");
+const SHIPPED_AGENT = /^workit-(?:implementer|verifier|reviewer|decider|babysitter)$/u;
+
+/** An agent Workit does not ship (`general`, `explore`, a user's own, or none named): it needs no assignment. */
+export const isNativeAgent = (agent: unknown): boolean =>
+  typeof agent !== "string" || !SHIPPED_AGENT.test(agent);
 
 /**
  * The waiting workers a native agent's launch names itself, outside quotes,

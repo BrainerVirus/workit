@@ -619,6 +619,7 @@ test("Given a launch OpenCode fails, When the lead launches again, Then it works
 
 test("Given a failed launch whose child appears late, When nothing took its place, Then it runs bound; When the relaunch did, Then the relaunch keeps its worker and the late child gets none", async () => {
   const value = await fixture();
+  pastStart();
   const { prompt } = await value.create("hotfix", "--branch", "fix/hotfix");
   const first = implementer("Hotfix", prompt);
   expect(await value.host.launch("call_1", first)).toBeNull();
@@ -869,6 +870,9 @@ test("Given a follow-up sent while the implementer runs, When its next run start
   });
 });
 
+/** Past the hold time after a start, in which session.created binds nothing. */
+const pastStart = () => setSystemTime(new Date(Date.now() + 11 * 60_000));
+
 /** The `subagent` calls a refusal prints. */
 const printedCalls = (refused: string | null): Input[] =>
   [...(refused ?? "").matchAll(/subagent (\{"[^}]*\})/gu)].map((match) => JSON.parse(match[1]));
@@ -932,6 +936,7 @@ for (const [name, title, agent] of [
 ] as const)
   test(`Given an implementer and a verifier launched in one block, When the verifier's session.created comes first with ${name}, Then each child is bound as what it is`, async () => {
     const value = await fixture();
+    pastStart();
     const { prompt } = await value.create("hotfix", "--branch", "fix/hotfix");
     const work = implementer("Hotfix", prompt);
     const judge = { agent: "workit-verifier", description: title ?? "Verify", prompt };
@@ -953,6 +958,7 @@ for (const [name, title, agent] of [
 
 test("Given a failed implementer launch, When a judge with its title appears, Then the judge is not that launch's late child", async () => {
   const value = await fixture();
+  pastStart();
   const { prompt } = await value.create("hotfix", "--branch", "fix/hotfix");
   const failing = implementer("Hotfix", prompt);
   expect(await value.host.launch("call_1", failing)).toBeNull();
@@ -967,6 +973,7 @@ test("Given a failed implementer launch, When a judge with its title appears, Th
 
 test("Given a verifier launched for a reviewer assignment, When its session.created comes, Then it binds that assignment", async () => {
   const value = await fixture();
+  pastStart();
   const id = value.assign("review the hotfix", "reviewer");
   const judge = { agent: "workit-verifier", description: "Verify", prompt: "Verify it." };
   expect(await value.host.launch("call_v", judge)).toBeNull();
@@ -1058,6 +1065,7 @@ test("Given one waiting assignment, When a general agent does not name it, Then 
 
 test("Given a general agent with a worker and one without, launched together with one title, When the second's session.created comes first, Then it does not take the worker", async () => {
   const value = await fixture();
+  pastStart();
   const id = value.assign("rewrite the parser");
   const work = audit("general", `WORKER: ${id}`);
   expect(await value.host.launch("call_w", work)).toBeNull();
@@ -1109,3 +1117,207 @@ test("Given ten running workers, When a launch or continuation is refused, Then 
   expect(refusals.ambiguous).toContain("; and 2 more");
   expect(refusals.unsettled).toContain("; and 2 more");
 });
+
+const failedJudge = { agent: "workit-verifier", description: "Verify", prompt: "Verify it." };
+
+for (const agent of ["general", "workit-verifier"])
+  test(`Given a ${agent} launch without a worker that failed, When its child appears late beside a launch of the same title and agent with one, Then it never takes that worker`, async () => {
+    const value = await fixture();
+    pastStart();
+    const loose = agent === "general" ? audit(agent) : { ...failedJudge };
+    expect(await value.host.launch("call_g", loose)).toBeNull();
+    const role = agent === "general" ? "implementer" : "reviewer";
+    const id = value.assign("rewrite the parser", role);
+    const work = { ...loose, prompt: `WORKER: ${id}` };
+    expect(await value.host.launch("call_w", work)).toBeNull();
+    // OpenCode titles both children alike when a hook after this one resets the description.
+    work.description = String(loose.description);
+    await value.host.failed("call_g", loose);
+    await value.host.created("ses_g", loose.description, agent);
+    expect(value.by("ses_g")).toBeUndefined();
+    await value.host.started("call_w", work, "ses_w");
+    expect(value.by("ses_w")).toMatchObject({ id, data: { state: "running" } });
+  });
+
+for (const kind of ["with", "without"])
+  test(`Given a launch ${kind} a worker before a plugin reload, When its child appears beside a launch of the same title made after it, Then each call's result binds its own child`, async () => {
+    const value = await fixture();
+    const a = await value.create("aa", "--branch", "fix/aa");
+    const b = await value.create("bb", "--branch", "fix/bb");
+    const id = value.assign("bb: rewrite the parser");
+    const named = `WORKTREE: ${b.worktree}\nWORKER: ${id}`;
+    const first = kind === "with" ? implementer("Fix", a.prompt) : { ...audit("general") };
+    const next = { ...first, prompt: named };
+    expect(await value.host.launch("call_1", first)).toBeNull();
+    const host = await value.restart();
+    expect(await host.launch("call_2", next)).toBeNull();
+    await host.created("ses_a", first.description, String(first.agent));
+    expect(value.by("ses_a")).toBeUndefined();
+    await host.started("call_1", first, "ses_a");
+    await host.started("call_2", next, "ses_b");
+    expect(value.by("ses_b")?.id).toBe(id);
+    expect(value.by("ses_a")?.data.assignment.scope.description).toBe(
+      kind === "with" ? `WORKTREE: ${a.worktree}` : undefined,
+    );
+  });
+
+test("Given a brief with a BINDING line and no waiting worker, When general or explore launches it, Then it runs without a worker and holds nothing", async () => {
+  const value = await fixture();
+  await value.plan("api");
+  const { prompt } = await value.create("api");
+  const brief = await cli(value.root, ["fanout", "brief", "api"]);
+  expect(brief.stdout).toMatch(/^BINDING: /mu);
+  for (const agent of ["general", "explore"])
+    await value.host.run(`call_${agent}`, audit(agent, brief.stdout), `ses_${agent}`);
+  expect(value.workers()).toHaveLength(0);
+  expect(await value.host.launch("call_i", implementer("Slice api", prompt))).toBeNull();
+});
+
+test("Given one waiting implementer assignment, When a judge names it by id, or `workit-notes` or a launch with no agent does not, Then they run without it and it stays free", async () => {
+  const value = await fixture();
+  const id = value.assign("rewrite the parser");
+  const before = value.workers();
+  const inputs = [
+    { ...failedJudge, prompt: `Verify the work.\nWORKER: ${id}` },
+    { agent: "workit-decider", description: "Decide", prompt: `WORKER: ${id}` },
+    audit("workit-notes"),
+    { description: "Look", prompt: "Look around." },
+  ];
+  for (const [index, input] of inputs.entries())
+    expect(await value.host.launch(`call_${index}`, input)).toBeNull();
+  expect(value.workers()).toEqual(before);
+  await value.host.run("call_w", implementer("Parser", `WORKER: ${id}`), "ses_w");
+  expect(value.by("ses_w")?.id).toBe(id);
+});
+
+test("Given a worker left on another branch's task, When a launch that names it is refused, Then no row on either task changes", async () => {
+  const value = await fixture();
+  const { worktree } = await value.create("hotfix", "--branch", "fix/hotfix");
+  const id = value.assign("the old work");
+  await value.host.run("call_1", implementer("Hotfix", `WORKTREE: ${worktree}\nGo.`), "ses_i");
+  const started = value.by("ses_i")!.data;
+  git(value.root, "switch", "-q", "-c", "feature/next");
+  value.startTask();
+  const rows = () => {
+    const tasks = new TaskStore(value.root).listTasks();
+    return tasks.ok && tasks.data.map(({ workers }) => workers);
+  };
+  const before = rows();
+  const wrong = Buffer.from(
+    JSON.stringify({
+      v: 1,
+      workerId: id,
+      taskKey: "00000000-0000-4000-8000-000000000000",
+      repo: started.binding!.repo,
+      role: "implementer",
+      lead: LEAD,
+    }),
+  ).toString("base64url");
+  for (const prompt of [`WORKTREE: ${worktree}\nWORKER: ${id}`, `BINDING: ${wrong}`])
+    expect(await value.host.launch("call_x", audit("general", prompt)), prompt).not.toBeNull();
+  expect(rows()).toEqual(before);
+  // Let through, it moves the worker it names and leaves the one waiting here alone.
+  const here = value.assign("the new work");
+  await value.host.run("call_2", audit("general", `WORKER: ${id}`), "ses_g");
+  expect(value.by("ses_g")?.data.assignment.objective).toBe("the old work");
+  expect(value.workers().find((entry) => entry.id === here)?.data.state).toBe("assigned");
+});
+
+test("Given 170 random blocks of launches, starts, failures and reloads in any order, Then no child is ever bound to another's worker and a result binds its own", async () => {
+  let seed = 20261223;
+  const random = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32;
+  const pick = <T>(items: readonly T[]): T => items[Math.floor(random() * items.length)];
+  const open = async () => {
+    const value = await fixture();
+    const trees = [
+      await value.create("aa", "--branch", "fix/aa"),
+      await value.create("bb", "--branch", "fix/bb"),
+    ];
+    return { value, trees, host: value.host };
+  };
+  let { value, trees, host } = await open();
+  const wrong: string[] = [];
+  let bound = 0;
+  let early = 0;
+  for (let block = 0; block < 170; block += 1) {
+    // A new repository now and then keeps the ledger, and so the test, short.
+    if (block % 10 === 9) {
+      setSystemTime();
+      for (const cleanup of cleanups.splice(0).toReversed()) cleanup();
+      ({ value, trees, host } = await open());
+    }
+    const ids = [value.assign(`parser ${block}`), value.assign(`exporter ${block}`)];
+    if (random() < 0.6) pastStart();
+    const titles = pick([["T"], ["T", "U"], ["T", "U", "V", "W"]]);
+    const kinds: Record<string, Input & { worker?: string }> = {
+      tree0: { agent: "workit-implementer", prompt: trees[0].prompt },
+      tree1: { agent: "workit-implementer", prompt: trees[1].prompt },
+      named: { agent: "general", prompt: `WORKER: ${ids[0]}`, worker: ids[0] },
+      implements: { agent: "workit-implementer", prompt: `WORKER: ${ids[1]}`, worker: ids[1] },
+      quotes: { agent: "general", prompt: `Audit.\n> WORKER: ${ids[0]}` },
+      reads: { agent: "explore", prompt: trees[0].prompt },
+      judges: { agent: "workit-verifier", prompt: trees[0].prompt },
+    };
+    const calls = Object.entries(kinds)
+      .toSorted(() => random() - 0.5)
+      .slice(0, 2 + Math.floor(random() * 3))
+      .map(([kind, { worker, ...input }]) => ({
+        id: `call_${kind}_${block}`,
+        child: `ses_${kind}_${block}`,
+        input: { ...input, description: pick(titles) } as Input,
+        worker,
+        fails: random() < 0.2,
+      }));
+    const log: string[] = [];
+    let reloaded = false;
+    const check = () => {
+      for (const { data, id } of value.workers()) {
+        const call = calls.find(
+          ({ child }) => data.session?.kind === "host" && child === data.session.handle,
+        );
+        if (call && call.worker !== id) wrong.push(`${log.join(" ")}: ${call.child} has ${id}`);
+      }
+    };
+    for (const call of calls) {
+      const before = new Set(value.workers().map(({ id }) => id));
+      expect(await host.launch(call.id, call.input), call.id).toBeNull();
+      log.push(`launch ${call.id} ${String(call.input.description)}`);
+      call.worker ??= value.workers().find(({ id }) => !before.has(id))?.id;
+    }
+    const steps = calls
+      .flatMap((call) => [
+        { call, step: "created" },
+        { call, step: "result" },
+      ])
+      .toSorted(() => random() - 0.5);
+    for (const { call, step } of steps) {
+      if (random() < 0.05) {
+        host = await value.restart();
+        reloaded = true;
+        log.push("reload");
+      }
+      log.push(`${step} ${call.id}`);
+      const agent = String(call.input.agent);
+      value.sessions[call.child] ??= { parentID: LEAD, agent };
+      if (step === "created") {
+        await host.created(call.child, call.input.description, random() < 0.5 ? agent : undefined);
+        if (value.by(call.child)) early += 1;
+      } else if (call.fails) await host.failed(call.id, call.input);
+      else await host.started(call.id, call.input, call.child);
+      check();
+      expect(wrong).toEqual([]);
+    }
+    for (const call of calls) {
+      // Only a launch on a worktree is written on its row, so only it outlives a reload.
+      if (!call.fails && call.worker && !(reloaded && /named|implements/u.test(call.id))) {
+        expect(value.by(call.child)?.id, log.join(" ")).toBe(call.worker);
+        bound += 1;
+      }
+      // It lets its worktree go for the next block.
+      if (call.id.startsWith("call_tree") && value.by(call.child)) await host.ended(call.child);
+    }
+  }
+  expect(bound).toBeGreaterThan(200);
+  // The rule still binds at session.created where nothing else fits.
+  expect(early).toBeGreaterThan(50);
+}, 300_000);
