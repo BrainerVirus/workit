@@ -56,8 +56,8 @@ const MIGRATIONS: readonly Migration[] = [
    CREATE INDEX procs_repo ON procs (repo);`,
   },
   {
-    // v2 (#1057 step 10): a host session's issue and the time logged for it.
-    // Additive: new tables only; a v1 build keeps its procs rows working.
+    // v2: two tables nothing reads or writes; they stay so a file keeps the
+    // version older builds write. Additive: a v1 build keeps its procs rows working.
     change: "additive",
     sql: `CREATE TABLE session_links (
      host INTEGER NOT NULL,

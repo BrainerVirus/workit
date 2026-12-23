@@ -9,7 +9,6 @@ import {
   type HostSync,
   type SessionSummary,
 } from "@workit-dev/core/src/store/index-db/sync";
-import { openThreadsStore, type ThreadsStore } from "@workit-dev/core/src/store/threads/store";
 import { emit, fail, type Envelope, type Io } from "../../output";
 
 /** The parsed `workit sessions` command line (one parser for every subcommand). */
@@ -20,14 +19,6 @@ export type SessionsArgs = {
   limit: number;
   /** list, show, search: the filters; continue-in, ask: `filter.host` is the target host. */
   filter: Omit<SessionFilter, "query" | "host"> & { host?: SessionHost };
-  /** link's and time's `--issue`. */
-  issue?: string;
-  /** time's `--log`, with the draft's `--minutes` and `--date` the person approves. */
-  log: boolean;
-  minutes?: string;
-  date?: string;
-  /** The words past `sessions` as the router passed them: what the host's ask hashed. */
-  raw: readonly string[];
   /** resume, continue-in, ask: print the command instead of running it. */
   print: boolean;
 };
@@ -90,24 +81,6 @@ export const findSession = (
     return 0;
   });
   return found ?? code;
-};
-
-/** Opens threads.db for `body`; exits unavailable when it cannot be opened. */
-export const withThreads = async (
-  io: Io,
-  body: (store: ThreadsStore) => number | Promise<number>,
-): Promise<number> => {
-  let store;
-  try {
-    store = openThreadsStore({ env: io.env });
-  } catch (error) {
-    return emit(io, fail("unavailable", (error as Error).message));
-  }
-  try {
-    return await body(store);
-  } finally {
-    store.close();
-  }
 };
 
 /** The envelope with the sync warnings added when there are any. */
