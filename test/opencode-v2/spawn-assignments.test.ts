@@ -1,7 +1,7 @@
 // #640: a lead that assigns several workers and launches them in one turn.
 // Each OpenCode `subagent` call binds the assignment its prompt is for, the
 // calls run concurrently, and no child ever takes another child's brief.
-import { expect, test } from "bun:test";
+import { expect, setSystemTime, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
@@ -69,6 +69,8 @@ const fixture = () => {
     root,
     getSession: async (sessionID) => sessions.get(sessionID) ?? null,
   });
+  // Past the hold time after a start, in which session.created binds nothing.
+  setSystemTime(new Date(Date.now() + 11 * 60_000));
   const worker = (id: string) => {
     const task = store.readTask(taskId);
     if (!task.ok) throw new Error(task.error);
@@ -109,7 +111,10 @@ const fixture = () => {
     created,
     completed,
     lifecycle,
-    cleanup: () => rmSync(root, { recursive: true, force: true }),
+    cleanup: () => {
+      setSystemTime();
+      rmSync(root, { recursive: true, force: true });
+    },
   };
 };
 
@@ -212,7 +217,7 @@ test("Given reviewers A (docs) then B (src), When the lead launches one for src,
   try {
     const a = value.assign("reviewer", "review docs", ["docs/**"]);
     const b = value.assign("reviewer", "review src", ["src/**"]);
-    await value.launch("call_1", { prompt: "ROLE: reviewer\nSCOPE: src/**" });
+    await value.launch("call_1", { agent: "workit-reviewer", prompt: "SCOPE: src/**" });
     await value.completed("call_1", "ses_1");
     expect(value.worker(b).session).toMatchObject({ handle: "ses_1" });
     expect(value.worker(a).state).toBe("assigned");
@@ -254,7 +259,7 @@ test("Given two assignments and a launch that names neither, Then it is refused 
   try {
     const a = value.assign("reviewer", "review docs", ["docs/**"]);
     const b = value.assign("reviewer", "review src", ["src/**"]);
-    const refused = value.launch("call_1", { prompt: "please review" });
+    const refused = value.launch("call_1", { agent: "workit-reviewer", prompt: "please review" });
     await expect(refused).rejects.toThrow(/fits 2 assigned Workit workers/);
     await expect(refused).rejects.toThrow(new RegExp(`${a}.*${b}`));
     expect(value.lifecycle.pendingLaunch("lead")).toBe(false);
@@ -342,7 +347,10 @@ test("Given an ambiguous launch whose WORKER line names no assignment, Then the 
   try {
     const a = value.assign("implementer", "build the departments page", ["src/a/**"]);
     const b = value.assign("implementer", "build the employees page", ["src/b/**"]);
-    const refused = value.launch("call_1", { prompt: pointer("w5-z") });
+    const refused = value.launch("call_1", {
+      agent: "workit-implementer",
+      prompt: pointer("w5-z"),
+    });
     await expect(refused).rejects.toThrow(`\`WORKER: ${a}\``);
     await expect(refused).rejects.toThrow(`\`WORKER: ${b}\``);
     await expect(refused).rejects.toThrow("`WORKER: w5-z` names none of them");
@@ -375,13 +383,13 @@ test("Given 3 assigned workers and 3 launches whose prompts carry `WORKIT WORKER
   }
 });
 
-test("Given 3 assigned workers and 3 launches naming none, When launched together, Then each refusal lists the 3 worker ids and objectives for a one-step batch retry", async () => {
+test("Given 3 assigned workers and 3 launches naming none, When launched together, Then each refusal lists the 3 worker ids for a one-step batch retry, with no objective text", async () => {
   const value = fixture();
   try {
     const ids = SLICES.map((slice) => value.assign("implementer", slice.goal, [...slice.paths]));
     const results = await Promise.allSettled(
       [0, 1, 2].map((index) =>
-        value.launch(`call_${index}`, { prompt: "do your part", agent: "general" }),
+        value.launch(`call_${index}`, { prompt: "do your part", agent: "workit-implementer" }),
       ),
     );
     for (const result of results) {
@@ -389,10 +397,9 @@ test("Given 3 assigned workers and 3 launches naming none, When launched togethe
       const message = String((result as PromiseRejectedResult).reason);
       expect(message).toContain("fits 3 assigned Workit workers");
       SLICES.forEach((slice, index) => {
-        expect(message).toContain(ids[index]);
-        expect(message).toContain(slice.goal);
+        expect(message).toContain(`\`WORKER: ${ids[index]}\``);
+        expect(message).not.toContain(slice.goal);
       });
-      expect(message).toContain("`WORKIT WORKER ID: <id>`");
       expect(message).toContain("relaunch them together");
     }
     expect(value.lifecycle.pendingLaunch("lead")).toBe(false);
@@ -404,14 +411,12 @@ test("Given 3 assigned workers and 3 launches naming none, When launched togethe
 test("Given a refusal that listed only the role-matched workers, Then it also names the other free workers so the whole batch retries in one step", async () => {
   const value = fixture();
   try {
-    const a = value.assign("reviewer", "review the docs slice", ["docs/**"]);
-    const b = value.assign("reviewer", "review the source slice", ["src/**"]);
-    const c = value.assign("implementer", "build the parser", ["src/cli/**"]);
-    const refused = value.launch("call_1", { prompt: "ROLE: reviewer\nplease review" });
+    const a = value.assign("implementer", "write the docs slice", ["docs/**"]);
+    const b = value.assign("implementer", "write the source slice", ["src/**"]);
+    const c = value.assign("reviewer", "review the parser", ["src/cli/**"]);
+    const refused = value.launch("call_1", { agent: "workit-implementer", prompt: "please go on" });
     await expect(refused).rejects.toThrow(new RegExp(`${a}.*${b}`));
-    await expect(refused).rejects.toThrow(
-      `the other assigned workers: \`WORKIT WORKER ID: ${c}\` for implementer: build the parser`,
-    );
+    await expect(refused).rejects.toThrow(`\`WORKER: ${c}\` for reviewer`);
   } finally {
     value.cleanup();
   }

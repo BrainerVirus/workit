@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, setSystemTime, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
@@ -19,7 +19,9 @@ const git = (cwd: string, args: string[]) => spawnSync("git", args, { cwd });
 
 // A launch for the fixture's first worker (the reviewer): with several workers
 // assigned, a launch binds the one its prompt is for (#640), never the oldest.
-const REVIEWER = { prompt: "ROLE: reviewer" };
+const REVIEWER = { agent: "workit-verifier", prompt: "Review it." };
+// The one waiting worker, whatever its role, binds a Workit implementer launch.
+const ANY = { agent: "workit-implementer", prompt: "Go on." };
 
 const fixture = (taskActor = "coordinator", coordinator = "coordinator") => {
   const root = mkdtempSync(join(tmpdir(), "workit-v2-lifecycle-"));
@@ -94,6 +96,8 @@ const fixture = (taskActor = "coordinator", coordinator = "coordinator") => {
     root,
     getSession: async (sessionID) => sessions.get(sessionID) ?? null,
   });
+  // Past the hold time after a start, in which session.created binds nothing.
+  setSystemTime(new Date(Date.now() + 11 * 60_000));
   const worker = (index = 0) => {
     const current = store.readTask(task.data.id);
     if (!current.ok) throw new Error(current.error);
@@ -119,7 +123,10 @@ const fixture = (taskActor = "coordinator", coordinator = "coordinator") => {
     worker,
     assignWorker,
     revisions,
-    cleanup: () => rmSync(root, { recursive: true, force: true }),
+    cleanup: () => {
+      setSystemTime();
+      rmSync(root, { recursive: true, force: true });
+    },
   };
 };
 
@@ -144,7 +151,7 @@ test("a launch after a branch switch rebinds the lone stale worker to the branch
       tool: "subagent",
       sessionID: "coordinator",
       id: "call_1",
-      input: REVIEWER,
+      input: ANY,
     });
     const old = value.store.readTask(value.taskId);
     const next = value.store.readTask(branchTask);
@@ -171,7 +178,7 @@ test("an ambiguous branch switch is denied with the branch-scoped hint and rebin
         tool: "subagent",
         sessionID: "coordinator",
         id: "call_1",
-        input: REVIEWER,
+        input: ANY,
       }),
     ).rejects.toThrow(/branch-scoped/);
     const old = value.store.readTask(value.taskId);
@@ -209,7 +216,7 @@ test("a fresh managed launch correlates in memory, then binds the observed child
       tool: "subagent",
       sessionID: "coordinator",
       id: "call_1",
-      input: { description: "child", prompt: "work", agent: "general" },
+      input: { description: "child", prompt: `WORKER: ${value.worker().id}`, agent: "general" },
     });
     // The correlation is in memory only: no dispatching state is written.
     expect(value.worker().data).toMatchObject({ state: "assigned", session: null });
@@ -323,13 +330,13 @@ test("concurrent fresh launches never reserve the same worker twice", async () =
       tool: "subagent",
       sessionID: "coordinator",
       id: "call_1",
-      input: REVIEWER,
+      input: ANY,
     });
     const second = value.lifecycle.executeBefore({
       tool: "subagent",
       sessionID: "coordinator",
       id: "call_2",
-      input: REVIEWER,
+      input: ANY,
     });
     await first;
     await expect(second).rejects.toThrow(/unsettled/);
@@ -384,7 +391,7 @@ test("a fresh managed launch with no assigned worker is denied before spawn", as
         tool: "subagent",
         sessionID: "coordinator",
         id: "call_1",
-        input: REVIEWER,
+        input: ANY,
       }),
     ).rejects.toThrow(/no assigned Workit worker/);
   } finally {
@@ -410,7 +417,7 @@ const lateChild = (value: ReturnType<typeof fixture>) => {
 
 test("a result that names no child retains its launch until a late child is observed", async () => {
   const value = fixture();
-  const launch = { tool: "subagent", sessionID: "coordinator", input: REVIEWER };
+  const launch = { tool: "subagent", sessionID: "coordinator", input: ANY };
   try {
     await value.lifecycle.executeBefore({ ...launch, id: "call_1" });
     await value.lifecycle.executeAfter({
@@ -435,7 +442,7 @@ test("a result that names no child retains its launch until a late child is obse
 test("a failed launch frees its worker at once; its late child binds only while nothing took the worker", async () => {
   for (const relaunched of [false, true]) {
     const value = fixture();
-    const launch = { tool: "subagent", sessionID: "coordinator", input: REVIEWER };
+    const launch = { tool: "subagent", sessionID: "coordinator", input: ANY };
     try {
       await value.lifecycle.executeBefore({ ...launch, id: "call_1" });
       await value.lifecycle.executeAfter({
@@ -650,7 +657,7 @@ test("a lead-settled stop clears an ambiguous dispatch before the next launch", 
       tool: "subagent",
       sessionID: "coordinator",
       id: "call_2",
-      input: REVIEWER,
+      input: ANY,
     });
     expect(value.worker(1).data.state).toBe("assigned");
     expect(value.lifecycle.pendingLaunch("coordinator")).toBe(true);
@@ -1054,7 +1061,7 @@ test("a second worker launches while the first launch is still open (#640)", asy
       tool: "subagent",
       sessionID: "coordinator",
       id: "call_2",
-      input: {},
+      input: ANY,
     });
     // Both workers are reserved: a third launch has none left.
     await expect(
@@ -1062,7 +1069,7 @@ test("a second worker launches while the first launch is still open (#640)", asy
         tool: "subagent",
         sessionID: "coordinator",
         id: "call_3",
-        input: {},
+        input: ANY,
       }),
     ).rejects.toThrow(/unsettled/);
     for (const [call, child] of [

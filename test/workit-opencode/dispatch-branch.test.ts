@@ -72,13 +72,18 @@ const fixture = () => {
     return task.data.progress.summary;
   };
   const launch = async (child: string) => {
-    await lifecycle.executeBefore({ tool: "subagent", sessionID: "lead", id: child, input: {} });
+    await lifecycle.executeBefore({
+      tool: "subagent",
+      sessionID: "lead",
+      id: child,
+      input: { agent: "workit-implementer" },
+    });
     sessions.set(child, { id: child, parentID: "lead", directory: root });
     await lifecycle.executeAfter({
       tool: "subagent",
       sessionID: "lead",
       id: child,
-      input: {},
+      input: { agent: "workit-implementer" },
       status: "completed",
       result: { metadata: { sessionID: child }, content: [] },
     });
@@ -147,7 +152,7 @@ test("Given stale assigned workers on two other branches' tasks and none on B's,
       tool: "subagent",
       sessionID: "lead",
       id: "call_b",
-      input: {},
+      input: { agent: "workit-implementer" },
     });
     await expect(refused).rejects.toThrow(/branch-scoped/);
     await expect(refused).rejects.toThrow(
@@ -174,7 +179,7 @@ test("Given a stale assigned worker on branch A, When the lead launches from a f
       tool: "subagent",
       sessionID: "lead",
       id: "call_b",
-      input: {},
+      input: { agent: "workit-implementer" },
     });
     await expect(refused).rejects.toThrow(/this branch has no Workit task yet; start it/);
     await expect(refused).rejects.toThrow(`"taskId":"${taskA}","workerId":"${workerA}"`);
@@ -195,7 +200,7 @@ test("Given workers left on two other branches' tasks, When the lead launches fr
       tool: "subagent",
       sessionID: "lead",
       id: "call_d",
-      input: {},
+      input: { agent: "workit-implementer" },
     });
     await expect(refused).rejects.toThrow(`"taskId":"${taskA}"`);
     await expect(refused).rejects.toThrow(`"taskId":"${taskC}"`);

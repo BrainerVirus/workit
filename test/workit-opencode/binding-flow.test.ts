@@ -234,7 +234,11 @@ test("Given 10 parallel launches whose prompts are generated briefs with BINDING
       agent: "general",
     }));
     // Without the line the same prompts fit every worker equally.
-    const bare = await value.host.launch("call_bare", { ...inputs[0], prompt: "GOAL: build" });
+    const bare = await value.host.launch("call_bare", {
+      ...inputs[0],
+      prompt: "GOAL: build",
+      agent: "workit-implementer",
+    });
     expect(bare).toContain("recovery_required");
     // Reverse order: a launch never takes the oldest assignment.
     const refusals = await Promise.all(
@@ -412,7 +416,11 @@ test("Given a BINDING: line from another repository or naming an unassigned work
     });
     expect(stale).toContain(`but the current branch's task is ${value.taskId}`);
 
-    const input = { description: "ghost", prompt: value.brief("ghost"), agent: "general" };
+    const input = {
+      description: "ghost",
+      prompt: value.brief("ghost"),
+      agent: "workit-implementer",
+    };
     const unassigned = await value.host.launch("call_ghost", input);
     expect(unassigned).toContain("BINDING: line names worker ghost");
     // The refusal's own assign call, run as printed, lets the same launch through.

@@ -347,11 +347,17 @@ the raw git/forge gate bypasses above.
 A `workit-implementer` launch whose prompt holds the `WORKTREE:` line that
 `workit fanout worktree create` prints, or names a planned slice, assigns and
 binds its own worker: no `workit_worker` `assign` comes first. A worktree
-that a live worker holds is refused; a launch that OpenCode fails frees its
+that a live implementer holds is refused (an `explore` or judge subagent only
+reads there and holds nothing); a launch that OpenCode fails frees its
 worktree at once, so repeat the call. A `WORKTREE:` line inside a code fence
 or a `>` quote does not count. A finished implementer continues, for
 example for a fix round, when the lead calls `subagent` again with its
-`sessionID`.
+`sessionID`, its own `agent`, a `description` and the new `prompt`; a refusal
+that names such a call prints it whole.
+
+Any agent Workit does not ship (`general`, `explore`, your own) just runs: it
+needs no assignment, holds no worktree and is no Workit worker, unless its
+prompt names a waiting worker (`WORKER: <id>` or a brief's `BINDING:` line).
 
 Other launches bind the assigned worker their prompt names. Paste the
 brief `workit fanout brief` renders: its `BINDING:` line names the slice, the
@@ -369,9 +375,9 @@ restarts the plugin, and its `workit_worker` `report` may leave out its
 worker id. A `workit-verifier`, `workit-reviewer` or `workit-decider`
 launched without an assignment can record evidence and findings and report its
 verdict with `workit_worker` `report` on the lead's task; every other task
-call from it is refused. A launch that names none, with several workers assigned, is
-refused, and the refusal lists every assigned worker id with its objective so
-the whole batch is relaunched in one step. A `sessionID` only continues a
+call from it is refused. A `workit-implementer` launch that names none, with several
+workers assigned, is refused, and the refusal gives the line to add for up to
+three of them and counts the rest. A `sessionID` only continues a
 subagent this session launched: one that names no such child is refused with
 the same call minus `sessionID`, which starts a new worker. A `workit_*` tool
 call with a field of another action names the fields the sent action takes,
