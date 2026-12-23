@@ -356,12 +356,19 @@ const untracked = (tree: string, ...only: string[]): string[] =>
  *    the tracked files (git reads those as deleted, which loses nothing);
  * 2. the admin dir but its links, the index first and HEAD last;
  * 3. `<tree>/.git`, the tree (rmdir: it goes only when it is empty), the links.
+ *
+ * `late` is asked once, before the tracked files go: why to stop there, or null.
  */
-function removeOurs(cwd: string, tree: string, token: string): string | null {
+function removeOurs(
+  cwd: string,
+  tree: string,
+  token: string,
+  late?: () => string | null,
+): string | null {
   try {
     let proof = proveOurs(cwd, tree, token);
     if (!proof.ok && !proof.empty) return `${tree} is ${proof.what}`;
-    const drop = (file: string) => {
+    const drop = (file: string | Buffer) => {
       const now = proveOurs(cwd, tree, token);
       if (!now.ok) throw new Error(`${tree} is now ${now.what}`);
       removeTree(file);
@@ -370,7 +377,12 @@ function removeOurs(cwd: string, tree: string, token: string): string | null {
       if (fs.existsSync(path.join(proof.admin, "index")))
         // Without the slash: a link goes, never what it points at.
         for (const file of untracked(tree)) drop(path.join(tree, file.replace(/\/+$/u, "")));
-      for (const name of fs.readdirSync(tree)) if (name !== ".git") drop(path.join(tree, name));
+      const stop = late?.() ?? null;
+      if (stop !== null) return stop;
+      // As bytes: a name that is not UTF-8 would not be found again.
+      for (const name of fs.readdirSync(tree, { encoding: "buffer" }))
+        if (!name.equals(Buffer.from(".git")))
+          drop(Buffer.concat([Buffer.from(tree + path.sep), name]));
       for (const name of inOrder(proof.admin)) drop(path.join(proof.admin, name));
       proof = proveOurs(cwd, tree, token);
       if (!proof.ok) return `${tree} is now ${proof.what}`;
@@ -444,7 +456,7 @@ const creatingSeq = (rows: readonly Row[], token: string): number =>
  * they cannot be read. A deleted file is none: git or the release that stopped
  * may have left it out, and its content is in HEAD.
  */
-function unsaved({ admin }: Stopped, tree: string): string[] | FanoutError {
+function unsaved({ admin }: { admin: string }, tree: string): string[] | FanoutError {
   if (isBare(tree)) return [];
   if (!fs.existsSync(path.join(admin, "index"))) {
     // Git was killed while it wrote the files; it writes the index last. With
@@ -1646,6 +1658,15 @@ const recordRemoved = (
       );
 };
 
+/** Stops a release that is not forced when something was written in `tree` since it was found clean. */
+const lateChanges = (admin: string, tree: string) => (): string | null => {
+  const dirty = unsaved({ admin }, tree);
+  if (!Array.isArray(dirty)) return dirty.error;
+  return dirty.length
+    ? `${tree} ${changes(dirty)}, written while it was released; they are kept`
+    : null;
+};
+
 /** Delete a locked worktree that may go, its scratch dirs, and record it. */
 function finishRelease(
   cwd: string,
@@ -1655,8 +1676,9 @@ function finishRelease(
   row: Row,
   token: string,
   actor: LedgerActor,
+  late?: () => string | null,
 ): FanoutResult<{ scratch: string[] }> {
-  let failed = removeOurs(cwd, target, token);
+  let failed = removeOurs(cwd, target, token, late);
   let scratch: string[] = [];
   if (failed === null)
     try {
@@ -1701,7 +1723,8 @@ function endStopped(
       `${target} is not released: ${unlocked}; nothing was removed`,
       `free some space or fix the permissions, then workit fanout worktree release ${slice.id}`,
     );
-  return finishRelease(cwd, plan, slice, target, stopped.row, stopped.token, actor);
+  const late = forced ? undefined : lateChanges(stopped.admin, target);
+  return finishRelease(cwd, plan, slice, target, stopped.row, stopped.token, actor, late);
 }
 
 /**
@@ -1761,8 +1784,6 @@ async function releaseWorktree(
 ): Promise<FanoutResult<ReleaseOutcome>> {
   const env = input.env ?? process.env;
   const target = slicePath(cwd, slice);
-  const worktrees = listWorktrees(cwd);
-  const index = worktrees.findIndex((entry) => samePath(entry.path, target));
   const out: ReleaseOutcome = {
     fanout: plan.name,
     slice: slice.id,
@@ -1811,6 +1832,9 @@ async function releaseWorktree(
     const ended = endStopped(cwd, plan, slice, target, stoppedOne, input.force, input.actor);
     return ended.ok ? removed(ended.data.scratch) : failure(ended);
   }
+  // After stoppedAt: it takes off the lock a finished create was killed with.
+  const worktrees = listWorktrees(cwd);
+  const index = worktrees.findIndex((entry) => samePath(entry.path, target));
   if (index < 0) {
     const there = proveOurs(cwd, target, "");
     if (!there.ok && !there.empty)
@@ -1945,7 +1969,8 @@ async function releaseWorktree(
   }
   const proof = proveOurs(cwd, entry.path, token);
   if (!proof.ok) return giveUp(notOurs(slice, entry.path, proof.what));
-  const finished = finishRelease(cwd, plan, slice, entry.path, releasing, token, input.actor);
+  const late = input.force ? undefined : lateChanges(admin, entry.path);
+  const finished = finishRelease(cwd, plan, slice, entry.path, releasing, token, input.actor, late);
   return finished.ok ? removed(finished.data.scratch) : failure(finished);
 }
 

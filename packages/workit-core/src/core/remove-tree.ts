@@ -9,10 +9,10 @@ export interface RemoveTreeOptions {
   /** The wait before the second try; each later wait grows by this much. */
   delayMs?: number;
   /** The removal itself; tests inject a failing one. */
-  rm?: (dir: string) => void;
+  rm?: (dir: string | Buffer) => void;
 }
 
-const rmRecursive = (dir: string) => fs.rmSync(dir, { recursive: true, force: true });
+const rmRecursive = (dir: string | Buffer) => fs.rmSync(dir, { recursive: true, force: true });
 const sleepSync = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 /**
@@ -21,7 +21,7 @@ const sleepSync = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuf
  * source never retried; this loop behaves the same under Node and Bun. Any
  * other error, or the last retryable one, is rethrown.
  */
-export function removeTree(dir: string, options: RemoveTreeOptions = {}): void {
+export function removeTree(dir: string | Buffer, options: RemoveTreeOptions = {}): void {
   const { attempts = 3, delayMs = 100, rm = rmRecursive } = options;
   for (let attempt = 1; ; attempt++) {
     try {

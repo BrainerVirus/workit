@@ -6,7 +6,7 @@
 import "@/test/shared/state-isolation";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import {
+import fs, {
   chmodSync,
   existsSync,
   mkdirSync,
@@ -534,6 +534,56 @@ const killedRelease = async (at: World, part: string) => {
   const end = await ended(cli(at, ["fanout", "worktree", "release", "a"], 1, part));
   expect(end.signal, end.text).toBe("SIGKILL");
 };
+
+test.skipIf(process.platform !== "linux")(
+  "Given a tracked file whose name is not UTF-8, When released, Then one run removes the tree",
+  async () => {
+    const at = await world();
+    writeFileSync(Buffer.concat([Buffer.from(`${at.cwd}/`), Buffer.from([0xff])]), "tracked\n");
+    git(at.cwd, "add", "-A");
+    git(at.cwd, "commit", "-qm", "chore: bytes");
+    await ok(create(at));
+    await ok(release(at));
+    expectReleased(at);
+  },
+  SLOW,
+);
+
+test("Given a file written while node_modules is deleted, When released, Then the release stops and keeps it, the next one names it, and --force removes it", async () => {
+  const at = await world();
+  await ok(create(at));
+  const notes = path.join(at.wt, "notes.txt");
+  const real = fs.rmSync;
+  fs.rmSync = (file, options) => {
+    if (String(file) === path.join(at.wt, "node_modules")) writeFileSync(notes, "mine\n");
+    return real(file, options);
+  };
+  let failed: Awaited<ReturnType<typeof run>>;
+  try {
+    failed = await release(at);
+  } finally {
+    fs.rmSync = real;
+  }
+  expect(failed.code, failed.text).toBe(1);
+  expect(failed.json().error).toContain("notes.txt");
+  const blocked = await release(at);
+  expect(blocked.code, blocked.text).toBe(3);
+  expect(blocked.json().error).toContain("has 1 uncommitted change (?? notes.txt)");
+  expect(readFileSync(notes, "utf8")).toBe("mine\n");
+  expect(readFileSync(path.join(at.wt, "d", "file.txt"), "utf8")).toBe("tracked\n");
+  await ok(release(at, "--force"));
+  expectReleased(at);
+});
+
+test("Given a create killed after its last record, before the unlock, When released, Then the first release removes it", async () => {
+  const at = await world();
+  await ok(create(at));
+  const token = rows(at, "fanout.worktree.created").at(-1)?.adminToken;
+  const admin = git(at.wt, "rev-parse", "--absolute-git-dir");
+  writeFileSync(path.join(admin, "locked"), `workit-creating ${String(token)}\n`);
+  await ok(release(at));
+  expectReleased(at);
+});
 
 for (const how of ["killed", "refused"])
   test.skipIf(!posix || root)(
