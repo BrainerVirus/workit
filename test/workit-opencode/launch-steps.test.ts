@@ -217,9 +217,9 @@ const plugin = async (root: string, sessions: Record<string, Session>) => {
       error: { type: "unknown", message: "model not found" },
     });
   /** The call's result where the host runs the child in the foreground. */
-  const finished = (id: string, input: Input, child: string) => {
+  const finished = (id: string, input: Input, child: string, said = "done") => {
     sessions[child] = { parentID: LEAD, agent: String(input.agent), outcome: "succeeded" };
-    const text = `<subagent id="${child}" state="completed">done</subagent>`;
+    const text = `<subagent id="${child}" state="completed">${said}</subagent>`;
     return hooks.get("execute.after")!({
       tool: "subagent",
       sessionID: LEAD,
@@ -1235,6 +1235,65 @@ for (const outcome of ["failed", "interrupted"])
     await host.emit(`session.execution.${outcome}`, "ses_a");
     expect(row()).toMatchObject({ state: "stopped", report: null });
   });
+
+/** How a run that the child began by itself ends without a success. */
+const badEnds = ["failed", "interrupted", "cancelled"] as const;
+for (const end of badEnds)
+  test(`Given a completed worker whose child wakes by itself, When that run is ${end}, Then the row no longer says completed, and a worker's own report stays`, async () => {
+    for (const own of [false, true]) {
+      const { value, row, says, host } = await working();
+      if (own) await host.call("workit_worker", report("mine"), "ses_a");
+      says("All done.");
+      await host.ended("ses_a");
+      expect(row()?.report?.summary).toBe(own ? "mine" : "Its last message: All done.");
+      await host.began("ses_a");
+      says("Half way.");
+      const cancel = { action: "cancel", workerId: value.by("ses_a")!.id, reason: "not needed" };
+      if (end === "cancelled") await host.call("workit_worker", cancel, LEAD);
+      const outcome = end === "cancelled" ? "interrupted" : end;
+      const { time } = value.sessions.ses_a;
+      Object.assign(value.sessions.ses_a, { outcome, time: { ...time, idle: time!.busy! + 1 } });
+      await host.emit(`session.execution.${outcome}`, "ses_a");
+      expect(row()?.state).toBe("stopped");
+      expect(row()?.report?.summary).toBe(own ? "mine" : undefined);
+    }
+  });
+
+test("Given a completed worker whose child woke and failed before its start was handled, Then the row no longer says completed", async () => {
+  const { value, row, says, host } = await working();
+  says("All done.");
+  await host.ended("ses_a");
+  const idle = value.sessions.ses_a.time!.idle!;
+  const time = { busy: idle + 1, idle: idle + 2 };
+  Object.assign(value.sessions.ses_a, { outcome: "failed", time });
+  await host.emit("session.execution.started", "ses_a");
+  await host.emit("session.execution.failed", "ses_a");
+  expect(row()).toMatchObject({ state: "stopped", report: null });
+});
+
+/** Made up, and in two parts so that no scanner takes it for a real one. */
+const TOKEN = `ghp_${"a1B2c3D4e5F6".repeat(3)}`;
+
+test("Given a last message with a token, also one across the cut, Then the row keeps none of it", async () => {
+  for (const before of ["", `${"word ".repeat(396)}`]) {
+    const { row, says, host } = await working();
+    says(`${before}Used ${TOKEN} to push.`);
+    await host.ended("ses_a");
+    const { summary } = row()!.report!;
+    expect(summary).toContain("Used ");
+    expect(summary).not.toContain("ghp_");
+  }
+});
+
+test("Given a token in a launch's description or in the result of a child in the foreground, Then the row keeps none of it", async () => {
+  const value = await fixture();
+  const { prompt } = await value.create("hotfix", "--branch", "fix/hotfix");
+  const input = implementer(`Push with ${TOKEN}`, prompt);
+  expect(await value.host.launch("call_1", input)).toBeNull();
+  await value.host.finished("call_1", input, "ses_a", `Pushed with ${TOKEN}.`);
+  expect(value.by("ses_a")?.data.report?.summary).toContain("Pushed with");
+  expect(JSON.stringify(value.workers())).not.toContain("ghp_");
+});
 
 test("Given an answer of any length cut inside a character, Then the row keeps its start", async () => {
   const { row, says, host } = await working();

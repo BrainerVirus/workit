@@ -23,6 +23,7 @@ import { CONTINUATION_LINE } from "../runtime";
 import { sameWorkspace } from "../shared/session";
 import { spoolDenial } from "@workit-dev/core/src/hooks/deny-spool";
 import { endSession, reapAtStart } from "@workit-dev/core/src/hooks/teardown";
+import { redactProse, redactText } from "@workit-dev/core/src/forge/redact";
 import { roleForAgentType } from "@workit-dev/core/src/core/role-models";
 import {
   ambiguousLaunch,
@@ -302,7 +303,7 @@ const launchAssignment = (
           ?.trim() ?? "");
   return {
     role: (selector && WORKER_ROLE[selector.role]) || "implementer",
-    objective: (described || "the work this subagent launch describes").slice(0, 200),
+    objective: redactText(described || "the work this subagent launch describes").slice(0, 200),
     stoppingCondition: "report back to the coordinator when the objective is met or blocked",
   };
 };
@@ -408,11 +409,17 @@ const LAST_MESSAGE = "Its last message: ";
 /** Most characters of that message a row keeps: the lead got the whole one from OpenCode. */
 const MAX_RESULT = 2_000;
 
-/** `row` completed with `answer`, unless it runs again or its worker reported itself. */
-const withResult = (row: Worker, answer: string): Worker => {
+const isLastMessage = (report: Report | null): boolean =>
+  report?.summary.startsWith(LAST_MESSAGE) === true;
+
+/** `row` completed with `answer`, or with none (null), unless it runs again or its worker reported itself. */
+const withResult = (row: Worker, answer: string | null): Worker => {
   const { state, report } = row.data;
-  if (state !== "stopped" || (report && !report.summary.startsWith(LAST_MESSAGE))) return row;
-  const summary = wellFormed(`${LAST_MESSAGE}${clip(answer, MAX_RESULT)}`);
+  if (state !== "stopped" || (report && !isLastMessage(report))) return row;
+  if (answer === null) return report ? { ...row, data: { ...row.data, report: null } } : row;
+  // Masked before it is cut, so that no half of a secret stays at the edge.
+  const summary = wellFormed(`${LAST_MESSAGE}${clip(redactProse(answer), MAX_RESULT)}`);
+  if (report?.summary === summary) return row;
   return {
     ...row,
     data: {
@@ -1408,17 +1415,21 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
         return state === "stopped" && (last || !report) ? row : stoppedRow(row, at, report, waits);
       const nextRound = runs === "call" || leasesOf(row).some(ran);
       const kept = runs === "call" ? idleRow(row, child) : withoutCalls(row, waits);
-      if (state === "running" && kept === row && !(nextRound && last)) return row;
+      // What an earlier run said is no result of this one.
+      const stays = nextRound || (runs === "busy" && isLastMessage(last)) ? null : last;
+      if (state === "running" && kept === row && stays === last) return row;
       if (runs === "call" && last) lastReports.set(childOf(row)!, last);
-      const data = { ...kept.data, state: "running" as const, report: nextRound ? null : last };
+      const data = { ...kept.data, state: "running" as const, report: stays };
       return { ...kept, recordedAt, data };
     };
     const written = changeWorker(task.id, entry.id, (row, _, recordedAt) => {
       same = JSON.stringify(row.data) === was;
       return same ? next(row, recordedAt) : row;
     });
-    // A worker the lead cancelled is stopped already, so its run's end gives it no result.
-    if (written && same && runs === null && !deleted && entry.data.state === "running")
+    // A worker the lead cancelled is stopped already, so its run's end gives it no result. One
+    // stopped with a last message can have run since: its start was handled late, or not shown.
+    const due = entry.data.state === "running" || isLastMessage(entry.data.report);
+    if (written && same && runs === null && !deleted && due)
       resultsDue.set(entry.id, { taskId: task.id, child: childOf(entry)!, tries: 1 });
     return written && same;
   };
@@ -1436,12 +1447,17 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
       due.map(async ([workerId, { taskId, child, tries }]) => {
         const shown = await readSession(child);
         const over = shown?.outcome === "succeeded" && factsOf(child, shown).running !== true;
-        if (shown && !over) return;
-        const answer = shown && (await answerOf(child));
-        if (typeof answer === "string")
+        const put = (said: string | null) =>
           changeWorker(taskId, workerId, (row, task) =>
-            task.status === "closed" ? row : withResult(row, answer),
+            task.status === "closed" ? row : withResult(row, said),
           );
+        if (shown && !over) {
+          const bad = shown.outcome === "failed" || shown.outcome === "interrupted";
+          if (bad && factsOf(child, shown).running !== true) put(null);
+          return;
+        }
+        const answer = shown && (await answerOf(child));
+        if (typeof answer === "string") put(answer);
         else if (answer === null && tries < LOOKS && !resultsDue.has(workerId))
           resultsDue.set(workerId, { taskId, child, tries: tries + 1 });
       }),
@@ -1936,7 +1952,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     const child = sessionIDOf(sessionID ?? sessionId);
     const output = contentText(content);
     const over = /<subagent\b[^>]*\bstate="completed"/.test(output);
-    const summary = output.trim() || "Native worker completed.";
+    const summary = redactProse(output.trim()) || "Native worker completed.";
     const report: Report | null = over
       ? { outcome: "completed", summary, evidenceIds: [], findingIds: [] }
       : null;

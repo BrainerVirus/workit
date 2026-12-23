@@ -842,7 +842,8 @@ leaves the row `stopped`.
 **What a row says of a finished run:** when the run of a `running` worker ends
 well, its row is `stopped` with the report `completed` and the child's last
 message (`Its last message: …`, 2,000 characters at most), so the lead calls
-nothing. A later run's message replaces it; the worker's own `workit_worker`
+nothing. Secrets in it are masked. A later run drops it at its start and
+puts its own there; the worker's own `workit_worker`
 `report` never is replaced. A run that failed or was interrupted leaves no
 report, nor does one the lead cancelled: `cancel` is for work that is given up.
 The message is read after the write that stops the row, and never decides who
