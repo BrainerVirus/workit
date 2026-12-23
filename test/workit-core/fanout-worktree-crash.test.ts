@@ -14,6 +14,7 @@ import {
   readFileSync,
   readdirSync,
   realpathSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -86,6 +87,8 @@ type World = {
   hooks: string;
   /** Files the fake programs write, and read to know whether to hang. */
   marks: string;
+  /** Plan the slice (again) on this branch. */
+  plan: (branch: string) => Promise<void>;
   env: NodeJS.ProcessEnv;
 };
 
@@ -123,36 +126,39 @@ echo '{"name":"leftpad","version":"1.0.0"}' > node_modules/leftpad/package.json`
   writeFileSync(path.join(cwd, "d", "file.txt"), "tracked\n");
   git(cwd, "add", "-A");
   git(cwd, "commit", "-qm", "chore: base");
-  const plan = path.join(base, "plan.json");
-  writeFileSync(
-    plan,
-    JSON.stringify({
-      name: "wave",
-      trunk: "main",
-      slices: [
-        {
-          id: "a",
-          branch: "feature/a",
-          worktree: path.join(base, "trees", "a"),
-          tier: "standard",
-          reason: "parallel",
-          scope: ["a.ts"],
-          goal: "ship a",
-          acceptance: ["Given the app, When a runs, Then it works"],
-          verify: ["workit check test"],
-          forbidden: ["no edits outside SCOPE"],
-        },
-      ],
-    }),
-  );
+  const file = path.join(base, "plan.json");
+  const plan = async (branch: string) => {
+    writeFileSync(
+      file,
+      JSON.stringify({
+        name: "wave",
+        trunk: "main",
+        slices: [
+          {
+            id: "a",
+            branch,
+            worktree: path.join(base, "trees", "a"),
+            tier: "standard",
+            reason: "parallel",
+            scope: ["a.ts"],
+            goal: "ship a",
+            acceptance: ["Given the app, When a runs, Then it works"],
+            verify: ["workit check test"],
+            forbidden: ["no edits outside SCOPE"],
+          },
+        ],
+      }),
+    );
+    const planned = await run(made, ["fanout", "plan", file, "--json"]);
+    expect(planned.code, planned.text).toBe(0);
+  };
   const env = {
     ...process.env,
     PATH: `${bin}${path.delimiter}${process.env.PATH ?? ""}`,
     WORKIT_SESSION_ID: "lead-1",
   };
-  const made: World = { cwd, wt: path.join(base, "trees", "a"), bin, hooks, marks, env };
-  const planned = await run(made, ["fanout", "plan", plan, "--json"]);
-  expect(planned.code, planned.text).toBe(0);
+  const made: World = { cwd, wt: path.join(base, "trees", "a"), bin, hooks, marks, plan, env };
+  await plan("feature/a");
   return made;
 };
 
@@ -171,12 +177,17 @@ const create = (at: World) => run(at, ["fanout", "worktree", "create", "a", "--j
 const release = (at: World, ...more: string[]) =>
   run(at, ["fanout", "worktree", "release", "a", ...more, "--json"]);
 
+const ok = async (result: ReturnType<typeof run>, step = 0) => {
+  const { code, text } = await result;
+  expect(code, `step ${step}: ${text}`).toBe(0);
+};
+
 /**
  * The CLI in a process of its own (a group leader, as a host's shell starts
  * it). With `dieAt`, it is killed with SIGKILL just before its nth change to
- * the filesystem (the lock files of `stacks/` left out).
+ * the filesystem (the lock files of `stacks/` left out) on a path that holds `part`.
  */
-const cli = (at: World, argv: string[], dieAt = 0): ChildProcess => {
+const cli = (at: World, argv: string[], dieAt = 0, part = ""): ChildProcess => {
   const file = path.join(at.marks, "cli.ts");
   writeFileSync(
     file,
@@ -184,10 +195,11 @@ const cli = (at: World, argv: string[], dieAt = 0): ChildProcess => {
 import { main } from ${JSON.stringify(MAIN)};
 let left = Number(process.argv[2]);
 if (left > 0)
-  for (const name of ["renameSync", "rmSync", "rmdirSync", "unlinkSync", "mkdirSync", "writeFileSync", "appendFileSync", "writeSync"]) {
+  for (const name of ["renameSync", "linkSync", "rmSync", "rmdirSync", "unlinkSync", "mkdirSync", "writeFileSync", "appendFileSync", "writeSync"]) {
     const real = fs[name];
     fs[name] = (...args) => {
-      if (!String(args[0]).includes("/stacks") && --left === 0) process.kill(process.pid, "SIGKILL");
+      const paths = args.slice(0, 2).join(" ");
+      if (!paths.includes("/stacks") && paths.includes(${JSON.stringify(part)}) && --left === 0) process.kill(process.pid, "SIGKILL");
       return real(...args);
     };
   }
@@ -227,8 +239,11 @@ function killGroup(child: ChildProcess): void {
   }
 }
 
-const appears = async (file: string): Promise<void> => {
-  while (!existsSync(file)) await Bun.sleep(20);
+const appears = async (file: string, child: ChildProcess): Promise<void> => {
+  while (!existsSync(file)) {
+    if (child.exitCode !== null) throw new Error(`exited ${child.exitCode} before ${file}`);
+    await Bun.sleep(20);
+  }
 };
 
 const rows = (at: World, type: string) => {
@@ -238,18 +253,25 @@ const rows = (at: World, type: string) => {
 };
 
 /** The slice's worktree is whole: on its branch, clean, installed, and no longer locked. */
-const expectMade = (at: World) => {
+const expectMade = (at: World, mode = "new") => {
   expect(git(at.wt, "branch", "--show-current")).toBe("feature/a");
   expect(git(at.wt, "status", "--porcelain")).toBe("");
   expect(readdirSync(path.join(at.wt, "node_modules", "leftpad"))).toEqual(["package.json"]);
   expect(git(at.cwd, "worktree", "list", "--porcelain")).not.toContain("locked");
   expect(rows(at, "fanout.worktree.created").at(-1)).toMatchObject({
     slice: "a",
-    mode: "new",
-    baseSha: git(at.cwd, "rev-parse", "main"),
+    mode,
+    head: git(at.cwd, "rev-parse", "main"),
+    ...(mode === "new" ? { baseSha: git(at.cwd, "rev-parse", "main") } : {}),
     adminToken: expect.stringMatching(/^[0-9a-f]{32}$/),
   });
 };
+
+/** A create that starts over finds the branch the killed one had made. */
+const startedOver = (step: string): string =>
+  step === "git writes the files" || step === "the worktree is added, its branch not made"
+    ? "new"
+    : "resume";
 
 /** Nothing of the slice's worktree is left, and the branch is kept. */
 const expectReleased = (at: World) => {
@@ -304,17 +326,21 @@ if [ -e "${at.marks}/hang" ]; then echo > "${at.marks}/hung"; exec sleep 60; fi`
 /** Kill a create while it hangs in `step`; only the CLI (its children live on), or all of it. */
 const killedIn = async (step: string, whole: boolean): Promise<World> => {
   const at = await world();
+  await killedCreate(at, step, whole);
+  return at;
+};
+
+const killedCreate = async (at: World, step: string, whole: boolean): Promise<void> => {
   const hung = HANGS[step](at);
   const child = cli(at, ["fanout", "worktree", "create", "a"]);
   const gone = new Promise((resolve) => child.once("exit", resolve));
-  await appears(hung);
+  await appears(hung, child);
   if (whole) killGroup(child);
   else child.kill("SIGKILL");
   // Not `close`: the children that live on hold the pipes open.
   await gone;
   rmSync(path.join(at.marks, "hang"), { force: true });
   rmSync(path.join(at.marks, "hang-install"), { force: true });
-  return at;
 };
 
 for (const step of Object.keys(HANGS))
@@ -361,17 +387,209 @@ test.skipIf(!posix)(
   SLOW,
 );
 
+for (const step of Object.keys(HANGS))
+  test.skipIf(!posix)(
+    `Given a create killed while ${step}, in whose worktree someone then wrote a file, When create or release runs, Then both refuse and keep it, and release --force drops it`,
+    async () => {
+      const at = await killedIn(step, true);
+      writeFileSync(path.join(at.wt, "notes.txt"), "mine\n");
+      for (const refused of [await create(at), await release(at), await create(at)]) {
+        expect(refused.code, refused.text).toBe(3);
+        expect(refused.json().error).toContain("has 1 uncommitted change (?? notes.txt)");
+        expect(readFileSync(path.join(at.wt, "notes.txt"), "utf8")).toBe("mine\n");
+      }
+      await ok(release(at, "--force"));
+      expectReleased(at);
+    },
+    SLOW,
+  );
+
+/** What someone else puts at the slice's path once they deleted Workit's tree. */
+const THEIRS: Record<string, (at: World) => void> = {
+  "a clone": (at) => {
+    git(at.cwd, "clone", "-q", at.cwd, at.wt);
+    writeFileSync(path.join(at.wt, "mine.txt"), "mine\n");
+    git(at.wt, "add", "-A");
+    git(at.wt, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "mine");
+  },
+  "a plain directory": (at) => {
+    mkdirSync(at.wt);
+    writeFileSync(path.join(at.wt, "mine.txt"), "mine\n");
+  },
+};
+for (const step of ["git writes the files", "the dependencies install"])
+  for (const [what, put] of Object.entries(THEIRS))
+    test.skipIf(!posix)(
+      `Given ${what} at the path of a create killed while ${step}, When create or release runs, even with --force, Then it is kept, and once it is moved away the slice can be made`,
+      async () => {
+        const at = await killedIn(step, true);
+        rmSync(at.wt, { recursive: true });
+        put(at);
+        const before = readdirSync(at.wt);
+        for (const refused of [await create(at), await release(at), await release(at, "--force")]) {
+          expect(refused.code, refused.text).toBe(3);
+          expect(refused.json().error).toContain(at.wt);
+          expect(readdirSync(at.wt)).toEqual(before);
+          expect(readFileSync(path.join(at.wt, "mine.txt"), "utf8")).toBe("mine\n");
+        }
+        renameSync(at.wt, path.join(at.marks, "theirs"));
+        await ok(create(at));
+        expectMade(at, startedOver(step));
+      },
+      SLOW,
+    );
+
+for (const step of Object.keys(HANGS))
+  test.skipIf(!posix)(
+    `Given a create killed while ${step}, whose tree someone deleted, When create runs, Then it is made again; When release runs, Then it is closed`,
+    async () => {
+      const at = await killedIn(step, true);
+      rmSync(at.wt, { recursive: true });
+      await ok(create(at));
+      expectMade(at, startedOver(step));
+      await ok(release(at));
+      const other = await killedIn(step, true);
+      rmSync(other.wt, { recursive: true });
+      await ok(release(other));
+      expectReleased(other);
+      await ok(create(other));
+    },
+    SLOW,
+  );
+
 test.skipIf(!posix)(
-  "Given a killed create in whose worktree someone then wrote a file, When create or release runs, Then the file is kept",
+  "Given a killed create whose tree someone moved with staged work, When create or release runs, Then git's side of that tree is kept",
   async () => {
-    const at = await killedIn("the branch is made", true);
+    const at = await killedIn("the dependencies install", true);
+    const moved = path.join(at.marks, "moved");
+    renameSync(at.wt, moved);
+    writeFileSync(path.join(moved, "staged.txt"), "mine\n");
+    git(moved, "add", "staged.txt");
+    for (const refused of [await create(at), await release(at, "--force")]) {
+      expect(refused.code, refused.text).toBe(3);
+      expect(refused.text).toContain("git worktree repair");
+      expect(git(moved, "status", "--porcelain")).toBe("A  staged.txt");
+    }
+  },
+  SLOW,
+);
+
+for (const step of ["the worktree is added, its branch not made", "the branch is made"])
+  test.skipIf(!posix)(
+    `Given a commit made after a create was killed while ${step}, When create or release runs, Then the commit is never orphaned and the refusal names the way out`,
+    async () => {
+      const at = await killedIn(step, true);
+      writeFileSync(path.join(at.wt, "work.txt"), "mine\n");
+      git(at.wt, "add", "-A");
+      git(at.wt, "commit", "-qm", "feat: work");
+      const sha = git(at.wt, "rev-parse", "HEAD");
+      const refused = await create(at);
+      expect(refused.code, refused.text).toBe(3);
+      expect(git(at.wt, "rev-parse", "HEAD")).toBe(sha);
+      if (step === "the worktree is added, its branch not made") {
+        const kept = await release(at, "--force");
+        expect(kept.code, kept.text).toBe(3);
+        expect(kept.json().unblock).toContain(`git -C ${at.wt} branch `);
+        git(at.wt, "branch", "rescue");
+      }
+      await ok(release(at));
+      expect(git(at.cwd, "for-each-ref", "--contains", sha, "refs/heads")).not.toBe("");
+    },
+    SLOW,
+  );
+
+for (const step of Object.keys(HANGS))
+  test.skipIf(!posix)(
+    `Given a create killed while ${step}, When the slice is planned on another branch, Then create makes it there`,
+    async () => {
+      const at = await killedIn(step, true);
+      await at.plan("feature/b");
+      await ok(create(at));
+      expect(git(at.wt, "branch", "--show-current")).toBe("feature/b");
+      expect(git(at.wt, "status", "--porcelain")).toBe("");
+      await ok(release(at));
+      expectReleased(at);
+    },
+    SLOW,
+  );
+
+test.skipIf(!posix)(
+  "Given a killed create in a repository that tracks a node_modules, When create runs again, Then the tracked files stay and the tree is clean",
+  async () => {
+    const at = await world();
+    mkdirSync(path.join(at.cwd, "test", "node_modules", "x"), { recursive: true });
+    writeFileSync(path.join(at.cwd, "test", "node_modules", "x", "i.js"), "fixture\n");
+    git(at.cwd, "add", "-f", "test");
+    git(at.cwd, "commit", "-qm", "chore: fixture");
+    await killedCreate(at, "the dependencies install", true);
+    await ok(create(at));
+    expectMade(at);
+    expect(existsSync(path.join(at.wt, "test", "node_modules", "x", "i.js"))).toBe(true);
+  },
+  SLOW,
+);
+
+/** Kill a release just before its first change whose path or target holds `part`. */
+const killedRelease = async (at: World, part: string) => {
+  const end = await ended(cli(at, ["fanout", "worktree", "release", "a"], 1, part));
+  expect(end.signal, end.text).toBe("SIGKILL");
+};
+
+for (const how of ["killed", "refused"])
+  test.skipIf(!posix || root)(
+    `Given a release ${how} before it deletes, When the tree is moved and create or release runs, Then git's side of the moved tree is kept`,
+    async () => {
+      const at = await world();
+      await ok(create(at));
+      if (how === "killed") await killedRelease(at, `${at.wt}/`);
+      else {
+        const server = path.join(at.wt, "d");
+        chmodSync(server, 0o500);
+        chmodSync(at.wt, 0o500);
+        expect((await release(at)).code).toBe(1);
+        chmodSync(at.wt, 0o700);
+        chmodSync(server, 0o700);
+      }
+      const moved = path.join(at.marks, "moved");
+      git(at.cwd, "worktree", "move", "--force", "--force", at.wt, moved);
+      git(moved, "checkout", "-q", "--detach");
+      git(moved, "commit", "-q", "--allow-empty", "-m", "feat: detached work");
+      const sha = git(moved, "rev-parse", "HEAD");
+      writeFileSync(path.join(moved, "staged.txt"), "mine\n");
+      git(moved, "add", "staged.txt");
+      const released = await release(at, "--force");
+      expect(released.code, released.text).toBe(0);
+      expect(released.json().data.removed).toBe(false);
+      await ok(create(at));
+      expect(git(moved, "rev-parse", "HEAD")).toBe(sha);
+      expect(git(moved, "status", "--porcelain")).toContain("A  staged.txt");
+    },
+    SLOW,
+  );
+
+test.skipIf(!posix)(
+  "Given a release killed in the middle of its delete, When someone writes in the tree, Then release and create refuse; When git's admin dir is another worktree's by then, Then that one is kept",
+  async () => {
+    const at = await world();
+    await ok(create(at));
+    await killedRelease(at, path.join(at.wt, "d"));
     writeFileSync(path.join(at.wt, "notes.txt"), "mine\n");
-    const refused = await release(at);
-    expect(refused.code).toBe(3);
-    expect(refused.json().error).toContain("has 1 uncommitted change (?? notes.txt)");
-    const again = await create(at);
-    expect(again.code, again.text).toBe(0);
-    expect(readFileSync(path.join(at.wt, "notes.txt"), "utf8")).toBe("mine\n");
+    for (const refused of [await create(at), await release(at)]) {
+      expect(refused.code, refused.text).toBe(3);
+      expect(readFileSync(path.join(at.wt, "notes.txt"), "utf8")).toBe("mine\n");
+    }
+    rmSync(path.join(at.wt, "notes.txt"));
+    // Up to the last record: tree and admin dir are gone.
+    await killedRelease(at, "/scratch/");
+    const other = path.join(at.marks, "other", "a");
+    git(at.cwd, "worktree", "add", "-q", "-b", "user", other, "main");
+    writeFileSync(path.join(other, "staged.txt"), "mine\n");
+    git(other, "add", "staged.txt");
+    // The inode a new directory may get again, whatever this filesystem does.
+    await ok(release(at));
+    expect(git(other, "status", "--porcelain")).toBe("A  staged.txt");
+    expect(rows(at, "fanout.worktree.released").at(-1)).toMatchObject({ outcome: "removed" });
+    expect(existsSync(at.wt)).toBe(false);
   },
   SLOW,
 );
@@ -399,8 +617,9 @@ test.skipIf(!posix)(
   async () => {
     const at = await world();
     const installing = HANGS["the dependencies install"](at);
-    const first = ended(cli(at, ["fanout", "worktree", "create", "a"]));
-    await appears(installing);
+    const child = cli(at, ["fanout", "worktree", "create", "a"]);
+    const first = ended(child);
+    await appears(installing, child);
     for (const second of [await create(at), await release(at, "--force")]) {
       expect(second.code, second.text).toBe(4);
       expect(second.json().error).toContain("another workit command is at work on slice a");
@@ -426,6 +645,7 @@ test.skipIf(!posix || root)(
     expect(rows(at, "fanout.worktree.released")).toEqual([]);
     const parent = path.dirname(at.wt);
     for (const name of readdirSync(parent)) chmodSync(path.join(parent, name, "d"), 0o700);
+    expect(readdirSync(parent)).toEqual(["a"]);
     const again = await release(at);
     expect(again.code, again.text).toBe(0);
     expect(again.json().data).toMatchObject({ removed: true });
@@ -434,6 +654,28 @@ test.skipIf(!posix || root)(
     const made = await create(at);
     expect(made.code, made.text).toBe(0);
     expect(existsSync(path.join(at.wt, "d", "file.txt"))).toBe(true);
+  },
+  SLOW,
+);
+
+test.skipIf(!posix || root)(
+  "Given a worktree in a directory that cannot be written, When released, Then nothing of it is deleted, and it can be moved and is then left alone",
+  async () => {
+    const at = await world();
+    await ok(create(at));
+    const parent = path.dirname(at.wt);
+    chmodSync(parent, 0o500);
+    const failed = await release(at);
+    chmodSync(parent, 0o700);
+    expect(failed.code, failed.text).toBe(1);
+    expect(git(at.wt, "status", "--porcelain")).toBe("");
+    expect(existsSync(path.join(at.wt, "node_modules", "leftpad", "package.json"))).toBe(true);
+    const moved = path.join(at.marks, "moved");
+    git(at.cwd, "worktree", "move", at.wt, moved);
+    writeFileSync(path.join(moved, "staged.txt"), "mine\n");
+    git(moved, "add", "staged.txt");
+    await ok(release(at));
+    expect(git(moved, "status", "--porcelain")).toBe("A  staged.txt");
   },
   SLOW,
 );
@@ -483,11 +725,6 @@ const killedAtEachStep = async (
     }
     await after(step);
   }
-};
-
-const ok = async (result: ReturnType<typeof run>, step = 0) => {
-  const { code, text } = await result;
-  expect(code, `step ${step}: ${text}`).toBe(0);
 };
 
 test.skipIf(!posix)(

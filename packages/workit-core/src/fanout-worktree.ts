@@ -13,30 +13,30 @@
 //
 // A create can be killed at any step (the install takes minutes), so it says
 // whose the worktree is before there is one: a `fanout.worktree.creating` row
-// with the token, and `git worktree add --lock --reason "workit-creating
-// <token>"`, which git writes before the first file. The lock goes once
-// `fanout.worktree.created` is recorded; until then the next create finishes
-// the worktree and a release removes it.
+// with a token and the commit it starts at, and `git worktree add --lock
+// --reason "workit-creating <token>"`, which git writes before the first file.
+// The lock goes once `fanout.worktree.created` is recorded; until then the
+// next create finishes the worktree and a release removes it.
 //
 // release: refuses while the worktree has uncommitted changes unless forced,
 // and records its `git status` in the ledger first
-// (`fanout.worktree.releasing`). Then it renames the tree to the name that row
-// holds, in one step, and deletes it there, with git's admin dir and the
-// worker's out-of-tree scratch dir. `git worktree remove` would not do: when
-// it fails half way it has dropped the admin dir and left a tree nobody owns.
-// `fanout.worktree.released` comes last, so without it the next release or
-// create goes on from what is left. The branch is kept. Both verbs hold the
-// slice's lock, which a killed holder does not keep.
+// (`fanout.worktree.releasing`). Then it locks the worktree with the reason
+// "workit-releasing <token>" and deletes it (removeOurs) in an order that
+// keeps it provably Workit's until nothing but empty shells is left: what git
+// does not track, the tracked files, git's admin dir, then the links between
+// the two. `git worktree remove` would not do: when it fails half way it has
+// dropped the admin dir and left a tree nobody owns. `fanout.worktree.released`
+// comes last. A release that failed or was killed goes on from the lock. The
+// branch is kept. Both verbs hold the slice's lock, which a killed holder does
+// not keep.
 //
-// Release only removes a worktree that `create` made for this fanout, slice
-// and path, on the slice's branch or detached; never the main checkout, the
-// one the command runs in, or a worktree someone else made there, not even
-// with --force. "Made by create" is exact: create writes
-// a random token into git's admin dir for the worktree
-// (`.git/worktrees/<id>/workit-fanout-token`) and records it with the admin
-// dir's id and inode; release and adopt need all three to match. A worktree
-// removed by hand and re-added at the path gets a new admin dir without the
-// token, on any filesystem (no birth time needed). A row from before the
+// Nothing is deleted because of its path, its lock or its inode alone: every
+// delete goes through proveOurs, again right before it. What is not proven
+// Workit's stays on disk, and the command says what stands there. Release
+// never removes the main checkout, the worktree the command runs in, or one
+// someone else made at the path, not even with --force. A finished worktree
+// also has the token in its admin dir (`.git/worktrees/<id>/workit-fanout-token`),
+// which its row records with the dir's id and inode. A row from before the
 // token is matched by time only, so release refuses --force for it. An empty
 // directory that existed before `create` is left in place.
 import { randomBytes } from "node:crypto";
@@ -194,84 +194,369 @@ function rowsAt(cwd: string, plan: FanoutFile, slice: Slice, target: string): Ro
   );
 }
 
-/** How the lock reason of a worktree whose create has not finished starts; the token follows. */
-const CREATING_REASON = "workit-creating";
-const creatingReason = (token: string): string => `${CREATING_REASON} ${token}`;
-const isCreating = (entry: WorktreeEntry): boolean =>
-  entry.lockReason?.split(" ")[0] === CREATING_REASON;
+/** How the lock reason of a worktree starts while its create or its release is not finished; the token follows. */
+const CREATING = "workit-creating";
+const RELEASING = "workit-releasing";
+
+/** What Workit's own lock on an admin dir says; null without one. */
+function ownLock(admin: string): { word: string; token: string } | null {
+  const [word, token] = readText(path.join(admin, "locked"))?.split(" ") ?? [];
+  return (word === CREATING || word === RELEASING) && token ? { word, token } : null;
+}
+
+const readText = (file: string): string | null => readBytes(file)?.toString().trim() ?? null;
+
+/** `<common>/worktrees`: where git keeps the admin dirs of linked worktrees. */
+const adminRoot = (cwd: string): string => path.join(gitCommonDir(cwd) ?? cwd, "worktrees");
+
+const namesIn = (dir: string): string[] => {
+  try {
+    return fs.readdirSync(dir);
+  } catch {
+    return [];
+  }
+};
+
+/** The tree an admin dir belongs to, as git has it; null when the dir does not say. */
+const treeOf = (admin: string): string | null => {
+  const link = readText(path.join(admin, "gitdir"));
+  return link ? path.dirname(path.resolve(admin, link)) : null;
+};
+
+type Proof = { ok: true; admin: string } | { ok: false; what: string; empty: boolean };
+
+/**
+ * Is what stands at `tree` the worktree Workit marked with `token`? Only when
+ * all of these hold: `<tree>/.git` is a file that points to an admin dir of
+ * this repository, that admin dir is locked with Workit's reason and the
+ * token, and its `gitdir` points back to this tree. Everything that deletes,
+ * finishes or changes a worktree asks this first, and again right before it
+ * acts. `empty`: there is nothing at the path, or an empty directory; that
+ * proves nothing about a tree, which may have been moved.
+ */
+function proveOurs(cwd: string, tree: string, token: string): Proof {
+  const no = (what: string, empty = false): Proof => ({ ok: false, what, empty });
+  let link: string;
+  try {
+    if (!fs.lstatSync(tree).isDirectory()) return no("not a directory");
+    if (fs.readdirSync(tree).length === 0) return no("an empty directory", true);
+  } catch (error) {
+    const { code, message } = error as NodeJS.ErrnoException;
+    return code === "ENOENT" ? no("gone", true) : no(`not readable (${message})`);
+  }
+  const file = path.join(tree, ".git");
+  try {
+    if (!fs.lstatSync(file).isFile()) return no("a repository of its own");
+    link = fs.readFileSync(file, "utf8");
+  } catch {
+    return no("a plain directory");
+  }
+  const to = /^gitdir: (.+)$/mu.exec(link)?.[1].trim();
+  const admin = to ? path.resolve(tree, to) : null;
+  if (!admin || !samePath(path.dirname(admin), adminRoot(cwd)))
+    return no("a worktree of another repository");
+  if (ownLock(admin)?.token !== token) return no("another worktree");
+  const back = treeOf(admin);
+  if (!back || !samePath(back, tree)) return no(`a copy of the worktree git has at ${back}`);
+  return { ok: true, admin };
+}
+
+/** The admin dir git has for a worktree at `tree` under Workit's `token`, whatever stands there now. */
+const registered = (cwd: string, tree: string, token: string): string | null =>
+  namesIn(adminRoot(cwd))
+    .map((id) => path.join(adminRoot(cwd), id))
+    .find((admin) => {
+      if (ownLock(admin)?.token !== token) return false;
+      const back = treeOf(admin);
+      // Without its `gitdir` only the lock is left: the last file removeOurs deletes.
+      return back ? samePath(back, tree) : namesIn(admin).length === 1;
+    }) ?? null;
+
+/** Nothing but `.git` is left in the tree (or was ever written). */
+const isBare = (tree: string): boolean => namesIn(tree).every((name) => name === ".git");
+
+/** The files of an admin dir that only tie it to its tree: they go last. */
+const LINKS = new Set(["gitdir", "locked"]);
+
+/** What git keeps in an admin dir while an operation is under way. */
+const UNDERWAY =
+  /^(?:MERGE_HEAD|MERGE_AUTOSTASH|CHERRY_PICK_HEAD|REVERT_HEAD|BISECT_LOG|BISECT_START|rebase-merge|rebase-apply|sequencer)$/u;
+
+/** The commit a detached worktree is on when no branch, tag or remote ref holds it; else null. */
+function looseCommit(cwd: string, admin: string, row: Row): string | null {
+  const head = readText(path.join(admin, "HEAD"));
+  if (!head || !/^[0-9a-f]{40,64}$/u.test(head) || head === row.head) return null;
+  const refs = gitRun(cwd, ["for-each-ref", "--count=1", "--contains", head]);
+  return refs.ok && refs.stdout.trim() ? null : head;
+}
+
+/**
+ * Why git's admin dir of a tree that is not at its path must stay, or null
+ * when nothing would go with it: no staged change, no commit only it reaches,
+ * no operation under way, no submodule. The tree may have been moved with
+ * `mv`, which nothing here can see.
+ */
+function adminHolds(cwd: string, admin: string, row: Row): string | null {
+  const names = namesIn(admin);
+  const underway = names.find((name) => UNDERWAY.test(name));
+  if (underway) return `an operation under way (${underway})`;
+  if (namesIn(path.join(admin, "modules")).length) return "submodules";
+  const loose = looseCommit(cwd, admin, row);
+  if (loose) return `the commit ${loose.slice(0, 12)}, which is on no branch`;
+  if (!names.includes("index")) return null;
+  const staged = gitRun(cwd, [`--git-dir=${admin}`, "diff-index", "--cached", "--quiet", "HEAD"]);
+  return staged.ok ? null : "staged changes";
+}
+
+/** Put `word` and `token` as the lock reason of `admin`; why not, or null. Never over someone else's lock. */
+function setLock(admin: string, word: string, token: string): string | null {
+  const file = path.join(admin, "locked");
+  const own = ownLock(admin);
+  if (own && own.token !== token) return "another workit command locked it";
+  // Written aside first: a kill or a full disk never leaves a lock without its token.
+  const next = path.join(admin, `locked.${process.pid}`);
+  try {
+    fs.writeFileSync(next, `${word} ${token}\n`);
+    if (own) fs.renameSync(next, file);
+    else
+      try {
+        // A link, unlike a rename, never replaces a lock taken meanwhile.
+        fs.linkSync(next, file);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "EEXIST") throw error;
+        // No hard links on this filesystem.
+        fs.copyFileSync(next, file, fs.constants.COPYFILE_EXCL);
+      }
+    return null;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EEXIST"
+      ? "someone else locked it just now"
+      : `it cannot be locked (${(error as Error).message})`;
+  } finally {
+    fs.rmSync(next, { force: true });
+  }
+}
+
+/** Take Workit's own lock off, never another's. */
+const dropLock = (admin: string, token: string): void => {
+  if (ownLock(admin)?.token === token) fs.rmSync(path.join(admin, "locked"), { force: true });
+};
+
+/** What git does not track in `tree`, whole directories where it can, relative paths. */
+const untracked = (tree: string, ...only: string[]): string[] =>
+  nulList(gitRun(tree, ["ls-files", "-z", "--others", "--directory", ...only]).stdout);
+
+/**
+ * Delete the worktree Workit marked with `token`, tree and admin dir; null, or
+ * why it stopped. The caller has decided that its content may go. The proof is
+ * asked again before each delete, and the order keeps it true as long as
+ * anything of worth is left, so the next run can go on:
+ *
+ * 1. what git does not track, while the `.gitignore` files still say so, then
+ *    the tracked files (git reads those as deleted, which loses nothing);
+ * 2. the admin dir but its links, the index first and HEAD last;
+ * 3. `<tree>/.git`, the tree (rmdir: it goes only when it is empty), the links.
+ */
+function removeOurs(cwd: string, tree: string, token: string): string | null {
+  try {
+    let proof = proveOurs(cwd, tree, token);
+    if (!proof.ok && !proof.empty) return `${tree} is ${proof.what}`;
+    const drop = (file: string) => {
+      const now = proveOurs(cwd, tree, token);
+      if (!now.ok) throw new Error(`${tree} is now ${now.what}`);
+      removeTree(file);
+    };
+    if (proof.ok) {
+      if (fs.existsSync(path.join(proof.admin, "index")))
+        // Without the slash: a link goes, never what it points at.
+        for (const file of untracked(tree)) drop(path.join(tree, file.replace(/\/+$/u, "")));
+      for (const name of fs.readdirSync(tree)) if (name !== ".git") drop(path.join(tree, name));
+      for (const name of inOrder(proof.admin)) drop(path.join(proof.admin, name));
+      proof = proveOurs(cwd, tree, token);
+      if (!proof.ok) return `${tree} is now ${proof.what}`;
+      fs.unlinkSync(path.join(tree, ".git"));
+    }
+    if (fs.existsSync(tree)) fs.rmdirSync(tree);
+    const admin = registered(cwd, tree, token);
+    if (!admin) return null;
+    const drained = (name: string) => {
+      const now = proveOurs(cwd, tree, token);
+      if (now.ok || !now.empty || registered(cwd, tree, token) !== admin)
+        throw new Error(`${tree} is in use again`);
+      removeTree(path.join(admin, name));
+    };
+    for (const name of inOrder(admin)) drained(name);
+    for (const name of ["gitdir", "locked"]) drained(name);
+    fs.rmdirSync(admin);
+    return null;
+  } catch (error) {
+    return (error as Error).message;
+  }
+}
+
+/** An admin dir's names but its links: the index first, HEAD last (adminHolds reads both). */
+const inOrder = (admin: string): string[] => {
+  const rank = (name: string) => (name === "index" ? 0 : name === "HEAD" ? 2 : 1);
+  return namesIn(admin)
+    .filter((name) => !LINKS.has(name))
+    .toSorted((a, b) => rank(a) - rank(b));
+};
+
+/** A create or a release of this slice that did not get to its end, as its lock tells. */
+type Stopped = {
+  word: string;
+  /** The row the token is in. */
+  row: Row;
+  token: string;
+  admin: string;
+  proof: Proof;
+};
+
+function stoppedAt(cwd: string, plan: FanoutFile, slice: Slice, target: string): Stopped | null {
+  const rows = rowsAt(cwd, plan, slice, target);
+  for (const row of rows.toReversed()) {
+    const token = row.adminToken;
+    if (typeof token !== "string") continue;
+    const admin = registered(cwd, target, token);
+    const lock = admin && ownLock(admin);
+    if (!admin || !lock) continue;
+    const proof = proveOurs(cwd, target, token);
+    if (
+      lock.word === CREATING &&
+      rows.some((made) => isMade(made) && made.seq > creatingSeq(rows, token))
+    ) {
+      // Killed between its last record and the unlock: it is finished.
+      if (proof.ok) dropLock(admin, token);
+      return null;
+    }
+    return { word: lock.word, row, token, admin, proof };
+  }
+  return null;
+}
+
+const isMade = (row: Row): boolean => row.type === "fanout.worktree.created";
+const creatingSeq = (rows: readonly Row[], token: string): number =>
+  rows.findLast((row) => row.type === "fanout.worktree.creating" && row.adminToken === token)
+    ?.seq ?? Number.POSITIVE_INFINITY;
+
+/**
+ * The uncommitted changes of a stopped worktree, or the failure that says why
+ * they cannot be read. A deleted file is none: git or the release that stopped
+ * may have left it out, and its content is in HEAD.
+ */
+function unsaved({ admin }: Stopped, tree: string): string[] | FanoutError {
+  if (isBare(tree)) return [];
+  if (!fs.existsSync(path.join(admin, "index"))) {
+    // Git was killed while it wrote the files; it writes the index last. With
+    // one, git can tell its own files from anyone else's.
+    fs.rmSync(path.join(admin, "index.lock"), { force: true });
+    gitRun(tree, ["read-tree", "HEAD"]);
+  }
+  const lines = uncommitted(tree);
+  return Array.isArray(lines) ? lines.filter((line) => !line.startsWith(" D ")) : lines;
+}
+
+/** What to say about a path where something else stands than the worktree Workit made. */
+const notOurs = (slice: Slice, target: string, what: string) =>
+  fanoutFail(
+    "blocked",
+    `${target} is ${what}, not the worktree workit fanout worktree create made for slice ${slice.id}; nothing was changed`,
+    `move it away, then run this again; or set slice ${slice.id}'s worktree to another path`,
+  );
+
+const looseFail = (tree: string, slice: Slice, commit: string, out?: Record<string, unknown>) =>
+  fanoutFail(
+    "blocked",
+    `${tree} is on the commit ${commit.slice(0, 12)}, which is on no branch; nothing was removed`,
+    `keep it with git -C ${tree} branch <name>, then workit fanout worktree release ${slice.id}`,
+    out,
+  );
+
+const changes = (dirty: string[]): string =>
+  `has ${dirty.length} uncommitted change${dirty.length === 1 ? "" : "s"} (${dirty.slice(0, 3).join(", ")}${dirty.length > 3 ? ", …" : ""})`;
+
+const dirtyFail = (tree: string, slice: Slice, dirty: string[], out?: Record<string, unknown>) =>
+  fanoutFail(
+    "blocked",
+    `${tree} ${changes(dirty)}; recorded in the ledger, nothing removed`,
+    `commit them on ${slice.branch} (workit git commit), or pass --force to drop them`,
+    out,
+  );
+
+/**
+ * Why a stopped worktree cannot go without losing work, or null. `forced`: the
+ * user drops its uncommitted changes. A commit no ref holds is kept even then,
+ * and what stands at the path must be the worktree itself, or nothing.
+ */
+function stoppedHolds(
+  cwd: string,
+  slice: Slice,
+  target: string,
+  stopped: Stopped,
+  forced: boolean,
+): FanoutError | null {
+  const { proof, admin, row } = stopped;
+  if (!proof.ok && !proof.empty) return notOurs(slice, target, proof.what);
+  if (!proof.ok || isBare(target)) {
+    const holds = adminHolds(cwd, admin, row);
+    return holds
+      ? fanoutFail(
+          "blocked",
+          `the tree of slice ${slice.id} is not at ${target} any more, and git's record of it still has ${holds}; nothing was removed`,
+          `moved it? git worktree repair <where it is now>. Deleted it? git worktree unlock ${target}, then git worktree remove ${target}`,
+        )
+      : null;
+  }
+  const loose = looseCommit(cwd, admin, row);
+  if (loose) return looseFail(target, slice, loose);
+  if (forced) return null;
+  const dirty = unsaved(stopped, target);
+  if (!Array.isArray(dirty)) return dirty;
+  if (dirty.length === 0) return null;
+  return fanoutFail(
+    "blocked",
+    `${target} was left by a create or release that stopped, and ${changes(dirty)}; nothing was changed`,
+    `commit or move them, or drop them with workit fanout worktree release ${slice.id} --force`,
+  );
+}
 
 type Owned = {
   row: Row;
   /** The admin dir is the one the row recorded, not one that only fits its time. */
   exact: boolean;
-  /** Its create never finished: what is missing, or null for a finished one. */
-  begun: { token: string; admin: string } | null;
+  /** The token the row recorded; null for a row from before it. */
+  token: string | null;
+  admin: string;
 };
 
 /**
- * The live row of the worktree at `entry`: the newest `created` one for this
- * fanout, slice and path, or the `creating` one of a create that did not
- * finish. Null once a later release removed that worktree (a row is void once
- * its worktree is gone), and unless the worktree there is the one it recorded.
- * `exact`: the admin dir's token, id and inode match the row, or (`creating`)
- * its lock carries the row's token. A row without a token (written before it)
- * matches when the admin dir is no older than the row, which a re-added
- * worktree also passes, so it is never exact. Anything else is someone else's
- * worktree.
+ * The live row of the finished worktree at `entry`: the newest `created` one for
+ * this fanout, slice and path. Null once a later release removed that worktree
+ * (a row is void once its worktree is gone), and unless the worktree there is
+ * the one it recorded. `exact`: the admin dir's token, id and inode match the
+ * row, and the dir's `gitdir` names this tree. A row without a token (written
+ * before it) matches when the admin dir is no older than the row, which a
+ * re-added worktree also passes, so it is never exact. Anything else is someone
+ * else's worktree.
  */
 function ownedBy(cwd: string, plan: FanoutFile, slice: Slice, entry: WorktreeEntry): Owned | null {
   const rows = rowsAt(cwd, plan, slice, entry.path);
-  const row = rows.findLast(
-    ({ type }) => type === "fanout.worktree.created" || type === "fanout.worktree.creating",
-  );
+  const row = rows.findLast(isMade);
   if (!row || rows.some((later) => later.seq > row.seq && isRemoval(later))) return null;
-  if (row.type === "fanout.worktree.creating") {
-    if (typeof row.adminToken !== "string") return null;
-    const admin = creatingAdmin(cwd, row.adminToken);
-    return admin && entry.lockReason === creatingReason(row.adminToken)
-      ? { row, exact: true, begun: { token: row.adminToken, admin } }
-      : null;
-  }
   const admin = adminDir(entry.path);
-  if (!admin) return null;
+  const back = admin && treeOf(admin.path);
+  if (!admin || !back || !samePath(back, entry.path)) return null;
   if (typeof row.adminToken === "string")
     return row.adminToken === admin.token && row.adminId === admin.id && row.adminIno === admin.ino
-      ? { row, exact: true, begun: null }
+      ? { row, exact: true, token: row.adminToken, admin: admin.path }
       : null;
   const made = admin.birthMs ?? admin.mtimeMs;
   if (made + CLOCK_SLACK_MS < Date.parse(row.at)) return null;
-  return { row, exact: false, begun: null };
+  return { row, exact: false, token: null, admin: admin.path };
 }
 
 const isRemoval = (row: Row): boolean =>
   row.type === "fanout.worktree.released" && row.outcome === "removed";
-
-/** The admin dir whose lock carries `token`: found without the tree, which may be half there. */
-function creatingAdmin(cwd: string, token: string): string | null {
-  const common = gitCommonDir(cwd);
-  if (!common) return null;
-  const root = path.join(common, "worktrees");
-  let ids: string[] = [];
-  try {
-    ids = fs.readdirSync(root);
-  } catch {
-    return null;
-  }
-  const id = ids.find(
-    (name) =>
-      readBytes(path.join(root, name, "locked"))
-        ?.toString()
-        .trim() === creatingReason(token),
-  );
-  return id === undefined ? null : path.join(root, id);
-}
-
-/**
- * Git was killed while it wrote the files of a new worktree: it writes the
- * index last, so without one nobody has worked there yet.
- */
-const isHalfWritten = (begun: Owned["begun"]): boolean =>
-  begun !== null && !fs.existsSync(path.join(begun.admin, "index"));
 
 /** The variable that marks the processes of a create's install. */
 const CREATE_ENV = "WORKIT_FANOUT_CREATE";
@@ -866,14 +1151,11 @@ export function removeWorkerScratch(dir: string, env: NodeJS.ProcessEnv = proces
   return true;
 }
 
-/** The node_modules directories a cut short install left, removed: an install starts clean. */
-function dropModules(dir: string, depth = 0): void {
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    const child = path.join(dir, entry.name);
-    if (entry.name === "node_modules") removeTree(child);
-    else if (depth < 2 && !entry.name.startsWith(".")) dropModules(child, depth + 1);
-  }
+/** Remove the node_modules a cut short install left: ignored directories only, never a tracked one. */
+function dropModules(cwd: string, tree: string, token: string): void {
+  for (const file of untracked(tree, "--ignored", "--exclude-standard"))
+    if (path.basename(file) === "node_modules" && proveOurs(cwd, tree, token).ok)
+      removeTree(path.join(tree, file.replace(/\/+$/u, "")));
 }
 
 type CreateInput = {
@@ -917,14 +1199,52 @@ function makeSliceWorktree(
   const scratch = workerScratch(cwd, slice.id);
   const unsafe = scratchProblem(scratch, process.env);
   if (unsafe) return scratchBlocked(new Error(unsafe));
-  const pending = pendingRelease(cwd, plan, slice, target);
-  if (pending) {
-    const finished = finishRelease(cwd, plan, slice, target, pending, input.actor);
-    if (!finished.ok) return finished;
+  let begun = stoppedAt(cwd, plan, slice, target);
+  if (begun && !(begun.word === CREATING && begun.row.branch === slice.branch && begun.proof.ok)) {
+    // A release that stopped, a create for another branch, or no tree: end it, then make a new one.
+    const ended = endStopped(cwd, plan, slice, target, begun, false, input.actor);
+    if (!ended.ok) return ended;
+    begun = null;
   }
-  let worktrees = listWorktrees(cwd);
+  if (begun) {
+    stopStrays(begun.token);
+    const bare = isBare(target);
+    const holds = stoppedHolds(cwd, slice, target, begun, false);
+    if (holds) return holds;
+    if (bare) {
+      // Git had written nothing yet.
+      const ended = endStopped(cwd, plan, slice, target, begun, false, input.actor);
+      if (!ended.ok) return ended;
+      begun = null;
+    } else {
+      const head = gitRun(target, ["rev-parse", "HEAD"]).stdout.trim();
+      const on = gitRun(target, ["symbolic-ref", "--quiet", "--short", "HEAD"]).stdout.trim();
+      if (on && on !== slice.branch)
+        return fanoutFail(
+          "blocked",
+          `${target} is a worktree on ${on}, not ${slice.branch}; nothing was changed`,
+          `workit fanout worktree release ${slice.id} (${on} is kept), then create it again`,
+        );
+      if (head !== begun.row.head)
+        return fanoutFail(
+          "blocked",
+          `${target} has commits made after its create was stopped; nothing was changed`,
+          `workit fanout worktree release ${slice.id} (${slice.branch} keeps them), then create it again`,
+        );
+      // The files git did not get to; one that is there is never written over.
+      const filled = gitRun(target, ["checkout-index", "--all", "--index", "--quiet"], SLOW);
+      const left = filled.ok ? uncommitted(target) : [];
+      if (!filled.ok || !Array.isArray(left) || left.length)
+        return fanoutFail(
+          "failed",
+          `the files of ${target} cannot be completed: ${filled.stderr.trim().split("\n")[0] || "it is not clean"}`,
+          `workit fanout worktree release ${slice.id}, then create it again`,
+        );
+    }
+  }
+  const worktrees = listWorktrees(cwd);
   const localRef = `refs/heads/${slice.branch}`;
-  let existing = worktrees.find((entry) => samePath(entry.path, target));
+  const existing = worktrees.find((entry) => samePath(entry.path, target));
   const base = {
     fanout: plan.name,
     slice: slice.id,
@@ -932,36 +1252,19 @@ function makeSliceWorktree(
     base: slice.base,
     path: target,
   };
-  let begun: ({ row: Row } & NonNullable<Owned["begun"]>) | null = null;
-  if (existing) {
+  if (existing && !begun) {
     if (existing.branch !== null && existing.branch !== localRef)
       return fanoutFail(
         "blocked",
         `${target} is a worktree on ${existing.branch.replace(/^refs\/heads\//u, "")}, not ${slice.branch}`,
         `release it first, or set slice ${slice.id}'s worktree to another path`,
       );
-    const owned = ownedBy(cwd, plan, slice, existing);
-    if (!owned)
+    if (!ownedBy(cwd, plan, slice, existing))
       return fanoutFail(
         "blocked",
         `${target} is a worktree that workit fanout worktree create did not make for slice ${slice.id}`,
         `remove it yourself (git worktree remove ${target}) once you know what it holds`,
       );
-    if (owned.begun) begun = { ...owned.begun, row: owned.row };
-    // Killed between its last record and the unlock.
-    else if (isCreating(existing)) gitRun(cwd, ["worktree", "unlock", existing.path]);
-  }
-  if (begun) {
-    stopStrays(begun.token);
-    if (isHalfWritten(begun)) {
-      removeTree(existing?.path ?? target);
-      removeTree(begun.admin);
-      worktrees = listWorktrees(cwd);
-      existing = undefined;
-      begun = null;
-    }
-  }
-  if (existing && !begun) {
     excludeScratch(cwd);
     const kept = ensureScratch(scratch);
     if (kept instanceof Error) return scratchBlocked(kept);
@@ -992,6 +1295,22 @@ function makeSliceWorktree(
       },
     };
   }
+  /** Record what this create is making, and the commit its worktree is on. */
+  const creating = (head: string | null) =>
+    appendObserved(cwd, {
+      type: "fanout.worktree.creating",
+      actor: input.actor,
+      fanout: plan.name,
+      slice: slice.id,
+      branch: slice.branch,
+      path: target,
+      scratch,
+      mode,
+      head,
+      dirExisted,
+      adminToken: token,
+      ...(base.base === slice.base ? {} : { startBase: base.base }),
+    });
   const notes: string[] = [];
   let mode: CreateOutcome["mode"] = "resume";
   let dirExisted = false;
@@ -1007,7 +1326,8 @@ function makeSliceWorktree(
     else if (mode === "new") parent = plan.slices.find((other) => other.branch === slice.base);
     notes.push("finished the worktree of a create that was stopped before its end");
     // Only the killed create's own git can have held it.
-    if (existing?.branch === null) fs.rmSync(path.join(begun.admin, "index.lock"), { force: true });
+    if (existing?.branch === null && proveOurs(cwd, target, token).ok)
+      fs.rmSync(path.join(begun.admin, "index.lock"), { force: true });
   } else {
     const elsewhere = worktrees.find((entry) => entry.branch === localRef);
     if (elsewhere)
@@ -1065,25 +1385,13 @@ function makeSliceWorktree(
     }
     token = randomBytes(16).toString("hex");
     // Recorded first: a create killed from here on can be finished or released.
-    const intent = appendObserved(cwd, {
-      type: "fanout.worktree.creating",
-      actor: input.actor,
-      fanout: plan.name,
-      slice: slice.id,
-      branch: slice.branch,
-      path: target,
-      scratch,
-      mode,
-      dirExisted,
-      adminToken: token,
-      ...(base.base === slice.base ? {} : { startBase: base.base }),
-    });
+    const intent = creating(resolveRef(cwd, add.at(-1) ?? "") ?? resolveRef(cwd, localRef));
     if (!intent.ok)
       return fanoutFail(
         "unavailable",
         `cannot record the worktree in the ledger (${intent.error}); nothing was made`,
       );
-    const lock = ["--lock", "--reason", creatingReason(token)];
+    const lock = ["--lock", "--reason", `${CREATING} ${token}`];
     // The setting does nothing but reach every process git starts (stopStrays).
     const config = ["-c", `workit.creating=${token}`];
     const added = gitRun(cwd, [...config, "worktree", "add", ...lock, ...add], SLOW);
@@ -1103,9 +1411,9 @@ function makeSliceWorktree(
       const branched = gitBranch(target, { name: slice.branch, base: base.base });
       if (!branched.ok) {
         if (!begun) {
-          // The worktree was made by this call a moment ago and is clean.
-          gitRun(cwd, ["worktree", "unlock", target]);
-          gitRun(cwd, ["worktree", "remove", target], SLOW);
+          // Made by this call a moment ago: it goes, unless something is in it already.
+          const fresh = stoppedAt(cwd, plan, slice, target);
+          if (fresh) endStopped(cwd, plan, slice, target, fresh, false, input.actor);
         }
         return fanoutFail(
           branched.code,
@@ -1115,6 +1423,9 @@ function makeSliceWorktree(
         );
       }
       notes.push(...branched.data.notes);
+      // It fetches: the base may have moved on since `add`.
+      const moved = gitRun(target, ["rev-parse", "HEAD"]).stdout.trim();
+      if (moved !== gitRun(target, ["rev-parse", "HEAD@{1}"]).stdout.trim()) creating(moved);
     }
   }
   if (begun && mode === "new") recordBranchBase(target, slice.branch, base.base);
@@ -1131,7 +1442,7 @@ function makeSliceWorktree(
   excludeScratch(cwd);
   const made = ensureScratch(scratch);
   if (made instanceof Error) return scratchBlocked(made);
-  if (begun) dropModules(target);
+  if (begun) dropModules(cwd, target, token);
   const deps = worktreeDependencies(
     mainCheckout(cwd),
     target,
@@ -1174,7 +1485,8 @@ function makeSliceWorktree(
       `${target} is made but cannot be recorded in the ledger (${recorded.error})`,
       `workit fanout worktree create ${slice.id} finishes it`,
     );
-  gitRun(cwd, ["worktree", "unlock", target]);
+  if (admin) dropLock(admin.path, token);
+  else gitRun(cwd, ["worktree", "unlock", target]);
   return {
     ok: true,
     data: {
@@ -1303,73 +1615,122 @@ const heldLines = (held: ReadonlyArray<{ id: string; cmd: string; reason: string
 
 type ReleaseInput = { slice: string; force: boolean; actor: LedgerActor; env?: NodeJS.ProcessEnv };
 
-/**
- * The `releasing` row of a release that moved the slice's tree away and did
- * not get to its end, or null. One that stopped before the move left the
- * worktree whole, so that is released (or used) like any other.
- */
-function pendingRelease(cwd: string, plan: FanoutFile, slice: Slice, target: string): Row | null {
-  const row = rowsAt(cwd, plan, slice, target).findLast(
-    (candidate) => candidate.type !== "fanout.worktree.released" || isRemoval(candidate),
-  );
-  if (row?.type !== "fanout.worktree.releasing" || typeof row.aside !== "string") return null;
-  return fs.existsSync(row.aside) || !fs.existsSync(target) ? row : null;
-}
-
-/**
- * The end of a release, from the moved tree on: git's admin dir, the tree, the
- * scratch dirs, then the record. Each step is skipped when an earlier run did
- * it, so a release that fails or is killed here goes on when it runs again.
- */
-function finishRelease(
+/** Record that the slice's worktree is gone; `row` says how it was. */
+const recordRemoved = (
   cwd: string,
   plan: FanoutFile,
   slice: Slice,
   target: string,
   row: Row,
   actor: LedgerActor,
-): FanoutResult<{ scratch: string[] }> {
-  const aside = String(row.aside);
-  let scratch: string[] = [];
-  try {
-    const common = gitCommonDir(cwd);
-    const admin = common ? path.join(common, "worktrees", String(row.adminId)) : null;
-    // The id alone may be a later worktree's; the inode is the dir's own to its last file.
-    if (admin && fs.existsSync(admin) && worktreeDeps.stat(admin).ino.toString() === row.adminIno) {
-      const token = readBytes(path.join(admin, FANOUT_TOKEN_FILE))?.toString().trim() ?? null;
-      if (token === row.adminToken || !fs.existsSync(target)) removeTree(admin);
-    }
-    removeTree(aside);
-    scratch = workerScratchesOf(cwd, target).filter((dir) => removeWorkerScratch(dir));
-    if (row.dirExisted === true) fs.mkdirSync(target, { recursive: true });
-  } catch (error) {
-    return fanoutFail(
-      "failed",
-      `the worktree of slice ${slice.id} is released, but what is left of it cannot be deleted: ${(error as Error).message}`,
-      `close what holds it open or fix its permissions, then workit fanout worktree release ${slice.id} goes on`,
-      { path: target, left: aside },
-    );
-  }
+): FanoutResult<null> => {
   const recorded = appendObserved(cwd, {
     type: "fanout.worktree.released",
     actor,
     fanout: plan.name,
     slice: slice.id,
-    branch: slice.branch,
-    path: row.path,
-    head: row.head,
-    uncommittedCount: row.uncommittedCount,
-    uncommitted: row.uncommitted,
-    forced: row.forced,
+    branch: row.branch,
+    path: row.path ?? target,
+    head: row.head ?? null,
+    uncommittedCount: row.uncommittedCount ?? 0,
+    uncommitted: row.uncommitted ?? [],
+    forced: row.forced === true,
     outcome: "removed",
   });
   return recorded.ok
-    ? { ok: true, data: { scratch } }
+    ? { ok: true, data: null }
     : fanoutFail(
         "unavailable",
         `the worktree of slice ${slice.id} is gone, but that cannot be recorded in the ledger (${recorded.error})`,
         `workit fanout worktree release ${slice.id} records it`,
       );
+};
+
+/** Delete a locked worktree that may go, its scratch dirs, and record it. */
+function finishRelease(
+  cwd: string,
+  plan: FanoutFile,
+  slice: Slice,
+  target: string,
+  row: Row,
+  token: string,
+  actor: LedgerActor,
+): FanoutResult<{ scratch: string[] }> {
+  let failed = removeOurs(cwd, target, token);
+  let scratch: string[] = [];
+  if (failed === null)
+    try {
+      scratch = workerScratchesOf(cwd, target).filter((dir) => removeWorkerScratch(dir));
+      if (row.dirExisted === true) fs.mkdirSync(target, { recursive: true });
+    } catch (error) {
+      failed = (error as Error).message;
+    }
+  if (failed !== null)
+    return fanoutFail(
+      "failed",
+      `the release of slice ${slice.id} stopped before its end: ${failed}`,
+      `close what is open there or fix its permissions, then workit fanout worktree release ${slice.id}${row.forced === true ? " --force" : ""} goes on`,
+    );
+  const recorded = recordRemoved(cwd, plan, slice, target, row, actor);
+  return recorded.ok ? { ok: true, data: { scratch } } : recorded;
+}
+
+/**
+ * End a create or a release that stopped: delete what it left when that is
+ * proven Workit's and holds no work (`forced`: no commit), else say why not.
+ */
+function endStopped(
+  cwd: string,
+  plan: FanoutFile,
+  slice: Slice,
+  target: string,
+  stopped: Stopped,
+  forced: boolean,
+  actor: LedgerActor,
+): FanoutResult<{ scratch: string[] }> {
+  if (stopped.proof.ok) stopStrays(stopped.token);
+  const holds = stoppedHolds(cwd, slice, target, stopped, forced);
+  if (holds) return holds;
+  if (!forced && !isBare(target) && namesIn(path.join(stopped.admin, "modules")).length)
+    return submodulesFail(target);
+  // From here on it is a release, and says so if it is killed.
+  const unlocked = setLock(stopped.admin, RELEASING, stopped.token);
+  if (unlocked)
+    return fanoutFail(
+      "failed",
+      `${target} is not released: ${unlocked}; nothing was removed`,
+      `free some space or fix the permissions, then workit fanout worktree release ${slice.id}`,
+    );
+  return finishRelease(cwd, plan, slice, target, stopped.row, stopped.token, actor);
+}
+
+/**
+ * Nothing stands at the path and no lock names the slice, but its newest row
+ * says a create or a release was under way: where its tree is now, "gone", or
+ * null when no row is open.
+ */
+function openRow(
+  cwd: string,
+  plan: FanoutFile,
+  slice: Slice,
+  target: string,
+): { row: Row; movedTo: string | null } | null {
+  const row = rowsAt(cwd, plan, slice, target).findLast(
+    ({ type, outcome }) => type !== "fanout.worktree.released" || outcome !== "refused",
+  );
+  if (row?.type !== "fanout.worktree.creating" && row?.type !== "fanout.worktree.releasing")
+    return null;
+  const root = adminRoot(cwd);
+  const carrier = namesIn(root).find((id) => {
+    const admin = path.join(root, id);
+    return (
+      ownLock(admin)?.token === row.adminToken ||
+      readText(path.join(admin, FANOUT_TOKEN_FILE)) === row.adminToken ||
+      // A worktree from before the token has only its admin dir's name.
+      (row.minted === true && id === row.adminId)
+    );
+  });
+  return { row, movedTo: carrier ? (treeOf(path.join(root, carrier)) ?? carrier) : null };
 }
 
 /**
@@ -1416,43 +1777,67 @@ async function releaseWorktree(
     procsStopped: [],
     notes: [],
   };
-  const finish = (row: Row): FanoutResult<ReleaseOutcome> => {
-    const finished = finishRelease(cwd, plan, slice, target, row, input.actor);
-    if (!finished.ok) return { ...finished, data: { ...out, ...finished.data } };
+  const removed = (scratch: string[]): FanoutResult<ReleaseOutcome> => {
     out.removed = true;
-    out.scratch = finished.data.scratch;
+    out.scratch = scratch;
     if (out.unpushed)
-      out.notes.push(`${slice.branch} is kept with ${out.unpushed} commit(s) not on the remote`);
+      out.notes.push(`${out.branch} is kept with ${out.unpushed} commit(s) not on the remote`);
     return { ok: true, data: out };
   };
-  const pending = pendingRelease(cwd, plan, slice, target);
-  if (pending) {
-    out.head = typeof pending.head === "string" ? pending.head : null;
-    out.dirty = Array.isArray(pending.uncommitted) ? pending.uncommitted.map(String) : [];
-    out.forced = pending.forced === true;
-    out.unpushed = unpushedCount(cwd, slice.branch);
-    out.notes.push("went on with a release that had stopped before its end");
-    return finish(pending);
+  const failure = (failed: FanoutError): FanoutError => ({
+    ...failed,
+    data: { ...out, ...failed.data },
+  });
+  const stoppedOne = stoppedAt(cwd, plan, slice, target);
+  if (stoppedOne) {
+    const { row, proof } = stoppedOne;
+    out.branch = typeof row.branch === "string" ? row.branch : slice.branch;
+    out.head = typeof row.head === "string" ? row.head : null;
+    out.unpushed = unpushedCount(cwd, out.branch);
+    if (inside(cwd, target)) return insideFail(target, slice);
+    if (proof.ok) {
+      const held = heldWithin(target, { env, caller: input.actor.session ?? null });
+      if (held.length) return heldFail(target, held, out);
+      const dirty = unsaved(stoppedOne, target);
+      if (Array.isArray(dirty)) out.dirty = dirty;
+      const holds = stoppedHolds(cwd, slice, target, stoppedOne, input.force);
+      if (holds) return failure(holds);
+      const left = await stopWithin(target, slice, input, env, out);
+      if (left) return left;
+    }
+    out.notes.push(
+      `ended a ${stoppedOne.word === CREATING ? "create" : "release"} that had stopped before its end`,
+    );
+    const ended = endStopped(cwd, plan, slice, target, stoppedOne, input.force, input.actor);
+    return ended.ok ? removed(ended.data.scratch) : failure(ended);
   }
   if (index < 0) {
-    if (fs.existsSync(target))
+    const there = proveOurs(cwd, target, "");
+    if (!there.ok && !there.empty)
       return fanoutFail(
         "blocked",
         `${target} is not a worktree of this repository; nothing was removed`,
         "remove it yourself once you know what it holds",
       );
-    out.notes.push(`no worktree at ${target}; nothing to release`);
+    const open = openRow(cwd, plan, slice, target);
+    if (open?.movedTo) {
+      out.notes.push(
+        `the worktree of slice ${slice.id} is at ${open.movedTo} now; it is not touched, and nothing is left to release here`,
+      );
+      closeRow(cwd, open.row, input.actor, "moved");
+    } else if (open) {
+      // Its tree and git's record of it are gone: only this was missing.
+      const scratch = workerScratchesOf(cwd, target).filter((dir) => removeWorkerScratch(dir));
+      if (open.row.dirExisted === true) fs.mkdirSync(target, { recursive: true });
+      const recorded = recordRemoved(cwd, plan, slice, target, open.row, input.actor);
+      return recorded.ok ? removed(scratch) : failure(recorded);
+    } else out.notes.push(`no worktree at ${target}; nothing to release`);
     return { ok: true, data: out };
   }
   const entry = worktrees[index];
   if (index === 0)
     return fanoutFail("blocked", `${target} is the main checkout; it is never released`);
-  if (inside(cwd, entry.path))
-    return fanoutFail(
-      "blocked",
-      `this command runs inside ${entry.path}`,
-      `run it from the main checkout: workit fanout --cwd <main checkout> worktree release ${slice.id}`,
-    );
+  if (inside(cwd, entry.path)) return insideFail(entry.path, slice);
   if (entry.branch !== null && entry.branch !== `refs/heads/${slice.branch}`)
     return fanoutFail(
       "blocked",
@@ -1471,37 +1856,34 @@ async function releaseWorktree(
       `${entry.path} was created before workit recorded worktree identity, so it cannot be told from a worktree someone re-added there; --force is refused and nothing was removed`,
       `release it without --force, or remove it yourself (git worktree remove ${entry.path}) once you know what it holds`,
     );
-  if (entry.locked && !isCreating(entry))
+  if (entry.locked)
     return fanoutFail(
       "failed",
       `${entry.path} is locked${entry.lockReason ? ` (${entry.lockReason})` : ""}; nothing was removed`,
       `git worktree unlock ${entry.path}, then release again`,
     );
   out.head = entry.head;
-  const caller = input.actor.session ?? null;
-  const held = heldWithin(entry.path, { env, caller });
-  if (held.length)
-    return fanoutFail(
-      "blocked",
-      `${entry.path} has a registered process this session may not stop: ${heldLines(held)}; nothing was removed`,
-      `stop it (workit stop ${held[0].id}) or let its owner stop it, then release again`,
-      { ...out },
-    );
-  if (owned.begun) stopStrays(owned.begun.token);
-  const admin = owned.begun?.admin ?? adminDir(entry.path)?.path ?? null;
-  // Git never got to the end of its files: there is no work in them, and no status to read.
-  const half = isHalfWritten(owned.begun);
-  const dirty = half ? [] : uncommitted(entry.path);
+  const held = heldWithin(entry.path, { env, caller: input.actor.session ?? null });
+  if (held.length) return heldFail(entry.path, held, out);
+  const { admin } = owned;
+  const dirty = uncommitted(entry.path);
   if (!Array.isArray(dirty)) return dirty;
   out.dirty = dirty;
   out.unpushed = unpushedCount(cwd, slice.branch);
-  if (!input.force && !half && admin && hasSubmodules(entry.path, admin))
+  if (!input.force && hasSubmodules(entry.path, admin))
+    return submodulesFail(entry.path, { ...out });
+  const loose = looseCommit(cwd, admin, owned.row);
+  if (loose) return looseFail(entry.path, slice, loose, { ...out });
+  try {
+    fs.accessSync(path.dirname(entry.path), fs.constants.W_OK);
+  } catch (error) {
     return fanoutFail(
       "failed",
-      `${entry.path} contains submodules, whose own commits would go with it; nothing was removed`,
-      `push what they hold, then release again with --force`,
+      `${entry.path} cannot be removed from its directory: ${(error as Error).message}; nothing was removed`,
+      `fix the permissions of ${path.dirname(entry.path)}, then release again`,
       { ...out },
     );
+  }
   const row = {
     actor: input.actor,
     fanout: plan.name,
@@ -1513,32 +1895,20 @@ async function releaseWorktree(
     uncommitted: rowSample(out.dirty),
     forced: input.force,
   };
-  const refuse = () =>
-    fanoutFail(
-      "blocked",
-      `${entry.path} has ${out.dirty.length} uncommitted change${out.dirty.length === 1 ? "" : "s"} (${out.dirty.slice(0, 3).join(", ")}${out.dirty.length > 3 ? ", …" : ""}); recorded in the ledger, nothing removed`,
-      `commit them on ${slice.branch} (workit git commit), or pass --force to drop them`,
-      { ...out },
-    );
   const refused = out.dirty.length > 0 && !input.force;
-  // Record first: once the worktree is gone its state cannot be read back, and
-  // this row is what a release that stops half way is finished by.
+  // A worktree from before the token gets one for its release.
+  const token = owned.token ?? randomBytes(16).toString("hex");
+  // Record first: once the worktree is gone its state cannot be read back.
   const recorded = appendObserved(cwd, {
     ...row,
     ...(refused
       ? { type: "fanout.worktree.released", outcome: "refused" }
       : {
           type: "fanout.worktree.releasing",
-          aside: path.join(
-            path.dirname(entry.path),
-            `.${path.basename(entry.path)}.releasing-${randomBytes(8).toString("hex")}`,
-          ),
-          adminId: admin ? path.basename(admin) : null,
-          adminIno: admin ? worktreeDeps.stat(admin).ino.toString() : null,
-          adminToken: admin
-            ? (readBytes(path.join(admin, FANOUT_TOKEN_FILE))?.toString().trim() ?? null)
-            : null,
+          adminId: path.basename(admin),
+          adminToken: token,
           dirExisted: owned.row.dirExisted === true,
+          ...(owned.token ? {} : { minted: true }),
         }),
   });
   if (!recorded.ok)
@@ -1546,51 +1916,100 @@ async function releaseWorktree(
       "unavailable",
       `cannot record the worktree state in the ledger (${recorded.error}); nothing was removed`,
     );
-  if (refused) return refuse();
-  const stopped = await stopProcesses({ within: entry.path }, `released slice ${slice.id}`, {
+  if (refused) return dirtyFail(entry.path, slice, out.dirty, { ...out });
+  const releasing = recorded.value as Row;
+  /** Nothing was deleted: the worktree is as it was, and the row is closed. */
+  const giveUp = (failed: FanoutError): FanoutError => {
+    dropLock(admin, token);
+    closeRow(cwd, releasing, input.actor, "stopped");
+    return failed;
+  };
+  const unlocked = setLock(admin, RELEASING, token);
+  if (unlocked)
+    return giveUp(
+      fanoutFail(
+        "failed",
+        `${entry.path} is not released: ${unlocked}; nothing was removed`,
+        `see git worktree list --verbose, then release again`,
+        { ...out },
+      ),
+    );
+  const left = await stopWithin(entry.path, slice, input, env, out);
+  if (left) return giveUp(left);
+  if (!input.force) {
+    // A process may have written on its way out.
+    const late = uncommitted(entry.path);
+    if (!Array.isArray(late)) return giveUp(late);
+    out.dirty = late;
+    if (late.length) return giveUp(dirtyFail(entry.path, slice, late, { ...out }));
+  }
+  const proof = proveOurs(cwd, entry.path, token);
+  if (!proof.ok) return giveUp(notOurs(slice, entry.path, proof.what));
+  const finished = finishRelease(cwd, plan, slice, entry.path, releasing, token, input.actor);
+  return finished.ok ? removed(finished.data.scratch) : failure(finished);
+}
+
+/** Say what became of a create or release whose worktree is not removed: `moved` or `stopped`. */
+const closeRow = (cwd: string, row: Row, actor: LedgerActor, outcome: string): void => {
+  appendObserved(cwd, {
+    type: "fanout.worktree.released",
+    actor,
+    fanout: row.fanout,
+    slice: row.slice,
+    branch: row.branch,
+    path: row.path,
+    head: row.head ?? null,
+    outcome,
+  });
+};
+
+const submodulesFail = (tree: string, out?: Record<string, unknown>) =>
+  fanoutFail(
+    "failed",
+    `${tree} contains submodules, whose own commits would go with it; nothing was removed`,
+    `push what they hold, then release with --force`,
+    out,
+  );
+
+const insideFail = (tree: string, slice: Slice) =>
+  fanoutFail(
+    "blocked",
+    `this command runs inside ${tree}`,
+    `run it from the main checkout: workit fanout --cwd <main checkout> worktree release ${slice.id}`,
+  );
+
+const heldFail = (tree: string, held: ReturnType<typeof heldWithin>, out: ReleaseOutcome) =>
+  fanoutFail(
+    "blocked",
+    `${tree} has a registered process this session may not stop: ${heldLines(held)}; nothing was removed`,
+    `stop it (workit stop ${held[0].id}) or let its owner stop it, then release again`,
+    { ...out },
+  );
+
+/** Stop the registered processes in `tree`; the failure when one still runs. */
+async function stopWithin(
+  tree: string,
+  slice: Slice,
+  input: ReleaseInput,
+  env: NodeJS.ProcessEnv,
+  out: ReleaseOutcome,
+): Promise<FanoutError | null> {
+  const stopped = await stopProcesses({ within: tree }, `released slice ${slice.id}`, {
     env,
     actor: input.actor,
-    caller,
+    caller: input.actor.session ?? null,
   });
   out.procsStopped = stopped.stopped.map((proc) => proc.id);
   out.notes.push(...stopped.stopped.map((proc) => `stopped process ${proc.id} (${proc.cmd})`));
   const left = [...stopped.skipped, ...stopped.failed];
-  if (left.length)
-    return fanoutFail(
-      "blocked",
-      `${entry.path} still runs a registered process: ${heldLines(left)}; nothing was removed`,
-      `stop it (workit stop ${left[0].id}), then release again`,
-      { ...out },
-    );
-  if (!input.force && !half) {
-    // A process may have written on its way out.
-    const late = uncommitted(entry.path);
-    if (!Array.isArray(late)) return late;
-    out.dirty = late;
-    if (late.length) {
-      appendObserved(cwd, {
-        ...row,
-        type: "fanout.worktree.released",
-        uncommittedCount: late.length,
-        uncommitted: rowSample(late),
-        outcome: "refused",
-      });
-      return refuse();
-    }
-  }
-  const releasing = recorded.value as Row;
-  try {
-    // One step: before it the worktree is whole, after it the path is free.
-    if (fs.existsSync(entry.path)) fs.renameSync(entry.path, String(releasing.aside));
-  } catch (error) {
-    return fanoutFail(
-      "failed",
-      `${entry.path} cannot be moved away: ${(error as Error).message}; nothing was removed`,
-      "close what has it open (a shell, an editor, a server) or fix the permissions, then release again",
-      { ...out },
-    );
-  }
-  return finish(releasing);
+  return left.length
+    ? fanoutFail(
+        "blocked",
+        `${tree} still runs a registered process: ${heldLines(left)}; nothing was removed`,
+        `stop it (workit stop ${left[0].id}), then release again`,
+        { ...out },
+      )
+    : null;
 }
 
 /** What `git status` lists in `worktree`, a judge's `.workit-scratch` left out; the failure when git cannot say. */

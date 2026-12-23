@@ -126,23 +126,33 @@ reference has the details.
 
 `workit fanout worktree create` and `release` can be killed at any step (a
 shell's time limit during the dependency install is the usual one). Run either
-command again; nothing has to be removed by hand:
+command again:
 
 - After a killed `create`, `create` finishes the same worktree and installs its
-  dependencies from the start, and `release` removes it. Files someone wrote
-  there since are kept, and `release` refuses to drop them without `--force`.
-  Until then `git worktree list` shows it as locked, with the reason
-  `workit-creating`, so no cleanup takes it.
+  dependencies from the start, and `release` removes it. When its files were
+  deleted meanwhile, `create` makes it again.
 - After a `release` that failed or was killed, `release` goes on where it
-  stopped, and `create` finishes the release before it makes the worktree
-  again. When the message names a file or directory that cannot be deleted,
-  close what has it open or fix its permissions first. What is left is beside
-  the worktree's place, in `.<slice>.releasing-<id>`.
+  stopped (with `--force` again, if it had that), and `create` finishes the
+  release before it makes the worktree again. When the message names a file or
+  directory that cannot be deleted, close what has it open or fix its
+  permissions first.
+- Until then `git worktree list --verbose` shows the worktree as locked, with
+  the reason `workit-creating` or `workit-releasing`, so no cleanup takes it.
 - `busy` (exit 4) with "another workit command is at work on slice" means the
   other command is still running: let it finish. The lock of a killed command
   is taken over at once, or after 30 seconds when it was killed while it took
   the lock.
 
-A worktree Workit did not make at that path is refused and kept, as before. A
-worktree left by a Workit version before this one has no record to go on from:
-remove it with `git worktree remove <path>` once you know what it holds.
+Workit never deletes work it cannot tell from its own, so it refuses, changes
+nothing and names the way out when:
+
+| What it finds | Way out |
+| --- | --- |
+| Files someone wrote in the half-made worktree | Commit them, or `release --force` to drop them |
+| Commits made there | `release` when they are on the slice's branch, which is kept; else `git -C <worktree> branch <name>` first |
+| Something else at the path (a clone, another worktree, a directory) | Move it away, then run the command again |
+| The worktree is gone, but git's record of it has staged changes or a commit no branch holds | `git worktree repair <where it is now>` when it was moved with `mv` |
+
+A worktree left half made by a Workit version before this one has no record to
+go on from: remove it with `git worktree remove <path>` once you know what it
+holds.
