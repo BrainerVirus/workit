@@ -225,6 +225,10 @@ const continueWith = (
 const continueCall = (childID: string): string =>
   `subagent ${JSON.stringify({ sessionID: childID, prompt: "<the next round's work>" })}`;
 
+/** Why a judge is not continued as `asked`, with the call for each thing the lead may want. */
+const judgeStays = (childID: string, agent: string | null, asked: string): string =>
+  `delegation_lineage_denied: this child is a judge (${agent ?? "its launch says so"}) and never becomes ${asked}: it does not change the work it judged; for another round of it, repeat this call without "agent": ${continueCall(childID)}; to have the work changed, launch a new workit-implementer subagent without a sessionID, with "WORKTREE: <the worktree>" as the prompt's first line`;
+
 /**
  * Why a child no worker row covers cannot be continued, with the next call:
  * for the role asked for, or for `agent`, what the child itself runs as (null:
@@ -1198,6 +1202,15 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     retainPending = false,
   ): boolean => {
     if (childTakenElsewhere(coordinator, pending, childID)) return false;
+    // Its hold ran out before it started: another worker may be there by now.
+    if (pending.worktree !== null && holdIsOver(pending.at)) {
+      const listed = new TaskStore(root).listTasks();
+      if (!listed.ok) return false;
+      if (holderOf(listed.data, pending.worktree, pending.workerId) !== null) {
+        releaseLaunch(coordinator, pending);
+        return false;
+      }
+    }
     pending.childID = childID;
     const current = revisions(pending.taskId);
     if (!current) return false;
@@ -1525,6 +1538,14 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
             ),
           ).length
         : 0;
+      const asked = record(event.input).agent;
+      const runsAs = child.agent ?? childAgents.get(child.id) ?? null;
+      if (
+        typeof asked === "string" &&
+        !JUDGE_AGENTS.has(asked) &&
+        ((runsAs !== null && JUDGE_AGENTS.has(runsAs)) || isJudge(coordinator, child.id))
+      )
+        throw new LaunchRefused(judgeStays(child.id, runsAs, asked));
       // A judge launched without an assignment (#1150) continues like any native child.
       if (bound === 1) followUps.add(child.id);
       if (bound === 1 || isJudge(coordinator, child.id) || !ownsActiveTask(coordinator)) return;

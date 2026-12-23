@@ -722,6 +722,63 @@ test("Given a plugin reload between a launch and its start, Then the worktree st
   expect(value.workers()).toHaveLength(2);
 });
 
+test("Given a finished or running judge, When the lead continues it as an implementer, Then it is refused with both next calls, also after a restart; continued as a judge it passes", async () => {
+  const value = await fixture();
+  const { prompt, worktree } = await value.create("hotfix", "--branch", "fix/hotfix");
+  await value.host.run("c1", { agent: "workit-verifier", description: "V", prompt }, "ses_v");
+  const more = (agent?: string) => ({
+    ...(agent && { agent }),
+    description: "Fix it",
+    prompt: `WORKTREE: ${worktree}\nYou found it, fix it.`,
+    sessionID: "ses_v",
+  });
+  const refuses = async (host: typeof value.host, id: string) => {
+    const before = value.workers();
+    const refused = await host.launch(id, more("workit-implementer"));
+    expect(refused).toContain("delegation_lineage_denied: this child is a judge (workit-verifier)");
+    expect(refused).toContain('subagent {"sessionID":"ses_v"');
+    expect(refused).toContain("launch a new workit-implementer subagent without a sessionID");
+    expect(value.workers()).toEqual(before);
+  };
+  await refuses(value.host, "c2");
+  await value.host.ended("ses_v");
+  await refuses(value.host, "c3");
+  await value.host.run("c4", implementer("Hotfix", prompt), "ses_i");
+  await refuses(value.host, "c5");
+  const host = await value.restart();
+  await refuses(host, "c6");
+  expect(value.by("ses_i")?.data.state).toBe("running");
+  expect(await host.launch("c7", more())).toBeNull();
+  expect(await host.launch("c8", more("workit-verifier"))).toBeNull();
+});
+
+for (const reload of [false, true])
+  test(`Given a launch that starts after its hold ran out${reload ? " and a plugin reload" : ""}, Then it binds on a free worktree and stays without a worker when another one runs there`, async () => {
+    const value = await fixture();
+    const { prompt, worktree } = await value.create("hotfix", "--branch", "fix/hotfix");
+    const free = await value.create("free", "--branch", "fix/free");
+    const first = implementer("First", prompt);
+    const alone = implementer("Alone", free.prompt);
+    expect(await value.host.launch("c1", first)).toBeNull();
+    expect(await value.host.launch("c2", alone)).toBeNull();
+    const other = value.assign("take the hotfix over", "implementer");
+    const host = reload ? await value.restart() : value.host;
+    setSystemTime(new Date(Date.now() + 11 * 60_000));
+    const named = `WORKTREE: ${worktree}\nWORKER: ${other}\nGo on.`;
+    await host.run("c3", implementer("Second", named), "ses_two");
+    await host.started("c1", first, "ses_one");
+    await host.started("c2", alone, "ses_free");
+    expect(value.by("ses_two")?.data.state).toBe("running");
+    expect(value.by("ses_free")?.data.state).toBe("running");
+    expect(value.by("ses_one")).toBeUndefined();
+    expect(
+      value
+        .workers()
+        .map((entry) => entry.data.state)
+        .toSorted(),
+    ).toEqual(["running", "running", "stopped"]);
+  });
+
 test("Given a plugin reload between a launch and its failure, Then the failure frees the worktree", async () => {
   const value = await fixture();
   const { prompt } = await value.create("hotfix", "--branch", "fix/hotfix");
