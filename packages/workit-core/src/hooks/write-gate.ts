@@ -1173,35 +1173,37 @@ const deeper = <T>(script: T | null, depth: number): T | null => {
 export const shellWrites = (
   command: string,
   depth = 0,
-  dialect: ShellDialect = "posix",
-  platform: NodeJS.Platform = process.platform,
 ): { writes: boolean; targets: string[] | null } => {
-  const { known, unknown } = writesOf(command, depth, dialect, platform);
+  const { known, unknown } = writesOf(command, depth, "posix", process.platform, false);
   return {
     writes: unknown || known.length > 0,
     targets: unknown || !known.length ? null : known,
   };
 };
 
-/** The files `command` names as written, and whether it also edits ones it does not name. */
-const writesOf = (
+/**
+ * The files `command` names as written, and whether it also edits ones it does not name.
+ * `registry`: the registry guard's reading; else the before-write gate's (shellWrites).
+ */
+export const writesOf = (
   command: string,
   depth: number,
   dialect: ShellDialect,
   platform: NodeJS.Platform,
+  registry: boolean,
 ): { known: string[]; unknown: boolean } => {
   // Git Bash is given `C:\x\y` unquoted: `/` names the same file.
   const text =
-    platform === "win32" && dialect === "posix"
+    registry && platform === "win32" && dialect === "posix"
       ? command.replace(/[^\s'"|;&<>()]*\\[^\s'"|;&<>()]+/g, (word) => word.replaceAll("\\", "/"))
       : command;
   const known: string[] = [];
   let unknown = false;
-  for (const segment of segmentsOf(text, dialect)) {
-    const words = commandWords(segment.words);
+  for (const segment of registry ? segmentsOf(text, dialect) : segmentsOf(command)) {
+    const words = registry ? commandWords(segment.words) : segment.words;
     const inner = deeper(wrappedScript(words), depth);
     if (inner !== null) {
-      const nested = writesOf(inner, depth + 1, "posix", platform);
+      const nested = writesOf(inner, depth + 1, "posix", platform, registry);
       unknown ||= nested.unknown;
       known.push(...nested.known);
     }
@@ -2386,7 +2388,7 @@ function shellGates(
   dialect: ShellDialect,
   deps: LiveDeps | undefined,
 ): HookDecision {
-  const { known, unknown } = writesOf(command, 0, dialect, process.platform);
+  const { known } = writesOf(command, 0, dialect, process.platform, true);
   // `$HOME` as the command itself sees it.
   const files = /\bHOME=/.test(command) ? known : known.map(homeExpanded);
   const forged = registryTarget(
@@ -2394,6 +2396,7 @@ function shellGates(
     files.filter((file) => !/[$`]/.test(file)),
   );
   if (forged) return registryDeny(forged);
+  const writes = shellWrites(command);
   let targets: string[] = [];
   if (owner) targets = shellMutationTargets(cwd, command, dialect);
   if (owner && targets.length) {
@@ -2403,7 +2406,7 @@ function shellGates(
       noteOverride(cwd, owner, command);
     }
   }
-  const decision = unknown || known.length ? beforeWriteGate(cwd, unknown ? null : known) : NONE;
+  const decision = writes.writes ? beforeWriteGate(cwd, writes.targets) : NONE;
   if (owner && targets.length && decision.kind === "none") claimAll(owner, targets, deps);
   return decision;
 }

@@ -485,8 +485,10 @@ its token) that authored neither branch, on a range whose set hash is the
 row's. Its 7 days run from that ledger verdict. Both the store
 (`<state>/verdicts/`) and every ledger (`<git common dir>/workit/ledger/`, a
 bare repository's or a `--separate-git-dir` one's included, or
-`<state>/folders/<slug>/ledger/` outside git) are guarded paths: an agent's Edit,
-Write, or shell write to a literal path in them, is denied (the ledger guard).
+`<state>/folders/<slug>/ledger/` outside git) are guarded paths: an agent's Edit
+or Write in them is denied (the ledger guard), and so is a redirect or one of
+the file commands Workit reads (`cp`, `mv`, `rm`, `tee`, `sed -i` …) on a
+literal path in them.
 A literal path is one the command spells out: absolute, relative to the working
 directory or from the home (`~`, `$HOME`), quoted or not, with `/` or `\` on
 Windows.

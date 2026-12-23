@@ -246,6 +246,50 @@ test("shell write recognition: working-tree edits only, with their targets; neve
     expect(shellWrites(command).writes, command).toBe(false);
 });
 
+const SCRATCH = "/tmp/x";
+/** Commands the before-write gate reads as it did before the registry guard got its own reading (#1280). */
+const UNCHANGED = [
+  "if true; then rm src/core.ts; fi",
+  "{ rm -f a; }",
+  `S=${SCRATCH}; for p in a b; do mkdir -p $S/$p; done`,
+];
+
+test("G keywords, braces and an unquoted Windows path, W shellWrites reads them, T its result is the before-write gate's own, on Windows too", () => {
+  const platform = process.platform;
+  try {
+    for (const name of [platform, "win32"]) {
+      Object.defineProperty(process, "platform", { value: name });
+      for (const command of UNCHANGED)
+        expect(shellWrites(command), command).toEqual({ writes: false, targets: null });
+      expect(shellWrites("echo x > C:\\x\\y")).toEqual({ writes: true, targets: ["C:xy"] });
+    }
+  } finally {
+    Object.defineProperty(process, "platform", { value: platform });
+  }
+});
+
+test("G an open product choice, W a command starts with a keyword or a brace, T Claude Code, Codex and OpenCode let it through; a plain write stays denied", () => {
+  const { root } = judged({ productChoiceOpen: "yes" });
+  const hosts: Record<string, (command: string) => string> = {
+    "Claude Code": (command) =>
+      claude(root, "Bash", { command }).hookSpecificOutput?.permissionDecision ?? "allow",
+    Codex: (command) =>
+      (
+        dispatchHook(
+          codexAdapter,
+          fixture("codex", "pre-tool-use-bash", root, { tool_input: { command } }),
+          {},
+        ).json as { hookSpecificOutput?: { permissionDecision?: string } }
+      ).hookSpecificOutput?.permissionDecision ?? "allow",
+    OpenCode: (command) => opencode(root, "shell", [command]).effect,
+  };
+  for (const [host, run] of Object.entries(hosts)) {
+    for (const command of UNCHANGED) expect(run(command), `${host}: ${command}`).toBe("allow");
+    for (const command of ["rm src/core.ts", "echo x > C:\\x\\y"])
+      expect(run(command), `${host}: ${command}`).toBe("deny");
+  }
+});
+
 test("the gate never blocks its own unblock path, files outside the checkout, or Markdown/docs/plans; it does gate .txt and nested docs dirs", () => {
   const { root } = judged({ productChoiceOpen: true, needsPlan: true });
   const bash = (command: string) =>
