@@ -259,7 +259,7 @@ ledger and local git only, never the forge, and any failure allows the stop.
 | --- | --- | --- | --- |
 | Claude Code | `Stop` | `{"decision":"block","reason"}` | `stop_hook_active` |
 | Codex | `Stop` | `{"decision":"block","reason"}` | `stop_hook_active` |
-| OpenCode | `session.idle` event | `session.synthetic({resume: true})` | the plugin skips the next idle |
+| OpenCode | `session.execution.succeeded` event | `session.synthetic({resume: true})` | the plugin skips the continuation's own success |
 
 **Implementer worktrees.** The `workit:implementer` agent runs without Claude
 Code's worktree isolation, which refuses any command it cannot verify and any

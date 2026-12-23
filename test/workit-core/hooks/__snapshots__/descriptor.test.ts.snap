@@ -776,7 +776,7 @@ exports[`host descriptors match their reviewed snapshots: opencode 1`] = `
         "support": "native",
       },
       "stop": {
-        "native": "event("session.idle")",
+        "native": "event("session.execution.succeeded")",
         "support": "partial",
       },
       "subagent.start": {

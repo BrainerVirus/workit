@@ -67,7 +67,7 @@ const PARITY: Record<
     "subagent.start": 'tool.hook("execute.before") subagent',
     "subagent.stop": 'tool.hook("execute.after") subagent',
     "compact.pre": 'session.hook("compaction")',
-    stop: 'event("session.idle")',
+    stop: 'event("session.execution.succeeded")',
   },
 };
 

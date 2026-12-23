@@ -22,11 +22,11 @@ export const OPENCODE_DESCRIPTOR: HostDescriptor = {
     "subagent.stop": { support: "native", native: 'tool.hook("execute.after") subagent' },
     "prompt.submit": { support: "undocumented", native: null },
     "compact.pre": { support: "native", native: 'session.hook("compaction")' },
-    // No stop hook: the plugin's event subscription sees session.idle and
+    // No stop hook: the plugin's event subscription sees session.execution.succeeded and
     // resumes the session with `ctx.session.synthetic({resume: true})`
     // (@opencode/client 2.0.18). Partial: the continuation lands after the
     // session went idle, and resume semantics are inferred from the schema.
-    stop: { support: "partial", native: 'event("session.idle")' },
+    stop: { support: "partial", native: 'event("session.execution.succeeded")' },
   },
   shellPolicy: { deny: "native", channel: "effect", failClosed: false, rewrite: "native" },
   context: {
