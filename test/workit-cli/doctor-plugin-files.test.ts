@@ -50,6 +50,21 @@ test("G Codex config enables a workit plugin whose cache is gone, W doctor runs,
   expect(row(bare.run()).status).toBe("pass");
 });
 
+test("G a Codex marketplace move that was interrupted, W doctor runs, T plugin_files says so and names `workit upgrade --hosts=codex`", () => {
+  const old = `workit@${["workflow", "toolkit"].join("-")}`;
+  const doctor = doctorFor("codex-half-moved");
+  const codexHome = path.join(doctor.home, ".codex");
+  const [plugin, marketplace] = old.split("@");
+  mkdirSync(path.join(codexHome, "plugins/cache", marketplace, plugin, "1.0.0", ".codex-plugin"), {
+    recursive: true,
+  });
+  writeFileSync(path.join(codexHome, "config.toml"), `[plugins."${old}"]\nenabled = true\n`);
+  const result = row(doctor.run());
+  expect(result.status).toBe("warn");
+  expect(result.detail).toContain(old);
+  expect(result.fix).toBe("workit upgrade --hosts=codex");
+});
+
 test("G `workit upgrade` ends verified, W doctor runs with only: upgrade, T it runs the version, asset, agent, permission, native-deny and grant-seal checks and nothing else", () => {
   const doctor = doctorFor("upgrade-only");
   const report = runDoctor({

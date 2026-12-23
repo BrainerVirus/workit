@@ -1007,42 +1007,34 @@ const opencodeRegistration = (
   return { existing, merged, pin };
 };
 
+/** Read, merge and write under the file's lock: a kill or another writer never costs the user's config. */
 function applyOpenCode(root: string | null, res: ResolvedApply): SetupResultEntry {
-  const registration = opencodeRegistration(root, res);
-  if ("error" in registration)
-    return {
-      platform: "opencode",
-      file: res.opencodeConfig,
-      status: "Failed",
-      detail: registration.error,
-    };
-  mkdirSync(path.dirname(res.opencodeConfig), { recursive: true });
-  const { existing, merged, pin } = registration;
-  const moved = merged.changed.includes("plugin");
-  if (merged.changed.length === 0) {
-    return {
-      platform: "opencode",
-      file: res.opencodeConfig,
-      status: "Skipped",
-      detail: "already registered",
-    };
-  }
-  writeFileSync(res.opencodeConfig, JSON.stringify(merged.config, null, 2) + "\n", "utf8");
-  return existing.kind === "record"
-    ? {
-        platform: "opencode",
-        file: res.opencodeConfig,
-        status: "Configured",
-        detail: moved
+  const entry = (status: SetupResultEntry["status"], detail: string): SetupResultEntry => ({
+    platform: "opencode",
+    file: res.opencodeConfig,
+    status,
+    detail,
+  });
+  try {
+    const refused = writeRefusal(res.opencodeConfig);
+    if (refused) throw new Error(refused);
+    return editConfigFile(res.opencodeConfig, ({ write }) => {
+      const registration = opencodeRegistration(root, res);
+      if ("error" in registration) return entry("Failed", registration.error);
+      const { existing, merged, pin } = registration;
+      if (merged.changed.length === 0) return entry("Skipped", "already registered");
+      write(JSON.stringify(merged.config, null, 2) + "\n");
+      if (existing.kind !== "record") return entry("Installed", `pinned ${pin}`);
+      return entry(
+        "Configured",
+        merged.changed.includes("plugin")
           ? `pinned ${pin}; moved the Workit entry from the deprecated "plugin" key to "plugins"`
           : `pinned ${pin}`,
-      }
-    : {
-        platform: "opencode",
-        file: res.opencodeConfig,
-        status: "Installed",
-        detail: `pinned ${pin}`,
-      };
+      );
+    });
+  } catch (error) {
+    return entry("Failed", error instanceof Error ? error.message : String(error));
+  }
 }
 
 // Mirror the sync-runtime plugin mirror: copy the package (minus node_modules)

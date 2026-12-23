@@ -150,6 +150,7 @@ import {
 import { removalCommand, type MigrationCopy } from "../install/migrate";
 import { ownedPaths, ownedVersion, realpathOr, shellQuote } from "../install/paths";
 import { readUpdateCache, readUpdatesMode } from "../update-settings";
+import { CODEX_LEGACY_MARKETPLACE } from "../upgrade/codex-marketplace";
 import {
   grantedCommands,
   nativeDenyHealth,
@@ -1360,11 +1361,19 @@ const checkLauncher = (res: Resolved): DoctorCheck => {
 };
 
 // A host config that registers the Workit plugin whose files are gone loads
-// nothing, silently. Read-only: the config and the directory, nothing run.
+// nothing, silently; one still under the old Codex marketplace name is a move
+// that was interrupted (upgrade removes that plugin last). Read-only: the config and the directory, nothing run.
 const checkPluginFiles = (res: Resolved): DoctorCheck => {
   const problems: string[] = [];
   const fixes: string[] = [];
   for (const install of codexWorkitInstalls(res)) {
+    if (install.marketplace === CODEX_LEGACY_MARKETPLACE) {
+      problems.push(
+        `Codex still has ${install.id}, Workit's earlier marketplace name: the move to workit@workit has not finished`,
+      );
+      fixes.push("workit upgrade --hosts=codex");
+      continue;
+    }
     if (install.root) continue;
     problems.push(
       `Codex enables ${install.id} in ${install.configFile}, but no plugin files are cached for it`,

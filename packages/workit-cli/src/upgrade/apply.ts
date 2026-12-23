@@ -58,7 +58,7 @@ import {
   type UpgradeDeps,
   type UpgradePlan,
 } from "./shared";
-import { CODEX_LEGACY_MARKETPLACE } from "./codex-marketplace";
+import { CODEX_LEGACY_MARKETPLACE, codexPluginRegistered } from "./codex-marketplace";
 
 /**
  * Apply a host-only setup preview: its host commands run on the async runner
@@ -356,6 +356,8 @@ const applyEntry = async (
   )
     return fail("Codex did not report the requested Workit version");
   if (
+    // The inventory lists no plugin whose marketplace is gone; config.toml does.
+    codexPluginRegistered(paths.codexConfig, CODEX_LEGACY_MARKETPLACE) ||
     installed.some(
       (plugin) => plugin.name === "workit" && plugin.marketplaceName === CODEX_LEGACY_MARKETPLACE,
     )
