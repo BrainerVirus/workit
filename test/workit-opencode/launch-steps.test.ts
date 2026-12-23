@@ -158,7 +158,7 @@ const plugin = async (root: string, sessions: Record<string, Session>) => {
     return emit("session.execution.started", child);
   };
   /** The call's result as OpenCode 2 gives it: the child works in the background. */
-  const started = async (id: string, input: Input, child: string) => {
+  const accepted = async (id: string, input: Input, child: string) => {
     sessions[child] ??= { parentID: LEAD };
     // The host keeps the agent a session was launched as.
     if (typeof input.agent === "string") sessions[child].agent ??= input.agent;
@@ -178,6 +178,10 @@ const plugin = async (root: string, sessions: Record<string, Session>) => {
         metadata: { sessionID: child, status: "running", truncated: false },
       },
     });
+  };
+  /** That result, and the start of the child's run. */
+  const started = async (id: string, input: Input, child: string) => {
+    await accepted(id, input, child);
     await began(child);
   };
   const failed = (id: string, input: Input) =>
@@ -212,7 +216,20 @@ const plugin = async (root: string, sessions: Record<string, Session>) => {
     expect(await launch(id, input)).toBeNull();
     await started(id, input, child);
   };
-  return { slow, emit, call, launch, created, began, started, finished, failed, ended, run };
+  return {
+    accepted,
+    slow,
+    emit,
+    call,
+    launch,
+    created,
+    began,
+    started,
+    finished,
+    failed,
+    ended,
+    run,
+  };
 };
 
 const slice = (id: string) => ({
@@ -1700,6 +1717,123 @@ test("Given a continuation from before a plugin reload, When its call fails and 
   host.slow.ses_a.catch(() => {});
   await host.failed("call_more", more);
   expect(state()).toBe("stopped");
+});
+
+const rivalOf = (host: Host, prompt: string, id = "call_rival") =>
+  host.launch(id, implementer("Rival", prompt));
+
+/** The host accepts a follow-up; its run, if one is owed, has not started. */
+const accepted = async (value: Fixture, id: string, host = value.host) => {
+  await host.accepted(id, more, "ses_a");
+};
+
+for (const says of [true, false])
+  for (const order of ["before", "after"])
+    test(`Given a follow-up sent while the worker's row runs, When that run's end is handled ${order} its call's result on a host that ${says ? "says" : "does not say"} when a session runs, Then no launch takes the worktree until the follow-up's own run ended`, async () => {
+      const { value, prompt } = await pair();
+      if (says) value.sessions.ses_a.time = RUNS;
+      expect(await value.host.launch("call_more", more)).toBeNull();
+      if (order === "after") await accepted(value, "call_more");
+      await value.host.ended("ses_a");
+      if (order === "before") await accepted(value, "call_more");
+      expect(value.by("ses_a")?.data.state).toBe("stopped");
+      const refused = await rivalOf(value.host, prompt);
+      expect(refused).toContain("a follow-up sent to it may still start there");
+      expect(refused).toContain("launch again unchanged in your next turn");
+      expect(refused).not.toContain('"action":"cancel"');
+      expect(printedCalls(refused)).toMatchObject([{ sessionID: "ses_a" }]);
+      await value.host.began("ses_a");
+      expect(value.by("ses_a")?.data.state).toBe("running");
+      expect(await rivalOf(value.host, prompt)).toContain("is held by worker");
+      await value.host.ended("ses_a");
+      expect(await rivalOf(value.host, prompt)).toBeNull();
+    });
+
+test("Given a follow-up that came after the run it was sent to, When the plugin reloads and the lead steps on, Then its worktree stays held and its worker runs again once it starts", async () => {
+  const { value, prompt } = await pair();
+  value.sessions.ses_a.time = IDLE;
+  expect(await value.host.launch("call_more", more)).toBeNull();
+  await value.host.emit("session.execution.succeeded", "ses_a");
+  const host = await value.restart();
+  await accepted(value, "call_more", host);
+  for (const _ of [1, 2, 3]) await host.emit("session.step.started", LEAD);
+  expect(await rivalOf(host, prompt)).toContain("may still start there");
+  await host.began("ses_a");
+  expect(value.by("ses_a")?.data.state).toBe("running");
+});
+
+test("Given a follow-up whose call fails after the run it was sent to ended, Then the worktree is free at once; one that fails while that run lasts leaves the worker running", async () => {
+  const { value, prompt } = await pair();
+  expect(await value.host.launch("call_1", more)).toBeNull();
+  await value.host.failed("call_1", more);
+  expect(value.by("ses_a")?.data.state).toBe("running");
+  expect(await value.host.launch("call_2", more)).toBeNull();
+  await value.host.ended("ses_a");
+  expect(await rivalOf(value.host, prompt)).toContain("may still start there");
+  await value.host.failed("call_2", more);
+  expect(await rivalOf(value.host, prompt)).toBeNull();
+});
+
+test("Given two follow-ups to one worker, When the second fails after the run ended, Then the first still holds the worktree", async () => {
+  const { value, prompt } = await pair();
+  for (const call of ["call_1", "call_2"]) expect(await value.host.launch(call, more)).toBeNull();
+  await value.host.ended("ses_a");
+  await accepted(value, "call_1");
+  await value.host.failed("call_2", more);
+  expect(await rivalOf(value.host, prompt)).toContain("may still start there");
+  await value.host.began("ses_a");
+  expect(value.by("ses_a")?.data.state).toBe("running");
+});
+
+for (const [name, sent, events] of [
+  ["the run took", RUNS, ["session.step.started", "session.step.started"]],
+  ["came too late", IDLE, ["session.execution.succeeded", "session.execution.started"]],
+] as const)
+  test(`Given a follow-up that ${name} and that starts no run, When the lead goes on, Then the worktree is free, and a start that comes after all runs the same worker`, async () => {
+    const { value, prompt } = await pair();
+    value.sessions.ses_a.time = sent;
+    expect(await value.host.launch("call_more", more)).toBeNull();
+    await accepted(value, "call_more");
+    await value.host.ended("ses_a");
+    const [first, second] = events;
+    await value.host.emit(first, LEAD);
+    expect(await rivalOf(value.host, prompt)).toContain("may still start there");
+    await value.host.emit(second, LEAD);
+    const spy = spyOn(TaskStore.prototype, "listTasks");
+    for (const _ of [1, 2]) await value.host.emit("session.step.started", LEAD);
+    expect(spy.mock.calls.length).toBeLessThanOrEqual(1);
+    spy.mockRestore();
+    expect(await rivalOf(value.host, prompt)).toBeNull();
+    await value.host.failed("call_rival", implementer("Rival", prompt));
+    await value.host.began("ses_a");
+    expect(value.by("ses_a")?.data.state).toBe("running");
+  });
+
+test("Given a follow-up whose lead never goes on, When ten minutes pass after the end, Then another lead gets its worktree; before that it is told to make its own", async () => {
+  const { value, prompt } = await pair();
+  expect(await value.host.launch("call_more", more)).toBeNull();
+  await value.host.ended("ses_a");
+  value.sessions.ses_other = {};
+  const other = (id: string) => value.host.launch(id, implementer("Other", prompt), "ses_other");
+  expect(await other("call_o1")).toContain("workit fanout worktree create <slice>");
+  setSystemTime(new Date(Date.now() + 11 * 60_000));
+  expect(await other("call_o2")).toBeNull();
+});
+
+test("Given a running worker with a follow-up, When the lead cancels it, Then its worktree is free at once", async () => {
+  const { value, prompt } = await pair();
+  expect(await value.host.launch("call_more", more)).toBeNull();
+  await accepted(value, "call_more");
+  await cancelled(value);
+  expect(await rivalOf(value.host, prompt)).toBeNull();
+});
+
+test("Given a follow-up whose row cannot be written, When it is sent, Then it is refused and can be sent again unchanged", async () => {
+  const { value } = await pair();
+  await locked(async () => {
+    expect(await value.host.launch("call_more", more)).toContain("launch again unchanged");
+  });
+  expect(await value.host.launch("call_more", more)).toBeNull();
 });
 
 test("Given a launch lost before a plugin reload, When the lead's own run has ended, Then a later child binds at its session.created again", async () => {
