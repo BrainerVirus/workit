@@ -101,25 +101,6 @@ test("Given a resolved finding on a branch's task, When listed with --branch and
     });
     if (!found.ok || !found.data) throw new Error("no implicit task");
     const taskId = found.data.task.id;
-    const evidence = core.evidence({
-      schemaVersion: 1,
-      action: "record",
-      taskId,
-      kind: "check",
-      claim: "removed import",
-      requirementIds: [],
-      beforeCandidateId: null,
-      candidateId: null,
-      result: "passed",
-      summary: "import removed",
-      refs: [],
-      exitCode: 0,
-      reviewContext: null,
-    });
-    if (!evidence.ok) throw new Error(evidence.error);
-    // The engine stamps the evidence with the candidate it captured; a dismissal needs the finding on the same one.
-    const candidateId = (evidence.data as { data: { candidateId: string | null } }).data
-      .candidateId;
     const record = (claim: string) => {
       const recorded = core.finding({
         schemaVersion: 1,
@@ -128,7 +109,6 @@ test("Given a resolved finding on a branch's task, When listed with --branch and
         claim,
         consequence: "c",
         scope,
-        candidateId,
         refs: [],
       });
       if (!recorded.ok) throw new Error(recorded.error);
@@ -143,7 +123,6 @@ test("Given a resolved finding on a branch's task, When listed with --branch and
       findingId: fixed,
       disposition: "dismissed",
       reason: "gone",
-      evidenceIds: [(evidence.data as { id: string }).id],
       decisionIds: [],
     });
     if (!resolved.ok) throw new Error(resolved.error);

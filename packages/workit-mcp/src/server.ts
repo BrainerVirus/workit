@@ -12,7 +12,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { fileURLToPath } from "node:url";
 import {
-  TOOL_FAMILIES,
+  OPERATION_FAMILIES,
   WorkitCore,
   TaskStore,
   flatOperationJsonSchema,
@@ -22,6 +22,7 @@ import {
 } from "@workit-dev/core/src/core";
 import { changedSourcesSinceLoad, markSourcesLoaded } from "@workit-dev/core/src/core/boundary";
 import type { Host, Result } from "@workit-dev/core/src/core/task-contract";
+import { REMOVED_FAMILIES } from "@workit-dev/core/src/core/task-removed";
 import { briefInspectResult } from "@workit-dev/core/src/core/task-evaluation";
 import { escalateToolFailure, type FailureMemo } from "@workit-dev/core/src/hooks/repeat-failure";
 import { redactSecrets } from "@workit-dev/core/src/core/logger";
@@ -125,7 +126,7 @@ const requiresCallerIdentity = (input: unknown): boolean =>
 export const advertisedToolSchemas = (
   attested: boolean,
 ): { name: string; description: string; inputSchema: Record<string, unknown> }[] =>
-  TOOL_FAMILIES.flatMap((family) => {
+  OPERATION_FAMILIES.flatMap((family) => {
     const schema = flatOperationJsonSchema(family, { readOnly: !attested });
     if (!schema) return [];
     return [
@@ -339,13 +340,18 @@ export function createMcpServer(
           workspaceRoot,
         );
       }
-      const family = TOOL_FAMILIES.find((candidate) => toolName === `workit_${candidate}`);
+      const family = OPERATION_FAMILIES.find((candidate) => toolName === `workit_${candidate}`);
       if (!family) {
+        const removed = toolName.replace(/^workit_/u, "");
         return resultForClient({
           ok: false,
           schemaVersion: 1,
           code: "invalid_input",
-          error: sanitizeTransportText(`Unknown Workit tool: ${toolName}`),
+          error: sanitizeTransportText(
+            Object.hasOwn(REMOVED_FAMILIES, removed)
+              ? `${toolName} is gone since 4.0: ${REMOVED_FAMILIES[removed]}`
+              : `Unknown Workit tool: ${toolName}`,
+          ),
           details: { fields: [{ path: "name", reason: "unknown operation family" }] },
         });
       }

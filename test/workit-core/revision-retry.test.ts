@@ -277,48 +277,6 @@ test("Given an explicit expectedWorkspaceRevision that a task start invalidates,
   expect(probe.attempts()).toBe(1);
 });
 
-test("Given a changed import source, When the import omits revisions, Then the semantic revision_conflict is returned without retry", () => {
-  const source = started();
-  const destination = mkdtempSync(join(tmpdir(), "workit-retry-dest-"));
-  const destinationStore = new TaskStore(destination);
-  const destinationCore = new WorkitCore(destinationStore, context(destination));
-  const exportBundle = () => {
-    const exported = source.core.state({
-      schemaVersion: 1,
-      action: "export",
-      taskId: source.taskId,
-    });
-    if (!exported.ok) throw new Error(exported.error);
-    return exported.data;
-  };
-  expect(
-    destinationCore.state({
-      schemaVersion: 1,
-      action: "import",
-      bundle: exportBundle(),
-    }),
-  ).toMatchObject({ ok: true });
-  expect(source.core.task(progress(source.taskId)).ok).toBe(true);
-  const changed = exportBundle();
-  let imports = 0;
-  const original = destinationStore.importTask.bind(destinationStore);
-  destinationStore.importTask = (input) => {
-    imports += 1;
-    return original(input);
-  };
-  const result = destinationCore.state({
-    schemaVersion: 1,
-    action: "import",
-    bundle: changed,
-  });
-  expect(result).toMatchObject({
-    ok: false,
-    code: "revision_conflict",
-    error: expect.stringContaining("source task export changed"),
-  });
-  expect(imports).toBe(1);
-});
-
 const closeTask = (root: string, taskId: string) => {
   const closer = new WorkitCore(new TaskStore(root), context(root));
   expect(

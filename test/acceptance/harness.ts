@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { codexQualification } from "@/packages/workit-codex/scripts/launch-mcp";
-import { TOOL_FAMILIES, operationJsonSchema } from "@/packages/workit-core/src/core";
+import { OPERATION_FAMILIES, operationJsonSchema } from "@/packages/workit-core/src/core";
 import { operationSchemas, parseOperation } from "@/packages/workit-core/src/core/operations";
 import { codexCapabilities } from "@/packages/workit-codex/hooks/workit-hook";
 import { opencodeCapabilities } from "@/packages/workit-opencode/src/tools/workit";
@@ -355,7 +355,7 @@ export const renderCapabilitiesMarkdown = (cells: CapabilityCell[]): string => {
 
 export const verifyMcpSchemaDialect = (): string[] => {
   const failures: string[] = [];
-  for (const family of TOOL_FAMILIES) {
+  for (const family of OPERATION_FAMILIES) {
     const schema = operationJsonSchema(family);
     if (schema.$schema !== "https://json-schema.org/draft/2020-12/schema") {
       failures.push(`mcp_schema_dialect:${family}`);

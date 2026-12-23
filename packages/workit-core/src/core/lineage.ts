@@ -2,7 +2,7 @@
 // lead, a helper the host named by worker id (the pre-binding path, behaving
 // exactly as before), or a bound session: a worker whose binding names its
 // task and repository, or a judge (reviewer binding, no assigned worker) that
-// may record evidence and findings and report as itself on the lead's task.
+// may record findings and report as itself on the lead's task.
 // A binding is a claim: the repository is recomputed from the store on every
 // call and the task and worker are checked against the ledger. Every refusal
 // text here ends in the retry that passes.
@@ -25,7 +25,6 @@ export const ONLY_OWN_REPORT = "workers can submit only their own report";
 
 /** What a judge, or a worker outside its task's checkout, may do. */
 const BOUND_ACTIONS: ReadonlySet<string> = new Set([
-  "evidence.record",
   "finding.record",
   "task.inspect",
   "worker.report",
@@ -185,7 +184,7 @@ const isBound = (lineage: Lineage): lineage is Bound =>
 
 /**
  * The refusal of `action` (`family.action`) for `lineage`, or null: a judge, and a worker
- * outside its task's checkout, only record evidence or findings, inspect the
+ * outside its task's checkout, only record findings, inspect the
  * task and report (decision 420f3463 item 7); everyone else as before.
  */
 export function authorizeAction(lineage: Lineage, action: string): Result<never> | null {
@@ -195,7 +194,7 @@ export function authorizeAction(lineage: Lineage, action: string): Result<never>
   const who = lineage.kind === "judge" ? "a judge" : "a worker outside its task's checkout";
   return failure(
     "permission_denied",
-    `${who} may only record evidence or findings, inspect its task and report; ${action} is the lead's: report instead with ${reportCommand(lineage.workerId, lineage.taskId)}`,
+    `${who} may only record findings, inspect its task and report; ${action} is the lead's: report instead with ${reportCommand(lineage.workerId, lineage.taskId)}`,
   );
 }
 

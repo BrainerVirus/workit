@@ -1,7 +1,7 @@
 // Review lanes (#333, ledger decisions mvi7mj28 and mvk5q3io): how much
 // review a change needs, computed from its diff. Under the workspace setting
 // `verification: proportional` (the default) every verdict gate reads the
-// lane: `pr merge`, `stack land`, the Stop hook and `policy assess`.
+// lane: `pr merge`, `stack land` and the Stop hook.
 //
 //   none     docs, comment or formatting-only, or generated copies: no verdict
 //   self     a small, low-risk behavior change, or only PNG images: the

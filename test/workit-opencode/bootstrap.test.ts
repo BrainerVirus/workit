@@ -7,15 +7,7 @@ describe("session bootstrap", () => {
   test("bootstrap contract names the native operation families", () => {
     const bootstrap = getWorkitBootstrap();
     expect(bootstrap).toContain("<workit-contract>");
-    for (const operation of [
-      "task",
-      "policy",
-      "evidence",
-      "finding",
-      "decision",
-      "worker",
-      "state",
-    ])
+    for (const operation of ["task", "finding", "decision", "worker"])
       expect(bootstrap).toContain(operation);
     expect(bootstrap).not.toContain("workflow-sdd-reminder");
   });

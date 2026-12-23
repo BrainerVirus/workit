@@ -174,38 +174,33 @@ digest. Every verified verdict also names, per configured check, the run it
 relied on: `checkEvidence: [{name, status, via, rowId, logDigest}]` (`rowId`
 and `logDigest` for a local run, none when green CI covered it).
 
-**What a judged task needs** (`workit policy assess --judge risk=… behavior=…
-product-choice=… plan=…`):
-
-| Judgment | Needed |
-| --- | --- |
-| behavior change | an observed passing `workit check test` on the final tree |
-| risk `normal`, under the default `verification: "proportional"` | the verdict the [review lane](#review-lanes) asks for, whatever the behavior-change judgment says: the diff decides (lane `none` needs none) |
-| behavior change, risk `normal`, under `verification: "self"` or `"independent"` | under `self` the author's own (`workit ledger verdict tests-verified --self --how …`), labelled **self-reviewed** in `ledger check` and `pr status`, never verified (it warns when no passing `workit check test` was observed on the head); under `verification: "independent"` ([grants](grants.md)) a verdict from a non-author session |
-| risk `high` | an independent `verified` verdict of kind `live`, and a plan before code is written |
-| open product choice | the user's answer recorded (`workit ledger decision "<choice>" --why "<reason>"`) before code is written |
-| plan needed | the plan written, then cited: `workit policy assess --ref <path>` (an approved limitation waives it) |
+**A risk the diff does not show.** `workit ledger risk high --why "<why>"`
+records that the checked-out branch is riskier than its diff looks (a data
+migration, a rollout) and raises its review lane to `full` until it merges.
+`workit ledger risk normal --why "<why>"` takes that back. Neither lowers a lane
+below what the diff asks. Each call is a `policy.judged` ledger row with its
+session and reason; rows of 3.x count the same.
 
 ### Review lanes
 
 Under `verification: "proportional"` (the default when a workspace sets none)
 Workit computes a review lane from the diff of the branch against its base
 (`packages/workit-core/src/core/policy/lane.ts`, thresholds in
-`LANE_THRESHOLDS`). `workit pr status` (`verdict.lane` in `--json`) and
-`workit policy assess` (`lane`) show it with the reason.
+`LANE_THRESHOLDS`). `workit pr status` (`verdict.lane` in `--json`)
+shows it with the reason.
 
 | Lane | When | Needs |
 | --- | --- | --- |
 | `none` | only docs (`.md`, `.mdx`, `.rst`, `.adoc` outside agent instructions, or a bare `LICENSE`/`CHANGELOG`; a `.txt` such as `requirements.txt` or `CMakeLists.txt` is behavior), comment, whitespace or formatting edits, or generated copies (`linguist-generated` in the base revision's `.gitattributes`) | no verdict |
 | `self` | at most 100 changed lines in at most 5 behavior files, no risk path, no [risk signal](#risk-read-from-the-changed-code), no lockfile or binary; only PNG images; or a [dependency bump](#additive-workflow-edits-and-dependency-bumps) | the author's own `--self` verdict (or an independent one); a dependency bump also needs green CI on the head |
 | `focused` | more than 100 lines, more than 5 behavior files, one kind of risk signal, or a lockfile or binary change (a whole PNG is not one) | an accepted non-author verdict |
-| `full` | 500+ lines, any file on a risk path, a login or permission signal, two kinds of risk signal, or a high-risk judgment | an accepted non-author verdict (a high-risk judgment still asks a `live` one at task close) |
+| `full` | 500+ lines, any file on a risk path, a login or permission signal, two kinds of risk signal, or a branch recorded as high risk | an accepted non-author verdict |
 
 Lines count code, tests and agent instructions (`SKILL.md`, `AGENTS.md`,
 `CLAUDE.md`, `GEMINI.md`, `skills/`, `agents/`, `commands/`, `rules/`, `prompts/`);
 lockfiles count as a behavior change but never toward size. A diff Workit
 cannot read reads as `focused`. The lane gates `workit pr merge`, `workit
-stack land`, the Stop hook and the task's `verdict:lane` requirement alike.
+stack land` and the Stop hook alike.
 
 The lane fails closed: when Workit is unsure a file is docs, a comment or
 formatting, it counts as a behavior change.
@@ -359,7 +354,7 @@ Commit it with `git add .workit/risk-paths`. Older Workit made `.workit/`
 self-ignoring (`.workit/.gitignore` of `*`, later `*` and `!risk-paths`); `workit
 doctor --fix` and any command that writes config there remove that generated
 file and keep a `.gitignore` you wrote. While the file is
-untracked, `policy assess` and `pr status` warn that it does not apply until
+untracked, `pr status` warns that it does not apply until
 it is committed on the base.
 
 ```text
@@ -533,18 +528,8 @@ cited is voided, is one the gate no longer trusts (an issued id recorded
 without its token, a row outside the chain), or its set cover expires, and
 asks for a verdict again.
 
-Every `policy assess` is recorded in the ledger as a `policy.judged` row
-(session, what was sent, the resulting requirements). A session that judged
-an open product choice or a needed plan cannot lift it silently: its own
-`product-choice=no` or `plan=no` needs `--why "<reason>"`, which the row keeps.
-
-Trivial work judged `risk=trivial behavior=no` needs nothing at task close
-(its PR still merges by its lane). Task close trusts the recorded judgment;
-the merge gate reads the diff lane. A `risk=trivial` task that still changes
-code needs what its lane asks before merge. A `behavior=no` judgment at normal risk
-still owes what the lane asks, except outside git, where no branch can hold a
-verdict. Before-write
-requirements deny working-tree edits on hosts with a pre-write hook (Claude
+An open task of 3.x that was judged to have an open product choice keeps that
+gate until the choice is recorded (`workit ledger decision`): it denies working-tree edits on hosts with a pre-write hook (Claude
 Code, OpenCode; advisory on Codex); Markdown, top-level `docs/`,
 any `plans/` directory, the cited plan and files outside the checkout stay
 writable, and history moves (commit, merge, rebase, stash pop) are never gated.
@@ -880,7 +865,7 @@ changes. Some of that state reaches beyond the branch:
   `invalid_input` and lists the candidate ids; an unknown one is `not_found`.
 - **Bounded summary.** `workit task inspect --view summary` (the default view)
   prints a task brief that stays under 4 KB however long the history is: the
-  objective, status, progress, closure, and the requirements still owed, with
+  objective, status, progress and closure, with
   long text truncated and `truncated: true` when anything was cut. Use
   `--view full` for the whole record (it can reach megabytes). An OpenCode
   child session without a worker can call `workit_task` `inspect` and always

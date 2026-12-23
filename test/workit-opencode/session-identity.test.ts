@@ -327,8 +327,7 @@ test("Given a grandchild session, or a child whose lead runs in another workspac
   }
 });
 
-test("a child without a worker may only record evidence and findings", () => {
-  expect(childMayRecord("evidence", { action: "record" })).toBe(true);
+test("a child without a worker may only record findings", () => {
   expect(childMayRecord("finding", { action: "record" })).toBe(true);
   expect(childMayRecord("finding", { action: "resolve" })).toBe(false);
   expect(childMayRecord("task", { action: "inspect" })).toBe(false);

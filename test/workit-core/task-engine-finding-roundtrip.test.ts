@@ -9,7 +9,7 @@ import {
   type NativeWorkerVerifier,
   type OperationContext,
 } from "@/packages/workit-core/src/core";
-import { caller, scope, taskStartRequest } from "./task-fixtures";
+import { caller, checkObservation, scope, taskStartRequest } from "./task-fixtures";
 
 // #317 (absorbs #319), #647 and retro 2026-11-10 B5: a finding round-trips in
 // one turn, and every refusal on the way names its fix.
@@ -109,38 +109,17 @@ const recordFinding = (core: WorkitCore, taskId: string) => {
   return recorded.data.id;
 };
 
-const recordEvidence = (
-  core: WorkitCore,
-  taskId: string,
-  kind: "check" | "investigation" = "check",
-  refs: unknown[] = [srcRef],
-) => {
-  const recorded = core.evidence({
-    schemaVersion: 1,
-    action: "record",
-    taskId,
-    evidence: {
-      kind,
-      claim: "the timeout now propagates",
-      requirementIds: [],
-      result: "passed",
-      summary: "bun test test/retry.test.ts",
-      refs,
-      exitCode: kind === "check" ? 0 : null,
-      reviewContext: null,
-    },
+/** A check the CLI observed on the current tree. */
+const passCheck = (world: ReturnType<typeof started>) => {
+  const recorded = new WorkitCore(world.store, context(world.root)).observeCheck({
+    taskId: world.taskId,
+    observation: checkObservation(),
   });
   if (!recorded.ok) throw new Error(recorded.error);
   return recorded.data.id;
 };
 
-const resolve = (
-  core: WorkitCore,
-  taskId: string,
-  findingId: string,
-  evidenceIds: string[],
-  disposition = "fixed",
-) =>
+const resolve = (core: WorkitCore, taskId: string, findingId: string, disposition = "fixed") =>
   core.finding({
     schemaVersion: 1,
     action: "resolve",
@@ -148,67 +127,71 @@ const resolve = (
     findingId,
     disposition,
     reason: "the loop rethrows now",
-    evidenceIds,
-    decisionIds: [],
   });
 
-test("Given a reviewer that recorded a finding and later passing check evidence, When it resolves the finding as fixed with that evidence, Then the resolve succeeds in one call", () => {
+test("Given a helper's finding, When a check passed after it, Then the helper resolves it as fixed and the resolution names the check; without one it is refused", () => {
   const world = started();
   const reviewer = runningReviewer(world);
-  const findingId = recordFinding(reviewer, world.taskId);
-  const checkId = recordEvidence(reviewer, world.taskId);
-  const resolved = resolve(reviewer, world.taskId, findingId, [checkId]);
-  expect(resolved).toMatchObject({
+  passCheck(world);
+  const later = new WorkitCore(world.store, context(world.root, { now: "2026-01-01T00:00:01Z" }));
+  const findingId = recordFinding(later, world.taskId);
+  expect(resolve(world.lead, world.taskId, findingId)).toMatchObject({
+    ok: false,
+    code: "permission_denied",
+    error: expect.stringContaining("run `workit check <name>`"),
+  });
+  const own = recordFinding(reviewer, world.taskId);
+  const checkId = passCheck(world);
+  expect(resolve(reviewer, world.taskId, own)).toMatchObject({
     ok: true,
     data: { data: { disposition: "fixed", resolution: { evidenceIds: [checkId] } } },
   });
 });
 
-test("Given a helper, When it resolves a finding it did not record or cites evidence it did not record, Then it is refused", () => {
+test("Given a helper, When it resolves a finding it did not record, or defers or reopens its own, Then it is refused; its own it may dismiss with a reason", () => {
   const world = started();
   const reviewer = runningReviewer(world);
   const leadFinding = recordFinding(world.lead, world.taskId);
-  const ownCheck = recordEvidence(reviewer, world.taskId);
-  expect(resolve(reviewer, world.taskId, leadFinding, [ownCheck])).toMatchObject({
-    ok: false,
-    code: "permission_denied",
-    error: "helpers resolve only the findings they recorded; the lead resolves this one",
-  });
-
-  const ownFinding = recordFinding(reviewer, world.taskId);
-  const leadCheck = recordEvidence(world.lead, world.taskId);
-  const borrowed = resolve(reviewer, world.taskId, ownFinding, [leadCheck]);
-  expect(borrowed).toMatchObject({ ok: false, code: "permission_denied" });
-  if (borrowed.ok) throw new Error("expected a refusal");
-  expect(borrowed.error).toContain("a helper resolves with evidence it recorded");
-  expect(borrowed.error).not.toContain(leadCheck);
-
-  const none = resolve(reviewer, world.taskId, ownFinding, []);
-  expect(none).toMatchObject({ ok: false, code: "permission_denied" });
-  expect(resolve(reviewer, world.taskId, ownFinding, [], "open")).toMatchObject({
-    ok: false,
-    code: "permission_denied",
-  });
+  for (const disposition of ["fixed", "dismissed"])
+    expect(resolve(reviewer, world.taskId, leadFinding, disposition)).toMatchObject({
+      ok: false,
+      code: "permission_denied",
+      error: "helpers resolve only the findings they recorded; the lead resolves this one",
+    });
+  const own = recordFinding(reviewer, world.taskId);
+  for (const disposition of ["open", "deferred"])
+    expect(resolve(reviewer, world.taskId, own, disposition)).toMatchObject({
+      ok: false,
+      code: "permission_denied",
+    });
+  expect(resolve(reviewer, world.taskId, own, "dismissed")).toMatchObject({ ok: true });
 });
 
-test("Given a tool host and a resolve with unrelated or missing evidence, When refused, Then the error names an evidence id that fits or the command that records one", () => {
-  const world = started(["."], "pi");
+test("Given a deferral, When it names a decision, Then the decision is kept; an unknown one is refused", () => {
+  const world = started();
   const findingId = recordFinding(world.lead, world.taskId);
-  const missing = resolve(world.lead, world.taskId, findingId, [], "dismissed");
-  expect(missing).toMatchObject({ ok: false, code: "permission_denied" });
-  if (missing.ok) throw new Error("expected a refusal");
-  expect(missing.error).toContain("none recorded in this task yet: workit evidence record");
-
-  const unrelated = recordEvidence(world.lead, world.taskId, "investigation", [
-    { kind: "file", path: "other.ts", digest: null },
-  ]);
-  const check = recordEvidence(world.lead, world.taskId);
-  const wrong = resolve(world.lead, world.taskId, findingId, [unrelated]);
-  expect(wrong).toMatchObject({ ok: false, code: "permission_denied" });
-  if (wrong.ok) throw new Error("expected a refusal");
-  expect(wrong.error).toContain(`evidence in this task that fits: ${check}`);
-  expect(wrong.details?.guidance).toContain(check);
-  expect(resolve(world.lead, world.taskId, findingId, [check])).toMatchObject({ ok: true });
+  const decision = world.lead.decision({
+    action: "record",
+    taskId: world.taskId,
+    purpose: "limitation",
+    response: "approved",
+    presented: "Ship with it?",
+  });
+  if (!decision.ok) throw new Error(decision.error);
+  const defer = (decisionIds: string[]) =>
+    world.lead.finding({
+      action: "resolve",
+      taskId: world.taskId,
+      findingId,
+      disposition: "deferred",
+      reason: "next release",
+      decisionIds,
+    });
+  expect(defer(["deadbeef"])).toMatchObject({ ok: false, code: "invalid_input" });
+  expect(defer([decision.data.id])).toMatchObject({
+    ok: true,
+    data: { data: { resolution: { decisionIds: [decision.data.id] } } },
+  });
 });
 
 test.each([
@@ -226,9 +209,7 @@ test.each([
     const payload = JSON.parse(example!) as Record<string, unknown>;
     expect(payload).toMatchObject({ action });
     expect(payload).toHaveProperty(needed);
-    // The resolve example is the call a reviewer makes: fixed, with its evidence.
-    if (action === "resolve")
-      expect(payload).toMatchObject({ disposition: "fixed", evidenceIds: ["<evidenceId>"] });
+    if (action === "resolve") expect(payload).toMatchObject({ disposition: "fixed" });
     for (const key of Object.keys(keys)) expect(refused.error).toContain(key);
   },
 );
@@ -265,51 +246,33 @@ test("Given a helper's finding the lead reopened or dismissed, When the helper r
   const world = started();
   const reviewer = runningReviewer(world);
   const reopened = recordFinding(reviewer, world.taskId);
-  const check = recordEvidence(reviewer, world.taskId);
-  expect(resolve(reviewer, world.taskId, reopened, [check])).toMatchObject({ ok: true });
+  passCheck(world);
+  expect(resolve(reviewer, world.taskId, reopened)).toMatchObject({ ok: true });
   // A helper resolves only while its finding is open.
-  expect(resolve(reviewer, world.taskId, reopened, [check], "dismissed")).toMatchObject({
+  expect(resolve(reviewer, world.taskId, reopened, "dismissed")).toMatchObject({
     ok: false,
     code: "permission_denied",
   });
-  expect(resolve(world.lead, world.taskId, reopened, [], "open")).toMatchObject({ ok: true });
-  const again = resolve(reviewer, world.taskId, reopened, [recordEvidence(reviewer, world.taskId)]);
+  expect(resolve(world.lead, world.taskId, reopened, "open")).toMatchObject({ ok: true });
+  const again = resolve(reviewer, world.taskId, reopened);
   expect(again).toMatchObject({ ok: false, code: "permission_denied" });
   if (again.ok) throw new Error("expected a refusal");
   expect(again.error).toContain("the lead now owns this finding");
 
   const dismissed = recordFinding(reviewer, world.taskId);
-  const leadNote = recordEvidence(world.lead, world.taskId, "investigation");
-  expect(resolve(world.lead, world.taskId, dismissed, [leadNote], "dismissed")).toMatchObject({
+  expect(resolve(world.lead, world.taskId, dismissed, "dismissed")).toMatchObject({
     ok: true,
   });
-  const late = resolve(reviewer, world.taskId, dismissed, [recordEvidence(reviewer, world.taskId)]);
+  const late = resolve(reviewer, world.taskId, dismissed);
   expect(late).toMatchObject({ ok: false, code: "permission_denied" });
   if (late.ok) throw new Error("expected a refusal");
   expect(late.error).toContain("the lead now owns this finding");
 });
 
-test("Given a refused dismissal with no evidence, When the evidence call it prints runs and the printed resolve is retried with that id, Then the finding is dismissed", () => {
-  const world = started(["."], "pi");
-  const findingId = recordFinding(world.lead, world.taskId);
-  const refused = resolve(world.lead, world.taskId, findingId, [], "dismissed");
-  if (refused.ok) throw new Error("expected a refusal");
-  const payload = /--payload '(\{.*?\})' \(or/u.exec(refused.error)?.[1];
-  const example = /Example: (\{.*\})$/u.exec(refused.error)?.[1];
-  if (!payload || !example) throw new Error(refused.error);
-  const evidence = world.lead.evidence({ action: "record", ...JSON.parse(payload) });
-  if (!evidence.ok) throw new Error(evidence.error);
-  const retry = { ...JSON.parse(example), evidenceIds: [evidence.data.id] };
-  expect(world.lead.finding(retry)).toMatchObject({
-    ok: true,
-    data: { data: { disposition: "dismissed" } },
-  });
-});
-
 test("Given a finding id no finding has, When resolved, Then the error lists the task's open findings", () => {
   const world = started();
   const findingId = recordFinding(world.lead, world.taskId);
-  const refused = resolve(world.lead, world.taskId, "deadbeef", []);
+  const refused = resolve(world.lead, world.taskId, "deadbeef");
   if (refused.ok) throw new Error("expected a refusal");
   expect(refused.code).toBe("not_found");
   expect(refused.error).toContain(`its open findings: ${findingId}`);

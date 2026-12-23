@@ -1,25 +1,15 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { checkRoot } from "@workit-dev/core/src/check-config";
-import {
-  DEFAULT_VERIFICATION,
-  resolveAutonomy,
-  type VerificationMode,
-} from "@workit-dev/core/src/autonomy";
-import { currentJudgment } from "@workit-dev/core/src/core/policy/current-judgment";
-import { judgeTokens } from "@workit-dev/core/src/core/policy/judgment";
-import {
-  branchLane,
-  laneNeed,
-  untrackedRiskPathsWarning,
-} from "@workit-dev/core/src/core/policy/lane";
 import { closeDeliveredTasks } from "@workit-dev/core/src/core/task-delivery";
+import { exportTask } from "@workit-dev/core/src/core/task-export";
 import { sameDirectoryIdentity } from "@workit-dev/core/src/core/task-store";
 import {
   OPERATION_FAMILIES,
   TaskStore,
   WorkitCore,
   compactTaskContext,
+  normalizeOperationInput,
   failure,
   success,
   type Capability,
@@ -34,15 +24,12 @@ import {
   type TaskSummary,
 } from "@workit-dev/core/src/core/task-contract";
 import { boundTaskSummary } from "@workit-dev/core/src/core/task-evaluation";
-import {
-  acceptedEvidenceText,
-  type ResolveDisposition,
-} from "@workit-dev/core/src/core/finding-evidence";
 import { findingIssueText } from "@workit-dev/core/src/core/finding-queue";
 import { type ErrorCode, type Ref } from "@workit-dev/core/src/core/task-contract";
 import { parseOperation } from "@workit-dev/core/src/core/operations";
 import { commentOnIssue, createIssue, issueTarget } from "@workit-dev/core/src/forge/issue-ops";
 import type { ForgeResult } from "@workit-dev/core/src/forge/types";
+import { childSessionId } from "@workit-dev/core/src/host-session";
 import { actorFromEnv } from "@workit-dev/core/src/ledger";
 import { connect } from "./verbs/forge-common";
 
@@ -63,12 +50,9 @@ export const workspaceRootFor = (deps: { root?: string; cwd?: string } = {}): st
 };
 export const TASK_ACTIONS = {
   task: ["start", "list", "inspect", "revise", "progress", "pause", "resume", "close"],
-  policy: ["assess", "preview", "explain"],
-  evidence: ["record"],
   finding: ["record", "resolve", "list"],
   decision: ["record", "revoke"],
   worker: ["assign", "report", "cancel"],
-  state: ["export", "import"],
 } as const satisfies Record<OperationFamily, readonly string[]>;
 
 type Stream = { write: (chunk: string) => void };
@@ -229,7 +213,6 @@ async function parseTaskArgs(argv: string[], deps: TaskCliDeps): Promise<ParseRe
   let queue: { issue: number | null } | undefined;
   const takesWorkerId = family === "worker" && (action === "cancel" || action === "report");
   let json = jsonRequested;
-  const judge: string[] = [];
   const seen = new Set<string>();
   for (let i = 2; i < argv.length; i += 1) {
     if (argv[i] === "--") {
@@ -250,19 +233,6 @@ async function parseTaskArgs(argv: string[], deps: TaskCliDeps): Promise<ParseRe
     const eq = argv[i].startsWith("--") ? argv[i].indexOf("=") : -1;
     const token = eq > 0 ? argv[i].slice(0, eq) : argv[i];
     const inline = eq > 0 ? argv[i].slice(eq + 1) : undefined;
-    // `policy assess|preview --judge behavior=yes risk=normal [--ref <path>]… [--why <reason>]` (S17).
-    if (family === "policy" && (token === "--judge" || token === "--ref" || token === "--why")) {
-      if (token === "--ref" || token === "--why") {
-        const value = inline ?? argv[++i];
-        if (value === undefined || !value.trim())
-          return parseUsage(`${token} requires a value`, json);
-        judge.push(`${token.slice(2)}=${value}`);
-        continue;
-      }
-      if (inline !== undefined) judge.push(inline);
-      while (argv[i + 1] !== undefined && !argv[i + 1].startsWith("--")) judge.push(argv[++i]);
-      continue;
-    }
     if ((token === "--json" || token === "--confirm") && inline === undefined) {
       if (seen.has(token)) return parseUsage(`duplicate argument: ${token}`, json);
       seen.add(token);
@@ -320,11 +290,6 @@ async function parseTaskArgs(argv: string[], deps: TaskCliDeps): Promise<ParseRe
   if (!loaded.ok) return { ok: false, result: loaded.result, json };
   const request = loaded.value;
   if (!("schemaVersion" in request)) request.schemaVersion = 1;
-  if (judge.length)
-    request.judgment = {
-      ...(isObject(request.judgment) ? request.judgment : {}),
-      ...judgeTokens(judge),
-    };
   for (const [key, value] of [
     ["action", action],
     ...(taskId === undefined ? [] : [["taskId", taskId] as const]),
@@ -386,9 +351,9 @@ async function parseHandoffArgs(argv: string[], deps: TaskCliDeps): Promise<Pars
   return {
     ok: true,
     parsed: {
-      family: "state",
-      action: "export",
-      request: { schemaVersion: 1, action: "export", taskId },
+      family: "task",
+      action: "inspect",
+      request: { schemaVersion: 1, action: "inspect", taskId, view: "full" },
       json,
       handoff: true,
       taskId,
@@ -400,19 +365,24 @@ const dispatch = (core: WorkitCore, family: OperationFamily, request: unknown): 
   switch (family) {
     case "task":
       return core.task(request);
-    case "policy":
-      return core.policy(request);
-    case "evidence":
-      return core.evidence(request);
     case "finding":
       return core.finding(request);
     case "decision":
       return core.decision(request);
     case "worker":
       return core.worker(request);
-    case "state":
-      return core.state(request);
   }
+};
+
+/**
+ * The child session this shell is (`<lead>:<child>`), or null in the lead's.
+ * A Claude Code subagent shares its lead's session, so its agent id names it.
+ */
+const childActor = (deps: TaskCliDeps): string | null => {
+  const session = deps.actor ?? process.env.WORKIT_SESSION_ID?.trim() ?? "";
+  const agent = process.env.WORKIT_AGENT_ID?.trim();
+  if (session.includes(":")) return session;
+  return agent ? childSessionId(session || "cli", agent) : null;
 };
 
 const contextFor = (
@@ -432,72 +402,6 @@ const contextFor = (
   now: deps.now ?? (() => new Date().toISOString()),
 });
 
-type RequirementEvaluation = {
-  requirementId: string;
-  status: string;
-  reason: string;
-};
-
-/**
- * A recorded policy with each requirement's current status, so the output
- * tells what is already met from what is still owed (S17 review L11).
- */
-/** The working tree's review lane (#333) and the workspace's verification mode. */
-function laneOf(root: string) {
-  let verification: VerificationMode;
-  try {
-    verification = resolveAutonomy(root).verification;
-  } catch {
-    verification = DEFAULT_VERIFICATION;
-  }
-  const lane = branchLane(root, {
-    head: null,
-    workingTree: true,
-    judgment: currentJudgment(root),
-  });
-  return {
-    lane: lane.lane,
-    reasons: lane.reasons,
-    lines: lane.lines,
-    files: lane.files,
-    riskFiles: lane.riskFiles,
-    base: lane.base,
-    verification,
-    need: verification === "proportional" ? laneNeed(lane.lane) : null,
-    warnings: [untrackedRiskPathsWarning(root)].filter((line) => line !== null),
-  };
-}
-
-function withRequirementStatus(
-  core: WorkitCore,
-  result: Result<unknown>,
-  taskId: unknown,
-  root: string,
-): Result<unknown> {
-  if (!result.ok || !result.data) return result;
-  const policy = result.data as { requirements: Array<{ id: string }> };
-  const view = core.task({
-    schemaVersion: 1,
-    action: "inspect",
-    ...(typeof taskId === "string" ? { taskId } : {}),
-  });
-  const evaluations = view.ok
-    ? ((view.data as { requirements?: RequirementEvaluation[] }).requirements ?? [])
-    : [];
-  return success(result.revision, result.workspaceRevision, {
-    ...policy,
-    lane: laneOf(root),
-    requirements: policy.requirements.map((requirement) => {
-      const evaluation = evaluations.find((item) => item.requirementId === requirement.id);
-      return {
-        ...requirement,
-        status: evaluation?.status ?? "unsatisfied",
-        statusReason: evaluation?.reason ?? null,
-      };
-    }),
-  });
-}
-
 function printHuman(result: Result<unknown>, deps: TaskCliDeps, handoff = false): void {
   const stream = result.ok ? outOf(deps) : errOf(deps);
   if (!result.ok) {
@@ -514,58 +418,13 @@ function printHuman(result: Result<unknown>, deps: TaskCliDeps, handoff = false)
     write(stream, JSON.stringify(data.context, null, 2));
     return;
   }
-  if (data && typeof data === "object" && "policyVersion" in data) {
-    const requirements = (data.requirements ?? []) as Array<{
-      ruleId: string;
-      before: string;
-      status?: string;
-      statusReason?: string | null;
-      satisfaction: string;
-    }>;
-    if (data.lane)
-      write(
-        stream,
-        `lane ${data.lane.lane} (${data.lane.reasons.join("; ")}); verification: ${data.lane.verification}`,
-      );
-    for (const warning of (data.lane?.warnings ?? []) as string[])
-      write(stream, `warning: ${warning}`);
-    if (!requirements.length)
-      write(stream, "no requirements: nothing to prove beyond your own checks");
-    for (const item of requirements)
-      write(
-        stream,
-        `${item.status === "satisfied" || item.status === "accepted_limitation" ? "met " : "owed"} ${item.ruleId} (before ${item.before}): ${item.status === undefined ? item.satisfaction : (item.statusReason ?? item.satisfaction)}`,
-      );
-    return;
-  }
   const rows = Array.isArray(data) ? data : [data];
   for (const row of rows) {
     if (row && typeof row === "object" && "id" in row && "status" in row)
       write(stream, `${row.id} ${row.status}${row.objective ? ` — ${row.objective}` : ""}`);
-    else if (row === null || row === undefined)
-      write(stream, "nothing applies: no policy row matches this request");
     else write(stream, JSON.stringify(row, null, 2));
-    // The engine reports requirements as {total, unmet, open: [...]}; older shapes were a list.
-    const reqs = row?.requirements;
-    const open: any[] = Array.isArray(reqs) ? reqs : Array.isArray(reqs?.open) ? reqs.open : [];
-    for (const gap of open.filter((item: any) => item?.status !== "satisfied"))
-      write(stream, `policy gap: ${gapText(gap)}`);
   }
 }
-
-/** One open requirement: its reason, else `<dimension> (before <x>): <status>`. */
-export const gapText = (gap: {
-  reason?: string;
-  dimension?: string;
-  before?: string;
-  status?: string;
-  id?: string;
-}): string => {
-  if (gap.reason) return gap.reason;
-  if (!gap.dimension) return gap.id ?? "unmet";
-  const before = gap.before ? ` (before ${gap.before})` : "";
-  return `${gap.dimension}${before}: ${gap.status ?? "unmet"}`;
-};
 
 const FORGE_CODES: Partial<Record<string, ErrorCode>> = {
   blocked: "permission_denied",
@@ -592,10 +451,14 @@ function queueFinding(
   request: Record<string, unknown>,
   issue: number | null,
 ): Result<{ url: string | null; issue: number }> {
-  const checked = parseOperation("finding", {
-    ...request,
-    taskId: request.taskId ?? PLACEHOLDER_TASK,
-  });
+  const checked = parseOperation(
+    "finding",
+    normalizeOperationInput(
+      "finding",
+      { ...request, taskId: request.taskId ?? PLACEHOLDER_TASK },
+      "workit_cli",
+    ),
+  );
   if (!checked.ok) return checked;
   const input = checked.data as {
     claim: string;
@@ -647,33 +510,6 @@ function routeResolve(store: TaskStore, request: Record<string, unknown>): void 
   if (request.taskId !== undefined || typeof request.findingId !== "string") return;
   const holders = findingHolders(store, request.findingId);
   if (holders.length === 1) request.taskId = holders[0].id;
-}
-
-const DISPOSITIONS: ReadonlySet<string> = new Set(["fixed", "dismissed", "deferred"]);
-
-/** A refused resolve gains the evidence its disposition accepts and the ids that fit (#317). */
-function explainResolve(
-  store: TaskStore,
-  request: Record<string, unknown>,
-  result: Result<unknown>,
-): Result<unknown> {
-  if (result.ok || !["permission_denied", "invalid_input"].includes(result.code)) return result;
-  if (!/evidence|unknown record|deferred findings/u.test(result.error)) return result;
-  const disposition = request.disposition;
-  const ref = request.findingId;
-  if (typeof disposition !== "string" || !DISPOSITIONS.has(disposition)) return result;
-  if (typeof ref !== "string") return result;
-  const task = findingHolders(store, ref).find(
-    (holder) => request.taskId === undefined || holder.id === request.taskId,
-  );
-  const finding = task?.findings.find((entry) => entry.id === ref || entry.id.startsWith(ref));
-  if (!task || !finding) return result;
-  const text = acceptedEvidenceText(task, finding, disposition as ResolveDisposition);
-  return {
-    ...result,
-    error: `${result.error}; ${text}`,
-    details: { ...result.details, guidance: text },
-  };
 }
 
 const FINDING_LIST_USAGE = "workit finding list [--branch <b>] [--status open|resolved] [--json]";
@@ -760,36 +596,37 @@ export async function runTaskCommand(argv: string[], deps: TaskCliDeps = {}): Pr
   }
   const root = workspaceRootFor(deps);
   const store = new TaskStore(root);
+  const now = () => new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
   try {
     // Delivered tasks close on the next task command (#322); `list` always re-reads the ledger.
-    const now = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
-    closeDeliveredTasks(store, now, {
+    closeDeliveredTasks(store, now(), {
       cached: parsed.parsed.action !== "list",
     });
   } catch {
     // best effort: the next command retries
   }
+  const child = parsed.parsed.family === "finding" ? childActor(deps) : null;
   const core = new WorkitCore(
     store,
     // --actor overrides the provenance actor (e.g. a Codex session id the
     // hook can match); otherwise the ambient actor.
     contextFor(
       root,
-      parsed.parsed.actor !== undefined ? { ...deps, actor: parsed.parsed.actor } : deps,
+      // A child's findings carry its own identity, whatever --actor says.
+      child !== null
+        ? { ...deps, actor: child }
+        : parsed.parsed.actor !== undefined
+          ? { ...deps, actor: parsed.parsed.actor }
+          : deps,
     ),
   );
   let result: Result<unknown>;
   if (parsed.parsed.handoff) {
-    const exported = dispatch(core, "state", parsed.parsed.request);
+    const exported = exportTask(store, parsed.parsed.taskId!, now());
     if (!exported.ok) result = exported;
     else {
       deps.afterExport?.();
-      const viewed = dispatch(core, "task", {
-        schemaVersion: 1,
-        action: "inspect",
-        taskId: parsed.parsed.taskId,
-        view: "full",
-      });
+      const viewed = dispatch(core, "task", parsed.parsed.request);
       if (!viewed.ok) result = viewed;
       else if (
         viewed.revision !== exported.revision ||
@@ -820,8 +657,6 @@ export async function runTaskCommand(argv: string[], deps: TaskCliDeps = {}): Pr
           { kind: "external", url: queued.data.url },
         ];
       result = dispatch(core, family, request);
-      if (family === "finding" && action === "resolve")
-        result = explainResolve(store, request, result);
       if (queued?.ok)
         result = result.ok
           ? success(result.revision, result.workspaceRevision, {
@@ -841,8 +676,6 @@ export async function runTaskCommand(argv: string[], deps: TaskCliDeps = {}): Pr
     (parsed.parsed.request.view ?? "summary") === "summary"
   )
     result = { ...result, data: boundTaskSummary(result.data as TaskSummary) };
-  if (parsed.parsed.family === "policy" && parsed.parsed.action === "assess")
-    result = withRequirementStatus(core, result, parsed.parsed.request.taskId, root);
   if (parsed.parsed.json) jsonResult(outOf(deps), result);
   else printHuman(result, deps, parsed.parsed.handoff);
   return result.ok ? 0 : 1;

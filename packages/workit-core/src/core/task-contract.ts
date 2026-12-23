@@ -3,27 +3,8 @@ import * as z from "./zod-mini";
 import { scopePathCovers } from "./scope-glob";
 
 export const SCHEMA_VERSION = 1 as const;
-export const POLICY_VERSION = "1.0.0" as const;
-export const OPERATION_FAMILIES = [
-  "task",
-  "policy",
-  "evidence",
-  "finding",
-  "decision",
-  "worker",
-  "state",
-] as const;
+export const OPERATION_FAMILIES = ["task", "finding", "decision", "worker"] as const;
 export type OperationFamily = (typeof OPERATION_FAMILIES)[number];
-/** The families hosts register as `workit_<family>` tools; the CLI serves every family. */
-export const TOOL_FAMILIES = [
-  "task",
-  "evidence",
-  "finding",
-  "decision",
-  "worker",
-] as const satisfies readonly OperationFamily[];
-export type ToolFamily = (typeof TOOL_FAMILIES)[number];
-
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const digestPattern = /^[0-9a-f]{64}$/;
 const invalidUnicode = (value: string): boolean => {
@@ -465,8 +446,7 @@ export const candidateSchema = z
 export type Candidate = z.infer<typeof candidateSchema>;
 /**
  * What `workit check` observed (design §2.1 S9, §2.2). Only the CLI's
- * observing path writes it (WorkitCore.observeCheck); the agent-facing
- * `evidence.record` operation rejects it. A task that holds one lists
+ * observing path writes it (WorkitCore.observeCheck). A task that holds one lists
  * `evidence.*.data.observation` in `critical`, so an older reader fails
  * closed instead of reading the check without it.
  */
@@ -513,7 +493,7 @@ export const checkObservationSchema = z.strictObject({
 export type CheckObservation = z.infer<typeof checkObservationSchema>;
 /** The record path a task lists in `critical` once it stores a check observation. */
 export const CHECK_OBSERVATION_PATH = "evidence.*.data.observation";
-const evidenceFields = {
+export const evidenceSchema = z.strictObject({
   kind: z.enum(["check", "review", "investigation", "artifact"]),
   claim: text,
   requirementIds: z.array(digest),
@@ -524,13 +504,8 @@ const evidenceFields = {
   refs: z.array(refSchema),
   exitCode: z.nullable(safeInteger),
   reviewContext: z.nullable(refSchema),
-};
-export const evidenceSchema = z.strictObject({
-  ...evidenceFields,
   observation: z.optional(checkObservationSchema),
 });
-/** Evidence as an agent may submit it: no CLI observation. */
-export const reportedEvidenceSchema = z.strictObject(evidenceFields);
 export type Evidence = z.infer<typeof evidenceSchema>;
 export const evidenceEvaluationSchema = z.strictObject({
   evidenceId: id,
@@ -775,19 +750,10 @@ export const capabilitySchema = z.strictObject({
   refs: z.array(refSchema),
 });
 export type Capability = z.infer<typeof capabilitySchema>;
-export const requirementEvaluationSchema = z.strictObject({
-  requirementId: digest,
-  status: z.enum(["satisfied", "unsatisfied", "accepted_limitation", "unavailable"]),
-  evidenceIds: z.array(id),
-  decisionIds: z.array(id),
-  reason: text,
-});
-export type RequirementEvaluation = z.infer<typeof requirementEvaluationSchema>;
 export const taskViewSchema = z.strictObject({
   task: taskRecordSchema,
   workspace: workspaceRecordSchema,
   capabilities: z.array(capabilitySchema),
-  requirements: z.array(requirementEvaluationSchema),
   evidence: z.array(evidenceEvaluationSchema),
 });
 export type TaskView = z.infer<typeof taskViewSchema>;
@@ -802,8 +768,6 @@ export const taskSummarySchema = z.strictObject({
   status: z.enum(["active", "paused", "closed"]),
   closure: z.nullable(closureSchema),
   progress: progressSchema,
-  policy: z.nullable(policySchema),
-  requirements: z.array(requirementEvaluationSchema),
 });
 export type TaskSummary = z.infer<typeof taskSummarySchema>;
 /** Bounded `inspect` projection (`view: "summary"`): under 4 KB however long the task history is. */
@@ -820,18 +784,12 @@ export type TaskBrief = {
     nextAction: string | null;
     blockers: { reason: string; dependentAction: string }[];
   };
-  requirements: {
-    total: number;
-    unmet: number;
-    open: { dimension: Dimension; before: string; status: RequirementEvaluation["status"] }[];
-  };
   truncated: boolean;
 };
-// Strict like taskSummarySchema: omit and extend keep its catchall.
-export const taskListItemSchema = z.extend(
-  z.omit(taskSummarySchema, { policy: true, requirements: true }),
-  { source: z.pick(provenanceSchema, { host: true, kind: true }) },
-);
+// Strict like taskSummarySchema: extend keeps its catchall.
+export const taskListItemSchema = z.extend(taskSummarySchema, {
+  source: z.pick(provenanceSchema, { host: true, kind: true }),
+});
 export type TaskListItem = z.infer<typeof taskListItemSchema>;
 export const exportBundleSchema = z.strictObject({
   schemaVersion: z.literal(1),
@@ -872,21 +830,11 @@ export type ErrorDetails = {
   actualRevision?: Revision;
   expectedWorkspaceRevision?: Revision | null;
   actualWorkspaceRevision?: Revision | null;
-  requirementIds?: Digest[];
   capability?: string;
   path?: string;
   operation?: string;
   outcome?: "not_started" | "pending" | "unknown";
   guidance?: string;
-  /** Structured remedy for unsatisfied requirements: rule, reason, and
-   * satisfaction text instead of opaque requirement hashes alone. */
-  requirements?: {
-    requirementId: string;
-    ruleId: string;
-    reason: string;
-    satisfaction: string;
-    dependentAction: string | null;
-  }[];
 };
 export type Result<T> =
   | {
@@ -1021,21 +969,5 @@ export function candidateDigest(input: Candidate): Digest {
           compareCodeUnits(left.name, right.name) || compareNullableText(left.value, right.value),
       ),
     head: input.head,
-  });
-}
-export function requirementId(input: {
-  ruleId: string;
-  scope: Scope;
-  satisfaction: string;
-  before: string;
-  dependentAction: string | null;
-}): Digest {
-  return sha256({
-    ...input,
-    scope: {
-      description: input.scope.description,
-      paths: [...input.scope.paths].toSorted(compareCodeUnits),
-      exclusions: [...input.scope.exclusions].toSorted(compareCodeUnits),
-    },
   });
 }

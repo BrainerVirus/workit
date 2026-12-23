@@ -36,7 +36,6 @@ const OPENCODE = "@workit-dev/opencode";
 
 const WORKIT_TOOL_NAMES = [
   "workit_task",
-  "workit_evidence",
   "workit_finding",
   "workit_decision",
   "workit_worker",

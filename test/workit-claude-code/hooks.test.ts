@@ -27,6 +27,7 @@ import { installedPlugin, outputProblem, PLUGIN_DIR, runHook } from "./plugin-he
 import { TaskStore, WorkitCore } from "@/packages/workit-core/src/core";
 import { recordDecision } from "@/packages/workit-core/src/ledger";
 import { resolveStore } from "@/packages/workit-core/src/store/paths";
+import { legacyTask } from "@/test/workit-core/legacy-task";
 
 // #463: a SubagentStart records an issued session id in the state dir, so each
 // test gets its own rather than sharing the run-wide registry.
@@ -202,14 +203,7 @@ for (const [label, plugin] of RUNTIMES) {
 
   test(`[${label}] given an open product choice, code writes are denied with the unblock and plain shell commands take the fast path`, () => {
     const cwd = root();
-    const core = new WorkitCore(new TaskStore(cwd), {
-      root: cwd,
-      caller: { host: "claude_code", actor: "claude-session-1" },
-      capabilities: [],
-      constraints: [],
-      now: "2026-01-01T00:00:00Z",
-    });
-    expect(core.policy({ action: "assess", productChoiceOpen: true }).ok).toBe(true);
+    legacyTask(cwd);
     const write = runHook(plugin(), fixture("claude-code", "pre-tool-use-write", cwd));
     const output = (write.json as Specific).hookSpecificOutput;
     expect(output?.permissionDecision).toBe("deny");

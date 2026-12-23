@@ -1,66 +1,4 @@
-import { isUncertainWorker } from "./workers";
-import {
-  POLICY_VERSION,
-  failure,
-  sha256,
-  success,
-  type Candidate,
-  type Decision,
-  type Provenance,
-  type Progress,
-  type Ref,
-  type Result,
-  type TaskView,
-  type Utc,
-} from "./task-contract";
-import { captureCandidate, evaluateEvidence, treeFreshness } from "./task-evaluation";
-import { selectMethods, type SelectedMethod } from "./methods";
-import type { NativeWorkerObservation } from "./workers";
-
-export type ResumeObservation = {
-  observation: NativeWorkerObservation;
-  authority: Provenance | null;
-};
-export type ResumeObservationInput = ResumeObservation | NativeWorkerObservation;
-
-export type ResumeReconciliation = {
-  candidate: Candidate;
-  staleEvidenceIds: string[];
-  workerUpdates: NativeWorkerObservation[];
-  blockers: Progress["blockers"];
-  reassessmentRequired: boolean;
-};
-
-export function reconcileResume(
-  view: TaskView,
-  observations: ResumeObservationInput[] = [],
-): Result<ResumeReconciliation> {
-  if (observations.length > 0)
-    return failure("permission_denied", "worker observations require native host verification");
-  const candidate = captureCandidate(view.workspace.root, view.task.intent.data.scope, []);
-  if (!candidate.ok) return candidate;
-  const staleEvidenceIds = evaluateEvidence(
-    view.task,
-    candidate.data,
-    treeFreshness(view.workspace.root),
-  )
-    .filter((entry) => entry.status === "stale")
-    .map((entry) => entry.evidenceId);
-  const blockers = [...view.task.progress.blockers];
-  if (view.task.workers.some((entry) => isUncertainWorker(entry.data.state)))
-    blockers.push({
-      reason: "worker state requires reconciliation",
-      dependentAction: "resume",
-      refs: [],
-    });
-  return success(null, null, {
-    candidate: candidate.data,
-    staleEvidenceIds,
-    workerUpdates: [],
-    blockers,
-    reassessmentRequired: view.task.policy?.policyVersion !== POLICY_VERSION,
-  });
-}
+import { type Decision, type Ref, type TaskView, type Utc } from "./task-contract";
 
 type CompactReference = { kind: Ref["kind"] } & Partial<
   Pick<Extract<Ref, { kind: "file" }>, "path">
@@ -76,7 +14,6 @@ type CompactDecision = {
   /** Where an inherited decision was recorded ("branch develop"); absent for the task's own. */
   origin?: string;
 };
-type CompactMethod = Pick<SelectedMethod, "id" | "assurance"> & { reason: string };
 /** Decisions of a task the current one inherits from (its base branch's task). */
 export type InheritedDecisions = {
   origin: string;
@@ -88,7 +25,6 @@ export type CompactTaskContext = {
   /** Null when the checkout has no task yet and only inherited decisions apply. */
   status: TaskView["task"]["status"] | null;
   decisions: CompactDecision[];
-  methods: CompactMethod[];
   gaps: string[];
   nextAction: string | null;
 };
@@ -183,22 +119,12 @@ export function compactTaskContext(
     view && { origin: null, taskId: view.task.id, decisions: view.task.decisions },
     inherited,
   ]);
-  const methods: CompactMethod[] = view?.task.policy
-    ? selectMethods(view.task.policy, view.capabilities).map((method) => ({
-        id: method.id,
-        assurance: method.assurance,
-        reason: compactText(method.reason, COMPACT_TEXT_BYTES) ?? "",
-      }))
-    : [];
   const stale = view?.evidence.filter((entry) => entry.status === "stale").length;
   const gaps = Array.from(
     new Set([
       ...(stale
         ? [`stale evidence: ${stale}; workit task inspect --task ${view.task.id} --view full`]
         : []),
-      ...(view?.requirements ?? [])
-        .filter((entry) => entry.status !== "satisfied")
-        .map((entry) => entry.reason),
       ...(view?.task.progress.blockers ?? []).map((entry) => entry.reason),
     ]),
   )
@@ -211,18 +137,16 @@ export function compactTaskContext(
       : "no task on this branch yet",
     status: view?.task.status ?? null,
     decisions,
-    methods,
     gaps,
     nextAction: compactText(view?.task.progress.nextAction ?? null, COMPACT_TEXT_BYTES),
   };
   let encoded = JSON.stringify(context);
   while (
     compactBytes(encoded) > COMPACT_MAX_BYTES &&
-    (context.decisions.length || context.methods.length || context.gaps.length)
+    (context.decisions.length || context.gaps.length)
   ) {
     if (context.gaps.length) context.gaps.pop();
-    else if (context.decisions.length) context.decisions.pop();
-    else context.methods.pop();
+    else context.decisions.pop();
     encoded = JSON.stringify(context);
   }
   if (compactBytes(encoded) > COMPACT_MAX_BYTES) {
@@ -232,16 +156,3 @@ export function compactTaskContext(
   }
   return encoded;
 }
-
-export const exportDigest = (bundle: {
-  schemaVersion: 1;
-  exportedAt: Utc;
-  sourceWorkspaceId: string;
-  task: unknown;
-}): string =>
-  sha256({
-    schemaVersion: bundle.schemaVersion,
-    exportedAt: bundle.exportedAt,
-    sourceWorkspaceId: bundle.sourceWorkspaceId,
-    task: bundle.task,
-  });

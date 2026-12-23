@@ -107,7 +107,7 @@ test("Given a table with a made-up verb, a made-up subcommand and a missing verb
   expect(drift).toContain('docs/guides/cli.md:8: unknown pr subcommand "frob"');
   expect(drift).toContain("docs/guides/cli.md: no row names `workit pr create`");
   expect(drift).toContain("docs/guides/cli.md: no row for `workit init`");
-  expect(drift).toContain('docs/guides/cli.md: no row for the "policy" family');
+  expect(drift).toContain('docs/guides/cli.md: no row for the "decision" family');
 });
 
 test("Given the CLI reference table in docs/guides/cli.md, Then it names every registered verb and subcommand and nothing else", () => {

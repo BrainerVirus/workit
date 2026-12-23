@@ -2,21 +2,13 @@ import { expect, spyOn, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  TaskStore,
-  WorkitCore,
-  compactTaskContext,
-  sha256,
-  success,
-  type TaskView,
-} from "@/packages/workit-core/src/core";
-import type { Assessment } from "@/test/workit-core/task-fixtures";
+import { TaskStore, WorkitCore, sha256, success } from "@/packages/workit-core/src/core";
 import { fileSignature, racySignature } from "@/packages/workit-core/src/core/task-store";
 import * as evaluation from "@/packages/workit-core/src/core/task-evaluation";
 import * as taskView from "@/packages/workit-core/src/core/task-view";
 import { compactContextFor, unfinishedTaskOfferFor } from "@/packages/workit-opencode/src/runtime";
 import { eventsFileOf, rawRecordOf, rewriteTaskLog, storeDirOf } from "./store-files";
-import { assessment, ref, scope, taskStartRequest } from "@/test/workit-core/task-fixtures";
+import { scope, taskStartRequest } from "@/test/workit-core/task-fixtures";
 
 const withRoot = (run: (root: string) => void) => {
   const root = mkdtempSync(join(tmpdir(), "workit-index-"));
@@ -168,103 +160,6 @@ test("history offers come from the index and exclude the current session", () =>
     expect(offer).toContain(other.id);
     expect(offer).toContain('"parked  topic "');
     expect(offer).not.toContain("my task");
-  });
-});
-
-const behavioral = (): Assessment["signals"] => ({
-  approachUnknown: {
-    value: false,
-    basis: "inferred",
-    reason: "known",
-    refs: [],
-  },
-  productChoiceOpen: {
-    value: false,
-    basis: "inferred",
-    reason: "settled",
-    refs: [],
-  },
-  behaviorChange: {
-    value: true,
-    basis: "observed",
-    reason: "behavior",
-    refs: [ref()],
-  },
-  mechanicalLowRisk: {
-    value: false,
-    basis: "inferred",
-    reason: "behavioral",
-    refs: [],
-  },
-  durableAgreementNeeded: {
-    value: false,
-    basis: "inferred",
-    reason: "none",
-    refs: [],
-  },
-  coordinationPlanNeeded: {
-    value: false,
-    basis: "inferred",
-    reason: "none",
-    refs: [],
-  },
-  helperUseful: { value: false, basis: "inferred", reason: "none", refs: [] },
-  testFirstPractical: {
-    value: false,
-    basis: "inferred",
-    reason: "none",
-    refs: [],
-  },
-});
-
-test("capture-free context matches full inspection when a passing baseline precedes GREEN", () => {
-  withRoot((root) => {
-    writeFileSync(join(root, "a.ts"), "before");
-    const core = coreFor(root, "lead");
-    const task = start(root, "lead", "baseline then green");
-    const assessed = core.policy({
-      schemaVersion: 1,
-      action: "assess",
-      taskId: task.id,
-      assessment: assessment({ signals: behavioral() }),
-    });
-    if (!assessed.ok) throw new Error(assessed.error);
-    const record = new TaskStore(root).readTask(task.id);
-    if (!record.ok) throw new Error(record.error);
-    const testing = record.data.policy!.requirements.find((item) => item.dimension === "testing")!;
-    const check = (claim: string) =>
-      core.evidence({
-        schemaVersion: 1,
-        action: "record",
-        taskId: task.id,
-        evidence: {
-          kind: "check",
-          claim,
-          requirementIds: [testing.id],
-          result: "passed",
-          summary: claim,
-          refs: [],
-          exitCode: 0,
-          reviewContext: null,
-        },
-      });
-    expect(check("baseline on C1").ok).toBe(true);
-    writeFileSync(join(root, "a.ts"), "after");
-    expect(check("green on C2").ok).toBe(true);
-
-    const full = core.task({
-      schemaVersion: 1,
-      action: "inspect",
-      taskId: task.id,
-      view: "full",
-    });
-    if (!full.ok) throw new Error(full.error);
-    const fast = core.compactContext(task.id);
-    if (!fast.ok) throw new Error(fast.error);
-    expect(JSON.parse(fast.data).gaps).toEqual(
-      JSON.parse(compactTaskContext(full.data as TaskView)).gaps,
-    );
-    expect(fast.data).toBe(compactTaskContext(full.data as TaskView));
   });
 });
 

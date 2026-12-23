@@ -3,7 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TaskStore, WorkitCore, type OperationContext } from "@/packages/workit-core/src/core";
-import { assessment, caller, scope, taskStartRequest } from "./task-fixtures";
+import { caller, scope, taskStartRequest } from "./task-fixtures";
 
 const root = () => mkdtempSync(join(tmpdir(), "workit-defaults-"));
 const context = (checkout: string): OperationContext => ({
@@ -35,13 +35,6 @@ test("start omits the workspace revision on fresh and existing checkouts", () =>
 test("mutating calls default omitted revisions to the current records", () => {
   const checkout = root();
   const { core, task } = start(checkout);
-  const assessed = core.policy({
-    schemaVersion: 1,
-    action: "assess",
-    taskId: task.id,
-    assessment: assessment(),
-  });
-  expect(assessed.ok).toBe(true);
   const progressed = core.task({
     schemaVersion: 1,
     action: "progress",
@@ -64,33 +57,6 @@ test("explicit stale revisions still conflict", () => {
   expect(stale.ok).toBe(false);
   if (stale.ok) throw new Error("stale revision was accepted");
   expect(stale.code).toBe("revision_conflict");
-});
-
-test("check evidence auto-binds the captured candidate", () => {
-  const checkout = root();
-  const { core, task } = start(checkout);
-  const recorded = core.evidence({
-    schemaVersion: 1,
-    action: "record",
-    taskId: task.id,
-    evidence: {
-      kind: "check",
-      claim: "auto-bound check",
-      requirementIds: [],
-      result: "passed",
-      summary: "no hand-computed digests",
-      refs: [],
-      exitCode: 0,
-      reviewContext: null,
-    },
-  });
-  expect(recorded.ok).toBe(true);
-  if (!recorded.ok) throw new Error(recorded.error);
-  const entry = recorded.data as unknown as {
-    data: { beforeCandidateId: string | null; candidateId: string | null };
-  };
-  expect(entry.data.beforeCandidateId).not.toBeNull();
-  expect(entry.data.candidateId).toBe(entry.data.beforeCandidateId);
 });
 
 test("worker assignment omits the candidate binding", () => {

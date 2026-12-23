@@ -11,7 +11,7 @@ import {
 } from "@/packages/workit-core/src/core";
 import { captureCandidate } from "@/packages/workit-core/src/core/task-evaluation";
 import { rawRecordOf, rewriteTaskLog, workspaceFileOf } from "./store-files";
-import { assessment, scope, taskStartRequest } from "@/test/workit-core/task-fixtures";
+import { scope, taskStartRequest } from "@/test/workit-core/task-fixtures";
 
 const TASK_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 
@@ -193,50 +193,6 @@ test("task list defaults to a bounded compact open-task projection", () => {
   }
 });
 
-test("closing A to B to A history retains A as the closure candidate", () => {
-  const root = gitRepo();
-  try {
-    const store = new TaskStore(root);
-    const core = coreFor(root);
-    const started = core.task(taskStartRequest());
-    if (!started.ok) throw new Error(started.error);
-    const taskId = (started.data as { id: string }).id;
-    const task = store.readTask(taskId);
-    if (!task.ok) throw new Error(task.error);
-    const a = captureCandidate(root, task.data.intent.data.scope, {});
-    if (!a.ok) throw new Error(a.error);
-    writeFileSync(path.join(root, "base.txt"), "changed\n");
-    const b = captureCandidate(root, task.data.intent.data.scope, {});
-    if (!b.ok) throw new Error(b.error);
-    const seeded = store.mutateTask(taskId, task.data.revision, (value, mutation) => ({
-      ok: true,
-      schemaVersion: 1,
-      revision: mutation.revision,
-      workspaceRevision: null,
-      data: { ...value, candidates: [a.data, b.data] },
-    }));
-    if (!seeded.ok) throw new Error(seeded.error);
-    writeFileSync(path.join(root, "base.txt"), "base\n");
-    const closed = core.task({
-      schemaVersion: 1,
-      action: "close",
-      taskId,
-      outcome: "stopped",
-      summary: "stopped",
-    });
-    if (!closed.ok) throw new Error(closed.error);
-    const persisted = store.readTask(taskId);
-    if (!persisted.ok) throw new Error(persisted.error);
-    expect(persisted.data.candidates.map((candidate) => candidate.id)).toEqual([
-      a.data.id,
-      b.data.id,
-      a.data.id,
-    ]);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
 test("revision conflicts teach omission instead of blind retries", () => {
   const root = gitRepo();
   try {
@@ -271,44 +227,6 @@ test("scope escapes teach one-task-per-repository with linked tasks", () => {
     });
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error).toContain("linked task");
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("policy placeholders are gone and summaries carry timestamps", () => {
-  const root = gitRepo();
-  try {
-    const core = coreFor(root);
-    const started = core.task(taskStartRequest());
-    if (!started.ok) throw new Error(started.error);
-    expect(typeof (started.data as { createdAt?: unknown }).createdAt).toBe("string");
-    expect(typeof (started.data as { updatedAt?: unknown }).updatedAt).toBe("string");
-    const base = assessment();
-    const assessed = core.policy({
-      schemaVersion: 1,
-      action: "assess",
-      taskId: (started.data as { id: string }).id,
-      assessment: {
-        ...base,
-        signals: {
-          ...base.signals,
-          productChoiceOpen: {
-            value: true,
-            basis: "inferred",
-            reason: "an open product choice",
-            refs: [],
-          },
-        },
-      },
-    });
-    expect(assessed.ok).toBe(true);
-    if (!assessed.ok || !assessed.data) return;
-    const product = assessed.data.requirements.find(
-      (requirement) => requirement.ruleId === "decision:product",
-    );
-    expect(product?.dependentAction).toBeNull();
-    expect(product?.before).toBe("write");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -438,40 +356,6 @@ test("records written by a newer Workit stay readable, and ask for an upgrade on
     if (!task.ok) {
       expect(task.code).toBe("recovery_required");
       expect(task.error).toContain("upgrade Workit");
-    }
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("close reports rule-level remedies for unsatisfied requirements", () => {
-  const root = gitRepo();
-  try {
-    const core = coreFor(root);
-    const started = core.task(taskStartRequest());
-    if (!started.ok) throw new Error(started.error);
-    const assessed = core.policy({
-      schemaVersion: 1,
-      action: "assess",
-      taskId: (started.data as { id: string }).id,
-      behaviorChange: true,
-    });
-    expect(assessed.ok).toBe(true);
-    const closed = core.task({
-      schemaVersion: 1,
-      action: "close",
-      taskId: (started.data as { id: string }).id,
-      outcome: "verified",
-      summary: "done",
-    });
-    expect(closed.ok).toBe(false);
-    if (!closed.ok) {
-      expect(closed.code).toBe("requirements_unsatisfied");
-      expect(closed.details.requirements?.length).toBeGreaterThan(0);
-      const first = closed.details.requirements?.[0];
-      expect(first?.ruleId).toBeTruthy();
-      expect(first?.reason).toBeTruthy();
-      expect(first?.satisfaction).toBeTruthy();
     }
   } finally {
     rmSync(root, { recursive: true, force: true });

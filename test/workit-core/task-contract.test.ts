@@ -4,7 +4,6 @@ import {
   candidateSchema,
   candidateDigest,
   policySchema,
-  requirementId,
   judgmentSchema,
   utcSchema,
 } from "@/packages/workit-core/src/core/task-contract";
@@ -115,7 +114,6 @@ test("omitted revisions parse and default inside the engine", () => {
     report: {
       outcome: "completed",
       summary: "x",
-      evidenceIds: [],
       findingIds: [],
     },
   };
@@ -188,23 +186,6 @@ test("candidate and requirement digests ignore unordered scope and inventory ord
     environment: [...candidate.environment].toReversed(),
   };
   expect(candidateDigest(candidate)).toBe(candidateDigest(reordered));
-  expect(
-    requirementId({
-      ruleId: "rule",
-      scope: candidate.scope,
-      satisfaction: "yes",
-      before: "write",
-      dependentAction: null,
-    }),
-  ).toBe(
-    requirementId({
-      ruleId: "rule",
-      scope: reordered.scope,
-      satisfaction: "yes",
-      before: "write",
-      dependentAction: null,
-    }),
-  );
 });
 
 test("candidate identity ordering is independent of localeCompare", () => {

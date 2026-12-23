@@ -1,0 +1,479 @@
+{
+  "schemaVersion": 1,
+  "id": "9444c2b6-1728-422f-8d59-478bfccfbe7a",
+  "workspaceId": "6543a679-a5cc-461a-9ae8-ac18f044e292",
+  "revision": "c88e2039-e60a-48ad-bec4-97f6ed4748e3",
+  "createdAt": "2026-12-20T10:00:00Z",
+  "updatedAt": "2026-12-20T10:00:12Z",
+  "origin": {
+    "workspaceId": "00000000-0000-4000-8000-0000000000a1",
+    "taskId": "00000000-0000-4000-8000-0000000000a2",
+    "exportDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "intent": {
+    "id": "64ab8333-2f6c-4c66-bee9-59f5a3a5a8a9",
+    "recordedAt": "2026-12-20T10:00:00Z",
+    "provenance": {
+      "kind": "host_observed",
+      "host": "opencode",
+      "session": {
+        "kind": "host",
+        "host": "opencode",
+        "handle": "ses_lead"
+      },
+      "workerId": null
+    },
+    "data": {
+      "objective": "a 3.3.0 task",
+      "scope": {
+        "description": "a 3.3.0 task",
+        "paths": ["."],
+        "exclusions": []
+      },
+      "authorityRefs": []
+    }
+  },
+  "constraints": [],
+  "status": "active",
+  "closure": null,
+  "progress": {
+    "summary": "",
+    "nextAction": null,
+    "blockers": []
+  },
+  "runtime": {
+    "createdWith": "3.3.0",
+    "updatedWith": "3.3.0"
+  },
+  "assessments": [],
+  "judgments": [
+    {
+      "id": "d76e10b9-f924-40f8-b3a1-289fbc94c452",
+      "recordedAt": "2026-12-20T10:00:01Z",
+      "provenance": {
+        "kind": "host_observed",
+        "host": "opencode",
+        "session": {
+          "kind": "host",
+          "host": "opencode",
+          "handle": "ses_lead"
+        },
+        "workerId": null
+      },
+      "data": {
+        "riskTier": "high",
+        "behaviorChange": true,
+        "productChoiceOpen": true,
+        "needsPlan": true,
+        "note": "touches the store",
+        "refs": [
+          {
+            "kind": "file",
+            "path": "docs/plan.md",
+            "digest": null
+          }
+        ]
+      }
+    }
+  ],
+  "policy": {
+    "policyVersion": "1.0.0",
+    "inputDigest": "e505dd386b64c9028c72baad2210265eccfeb1fe82b74d14a0cc4bcd5d142045",
+    "requirements": [
+      {
+        "id": "e9a07641f301cd67bc416a6803b1ed0bd8165bcf23b1747939add16257ef3d12",
+        "ruleId": "check:test",
+        "dimension": "testing",
+        "scope": {
+          "description": "a 3.3.0 task",
+          "paths": ["."],
+          "exclusions": []
+        },
+        "reason": "Behavior changes: the configured test check must pass on the final tree.",
+        "satisfaction": "Run `workit check test` on the final tree.",
+        "before": "close",
+        "dependentAction": null,
+        "acceptanceAllowed": false
+      },
+      {
+        "id": "d13539f766211d6738670ff457e4ae4ee0b0f4020d86f5a8fbb3652fd638684a",
+        "ruleId": "verdict:verified",
+        "dimension": "review",
+        "scope": {
+          "description": "a 3.3.0 task",
+          "paths": ["."],
+          "exclusions": []
+        },
+        "reason": "High risk: an independent verifier must exercise the live surface.",
+        "satisfaction": "An independent verifier runs the real surface and records `workit ledger verdict verified --kind live --head <commit judged> --how <what it exercised>`.",
+        "before": "close",
+        "dependentAction": null,
+        "acceptanceAllowed": false
+      },
+      {
+        "id": "6865410fcbb5ab04661689c88ac9406862ab75b23f1aec500a836d1e27358532",
+        "ruleId": "decision:product",
+        "dimension": "decisions",
+        "scope": {
+          "description": "a 3.3.0 task",
+          "paths": ["."],
+          "exclusions": []
+        },
+        "reason": "A product or preference choice is open; the user decides it before code is written.",
+        "satisfaction": "Ask the user (with your recommendation), then record the answer: `workit ledger decision \"<choice>\" --why \"<reason>\"`.",
+        "before": "write",
+        "dependentAction": null,
+        "acceptanceAllowed": false
+      },
+      {
+        "id": "73e7e24e1645b8bde3d4ac8a2d4e146af1f54e34dc3e56355c51eb5c66b5135a",
+        "ruleId": "plan",
+        "dimension": "artifacts",
+        "scope": {
+          "description": "a 3.3.0 task",
+          "paths": ["."],
+          "exclusions": []
+        },
+        "reason": "The work needs a written plan or spec before implementation.",
+        "satisfaction": "Write the plan or spec (e.g. docs/plans/<slug>.md; docs and Markdown writes stay allowed), then record it: `workit policy assess --ref <path>`.",
+        "before": "write",
+        "dependentAction": null,
+        "acceptanceAllowed": true
+      }
+    ]
+  },
+  "policyChanges": [
+    {
+      "recordedAt": "2026-12-20T10:00:01Z",
+      "fromInputDigest": null,
+      "toInputDigest": "e505dd386b64c9028c72baad2210265eccfeb1fe82b74d14a0cc4bcd5d142045",
+      "added": [
+        "6865410fcbb5ab04661689c88ac9406862ab75b23f1aec500a836d1e27358532",
+        "73e7e24e1645b8bde3d4ac8a2d4e146af1f54e34dc3e56355c51eb5c66b5135a",
+        "d13539f766211d6738670ff457e4ae4ee0b0f4020d86f5a8fbb3652fd638684a",
+        "e9a07641f301cd67bc416a6803b1ed0bd8165bcf23b1747939add16257ef3d12"
+      ],
+      "retired": [],
+      "reason": "policy reassessed"
+    }
+  ],
+  "candidates": [
+    {
+      "id": "7d6326b99933db0d9afa7a7b271b64b5bd0764b93de60f1230a15af292588654",
+      "scope": {
+        "description": "a 3.3.0 task",
+        "paths": ["."],
+        "exclusions": []
+      },
+      "completeness": "known",
+      "files": [
+        {
+          "path": "src/a.ts",
+          "kind": "file",
+          "digest": "037ecd1db38c230c248787e60fd7bfc0cb0101b187b59535b6e7483be762d350",
+          "executable": false
+        }
+      ],
+      "environment": [],
+      "head": "ea4b8c3694d526641e9d4a42a073f4fffbcd9856"
+    }
+  ],
+  "evidence": [
+    {
+      "id": "0dde104b-9dd6-4630-8df5-a258389851f8",
+      "recordedAt": "2026-12-20T10:00:02Z",
+      "provenance": {
+        "kind": "agent_reported",
+        "host": "opencode",
+        "session": {
+          "kind": "host",
+          "host": "opencode",
+          "handle": "ses_lead"
+        },
+        "workerId": null
+      },
+      "data": {
+        "kind": "check",
+        "claim": "baseline",
+        "requirementIds": [],
+        "beforeCandidateId": "7d6326b99933db0d9afa7a7b271b64b5bd0764b93de60f1230a15af292588654",
+        "candidateId": "7d6326b99933db0d9afa7a7b271b64b5bd0764b93de60f1230a15af292588654",
+        "result": "passed",
+        "summary": "",
+        "refs": [],
+        "exitCode": 0,
+        "reviewContext": null
+      }
+    },
+    {
+      "id": "5fd23b1d-95fd-454a-ad76-6ca15ad60916",
+      "recordedAt": "2026-12-20T10:00:04Z",
+      "provenance": {
+        "kind": "agent_reported",
+        "host": "opencode",
+        "session": {
+          "kind": "host",
+          "host": "opencode",
+          "handle": "ses_lead"
+        },
+        "workerId": null
+      },
+      "data": {
+        "kind": "check",
+        "claim": "fixed",
+        "requirementIds": [],
+        "beforeCandidateId": "7d6326b99933db0d9afa7a7b271b64b5bd0764b93de60f1230a15af292588654",
+        "candidateId": "7d6326b99933db0d9afa7a7b271b64b5bd0764b93de60f1230a15af292588654",
+        "result": "passed",
+        "summary": "",
+        "refs": [
+          {
+            "kind": "file",
+            "path": "src/a.ts",
+            "digest": null
+          }
+        ],
+        "exitCode": 0,
+        "reviewContext": null
+      }
+    },
+    {
+      "id": "ba1bbdfd-da2d-4a6c-80d3-6629abb69346",
+      "recordedAt": "2026-12-20T10:00:10Z",
+      "provenance": {
+        "kind": "agent_reported",
+        "host": "opencode",
+        "session": {
+          "kind": "host",
+          "host": "opencode",
+          "handle": "ses_worker"
+        },
+        "workerId": "f3fd4a56-651b-4ef9-86ec-21a64098dd8e"
+      },
+      "data": {
+        "kind": "review",
+        "claim": "read it",
+        "requirementIds": ["d13539f766211d6738670ff457e4ae4ee0b0f4020d86f5a8fbb3652fd638684a"],
+        "beforeCandidateId": "7d6326b99933db0d9afa7a7b271b64b5bd0764b93de60f1230a15af292588654",
+        "candidateId": "7d6326b99933db0d9afa7a7b271b64b5bd0764b93de60f1230a15af292588654",
+        "result": "passed",
+        "summary": "",
+        "refs": [],
+        "exitCode": null,
+        "reviewContext": {
+          "kind": "host",
+          "host": "opencode",
+          "handle": "ses_worker"
+        }
+      }
+    },
+    {
+      "id": "26dcc791-5488-4015-891b-7cb56f3e4ab6",
+      "recordedAt": "2026-12-20T10:00:12Z",
+      "provenance": {
+        "kind": "host_observed",
+        "host": "workit_cli",
+        "session": {
+          "kind": "host",
+          "host": "workit_cli",
+          "handle": "ses_lead"
+        },
+        "workerId": null
+      },
+      "data": {
+        "kind": "check",
+        "claim": "workit check test",
+        "requirementIds": [],
+        "result": "passed",
+        "summary": "configured check exited 0 in 1 ms",
+        "refs": [],
+        "exitCode": 0,
+        "reviewContext": null,
+        "observation": {
+          "observer": "workit_cli",
+          "name": "test",
+          "configured": true,
+          "argv": ["true"],
+          "shell": false,
+          "cwd": ".",
+          "exitCode": 0,
+          "durationMs": 1,
+          "timedOut": false,
+          "head": null,
+          "tree": "0000000000000000000000000000000000000000",
+          "dirty": false,
+          "signal": null,
+          "treeAfter": "0000000000000000000000000000000000000000",
+          "modifiedWorktree": false,
+          "base": null,
+          "patchId": null,
+          "environment": {
+            "platform": "linux",
+            "arch": "x64",
+            "vars": {}
+          },
+          "logDigest": null,
+          "logRef": null,
+          "logTail": [],
+          "ledgerRowId": null,
+          "attestation": null
+        }
+      }
+    }
+  ],
+  "decisions": [
+    {
+      "id": "f313b968-6b1f-4937-bfbc-b43d3d54657f",
+      "recordedAt": "2026-12-20T10:00:07Z",
+      "provenance": {
+        "kind": "agent_reported",
+        "host": "opencode",
+        "session": {
+          "kind": "host",
+          "host": "opencode",
+          "handle": "ses_lead"
+        },
+        "workerId": null
+      },
+      "data": {
+        "purpose": "limitation",
+        "binding": {
+          "taskId": "9444c2b6-1728-422f-8d59-478bfccfbe7a",
+          "workspaceId": "6543a679-a5cc-461a-9ae8-ac18f044e292",
+          "scope": {
+            "description": "Skip the plan?",
+            "paths": ["."],
+            "exclusions": []
+          },
+          "presented": "Skip the plan?",
+          "contentRefs": []
+        },
+        "digest": "491ffd32393df41d93238212fdd74d14775160ed7c3c3d0ef95814bafba294f6",
+        "response": "approved",
+        "requirementIds": ["73e7e24e1645b8bde3d4ac8a2d4e146af1f54e34dc3e56355c51eb5c66b5135a"],
+        "revoked": null
+      }
+    }
+  ],
+  "findings": [
+    {
+      "id": "9467a8bb-7613-4ad8-8478-2f50c8327ac1",
+      "recordedAt": "2026-12-20T10:00:03Z",
+      "provenance": {
+        "kind": "agent_reported",
+        "host": "opencode",
+        "session": {
+          "kind": "host",
+          "host": "opencode",
+          "handle": "ses_lead"
+        },
+        "workerId": null
+      },
+      "data": {
+        "claim": "the retry drops the error",
+        "consequence": "a hang",
+        "scope": {
+          "description": "the retry drops the error",
+          "paths": ["."],
+          "exclusions": []
+        },
+        "candidateId": "7d6326b99933db0d9afa7a7b271b64b5bd0764b93de60f1230a15af292588654",
+        "refs": [
+          {
+            "kind": "file",
+            "path": "src/a.ts",
+            "digest": null
+          }
+        ],
+        "disposition": "fixed",
+        "resolution": {
+          "reason": "rethrown",
+          "evidenceIds": ["5fd23b1d-95fd-454a-ad76-6ca15ad60916"],
+          "decisionIds": []
+        }
+      }
+    },
+    {
+      "id": "ed140b8a-4eff-4c67-a9ee-2e5af1b93e4c",
+      "recordedAt": "2026-12-20T10:00:06Z",
+      "provenance": {
+        "kind": "agent_reported",
+        "host": "opencode",
+        "session": {
+          "kind": "host",
+          "host": "opencode",
+          "handle": "ses_lead"
+        },
+        "workerId": null
+      },
+      "data": {
+        "claim": "a flag is undocumented",
+        "consequence": "nobody finds it",
+        "scope": {
+          "description": "a flag is undocumented",
+          "paths": ["."],
+          "exclusions": []
+        },
+        "candidateId": null,
+        "refs": [
+          {
+            "kind": "file",
+            "path": "src/a.ts",
+            "digest": null
+          }
+        ],
+        "disposition": "open",
+        "resolution": null
+      }
+    }
+  ],
+  "workers": [
+    {
+      "id": "f3fd4a56-651b-4ef9-86ec-21a64098dd8e",
+      "recordedAt": "2026-12-20T10:00:11Z",
+      "provenance": {
+        "kind": "host_observed",
+        "host": "opencode",
+        "session": {
+          "kind": "host",
+          "host": "opencode",
+          "handle": "ses_worker"
+        },
+        "workerId": "f3fd4a56-651b-4ef9-86ec-21a64098dd8e"
+      },
+      "data": {
+        "assignment": {
+          "role": "reviewer",
+          "objective": "review",
+          "scope": {
+            "description": "review",
+            "paths": ["."],
+            "exclusions": []
+          },
+          "decisionIds": [],
+          "requirementIds": ["d13539f766211d6738670ff457e4ae4ee0b0f4020d86f5a8fbb3652fd638684a"],
+          "candidateId": "7d6326b99933db0d9afa7a7b271b64b5bd0764b93de60f1230a15af292588654",
+          "stoppingCondition": "report"
+        },
+        "state": "running",
+        "session": {
+          "kind": "host",
+          "host": "opencode",
+          "handle": "ses_worker"
+        },
+        "coordinator": {
+          "kind": "host",
+          "host": "opencode",
+          "handle": "ses_lead"
+        },
+        "report": {
+          "outcome": "completed",
+          "summary": "reviewed",
+          "evidenceIds": ["ba1bbdfd-da2d-4a6c-80d3-6629abb69346"],
+          "findingIds": []
+        }
+      }
+    }
+  ],
+  "critical": ["judgments", "evidence.*.data.observation"]
+}
