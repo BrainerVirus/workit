@@ -12,7 +12,7 @@ import {
   recordAnswerAsks,
 } from "@/packages/workit-core/src/hooks/index";
 import { appendObserved } from "@/packages/workit-core/src/ledger";
-import { waitingForPerson } from "@/packages/workit-core/src/needs-you";
+import { readAsks, waitingForPerson } from "@/packages/workit-core/src/needs-you";
 import { fixture, tempRoot } from "./hook-fixtures";
 
 const roots: string[] = [];
@@ -315,6 +315,59 @@ test("Given the question tool, When it asks, Then its questions wait; When it re
   asks(cwd, "PostToolUse", { tool_response: { answers: { "Which name?": "Ada" } } });
   expect(texts(cwd)).toEqual(["Tabs or one page?"]);
   expect(ledger(cwd)).toContain('"answer":"Ada"');
+});
+
+test("Given an expired guess, When it is looked for, Then it is kept apart, newest first; repeated it is open again", () => {
+  const cwd = repo();
+  const expired = () => {
+    const read = readAsks(cwd, null);
+    return read.ok ? read.value.expired.map((ask) => ask.text) : null;
+  };
+  answers(CLAUDE, cwd, "Ready.\n\nShould I post it?");
+  Bun.sleepSync(2);
+  answers(CLAUDE, cwd, "Ready.\n\nShould I send the mail?");
+  for (let turn = 0; turn < 3; turn++) {
+    expect(expired()).toEqual([]);
+    writes(CLAUDE, cwd);
+    forget(cwd);
+  }
+  expect(texts(cwd)).toEqual([]);
+  expect(expired()).toEqual(["Should I send the mail?", "Should I post it?"]);
+  answers(CLAUDE, cwd, "Ready.\n\nShould I post it?");
+  expect(texts(cwd)).toEqual(["Should I post it?"]);
+  expect(expired()).toEqual(["Should I send the mail?"]);
+});
+
+test("Given a note the agent got, When the person writes again, Then it is told again only for another open set, a guess about to expire, or after a compaction or a resume", () => {
+  const cwd = repo();
+  const notes = () => {
+    const note = told(CLAUDE, cwd).includes("catch-up");
+    forget(cwd);
+    return note;
+  };
+  answers(CLAUDE, cwd, list(COLOR, PASSWORD));
+  expect([notes(), notes(), notes()]).toEqual([true, false, false]);
+  answers(CLAUDE, cwd, "Ready.\n\nShould I post it?");
+  // The set changed; the second message is the last one before the guess expires; then it is gone.
+  expect([notes(), notes(), notes(), notes()]).toEqual([true, true, true, false]);
+  for (const source of ["compact", "resume"]) {
+    send(CLAUDE, cwd, "session-start-compact", { source });
+    expect([notes(), notes()], source).toEqual([true, false]);
+  }
+});
+
+test("Given items the agent was told of once, When a later list leaves one out, Then it goes; after a compaction it stays until the agent was told again", () => {
+  const cwd = repo();
+  answers(CLAUDE, cwd, list(COLOR, PASSWORD));
+  writes(CLAUDE, cwd);
+  send(CLAUDE, cwd, "session-start-compact", {});
+  answers(CLAUDE, cwd, list("Approve the text"));
+  expect(texts(cwd)).toHaveLength(3);
+  writes(CLAUDE, cwd);
+  forget(cwd);
+  writes(CLAUDE, cwd);
+  answers(CLAUDE, cwd, list("Approve the text", PASSWORD));
+  expect(texts(cwd)).toEqual([PASSWORD, "Approve the text"]);
 });
 
 test("Given an ask to merge or release, When the ledger says it is done, Then an ask for that alone is settled; an ask for more, for another repository or of another package stays", () => {

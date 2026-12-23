@@ -1402,9 +1402,9 @@ export const VERBS: readonly VerbEntry[] = [
   {
     name: "catch-up",
     group: "delivery",
-    usage: "workit catch-up [--done <id>]",
+    usage: "workit catch-up [--all] [--done <id>]",
     summary:
-      "What waits for you: the questions and to-dos of this session, or of the repository in a terminal (`?`: read from an answer's text); --done <id> closes one",
+      "What waits for you: the questions and to-dos of this session, or of the repository in a terminal (`?`: read from an answer's text); --all adds the expired guesses; --done <id> closes one",
     examples: ["workit catch-up", "workit catch-up --done a1b2c3"],
     load: () => import("./catch-up"),
   },

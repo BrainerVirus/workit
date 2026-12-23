@@ -547,8 +547,16 @@ test("Given an open question, When the person writes, Then every provider's mode
     expect(told()).toHaveLength(1);
     expect(told()[0]).toMatchObject({ sessionID: LEAD, resume: false, delivery: "steer" });
     expect(told()[0].text).toMatch(/\[[0-9a-f]{6}\] Tabs or one long page\?/u);
-    host.current.time = RUNNING;
-    await host.prompt(LEAD, "and this?", "steer", "msg_3");
+    await host.prompt(LEAD, "and now?", "steer", "msg_3");
     expect(told()).toHaveLength(1);
+    await host.compaction(LEAD);
+    await host.prompt(LEAD, "go on", "steer", "msg_4");
+    expect(told()).toHaveLength(2);
+    await host.question("before", LEAD, {
+      input: { questions: [{ question: "Which color for the button?", options: [] }] },
+    });
+    host.current.time = RUNNING;
+    await host.prompt(LEAD, "and this?", "steer", "msg_5");
+    expect(told()).toHaveLength(2);
   }
 });

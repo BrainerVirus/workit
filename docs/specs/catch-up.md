@@ -54,7 +54,15 @@ What leaves the views stays in the history and can be searched. A kind shows at 
 The rule (about 60 tokens of standing text): when something waits for the person, end with **Needs you**, one numbered line each with
 `(I recommend: …)`, and repeat all that is still open. The heading stays English, the items do not.
 
-Out: the question tool returned an answer; a fact settles it (merged, released); a newer list leaves it out **and** the person wrote in between; or `--done <n>`.
+Out: the question tool returned an answer; a fact settles it (merged, released); a newer list leaves it out **and** the person wrote in between; or `--done <id>`.
+A list closes only what the agent has seen, and only when it was read whole. An id, not a position: another answer may have moved it.
+
+**The note.** When the person writes, the agent gets the open items with their ids (at most 10 lines, 200 tokens): repeat what is still open, close the rest.
+Only when the open set changed since the last note, a `?` item is about to expire, or the agent lost the note (a compaction, a resume, an undo).
+
+**Expiry.** A `?` item that no answer repeats during two messages of the person is hidden at the next one, never lost: `workit catch-up` counts those,
+`--all` lists them, `--done` takes their ids. A listed item never expires.
+
 An answer without a list changes nothing, whatever it says. Left out with no typed message in between: it stays (in real lists 4 of 6 such items vanished, at least one still open).
 
 ### What only the model knows: the compaction asks
@@ -73,7 +81,7 @@ but costs a call and must be thought of; a session that never compacts has only 
 
 ## The verb
 
-`workit catch-up [--session <id> | --repo | --all] [--agent] [--since <time>] [--done <n>] [--json]`
+`workit catch-up [--session <id> | --repo | --all] [--agent] [--since <time>] [--done <id>] [--json]`
 
 **One verb, two outputs** from one builder, so they cannot disagree. `--agent` prints the recap; hooks, `resume` and `handoff` print the same text. No verb is called `recap`: two hosts own that word. Default: this session inside a host, the repository in a terminal.
 

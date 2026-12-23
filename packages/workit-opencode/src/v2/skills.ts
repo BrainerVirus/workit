@@ -2,7 +2,7 @@
 // recorded for the session, and a new user prompt naming a skill's trigger
 // gets one system line naming the skill (core hooks/skill-nudge.ts).
 import {
-  hideAsks,
+  forgetNote,
   openAsksNote,
   promptNudge,
   recordAnswers,
@@ -55,9 +55,9 @@ export const openForPerson = (
     prompt.messageID,
   );
 
-/** That note was not delivered. Never throws. */
+/** That note did not arrive, or a compaction or an undo took it. Never throws. */
 export const notTold = (root: string, session: { id: string }): void =>
-  hideAsks(hookInput(root, session.id, false));
+  forgetNote(hookInput(root, session.id, false));
 
 type QuestionCall = { sessionID: unknown; input: unknown };
 

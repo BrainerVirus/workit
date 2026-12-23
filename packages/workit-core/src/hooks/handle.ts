@@ -47,7 +47,13 @@ import {
   withContextLine,
 } from "./skill-nudge";
 import { recordPersonSeen } from "./person-seen";
-import { openAsksNote, recordAnswerAsks, recordAnswers, recordQuestions } from "./needs-you";
+import {
+  forgetNote,
+  openAsksNote,
+  recordAnswerAsks,
+  recordAnswers,
+  recordQuestions,
+} from "./needs-you";
 import { spawnDecision } from "./spawn-gate";
 import { seedStanding, standingDelta } from "./standing";
 import { takeProcNotice } from "./server-gate";
@@ -271,6 +277,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       reapAtStart(input.cwd);
       // This checkout's issued sessions are read from the host's state dir (#980).
       pinIssuedRegistry(input.cwd);
+      if (event.source !== "startup") forgetNote(input);
       if (!usable(descriptor.context.sessionStart)) return NONE;
       // A session without an id cannot be told apart from another one, so it
       // is offered on every startup and never recorded.

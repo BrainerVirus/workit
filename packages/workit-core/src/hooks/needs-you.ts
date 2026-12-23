@@ -9,7 +9,7 @@ import { redactProse } from "../forge/redact";
 import { appendHookObserved } from "../ledger";
 import { sessionAskRows } from "../ledger-queries";
 import {
-  openAsks,
+  asksIn,
   settledRow,
   shortId,
   waitingForPerson,
@@ -92,13 +92,13 @@ const byId = (open: readonly OpenAsk[], asks: readonly Ask[]) => {
   return { named, rest };
 };
 
-/** The rows that `list`, found in `via`, adds to what is open. `hidden`: items the agent was not shown. */
+/** The rows that `list`, found in `via`, adds to what is open. `seen`: the agent asked it or was told of it. */
 const rowsFor = (
   session: string,
   open: readonly OpenAsk[],
   list: AskList,
   via: AskedVia,
-  hidden: (item: string) => boolean,
+  seen: (item: string) => boolean,
 ): Row[] => {
   const { named, rest } = byId(open, list.asks);
   const asks = withItems(session, rest);
@@ -115,7 +115,7 @@ const rowsFor = (
   ];
   // Left out with no message of the person in between: it stays (in real lists 4 of 6 such items vanished).
   const gone = list.complete
-    ? open.filter((ask) => ask.personWrote && !kept.has(ask.item) && !hidden(ask.item))
+    ? open.filter((ask) => ask.personWrote && !kept.has(ask.item) && seen(ask.item))
     : [];
   return [...rows.filter((row) => row !== null), ...gone.map((ask) => settledRow(ask, "left_out"))];
 };
@@ -132,8 +132,12 @@ const write = (input: HookInput, at: PersonSession, rows: readonly Row[]): void 
   }
 };
 
-/** What the last message's note did not show, `all` when there was none. It exists once something was asked. */
-type Shown = { hidden: string[] | "all"; message?: string };
+/**
+ * What the agent knows is open: the items of the last note and those it asked
+ * since; and the open set at that note. The file exists once
+ * something was asked.
+ */
+type Shown = { seen: string[]; told?: string; message?: string };
 
 const shownFile = (input: HookInput, { session, store }: PersonSession): string =>
   `${sessionMarkerFile(input, session, store)}.asks`;
@@ -141,10 +145,10 @@ const shownFile = (input: HookInput, { session, store }: PersonSession): string 
 const readShown = (file: string): Shown | null => {
   if (!fs.existsSync(file)) return null;
   try {
-    const { hidden, message } = JSON.parse(fs.readFileSync(file, "utf8")) as Partial<Shown>;
-    return { hidden: Array.isArray(hidden) ? hidden : "all", ...(message ? { message } : {}) };
+    const { seen, told, message } = JSON.parse(fs.readFileSync(file, "utf8")) as Partial<Shown>;
+    return { seen: Array.isArray(seen) ? seen : [], told, message };
   } catch {
-    return { hidden: "all" };
+    return { seen: [] };
   }
 };
 
@@ -161,10 +165,13 @@ const keep = (input: HookInput, lists: readonly (readonly [AskList, AskedVia])[]
   for (const [list, via] of asked) {
     const read = sessionAskRows(input.cwd, at.session);
     if (!read.ok) return;
-    const shown = readShown(file);
-    if (!shown) writeShown(file, { hidden: [] });
-    const hidden = (item: string) => shown?.hidden === "all" || !!shown?.hidden.includes(item);
-    write(input, at, rowsFor(at.session, openAsks(read.value), list, via, hidden));
+    const shown = readShown(file) ?? { seen: [] };
+    const rows = rowsFor(at.session, asksIn(read.value).open, list, via, (item) =>
+      shown.seen.includes(item),
+    );
+    write(input, at, rows);
+    const asks = rows.flatMap((row) => (row.type === "needs.asked" ? [String(row.item)] : []));
+    writeShown(file, { ...shown, seen: [...new Set([...shown.seen, ...asks])] });
   }
   // An answer often comes within the minute in which a second message is not recorded.
   forgetPersonSeen(input, at);
@@ -188,10 +195,22 @@ export function recordAnswerAsks(input: HookInput, message: string | null): void
 const NOTE_LINES = 8;
 const NOTE_CHARS = 540;
 
+/** The items of a note: first the guesses it is the last call for, then the newest. */
+const forNote = (open: readonly OpenAsk[]): OpenAsk[] => {
+  if (open.length <= NOTE_LINES) return [...open];
+  const first = new Set(
+    [...open.filter((ask) => ask.expiring), ...open.toReversed()].slice(0, 2 * NOTE_LINES),
+  );
+  const chosen = new Set([...first].slice(0, NOTE_LINES - 1));
+  return open.filter((ask) => chosen.has(ask));
+};
+
 /**
- * What the agent is told when the person writes and something is open: the
- * newest items with their ids, in at most ten lines and 800 characters. `message`
- * is the host's id of the message, so two plugin instances tell it once.
+ * What the agent is told when the person writes: the open items with their ids,
+ * in at most ten lines and 800 characters. Only when the open set is another one
+ * than at the last note, a guess is about to expire, or the agent lost that note
+ * (`forgetNote`). `message` is the host's id of the message, so two plugin
+ * instances tell it once.
  */
 export function openAsksNote(
   input: HookInput,
@@ -206,12 +225,16 @@ export function openAsksNote(
     // Nothing was ever asked: no read of the ledger.
     if (!last || (message && last.message === message)) return null;
     const read = waitingForPerson(input.cwd, at.session);
-    const open = read.ok ? read.value : [];
-    const more = open.length > NOTE_LINES;
-    const shown = open.slice(more ? -(NOTE_LINES - 1) : 0);
+    if (!read.ok) return null;
+    const open = read.value;
+    const told = open.map((ask) => ask.item).join(" ");
+    if (last.told === told && !open.some((ask) => ask.expiring)) return null;
+    const shown = forNote(open);
+    // Of a cut note the agent may repeat only what it shows, so the rest is not seen.
     writeShown(file, {
-      hidden: read.ok ? open.slice(0, open.length - shown.length).map((ask) => ask.item) : "all",
-      ...(message ? { message } : {}),
+      seen: shown.map((ask) => ask.item),
+      told,
+      message,
     });
     if (!shown.length) return null;
     const room = Math.floor(NOTE_CHARS / shown.length) - 12;
@@ -220,7 +243,9 @@ export function openAsksNote(
       ...shown.map(
         (ask) => `[${shortId(ask)}] ${ask.via === "text" ? "? " : ""}${cut(ask.text, room)}`,
       ),
-      ...(more ? [`${open.length - shown.length} more: workit catch-up`] : []),
+      ...(open.length > shown.length
+        ? [`${open.length - shown.length} more: workit catch-up`]
+        : []),
       "Repeat what is still open under **Needs you**; close the rest with `workit catch-up --done <id>`.",
     ].join("\n");
   } catch {
@@ -228,13 +253,17 @@ export function openAsksNote(
   }
 }
 
-/** The note did not reach the agent, so its next list may leave out what it does not know of. */
-export function hideAsks(input: HookInput): void {
+/**
+ * The agent lost the note or never got it (a compaction, a resume, an undo, a
+ * failed send): the next message tells it again, and until then its list closes
+ * only what it asked since.
+ */
+export function forgetNote(input: HookInput): void {
   try {
     const at = personSession(input);
     const file = at && shownFile(input, at);
     const last = file && readShown(file);
-    if (file && last) writeShown(file, { ...last, hidden: "all" });
+    if (file && last) writeShown(file, { seen: [], message: last.message });
   } catch {
     // Fail open.
   }
@@ -304,7 +333,7 @@ export function recordAnswers(input: HookInput, questions: unknown, answers: unk
     const at = personSession(input);
     if (!at) return;
     const read = sessionAskRows(input.cwd, at.session);
-    const open = read.ok ? openAsks(read.value) : [];
+    const open = read.ok ? asksIn(read.value).open : [];
     const asked = questionsOf(questions).map((question, index) => {
       // By question (Claude Code), or in the order of the questions (OpenCode).
       const own = isRecord(answers) ? answers[question.asked] : null;

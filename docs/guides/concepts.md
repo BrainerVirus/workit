@@ -92,11 +92,13 @@ them, per session, in the ledger:
   another answer may have moved it).
 
 An answer without a list closes nothing, even one that says that nothing needs
-you, and neither does a list that Workit cannot read whole. While something is
-open, each message you type gives the agent the newest items with their ids, so
-that it repeats what is still open and closes the rest. A `?` item that no answer
-repeats during two of your messages is dropped at the next one; a listed item
-stays until it is closed.
+you, and neither does a list that Workit cannot read whole. When you write, the
+agent gets the open items with their ids, so that it repeats what is still open
+and closes the rest: only when they changed since it was last told, when a `?`
+item is about to expire, or after a compaction or a resume. A `?` item that no
+answer repeats during two of your messages expires at the next one: `workit
+catch-up` counts those, `--all` lists them, and `--done` closes them. A listed
+item stays until it is closed.
 
 Workit keeps the agent's words, with secrets, e-mail addresses and codes in links
 masked. Your own are never kept: an answer in the question tool is stored only

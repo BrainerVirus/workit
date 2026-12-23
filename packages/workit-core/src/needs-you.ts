@@ -23,12 +23,19 @@ export type OpenAsk = {
   via: AskedVia;
   /** The person wrote to the session after it was last asked. */
   personWrote: boolean;
+  /** A guess from the text that is hidden from the person's next message on, unless an answer repeats it. */
+  expiring: boolean;
+};
+
+export type Asks = {
+  open: OpenAsk[];
+  /** Guesses no answer repeated, newest first. */ expired: OpenAsk[];
 };
 
 /** What shows an ask and what `--done` takes: the start of its item. */
 export const shortId = (ask: Pick<OpenAsk, "item">): string => ask.item.slice(0, 6);
 
-/** After this many messages of the person that no answer met with it again, a guess from the text is dropped at the next one. */
+/** After this many messages of the person that no answer met with it again, a guess from the text is hidden at the next one. */
 const UNSURE_TURNS = 2;
 
 const LEAD =
@@ -71,8 +78,9 @@ const text = (value: unknown): string | undefined =>
 
 const viaOf = (value: unknown): AskedVia => (value === "list" || value === "tool" ? value : "text");
 
-/** What is open after `rows` (oldest first), in the order it was first asked. */
-export const openAsks = (rows: readonly StoredRow[]): OpenAsk[] => {
+/** What is open after `rows` (oldest first), in the order it was first asked, and the guesses that expired. */
+export const asksIn = (rows: readonly StoredRow[]): Asks => {
+  const expired = new Map<string, OpenAsk & { facts: string[] | null; turns: number }>();
   const open = new Map<string, OpenAsk & { facts: string[] | null; turns: number }>();
   for (const row of rows) {
     const item = text(row.item);
@@ -81,15 +89,21 @@ export const openAsks = (rows: readonly StoredRow[]): OpenAsk[] => {
         if (ask.session !== row.actor.session) continue;
         ask.personWrote = true;
         ask.turns += 1;
-        if (ask.via === "text" && ask.turns > UNSURE_TURNS) open.delete(ask.item);
+        ask.expiring = ask.via === "text" && ask.turns === UNSURE_TURNS;
+        if (ask.via !== "text" || ask.turns <= UNSURE_TURNS) continue;
+        open.delete(ask.item);
+        expired.set(ask.item, ask);
       }
     } else if (row.type === "needs.settled") {
-      if (item) open.delete(item);
+      if (!item) continue;
+      open.delete(item);
+      expired.delete(item);
     } else if (row.type === "needs.asked") {
       const words = text(row.text);
       if (!item || !words) continue;
       const recommend = text(row.recommend);
-      const known = open.get(item);
+      const known = open.get(item) ?? expired.get(item);
+      expired.delete(item);
       open.set(item, {
         item,
         at: known?.at ?? row.at,
@@ -99,29 +113,42 @@ export const openAsks = (rows: readonly StoredRow[]): OpenAsk[] => {
         ...(recommend ? { recommend } : {}),
         via: viaOf(row.via),
         personWrote: false,
+        expiring: false,
         facts: settledBy(words),
         turns: 0,
       });
     } else {
       const fact = factOf(row);
-      for (const ask of fact ? open.values() : []) {
+      for (const ask of fact ? [...open.values(), ...expired.values()] : []) {
         ask.facts = ask.facts && ask.facts.filter((each) => each !== fact);
-        if (ask.facts?.length === 0) open.delete(ask.item);
+        if (ask.facts?.length !== 0) continue;
+        open.delete(ask.item);
+        expired.delete(ask.item);
       }
     }
   }
-  return [...open.values()].map(({ facts: _facts, turns: _turns, ...ask }) => ask);
+  const plain = (asks: typeof open): OpenAsk[] =>
+    [...asks.values()].map(({ facts: _facts, turns: _turns, ...ask }) => ask);
+  return {
+    open: plain(open),
+    expired: plain(expired).toSorted((a, b) => b.at.localeCompare(a.at)),
+  };
 };
 
-/** What waits for the person: of `session`, or with null of every session of this repository. */
-export const waitingForPerson = (cwd: string, session: string | null): LedgerResult<OpenAsk[]> => {
+/** What waits for the person, and the expired guesses: of `session`, or with null of every session of this repository. */
+export const readAsks = (cwd: string, session: string | null): LedgerResult<Asks> => {
   const rows = askRows(cwd);
   if (!rows.ok) return rows;
-  const open = openAsks(rows.value);
-  return {
-    ok: true,
-    value: session === null ? open : open.filter((ask) => ask.session === session),
-  };
+  const all = asksIn(rows.value);
+  const own = (asks: OpenAsk[]) =>
+    session === null ? asks : asks.filter((ask) => ask.session === session);
+  return { ok: true, value: { open: own(all.open), expired: own(all.expired) } };
+};
+
+/** What waits for the person. */
+export const waitingForPerson = (cwd: string, session: string | null): LedgerResult<OpenAsk[]> => {
+  const read = readAsks(cwd, session);
+  return read.ok ? { ok: true, value: read.value.open } : read;
 };
 
 /** The row that closes `ask`: `session` is the one that asked, whoever closes it. */

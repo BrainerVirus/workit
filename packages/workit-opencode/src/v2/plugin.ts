@@ -356,6 +356,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
     try {
       const session = await sessionFacts(ctx, sessionID);
       if (session && prompt) observePerson(root, session, prompt.text);
+      if (session?.undoStaged && prompt) notTold(root, session);
       const asks =
         session && prompt && sameWorkspace(root, session.directory)
           ? openForPerson(root, session, prompt)
@@ -499,6 +500,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
     injectStaleWarning(event.system);
   });
   await ctx.session.hook("compaction", (event) => {
+    notTold(root, { id: String(event.sessionID) });
     if (claude.compaction(String(event.sessionID), event)) return;
     injectCompactionContext(root, String(event.sessionID), event.system);
   });

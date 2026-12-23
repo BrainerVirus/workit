@@ -32,7 +32,7 @@ export { asksUser, stopDecision, stopObligation, type StopObligation } from "./s
 export { callKey, noteRawCommit, rawGitPost, rawGitPre } from "./raw-git";
 export { recordPersonSeen } from "./person-seen";
 export {
-  hideAsks,
+  forgetNote,
   openAsksNote,
   recordAnswerAsks,
   recordAnswers,
