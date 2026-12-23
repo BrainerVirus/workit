@@ -25,30 +25,40 @@ export type OpenAsk = {
   personWrote: boolean;
 };
 
-const MERGE = /\b(?:merg\w*|land|fusion\w*|mezcl\w*|integra\w*)\b/i;
-const RELEASE = /\b(?:releas\w*|publish\w*|public\w*|tag|ship|lanza\w*)\b/i;
-/** "after #12 merges, which color?" asks for something else than the merge. */
-const LATER =
-  /\b(?:once|after|when|until|before|cuando|después|despues|antes|luego|depois|quando|then)\b/i;
-const PRS = /(?:#|\b[PM]R\s*[#!]?)(\d+)\b/gi;
-const VERSION = /(?<![\w.])v?(\d+\.\d+\.\d+(?:-[\w.]+)?)(?![\w.]*\d)/gi;
+/** What shows an ask and what `--done` takes: the start of its item. */
+export const shortId = (ask: Pick<OpenAsk, "item">): string => ask.item.slice(0, 6);
 
-const named = (text: string, pattern: RegExp): string[] => [
-  ...new Set([...text.matchAll(pattern)].map((match) => match[1])),
-];
+/** After this many messages of the person that no answer met with it again, a guess from the text is dropped at the next one. */
+const UNSURE_TURNS = 2;
 
-/** The facts that would settle an ask to merge or release what it names; null when it asks for more. */
+const LEAD =
+  "(?:please |ok to |okay to |(?:can|could|may|shall|should) (?:i|we|you) |(?:puedo|podemos) )?";
+const NOW = "(?: (?:now|today|ahora|hoy))?[.?! ]*$";
+const PR = "(?:(?:pr|mr|pull request|merge request) ?)?[#!]?";
+const ONLY_MERGE = new RegExp(
+  `^¿?${LEAD}(?:merge|land|mergear|fusionar)(?: the)? (${PR}\\d+(?:(?:, | and | y |, and )${PR}\\d+)*)${NOW}`,
+  "i",
+);
+const ONLY_RELEASE = new RegExp(
+  `^¿?${LEAD}(?:release|publish|ship|tag|publicar|lanzar)(?: (?:the )?(?:version|release|versión))? ([\\w./-]*\\d+\\.\\d+\\.\\d+(?:-[\\w.]*\\w)?)${NOW}`,
+  "i",
+);
+
+/** The facts that settle an ask to merge or release what it names and nothing else; null for any other. */
 const settledBy = (text: string): string[] | null => {
-  if (LATER.test(text)) return null;
-  const versions = RELEASE.test(text) ? named(text, VERSION).map((version) => `v${version}`) : [];
-  const merges = MERGE.test(text) ? named(text, PRS).map((pr) => `#${pr}`) : [];
-  return versions.length + merges.length ? [...versions, ...merges] : null;
+  const merge = ONLY_MERGE.exec(text)?.[1];
+  if (merge) return (merge.match(/\d+/g) ?? []).map((pr) => `#${pr}`);
+  const release = ONLY_RELEASE.exec(text)?.[1];
+  return release ? [/^\d/.test(release) ? `v${release}` : release] : null;
 };
 
-/** What a ledger row proves done: `#<pr>` merged, or `v<version>` released. */
+/** What a ledger row proves done: `#<pr>` merged, or a release tag that is out. */
 const factOf = (row: StoredRow): string | null => {
   if (row.observer !== "workit_cli") return null;
-  if (row.type === "released") return `v${String(row.version)}`;
+  if (row.type === "released") {
+    const tag = String(row.tag);
+    return /^\d/.test(tag) ? `v${tag}` : tag;
+  }
   const merged =
     row.type === "pr.merged" ||
     (row.type === "pr.status" && row.state === "merged") ||
@@ -63,12 +73,16 @@ const viaOf = (value: unknown): AskedVia => (value === "list" || value === "tool
 
 /** What is open after `rows` (oldest first), in the order it was first asked. */
 export const openAsks = (rows: readonly StoredRow[]): OpenAsk[] => {
-  const open = new Map<string, OpenAsk & { facts: string[] | null }>();
+  const open = new Map<string, OpenAsk & { facts: string[] | null; turns: number }>();
   for (const row of rows) {
     const item = text(row.item);
     if (row.type === "person.seen") {
-      for (const ask of open.values())
-        if (ask.session === row.actor.session) ask.personWrote = true;
+      for (const ask of open.values()) {
+        if (ask.session !== row.actor.session) continue;
+        ask.personWrote = true;
+        ask.turns += 1;
+        if (ask.via === "text" && ask.turns > UNSURE_TURNS) open.delete(ask.item);
+      }
     } else if (row.type === "needs.settled") {
       if (item) open.delete(item);
     } else if (row.type === "needs.asked") {
@@ -86,6 +100,7 @@ export const openAsks = (rows: readonly StoredRow[]): OpenAsk[] => {
         via: viaOf(row.via),
         personWrote: false,
         facts: settledBy(words),
+        turns: 0,
       });
     } else {
       const fact = factOf(row);
@@ -95,7 +110,7 @@ export const openAsks = (rows: readonly StoredRow[]): OpenAsk[] => {
       }
     }
   }
-  return [...open.values()].map(({ facts: _facts, ...ask }) => ask);
+  return [...open.values()].map(({ facts: _facts, turns: _turns, ...ask }) => ask);
 };
 
 /** What waits for the person: of `session`, or with null of every session of this repository. */

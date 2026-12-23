@@ -161,6 +161,7 @@ import { ledgerKeys } from "@workit-dev/core/src/ledger-file";
 import {
   branchRecorded,
   checksAt,
+  hiddenRowCount,
   listedRows,
   rowNamed,
   standingRows,
@@ -811,11 +812,14 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
       const voided = voids.get(row.id);
       return voided ? { ...row, voided } : row;
     });
+    const hidden = values.type || listed.length ? 0 : hiddenRowCount(io.cwd);
     // Findings live in the task record, not the ledger: say so instead of a bare empty list.
     const note =
       values.type === "finding" && listed.length === 0
         ? "findings are not ledger rows; they live in the task: workit finding list [--branch <b>] [--status open|resolved]"
-        : undefined;
+        : hidden > 0
+          ? `no step is recorded; ${hidden} ${hidden === 1 ? "row is" : "rows are"} hidden (what waits for the user, and when they wrote): workit catch-up, or workit ledger list --type needs.asked (needs.settled, person.seen)`
+          : undefined;
     return emit(
       io,
       ok({

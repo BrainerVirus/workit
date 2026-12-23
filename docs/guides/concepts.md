@@ -83,11 +83,24 @@ them, per session, in the ledger:
 - in an answer without a list, the sentences that ask you something. They are
   read from the text, so they carry a `?`.
 
-`workit catch-up` lists what is open. An item goes when you answer it in the
-question tool, when the merge or release it asks for is done, when you wrote and
-the agent's next **Needs you** list leaves it out, or with `workit catch-up --done
-<n>`. An answer without a list closes nothing, even one that says that nothing
-needs you. Secrets are masked before anything is written.
+`workit catch-up` lists what is open, each item with a short id. An item goes when
+
+- you answer it in the question tool;
+- the merge or release it asks for, and nothing else, is done in this repository;
+- you wrote, and the agent's next complete **Needs you** list leaves it out;
+- someone closes it: `workit catch-up --done <id>` (a position is refused, since
+  another answer may have moved it).
+
+An answer without a list closes nothing, even one that says that nothing needs
+you, and neither does a list that Workit cannot read whole. While something is
+open, each message you type gives the agent the newest items with their ids, so
+that it repeats what is still open and closes the rest. A `?` item that no answer
+repeats during two of your messages is dropped at the next one; a listed item
+stays until it is closed.
+
+Workit keeps the agent's words, with secrets, e-mail addresses and codes in links
+masked. Your own are never kept: an answer in the question tool is stored only
+when it is one of the options the agent offered.
 
 ## Daily workflow
 

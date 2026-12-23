@@ -2,6 +2,8 @@
 // recorded for the session, and a new user prompt naming a skill's trigger
 // gets one system line naming the skill (core hooks/skill-nudge.ts).
 import {
+  hideAsks,
+  openAsksNote,
   promptNudge,
   recordAnswers,
   recordPersonSeen,
@@ -40,6 +42,22 @@ export const observePerson = (
   session: { id: string; parentID?: string },
   text: string,
 ): void => recordPersonSeen(hookInput(root, session.id, session.parentID !== undefined), text);
+
+/** What is open for the person, for the agent that gets their message; null when nothing is. Never throws. */
+export const openForPerson = (
+  root: string,
+  session: { id: string; parentID?: string },
+  prompt: { text: string; messageID?: string },
+): string | null =>
+  openAsksNote(
+    hookInput(root, session.id, session.parentID !== undefined),
+    prompt.text,
+    prompt.messageID,
+  );
+
+/** That note was not delivered. Never throws. */
+export const notTold = (root: string, session: { id: string }): void =>
+  hideAsks(hookInput(root, session.id, false));
 
 type QuestionCall = { sessionID: unknown; input: unknown };
 

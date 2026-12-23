@@ -47,7 +47,7 @@ import {
   withContextLine,
 } from "./skill-nudge";
 import { recordPersonSeen } from "./person-seen";
-import { recordAnswerAsks, recordAnswers, recordQuestions } from "./needs-you";
+import { openAsksNote, recordAnswerAsks, recordAnswers, recordQuestions } from "./needs-you";
 import { spawnDecision } from "./spawn-gate";
 import { seedStanding, standingDelta } from "./standing";
 import { takeProcNotice } from "./server-gate";
@@ -298,6 +298,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
     case "context.turn": {
       recordPersonSeen(input, event.prompt);
       if (!usable(descriptor.context.perTurn)) return NONE;
+      const asks = openAsksNote(input, event.prompt);
       const current = turnContextText(input, descriptor);
       const turn = resendsOnChange(descriptor) ? changedTurnContext(input, current) : current;
       // A model switch (#435): the compact contract again, once.
@@ -308,8 +309,8 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
               .join("\n")
           : turn;
       return withContextLine(
-        text ? { kind: "context", text } : NONE,
-        promptNudge(input, event.prompt),
+        withContextLine(text ? { kind: "context", text } : NONE, promptNudge(input, event.prompt)),
+        asks,
       );
     }
     case "shell.pre": {

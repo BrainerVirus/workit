@@ -261,9 +261,10 @@ const HOOK_ENTRIES = [
 // On 8cc8720, with what merged meanwhile (the review lane's risk reader, #1292, is the largest):
 // core run 668,464 B, so the ceiling is 676,000 B.
 // What waits for the person (#1323, 2026-12-23, Bun 1.4.5): the list reader, its rows and the secret
-// masking of forge/redact.ts take core run from 671,815 B to 682,608 B (+10,793 B). The ceiling is
-// core run plus 2 KiB.
-const BUDGET = 684_700;
+// masking of forge/redact.ts take core run from 671,815 B to 682,608 B (+10,793 B). Its fix round
+// (exact items, lists read to their end, the note at the prompt, masking of prose) takes it to
+// 690,324 B. The ceiling is core run plus 2 KiB.
+const BUDGET = 692_400;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");

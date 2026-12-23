@@ -62,6 +62,12 @@ export const personSession = (input: HookInput): PersonSession | null => {
   return { session, store: store.dir };
 };
 
+/** The session, when the person typed `prompt` in it. */
+export const typedByPerson = (
+  input: HookInput,
+  prompt: string | null | undefined,
+): PersonSession | null => (prompt && typed(input.host, prompt) ? personSession(input) : null);
+
 const stampOf = (input: HookInput, { session, store }: PersonSession): string =>
   `${sessionMarkerFile(input, session, store)}.seen`;
 
@@ -71,7 +77,7 @@ export const forgetPersonSeen = (input: HookInput, at: PersonSession): void =>
 
 export function recordPersonSeen(input: HookInput, prompt: string | null | undefined): void {
   try {
-    const at = prompt && typed(input.host, prompt) ? personSession(input) : null;
+    const at = typedByPerson(input, prompt);
     if (!at) return;
     const stamp = stampOf(input, at);
     if (recentlySeen(stamp)) return;

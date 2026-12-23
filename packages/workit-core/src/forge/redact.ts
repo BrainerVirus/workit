@@ -230,3 +230,56 @@ export function shortBody(value: string, max = 300): string {
   const flat = redactText(value).replace(/\s+/gu, " ").trim();
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
+
+// ---------------------------------------------------------------------------
+// prose: what an agent writes to a person, kept beyond the answer it stood in
+
+const EMAIL = /(?<![\w.+-])[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,8}/gu;
+const LINK = /\b[a-z][a-z0-9+.-]{1,20}:\/\/[^\s"'<>]+/giu;
+/** A page number or a plain word says something; anything else in a query or fragment may be a code. */
+const HARMLESS = /^(?:\d{1,6}|[a-z]{1,20}|[a-z]{1,15}(?:-[a-z]{1,15}){1,8}|[\w-]*\/[\w/-]*)$/iu;
+const CODE_NAME = /(?:code|token|key|secret|password|pwd|otp|pin|sig|signature|state|session)$/iu;
+/** A run of letters and digits as no word has: a reset code in a path. */
+const CODE_RUN =
+  /^(?=[^/]*\d)(?=[^/]*[a-z])(?:[\w-]*[a-z0-9]{16}[\w-]*|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/iu;
+
+const maskLink = (link: string): string => {
+  const at = link.search(/[?#]/u);
+  const base = at < 0 ? link : link.slice(0, at);
+  const tail = at < 0 ? "" : link.slice(at);
+  const parts = base.split("/");
+  const place = parts.map((part, index) =>
+    index > 2 && CODE_RUN.test(part) && !/^(?:commits?|tree|blob)$/iu.test(parts[index - 1])
+      ? R
+      : part,
+  );
+  const rest = tail.replace(
+    /([?&;#])([^=&;#]*)(?:=([^&;#]*))?/gu,
+    (_all, mark: string, name: string, value?: string) => {
+      if (value === undefined) return `${mark}${HARMLESS.test(name) || !name ? name : R}`;
+      return `${mark}${name}=${HARMLESS.test(value) && !CODE_NAME.test(name) ? value : R}`;
+    },
+  );
+  return `${place.join("/")}${rest}`;
+};
+
+const SECRET_WORD =
+  "(?:passwords?|passwd|passphrase|pwd|contraseñas?|clave|senhas?|tokens?|secrets?|(?:api|access|private|license|licence)[ _-]?keys?|key|otp|pin)";
+/** Words that follow "password" in a sentence about one. */
+const ABOUT =
+  "(?:for|of|on|in|at|to|from|with|by|and|or|if|so|as|is|are|was|be|has|have|will|can|should|must|the|a|an|this|that|it|its|you|we|i|now|today|again|before|after|when|until|once|first|here|there|too|only|not|expires?|expired|rotation|reset|change|changes|file|files|field|page|manager|policy|store|prompt|budget|limit|count|decision|question|point|name|names|value|values|pair|part|scope|de|del|para|en|y|o|es|está|que|se|con|hoy|ahora|antes|após|do|da|em)";
+const SECRET_SAID = new RegExp(
+  String.raw`(?<![\p{L}\w-])(${SECRET_WORD}[^\S\n]+(?:(?:is|es|é|to|a|now|=)[^\S\n]+)?["'\x60]?)(?!${ABOUT}(?![\p{L}\w!@$%^&*]))(?!\[REDACTED)([\p{L}\w!@$%^&*+/=-][^\s"'\x60,;)]*)`,
+  "giu",
+);
+/** Letters, a digit and a sign in one word: how passwords look. */
+const PASSWORD_LIKE =
+  /(?<![^\s"'(])(?=[^\s]{0,40}[a-z])(?=[^\s]{0,40}\d)(?=[^\s]{0,40}[!$%^&])[\w!$%^&@*#.-]{6,40}(?![^\s"'),.;])/giu;
+
+/** redactText for an agent's sentences: also addresses, codes in links and the word after "password". */
+export const redactProse = (value: string): string =>
+  redactText(value)
+    .replace(EMAIL, "[e-mail]")
+    .replace(LINK, maskLink)
+    .replace(SECRET_SAID, (_all, lead: string) => `${lead}${R}`)
+    .replace(PASSWORD_LIKE, R);

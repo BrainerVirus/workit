@@ -27,9 +27,9 @@ const repo = (): string => {
   const root = mkdtempSync(path.join(os.tmpdir(), "wk-catch-up-"));
   dirs.push(root);
   spawnSync("git", ["init", "-q", "-b", "main"], { cwd: root, timeout: 30_000 });
-  ask(root, "s-a", "a1", { text: "Blue or green?", recommend: "blue" });
-  ask(root, "s-b", "b1", { text: "Post it?", via: "text" });
-  ask(root, "s-a", "a2", { text: "Change the lab password" });
+  ask(root, "s-a", "a1b2c3d4e5f6", { text: "Blue or green?", recommend: "blue" });
+  ask(root, "s-b", "b1b2c3d4e5f6", { text: "Post it?", via: "text" });
+  ask(root, "s-a", "a2b2c3d4e5f6", { text: "Change the lab password" });
   return root;
 };
 
@@ -46,26 +46,43 @@ const run = async (cwd: string, session: string | null, ...args: string[]) => {
   return { code, out, err };
 };
 
-test("Given asks of two sessions, When catch-up runs, Then a terminal shows them all and a session its own, an unsure one marked", async () => {
+test("Given asks of two sessions, When catch-up runs, Then a terminal shows them all and a session its own, each with its id, an unsure one marked", async () => {
   const root = repo();
   expect((await run(root, null)).out).toBe(
-    "Needs you\n  1. Blue or green?  (recommended: blue)\n  2. ? Post it?\n  3. Change the lab password\n",
+    "Needs you\n  a1b2c3  Blue or green?  (recommended: blue)\n  b1b2c3  ? Post it?\n  a2b2c3  Change the lab password\n",
   );
   expect((await run(root, "s-a")).out).toBe(
-    "Needs you\n  1. Blue or green?  (recommended: blue)\n  2. Change the lab password\n",
+    "Needs you\n  a1b2c3  Blue or green?  (recommended: blue)\n  a2b2c3  Change the lab password\n",
   );
   expect((await run(root, "s-c")).out).toBe("Needs you   nothing\n");
 });
 
-test("Given a listed number, When --done names it, Then that one is closed, from a terminal too; an unknown number closes nothing", async () => {
+test("Given an id, When --done names it, Then that one is closed, from a terminal too; a position or an unknown id closes nothing and names the ids", async () => {
   const root = repo();
-  expect(await run(root, "s-a", "--done", "2")).toMatchObject({
+  expect(await run(root, "s-a", "--done", "a2b2c3")).toMatchObject({
     code: 0,
     out: "closed: Change the lab password\n",
   });
-  expect((await run(root, null, "--done", "2")).out).toBe("closed: Post it?\n");
-  for (const number of ["2", "0", "x"])
-    expect((await run(root, null, "--done", number)).code, number).toBe(1);
+  expect((await run(root, null, "--done", "b1b2c3")).out).toBe("closed: Post it?\n");
+  for (const id of ["1", "0", "x", "a", "b1b2c3"]) {
+    const refused = await run(root, null, "--done", id);
+    expect(refused.code, id).not.toBe(0);
+    expect(refused.err, id).toContain("a1b2c3 (Blue or green?)");
+  }
   const { data } = JSON.parse((await run(root, null, "--json")).out);
-  expect(data.needsYou).toMatchObject([{ session: "s-a", text: "Blue or green?" }]);
+  expect(data.needsYou).toMatchObject([{ id: "a1b2c3", session: "s-a", text: "Blue or green?" }]);
+});
+
+test("Given a ledger with only such rows, When `ledger list` runs, Then it says that rows are hidden and how to see them", async () => {
+  const root = repo();
+  let out = "";
+  await main(["ledger", "list"], {
+    cwd: root,
+    env: { PATH, HOME },
+    stdout: (text) => void (out += text),
+    stderr: () => {},
+  });
+  expect(out).toContain("3 rows are hidden");
+  expect(out).toContain("workit ledger list --type needs.asked");
+  expect(out).not.toContain("empty");
 });

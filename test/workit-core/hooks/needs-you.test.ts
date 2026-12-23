@@ -3,7 +3,7 @@
 // item goes only by one of the four ways out (docs/specs/catch-up.md).
 import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import {
   claudeCodeAdapter,
@@ -64,6 +64,12 @@ const ledger = (cwd: string) => {
   return existsSync(file) ? readFileSync(file, "utf8") : "";
 };
 
+/** A minute passes: the next message gets its row. */
+const forget = (cwd: string) => {
+  const hooks = path.join(cwd, ".git", "workit", "hooks");
+  for (const name of readdirSync(hooks)) if (name.endsWith(".seen")) rmSync(path.join(hooks, name));
+};
+
 const list = (...items: string[]) =>
   `Done.\n\n**Needs you**\n${items.map((item, at) => `${at + 1}. ${item}`).join("\n")}`;
 const COLOR = "Blue or green button? (I recommend: blue)";
@@ -111,19 +117,157 @@ test("Given the person wrote and the next list repeats an item, When a later lis
   expect(texts(cwd)).toEqual(["Blue or green button?", PASSWORD]);
 });
 
-test("Given an item in other words, When a list repeats it, Then it is the same item with the new words; another number is another item", () => {
+test("Given an item repeated with another case, markdown, number, small words or no recommendation, When a list has it, Then it is the same item", () => {
   const cwd = repo();
-  answers(CLAUDE, cwd, list("Merge the installer fix #12? (I recommend: yes)"));
+  answers(CLAUDE, cwd, list("Should I merge the installer fix #12? (I recommend: yes)"));
   const [{ item }] = open(cwd);
-  answers(CLAUDE, cwd, list("Merge the fix of the installer #12 today?"));
-  expect(open(cwd)).toMatchObject([
-    { item, text: "Merge the fix of the installer #12 today?", recommend: "yes" },
-  ]);
-  answers(CLAUDE, cwd, list("Merge the fix of the installer #13 today?"));
-  expect(open(cwd)).toHaveLength(2);
   const before = ledger(cwd);
-  answers(CLAUDE, cwd, list("Merge the fix of the installer #13 today?"));
-  expect(ledger(cwd)).toBe(before);
+  for (const words of [
+    "**Merge** the installer fix `#12`?",
+    "Can I merge installer fix #12?",
+    "merge the  installer fix #12",
+  ]) {
+    answers(CLAUDE, cwd, list(PASSWORD, words));
+    expect(open(cwd)[0], words).toMatchObject({ item, recommend: "yes" });
+    expect(open(cwd), words).toHaveLength(2);
+  }
+  expect(ledger(cwd)).not.toBe(before);
+});
+
+test("Given two items that differ in one word, number, name or path, When they are listed, asked or answered, Then each keeps its own words, recommendation and answer", () => {
+  for (const [one, two] of [
+    ["Should I delete the old branch?", "Should I delete the old worktree?"],
+    ["Merge the installer fix #12 today?", "Merge the installer fix #13 today?"],
+    ["Give Ana access to the lab?", "Give Eva access to the lab?"],
+    ["Delete docs/a.md from the site?", "Delete docs/b.md from the site?"],
+    ["Copy the data from A1 to B1?", "Copy the data from B1 to A1?"],
+    ["Delete the old logs?", "Do not delete the old logs?"],
+    ["Can you call the client?", "Can I call the client?"],
+  ]) {
+    const cwd = repo();
+    answers(CLAUDE, cwd, list(`${one} (I recommend: yes)`));
+    answers(CLAUDE, cwd, list(two));
+    const input = { tool_input: { questions: [{ question: two, options: [{ label: "No" }] }] } };
+    asks(cwd, "PreToolUse", input);
+    asks(cwd, "PostToolUse", { ...input, tool_response: { answers: { [two]: "No" } } });
+    expect(
+      open(cwd).map((ask) => [ask.text, ask.recommend]),
+      two,
+    ).toEqual([[one, "yes"]]);
+  }
+});
+
+test("Given two lines of one list that read the same once masked, When they are kept, Then they are two items", () => {
+  const cwd = repo();
+  const both = list("Write to ana@example.com", "Write to eva@example.com");
+  answers(CLAUDE, cwd, both);
+  answers(CLAUDE, cwd, both);
+  expect(open(cwd)).toHaveLength(2);
+});
+
+test("Given two short questions with the same words, When the tool asks them for different things, Then each is its own item", () => {
+  const cwd = repo();
+  const which = (header: string) => ({
+    tool_input: { questions: [{ header, question: "Which one?", options: [{ label: "A" }] }] },
+  });
+  asks(cwd, "PreToolUse", which("Color"));
+  asks(cwd, "PreToolUse", which("Layout"));
+  asks(cwd, "PostToolUse", {
+    ...which("Layout"),
+    tool_response: { answers: { "Which one?": "A" } },
+  });
+  expect(texts(cwd)).toEqual(["Color: Which one?"]);
+});
+
+test("Given a list with a paragraph between its items, or one that cannot be read whole, When the person wrote before it, Then no open item is closed", () => {
+  for (const message of [
+    `**Needs you**\n1. ${COLOR}\n\nThis one is about the button.\n\n2. ${PASSWORD}`,
+    `**Needs you**\n| what |\n|---|\n| ${COLOR} |`,
+    `**Needs you**\n1. ${COLOR}\n\nAnd should I ask about the lab password again?`,
+  ]) {
+    const cwd = repo();
+    answers(CLAUDE, cwd, list(COLOR, PASSWORD));
+    writes(CLAUDE, cwd);
+    answers(CLAUDE, cwd, message);
+    expect(texts(cwd), message).toContain(PASSWORD);
+  }
+});
+
+/** What the prompt hook tells the agent. */
+const told = (host: Host, cwd: string, prompt = "go on"): string => {
+  const { json } = dispatchHook(
+    host.adapter,
+    fixture(host.file, "user-prompt-submit", cwd, { prompt }),
+    {},
+  );
+  const { additionalContext } = (json.hookSpecificOutput ?? {}) as { additionalContext?: string };
+  return additionalContext ?? "";
+};
+
+for (const host of HOSTS)
+  test(`${host.host}: Given open items, When the person writes, Then the agent gets them with their ids and how to close them; with none open, or for a relayed message, nothing`, () => {
+    const cwd = repo();
+    expect(told(host, cwd)).not.toContain("catch-up");
+    answers(host, cwd, list(COLOR));
+    answers(host, cwd, "The draft is ready.\n\nShould I post it?");
+    const [color, post] = open(cwd).map((ask) => ask.item.slice(0, 6));
+    const note = told(host, cwd, "what about the draft?");
+    expect(note).toContain(`[${color}] Blue or green button?`);
+    expect(note).toContain(`[${post}] ? Should I post it?`);
+    expect(note).toContain("workit catch-up --done <id>");
+    expect(note).toContain("**Needs you**");
+    expect(told(host, cwd, "<task-notification>\ndone\n</task-notification>")).not.toContain(
+      "catch-up",
+    );
+  });
+
+test("Given thirty open items, When the person writes, Then the note has at most ten lines and 800 characters, and an item it did not show is not closed by the next list", () => {
+  const cwd = repo();
+  const items = Array.from(
+    { length: 30 },
+    (_, at) => `Decide thing ${at} ${"about the long page ".repeat(9)}`,
+  );
+  answers(CLAUDE, cwd, list(...items));
+  const note = told(CLAUDE, cwd);
+  const lines = note.slice(note.indexOf("Workit: still open")).split("\n");
+  expect(lines.length).toBeLessThanOrEqual(10);
+  expect(lines.join("\n").length).toBeLessThanOrEqual(800);
+  expect(lines.join("\n")).toContain("more: workit catch-up");
+  const shown = lines.flatMap((line) => /^\[(\w+)\]/.exec(line)?.[1] ?? []);
+  answers(CLAUDE, cwd, list(PASSWORD));
+  // Only the shown ones could be repeated, so only they can be left out.
+  expect(open(cwd)).toHaveLength(30 - shown.length + 1);
+});
+
+test("Given an item repeated by its id with its words cut, When the list is read, Then it stays with its own words; new words behind the id are an item of their own", () => {
+  const cwd = repo();
+  answers(CLAUDE, cwd, list(PASSWORD));
+  const id = open(cwd)[0].item.slice(0, 6);
+  writes(CLAUDE, cwd);
+  answers(CLAUDE, cwd, list(`[${id}] Change the lab…`));
+  expect(texts(cwd)).toEqual([PASSWORD]);
+  writes(CLAUDE, cwd);
+  answers(CLAUDE, cwd, list(`[${id}] Pick a color`));
+  expect(texts(cwd)).toEqual([PASSWORD, "Pick a color"]);
+});
+
+test("Given an unsure item, When two typed messages pass in which no answer repeats it, Then it is gone at the next one; a repeated one and a listed one stay", () => {
+  const cwd = repo();
+  const post = "The draft is ready.\n\nShould I post it?";
+  answers(CLAUDE, cwd, list(PASSWORD));
+  answers(CLAUDE, cwd, post);
+  const turn = (answer: string) => {
+    writes(CLAUDE, cwd);
+    answers(CLAUDE, cwd, answer);
+    forget(cwd);
+  };
+  turn("The tests run.");
+  turn(post);
+  turn("The tests run.");
+  turn("The tests pass.");
+  expect(texts(cwd)).toEqual([PASSWORD, "Should I post it?"]);
+  writes(CLAUDE, cwd);
+  expect(texts(cwd)).toEqual([PASSWORD]);
 });
 
 test("Given a question in the text or under another heading, When the stop hook runs, Then it is added, the first unsure, and takes no listed item out", () => {
@@ -165,36 +309,83 @@ test("Given the question tool, When it asks, Then its questions wait; When it re
   asks(cwd, "PreToolUse");
   expect(open(cwd)).toMatchObject([
     { text: "Tabs or one page?", recommend: "Tabs", via: "tool" },
-    { text: "Which name?", via: "tool" },
+    // Too short to say what it is about: its header does.
+    { text: "Name: Which name?", via: "tool" },
   ]);
   asks(cwd, "PostToolUse", { tool_response: { answers: { "Which name?": "Ada" } } });
   expect(texts(cwd)).toEqual(["Tabs or one page?"]);
   expect(ledger(cwd)).toContain('"answer":"Ada"');
 });
 
-test("Given an ask to merge or release, When the ledger says it is done, Then it is settled; an ask for more than that stays", () => {
+test("Given an ask to merge or release, When the ledger says it is done, Then an ask for that alone is settled; an ask for more, for another repository or of another package stays", () => {
   const cwd = repo();
   const actor = { host: "cli", session: null, agentId: null };
+  const stay = [
+    "Once #12 is merged, which color?",
+    "Is the text of #12 fine?",
+    "Release 2.4.1?",
+    "Merge #12 and change the lab password",
+    "Merge other/repo#12",
+    "Publish the post about 2.4.0",
+    "Tag Ana in the 2.4.0 announcement",
+    "Do not merge #12: is the design right?",
+    "Merge #12 or close it and start over?",
+    "Release ui-v3.0.0?",
+  ];
+  answers(
+    CLAUDE,
+    cwd,
+    list("Merge #12 and #13?", "May I merge PR #12 now?", "OK to release v2.4.0?", ...stay),
+  );
+  appendObserved(cwd, { type: "pr.merged", actor, pr: 12 });
+  expect(open(cwd)).toHaveLength(2 + stay.length);
+  appendObserved(cwd, { type: "pr.status", actor, pr: 13, state: "merged" });
+  // The same version of one package is not the release that was asked for.
+  appendObserved(cwd, { type: "released", actor, version: "2.4.0", tag: "ui-v2.4.0" });
+  expect(open(cwd)).toHaveLength(1 + stay.length);
+  appendObserved(cwd, { type: "released", actor, version: "2.4.0", tag: "v2.4.0" });
+  expect(texts(cwd)).toEqual(stay);
+});
+
+test("Given the person's answer in the question tool, When it is kept, Then an offered option is stored by its label and the person's own words never are", () => {
+  const question = "Which name?";
+  const options = [{ label: "Ada (Recommended)" }, { label: "Bob, the second" }];
+  const stored = (answer: string) => {
+    const cwd = repo();
+    const input = { tool_input: { questions: [{ question, options }] } };
+    asks(cwd, "PreToolUse", input);
+    asks(cwd, "PostToolUse", { ...input, tool_response: { answers: { [question]: answer } } });
+    expect(open(cwd)).toEqual([]);
+    return /"answer":"([^"]*)"/.exec(ledger(cwd))?.[1];
+  };
+  expect(stored("Ada (Recommended)")).toBe("Ada");
+  expect(stored("Bob, the second")).toBe("Bob, the second");
+  expect(stored("Ada (Recommended), Bob, the second")).toBe("Ada, Bob, the second");
+  expect(stored("none, my zebra is private")).toBeUndefined();
+  expect(stored("Ada (Recommended), and my zebra")).toBeUndefined();
+});
+
+test("Given an address, a code in a link or a word after password, When the agent's text is kept, Then the ledger never holds it", () => {
+  const cwd = repo();
   answers(
     CLAUDE,
     cwd,
     list(
-      "Merge #12 and #13?",
-      "Release 2.4.0?",
-      "Once #12 is merged, which color?",
-      "Is the text of #12 fine?",
-      "Release 2.4.1?",
+      "Write to maria.perez@client.example for the ok (I recommend: ana@client.example)",
+      "Open https://x.test/cb?page=2&code=abc123def456 and approve",
+      "Open https://x.test/in#access_token=abc123def456ghi",
+      "Use https://x.test/reset/9f8e7d6c5b4a39281706f5e4d3c2b1a0 to confirm",
+      "Set the password hunter on the lab box",
+      "La contraseña es zebra123, ¿la cambio?",
+      "Rotate the API key sk9zebra today",
+      "Change the password today?",
     ),
   );
-  appendObserved(cwd, { type: "pr.merged", actor, pr: 12 });
-  expect(open(cwd)).toHaveLength(5);
-  appendObserved(cwd, { type: "pr.status", actor, pr: 13, state: "merged" });
-  appendObserved(cwd, { type: "released", actor, version: "2.4.0", tag: "v2.4.0" });
-  expect(texts(cwd)).toEqual([
-    "Once #12 is merged, which color?",
-    "Is the text of #12 fine?",
-    "Release 2.4.1?",
-  ]);
+  const kept = ledger(cwd);
+  for (const secret of ["maria", "ana@", "abc123", "9f8e7d", "hunter", "zebra"])
+    expect(kept, secret).not.toContain(secret);
+  expect(texts(cwd)).toContain("Change the password today?");
+  expect(texts(cwd)[1]).toContain("page=2");
 });
 
 test("Given a secret in a list, a question or an answer, When it is kept, Then the ledger never holds it", () => {

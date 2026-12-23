@@ -132,8 +132,8 @@ const boot = async (root: string, model: typeof OTHER) => {
       await hooks.get("session.compaction")!(event);
       return event;
     },
-    prompt: (sessionID: string, text = "hello", delivery = "steer") =>
-      hooks.get("session.prompt")?.({ sessionID, messageID: "msg_1", prompt: { text }, delivery }),
+    prompt: (sessionID: string, text = "hello", delivery = "steer", messageID = "msg_1") =>
+      hooks.get("session.prompt")?.({ sessionID, messageID, prompt: { text }, delivery }),
     /** The host's `question` tool, before it asks or after it returned. */
     question: (when: "before" | "after", sessionID: string, call: Record<string, unknown>) =>
       hooks.get(`tool.execute.${when}`)!({ tool: "question", codemode: false, sessionID, ...call }),
@@ -525,9 +525,30 @@ test("Given the question tool, When the lead asks, Then the question waits until
   await host.question("after", LEAD, { input, status: "error", error: { message: "dismissed" } });
   expect(waiting()).toEqual([
     [LEAD, "Tabs or one page?", "Tabs"],
-    [LEAD, "Which name?", undefined],
+    [LEAD, "Name: Which name?", undefined],
   ]);
   const result = { content: [], metadata: { answers: [[], ["Ada"]] } };
   await host.question("after", LEAD, { input, status: "completed", result });
   expect(waiting()).toEqual([[LEAD, "Tabs or one page?", "Tabs"]]);
+});
+
+test("Given an open question, When the person writes, Then every provider's model gets it with its id in one message before the prompt, once per message; a prompt that waits behind a run gets none", async () => {
+  for (const model of [CLAUDE, OTHER]) {
+    const { root } = standingRepo();
+    const host = await boot(root, model);
+    await host.context(LEAD);
+    await host.prompt(LEAD, "hello", "steer", "msg_0");
+    const input = { questions: [{ question: "Tabs or one long page?", options: [] }] };
+    await host.question("before", LEAD, { input });
+    const told = () => host.sent.filter((message) => message.text.includes("catch-up --done <id>"));
+    expect(told()).toEqual([]);
+    await host.prompt(LEAD, "why is it slow?", "steer", "msg_2");
+    await host.prompt(LEAD, "why is it slow?", "steer", "msg_2");
+    expect(told()).toHaveLength(1);
+    expect(told()[0]).toMatchObject({ sessionID: LEAD, resume: false, delivery: "steer" });
+    expect(told()[0].text).toMatch(/\[[0-9a-f]{6}\] Tabs or one long page\?/u);
+    host.current.time = RUNNING;
+    await host.prompt(LEAD, "and this?", "steer", "msg_3");
+    expect(told()).toHaveLength(1);
+  }
 });
