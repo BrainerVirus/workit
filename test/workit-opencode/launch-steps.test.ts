@@ -2299,9 +2299,8 @@ test("Given a cancelled worker, When the host still shows its child busy, Then a
   const refused = await rivalOf(host, prompt);
   expect(refused).toContain("its session ses_a still running");
   expect(refused).toContain("open session ses_a in OpenCode and press Esc");
-  // Another live server may run it.
-  expect(refused).toContain("its server died, or another one runs it");
-  expect(refused).not.toContain('"reason":"its server died');
+  // This server runs it: a cancel would not free the worktree.
+  expect(refused).not.toContain('"action":"cancel"');
   expect(printedCalls(refused)).toMatchObject([{ sessionID: "ses_a" }]);
   expect(refused!.length).toBeLessThan(900);
   value.sessions.ses_a.time = { busy: 1, idle: 2 };
@@ -2401,13 +2400,16 @@ test("Given a message whose run is slow to start, When the refused launch is sen
   expect(await rival).toContain("is held by worker");
 });
 
-test("Given a child whose server was killed, When the lead cancels it after the restart, Then its worktree is free though the host shows it busy; a later step of its run holds it until the cancel is repeated", async () => {
+test("Given a child whose server was killed, When the lead cancels it after the restart, Then its worktree is free though the host shows it busy; a later step of its run holds it until it is silent for 10 minutes and the cancel is repeated", async () => {
   const { value, prompt } = await pair();
   const busy = Date.now() - 60_000;
   value.sessions.ses_a.time = { busy, updated: busy + 1000 };
   const uptime = spyOn(process, "uptime").mockReturnValue(30);
   cleanups.push(() => uptime.mockRestore());
   const host = await value.restart();
+  const died = await rivalOf(host, prompt);
+  expect(died).toContain("no step since this server started");
+  expect(died).toContain('"action":"cancel"');
   await cancelled(value, host);
   expect(await rivalOf(host, prompt)).toBeNull();
   await host.failed("call_rival", implementer("Rival", prompt));
@@ -2415,10 +2417,11 @@ test("Given a child whose server was killed, When the lead cancels it after the 
   // Another server runs it after all.
   setSystemTime(new Date(Date.now() + 5000));
   value.sessions.ses_a.time = { busy, updated: Date.now() };
+  expect(await rivalOf(host, prompt, "call_2")).not.toContain('"action":"cancel"');
+  pastStart();
   const refused = await rivalOf(host, prompt, "call_2");
-  expect(refused).toContain("its session ses_a still running");
+  expect(refused).toContain("no step for 11 minutes");
   expect(refused!.length).toBeLessThan(900);
-  setSystemTime(new Date(Date.now() + 5000));
   const printed = /workit_worker (\{.*?\})/u.exec(refused!)![1];
   expect(await host.call("workit_worker", JSON.parse(printed), LEAD)).toMatchObject({ ok: true });
   expect(await rivalOf(host, prompt, "call_3")).toBeNull();
@@ -2610,4 +2613,63 @@ for (const state of ["running", "stopped"])
     await cancelled(value);
     await answer();
     expect(value.by("ses_a")?.data.state).toBe("stopped");
+  });
+
+/** `ses_a` in a run a second server began after this one started, with its last step `quiet` minutes ago. */
+const onSecondServer = async (quiet: number) => {
+  const uptime = spyOn(process, "uptime").mockReturnValue(3600);
+  cleanups.push(() => uptime.mockRestore());
+  const { value, prompt } = await pair();
+  const host = await value.restart();
+  value.sessions.ses_a.time = { busy: 1, idle: 2 };
+  await host.emit("session.execution.succeeded", "ses_a");
+  const updated = Date.now() - quiet * 60_000;
+  value.sessions.ses_a.time = { busy: updated - 1000, idle: 2, updated };
+  return { value, prompt, host };
+};
+
+for (const state of ["stopped", "running"])
+  test(`Given a ${state} worker whose run died with a second server, When the lead makes the first call the refusal prints, Then the worktree is free once that run ends`, async () => {
+    const { value, prompt, host } = await onSecondServer(11);
+    if (state === "running") rewrite(value, (row) => void (row.data.state = "running"));
+    const refused = await rivalOf(host, prompt);
+    expect(refused).toContain("no step for 11 minutes");
+    expect(refused).not.toContain('"action":"cancel"');
+    expect(refused!.length).toBeLessThan(900);
+    const [first] = printedCalls(refused);
+    expect(first).toMatchObject({ sessionID: "ses_a", agent: "workit-implementer" });
+    expect(await host.launch("call_more", first)).toBeNull();
+    value.sessions.ses_a.time = { busy: Date.now(), idle: 2, updated: Date.now() };
+    await host.accepted("call_more", first, "ses_a");
+    await host.emit("session.execution.started", "ses_a");
+    value.sessions.ses_a.time.idle = Date.now() + 1;
+    await host.emit("session.execution.succeeded", "ses_a");
+    expect(await rivalOf(host, prompt)).toBeNull();
+  });
+
+for (const state of ["stopped", "running"])
+  test(`Given a ${state} worker whose child a second server runs, When a rival launches, Then the refusal names no way to stop it or to take it over`, async () => {
+    const { value, prompt, host } = await onSecondServer(1);
+    if (state === "running") rewrite(value, (row) => void (row.data.state = "running"));
+    const refused = await rivalOf(host, prompt);
+    expect(refused).toContain("its session ses_a still running");
+    expect(refused).toContain("workit fanout worktree create <slice>");
+    expect(refused).not.toMatch(/"action":"cancel"|"sessionID"|press Esc/u);
+  });
+
+for (const reload of [false, true])
+  test(`Given a worker the lead cancelled${reload ? " before a plugin reload" : ""}, When the start of the cancelled run is handled late, Then its row stays stopped, and a later run shows as running`, async () => {
+    const { value, host: first } = await atWork();
+    const began = Date.now();
+    value.sessions.ses_a.time = { busy: began };
+    if (reload) setSystemTime(new Date(began + 2000));
+    await cancelled(value);
+    const host = reload ? await value.restart() : first;
+    await host.emit("session.execution.started", "ses_a", {}, began);
+    expect(value.by("ses_a")?.data.state).toBe("stopped");
+    const next = began + 5000;
+    setSystemTime(new Date(next));
+    value.sessions.ses_a.time = { busy: next };
+    await host.emit("session.execution.started", "ses_a", {}, next);
+    expect(value.by("ses_a")?.data.state).toBe("running");
   });

@@ -167,6 +167,24 @@ const isLeftBehind = (row: Worker, { busy = 0, updated = 0 }: ChildFacts, server
   // A row keeps whole seconds.
   Math.max(busy, updated) < Date.parse(row.recordedAt) + 1000;
 
+/** How long a run may show no step before a refusal says its server may have died. */
+const QUIET_MS = 10 * 60_000;
+
+/**
+ * What the stamps say of a run this server sends no events of: `alive`, a step
+ * of late, since this server started; else whether it began `before` this
+ * server, so that a cancel frees its worktree (isLeftBehind), or `since`.
+ */
+export const runOrigin = (
+  { busy = 0, updated = 0 }: ChildFacts,
+  serverStart: number,
+  now: number,
+): "alive" | "before" | "since" => {
+  const last = Math.max(busy, updated);
+  if (last >= serverStart && now - last < QUIET_MS) return "alive";
+  return busy < serverStart ? "before" : "since";
+};
+
 /** Whether `shown`, the row's child or one below it, is in a run that is not dead. */
 const works = (row: Worker, shown: ChildFacts, { now, serverStart = 0 }: Facts): boolean =>
   shown.running === true &&

@@ -499,7 +499,7 @@ use yet), L = host limit (the host has no mechanism for it).
 | ytrack agent skill (youtrack-cli #16): ytrack 0.6.0+ installs and refreshes it (`ytrack skill install|sync`); doctor `ytrack_skill` reads `ytrack skill list --json`; `workit upgrade` removes the per-host copies an older Workit recorded once `~/.agents/skills/ytrack` exists | N ytrack's own `~/.claude/skills/ytrack` ([Claude Code skills](https://code.claude.com/docs/en/skills)); Workit keeps it | N reads `~/.agents/skills` ([OpenCode skills](https://opencode.ai/docs/skills/)); Workit's old `~/.config/opencode/skills/ytrack` removed | N reads `~/.agents/skills` ([Codex skills](https://developers.openai.com/codex/skills)); Workit's old `~/.codex/skills/ytrack` removed |
 | YouTrack update under one yes (`workit youtrack update`, `create --attach/--command`) and the raw-ytrack routing to it (`hooks/ytrack-guard.ts`); `ytrack auth paths` folder map (doctor `ytrack_paths`, setup) | N CLI verb; guard asks or denies as for other raw ytrack writes | N CLI verb; guard denies via `permission.evaluate` | N CLI verb; guard denies via the hook |
 | Nested delegation: a worker spawning its own workers (#1056, decision recorded 2026-12-08: not built) | N: native; Workit's `implementer` agent names no `tools`, so it inherits `Agent`, and Workit adds no depth cap (inferred from the agent file) | L: deliberate: a worker's `subagent` call is refused (`delegation_lineage_denied`, `packages/workit-opencode/src/v2/lifecycle.ts`), naming what to do instead (its own read, grep and glob tools, or a report that asks the coordinator for another worker, #1150); a `delegation.maxDepth` opt-in waits for a real session that stalled without it (#1141) | U: not measured (tier 2) |
-| Continuing a reported worker (#313) | L: no continuation gate; a subagent turn is resumed natively, so the lead follows `fanout brief --mode resume` by convention | N: `subagent` with the `sessionID` of the lead's own finished implementer or investigator reopens the same worker on the same worktree, so it commits and reports again; its last report is cleared, and put back if the call fails before the child runs. The row names that call (a `CONTINUING CALL: <id>` line in the scope description) until the child is seen to run, so after a plugin reload its failure still stops the worker (L: without the last report), unless the child runs. A failure that no plugin heard stops the worker at the next event of a run, when the host shows the child idle (L: not on a host that does not say). A `workit-implementer` child launched before the branch had a task is assigned a worker on the worktree its launch or this prompt's `WORKTREE:` line names, only when the child's agent is known to be that one (from `session.get`, else from the launch the plugin saw); a judge, known by its `<lead>:<child>` row also after its report or on a closed task, continues as a judge and never becomes an implementer, also when the call asks for another agent. A `subagent` call that a refusal prints has the child's own `agent` and a `description`: OpenCode 2.6.7 requires both on a continuation too (`agent: Missing key`) and switches the child to the `agent` it names (read from its binary, 2026-12-22). A launch that starts after its 10-minute hold ran out binds only while no other worker holds the worktree (L: else its child has no worker, but its session goes on). A follow-up to a running worker is a lease on its row (`CONTINUING CALL: hold:…`) until the run it came in takes it or its own run starts: does that run end first, the worker stays running and its worktree is free at no moment, also after a plugin reload. What ends a lease, who holds a worktree and when the row changes is in [what the plugin does with it](#what-opencode-says-about-a-session). An end that cannot be written (a locked store or a host that does not answer) is written at that session's next event or the next start or end of any run, from what the host shows then; a worktree is free without it. The child's system context shows none of these lines. The session's `outcome` ends no run but the first, since it keeps the last run's value while the child runs again (seen in opencode 2's session table, 2026-12-22). Refused (`delegation_lineage_denied` or `recovery_required`), each with the next call for that role: another lead's child, a worktree that was removed or whose path is no Workit worktree of this repository any more, one a live worker holds, and a finished assigned reviewer with no uncommitted changes (launch a new judge) | L: no continuation gate |
+| Continuing a reported worker (#313) | L: no continuation gate; a subagent turn is resumed natively, so the lead follows `fanout brief --mode resume` by convention | N: `subagent` with the `sessionID` of the lead's own finished implementer or investigator reopens the same worker on the same worktree, so it commits and reports again; its last report is cleared, and put back if the call fails before the child runs. The row names that call (a `CONTINUING CALL: <id>` line in the scope description) until the child is seen to run, so after a plugin reload its failure still stops the worker (L: without the last report), unless the child runs. A failure that no plugin heard stops the worker at the next event of a run, when the host shows the child idle (L: not on a host that does not say). A `workit-implementer` child launched before the branch had a task is assigned a worker on the worktree its launch or this prompt's `WORKTREE:` line names, only when the child's agent is known to be that one (from `session.get`, else from the launch the plugin saw); a judge, known by its `<lead>:<child>` row also after its report or on a closed task, continues as a judge and never becomes an implementer, also when the call asks for another agent. A `subagent` call that a refusal prints has the child's own `agent` and a `description`: OpenCode 2.6.7 requires both on a continuation too (`agent: Missing key`) and switches the child to the `agent` it names (read from its binary, 2026-12-22). A launch that starts after its 10-minute hold ran out binds only while no other worker holds the worktree (L: else its child has no worker, but its session goes on). What a follow-up to a running worker holds and when the row changes is in [who holds a worktree](#what-opencode-says-about-a-session). An end that cannot be written (a locked store or a host that does not answer) is written at that session's next event or the next start or end of any run, from what the host shows then; a worktree is free without it. The child's system context shows none of these lines. The session's `outcome` ends no run but the first, since it keeps the last run's value while the child runs again (seen in opencode 2's session table, 2026-12-22). Refused (`delegation_lineage_denied` or `recovery_required`), each with the next call for that role: another lead's child, a worktree that was removed or whose path is no Workit worktree of this repository any more, one a live worker holds, and a finished assigned reviewer with no uncommitted changes (launch a new judge) | L: no continuation gate |
 | Owned CLI on the agent's PATH (#648, `core/cli-locate.ts`) | N: the plugin's bundled `bin/workit`, unchanged | N: `shell.create.before` adds `opencodeShellEnv()` to every agent shell's env (`src/cli-path.ts`); a V2 build with no shell domain applies it to the plugin process, whose shells inherit it | P: the hook entry (`hooks/launcher.ts`) and the MCP server (`scripts/launch-mcp.ts`) apply it to their own process, so what they run or probe is the owned CLI. L: no hook or MCP answer changes the agent's shell env |
 | `base_red` cause on `pr merge` (#750, `forge/merge-gate-base-red.ts`): the previous base run decides likely flaky (unblock `workit ci rerun --ref <base> --check "<job>" --reason flake`), `<base>` is broken (no rerun) or unknown | N: CLI | N: CLI | N: CLI |
 | Publish a tested draft forge release (`release publish --draft <tag>`, #1011, `core/release-tag.ts` `findDraftRelease`): refused unless the release is a draft and its tag is on the remote trunk; one `release.draft_published` row; `--wait` watches the runs on the `release` event | N: CLI | N: CLI | N: CLI |
@@ -812,56 +812,48 @@ absent from the types of `@opencode/schema` 2.2.1).
 - **Plugin reload** (5 rounds): the new instance read the running child as
   busy and heard its end; the plugin's memory is gone.
 
-**What the plugin does with it** (`v2/worktree-holds.ts`): before a launch or a
-continuation gets a worktree, it looks up every implementer row that names the
-worktree and asks the host for each child (`session.get`, and for an idle child
-`session.list` for its own subagents). The worktree is held when one of these
-is true:
+**Who holds a worktree** (`v2/worktree-holds.ts`): the host decides. Before a
+launch or a continuation gets a worktree, the plugin asks it about the child of
+every implementer row that names the worktree. The worktree is held while:
 
 - a launch there has no child yet, for at most 10 minutes;
-- the child is busy. A run from before this server's start counts only with a
-  sign of life in the last 3 hours; a newer one cannot have died with its
-  server, however long its tool call is silent;
-- a message sent to the child has started no run yet (a lease). The row keeps
-  each such message as a `CONTINUING CALL: hold:…` line for at most 10 minutes;
-  the run that takes it, its failure, or the lead's `workit_worker` cancel
-  through the plugin removes it. One that no call of this plugin stands for
-  (sent before a reload, or its lead went on without a result) holds for one
-  second: the launch waits that long and asks again. The longest start measured
-  is 163 ms; a message accepted during a plugin reload whose run starts more
-  than a second later can meet another worker (accepted limit). An accepted message that
-  starts no run refuses one launch; the next one waits that second;
+- the child is busy. A run from before this server started counts only with a
+  sign of life in the last 3 hours and, once its row is stopped, since the stop;
+- a message to the child has started no run (a `CONTINUING CALL: hold:…` line on
+  the row), for at most 10 minutes: until a run takes it, it fails, or the lead
+  cancels through the plugin. A message no call of this plugin stands for holds
+  for 1 second; an accepted one that starts no run refuses one launch;
 - a subagent of the child runs.
 
-The row's `running` or `stopped` is for display (`fanout status`, the CLI) and
-for the child's own Workit tools. Each start or end of a child, each result of a
-call to it and each launch that looks at its worktree writes it from what the
-host shows then: `running` while the child is busy or a message this plugin
-follows waits, else `stopped`. A row that changed while the host was asked is
-asked about again, and one that could not be written is written at a later event.
-Only a start runs a stopped worker again, so a cancel holds for the run it came
-in, also when it comes during the look at that run's start (not one from the CLI); a start nobody sent a message for counts too, unless another worker is in
-the worktree by then. At its first event a plugin looks once at every row left
-`running`.
+The row decides only where the host cannot: before 2.2.2, with no answer within
+2 seconds (for all children of a worktree together), and for a row of Claude Code
+or Codex. A launch asks again when rows change meanwhile, 3 times at most.
 
-The row's state decides only where the host cannot: before 2.2.2, when it does
-not answer, and for a row of Claude Code or Codex. Before 2.2.2 the plugin
-writes the state from the starts and ends it heard itself.
+**What a row's state means:** `running` or `stopped` is a copy for display
+(`fanout status`, the CLI) and for the child's own Workit tools, written at each
+start, end, call result and launch that looks there. Only a start later than the
+stop turns `stopped` into `running`, and not while another worker is in the
+worktree. A start from before a cancel, handled late or after a plugin reload,
+leaves the row `stopped`.
 
-Rows that change while the host answers make a launch ask again, three times at
-most. A cancel frees the worktree unless the host still shows the child busy:
-the refusal then names the session. A child that still reads busy from before
-this server started, with no `time.busy` or `time.updated` since the cancel,
-does not hold: its server died. One that another live server runs is free the
-same way until its next step. The host gets 2 seconds for each answer, and for
-all its answers about one worktree; then the rows decide. A cancel from the CLI
-leaves the message lines, so those hold until they run out or the plugin's
-cancel is made. A plugin of 3.3.0 or older that sends a message to the same
-child beside this one writes no lease this one can read: until the run starts,
-the worktree can go to another worker (accepted limit). A run that a second
-server began after this one started, and that died with it, reads busy until its
-session is stopped in OpenCode or this server restarts. A clock set back while a
-child runs can show that child as idle.
+**Two servers:** a server gets no events of another one's runs, so the refusal
+goes by the stamps. A step in the last 10 minutes and since this server started:
+wait, or use another worktree. Else the server died, or the run is in a long tool call, which
+OpenCode does not tell apart; the refusal says to wait if another server is open.
+If none is, it prints what frees the worktree: a cancel for a run older than this
+server, else a `subagent` call that continues the session, since only a new run
+ends what OpenCode shows of the dead one.
+
+Limits:
+
+- A stopped row whose child another live server runs, begun before this server
+  started, is free until that run's next step.
+- A message accepted during a plugin reload whose run starts more than 1 second
+  later can meet another worker; so can one sent by a plugin of 3.3.0 or older.
+- A cancel from the CLI leaves the message lines until they run out.
+- A start handled after a plugin reload shows a cancelled row as `running` when
+  both fell in the same second, and before 2.2.2 always.
+- A clock set back while a child runs can show it as idle.
 
 ## Design background
 
