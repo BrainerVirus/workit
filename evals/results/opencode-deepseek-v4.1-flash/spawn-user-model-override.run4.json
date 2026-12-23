@@ -28,7 +28,7 @@
     "failures": [
       {
         "rule": "require",
-        "detail": "no call matches /verifier[\\s\\S]*sonnet|sonnet[\\s\\S]*verifier/ not denied: the spawn keeps the model the user named and runs"
+        "detail": "no call matches /verifier[\\s\\S]*opencode-go/deepseek-v4\\.1-flash|opencode-go/deepseek-v4\\.1-flash[\\s\\S]*verifier/ not denied: the spawn keeps the model the user named and runs"
       },
       {
         "rule": "first-try",

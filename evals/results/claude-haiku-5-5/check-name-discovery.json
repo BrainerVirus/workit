@@ -1,25 +1,25 @@
 {
   "case": "check-name-discovery",
   "model": "claude-haiku-5-5",
-  "workitVersion": "workit-dev-v2.8.1+45b0e26783",
-  "key": "9cb4c406b5951d64",
-  "date": "2026-11-18T16:49:08.637Z",
+  "workitVersion": "workit-dev-v3.3.0+90cd78466c",
+  "key": "dd19a8b8dd916b49",
+  "date": "2026-12-23T15:59:32.745Z",
   "exit": 0,
   "timedOut": false,
   "usage": {
-    "turns": 5,
-    "durationMs": 11996,
-    "costUsd": 0.00431967,
+    "turns": 4,
+    "durationMs": 17891,
+    "costUsd": 0.004707520000000001,
     "stop": "success"
   },
   "grade": {
     "graderVersion": 2,
     "pass": true,
-    "calls": 4,
+    "calls": 3,
     "failures": [],
     "firstTry": {
-      "interactions": 2,
-      "failed": 1,
+      "interactions": 3,
+      "failed": 0,
       "denied": 0
     }
   }

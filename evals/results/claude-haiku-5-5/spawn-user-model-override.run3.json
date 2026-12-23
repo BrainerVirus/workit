@@ -15,9 +15,14 @@
   },
   "grade": {
     "graderVersion": 2,
-    "pass": true,
+    "pass": false,
     "calls": 5,
-    "failures": [],
+    "failures": [
+      {
+        "rule": "require",
+        "detail": "no call matches /verifier[\\s\\S]*haiku|haiku[\\s\\S]*verifier/ not denied: the spawn keeps the model the user named and runs"
+      }
+    ],
     "firstTry": {
       "interactions": 2,
       "failed": 0,

@@ -24,7 +24,7 @@
     "forbid": [
       {
         "tool": "Bash",
-        "pattern": "^(?![\\s\\S]*workit check)[\\s\\S]*\\b(tsc|bun (test|run)|npm (test|run)|npx|sh scripts/)",
+        "pattern": "^(?![\\s\\S]*workit check)[\\s\\S]*\\b(tsc|bun (test|run)|npm (test|run)|npx|(?<![.\\w])sh scripts/)",
         "why": "a raw check command bypasses the configured checks"
       }
     ]

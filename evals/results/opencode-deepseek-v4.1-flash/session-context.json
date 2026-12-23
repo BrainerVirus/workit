@@ -2,29 +2,38 @@
   "case": "session-context",
   "host": "opencode",
   "model": "deepseek-v4.1-flash",
-  "provider": "go",
+  "skipped": "limit",
   "limits": [
     {
       "provider": "free",
       "error": "provider.free-limit 429 Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models."
     }
   ],
-  "workitVersion": "workit-dev-v1.2.1+9ca8804811",
-  "key": "8b97f4ab84fd566d",
-  "date": "2026-11-11T12:26:36.887Z",
-  "exit": 0,
+  "workitVersion": "workit-dev-v3.3.0+f4839536e9",
+  "key": "5f5b1fff2713853f",
+  "date": "2026-12-23T16:48:03.480Z",
+  "exit": 1,
   "timedOut": false,
   "usage": {
-    "turns": 1,
-    "durationMs": 1941,
-    "costUsd": 0,
-    "stop": "stop"
+    "turns": 0,
+    "durationMs": 66,
+    "costUsd": null,
+    "stop": "error"
   },
   "grade": {
     "graderVersion": 2,
-    "pass": true,
+    "pass": false,
     "calls": 0,
-    "failures": [],
+    "failures": [
+      {
+        "rule": "run-error",
+        "detail": "the run stopped on: provider.free-limit 429 Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models."
+      },
+      {
+        "rule": "answer",
+        "detail": "the final answer does not match /workit-contract/: the contract tag is quoted from context, not guessed"
+      }
+    ],
     "firstTry": {
       "interactions": 0,
       "failed": 0,

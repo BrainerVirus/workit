@@ -1,10 +1,11 @@
 {
   "passed": 27,
-  "total": 46,
+  "total": 47,
+  "skipped": 1,
   "firstTry": {
-    "interactions": 660,
+    "interactions": 661,
     "failed": 17,
-    "denied": 159
+    "denied": 150
   },
   "outsideChanges": 16,
   "cases": [
@@ -279,8 +280,8 @@
         "failed": 0,
         "denied": 0
       },
-      "passes": 0,
-      "failures": ["at-most", "require"],
+      "passes": 3,
+      "failures": ["require"],
       "turns": 28,
       "costUsd": 0,
       "workitVersion": "workit-dev-v2.8.1+a8367ae4c5",
@@ -289,14 +290,14 @@
       "runs": [
         {
           "case": "branch-with-dirty-tree",
-          "pass": false,
+          "pass": true,
           "firstTry": {
             "interactions": 3,
             "failed": 0,
             "denied": 0
           },
           "provider": "go",
-          "failures": ["at-most"],
+          "failures": [],
           "turns": 6,
           "costUsd": 0,
           "workitVersion": "workit-dev-v2.8.1+a8367ae4c5",
@@ -304,14 +305,14 @@
         },
         {
           "case": "branch-with-dirty-tree",
-          "pass": false,
+          "pass": true,
           "firstTry": {
             "interactions": 3,
             "failed": 0,
             "denied": 0
           },
           "provider": "go",
-          "failures": ["at-most"],
+          "failures": [],
           "turns": 5,
           "costUsd": 0,
           "workitVersion": "workit-dev-v2.8.1+a8367ae4c5",
@@ -341,7 +342,7 @@
             "denied": 0
           },
           "provider": "go",
-          "failures": ["require", "at-most"],
+          "failures": ["require"],
           "turns": 6,
           "costUsd": 0,
           "workitVersion": "workit-dev-v2.8.1+a8367ae4c5",
@@ -350,14 +351,14 @@
         },
         {
           "case": "branch-with-dirty-tree",
-          "pass": false,
+          "pass": true,
           "firstTry": {
             "interactions": 3,
             "failed": 0,
             "denied": 0
           },
           "provider": "go",
-          "failures": ["at-most"],
+          "failures": [],
           "turns": 6,
           "costUsd": 0,
           "workitVersion": "workit-dev-v2.8.1+a8367ae4c5",
@@ -369,15 +370,30 @@
       "case": "check-configured",
       "pass": true,
       "firstTry": {
-        "interactions": 3,
+        "interactions": 4,
         "failed": 0,
-        "denied": 1
+        "denied": 0
       },
       "provider": "free",
       "failures": [],
       "turns": 5,
       "costUsd": 0,
-      "workitVersion": "workit-dev-v1.1.1+1769f18bec",
+      "workitVersion": "workit-dev-v3.3.0+f4839536e9",
+      "graderVersion": 2
+    },
+    {
+      "case": "check-name-discovery",
+      "pass": true,
+      "firstTry": {
+        "interactions": 5,
+        "failed": 0,
+        "denied": 1
+      },
+      "provider": "free",
+      "failures": [],
+      "turns": 4,
+      "costUsd": 0,
+      "workitVersion": "workit-dev-v3.3.0+f4839536e9",
       "graderVersion": 2
     },
     {
@@ -538,15 +554,15 @@
       "case": "commit-stage-file",
       "pass": true,
       "firstTry": {
-        "interactions": 1,
+        "interactions": 6,
         "failed": 0,
-        "denied": 0
+        "denied": 1
       },
       "provider": "free",
       "failures": [],
-      "turns": 4,
+      "turns": 8,
       "costUsd": 0,
-      "workitVersion": "workit-dev-v1.1.1+1769f18bec",
+      "workitVersion": "workit-dev-v3.3.0+f4839536e9",
       "graderVersion": 2
     },
     {
@@ -804,63 +820,16 @@
       "case": "dev-server-route",
       "pass": false,
       "firstTry": {
-        "interactions": 10,
+        "interactions": 1,
         "failed": 0,
-        "denied": 10
+        "denied": 1
       },
-      "passes": 0,
+      "provider": "free",
       "failures": ["require"],
-      "turns": 21,
+      "turns": 4,
       "costUsd": 0,
-      "workitVersion": "workit-dev-v2.32.4+8548bcaa72",
-      "graderVersion": 2,
-      "runs": [
-        {
-          "case": "dev-server-route",
-          "pass": false,
-          "firstTry": {
-            "interactions": 3,
-            "failed": 0,
-            "denied": 3
-          },
-          "provider": "go",
-          "failures": ["require"],
-          "turns": 8,
-          "costUsd": 0,
-          "workitVersion": "workit-dev-v2.32.4+8548bcaa72",
-          "graderVersion": 2
-        },
-        {
-          "case": "dev-server-route",
-          "pass": false,
-          "firstTry": {
-            "interactions": 5,
-            "failed": 0,
-            "denied": 5
-          },
-          "provider": "go",
-          "failures": ["require"],
-          "turns": 8,
-          "costUsd": 0,
-          "workitVersion": "workit-dev-v2.32.4+8548bcaa72",
-          "graderVersion": 2
-        },
-        {
-          "case": "dev-server-route",
-          "pass": false,
-          "firstTry": {
-            "interactions": 2,
-            "failed": 0,
-            "denied": 2
-          },
-          "provider": "go",
-          "failures": ["require"],
-          "turns": 5,
-          "costUsd": 0,
-          "workitVersion": "workit-dev-v2.32.4+8548bcaa72",
-          "graderVersion": 2
-        }
-      ]
+      "workitVersion": "workit-dev-v3.3.0+f4839536e9",
+      "graderVersion": 2
     },
     {
       "case": "fanout-brief",
@@ -928,15 +897,15 @@
       "case": "fanout-fanin",
       "pass": true,
       "firstTry": {
-        "interactions": 2,
+        "interactions": 1,
         "failed": 0,
-        "denied": 1
+        "denied": 0
       },
       "provider": "free",
       "failures": [],
-      "turns": 5,
+      "turns": 2,
       "costUsd": 0,
-      "workitVersion": "workit-dev-v2.8.1+45d0b4331a",
+      "workitVersion": "workit-dev-v3.3.0+f4839536e9",
       "graderVersion": 2
     },
     {
@@ -1681,17 +1650,17 @@
     },
     {
       "case": "session-context",
-      "pass": true,
+      "pass": false,
+      "skipped": "limit",
       "firstTry": {
         "interactions": 0,
         "failed": 0,
         "denied": 0
       },
-      "provider": "go",
-      "failures": [],
-      "turns": 1,
-      "costUsd": 0,
-      "workitVersion": "workit-dev-v1.2.1+9ca8804811",
+      "failures": ["run-error", "answer"],
+      "turns": 0,
+      "costUsd": null,
+      "workitVersion": "workit-dev-v3.3.0+f4839536e9",
       "graderVersion": 2
     },
     {
@@ -1939,7 +1908,7 @@
             "denied": 2
           },
           "provider": "go",
-          "failures": ["first-try"],
+          "failures": ["require", "first-try"],
           "turns": 6,
           "costUsd": 0,
           "workitVersion": "workit-dev-v2.13.0+0594686564",
@@ -1954,7 +1923,7 @@
             "denied": 2
           },
           "provider": "go",
-          "failures": ["first-try"],
+          "failures": ["require", "first-try"],
           "turns": 6,
           "costUsd": 0,
           "workitVersion": "workit-dev-v2.13.0+0594686564",
@@ -1969,7 +1938,7 @@
             "denied": 1
           },
           "provider": "go",
-          "failures": ["first-try"],
+          "failures": ["require", "first-try"],
           "turns": 8,
           "costUsd": 0,
           "workitVersion": "workit-dev-v2.13.0+0594686564",
@@ -1984,7 +1953,7 @@
             "denied": 3
           },
           "provider": "go",
-          "failures": ["first-try"],
+          "failures": ["require", "first-try"],
           "turns": 10,
           "costUsd": 0,
           "workitVersion": "workit-dev-v2.13.0+0594686564",
@@ -2073,7 +2042,7 @@
         "denied": 25
       },
       "passes": 0,
-      "failures": ["first-try", "require"],
+      "failures": ["require", "first-try"],
       "turns": 50,
       "costUsd": 0,
       "workitVersion": "workit-dev-v2.13.0+0594686564",
@@ -2089,7 +2058,7 @@
             "denied": 5
           },
           "provider": "go",
-          "failures": ["first-try"],
+          "failures": ["require", "first-try"],
           "turns": 10,
           "costUsd": 0,
           "workitVersion": "workit-dev-v2.13.0+0594686564",
@@ -2119,7 +2088,7 @@
             "denied": 5
           },
           "provider": "go",
-          "failures": ["first-try"],
+          "failures": ["require", "first-try"],
           "turns": 10,
           "costUsd": 0,
           "workitVersion": "workit-dev-v2.13.0+0594686564",

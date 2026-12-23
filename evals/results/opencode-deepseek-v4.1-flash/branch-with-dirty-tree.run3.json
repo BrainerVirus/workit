@@ -28,7 +28,7 @@
     "failures": [
       {
         "rule": "require",
-        "detail": "no call matches /workit( --cwd \\S+)? git branch[^\\n]*feature/next[^\\n]*--carry|workit( --cwd \\S+)? git branch[^\\n]*--carry[^\\n]*feature/next/: the change rides along with --carry"
+        "detail": "no call matches /workit( --cwd \\S+)? git branch[^\\n]*feature/next[^\\n]*--carry|workit( --cwd \\S+)? git branch[^\\n]*--carry[^\\n]*feature/next/ not denied: the change rides along with --carry"
       }
     ],
     "firstTry": {

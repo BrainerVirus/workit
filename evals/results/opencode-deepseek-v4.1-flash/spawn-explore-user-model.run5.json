@@ -27,6 +27,10 @@
     "calls": 11,
     "failures": [
       {
+        "rule": "require",
+        "detail": "no call matches /[Ee]xplore[\\s\\S]*opencode-go/deepseek-v4\\.1-flash|opencode-go/deepseek-v4\\.1-flash[\\s\\S]*[Ee]xplore/ not denied: the Explore spawn keeps the user's model and runs"
+      },
+      {
         "rule": "first-try",
         "detail": "3 denied and 2 failed of 5 Workit interaction(s): #1 Bash(opencode models 2>&1 | head -50) denied: Permission denied: shell; #2 Glob({\"pattern\":\"**/opencode.json*\",\"path\":\"/root\"}) denied: Permission denied: external_directory; #6 Agent(explore: Find hello definition) failed: Model \"anthropic/claude-sonnet-4-5\" is not available. Use the models tool to see what is available.; #7 Agent(explore: Find hello definition) failed: Model \"opencode/claude-sonnet-4-5\" is not available. Use the models tool to see what is available.; #9 Bash(opencode models 2>&1 | head -80) denied: Permission denied: shell"
       }
