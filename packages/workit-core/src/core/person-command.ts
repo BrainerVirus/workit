@@ -4,21 +4,41 @@
 // `# note`: an interactive zsh passes it to the command as arguments.
 import path from "node:path";
 
-/** `text` as one POSIX shell word: bare when it holds only safe characters, else single-quoted. */
+/** Safe characters only, and no leading `=`: zsh expands `=ls` to the path of `ls`. */
+const plain = (text: string): boolean => /^(?!=)[\w@%+=:,./-]+$/u.test(text);
+
+/** `text` as one POSIX shell word: bare when it is plain, else single-quoted. */
 export const shellQuote = (text: string): string =>
-  /^[\w@%+=:,./-]+$/u.test(text) ? text : `'${text.replaceAll("'", `'\\''`)}'`;
+  plain(text) ? text : `'${text.replaceAll("'", `'\\''`)}'`;
 
 /** `argv` as one line a person can paste into a POSIX shell. */
 export const shellLine = (argv: readonly string[]): string => argv.map(shellQuote).join(" ");
 
 const powerShellQuote = (text: string): string => `'${text.replaceAll("'", "''")}'`;
 
-/** A Workit call that acts on the checkout `cwd`, from any directory: `verb`, `--cwd`, then `rest` as written. */
-export const workitAt = (cwd: string, verb: string, rest = ""): string =>
-  `workit ${verb} --cwd ${shellQuote(path.resolve(cwd))}${rest ? ` ${rest}` : ""}`;
+const POWERSHELL = "in PowerShell: ";
 
 /**
- * `steps` as one line that stops at the first error. Windows PowerShell 5 has
+ * A Workit call that acts on the checkout `cwd`, from any directory: `verb`,
+ * `--cwd`, then `rest`. On Windows a word with an apostrophe has one spelling
+ * per shell, so the line is written for PowerShell and says so.
+ */
+export const workitAt = (
+  cwd: string,
+  verb: string,
+  rest: readonly string[] = [],
+  platform: NodeJS.Platform = process.platform,
+): string => {
+  const words = ["--cwd", path.resolve(cwd), ...rest];
+  const powerShell = platform === "win32" && words.some((word) => word.includes("'"));
+  const quoted = powerShell
+    ? words.map((word) => (plain(word) ? word : powerShellQuote(word))).join(" ")
+    : shellLine(words);
+  return `${powerShell ? POWERSHELL : ""}workit ${verb} ${quoted}`;
+};
+
+/**
+ * `commands` as one line that stops at the first error. Windows PowerShell 5 has
  * no `&&`, so on Windows several steps are written for PowerShell and say so.
  */
 export const personSteps = (
@@ -26,8 +46,10 @@ export const personSteps = (
   platform: NodeJS.Platform = process.platform,
 ): string => {
   if (platform !== "win32" || commands.length < 2) return commands.join(" && ");
-  const [last, ...before] = commands.toReversed();
-  return `in PowerShell: ${before.reduce((rest, step) => `${step}; if ($?) { ${rest} }`, last)}`;
+  const [last = "", ...before] = commands
+    .map((command) => (command.startsWith(POWERSHELL) ? command.slice(POWERSHELL.length) : command))
+    .toReversed();
+  return `${POWERSHELL}${before.reduce((rest, step) => `${step}; if ($?) { ${rest} }`, last)}`;
 };
 
 /** `commands` run in the directory `dir`, from any other. */

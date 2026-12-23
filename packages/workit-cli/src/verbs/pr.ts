@@ -1635,8 +1635,8 @@ const ASKING_HOSTS: Readonly<Record<string, string>> = {
  * pre-authorizes it.
  */
 function unreportedConsent(io: Io, argv: readonly string[]): UnreportedConsent {
-  const args = shellLine(argv.filter((arg) => arg !== "--json"));
-  const call = `workit pr merge ${args}`;
+  const args = argv.filter((arg) => arg !== "--json");
+  const call = `workit pr merge ${shellLine(args)}`;
   const { workspace } = workspacePrTemplate(io.cwd);
   const setting = `or the user pre-authorizes it in their own terminal: workit workspace set ${workspace ? shellQuote(workspace) : "<workspace>"} unreportedChecks=allow`;
   const ticket = io.env[INLINE_TICKET_ENV];

@@ -686,7 +686,7 @@ const isSymbolicLink = (file: string): boolean => {
  * at the launcher's place moved into the backup and replaced by the link;
  * else the launcher's directory first on PATH.
  */
-const pathFix = (
+export const pathFix = (
   seen: string | null,
   context: {
     launcher: string;

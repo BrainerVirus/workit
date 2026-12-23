@@ -5,7 +5,7 @@
 // the user to run. Then the local and remote tag move (leased on the value
 // read), the forge release is re-pointed (GitHub; GitLab is reported) and
 // one `release.retagged` row records the old and new commit.
-import { shellQuote } from "@workit-dev/core/src/core/person-command";
+import { shellQuote, workitAt } from "@workit-dev/core/src/core/person-command";
 import { INLINE_UNASKED_ENV } from "@workit-dev/core/src/approvals/store";
 import { UNSAFE_TEXT } from "@workit-dev/core/src/approvals/inline";
 import { git, moveReleaseTag } from "@workit-dev/core/src/git/ops";
@@ -52,7 +52,9 @@ export async function releaseRetag(flags: ParsedFlags, io: Io, deps: GrantDeps):
   const stopped = started?.head === read.to && typeof started.from === "string" ? started : null;
   const plan = stopped ? { ...read, from: String(stopped.from) } : read;
   const data = { ...plan, annotated: message !== null };
-  const command = `workit release retag --cwd ${word(io.cwd, "<dir>")} ${word(tag, "<tag>")} ${plan.to}`;
+  const command = [io.cwd, tag].some((text) => UNSAFE_TEXT.test(text))
+    ? `workit release retag --cwd ${word(io.cwd, "<dir>")} ${word(tag, "<tag>")} ${plan.to}`
+    : workitAt(io.cwd, "release retag", [tag, plan.to]);
   const actor = actorFromEnv(io.env);
   if (stopped) {
     // The failed push put the local tag back: it follows the remote again,

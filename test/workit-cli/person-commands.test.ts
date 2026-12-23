@@ -1,27 +1,26 @@
 import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { spawnSync } from "node:child_process";
 import {
-  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { removalCommand } from "@/packages/workit-cli/src/install/migrate";
 import { main, parseGlobals } from "@/packages/workit-cli/src/main";
 import type { Io } from "@/packages/workit-cli/src/output";
+import { pathFix } from "@/packages/workit-cli/src/upgrade/apply";
 import { fixFor } from "@/packages/workit-cli/src/upgrade/shared";
 import { ledgerDeps } from "@/packages/workit-cli/src/verbs/ledger";
 import { runRelease } from "@/packages/workit-cli/src/verbs/release";
 import { grantHint } from "@/packages/workit-core/src/autonomy";
 import {
   personSteps,
+  shellQuote,
+  workitAt,
   personStepsIn,
   posixLine,
 } from "@/packages/workit-core/src/core/person-command";
@@ -31,6 +30,14 @@ import { releaseNotesDecision } from "@/packages/workit-core/src/git/release";
 import { failedVerdictUnblock, readLedger } from "@/packages/workit-core/src/ledger";
 import { installCommand } from "@/packages/workit-core/src/worktree-deps";
 import { makeRemoteRepo, sshForgeRemote, type RemoteRepo } from "@/test/shared/helpers/git-remote";
+import {
+  printedAfter,
+  FOLDER,
+  pasteBoard,
+  posix,
+  SHELLS,
+  type PasteBoard,
+} from "@/test/shared/helpers/paste";
 import { useConfigHome, type ConfigHome } from "../shared/grant-home";
 
 // #1321: a command Workit prints for a person is pasted into a terminal that
@@ -40,31 +47,19 @@ import { useConfigHome, type ConfigHome } from "../shared/grant-home";
 // shell hands it is then run in-process, as the user, from that directory.
 
 setDefaultTimeout(60_000);
-const posix = process.platform !== "win32";
-
-const FOLDER = "it's a repo";
-const SHELLS = (["sh", "bash", "zsh"] as const).filter((name) => Bun.which(name));
 
 let configHome: ConfigHome;
+let board: PasteBoard;
 let elsewhere = "";
-let bin = "";
-let calls = "";
 const interactive = ledgerDeps.interactive;
 beforeAll(() => {
   configHome = useConfigHome("wk-person-config-");
-  elsewhere = realpathSync(mkdtempSync(path.join(os.tmpdir(), "wk-person-elsewhere-")));
-  bin = path.join(elsewhere, "bin");
-  calls = path.join(elsewhere, "calls");
-  mkdirSync(bin);
-  writeFileSync(
-    path.join(bin, "workit"),
-    `#!/bin/sh\n{ for word; do printf '%s\\0' "$word"; done; printf '\\n\\0'; } >> '${calls}'\n`,
-  );
-  chmodSync(path.join(bin, "workit"), 0o755);
+  board = pasteBoard();
+  elsewhere = board.elsewhere;
 });
 afterAll(() => {
   configHome.restore();
-  rmSync(elsewhere, { recursive: true, force: true });
+  board.cleanup();
 });
 
 const repos: RemoteRepo[] = [];
@@ -74,40 +69,6 @@ afterEach(() => {
     rmSync(path.join(configHome.configDir, name), { force: true });
   for (const repo of repos.splice(0)) repo.cleanup();
 });
-
-/** `command` pasted into `shell` in another directory: its exit code and output. */
-const paste = (shell: (typeof SHELLS)[number], command: string) => {
-  const options = {
-    cwd: elsewhere,
-    encoding: "utf8" as const,
-    timeout: 30_000,
-    env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH ?? ""}` },
-  };
-  const ran =
-    shell === "zsh"
-      ? spawnSync("zsh", ["-f", "-i"], { ...options, input: `${command}\nexit $?\n` })
-      : spawnSync(shell, ["-c", command], options);
-  return { code: ran.status, out: `${ran.stdout}${ran.stderr}` };
-};
-
-/** The argv of each `workit` call the pasted command makes. */
-const workitCalls = (shell: (typeof SHELLS)[number], command: string): string[][] => {
-  rmSync(calls, { force: true });
-  const ran = paste(shell, command);
-  expect(ran.code, `${shell}: ${command}\n${ran.out}`).toBe(0);
-  const made: string[][] = [[]];
-  for (const word of readFileSync(calls, "utf8").split("\0").slice(0, -1))
-    if (word === "\n") made.push([]);
-    else made.at(-1)!.push(word);
-  return made.slice(0, -1);
-};
-
-/** What `text` prints after `marker`: the command, up to its end or a closing backtick. */
-const after = (text: string, marker: string): string => {
-  const at = text.lastIndexOf(marker);
-  expect(at, `no "${marker}" in: ${text}`).toBeGreaterThanOrEqual(0);
-  return text.slice(at + marker.length).split("`")[0];
-};
 
 const agentEnv = (): NodeJS.ProcessEnv => ({
   ...process.env,
@@ -165,7 +126,7 @@ const repoOn = (preset: "github-flow" | "gitflow", entry = {}, name = "w"): Remo
 /** The one call `command` makes, checked in every shell to name `repo` and these words. */
 const expectCallAt = (command: string, repo: RemoteRepo, words: string[]) => {
   for (const shell of SHELLS) {
-    const made = workitCalls(shell, command);
+    const made = board.workitCalls(shell, command);
     expect(made, shell).toHaveLength(1);
     const parsed = parseGlobals(made[0]);
     expect(parsed.cwd, `${shell}: ${command}`).toBe(path.resolve(repo.cwd));
@@ -181,8 +142,8 @@ test.skipIf(!posix)(
       repo.git("push", "-q", "origin", "main:feature/x");
       repo.git("--git-dir", repo.bare, "update-ref", "-d", "refs/heads/main");
       const refused = await run(["git", "push", "--json"], repo.cwd);
-      const command = after(refused.json().unblock, "in their own terminal: ");
-      const ran = paste(shell, command);
+      const command = printedAfter(refused.json().unblock, "in their own terminal: ");
+      const ran = board.paste(shell, command);
       expect(ran.code, `${shell}: ${command}\n${ran.out}`).toBe(0);
       expect(repo.remoteTip("main"), shell).toBe(repo.git("rev-parse", "HEAD"));
     }
@@ -202,7 +163,7 @@ test.skipIf(!posix)(
     const right = repo.git("rev-parse", "HEAD");
     const refused = await run(["release", "retag", "1.2.0", right, "--json"], repo.cwd);
     const words = ["release", "retag", "1.2.0"];
-    expectCallAt(after(refused.json().unblock, "outside the agent host: "), repo, [
+    expectCallAt(printedAfter(refused.json().unblock, "outside the agent host: "), repo, [
       ...words,
       right,
     ]);
@@ -215,7 +176,7 @@ test.skipIf(!posix)(
       grant: "test",
     });
     if (pushed.ok) throw new Error("the moved tag was pushed");
-    expectCallAt(after(pushed.unblock ?? "", "ask the user to run: "), repo, [
+    expectCallAt(printedAfter(pushed.unblock ?? "", "ask the user to run: "), repo, [
       ...words,
       right.slice(0, 12),
     ]);
@@ -245,14 +206,14 @@ test.skipIf(!posix)(
     } as never);
     if (!("unblock" in decision)) throw new Error("the draft counts as approved");
     const printed = [
-      after(drafted.stdout, "elsewhere ask the user to run `"),
-      after(refused.json().unblock, "outside the agent host: "),
-      after(decision.unblock, "outside the agent host: "),
+      printedAfter(drafted.stdout, "elsewhere ask the user to run `"),
+      printedAfter(refused.json().unblock, "outside the agent host: "),
+      printedAfter(decision.unblock, "outside the agent host: "),
     ];
     for (const command of printed)
       expectCallAt(command, repo, ["release", "notes", "approve", "1.0.0"]);
 
-    const parsed = parseGlobals(workitCalls("sh", printed[0])[0]);
+    const parsed = parseGlobals(board.workitCalls("sh", printed[0])[0]);
     const io: Io = {
       json: true,
       cwd: path.resolve(elsewhere, parsed.cwd ?? "."),
@@ -289,14 +250,14 @@ test.skipIf(!posix)(
     const refused = await run(["ledger", "void", id, "--reason", "r", "--json"], repo.cwd);
     const words = ["ledger", "void", id, "--reason", "<why it is wrong on its face>"];
     const printed = [
-      after(read.stdout, "in their own terminal: ").split("\n")[0],
-      after(failedVerdictUnblock(id, repo.cwd), "in their own terminal: "),
-      `workit${after(refused.json().unblock, "an agent shell): workit")}`,
+      printedAfter(read.stdout, "in their own terminal: ").split("\n")[0],
+      printedAfter(failedVerdictUnblock(id, repo.cwd), "in their own terminal: "),
+      printedAfter(refused.json().unblock, "an agent shell): "),
     ];
     for (const command of printed) expectCallAt(command, repo, words);
 
     ledgerDeps.interactive = () => true;
-    const voided = await run(workitCalls("sh", printed[0])[0], elsewhere, userEnv());
+    const voided = await run(board.workitCalls("sh", printed[0])[0], elsewhere, userEnv());
     expect(voided.code, voided.stdout).toBe(0);
     const ledger = readLedger(repo.cwd);
     if (!ledger.ok) throw new Error(ledger.error);
@@ -337,8 +298,8 @@ test.skipIf(!posix)(
     for (const shell of SHELLS) {
       repo.git("worktree", "add", "-q", "--detach", wt, "main");
       const refused = await run(["fanout", "worktree", "release", "a", "--json"], repo.cwd);
-      const command = after(refused.json().unblock, "remove it yourself: ");
-      const ran = paste(shell, command);
+      const command = printedAfter(refused.json().unblock, "remove it yourself: ");
+      const ran = board.paste(shell, command);
       expect(ran.code, `${shell}: ${command}\n${ran.out}`).toBe(0);
       expect(existsSync(wt), shell).toBe(false);
       expect(ran.out).toContain(FOLDER);
@@ -358,21 +319,21 @@ test.skipIf(!posix)(
     const shown = await run(["grant", "show"], repo.cwd);
     const marker = "an agent shell): ";
     const cases: [string, string[]][] = [
-      [after(remotes.json().unblock, marker), ["workspace", "set", name, ...specs]],
-      [after(merge.json().unblock, marker), ["grant", "set", name, "merge=true"]],
-      [after(seal.json().unblock, marker), ["workspace", "seal"]],
+      [printedAfter(remotes.json().unblock, marker), ["workspace", "set", name, ...specs]],
+      [printedAfter(merge.json().unblock, marker), ["grant", "set", name, "merge=true"]],
+      [printedAfter(seal.json().unblock, marker), ["workspace", "seal"]],
       [
-        after(grantHint(name, "merge"), "in their own terminal: "),
+        printedAfter(grantHint(name, "merge"), "in their own terminal: "),
         ["grant", "set", name, "merge=verified"],
       ],
       [
-        after(shown.stdout, "the user runs in their own terminal: ").split("\n")[0],
+        printedAfter(shown.stdout, "the user runs in their own terminal: ").split("\n")[0],
         ["workspace", "set", name, `remotes=${repo.bare}`],
       ],
     ];
     for (const [command, words] of cases)
       for (const shell of SHELLS)
-        expect(workitCalls(shell, command), `${shell}: ${command}`).toEqual([words]);
+        expect(board.workitCalls(shell, command), `${shell}: ${command}`).toEqual([words]);
   },
 );
 
@@ -384,7 +345,7 @@ test.skipIf(!posix)(
       const words = [verb, "--hosts=codex", "--yes"];
       const refused = await run([...words, "--json"], repo.cwd);
       for (const shell of SHELLS)
-        expect(workitCalls(shell, refused.json().unblock)).toEqual([words]);
+        expect(board.workitCalls(shell, refused.json().unblock)).toEqual([words]);
     }
   },
 );
@@ -402,7 +363,7 @@ test.skipIf(!posix)(
       const copy = { kind: "wrapper", path: old, realpath: old, version: "1.0.0" } as never;
       const backup = path.join(dir, "backup");
       const command = removalCommand(copy, 0, { backup, launcher, linked: old, platform: "linux" });
-      const ran = paste(shell, command);
+      const ran = board.paste(shell, command);
       expect(ran.code, `${shell}: ${command}\n${ran.out}`).toBe(0);
       expect(lstatSync(old).isSymbolicLink(), shell).toBe(true);
       expect(readFileSync(old, "utf8")).toBe("new\n");
@@ -417,16 +378,58 @@ test.skipIf(!posix)(
     const dir = path.join(elsewhere, FOLDER);
     const command = installCommand({ bin: "workit", args: ["install"] } as never, dir);
     for (const shell of SHELLS)
-      expect(workitCalls(shell, command)).toEqual([["install", "--cwd", dir]]);
+      expect(board.workitCalls(shell, command)).toEqual([["install", "--cwd", dir]]);
+  },
+);
+
+test.skipIf(!posix)(
+  "Given PATH runs another workit after an upgrade, When the printed fix is pasted, Then the owned launcher is the one that shell finds",
+  () => {
+    for (const shell of SHELLS) {
+      const dir = path.join(elsewhere, `${shell}'s upgrade`);
+      const owned = path.join(dir, "owned");
+      const linked = path.join(dir, "local bin", "workit");
+      mkdirSync(owned, { recursive: true });
+      mkdirSync(path.dirname(linked));
+      const launcher = path.join(owned, "workit");
+      writeFileSync(launcher, "#!/bin/sh\n", { mode: 0o755 });
+      const where = { launcher, linked, backup: path.join(dir, "backup"), left: [] };
+
+      // A foreign file where the launcher's link belongs: backed up, then linked.
+      writeFileSync(linked, "foreign\n", { mode: 0o755 });
+      const replace = pathFix(linked, where);
+      const replaced = board.paste(shell, replace);
+      expect(replaced.code, `${shell}: ${replace}\n${replaced.out}`).toBe(0);
+      expect(realpathSync(linked)).toBe(realpathSync(launcher));
+      expect(readFileSync(path.join(dir, "backup/cli-copies/launcher-place/workit"), "utf8")).toBe(
+        "foreign\n",
+      );
+      expect(replaced.out).toContain(launcher);
+
+      // Another workit earlier on PATH: the launcher's folder goes first.
+      const first = board.paste(shell, pathFix("/usr/local/bin/workit", where));
+      expect(first.code, first.out).toBe(0);
+      expect(first.out).toContain(linked);
+    }
+  },
+);
+
+test.skipIf(!posix)(
+  "Given a word that starts with =, When it is pasted, Then no shell expands it",
+  () => {
+    expect(shellQuote("=ls")).toBe("'=ls'");
+    expect(shellQuote("a=b")).toBe("a=b");
+    for (const shell of SHELLS)
+      expect(board.workitCalls(shell, `workit ${shellQuote("=ls")}`), shell).toEqual([["=ls"]]);
   },
 );
 
 test("Given a step that fails, When several are pasted, Then none after it runs", () => {
-  const command = personStepsIn(elsewhere, ["false", "workit ran"], "linux");
+  const command = personStepsIn(elsewhere, ["false", "touch ran"], "linux");
   for (const shell of posix ? SHELLS : []) {
-    rmSync(calls, { force: true });
-    expect(paste(shell, command).code, shell).not.toBe(0);
-    expect(existsSync(calls), shell).toBe(false);
+    const marker = path.join(elsewhere, "ran");
+    expect(board.paste(shell, command).code, shell).not.toBe(0);
+    expect(existsSync(marker), shell).toBe(false);
   }
 });
 
@@ -437,6 +440,16 @@ test("Given Windows, Then no command for a person joins steps with && unless it 
   );
   expect(personStepsIn(elsewhere, ["git status"], "win32")).toMatch(
     /^in PowerShell: cd '.+'; if \(\$\?\) \{ git status \}$/u,
+  );
+  // An apostrophe has one spelling per shell: PowerShell's, and the line says so.
+  expect(workitAt("/it's", "ledger void", ["v1", "--reason", "it's"], "win32")).toMatch(
+    /^in PowerShell: workit ledger void --cwd '.*it''s' v1 --reason 'it''s'$/u,
+  );
+  expect(workitAt("/a b", "ledger void", ["v1"], "win32")).toMatch(
+    /^workit ledger void --cwd '.*a b' v1$/u,
+  );
+  expect(personSteps([workitAt("/it's", "a", [], "win32"), "b"], "win32")).toMatch(
+    /^in PowerShell: workit a --cwd '.*it''s'; if \(\$\?\) \{ b \}$/u,
   );
   expect(posixLine("mv a b && ls b", "win32")).toBe("in Git Bash: mv a b && ls b");
   const copy = { kind: "wrapper", path: "a", realpath: "a", version: "1.0.0" } as never;

@@ -78,7 +78,7 @@ function outsideOwners(
   const policy = externalReposPolicy(cwd);
   if (listed(policy.repos, repo)) return undefined;
   const workspace = policy.workspace ?? resolved.workspace;
-  const list = shellQuote(`externalRepos=${[...policy.repos, repo].join(",")}`);
+  const list = shellQuote(`externalRepos=${[...new Set([...policy.configured, repo])].join(",")}`);
   return {
     error: `outside_owner: ${repo} is outside this workspace's forge owners (${[...owners].join(", ") || "none"}) and no externalRepos grant names it; workit never writes issues there on its own`,
     unblock: workspace

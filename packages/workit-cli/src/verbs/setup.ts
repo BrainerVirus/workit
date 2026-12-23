@@ -114,7 +114,7 @@ async function runSetup(argv: string[], io: Io): Promise<number> {
         io,
         fail("blocked", "host permission changes need your consent", {
           data: summary,
-          unblock: `review the diff above, then run workit setup --hosts=${plan.changes.map((c) => c.host).join(",")}${args.shell === false ? " --no-shell" : ""} --yes or run it in a terminal`,
+          unblock: `review the diff above, then run \`workit setup --hosts=${plan.changes.map((c) => c.host).join(",")}${args.shell === false ? " --no-shell" : ""} --yes\` or run it in a terminal`,
         }),
       );
     const answer = await askOrCancel(io, () =>

@@ -79,7 +79,7 @@ import {
   type WorkspaceConfig,
 } from "./core/workspaces";
 import { youTrackHostAllowed } from "./core/youtrack-ytrack";
-import { pushRemoteName } from "./git/rev";
+import { pushRemoteName, redactRemote } from "./git/rev";
 
 /**
  * The entry `cwd` resolves to: by glob, or by its origin's `remotes` claim
@@ -289,28 +289,35 @@ const externalReposOf = (entry: WorkspaceConfig | null): string[] =>
  * from the account's own file with a valid seal, never under a config
  * redirect or in a bench world. With WORKIT_WORKSPACE_NAME only the patterns
  * both the named and the folder's entry list stay. `workspace` names the
- * folder's entry for the unblock; `sealed` is false when the seal is not
- * valid (then none is allowed). Anything that throws reads as none.
+ * folder's entry and `configured` its whole list for the unblock (which sets
+ * the list anew); `sealed` is false when the seal is not valid (then none is
+ * allowed). Anything that throws reads as none.
  */
 export const externalReposPolicy = (
   cwd: string,
-): { repos: string[]; workspace: string | null; sealed: boolean } => {
+): { repos: string[]; configured: string[]; workspace: string | null; sealed: boolean } => {
   try {
     const dir = accountDir();
     if (dir === null || redirected(dir) || evalWorld(cwd))
-      return { repos: [], workspace: null, sealed: false };
+      return { repos: [], configured: [], workspace: null, sealed: false };
     const name = process.env.WORKIT_WORKSPACE_NAME?.trim() || undefined;
     const folder = resolveWorkspaceFrom(cwd, dir);
     const workspace = folder?.name ?? null;
-    if (checkSeal(dir).state !== "valid") return { repos: [], workspace, sealed: false };
     const own = externalReposOf(folder);
-    if (!name) return { repos: own, workspace, sealed: true };
+    if (checkSeal(dir).state !== "valid")
+      return { repos: [], configured: own, workspace, sealed: false };
+    if (!name) return { repos: own, configured: own, workspace, sealed: true };
     const named = externalReposOf(resolveWorkspaceFrom(cwd, dir, name));
     const key = (repo: string) => repo.toLowerCase();
     const both = new Set(named.map(key));
-    return { repos: own.filter((repo) => both.has(key(repo))), workspace, sealed: true };
+    return {
+      repos: own.filter((repo) => both.has(key(repo))),
+      configured: own,
+      workspace,
+      sealed: true,
+    };
   } catch {
-    return { repos: [], workspace: null, sealed: false };
+    return { repos: [], configured: [], workspace: null, sealed: false };
   }
 };
 
@@ -993,9 +1000,17 @@ function capAtOwnClaim(
     autonomy,
     autonomyOf(null),
     `${unclaimed.map((remote) => `remote ${remote.name} ${remote.url}`).join(", ") || "no target"}: not in workspace ${own.name}'s remotes, which matched this checkout by its origin; grants capped at the defaults`,
-    `ask the user to add that repository to workspace ${own.name}'s remotes, in their own terminal: workit workspace set ${shellQuote(own.name)} ${unclaimed.length ? shellQuote(`remotes=${[...(own.remotes ?? []), ...unclaimed.map((remote) => remote.url)].join(",")}`) : "remotes=<patterns>"}`,
+    `ask the user to add that repository to workspace ${own.name}'s remotes, in their own terminal: workit workspace set ${shellQuote(own.name)} ${unclaimed.length ? remotesValue([...(own.remotes ?? []), ...unclaimed.map((remote) => remote.url)]) : "remotes=<patterns>"}`,
   );
 }
+
+/** `remotes=` with `patterns` as one shell word, never with a credential a URL carries. */
+const remotesValue = (patterns: readonly string[]): string => {
+  const shown = patterns.map(redactRemote);
+  return shown.some((pattern) => pattern.startsWith("<"))
+    ? "remotes=<patterns>"
+    : shellQuote(`remotes=${shown.join(",")}`);
+};
 
 /** Every entry whose `remotes` claims one of `listed` caps at its grants (#549). */
 function capAtClaims(
@@ -1159,7 +1174,7 @@ export function remoteFindings(
     const free = listed.filter((remote) => !others.some((claim) => claim.url === remote.url));
     const suggest = free.find((remote) => remote.name === "origin") ?? free[0];
     notes.push(
-      `workspace ${own.name} claims no remotes, so a folder outside it whose origin is ${suggest ? suggest.url : "one of its remotes"} keeps that folder's grants; to claim it, the user runs in their own terminal: workit workspace set ${shellQuote(own.name)} ${suggest ? shellQuote(`remotes=${suggest.url}`) : "remotes=<url>"}`,
+      `workspace ${own.name} claims no remotes, so a folder outside it whose origin is ${suggest ? suggest.url : "one of its remotes"} keeps that folder's grants; to claim it, the user runs in their own terminal: workit workspace set ${shellQuote(own.name)} ${suggest ? remotesValue([suggest.url]) : "remotes=<url>"}`,
     );
   }
   return { warnings, notes };

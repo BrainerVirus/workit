@@ -1,3 +1,6 @@
+import { printedAfter, FOLDER, pasteBoard, posix, SHELLS } from "@/test/shared/helpers/paste";
+import { parseGlobals } from "@/packages/workit-cli/src/main";
+import { mkdirSync as makeDir } from "node:fs";
 import { afterAll, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
@@ -235,4 +238,41 @@ test.each([
     expect(codexLauncher(root, command)?.permissionDecision).toBeUndefined();
   },
   120_000,
+);
+
+test.skipIf(!posix)(
+  "Given a user-only call on a checkout on Codex, When the hook denies it, Then the call it names runs whole pasted elsewhere",
+  () => {
+    const root = path.join(repo(), FOLDER);
+    makeDir(root);
+    const board = pasteBoard();
+    try {
+      for (const [command, cwd, words] of [
+        [
+          `workit ledger void v1 --reason "it's wrong"`,
+          root,
+          ["ledger", "void", "v1", "--reason", "it's wrong"],
+        ],
+        [
+          "workit --json release --cwd .. notes approve 1.0.0",
+          path.dirname(root),
+          ["release", "notes", "approve", "1.0.0"],
+        ],
+      ] as const) {
+        const reason = codex(root, command).permissionDecisionReason ?? "";
+        const named = printedAfter(reason.split(" (its help:")[0].replace(/`$/u, ""), ", as `");
+        for (const shell of SHELLS) {
+          const parsed = parseGlobals(board.workitCalls(shell, named)[0] ?? []);
+          expect(parsed.cwd, `${shell}: ${named}`).toBe(cwd);
+          expect(parsed.rest, shell).toEqual([...words]);
+        }
+      }
+      // A word the shell would still expand is never handed over as text.
+      const unknown = codex(root, 'workit ledger void "$ID" --reason x').permissionDecisionReason;
+      expect(unknown).not.toContain("$ID");
+      expect(unknown).toContain("--cwd '");
+    } finally {
+      board.cleanup();
+    }
+  },
 );

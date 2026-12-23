@@ -5,6 +5,8 @@ import {
   sessionContextText,
   turnContextText,
 } from "./context";
+import path from "node:path";
+import type { ShellDialect } from "./shell-words";
 import type { HostDescriptor, Support } from "./descriptor";
 import { branchGuidance } from "../core/branch";
 import { workspaceTrailers } from "../core/workspaces";
@@ -19,7 +21,12 @@ import { cdWorkitSplit, cwdRewrite, npxWorkit, verbFirst } from "./cwd-normalize
 import { workitOnPath } from "../core/heavy";
 import { approveCallDeny, approveCallIn } from "../approvals/call";
 import { namesTicket, TICKET_DENY } from "../approvals/store";
-import { askedWorkitCall, userOnlyWorkitCall, workitBypassFlag } from "./delivery-verbs";
+import {
+  askedWorkitCall,
+  userOnlyArgs,
+  userOnlyWorkitCall,
+  workitBypassFlag,
+} from "./delivery-verbs";
 import {
   autoRouteDenial,
   heavyDenial,
@@ -55,7 +62,7 @@ import { modelSwitchedOnDisk, trackJudge } from "./session-marker";
 import { parseUsageLimit, recordUsageLimit } from "./model-limit";
 import { firstSighting } from "../core/model-fallback";
 import { invariantBootstrap } from "../core/methods";
-import { workitAt } from "../core/person-command";
+import { shellQuote, workitAt } from "../core/person-command";
 import { stopDecision } from "./stop";
 import { liveOwner } from "../core/live-session";
 import { liveTargets, shellGate, writeGate } from "./write-gate";
@@ -82,6 +89,25 @@ const usable = (value: Support) => value === "native" || value === "partial";
 const stampsAgents = (descriptor: HostDescriptor): boolean =>
   descriptor.transport === "hook-process" && usable(descriptor.provenance.agentIdOnTool);
 const NONE: HookDecision = { kind: "none" };
+/**
+ * The refused call as the user runs it from any directory: its own words and
+ * checkout. A word the shell would still expand is not known here, so then
+ * only the checkout is named.
+ */
+const userTerminalCall = (
+  cwd: string,
+  command: string,
+  dialect: ShellDialect | undefined,
+  verb: readonly string[],
+): string => {
+  const name = verb.join(" ");
+  if (!CHECKOUT_BOUND.has(name)) return "";
+  const call = userOnlyArgs(command, dialect);
+  return call
+    ? `, as \`${workitAt(path.resolve(cwd, call.cwd ?? "."), name, call.rest)}\``
+    : `, with \`--cwd ${shellQuote(cwd)}\` after the verb`;
+};
+
 /** The user-only calls that act on the checkout they run in; the others read the account's own files. */
 const CHECKOUT_BOUND: ReadonlySet<string> = new Set(["release notes approve", "ledger void"]);
 
@@ -383,7 +409,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
         if (canDeny && ["codex_cli", "codex_desktop"].includes(input.host))
           return {
             kind: "deny",
-            reason: `Only the user runs \`workit ${userOnly.join(" ")}\`: run it in your own terminal${CHECKOUT_BOUND.has(userOnly.join(" ")) ? `, as \`${workitAt(input.cwd, userOnly.join(" "), "…")}\`` : ""} (its help: \`workit help ${userOnly.join(" ")}\`).`,
+            reason: `Only the user runs \`workit ${userOnly.join(" ")}\`: run it in your own terminal${userTerminalCall(input.cwd, event.command, event.dialect, userOnly)} (its help: \`workit help ${userOnly.join(" ")}\`).`,
             unblock: null,
           };
       }

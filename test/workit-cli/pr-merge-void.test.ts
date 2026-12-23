@@ -133,7 +133,9 @@ test("pr merge --unverified over a failed verdict names the void path; once the 
   );
   expect(refused.json()).toMatchObject({ data: { reason: "failed_verdict" } });
   expect(refused.json().error).toContain(stray);
-  expect(refused.json().unblock).toContain(`ledger void ${stray} --reason`);
+  expect(refused.json().unblock).toContain(
+    `workit ledger void --cwd ${repo.cwd} ${stray} --reason`,
+  );
 
   // An agent shell is refused even at a terminal.
   ledgerDeps.interactive = () => true;

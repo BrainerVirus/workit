@@ -1,3 +1,6 @@
+import { printedAfter, FOLDER, pasteBoard, posix, SHELLS } from "@/test/shared/helpers/paste";
+import { mkdirSync } from "node:fs";
+import { parseGlobals } from "@/packages/workit-cli/src/main";
 import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -305,3 +308,38 @@ test("given --unreported-ok without --reason, when pr merge runs, then it is a u
   expect(result.code).toBe(2);
   expect(merges(runner.calls)).toEqual([]);
 });
+
+test.skipIf(!posix)(
+  "given a host with no prompt on the call, when --unreported-ok is refused, then the merge and the setting it names for the user both run pasted elsewhere",
+  async () => {
+    const { repo } = setup([], { name: "ann's work" });
+    awaited(21 * MINUTE);
+    const cwd = path.join(repo.cwd, FOLDER);
+    mkdirSync(cwd);
+    const refused = await run([...OVERRIDE, "--json"], cwd, {
+      CLAUDECODE: "",
+      OPENCODE: "",
+      CURSOR_AGENT: "1",
+    });
+    const unblock = refused.json().unblock as string;
+    const board = pasteBoard();
+    try {
+      const merge = printedAfter(
+        unblock.split("; or the user pre-authorizes")[0] ?? "",
+        "own terminal: ",
+      );
+      const setting = printedAfter(unblock, "own terminal: ");
+      for (const shell of SHELLS) {
+        const [argv = []] = board.workitCalls(shell, merge);
+        const parsed = parseGlobals(argv);
+        expect(parsed.cwd, shell).toBe(cwd);
+        expect(parsed.rest, shell).toEqual(OVERRIDE);
+        expect(board.workitCalls(shell, setting), shell).toEqual([
+          ["workspace", "set", "ann's work", "unreportedChecks=allow"],
+        ]);
+      }
+    } finally {
+      board.cleanup();
+    }
+  },
+);

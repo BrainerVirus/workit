@@ -97,6 +97,7 @@ import {
   supersedeAllowed,
   unboundRecovery,
   verdictVoids,
+  personVoidCommand,
   voidCommand,
   dirtyRunRemedy,
   type LedgerRead,
@@ -475,7 +476,7 @@ const verdictLines = (check: CoveredCheck, cwd: string): string[] => {
   const failing = check.accepted.verdict?.id;
   if (check.accepted.reasons.includes("failing_verdict") && typeof failing === "string")
     lines.push(
-      `void: only if ${failing} is wrong on its face (wrong repo or branch), the user runs in their own terminal: ${voidCommand(failing, cwd)}`,
+      `void: only if ${failing} is wrong on its face (wrong repo or branch), the user runs in their own terminal: ${personVoidCommand(failing, cwd)}`,
     );
   if (!check.accepted.accepted && check.accepted.reasons.includes("no_verdict"))
     lines.push(
@@ -1434,7 +1435,7 @@ async function voidVerdict(io: Io, values: Values, args: string[]): Promise<numb
           unblock:
             agent === "OPENCODE" && io.env.OPENCODE_SESSION_ID
               ? `retry it as its own plain call (no cd, chain, pipe or env prefix around it) with the real reason, so OpenCode asks the user on it: ${voidCommand(args[0], io.cwd)}`
-              : `ask the user to run, in a terminal outside the agent host (not Claude Code's \`!\` prefix or an agent shell): ${voidCommand(args[0], io.cwd)}`,
+              : `ask the user to run, in a terminal outside the agent host (not Claude Code's \`!\` prefix or an agent shell): ${personVoidCommand(args[0], io.cwd)}`,
         },
       ),
     );

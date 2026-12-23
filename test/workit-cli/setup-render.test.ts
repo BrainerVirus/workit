@@ -1,5 +1,6 @@
 // `workit setup` shows its permission diff as a colored unified diff in a
 // terminal; a pipe, an agent host, NO_COLOR and --json keep the plain text.
+import { printedAfter, pasteBoard, posix, SHELLS } from "@/test/shared/helpers/paste";
 import { afterAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -56,3 +57,31 @@ test("Given a color terminal or FORCE_COLOR, When setup shows the diff, Then +/-
     expect(colored).toContain("\x1b[2m  # Workit-owned");
   }
 });
+
+test.skipIf(!posix)(
+  "Given changes to consent to and no terminal, When setup names its command, Then pasted anywhere it is setup for the hosts shown",
+  async () => {
+    const tty = process.stdin.isTTY;
+    process.stdin.isTTY = false;
+    const board = pasteBoard();
+    try {
+      let stdout = "";
+      const code = await run(["--hosts=codex", "--no-shell"], {
+        json: true,
+        cwd: home,
+        env: { HOME: home, PATH: process.env.PATH },
+        stdout: (text) => void (stdout += text),
+        stderr: () => {},
+      });
+      expect(code).toBe(3);
+      const command = `workit${printedAfter(JSON.parse(stdout).unblock, "`workit")}`;
+      for (const shell of SHELLS)
+        expect(board.workitCalls(shell, command), shell).toEqual([
+          ["setup", "--hosts=codex", "--no-shell", "--yes"],
+        ]);
+    } finally {
+      process.stdin.isTTY = tty;
+      board.cleanup();
+    }
+  },
+);

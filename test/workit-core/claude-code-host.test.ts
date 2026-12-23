@@ -1,8 +1,9 @@
 // S14 host wiring for Claude Code: wizard detection, the native install plan
 // (git-hosted marketplace → npm package), setup apply verification, and the
 // doctor's stale/skew check over Claude's plugin registry.
+import { FOLDER, pasteBoard, posix, SHELLS } from "@/test/shared/helpers/paste";
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { detectHosts, preselectedPlatforms } from "@/packages/workit-cli/src/admin/detect-hosts";
@@ -255,6 +256,33 @@ test("doctor warns only when a newer Claude Code plugin version is published wit
     expect(stale.fix).toBe(
       "claude plugin marketplace update workit && claude plugin update workit@workit",
     );
+    // A project install: its update runs in that project, pasted anywhere.
+    const project = path.join(home, FOLDER);
+    mkdirSync(project);
+    recordInstall(path.join(home, ".claude"), {
+      version: "0.0.1",
+      scope: "project",
+      projectPath: project,
+    });
+    const scoped = runDoctor({
+      home,
+      cwd: project,
+      env: { HOME: home, WORKIT_DOCTOR_STALE_REGISTRY_VERSION: CORE_VERSION },
+    }).checks.find((entry) => entry.id === "claude_plugin");
+    const board = pasteBoard();
+    try {
+      for (const shell of posix ? SHELLS : []) {
+        const calls = board.recorded(shell, scoped?.fix ?? "");
+        expect(calls.map((call) => call.argv.join(" "))).toEqual([
+          "plugin marketplace update workit",
+          "plugin update workit@workit --scope project",
+        ]);
+        expect(calls.at(-1)?.cwd, shell).toBe(realpathSync(project));
+        expect(board.recorded(shell, stale.fix ?? "")).toHaveLength(2);
+      }
+    } finally {
+      board.cleanup();
+    }
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

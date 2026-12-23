@@ -517,7 +517,7 @@ test("stack land: given merge: true and a current independent failed verdict on 
     stoppedAt: {
       pr: 11,
       reason: "failed_verdict",
-      unblock: expect.stringMatching(/workit --cwd \S+ ledger void/u),
+      unblock: expect.stringMatching(/workit ledger void --cwd \S+/u),
     },
   });
   expect(forge.writes).toEqual([]);

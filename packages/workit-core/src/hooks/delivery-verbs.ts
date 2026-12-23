@@ -12,6 +12,7 @@
 // `uninstall`, `launch`), delete data (`gc`), import state (`state`) or write
 // outside the forge flow (`youtrack`, `changelog`, `knowledge`, `handoff`).
 // Pure string work: the OpenCode plugin bundles it.
+import { shellLine } from "../core/person-command";
 import { MAX_SCRIPT_DEPTH, ScriptDepthError } from "./shell-wrappers";
 import { segmentsOf, type ShellDialect } from "./shell-words";
 
@@ -244,6 +245,35 @@ export const userOnlyWorkitCall = (
       (needle) => call[0] === needle[0] && hasWordsInOrder(call, needle),
     );
     if (found && !helpOnly(call, found)) return [...found];
+  }
+  return null;
+};
+
+/**
+ * What a user-only call passes besides its verb: its `--cwd` and the other
+ * words in order. Null when the shell expands one of them, or it runs none.
+ */
+export const userOnlyArgs = (
+  command: string,
+  dialect: ShellDialect = "posix",
+): { cwd: string | null; rest: string[] } | null => {
+  for (const segment of segmentsOf(command, dialect)) {
+    const start = segment.words.findIndex(isWorkitWord);
+    if (start < 0) continue;
+    const verb = [...(userOnlyWorkitCall(shellLine(segment.words)) ?? [])];
+    if (!verb.length) continue;
+    if (segment.unanalyzable || segment.expands?.length || segment.subs?.length) return null;
+    const rest: string[] = [];
+    let cwd: string | null = null;
+    const words = segment.words.slice(start + 1);
+    for (let at = 0; at < words.length; at += 1) {
+      const word = words[at];
+      if (word === "--cwd") cwd = words[(at += 1)] ?? null;
+      else if (word.startsWith("--cwd=")) cwd = word.slice("--cwd=".length);
+      else if (word === verb[0]) verb.shift();
+      else if (word !== "--json") rest.push(word);
+    }
+    return { cwd, rest };
   }
   return null;
 };
