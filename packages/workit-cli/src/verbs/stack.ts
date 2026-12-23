@@ -15,19 +15,17 @@ import type { MergeMethod } from "@workit-dev/core/src/forge/types";
 import { actorFromEnv } from "@workit-dev/core/src/ledger";
 import {
   landStack,
-  planStack,
   pruneMergedBranches,
   readStack,
+  recordPlan,
   selectStack,
   stackStatus,
   syncStack,
   withStackLock,
-  writeStack,
   type LandOutcome,
   type PlanOutcome,
   type PruneOutcome,
   type StackError,
-  type StackResult,
   type StatusOutcome,
   type SyncOutcome,
 } from "@workit-dev/core/src/stack";
@@ -113,26 +111,17 @@ async function plan(argv: string[], io: Io): Promise<number> {
   // PR lookups need the forge; planning itself does not (offline is fine).
   const connected = connect(io, flags.positionals[0] ?? null);
   const resolved = connected.ok ? connected.data : null;
-  const planned = planStack(
+  const result = await recordPlan(
     io.cwd,
     resolved,
     { name, trunk, branches: flags.positionals },
     existing,
   );
-  if (!planned.ok) return stackFailed(io, planned);
+  if (!result.ok) return stackFailed(io, result);
   if (!connected.ok)
-    planned.data.notes.push(
+    result.data.notes.push(
       `forge: ${connected.error}${connected.unblock ? ` (${connected.unblock})` : ""}`,
     );
-  const result = await withStackLock(
-    io.cwd,
-    planned.data.stack.name,
-    async (): Promise<StackResult<PlanOutcome>> => {
-      const written = writeStack(io.cwd, planned.data.stack);
-      return written.ok ? planned : written;
-    },
-  );
-  if (!result.ok) return stackFailed(io, result);
   return emit(io, ok(result.data), (data: PlanOutcome) => [
     `${data.created ? "planned" : "re-planned"} stack ${data.stack.name} on ${data.stack.trunk}:`,
     ...data.stack.branches.map((entry, index) => {
