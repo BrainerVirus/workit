@@ -271,11 +271,10 @@ test("G keywords, braces and an unquoted Windows path, W shellWrites reads them,
 });
 
 test("G an open product choice, W a command starts with a keyword or a brace, T Claude Code, Codex and OpenCode let it through; a plain write stays denied", () => {
-  const { root } = judged({ productChoiceOpen: "yes" });
-  const hosts: Record<string, (command: string) => string> = {
-    "Claude Code": (command) =>
+  const hosts: Record<string, (root: string, command: string) => string> = {
+    "Claude Code": (root, command) =>
       claude(root, "Bash", { command }).hookSpecificOutput?.permissionDecision ?? "allow",
-    Codex: (command) =>
+    Codex: (root, command) =>
       (
         dispatchHook(
           codexAdapter,
@@ -283,12 +282,15 @@ test("G an open product choice, W a command starts with a keyword or a brace, T 
           {},
         ).json as { hookSpecificOutput?: { permissionDecision?: string } }
       ).hookSpecificOutput?.permissionDecision ?? "allow",
-    OpenCode: (command) => opencode(root, "shell", [command]).effect,
+    OpenCode: (root, command) => opencode(root, "shell", [command]).effect,
   };
   for (const [host, run] of Object.entries(hosts)) {
-    for (const command of UNCHANGED) expect(run(command), `${host}: ${command}`).toBe("allow");
+    // A checkout each: a second host in one is another live session, refused on Windows.
+    const { root } = judged({ productChoiceOpen: "yes" });
+    for (const command of UNCHANGED)
+      expect(run(root, command), `${host}: ${command}`).toBe("allow");
     for (const command of ["rm src/core.ts", "echo x > C:\\x\\y"])
-      expect(run(command), `${host}: ${command}`).toBe("deny");
+      expect(run(root, command), `${host}: ${command}`).toBe("deny");
   }
 });
 
