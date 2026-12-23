@@ -84,45 +84,37 @@ Every other ending is the command's own result:
 }
 ```
 
-## Failing test files run once more
+## Failing test files run once more, for advice
 
-When a test check fails, Workit reruns only the files that failed, once, inside
-the same lease and `--timeout`:
+When a test check fails, Workit reruns the files that failed, alone and once,
+inside the same lease and `--timeout`. The check stays failed with its own exit
+code: the rerun only says how to read the failure.
 
-```text
-workit: check test: 1 test file failed; rerunning test/a.test.ts
-workit check test: passed, exit 0 in 41200 ms (configured; flaky: test/a.test.ts failed, then passed alone); …
-```
+- **They pass alone:** they are likely flaky, and the last lines say so. The
+  ledger row and `--json` name them under `flaky`, beside the `failed` result.
+  No gate, verdict or reuse counts the run as a pass.
 
-- **They pass alone:** the check passes. The summary line, the ledger row and
-  `--json` (`flaky`), and the task's evidence name the files. The full log keeps
-  the first failure, and `durationMs` covers every run. A reused pass names them
-  too.
-- **They fail again:** that is the result, and its output is what you see.
-- **The branch changed one of them** (against its merge base, uncommitted and
-  untracked changes included): that file must pass alone twice. When the merge
-  base is unknown, every failing file must.
-- **The rerun times out, or does not show the tests passing:** the first failure
-  stands, and Workit says so.
+  ```text
+  workit: likely flaky: test/a.test.ts passed when run alone
+  workit: the check still failed. Do not rerun the suite: push, and let CI decide (without CI, rerun it)
+  ```
 
-Workit reads the output of Bun, Vitest, Jest, `node --test` and pytest. Nothing
-is rerun, and the failure stands as it is, when:
+- **They fail alone too:** you see that short output instead of the long one.
+  The full log holds both.
 
-- the check is not a test run, was started with `--shell`, timed out, was
-  killed, or printed more than the 2 MB of log Workit keeps;
-- the output does not account for every failure: a run stopped early (`--bail`,
-  `-x`), an unhandled Vitest error, a missed coverage threshold, a file name
-  that is not in the repo;
-- more than 10 files failed;
-- the command cannot be narrowed to files. Package scripts are followed, but
-  not ones with shell syntax beyond `&&`, a `post` script, or an earlier step
-  that may run tests itself. A repo script that starts the runner
-  (`bun scripts/test.ts`) gets the files as extra arguments, so it should run
-  only those when it is given some;
+Workit reads the output of Bun, Vitest, Jest, `node --test` and pytest. It
+reruns nothing when:
+
+- the check is not a test run, used `--shell`, timed out or was killed;
+- more than 10 files failed, or none can be named;
+- the command starts no runner Workit can find, or more than one. A repo script
+  that starts the runner (`bun scripts/test.ts`) gets the files as arguments;
+- the command has a workspace or prefix flag (`npm test -w a`), or a watch flag;
+- it writes coverage or report files, which a rerun would overwrite;
 - the machine runs Windows.
 
-Only local runs are rerun. CI results that gate a merge are read as CI reports
-them.
+Without `--timeout`, a rerun gets as long as the whole run took, and at least a
+minute.
 
 ## The Node a check runs on
 

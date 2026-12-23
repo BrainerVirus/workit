@@ -520,7 +520,7 @@ export const VERBS: readonly VerbEntry[] = [
     ],
     notes: [
       "Reuse: `workit check <name>` on a clean tree whose exact tree and argv already passed (and did not fail since) spawns nothing: it prints `reused passing run <row id>` and records a row naming that run, with no duration. --force reruns; a dirty tree, a changed argv and an ad-hoc `-- <cmd>` always run.",
-      "Flaky files: a red test run reruns only its failing files, once (twice for a file the branch changed); if they pass alone the check passes and names them as flaky.",
+      "Flaky files: a red test run reruns its failing files alone, once, for advice. The check stays failed; files that pass alone are named as likely flaky, and one that fails alone too shows that shorter output.",
       "Pinned Node: the command runs on the Node the repo pins when a matching one is installed.",
       ...LEASE_NOTES,
     ],

@@ -44,8 +44,8 @@
 //   `--timeout` bounds the whole check, the lease wait included (#645): a
 //   queued check never outlives the timeout its caller set.
 // - A red test run reruns only its failing files, once, within the same lease
-//   and --timeout (core/check-rerun.ts): when they pass alone the check passes
-//   and the row, the output and the evidence name them as `flaky`.
+//   and --timeout (core/check-rerun.ts), for advice: the check stays failed,
+//   and files that pass alone are named as `flaky` in the output and the row.
 // - The command runs on the Node the repo pins when the active one does not
 //   match and a matching one is installed (core/check-node.ts).
 // - Exit code: the command's own (4 on --timeout, on --no-wait with the lease
@@ -81,7 +81,7 @@ import {
   tailLines,
 } from "@workit-dev/core/src/checks";
 import { nodeMismatch, type NodeMismatch } from "@workit-dev/core/src/check-node";
-import { rerunFailures, type RerunOutcome } from "@workit-dev/core/src/check-rerun";
+import { rerunFailures, type Rerun } from "@workit-dev/core/src/check-rerun";
 import { worktreeSignal, worktreeTree } from "@workit-dev/core/src/git/rev";
 import pkg from "../../package.json" with { type: "json" };
 import {
@@ -936,6 +936,18 @@ const nodeMissingNote = (node: NodeMismatch | null): string | null =>
     ? `this ran on Node ${node.active}, but ${node.source} pins ${node.pinned} and no matching one is installed (fnm, nvm, volta, mise)`
     : null;
 
+/** What the rerun of a failed check's files suggests; never that the check passed. */
+function rerunAdvice({ flaky, failed }: Rerun): string {
+  if (!flaky.length && !failed.length)
+    return "workit: the rerun of the failing files did not finish, so it says nothing about them\n";
+  const passes = flaky.length
+    ? `workit: likely flaky: ${flaky.join(", ")} passed when run alone\n`
+    : "";
+  return failed.length
+    ? `${passes}workit: ${failed.join(", ")} ${failed.length === 1 ? "fails" : "fail"} alone too; the output above is from that rerun\n`
+    : `${passes}workit: the check still failed. Do not rerun the suite: push, and let CI decide (without CI, rerun it)\n`;
+}
+
 /** The io of a running group: its members leave the unbound-run note to the group. */
 const grouped = new WeakSet<Io>();
 
@@ -1167,7 +1179,6 @@ export async function run(argv: string[], io: Io): Promise<number> {
     const reusedFrom = typeof prior.reusedFrom === "string" ? prior.reusedFrom : prior.id;
     const logDigest = typeof prior.logDigest === "string" ? prior.logDigest : null;
     const logRef = typeof prior.logRef === "string" ? prior.logRef : null;
-    const flaky = Array.isArray(prior.flaky) ? prior.flaky.map(String) : [];
     const appended = appendObserved(io.cwd, {
       type: "check",
       actor,
@@ -1184,14 +1195,13 @@ export async function run(argv: string[], io: Io): Promise<number> {
       timedOut: false,
       durationMs: null,
       reusedFrom,
-      ...(flaky.length ? { flaky } : {}),
       logDigest,
       logRef,
       attestation: null,
     });
     if (appended.ok) {
       const age = formatWait(Date.now() - Date.parse(prior.at));
-      const line = `workit check ${label}: reused passing run ${reusedFrom} (same tree ${key.tree?.slice(0, 12)}, ${age} ago${flaky.length ? `; flaky: ${flaky.join(", ")}` : ""}); --force reruns`;
+      const line = `workit check ${label}: reused passing run ${reusedFrom} (same tree ${key.tree?.slice(0, 12)}, ${age} ago); --force reruns`;
       const ledgerRowId = String(appended.value.id);
       const task = await recordInTask(
         io,
@@ -1227,7 +1237,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
       );
       if (io.json)
         io.stdout(
-          `${JSON.stringify({ ok: !task.error, code: task.error?.code ?? "ok", data: { name, argv: command, configured, exitCode: 0, reusedFrom, ...(flaky.length ? { flaky } : {}), ledgerRowId, evidenceId: task.evidenceId, task: task.task, satisfies: task.satisfies, stillUnsatisfied: task.stillUnsatisfied, checkout: top, head: key.head, tree: key.tree, dirty: key.dirty, durationMs: null }, ...(task.error ? { error: task.error.message } : {}) })}\n`,
+          `${JSON.stringify({ ok: !task.error, code: task.error?.code ?? "ok", data: { name, argv: command, configured, exitCode: 0, reusedFrom, ledgerRowId, evidenceId: task.evidenceId, task: task.task, satisfies: task.satisfies, stillUnsatisfied: task.stillUnsatisfied, checkout: top, head: key.head, tree: key.tree, dirty: key.dirty, durationMs: null }, ...(task.error ? { error: task.error.message } : {}) })}\n`,
         );
       else {
         io.stderr(`${line}\n`);
@@ -1302,7 +1312,8 @@ export async function run(argv: string[], io: Io): Promise<number> {
   const switched = nodeSwitchNote(node);
   if (switched) io.stderr(`workit: ${switched}\n`);
   const runEnv = { ...(heavy?.env ?? io.env), ...(node?.env ? { PATH: node.env.PATH } : {}) };
-  let outcome: RerunOutcome;
+  let result: Awaited<ReturnType<typeof runCheckCommand>>;
+  let rerun: Rerun | null = null;
   /** The last stderr of each run, for the bounded output of the one that is shown. */
   const stderrTails = new WeakMap<object, string>();
   // The time queued for the lease counts toward --timeout (#645).
@@ -1358,34 +1369,38 @@ export async function run(argv: string[], io: Io): Promise<number> {
   };
   try {
     const first = await execute(command, runEnv, runTimeoutMs);
-    let reruns = 0;
-    outcome = options.shell
-      ? { result: first, shown: first, rerun: null }
-      : await rerunFailures(first, {
-          argv: command,
-          cwd: runCwd,
-          base: key.baseSha ?? key.base,
-          run: async (again, files, spentMs) => {
-            const leftMs = runTimeoutMs ? runTimeoutMs - spentMs : 0;
-            if (interrupts.received() || (runTimeoutMs && leftMs < runFloorMs(runTimeoutMs)))
-              return null;
-            reruns += 1;
-            io.stderr(
-              reruns === 1
-                ? `workit: check ${label}: ${files.length} test file${files.length === 1 ? "" : "s"} failed; rerunning ${files.join(", ")}\n`
-                : `workit: check ${label}: passed alone; this branch changed ${files.join(", ")}, so it must pass alone once more\n`,
-            );
-            const PATH = [...again.binDirs, runEnv.PATH].filter(Boolean).join(path.delimiter);
-            return execute(again.argv, { ...runEnv, ...again.env, PATH }, leftMs);
-          },
-        });
+    result = first;
+    if (!options.shell)
+      rerun = await rerunFailures(first, {
+        argv: command,
+        cwd: runCwd,
+        run: async (again, files, limitMs) => {
+          const leftMs = runTimeoutMs ? runTimeoutMs - first.durationMs : limitMs;
+          if (interrupts.received() || (runTimeoutMs && leftMs < runFloorMs(runTimeoutMs)))
+            return null;
+          io.stderr(
+            `workit: check ${label}: failed; rerunning alone, for advice only: ${files.join(", ")}\n`,
+          );
+          const PATH = [...again.binDirs, runEnv.PATH].filter(Boolean).join(path.delimiter);
+          // CI keeps a runner a repo script starts out of watch mode.
+          const env = { ...runEnv, CI: "true", ...again.env, PATH };
+          const alone = await execute(again.argv, env, Math.min(leftMs, limitMs));
+          return interrupts.received() ? null : alone;
+        },
+      });
   } finally {
     interrupts.stop();
     clearInterval(statusTimer);
     heartbeat?.stop();
     lease?.release();
   }
-  const { result, shown } = outcome;
+  /** What to read: the short output of files that fail alone, else the check's own. */
+  const shown = rerun?.failed.length ? rerun.run : result;
+  const flaky = rerun?.flaky ?? [];
+  const durationMs = result.durationMs + (rerun?.run.durationMs ?? 0);
+  const log = rerun
+    ? `${result.log}\nworkit: rerun alone: ${rerun.files.join(", ")}\n${rerun.run.log}`
+    : result.log;
   const passed = result.exitCode === 0 && !result.timedOut;
   const received = interrupts.received();
   // #881: a run the caller stopped (workit got the signal and the command died
@@ -1393,9 +1408,6 @@ export async function run(argv: string[], io: Io): Promise<number> {
   // that signalled itself, or exited on its own code after the signal, failed.
   const interruptedBy: NodeJS.Signals | null =
     !passed && !result.timedOut && received && diedOf(result, received) ? received : null;
-  const rerun = interruptedBy ? null : outcome.rerun;
-  /** Files that failed with the others and passed alone. */
-  const flaky = passed ? (rerun?.files ?? []) : [];
   const killedBy = interruptedBy || result.timedOut ? null : result.signal;
   const commandExit = passed
     ? 0
@@ -1410,7 +1422,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
     const message = `${top} no longer exists (removed while the check ran); the result was not recorded`;
     if (io.json)
       io.stdout(
-        `${JSON.stringify({ ok: false, code: passed ? "unavailable" : "failed", data: { name, argv: command, exitCode: result.exitCode, timedOut: result.timedOut, durationMs: result.durationMs, recorded: false, removed: top }, error: message })}\n`,
+        `${JSON.stringify({ ok: false, code: passed ? "unavailable" : "failed", data: { name, argv: command, exitCode: result.exitCode, timedOut: result.timedOut, durationMs, recorded: false, removed: top }, error: message })}\n`,
       );
     else {
       if (!options.full)
@@ -1422,7 +1434,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
   // Fail safe: a command that changed the worktree leaves stale evidence.
   const treeAfter = key.tree === null ? null : (worktreeTree(io.cwd)?.key ?? null);
   const modifiedWorktree = key.tree !== null && treeAfter !== key.tree;
-  const blob = store.ok ? storeLog(store.value.root, result.log) : null;
+  const blob = store.ok ? storeLog(store.value.root, log) : null;
   const logPath = store.ok && blob ? path.join(store.value.root, blob.ref) : null;
   const tail = tailLines(shown.log, TAIL_LINES);
   const bounded = boundedArgv(command);
@@ -1444,9 +1456,8 @@ export async function run(argv: string[], io: Io): Promise<number> {
     ...(interruptedBy || killedBy ? { signal: interruptedBy ?? killedBy } : {}),
     exitCode: result.exitCode,
     timedOut: result.timedOut,
-    durationMs: result.durationMs,
+    durationMs,
     ...(flaky.length ? { flaky } : {}),
-    ...(rerun ? { rerun: { result: rerun.result, durationMs: rerun.durationMs } } : {}),
     ...(node ? { node: { pinned: node.pinned, active: node.active, ran: node.version } } : {}),
     logDigest: blob?.digest ?? null,
     logRef: blob?.ref ?? null,
@@ -1468,7 +1479,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
     shell: options.shell,
     cwd: relCwd,
     exitCode: result.exitCode,
-    durationMs: result.durationMs,
+    durationMs,
     timedOut: result.timedOut,
     head: key.head,
     tree: key.tree,
@@ -1482,7 +1493,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
     logDigest: blob?.digest ?? null,
     logRef: blob?.ref ?? null,
     logTail: [
-      ...flaky.map((file) => `flaky: ${file} failed, then passed alone`),
+      ...flaky.map((file) => `likely flaky: ${file} failed, and passed when run alone`),
       ...tailLines(shown.log, RECORD_TAIL_LINES),
     ].map((line) =>
       line.length > RECORD_TAIL_CHARS ? `${line.slice(0, RECORD_TAIL_CHARS)}…` : line,
@@ -1515,9 +1526,9 @@ export async function run(argv: string[], io: Io): Promise<number> {
     exitCode: result.exitCode,
     timedOut: result.timedOut,
     interrupted: interruptedBy,
-    durationMs: result.durationMs,
+    durationMs,
     ...(flaky.length ? { flaky } : {}),
-    ...(rerun ? { rerun } : {}),
+    ...(rerun ? { rerun: { files: rerun.files, failed: rerun.failed } } : {}),
     ...(node ? { node: { ...node, env: undefined } } : {}),
     head: key.head,
     tree: key.tree,
@@ -1559,7 +1570,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
               : `killed by ${killedBy} (exit ${result.exitCode}; no signal reached workit)`
             : `exited ${result.exitCode}`
     : recordError?.message;
-  const summary = `workit check ${label}: ${passed ? "passed, exit 0" : (error ?? "failed")} in ${result.durationMs} ms (${configured ? "configured" : "ad-hoc"}${warnings ? `; warnings: ${warnings}` : ""}${flaky.length ? `; flaky: ${flaky.join(", ")} failed, then passed alone` : ""}${name && !configured && config.checks.some((item) => item.name === name) ? `; not the configured command for "${name}"` : ""}); ${task.evidenceId ? `evidence ${task.evidenceId} on task ${task.task?.id}` : (task.note ?? (task.error ? `task: ${task.error.message}` : "ledger only"))}; ran in ${top}${key.head ? ` @ ${key.head.slice(0, 12)}` : ""}; log: ${logPath ?? "not stored"}`;
+  const summary = `workit check ${label}: ${passed ? "passed, exit 0" : (error ?? "failed")} in ${durationMs} ms (${configured ? "configured" : "ad-hoc"}${warnings ? `; warnings: ${warnings}` : ""}${name && !configured && config.checks.some((item) => item.name === name) ? `; not the configured command for "${name}"` : ""}); ${task.evidenceId ? `evidence ${task.evidenceId} on task ${task.task?.id}` : (task.note ?? (task.error ? `task: ${task.error.message}` : "ledger only"))}; ran in ${top}${key.head ? ` @ ${key.head.slice(0, 12)}` : ""}; log: ${logPath ?? "not stored"}`;
   if (io.json)
     io.stdout(
       `${JSON.stringify({ ok: code === "ok", code, data, ...(error ? { error } : {}), ...(task.stillUnsatisfied[0] ? { unblock: task.stillUnsatisfied[0].unblock } : {}) })}\n`,
@@ -1574,14 +1585,11 @@ export async function run(argv: string[], io: Io): Promise<number> {
       for (const gap of task.stillUnsatisfied)
         io.stderr(`  still unsatisfied: ${gap.ruleId}: ${gap.reason}\n`);
   }
-  if (rerun?.result === "unproven")
-    io.stderr(
-      "workit: the rerun of the failing files did not show them passing, so the first result stands\n",
-    );
   const missingNode = passed ? null : nodeMissingNote(node);
   if (missingNode) io.stderr(`workit: ${missingNode}\n`);
   if (interruptedBy) io.stderr(`${interruptedHint(interruptedBy)}\n`);
   if (!grouped.has(io)) unboundNote(io, name);
+  if (rerun) io.stderr(rerunAdvice(rerun));
   if (!passed) return commandExit;
   if (recordError)
     return recordError.code === "busy" ? 4 : recordError.code === "invalid_input" ? 2 : 5;

@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import { TaskStore } from "@/packages/workit-core/src/core";
+import { localCheckRows } from "@/packages/workit-core/src/core/policy/check-evidence";
 import { readLedger } from "@/packages/workit-core/src/ledger";
 
 // `workit check` on a red test run (#1223): real `bun test` runs whose files
@@ -27,7 +28,7 @@ const git = (cwd: string, ...args: string[]) => {
 };
 
 /** A repo whose `flaky.test.ts` fails on the runs in `failing` (1-based) beside a green `ok.test.ts`. */
-const setup = (failing: number[], options: { changed?: boolean; checks?: object } = {}) => {
+const setup = (failing: number[], checks: object = { test: [BUN, "test"] }) => {
   const root = temp("wk-flaky-");
   const counter = path.join(temp("wk-flaky-out-"), "runs");
   const runs = (file: string) =>
@@ -48,19 +49,12 @@ test("${file}", () => {
   git(root, "config", "user.name", "Workit Test");
   git(root, "config", "commit.gpgsign", "false");
   mkdirSync(path.join(root, ".workit"));
-  writeFileSync(
-    path.join(root, ".workit", "checks.json"),
-    JSON.stringify({ checks: options.checks ?? { test: [BUN, "test"] } }),
-  );
+  writeFileSync(path.join(root, ".workit", "checks.json"), JSON.stringify({ checks }));
   writeFileSync(path.join(root, "ok.test.ts"), body("ok", []));
   writeFileSync(path.join(root, "flaky.test.ts"), body("flaky", failing));
   git(root, "add", ".");
   git(root, "commit", "-qm", "base");
   git(root, "checkout", "-qb", "feature/x");
-  if (options.changed) {
-    writeFileSync(path.join(root, "flaky.test.ts"), `${body("flaky", failing)}// changed\n`);
-    git(root, "commit", "-qam", "change");
-  }
   return { root, runs };
 };
 
@@ -75,42 +69,58 @@ const run = async (cwd: string, argv: string[], env: NodeJS.ProcessEnv = {}) => 
   });
   return { code, stdout, stderr };
 };
-const lastRow = (root: string) => {
+const checkRows = (root: string) => {
   const read = readLedger(root);
   if (!read.ok) throw new Error(read.error);
-  return read.value.rows.findLast((row) => row.type === "check");
+  return read.value.rows.filter((row) => row.type === "check");
 };
 
 const posix = test.skipIf(process.platform === "win32");
 
 posix(
-  "Given a red run whose failing file passes alone, When the check ends, Then it passed, only that file ran again, and the row, the task and the output name it as flaky",
+  "Given a red run whose failing file passes alone, When the check ends, Then it still failed, and the last line names the file as likely flaky and leaves it to CI",
   async () => {
     const { root, runs } = setup([1]);
     const checked = await run(root, ["check", "test"]);
-    expect(checked.code).toBe(0);
+    expect(checked.code).toBe(1);
     expect({ flaky: runs("flaky"), ok: runs("ok") }).toEqual({ flaky: 2, ok: 1 });
-    expect(checked.stderr).toContain("1 test file failed; rerunning flaky.test.ts");
-    expect(checked.stderr).toContain("flaky: flaky.test.ts failed, then passed alone");
-    const row = lastRow(root);
-    expect(row).toMatchObject({ result: "passed", exitCode: 0, flaky: ["flaky.test.ts"] });
-    const tasks = new TaskStore(root).listTasks();
-    if (!tasks.ok) throw new Error(tasks.error);
-    const observation = tasks.data
-      .flatMap((task) => task.evidence)
-      .find((entry) => entry.data.observation?.ledgerRowId === row?.id)?.data.observation;
-    expect(observation?.logTail[0]).toBe("flaky: flaky.test.ts failed, then passed alone");
-    // The stored log keeps the first failure.
-    const log = /log: (\S+)/u.exec(checked.stderr)?.[1] ?? "";
-    expect(readFileSync(log, "utf8")).toContain("broke on run 1");
-    // A reused pass still says what was flaky.
-    expect((await run(root, ["check", "test"])).stderr).toContain("flaky: flaky.test.ts");
-    expect(lastRow(root)).toMatchObject({ durationMs: null, flaky: ["flaky.test.ts"] });
+    expect(checked.stdout).toContain("broke on run 1");
+    expect(checked.stderr).toEndWith(
+      "workit: likely flaky: flaky.test.ts passed when run alone\nworkit: the check still failed. Do not rerun the suite: push, and let CI decide (without CI, rerun it)\nworkit: error: check did not pass (failed, exit 1)\n",
+    );
+    expect(checked.stderr).not.toContain("passed, exit 0");
   },
 );
 
 posix(
-  "Given a file that fails twice, Then the check fails with the second run's output",
+  "Given a check whose only failure looks flaky, When evidence, gates and reuse read it, Then none of them counts a pass",
+  async () => {
+    // Bun groups its output by file on GitHub Actions.
+    const { root, runs } = setup([1, 3]);
+    const json = await run(root, ["check", "test", "--json"], { GITHUB_ACTIONS: "true" });
+    expect(JSON.parse(json.stdout)).toMatchObject({
+      ok: false,
+      code: "failed",
+      data: { exitCode: 1, flaky: ["flaky.test.ts"], satisfies: [] },
+    });
+    const [row] = checkRows(root);
+    expect(row).toMatchObject({ result: "failed", exitCode: 1, flaky: ["flaky.test.ts"] });
+    expect(localCheckRows([row])).toMatchObject([{ name: "test", passed: false }]);
+    const tasks = new TaskStore(root).listTasks();
+    if (!tasks.ok) throw new Error(tasks.error);
+    const evidence = tasks.data
+      .flatMap((task) => task.evidence)
+      .find((entry) => entry.data.observation?.ledgerRowId === row?.id)?.data;
+    expect(evidence).toMatchObject({ result: "failed", observation: { exitCode: 1 } });
+    expect(evidence?.observation?.logTail[0]).toStartWith("likely flaky: flaky.test.ts");
+    // The same clean tree runs again instead of reusing that run.
+    expect((await run(root, ["check", "test"])).code).toBe(1);
+    expect({ flaky: runs("flaky"), ok: runs("ok") }).toEqual({ flaky: 4, ok: 2 });
+  },
+);
+
+posix(
+  "Given a file that fails alone too, Then the check fails with the short output of that rerun",
   async () => {
     const { root, runs } = setup([1, 2]);
     const checked = await run(root, ["check", "test"]);
@@ -118,24 +128,19 @@ posix(
     expect(runs("flaky")).toBe(2);
     expect(checked.stdout).toContain("broke on run 2");
     expect(checked.stdout).not.toContain("broke on run 1");
-    expect(lastRow(root)).toMatchObject({ result: "failed", rerun: { result: "failed" } });
-    expect(lastRow(root)?.flaky).toBeUndefined();
+    expect(checked.stderr).toContain("flaky.test.ts fails alone too");
+    expect(checked.stderr).not.toContain("likely flaky");
+    expect(checkRows(root)[0]?.flaky).toBeUndefined();
+    // The stored log keeps both.
+    const log = /log: (\S+)/u.exec(checked.stderr)?.[1] ?? "";
+    expect(readFileSync(log, "utf8")).toMatch(/broke on run 1[^]*broke on run 2/u);
   },
 );
-
-posix("Given a failing file the branch changed, Then one pass alone is not enough", async () => {
-  const lucky = setup([1, 3], { changed: true });
-  expect((await run(lucky.root, ["check", "test"])).code).toBe(1);
-  expect(lucky.runs("flaky")).toBe(3);
-  const steady = setup([1], { changed: true });
-  expect((await run(steady.root, ["check", "test"])).code).toBe(0);
-  expect(steady.runs("flaky")).toBe(3);
-});
 
 posix("Given a failing check that is not a test run, Then it runs once", async () => {
   const counter = path.join(temp("wk-flaky-out-"), "lint");
   const script = `require("fs").appendFileSync(${JSON.stringify(counter)}, "x"); console.log("a.ts:1:7: error no-unused-vars"); process.exit(1)`;
-  const { root } = setup([], { checks: { lint: [BUN, "-e", script] } });
+  const { root } = setup([], { lint: [BUN, "-e", script] });
   const checked = await run(root, ["check", "lint"]);
   expect(checked.code).toBe(1);
   expect(readFileSync(counter, "utf8")).toBe("x");
@@ -150,9 +155,7 @@ posix(
       writeFileSync(path.join(bin, "node"), `#!/bin/sh\necho v${version}\n`);
       chmodSync(path.join(bin, "node"), 0o755);
     };
-    const { root } = setup([], {
-      checks: { which: ["node", "--version"], red: ["sh", "-c", "exit 3"] },
-    });
+    const { root } = setup([], { which: ["node", "--version"], red: ["sh", "-c", "exit 3"] });
     writeFileSync(path.join(root, ".node-version"), "24\n");
     const home = temp("wk-flaky-home-");
     node(path.join(home, "active"), "22.23.4");
@@ -174,6 +177,6 @@ posix(
     const switched = await run(root, ["check", "which"], env);
     expect(switched.stdout).toContain("v24.9.0");
     expect(switched.stderr).toContain("running on Node 24.9.0: .node-version pins 24");
-    expect(lastRow(root)).toMatchObject({ node: { active: "22.23.4", ran: "24.9.0" } });
+    expect(checkRows(root).at(-1)).toMatchObject({ node: { active: "22.23.4", ran: "24.9.0" } });
   },
 );

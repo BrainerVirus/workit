@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { readTestReport } from "@/packages/workit-core/src/check-report";
+import { failingFiles } from "@/packages/workit-core/src/check-report";
 import { rerunCommand, rerunFailures } from "@/packages/workit-core/src/check-rerun";
 import type { CheckRun } from "@/packages/workit-core/src/checks";
 
@@ -67,12 +67,23 @@ t/b.test.ts:
  1 expect() calls
 Ran 3 tests across 3 files. [26.00ms]
 `;
-const BUN_BAIL = `bun test v1.4.5 (a7733435c)
+const BUN_ACTIONS = `::group::t/a.test.ts:
+error: expect(received).toBe(expected)
+::error file=t/a.test.ts,line=2,col=32,title=error: expect(received).toBe(expected)::Expected: 2
+(fail) adds [0.28ms]
+::endgroup::
+::group::t/c.test.ts:
 
-t/a.test.ts:
-(fail) adds [0.15ms]
-Ran 1 test across 1 file. [3.00ms]
-Bailed out after 1 failure
+# Unhandled error between tests
+-------------------------------
+
+::group::t/b.test.ts:
+(pass) ok [0.01ms]
+::endgroup::
+
+ 1 pass
+ 2 fail
+Ran 3 tests across 3 files. [6.00ms]
 `;
 const VITEST_COLOR = `${E}41m${E}1m FAIL ${E}22m${E}49m t/c.test.ts${E}2m [ t/c.test.ts ]${E}22m
 ${E}31m${E}1mError${E}22m: load${E}39m
@@ -144,86 +155,84 @@ ${E}31m===================== ${E}31m${E}1m1 failed${E}0m, ${E}32m2 passed${E}0m,
 const FILES = ["t/a.test.ts", "t/b.test.ts", "t/c.test.ts", "t/test_a.py", "t/test_c.py"];
 const JS = ["t/a.test.ts", "t/c.test.ts"];
 
-test("Given real reporter output with colours, When it is read, Then each runner's failing files and counts are named", () => {
+test("Given real reporter output with colours, When it is read, Then each runner's failing files are named", () => {
   const root = repo(FILES);
-  const read = (log: string) => readTestReport(log, root);
-  expect(read(BUN_COLOR)).toEqual({ runner: "bun", passed: 2, failed: 2, files: 3, failing: JS });
-  expect(read(BUN_CRASH)).toEqual({ runner: "bun", passed: 1, failed: 2, files: 3, failing: JS });
-  const suites = { passed: 1, failed: 1, files: 3, failing: JS };
-  expect(read(VITEST_COLOR)).toEqual({ runner: "vitest", ...suites });
-  expect(read(VITEST_PROJECT)).toEqual({ runner: "vitest", ...suites });
-  expect(read(VITEST_PROJECT.replaceAll(BADGE, "|unit| "))).toEqual({
-    runner: "vitest",
-    ...suites,
-  });
-  expect(read(JEST_COLOR)).toEqual({ runner: "jest", ...suites });
-  const node = { runner: "node", passed: 1, failed: 2, files: null, failing: JS } as const;
-  expect(read(NODE_SPEC)).toEqual(node);
-  expect(read(nodeTap(root))).toEqual(node);
-  expect(read(PYTEST_COLOR)).toEqual({
-    runner: "pytest",
-    passed: 2,
-    failed: 2,
-    files: null,
-    failing: ["t/test_a.py", "t/test_c.py"],
-  });
-  expect(read("F.  [100%]\n1 failed, 1 passed in 0.03s\n")).toBeNull();
+  const outputs: Array<[string, string, string[]]> = [
+    ["bun", BUN_COLOR, JS],
+    ["bun", BUN_CRASH, JS],
+    ["bun", BUN_ACTIONS, JS],
+    ["vitest", VITEST_COLOR, JS],
+    ["vitest", VITEST_PROJECT, JS],
+    ["vitest", VITEST_PROJECT.replaceAll(BADGE, "|unit| "), JS],
+    ["jest", JEST_COLOR, JS],
+    ["node", NODE_SPEC, JS],
+    ["node", nodeTap(root), JS],
+    ["pytest", PYTEST_COLOR, ["t/test_a.py", "t/test_c.py"]],
+  ];
+  for (const [runner, log, files] of outputs)
+    expect(failingFiles(log, root) as unknown).toEqual({ runner, files });
 });
 
-test("Given a report that may leave a failure out, When it is read, Then it names nothing", () => {
+test("Given a helper, a missing file, two runners or a linter, When the output is read, Then none is named as a failing file", () => {
   const root = repo([...FILES, "t/helper.js"]);
-  const unread: Record<string, string> = {
-    "bun --bail": BUN_BAIL,
-    "vitest --bail": VITEST_COLOR.replace("(3)", "(4)"),
-    "vitest unhandled error": `${VITEST_COLOR}     Errors  1 error\n`,
-    "jest --bail": JEST_COLOR.replace("3 total", "3 of 5 total"),
-    "jest coverage threshold": `${JEST_COLOR}Jest: "global" coverage threshold for lines (100%) not met: 0%\n`,
-    "pytest interrupted": `${PYTEST_COLOR}!!!!!!!!!! stopping after 2 failures !!!!!!!!!!\n`,
-    "a count above the named failures": BUN_CRASH.replace("2 fail", "3 fail"),
-    "two runs in one log": BUN_CRASH + BUN_CRASH,
-    "a file that is not here": BUN_CRASH.replaceAll("t/c.test.ts", "t/gone.test.ts"),
-    "Windows paths": BUN_CRASH.replaceAll("t/", "t\\"),
-    "node failures located in a helper": NODE_SPEC.replace("at t/a.test.ts", "at t/helper.js"),
-    "a node failure without a location": NODE_SPEC.replace("fail 2", "fail 3"),
-    "a linter": "a.ts:1:7: error no-unused-vars\nFound 1 error.\n",
-  };
-  const read = Object.entries(unread).filter(([, log]) => readTestReport(log, root) !== null);
-  expect(read.map(([name]) => name)).toEqual([]);
+  const named = (log: string) => failingFiles(log, root)?.files ?? null;
+  expect(named(NODE_SPEC.replace("at t/a.test.ts", "at t/helper.js"))).toEqual(["t/c.test.ts"]);
+  expect(named(BUN_CRASH.replaceAll("t/c.test.ts", "t/gone.test.ts"))).toEqual(["t/a.test.ts"]);
+  expect(named(BUN_CRASH + JEST_COLOR)).toBeNull();
+  expect(named("a.ts:1:7: error no-unused-vars\nFound 1 error.\n")).toBeNull();
 });
 
-test("Given how repositories start their tests, When the failing file is rerun, Then its targets are replaced and its flags kept", () => {
+/** The rerun of `t/a.x` for `command`, as one string. */
+const rerunOf = (command: string, runner: Parameters<typeof rerunCommand>[2], root: string) =>
+  rerunCommand(command.split(" "), root, runner, ["t/a.x"])?.argv.join(" ") ?? null;
+
+test("Given how repositories start their tests, When the failing file is rerun, Then its targets are replaced, its flags kept, and it runs once", () => {
   const scripts = {
     test: "NODE_ENV=test jest --config j.json src",
-    unit: "tsc --noEmit && vitest run --dir t",
+    unit: "tsc --noEmit && vitest --dir t",
     node: "node --test t/*.test.js",
     wrapped: "bun scripts/test.ts unit",
-    chained: "jest -c a.json && jest -c b.json",
-    later: "vitest run && node lint.js",
-    masked: "jest || true",
-    posted: "jest",
-    postposted: "node report.js",
   };
   const root = repo([], { scripts });
-  const argv = (command: string, runner: Parameters<typeof rerunCommand>[2]) =>
-    rerunCommand(command.split(" "), root, runner, ["t/a.x"])?.argv.join(" ") ?? null;
-  expect(argv("bun test --timeout 900 t/a.x t/b.x", "bun")).toBe("bun test --timeout 900 ./t/a.x");
-  expect(argv("bun run wrapped", "bun")).toBe("bun scripts/test.ts unit ./t/a.x");
-  expect(rerunCommand(["npm", "test"], root, "jest", ["t/a.x"])).toMatchObject({
-    argv: ["jest", "--config", "j.json", "--runTestsByPath", "./t/a.x"],
-    env: { NODE_ENV: "test" },
-  });
-  expect(argv("pnpm run unit", "vitest")).toBe("vitest run --dir t t/a.x");
-  expect(argv("npx vitest run --shard=1/3 t", "vitest")).toBe("npx vitest run t/a.x");
-  expect(argv("npm run node", "node")).toBe("node --test ./t/a.x");
-  expect(argv("uv run python -m pytest -k fast tests", "pytest")).toBe(
+  const jest = "--coverage=false --reporters=default --runTestsByPath ./t/a.x";
+  const vitest = "--coverage.enabled=false --reporter=default t/a.x";
+  expect(rerunOf("bun test --timeout 900 t/b.x", "bun", root)).toBe(
+    "bun test --timeout 900 ./t/a.x",
+  );
+  expect(rerunOf("bun run wrapped", "bun", root)).toBe("bun scripts/test.ts unit ./t/a.x");
+  expect(rerunOf("npm test", "jest", root)).toBe(`jest --config j.json ${jest}`);
+  expect(rerunCommand(["npm", "test"], root, "jest", ["a"])?.env).toEqual({ NODE_ENV: "test" });
+  expect(rerunOf("pnpm run unit", "vitest", root)).toBe(`vitest run --dir t ${vitest}`);
+  expect(rerunOf("npx vitest run --shard=1/3 --reporter dot t", "vitest", root)).toBe(
+    `npx vitest run ${vitest}`,
+  );
+  expect(rerunOf("npm run node", "node", root)).toBe("node --test ./t/a.x");
+  expect(rerunOf("uv run python -m pytest -k fast tests", "pytest", root)).toBe(
     "uv run python -m pytest -k fast ./t/a.x",
   );
-  // The failing step may not be the one that would be rerun, or a later one would be skipped.
-  for (const name of ["chained", "later", "masked", "posted"])
-    expect(argv(`npm run ${name}`, "jest")).toBeNull();
-  // The output is another runner's than the command's; make takes targets, not files.
-  expect(argv("bun test", "jest")).toBeNull();
-  expect(argv("make test", "bun")).toBeNull();
+});
+
+test("Given a workspace flag, a watch flag, coverage or report files, or two runners, When a check fails, Then there is no rerun command", () => {
+  const scripts = { test: "vitest", two: "jest -c a.json && jest -c b.json" };
+  const root = repo([], { scripts });
+  for (const command of [
+    "npm test -w a",
+    "npm test --workspace=a",
+    "npm --prefix a test",
+    "pnpm test --filter a",
+    "yarn workspace a test",
+    "npm test -- --watch",
+    "npx vitest -w",
+    "npx vitest run --coverage",
+    "npx vitest run --outputFile=out.xml",
+  ])
+    expect([command, rerunOf(command, "vitest", root)]).toEqual([command, null]);
+  expect(rerunOf("npm run two", "jest", root)).toBeNull();
+  expect(rerunOf("jest --collectCoverage", "jest", root)).toBeNull();
+  expect(rerunOf("pytest --junitxml=out.xml", "pytest", root)).toBeNull();
+  expect(rerunOf("make test", "bun", root)).toBeNull();
+  writeFileSync(path.join(root, "bunfig.toml"), "[test]\ncoverage = true\n");
+  expect(rerunOf("bun test", "bun", root)).toBeNull();
 });
 
 const ended = (log: string, fields: Partial<CheckRun> = {}): CheckRun => ({
@@ -239,65 +248,47 @@ const ended = (log: string, fields: Partial<CheckRun> = {}): CheckRun => ({
   maxRssKb: null,
   ...fields,
 });
-const passing = (tests: number, files: number) =>
-  ended(` ${tests} pass\n 0 fail\nRan ${tests} tests across ${files} files. [1ms]\n`, {
-    exitCode: 0,
-  });
 
-/** `rerunFailures` for `bun test`, answering each rerun with the next of `answers`. */
-const rerun = async (first: CheckRun, answers: CheckRun[], platform: NodeJS.Platform = "linux") => {
-  const batches: string[][] = [];
+/** `rerunFailures` for `bun test`, its rerun answered with `answer`. */
+const rerun = async (first: CheckRun, answer: CheckRun, platform: NodeJS.Platform = "linux") => {
+  let limit = 0;
   const outcome = await rerunFailures(first, {
     argv: ["bun", "test"],
-    cwd: repo(FILES),
-    base: null,
+    cwd: repo([...FILES, ...MANY]),
     platform,
-    run: async (_command, files) => {
-      batches.push(files);
-      return answers[batches.length - 1] ?? null;
+    run: async (_command, _files, limitMs) => {
+      limit = limitMs;
+      return answer;
     },
   });
-  return { ...outcome, batches };
+  return { outcome, limit };
 };
+const MANY = Array.from({ length: 11 }, (_, index) => `m/${index}.test.ts`);
+const GREEN = ended("", { exitCode: 0 });
 
-test("Given a timeout, a kill, a cut log, an unreadable report or Windows, When a check fails, Then nothing is rerun", async () => {
+test("Given a timeout, a kill, more than 10 files, written coverage or Windows, When a check fails, Then nothing is rerun", async () => {
+  const many = MANY.map((file) => `${file}:\n(fail) x\n`).join("");
   const cases: Array<[CheckRun, NodeJS.Platform?]> = [
     [ended(BUN_CRASH, { timedOut: true })],
     [ended(BUN_CRASH, { signal: "SIGKILL", exitCode: 137 })],
-    [ended(BUN_CRASH, { truncated: true })],
-    [ended("src/a.ts:1:1: error\n")],
+    [ended(`${many}Ran 11 tests across 11 files. [1ms]\n`)],
+    [ended(`${BUN_CRASH}File      | % Funcs | % Lines | Uncovered Line #s\n`)],
     [ended(BUN_CRASH), "win32"],
   ];
-  for (const [first, platform] of cases) {
-    const outcome = await rerun(first, [passing(9, 9)], platform);
-    expect(outcome.batches).toEqual([]);
-    expect(outcome.result).toBe(first);
-  }
+  for (const [first, platform] of cases)
+    expect((await rerun(first, GREEN, platform)).outcome).toBeNull();
 });
 
-test("Given no known base, When the files pass alone, Then they must pass twice, and the times add up", async () => {
-  const twice = await rerun(ended(BUN_CRASH), [passing(2, 2), passing(2, 2)]);
-  expect(twice.batches).toEqual([JS, JS]);
-  expect(twice.result).toMatchObject({ exitCode: 0, durationMs: 300 });
-  expect(twice.rerun).toMatchObject({ result: "passed", files: JS });
-  const second = ended("(fail) again\n");
-  const lucky = await rerun(ended(BUN_CRASH), [passing(2, 2), second]);
-  expect(lucky.result.exitCode).toBe(1);
-  expect(lucky.shown).toBe(second);
-});
-
-test("Given a rerun that exits 0 without showing the tests pass, or times out, Then the first failure stands", async () => {
-  const unproven = [
-    ended("nothing ran\n", { exitCode: 0 }),
-    passing(1, 1),
-    passing(2, 1),
-    ended("", { timedOut: true, exitCode: 137 }),
-  ];
-  for (const answer of unproven) {
-    const first = ended(BUN_CRASH, { exitCode: 3 });
-    const outcome = await rerun(first, [answer, passing(2, 2)]);
-    expect(outcome.rerun?.result).toBe("unproven");
-    expect(outcome.result).toMatchObject({ exitCode: 3, timedOut: false });
-    expect(outcome.shown).toBe(first);
-  }
+test("Given the rerun's ending, Then each file is flaky, failing alone or unknown, and the rerun always has a time limit", async () => {
+  const lists = async (answer: CheckRun) => {
+    const { outcome } = await rerun(ended(BUN_CRASH), answer);
+    return { flaky: outcome?.flaky, failed: outcome?.failed };
+  };
+  expect(await lists(GREEN)).toEqual({ flaky: JS, failed: [] });
+  const onlyC = "t/c.test.ts:\n(fail) x\nRan 2 tests across 2 files. [1ms]\n";
+  expect(await lists(ended(onlyC))).toEqual({ flaky: ["t/a.test.ts"], failed: ["t/c.test.ts"] });
+  expect(await lists(ended("cannot load config\n"))).toEqual({ flaky: [], failed: JS });
+  expect(await lists(ended("", { timedOut: true }))).toEqual({ flaky: [], failed: [] });
+  expect((await rerun(ended(BUN_CRASH), GREEN)).limit).toBe(60_000);
+  expect((await rerun(ended(BUN_CRASH, { durationMs: 90_000 }), GREEN)).limit).toBe(90_000);
 });
