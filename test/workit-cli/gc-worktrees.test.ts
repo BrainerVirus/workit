@@ -1,5 +1,5 @@
 import "@/test/shared/state-isolation";
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import {
   existsSync,
@@ -19,6 +19,9 @@ import type { Io } from "@/packages/workit-cli/src/output";
 import { run as gc } from "@/packages/workit-cli/src/verbs/gc";
 import { samePath } from "@/test/helpers/same-path";
 import { useConfigHome } from "../shared/grant-home";
+import { spawnHeavyTimeout } from "../shared/timeouts";
+
+setDefaultTimeout(spawnHeavyTimeout());
 
 // #653: `workit gc --worktrees` lists what finished changes left on disk (a
 // dry run by default) and removes it with --apply. The verb is called
