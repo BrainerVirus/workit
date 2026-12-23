@@ -34,6 +34,31 @@ const missingIn = (model: string, source: string): string[] =>
     .flatMap(([, comment = ""]) => codeIn(comment))
     .filter((name) => !declares(source, name));
 
+/** Each `await` in a function at the top of a module or of its factory, as "function callee count". */
+const awaitsIn = (source: string): string[] => {
+  const counts = new Map<string, number>();
+  let owner = "";
+  for (const text of source.split("\n")) {
+    if (/^\s*(?:\/\/|\/?\*)/u.test(text)) continue;
+    const declared =
+      /^(?: {2})?(?:export )?(?:(?:async )?function|const) (\w+)(?: = (?:async )?(?:<\w+>)?\(|\()/u.exec(
+        text,
+      );
+    owner = declared?.[1] ?? owner;
+    for (const [, callee = ""] of text.matchAll(/\bawait (\w+)/gu)) {
+      const key = `${owner} ${callee}`;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+  }
+  return [...counts].map(([key, count]) => `${key} ${count}`);
+};
+
+/** The same of a model's head table. */
+const awaitsListed = (model: string): string[] =>
+  [...model.matchAll(/^\/\/ \| (\w+) +\| (\w+ \d+) +\| \S/gmu)].map(
+    ([, name = "", awaited = ""]) => `${name} ${awaited}`,
+  );
+
 test("every model file is checked by `bun run models`", () => {
   const files = readdirSync(path.join(REPO_ROOT, "test/models"))
     .filter((name) => name.endsWith(".tla.ts"))
@@ -55,6 +80,19 @@ for (const { file, sources, invariants } of MODELS) {
       `functions gone from ${sources.join(", ")}: bring the model in line with the code`,
     ).toEqual([]);
   });
+
+  test(`${file}: its table has every await of the functions its steps name`, () => {
+    const model = read(file);
+    const listed = awaitsListed(model);
+    const names = new Set([
+      ...exportsOf(model).flatMap(({ code }) => code),
+      ...listed.map((row) => row.split(" ")[0]),
+    ]);
+    const awaits = sources.flatMap((source) => awaitsIn(read(source)));
+    expect(listed.toSorted()).toEqual(
+      awaits.filter((row) => names.has(row.split(" ")[0])).toSorted(),
+    );
+  });
 }
 
 test("CI finds every source file of the models in scripts/models.ts", () => {
@@ -73,6 +111,24 @@ test("a renamed function is reported", () => {
   const model = "/** Code: `takeLock` */\nexport const lock = () => {};\n";
   expect(missingIn(model, "const takeLock = () => null;\n")).toEqual([]);
   expect(missingIn(model, "const claimLock = () => null; // was takeLock\n")).toEqual(["takeLock"]);
+});
+
+test("an await is counted for the function it is in", () => {
+  const source = [
+    "export const make = () => {",
+    "  const read = async () => {",
+    "    const inner = () => 1;",
+    "    // no await here",
+    "    if ((await ask(1)) && (await ask(2))) await tell(inner);",
+    "  };",
+    "  const ask = async <T>(of: T) => await of.answer;",
+    "  const write = async (): Promise<void> => await tell();",
+    "};",
+  ].join("\n");
+  expect(awaitsIn(source)).toEqual(["read ask 2", "read tell 1", "ask of 1", "write tell 1"]);
+  expect(
+    awaitsListed("// | read     | ask 2 | two steps |\n// | -------- | ----- | --- |\n"),
+  ).toEqual(["read ask 2"]);
 });
 
 const COUNTER = `const STEP = "one" as "one" | "two";

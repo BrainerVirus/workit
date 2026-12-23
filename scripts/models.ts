@@ -143,6 +143,183 @@ export const MODELS: readonly Model[] = [
       },
     ],
   },
+  {
+    file: "test/models/opencode-launch.tla.ts",
+    sources: [
+      "packages/workit-opencode/src/v2/lifecycle.ts",
+      "packages/workit-opencode/src/v2/worktree-holds.ts",
+    ],
+    invariants: ["oneRunner", "ownChild", "judgeStaysJudge", "endedIsFree"],
+    parts: {
+      constant: "FIRST",
+      values: ["implementer, no reload", "implementer, no cancel", "untracked", "judge"],
+    },
+    bugs: [
+      {
+        name: "a launch on a worktree that a worker holds (#1270)",
+        set: { HOLDER: "is ignored", FIRST: "implementer, no reload" },
+        breaks: ["oneRunner"],
+        alone: true,
+      },
+      {
+        name: "a child that starts after its hold ran out, beside another worker (#1270)",
+        set: { LATE_START: "no holder", FIRST: "implementer, no reload" },
+        breaks: ["oneRunner"],
+        alone: true,
+      },
+      {
+        name: "a child bound to the first launch that fits it (#1281)",
+        set: { CREATED: "the first fit", FIRST: "implementer, no reload" },
+        breaks: ["ownChild"],
+        alone: true,
+      },
+      {
+        name: "a judge continued as an implementer (#1270)",
+        set: { UNKNOWN_AGENT: "adopted", FIRST: "judge" },
+        breaks: ["judgeStaysJudge"],
+        alone: true,
+      },
+      {
+        name: "a reload that forgets a launch (#1270)",
+        set: { RELOAD: "drops the line", FIRST: "implementer, no cancel" },
+        breaks: ["oneRunner"],
+        alone: true,
+      },
+      {
+        name: "a failed launch that keeps its worktree",
+        set: { FAILED_CALL: "changes nothing", FIRST: "implementer, no reload" },
+        breaks: ["endedIsFree"],
+        alone: true,
+      },
+      {
+        name: "not fixed yet: a late child bound beside a cancelled worker that still runs",
+        set: { LATE_HOLDER: "is any", FIRST: "implementer, no reload" },
+        breaks: ["oneRunner"],
+      },
+    ],
+  },
+  // An end, a start or a result changes nothing but a row, from what the host
+  // shows then. So what #1298, #1303 and #1309 fixed one by one cannot take or
+  // keep a worktree any more: an end that is lost, queued or of another run, a
+  // result before older events, a continuation in the tick before an end is read.
+  {
+    file: "test/models/opencode-continue.tla.ts",
+    sources: [
+      "packages/workit-opencode/src/v2/lifecycle.ts",
+      "packages/workit-opencode/src/v2/worktree-holds.ts",
+    ],
+    invariants: ["oneRunner", "endedIsFree", "rowFollowsHost"],
+    parts: {
+      constant: "MISHAP",
+      values: [
+        "a second message, the first fails",
+        "a second message, only it fails",
+        "a second message at once, none fails",
+        "a second message, the first joins a run",
+        "a second message, the first starts a run",
+        "a cancel",
+        "a reload",
+        "a silent host",
+        "a server killed in a run",
+        "a server killed in a run, after a message",
+        "a server killed between runs",
+        "a message before the first run",
+      ],
+    },
+    bugs: [
+      {
+        name: "a launch that asks nobody who holds the worktree (#1270)",
+        set: { HOLDER: "nobody", MISHAP: "nothing" },
+        breaks: ["oneRunner"],
+        alone: true,
+      },
+      {
+        name: "a cancelled worker whose child still runs, by its row (#1326)",
+        set: { HOLDER: "the row says", MISHAP: "a cancel" },
+        breaks: ["oneRunner"],
+        alone: true,
+      },
+      {
+        name: "a launch that decides on rows that changed while the host was asked (#1326)",
+        set: { LOOK: "of any rows", ANSWERS: "in any order", MISHAP: "nothing" },
+        breaks: ["oneRunner"],
+      },
+      {
+        name: "a message that does not hold the worktree (#1309)",
+        set: { LEASE: "none", MISHAP: "nothing" },
+        breaks: ["oneRunner"],
+      },
+      {
+        name: "a failed message that keeps the worktree (#1303)",
+        set: { FAILED_CALL: "changes nothing", MISHAP: "nothing" },
+        breaks: ["endedIsFree"],
+        alone: true,
+      },
+      {
+        name: "a run that died with its server and holds after a cancel (#1326)",
+        set: { DEAD_RUN: "is believed", MISHAP: "a server killed in a run" },
+        breaks: ["endedIsFree"],
+        alone: true,
+      },
+      {
+        name: "an end that could not be written and is forgotten (#1298)",
+        set: { OWED: "is forgotten", MISHAP: "a silent host" },
+        breaks: ["rowFollowsHost"],
+        alone: true,
+      },
+      {
+        name: "an end that came while no plugin listened (#1298)",
+        set: { FIRST_LOOK: "never", MISHAP: "a reload" },
+        breaks: ["rowFollowsHost"],
+        alone: true,
+      },
+      {
+        name: "known limit: a cancelled message that runs all the same (#1326)",
+        set: { CANCELLED: "meets a rival", MISHAP: "a cancel" },
+        breaks: ["oneRunner"],
+      },
+      {
+        name: "known limit: a run that starts late after a reload (#1326)",
+        set: { STARTS: "at any time", MISHAP: "a reload" },
+        breaks: ["oneRunner"],
+      },
+      {
+        name: "known limit: a launch while the host is silent (#1326)",
+        set: { SILENT: "meets a run", MISHAP: "a silent host" },
+        breaks: ["oneRunner"],
+      },
+      {
+        name: "not fixed yet: a call that waits over a second before the host has its message",
+        set: { WAIT: "any time", MISHAP: "nothing" },
+        breaks: ["oneRunner"],
+      },
+      {
+        name: "not fixed yet: an answer that is older than a message's second",
+        set: { ANSWER: "any time", MISHAP: "nothing" },
+        breaks: ["oneRunner"],
+      },
+      {
+        name: "not fixed yet: a result's answer that comes after the run's end was handled",
+        set: { ANSWERS: "in any order", MISHAP: "nothing" },
+        breaks: ["rowFollowsHost"],
+      },
+      {
+        name: "not fixed yet: one result's late answer takes the message after it",
+        set: { TAKES: "any message", MISHAP: "a second message at once, none fails" },
+        breaks: ["oneRunner"],
+      },
+      {
+        name: "not fixed yet: the first message's run counts as the second one's",
+        set: { STAMP: "of an older run", MISHAP: "a second message at once, none fails" },
+        breaks: ["oneRunner"],
+      },
+      {
+        name: "not fixed yet: a message from before the first run, that comes after it",
+        set: { EARLY: "comes at any time", MISHAP: "a message before the first run" },
+        breaks: ["oneRunner"],
+      },
+    ],
+  },
 ];
 
 type Step = { call: string; changed: string[] };
