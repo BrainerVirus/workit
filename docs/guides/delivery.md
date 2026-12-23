@@ -1627,20 +1627,26 @@ fanout plan|worktree` (also behind `--json`, `--cwd`, `--session`). A
   hand edits and is not a sandbox: writers such as `tar -C`, `unzip -d`,
   `curl -o`, `ed` or `sqlite3` and script files an interpreter runs are not
   judged, so the merge gate and a non-author verdict still check the diff.
-- `worktree release` records the worktree's `git status` in the ledger
-  (`fanout.worktree.released`) before anything else, refuses while there are
-  uncommitted changes unless `--force`, then removes the worktree with `git
-  worktree remove` (an old in-tree `.workit-scratch` with it) and the
-  worker's out-of-tree scratch dir: only a real directory this user owns
-  under `<state>/scratch`, never through a symlink. The branch is kept. It removes only a
-  worktree that `create` made for this fanout, slice and path, even with
-  `--force`: its ledger row says so, no later release removed it, and git's
-  admin dir for the worktree (`.git/worktrees/<id>`) holds the random token
-  `create` wrote there and has the id and inode the row recorded. A worktree
-  removed by hand and re-added at the path has no token, on any filesystem.
-  For a row written before the token, `--force` is refused. Never the main
-  checkout, a worktree someone else added there, or a plain directory. An
-  empty directory that existed before `create` is left in place.
+- `worktree release` refuses while the worktree has uncommitted changes, unless
+  `--force`, or is on a commit that no branch holds, even with it. It records
+  the worktree's `git status` in the ledger (`fanout.worktree.releasing`),
+  locks the worktree in git, deletes it (an old in-tree `.workit-scratch` with
+  it) and then the worker's out-of-tree scratch dir: only a real directory this
+  user owns under `<state>/scratch`, never through a symlink. The branch is
+  kept. `fanout.worktree.released` comes last, so a release that stopped goes on
+  when it runs again.
+
+  It removes only a worktree that `create` made for this fanout, slice and
+  path, even with `--force`. Its ledger row says so, no later release removed
+  it, and git's admin dir for the worktree (`.git/worktrees/<id>`) holds the
+  random token `create` wrote there and has the id and inode the row recorded.
+  Right before each delete it checks again that the admin dir's lock carries
+  the row's token, that the worktree's `.git` file points to that admin dir,
+  and that the admin dir points back to the worktree. Whatever fails this stays
+  on disk, and the command says what stands there: a worktree removed by hand
+  and re-added at the path, a clone, a plain directory, the main checkout. For
+  a row written before the token, `--force` is refused. An empty directory that
+  existed before `create` is left in place.
 
 ## Heavy checks share the machine
 

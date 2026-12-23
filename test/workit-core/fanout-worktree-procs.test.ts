@@ -169,6 +169,25 @@ test("Given a slice worktree running this session's dev server, When it is relea
   expect(existsSync(wt)).toBe(false);
 });
 
+test("Given a server that cannot be stopped, When release fails and then runs again, Then the first keeps the worktree and the second removes it", async () => {
+  const { cwd, wt } = await world();
+  const dev = server(wt);
+  const kill = procTree.kill;
+  procTree.kill = (target, signal) => {
+    if (signal === 0) return kill(target, signal);
+    throw Object.assign(new Error("kill EPERM"), { code: "EPERM" });
+  };
+  const refused = await run(cwd, ["fanout", "worktree", "release", "a", "--json"]);
+  expect(refused.code).toBe(3);
+  expect(refused.json().error).toContain(`still runs a registered process: process ${dev.id}`);
+  expect(existsSync(wt)).toBe(true);
+  procTree.kill = kill;
+  const again = await run(cwd, ["fanout", "worktree", "release", "a", "--json"]);
+  expect(again.code, again.stderr + again.stdout).toBe(0);
+  expect(running(dev)).toBe(false);
+  expect(existsSync(wt)).toBe(false);
+});
+
 test("Given a slice worktree running another session's server, When it is released, Then nothing is removed or stopped and the error names the process", async () => {
   const { cwd, wt } = await world();
   const theirs = server(wt, "someone-else");
