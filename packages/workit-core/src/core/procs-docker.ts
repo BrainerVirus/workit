@@ -561,7 +561,7 @@ export function stillThere(
 }
 
 export type DockerStop = {
-  /** Set when something of ours may still be there: the row stays and the next sweep tries again. */
+  /** Set when something of ours may still be there: the row stays, listed with its `workit stop <id>`. */
   failed: string | null;
   /** One line each: why the stack was not taken down, or what stays. */
   notes: string[];

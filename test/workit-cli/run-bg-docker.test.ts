@@ -305,7 +305,7 @@ test.skipIf(!image)(
 );
 
 test.skipIf(!image)(
-  "Given session A's stack, When B recreates it and A ends first, Then it stays for B; B's end leaves it, and the next sweep removes it and names its anonymous volume",
+  "Given session A's stack, When B recreates it and A ends first, Then it stays for B; B's end and a sweep leave it, and `workit stop <id>` removes it and names its anonymous volume",
   async () => {
     const name = project();
     const [state, config] = [temp(), temp()];
@@ -319,14 +319,17 @@ test.skipIf(!image)(
     const ended = await cli(dir, first, "stop", "--session", "s-a", ...end);
     expect(ended.code, ended.stderr).toBe(0);
     expect(ended.stdout).toContain("of session s-b uses its containers");
-    expect((await cli(dir, first, "ps")).stdout).toContain("not stopped yet");
+    expect((await cli(dir, first, "ps")).stdout).toContain("its stop was not done");
     await cli(dir, second, "stop", "--session", "s-b", ...end);
     expect(containers(name, false)).toHaveLength(1);
     const swept = await cli(dir, second, "stop", "--orphans");
+    expect(containers(name, false), swept.stdout).toHaveLength(1);
+    const id = /listed (p\w+): its stop was not done/u.exec(swept.stdout)?.[1];
+    const done = await cli(dir, first, "stop", id ?? "none");
     const volume = /anonymous volume ([0-9a-f]{64}) \(\/data of \S+-web-1\)/u.exec(
-      swept.stdout,
+      done.stdout,
     )?.[1];
-    expect(containers(name), swept.stdout).toEqual([]);
+    expect(containers(name), done.stdout).toEqual([]);
     expect(docker("network", "inspect", `${name}_default`).status).not.toBe(0);
     expect(docker("volume", "inspect", volume ?? "none").status).toBe(0);
     // A busy daemon can refuse the first try.

@@ -117,8 +117,7 @@ keeps them and prints each one's id and where it was mounted.
 If `down` fails, for example because the compose file can't be read, Workit
 removes the start's own containers and networks one by one. All docker calls of
 one stop share 60 s. If they don't finish, or docker doesn't answer, the row
-stays. The next sweep tries again when the stop came from the end of the session
-or of its work ([orphans](#orphans)).
+stays, listed with the `workit stop <id>` that tries again ([orphans](#orphans)).
 
 If docker couldn't be asked at the start, Workit doesn't know the containers. It
 touches none of them and says so.
@@ -184,10 +183,10 @@ workit gc --procs --apply  # stop them, with a proc.stopped ledger row each
 ```
 
 Containers are different: a host that is gone doesn't prove that the session is
-over, because OpenCode restarts and its sessions go on. A sweep takes containers
-down only when their session ended (its own end event, or it was deleted) or its
-work was delivered, and that stop could not finish. All others stay for good,
-and these name them with the `workit stop <id>` that ends them:
+over, because OpenCode restarts and its sessions go on. No sweep takes
+containers down. Only the end of their session, the delivery of its work or
+slice, and `workit stop <id>` do. A stop left undone and a stack whose host is
+gone stay, and these name them with their `workit stop <id>`:
 
 - `workit ps`, at the end of the row
 - `workit gc --procs` and `workit stop --orphans`, as `listed`
@@ -285,6 +284,10 @@ processes it takes about 16 ms.
 
 ## Limits
 
+- A container that somebody else creates in the same project, directory and
+  files while the agent's `up` still runs, for a service that had none before,
+  counts as the session's and goes with it. Named volumes stay; an anonymous one
+  stays detached and is named.
 - Only what goes through `workit run --bg` is registered. Containers that a
   script or a `make` target starts are not: start those with
   `workit run --bg -- docker compose up -d` yourself.

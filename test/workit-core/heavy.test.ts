@@ -516,7 +516,7 @@ test("given a chain whose directory, variables or compose file cannot be told, w
     expect(planned, command).toMatchObject({ kind: "split", unblock: null });
     if (planned.kind !== "split") continue;
     expect(planned.reason, command).toContain("workit run --bg --");
-    expect(planned.reason, command).not.toMatch(/`workit run --bg -- docker/u);
+    expect(planned.reason, command).not.toMatch(/workit run --bg -- docker/u);
   }
   const stdin = route("cat c.yml | docker compose -f - up -d");
   expect(stdin.kind === "split" && stdin.reason).toContain("Write it to a file");

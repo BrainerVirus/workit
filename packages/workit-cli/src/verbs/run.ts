@@ -453,7 +453,6 @@ export async function run(argv: string[], io: Io): Promise<number> {
     state: "starting",
     exitCode: null,
     retry: null,
-    over: false,
     message: null,
     unblock: null,
   });
