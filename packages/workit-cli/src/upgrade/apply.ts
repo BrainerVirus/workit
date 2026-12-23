@@ -1,3 +1,4 @@
+import { posixLine, shellQuote } from "@workit-dev/core/src/core/person-command";
 import { existsSync, readdirSync, lstatSync } from "node:fs";
 import path from "node:path";
 import {
@@ -30,7 +31,7 @@ import { describeInstall, describeInstallAt, listInstalls } from "../install/dis
 import { leftLines, migrateCopies, migrationCopies } from "../install/migrate";
 import { resolveInstallNode } from "../install/node";
 import { installOwned, writeLaunchers } from "../install/owned";
-import { realpathOr, shellQuote } from "../install/paths";
+import { realpathOr } from "../install/paths";
 import { pathResolvedWorkit } from "../install/verify";
 import { createProgress, type StepStatus } from "../progress";
 import { CODEX_INVENTORY_ARGS, codexInventory } from "./codex-inventory";
@@ -699,10 +700,12 @@ const pathFix = (
   const { launcher, linked } = context;
   if (seen === linked && realpathOr(linked) !== realpathOr(launcher)) {
     const save = path.join(context.backup, "cli-copies", "launcher-place");
-    return `mkdir -p ${shellQuote(save)} && mv ${shellQuote(linked)} ${shellQuote(save)}/ && ln -s ${shellQuote(launcher)} ${shellQuote(linked)}`;
+    return posixLine(
+      `mkdir -p ${shellQuote(save)} && mv ${shellQuote(linked)} ${shellQuote(save)}/ && ln -s ${shellQuote(launcher)} ${shellQuote(linked)} && ls -l ${shellQuote(linked)}`,
+    );
   }
   if (seen === linked) return CLI_FIX;
-  return `export PATH=${shellQuote(path.dirname(linked))}:"$PATH"`;
+  return posixLine(`export PATH=${shellQuote(path.dirname(linked))}:"$PATH" && command -v workit`);
 };
 
 /**

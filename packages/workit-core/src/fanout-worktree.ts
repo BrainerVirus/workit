@@ -60,6 +60,7 @@ import {
   type LinkedDependencies,
 } from "./worktree-deps";
 import { heldWithin, stopProcesses } from "./core/procs";
+import { personStepsIn, shellQuote } from "./core/person-command";
 import { removeTree } from "./core/remove-tree";
 import { recordBranchBase } from "./core/release-tracks";
 import { stateDir } from "./core/workit-paths.mjs";
@@ -1086,6 +1087,10 @@ function scratchProblem(dir: string, env: NodeJS.ProcessEnv): string | null {
   }
 }
 
+/** The commands a person removes a worktree with that workit refuses to: from any directory, ending on what is left. */
+const removeByHand = (cwd: string, target: string): string =>
+  personStepsIn(cwd, [`git worktree remove ${shellQuote(target)}`, "git worktree list"]);
+
 const scratchBlocked = (problem: Error) =>
   fanoutFail(
     "blocked",
@@ -1275,7 +1280,7 @@ function makeSliceWorktree(
       return fanoutFail(
         "blocked",
         `${target} is a worktree that workit fanout worktree create did not make for slice ${slice.id}`,
-        `remove it yourself (git worktree remove ${target}) once you know what it holds`,
+        `once you know what it holds, remove it yourself: ${removeByHand(cwd, target)}`,
       );
     excludeScratch(cwd);
     const kept = ensureScratch(scratch);
@@ -1872,13 +1877,13 @@ async function releaseWorktree(
     return fanoutFail(
       "blocked",
       `${entry.path} was not made by workit fanout worktree create for slice ${slice.id} (no ledger row); nothing was removed`,
-      `remove it yourself (git worktree remove ${entry.path}) once you know what it holds`,
+      `once you know what it holds, remove it yourself: ${removeByHand(cwd, entry.path)}`,
     );
   if (input.force && !owned.exact)
     return fanoutFail(
       "blocked",
       `${entry.path} was created before workit recorded worktree identity, so it cannot be told from a worktree someone re-added there; --force is refused and nothing was removed`,
-      `release it without --force, or remove it yourself (git worktree remove ${entry.path}) once you know what it holds`,
+      `release it without --force, or, once you know what it holds, remove it yourself: ${removeByHand(cwd, entry.path)}`,
     );
   if (entry.locked)
     return fanoutFail(

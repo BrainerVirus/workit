@@ -51,6 +51,7 @@
 //   (releaseNotesLowered), is the user's like a grant raise: refused in an
 //   agent or headless shell, a y/N at their terminal. Raising or keeping it
 //   is free. The seal covers it all from seal version 2.
+import { shellLine, shellQuote } from "@workit-dev/core/src/core/person-command";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import {
@@ -724,10 +725,10 @@ async function add(argv: string[], io: Io, deps: GrantDeps): Promise<number> {
         : []),
       remotesOf(data.workspace).length
         ? `  remotes: ${remotesOf(data.workspace).join(", ")}`
-        : `  no remotes: a checkout elsewhere whose origin is this workspace's remote keeps its own folder's grants; the user can set them: workit workspace set ${name} remotes=<url>`,
+        : `  no remotes: a checkout elsewhere whose origin is this workspace's remote keeps its own folder's grants; the user can set them: workit workspace set ${shellQuote(name)} remotes=<url>`,
       `  grants start at the strictest level of every workspace and the defaults:`,
       `  grants: ${ceilingLine(style, { grants: data.grants, endpoint: data.defaultEndpoint, verification: data.verification })}`,
-      `  raising a grant needs the user, in their own terminal: workit grant set ${name} <kind>=<value>`,
+      `  raising a grant needs the user, in their own terminal: workit grant set ${shellQuote(name)} <kind>=<value>`,
       ...sealLines(data.seal),
     ],
   );
@@ -904,7 +905,7 @@ async function set(rawArgv: string[], io: Io, deps: GrantDeps): Promise<number> 
         "blocked",
         `workspace set${global ? " --global" : ""} does not change grants, defaultEndpoint or verification (${grantSpecs.join(", ")})`,
         {
-          unblock: `ask the user to run, in their own terminal outside the agent host: workit grant set ${global ? "<workspace>" : name} ${grantSpecs.join(" ")}`,
+          unblock: `ask the user to run, in their own terminal outside the agent host: workit grant set ${global ? "<workspace>" : shellQuote(name)} ${shellLine(grantSpecs)}`,
         },
       ),
     );
@@ -918,7 +919,7 @@ async function set(rawArgv: string[], io: Io, deps: GrantDeps): Promise<number> 
   if (remoteSpecs.length) {
     // Removing a claim raises the checkouts it capped; adding one moves where
     // this entry's grants reach. Either is the user's, at their own terminal.
-    const command = `workit workspace set ${name} ${remoteSpecs.map((spec) => `'${spec}'`).join(" ")}`;
+    const command = `workit workspace set ${shellLine([name, ...remoteSpecs])}`;
     const agent = agentMarker(io.env);
     if (!deps.interactive() || agent)
       return emit(
@@ -1001,12 +1002,12 @@ async function set(rawArgv: string[], io: Io, deps: GrantDeps): Promise<number> 
       io,
       deps,
       releaseNotesLowered(entriesOf(current), entries),
-      `workit workspace set ${name} ${specs.map((spec) => `'${spec}'`).join(" ")}`,
+      `workit workspace set ${shellLine([name, ...specs])}`,
     );
     if (gate !== null) return gate;
   }
   if (!global && !wasAuto && autoWrites(entry)) {
-    const command = `workit workspace set ${name} ${specs.map((spec) => `'${spec}'`).join(" ")}`;
+    const command = `workit workspace set ${shellLine([name, ...specs])}`;
     const agent = agentMarker(io.env);
     if (!deps.interactive() || agent)
       return emit(
@@ -1030,7 +1031,7 @@ async function set(rawArgv: string[], io: Io, deps: GrantDeps): Promise<number> 
       return emit(io, fail("blocked", "youtrack.writes change not confirmed; nothing was written"));
   }
   if (!global && !wasAllowed && allowsUnreported(entry)) {
-    const command = `workit workspace set ${name} ${specs.map((spec) => `'${spec}'`).join(" ")}`;
+    const command = `workit workspace set ${shellLine([name, ...specs])}`;
     const agent = agentMarker(io.env);
     if (!deps.interactive() || agent)
       return emit(
@@ -1208,7 +1209,7 @@ async function rm(argv: string[], io: Io, deps: GrantDeps): Promise<number> {
     io,
     deps,
     releaseNotesLowered(entries, remaining),
-    `workit workspace rm ${names.join(" ")}`,
+    `workit workspace rm ${shellLine(names)}`,
   );
   if (gate !== null) return gate;
   const raised = mergeRaises(gone.flatMap((removed) => raisesOf(removed, remaining)));
@@ -1228,7 +1229,7 @@ async function rm(argv: string[], io: Io, deps: GrantDeps): Promise<number> {
           "blocked",
           `grant_raise_refused: removing ${label} may raise ${kinds.join(", ")} for the folders ${gone.length === 1 ? "it" : "they"} covered (${plain.join("; ")}); that needs the user at an interactive terminal${agent ? ` (this shell belongs to an agent: ${agent} is set)` : ""}; grants are never raised headless`,
           {
-            unblock: `ask the user to run, in a terminal outside the agent host (not Claude Code's \`!\` prefix or an agent shell): workit workspace rm ${names.join(" ")}`,
+            unblock: `ask the user to run, in a terminal outside the agent host (not Claude Code's \`!\` prefix or an agent shell): workit workspace rm ${shellLine(names)}`,
           },
         ),
       );

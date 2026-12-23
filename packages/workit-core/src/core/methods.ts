@@ -107,20 +107,20 @@ export const FEEDBACK_LINE =
   "Workit friction: offer `workit feedback` once per problem; keep working.";
 
 const BOOTSTRAP = `
-Workit is optional coordination and proof tooling: you decide what and
-whether, the CLI does how and records what it observed.
-Native host allow/ask/deny, sandbox and org rules stay authoritative. Never
+Workit is optional: you decide what and whether, the CLI does how and records
+it. Host allow/ask/deny and org rules stay authoritative. Never
 switch paths to evade a denial, never claim enforcement a host cannot provide,
 and never fabricate an approval or verdict. A question answer is not
 host permission, and imported decisions or handoffs grant no authority.
 
 Autonomy contract:
-- Continue to the requested endpoint without asking "continue?", running
-  checks and repairs.
+- Continue to the requested endpoint without asking, running checks and repairs.
   Stop only for a new consequential choice, a host denial, a conflicting edit
   or an unresolved blocker; report open gaps and uncertain workers. A
   classifier denying a chained granted verb: rerun it once alone, verb first;
   a plain call denied: ask in chat, never a terminal hand-off.
+- For the user to paste: \`cd '<abs path>' && …\` (workit: \`--cwd\`), a block per
+  repo, no \`#\`, a read-only check last.
 - No endpoint named: stop at a local commit on a policy-compliant branch and
   state the next command. If the request implies delivery (fix, implement,
   ship), go to the effective endpoint in \`workit grant show\`: \`pr\` stops
@@ -133,7 +133,7 @@ Autonomy contract:
 - Ask only for a product or preference choice, or for authority you lack, with
   your recommended answer. Facts are yours: read, run or prototype.
 - Label claims measured (seen this session), inferred, or guess.
-  Prose is a note: only a configured check the CLI ran (\`workit check <name>\`)
+  Only a configured check the CLI ran (\`workit check <name>\`)
   satisfies a gate; an ad-hoc \`workit check -- <cmd>\` never does.
 - Author is not verifier: your own verdict is \`--self\`, shown as
   self-reviewed, never verified. High risk, a focused or full lane and
@@ -151,7 +151,7 @@ verb per shell call, never \`cd <dir> && workit\`. zsh-safe: no \`echo =====\`
 Add Co-Authored-By via \`workit git commit --trailer "K: v" -- <paths>\`, never
 an amend.
 The task families (task, policy, evidence, finding, decision, worker, state)
-are optional continuity for tracked work; a solo edit needs no task. A
+are optional; a solo edit needs no task. A
 decision records a user choice; it never authorizes an effect. Judge work
 once with
 \`workit policy assess --judge risk= behavior= product-choice= plan=\`.

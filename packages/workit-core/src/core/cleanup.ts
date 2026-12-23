@@ -17,6 +17,7 @@
 // are kept and named. A slice worktree the merge ran inside is marked landed
 // and goes once no process has its cwd there: at the end of that merge, else
 // at the next merge or gc.
+import { shellQuote } from "./person-command";
 import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -1656,10 +1657,6 @@ export type TrashRestore = {
   missing?: number;
   notes: string[];
 };
-
-/** `text` as one shell word: bare when it holds only safe characters, else single-quoted. */
-const shellQuote = (text: string): string =>
-  /^[\w./:@%+=,-]+$/u.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`;
 
 /**
  * Say which tracked files a restored worktree lacks: a purge that was killed

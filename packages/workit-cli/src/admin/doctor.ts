@@ -5,6 +5,13 @@
 // behind the stale-install comparison (CA-04) and fail-open provider CLI
 // identity probes. Credentials are handled by gh/glab; token values never enter
 // the report, any fix text, or any log event.
+import {
+  personSteps,
+  personStepsIn,
+  posixLine,
+  shellQuote,
+  workitAt,
+} from "@workit-dev/core/src/core/person-command";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -148,7 +155,7 @@ import {
   legacyScopeInstalls,
 } from "../install/legacy-scope";
 import { removalCommand, type MigrationCopy } from "../install/migrate";
-import { ownedPaths, ownedVersion, realpathOr, shellQuote } from "../install/paths";
+import { ownedPaths, ownedVersion, realpathOr } from "../install/paths";
 import { readUpdateCache, readUpdatesMode } from "../update-settings";
 import {
   CODEX_AGENT_MARKER,
@@ -732,8 +739,8 @@ const legacyFinishCommand = (
 ): string => {
   const moved = `${entry.legacy}${LEGACY_MARKER_INFIX}${stamp}`;
   if (platform === "win32")
-    return `robocopy "${entry.legacy}" "${entry.target}" /E /XC /XN /XO; Rename-Item -LiteralPath "${entry.legacy}" -NewName "${path.basename(moved)}"`;
-  return `cp -Rn ${shellQuote(`${entry.legacy}/.`)} ${shellQuote(`${entry.target}/`)} && mv ${shellQuote(entry.legacy)} ${shellQuote(moved)}`;
+    return `in PowerShell: robocopy "${entry.legacy}" "${entry.target}" /E /XC /XN /XO; Rename-Item -LiteralPath "${entry.legacy}" -NewName "${path.basename(moved)}"; Get-Item -LiteralPath "${moved}"`;
+  return `cp -Rn ${shellQuote(`${entry.legacy}/.`)} ${shellQuote(`${entry.target}/`)} && mv ${shellQuote(entry.legacy)} ${shellQuote(moved)} && ls -d ${shellQuote(moved)}`;
 };
 
 /**
@@ -995,7 +1002,7 @@ const codexWorkitInstalls = (res: Resolved): CodexWorkitInstall[] => {
 const codexReinstall = ({ id, marketplace }: CodexWorkitInstall): string =>
   marketplace === CODEX_LEGACY_MARKETPLACE
     ? "workit upgrade --hosts=codex"
-    : `codex plugin remove ${id} && codex plugin add ${id}`;
+    : personSteps([`codex plugin remove ${id}`, `codex plugin add ${id}`]);
 
 const snakeEvent = (event: string): string =>
   event.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
@@ -2725,7 +2732,7 @@ const checkGrantRemotes = (res: Resolved): DoctorCheck => {
   // A stricter workspace's remote here is the risk (warn); a workspace with no
   // remotes is every entry's starting point, so it informs only.
   const lines = [...warnings, ...notes];
-  const command = /workit workspace set \S+ remotes=\S+/u;
+  const command = /workit workspace set .+$/u;
   const fix = lines.map((line) => command.exec(line)?.[0]).find(Boolean);
   return {
     id: "grant_remotes",
@@ -2920,12 +2927,9 @@ const checkStrayWorkit = (res: Resolved): DoctorCheck => {
     id: "stray_workit",
     status: "warn",
     detail: `Workit state outside a repo: ${found.map((row) => `${row.dir} (belongs in ${row.to})`).join("; ")}`,
-    fix: found
-      .map((row) => `workit --cwd ${shellQuote(path.dirname(row.dir))} dir notes`)
-      .join(" && ")
-      .concat(
-        " (moves each once, never replacing what is there; what stays is named in its MOVED-TO-STATE.txt)",
-      ),
+    fix: `moves each once, never replacing what is there (what stays is named in its MOVED-TO-STATE.txt): ${personSteps(
+      found.map((row) => workitAt(path.dirname(row.dir), "dir notes")),
+    )}`,
   };
 };
 
@@ -3041,9 +3045,10 @@ const checkClaudePlugin = (res: Resolved): DoctorCheck & { registryProbed?: bool
       detail: "no Workit Claude Code plugin install recorded — skipping",
     };
   const fix = (install: ClaudeWorkitInstall) =>
-    `claude plugin marketplace update ${CLAUDE_MARKETPLACE_NAME} && ${
-      install.projectPath ? `cd ${JSON.stringify(install.projectPath)} && ` : ""
-    }claude plugin update ${install.id}${install.scope === "user" ? "" : ` --scope ${install.scope}`}`;
+    (install.projectPath ? personStepsIn.bind(null, install.projectPath) : personSteps)([
+      `claude plugin marketplace update ${CLAUDE_MARKETPLACE_NAME}`,
+      `claude plugin update ${install.id}${install.scope === "user" ? "" : ` --scope ${install.scope}`}`,
+    ]);
   const latest = registryLatestVersion(res, CLAUDE_PLUGIN_PACKAGE);
   const problems: string[] = [];
   let repair: string | undefined;
@@ -3255,7 +3260,10 @@ const checkHookIssuedSessions = (res: Resolved): DoctorCheck => {
     ...claudeWorkitInstalls(res.home, res.env, res.cwd).map((install) => ({
       label: `Claude Code ${install.id} ${install.version ?? "?"}`,
       root: install.installPath,
-      fix: `claude plugin marketplace update ${CLAUDE_MARKETPLACE_NAME} && claude plugin update ${install.id}`,
+      fix: personSteps([
+        `claude plugin marketplace update ${CLAUDE_MARKETPLACE_NAME}`,
+        `claude plugin update ${install.id}`,
+      ]),
     })),
     ...codexWorkitInstalls(res).flatMap((install) =>
       install.root
@@ -3602,7 +3610,7 @@ const removalFor = (res: Resolved, install: FoundInstall, index: number): string
   const env = { ...res.env, HOME: res.home };
   const { launcher, linked } = ownedPaths(env);
   return install.kind === "link"
-    ? `rm ${shellQuote(install.path)}`
+    ? posixLine(`rm ${shellQuote(install.path)} && command -v workit`)
     : removalCommand(install as MigrationCopy, index, {
         backup: path.join(res.stateDir, "upgrades", "manual"),
         launcher,

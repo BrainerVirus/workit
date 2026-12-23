@@ -200,7 +200,7 @@ test("the verdict read names the void path for a failing verdict", async () => {
   const root = featureRepo();
   const stray = await strayFailure(root);
   const read = await run(root, ["ledger", "verdict", "feature/x"], userEnv());
-  expect(read.stdout).toContain(`workit ledger void ${stray} --reason`);
+  expect(read.stdout).toContain(`workit --cwd ${root} ledger void ${stray} --reason`);
 });
 
 // #792 item 22: a voided verdict retires nothing, so the failure it superseded stands again.

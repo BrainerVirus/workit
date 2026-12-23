@@ -54,6 +54,7 @@ import { modelSwitchedOnDisk, trackJudge } from "./session-marker";
 import { parseUsageLimit, recordUsageLimit } from "./model-limit";
 import { firstSighting } from "../core/model-fallback";
 import { invariantBootstrap } from "../core/methods";
+import { workitAt } from "../core/person-command";
 import { stopDecision } from "./stop";
 import { liveOwner } from "../core/live-session";
 import { liveTargets, shellGate, writeGate } from "./write-gate";
@@ -80,6 +81,8 @@ const usable = (value: Support) => value === "native" || value === "partial";
 const stampsAgents = (descriptor: HostDescriptor): boolean =>
   descriptor.transport === "hook-process" && usable(descriptor.provenance.agentIdOnTool);
 const NONE: HookDecision = { kind: "none" };
+/** The user-only calls that act on the checkout they run in; the others read the account's own files. */
+const CHECKOUT_BOUND: ReadonlySet<string> = new Set(["release notes approve", "ledger void"]);
 
 /**
  * A guard's reading of `command`, or the deny for a script nested past
@@ -378,7 +381,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
         if (canDeny && ["codex_cli", "codex_desktop"].includes(input.host))
           return {
             kind: "deny",
-            reason: `Only the user runs \`workit ${userOnly.join(" ")}\`: run it in your own terminal (its help: \`workit help ${userOnly.join(" ")}\`).`,
+            reason: `Only the user runs \`workit ${userOnly.join(" ")}\`: run it in your own terminal${CHECKOUT_BOUND.has(userOnly.join(" ")) ? `, as \`${workitAt(input.cwd, userOnly.join(" "), "…")}\`` : ""} (its help: \`workit help ${userOnly.join(" ")}\`).`,
             unblock: null,
           };
       }

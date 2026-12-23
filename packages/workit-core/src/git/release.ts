@@ -16,6 +16,7 @@
 import { appendObserved, type LedgerActor } from "../ledger";
 import { releaseRows } from "../ledger-queries";
 import { failure, success, type ForgeResult } from "../forge/types";
+import { shellQuote, workitAt } from "../core/person-command";
 import { vcsConfig } from "../core/vcs-config";
 import { trackBranchName } from "../core/release-tracks";
 import { resolveChangelogPaths } from "../core/changelog-gate";
@@ -1261,7 +1262,7 @@ export function releaseNotesDecision(
         publish: false,
         mode: "review",
         blocked: `release_notes_unapproved: releaseNotes is review (${where}) and the draft of ${label} (${draft.path}) ${approved ? "changed after the user approved it" : "is not approved"}`,
-        unblock: `${approveCmd}  # show the user the full draft first (workit release notes show ${label}); the host asks them on this call (Claude Code), elsewhere they run it in a terminal outside the agent host`,
+        unblock: `${approveCmd}  # show the user the full draft first (workit release notes show ${label}); the host asks them on this call (Claude Code), elsewhere they run, in a terminal outside the agent host: ${workitAt(cwd, "release notes approve", shellQuote(label))}`,
       };
     return {
       publish: true,

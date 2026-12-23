@@ -63,6 +63,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { NO_VERDICT, ownMatch, type OwnFacts } from "./accepted-at";
 import { resolveStateDir } from "./core/logger";
+import { shellQuote } from "./core/person-command";
 import { hostAwareLockTimeout } from "./core/store-lock";
 import { verdictDrift, type CarryRule, type Drift } from "./core/policy/carry";
 import { isCheckName } from "./check-config";
@@ -1195,11 +1196,11 @@ export function verdictVoids(
  * an agent: the CLI refuses an agent shell).
  */
 export const voidCommand = (id: string, cwd?: string): string =>
-  `workit${cwd ? ` --cwd ${cwd}` : ""} ledger void ${id} --reason "<why it is wrong on its face>"`;
+  `workit${cwd ? ` --cwd ${shellQuote(cwd)}` : ""} ledger void ${id} --reason "<why it is wrong on its face>"`;
 
 /** The unblock of a merge or land refused over a failed verdict: fix and re-verify, or void a stray one. */
-export const failedVerdictUnblock = (id: string | null): string =>
-  `fix the change and have a non-author verify the new head, or the failing verdict's own session re-records with --supersedes; if it is wrong on its face (filed for another repo or branch), the user voids it in their own terminal: ${voidCommand(id ?? "<verdict id>")}`;
+export const failedVerdictUnblock = (id: string | null, cwd: string): string =>
+  `fix the change and have a non-author verify the new head, or the failing verdict's own session re-records with --supersedes; if it is wrong on its face (filed for another repo or branch), the user voids it in their own terminal: ${voidCommand(id ?? "<verdict id>", cwd)}`;
 
 /** Sessions recorded in `Workit-Session:` trailers of `base...head` commits. */
 function trailerSessions(cwd: string, base: string | null, head: string | null): string[] {
@@ -2666,10 +2667,6 @@ function uncarriedRun(
   }
   return null;
 }
-
-/** `text` as one shell word: bare when it holds only safe characters, else single-quoted. */
-const shellQuote = (text: string): string =>
-  /^[\w./:@%+=,-]+$/u.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`;
 
 /** A tracked path as one safe token: JSON-quoted when it holds a control, format or separator character, a comma or parenthesis. */
 const showPath = (file: string): string =>

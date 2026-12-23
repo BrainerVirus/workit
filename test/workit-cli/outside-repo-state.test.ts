@@ -167,7 +167,7 @@ test("Given a stray .workit in a parent folder outside git, When doctor runs bel
   expect(found.status).toBe("warn");
   expect(found.detail).toContain(workit);
   expect(found.detail).toContain(folderStoreDir(parent));
-  expect(found.fix).toContain(`workit --cwd ${parent} dir notes`);
+  expect(found.fix).toContain(`workit dir notes --cwd ${parent}`);
 
   const repo = tempDir();
   spawnSync("git", ["init", "-q"], { cwd: repo });

@@ -1,3 +1,4 @@
+import { personSteps } from "@workit-dev/core/src/core/person-command";
 import { existsSync } from "node:fs";
 import { opencodeReading, opencodeScratchEnv, probeKey, type ProbeCache } from "./probes";
 import { CODEX_INVENTORY_ARGS, CODEX_INVENTORY_KEY, codexInventorySync } from "./codex-inventory";
@@ -314,7 +315,10 @@ export function previewUpgrade(
           },
           { command: "claude", args: ["plugin", "update", source.selector] },
         ],
-        fix: `claude plugin marketplace update ${market ?? "workit"} && claude plugin update ${source.selector}`,
+        fix: personSteps([
+          `claude plugin marketplace update ${market ?? "workit"}`,
+          `claude plugin update ${source.selector}`,
+        ]),
       });
       continue;
     }

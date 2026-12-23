@@ -73,7 +73,7 @@ test("Given externalRepos lists the repository but the seal is not valid, When i
   const result = JSON.parse(stdout);
   expect(result.error).toContain("outside_owner: acme/tool");
   expect(result.unblock).toEndWith(
-    `workit workspace set w externalRepos='["acme/tool"]', then workit workspace seal`,
+    `workit workspace set w externalRepos=acme/tool && workit workspace seal`,
   );
   expect(runner.calls.filter((call) => call.method === "POST")).toEqual([]);
 });

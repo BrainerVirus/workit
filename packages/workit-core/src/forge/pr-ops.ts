@@ -1319,6 +1319,7 @@ export async function mergePullRequest(
       `failed_verdict: ${label} has a current independent failed verdict${typeof check.accepted.verdict?.id === "string" ? ` (${check.accepted.verdict.id})` : ""}; --unverified never merges over a rejection`,
       failedVerdictUnblock(
         typeof check.accepted.verdict?.id === "string" ? check.accepted.verdict.id : null,
+        cwd,
       ),
       { reason: "failed_verdict", verdict: summary },
     );

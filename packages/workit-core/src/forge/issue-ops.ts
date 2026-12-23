@@ -10,6 +10,7 @@
 // `pr edit|reply` use) and leaves an `issue.*` ledger row. A `--repo` write
 // outside the workspace's forge owners also needs the repository in the
 // entry's `externalRepos` (#882).
+import { personSteps, shellQuote } from "../core/person-command";
 import { createHash } from "node:crypto";
 import { externalReposPolicy, requireGrant, targetClaims } from "../autonomy";
 import { forgeTarget } from "../core/remotes";
@@ -77,12 +78,12 @@ function outsideOwners(
   const policy = externalReposPolicy(cwd);
   if (listed(policy.repos, repo)) return undefined;
   const workspace = policy.workspace ?? resolved.workspace;
-  const list = JSON.stringify([...policy.repos, repo]);
+  const list = shellQuote(`externalRepos=${[...policy.repos, repo].join(",")}`);
   return {
     error: `outside_owner: ${repo} is outside this workspace's forge owners (${[...owners].join(", ") || "none"}) and no externalRepos grant names it; workit never writes issues there on its own`,
     unblock: workspace
-      ? `only if the user wants issues written there: ask them to run, in their own terminal outside the agent host: workit workspace set ${workspace} externalRepos='${list}'${policy.sealed ? "" : ", then workit workspace seal"}`
-      : `run it from a folder a workspace covers, whose entry lists ${repo} in externalRepos (the user sets it: workit workspace set <workspace> externalRepos='${list}')`,
+      ? `only if the user wants issues written there: ask them to run, in their own terminal outside the agent host: ${personSteps([`workit workspace set ${shellQuote(workspace)} ${list}`, ...(policy.sealed ? [] : ["workit workspace seal"])])}`
+      : `run it from a folder a workspace covers, whose entry lists ${repo} in externalRepos (the user sets it: workit workspace set <workspace> ${list})`,
   };
 }
 

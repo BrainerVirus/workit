@@ -24,6 +24,7 @@
 // tags `<namespace><version>` on the workspace's release commit, pushes it
 // through `workit git push --release` and publishes its forge release from the
 // package's changelog, not Latest unless --latest.
+import { shellQuote } from "@workit-dev/core/src/core/person-command";
 import { progressFor } from "../progress";
 import { languageName } from "@workit-dev/core/src/core/release-notes";
 import { requireGrant } from "@workit-dev/core/src/autonomy";
@@ -67,7 +68,6 @@ import {
 import { parseRemoteUrl, pushUrl } from "@workit-dev/core/src/git/rev";
 import { actorFromEnv, appendObserved } from "@workit-dev/core/src/ledger";
 import { emit, fail, ok, type Envelope, type Io } from "../output";
-import { shellQuote } from "../install/paths";
 import { askLine, askOrCancel, cancelled } from "../prompt";
 import { agentMarker, type GrantDeps } from "./grant";
 import {
@@ -585,7 +585,7 @@ async function notesVerb(argv: string[], io: Io, deps: GrantDeps): Promise<numbe
           ? `this shell belongs to an agent (${agent} is set) and no host prompt asked the user on this call`
           : "there is no interactive terminal";
       const asks = unasked || flags.values.package ? undefined : ASKING_HOSTS[agent ?? ""];
-      const terminal = `ask the user to run in a terminal outside the agent host: ${approveCmd}`;
+      const terminal = `ask the user to run in a terminal outside the agent host: ${retryCmd}`;
       const draftFirst =
         asks && draftMissing(io.cwd, version, flags.values.track ?? null)
           ? `run \`${draftCmd}\` first (there is no draft for the host to show), then `
@@ -648,7 +648,7 @@ async function notesVerb(argv: string[], io: Io, deps: GrantDeps): Promise<numbe
           : "next: add a `## Highlights` section at the top of that file: 1-3 bullets of what users get, from the user's pointers",
         ...(context.data.mode === "review"
           ? [
-              `then show the user the full draft in chat and run \`${approveCmd}\` as its own call: Claude Code asks the user on it with the full text; elsewhere ask the user to run it in a terminal`,
+              `then show the user the full draft in chat and run \`${approveCmd}\` as its own call: Claude Code asks the user on it with the full text; elsewhere ask the user to run \`${retryCmd}\` in a terminal`,
             ]
           : []),
       ],
