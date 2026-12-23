@@ -159,6 +159,12 @@ worktree's own refs, also when `git gc --prune=now` ran meanwhile.
 - A cleanup that was killed halfway loses nothing. The next one finishes a move
   it finds done; when only the lock was made, the branch stays and the output
   names the `workit gc --restore <name>` that frees the worktree.
+- A cleanup, a purge and a restore never work on one worktree at the same time.
+  The later one leaves it alone and says so: `another cleanup, purge or restore
+  is working on it (pid <n>); try again`. A command that died holds nothing up.
+- A purge that was killed while it deleted a worktree is finished by the next
+  one. Until then a restore of it is refused with its commit, since files are
+  missing.
 
 After 14 days the next merge cleanup or `workit gc --worktrees --apply` deletes
 it for good, together with the branch's backup: `purged <name> from the trash`.
@@ -167,11 +173,12 @@ in use, or that a decision keeps (`kept <name>:` and the reason). An edit that
 git hides is not seen then, and goes.
 
 When the state dir was moved or is not mounted, nothing is purged: the entry is
-kept as one that `cannot be reached`, and so are the backups of deleted
-branches. Put the directory back, or run `git worktree repair <new path>` for a
+kept as one that `cannot be reached`. Put the directory back, or run `git worktree repair <new path>` for a
 moved entry. When it is gone for good, the output has the command that drops the
 entry. An entry you deleted by hand from a trash that is still there is purged
-as usual.
+as usual, unless Workit 3.2.1 or older made it: that one needs the command too.
+
+The backup of a deleted branch stays as long as its worktree is in the trash.
 
 #### Size limit and emptying it
 
@@ -183,8 +190,8 @@ purged login-form from the trash (trashed 2026-12-22): the oldest one, and the t
 ```
 
 The checks above hold here too, so an entry that was changed, is in use or is
-kept by a decision stays. So do the newest entry and those the same command
-moved there, whatever their size. The commits of a branch deleted with such a
+kept by a decision stays. So does whatever was trashed in the last 24 hours: when
+only that is left, the trash stays over its limit and the output says so. The commits of a branch deleted with such a
 worktree stay restorable by the branch's name for the 14 days.
 
 `workit gc --trash --purge-now` deletes every worktree and branch backup in the

@@ -135,7 +135,7 @@ test("Given a cleanup killed after the lock, When the merge cleanup runs again, 
   const out = await merged(world, item, world.main);
   expect(out.branchDeleted).toBe(false);
   expect(out.notes).toEqual([
-    `kept local feature/x: a cleanup that was cut short left it checked out in ${item.dir}; workit gc --restore x finishes that`,
+    `kept local feature/x: it is checked out in ${item.dir}, which a cleanup did not finish moving; workit gc --restore x undoes that`,
   ]);
   expect(sweepBranches(world.main, { apply: true, actor, forge: null }).kept).toEqual([
     { name: "feature/x", reason: `checked out in ${item.dir}` },
@@ -187,7 +187,8 @@ import { trashWorktree } from ${JSON.stringify(source)};
 const die = () => process.kill(process.pid, "SIGKILL");
 const write = fs.writeFileSync;
 // Killed right after the file \`locked\` exists, or right before it would.
-fs.linkSync = die;
+const link = fs.linkSync;
+fs.linkSync = (from, to) => (String(to).endsWith("locked") ? die() : link(from, to));
 fs.writeFileSync = (file, text, options) => {
   if (!String(file).endsWith("locked")) return write(file, text, options);
   write(file, "", options);
@@ -240,7 +241,7 @@ for (const again of [false, true])
       expect(purge).toMatchObject({ purged: [], branches: [] });
       expect(purgeLines(purge)).toEqual([
         expect.stringContaining(`kept x: ${item.path} cannot be reached`),
-        expect.stringContaining("kept 1 deleted branch backup: "),
+        "kept feature/x: its worktree x stays in the trash",
       ]);
     }
     expect(restoreTrash(world.main, "x")).toEqual({
@@ -264,19 +265,43 @@ test("Given two expired entries, one deleted by hand, Then the purge drops both 
   expect(existsSync(trashDir(world))).toBe(false);
 });
 
+test("Given a slice merged from inside that got a change in the trash, When it is purged now, Then the backup of its branch stays with it", async () => {
+  const world = setup();
+  const item = slice(world, "x");
+  await merged(world, item);
+  put(path.join(trashDir(world), "x"), "wip.txt");
+  expect(emptyTrash(world.main, actor, world.env)).toMatchObject({ purged: [], branches: [] });
+  expect(restoreTrash(world.main, "x")).toMatchObject({ path: item.dir, branch: "feature/x" });
+  expect(git(world.main, "rev-parse", "feature/x")).toBe(item.head);
+});
+
+test("Given an entry without a record whose state dir was replaced by a new one, Then no purge takes it as deleted by hand", () => {
+  const world = setup();
+  const [item] = trashed(world, "x");
+  age(world, "x", 20);
+  rmSync(path.join(world.main, ".git", "worktrees", "x", "workit-trashed.json"));
+  renameSync(world.state, `${world.state}-away`);
+  mkdirSync(trashDir(world), { recursive: true });
+  const purge = purgeTrash(world.main, 14, world.env);
+  expect(purge.purged).toEqual([]);
+  expect(purge.kept[0].reason).toContain(`${item.path} cannot be reached`);
+  expect(names(world)).toEqual(["x"]);
+});
+
 /** A slice with a 100 kB file, so a trash of them has a known size. */
-const big = (world: World, name: string) => {
+const big = (world: World, name: string, days: number) => {
   const dir = added(world, name);
   commit(dir, `${name}.bin`, Buffer.alloc(100_000, name));
   land(world, dir, name);
   git(world.main, "fetch", "-q", "origin");
   expect(sweep(world).removed).toEqual([dir]);
+  age(world, name, days);
   return path.join(trashDir(world), name);
 };
 
 test("Given a trash over its limit, Then the oldest entries go until it fits, each with a line that says so, and their commits stay under the backup refs", () => {
   const world = setup();
-  for (const name of ["a", "b", "c", "d"]) big(world, name);
+  for (const [at, name] of ["a", "b", "c", "d"].entries()) big(world, name, 9 - at);
   expect(purgeTrash(world.main, 14, world.env).purged).toEqual([]);
   const purge = purgeTrash(world.main, 14, world.env, { bytes: 250_000 });
   expect(purge.purged.map((entry) => entry.name)).toEqual(["a", "b"]);
@@ -287,17 +312,21 @@ test("Given a trash over its limit, Then the oldest entries go until it fits, ea
   expect(restoreTrash(world.main, "feature/a")).toMatchObject({ branch: "feature/a" });
 });
 
-test("Given a trash over its limit whose oldest entries are changed or kept by decision, Then they stay, the next one goes, and never the newest nor one this run moved", () => {
+test("Given a trash over its limit whose oldest entries are changed or kept by decision, Then they stay, the next one goes, and never one of the last 24 hours, which the lines say", () => {
   const world = setup();
-  const [a] = ["a", "b", "c", "d", "e"].map((name) => big(world, name));
+  const [a] = ["a", "b", "c", "d"].map((name, at) => big(world, name, 9 - at));
+  for (const name of ["e", "f"]) big(world, name, 0.9);
   put(a, "wip.txt");
   const row = recordDecision(
     { cwd: world.main, actor, branch: null },
     { what: "keep it", why: "the user: keep it", keep: ["branch:feature/b"] },
   );
   if (!row.ok) throw new Error(row.error);
-  const purge = purgeTrash(world.main, 14, world.env, { bytes: 0, spare: ["d"] });
-  expect(purge.purged.map((entry) => entry.name)).toEqual(["c"]);
+  const purge = purgeTrash(world.main, 14, world.env, { bytes: 0 });
+  expect(purge.purged.map((entry) => entry.name)).toEqual(["c", "d"]);
+  expect(purgeLines(purge).at(-1)).toBe(
+    "the trash is over its size limit; what was trashed in the last 24 hours stays",
+  );
   expect(purge.kept).toEqual([
     {
       name: "a",
@@ -308,7 +337,7 @@ test("Given a trash over its limit whose oldest entries are changed or kept by d
       reason: `decision ${row.value.id} keeps it (the trash is over its size limit)`,
     },
   ]);
-  expect(names(world)).toEqual(["a", "b", "d", "e"]);
+  expect(names(world)).toEqual(["a", "b", "e", "f"]);
 });
 
 test("Given fresh trash, When it is purged now, Then all goes with its branch backups except what is in use", () => {
@@ -317,7 +346,10 @@ test("Given fresh trash, When it is purged now, Then all goes with its branch ba
   processes.table = shellIn(used.path);
   const purge = emptyTrash(world.main, actor, world.env);
   expect(purge.purged.map((entry) => entry.name)).toEqual(["x"]);
-  expect(purge.kept).toEqual([{ name: "y", reason: "a process runs in it (zsh, pid 4242)" }]);
+  expect(purge.kept).toEqual([
+    { name: "y", reason: "a process runs in it (zsh, pid 4242)" },
+    { name: "feature/y", reason: "its worktree y stays in the trash" },
+  ]);
   expect(purge.recorded).toEqual({ id: expect.any(String) });
   expect(names(world)).toEqual(["y"]);
 });
