@@ -785,9 +785,42 @@ export async function withStackLock<T>(
 }
 
 /**
- * Hold the stack's lock for a synchronous `fn` without waiting: a live holder
- * answers `busy` at once; a stale lock is reclaimed first.
+ * Hold `<file>.lock` for a synchronous `fn` without waiting: a live holder
+ * answers `busy` at once; a stale lock is reclaimed first. `what` names the
+ * record in the refusal (`stack x`, `fanout plan y`).
  */
+export function withRecordLockSync<T>(
+  file: string,
+  what: string,
+  fn: () => StackResult<T>,
+): StackResult<T> {
+  const lock = `${file}.lock`;
+  let owner: LockOwner | null;
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    owner = takeLock(lock);
+    if (!owner) {
+      const seen = readOwner(lock);
+      if (stackLockStale(seen.raw, seen.age) && reapLock(lock, seen.raw)) owner = takeLock(lock);
+    }
+  } catch (error) {
+    return stackFail("unavailable", `cannot lock ${file}: ${(error as Error).message}`);
+  }
+  if (!owner)
+    return stackFail(
+      "busy",
+      `${what} is busy: another workit command holds ${lock}`,
+      "retry when it finishes",
+      { lock },
+    );
+  try {
+    return fn();
+  } finally {
+    releaseLock(lock, owner);
+  }
+}
+
+/** `withRecordLockSync` on the stack's file: the lock `withStackLock` takes. */
 export function withStackLockSync<T>(
   cwd: string,
   name: string,
@@ -797,29 +830,7 @@ export function withStackLockSync<T>(
   if (!dir.ok) return dir;
   if (!validName(name))
     return stackFail("invalid_input", "a stack name must be 1-200 printable characters");
-  const lock = path.join(dir.data, `${fileFor(name)}.lock`);
-  try {
-    fs.mkdirSync(dir.data, { recursive: true });
-  } catch (error) {
-    return stackFail("unavailable", `cannot create ${dir.data}: ${(error as Error).message}`);
-  }
-  let owner = takeLock(lock);
-  if (!owner) {
-    const seen = readOwner(lock);
-    if (stackLockStale(seen.raw, seen.age) && reapLock(lock, seen.raw)) owner = takeLock(lock);
-  }
-  if (!owner)
-    return stackFail(
-      "busy",
-      `stack ${name} is busy: another workit stack command holds ${lock}`,
-      "retry when it finishes",
-      { lock },
-    );
-  try {
-    return fn();
-  } finally {
-    releaseLock(lock, owner);
-  }
+  return withRecordLockSync(path.join(dir.data, fileFor(name)), `stack ${name}`, fn);
 }
 
 // ---------------------------------------------------------------------------
@@ -887,14 +898,14 @@ function deriveChain(cwd: string, trunk: string, base: string): StackResult<stri
   return { ok: true, data: [...below.map((entry) => entry.branch), branch] };
 }
 
-export function planStack(
+/** The branches a plan is about (named, recorded, or derived from HEAD) and the trunk's tip. */
+function planBranches(
   cwd: string,
   resolved: ResolvedForge | null,
   input: PlanInput,
   existing: StackFile | null,
-): StackResult<PlanOutcome> {
+): StackResult<{ branches: string[]; trunkSha: string }> {
   const remote = remoteFor(cwd, resolved, input.trunk);
-  const notes: string[] = [];
   const trunkSha = trunkTip(cwd, remote, input.trunk);
   if (!trunkSha)
     return stackFail(
@@ -911,6 +922,20 @@ export function planStack(
       branches = derived.data;
     }
   }
+  return { ok: true, data: { branches, trunkSha } };
+}
+
+function planStack(
+  cwd: string,
+  resolved: ResolvedForge | null,
+  input: PlanInput,
+  existing: StackFile | null,
+): StackResult<PlanOutcome> {
+  const remote = remoteFor(cwd, resolved, input.trunk);
+  const notes: string[] = [];
+  const about = planBranches(cwd, resolved, input, existing);
+  if (!about.ok) return about;
+  const { branches, trunkSha } = about.data;
   if (new Set(branches).size !== branches.length)
     return stackFail("invalid_input", "a branch is listed twice");
   if (branches.includes(input.trunk))
@@ -1034,9 +1059,71 @@ export function planStack(
 }
 
 /**
+ * `workit stack plan`: plan the stack and store it. `seen` is the stack the
+ * caller read to pick the name and the trunk. The forge is asked without the
+ * lock, so a slow one never holds up `land` or `sync`; the plan is stored only
+ * on the record it was made from. When that changed meanwhile it is made once
+ * more on the new one, then refused as `busy`. A plan that only names branches
+ * starts over: it replaces a record at rest, so a changed one refuses it at once.
+ */
+export async function recordPlan(
+  cwd: string,
+  resolved: ResolvedForge | null,
+  input: PlanInput,
+  seen: StackFile | null,
+): Promise<StackResult<PlanOutcome>> {
+  const about = planBranches(cwd, resolved, input, seen);
+  if (!about.ok) return about;
+  const name = input.name ?? seen?.name ?? about.data.branches[0];
+  const startOver = input.name === null && seen === null;
+  for (let attempt = 0; attempt < (startOver ? 1 : 2); attempt += 1) {
+    const read = readStack(cwd, name);
+    if (!read.ok && !(startOver && read.code === "failed")) return read;
+    const existing = read.ok ? read.data : null;
+    if (seen && existing && existing.trunk !== seen.trunk && input.trunk === seen.trunk)
+      return stackFail(
+        "busy",
+        `stack ${name} moved from trunk ${seen.trunk} to ${existing.trunk} while this plan ran`,
+        "run the same workit stack plan again",
+      );
+    const planned = planStack(
+      cwd,
+      resolved,
+      { name, trunk: input.trunk, branches: seen ? input.branches : about.data.branches },
+      startOver ? null : existing,
+    );
+    if (!planned.ok) return planned;
+    const stored = await withStackLock<boolean>(cwd, name, async () => {
+      if (JSON.stringify(readStack(cwd, name)) !== JSON.stringify(read))
+        return { ok: true, data: false };
+      const written = writeStack(cwd, planned.data.stack);
+      return written.ok ? { ok: true, data: true } : written;
+    });
+    if (!stored.ok) return stored;
+    if (stored.data) return planned;
+  }
+  return stackFail(
+    "busy",
+    `stack ${name} kept changing while this plan ran: another workit stack command is at work on it`,
+    "run the same workit stack plan again when it finishes",
+  );
+}
+
+const shellWord = (word: string): string => (/^[\w./@:-]+$/u.test(word) ? word : `"${word}"`);
+
+/** The command that records a refused sibling: a name of its own, still under `<fanout>/`. */
+const siblingPlan = (input: { name: string; trunk: string; branches: string[] }): string => {
+  const fanout = input.name.slice(0, input.name.lastIndexOf("/") + 1);
+  const words = [`${fanout}${input.branches.at(-1)}`, "--trunk", input.trunk, ...input.branches];
+  return `workit stack plan --name ${words.map(shellWord).join(" ")}`;
+};
+
+/**
  * Record (or refresh) stack `name` as `branches`, bottom first, without the
  * forge: `fanout worktree create` calls it when a slice starts on its parent
  * slice's branch, so `stack sync` can later replay only the child's commits.
+ * The caller chose `branches` before the lock: a recorded branch missing from
+ * them was added by another slice since, so the call is refused, never drops it.
  */
 export function recordStack(
   cwd: string,
@@ -1045,6 +1132,14 @@ export function recordStack(
   return withStackLockSync(cwd, input.name, () => {
     const existing = readStack(cwd, input.name);
     if (!existing.ok) return existing;
+    const added = existing.data?.branches.find((entry) => !input.branches.includes(entry.branch));
+    if (added)
+      return stackFail(
+        "busy",
+        `stack ${input.name} already holds ${added.branch}, recorded by another slice`,
+        siblingPlan(input),
+        { branch: added.branch },
+      );
     const planned = planStack(
       cwd,
       null,

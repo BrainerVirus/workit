@@ -1369,7 +1369,9 @@ workit fanout check [<slice>…] [--name <n>] [--base <ref>] [--offline]  # fan-
   checkout's line, as for `stack plan`. When the line cannot be told apart
   `plan` is `blocked` until you pass `--track <name>` or `--trunk`. Without
   tracks it is origin's default branch, else `main`.
-- One lead owns a plan: re-planning overwrites the file without a lock.
+- One lead owns a plan: a re-plan replaces
+  the whole file, and is refused as `busy` when another re-plan changed it
+  meanwhile.
   Each slice records a `hash` of its definition: goal, acceptance, verify,
   forbidden, scope, owns, branch, base and dependencies, but not tier, reason,
   timebox, context, issue or the worktree path. A re-plan that leaves a slice's hash
