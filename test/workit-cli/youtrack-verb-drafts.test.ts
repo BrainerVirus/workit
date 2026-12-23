@@ -286,7 +286,8 @@ it("Given a comment that holds time spent and --minutes, When --show prints it w
       draft: { text: TIMED },
       timeInComment: {
         found: "Total time: 2h 15m",
-        warning: expect.stringContaining("--minutes 135 logs it, so take it out of the comment"),
+        warning:
+          'the comment may hold time spent ("Total time: 2h 15m"): if this is your own work time, take it out of the comment and give it to --minutes (now 135); otherwise leave the comment as it is',
       },
     });
     expect(out.stderr).toBe("");
@@ -298,7 +299,7 @@ it("Given a comment that holds time spent and no --minutes, When it runs, Then s
   const shown = await show(argv);
   expect(shown.code).toBe(0);
   expect(shown.stderr).toContain(
-    'workit: warning: the comment holds time spent ("Total time: 2h 15m"): ask the user whether to log it with --minutes <n>',
+    'workit: warning: the comment may hold time spent ("Total time: 2h 15m"): if this is your own work time, take it out of the comment and ask the user whether to log it with --minutes <n>; otherwise leave the comment as it is',
   );
   expect(shown.stdout).not.toContain("warning");
   const asked = await call(argv, true);

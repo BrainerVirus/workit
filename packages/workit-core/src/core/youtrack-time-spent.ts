@@ -38,9 +38,12 @@ const SPENT: readonly RegExp[] = [
     "u",
   ),
 ];
-/** "Total time: 12 min for the test suite", "Time spent on garbage collection": a machine's time is content. */
-const MACHINE_TIME = new RegExp(
-  `^${TOTAL_LABEL}\\b.* (?:for|of|de|del|do|da|para) (?:[a-z]+ ){0,3}(?:build|suite|tests?|pipeline|job|query|request|deploy(?:ment)?|download|compilacion|consulta|despliegue|pruebas|testes|compilacao|implantacao)\\b|\\b${TIME_LABEL} on (?:[a-z]+ ){0,2}(?:gc|garbage|locks?|io|startup)\\b`,
+/**
+ * Content under a label of time spent: a machine's time ("Total time: 12 min
+ * for the test suite"), how long a bug takes to show, a total in some data.
+ */
+const CONTENT_TIME = new RegExp(
+  `\\btook (?:me|us)\\b.* to reproduce\\b|\\b(?:llevo|tomo|levei|levamos)\\b.* reprodu[cz]ir\\b|^(?:total hours|total de horas|horas totales|horas totais)\\b.*\\d (?:in|en|em|n[oa]) |^${TOTAL_LABEL}\\b.* (?:for|of|de|del|do|da|para) (?:[a-z]+ ){0,3}(?:build|suite|tests?|pipeline|job|query|request|deploy(?:ment)?|download|compilacion|consulta|despliegue|pruebas|testes|compilacao|implantacao)\\b|\\b${TIME_LABEL} on (?:[a-z]+ ){0,2}(?:gc|garbage|locks?|io|startup)\\b`,
   "u",
 );
 const LABEL_ONLY = new RegExp(`^(?:${TIME_LABEL}|${HOURS_LABEL}|${TOTAL_LABEL})[ :]*$`, "u");
@@ -73,11 +76,14 @@ function proseLines(markdown: string): string[] {
     blank = false;
     if (!quoted && !indented) lines.push(line);
   }
-  return lines
-    .join("\n")
-    .replace(/(`+)[^`]+\1/gu, " ")
-    .replace(/"[^"\n]*"|“[^”\n]*”|«[^»\n]*»/gu, " ")
-    .split("\n");
+  return (
+    lines
+      .join("\n")
+      // Each span stops at its own opener, so a long run of unmatched ones stays linear.
+      .replace(/(?<!`)(`+)(?!`)[^`]+\1(?!`)/gu, " ")
+      .replace(/"[^"\n]*"|“[^“”\n]*”|«[^«»\n]*»/gu, " ")
+      .split("\n")
+  );
 }
 
 const plain = (line: string): string =>
@@ -102,7 +108,7 @@ export function timeSpentIn(markdown: string): string | null {
     const whole = LABEL_ONLY.test(folded(line)) ? `${line} ${lines[index + 1] ?? ""}` : line;
     for (const sentence of whole.split(/(?<=[.;!?]) /u)) {
       const text = folded(sentence);
-      if (SPENT.some((shape) => shape.test(text)) && !MACHINE_TIME.test(text))
+      if (SPENT.some((shape) => shape.test(text)) && !CONTENT_TIME.test(text))
         return sentence.trim();
     }
   }

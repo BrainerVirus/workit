@@ -194,18 +194,18 @@ const notShown = (
   );
 };
 
-/** The time spent a comment holds (#1334): a warning on every outcome of the run, never a refusal. */
+/** The time spent a comment seems to hold (#1334): a warning on every outcome of the run, never a refusal. */
 type TimeInComment = { found: string; warning: string };
 const timesInComment = new WeakMap<Io, TimeInComment>();
 
 const warnTimeInComment = (io: Io, comment: string, minutes: number | null): void => {
   const found = timeSpentIn(comment);
   if (found === null) return;
-  const warning = `the comment holds time spent (${JSON.stringify(found)}): ${
+  const warning = `the comment may hold time spent (${JSON.stringify(found)}): if this is your own work time, ${
     minutes
-      ? `--minutes ${minutes} logs it, so take it out of the comment`
-      : "ask the user whether to log it with --minutes <n>, and take it out of the comment"
-  }`;
+      ? `take it out of the comment and give it to --minutes (now ${minutes})`
+      : "take it out of the comment and ask the user whether to log it with --minutes <n>"
+  }; otherwise leave the comment as it is`;
   timesInComment.set(io, { found, warning });
   if (!io.json) io.stderr(`workit: warning: ${warning}\n`);
 };

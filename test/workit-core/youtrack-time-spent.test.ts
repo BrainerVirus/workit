@@ -81,6 +81,18 @@ test.each([
   "A limit of 2 hours worked fine.",
   "Time: 12 min",
   "Faltan 2 horas de trabajo.",
+  "It took me 5 minutes to reproduce the crash.",
+  "Me llevó 10 minutos reproducir el error.",
+  "Total hours: 38.5 in the export",
 ])("Given a near miss (%j), Then nothing is found", (comment) => {
   expect(timeSpentIn(comment)).toBeNull();
 });
+
+// A quadratic scan takes tens of seconds here and runs into the test timeout.
+test.each(["“", "«", "`", '"'])(
+  "Given 100,000 unmatched %s, Then the time spent after them is still found",
+  (mark) => {
+    expect(timeSpentIn(`x ${mark.repeat(100_000)}\nTime spent: 2h`)).toBe("Time spent: 2h");
+  },
+  5_000,
+);

@@ -144,8 +144,9 @@ but a command or a file-only attach has no marker, so check the issue first.
 
 When the comment of a `note` or `update` says how long the work took ("Total
 time: 2h 15m", "trabajé 3 horas", "tempo gasto: 1h30"), Workit warns and
-refuses nothing. With `--minutes` the warning says to take the time out of the
-comment; without it, it tells the agent to ask you whether to log that time.
+refuses nothing. If that is the agent's own work time, the warning says to take
+it out of the comment and give it to `--minutes`, or, without `--minutes`, to
+ask you whether to log it; otherwise the comment stays as it is.
 The warning goes to stderr, with `--show` too, and with `--json` it is
 `data.timeInComment` (`found`, the sentence, and `warning`). It reads English,
 Spanish and Portuguese, and skips code, quotes and durations that are content,
