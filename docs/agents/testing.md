@@ -84,6 +84,39 @@ commands stay serial; the CI shards choose their own mode ([below](#ci-shards)).
   because `bin/` is how Claude Code puts `workit` on the agent's PATH, and
   fails on any other (#1060).
 
+## Model checks
+
+`bun run models` checks two of Workit's own concurrent protocols with
+[TLA-ts](https://github.com/aidenybai/tla-ts) (npm `tla`, a 0.0.x preview,
+pinned exactly): it runs every order of a model's steps, and prints the states
+it explored and, on a failure, the shortest trace.
+
+| Model (`test/models/`) | Code | What must hold |
+| --- | --- | --- |
+| `worktree-trash.tla.ts` | `core/cleanup.ts` | two cleanups, a restore, a purge and a crash after any step never share a worktree or lose its commit |
+| `launch-binding.tla.ts` | `v2/lifecycle.ts` of the OpenCode adapter | late, failed, continued and reloaded launches never leave two running workers on one worktree, and a judge stays one |
+
+A model is a second copy of the logic, so a pass says nothing about code that
+moved on without it:
+
+- Each exported step names the function it stands for (`Code:`), and
+  `test/models/models.test.ts` fails when that function is gone or renamed.
+  When you change what such a function does, change the model in the same PR.
+- `MODELS` in `scripts/models.ts` lists each model's known bugs: a constant that
+  puts the bug back in, and the invariant that must then fail. A bug the model
+  no longer finds fails the run. `--trace` prints each trace state by state.
+- `open: true` marks a defect the code still has. The run prints it as `OPEN`
+  and passes; the PR that fixes the code drops the mark.
+- `tla` exits 0 for a file it could not check. The runner fails instead when a
+  model does not load, has no invariant, runs no step, or has an export TLA-ts
+  skips.
+
+Keep a model small: a few actors, unions of string literals, one step per git
+command or hook call. The state of a protocol that has no race between
+processes or events belongs in a table test. CI's `model checks` job runs when
+a model, its source file, the runner or the `tla` pin changes, and on the
+release train; a new model adds its source file to the `changes` job.
+
 ## Agent-behaviour eval
 
 Changes to what agents see (hook text, nudges, denials, tool schemas, skills,
