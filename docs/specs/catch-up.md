@@ -54,16 +54,16 @@ What leaves the views stays in the history and can be searched. A kind shows at 
 The rule (about 60 tokens of standing text): when something waits for the person, end with **Needs you**, one numbered line each with
 `(I recommend: …)`, and repeat all that is still open. The heading stays English, the items do not.
 
-Out: the question tool returned an answer; a fact settles it (merged, released); a newer list leaves it out **and** the person wrote in between; or `--done <id>`.
-A list closes only what the agent has seen, and only when it was read whole. An id, not a position: another answer may have moved it.
+Out: the question tool returned an answer; a fact settles it (merged, released); or `--done <id>`.
+An answer only adds: what a newer list leaves out stays open, since a missed line would close a real question. An id, not a position: another answer may have moved it.
 
-**The note.** When the person writes, the agent gets the open items with their ids (at most 10 lines, 200 tokens): repeat what is still open, close the rest.
+**The note.** When the person writes, the agent gets the open items with their ids, quoted as its own earlier words (at most 10 lines and 200 tokens, 4,000 tokens in a session): close what is done, the rest stays open.
 Only when the open set changed since the last note, a `?` item is about to expire, or the agent lost the note (a compaction, a resume, an undo).
 
 **Expiry.** A `?` item that no answer repeats during two messages of the person is hidden at the next one, never lost: `workit catch-up` counts those,
 `--expired` lists them, `--done` takes their ids. A listed item never expires.
 
-An answer without a list changes nothing, whatever it says. Left out with no typed message in between: it stays (in real lists 4 of 6 such items vanished, at least one still open).
+An answer without a list closes nothing either, whatever it says (in real lists 4 of 6 items vanished with no typed message in between, at least one still open).
 
 ### What only the model knows: the compaction asks
 

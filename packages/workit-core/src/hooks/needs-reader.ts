@@ -9,17 +9,12 @@ export type Ask = {
   recommend?: string;
 };
 
-/**
- * `complete`: a **Needs you** list read whole, so it names all that is open.
- * Any other one only adds. `unsure`: what a paragraph between the items asks.
- */
-export type AskList = { asks: Ask[]; complete: boolean; unsure?: Ask[] };
+/** `unsure`: what a paragraph between the items asks. */
+export type AskList = { asks: Ask[]; unsure?: Ask[] };
 
 const HEADING =
   /^\s*(?:#{1,6}\s*|\*\*)\W{0,20}((?:still |also )?(?:needs? (?:you|your \w+)|(?:what )?i need (?:from )?you|waiting (?:on|for) you|(?:\w+ )?(?:decisions?|questions?|steps?|to-?dos?) for you|(?:still )?pending (?:for|on) you|for you|your (?:call|decision|turn)|yours to decide|still yours|for you to (?:do|decide)|preguntas para ti|necesito de ti|pendiente tuyo|te necesita|precisa de você)[^*\n]{0,40})\W{0,20}?(?:\*\*)?:?/i;
-/** The contract's own heading, which a weak model may translate or leave without its marks. */
-const NEEDS_YOU =
-  /^(?:needs you|necesito de ti|pendiente tuyo|te necesita|precisa de você)[^\p{L}]*$/iu;
+/** The contract's own heading, which a weak model may leave without its marks. */
 const BARE_NEEDS_YOU = /^\W{0,20}needs you\W{0,20}(?:\d+\W{0,20})?$/i;
 const BULLET =
   /^(\s*)(?:#{1,6}\s+)?(?:[-*+•]\s+(?:\*\*)?(?:\d+[.)](?:\*\*)?\s+)?|(?:\*\*)?\d+[.)](?:\*\*)?\s+)(.*)$/;
@@ -38,14 +33,11 @@ const ASKS =
 const QUESTION =
   /\b(?:should|shall|do|can|may|could) (?:i|we)\b|\b(?:do|would|did|are|can|could|will) you\b|want me|okay|\bok\b|which|agree|¿|\bor\b|is (?:this|that|it)/i;
 
-type Spoken = { lines: string[]; whole: boolean };
-
 /**
  * The answer without code blocks and quotes: what they say is not said to the
- * person. A block that never ends would hide the rest, so its text counts and
- * the answer is not read whole.
+ * person. A block that never ends would hide the rest, so its text counts.
  */
-const spoken = (text: string): Spoken => {
+const spoken = (text: string): string[] => {
   const all = text.split("\n").map((line) => line.replace(/\r$/, ""));
   const marks = all.map((line) => /^\s*(`{3,}|~{3,})/.exec(line)?.[1]);
   const closes = (from: number, mark: string): number => {
@@ -65,7 +57,7 @@ const spoken = (text: string): Spoken => {
       else at = end;
     }
   }
-  return { lines, whole };
+  return lines;
 };
 
 const RECOMMEND = String.raw`(?:i(?:'d)? recommend|recommended|recommendation|(?:te )?recomiendo|(?:mi )?recomendación|(?:eu )?recomendo)`;
@@ -164,7 +156,6 @@ class Listed {
   readonly items: string[] = [];
   /** Paragraphs that belong to no item. */
   readonly prose: string[] = [];
-  whole = true;
   private indent = 0;
   private open = false;
   private blank = true;
@@ -173,14 +164,15 @@ class Listed {
   private header: string | null = null;
   private inTable = false;
   private readonly from: number;
+  private readonly said: number;
 
   constructor(before: Listed | null) {
     if (before) {
       this.items.push(...before.items);
       this.prose.push(...before.prose);
-      this.whole = before.whole;
     }
     this.from = this.items.length;
+    this.said = this.prose.length;
   }
 
   private row(cells: string): void {
@@ -195,7 +187,6 @@ class Listed {
     if (!rule && !this.inTable) this.header = words;
     else if (words) this.items.push(words);
     this.inTable = true;
-    this.whole = false;
     this.open = false;
   }
 
@@ -206,10 +197,8 @@ class Listed {
 
   /** A subheading with nothing listed under it is an item by itself. */
   private settle(): void {
-    if (this.subheading && this.subheading.items === this.items.length) {
+    if (this.subheading && this.subheading.items === this.items.length)
       this.items.push(this.subheading.text);
-      this.whole = false;
-    }
     this.subheading = null;
   }
 
@@ -236,7 +225,7 @@ class Listed {
     } else {
       if (this.open && (!this.blank || /^\s/.test(line)))
         this.items[this.items.length - 1] += ` ${line.trim()}`;
-      else if (this.blank || !this.prose.length) this.prose.push(line.trim());
+      else if (this.blank || this.prose.length === this.said) this.prose.push(line.trim());
       else this.prose[this.prose.length - 1] += `\n${line.trim()}`;
       this.blank = false;
     }
@@ -245,21 +234,16 @@ class Listed {
   end(): void {
     this.tableEnds();
     this.settle();
-    // Without items its first paragraph is the ask.
-    if (this.items.length > this.from || !this.prose.length) return;
-    const [first, ...rest] = this.prose.splice(0);
-    this.items.push(first.replace(/\n/g, " "));
-    this.prose.push(...rest);
-    if (first.includes("\n")) this.whole = false;
+    // Without items each paragraph is an ask.
+    if (this.items.length > this.from) return;
+    this.items.push(...this.prose.splice(this.said).map((text) => text.replace(/\n/g, " ")));
   }
 }
-
-const titleOf = (heading: RegExpExecArray | null): string => heading?.[1].split(":")[0] ?? "";
 
 /** What stands on the heading's own line: "**Needs you**: approve the text". */
 const behind = (line: string, heading: RegExpExecArray): string => {
   if (line.trimStart().startsWith("#") && !heading[1].includes(":")) return "";
-  const title = titleOf(heading);
+  const [title] = heading[1].split(":");
   return line.slice(line.indexOf(title) + title.length).replace(/^[\s*:]+/, "");
 };
 
@@ -269,11 +253,9 @@ const same: Mask = (text) => text;
 
 /** The list under the headings of the "Needs you" kind, or null. A list of nothing is none. */
 export const readList = (text: string, mask = same): AskList | null => {
-  const answer = spoken(text);
   let listed: Listed | null = null;
   let level: Level | null = null;
-  let needsYou = false;
-  for (const line of answer.lines) {
+  for (const line of spoken(text)) {
     const bare = BARE_NEEDS_YOU.test(line);
     const heading = bare ? null : HEADING.exec(line);
     const own = levelOf(line);
@@ -282,7 +264,6 @@ export const readList = (text: string, mask = same): AskList | null => {
       listed?.end();
       listed = new Listed(listed);
       level = own ?? { bold: true };
-      needsYou ||= bare || NEEDS_YOU.test(titleOf(heading));
       const rest = heading ? behind(line, heading) : "";
       if (/\p{L}/u.test(rest)) listed.line(rest);
     } else if (level && own) level = null;
@@ -301,7 +282,6 @@ export const readList = (text: string, mask = same): AskList | null => {
       ...items.slice(0, MOST).map((item) => askOf(mask(item))),
       ...(more > 0 ? [{ text: `${more} more in the list of this answer` }] : []),
     ],
-    complete: needsYou && listed.whole && answer.whole && more <= 0 && !unsure.length,
     ...(unsure.length ? { unsure: unsure.map((sentence) => askOf(mask(sentence))) } : {}),
   };
 };
@@ -310,7 +290,7 @@ export const readList = (text: string, mask = same): AskList | null => {
 export const readSentences = (text: string, mask = same): Ask[] => {
   const paragraphs = spoken(text)
     // "**Needs you**: nothing" is no ask; with asks under it, readList has them.
-    .lines.filter((line) => !HEADING.test(line) && !BARE_NEEDS_YOU.test(line))
+    .filter((line) => !HEADING.test(line) && !BARE_NEEDS_YOU.test(line))
     .join("\n")
     .split(/\n\s*\n/)
     .filter((paragraph) => paragraph.trim());

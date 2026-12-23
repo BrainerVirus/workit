@@ -142,9 +142,10 @@ The store's `hooks/` holds small per-session hook markers. `skills-<session>.jso
 is empty: its mtime is when the prompt hook last wrote a `person.seen` ledger row
 (at most one a minute per session; the row has no text of the message). A stop or
 question hook that keeps an ask removes it, so the person's next message always
-gets its row. `skills-<session>.json.asks` exists once a session asked something: the
-ids of the items the agent knows of, the open set and the host's message id at the
-last note, never a text.
+gets its row. `skills-<session>.json.asks` exists once a session asked something: whether
+the next message may need a note (`due`; else the prompt hook does not read the
+ledger), the ids of the open items and the host's message id at the last note, and
+the characters of all notes, never a text.
 
 The store also holds the task store (`tasks/`, `checkouts/`, `store.json`) and
 `legacy/<checkout>/v2/`, the backup of what older runtimes left in a checkout's

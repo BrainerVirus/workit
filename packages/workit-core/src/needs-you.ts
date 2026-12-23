@@ -3,13 +3,13 @@
 // out from them at each read. The hooks write the rows (hooks/needs-you.ts);
 // `workit catch-up` shows what is open and closes one with `--done`.
 import { appendObserved, type LedgerActor, type LedgerResult, type StoredRow } from "./ledger";
-import { askRows } from "./ledger-queries";
+import { askRows, sessionAskRows } from "./ledger-queries";
 
 /** How it was found: the answer's own list, the host's question tool, or read from its text (unsure). */
 export type AskedVia = "list" | "tool" | "text";
 
-/** The question tool returned an answer, a newer list left it out, or `--done`. */
-type Settled = "answered" | "left_out" | "done";
+/** The question tool returned an answer, or `--done`. */
+type Settled = "answered" | "done";
 
 export type OpenAsk = {
   /** The same for every row of one question, also when its words change. */
@@ -149,6 +149,16 @@ export const readAsks = (cwd: string, session: string | null): LedgerResult<Asks
 export const waitingForPerson = (cwd: string, session: string | null): LedgerResult<OpenAsk[]> => {
   const read = readAsks(cwd, session);
   return read.ok ? { ok: true, value: read.value.open } : read;
+};
+
+/** What waits in `session`, for a hook: merges and releases are read only when one could settle an open ask. */
+export const waitingInSession = (cwd: string, session: string): LedgerResult<OpenAsk[]> => {
+  const rows = sessionAskRows(cwd, session);
+  if (!rows.ok) return rows;
+  const { open } = asksIn(rows.value);
+  return open.some((ask) => settledBy(ask.text))
+    ? waitingForPerson(cwd, session)
+    : { ok: true, value: open };
 };
 
 /** The row that closes `ask`: `session` is the one that asked, whoever closes it. */

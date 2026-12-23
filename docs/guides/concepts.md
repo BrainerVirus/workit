@@ -87,15 +87,14 @@ them, per session, in the ledger:
 
 - you answer it in the question tool;
 - the merge or release it asks for, and nothing else, is done in this repository;
-- you wrote, and the agent's next complete **Needs you** list leaves it out;
 - someone closes it: `workit catch-up --done <id>` (a position is refused, since
   another answer may have moved it).
 
-An answer without a list closes nothing, even one that says that nothing needs
-you, and neither does a list that Workit cannot read whole. When you write, the
-agent gets the open items with their ids, so that it repeats what is still open
-and closes the rest: only when they changed since it was last told, when a `?`
-item is about to expire, or after a compaction or a resume. A `?` item that no
+No answer closes an item: not a newer list that leaves it out, and not one that
+says that nothing needs you. When you write, the agent gets the open items with
+their ids, so that it closes what is done: only when something was asked since it
+was last told, when a `?` item is about to expire, or after a compaction or a
+resume, and at most about 4,000 tokens in a session. A `?` item that no
 answer repeats during two of your messages expires at the next one: `workit
 catch-up` counts those, `--expired` lists them, and `--done` closes them. A listed
 item stays until it is closed.
