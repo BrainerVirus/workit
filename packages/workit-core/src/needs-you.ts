@@ -35,6 +35,10 @@ export type Asks = {
 /** What shows an ask and what `--done` takes: the start of its item. */
 export const shortId = (ask: Pick<OpenAsk, "item">): string => ask.item.slice(0, 6);
 
+/** An agent's old words come back as a quote: no tag, no line of its own. */
+export const quoted = (text: string): string =>
+  text.replace(/\s+/g, " ").replaceAll("<", "‹").replaceAll(">", "›").replaceAll('"', "'");
+
 /** After this many messages of the person that no answer met with it again, a guess from the text is hidden at the next one. */
 const UNSURE_TURNS = 2;
 
@@ -58,6 +62,9 @@ const settledBy = (text: string): string[] | null => {
   const release = ONLY_RELEASE.exec(text)?.[1];
   return release ? [/^\d/.test(release) ? `v${release}` : release] : null;
 };
+
+/** Whether a merge or a release may settle what this `needs.asked` row asks. */
+export const byFact = (row: StoredRow): boolean => settledBy(text(row.text) ?? "") !== null;
 
 /** What a ledger row proves done: `#<pr>` merged, or a release tag that is out. */
 const factOf = (row: StoredRow): string | null => {

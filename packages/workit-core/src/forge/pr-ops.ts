@@ -425,6 +425,8 @@ export async function createPullRequest(
     forge: resolved.forge.kind,
     repo: resolved.forge.repo,
     created,
+    // One that was already open may have another title than the one given now.
+    ...(created ? titleField(input.title) : {}),
   });
   const labels = input.labels ?? [];
   const reviewers = input.reviewers ?? [];

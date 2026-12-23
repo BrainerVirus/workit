@@ -11,12 +11,17 @@
 // the computed gate command then follows as `gates:`. In --json, `next` stays
 // the --next given now or the computed command; the recorded step is `recordedNext`.
 //
+// After the next step come what waits for the person, what runs and what failed
+// in the repository: the text `workit catch-up --agent` prints.
+//
 // The printed brief stays within MAX_BRIEF_BYTES (#426): a longer one is cut
 // in the middle (its note and next step always print) and the whole brief is
 // written under the store's handoffs/ dir (`workit dir handoffs`), whose path the brief names.
 import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { readCatchUp } from "@workit-dev/core/src/catch-up";
+import { recapLines } from "@workit-dev/core/src/catch-up-agent";
 import {
   actorFromEnv,
   buildHandoff,
@@ -34,7 +39,8 @@ export const MAX_BRIEF_BYTES = 4096;
 
 const short = (sha: string | null): string => (sha ? sha.slice(0, 12) : "no commit");
 
-type Brief = HandoffBrief & { recorded: string | null };
+/** `recap`: what `workit catch-up --agent` says of the repository and the brief does not have. */
+type Brief = HandoffBrief & { recorded: string | null; recap: string[] };
 
 const ago = (at: string): string => {
   const minutes = Math.max(0, Math.round((Date.now() - Date.parse(at)) / 60_000));
@@ -148,8 +154,9 @@ const TAIL_TEXT_BYTES = 480;
 function bounded(brief: Brief, cwd: string): string[] {
   const { body, tail } = render(brief);
   // The branch line, then the note/next step, then the evidence: an agent reads the top.
-  const [first, ...rest] = body;
-  if (bytes([...body, ...tail]) <= MAX_BRIEF_BYTES) return [first, ...tail, ...rest];
+  const [first, ...evidence] = body;
+  const rest = [...brief.recap, ...evidence];
+  if (bytes([first, ...tail, ...rest]) <= MAX_BRIEF_BYTES) return [first, ...tail, ...rest];
   const store = storeRoot(cwd);
   let file: string | null = null;
   if (store.ok)
@@ -213,16 +220,18 @@ async function resumeBrief(argv: string[], io: Io): Promise<number> {
   if (!built.ok)
     return emit(io, fail(built.code, built.error, built.unblock ? { unblock: built.unblock } : {}));
   const data = built.value;
+  const state = readCatchUp(io.cwd, { session: null, env: io.env });
+  const recap = state.ok ? recapLines(state.value, "brief") : [];
   let recorded: string | null = null;
   if (values.record) {
     const row = recordHandoff(
       { cwd: io.cwd, actor, branch: data.branch },
       { note: data.note, next: data.next, nextGiven: data.nextGiven },
     );
-    if (!row.ok) return emit(io, fail(row.code, row.error, { data: { ...data, recorded } }));
+    if (!row.ok) return emit(io, fail(row.code, row.error, { data: { ...data, recorded, recap } }));
     recorded = row.value.id;
   }
-  return emit(io, ok({ ...data, recorded }), (brief) => bounded(brief, io.cwd));
+  return emit(io, ok({ ...data, recorded, recap }), (brief) => bounded(brief, io.cwd));
 }
 
 export async function run(argv: string[], io: Io): Promise<number> {

@@ -1,8 +1,8 @@
-// `workit catch-up`: what waits for the person, of the session inside a host
-// and of the repository in a terminal, and `--done <n>`.
+// `workit catch-up`: the session's view inside a host and the repository's in a
+// terminal, both outputs, their flags, and `--done <id>`.
 import { afterEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
@@ -33,43 +33,123 @@ const repo = (): string => {
   return root;
 };
 
-const { PATH, HOME } = process.env;
-const run = async (cwd: string, session: string | null, ...args: string[]) => {
+const { PATH } = process.env;
+type Terminal = { isTTY: boolean; columns: number };
+const run = async (cwd: string, session: string | null, args: string[], terminal?: Terminal) => {
   let out = "";
   let err = "";
   const code = await main(["catch-up", ...args], {
     cwd,
-    env: { PATH, HOME, ...(session ? { WORKIT_SESSION_ID: session } : {}) },
+    env: {
+      PATH,
+      HOME: path.join(cwd, "home"),
+      WORKIT_STATE_DIR: path.join(cwd, "state"),
+      ...(session ? { WORKIT_SESSION_ID: session } : {}),
+    },
     stdout: (text) => void (out += text),
     stderr: (text) => void (err += text),
+    ...(terminal ? { terminals: { stdout: terminal } } : {}),
   });
   return { code, out, err };
 };
 
-test("Given asks of two sessions, When catch-up runs, Then a terminal shows them all and a session its own, each with its id, an unsure one marked", async () => {
+test("Given asks of two sessions, When catch-up runs, Then a terminal shows them all and a session its own, an unsure one marked", async () => {
   const root = repo();
-  expect((await run(root, null)).out).toBe(
-    "Needs you\n  a1b2c3  Blue or green?  (recommended: blue)\n  b1b2c3  ? Post it?\n  a2b2c3  Change the lab password\n",
+  expect((await run(root, null, [])).out).toBe(
+    "Needs you\n  1. Blue or green?   I recommend: blue\n  2. ? Post it?\n  3. Change the lab password\nDone       nothing\nRunning    nothing\n",
   );
-  expect((await run(root, "s-a")).out).toBe(
-    "Needs you\n  a1b2c3  Blue or green?  (recommended: blue)\n  a2b2c3  Change the lab password\n",
+  const own =
+    "Needs you\n  1. Blue or green?   I recommend: blue\n  2. Change the lab password\nDone       nothing\nRunning    nothing\n";
+  expect((await run(root, "s-a", [])).out).toBe(own);
+  expect((await run(root, null, ["--session", "s-a"])).out).toBe(own);
+  expect((await run(root, "s-a", ["--repo"])).out).toContain("Post it?");
+  expect((await run(root, "s-c", [])).out).toStartWith("Needs you  nothing\n");
+});
+
+test("Given --agent, --json and the person's text, Then all three name the same questions, the first two by id", async () => {
+  const root = repo();
+  const agent = (await run(root, "s-a", ["--agent"])).out;
+  expect(agent).toContain("recap of session s-a, on main");
+  expect(agent).toContain(
+    '  a1b2c3 "Blue or green?" (you recommended: "blue")\n  a2b2c3 "Change the lab password"\n',
   );
-  expect((await run(root, "s-c")).out).toBe("Needs you   nothing\n");
+  expect(agent).toContain("workit catch-up --done <id>");
+  const { data } = JSON.parse((await run(root, "s-a", ["--json"])).out);
+  expect(data.needsYou.map(({ id }: { id: string }) => id)).toEqual(["a1b2c3", "a2b2c3"]);
+  expect(data).toMatchObject({ view: "session", running: [], trouble: [], next: null });
+});
+
+test("Given a terminal, a pipe and NO_COLOR, Then only the terminal gets color, on the labels, and no line is wider than it", async () => {
+  const root = repo();
+  const screen = (await run(root, null, [], { isTTY: true, columns: 60 })).out;
+  if (!process.env.CI) expect(screen).toContain("\u001B[1mNeeds you\u001B[0m\n");
+  const bare = screen.replaceAll("\u001B[1m", "").replaceAll("\u001B[0m", "");
+  for (const line of bare.split("\n")) expect(line.length).toBeLessThanOrEqual(60);
+  expect((await run(root, null, [], { isTTY: false, columns: 60 })).out).not.toContain("\u001B");
+});
+
+test("Given a configured locale, Then the labels follow it and the questions stay as written", async () => {
+  const root = repo();
+  const config = path.join(root, "config");
+  mkdirSync(config);
+  writeFileSync(path.join(config, "config.json"), JSON.stringify({ locale: "es-CL" }));
+  const before = process.env.WORKIT_CONFIG_DIR;
+  process.env.WORKIT_CONFIG_DIR = config;
+  try {
+    expect((await run(root, "s-a", [])).out).toStartWith(
+      "Te espera\n  1. Blue or green?   Recomiendo: blue\n",
+    );
+  } finally {
+    if (before === undefined) delete process.env.WORKIT_CONFIG_DIR;
+    else process.env.WORKIT_CONFIG_DIR = before;
+  }
+});
+
+test("Given flags that do not go together or a time that is none, Then it says so and shows the usage", async () => {
+  const root = repo();
+  for (const args of [
+    ["--repo", "--session", "s-a"],
+    ["--since", "soon"],
+    ["--since", "2999-01-01"],
+  ]) {
+    const refused = await run(root, null, args);
+    expect(refused.code, args.join(" ")).toBe(2);
+    expect(refused.err, args.join(" ")).toContain("workit catch-up [--session <id> | --repo]");
+  }
+  for (const since of ["8h", "2026-01-31"])
+    expect((await run(root, null, ["--since", since])).code, since).toBe(0);
+});
+
+test("Given open questions, When `workit handoff` runs, Then its brief has them after the next step, and still its own evidence", async () => {
+  const root = repo();
+  let out = "";
+  const code = await main(["handoff", "--next", "paint it"], {
+    cwd: root,
+    env: { PATH, HOME: path.join(root, "home"), WORKIT_STATE_DIR: path.join(root, "state") },
+    stdout: (text) => void (out += text),
+    stderr: () => {},
+  });
+  expect(code).toBe(0);
+  const at = ["next:   paint it", '  a1b2c3 "Blue or green?"', "dirty:", "verdict:"].map((text) =>
+    out.indexOf(text),
+  );
+  expect(at.every((each) => each >= 0)).toBe(true);
+  expect(at).toEqual(at.toSorted((a, b) => a - b));
 });
 
 test("Given an id, When --done names it, Then that one is closed, from a terminal too; a position or an unknown id closes nothing and names the ids", async () => {
   const root = repo();
-  expect(await run(root, "s-a", "--done", "a2b2c3")).toMatchObject({
+  expect(await run(root, "s-a", ["--done", "a2b2c3"])).toMatchObject({
     code: 0,
     out: "closed: Change the lab password\n",
   });
-  expect((await run(root, null, "--done", "b1b2c3")).out).toBe("closed: Post it?\n");
+  expect((await run(root, null, ["--done", "b1b2c3"])).out).toBe("closed: Post it?\n");
   for (const id of ["1", "0", "x", "a", "b1b2c3"]) {
-    const refused = await run(root, null, "--done", id);
+    const refused = await run(root, null, ["--done", id]);
     expect(refused.code, id).not.toBe(0);
     expect(refused.err, id).toContain("a1b2c3 (Blue or green?)");
   }
-  const { data } = JSON.parse((await run(root, null, "--json")).out);
+  const { data } = JSON.parse((await run(root, null, ["--json"])).out);
   expect(data.needsYou).toMatchObject([{ id: "a1b2c3", session: "s-a", text: "Blue or green?" }]);
 });
 
@@ -80,15 +160,15 @@ test("Given a guess that expired, When catch-up runs, Then one line counts it, -
       type: "person.seen",
       actor: { host: "claude_code", session: "s-b", agentId: null },
     });
-  expect((await run(root, "s-b")).out).toBe(
-    "Needs you   nothing\n1 older guess hidden: workit catch-up --expired\n",
+  expect((await run(root, "s-b", [])).out).toBe(
+    "Needs you  nothing\n  1 older guess hidden: workit catch-up --expired\nDone       nothing\nRunning    nothing\n",
   );
-  expect((await run(root, "s-b", "--expired")).out).toBe(
-    "Needs you   nothing\nExpired guesses\n  b1b2c3  ? Post it?  (expired)\n",
+  expect((await run(root, "s-b", ["--expired"])).out).toBe(
+    "Needs you  nothing\nDone       nothing\nRunning    nothing\nExpired guesses\n  b1b2c3  ? Post it?  (expired)\n",
   );
-  expect(JSON.parse((await run(root, null, "--json")).out).data).toMatchObject({ expired: 1 });
-  expect((await run(root, null, "--done", "b1b2c3")).out).toBe("closed: Post it?\n");
-  expect((await run(root, "s-b")).out).toBe("Needs you   nothing\n");
+  expect(JSON.parse((await run(root, null, ["--json"])).out).data).toMatchObject({ expired: 1 });
+  expect((await run(root, null, ["--done", "b1b2c3"])).out).toBe("closed: Post it?\n");
+  expect((await run(root, "s-b", [])).out).toStartWith("Needs you  nothing\nDone");
 });
 
 test("Given a ledger with only such rows, When `ledger list` runs, Then it says that rows are hidden and how to see them", async () => {
@@ -96,7 +176,7 @@ test("Given a ledger with only such rows, When `ledger list` runs, Then it says 
   let out = "";
   await main(["ledger", "list"], {
     cwd: root,
-    env: { PATH, HOME },
+    env: { PATH, HOME: path.join(root, "home") },
     stdout: (text) => void (out += text),
     stderr: () => {},
   });

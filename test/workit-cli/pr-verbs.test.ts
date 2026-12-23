@@ -211,6 +211,7 @@ test("pr create (GitHub): given the pushed branch, then the PR is opened with th
       pr: 13,
       branch: "feature/x",
       head: repo.head,
+      title: "feat: x",
     }),
   ]);
   const check = await run(["ledger", "check", "--pr", "13", "--json"], repo.cwd);
