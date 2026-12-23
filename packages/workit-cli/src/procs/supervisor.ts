@@ -25,6 +25,7 @@ import {
   type ResourceSource,
 } from "@workit-dev/core/src/core/resources";
 import {
+  awaitStackStop,
   claimStart,
   dropStart,
   endProc,
@@ -32,6 +33,7 @@ import {
   procsDeps,
   procLogFile,
   readExtra,
+  recordContainers,
   stopRequestFile,
   updateExtra,
   writeRssNotice,
@@ -41,7 +43,7 @@ import {
 import {
   beginDocker,
   labelled,
-  sampleDocker,
+  resolveDocker,
   startMode,
 } from "@workit-dev/core/src/core/procs-docker";
 import { readProc, upsertProc } from "@workit-dev/core/src/store/threads/procs";
@@ -144,6 +146,19 @@ export async function supervise(spec: SupervisorSpec, env: NodeJS.ProcessEnv): P
   delete childEnv[SUPERVISE_ENV];
   const budget = checkoutBudget(spec.sources);
   const ceiling = spec.ceilingBytes ?? budget.defaultBytes;
+  const facts = () => ({
+    session: spec.session,
+    lead: spec.lead,
+    host: spec.host,
+    hostPid: spec.hostPid,
+    repo: spec.repo,
+    cwd: spec.cwd,
+    branch: spec.branch,
+    cmd: spec.argv.join(" "),
+    kind: spec.kind,
+    port: spec.port,
+    startedAt: new Date().toISOString(),
+  });
   let admission: Admission | null = null;
   try {
     if (!claimStart(store, env, spec.id)) {
@@ -179,12 +194,28 @@ export async function supervise(spec: SupervisorSpec, env: NodeJS.ProcessEnv): P
     if (docker) {
       const known = spec.refresh ? readExtra(env, spec.id) : null;
       const containers = known?.containers ?? [];
-      const begun = beginDocker(procsDeps.docker, spec.argv, childEnv, {
-        created: known?.docker?.created ?? [],
-        containers,
-      });
-      if (begun) updateExtra(env, spec.id, { docker: begun, containers });
-      else if (!known) updateExtra(env, spec.id, { docker: null, containers: null });
+      const start = resolveDocker(procsDeps.docker, spec.argv, childEnv, spec.cwd);
+      if (start) {
+        // Written before anything is read, so a stop of the same stack sees this start.
+        const { uses = [], networks = [] } = known?.docker ?? {};
+        updateExtra(env, spec.id, { docker: { ...start, uses, networks }, containers });
+        if (!spec.refresh)
+          upsertProc(store, spec.id, () => ({ ...facts(), pid: null, pgid: null }));
+        await awaitStackStop(store, env, spec.id, start.project);
+      }
+      const begun =
+        start &&
+        beginDocker(procsDeps.docker, spec.argv, childEnv, {
+          cwd: spec.cwd,
+          containers,
+          networks: known?.docker?.networks,
+        });
+      if (begun) updateExtra(env, spec.id, { docker: begun });
+      else
+        updateExtra(env, spec.id, {
+          docker: known?.docker ?? null,
+          containers: known?.containers ?? null,
+        });
     }
     const argv = docker ? labelled(spec.argv, spec.id) : spec.argv;
     const logFile = procLogFile(env, spec.id);
@@ -214,39 +245,24 @@ export async function supervise(spec: SupervisorSpec, env: NodeJS.ProcessEnv): P
       return 1;
     }
     const pid = child.pid;
-    const startedAt = new Date().toISOString();
     const registered = upsertProc(store, spec.id, () => ({
-      session: spec.session,
-      lead: spec.lead,
-      host: spec.host,
-      hostPid: spec.hostPid,
-      repo: spec.repo,
-      cwd: spec.cwd,
-      branch: spec.branch,
+      ...facts(),
       pgid: process.platform === "win32" ? null : pid,
       pid,
       pidStart: procTree.start(pid),
-      cmd: spec.argv.join(" "),
-      kind: spec.kind,
-      port: spec.port,
-      startedAt,
     }));
     // Stopped between the claim and here: that stop found no process to signal.
     if (registered.endedAt !== null) {
-      await endChild(pid, registered.pidStart, STOP_GRACE_MS, exited);
+      // No SIGTERM to a compose client: on one it stops the whole project, whoever made it.
+      if (docker) child.kill("SIGKILL");
+      else await endChild(pid, registered.pidStart, STOP_GRACE_MS, exited);
       updateExtra(env, spec.id, { state: "failed", message: STOPPED_EARLY });
       return 1;
     }
     updateExtra(env, spec.id, { state: "running" });
 
     const sampleContainers = (last = false) => {
-      const extra = readExtra(env, spec.id);
-      if (!extra?.docker || extra.docker.settled) return;
-      const at = { id: spec.id, cwd: spec.cwd, env: childEnv, last };
-      const seen = sampleDocker(procsDeps.docker, extra.docker, extra.containers ?? [], at);
-      // Unreadable once: the next look tells. At the end it is report-only: never guess whose they are.
-      if (seen) updateExtra(env, spec.id, { containers: seen.containers, docker: seen.start });
-      else if (last) updateExtra(env, spec.id, { containers: null });
+      if (docker) recordContainers(store, childEnv, { id: spec.id, cwd: spec.cwd, last });
     };
     const sample = () => {
       const rss = groupRss(pid);
@@ -285,9 +301,13 @@ export async function supervise(spec: SupervisorSpec, env: NodeJS.ProcessEnv): P
     // group) and records its signal before the row reads as exited.
     if (stop.done) await stop.done;
     sampleContainers(true);
-    const containers = readExtra(env, spec.id)?.containers;
-    // `docker run -d` exits at once and leaves its container: the row lives until `workit stop`.
-    if (spec.kind === "docker" && (containers === null || (containers?.length ?? 0) > 0)) {
+    // `docker run -d` exits at once and leaves its container, and a stack that was there
+    // is in use: the row lives until `workit stop`. So does one docker could not be asked about.
+    const { containers, docker: made } = readExtra(env, spec.id) ?? {};
+    if (
+      docker &&
+      (!containers || containers.length > 0 || !made?.settled || made.uses.length > 0)
+    ) {
       updateExtra(env, spec.id, { exitCode: code ?? 128 });
       return 0;
     }

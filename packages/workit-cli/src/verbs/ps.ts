@@ -2,6 +2,7 @@
 // kind, pid, port, RSS, owner session, age and directory. Rows whose process
 // is gone are ended first; `--all` adds the recently ended ones.
 import {
+  dockerNote,
   openProcs,
   procLogFile,
   procName,
@@ -14,7 +15,7 @@ import { emit, fail, ok, type Io } from "../output";
 
 const USAGE = "workit ps [--all]";
 
-type Listed = ProcRow & { name: string; log: string };
+type Listed = ProcRow & { name: string; log: string; note: string | null };
 
 const age = (since: string, now: number): string => {
   const seconds = Math.max(0, Math.round((now - Date.parse(since)) / 1000));
@@ -36,6 +37,7 @@ const line = (row: Listed, now: number): string =>
     ...(row.keep ? ["kept"] : []),
     row.cwd,
     `-- ${row.cmd}`,
+    ...(row.note ? [`(${row.note})`] : []),
   ].join("  ");
 
 export async function run(argv: string[], io: Io): Promise<number> {
@@ -55,6 +57,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
       ...row,
       name: procName(io.env, row),
       log: procLogFile(io.env, row.id),
+      note: dockerNote(io.env, row),
     }));
     const now = Date.now();
     return emit(io, ok({ processes: listed }), (data) =>

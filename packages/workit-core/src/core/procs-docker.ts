@@ -1,17 +1,20 @@
 // The container side of the process registry (#1248): which containers a
 // `workit run --bg -- docker …` start made, and how a stop takes them away.
 //
-//   - A container is this start's only by proof: the label Workit puts on a
-//     `docker run`, or compose's own labels (project directory and files) on a
-//     container that was not there before. One that another session, or a
-//     person, starts meanwhile is never counted.
+//   - What existed before the start is never ours. A container is this start's
+//     only by proof: the label Workit puts on a `docker run`, or compose's own
+//     labels (project, directory, files) on one that was not there before, in
+//     a place (project and service, or container name) that nothing held
+//     before: compose replaces a changed service's container, and the new one
+//     belongs to whoever had the old one.
+//   - What the start found is recorded too, as used: another start's stack
+//     stays while this one uses it.
 //   - The record closes once the stack is up, so a container added to the
 //     project later is not taken for ours.
 //   - `compose down --remove-orphans` runs only when this start created every
 //     container of the project; else only its own ones are stopped and
-//     removed. Never -v, --rmi or prune: volumes and images stay.
-//   - One that existed before the start is at most stopped (when the start
-//     woke it), never removed.
+//     removed. Never -v, --rmi or prune: volumes and images stay, and the
+//     anonymous volumes that lose their container are named.
 import fs from "node:fs";
 import path from "node:path";
 
@@ -20,6 +23,7 @@ export const PROC_LABEL = "dev.workit.proc";
 const PROJECT = "com.docker.compose.project";
 const WORKING_DIR = "com.docker.compose.project.working_dir";
 const CONFIG_FILES = "com.docker.compose.project.config_files";
+const SERVICE = "com.docker.compose.service";
 const ONE_OFF = "com.docker.compose.oneoff";
 
 export type DockerResult = {
@@ -37,6 +41,8 @@ export type DockerOptions = {
 };
 export type DockerRunner = (args: string[], options?: DockerOptions) => DockerResult;
 
+type AnonymousVolume = { id: string; at: string; container: string };
+
 /** What a stop needs to know of a container start; kept in the row's JSON file. */
 export type DockerStart = {
   /** The engine client and its global flags, for ps, stop and rm. */
@@ -45,10 +51,16 @@ export type DockerStart = {
   compose: string[] | null;
   /** The variables that choose the stack or the daemon, as the start saw them (null: unset). */
   env: Record<string, string | null>;
-  /** Every container there was before the start, and the running ones; dropped once settled. */
-  before: { all: string[]; running: string[] } | null;
-  /** Containers this start created. The row's `containers` also has the ones it only woke. */
-  created: string[];
+  /** The compose project, as the start resolved it. */
+  project: string | null;
+  /** What was there before the start: each container's place by its id, and the networks (null: unread); dropped once settled. */
+  before: { places: Record<string, string>; networks: string[] | null } | null;
+  /** Containers of the stack that this start found and did not create: never stopped, never removed. */
+  uses: string[];
+  /** Networks this start created. */
+  networks: string[];
+  /** Anonymous volumes of the containers a stop is removing, to name them once those are gone. */
+  volumes: AnonymousVolume[];
   /** True once the stack is up: later containers are somebody else's. */
   settled: boolean;
   /** The host ports its containers publish. */
@@ -197,6 +209,17 @@ const real = (file: string): string => {
   return process.platform === "win32" ? found.toLowerCase() : found;
 };
 
+/** `name`'s value in the `.env` of `dir`. */
+const dotEnv = (dir: string, name: string): string | undefined => {
+  try {
+    const text = fs.readFileSync(path.join(dir, ".env"), "utf8");
+    const line = new RegExp(`^\\s*(?:export\\s+)?${name}\\s*=\\s*["']?([^"'\\r\\n#]+)`, "mu");
+    return line.exec(text)?.[1].trim() || undefined;
+  } catch {
+    return undefined;
+  }
+};
+
 /** Where compose looks for this start's stack: its files when named, and its project directory. */
 function stackPlace(
   compose: string[],
@@ -207,13 +230,7 @@ function stackPlace(
   const directory = takeFlags(compose, ["--project-directory"])[1].at(-1);
   if (!files.length) {
     let list: string | null | undefined = env.COMPOSE_FILE;
-    if (!list)
-      try {
-        const text = fs.readFileSync(path.join(cwd, ".env"), "utf8");
-        list = /^\s*(?:export\s+)?COMPOSE_FILE\s*=\s*["']?([^"'\r\n#]+)/mu.exec(text)?.[1].trim();
-      } catch {
-        // No .env.
-      }
+    if (!list) list = dotEnv(cwd, "COMPOSE_FILE");
     files = list?.split(env.COMPOSE_PATH_SEPARATOR || path.delimiter).filter(Boolean) ?? [];
   }
   // `-f -` reads the file from stdin: compose then works in the cwd.
@@ -238,6 +255,8 @@ type Container = {
   oneOff: boolean;
   proc: string;
   ports: number[];
+  /** What it stands for: its project and service, or its name. Compose and `--replace` put a new container in one. */
+  place: string;
 };
 
 const call = (
@@ -266,6 +285,8 @@ const FORMAT = [
   "{{.State}}",
   ...[PROJECT, WORKING_DIR, CONFIG_FILES, ONE_OFF, PROC_LABEL].map((key) => `{{.Label "${key}"}}`),
   "{{.Ports}}",
+  `{{.Label "${SERVICE}"}}`,
+  "{{.Names}}",
 ].join("\t");
 
 /** Every container there is, or null when docker cannot be asked. */
@@ -290,6 +311,8 @@ function listContainers(
         oneOff = "",
         proc = "",
         ports = "",
+        service = "",
+        name = "",
       ] = line.split("\t");
       return {
         id: id.trim(),
@@ -300,8 +323,79 @@ function listContainers(
         oneOff: oneOff.toLowerCase() === "true",
         proc: proc.trim(),
         ports: [...ports.matchAll(/:(\d+)(?:-\d+)?->/gu)].map((match) => Number(match[1])),
+        place:
+          project && !/^true$/iu.test(oneOff)
+            ? `service ${project}/${service || name}`
+            : `name ${name.trim()}`,
       };
     });
+}
+
+const COMPOSE_NAMES = ["compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml"];
+
+/**
+ * The project name compose gives this start: `-p`, `COMPOSE_PROJECT_NAME`,
+ * what `compose config` says, or (an older client, a file it cannot read) the
+ * same order by hand: `.env`, the file's `name`, the directory.
+ */
+function projectOf(
+  run: DockerRunner,
+  start: DockerStart,
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+): string | null {
+  if (!start.compose) return null;
+  const named =
+    takeFlags(start.compose, ["-p", "--project-name"])[1].at(-1) || start.env.COMPOSE_PROJECT_NAME;
+  if (named) return named.toLowerCase();
+  const { files, dir } = stackPlace(start.compose, start.env, cwd);
+  const config = run([...start.compose.slice(1), "config", "--format", "json"], {
+    command: start.compose[0],
+    cwd,
+    env: startEnv(start, env),
+    timeoutMs: 20_000,
+  });
+  try {
+    const { name } = JSON.parse(config.stdout) as { name?: unknown };
+    if (config.status === 0 && typeof name === "string" && name) return name;
+  } catch {
+    // Not one that prints JSON.
+  }
+  let base = dir ?? real(cwd);
+  if (!dir)
+    // With no file named, compose takes the nearest one from the cwd up.
+    for (let at = base; ; at = path.dirname(at)) {
+      if (COMPOSE_NAMES.some((name) => fs.existsSync(path.join(at, name)))) {
+        base = at;
+        break;
+      }
+      if (path.dirname(at) === at) break;
+    }
+  let own: string | undefined;
+  const file = files?.[0] ?? COMPOSE_NAMES.map((name) => path.join(base, name)).find(fs.existsSync);
+  try {
+    if (file)
+      own = /^name:\s*["']?([\w-]+)["']?\s*(?:#.*)?$/mu.exec(fs.readFileSync(file, "utf8"))?.[1];
+  } catch {
+    // Unreadable: compose fails on it too.
+  }
+  return (dotEnv(cwd, "COMPOSE_PROJECT_NAME") ?? own ?? path.basename(base))
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/gu, "")
+    .replace(/^[_-]+/u, "");
+}
+
+/** Ids of the networks there are (of `project` when given), or null when docker cannot say. */
+function listNetworks(
+  run: DockerRunner,
+  start: Pick<DockerStart, "engine" | "env">,
+  env: NodeJS.ProcessEnv,
+  project: string | null,
+  timeoutMs?: number,
+): string[] | null {
+  const filter = project === null ? [] : ["--filter", `label=${PROJECT}=${project}`];
+  const listed = call(run, start, ["network", "ls", "-q", "--no-trunc", ...filter], env, timeoutMs);
+  return listed.status === 0 ? listed.stdout.split(/\s+/u).filter(Boolean) : null;
 }
 
 const isRunning = (entry: Container): boolean =>
@@ -329,63 +423,80 @@ export function describeDocker(argv: string[], env: NodeJS.ProcessEnv): DockerSt
       engine: parsed.engine,
       compose: parsed.compose,
       env: Object.fromEntries(START_VARS.map((key) => [key, env[key] ?? null])),
+      project: null,
       before: null,
-      created: [],
+      uses: [],
+      networks: [],
+      volumes: [],
       settled: false,
       ports: [],
     }
   );
 }
 
+/** The start `argv` describes with its project resolved; nothing of what is there was read yet. */
+export function resolveDocker(
+  run: DockerRunner,
+  argv: string[],
+  env: NodeJS.ProcessEnv,
+  cwd: string,
+): DockerStart | null {
+  const start = describeDocker(argv, env);
+  return start && { ...start, project: projectOf(run, start, cwd, env) };
+}
+
 /**
  * Read what is there before `argv` starts; null when it starts no container or
- * docker cannot be asked. What `earlier` (the same stack, started again) made
- * does not count as there before: it stays this start's.
+ * docker cannot be asked. `earlier.containers` are what the same row made
+ * before (the stack is started again): they do not count as there before.
  */
 export function beginDocker(
   run: DockerRunner,
   argv: string[],
   env: NodeJS.ProcessEnv,
-  earlier: { created: readonly string[]; containers: readonly string[] } = {
-    created: [],
-    containers: [],
-  },
+  earlier: { cwd: string; containers: readonly string[]; networks?: string[] },
 ): DockerStart | null {
-  const start = describeDocker(argv, env);
+  const start = resolveDocker(run, argv, env, earlier.cwd);
   if (!start) return null;
   const all = listContainers(run, start, env);
   if (all === null) return null;
+  const places = all
+    .filter((entry) => !earlier.containers.includes(entry.id))
+    .map((entry) => [entry.id, entry.place]);
   start.before = {
-    all: all.map((entry) => entry.id).filter((id) => !earlier.created.includes(id)),
-    running: all
-      .filter((entry) => isRunning(entry) && !earlier.containers.includes(entry.id))
-      .map((entry) => entry.id),
+    places: Object.fromEntries(places),
+    networks: start.compose ? listNetworks(run, start, env, null) : [],
   };
+  start.networks = earlier.networks ?? [];
   return start;
 }
 
+/** Containers that took the place of others: `to` belongs to whoever had all of `from`. */
+export type Replaced = { from: string[]; to: string[] };
+
 /**
- * Look again at what `start` made: its containers (created or woken) and the
- * start with them. `last` (its command ended, or it is being stopped) closes
- * the record; so does a stack that runs and did not change since the last look.
- * Null when docker cannot be asked now.
+ * Look again at what `start` made and found. `last` (its command ended, or it
+ * is being stopped) closes the record; so does a stack that runs and did not
+ * change since the last look. Null when docker cannot be asked now.
  */
 export function sampleDocker(
   run: DockerRunner,
   start: DockerStart,
   known: readonly string[],
   at: { id: string; cwd: string; env: NodeJS.ProcessEnv; last?: boolean; timeoutMs?: number },
-): { containers: string[]; start: DockerStart } | null {
-  if (start.settled || start.before === null) return { containers: [...known], start };
+): { containers: string[]; start: DockerStart; replaced: Replaced[] } | null {
+  if (start.settled || start.before === null)
+    return { containers: [...known], start, replaced: [] };
   const all = listContainers(run, start, at.env, at.timeoutMs);
   if (all === null) return null;
-  const { before } = start;
+  const { places, networks } = start.before;
+  const taken = new Set(Object.values(places));
   const place = start.compose && stackPlace(start.compose, start.env, at.cwd);
   const cwd = real(at.cwd);
   const ofStack = (entry: Container): boolean => {
     if (!place || entry.oneOff || !entry.project || !entry.dir) return false;
+    if (entry.project !== start.project) return false;
     const dir = real(entry.dir);
-    // With no file named, compose takes the nearest one from the cwd up.
     if (place.dir ? dir !== place.dir : dir !== cwd && !cwd.startsWith(`${dir}${path.sep}`))
       return false;
     const files = entry.files.split(",").map(real);
@@ -393,27 +504,60 @@ export function sampleDocker(
       ? files.join(",") === place.files.join(",")
       : !entry.files || /^(?:docker-)?compose\.ya?ml$/u.test(path.basename(files[0]));
   };
-  const ours = all.filter(
-    (entry) => !before.running.includes(entry.id) && (entry.proc === at.id || ofStack(entry)),
-  );
-  const created = ours.filter((entry) => !before.all.includes(entry.id));
-  const woken = ours.filter((entry) => before.all.includes(entry.id) && isRunning(entry));
+  const stack = all.filter((entry) => entry.proc === at.id || ofStack(entry));
   // Only what is still there counts: a container compose replaced is gone.
-  const containers = [...created, ...woken].map((entry) => entry.id);
-  const same = containers.length === known.length && containers.every((id) => known.includes(id));
+  const created = all.filter(
+    (entry) =>
+      known.includes(entry.id) ||
+      (stack.includes(entry) && !(entry.id in places) && !taken.has(entry.place)),
+  );
+  const uses = stack.filter((entry) => !created.includes(entry) && isRunning(entry));
+  const there = new Set(all.map((entry) => entry.id));
+  const replaced = [...taken].flatMap((name) => {
+    const from = Object.keys(places).filter((id) => places[id] === name);
+    const to = stack.filter((entry) => entry.place === name && !(entry.id in places));
+    return to.length && from.some((id) => !there.has(id))
+      ? [{ from, to: to.map((entry) => entry.id) }]
+      : [];
+  });
+  const ids = (entries: Container[]) => entries.map((entry) => entry.id);
+  const seen = [...ids(created), ...ids(uses)];
+  const last = [...known, ...start.uses];
   const settled =
     at.last === true ||
-    (same && ours.length > 0 && ours.every((entry) => entry.state !== "created"));
+    (seen.length > 0 &&
+      seen.length === last.length &&
+      seen.every((id) => last.includes(id)) &&
+      created.every((entry) => entry.state !== "created"));
+  const made =
+    settled && start.compose && networks
+      ? (listNetworks(run, start, at.env, start.project, at.timeoutMs) ?? []).filter(
+          (id) => !networks.includes(id),
+        )
+      : [];
   return {
-    containers,
+    containers: ids(created),
+    replaced,
     start: {
       ...start,
-      created: created.map((entry) => entry.id),
-      ports: [...new Set([...created, ...woken].flatMap((entry) => entry.ports))],
+      uses: ids(uses),
+      networks: [...new Set([...start.networks, ...made])],
+      ports: [...new Set([...created, ...uses].flatMap((entry) => entry.ports))],
       settled,
-      before: settled ? null : before,
+      before: settled ? null : start.before,
     },
   };
+}
+
+/** Which of `ids` are still there, running or not; null when docker cannot be asked. */
+export function stillThere(
+  run: DockerRunner,
+  start: Pick<DockerStart, "engine" | "env">,
+  ids: readonly string[],
+  env: NodeJS.ProcessEnv,
+): string[] | null {
+  const all = listContainers(run, start, env, 10_000);
+  return all && all.map((entry) => entry.id).filter((id) => ids.includes(id));
 }
 
 export type DockerStop = {
@@ -421,6 +565,8 @@ export type DockerStop = {
   failed: string | null;
   /** One line each: why the stack was not taken down, or what stays. */
   notes: string[];
+  /** Anonymous volumes of containers a failed stop may have removed: named by the try that ends it. */
+  volumes: AnonymousVolume[];
 };
 
 const firstLine = (result: DockerResult): string =>
@@ -430,38 +576,60 @@ const firstLine = (result: DockerResult): string =>
 
 const count = (n: number): string => `${n} container${n === 1 ? "" : "s"}`;
 
+const INSPECT =
+  '{{range .Mounts}}{{$.Name}}{{"\\t"}}{{.Name}}{{"\\t"}}{{.Destination}}{{println}}{{end}}';
+
+/** The anonymous volumes of `ids`: docker names them by 64 hex digits. */
+const anonymousVolumes = (
+  run: DockerRunner,
+  start: DockerStart,
+  ids: string[],
+  env: NodeJS.ProcessEnv,
+  timeoutMs: number,
+): AnonymousVolume[] =>
+  call(run, start, ["inspect", "--type", "container", "--format", INSPECT, ...ids], env, timeoutMs)
+    .stdout.split(/\r?\n/u)
+    .map((line) => line.split("\t"))
+    .filter(([, id = ""]) => /^[0-9a-f]{64}$/u.test(id))
+    .map(([container, id, at = ""]) => ({ id, at, container: container.replace(/^\//u, "") }));
+
 /**
- * Take away what a start made, within `timeoutMs` for all the calls together.
- * `others` are containers another live start recorded too: they stay.
+ * Take away what a start made (`containers`), within `timeoutMs` for all the
+ * calls together. `remove: false` (a row from before #1248, whose record is a
+ * guess) only stops them. The caller has made sure no other start uses them.
  */
 export function stopDocker(
   run: DockerRunner,
   start: DockerStart,
   containers: readonly string[],
-  at: { cwd: string; env: NodeJS.ProcessEnv; others: ReadonlySet<string>; timeoutMs: number },
+  at: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number; remove: boolean },
 ): DockerStop {
   const deadline = Date.now() + at.timeoutMs;
   const left = () => Math.max(1, deadline - Date.now());
   const notes: string[] = [];
-  const failed = (why: string): DockerStop => ({ failed: why, notes });
+  let { volumes } = start;
+  const failed = (why: string): DockerStop => ({ failed: why, notes, volumes });
   const list = () => listContainers(run, start, at.env, left());
+  const mine = new Set(containers);
   let all = list();
   if (all === null) return failed("docker could not be asked for its containers");
-  const shared = containers.filter((id) => at.others.has(id));
-  if (shared.length)
-    notes.push(`${count(shared.length)} left to another registered start that uses them too`);
-  const mine = new Set(containers.filter((id) => !at.others.has(id)));
-  const created = new Set(start.created.filter((id) => mine.has(id)));
   const here = () => (all ?? []).filter((entry) => mine.has(entry.id));
-  if (!here().length) return { failed: null, notes };
 
-  if (start.compose) {
-    const projects = new Set(here().map((entry) => entry.project));
-    const [project] = projects;
-    const foreign = all.filter((entry) => entry.project === project && !created.has(entry.id));
-    if (projects.size === 1 && project && !foreign.length) {
+  if (here().length && at.remove) {
+    const ids = here().map((entry) => entry.id);
+    const named = new Set(volumes.map((volume) => volume.id));
+    const found = anonymousVolumes(run, start, ids, at.env, left());
+    volumes = [...volumes, ...found.filter((volume) => !named.has(volume.id))];
+    // Again, for `down` to follow a list as fresh as can be.
+    all = list();
+    if (all === null) return failed("docker could not be asked for its containers");
+  }
+  const { project } = start;
+  const foreign = all.filter((entry) => entry.project === project && !mine.has(entry.id));
+  if (start.compose && project && here().length) {
+    if (!foreign.length && here().every((entry) => entry.project === project)) {
       const prefix = takeFlags(start.compose, ["-p", "--project-name"])[0];
-      // The project is named by its containers' label: a changed file cannot point `down` elsewhere.
+      // The project is the one recorded: a changed file cannot point `down` elsewhere.
       const down = run([...prefix.slice(1), "-p", project, "down", "--remove-orphans"], {
         command: prefix[0],
         cwd: at.cwd,
@@ -477,10 +645,13 @@ export function stopDocker(
       if (all === null) return failed("docker could not be asked after docker compose down");
     } else
       notes.push(
-        `not taken down: ${count(foreign.length)} of project ${project || "(unknown)"} ` +
+        `not taken down: ${count(foreign.length)} of project ${project} ` +
           "not created by this start; only its own were stopped and removed",
       );
-  }
+  } else if (foreign.some((entry) => start.uses.includes(entry.id)))
+    notes.push(
+      `not touched: ${count(foreign.length)} of project ${project} there before this start`,
+    );
 
   // `docker run`, a stack that is not all ours, or what `down` left (a changed file).
   const running = here().filter(isRunning);
@@ -492,18 +663,38 @@ export function stopDocker(
     if (stopped.status !== 0 && here().some(isRunning))
       return failed(`docker stop failed: ${firstLine(stopped)}`);
   }
-  const removable = here().filter((entry) => created.has(entry.id));
-  if (removable.length) {
-    const removed = call(run, start, ["rm", ...removable.map((entry) => entry.id)], at.env, left());
-    if (removed.status !== 0) {
-      // A `--rm` container goes by itself: only one that is still there is a failure.
-      all = list();
-      if (all === null || here().some((entry) => created.has(entry.id)))
-        return failed(`docker rm failed: ${firstLine(removed)}`);
+  if (here().length && at.remove) {
+    const ids = here().map((entry) => entry.id);
+    const removed = call(run, start, ["rm", ...ids], at.env, left());
+    all = list();
+    // A `--rm` container goes by itself: only one that is still there is a failure.
+    if (all === null || here().length) return failed(`docker rm failed: ${firstLine(removed)}`);
+  }
+  if (here().length)
+    notes.push(
+      `${count(here().length)} stopped, not removed: not known to be created by this start`,
+    );
+
+  // A `down` that failed leaves the network; one a container still uses stays.
+  if (start.networks.length && !all.some((entry) => entry.project === project)) {
+    const there = listNetworks(run, start, at.env, project, left());
+    if (there === null) return failed("docker could not be asked for its networks");
+    for (const id of start.networks.filter((network) => there.includes(network))) {
+      const removed = call(run, start, ["network", "rm", id], at.env, left());
+      if (removed.status === 0) continue;
+      if (!/active endpoints|in use|being used/iu.test(removed.stderr))
+        return failed(`docker network rm failed: ${firstLine(removed)}`);
+      notes.push(`network ${id.slice(0, 12)} stays: something else uses it`);
     }
   }
-  const kept = here().filter((entry) => !created.has(entry.id)).length;
-  if (kept)
-    notes.push(`${count(kept)} stopped, not removed: not known to be created by this start`);
-  return { failed: null, notes };
+  if (volumes.length) {
+    const listed = call(run, start, ["volume", "ls", "-q"], at.env, left());
+    const there = new Set(listed.stdout.split(/\s+/u));
+    for (const { id, at: mount, container } of volumes)
+      if (listed.status !== 0 || there.has(id))
+        notes.push(
+          `anonymous volume ${id} (${mount} of ${container}) stays, attached to nothing now`,
+        );
+  }
+  return { failed: null, notes, volumes: [] };
 }

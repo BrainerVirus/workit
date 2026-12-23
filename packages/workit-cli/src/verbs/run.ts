@@ -245,6 +245,7 @@ async function detachedStart(
       const code = extra.exitCode;
       const registered = extra.state !== "exited";
       const ports = extra.docker?.ports ?? [];
+      const found = !extra.containers?.length && !!extra.docker?.uses.length;
       if (registered && ports.length) {
         const store = openProcs(io.env);
         try {
@@ -260,7 +261,7 @@ async function detachedStart(
       else
         io.stderr(
           registered
-            ? `workit: ${start.refreshed ? "refreshed" : "registered"} ${id}${ports.length ? `, ports ${ports.join(", ")}` : ""}; ${code ? "remove what it created" : start.agent ? "it stops with this session, or" : "stop it"}: workit stop ${id}\n`
+            ? `workit: ${start.refreshed ? "refreshed" : "registered"} ${id}${ports.length ? `, ports ${ports.join(", ")}` : ""}; ${found ? "all of it was there before, so it stays when this session ends; done with it" : code ? "remove what it created" : start.agent ? "it stops with this session, or" : "stop it"}: workit stop ${id}\n`
             : "workit: it created no container, so nothing is registered\n",
         );
       return code;
@@ -270,7 +271,10 @@ async function detachedStart(
       extra?.state === "running" &&
       !supervisorAlive(io.env, id) &&
       readExtra(io.env, id)?.exitCode === null;
-    if (lost || (extra?.state !== "running" && waited > runDeps.startBoundMs)) {
+    if (
+      lost ||
+      (extra?.state !== "running" && waited > runDeps.startBoundMs && !supervisorAlive(io.env, id))
+    ) {
       start.drop("its supervisor did not start it in time");
       return emit(
         io,
@@ -449,6 +453,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
     state: "starting",
     exitCode: null,
     retry: null,
+    over: false,
     message: null,
     unblock: null,
   });
@@ -501,7 +506,10 @@ export async function run(argv: string[], io: Io): Promise<number> {
 
   const started = Date.now();
   let runningSince: number | null = null;
-  while (Date.now() - started < runDeps.startBoundMs) {
+  /** A docker start may wait for a `down` of the same stack; its supervisor bounds that. */
+  const waits = () =>
+    kind === "docker" && readExtra(env, id)?.state === "starting" && supervisorAlive(env, id);
+  while (Date.now() - started < runDeps.startBoundMs || waits()) {
     await runDeps.sleep(100);
     const extra = readExtra(env, id);
     if (extra?.state === "refused")

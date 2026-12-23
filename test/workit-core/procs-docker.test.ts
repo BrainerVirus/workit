@@ -2,15 +2,17 @@
 // the containers and records the calls, so ownership, `compose down` and its
 // fallbacks run on every platform with no docker.
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
+  dockerNote,
   openProcs,
   procKind,
   procsDeps,
   readExtra,
   reapOrphans,
+  recordContainers,
   stackRow,
   stopProcesses,
   updateExtra,
@@ -23,6 +25,7 @@ import {
   startMode,
   type DockerOptions,
 } from "@/packages/workit-core/src/core/procs-docker";
+import { markerFile } from "@/packages/workit-core/src/core/live-session";
 import { browserDeps } from "@/packages/workit-core/src/core/browsers";
 import { readProc, upsertProc } from "@/packages/workit-core/src/store/threads/procs";
 import { removeDir } from "@/test/shared/helpers/remove-dir";
@@ -35,12 +38,22 @@ type Box = {
   files?: string;
   oneOff?: boolean;
   proc?: string;
+  /** The compose service; its id up to a dot unless given. */
+  service?: string;
+  name?: string;
+  /** Anonymous volumes: name to where it is mounted. */
+  volumes?: Record<string, string>;
 };
 let boxes: Box[] = [];
 let calls: Array<{ args: string[]; options: DockerOptions }> = [];
+let volumes: string[] = [];
 /** What `compose down` does instead of its job. */
 let down: "works" | "fails" | "hangs" | "leaves" = "works";
 let dead = false;
+/** Networks by id: the project they belong to. */
+let networks: Record<string, string> = {};
+/** Runs while `compose down` works, as another client would. */
+let meanwhile: (() => void) | null = null;
 
 const dirs: string[] = [];
 const saved = { ...procsDeps };
@@ -52,6 +65,8 @@ beforeEach(() => {
   calls = [];
   down = "works";
   dead = false;
+  networks = {};
+  meanwhile = null;
   browserDeps.processes = () => [];
   procsDeps.docker = (args, options = {}) => {
     calls.push({ args, options });
@@ -61,9 +76,35 @@ beforeEach(() => {
       if (down === "fails")
         return { status: 14, stdout: "", stderr: "no such file: compose.yml\n" };
       const project = args[args.lastIndexOf("-p") + 1];
-      if (down === "works") boxes = boxes.filter((box) => box.project !== project);
+      const seen = new Set(boxes.filter((box) => box.project === project).map((box) => box.id));
+      meanwhile?.();
+      if (down === "works") {
+        boxes = boxes.filter((box) => !seen.has(box.id));
+        for (const [id, of] of Object.entries(networks))
+          if (of === project && !boxes.some((box) => box.project === project)) delete networks[id];
+      }
       return done();
     }
+    if (args.includes("network")) {
+      const id = args.at(-1)!;
+      if (args.includes("rm")) return delete networks[id] ? done() : done();
+      const of = args.find((arg) => arg.startsWith("label="))?.split("project=")[1];
+      return done(
+        Object.keys(networks)
+          .filter((key) => of === undefined || networks[key] === of)
+          .join("\n"),
+      );
+    }
+    if (args.includes("volume")) return done(volumes.join("\n"));
+    if (args.includes("inspect"))
+      return done(
+        boxes
+          .filter((box) => args.includes(box.id))
+          .flatMap((box) =>
+            Object.entries(box.volumes ?? {}).map(([name, at]) => `${box.name}\t${name}\t${at}`),
+          )
+          .join("\n"),
+      );
     const verb = args.find((arg) => ["ps", "stop", "rm"].includes(arg));
     const named = new Set(args.slice(args.indexOf(verb ?? "") + 1));
     if (verb === "stop") for (const box of boxes) if (named.has(box.id)) box.state = "exited";
@@ -80,6 +121,9 @@ beforeEach(() => {
             box.files,
             box.oneOff ? "True" : "",
             box.proc,
+            "",
+            box.service ?? (box.project ? box.id.split(".")[0] : ""),
+            box.name ?? box.id,
           ].join("\t"),
         )
         .join("\n"),
@@ -120,6 +164,9 @@ const box = (cwd: string, id: string, more: Partial<Box> = {}): Box => ({
   ...more,
 });
 
+/** No earlier start of the stack. */
+const NONE = { containers: [] as string[] };
+
 let counter = 0;
 /** Start `argv` in `cwd` (its containers appear in `appear`) and register it, its command ended. */
 const start = (
@@ -130,17 +177,15 @@ const start = (
   session = "s-owner",
 ) => {
   const id = `pdock${(counter += 1)}`;
-  const begun = beginDocker(procsDeps.docker, argv, env);
+  const begun = beginDocker(procsDeps.docker, argv, env, { cwd, ...NONE });
   if (!begun) throw new Error("not a docker start");
   appear(id);
-  const seen = sampleDocker(procsDeps.docker, begun, [], { id, cwd, env, last: true });
-  if (!seen) throw new Error("docker did not answer");
   updateExtra(env, id, {
     name: "dev",
     state: "running",
     exitCode: 0,
-    containers: seen.containers,
-    docker: seen.start,
+    containers: [],
+    docker: begun,
   });
   const store = openProcs(env);
   try {
@@ -154,6 +199,7 @@ const start = (
       kind: "docker",
       startedAt: new Date().toISOString(),
     }));
+    expect(recordContainers(store, env, { id, cwd, last: true })).toBe(true);
   } finally {
     store.close();
   }
@@ -232,17 +278,16 @@ test("Given a stack that ran before, When a second start adds a service and stop
     boxes.push(box(cwd, "web"));
   });
   const report = await stop(env);
-  // The one it woke stops and is not removed.
-  expect(left()).toEqual(["db:running", "old:exited"]);
+  // What was there is not ours: the one it woke keeps running too.
+  expect(left()).toEqual(["db:running", "old:running"]);
   expect(report.stopped[0].notes[0]).toContain("not taken down: 2 containers of project shop");
-  expect(report.stopped[0].notes[1]).toContain("1 container stopped, not removed");
 });
 
 test("Given a container added by hand once the stack is up, When the stack stops, Then it stays", async () => {
   const { cwd, env } = world();
-  const begun = beginDocker(procsDeps.docker, ["docker", "compose", "up"], env);
+  const begun = beginDocker(procsDeps.docker, ["docker", "compose", "up"], env, { cwd, ...NONE });
   boxes.push(box(cwd, "web", { state: "created" }));
-  const look = (from: NonNullable<ReturnType<typeof sampleDocker>>) =>
+  const look = (from: Pick<NonNullable<ReturnType<typeof sampleDocker>>, "start" | "containers">) =>
     sampleDocker(procsDeps.docker, from.start, from.containers, { id: "p", cwd, env })!;
   let seen = look({ start: begun!, containers: [] });
   seen = look(seen);
@@ -256,14 +301,199 @@ test("Given a container added by hand once the stack is up, When the stack stops
   expect(look(seen).containers).toEqual(["web", "db"]);
 });
 
-test("Given two live starts that recorded one container, When one stops, Then the container is left to the other", async () => {
+test("Given a person's running stack with a changed service, When `up -d` recreates it, Then it stays the person's and the session's end touches nothing", async () => {
   const { cwd, env } = world();
-  const first = start(env, cwd, UP, () => boxes.push(box(cwd, "web")));
-  const second = start(env, cwd, UP, () => {}, "s-other");
-  updateExtra(env, second, { containers: ["web"], docker: readExtra(env, first)!.docker });
+  boxes.push(box(cwd, "web.1"), box(cwd, "db.1", { state: "exited" }));
+  start(env, cwd, UP, () => {
+    boxes = [box(cwd, "web.2"), box(cwd, "db.2")];
+  });
+  const report = await stop(env);
+  expect(left()).toEqual(["web.2:running", "db.2:running"]);
+  expect(downs()).toEqual([]);
+  expect(report.stopped[0].notes[0]).toContain("there before this start");
+});
+
+test("Given a container name that was taken before, When `run --replace` takes it, Then the new container is not ours", async () => {
+  const { cwd, env } = world();
+  boxes.push({ id: "old", name: "db", state: "running" });
+  start(env, cwd, ["podman", "run", "--replace", "--name", "db", "-d", "pg"], (id) => {
+    boxes = [{ id: "new", name: "db", state: "running", proc: id }];
+  });
+  await stop(env);
+  expect(left()).toEqual(["new:running"]);
+});
+
+test("Given session B recreating a service of session A's stack, When B ends, Then A keeps it; and when A ends, it goes", async () => {
+  const { cwd, env } = world();
+  const mine = start(env, cwd, UP, () => boxes.push(box(cwd, "web.1"), box(cwd, "db.1")));
+  start(
+    env,
+    cwd,
+    UP,
+    () => {
+      boxes = [box(cwd, "web.2"), box(cwd, "db.1")];
+    },
+    "s-other",
+  );
+  await stop(env, "s-other");
+  expect(left()).toEqual(["web.2:running", "db.1:running"]);
+  const report = await stop(env);
+  expect(report.stopped.map((entry) => entry.id)).toEqual([mine]);
+  expect(left()).toEqual([]);
+});
+
+test("Given a person who recreated a service of A's stack, When A ends, Then the person's container stays", async () => {
+  const { cwd, env } = world();
+  start(env, cwd, UP, () => boxes.push(box(cwd, "web.1"), box(cwd, "db.1")));
+  boxes = [box(cwd, "web.2"), box(cwd, "db.1")];
+  await stop(env);
+  expect(left()).toEqual(["web.2:running"]);
+});
+
+test("Given another project started in the same directory meanwhile, When the start is recorded, Then only the project it resolved is its own", () => {
+  for (const [argv, vars, file, project] of [
+    ["docker compose -p slow up -d", {}, "", "slow"],
+    ["docker compose up -d", { COMPOSE_PROJECT_NAME: "slow" }, "", "slow"],
+    ["docker compose up -d", {}, "COMPOSE_PROJECT_NAME=slow\n", "slow"],
+    ["docker compose up -d", {}, "", "shop"],
+  ] as const) {
+    const { cwd, env } = world();
+    boxes = [];
+    if (file) writeFileSync(path.join(cwd, ".env"), file);
+    const id = start({ ...env, PATH: env.PATH, ...vars }, cwd, argv.split(" "), () =>
+      boxes.push(box(cwd, "a", { project }), box(cwd, "b", { project: "mine2" })),
+    );
+    expect(readExtra(env, id)?.containers, argv).toEqual(["a"]);
+  }
+});
+
+test("Given session B's unchanged `up -d` on A's stack, When A ends, Then the stack stays for B and A's row says so; once B has ended, it goes", async () => {
+  const { cwd, env } = world();
+  const mine = start(env, cwd, UP, () => boxes.push(box(cwd, "web"), box(cwd, "db")));
+  const theirs = start(env, cwd, UP, () => {}, "s-other");
+  // B's row lives though it created nothing.
+  const report = await stop(env);
+  expect(left()).toEqual(["web:running", "db:running"]);
+  expect(report.failed).toEqual([]);
+  expect(report.skipped[0]).toMatchObject({ id: mine });
+  expect(report.skipped[0].reason).toContain(`${theirs} of session s-other uses`);
+  expect(ended(env, mine)).toBe(false);
+  const early = await reapOrphans({ ...context(env, "s-new"), caller: null });
+  expect(early.stopped).toEqual([]);
+  await stop(env, "s-other");
+  expect(ended(env, theirs)).toBe(true);
+  expect(left()).toEqual(["web:running", "db:running"]);
+  const swept = await reapOrphans({ ...context(env, "s-new"), caller: null });
+  expect(swept.stopped.map((entry) => entry.id)).toEqual([mine]);
+  expect(left()).toEqual([]);
+});
+
+test("Given two starts of one session on one stack, When it ends, Then neither holds the other's containers", async () => {
+  const { cwd, env } = world();
+  start(env, cwd, UP, () => boxes.push(box(cwd, "web")));
+  start(env, cwd, [...UP, "web"], () => {});
+  await stop(env);
+  expect(left()).toEqual([]);
+});
+
+test("Given a container with an anonymous volume, When it is removed, Then the output names the volume and where it was, and it stays", async () => {
+  const { cwd, env } = world();
+  const [kept, gone] = ["a".repeat(64), "b".repeat(64)];
+  volumes = [kept, "shop_data"];
+  start(env, cwd, UP, () =>
+    boxes.push(
+      box(cwd, "db", {
+        name: "shop-db-1",
+        volumes: { [kept]: "/var/lib/data", shop_data: "/named", [gone]: "/tmp/x" },
+      }),
+    ),
+  );
+  const report = await stop(env);
+  expect(report.stopped[0].notes).toEqual([
+    `anonymous volume ${kept} (/var/lib/data of shop-db-1) stays, attached to nothing now`,
+  ]);
+  expect(calls.some((call) => call.args.includes("volume") && call.args.includes("rm"))).toBe(
+    false,
+  );
+});
+
+test("Given a `down` that fails or never answers, When the stop is done or tried again, Then the network the start made goes and no other", async () => {
+  for (const how of ["fails", "hangs"] as const) {
+    const { cwd, env } = world();
+    boxes = [];
+    networks = { theirs: "elsewhere", before: "shop" };
+    down = how;
+    const id = start(env, cwd, UP, () => {
+      boxes.push(box(cwd, "web"));
+      networks.made = "shop";
+    });
+    await stop(env);
+    if (how === "hangs") {
+      expect(ended(env, id)).toBe(false);
+      // Its containers went in the end; the network did not.
+      boxes = [];
+      down = "works";
+      await reapOrphans({ ...context(env, "s-new"), caller: null });
+    }
+    expect(ended(env, id)).toBe(true);
+    expect(Object.keys(networks)).toEqual(["theirs", "before"]);
+  }
+});
+
+test("Given an `up` by a person while the stack goes down, When the down ends, Then their container and its network stay", async () => {
+  const { cwd, env } = world();
+  const id = start(env, cwd, UP, () => {
+    boxes.push(box(cwd, "web.1"));
+    networks.made = "shop";
+  });
+  meanwhile = () => boxes.push(box(cwd, "web.2"));
+  await stop(env);
+  expect(left()).toEqual(["web.2:running"]);
+  expect(networks).toEqual({ made: "shop" });
+  expect(ended(env, id)).toBe(true);
+});
+
+test("Given a registered `up` of the same stack under way, When the stack's session ends, Then nothing goes down under it", async () => {
+  const { cwd, env } = world();
+  start(env, cwd, UP, () => boxes.push(box(cwd, "web")));
+  const theirs = start(env, cwd, UP, () => {}, "s-other");
+  const begun = beginDocker(procsDeps.docker, UP, env, { cwd, ...NONE });
+  updateExtra(env, theirs, {
+    docker: begun,
+    containers: [],
+    exitCode: null,
+    supervisorPid: process.pid,
+  });
   const report = await stop(env);
   expect(left()).toEqual(["web:running"]);
-  expect(report.stopped[0].notes[0]).toContain("left to another registered start");
+  expect(report.skipped[0].reason).toContain("is starting");
+});
+
+test("Given a docker daemon that restarts, When the session ends meanwhile, Then the stack goes once it answers, stopped or not", async () => {
+  const { cwd, env } = world();
+  const id = start(env, cwd, UP, () => boxes.push(box(cwd, "web"), box(cwd, "db")));
+  dead = true;
+  expect((await stop(env)).failed[0].reason).toContain("docker could not be asked");
+  expect(ended(env, id)).toBe(false);
+  dead = false;
+  // No restart policy: they are still there, stopped.
+  for (const entry of boxes) entry.state = "exited";
+  await reapOrphans({ ...context(env, "s-new"), caller: null });
+  expect(left()).toEqual([]);
+  expect(ended(env, id)).toBe(true);
+});
+
+test("Given a docker daemon that restarted, When the session's own `up -d` wakes its stopped stack, Then it is still its own", async () => {
+  const { cwd, env } = world();
+  const id = start(env, cwd, UP, () => boxes.push(box(cwd, "web")));
+  boxes[0].state = "exited";
+  const { containers, docker } = readExtra(env, id)!;
+  const own = { containers: containers! };
+  const begun = beginDocker(procsDeps.docker, UP, env, { cwd, ...own })!;
+  boxes[0].state = "running";
+  expect(docker?.settled).toBe(true);
+  const seen = sampleDocker(procsDeps.docker, begun, containers!, { id, cwd, env, last: true })!;
+  expect(seen.containers).toEqual(["web"]);
 });
 
 for (const [name, argv, vars, files, expected] of [
@@ -325,7 +555,7 @@ test("Given a COMPOSE_FILE in .env that points to another folder, When the start
   mkdirSync(infra);
   writeFileSync(path.join(cwd, ".env"), `A=1\nCOMPOSE_FILE=${path.join(infra, "dev.yml")}\n`);
   const id = start(env, cwd, UP, () =>
-    boxes.push(box(infra, "web", { files: path.join(infra, "dev.yml") })),
+    boxes.push(box(infra, "web", { files: path.join(infra, "dev.yml"), project: "infra" })),
   );
   expect(readExtra(env, id)?.containers).toEqual(["web"]);
 });
@@ -394,7 +624,8 @@ test("Given containers somebody already removed, When the row is stopped, Then i
   const id = start(env, cwd, UP, () => boxes.push(box(cwd, "web")));
   boxes = [];
   await stop(env);
-  expect(calls.map((call) => call.args[0])).toEqual(["ps"]);
+  expect(calls.some((call) => /^(?:stop|rm|down)$/u.test(call.args[0]))).toBe(false);
+  expect(downs()).toEqual([]);
   expect(ended(env, id)).toBe(true);
 });
 
@@ -417,7 +648,7 @@ test.skipIf(process.platform === "win32")(
 test("Given `up -d` that just ended and whose containers are not recorded yet, When a stop comes, Then the stack still goes down", async () => {
   const { cwd, env } = world();
   const id = start(env, cwd, UP, () => {});
-  const begun = beginDocker(procsDeps.docker, UP, env);
+  const begun = beginDocker(procsDeps.docker, UP, env, { cwd, ...NONE });
   boxes.push(box(cwd, "web"));
   // The supervisor (this process here) lives and has not looked since the command ended.
   updateExtra(env, id, {
@@ -461,17 +692,107 @@ test("Given a stack started again, When its containers are recorded, Then the ea
   boxes.push(box(cwd, "by-hand"));
   const extra = readExtra(env, id)!;
   const begun = beginDocker(procsDeps.docker, UP, env, {
-    created: extra.docker!.created,
+    cwd,
     containers: extra.containers!,
   })!;
   // `up` replaced one and added one.
   boxes = boxes.filter((entry) => entry.id !== "web");
-  boxes.push(box(cwd, "web-2"), box(cwd, "api"));
+  boxes.push(box(cwd, "web-2", { service: "web" }), box(cwd, "api"));
   const seen = sampleDocker(procsDeps.docker, begun, extra.containers!, {
     id,
     cwd,
     env,
     last: true,
   })!;
-  expect(seen.start.created.toSorted()).toEqual(["api", "db", "web-2"]);
+  expect(seen.containers.toSorted()).toEqual(["api", "db", "web-2"]);
+});
+
+/** Say on the row `id` that its owner's host process is gone. */
+const hostGone = (env: NodeJS.ProcessEnv, id: string) => {
+  updateExtra(env, id, { hostPidStart: "another start" });
+  expect(dockerNote(env, rowOf(env, id))).toContain("now belongs to another process");
+};
+const rowOf = (env: NodeJS.ProcessEnv, id: string) => {
+  const store = openProcs(env);
+  try {
+    return readProc(store, id)!;
+  } finally {
+    store.close();
+  }
+};
+const sweep = (env: NodeJS.ProcessEnv) => reapOrphans({ ...context(env, "s-new"), caller: null });
+
+test("Given a host that restarted, When the sweep runs, Then the stack of a session that can come back stays and is named", async () => {
+  const { cwd, env } = world();
+  const id = start(env, cwd, UP, () => boxes.push(box(cwd, "web")));
+  hostGone(env, id);
+  const report = await sweep(env);
+  expect(left()).toEqual(["web:running"]);
+  expect([report.stopped, report.orphans, report.failed]).toEqual([[], [], []]);
+  expect(report.unknown[0]).toMatchObject({ id });
+  expect(report.unknown[0].reason).toContain(`its session can come back`);
+  expect(report.unknown[0].reason).toContain(`workit stop ${id}`);
+  // Its containers removed by hand: only the row was left, and it goes.
+  boxes = [];
+  expect((await sweep(env)).unknown).toEqual([]);
+  expect(ended(env, id)).toBe(true);
+});
+
+test("Given a stop by hand that failed, When the sweep runs, Then the stack stays: its session is not over", async () => {
+  const { cwd, env } = world();
+  const id = start(env, cwd, UP, () => boxes.push(box(cwd, "web")));
+  dead = true;
+  await stop(env, "s-owner", "stopped by workit stop");
+  dead = false;
+  await sweep(env);
+  hostGone(
+    env,
+    start(env, cwd, UP, () => {}, "s-other"),
+  );
+  await sweep(env);
+  expect(left()).toEqual(["web:running"]);
+  expect(ended(env, id)).toBe(false);
+});
+
+test("Given a session that ended, whose stop failed, and that was opened again, When the sweep runs, Then its stack stays while it works there", async () => {
+  const { cwd, env } = world();
+  mkdirSync(path.join(cwd, ".git"));
+  const id = start(env, cwd, UP, () => boxes.push(box(cwd, "web")));
+  dead = true;
+  await stop(env);
+  dead = false;
+  const state = env.WORKIT_STATE_DIR!;
+  const marker = {
+    version: 1,
+    session: "s-owner",
+    leads: [],
+    host: "opencode",
+    pid: process.pid,
+    pidStart: null,
+    machine: "",
+    checkout: cwd,
+    heartbeatAt: new Date().toISOString(),
+  };
+  mkdirSync(path.dirname(markerFile(cwd, state)), { recursive: true });
+  writeFileSync(markerFile(cwd, state), JSON.stringify(marker));
+  await sweep(env);
+  expect(left()).toEqual(["web:running"]);
+  rmSync(markerFile(cwd, state));
+  await sweep(env);
+  expect(left()).toEqual([]);
+  expect(ended(env, id)).toBe(true);
+});
+
+test("Given a start cut off before its containers were written down, When its session ends, Then they are not guessed and the output says how to find them", async () => {
+  const { cwd, env } = world();
+  const id = start(env, cwd, UP, () => {});
+  const begun = beginDocker(procsDeps.docker, UP, env, { cwd, ...NONE });
+  boxes.push(box(cwd, "web"));
+  updateExtra(env, id, { docker: begun, containers: [], exitCode: null, supervisorPid: null });
+  const store = openProcs(env);
+  upsertProc(store, id, () => ({ endedAt: null, endReason: null }));
+  store.close();
+  const report = await stop(env);
+  expect(left()).toEqual(["web:running"]);
+  expect(report.stopped[0].notes[0]).toContain("label=com.docker.compose.project=shop");
 });

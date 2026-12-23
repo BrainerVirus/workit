@@ -266,3 +266,128 @@ test.skipIf(!image)(
   },
   60_000,
 );
+
+const UP = ["run", "--bg", ...noLease, "--", "docker", "compose", "up", "-d"];
+/** Change what compose compares, so the next `up` recreates every service. */
+const change = (dir: string) => {
+  const file = path.join(dir, "compose.yml");
+  writeFileSync(file, readFileSync(file, "utf8").replaceAll("sleep 600", "sleep 601"));
+};
+
+test.skipIf(!image)(
+  "Given a person's stack with a file in an anonymous volume, When an agent's `up -d` recreates it and the session ends, Then stack and file are there",
+  async () => {
+    const name = project();
+    const dir = checkout(name, { web: `    volumes: ["/data"]\n` });
+    const person = () =>
+      spawnSync("docker", ["compose", "up", "-d"], { cwd: dir, timeout: 60_000 });
+    expect(person().status).toBe(0);
+    const [old] = containers(name);
+    docker("exec", `${name}-web-1`, "sh", "-c", "echo work > /data/file");
+    change(dir);
+    const env = environment("s-guest", temp(), temp());
+    const started = await cli(dir, env, ...UP);
+    expect(started.code, started.stderr).toBe(0);
+    expect(started.stderr).toContain("all of it was there before");
+    expect(containers(name)).not.toEqual([old]);
+    const stopped = await cli(dir, env, "stop", "--session", "s-guest", "--reason", "session-end");
+    expect(stopped.stdout).toContain("there before this start");
+    expect(containers(name, false)).toHaveLength(1);
+    expect(docker("exec", `${name}-web-1`, "cat", "/data/file").stdout).toBe("work\n");
+  },
+  180_000,
+);
+
+test.skipIf(!image)(
+  "Given session A's stack, When B recreates it and A ends first, Then it stays for B; B's end leaves it, and the next sweep removes it and names its anonymous volume",
+  async () => {
+    const name = project();
+    const [state, config] = [temp(), temp()];
+    const dir = checkout(name, { web: `    volumes: ["/data"]\n` });
+    const first = environment("s-a", state, config);
+    const second = environment("s-b", state, config);
+    expect((await cli(dir, first, ...UP)).code).toBe(0);
+    change(dir);
+    expect((await cli(dir, second, ...UP)).code).toBe(0);
+    const end = ["--reason", "session-end"];
+    const ended = await cli(dir, first, "stop", "--session", "s-a", ...end);
+    expect(ended.code, ended.stderr).toBe(0);
+    expect(ended.stdout).toContain("of session s-b uses its containers");
+    expect((await cli(dir, first, "ps")).stdout).toContain("not stopped yet");
+    await cli(dir, second, "stop", "--session", "s-b", ...end);
+    expect(containers(name, false)).toHaveLength(1);
+    const swept = await cli(dir, second, "stop", "--orphans");
+    const volume = /anonymous volume ([0-9a-f]{64}) \(\/data of \S+-web-1\)/u.exec(
+      swept.stdout,
+    )?.[1];
+    expect(containers(name), swept.stdout).toEqual([]);
+    expect(docker("network", "inspect", `${name}_default`).status).not.toBe(0);
+    expect(docker("volume", "inspect", volume ?? "none").status).toBe(0);
+    docker("volume", "rm", volume!);
+  },
+  180_000,
+);
+
+test.skipIf(!image)(
+  "Given a host process that is gone, When a session start sweeps, Then the stack stays and is named",
+  async () => {
+    const name = project();
+    const dir = checkout(name, { web: "" });
+    const env = environment("s-back", temp(), temp());
+    const host = spawnSync("true", { timeout: 5_000 }).pid;
+    runDeps.hostPid = () => host;
+    try {
+      expect((await cli(dir, env, ...UP)).code).toBe(0);
+    } finally {
+      runDeps.hostPid = () => null;
+    }
+    const swept = await cli(dir, env, "stop", "--orphans", "--reason", "session-start");
+    expect(swept.stdout).toContain("its session can come back");
+    expect((await cli(dir, env, "gc", "--procs")).stdout).toContain("its session can come back");
+    expect((await cli(dir, env, "ps")).stdout).toContain(`host process ${host} is gone`);
+    expect(containers(name, false)).toHaveLength(1);
+  },
+  180_000,
+);
+
+test.skipIf(!image)(
+  "Given a person's `-p other up` in the same directory during a slow start, When the session ends, Then only the agent's project goes",
+  async () => {
+    const [slow, other] = [project(), project()];
+    const dir = checkout("shop", {
+      web: `    healthcheck: { test: "test -f /ok", interval: 1s, retries: 60 }\n`,
+      db: `    depends_on: { web: { condition: service_healthy } }\n`,
+    });
+    const env = environment("s-slow", temp(), temp());
+    const run = ["run", "--bg", ...noLease, "--", "docker", "compose", "-p", slow, "up", "-d"];
+    const starting = cli(dir, env, ...run);
+    await until(() => containers(slow, false).length === 1);
+    const theirs = spawnSync("docker", ["compose", "-p", other, "up", "-d", "web"], {
+      cwd: dir,
+      timeout: 60_000,
+    });
+    expect(theirs.status).toBe(0);
+    docker("exec", `${slow}-web-1`, "touch", "/ok");
+    expect((await starting).code).toBe(0);
+    await cli(dir, env, "stop", "--session", "s-slow");
+    expect(containers(slow)).toEqual([]);
+    expect(containers(other, false)).toHaveLength(1);
+  },
+  180_000,
+);
+
+test.skipIf(!image)(
+  "Given a compose file deleted since the start, When the stack is stopped, Then its containers and the network go all the same",
+  async () => {
+    const name = project();
+    const dir = checkout(name, { web: "" });
+    const env = environment("s-gone", temp(), temp());
+    expect((await cli(dir, env, ...UP)).code).toBe(0);
+    rmSync(path.join(dir, "compose.yml"));
+    const stopped = await cli(dir, env, "stop", "--session", "s-gone");
+    expect(stopped.code, stopped.stderr).toBe(0);
+    expect(containers(name)).toEqual([]);
+    expect(docker("network", "inspect", `${name}_default`).status).not.toBe(0);
+  },
+  180_000,
+);
