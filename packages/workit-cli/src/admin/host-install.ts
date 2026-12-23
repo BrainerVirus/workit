@@ -257,7 +257,7 @@ export const openCodeInstalledPlugin = (
   return best;
 };
 
-const isCanonicalCodexPackage = (root: string): boolean => {
+export const isCanonicalCodexPackage = (root: string): boolean => {
   for (const file of [
     path.join(root, ".codex-plugin", "plugin.json"),
     path.join(root, "package.json"),

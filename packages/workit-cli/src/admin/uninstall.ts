@@ -38,10 +38,21 @@ import {
   claudeConfigDir,
   claudeWorkitInstalls,
   findHostExecutable,
+  hostCommand,
   missingExecutable,
   runHostCommand,
   type HostCommandRunner,
 } from "./host-install";
+import {
+  claudeMarketplaceRemoval,
+  claudeMarketplacesFile,
+  codexAgentFiles,
+  codexRemoval,
+  codexStillThere,
+  isWorkitCodexAgent,
+} from "./host-leftovers";
+import { serializeLike } from "./json-layout";
+import { codexHomeDir } from "../upgrade/codex-marketplace";
 
 /** A host, or `cli`: the Workit-owned CLI install (versions/, current, bin/, the PATH link). */
 export type UninstallHost = "opencode" | "cursor" | "codex" | "pi" | "claude-code" | "cli";
@@ -51,14 +62,16 @@ export type UninstallAction =
   | { kind: "remove-dir"; path: string; detail: string }
   /** Workit's own Codex rules file (exact path only). */
   | { kind: "remove-file"; path: string; detail: string }
-  /** A host-native uninstall (Claude Code owns its plugin cache and registry). */
+  /** An agent file the Workit plugin copied into Codex's agents folder. */
+  | { kind: "remove-codex-agent"; path: string; detail: string }
+  /** A host-native removal (Claude Code and Codex own their plugin cache and registry). */
   | {
       kind: "host-command";
       path: string;
       detail: string;
-      command: "claude";
+      command: "claude" | "codex";
       args: string[];
-      /** The project a project/local-scope uninstall must run from; null for user scope. */
+      /** The directory it must run from (a project/local-scope install's project); null for any. */
       cwd: string | null;
     }
   /** One part of the Workit-owned CLI install (exact ownedPaths() paths only). */
@@ -95,8 +108,11 @@ export type UninstallPlan = {
   hosts: UninstallHostPlan[];
 };
 
-/** `not-run`: left alone because its host has an unreadable file or an earlier step failed. */
-type UninstallResultStatus = "removed" | "skipped" | "failed" | "not-run";
+/**
+ * `edited`: Workit's entries left a file that stays. `not-run`: left alone
+ * because its host has an unreadable file or an earlier step failed.
+ */
+type UninstallResultStatus = "removed" | "edited" | "skipped" | "failed" | "not-run";
 
 type UninstallResultEntry = {
   host: UninstallHost;
@@ -145,6 +161,7 @@ type ResolvedUninstall = {
   cursorSettings: string;
   cursorMcp: string;
   cursorPluginDir: string;
+  codexHome: string;
   codexPluginDir: string;
   piConfig: string;
   /** Pi's user settings, whose `packages` list loads the Workit Pi package. */
@@ -163,6 +180,7 @@ const resolveUninstallPaths = (options: UninstallPaths = {}): ResolvedUninstall 
   // explicitly empty injected env.
   const home = options.home ?? options.env?.HOME ?? os.homedir();
   const permissionPaths = { home, env: options.env ?? process.env };
+  const codexHome = codexHomeDir(home, permissionPaths.env);
   const piAgentDir = options.env?.PI_CODING_AGENT_DIR ?? path.join(home, ".pi", "agent");
   return {
     claudeSettings: permissionTarget("claude-code", permissionPaths).file,
@@ -174,7 +192,8 @@ const resolveUninstallPaths = (options: UninstallPaths = {}): ResolvedUninstall 
     cursorMcp: options.cursorMcp ?? path.join(home, ".cursor", "mcp.json"),
     cursorPluginDir:
       options.cursorPluginDir ?? path.join(home, ".cursor", "plugins", "local", "workit"),
-    codexPluginDir: path.join(home, ".codex", "plugins", "workit"),
+    codexHome,
+    codexPluginDir: path.join(codexHome, "plugins", "workit"),
     piConfig: path.join(home, ".pi", "config.json"),
     piSettings: path.join(piAgentDir, "settings.json"),
     piPackageDir: path.join(piAgentDir, "npm", "node_modules", "@workit-dev", "pi"),
@@ -254,6 +273,7 @@ function cleanCursorSettings(
 // Inverse of the OpenCode plugin registration: remove every workit identity
 // from both plugin lists — OpenCode 2.x `plugins` and the V1-era `plugin` key
 // (still normalized by 2.x and used by setup when no `plugins` key exists).
+// A list Workit's entry was alone in goes with it: install brought it.
 function cleanOpenCodeConfig(config: Record<string, unknown>): {
   next: Record<string, unknown>;
   changed: boolean;
@@ -265,7 +285,8 @@ function cleanOpenCodeConfig(config: Record<string, unknown>): {
     if (Array.isArray(value)) {
       const kept = value.filter((p) => !isWorkitPlugin(p));
       if (kept.length !== value.length) {
-        next[key] = kept;
+        if (kept.length > 0) next[key] = kept;
+        else delete next[key];
         changed = true;
       }
     } else if (typeof value === "string" && isWorkitPlugin(value)) {
@@ -478,6 +499,33 @@ const unreadable = (file: string, existing: Existing): UninstallAction[] =>
       ]
     : [];
 
+/** The same for a file that is not JSON: only whether it can be read. */
+const unreadableText = (file: string): UninstallAction[] => {
+  if (!existsSync(file)) return [];
+  try {
+    readFileSync(file);
+    return [];
+  } catch {
+    return unreadable(file, { kind: "malformed", error: "not readable" });
+  }
+};
+
+/** A row for a host CLI the plan needs and cannot find; `more` says what to do. */
+const missingCommand = (
+  name: "claude" | "codex",
+  paths: UninstallPaths,
+  more: string,
+): UninstallAction[] =>
+  paths.runHostCommand || findHostExecutable(name, permissionPathsOf(paths))
+    ? []
+    : [
+        {
+          kind: "missing-executable",
+          path: name,
+          detail: `${missingExecutable(name)}${more}, then run again`,
+        },
+      ];
+
 /** What uninstall says about Workit's own config: it stays, named at its resolved path. */
 export const configKeptNote = (
   env: NodeJS.ProcessEnv = process.env,
@@ -552,19 +600,42 @@ export function planUninstall(paths: UninstallPaths = {}): UninstallPlan {
     actions,
   };
 
-  const codexInstalled = existsSync(res.codexPluginDir);
+  const hostPaths = permissionPathsOf(paths);
+  const codexConfig = path.join(res.codexHome, "config.toml");
+  const codexNative = codexRemoval(res.codexHome);
+  const codexFlatDir = existsSync(res.codexPluginDir);
   const codex: UninstallHostPlan = {
     host: "codex",
-    installed: codexInstalled,
-    actions: codexInstalled
-      ? [
-          {
-            kind: "remove-dir",
-            path: res.codexPluginDir,
-            detail: "remove Codex workit plugin dir",
-          },
-        ]
-      : [],
+    installed: codexFlatDir || codexNative.steps.some((step) => step.args[1] === "remove"),
+    actions: [
+      ...unreadableText(codexConfig),
+      ...(codexNative.steps.length > 0
+        ? missingCommand("codex", paths, `; ${codexStillThere(res.codexHome)}`)
+        : []),
+      ...codexNative.steps.map((step) => ({
+        kind: "host-command" as const,
+        path: step.path,
+        detail: `codex ${step.args.join(" ")}`,
+        command: "codex" as const,
+        args: step.args,
+        cwd: null,
+      })),
+      ...codexNative.kept.map((part) => ({ kind: "keep-foreign" as const, ...part })),
+      ...(codexFlatDir
+        ? [
+            {
+              kind: "remove-dir" as const,
+              path: res.codexPluginDir,
+              detail: "remove Codex workit plugin dir",
+            },
+          ]
+        : []),
+      ...codexAgentFiles(res.codexHome).map((file) => ({
+        kind: "remove-codex-agent" as const,
+        path: file,
+        detail: "remove the agent file Workit's Codex plugin copied",
+      })),
+    ],
   };
 
   const piActions: UninstallAction[] = [];
@@ -598,30 +669,19 @@ export function planUninstall(paths: UninstallPaths = {}): UninstallPlan {
   // per recorded Workit install that applies here (user scope, plus this
   // project's project/local scope, run from that project). A --plugin-dir
   // pin is never recorded.
-  const home = paths.home ?? paths.env?.HOME ?? os.homedir();
-  const claudeInstalls = claudeWorkitInstalls(
-    home,
-    paths.env ?? process.env,
-    paths.cwd ?? process.cwd(),
-  );
-  const claudeRegistry = path.join(
-    claudeConfigDir(home, paths.env ?? process.env),
-    "plugins",
-    "installed_plugins.json",
-  );
-  const registryUnreadable = unreadable(claudeRegistry, readJsonRecord(claudeRegistry));
+  const { home, env } = hostPaths;
+  const claudeInstalls = claudeWorkitInstalls(home, env, paths.cwd ?? process.cwd());
+  const claudeMarketplace = claudeMarketplaceRemoval(home, env, claudeInstalls);
+  const claudeRegistry = path.join(claudeConfigDir(home, env), "plugins", "installed_plugins.json");
+  const marketplaces = claudeMarketplacesFile(home, env);
+  const registryUnreadable = [
+    ...unreadable(claudeRegistry, readJsonRecord(claudeRegistry)),
+    ...unreadable(marketplaces, readJsonRecord(marketplaces)),
+  ];
   // The host command needs `claude`: the plan says so now, not apply later.
-  const claudeMissing: UninstallAction[] =
-    claudeInstalls.length > 0 &&
-    !paths.runHostCommand &&
-    !findHostExecutable("claude", { home, env: paths.env ?? process.env })
-      ? [
-          {
-            kind: "missing-executable",
-            path: "claude",
-            detail: `${missingExecutable("claude")}; install Claude Code or put claude on PATH, then run again`,
-          },
-        ]
+  const claudeMissing =
+    claudeInstalls.length > 0 || (claudeMarketplace && "step" in claudeMarketplace)
+      ? missingCommand("claude", paths, "; install Claude Code or put claude on PATH")
       : [];
   const claude: UninstallHostPlan = {
     host: "claude-code",
@@ -639,6 +699,22 @@ export function planUninstall(paths: UninstallPaths = {}): UninstallPlan {
         args: ["plugin", "uninstall", install.id, "--scope", install.scope],
         cwd: install.projectPath,
       })),
+      // After the plugin, and from the home: a project's own settings stay out of it.
+      ...(claudeMarketplace && "step" in claudeMarketplace
+        ? [
+            {
+              kind: "host-command" as const,
+              path: claudeMarketplace.step.path,
+              detail: `claude ${claudeMarketplace.step.args.join(" ")}`,
+              command: "claude" as const,
+              args: claudeMarketplace.step.args,
+              cwd: home,
+            },
+          ]
+        : []),
+      ...(claudeMarketplace && "kept" in claudeMarketplace
+        ? [{ kind: "keep-foreign" as const, ...claudeMarketplace.kept }]
+        : []),
     ],
   };
 
@@ -810,19 +886,6 @@ const canonicalRemoveDirAllowed = (actionPath: string, res: ResolvedUninstall): 
 };
 
 /**
- * `value` as JSON in `original`'s layout: its indent (spaces or tabs, or none
- * for a one-line file), line ending and trailing newline. JSON.stringify has
- * one layout per indent, so an object or list the file wrote on one line
- * inside an indented file comes back one entry per line.
- */
-const serializeLike = (original: string, value: unknown): string => {
-  const eol = original.includes("\r\n") ? "\r\n" : "\n";
-  const indent = /\n([ \t]+)\S/u.exec(original)?.[1];
-  const text = JSON.stringify(value, null, indent).replaceAll("\n", eol);
-  return /\r?\n$/u.test(original) ? text + eol : text;
-};
-
-/**
  * Remove Workit's entries from one host config file, under its lock and from
  * the bytes read there. The file is replaced whole, so a kill leaves the old or
  * the new one; one that another program changed meanwhile is refused. The old
@@ -854,7 +917,7 @@ const applyEditJsonRemove = (
       const id = createHash("sha256").update(target).digest("hex").slice(0, 12);
       const backup = path.join(backups, `${id}-${path.basename(target)}`);
       write(serialized, backup);
-      return { status: "removed", detail: `the file as it was: ${backup}` };
+      return { status: "edited", detail: `the file as it was: ${backup}` };
     });
   } catch (error) {
     return {
@@ -864,66 +927,92 @@ const applyEditJsonRemove = (
   }
 };
 
-const CLAUDE_PLUGIN_ID = /^workit@[A-Za-z0-9._-]+$/;
+type HostCommandAction = Extract<UninstallAction, { kind: "host-command" }>;
 
-/** Runs a reviewed `claude plugin uninstall workit@<marketplace>`; any other
- *  argv is refused, so a tampered plan cannot run an arbitrary command. */
-const applyClaudeUninstall = (
-  action: Extract<UninstallAction, { kind: "host-command" }>,
+const CLAUDE_UNINSTALL =
+  /^plugin uninstall (workit@[A-Za-z0-9._-]+) --scope (user|project|local)$/u;
+const CLAUDE_MARKETPLACE = /^plugin marketplace remove workit$/u;
+const CODEX_REMOVE =
+  /^plugin (?:remove workit@[A-Za-z0-9._-]+|marketplace remove [A-Za-z0-9._-]+)$/u;
+
+/**
+ * Whether the host still has what a reviewed command removes; null for any
+ * other argv, so a tampered plan cannot run an arbitrary command.
+ */
+const hostCommandPending = (
+  action: HostCommandAction,
+  res: ResolvedUninstall,
+  paths: UninstallPaths,
+): (() => boolean) | null => {
+  const { home, env } = permissionPathsOf(paths);
+  const line = action.args.join(" ");
+  if (action.command === "codex")
+    return CODEX_REMOVE.test(line) && action.cwd === null
+      ? () => codexRemoval(res.codexHome).steps.some((step) => step.args.join(" ") === line)
+      : null;
+  if (CLAUDE_MARKETPLACE.test(line))
+    return action.cwd === home
+      ? () => {
+          const left = claudeMarketplaceRemoval(home, env, []);
+          return left !== null && "step" in left;
+        }
+      : null;
+  const [, id, scope] = CLAUDE_UNINSTALL.exec(line) ?? [];
+  // user scope runs anywhere; project/local only from their project.
+  if (!id || (scope === "user") !== (action.cwd === null)) return null;
+  return () =>
+    claudeWorkitInstalls(home, env, action.cwd).some(
+      (install) =>
+        install.id === id &&
+        install.scope === scope &&
+        (install.projectPath === null
+          ? action.cwd === null
+          : path.resolve(install.projectPath) === path.resolve(action.cwd ?? "")),
+    );
+};
+
+/** Runs a reviewed host command, unless what it removes is gone already. */
+const applyHostCommand = (
+  action: HostCommandAction,
+  res: ResolvedUninstall,
   paths: UninstallPaths,
 ): { status: UninstallResultStatus; detail?: string } => {
-  const [verb, sub, id, flag, scope, ...rest] = action.args;
-  const projectScoped = scope === "project" || scope === "local";
-  if (
-    action.command !== "claude" ||
-    verb !== "plugin" ||
-    sub !== "uninstall" ||
-    !CLAUDE_PLUGIN_ID.test(id ?? "") ||
-    flag !== "--scope" ||
-    !(scope === "user" || projectScoped) ||
-    rest.length > 0 ||
-    // user scope runs anywhere; project/local only from their project.
-    (projectScoped ? typeof action.cwd !== "string" : action.cwd !== null)
-  )
+  const pending = hostCommandPending(action, res, paths);
+  if (!pending)
     return {
       status: "failed",
       detail: `refusing unreviewed host command: ${action.args.join(" ")}`,
     };
-  const home = paths.home ?? paths.env?.HOME ?? os.homedir();
-  const env = paths.env ?? process.env;
-  const recorded = claudeWorkitInstalls(home, env, action.cwd).some(
-    (install) =>
-      install.id === id &&
-      install.scope === scope &&
-      (install.projectPath === null
-        ? action.cwd === null
-        : path.resolve(install.projectPath) === path.resolve(action.cwd ?? "")),
-  );
-  if (!recorded)
-    return {
-      status: "skipped",
-      detail: `${id} (${scope} scope) is no longer installed`,
-    };
-  const executable = findHostExecutable("claude", { home, env });
-  if (!executable && !paths.runHostCommand)
-    return { status: "failed", detail: missingExecutable("claude") };
-  const step = {
-    command: executable ?? "claude",
-    args: action.args,
-    ...(action.cwd === null ? {} : { cwd: action.cwd }),
-    purpose: `Uninstall the Workit Claude Code plugin ${id} (${scope} scope)`,
-  };
-  const refused = paths.runHostCommand ? null : hostCommandRefusal(home, step.purpose, env);
-  if (refused) return { status: "failed", detail: refused };
-  const result = paths.runHostCommand
-    ? paths.runHostCommand(step)
-    : runHostCommand(step, { home, env });
-  return result.exitCode === 0
-    ? { status: "removed", detail: action.detail }
-    : {
-        status: "failed",
-        detail: result.stderr.trim() || `exit ${result.exitCode}`,
-      };
+  const gone = { status: "skipped" as const, detail: `already gone: ${action.detail}` };
+  if (!pending()) return gone;
+  const { home, env } = permissionPathsOf(paths);
+  const codex = action.command === "codex";
+  const failed = (why: string) => ({
+    status: "failed" as const,
+    detail: codex ? `${why}; ${codexStillThere(res.codexHome)}` : why,
+  });
+  const cwd = action.cwd === null ? {} : { cwd: action.cwd };
+  const purpose = `Remove Workit from ${codex ? "Codex" : "Claude Code"} (${action.detail})`;
+  let result: ReturnType<HostCommandRunner>;
+  if (paths.runHostCommand)
+    result = paths.runHostCommand({ command: action.command, args: action.args, ...cwd, purpose });
+  else {
+    const refused = hostCommandRefusal(home, purpose, env);
+    if (refused) return { status: "failed", detail: refused };
+    try {
+      const step = hostCommand(action.command, action.args, { home, env, ...cwd });
+      result = runHostCommand({ ...step, purpose }, { home, env });
+    } catch (error) {
+      return failed(error instanceof Error ? error.message : String(error));
+    }
+  }
+  if (result.exitCode !== 0)
+    // Another run may have removed it meanwhile.
+    return pending() ? failed(result.stderr.trim() || `exit ${result.exitCode}`) : gone;
+  // Codex answers 0 for a plugin it does not know: its files say whether it is gone.
+  if (codex && !paths.runHostCommand && pending())
+    return failed(`\`${action.detail}\` succeeded and changed nothing`);
+  return { status: "removed", detail: action.detail };
 };
 
 /** Runs one reviewed action. */
@@ -945,7 +1034,7 @@ function applyAction(
     // The plan keeps the record with a kept rules file; this covers one changed after the plan.
     const kept = action.permissionHost === "codex" && existsSync(res.codexRules);
     if (!kept) forgetOwnership(action.permissionHost, permissionPathsOf(paths));
-    status = kept ? "skipped" : "removed";
+    status = kept ? "skipped" : "edited";
     detail = kept ? CODEX_RECORD_KEPT : undefined;
   } else if (action.kind === "remove-completion") {
     // This row's file only: another row's file is that row's to report.
@@ -992,8 +1081,22 @@ function applyAction(
       status = "failed";
       detail = error instanceof Error ? error.message : String(error);
     }
+  } else if (action.kind === "remove-codex-agent") {
+    const inAgents = path.dirname(action.path) === path.join(res.codexHome, "agents");
+    if (inAgents && isWorkitCodexAgent(action.path)) {
+      try {
+        rmSync(action.path, { force: true });
+        status = "removed";
+      } catch (error) {
+        status = "failed";
+        detail = error instanceof Error ? error.message : String(error);
+      }
+    } else {
+      status = "skipped";
+      detail = "no longer the agent file Workit wrote";
+    }
   } else if (action.kind === "host-command") {
-    const outcome = applyClaudeUninstall(action, paths);
+    const outcome = applyHostCommand(action, res, paths);
     status = outcome.status;
     detail = outcome.detail;
   } else if (action.kind === "remove-dir") {
@@ -1095,7 +1198,7 @@ export function applyUninstall(plan: UninstallPlan, paths: UninstallPaths = {}):
     }
   }
   return {
-    ok: entries.every((e) => e.status === "removed" || e.status === "skipped"),
+    ok: entries.every((e) => e.status !== "failed" && e.status !== "not-run"),
     entries,
     skipped,
   };
@@ -1104,6 +1207,6 @@ export function applyUninstall(plan: UninstallPlan, paths: UninstallPaths = {}):
 /** The picker's last line: done, done with problems, or (every row kept) what was kept. */
 export const uninstallOutcomeLine = (result: UninstallResult): string => {
   if (!result.ok) return "Uninstall finished with problems.";
-  if (result.entries.some((entry) => entry.status === "removed")) return "Uninstall complete.";
+  if (result.entries.some((entry) => entry.status !== "skipped")) return "Uninstall complete.";
   return `Nothing removed: kept ${result.entries.map((entry) => entry.path).join(", ")} (each row above says why).`;
 };
