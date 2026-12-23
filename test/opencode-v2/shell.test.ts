@@ -13,17 +13,14 @@ import {
   WORKIT_SKILL_ALIASES,
 } from "@/packages/workit-core/src/core/skill-manifests";
 
-/** The exact 9 registered Workit tool names in registration order. */
+/** The exact registered Workit tool names in registration order. */
 const TOOL_NAMES = [
   "workit_task",
-  "workit_policy",
   "workit_evidence",
   "workit_finding",
   "workit_decision",
   "workit_worker",
-  "workit_state",
   "workit_context",
-  "workit_init_apply",
 ];
 
 type Registered = {
@@ -169,7 +166,7 @@ test("the V2 definition carries the stable workit id and setup", () => {
   expect(typeof definition.setup).toBe("function");
 });
 
-test("setup registers the exact 9 tools with codemode off and object schemas", async () => {
+test("setup registers the exact tools with codemode off and object schemas", async () => {
   const root = repository();
   try {
     const { registered, cleanup } = await harness(root);
@@ -194,9 +191,6 @@ test("setup registers the exact 9 tools with codemode off and object schemas", a
       "affected",
     ]);
     expect(contextTool?.input.properties).not.toHaveProperty("operation");
-    const init = registered.find((tool) => tool.name === "workit_init_apply");
-    expect(init?.input.required).toEqual(["confirmed", "action"]);
-    expect(init?.input.properties.action.enum).toContain("branch_policy");
     expect(cleanup).toBeFunction();
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -262,18 +256,6 @@ test("context rejects mutation-shaped arguments without Git or Workit effects", 
       spawnSync("git", ["status", "--porcelain=v1"], { cwd: root, encoding: "utf8" }).stdout,
     ).toBe(before);
     expect(existsSync(path.join(root, ".workit"))).toBe(false);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("workit_init_apply runs the shared confirmed executor", async () => {
-  const root = repository();
-  try {
-    const { call } = await harness(root);
-    const applied = await call("workit_init_apply", { confirmed: true, action: "gitignore" });
-    expect(applied.ok).toBe(true);
-    expect(existsSync(path.join(root, ".gitignore"))).toBe(true);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -9,7 +9,7 @@ import { shellQuote } from "@workit-dev/core/src/core/person-command";
 import { INLINE_UNASKED_ENV } from "@workit-dev/core/src/approvals/store";
 import { UNSAFE_TEXT } from "@workit-dev/core/src/approvals/inline";
 import { git, moveReleaseTag } from "@workit-dev/core/src/git/ops";
-import { recordStep, unfinishedStep } from "@workit-dev/core/src/git/release";
+import { recordReleased, recordStep, unfinishedStep } from "@workit-dev/core/src/git/release";
 import { planRetag, repointForgeRelease } from "@workit-dev/core/src/git/release-retag";
 import { parseRemoteUrl, resolveRef } from "@workit-dev/core/src/git/rev";
 import { actorFromEnv, appendObserved } from "@workit-dev/core/src/ledger";
@@ -149,6 +149,7 @@ export async function releaseRetag(flags: ParsedFlags, io: Io, deps: GrantDeps):
       forgeRepointed: forge.repointed,
       via: "terminal",
     });
+    recordReleased(io.cwd, actor, { tag, head: plan.to, moved: true });
     const result = { ...data, moved: true, forge };
     const said = `moved ${tag} on ${plan.remote} from ${short(plan.from)} to ${short(plan.to)}; remote tag verified`;
     if (forge.error)

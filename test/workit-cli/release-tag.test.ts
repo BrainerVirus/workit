@@ -205,6 +205,10 @@ test.skipIf(process.platform === "win32")(
     expect(rows(repo.cwd, "release.tagged")).toEqual([
       expect.objectContaining({ tag: "v1.2.3", head }),
     ]);
+    // CI published it and the forge answer named it: one row.
+    expect(rows(repo.cwd, "released")).toEqual([
+      expect.objectContaining({ tag: "v1.2.3", version: "1.2.3", head, kind: "release" }),
+    ]);
   },
 );
 

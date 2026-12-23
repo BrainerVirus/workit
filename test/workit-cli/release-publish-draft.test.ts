@@ -178,6 +178,9 @@ test.skipIf(process.platform === "win32")(
     expect(rows(repo.cwd, "release.draft_published")).toEqual([
       expect.objectContaining({ tag: "v1.2.0", version: "1.2.0", sha: head, url: PUBLISHED_URL }),
     ]);
+    expect(rows(repo.cwd, "released")).toEqual([
+      expect.objectContaining({ tag: "v1.2.0", version: "1.2.0", head, kind: "release" }),
+    ]);
   },
 );
 
@@ -375,7 +378,7 @@ const forgeRelease = (out: { data: { observations: Array<{ kind: string }> } }) 
 test.skipIf(process.platform === "win32")(
   "Given the release v1.2.0 is published, When verify-delivery release --tag v1.2.0 --published runs, Then the forge_release observation holds and it exits 0",
   async () => {
-    const { repo } = draftRepo({ release: true });
+    const { repo, head } = draftRepo({ release: true });
     github({
       [BY_TAG]: JSON.stringify({
         id: 55,
@@ -387,6 +390,11 @@ test.skipIf(process.platform === "win32")(
     const done = await run(VERIFY, repo.cwd);
     expect(done.code, done.stdout + done.stderr).toBe(0);
     expect(forgeRelease(done.json())).toMatchObject({ ok: true, observed: PUBLISHED_URL });
+    // CI made this release: the first look records it, a second one does not.
+    await run(VERIFY, repo.cwd);
+    expect(rows(repo.cwd, "released")).toEqual([
+      expect.objectContaining({ tag: "v1.2.0", version: "1.2.0", head, kind: "release" }),
+    ]);
   },
 );
 
@@ -403,6 +411,7 @@ test.skipIf(process.platform === "win32")(
       note: "no published release v1.2.0 (a draft does not count)",
     });
     expect(out.error).toContain("a draft does not count");
+    expect(rows(repo.cwd, "released")).toEqual([]);
   },
 );
 

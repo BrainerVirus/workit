@@ -12,7 +12,6 @@ import {
 } from "@workit-dev/core/src/core";
 import { changedSourcesSinceLoad, markSourcesLoaded } from "@workit-dev/core/src/core/boundary";
 import { capabilitiesFor, OPENCODE_DESCRIPTOR } from "@workit-dev/core/hooks";
-import { executeInitApply, initApplyRuntime } from "../shared/init-apply";
 import { sameWorkspace } from "../shared/session";
 import { WORKIT_TOOL_CATALOG, workitFamilyOf } from "../shared/tools";
 import { boundInput, nativeWorkerFor, toolCallerFor } from "../tools/workit";
@@ -45,7 +44,7 @@ import {
   settleShellCall,
   type PendingShells,
 } from "./shell-session";
-import { injectSkillNudge, observeSkillLoad } from "./skills";
+import { injectSkillNudge, observePerson, observeSkillLoad } from "./skills";
 import { installRoleAgents } from "./agents";
 import {
   applySpawnModel,
@@ -284,11 +283,6 @@ const setup = async (ctx: Context): Promise<() => void> => {
             return respond(runFamily(family, input, { ...session, id: identity }, store, null));
           }
           if (family !== null) return respond(runFamily(family, input, session, store, workerId));
-          if (spec.name === "workit_init_apply") {
-            // The shared executor already returns the contract JSON; prose
-            // checking stays core-side.
-            return { content: executeInitApply(input as never, root, initApplyRuntime) };
-          }
           return respond(failure("not_found", `unknown Workit tool ${spec.name}`));
         },
       });
@@ -329,13 +323,14 @@ const setup = async (ctx: Context): Promise<() => void> => {
     if (!delivery) return session.running === false ? "hold" : "tool";
     return delivery === "queue" || session.running || session.undoStaged ? "hold" : "prompt";
   };
-  /** What a claude-agent session has not seen yet, at a user prompt or after a tool. */
+  /** At a user prompt or after a tool: note the person, then what a claude-agent session has not seen yet. */
   const updateClaude = async (
     sessionID: string,
     prompt?: { text: string; delivery: "steer" | "queue" },
   ): Promise<void> => {
     try {
       const session = await sessionFacts(ctx, sessionID);
+      if (session && prompt) observePerson(root, session, prompt.text);
       if (!session || !claude.serves(sessionID, session.model?.providerID)) return;
       const notes: SystemPart[] = [];
       injectNotes(session, modelKey(session.model), notes);
@@ -345,6 +340,11 @@ const setup = async (ctx: Context): Promise<() => void> => {
     } catch {
       // Fail open: a throw here would refuse the user's prompt or fail the tool.
     }
+  };
+  /** A `!` line has no prompt hook, only this event; an agent's shell is a tool call. */
+  const observeShellLine = async (sessionID: string): Promise<void> => {
+    const session = await sessionFacts(ctx, sessionID);
+    if (session && sameWorkspace(root, session.directory)) observePerson(root, session, "!");
   };
   await ctx.tool.hook("execute.before", async (event) => {
     // A write naming an approval ticket is refused before it runs (#864).
@@ -479,6 +479,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
             // One event that cannot be handled must not cost the later ones.
           }
           void stopControl.onEvent(event);
+          if (event.type === "session.shell.started") void observeShellLine(event.data.sessionID);
         }
       } catch {
         // Event delivery must never break hook delivery.

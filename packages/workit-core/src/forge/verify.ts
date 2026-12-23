@@ -32,7 +32,7 @@ import {
 } from "../git/rev";
 import { appendObserved, type LedgerActor } from "../ledger";
 import { landedBranch, type LandedBranch } from "./merge-gate-merged-base";
-import { selectPr } from "./report";
+import { selectPr, titleField } from "./report";
 import type { ResolvedForge } from "./resolve";
 import { redactText } from "./redact";
 import { failure, success, type ForgeResult } from "./types";
@@ -117,6 +117,8 @@ function finish(
   cwd: string,
   report: Omit<DeliveryReport, "delivered">,
   actor: LedgerActor,
+  /** What the row keeps beside the report (a merged PR's title). */
+  extra: { title?: string } = {},
 ): DeliveryReport {
   const delivered =
     report.observations.length > 0 && report.observations.every((entry) => entry.ok);
@@ -129,6 +131,7 @@ function finish(
       head: report.sha,
       ...(report.pr === null ? {} : { pr: report.pr }),
       expect: report.expect,
+      ...extra,
       observations: report.observations.map((entry) => ({
         kind: entry.kind,
         observed: entry.observed,
@@ -363,6 +366,7 @@ export function verifyMerged(
         observations,
       },
       input.actor,
+      titleField(pr.title),
     ),
   );
 }

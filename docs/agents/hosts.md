@@ -54,11 +54,10 @@ refresh that upgrade brings.
 
 `youtrack-tools.ts` `defaultOperations` (PR backlinks, MCP tools) and
 `fetchYouTrackIssueBody` (context reads) route through the same backend.
-`ytrackStatus()` and `ytrackReadiness()` give the doctor, `workit setup` and
-the OpenCode init action ytrack's version and per-host login. Setup and init
-write `youtrack.json` without a token; a leftover `youtrack.token` is only
-checked for existence (doctor warns it can be deleted, setup leaves it
-untouched); `test/workit-core/youtrack-no-token.test.ts` scans shipped source
+`ytrackStatus()` and `ytrackReadiness()` give the doctor and `workit init`
+ytrack's version and per-host login. Init writes `youtrack.json` without a
+token; a leftover `youtrack.token` is only checked for existence (doctor warns
+it can be deleted, init leaves it untouched); `test/workit-core/youtrack-no-token.test.ts` scans shipped source
 so no token read comes back. Every write asks the user first (#780, #864):
 with `youtrack.writes` ask (the default) a plain `workit youtrack
 note|time|meeting|update|create` call is asked on the call itself where the

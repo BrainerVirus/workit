@@ -59,7 +59,7 @@ const GROUP_TITLES: Record<VerbGroup, string> = {
 
 const FAMILIES: readonly string[] = TASK_FAMILY_NAMES;
 
-// One row per verb: its usage line, then its summary. The eight task families
+// One row per verb: its usage line, then its summary. The task families
 // share one row (they share one grammar).
 function helpText(): string {
   const row = (usage: string, summary: string) => `  ${usage}\n      ${summary}`;

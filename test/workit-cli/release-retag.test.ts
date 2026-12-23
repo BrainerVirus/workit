@@ -199,6 +199,12 @@ test.skipIf(process.platform === "win32")(
     const again = await asUser(["1.2.0", "--head"], repo.cwd, "1.2.0");
     expect(again.code).toBe(0);
     expect(again.json().data.moved).toBe(false);
+    const released = () => {
+      const ledger = readLedger(repo.cwd);
+      if (!ledger.ok) throw new Error(ledger.error);
+      return ledger.value.rows.filter((row) => row.type === "released");
+    };
+    expect(released().at(-1)).toMatchObject({ tag: "1.2.0", version: "1.2.0", head: right });
   },
 );
 

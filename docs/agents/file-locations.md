@@ -138,6 +138,10 @@ the per-clone kinds.
 | `<git-common-dir>/workit/notes`      | per clone                 | an agent's or user's notes, never in `.workit/`: `workit dir notes`                                 | agents, the user; `workit doctor --fix` moves untracked `.workit/` files here |
 | `<worktree>/.workit-scratch`         | per worktree              | a verifier's or reviewer's probes in the candidate worktree (hidden through `info/exclude`); a worker's scratch is `<state>/scratch/<repo>/<slice>` | the judge agents                                      |
 
+The store's `hooks/` holds small per-session hook markers. `skills-<session>.json.seen`
+is empty: its mtime is when the prompt hook last wrote a `person.seen` ledger row
+(at most one a minute per session; the row has no text of the message).
+
 The store also holds the task store (`tasks/`, `checkouts/`, `store.json`) and
 `legacy/<checkout>/v2/`, the backup of what older runtimes left in a checkout's
 `.workit/`. Older Workit wrote a self-ignoring `.workit/.gitignore` and

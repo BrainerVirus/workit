@@ -1138,3 +1138,38 @@ test("pr create --fill checks the derived title, and pr edit without --title is 
   );
   expect(refused(longEdit)).toBe(true);
 });
+
+/** A forge fixture whose PR has this title. */
+const titledPr = (name: string, title: string) =>
+  fixture(name).replace(/"number": *12,/u, `"number": 12, "title": ${JSON.stringify(title)},`);
+
+test("Given a PR with a title, When workit pr merge lands it by a method that reads no title, Then its pr.merged row has the title with secrets removed", async () => {
+  const token = `ghp_${"a1B2".repeat(9)}`;
+  const { repo } = setup("github", {
+    ...mergeRoutes("github/pr-passing.json"),
+    [GH_STATUS]: titledPr("github/pr-passing.json", `feat: zebras ${token}`),
+  });
+  grantMerge(repo);
+  await verdict(repo);
+  await run(["pr", "merge", "--method", "rebase", "--keep-branch", "--json"], repo.cwd);
+  const [row] = rows(repo.cwd, "pr.merged");
+  expect(row.title).toStartWith("feat: zebras ");
+  expect(JSON.stringify(row)).not.toContain(token);
+  const listed = await run(["ledger", "list"], repo.cwd);
+  expect(listed.stdout).toContain("feat: zebras");
+});
+
+test("Given a PR merged elsewhere, When pr status or verify-delivery first sees it, Then the row has the title; without one in the answer it has none", async () => {
+  let status = fixture("github/pr-merged.json");
+  const { repo } = setup("github", { ...githubBase(), [GH_STATUS]: () => status });
+  await run(["verify-delivery", "merged", "--pr", "12", "--json"], repo.cwd);
+  expect(rows(repo.cwd, "delivery.verified")[0]).not.toHaveProperty("title");
+  status = titledPr("github/pr-merged.json", "fix: stripes");
+  await run(["pr", "status", "--pr", "12", "--json"], repo.cwd);
+  await run(["verify-delivery", "merged", "--pr", "12", "--json"], repo.cwd);
+  expect(rows(repo.cwd, "pr.status").at(-1)).toMatchObject({
+    state: "merged",
+    title: "fix: stripes",
+  });
+  expect(rows(repo.cwd, "delivery.verified").at(-1)).toMatchObject({ title: "fix: stripes" });
+});

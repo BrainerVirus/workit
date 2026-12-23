@@ -1036,9 +1036,7 @@ test("summary shows the authoritative preview and Apply completes with it", asyn
     const base = mkdtempSync(path.join(os.tmpdir(), "workit-wiz-"));
     const configPath = path.join(base, "config");
     const prevCfg = process.env.WORKIT_CONFIG;
-    const prevYt = process.env.WORKIT_YT_BASE_URL;
     process.env.WORKIT_CONFIG = configPath;
-    process.env.WORKIT_YT_BASE_URL = "https://env.example.com";
     try {
       mkdirSync(configPath, { recursive: true });
       writeFileSync(path.join(configPath, "config.json"), JSON.stringify(seedConfig), "utf8");
@@ -1075,8 +1073,6 @@ test("summary shows the authoritative preview and Apply completes with it", asyn
       expect(frame).toContain("youtrack.json");
       expect(frame).toContain("workspaces.json");
       expect(frame).toContain("https://yt.example.com");
-      expect(frame).toContain("WORKIT_YT_BASE_URL"); // active override exposed
-      expect(frame).toContain("https://env.example.com"); // ...with its actual value
 
       await tty.keys("y"); // apply
       expect(exitCalls).toEqual([true]);
@@ -1084,8 +1080,6 @@ test("summary shows the authoritative preview and Apply completes with it", asyn
     } finally {
       if (prevCfg === undefined) delete process.env.WORKIT_CONFIG;
       else process.env.WORKIT_CONFIG = prevCfg;
-      if (prevYt === undefined) delete process.env.WORKIT_YT_BASE_URL;
-      else process.env.WORKIT_YT_BASE_URL = prevYt;
       rmSync(base, { recursive: true, force: true });
     }
   });
@@ -1096,9 +1090,7 @@ test("malformed configuration blocks Apply in the TTY flow (WZ-06)", async () =>
     const base = mkdtempSync(path.join(os.tmpdir(), "workit-wiz-"));
     const configPath = path.join(base, "config");
     const prevCfg = process.env.WORKIT_CONFIG;
-    const prevYt = process.env.WORKIT_YT_BASE_URL;
     process.env.WORKIT_CONFIG = configPath;
-    delete process.env.WORKIT_YT_BASE_URL;
     try {
       mkdirSync(configPath, { recursive: true });
       writeFileSync(path.join(configPath, "config.json"), JSON.stringify(seedConfig), "utf8");
@@ -1125,8 +1117,6 @@ test("malformed configuration blocks Apply in the TTY flow (WZ-06)", async () =>
     } finally {
       if (prevCfg === undefined) delete process.env.WORKIT_CONFIG;
       else process.env.WORKIT_CONFIG = prevCfg;
-      if (prevYt === undefined) delete process.env.WORKIT_YT_BASE_URL;
-      else process.env.WORKIT_YT_BASE_URL = prevYt;
       rmSync(base, { recursive: true, force: true });
     }
   });

@@ -32,7 +32,7 @@ import {
   type ReleaseWorkflow,
   type WorkflowRun,
 } from "@workit-dev/core/src/core/release-tag";
-import { recordStep, unfinishedStep } from "@workit-dev/core/src/git/release";
+import { recordReleased, recordStep, unfinishedStep } from "@workit-dev/core/src/git/release";
 import { workspaceChangelog, workspaceTrunkCi } from "@workit-dev/core/src/core/workspaces";
 import { NO_CHECKS_GRACE_MS } from "@workit-dev/core/src/forge/ci-presence";
 import type { ResolvedForge } from "@workit-dev/core/src/forge/resolve";
@@ -417,6 +417,7 @@ export async function releaseTag(argv: string[], io: Io, pushTag: TagPush): Prom
       url: waited.release.url,
       created: false,
     });
+    recordReleased(io.cwd, actor, { tag, head: plan.target });
   } else if (wait) notes.push("--wait needs a forge remote: nothing to watch");
   return emit(io, ok({ ...plan, ci, push: pushed.data, forgeRelease, notes }), () => [
     `tagged ${tag} on ${plan.at} (${short(plan.target)}) and pushed it to ${plan.remote}; remote tag verified; no local branch moved`,
@@ -575,6 +576,7 @@ export async function publishDraft(
       latest: options.latest,
       grant: scoped.source,
     });
+  recordReleased(io.cwd, actor, { tag, head: plan.sha });
   const next = `workit verify-delivery release --tag ${tag} --published`;
   const data = { ...plan, url: published.data.url, latest: options.latest, next };
   const said = `published the draft release ${tag} (${short(plan.sha)} on ${plan.remote}/${plan.production})${options.latest ? " as Latest" : ""}${published.data.url ? `: ${published.data.url}` : ""}`;
@@ -672,6 +674,7 @@ export async function notesEdit(argv: string[], io: Io): Promise<number> {
         data: { tag },
       }),
     );
+  recordReleased(io.cwd, actorFromEnv(io.env), { tag });
   const merged = mergeReleaseBody(current.data.body, tag, changelogBlock(tag, found.section));
   if (!merged.ok) return forgeFail(io, merged, { tag });
   const body = merged.data;

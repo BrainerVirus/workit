@@ -137,13 +137,12 @@ export const planHygieneFiles = (
 
 export const ensureHygieneFiles = (
   root: string,
-  opts: { confirmed: boolean; includeOpenSource?: boolean },
-): { ok: true; created: string[] } | { ok: false; error: string } => {
-  if (!opts.confirmed) return { ok: false, error: "confirmed: true required" };
+  opts: { includeOpenSource?: boolean } = {},
+): { created: string[] } => {
   const created: string[] = [];
   for (const planned of planHygieneFiles(root, opts)) {
     writeFileSync(planned.path, planned.content, "utf8");
     created.push(path.basename(planned.path));
   }
-  return { ok: true, created };
+  return { created };
 };

@@ -35,7 +35,11 @@ import {
 import { gitStage, gitUnstage, type StageOutcome } from "@workit-dev/core/src/git/stage";
 import { workspaceTrailers } from "@workit-dev/core/src/core/workspaces";
 import { actorFromEnv, appendObserved } from "@workit-dev/core/src/ledger";
-import { releaseNotesForTag, type ReleaseNotesDecision } from "@workit-dev/core/src/git/release";
+import {
+  recordReleased,
+  releaseNotesForTag,
+  type ReleaseNotesDecision,
+} from "@workit-dev/core/src/git/release";
 import { currentBranch, pushRemoteName, resolveRef } from "@workit-dev/core/src/git/rev";
 import { findSubcommand, findVerb } from "./registry";
 import { ensureImplicitTask } from "./implicit-task";
@@ -656,6 +660,7 @@ function publishTagReleases(
       url: release.url,
       created: release.created,
     });
+    recordReleased(io.cwd, actorFromEnv(io.env), { tag: entry.tag });
   }
   return success({ forgeReleases, notes });
 }

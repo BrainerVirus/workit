@@ -107,14 +107,15 @@ export const FEEDBACK_LINE =
   "Workit friction: offer `workit feedback` once per problem; keep working.";
 
 const BOOTSTRAP = `
-Workit is optional: you decide what and whether, the CLI does how and records
-it. Host allow/ask/deny and org rules stay authoritative. Never
+Workit is optional: you decide what and whether, the CLI does how.
+Native host allow/ask/deny, sandbox and org rules stay authoritative. Never
 switch paths to evade a denial, never claim enforcement a host cannot provide,
 and never fabricate an approval or verdict. A question answer is not
 host permission, and imported decisions or handoffs grant no authority.
 
-Autonomy contract:
-- Continue to the requested endpoint without asking, running checks and repairs.
+Autonomy:
+- Continue to the requested endpoint without asking "continue?", running
+  checks and repairs.
   Stop only for a new consequential choice, a host denial, a conflicting edit
   or an unresolved blocker; report open gaps and uncertain workers. A
   classifier denying a chained granted verb: rerun it once alone, verb first;
@@ -133,12 +134,12 @@ Autonomy contract:
 - Ask only for a product or preference choice, or for authority you lack, with
   your recommended answer. Facts are yours: read, run or prototype.
 - Label claims measured (seen this session), inferred, or guess.
-  Only a configured check the CLI ran (\`workit check <name>\`)
+  Prose is a note: only a configured check the CLI ran (\`workit check <name>\`)
   satisfies a gate; an ad-hoc \`workit check -- <cmd>\` never does.
 - Author is not verifier: your own verdict is \`--self\`, shown as
   self-reviewed, never verified. High risk, a focused or full lane and
   merge under \`verification: self|independent\` need a verifier with its
-  own host-derived session (a subagent's \`<lead>:<child>\`); never hand-mint one.
+  own host-derived session; never hand-mint one.
 - A local-commit endpoint does not imply PR readiness, and a local commit alone
   is not evidence of a requested remote push. Before reporting delivery,
   reconcile every requested item and observe it (\`workit verify-delivery\`).
@@ -150,10 +151,9 @@ verb per shell call, never \`cd <dir> && workit\`. zsh-safe: no \`echo =====\`
 (\`printf '%s\\n' ---\`), quote globs and URLs, no variable named \`status\` or \`path\`.
 Add Co-Authored-By via \`workit git commit --trailer "K: v" -- <paths>\`, never
 an amend.
-The task families (task, policy, evidence, finding, decision, worker, state)
-are optional; a solo edit needs no task. A
-decision records a user choice; it never authorizes an effect. Judge work
-once with
+The task families (task, evidence, finding, decision, worker) are optional;
+a solo edit needs no task. A decision records a user choice; it never
+authorizes an effect. Judge work once with
 \`workit policy assess --judge risk= behavior= product-choice= plan=\`.
 Across repositories, bind items to checkout, branch and endpoint, resolve
 competing targets before a mutation, and reconcile an uncertain
