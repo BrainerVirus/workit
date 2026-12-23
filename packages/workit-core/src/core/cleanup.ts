@@ -41,6 +41,7 @@ import { GIT_TIMEOUTS, pushRemoteName } from "../git/rev";
 import { FANOUT_TOKEN_FILE } from "../hooks/worktree-confine";
 import {
   appendObserved,
+  ledgerPath,
   parseKeepTarget,
   readLedger,
   type KeepTarget,
@@ -1235,6 +1236,8 @@ export function trashWorktree(
   const claim = claimWorktree(admin);
   if (typeof claim === "string") return { kept: claim };
   try {
+    const kept = keepHold(cwd, [worktree], branch);
+    if (kept) return { kept };
     return moveToTrash(cwd, worktree, admin, branch, head);
   } finally {
     claim();
@@ -1311,19 +1314,13 @@ export type TrashPurge = {
   over?: string;
 };
 
-/** Why a trash entry stays: kept by decision, changed since, or in use; null when it may go. */
+/** Why a trash entry stays whatever is decided: changed since, or in use; null when it may go. */
 const purgeHold = (
   cwd: string,
   entry: TrashEntry,
   record: TrashRecord | null,
-  keeps: readonly KeepDecision[],
   env: NodeJS.ProcessEnv,
 ): string | null => {
-  const kept =
-    keptBy(keeps, "worktree", (target) =>
-      [entry.path, entry.from].some((dir) => canonical(dir) === canonical(target)),
-    ) ?? keptBy(keeps, "branch", (target) => target === entry.branch);
-  if (kept) return `decision ${kept.decision} keeps it`;
   // A restore or a cleanup that was cut short: a worktree in its place is no trash.
   if (unmoved(entry) && fs.existsSync(entry.path))
     return `it is in its own place, ${entry.path}; workit gc --restore ${entry.name} finishes that`;
@@ -1341,7 +1338,8 @@ const purgeHold = (
 };
 
 /**
- * Delete one trash entry for good, under its claim; why it stays, or null. The
+ * Delete one trash entry for good, under its claim; why it stays, or null.
+ * `taken`: another process has the claim, so the entry is leaving anyway. The
  * record says so before the first file goes: a purge killed midway is finished
  * by the next one, and a restore does not take what is left for the whole.
  */
@@ -1349,14 +1347,22 @@ const purgeEntry = (
   cwd: string,
   entry: TrashEntry,
   admin: string | undefined,
-  keeps: readonly KeepDecision[],
+  keeps: () => ReturnType<typeof readKeeps>,
   env: NodeJS.ProcessEnv,
+  taken: () => void,
 ): string | null => {
   const claim = claimWorktree(admin);
-  if (!admin || typeof claim === "string") return String(claim);
+  if (!admin) return String(claim);
+  if (typeof claim === "string") {
+    taken();
+    return claim;
+  }
   try {
     const record = readRecord(admin);
-    const held = purgeHold(cwd, entry, record, keeps, env);
+    // The keeps last: the other checks take time.
+    const held =
+      purgeHold(cwd, entry, record, env) ??
+      keepHold(cwd, [entry.path, entry.from], entry.branch, keeps);
     if (held) return held;
     if (fs.existsSync(entry.path)) {
       writeRecord(admin, entry.path, record?.bytes ?? null, true);
@@ -1396,10 +1402,12 @@ export function purgeTrash(
       return { entry, admin, record: readRecord(admin), merged: admin && landedIn(admin)?.merged };
     });
   if (!left.length && !branches.length) return out;
-  const { keeps, error } = readKeeps(cwd);
-  const stop = redirected() ?? error;
+  const stop = redirected();
+  const keeps = keepReader(cwd);
+  /** Entries another process purges or restores now: they no longer count for the size limit. */
+  const leaving = new Set<TrashEntry>();
   const drop = ({ entry, admin }: (typeof left)[number], early: boolean): boolean => {
-    const reason = stop ?? purgeEntry(cwd, entry, admin, keeps, env);
+    const reason = stop ?? purgeEntry(cwd, entry, admin, keeps, env, () => leaving.add(entry));
     if (reason) {
       out.kept.push({
         name: entry.name,
@@ -1418,28 +1426,26 @@ export function purgeTrash(
   const due = left.filter(({ entry, record }) => expired(entry.at, days) || record?.purging);
   for (const item of due) drop(item, false);
   const sized = left
-    .filter(({ entry }) => !unmoved(entry) && fs.existsSync(entry.path))
+    .filter(({ entry }) => !unmoved(entry) && !leaving.has(entry) && fs.existsSync(entry.path))
     .map((item) => ({ item, bytes: item.record?.bytes ?? directoryBytes(item.entry.path) }));
   let total = sized.reduce((sum, { bytes }) => sum + bytes, 0);
   for (const { item, bytes } of sized) {
     if (total <= (limit.bytes ?? TRASH_BYTES)) break;
     if (!expired(item.entry.at, 1))
       out.over = "the trash is over its size limit; what was trashed in the last 24 hours stays";
-    else if (!due.includes(item) && drop(item, true)) total -= bytes;
+    else if (!due.includes(item) && (drop(item, true) || leaving.has(item.entry))) total -= bytes;
   }
   for (const { name, ref, tip, at } of branches) {
-    const kept = keptBy(keeps, "branch", (target) => target === name);
     const user = left.find(
       ({ entry, merged }) => entry.branch === name || entry.head === tip || merged === tip,
     );
     const reason =
       stop ??
-      (kept ? `decision ${kept.decision} keeps it` : null) ??
       (user ? `its worktree ${user.entry.name} stays in the trash` : null) ??
       underBranch<string | null>(
         cwd,
         name,
-        () => gitError(cwd, ["update-ref", "-d", ref, tip]),
+        () => keepHold(cwd, [], name, keeps) ?? gitError(cwd, ["update-ref", "-d", ref, tip]),
         (held) => held,
       );
     if (reason) out.kept.push({ name, reason });
@@ -1766,6 +1772,98 @@ const keptBy = (
   kind: KeepTarget["kind"],
   match: (target: string) => boolean,
 ): KeepDecision | undefined => keeps.findLast((keep) => keep.kind === kind && match(keep.target));
+
+/** readKeeps for many items: each call looks at the ledger file, and reads it again only when that changed. */
+const keepReader = (cwd: string): (() => ReturnType<typeof readKeeps>) => {
+  const file = ledgerPath(cwd);
+  if (!file.ok) return () => readKeeps(cwd);
+  let last: { key: string; read: ReturnType<typeof readKeeps> } | null = null;
+  return () => {
+    // Before the read: a row added in between is read again next time.
+    const stat = fs.statSync(file.value, { bigint: true, throwIfNoEntry: false });
+    const key = stat ? [stat.ino, stat.size, stat.mtimeNs].join(" ") : "none";
+    if (last?.key !== key) last = { key, read: readKeeps(cwd) };
+    return last.read;
+  };
+};
+
+/**
+ * The keep decision, read now, that holds one of the worktrees `dirs` or
+ * `branch`, or why the keeps cannot be read; null when neither. Read under the
+ * item's claim right before it goes: a list made earlier misses later keeps.
+ */
+const keepHold = (
+  cwd: string,
+  dirs: readonly string[],
+  branch: string | null,
+  read = () => readKeeps(cwd),
+): string | null => {
+  const { keeps, error } = read();
+  if (error) return error;
+  const own = new Set(dirs.map(canonical));
+  const kept =
+    keptBy(keeps, "worktree", (target) => own.has(canonical(target))) ??
+    keptBy(keeps, "branch", (target) => target === branch);
+  return kept ? `decision ${kept.decision} keeps it` : null;
+};
+
+/**
+ * Run `record`, which writes a decision with the keeps `values`, while no
+ * cleanup or purge can begin to delete what they name; `late` answers, and
+ * nothing is recorded, when one of them has begun.
+ */
+export function underKeeps<T>(
+  cwd: string,
+  values: readonly string[],
+  record: () => T,
+  late: (reason: string) => T,
+): T {
+  const targets = values.flatMap((value) => parseKeepTarget(value, cwd) ?? []);
+  const dirs = new Set(
+    targets.filter(({ kind }) => kind === "worktree").map(({ target }) => canonical(target)),
+  );
+  const names = new Set(targets.filter(({ kind }) => kind === "branch").map((one) => one.target));
+  if (!dirs.size && !names.size) return record();
+  const trash = new Map(trashEntries(cwd).map((entry) => [entry.path, entry]));
+  const trees = registeredWorktrees(cwd)
+    .slice(1)
+    .map((tree) => ({ at: path.resolve(tree.path), branch: shortBranch(tree.branch) }))
+    .filter(({ at, branch }) => {
+      const entry = trash.get(at);
+      return (
+        [at, entry?.from].some((dir) => dir && dirs.has(canonical(dir))) ||
+        [branch, entry?.branch].some((name) => name && names.has(name))
+      );
+    });
+  const admins = trees.length ? adminDirs(cwd) : null;
+  const claims: (() => void)[] = [];
+  // Worktrees first, then branches, as everyone who needs both.
+  const withBranches = (left: readonly string[]): T =>
+    left.length
+      ? underBranch(
+          cwd,
+          left[0],
+          () => withBranches(left.slice(1)),
+          (held) => late(`${left[0]}: ${held}`),
+        )
+      : record();
+  try {
+    for (const { at } of trees) {
+      const admin = admins?.get(at);
+      const claim = admin ? claimWorktree(admin) : GONE;
+      if (typeof claim !== "string") claims.push(claim);
+      const begun = readRecord(admin)?.purging && trash.get(at);
+      if (begun)
+        return late(
+          `${at}: its deletion has begun; its commit is ${begun.head} (git branch <name> ${begun.head})`,
+        );
+      if (typeof claim === "string") return late(`${at}: ${claim}`);
+    }
+    return withBranches([...names]);
+  } finally {
+    for (const claim of claims) claim();
+  }
+}
 
 const procLine = (proc: { id: string; cmd: string; reason: string }): string =>
   `process ${proc.id} (${proc.cmd}) ${proc.reason}`;
@@ -2401,6 +2499,11 @@ export function sweepWorktrees(
     const keep = (reason: string) => out.kept.push({ path: entry.path, branch, reason });
     if (landed && !landed.only.has(entry.path)) continue;
     if (entry.prunable) {
+      const held = keepHold(cwd, [entry.path], branch);
+      if (held) {
+        keep(held);
+        continue;
+      }
       out.removable.push({
         ...pick(entry, branch),
         place: placeOf(entry.path, env),
@@ -2596,13 +2699,13 @@ export function sweepWorktrees(
       dropBranch(candidate.branch, at.head);
   }
   if (stale) {
-    const pruned = gitRun(cwd, ["worktree", "prune"], SLOW);
-    if (pruned.ok)
+    const failed = pruneStale(cwd);
+    if (failed === null)
       for (const candidate of out.removable.filter((c) => c.reason === "stale")) {
         out.removed.push(candidate.path);
         dropScratch(candidate.path);
       }
-    else out.notes.push(`git worktree prune failed: ${firstLine(pruned.stderr)}`);
+    else out.notes.push(failed);
   }
   for (const entry of out.goneBranches) dropBranch(entry.name, gone.get(entry.name) ?? "");
   if (!landed) {
@@ -2627,6 +2730,31 @@ export function sweepWorktrees(
   }
   return out;
 }
+
+/**
+ * `git worktree prune`, with every registration it would drop claimed; why it
+ * did not run, or null. It takes them all or none, so one that is kept keeps
+ * the others too.
+ */
+const pruneStale = (cwd: string): string | null => {
+  const admins = adminDirs(cwd);
+  const claims: (() => void)[] = [];
+  try {
+    for (const tree of nativeWorktrees(cwd).filter((entry) => entry.prunable)) {
+      const admin = admins.get(tree.path);
+      const claim = admin ? claimWorktree(admin) : null;
+      if (typeof claim === "function") claims.push(claim);
+      const held =
+        (typeof claim === "string" ? claim : null) ??
+        keepHold(cwd, [tree.path], shortBranch(tree.branch));
+      if (held) return `stale registrations stay: ${tree.path}: ${held}`;
+    }
+    const failed = gitError(cwd, ["worktree", "prune"], SLOW);
+    return failed && `git worktree prune failed: ${failed}`;
+  } finally {
+    for (const claim of claims) claim();
+  }
+};
 
 const pick = (entry: WorktreeEntry, branch: string | null) => ({
   path: entry.path,
@@ -2683,6 +2811,7 @@ export const dropRef = (
         const mark = restoredMark(cwd, branch);
         if (mark && Number(textOf(mark) ?? -1) >= judged) return "it was restored meanwhile";
         const failed =
+          keepHold(cwd, [], branch) ??
           backupBranch(cwd, branch, tip) ??
           gitError(cwd, ["update-ref", "--no-deref", "-d", ref, tip]);
         if (failed === null) dropBranchConfig(cwd, branch);

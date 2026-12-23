@@ -169,7 +169,9 @@ worktree's own refs, also when `git gc --prune=now` ran meanwhile.
 After 14 days the next merge cleanup or `workit gc --worktrees --apply` deletes
 it for good, together with the branch's backup: `purged <name> from the trash`.
 It first looks again, and keeps an entry that got a change or a commit, that is
-in use, or that a decision keeps (`kept <name>:` and the reason). An edit that
+in use, or that a decision keeps (`kept <name>:` and the reason). A keep counts
+until the deletion of that very entry begins, also when the purge is already at
+work on others. An edit that
 git hides is not seen then, and goes.
 
 When the state dir was moved or is not mounted, nothing is purged: the entry is
@@ -265,6 +267,10 @@ Two opt-outs leave finished work in place:
   (`--supersedes <id>`) lifts the keep, including the registry's keep mark on
   a `proc:` process, unless the new decision keeps the same item again.
   `--keep` is refused with `--by decider`: only the user keeps their work.
+  Each cleanup reads the keeps again right before it removes an item, so one
+  recorded while a cleanup runs still counts. A keep of something whose
+  deletion has begun came too late: the command says so, names the commit,
+  records nothing and exits with an error.
 
 ## Sweeping leftovers: `workit gc --worktrees`
 
@@ -303,7 +309,8 @@ removal only when all of these hold:
 - It is not the main checkout or the checkout the command runs in.
 
 Registrations whose directory no longer exists are listed as `stale`, and
-`--apply` prunes them.
+`--apply` prunes them. Git prunes all of them or none, so when a decision keeps
+one, or the keep decisions cannot be read, they all stay.
 
 With `--apply`, Workit checks each listed worktree again right before it
 removes it: one that moved, got a change or came into use meanwhile is kept.
