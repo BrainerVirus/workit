@@ -20,6 +20,9 @@ import {
 } from "@/packages/workit-core/src/hooks/deadline";
 import { fixture, tempRoot } from "./hook-fixtures";
 
+/** What a loaded runner may take until the judgement starts: with 20 ms a call was late before it began. */
+const MARGIN_MS = 500;
+
 // This file tests the hosts' own deadlines: drop the run-wide long one the
 // test preload sets (test/shared/state-isolation.ts) while it runs.
 // A confined verifier's payload below: its own WORKIT_STATE_DIR keeps any
@@ -286,7 +289,7 @@ test("Given a Claude Code PreToolUse that starts past the hard limit, When it ru
 
 test("Given a late Claude Code PreToolUse whose judgement overruns the hard limit, When it returns, Then it skips naming the hard limit after the late row", async () => {
   const out = await run(claudeCodeAdapter, denyWorthy(), {
-    startedAt: Date.now() - 12_000 + 20,
+    startedAt: Date.now() - 12_000 + MARGIN_MS,
     dispatch: NEVER,
   });
   expect(out.json).toEqual({
@@ -405,7 +408,7 @@ test.each([
 
 test("Given a late Claude Code raw push whose judgement overruns the hard limit, When it returns, Then it is denied unjudged after the late row", async () => {
   const out = await run(claudeCodeAdapter, shellCall("claude-code", "git push"), {
-    startedAt: Date.now() - 12_000 + 20,
+    startedAt: Date.now() - 12_000 + MARGIN_MS,
     dispatch: NEVER,
   });
   expect(out.json).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } });
@@ -417,7 +420,7 @@ test("Given a late Claude Code raw push whose judgement overruns the hard limit,
 
 test("Given a Claude Code raw push whose in-time judgement overruns only the soft deadline, When it returns, Then it skips (under the hard limit)", async () => {
   const out = await run(claudeCodeAdapter, shellCall("claude-code", "git push"), {
-    startedAt: Date.now() - 8_000 + 20,
+    startedAt: Date.now() - 8_000 + MARGIN_MS,
     dispatch: NEVER,
   });
   expect(out.skips).toEqual([expect.objectContaining({ outcome: "skip" })]);
