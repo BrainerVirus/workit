@@ -4,7 +4,7 @@ import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from
 import os from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
-import { appendObserved } from "@/packages/workit-core/src/ledger";
+import { appendHookObserved, appendObserved } from "@/packages/workit-core/src/ledger";
 import { recordIssuedSession } from "@/packages/workit-core/src/host-session";
 import { forgeDeps } from "@/packages/workit-cli/src/verbs/forge-common";
 import { fixture, replayRunner } from "@/test/shared/helpers/forge-replay";
@@ -987,4 +987,20 @@ test("Given a local branch of the PR's name at another commit, or a number the r
   expect(missing.json().error).toContain("origin has no PR 8");
   expect(await verdicts()).toEqual([]);
   expect(git(clone, "for-each-ref")).toBe(before);
+});
+
+test("Given person.seen rows, When ledger list runs, Then they are left out and do not use up --last, unless --type asks for them", async () => {
+  const root = featureRepo();
+  await run(root, ["ledger", "decision", "keep it", "--why", "because"]);
+  for (const session of ["s-1", "s-2"])
+    appendHookObserved(root, {
+      type: "person.seen",
+      actor: { host: "opencode", session, agentId: null },
+    });
+  const types = async (...args: string[]) =>
+    (await run(root, ["ledger", "list", ...args, "--json"]))
+      .json()
+      .data.rows.map((row: { type: string }) => row.type);
+  expect(await types("--last", "1")).toEqual(["decision"]);
+  expect(await types("--type", "person.seen")).toEqual(["person.seen", "person.seen"]);
 });

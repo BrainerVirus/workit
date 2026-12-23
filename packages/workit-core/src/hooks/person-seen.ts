@@ -16,6 +16,14 @@ const EVERY_MS = 60_000;
  * `<local-command-stdout>`, `<bash-input>`, `<subagent_notification>`).
  */
 const HOST_BLOCK = /^\s*<[a-z]+[-_][\w-]+[\s>]/;
+/**
+ * The brief that `workit sessions ask` and `continue-in` start a host with. Its
+ * own words are the mark: the environment of `opencode run` never reaches the
+ * background service that runs the plugin, and `continue-in` goes on as the
+ * person's own session.
+ */
+const WORKIT_BRIEF =
+  /^(?:Answer a question about|Continue the work of) [\w-]+ session [^]{1,2000}?\nsource: [\w-]+ session /;
 /** A slash command (`/review 12`), never a path (`/tmp/x`). */
 const COMMAND = /^\s*\/[\w:-]+(?:\s|$)/;
 
@@ -27,6 +35,7 @@ const COMMAND = /^\s*\/[\w:-]+(?:\s|$)/;
 const typed = (host: HookInput["host"], prompt: string): boolean =>
   prompt.trim() !== "" &&
   !HOST_BLOCK.test(prompt) &&
+  !WORKIT_BRIEF.test(prompt) &&
   !relayedMessage(prompt) &&
   (host === "opencode" || !COMMAND.test(prompt));
 

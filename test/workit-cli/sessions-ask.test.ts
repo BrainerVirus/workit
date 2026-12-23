@@ -12,9 +12,12 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { spawnSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
+import { recordPersonSeen } from "@/packages/workit-core/src/hooks/person-seen";
+import { readLedger } from "@/packages/workit-core/src/ledger";
 
 const FIXTURE = path.resolve(import.meta.dir, "../fixtures/index-db/claude-projects");
 const OTHER = "22222222-2222-4222-8222-222222222222";
@@ -140,4 +143,36 @@ test("Given ask without a question, Then it refuses naming its usage", async () 
   const { code, stdout } = await cli(root, env, ["sessions", "ask", OTHER, "--print", "--json"]);
   expect(code).not.toBe(0);
   expect((JSON.parse(stdout) as { error: string }).error).toContain("workit sessions ask");
+});
+
+test("Given the prompt that `sessions ask` or `continue-in` starts a host with, When that host's prompt hook sees it, Then no person.seen row; the person's own words still write one", async () => {
+  const { root, env, work } = setup();
+  spawnSync("git", ["init", "-q", work], { timeout: 30_000 });
+  mkdirSync(path.join(work, ".git", "workit"));
+  const launch = async (...argv: string[]): Promise<Launch> => {
+    const done = await cli(root, env, ["sessions", ...argv, "--print", "--json"]);
+    expect(done.code, done.stderr).toBe(0);
+    return JSON.parse(done.stdout).data;
+  };
+  const asked = await launch("ask", "2222", "what failed?", "--host", "opencode");
+  const continued = await launch("continue-in", "2222", "--host", "opencode");
+  const seen = (prompt: string, host: "opencode" | "codex_cli") => {
+    recordPersonSeen(
+      {
+        host,
+        cwd: work,
+        session: { id: `s-${host}`, agentId: null, agentType: null, parentId: null },
+        permissionMode: null,
+        transcriptPath: null,
+        event: { kind: "context.turn", prompt },
+      },
+      prompt,
+    );
+    const ledger = readLedger(work);
+    if (!ledger.ok) throw new Error(ledger.error);
+    return ledger.value.rows.filter((row) => row.type === "person.seen").length;
+  };
+  for (const host of ["opencode", "codex_cli"] as const)
+    for (const { argv } of [asked, continued]) expect(seen(argv.at(-1) ?? "", host)).toBe(0);
+  expect(seen("Continue the work of codex session 12, please", "opencode")).toBe(1);
 });

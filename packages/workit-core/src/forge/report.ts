@@ -532,7 +532,7 @@ export function buildStatusDoc(
 
 /** A PR title as a merge row keeps it: secrets removed, cut to 200 characters. */
 export const titleField = (title: string | undefined): { title?: string } =>
-  title?.trim() ? { title: redactText(title.trim()).slice(0, 200) } : {};
+  title?.trim() ? { title: Array.from(redactText(title.trim())).slice(0, 200).join("") } : {};
 
 /**
  * Record what the forge said about a PR as a CLI-observed `pr.status` row

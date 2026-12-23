@@ -13,7 +13,13 @@
 //   pushes production, the merge-back branches and the tag through the
 //   existing `--release` push, publishes the forge release and verifies it.
 // - publish is the one path that pushes a release branch (verbs/release.ts).
-import { readLedger, appendObserved, type LedgerActor } from "../ledger";
+import {
+  appendObserved,
+  ledgerPath,
+  readLedger,
+  withLedgerLock,
+  type LedgerActor,
+} from "../ledger";
 import { failure, success, type ForgeResult } from "../forge/types";
 import { vcsConfig } from "../core/vcs-config";
 import { trackBranchName } from "../core/release-tracks";
@@ -91,11 +97,11 @@ const versionIn = (template: string, branch: string): string | null => {
 
 type ReleaseRow = Record<string, unknown> & { type: string };
 
-/** This repository's release.* ledger rows, oldest first. */
-const releaseRows = (cwd: string): ReleaseRow[] => {
+/** This repository's ledger rows whose type starts with `prefix`, oldest first. */
+const releaseRows = (cwd: string, prefix = "release."): ReleaseRow[] => {
   const ledger = readLedger(cwd);
   if (!ledger.ok) return [];
-  return ledger.value.rows.filter((row) => row.type.startsWith("release."));
+  return ledger.value.rows.filter((row) => row.type.startsWith(prefix));
 };
 
 const record = (cwd: string, actor: LedgerActor, row: ReleaseRow): void => {
@@ -962,25 +968,34 @@ const versionOfTag = (cwd: string, tag: string): { version: string; pkg: boolean
 /**
  * One `released` row per tag: a release that is out, published by a Workit
  * verb or, when the verb only saw it on the forge, by CI. The first
- * observation stands. `head` defaults to the local tag's commit.
+ * observation stands; only a retag (`moved`) adds a row with the new head, so
+ * the newest row of a tag counts. `head` defaults to the local tag's commit.
+ * Looked up and written under the ledger's lock: two processes that see a
+ * release at once write one row.
  */
 export function recordReleased(
   cwd: string,
   actor: LedgerActor,
-  release: { tag: string; head?: string | null; kind?: ReleaseKind },
+  release: { tag: string; head?: string | null; kind?: ReleaseKind; moved?: boolean },
 ): void {
   const { tag } = release;
-  const ledger = readLedger(cwd);
-  if (!ledger.ok || ledger.value.rows.some((row) => row.type === "released" && row.tag === tag))
-    return;
+  const file = ledgerPath(cwd);
+  if (!file.ok) return;
   const { version, pkg } = versionOfTag(cwd, tag);
-  record(cwd, actor, {
-    type: "released",
-    version,
-    tag,
-    head: release.head ?? resolveRef(cwd, `refs/tags/${tag}^{commit}`),
-    kind: pkg ? "package" : (release.kind ?? "release"),
-  });
+  const head = release.head ?? resolveRef(cwd, `refs/tags/${tag}^{commit}`);
+  const write = (heldLock: boolean): void => {
+    const last = releaseRows(cwd, "released").findLast((row) => row.tag === tag);
+    if (last && (!release.moved || last.head === head)) return;
+    const kind = pkg ? "package" : (release.kind ?? last?.kind ?? "release");
+    appendObserved(cwd, { type: "released", actor, version, tag, head, kind }, { heldLock });
+  };
+  try {
+    mkdirSync(path.dirname(file.value), { recursive: true });
+    // A lock that stays held never costs the release its row.
+    if (withLedgerLock(file.value, () => (write(true), true)) === null) write(false);
+  } catch {
+    // The release is out; only its row is missing.
+  }
 }
 
 // ---------------------------------------------------------------------------

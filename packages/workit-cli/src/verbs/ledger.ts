@@ -806,7 +806,9 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
     if (rest.length) return usage(io, `unexpected argument: ${rest[0]}`);
     // A voided verdict stays listed, with who voided it and why (#759).
     const voids = verdictVoids(rows);
-    const listed = filterRows(rows, {
+    // When the person typed is for the catch-up, not a step of the work.
+    const shown = values.type ? rows : rows.filter((row) => row.type !== "person.seen");
+    const listed = filterRows(shown, {
       branch: values.branch,
       pr,
       type: values.type,
