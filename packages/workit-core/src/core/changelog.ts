@@ -1,8 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { gitExec, runChangelogRoll } from "./changelog-roll";
-import { withLedgerLock } from "../ledger";
+import { gitExec, runChangelogRoll, withChangelogLock } from "./changelog-roll";
 import { writeFileAtomic } from "./safe-write";
 import { resolveWorkspaceRoot } from "./scripts";
 
@@ -292,11 +291,10 @@ function applyChangelog(
 ): Record<string, any> {
   const file = realTarget(target);
   // Read and written under one lock, or two applies at once lose an entry.
-  // The lock lies beside the file, where the write puts its temp file too.
   fs.mkdirSync(path.dirname(file), { recursive: true });
   return (
-    withLedgerLock(file, () => applyLocked(cwd, target, file, entries, normalizeOnly)) ?? {
-      error: `another changelog write holds ${file}.lock; nothing was written, retry in a moment`,
+    withChangelogLock(file, () => applyLocked(cwd, target, file, entries, normalizeOnly)) ?? {
+      error: `another write to ${target} is in progress; nothing was written, retry in a moment`,
     }
   );
 }
