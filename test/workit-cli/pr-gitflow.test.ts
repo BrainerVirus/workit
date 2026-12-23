@@ -13,6 +13,7 @@ import {
   type Reply,
 } from "@/test/shared/helpers/forge-replay";
 import { useConfigHome, type ConfigHome } from "../shared/grant-home";
+import { judgingTip } from "@/test/shared/helpers/judging-tip";
 
 // `workit pr create` without --base follows the git-flow route of the
 // branch's kind: feature/bugfix -> develop, release/hotfix -> main (with a
@@ -46,7 +47,7 @@ const run = async (argv: string[], cwd: string, session = "author-1") => {
     stdout: (text) => void (stdout += text),
     stderr: (text) => void (stderr += text),
   };
-  const code = await main(argv, io);
+  const code = await main(judgingTip(io.cwd, argv), io);
   return { code, stdout, stderr, json: () => JSON.parse(stdout) };
 };
 

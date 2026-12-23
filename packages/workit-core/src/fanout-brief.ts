@@ -367,7 +367,7 @@ function spawnLines(
       "  verifier SPAWN",
       "workit:verifier",
       { role: "verifier" },
-      `the candidate branch with this slice's ACCEPTANCE and VERIFY; probes go in ${scratch}; ${deps ? `${deps}; ` : ""}record the verdict as \`workit ledger verdict --cwd ${candidate} …\` from any shell directory; ${JUDGE_FINDINGS}`,
+      `the candidate branch with this slice's ACCEPTANCE and VERIFY; probes go in ${scratch}; ${deps ? `${deps}; ` : ""}record the verdict as \`workit ledger verdict --cwd ${candidate} --head <commit judged> …\` from any shell directory; ${JUDGE_FINDINGS}`,
     ),
   ];
 }

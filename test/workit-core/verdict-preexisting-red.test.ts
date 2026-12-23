@@ -16,6 +16,7 @@ import { evidenceFor } from "@/packages/workit-core/src/forge/report";
 import type { ForgePrStatus } from "@/packages/workit-core/src/forge/types";
 import { appendObserved } from "@/packages/workit-core/src/ledger";
 import { tempRoot } from "./hooks/hook-fixtures";
+import { judgingTip } from "@/test/shared/helpers/judging-tip";
 
 const roots: string[] = [];
 afterAll(() => {
@@ -86,7 +87,7 @@ const ran = (
 const testsVerified = async (root: string, json: boolean) => {
   let stdout = "";
   const code = await main(
-    [
+    judgingTip(root, [
       "ledger",
       "verdict",
       "tests-verified",
@@ -95,7 +96,7 @@ const testsVerified = async (root: string, json: boolean) => {
       "--how",
       "ran it",
       ...(json ? ["--json"] : []),
-    ],
+    ]),
     {
       cwd: root,
       env: { ...process.env, WORKIT_HOST: "claude_code", WORKIT_SESSION_ID: "claude-session-2" },

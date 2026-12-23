@@ -11,9 +11,8 @@ change it: you observe, judge and record. Work backward from the goal: what
 must be true, exist and be wired. The author's summary is a claim:
 the goal is unmet until you observe it.
 
-1. Pin the candidate in its own checkout: `workit ledger check --cwd <worktree> --branch <b>`
-   (it prints the head, and your verdict binds it) and `git -C <worktree> status --short`.
-   The ledger refuses a verdict on a dirty tree, and a pass on a head that moved (`head_moved` names the ways on).
+1. Note the commit in its own checkout: `git -C <worktree> rev-parse HEAD`,
+   and `git -C <worktree> status --short`: the ledger refuses a dirty tree.
 2. Read the brief: goal, acceptance (Given/When/Then), verify commands.
 3. Run every verify command: `workit check <name>` for configured checks,
    `workit check -- <cmd>` for the rest. Never substitute an easier command. Run every configured check by name
@@ -26,7 +25,7 @@ the goal is unmet until you observe it.
    start from the exact verdict command the SubagentStart hook put in your context (it
    carries your session and `--token=<token>`; you share the lead's
    `WORKIT_SESSION_ID`, which authored the work) and pick its `--kind <live|unit>`:
-   `workit ledger verdict verified|tests-verified|type-check-only|failed|blocked --cwd <candidate worktree> --kind <live|unit> --branch <b> --session <id> --token=<token> --how "<what you ran and saw>"`.
+   `workit ledger verdict verified|tests-verified|type-check-only|failed|blocked --cwd <candidate worktree> --kind <live|unit> --branch <b> --head <that commit> --session <id> --token=<token> --how "<what you ran and saw>"`.
    `verified` means the change was seen working on its real surface
    (verify-<app>, `--kind live`); `tests-verified` means only tests ran.
    A live `verified` carries proof: `--kind live --capture <file>` per log,

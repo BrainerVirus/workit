@@ -16,6 +16,7 @@ import { readLedger } from "@/packages/workit-core/src/ledger";
 import { getWorkitBootstrap } from "@/packages/workit-opencode/src/bootstrap";
 import { makeRemoteRepo, type RemoteRepo } from "@/test/shared/helpers/git-remote";
 import { useConfigHome, type ConfigHome } from "../shared/grant-home";
+import { judgingTip } from "@/test/shared/helpers/judging-tip";
 
 // Per-workspace `trailers` (retro #268 C1/C2): with `trailers: false` a
 // commit carries no Workit-Session trailer and authorship lives in the ledger
@@ -68,7 +69,7 @@ const run = async (argv: string[], cwd: string, env: NodeJS.ProcessEnv = AUTHOR)
     stdout: (text) => void (stdout += text),
     stderr: (text) => void (stderr += text),
   };
-  const code = await main(argv, io);
+  const code = await main(judgingTip(io.cwd, argv), io);
   return { code, stdout, stderr, json: () => JSON.parse(stdout) };
 };
 

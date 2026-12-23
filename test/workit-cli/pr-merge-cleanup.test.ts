@@ -14,6 +14,7 @@ import {
   type Reply,
 } from "@/test/shared/helpers/forge-replay";
 import { useConfigHome, type ConfigHome } from "../shared/grant-home";
+import { judgingTip } from "@/test/shared/helpers/judging-tip";
 
 // #653: once `workit pr merge` lands a PR and deletes its remote branch, the
 // branch's clean worktree under the managed root and the local branch go and
@@ -48,7 +49,7 @@ const run = async (argv: string[], cwd: string, session = "author-1") => {
     stdout: (text) => void (stdout += text),
     stderr: () => {},
   };
-  const code = await main(argv, io);
+  const code = await main(judgingTip(io.cwd, argv), io);
   return { code, stdout, json: () => JSON.parse(stdout) };
 };
 

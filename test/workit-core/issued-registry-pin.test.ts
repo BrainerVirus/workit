@@ -26,6 +26,7 @@ import {
 import { ISSUED_SESSIONS_MARKER } from "@/packages/workit-core/src/host-session";
 import { insideTempDir } from "@/packages/workit-core/src/store/folder-store";
 import { recordVerdict } from "@/packages/workit-core/src/ledger";
+import { judgingTip } from "@/test/shared/helpers/judging-tip";
 
 setDefaultTimeout(60_000);
 
@@ -101,7 +102,7 @@ const cli = (cwd: string, argv: string[], env: Record<string, string>) => {
   const base = { ...process.env };
   for (const key of ["WORKIT_SESSION_ID", "WORKIT_SESSION_TOKEN", "WORKIT_HOST", "WORKIT_AGENT_ID"])
     delete base[key];
-  const run = spawnSync(process.execPath, [MAIN, ...argv, "--json"], {
+  const run = spawnSync(process.execPath, [MAIN, ...judgingTip(cwd, argv), "--json"], {
     cwd,
     encoding: "utf8",
     env: { ...base, WORKIT_STATE_DIR: hostState, ...env },

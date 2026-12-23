@@ -8,7 +8,7 @@
 //                          # the user's keep: cleanup at the end of work leaves
 //                          # that branch, worktree or registered process (#835)
 //   workit ledger ruling   "<what>" --why "<why>" --cost-if-wrong "<…>" [--ref …]
-//   workit ledger verdict  <result> --how "<method/evidence>" [--kind unit|live|perf|review]
+//   workit ledger verdict  <result> --how "<method/evidence>" --head <commit judged> [--kind unit|live|perf|review]
 //                          [--pr n|--branch b] [--base <ref>] [--surface ui|cli|api]
 //                          [--evidence <ref>…] [--capture <file>…] [--self]
 //                          [--session <id> [--token <t>] | --as <role>]
@@ -55,7 +55,8 @@
 // author session is refused like the author. On a host, `--session` takes
 // only an id a SubagentStart hook issued, with the `--token` (or
 // WORKIT_SESSION_TOKEN) it gave that subagent; the row then carries
-// `sessionBound: true`. Every recorded verdict prints what the gates read
+// `sessionBound: true`. A pass that is not --self names the commit it judged
+// with --head (head_required, audit V1). Every recorded verdict prints what the gates read
 // for its branch (accepted, or not and why). `--pr`
 // must resolve to a branch through the CLI's own PR rows or the PR's head ref,
 // asked of the remote (#1184); it is never guessed from other rows, and a
@@ -72,6 +73,7 @@ import {
   VERDICT_SURFACES,
   actorFromEnv,
   appendObserved,
+  authorVerdict,
   branchForPr,
   branchHead,
   branchScope,
@@ -79,11 +81,11 @@ import {
   carryLabel,
   checkVerdicts,
   clearStanding,
+  commitLine,
   filterRows,
-  judgedHead,
   liftStop,
   namedHead,
-  noteSeen,
+  passes,
   readLedger,
   parseKeepTarget,
   recordDecision,
@@ -100,6 +102,7 @@ import {
   voidCommand,
   dirtyRunRemedy,
   type LedgerRead,
+  type NamedHead,
   type LedgerResult,
   type ReadRow,
   type RecordContext,
@@ -473,7 +476,7 @@ const verdictLines = (check: CoveredCheck): string[] => {
     );
   if (!check.accepted.accepted && check.accepted.reasons.includes("no_verdict"))
     lines.push(
-      `next: workit ledger verdict verified|failed --how "<what you ran>" --branch ${check.branch}  # a non-author session records it`,
+      `next: workit ledger verdict verified|failed --head <commit judged> --how "<what you ran>" --branch ${check.branch}  # a non-author session records it`,
     );
   return lines;
 };
@@ -684,6 +687,32 @@ function judgedPr(
   return { ok: true, value: { branch: name.value, head: judged, pr } };
 }
 
+/** What `--head` takes on a verdict: a commit id, never a name that moves with the branch. */
+const COMMIT_ID = /^[0-9a-f]{7,64}$/u;
+
+/** `12 min`, `3 h` or `5 days`: how long ago an epoch second was. */
+const ago = (seconds: number): string => {
+  const minutes = Math.max(0, Math.floor((Date.now() / 1000 - seconds) / 60));
+  if (minutes < 120) return `${minutes} min`;
+  return minutes < 2880 ? `${Math.floor(minutes / 60)} h` : `${Math.floor(minutes / 1440)} days`;
+};
+
+/** A verdict that does not say which commit it judged; no command here carries the tip, so none is pasted unread. */
+function headRequired(io: Io, branch: string, tip: string | null): number {
+  const shown = tip ? commitLine(io.cwd, tip) : null;
+  return emit(
+    io,
+    fail(
+      "invalid_input",
+      `head_required: say which commit you judged${tip ? `; the tip of ${branch} is ${tip.slice(0, 12)}${shown ? ` ${JSON.stringify(shown.subject.slice(0, 72))}, landed ${ago(shown.at)} ago` : ""}` : ""}`,
+      {
+        unblock:
+          "add --head <sha>, the id (7 or more characters) of the commit you read; if you read an older one, name that one",
+      },
+    ),
+  );
+}
+
 /** The refs a verdict borrows are given back however the command ends. */
 export async function run(argv: string[], io: Io): Promise<number> {
   const filing: Held = { recorded: false, done: null };
@@ -836,8 +865,6 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
     const missing = pr === undefined ? null : missingPrBranch(io, pr, branch);
     if (missing) return emit(io, missing);
     const covered = checkVerdictsCovered(io.cwd, branch, rows);
-    // What this session has before it: its verdict binds that commit (audit V1).
-    noteSeen(io.cwd, actorFromEnv(io.env), branch, rows);
     if (sub !== "check") return emit(io, ok(covered), verdictLines);
     const store = checkLedgerCopy(ledger.value.path, rows);
     const warning = copyWarning(store);
@@ -848,7 +875,11 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
     );
   }
 
-  const judged = sub === "verdict" && pr !== undefined ? judgedPr(io, rows, values, pr) : null;
+  const wanted = values.head?.trim().toLowerCase();
+  const namesCommit = wanted !== undefined && COMMIT_ID.test(wanted);
+  // A --head that is no commit id is refused below, once the session is known not to be the author's.
+  const named = sub !== "verdict" || namesCommit ? values : { ...values, head: undefined };
+  const judged = sub === "verdict" && pr !== undefined ? judgedPr(io, rows, named, pr) : null;
   if (judged && !judged.ok) return failed(io, judged);
   const target: LedgerResult<string | null> = judged
     ? { ok: true, value: judged.value.branch }
@@ -859,24 +890,31 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
     if (misfiled)
       return emit(io, fail("invalid_input", misfiled.error, { unblock: misfiled.unblock }));
   }
-  // A verdict may name the tip or an older commit of its branch; any other row, the tip.
-  const verdictBranch = sub === "verdict" ? (target.value ?? currentBranch(io.cwd)) : null;
-  const wantedHead = values.head?.trim().toLowerCase();
-  let named = judged && wantedHead !== undefined ? judged.value.head : null;
-  if (!judged && wantedHead !== undefined && verdictBranch !== null)
-    named = namedHead(io.cwd, verdictBranch, wantedHead, values.base ?? null);
-  if (values.head !== undefined && !judged && named === null) {
-    const actual = target.value === null ? headSha(io.cwd) : resolveRef(io.cwd, target.value);
-    const wanted = values.head.trim().toLowerCase();
-    if (!actual || wanted.length < 4 || !actual.startsWith(wanted))
+  const verdictBranch = target.value ?? currentBranch(io.cwd);
+  let commit: NamedHead | null =
+    judged && namesCommit ? { head: judged.value.head, note: null } : null;
+  if (wanted !== undefined && !judged && (sub !== "verdict" || namesCommit)) {
+    const actual = target.value === null ? headSha(io.cwd) : branchHead(io.cwd, target.value);
+    if (sub === "verdict" && actual && verdictBranch)
+      commit = namedHead(io.cwd, rows, {
+        branch: verdictBranch,
+        tip: actual,
+        wanted,
+        base: values.base ?? null,
+        result: rest[0],
+      });
+    if (
+      !commit &&
+      (sub === "verdict" || !actual || wanted.length < 4 || !actual.startsWith(wanted))
+    )
       return emit(
         io,
         fail(
           "invalid_input",
-          `--head ${values.head} is not the head of ${target.value ?? "this checkout"}${actual ? ` (${actual.slice(0, 12)})` : ""}`,
+          `--head ${values.head} is not the head of ${target.value ?? "this checkout"}${sub === "verdict" ? " nor another commit of it" : ""}${actual ? ` (${actual.slice(0, 12)})` : ""}`,
           {
             unblock:
-              "a verdict is keyed to the branch head, or to the older commit of the branch that --head names: check --head (or pass --branch/--pr), or drop it",
+              "a verdict is keyed to the branch head, or to an older commit of the branch: name the commit you judged with --head (and its branch with --branch/--pr)",
           },
         ),
       );
@@ -984,23 +1022,33 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
           : refusal.unblock,
       }),
     );
-  // The commit that was judged, before anything asks for checks on a newer one.
-  const settled: ReturnType<typeof judgedHead> =
-    named === null
-      ? judgedHead(context, {
-          result: rest[0],
-          kind: values.kind,
-          self: values.self === true,
-          ...("derivedFrom" in acting ? { derivedFrom: acting.derivedFrom } : {}),
-          ...(judged ? { tip: judged.value.head } : {}),
-        })
-      : { ok: true, value: { head: named } };
-  if (!settled.ok && settled.code !== "not_found") return failed(io, settled);
-  const head = settled.ok ? settled.value.head : undefined;
+  if (verdictBranch !== null) {
+    const tip = judged?.value.head ?? branchHead(io.cwd, verdictBranch);
+    const authored =
+      values.self === true
+        ? null
+        : authorVerdict(io.cwd, rows, {
+            branch: verdictBranch,
+            base: values.base ?? defaultBase(io.cwd),
+            head: tip,
+            session: actor.session,
+            ...("derivedFrom" in acting ? { derivedFrom: acting.derivedFrom } : {}),
+          });
+    if (authored) return failed(io, authored);
+    // A pass names what it judged: the branch may have moved while the judge read (audit V1).
+    const unsaid = wanted === undefined && values.self !== true && passes(rest[0]);
+    if (tip && ((unsaid && values.how?.trim()) || (wanted !== undefined && !namesCommit)))
+      return headRequired(io, verdictBranch, tip);
+  }
   // A verified verdict needs the configured checks: a red or missing one refuses it (#509).
   const evidence =
     values.self !== true && (rest[0] === "verified" || rest[0] === "tests-verified")
-      ? verdictCheckEvidence(io.cwd, target.value, values.base ?? null, head)
+      ? verdictCheckEvidence(
+          io.cwd,
+          target.value,
+          values.base ?? null,
+          commit?.head ?? judged?.value.head,
+        )
       : null;
   const redCheck = evidence?.needed.find((item) => item.status === "failing");
   if (redCheck) {
@@ -1020,7 +1068,10 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
   const missingChecks = evidence?.needed.filter((item) => item.status === "missing") ?? [];
   // A check with no local run is covered when the head's forge CI is green, as the merge gate reads it.
   const ci =
-    missingChecks.length && evidence ? ledgerDeps.headCi(io, target.value, evidence.head) : null;
+    missingChecks.length && evidence
+      ? (seenGreen(rows, commit, evidence.head) ??
+        ledgerDeps.headCi(io, target.value, evidence.head))
+      : null;
   if (missingChecks.length && !ci?.green)
     return emit(
       io,
@@ -1063,7 +1114,7 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
         how: values.how,
         surface: values.surface ?? null,
         self: values.self === true,
-        ...(head ? { head } : {}),
+        ...(commit ? { head: commit.head } : {}),
         evidenceRefs: await evidenceRows(io, values.evidence),
         ...(values.capture?.length ? { captures: values.capture } : {}),
         ...(covered.length
@@ -1094,12 +1145,7 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
       `warning: no passing \`workit check test\` observed on ${(verdict.value.head ?? "this head").slice(0, 12)}; run it before a --self verdict\n`,
     );
   filing.recorded = verdict.ok;
-  if (verdict.ok && settled.ok && settled.value.note) io.stderr(`workit: ${settled.value.note}\n`);
-  const tip = verdict.ok && verdict.value.branch ? branchHead(io.cwd, verdict.value.branch) : null;
-  if (verdict.ok && tip !== null && verdict.value.head !== tip)
-    io.stderr(
-      `workit: recorded for ${(verdict.value.head ?? "").slice(0, 12)}, the commit that was judged; ${verdict.value.branch} is now at ${tip.slice(0, 12)}\n`,
-    );
+  if (verdict.ok && commit?.note) io.stderr(`workit: ${commit.note}\n`);
   // A set verdict (#891): the same row, shared by its set hash with every repository here.
   const shared =
     verdict.ok && values.set !== undefined
@@ -1154,6 +1200,15 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
 }
 
 type HeadCi = { green: boolean; state: string; pr: number | null };
+
+/** CI on an older commit the verdict names: the forge shows only the PR's tip, so the last `pr status` row of it, if green. */
+function seenGreen(rows: readonly ReadRow[], bound: NamedHead | null, head: string): HeadCi | null {
+  if (!bound?.note) return null;
+  const row = rows.findLast(
+    (item) => item.type === "pr.status" && item.observer === "workit_cli" && item.head === head,
+  );
+  return row?.checks === "passing" ? { green: true, state: "passing", pr: row.pr ?? null } : null;
+}
 
 /**
  * CI on `head` of `branch`'s PR, read as `workit pr status` reads it: green

@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import { openStoreDb } from "@/packages/workit-core/src/store/clone-db/schema";
+import { judgingTip } from "@/test/shared/helpers/judging-tip";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -45,7 +46,7 @@ const featureRepo = (): string => {
 const run = async (cwd: string, argv: string[]) => {
   let stdout = "";
   let stderr = "";
-  const code = await main(argv, {
+  const code = await main(judgingTip(cwd, argv), {
     cwd,
     env: { ...process.env, WORKIT_SESSION_ID: "s-reviewer" },
     stdout: (text) => void (stdout += text),

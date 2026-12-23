@@ -344,6 +344,7 @@ export function verdictCommand(options: {
     `--cwd ${options.cwd ? shellQuote(options.cwd) : "<candidate worktree>"}`,
     `--kind ${kind}`,
     `--branch ${options.branch ?? "<branch>"}`,
+    "--head <commit you read>",
     options.session ? `--session ${options.session}` : null,
     options.token ? `--token=${options.token}` : null,
     '--how "<what you ran and saw>"',

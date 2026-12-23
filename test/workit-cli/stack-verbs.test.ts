@@ -34,6 +34,7 @@ import {
 } from "@/packages/workit-core/src/stack";
 import { localLockHost, processStartOf } from "@/packages/workit-core/src/core/store-lock";
 import { makeStackForge, type StackForge } from "@/test/shared/helpers/stack-forge";
+import { judgingTip } from "@/test/shared/helpers/judging-tip";
 
 // S12 `workit stack plan|status|sync|land` over a real bare remote and a
 // stateful fake gh/glab (squash merges really land in the bare repo).
@@ -74,7 +75,7 @@ const run = async (argv: string[], cwd: string, session = "lander-1") => {
     stdout: (text) => void (stdout += text),
     stderr: (text) => void (stderr += text),
   };
-  const code = await main(argv, io);
+  const code = await main(judgingTip(io.cwd, argv), io);
   return { code, stdout, stderr, json: () => JSON.parse(stdout) };
 };
 
