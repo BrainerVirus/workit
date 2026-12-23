@@ -3,6 +3,7 @@
     "repository": {
       "pullRequest": {
         "number": 12,
+        "title": "feat: handle the empty case",
         "url": "https://github.com/o/r/pull/12",
         "state": "OPEN",
         "isDraft": false,

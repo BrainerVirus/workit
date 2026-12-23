@@ -1,7 +1,12 @@
 // OpenCode V2 skill routing: a Workit skill load through the skill tool is
 // recorded for the session, and a new user prompt naming a skill's trigger
 // gets one system line naming the skill (core hooks/skill-nudge.ts).
-import { promptNudge, recordSkillLoad, type HookInput } from "@workit-dev/core/hooks";
+import {
+  promptNudge,
+  recordPersonSeen,
+  recordSkillLoad,
+  type HookInput,
+} from "@workit-dev/core/hooks";
 
 const hookInput = (root: string, sessionID: string, subagent: boolean): HookInput => ({
   host: "opencode",
@@ -26,6 +31,13 @@ export const observeSkillLoad = (
   if (typeof input?.id === "string")
     recordSkillLoad(hookInput(root, String(event.sessionID), false), input.id, "tool");
 };
+
+/** The person typed a message, a command or a `!` line (never in a child session). Never throws. */
+export const observePerson = (
+  root: string,
+  session: { id: string; parentID?: string },
+  text: string,
+): void => recordPersonSeen(hookInput(root, session.id, session.parentID !== undefined), text);
 
 type Part = { type?: unknown; text?: unknown };
 type ContextMessage = { role?: unknown; content?: unknown };

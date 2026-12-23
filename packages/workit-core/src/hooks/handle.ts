@@ -46,6 +46,7 @@ import {
   skillReadIn,
   withContextLine,
 } from "./skill-nudge";
+import { recordPersonSeen } from "./person-seen";
 import { spawnDecision } from "./spawn-gate";
 import { seedStanding, standingDelta } from "./standing";
 import { takeProcNotice } from "./server-gate";
@@ -294,6 +295,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       });
       return NONE;
     case "context.turn": {
+      recordPersonSeen(input, event.prompt);
       if (!usable(descriptor.context.perTurn)) return NONE;
       const current = turnContextText(input, descriptor);
       const turn = resendsOnChange(descriptor) ? changedTurnContext(input, current) : current;

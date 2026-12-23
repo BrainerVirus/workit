@@ -432,5 +432,15 @@ test.skipIf(process.platform === "win32")(
     expect(byTag["pkg-a@0.1.0"]).toMatchObject({ make_latest: "false" });
     expect(String(byTag["pkg-a@0.1.0"].body)).toContain("the pkg-a gadget");
     expect(byTag["1.0.0"]).not.toHaveProperty("make_latest");
+    // 1.0.0 was recorded when its finish published it: still one row each.
+    expect(rows(repo.cwd, "released")).toEqual([
+      expect.objectContaining({ tag: "1.0.0", version: "1.0.0", head: release, kind: "release" }),
+      expect.objectContaining({
+        tag: "pkg-a@0.1.0",
+        version: "0.1.0",
+        head: release,
+        kind: "package",
+      }),
+    ]);
   },
 );

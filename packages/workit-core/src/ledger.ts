@@ -875,8 +875,9 @@ export function appendObserved(
 export function appendHookObserved(
   cwd: string,
   row: Record<string, unknown> & { type: string; actor: LedgerActor },
+  options: AppendOptions = {},
 ): LedgerResult<Record<string, unknown>> {
-  return appendRaw(cwd, { ...row, observer: "host_hook" }, {});
+  return appendRaw(cwd, { ...row, observer: "host_hook" }, options);
 }
 
 // ---------------------------------------------------------------------------
@@ -3178,7 +3179,10 @@ export function summarizeRow(row: ReadRow): RowSummary {
       summary = `#${row.pr ?? "?"} ${text("state") && text("state") !== "open" ? `${text("state")} ` : ""}checks ${text("checks") || "?"} at ${(row.head ?? "?").slice(0, 12)}`;
       break;
     case "pr.merged":
-      summary = `#${row.pr ?? "?"} ${text("method")} at ${(row.head ?? "?").slice(0, 12)}${text("mergeSha") ? ` -> ${text("mergeSha").slice(0, 12)}` : ""}`;
+      summary = `#${row.pr ?? "?"} ${text("method")} at ${(row.head ?? "?").slice(0, 12)}${text("mergeSha") ? ` -> ${text("mergeSha").slice(0, 12)}` : ""}${text("title") ? `: ${text("title")}` : ""}`;
+      break;
+    case "released":
+      summary = `${text("tag")} (${text("kind") || "release"}) at ${(row.head ?? "?").slice(0, 12)}`;
       break;
     case "pr.linked":
       summary = `#${row.pr ?? "?"} links ${text("tracker")} ${text("issueRepo") ? `${text("issueRepo")}` : ""}${text("tracker") === "youtrack" ? "" : "#"}${text("issue")} (${text("relation") || "closes"}, from ${text("source") || "?"})`;

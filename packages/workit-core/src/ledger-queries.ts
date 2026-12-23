@@ -388,8 +388,15 @@ export const releaseRows = (cwd: string): StoredRow[] => {
   return read.ok ? read.value.rows : [];
 };
 
+/** The newest `released` row of a release tag: the one that counts after a retag. */
+export const lastReleased = (cwd: string, tag: string): LedgerResult<StoredRow | null> =>
+  newest(cwd, { types: ["released"] }, (row) => row.tag === tag);
+
 // ---------------------------------------------------------------------------
 // a branch, a fanout, the newest rows
+
+/** When the person typed something: for the catch-up, no step of the work. */
+const isStep = (place: Place): boolean => place.type !== "person.seen";
 
 /** Everything recorded on `branch` that verifies in the hash chain, oldest first. */
 export const branchRows = (cwd: string, branch: string): LedgerResult<ReadRow[]> =>
@@ -421,7 +428,7 @@ export const fanoutRows = (
 export const createdWorktrees = (cwd: string): LedgerResult<StoredRow[]> =>
   every(cwd, { types: ["fanout.worktree.created", "fanout.worktree.creating"] });
 
-/** What `ledger list` shows: the newest `last` rows that match, oldest first. */
+/** What `ledger list` shows: the newest `last` rows that match, oldest first; `person.seen` only by its type. */
 export const listedRows = (
   cwd: string,
   filter: { branch?: string; pr?: number; type?: string; last: number },
@@ -431,7 +438,7 @@ export const listedRows = (
       (place) =>
         (filter.branch === undefined || place.branch === filter.branch) &&
         (filter.pr === undefined || place.pr === filter.pr) &&
-        (filter.type === undefined || place.type === filter.type),
+        (filter.type === undefined ? isStep(place) : place.type === filter.type),
     )(index).slice(-filter.last),
   );
 
@@ -447,12 +454,14 @@ export const handoffRows = (
 ): LedgerResult<LedgerRead> =>
   select(cwd, (index) => {
     const { places } = index;
-    const recent = places.length - last;
+    const recent = new Set(where(isStep)(index).slice(-last));
     const handed = new Set(
-      places.slice(-last).flatMap((place) => (place.type === "handoff" ? [place.branch] : [])),
+      places.flatMap((place, at) =>
+        place.type === "handoff" && recent.has(at + 1) ? [place.branch] : [],
+      ),
     );
     return places.flatMap((place, at) =>
-      at >= recent ||
+      recent.has(at + 1) ||
       (place.branch !== null &&
         (place.branch === branch ||
           ((place.type === "pr.merged" || place.type === "pr.status") && handed.has(place.branch))))

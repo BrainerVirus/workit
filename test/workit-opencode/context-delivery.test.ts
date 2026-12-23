@@ -4,6 +4,7 @@
 // payload shape opencode 2.6.6 sent (captured from an isolated instance).
 import { afterEach, expect, test } from "bun:test";
 import definition from "@/packages/workit-opencode/src/v2/plugin";
+import { readLedger } from "@/packages/workit-core/src/ledger";
 import { WORKER_ORDERS } from "@/packages/workit-core/src/worker-orders";
 import { LEAD, addOrder, cleanup, standingRepo } from "../workit-core/hooks/standing-fixture";
 
@@ -64,6 +65,7 @@ const IDLE = { busy: 30, idle: 40 };
 const boot = async (root: string, model: typeof OTHER) => {
   const hooks = new Map<string, (event: any) => Promise<void> | void>();
   const sent: Sent[] = [];
+  let deliver: (event: unknown) => void = () => {};
   const on = (domain: string) => async (name: string, fn: (event: any) => void) => {
     hooks.set(`${domain}.${name}`, fn);
     return { dispose: async () => {} };
@@ -102,9 +104,10 @@ const boot = async (root: string, model: typeof OTHER) => {
       subscribe: ({ signal }: { signal: AbortSignal }) => ({
         [Symbol.asyncIterator]: () => ({
           next: () =>
-            new Promise((resolve) =>
-              signal.addEventListener("abort", () => resolve({ done: true, value: undefined })),
-            ),
+            new Promise((resolve) => {
+              deliver = (value) => resolve({ done: false, value });
+              signal.addEventListener("abort", () => resolve({ done: true, value: undefined }));
+            }),
         }),
       }),
     },
@@ -113,6 +116,11 @@ const boot = async (root: string, model: typeof OTHER) => {
   return {
     sent,
     current,
+    /** One event of the host's stream, and time for what it starts to settle. */
+    emit: async (event: unknown) => {
+      deliver(event);
+      await Bun.sleep(50);
+    },
     context: async (sessionID: string, messages: Message[] = [user("hello")]) => {
       const event = payload(sessionID, current.model, messages);
       await hooks.get("session.context")!(event);
@@ -436,4 +444,55 @@ test("Given a child moves from claude-agent to another provider, When an order c
   await plugin.prompt(CHILD);
   expect(plugin.sent).toEqual([]);
   expect(systemText(await plugin.context(CHILD))).toContain("new: close every browser tab");
+});
+
+test("Given the prompt hook of any model, When the person types to the lead, Then one person.seen row without the text; a background result, a tool step, a synthetic message or a child's prompt writes none", async () => {
+  for (const model of [CLAUDE, OTHER]) {
+    const { root } = standingRepo();
+    const host = await boot(root, model);
+    const seen = () => {
+      const ledger = readLedger(root);
+      if (!ledger.ok) throw new Error(ledger.error);
+      return ledger.value.rows.filter((row) => row.type === "person.seen");
+    };
+    await host.prompt(CHILD, "build the zebra slice");
+    await host.prompt(LEAD, '<background-result kind="subagent">done</background-result>');
+    await host.tool(LEAD);
+    // A synthetic message reaches the context hook only, never the prompt hook.
+    await host.context(LEAD, [user("a synthetic zebra")]);
+    expect(seen()).toEqual([]);
+    await host.prompt(LEAD, "rename the zebra column");
+    await host.prompt(LEAD, "and the other one");
+    expect(seen()).toHaveLength(1);
+    expect(seen()[0].actor).toEqual({ host: "opencode", session: LEAD, agentId: null });
+    expect(JSON.stringify(seen())).not.toContain("zebra");
+  }
+});
+
+test("Given a typed /wk-* command or a `!` line, When OpenCode reports it, Then one person.seen row without its name; a child's `!` line or an automation's synthetic message writes none", async () => {
+  const seen = (root: string) => {
+    const ledger = readLedger(root);
+    if (!ledger.ok) throw new Error(ledger.error);
+    return ledger.value.rows.filter((row) => row.type === "person.seen");
+  };
+  const command = standingRepo().root;
+  // `/wk-ship`, as registerCommands forwards it to the prompt hook.
+  await (
+    await boot(command, OTHER)
+  ).prompt(LEAD, "Load the workit-ship skill with the skill tool and apply it. Arguments: zebra");
+  expect(seen(command)).toHaveLength(1);
+  expect(JSON.stringify(seen(command))).not.toMatch(/ship|zebra/u);
+
+  const shell = standingRepo().root;
+  const host = await boot(shell, OTHER);
+  const line = (sessionID: string) => ({
+    type: "session.shell.started",
+    data: { sessionID, shell: { command: "zebra --token", metadata: { background: true } } },
+  });
+  await host.emit(line(CHILD));
+  await host.emit({ type: "session.synthetic", data: { sessionID: LEAD, text: "run /zebra" } });
+  expect(seen(shell)).toEqual([]);
+  await host.emit(line(LEAD));
+  expect(seen(shell)).toHaveLength(1);
+  expect(JSON.stringify(seen(shell))).not.toContain("zebra");
 });

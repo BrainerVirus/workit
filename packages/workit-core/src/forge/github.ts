@@ -30,7 +30,7 @@ import {
 /** Page cap for review threads and check contexts (100 per page). */
 export const GITHUB_MAX_PAGES = 10;
 
-const PR_FIELDS = `number url state isDraft isInMergeQueue mergeable mergeStateStatus baseRefName baseRefOid baseRef { target { oid } } headRefName headRefOid reviewDecision updatedAt`;
+const PR_FIELDS = `number title url state isDraft isInMergeQueue mergeable mergeStateStatus baseRefName baseRefOid baseRef { target { oid } } headRefName headRefOid reviewDecision updatedAt`;
 
 const THREADS = `reviewThreads(first: 100, after: $threads) { pageInfo { hasNextPage endCursor } nodes { id isResolved isOutdated path line comments(first: 1) { nodes { author { login __typename } body url } } } }`;
 
@@ -111,6 +111,7 @@ type GqlContext =
 
 type GqlPr = {
   number: number;
+  title?: string;
   url: string;
   state: "OPEN" | "CLOSED" | "MERGED";
   isDraft: boolean;
@@ -496,6 +497,7 @@ export function createGitHubForge(options: {
       const open = pr.state === "OPEN";
       const status: ForgePrStatus = {
         number: pr.number,
+        ...(pr.title ? { title: pr.title } : {}),
         url: pr.url,
         state: prState(pr.state),
         draft: pr.isDraft,

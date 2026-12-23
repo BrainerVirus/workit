@@ -479,6 +479,7 @@ export function createGitLabForge(options: {
       const conflicts = value.has_conflicts === true || detailed === "conflict";
       const status: ForgePrStatus = {
         number: value.iid,
+        ...(value.title ? { title: value.title } : {}),
         url: value.web_url,
         state: mrState(value.state),
         draft: value.draft ?? value.work_in_progress ?? false,

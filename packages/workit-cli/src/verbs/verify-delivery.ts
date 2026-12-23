@@ -26,6 +26,7 @@ import {
   remoteBranchGone,
   type MergeCleanup,
 } from "@workit-dev/core/src/core/cleanup";
+import { recordReleased } from "@workit-dev/core/src/git/release";
 import { actorFromEnv } from "@workit-dev/core/src/ledger";
 import { isProtectedBranch } from "@workit-dev/core/src/core/repo-context";
 import { currentBranch } from "@workit-dev/core/src/git/rev";
@@ -191,6 +192,9 @@ export async function run(argv: string[], io: Io): Promise<number> {
   }
   if (!result.ok) return forgeFail(io, result);
   const report = result.data;
+  // The forge named a published release: the first sight of one that CI made.
+  if (published && report.delivered && flags.values.tag)
+    recordReleased(io.cwd, actor, { tag: flags.values.tag, head: report.sha });
   if (report.delivered && expect === "merged") {
     try {
       closeDeliveredTasks(

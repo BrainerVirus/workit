@@ -111,6 +111,8 @@ export type ForgeThread = {
 
 export type ForgePrStatus = {
   number: number;
+  /** Absent when the forge did not say. */
+  title?: string;
   url: string;
   state: PrState;
   draft: boolean;
