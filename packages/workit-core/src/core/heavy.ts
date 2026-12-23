@@ -26,6 +26,7 @@
 // Hook-safe: node built-ins and the shell reader only, no spawn.
 import fs from "node:fs";
 import path from "node:path";
+import { chainCall } from "./heavy-chain";
 import { dockerStart } from "./procs-docker";
 import { stateDir as workitStateDir } from "./workit-paths.mjs";
 import {
@@ -803,7 +804,6 @@ export function heavyPlan(command: string, options: PlanOptions): HeavyPlan {
 const BARE_WRAPPER =
   /^(\s*(?:[A-Za-z_]\w*=\S*\s+)*)(?:(?:nohup|setsid|time|nice(?:\s+-n\s*-?\d+)?|timeout(?:\s+-[ks]\s+\S+|\s+-\S+)*\s+\d\S*)\s+)+/u;
 const ASSIGNMENTS_THEN_WORD = /^\s*(?:[A-Za-z_]\w*=\S*\s+)*(\S+)/u;
-const LEADING_CD = /^\s*cd\s+(?:"[^"$`]*"|'[^']*'|[^\s;&|<>()"'`]+)(?=\s*(?:&&|;|\n))/u;
 const LOCAL_SOCKET = /^(?:unix|npipe):/u;
 
 /** Does a docker command talk to another host or context, by its variables or `sudo` (another user's daemon)? */
@@ -835,7 +835,11 @@ export function serverPlan(command: string, options: PlanOptions): HeavyPlan {
   const text = docker ? command.replace(BARE_WRAPPER, "$1") : command;
   const literal = !docker || DOCKER.test(baseName(ASSIGNMENTS_THEN_WORD.exec(text)?.[1]));
   const simple = literal ? simpleCommand(command, dialect, 0, true) : null;
-  const single = simple && serverBuiltIn(simple);
+  const placed = docker
+    ? chainCall(command, (words) => DOCKER.test(baseName(words[0])) && !!dockerStart(words))
+    : null;
+  const stdin = !!placed && "stdin" in placed;
+  const single = simple && !stdin && serverBuiltIn(simple);
   // As for heavy commands (#429): a deny/ask rule naming it, or an allow
   // covering `workit` but not the command, leaves it as typed.
   if (
@@ -854,12 +858,17 @@ export function serverPlan(command: string, options: PlanOptions): HeavyPlan {
       ? { kind: "rewrite", command: rewrite, reason: single, server: true }
       : { kind: "none" };
   }
-  // A stack is found from its directory: a leading `cd` stays on the call.
-  const cd = docker ? LEADING_CD.exec(command)?.[0].trim() : undefined;
-  const start = `${cd ? `${cd} && ` : ""}workit run --bg -- ${found.line.map(wordsOf(command, dialect)).join(" ")}`;
+  if (placed && "unknown" in placed)
+    return {
+      kind: "split",
+      reason: `dev_server: \`${command.trim()}\` starts containers (${found.reason}) and ${placed.unknown}, so no exact call can be named: one from another directory or project could replace another stack. ${stdin ? "Write it to a file in its directory, then start it" : "Start it alone, from its directory and with its values written out,"} with \`workit run --bg --\` before the docker command${stdin ? " and `-f <file>` in it" : ""}; then run the other parts as their own commands.`,
+      unblock: null,
+    };
+  const start =
+    placed?.call ?? `workit run --bg -- ${found.line.map(wordsOf(command, dialect)).join(" ")}`;
   return {
     kind: "split",
-    reason: `dev_server: \`${command.trim()}\` chains a dev server (${found.reason}) with other commands. Start it alone, now: \`${start}\`${docker && (start.includes("$") || (!cd && /\bcd\s/u.test(command))) ? " (in the directory it ran in, its variables filled in)" : ""}; then run the other parts as their own commands.`,
+    reason: `dev_server: \`${command.trim()}\` chains a dev server (${found.reason}) with other commands. Start it alone, now: \`${start}\`; then run the other parts as their own commands.`,
     unblock: start,
   };
 }

@@ -459,25 +459,67 @@ test("given a docker start, when planned, then it goes to the registry as typed,
   );
 });
 
-test("given a chain with a docker start, when planned, then the call it names keeps the directory, and says so when it cannot", () => {
+test("given a chain with a docker start, when planned, then the call it names keeps the directory and the variables", () => {
+  const RUN = "workit run --bg --";
   for (const [command, start] of [
-    [
-      "cd infra && docker compose up -d && docker ps",
-      "cd infra && workit run --bg -- docker compose up -d",
-    ],
-    ["cd 'my app'; docker compose up -d", "cd 'my app' && workit run --bg -- docker compose up -d"],
+    ["cd infra && docker compose up -d && docker ps", `cd infra && ${RUN} docker compose up -d`],
+    ["cd 'my app'; docker compose up -d", `cd 'my app' && ${RUN} docker compose up -d`],
+    ["cd a && cd b && docker compose up -d", `cd a && cd b && ${RUN} docker compose up -d`],
+    ["mkdir -p x && cd x && docker compose up -d", `cd x && ${RUN} docker compose up -d`],
+    ["pushd a; docker compose up -d; popd", `cd a && ${RUN} docker compose up -d`],
+    ["(cd a && make); docker compose up -d", `${RUN} docker compose up -d`],
+    ["(cd a && docker compose up -d) && curl x", `cd a && ${RUN} docker compose up -d`],
     [
       "docker rm -f db; docker run -d --name db postgres",
-      "workit run --bg -- docker run -d --name db postgres",
+      `${RUN} docker run -d --name db postgres`,
     ],
-    ["bash -c 'docker compose up -d'", "workit run --bg -- docker compose up -d"],
+    [
+      "COMPOSE_PROJECT_NAME=x docker compose up -d && curl y",
+      `COMPOSE_PROJECT_NAME=x ${RUN} docker compose up -d`,
+    ],
+    [
+      "env COMPOSE_PROJECT_NAME='x y' timeout 60 docker compose up -d; docker ps",
+      `COMPOSE_PROJECT_NAME='x y' ${RUN} docker compose up -d`,
+    ],
+    [
+      "set -e; export COMPOSE_PROJECT_NAME=x TAG=2; cd a; docker compose up -d",
+      `cd a && COMPOSE_PROJECT_NAME=x TAG=2 ${RUN} docker compose up -d`,
+    ],
+    ["bash -c 'cd a && docker compose up -d'", `cd a && ${RUN} docker compose up -d`],
+    ["id=$(docker run -d nginx) && docker logs $id", `${RUN} docker run -d nginx`],
+    ['docker run -d -v "$PWD:/w" nginx && curl y', `${RUN} docker run -d -v "$PWD:/w" nginx`],
+  ])
+    expect(route(command), command).toMatchObject({ kind: "split", unblock: start });
+});
+
+test("given a chain whose directory, variables or compose file cannot be told, when planned, then no call is printed and it says what to do", () => {
+  for (const command of [
+    'cd "$DIR" && docker compose up -d',
+    "cd a || cd b; docker compose up -d",
+    "cd - && docker compose up -d",
+    "pushd a; popd; docker compose up -d; ls",
+    "source .env.local && docker compose up -d",
+    ". ./env.sh; docker compose up -d",
+    "P=x; docker compose -p $P up -d",
+    "for p in a b; do docker compose -p $p up -d; done",
+    "for d in a b; do cd $d; docker compose up -d; done",
+    "export COMPOSE_PROJECT_NAME=t$(date +%s); docker compose up -d",
+    "COMPOSE_PROJECT_NAME=x; docker compose up -d",
+    'bash -c "cd $DIR && docker compose up -d"',
+    "env -i docker compose up -d; ls",
+    "docker compose -f - up -d <<'EOF'\nservices: {}\nEOF",
+    "cat c.yml | docker compose -f - up -d",
+    "docker compose -f - up -d < c.yml",
+    "docker compose -f <(cat c.yml) up -d",
   ]) {
     const planned = route(command);
-    expect(planned, command).toMatchObject({ kind: "split", unblock: start });
-    expect(planned.kind === "split" && planned.reason).not.toContain("in the directory it ran in");
+    expect(planned, command).toMatchObject({ kind: "split", unblock: null });
+    if (planned.kind !== "split") continue;
+    expect(planned.reason, command).toContain("workit run --bg --");
+    expect(planned.reason, command).not.toMatch(/`workit run --bg -- docker/u);
   }
-  const moved = route("mkdir -p x && cd x && docker compose up -d");
-  expect(moved.kind === "split" && moved.reason).toContain("(in the directory it ran in");
+  const stdin = route("cat c.yml | docker compose -f - up -d");
+  expect(stdin.kind === "split" && stdin.reason).toContain("Write it to a file");
 });
 
 test("given another daemon, sudo or CI, when a detached start is planned, then nothing changes", () => {
