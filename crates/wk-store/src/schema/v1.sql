@@ -34,6 +34,7 @@ CREATE TABLE clone (
   repo TEXT NOT NULL REFERENCES repo (id),
   machine TEXT NOT NULL,
   common_dir TEXT NOT NULL,             -- the resolved git common dir
+  folder TEXT,                          -- which directory that is, whatever its path
   seen_at INTEGER NOT NULL,
   gone_at INTEGER
 ) STRICT;
@@ -101,30 +102,66 @@ CREATE TABLE session (
 ) STRICT;
 CREATE INDEX session_thread ON session (thread);
 
--- The ledger. `id` is the ledger row's own. `line` is kept byte for byte, so
--- each clone's hash chain verifies: `line_hash` is its sha256, which the next
--- row of the clone names in `prev_hash`. Retention sets `line` to NULL and
--- keeps the row, so a pruned range never breaks the chain around it.
+-- Where rows come from: each ledger file is one, and so is the per-user file
+-- of verdicts shared across repositories, which has no repository of its own.
+-- `rows` and `bytes` say how far it is imported.
+CREATE TABLE source (
+  id INTEGER PRIMARY KEY,
+  kind TEXT NOT NULL,                   -- ledger | mirror | sets | …
+  place TEXT NOT NULL,                  -- a clone's id, a remote, a path
+  repo TEXT REFERENCES repo (id),
+  clone TEXT REFERENCES clone (id),
+  rows INTEGER NOT NULL DEFAULT 0,
+  bytes INTEGER NOT NULL DEFAULT 0,
+  sha256 BLOB,
+  UNIQUE (kind, place)
+) STRICT;
+
+-- The ledger: every line of every source, in its order (`nr`, from 1, blank
+-- lines not counted). One id may be in several sources: the verdict mirror
+-- copies a verdict into other ledgers, and a set verdict has its verdict's id.
+-- Inside a source the first line with an id is the row. A line written again
+-- is `repeated`, one that is no row is `damaged`: both stay, and no query for
+-- rows returns them.
+--
+-- `line` is kept byte for byte (a BLOB when it is no UTF-8), so each source's
+-- hash chain verifies: `line_hash` is the sha256 the ledger takes of the line,
+-- which a later row of the source names in `prev_hash`. Retention sets `line`
+-- to NULL and keeps the row, so a pruned range never breaks the chain.
 CREATE TABLE event (
   seq INTEGER PRIMARY KEY,
-  id TEXT NOT NULL UNIQUE,
-  repo TEXT NOT NULL REFERENCES repo (id),
-  clone TEXT REFERENCES clone (id),
+  source INTEGER NOT NULL REFERENCES source (id),
+  nr INTEGER NOT NULL,
+  fault TEXT CHECK (fault IN ('repeated', 'damaged')),
+  id TEXT,
+  repo TEXT REFERENCES repo (id),
   branch INTEGER REFERENCES branch (id),
   thread TEXT REFERENCES thread (id),
   session INTEGER REFERENCES session (id),
-  type TEXT NOT NULL,
-  at INTEGER NOT NULL,
+  type TEXT,
+  at INTEGER,                           -- NULL when the line gives no time
   head BLOB,
-  line TEXT,
+  pr INTEGER,
+  fanout TEXT,
+  mirrored INTEGER NOT NULL DEFAULT 0,  -- copied from the verdict mirror
+  line ANY,
   line_hash BLOB NOT NULL,
   prev_hash BLOB,
-  row_hash BLOB
+  row_hash BLOB,
+  UNIQUE (source, nr),
+  CHECK (fault IS 'damaged' OR (id IS NOT NULL AND type IS NOT NULL))
 ) STRICT;
-CREATE INDEX event_branch ON event (repo, branch, at);
-CREATE INDEX event_thread ON event (thread, at);
-CREATE INDEX event_clone ON event (clone, seq);
-CREATE INDEX event_verdict ON event (repo, head, at) WHERE type = 'verdict';
+CREATE UNIQUE INDEX event_id ON event (source, id) WHERE fault IS NULL;
+CREATE INDEX event_any_id ON event (id) WHERE fault IS NULL;
+-- One for each way the ledger is asked (ledger-queries.ts). By time and not by
+-- `seq`: the ledgers of a repository's clones are imported one after another.
+CREATE INDEX event_repo ON event (repo, at) WHERE fault IS NULL;
+CREATE INDEX event_type ON event (repo, type, at) WHERE fault IS NULL;
+CREATE INDEX event_branch ON event (repo, branch, at) WHERE fault IS NULL;
+CREATE INDEX event_head ON event (repo, head, type) WHERE fault IS NULL AND head IS NOT NULL;
+CREATE INDEX event_pr ON event (repo, pr, at) WHERE fault IS NULL AND pr IS NOT NULL;
+CREATE INDEX event_fanout ON event (repo, fanout, at) WHERE fault IS NULL AND fanout IS NOT NULL;
+CREATE INDEX event_thread ON event (thread, at) WHERE thread IS NOT NULL;
 
 -- Projections of `event`: written in its transaction, rebuilt from it.
 CREATE TABLE verdict (
@@ -222,13 +259,6 @@ CREATE TABLE metric (
   sum REAL NOT NULL DEFAULT 0,
   buckets BLOB,
   PRIMARY KEY (day, name, a, b)
-) STRICT, WITHOUT ROWID;
-
-CREATE TABLE import_mark (
-  source TEXT PRIMARY KEY,
-  offset INTEGER NOT NULL,
-  rows INTEGER NOT NULL,
-  sha256 BLOB
 ) STRICT, WITHOUT ROWID;
 
 -- Decisions, next steps and titles. The text stays in its own table; `kind`

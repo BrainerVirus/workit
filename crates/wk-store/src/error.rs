@@ -27,13 +27,16 @@ pub enum Why {
     NotADatabase,
     /// A SQLite file with somebody else's tables.
     NotWorkit,
-    /// The database is empty or missing, but its WAL shows there was one.
+    /// The database is empty or missing, but a file beside it shows there was
+    /// one.
     Lost,
     /// Changed by a newer Workit in a way this one cannot follow.
     Newer {
         found: usize,
         known: usize,
     },
+    /// A migration would leave rows that point at nothing: the table.
+    Dangling(String),
     /// Another process kept the write lock.
     Busy,
     Sqlite(rusqlite::Error),
@@ -80,13 +83,18 @@ impl fmt::Display for StoreError {
             ),
             Why::Lost => write!(
                 f,
-                "{store} is missing or empty, but its -wal file shows that there was a store: \
-                 restore a backup, or move the -wal and -shm files aside to start a new one"
+                "{store} is missing or empty, but its -wal or -shm file shows that there was a store: \
+                 restore a backup, or move those files aside to start a new one"
             ),
             Why::Newer { found, known } => write!(
                 f,
                 "{store} has schema {found} and this Workit knows up to {known}: \
                  upgrade Workit; nothing was written"
+            ),
+            Why::Dangling(table) => write!(
+                f,
+                "{store} cannot be brought to this version: rows of {table} would point at \
+                 nothing; it was left as it is. Report this as a bug in Workit"
             ),
             Why::Busy => write!(
                 f,

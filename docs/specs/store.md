@@ -32,10 +32,21 @@ file, and each message says what to do (`error.rs`).
 | A newer version with a breaking change | refused: upgrade Workit. It can be read (`open_read_only`) |
 | No write access | refused, so nothing is recorded into the void. It can be read, on Linux and macOS |
 | No SQLite file, a damaged one, or another program's database | refused, left as it is |
-| The database empty or missing beside its `-wal` | refused as lost: SQLite would start again and drop the WAL |
+| The database empty or missing beside its `-wal` or `-shm` | refused as lost: SQLite would start again and drop the WAL |
+| A migration that would leave rows pointing at nothing | undone and refused |
 | A link, or a file open to other users | refused |
 | A network file system | refused, naming `WORKIT_STORE_DIR` |
 | SQLite before 3.51.3 | refused (`sqlite.rs`) |
+
+A live database copied without its `-wal` opens as an older store, with the rows
+of the last checkpoint: nothing in the file tells that newer ones existed. It is
+never taken for a new store, since the tables are written into the database
+itself as soon as they are made. Copy a store with `VACUUM INTO`. An empty or
+missing database with neither `-wal` nor `-shm` beside it looks like no store at
+all, and a new one is made.
+
+Foreign keys are off while a migration runs, so it may make a table anew, and
+are checked before it commits.
 
 ## Schema
 
@@ -45,11 +56,22 @@ says what each table is for. A released migration is never edited. Each is
 [threads.md](threads.md#migrations); `meta` holds `schema_version` and
 `compat_version`.
 
-- `event` is the ledger. `verdict`, `check_run` and `decision` are projections
-  of it, written in the same transaction.
+- `event` holds every line of every ledger file, in the order of its `source`:
+  a clone's ledger, the verdict mirror of a remote, or the set verdicts, which
+  have no repository. An id is one row per source, not in the store: the mirror
+  copies a verdict into other ledgers, chained anew, and a set verdict has its
+  verdict's id.
+- A line written twice is `repeated` and one that is no row is `damaged`. Both
+  stay, so every `prev_hash` finds its line; queries read `fault IS NULL`.
+- `verdict`, `check_run` and `decision` are projections of `event`, written in
+  the same transaction.
+- Rows are read by time (`at`), not by `seq`: the ledgers of a repository's
+  clones are imported one after another. Each named query of
+  `ledger-queries.ts` for the newest rows has its index
+  (`crates/wk-store/tests/ledger.rs`).
 - **Hash chain and retention.** Decisions and reviews stay for ever; check
   detail goes 30 days after the merge. Pruning sets `event.line` to NULL and
-  keeps the row with its hashes, so the chain of a clone still links across a
+  keeps the row with its hashes, so the chain of a source still links across a
   pruned range. Only the content of a pruned line can no longer be verified.
 - `search` holds no text of its own; `kind` and `ref` name the row of a hit.
 - `meta.machine` is minted with the database. A clone's folder means something
@@ -57,29 +79,51 @@ says what each table is for. A released migration is never edited. Each is
 
 ## Identity
 
-A repository is a minted id (UUIDv7). For a checkout, the first answer wins:
+A repository is a minted id (UUIDv7). **In doubt two repositories stay two.** A
+split can be joined later; a mix of work and personal history cannot be taken
+apart.
 
-1. **The clone's id**, in `<git common dir>/workit/clone-id`. It moves with the
-   folder, and every worktree of the clone shares it. When the folder it was
-   last seen in is still there with the same id, this one is a copy: it gets an
-   id of its own and goes on with step 2.
-2. **The folder**, when the id is missing: a sandbox that cannot write `.git`,
-   or a deleted `.git/workit`. Not when `origin` is no known address of that
-   repository: then another repository took the folder.
-3. **`origin`**, as `host/path` without scheme, user or `.git`, the rule of
-   `remoteIdentity` in `ledger.ts`. The clone joins that repository. For a clone
-   of a checkout on this machine, that checkout's `origin` counts.
-4. **A new repository.**
+For a checkout, the first answer wins:
+
+1. **`origin` is a known address**: that repository, whatever the folder was
+   before. A clone of another repository gets a new clone id, since the rows of
+   the old one stay where they are.
+2. **The clone is known**, by one of two proofs, never by its path:
+   - its id, in `<git common dir>/workit/clone-id`. It moves with the folder and
+     every worktree shares it. When the clone still lives elsewhere with the
+     same id, this folder is a copy and a new clone.
+   - the git dir itself, when the id is missing (a sandbox that cannot write
+     `.git`): its device, its number there and its time of birth. Where the
+     system does not give all three, there is no proof.
+
+   With an `origin` the store does not know, it is a fork when another remote
+   still has an address of the old repository (`gh repo fork` calls it
+   `upstream`), so it is a new repository. Else the forge renamed it, and the
+   address is added.
+3. **A new repository.**
 
 | Case | Result |
 | --- | --- |
 | Renamed or moved | the same clone |
 | Copied | a new clone; the same repository only through `origin` |
 | Two clones | one repository, when `origin` says so |
-| Fork | another repository |
+| Fork, cloned or made in a clone | another repository |
 | No remote | a repository of its own |
-| `origin` changed | the same repository, with one more address |
-| Folder deleted | the history stays; `clone.gone_at` is set once another clone takes the folder |
+| Folder deleted, another repository made there | two; `clone.gone_at` marks the first, its history stays |
+| `.git` restored from a backup without its id, no `origin` | another repository |
+
+An address is `host[:port]/path`, without scheme, password, `.git` or a default
+port. Differences from `remoteIdentity` in `ledger.ts`:
+
+- ssh names the host behind an alias (`ssh -G`), so `git@work-gh:o/r` is
+  `github.com/o/r`. Without ssh the alias stands for itself.
+- With another ssh user than `git` it is a plain server: the path keeps its
+  case, and a relative one belongs to that user's home.
+- A path on this machine counts through that repository's own `origin`. A plain
+  folder inside a repository is no address.
+
+What cannot be told: an `origin` changed to an unrelated new address, with the
+old one under no remote, looks like a rename.
 
 The root commits are kept as a hint for a person who links two repositories.
 They never merge any: forks and templates share them. A shallow clone gives

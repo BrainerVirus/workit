@@ -11,6 +11,9 @@ publish.workspace = true
 rusqlite.workspace = true
 wk-core.workspace = true
 
+[dev-dependencies]
+serde_json.workspace = true
+
 [target.'cfg(target_os = "macos")'.dependencies]
 rustix.workspace = true
 

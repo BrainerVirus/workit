@@ -290,17 +290,102 @@ fn a_file_that_is_no_workit_database_stays_as_it_is() {
 #[test]
 fn an_emptied_or_deleted_database_is_not_started_again() {
     let temp = Temp::new("lost");
-    for name in ["emptied", "deleted"] {
+    for (name, gone, left) in [
+        ("emptied", "-shm", "-wal"),
+        ("deleted", "-shm", "-wal"),
+        ("emptied, -shm left", "-wal", "-shm"),
+        ("deleted, -shm left", "-wal", "-shm"),
+    ] {
         let dir = temp.join(name);
         add_repo(&mut Store::open(&dir).unwrap(), "lost");
         let path = Store::path_in(&dir);
         fs::remove_file(&path).unwrap();
-        if name == "emptied" {
+        fs::remove_file(dir.join(format!("workit.db{gone}"))).unwrap();
+        if name.starts_with("emptied") {
             private(&path, b"");
         }
         let error = Store::open(&dir).unwrap_err();
         assert!(matches!(error.why, Why::Lost), "{name}: {error}");
-        assert!(dir.join("workit.db-wal").exists());
+        assert!(dir.join(format!("workit.db{left}")).exists());
+    }
+}
+
+#[test]
+fn a_live_database_copied_without_its_wal_is_an_older_store_not_a_new_one() {
+    let temp = Temp::new("live-copy");
+    let live = Store::open(&temp.join("live")).unwrap();
+    let copy = temp.join("copy");
+    fs::create_dir(&copy).unwrap();
+    private(
+        &Store::path_in(&copy),
+        &fs::read(Store::path_in(&temp.join("live"))).unwrap(),
+    );
+    let machine = "SELECT value FROM meta WHERE key = 'machine'";
+    let of = |store: &Store| -> String {
+        let db = store.connection();
+        db.query_row(machine, [], |row| row.get(0)).unwrap()
+    };
+    assert_eq!(of(&Store::open(&copy).unwrap()), of(&live));
+}
+
+#[test]
+fn a_migration_may_make_a_table_anew_but_not_leave_a_row_pointing_at_nothing() {
+    let temp = Temp::new("foreign-keys");
+    let dir = temp.join("store");
+    let mut store = Store::open(&dir).unwrap();
+    add_repo(&mut store, "kept");
+    store
+        .write(|db| {
+            db.execute(
+                "INSERT INTO repo_alias VALUES ('kept', 'remote', 'git.example/acme/demo')",
+                [],
+            )
+        })
+        .unwrap();
+    drop(store);
+    let forgets = Migration {
+        change: Change::Breaking,
+        sql: "DELETE FROM repo;",
+    };
+    let error = Store::open_with(&dir, &and(forgets)).unwrap_err();
+    assert!(
+        matches!(&error.why, Why::Dangling(table) if table == "repo_alias"),
+        "{error}"
+    );
+    drop(Store::open(&dir).unwrap());
+
+    let anew = Migration {
+        change: Change::Breaking,
+        sql: "CREATE TABLE new (id TEXT PRIMARY KEY, name TEXT NOT NULL) STRICT;
+              INSERT INTO new SELECT id, name FROM repo;
+              DROP TABLE repo;
+              ALTER TABLE new RENAME TO repo;",
+    };
+    let store = Store::open_with(&dir, &and(anew)).unwrap();
+    let db = store.connection();
+    assert_eq!(
+        number(db, "SELECT count(*) FROM repo JOIN repo_alias ON repo = id"),
+        1
+    );
+    assert_eq!(number(db, "PRAGMA foreign_keys"), 1);
+}
+
+#[test]
+fn a_first_open_killed_at_any_moment_leaves_a_store_that_opens() {
+    let temp = Temp::new("killed-first");
+    for step in 0..40 {
+        let dir = temp.join(&format!("store{step}"));
+        fs::write(dir.with_extension("go"), "").unwrap();
+        let mut child = process(&dir, "first");
+        sleep(Duration::from_micros(step * 500));
+        let _ = child.kill();
+        child.wait().unwrap();
+        let store = Store::open(&dir).unwrap_or_else(|error| panic!("{step}: {error}"));
+        assert_eq!(
+            number(store.connection(), "PRAGMA auto_vacuum"),
+            2,
+            "{step}"
+        );
     }
 }
 

@@ -1,29 +1,31 @@
 //! Which repository a checkout is (docs/specs/store.md#identity). A
 //! repository is a minted id; its folder, remote and name only point at it.
+//! In doubt two repositories stay two: they can be joined later, while a mix
+//! of work and personal history cannot be taken apart.
 
 use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, params};
-use wk_core::remote;
+use wk_core::remote::{self, Address};
 
-use crate::{Failure, Store};
+use crate::{Failure, Store, folder};
 
 /// Written into the git common dir, so it moves with the folder.
 const POINTER: &str = "workit/clone-id";
 
-/// What told the repository, in the order it is asked.
+/// What told the repository.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum By {
     /// The clone's id in its git dir.
     CloneId,
-    /// The folder, where the id is missing.
-    Place,
-    /// `origin`: a new clone of a known repository.
+    /// The git dir is the one the store knows, though its id is missing.
+    Folder,
+    /// `origin`, and the clone is new to that repository.
     Remote,
     /// Nothing: this checkout made a new repository.
     New,
@@ -36,7 +38,7 @@ pub struct Identity {
     pub clone: String,
     pub by: By,
     /// The clone's id could not be written into the git dir (a sandbox, say).
-    /// Its folder tells it until it is moved.
+    /// The directory itself tells it, until it is copied or restored.
     pub pointer: io::Result<()>,
 }
 
@@ -79,8 +81,20 @@ struct Checkout {
     common_dir: PathBuf,
     /// The same, as the store keeps it.
     place: String,
+    /// Which directory it is, whatever its path.
+    folder: Option<String>,
     clone_id: Option<String>,
-    remote: Option<String>,
+    /// The identity of `origin`.
+    origin: Option<String>,
+    /// The identities of all remotes.
+    remotes: Vec<String>,
+}
+
+/// A clone the store has, and what told that this is it.
+struct Known {
+    clone: String,
+    repo: String,
+    by: By,
 }
 
 impl Checkout {
@@ -95,9 +109,22 @@ impl Checkout {
             .to_str()
             .ok_or_else(|| format!("{} is not Unicode", common_dir.display()))?
             .to_owned();
+        let mut origin = None;
+        let mut remotes = Vec::new();
+        for (name, address) in remotes_of(checkout)? {
+            let Some(identity) = identity_of(checkout, &address)? else {
+                continue;
+            };
+            if name == "origin" && origin.is_none() {
+                origin = Some(identity.clone());
+            }
+            remotes.push(identity);
+        }
         Ok(Self {
+            folder: folder::proof(&common_dir),
             clone_id: read_pointer(&common_dir),
-            remote: remote_of(checkout, true)?,
+            origin,
+            remotes,
             place,
             common_dir,
         })
@@ -109,58 +136,42 @@ impl Checkout {
             db.query_row("SELECT value FROM meta WHERE key = 'machine'", [], |row| {
                 row.get(0)
             })?;
-        let mut clone = self.clone_id.clone();
-        let mut found = None;
-        if let Some(id) = &clone {
-            let known: Option<(String, String, String)> = db
-                .query_row(
-                    "SELECT repo, machine, common_dir FROM clone WHERE id = ?1",
-                    [id],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-                )
-                .optional()?;
-            if let Some((repo, on, place)) = known {
-                if on == machine && !self.is_copy_of(id, Path::new(&place)) {
-                    found = Some((repo, By::CloneId));
-                } else {
-                    clone = None;
+        let now = now_ms();
+        // An id the store does not know came with the folder and stays.
+        let (known, own_id) = match &self.clone_id {
+            None => (self.known_folder(db, &machine)?, None),
+            Some(id) => match self.known_clone(db, &machine, id)? {
+                Pointer::Unknown => (None, Some(id.clone())),
+                Pointer::Known(known) => (Some(known), None),
+                Pointer::Copied => (self.known_folder(db, &machine)?, None),
+            },
+        };
+        let named: Option<String> = db
+            .query_row(
+                "SELECT repo FROM repo_alias WHERE kind = 'remote' AND value = ?1",
+                [&self.origin],
+                |row| row.get(0),
+            )
+            .optional()?;
+        // A repository that `origin` names wins over what the folder was.
+        let known = match known {
+            Some(known) if self.is_still(db, &known.repo, named.as_ref())? => Some(known),
+            _ => None,
+        };
+        let (repo, clone, by) = match (known, named) {
+            (Some(known), _) => (known.repo, known.clone, known.by),
+            (None, named) => {
+                // Not the old clone's id: that one's rows are of another
+                // repository.
+                let clone = match own_id {
+                    Some(id) => id,
+                    None => uuid_v7(db, now)?,
+                };
+                match named {
+                    Some(repo) => (repo, clone, By::Remote),
+                    None => (self.add_repo(db, scope, now)?, clone, By::New),
                 }
             }
-        }
-        // An id the store does not know came with the folder: whatever clone
-        // was at this place before is another one.
-        if clone.is_none()
-            && let Some((id, repo)) = self.at_this_place(db, &machine)?
-        {
-            clone = Some(id);
-            found = Some((repo, By::Place));
-        }
-        if found.is_none()
-            && let Some(remote) = &self.remote
-        {
-            found = db
-                .query_row(
-                    "SELECT repo FROM repo_alias WHERE kind = 'remote' AND value = ?1",
-                    [remote],
-                    |row| Ok((row.get(0)?, By::Remote)),
-                )
-                .optional()?;
-        }
-        let now = now_ms();
-        let (repo, by) = match found {
-            Some(found) => found,
-            None => {
-                let id = uuid_v7(db, now)?;
-                db.execute(
-                    "INSERT INTO repo (id, name, scope, created_at) VALUES (?1, ?2, ?3, ?4)",
-                    params![id, self.name(), scope, now],
-                )?;
-                (id, By::New)
-            }
-        };
-        let clone = match clone {
-            Some(clone) => clone,
-            None => uuid_v7(db, now)?,
         };
         db.execute(
             "UPDATE clone SET gone_at = ?1
@@ -168,46 +179,109 @@ impl Checkout {
             params![now, machine, self.place, clone],
         )?;
         db.execute(
-            "INSERT INTO clone (id, repo, machine, common_dir, seen_at) VALUES (?1, ?2, ?3, ?4, ?5)
+            "INSERT INTO clone (id, repo, machine, common_dir, folder, seen_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
              ON CONFLICT (id) DO UPDATE
-             SET common_dir = excluded.common_dir, seen_at = excluded.seen_at, gone_at = NULL",
-            params![clone, repo, machine, self.place, now],
+             SET common_dir = excluded.common_dir, folder = excluded.folder,
+                 seen_at = excluded.seen_at, gone_at = NULL",
+            params![clone, repo, machine, self.place, self.folder, now],
         )?;
-        if let Some(remote) = &self.remote {
-            add_alias(db, &repo, "remote", remote)?;
+        if let Some(origin) = &self.origin {
+            add_alias(db, &repo, "remote", origin)?;
         }
         Ok((repo, clone, by))
+    }
+
+    fn add_repo(&self, db: &Connection, scope: &str, now: i64) -> rusqlite::Result<String> {
+        let id = uuid_v7(db, now)?;
+        db.execute(
+            "INSERT INTO repo (id, name, scope, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![id, self.name(), scope, now],
+        )?;
+        Ok(id)
+    }
+
+    /// What the store knows of the clone id in the git dir.
+    fn known_clone(&self, db: &Connection, machine: &str, id: &str) -> rusqlite::Result<Pointer> {
+        let row: Option<(String, String, String)> = db
+            .query_row(
+                "SELECT repo, machine, common_dir FROM clone WHERE id = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?;
+        Ok(match row {
+            None => Pointer::Unknown,
+            Some((repo, on, place)) if on == machine && !self.is_copy_of(id, Path::new(&place)) => {
+                Pointer::Known(Known {
+                    clone: id.to_owned(),
+                    repo,
+                    by: By::CloneId,
+                })
+            }
+            Some(_) => Pointer::Copied,
+        })
     }
 
     /// Whether the clone `id`, last seen at `place`, still lives there while
     /// this folder has its id too. A moved one left nothing behind.
     fn is_copy_of(&self, id: &str, place: &Path) -> bool {
-        !same_dir(&self.common_dir, place) && read_pointer(place).as_deref() == Some(id)
+        self.common_dir != place
+            && read_pointer(place).as_deref() == Some(id)
+            && !folder::same(&self.common_dir, place)
     }
 
-    /// The clone last seen in this folder, unless its repository's remotes say
-    /// that another repository has taken the folder.
-    fn at_this_place(
-        &self,
-        db: &Connection,
-        machine: &str,
-    ) -> rusqlite::Result<Option<(String, String)>> {
+    /// The clone whose git dir is this very directory. Its path proves
+    /// nothing: another repository may have been made there since.
+    fn known_folder(&self, db: &Connection, machine: &str) -> rusqlite::Result<Option<Known>> {
         db.query_row(
             "SELECT id, repo FROM clone
-             WHERE machine = ?1 AND common_dir = ?2 AND gone_at IS NULL AND (
-               EXISTS (SELECT 1 FROM repo_alias
-                       WHERE repo = clone.repo AND kind = 'remote' AND value = ?3)
-               OR NOT EXISTS (SELECT 1 FROM repo_alias
-                              WHERE repo = clone.repo AND kind = 'remote'))",
-            params![machine, self.place, self.remote],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+             WHERE machine = ?1 AND folder = ?2 AND gone_at IS NULL",
+            params![machine, self.folder],
+            |row| {
+                Ok(Known {
+                    clone: row.get(0)?,
+                    repo: row.get(1)?,
+                    by: By::Folder,
+                })
+            },
         )
         .optional()
     }
 
+    /// Whether the clone is still one of `repo`, after a look at its remotes;
+    /// `named` is the repository that has the address of `origin`.
+    fn is_still(
+        &self,
+        db: &Connection,
+        repo: &str,
+        named: Option<&String>,
+    ) -> rusqlite::Result<bool> {
+        if let Some(named) = named {
+            return Ok(named == repo);
+        }
+        if self.origin.is_none() {
+            return Ok(true);
+        }
+        // A new address. With the old one under another remote this is a fork
+        // (`gh repo fork` calls it `upstream`); else the forge renamed it.
+        for remote in &self.remotes {
+            let old: bool = db.query_row(
+                "SELECT EXISTS (SELECT 1 FROM repo_alias
+                                WHERE repo = ?1 AND kind = 'remote' AND value = ?2)",
+                [repo, remote],
+                |row| row.get(0),
+            )?;
+            if old {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     /// For people: the remote's last part, else the folder's name.
     fn name(&self) -> String {
-        if let Some((_, name)) = self.remote.as_ref().and_then(|at| at.rsplit_once('/')) {
+        if let Some((_, name)) = self.origin.as_ref().and_then(|at| at.rsplit_once('/')) {
             return name.to_owned();
         }
         let folder = match self.common_dir.file_name() {
@@ -240,19 +314,63 @@ fn add_alias(db: &Connection, repo: &str, kind: &str, value: &str) -> rusqlite::
     .map(drop)
 }
 
-/// The identity of `origin`. A clone of a checkout on this machine has that
-/// one's; `hop` stops after one step.
-fn remote_of(checkout: &Path, hop: bool) -> Result<Option<String>, Failure> {
-    let Ok(address) = git(checkout, &["remote", "get-url", "origin"])? else {
-        return Ok(None);
-    };
-    if hop && remote::may_be_local(&address) {
-        let source = checkout.join(&address);
+/// The clone id in a git dir, against the store.
+enum Pointer {
+    Unknown,
+    Known(Known),
+    /// Its clone lives elsewhere, on this machine or another.
+    Copied,
+}
+
+/// Each remote's name and address, for fetching and for pushing.
+fn remotes_of(checkout: &Path) -> Result<Vec<(String, String)>, Failure> {
+    let printed = git(checkout, &["remote", "-v"])??;
+    Ok(printed
+        .lines()
+        .filter_map(|line| {
+            let (name, rest) = line.split_once('\t')?;
+            // `<address> (fetch)`, and a partial clone's filter after that.
+            let (address, _) = rest.rsplit_once(" (")?;
+            Some((name.to_owned(), address.to_owned()))
+        })
+        .collect())
+}
+
+/// The identity of a remote's address. A clone of a repository on this machine
+/// has that one's `origin`, one step far.
+fn identity_of(checkout: &Path, address: &str) -> Result<Option<String>, Failure> {
+    if remote::may_be_local(address) {
+        let source = checkout.join(address);
         if source.exists() {
-            return remote_of(&source, false);
+            // git would answer for the repository around a plain folder.
+            let own = source.join(".git").exists()
+                || (source.join("HEAD").is_file() && source.join("objects").is_dir());
+            if !own {
+                return Ok(None);
+            }
+            let Ok(address) = git(&source, &["remote", "get-url", "origin"])? else {
+                return Ok(None);
+            };
+            return Ok(across(&address));
         }
     }
-    Ok(remote::identity(&address))
+    Ok(across(address))
+}
+
+fn across(address: &str) -> Option<String> {
+    let mut address = Address::parse(address)?;
+    // ssh itself knows its config best. Without it the alias stands for
+    // itself, which can only keep two repositories apart.
+    if address.ssh
+        && let Ok(done) = Command::new("ssh")
+            .args(["-G", "--", &address.host])
+            .stdin(Stdio::null())
+            .output()
+        && done.status.success()
+    {
+        address = address.with_ssh_config(&String::from_utf8_lossy(&done.stdout));
+    }
+    Some(address.identity())
 }
 
 /// What git prints; the inner error is git's own answer.
@@ -297,23 +415,6 @@ fn write_pointer(common_dir: &Path, id: &str) -> io::Result<()> {
         let _ = fs::remove_file(&new);
     }
     written
-}
-
-/// Whether two paths are one folder, also through a bind mount.
-fn same_dir(one: &Path, other: &Path) -> bool {
-    if one == other {
-        return true;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let id = |dir: &Path| fs::metadata(dir).map(|found| (found.dev(), found.ino()));
-        matches!((id(one), id(other)), (Ok(one), Ok(other)) if one == other)
-    }
-    #[cfg(not(unix))]
-    {
-        other.canonicalize().is_ok_and(|other| one == other)
-    }
 }
 
 fn now_ms() -> i64 {

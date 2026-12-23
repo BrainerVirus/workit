@@ -235,24 +235,97 @@ fn a_changed_remote_adds_an_address_to_the_repository() {
 }
 
 #[test]
-fn a_clone_without_its_id_is_known_by_its_place_unless_another_took_it() {
-    let mut world = World::new("place");
-    let dir = world.repo("demo", Some(UPSTREAM));
+fn a_git_dir_without_its_id_is_known_by_the_directory_itself() {
+    let mut world = World::new("folder");
+    let dir = world.repo("demo", None);
     let first = world.see(&dir);
-    fs::remove_dir_all(dir.join(".git/workit")).unwrap();
-    let seen = world.see(&dir);
-    assert_eq!((seen.by, &seen.clone), (By::Place, &first.clone));
+    let moved = world.temp.join("moved");
+    for step in ["in place", "moved"] {
+        let mut at = &dir;
+        if step == "moved" {
+            fs::rename(&dir, &moved).unwrap();
+            at = &moved;
+        }
+        fs::remove_dir_all(at.join(".git/workit")).unwrap();
+        let seen = world.see(at);
+        assert_eq!((seen.by, &seen.clone), (By::Folder, &first.clone), "{step}");
+    }
+}
 
-    fs::remove_dir_all(&dir).unwrap();
-    let dir = world.repo("demo", Some(FORK));
-    let other = world.see(&dir);
-    assert_ne!(other.repo, first.repo);
-    // The history of the deleted clone stays.
-    assert_eq!(
-        world.count("SELECT count(*) FROM clone WHERE gone_at IS NOT NULL"),
-        1
-    );
-    assert_eq!(world.count("SELECT count(*) FROM repo"), 2);
+#[test]
+fn another_repository_in_a_deleted_ones_folder_never_gets_its_history() {
+    for (name, before, after) in [
+        ("init-after-local", None, None),
+        ("clone-after-local", None, Some(FORK)),
+        ("known-after-local", None, Some(UPSTREAM)),
+        ("init-after-clone", Some(UPSTREAM), None),
+        ("clone-after-clone", Some(UPSTREAM), Some(FORK)),
+    ] {
+        let mut world = World::new(name);
+        let personal = world.repo("personal", Some(UPSTREAM));
+        let personal = world.see(&personal).repo;
+        let dir = world.repo("work", before);
+        let work = world.see(&dir).repo;
+        fs::remove_dir_all(&dir).unwrap();
+        let dir = world.repo("work", after);
+        let seen = world.see(&dir).repo;
+        assert_eq!(seen == personal, after == Some(UPSTREAM), "{name}");
+        if before.is_none() {
+            assert_ne!(seen, work, "{name}");
+        }
+        assert_eq!(
+            world.count("SELECT count(*) FROM clone WHERE gone_at IS NOT NULL"),
+            1,
+            "{name}: the deleted clone's row stays"
+        );
+    }
+}
+
+#[test]
+fn an_origin_that_names_a_known_repository_wins_over_the_clone_id() {
+    let mut world = World::new("known-origin");
+    let work = world.repo("work", None);
+    let personal = world.repo("personal", Some(UPSTREAM));
+    let (first, personal) = (world.see(&work), world.see(&personal));
+    git(&work, &["remote", "add", "origin", UPSTREAM]);
+    for _ in 0..2 {
+        let seen = world.see(&work);
+        assert_eq!(seen.repo, personal.repo);
+        // Rows of the old repository keep a clone of their own.
+        assert_ne!(seen.clone, first.clone);
+    }
+}
+
+#[test]
+fn a_fork_made_in_a_clone_is_a_new_repository_and_its_clones_join_it() {
+    let mut world = World::new("gh-fork");
+    let dir = world.repo("demo", Some(UPSTREAM));
+    let upstream = world.see(&dir);
+    // What `gh repo fork` does.
+    git(&dir, &["remote", "rename", "origin", "upstream"]);
+    git(&dir, &["remote", "add", "origin", FORK]);
+    let fork = world.see(&dir);
+    assert_eq!(fork.by, By::New);
+    assert_ne!(fork.repo, upstream.repo);
+    assert_eq!(world.see(&dir).repo, fork.repo);
+    for (name, origin, expected) in [
+        ("fork-clone", FORK, &fork.repo),
+        ("upstream-clone", UPSTREAM, &upstream.repo),
+    ] {
+        let clone = world.repo(name, Some(origin));
+        assert_eq!(&world.see(&clone).repo, expected, "{name}");
+    }
+}
+
+#[test]
+fn a_plain_folder_inside_a_repository_is_no_address() {
+    let mut world = World::new("plain-folder");
+    let outer = world.repo("outer", Some(UPSTREAM));
+    let outer_repo = world.see(&outer).repo;
+    let plain = outer.join("plain");
+    fs::create_dir(&plain).unwrap();
+    let inner = world.repo("inner", Some(plain.to_str().unwrap()));
+    assert_ne!(world.see(&inner).repo, outer_repo);
 }
 
 #[test]
@@ -267,7 +340,7 @@ fn a_clone_the_store_does_not_know_keeps_its_id() {
 
 #[cfg(unix)]
 #[test]
-fn a_git_dir_that_cannot_be_written_says_so_and_the_place_still_tells() {
+fn a_git_dir_that_cannot_be_written_says_so_and_is_still_known() {
     use std::os::unix::fs::PermissionsExt;
     let mut world = World::new("sandbox");
     let dir = world.repo("demo", None);
@@ -278,7 +351,7 @@ fn a_git_dir_that_cannot_be_written_says_so_and_the_place_still_tells() {
     mode(0o700).unwrap();
     let (first, again) = (first.unwrap(), again.unwrap());
     assert!(first.pointer.is_err());
-    assert_eq!((again.by, again.clone), (By::Place, first.clone));
+    assert_eq!((again.by, again.clone), (By::Folder, first.clone));
 }
 
 #[test]
@@ -291,4 +364,43 @@ fn a_folder_outside_git_is_refused() {
         "{error}"
     );
     assert_eq!(world.count("SELECT count(*) FROM repo"), 0);
+}
+
+/// Not a test: `an_ssh_alias_is_the_host_behind_it` with another `ssh`.
+#[cfg(unix)]
+#[test]
+fn with_own_ssh() {
+    if std::env::var_os("WK_OWN_SSH").is_none() {
+        return;
+    }
+    let mut world = World::new("own-ssh");
+    let plain = world.repo("plain", Some("https://github.com/acme/demo"));
+    let alias = world.repo("alias", Some("git@work-gh:acme/demo.git"));
+    let unknown = world.repo("unknown", Some("git@elsewhere:acme/demo.git"));
+    let repo = world.see(&plain).repo;
+    assert_eq!(world.see(&alias).repo, repo);
+    assert_ne!(world.see(&unknown).repo, repo);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_ssh_alias_is_the_host_behind_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = Temp::new("fake-ssh");
+    let ssh = temp.join("ssh");
+    // As `ssh -G` answers; a host it cannot read makes it fail.
+    let script = "#!/bin/sh\n[ \"$*\" = \"-G -- work-gh\" ] && echo hostname github.com\n";
+    fs::write(&ssh, script).unwrap();
+    fs::set_permissions(&ssh, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut path = temp.0.clone().into_os_string();
+    path.push(":");
+    path.push(std::env::var_os("PATH").unwrap());
+    let done = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "with_own_ssh"])
+        .env("WK_OWN_SSH", "1")
+        .env("PATH", path)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&done.stdout);
+    assert!(done.status.success(), "{said}");
 }

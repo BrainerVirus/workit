@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rusqlite::{Connection, FileControl, OpenFlags, Transaction, TransactionBehavior};
+use rusqlite::{
+    Connection, FileControl, OpenFlags, OptionalExtension, Transaction, TransactionBehavior,
+};
 use wk_core::sqlite;
 
 use crate::filesystem;
@@ -169,10 +171,22 @@ fn advance(db: &Connection, migrations: &[Migration]) -> Result<(), Why> {
             return Err(Why::Busy);
         }
     }
+    // A table that is made anew must not take the rows that point at it along;
+    // this has no effect inside a transaction, and `settle` turns it on again.
+    db.execute_batch("PRAGMA foreign_keys = OFF")?;
     let change = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
     // Again: another process may have been first.
     migrate(&change, usable(&change, migrations)?, migrations)?;
+    let dangling: Option<String> = change
+        .query_row("PRAGMA foreign_key_check", [], |row| row.get(0))
+        .optional()?;
+    if let Some(table) = dangling {
+        return Err(Why::Dangling(table));
+    }
     change.commit()?;
+    // Into the database itself, so a copy made without the -wal file is an
+    // older store and never an empty one.
+    let _: i64 = db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
     Ok(())
 }
 
@@ -235,13 +249,12 @@ pub(crate) fn beside(path: &Path) -> [PathBuf; 2] {
 /// Refuses a file that SQLite would follow, share or start afresh.
 fn check_file(path: &Path) -> Result<(), Why> {
     let [wal, shm] = beside(path);
-    // The WAL first: SQLite makes it only once the database has a page. So an
-    // empty database beside a WAL is a lost one, and SQLite would delete the
-    // WAL and start again.
-    let had_wal = check_one(&wal)?.is_some();
-    check_one(&shm)?;
+    // These first: SQLite makes them only once the database has a page. So an
+    // empty database beside one is a lost one, and SQLite would delete the WAL
+    // and start again.
+    let had_store = check_one(&wal)?.is_some() | check_one(&shm)?.is_some();
     match check_one(path)? {
-        None | Some(0) if had_wal => Err(Why::Lost),
+        None | Some(0) if had_store => Err(Why::Lost),
         None => Err(Why::Io(ErrorKind::NotFound.into())),
         Some(_) => Ok(()),
     }
