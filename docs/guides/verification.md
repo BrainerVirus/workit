@@ -689,13 +689,14 @@ independent pass, but `ledger check` shows it as a warning.
 **A verdict is filed in the repo whose branch it judges.** `ledger verdict
 --branch <b>` refuses with `branch_not_in_repo` when this repo has no branch
 `<b>`, and names the sibling checkout that has it (`workit --cwd <that repo>
-ledger verdict …`). A `--pr <n>` verdict without `--branch` is refused while
-the checkout is on another branch than the PR's (`branch_mismatch`, naming
-both): add `--branch <the PR's branch>`, or record it from the PR's own repo.
-Nothing is written on either refusal. Run from a folder that is not a checkout
-(the parent of a workspace's repos), `--branch <b>` records in the one checkout
-under it that has `b` and says so; two or more are refused as
-`branch_ambiguous`, naming each.
+ledger verdict …`). A `--pr <n>` verdict is for the checkout's HEAD (or `--head
+<sha>`), filed under the PR's branch; it is refused unless that commit is the
+PR's head on the remote (`head_moved`, `pr_not_here`). Without a remote, a
+checkout on another branch needs `--branch <the PR's branch>`
+(`branch_mismatch`). Nothing is written on either refusal. Run from a folder
+that is not a checkout (the parent of a workspace's repos), `--branch <b>`
+records in the one checkout under it that has `b` and says so; two or more are
+refused as `branch_ambiguous`, naming each.
 
 **Voiding a stray verdict.** A verdict that is wrong on its face (filed for
 another repo's PR, or on the wrong branch) is voided by the user, never an
