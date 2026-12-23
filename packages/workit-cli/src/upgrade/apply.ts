@@ -15,6 +15,7 @@ import {
   claudeWorkitInstalls,
 } from "../admin/host-install";
 import { type HostCommandResult } from "../admin/host-install";
+import { pruneBackups } from "../admin/config-backups";
 import { recordHookNode } from "../admin/hook-node";
 import {
   applySetupPreview,
@@ -496,6 +497,7 @@ export async function applyUpgrade(
       copyFileSync(file, target);
       chmodSync(target, 0o600);
     }
+  pruneBackups(path.dirname(backup));
   for (const migration of plan.migrations) {
     const migrated =
       migration.id === "2.0-remove-ignored-trusted-paths" &&

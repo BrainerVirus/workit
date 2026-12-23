@@ -5,8 +5,12 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
+  realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
@@ -21,7 +25,8 @@ import { applyUninstall, planUninstall } from "@/packages/workit-cli/src/admin/u
 // (CA-11/CA-12/CA-14).
 
 const fixture = () => {
-  const root = mkdtempSync(path.join(os.tmpdir(), "wk-uninstall-"));
+  // Real path: a temp dir behind a link (macOS /var) is not the path the writer reads.
+  const root = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), "wk-uninstall-")));
   const home = path.join(root, "home");
   const configDir = path.join(home, ".config", "workit");
   mkdirSync(path.join(configDir, "skills"), { recursive: true });
@@ -381,6 +386,93 @@ test.each([1, 2])(
     });
   },
 );
+
+const settingsRow = (f: ReturnType<typeof fixture>) =>
+  applyUninstall(planUninstall(f), f).entries.find((e) => e.path === f.cursorSettings)!;
+
+test("Given another program writes settings.json while uninstall backs it up, Then its change stays and the row fails", () => {
+  const f = tracked();
+  f.seedInstalled();
+  const copy = fsDefault.copyFileSync;
+  const spy = spyOn(fsDefault, "copyFileSync").mockImplementation((from, to, mode) => {
+    copy(from, to, mode);
+    if (String(from) === f.cursorSettings) f.writeJson(f.cursorSettings, { theirs: true });
+  });
+  let row: ReturnType<typeof settingsRow>;
+  try {
+    row = settingsRow(f);
+  } finally {
+    spy.mockRestore();
+  }
+  expect(row.status).toBe("failed");
+  expect(row.detail).toContain("changed during this write");
+  expect(JSON.parse(readFileSync(f.cursorSettings, "utf8"))).toEqual({ theirs: true });
+});
+
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "Given a read-only settings.json, When uninstall runs, Then the row fails saying so and the file keeps its bytes and mode",
+  () => {
+    const f = tracked();
+    f.seedInstalled();
+    const before = readFileSync(f.cursorSettings, "utf8");
+    chmodSync(f.cursorSettings, 0o400);
+    const row = settingsRow(f);
+    expect(row.status).toBe("failed");
+    expect(row.detail).toContain(`${f.cursorSettings} is read-only`);
+    expect(readFileSync(f.cursorSettings, "utf8")).toBe(before);
+    expect(statSync(f.cursorSettings).mode & 0o777).toBe(0o400);
+  },
+);
+
+test("Given temp files of a killed writer and of a live one beside settings.json, When uninstall edits it, Then only the dead one's goes", () => {
+  const f = tracked();
+  f.seedInstalled();
+  const dead = Bun.spawnSync([process.execPath, "--version"], {
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 10_000,
+  }).pid;
+  writeFileSync(`${f.cursorSettings}.${dead}.tmp`, "secret");
+  writeFileSync(`${f.cursorSettings}.${process.ppid}.tmp`, "theirs");
+  expect(settingsRow(f).status).toBe("removed");
+  const left = readdirSync(path.dirname(f.cursorSettings)).filter((name) => name.endsWith(".tmp"));
+  expect(left).toEqual([`settings.json.${process.ppid}.tmp`]);
+});
+
+test("Given a directory at settings.json.lock, When uninstall runs, Then the row names it, and it stays", () => {
+  const f = tracked();
+  f.seedInstalled();
+  const lock = `${f.cursorSettings}.lock`;
+  mkdirSync(lock);
+  utimesSync(lock, 1, 1);
+  const row = settingsRow(f);
+  expect(row.status).toBe("failed");
+  expect(row.detail).toContain(`${lock} is a directory`);
+  expect(existsSync(lock)).toBe(true);
+});
+
+test("Given old config backups, When uninstall runs, Then the newest three of each kind stay, none past 90 days, and other names are left", () => {
+  const f = tracked();
+  f.seedInstalled();
+  const stateDir = path.join(f.root, "state");
+  const upgrades = path.join(stateDir, "upgrades");
+  const daysAgo = (days: number) =>
+    new Date(Date.now() - days * 86_400_000).toISOString().replaceAll(":", "-");
+  const [one, two, three, four, old] = [1, 2, 3, 4, 100].map(daysAgo);
+  const names = [one, two, three, four, old].flatMap((time) => [time, `${time}-uninstall`]);
+  for (const name of [...names, "manual"]) {
+    mkdirSync(path.join(upgrades, name), { recursive: true });
+    writeFileSync(path.join(upgrades, name, "copy.json"), "{}");
+  }
+  const paths = { ...f, stateDir };
+  expect(applyUninstall(planUninstall(paths), paths).ok).toBe(true);
+  const left = readdirSync(upgrades);
+  expect(left.filter((name) => names.includes(name)).toSorted()).toEqual(
+    [one, two, three, `${one}-uninstall`, `${two}-uninstall`].toSorted(),
+  );
+  // Beside those: `manual` and this run's own backup.
+  expect(left).toContain("manual");
+  expect(left).toHaveLength(7);
+});
 
 test("rm allow-list survives an ancestor-symlinked HOME (realpath belt does not over-block)", () => {
   if (process.platform === "win32") return;

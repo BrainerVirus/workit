@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pruneBackups } from "./config-backups";
 import { hostCommandRefusal, mkdirSync, rmSync, writeRefusal } from "./guarded-fs";
 import { editConfigFile } from "@workit-dev/core/src/core/config";
 import { configDir, stateDir as workitStateDir } from "@workit-dev/core/src/core/workit-paths.mjs";
@@ -1092,6 +1093,7 @@ export function applyUninstall(plan: UninstallPlan, paths: UninstallPaths = {}):
       entries.push({ host, path: action.path, ...outcome });
     }
   }
+  pruneBackups(path.dirname(backups));
   return {
     ok: entries.every((e) => e.status === "removed" || e.status === "skipped"),
     entries,

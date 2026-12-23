@@ -93,7 +93,9 @@ the old file or the new one. Run it again to finish. A file that another program
 changed at the same moment is left alone and its row says so.
 
 The file as it was before each edit is in
-`~/.local/state/workit/upgrades/<time>-uninstall/`; the row names the copy.
+`~/.local/state/workit/upgrades/<time>-uninstall/`; the row names the copy. The
+newest three uninstall folders and the newest three upgrade folders are kept, for
+at most 90 days.
 
 ## OpenCode stays one Workit version behind
 

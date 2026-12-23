@@ -9,6 +9,7 @@ import {
   readdirSync,
   realpathSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
@@ -55,6 +56,7 @@ for (const call of ["writeFileSync", "copyFileSync", "renameSync", "rmSync", "un
     if (--left === 0) {
       // A write dies half way through, as a kill or a full disk leaves it.
       if (call === "writeFileSync") real(args[0], String(args[1]).slice(0, 9));
+      fs.writeSync(2, call);
       die();
     }
     return real(...args);
@@ -93,6 +95,15 @@ const seed = (name: string) => {
   return home;
 };
 
+/** The temp files a killed writer left beside the host config files. */
+const leftovers = (home: string) =>
+  Object.keys(FILES).flatMap((file) => {
+    const dir = path.dirname(path.join(home, file));
+    return readdirSync(dir)
+      .filter((name) => name.endsWith(".tmp"))
+      .map((name) => path.join(dir, name));
+  });
+
 const run = async (home: string, at: number) => {
   const child = Bun.spawn([NODE, path.join(scratch, "run.mjs"), home, String(at)], {
     cwd: home,
@@ -105,11 +116,12 @@ const run = async (home: string, at: number) => {
     new Response(child.stdout).text(),
     new Response(child.stderr).text(),
   ]);
-  return { code, out, err };
+  return { code, out, err, at: err.trim() };
 };
 
 test("Given an uninstall killed at any write, Then every host config file is whole and a second uninstall finishes", async () => {
   let kills = 0;
+  let left = 0;
   for (let at = 1; ; at += 1) {
     const home = seed(`kill-${at}`);
     const first = await run(home, at);
@@ -121,14 +133,20 @@ test("Given an uninstall killed at any write, Then every host config file is who
     if (!finished) {
       expect(first.out, first.err).toBe("");
       kills += 1;
+      const temps = leftovers(home);
+      left += temps.length;
+      if (first.at === "writeFileSync" && process.platform !== "win32")
+        for (const file of temps) expect(statSync(file).mode & 0o777).toBe(0o600);
       const second = await run(home, 0);
       expect(second.code, second.err).toBe(0);
       expect(JSON.parse(second.out).ok, second.out).toBe(true);
+      expect(leftovers(home)).toEqual([]);
     }
     for (const [file, { after }] of Object.entries(FILES))
       expect(readFileSync(path.join(home, file), "utf8")).toBe(text(after));
     if (finished) break;
   }
+  expect(left).toBeGreaterThan(0);
   expect(kills).toBeGreaterThanOrEqual(Object.keys(FILES).length);
 });
 
