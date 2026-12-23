@@ -18,11 +18,12 @@ import {
   type SkillHost,
   type WorkitSkill,
 } from "../core/skill-manifests";
-import { appendHookObserved, readLedger } from "../ledger";
+import { appendHookObserved } from "../ledger";
 import type { HookDecision, HookInput, HostId } from "./protocol";
 import { inWorkitWorkspace, rawDelivery, rawGitPre, workitInvocations } from "./raw-git";
 import { readSessionMarker, sessionMarkerFile, updateSessionMarker } from "./session-marker";
 import { segmentsOf, type ShellDialect } from "./shell-words";
+import { loadedSkills } from "../ledger-queries";
 
 /** Skills the user starts; a nudge says to offer them, never to load them. */
 const USER_INVOKED: ReadonlySet<WorkitSkill> = new Set(["workit-retro", "workit-architecture"]);
@@ -107,21 +108,6 @@ export const promptTrigger = (prompt: string): { skill: WorkitSkill; trigger: st
     if (match) return { skill, trigger: match[1] ?? match[0] };
   }
   return null;
-};
-
-/** Skills this session already loaded, from its `skill.loaded` rows. */
-const loadedSkills = (cwd: string, session: string): Set<string> => {
-  const ledger = readLedger(cwd);
-  const loaded = new Set<string>();
-  if (!ledger.ok) return loaded;
-  for (const row of ledger.value.rows)
-    if (
-      row.type === "skill.loaded" &&
-      row.actor.session === session &&
-      typeof row.skill === "string"
-    )
-      loaded.add(row.skill);
-  return loaded;
 };
 
 const SKILL_FILE = /(?:^|[\\/])(workit-[a-z-]+)[\\/]SKILL\.md$/;

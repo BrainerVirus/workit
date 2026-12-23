@@ -11,7 +11,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { currentBranch } from "../git/rev";
-import { activeStanding, readLedger, type ReadRow } from "../ledger";
+import { activeStanding, type ReadRow } from "../ledger";
 import {
   gitStoreDir,
   readStandingRev,
@@ -25,6 +25,7 @@ import { codexDescriptor } from "./hosts/codex";
 import { OPENCODE_DESCRIPTOR } from "./hosts/opencode";
 import type { HookInput, HostId } from "./protocol";
 import { workitRole } from "./steering";
+import { boundWorktree, standingRows } from "../ledger-queries";
 
 type Plan = { name: string; leads: string[]; branches: string[] };
 
@@ -104,18 +105,10 @@ const worksFor = (
 };
 
 /** The branches of the agent's cwd and of the worktree a `worktree.bound` row binds it to. */
-const agentBranches = (input: HookInput, rows: readonly ReadRow[]): string[] => {
+const agentBranches = (input: HookInput): string[] => {
   const { id, agentId } = input.session;
-  const bound = agentId
-    ? rows.findLast(
-        (row) =>
-          row.type === "worktree.bound" &&
-          row.actor.session === id &&
-          row.actor.agentId === agentId &&
-          typeof row.worktree === "string",
-      )?.worktree
-    : undefined;
-  const dirs = typeof bound === "string" ? [input.cwd, bound] : [input.cwd];
+  const bound = agentId ? boundWorktree(input.cwd, id, agentId) : null;
+  const dirs = bound === null ? [input.cwd] : [input.cwd, bound];
   return dirs.map((dir) => currentBranch(dir)).filter((branch): branch is string => !!branch);
 };
 
@@ -132,9 +125,9 @@ type Standing = {
  */
 const standingFor = (input: HookInput, store: string, rev: string): Standing => {
   const orders = new Map<string, ReadRow>();
-  const ledger = readLedger(input.cwd);
-  const rows = ledger.ok ? ledger.value.rows : [];
-  const branches = agentBranches(input, rows);
+  const recorded = standingRows(input.cwd);
+  const rows = recorded.ok ? recorded.value : [];
+  const branches = agentBranches(input);
   const matched = readPlans(store).map((plan) => ({
     plan,
     how: worksFor(plan, input, branches),
