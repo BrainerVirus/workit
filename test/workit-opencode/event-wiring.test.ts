@@ -74,7 +74,9 @@ const boot = async (root: string, facts: Record<string, Facts> = {}) => {
         location: { directory: sessions[sessionID]?.directory ?? root },
       }),
       hook: on("session"),
-      context: async () => [{ type: "user", text: PROMPT }],
+      context: async () => [
+        { type: "user", text: `You are a subagent spawned by another session.\n${PROMPT}` },
+      ],
       synthetic: async (message: (typeof sent)[number]) => {
         sent.push(message);
         await host.send();
