@@ -40,6 +40,20 @@ Inputs outside the tree (ignored files such as `node_modules`, environment
 variables, services) are not part of the key: pass `--force` after changing
 them.
 
+A check that waits for the [heavy-check lease](#the-heavy-check-lease) reads the
+tree, the head and its configured command again when its turn comes, right
+before the command starts. An edit or commit made while it was queued is
+therefore part of what it runs on and of what its row names, and Workit says
+the worktree changed. A run of the same check that passed on that tree in the
+meantime is reused, and nothing runs.
+
+Workit reads the tree once more when the command ends. If it is no longer the
+one the run started on, a pass is evidence for neither tree: its row carries
+`modifiedWorktree`, the new tree as `treeAfter`, and `dirty: true`, so no gate,
+verdict or reuse counts it. Run the check again; if the check writes those
+files itself, ignore them in git. An edit that is undone before the command
+ends is not seen.
+
 If the checked command removes the checkout it ran in (a worktree deleted while
 the check ran), nothing is recorded: Workit prints the path, says the result was
 not recorded, and exits with the command's own exit code. It never recreates the

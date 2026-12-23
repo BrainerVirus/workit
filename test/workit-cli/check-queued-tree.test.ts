@@ -1,0 +1,242 @@
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { localCheckRows } from "@/packages/workit-core/src/core/policy/check-evidence";
+import { readLedger } from "@/packages/workit-core/src/ledger";
+
+// A queued check names the tree it ran on, not the one from before its wait.
+// Real `workit check` processes against a lease this test process holds.
+
+setDefaultTimeout(60_000);
+
+const BUN = process.execPath;
+const MAIN = path.resolve(import.meta.dir, "../../packages/workit-cli/src/main.ts");
+const dirs: string[] = [];
+const children: ReturnType<typeof spawn>[] = [];
+afterEach(() => {
+  for (const child of children.splice(0)) if (child.exitCode === null) child.kill("SIGKILL");
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+const temp = (prefix: string) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), prefix));
+  dirs.push(dir);
+  return dir;
+};
+
+const git = (cwd: string, ...args: string[]): string => {
+  const result = spawnSync("git", args, { cwd, encoding: "utf8" });
+  if (result.status !== 0) throw new Error(`git ${args.join(" ")}: ${result.stderr}`);
+  return result.stdout.trim();
+};
+
+const until = async (what: string, done: () => boolean) => {
+  const limit = Date.now() + 30_000;
+  while (!done()) {
+    if (Date.now() > limit) throw new Error(`timed out waiting until ${what}`);
+    await Bun.sleep(20);
+  }
+};
+
+/**
+ * A committed repo whose `test` check appends the a.txt it reads to `seen`
+ * (outside the repo), then runs `then`.
+ */
+const setup = (thenIn: string | ((outside: string) => string) = "") => {
+  const root = temp("wk-queued-tree-");
+  const outside = temp("wk-queued-tree-out-");
+  const then = typeof thenIn === "string" ? thenIn : thenIn(outside);
+  const seenFile = path.join(outside, "seen");
+  const configure = (tag: string) =>
+    writeFileSync(
+      path.join(root, ".workit", "checks.json"),
+      JSON.stringify({
+        checks: {
+          test: [
+            BUN,
+            "-e",
+            `const fs=require("fs");fs.appendFileSync(${JSON.stringify(seenFile)},${JSON.stringify(tag)}+fs.readFileSync("a.txt","utf8"));${then}`,
+          ],
+        },
+      }),
+    );
+  git(root, "init", "-q", "-b", "feature/queued");
+  git(root, "config", "user.email", "test@example.invalid");
+  git(root, "config", "user.name", "Workit Test");
+  git(root, "config", "commit.gpgsign", "false");
+  mkdirSync(path.join(root, ".workit"));
+  configure("");
+  writeFileSync(path.join(root, "a.txt"), "one\n");
+  git(root, "add", ".");
+  git(root, "commit", "-qm", "base");
+  const state = temp("wk-queued-tree-state-");
+  const config = temp("wk-queued-tree-config-");
+  writeFileSync(
+    path.join(config, "workspaces.json"),
+    JSON.stringify({
+      workspaces: [{ name: "here", glob: "**", resources: { scope: false, pressure: false } }],
+    }),
+  );
+  const slot = path.join(state, "leases", "slot-0.json");
+  const hold = () => {
+    mkdirSync(path.dirname(slot), { recursive: true });
+    writeFileSync(
+      slot,
+      JSON.stringify({
+        id: "00000000-0000-4000-8000-0000000000e1",
+        pid: process.pid,
+        processStart: null,
+        bootId: null,
+        check: "test",
+        cwd: "/elsewhere",
+        session: "s-other",
+        startedAt: new Date().toISOString(),
+        scope: null,
+      }),
+    );
+  };
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    HOME: temp("wk-queued-tree-home-"),
+    WORKIT_SESSION_ID: "s-queued",
+    WORKIT_WORKSPACE_ROOT: "",
+    WORKIT_STATE_DIR: state,
+    WORKIT_CONFIG_DIR: config,
+    WORKIT_LEASE: "",
+  };
+  for (const key of ["CLAUDECODE", "OPENCODE", "OPENCODE_SESSION_ID"]) delete env[key];
+  const start = () => {
+    const child = spawn(BUN, [MAIN, "check", "test", "--cwd", root], {
+      env,
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    children.push(child);
+    let stderr = "";
+    child.stderr.on("data", (chunk) => void (stderr += String(chunk)));
+    const ended = new Promise<number | null>((resolve) => child.on("close", resolve));
+    return {
+      ended,
+      stderr: () => stderr,
+      queued: () =>
+        until("the check queues", () => stderr.includes("waiting for the heavy-check lease")),
+    };
+  };
+  return {
+    root,
+    outside,
+    configure,
+    hold,
+    held: () => existsSync(slot),
+    free: () => rmSync(slot, { force: true }),
+    start,
+    seen: () => (existsSync(seenFile) ? readFileSync(seenFile, "utf8") : ""),
+    commit: (text: string) => {
+      writeFileSync(path.join(root, "a.txt"), text);
+      git(root, "commit", "-qam", "edit");
+    },
+    rows: () => {
+      const read = readLedger(root);
+      if (!read.ok) throw new Error(read.error);
+      return read.value.rows.filter((row) => row.type === "check");
+    },
+  };
+};
+
+const headOf = (root: string) => git(root, "rev-parse", "HEAD");
+const treeOf = (root: string) => git(root, "rev-parse", "HEAD^{tree}");
+
+test("Given a check queued for the lease and a commit meanwhile, When it runs, Then its row names the head and tree it ran on and is a clean pass", async () => {
+  const repo = setup();
+  repo.hold();
+  const check = repo.start();
+  await check.queued();
+  repo.commit("two\n");
+  repo.free();
+  expect(await check.ended, check.stderr()).toBe(0);
+
+  expect(repo.seen()).toBe("two\n");
+  const [row] = repo.rows();
+  expect(row).toMatchObject({
+    result: "passed",
+    head: headOf(repo.root),
+    dirty: false,
+  });
+  expect(String(row.tree)).toContain(treeOf(repo.root));
+  expect(row.modifiedWorktree).toBeUndefined();
+  expect(check.stderr()).toContain("the worktree changed while check test was queued");
+});
+
+test("Given an edit while queued that is undone during the run, When it ends, Then no pass is recorded for the tree that was never tested", async () => {
+  const repo = setup(`fs.writeFileSync("a.txt","one\\n");`);
+  repo.hold();
+  const check = repo.start();
+  await check.queued();
+  writeFileSync(path.join(repo.root, "a.txt"), "two\n");
+  repo.free();
+  expect(await check.ended, check.stderr()).toBe(0);
+
+  expect(repo.seen()).toBe("two\n");
+  const [row] = repo.rows();
+  expect(String(row.tree)).not.toContain(treeOf(repo.root));
+  expect(row).toMatchObject({ dirty: true, modifiedWorktree: true });
+});
+
+test("Given the check's command changes while it is queued, When its turn comes, Then the command of that tree runs", async () => {
+  const repo = setup();
+  repo.hold();
+  const check = repo.start();
+  await check.queued();
+  repo.configure("new:");
+  git(repo.root, "commit", "-qam", "config");
+  repo.free();
+  expect(await check.ended, check.stderr()).toBe(0);
+  expect(repo.seen()).toBe("new:one\n");
+  expect(repo.rows()[0]).toMatchObject({ configured: true, head: headOf(repo.root) });
+});
+
+test("Given an edit while the command runs, When it passes, Then the row says the tree changed and neither a gate nor a later check counts it", async () => {
+  // The command holds until the test has edited the tree under it.
+  const goIn = (outside: string) => path.join(outside, "go");
+  const repo = setup(
+    (outside) => `while(!fs.existsSync(${JSON.stringify(goIn(outside))}))Bun.sleepSync(20);`,
+  );
+  const check = repo.start();
+  await until("the command starts", () => repo.seen() !== "");
+  const before = headOf(repo.root);
+  writeFileSync(path.join(repo.root, "a.txt"), "two\n");
+  writeFileSync(goIn(repo.outside), "");
+  expect(await check.ended, check.stderr()).toBe(0);
+
+  const rows = repo.rows();
+  expect(rows[0]).toMatchObject({ head: before, dirty: true, modifiedWorktree: true });
+  expect(rows[0].treeAfter).not.toBe(rows[0].tree);
+  expect(check.stderr()).toContain("the worktree changed while check test ran");
+  expect(localCheckRows(rows).filter((row) => row.passed && !row.dirty)).toEqual([]);
+});
+
+test("Given two identical checks and one lease, When the first passes while the second is queued, Then the second reuses it and nothing runs", async () => {
+  const repo = setup();
+  repo.hold();
+  const checks = [repo.start(), repo.start()];
+  await Promise.all(checks.map((check) => check.queued()));
+  repo.free();
+  for (const check of checks) expect(await check.ended, check.stderr()).toBe(0);
+
+  expect(repo.seen()).toBe("one\n");
+  const [ran, reused] = repo.rows();
+  expect(reused).toMatchObject({ result: "passed", reusedFrom: ran.id, durationMs: null });
+  // The reusing check gave its slot back.
+  expect(repo.held()).toBe(false);
+});
+
+test("Given a check that finds the lease free, When it runs, Then its row has no word of a changed tree", async () => {
+  const repo = setup();
+  const check = repo.start();
+  expect(await check.ended, check.stderr()).toBe(0);
+  const [row] = repo.rows();
+  expect(row).toMatchObject({ result: "passed", dirty: false, head: headOf(repo.root) });
+  expect(row).not.toHaveProperty("modifiedWorktree");
+  expect(row).not.toHaveProperty("treeAfter");
+  expect(check.stderr()).not.toContain("the worktree changed");
+});
