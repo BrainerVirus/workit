@@ -533,10 +533,10 @@ export const firstLook = (how: Answer) => {
   goOn("first look");
 };
 
-/** Code: `messageAccepted` waits while an event looks at the child: its answer may be old. */
+/** Code: `messageAccepted` waits while an event looks at the child. An answer of now needs no other. */
 const makesOld = () => {
-  if (hook.a === "result asked") hook.a = "result old";
-  if (hook.b === "result asked") hook.b = "result old";
+  if (hook.a === "result asked" && asked.a !== emitted) hook.a = "result old";
+  if (hook.b === "result asked" && asked.b !== 0 && asked.b !== emitted) hook.b = "result old";
 };
 
 /** Code: `syncRow`, by `settleDue` or for the event itself. */
@@ -594,10 +594,10 @@ const unheardOf = (call: Call) => calls[call] === "unknown" && hook[call] === "l
 export const secondPasses = (call: Call) => {
   if (lease[call] < 0 || aged[call] !== "no") return;
   if ((inbox || unheardOf(call)) && STARTS === "within a second") return;
-  // While its call is known only a wait before the host has it matters.
-  if (calls[call] !== "unknown" && hook[call] !== "let through") return;
+  // While its call is known only a wait before the host has it matters; the searches with one message have it.
+  if (calls[call] !== "unknown" && (hook[call] !== "let through" || !late())) return;
   aged[call] = rival === "asks" ? "since asked" : "yes";
-  kept[call] = event === "due" || event === "syncs";
+  kept[call] = late() && (event === "due" || event === "syncs");
 };
 
 /** Code: `heldByHost` and `heldWorktree` tell the lead to cancel the worker; its messages go with it, by `changeRows`. */
