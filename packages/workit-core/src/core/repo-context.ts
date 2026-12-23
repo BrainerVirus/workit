@@ -380,7 +380,7 @@ export function prReadyContext(root: string, range?: string): ContextResult {
   // B4: the shell printed only workspace:/provider: (the summary dump was
   // discarded). Keep that concise shape — no raw summary JSON in the context.
   if (!vcsConfig("summary", cwd).ok) {
-    stdout += "vcs: not configured — run `workit setup`\n";
+    stdout += "vcs: not configured — run `workit init`\n";
   }
 
   stdout += printSection("Merged PR Style");

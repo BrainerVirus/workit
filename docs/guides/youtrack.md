@@ -25,7 +25,7 @@ workit youtrack update ABC-123 --file notes.md --attach shot.png --minutes 45 --
 
 `youtrack.json` keeps the rest of the setup (`baseUrl`, `meetingIssue`,
 `timezone`, and so on). Workit passes `baseUrl` to ytrack as `YTRACK_HOST`, so
-both talk to the same instance, and never passes a token. `workit setup`
+both talk to the same instance, and never passes a token. `workit init`
 writes `youtrack.json` without a token and checks ytrack instead: when it is
 missing it names the install, and when it is not logged in to the configured
 host it names `ytrack auth login --host <host>`.
