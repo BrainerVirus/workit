@@ -17,7 +17,7 @@ import { NO_CHECKS_GRACE_MS, ciPresence, type CiPresence, type CiSource } from "
 import { readiness, type Readiness, type ReadyHead } from "./readiness";
 import type { ResolvedForge } from "./resolve";
 import { apiJson } from "./exec";
-import { rerunCounts, recordReruns, withRerunLock, type RerunRow } from "./reruns";
+import { rerunCounts, recordReruns, rerunRows, withRerunLock, type RerunRow } from "./reruns";
 import {
   failure,
   success,
@@ -974,6 +974,9 @@ function lockedRerun(
   );
 }
 
+/** forge/exec.ts cliFailure's wording for a request that was sent and never answered. */
+const TIMED_OUT = / timed out after \d+ ms/u;
+
 function rerunLocked(
   cwd: string,
   resolved: ResolvedForge,
@@ -984,6 +987,19 @@ function rerunLocked(
   const { forge } = resolved;
   const counts = rerunCounts(cwd, { repo: forge.repo, head: subject.head });
   const repeated = plan.checks.filter((check) => (counts.get(check.name) ?? 0) > 0);
+  const latest = new Map(
+    rerunRows(cwd, { repo: forge.repo, head: subject.head }).map((row) => [row.check, row]),
+  );
+  const unanswered = repeated
+    .flatMap((check) => latest.get(check.name) ?? [])
+    .filter((row) => row.unanswered);
+  // The checks were just read from the forge, which would show a run in progress.
+  if (unanswered.length && !options.force)
+    return failure(
+      "blocked",
+      `rerun_limit: the rerun of ${[...new Set(unanswered.map((row) => row.check))].join(", ")} asked at ${unanswered[unanswered.length - 1].at} on head ${subject.head.slice(0, 12)} got no answer and may be under way; the forge still shows a failure`,
+      "look at the run on the forge: if it started again, wait for it; if it did not, rerun with --force",
+    );
   if (repeated.length && !options.force)
     return failure(
       "blocked",
@@ -1001,12 +1017,16 @@ function rerunLocked(
     const done = forge.rerun(target);
     if (!done.ok) {
       takeBack?.();
+      const timedOut = TIMED_OUT.test(done.error);
+      if (timedOut) recordChecks(cwd, resolved, subject, checks, options, true);
       return failure(
         done.code,
         accepted.length
           ? `${done.error} (already rerun: ${accepted.map((check) => check.name).join(", ")})`
           : done.error,
-        done.unblock,
+        timedOut
+          ? "the rerun may be under way and counts as sent: look at the run on the forge before asking again"
+          : done.unblock,
       );
     }
     accepted.push(...checks);
@@ -1029,6 +1049,7 @@ function recordChecks(
   subject: RerunSubject,
   checks: readonly ForgeCheck[],
   options: { reason: string; force: boolean },
+  unanswered = false,
 ): (() => void) | null {
   const at = new Date().toISOString();
   const rows: RerunRow[] = checks.map((check) => ({
@@ -1044,6 +1065,7 @@ function recordChecks(
     check: check.name,
     reason: options.reason,
     forced: options.force,
+    ...(unanswered ? { unanswered } : {}),
   }));
   return recordReruns(cwd, rows);
 }

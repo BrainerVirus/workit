@@ -238,4 +238,31 @@ describe("S10 ci rerun", () => {
     expect(result).toMatchObject({ ok: false, code: "failed" });
     expect(() => readFileSync(rerunLogPath(repo.cwd)!, "utf8")).toThrow();
   });
+
+  test("a rerun request that timed out counts as sent: the next one says it may be under way", () => {
+    const repo = repoFor("github");
+    const routes = githubRoutes();
+    routes["POST repos/o/r/actions/runs/1/rerun-failed-jobs"] = {
+      ...replyError("", 1),
+      status: null,
+      timedOut: true,
+    };
+    const { resolved, calls } = connect(repo, routes);
+    const status = resolved.forge.prStatus(12);
+    if (!status.ok) throw new Error(status.error);
+    const options = { failed: true, names: [], reason: "flake", force: false };
+    const lost = executeRerun(repo.cwd, resolved, status.data, options);
+    expect(lost).toMatchObject({ ok: false, code: "unavailable" });
+    expect(!lost.ok && lost.unblock).toContain("may be under way");
+    const next = executeRerun(repo.cwd, resolved, status.data, options);
+    expect(next).toMatchObject({ ok: false, code: "blocked" });
+    expect(!next.ok && next.error).toContain("may be under way");
+    expect(calls.filter((call) => call.method === "POST")).toHaveLength(1);
+
+    routes["POST repos/o/r/actions/runs/1/rerun-failed-jobs"] = "";
+    const forced = { ...options, force: true };
+    expect(executeRerun(repo.cwd, resolved, status.data, forced).ok).toBe(true);
+    const after = executeRerun(repo.cwd, resolved, status.data, options);
+    expect(!after.ok && after.error).toContain("already rerun once");
+  });
 });

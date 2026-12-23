@@ -40,6 +40,8 @@ export type RerunRow = {
   check: string;
   reason: string;
   forced: boolean;
+  /** The forge never answered the request: the rerun may be under way. */
+  unanswered?: boolean;
 };
 
 export function rerunLogPath(cwd: string): string | null {
@@ -61,19 +63,16 @@ const isRow = (value: unknown): value is RerunRow => {
   );
 };
 
-/**
- * How often each check was rerun on commit `head` in `repo`, whether through
- * its PR or its branch: one commit's checks are one allowance.
- */
-export function rerunCounts(cwd: string, key: { repo: string; head: string }): Map<string, number> {
-  const counts = new Map<string, number>();
+/** The reruns recorded for commit `head` in `repo`, oldest first. */
+export function rerunRows(cwd: string, key: { repo: string; head: string }): RerunRow[] {
+  const rows: RerunRow[] = [];
   const file = rerunLogPath(cwd);
-  if (!file) return counts;
+  if (!file) return rows;
   let text: string;
   try {
     text = fs.readFileSync(file, "utf8");
   } catch {
-    return counts;
+    return rows;
   }
   for (const raw of text.split("\n")) {
     if (!raw.trim()) continue;
@@ -83,9 +82,18 @@ export function rerunCounts(cwd: string, key: { repo: string; head: string }): M
     } catch {
       continue;
     }
-    if (isRow(row) && row.repo === key.repo && row.head === key.head)
-      counts.set(row.check, (counts.get(row.check) ?? 0) + 1);
+    if (isRow(row) && row.repo === key.repo && row.head === key.head) rows.push(row);
   }
+  return rows;
+}
+
+/**
+ * How often each check was rerun on commit `head` in `repo`, whether through
+ * its PR or its branch: one commit's checks are one allowance.
+ */
+export function rerunCounts(cwd: string, key: { repo: string; head: string }): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const row of rerunRows(cwd, key)) counts.set(row.check, (counts.get(row.check) ?? 0) + 1);
   return counts;
 }
 
@@ -118,17 +126,23 @@ const EMPTY_LOCK_STALE_MS = 60_000;
 const isEmpty = (file: string): boolean => fs.statSync(file, { throwIfNoEntry: false })?.size === 0;
 
 /**
- * Run `fn` holding `<common>/workit/ci-reruns.lock` (atomic create, with its
- * owner in it). Two concurrent `ci rerun`s therefore cannot both pass the
- * once-per-head check. Only the lock of a process that is gone is taken over,
- * however long a live one waits for the forge, and a release removes only the
- * caller's own lock. Null when the lock stays held past the wait (the caller
- * reports busy).
+ * Run `fn` holding `<common>/workit/ci-reruns.lock`. Two concurrent `ci
+ * rerun`s therefore cannot both pass the once-per-head check, however long
+ * one waits for the forge. Null when the lock stays held past the wait (the
+ * caller reports busy).
  */
 export function withRerunLock<T>(cwd: string, fn: () => T): T | null {
   const file = rerunLogPath(cwd);
-  if (!file) return fn();
-  const lockPath = `${file.slice(0, -".jsonl".length)}.lock`;
+  return file ? withOwnedLock(`${file.slice(0, -".jsonl".length)}.lock`, LOCK_WAIT_MS, fn) : fn();
+}
+
+/**
+ * Run `fn` holding the lock file `lockPath` (atomic create, with its owner in
+ * it); null when a live process keeps it past `waitMs`. Only the lock of a
+ * process that is gone is taken over, at once, and a release removes only the
+ * caller's own lock.
+ */
+export function withOwnedLock<T>(lockPath: string, waitMs: number, fn: () => T): T | null {
   fs.mkdirSync(path.dirname(lockPath), { recursive: true });
   clearAbandonedReclaimGuard(lockPath);
   // fs-safe never removes a lock without an owner in it.
@@ -139,7 +153,7 @@ export function withRerunLock<T>(cwd: string, fn: () => T): T | null {
     handle = acquireFileLockSync<MetadataLock>(lockPath, {
       lockPath,
       staleMs: Number.MAX_SAFE_INTEGER,
-      timeoutMs: LOCK_WAIT_MS,
+      timeoutMs: waitMs,
       retry: { minTimeout: 25, maxTimeout: 100, factor: 1.5, randomize: true },
       staleRecovery: "remove-if-unchanged",
       shouldReclaim: ({ payload, nowMs }) => {
@@ -167,7 +181,7 @@ export function withRerunLock<T>(cwd: string, fn: () => T): T | null {
     try {
       retryTransient(() => handle.release());
     } catch {
-      // The rerun is done and recorded; the next call reclaims a lock left here.
+      // `fn` is done; the next call reclaims a lock left here.
     }
   }
 }
