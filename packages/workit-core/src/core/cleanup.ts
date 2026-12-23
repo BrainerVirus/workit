@@ -929,7 +929,7 @@ const claimWorktree = (admin: string | undefined): (() => void) | string => {
           if (classifyLockOwner(owner, age, localLockHost(), TASK_STORE_LOCK).state !== "stale")
             return `another cleanup, purge or restore is working on it${owner ? ` (pid ${owner.pid})` : ""}; try again`;
           dead.push({ file, text });
-          file = `${first}-${owner?.nonce ?? "torn"}`;
+          file = `${first}-${owner?.nonce ?? `torn-${dead.length}`}`;
         }
     } catch (error) {
       if (!missing(error)) return (error as Error).message;

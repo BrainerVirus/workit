@@ -9,6 +9,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
@@ -204,6 +205,29 @@ test("Given a purge that has begun to delete, When a restore runs right then, Th
   expect(trashEntries(world.main)).toEqual([]);
 });
 
+for (const torn of [["workit-claim"], ["workit-claim", "workit-claim-torn"]])
+  test(`Given ${torn.join(" and ")} that nobody can read, left by a crash, When a restore runs, Then it ends, restores, and leaves no claim`, () => {
+    const world = setup();
+    const item = swept(world);
+    const admin = gitDir(trash(world));
+    const then = new Date(Date.now() - 60_000);
+    for (const name of torn) {
+      writeFileSync(path.join(admin, name), "{ torn");
+      utimesSync(path.join(admin, name), then, then);
+    }
+    // In a process of its own: an endless walk is a failure here, not a hung suite.
+    const run = spawnSync(process.execPath, [job(world, item, "restore")], {
+      cwd: world.root,
+      env: { ...world.env, PATH: process.env.PATH ?? "" },
+      encoding: "utf8",
+      timeout: 20_000,
+    });
+    expect(run.status).toBe(0);
+    expect(JSON.parse(run.stdout)).toMatchObject({ path: item.dir, branch: "feature/x" });
+    const left = readdirSync(admin).filter((name) => name.startsWith("workit-claim"));
+    expect(left.filter((name) => name !== "workit-claim-torn")).toEqual([]);
+  });
+
 test("Given a purge killed after the first file it deleted, Then a restore says that the tree is not whole and names the commit, and the next purge finishes it, however young", () => {
   const world = setup();
   const item = swept(world);
@@ -211,7 +235,8 @@ test("Given a purge killed after the first file it deleted, Then a restore says 
     world,
     job(world, item, "purge", midway(`process.kill(process.pid, "SIGKILL");`)),
   );
-  expect(run.signal).toBe("SIGKILL");
+  // Windows reports a kill as an exit code, not as a signal.
+  expect(run.status).not.toBe(0);
   expect(existsSync(path.join(trash(world), "x.txt"))).toBe(false);
   expect(restoreTrash(world.main, "x")).toEqual({
     error: `the purge of x was cut short, so its files are not whole; its commit is ${item.head} (git branch <name> ${item.head})`,
