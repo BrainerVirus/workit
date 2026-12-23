@@ -124,7 +124,8 @@ on its Bash tool's PATH, is managed by its host: the row names it and never coun
 The `workit.cmd` launcher does not scan version managers. It uses `WORKIT_NODE`, then the node
 that installed the version, then the PATH `node`. Workit does not edit the Windows PATH: add
 `%LOCALAPPDATA%\workit\install\bin` yourself. `current` is a junction. Replacing a junction
-takes a remove and a create, so the swap is not atomic on Windows.
+takes two renames, so the swap is not atomic on Windows: the old link waits as `.current-old`,
+and the launcher runs it when `current` is missing. The next install removes it.
 
 ## Shell completion
 

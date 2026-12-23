@@ -1,18 +1,16 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import path from "node:path";
 import {
   LOCALE_RE,
   configDir,
+  editConfigFile,
   mergeConfigValues,
   type BranchPreset,
   type ToolkitConfig,
 } from "@workit-dev/core/src/core/config.ts";
 import {
   loadWorkspacesFrom,
-  readWorkspacesResult,
-  validateWorkspacesDocument,
-  workspacesPath,
   type WorkspaceConfig,
   type WorkspaceProfile,
   type ReleaseTrack,
@@ -459,34 +457,36 @@ export function scaffoldYouTrack(
 ): YouTrackScaffold {
   mkdirSync(dir, { recursive: true });
   const youtrackJson = path.join(dir, "youtrack.json");
-  const loaded = loadConfig(youtrackJson);
-  if (
-    loaded &&
-    (!loaded.ok ||
-      typeof loaded.value !== "object" ||
-      loaded.value === null ||
-      Array.isArray(loaded.value))
-  ) {
-    return {
-      ...malformedBlock(
+  return editConfigFile(youtrackJson, ({ write }) => {
+    const loaded = loadConfig(youtrackJson);
+    if (
+      loaded &&
+      (!loaded.ok ||
+        typeof loaded.value !== "object" ||
+        loaded.value === null ||
+        Array.isArray(loaded.value))
+    ) {
+      return {
+        ...malformedBlock(
+          youtrackJson,
+          `youtrack.json is malformed — refusing to overwrite it: ${youtrackJson}`,
+        ),
         youtrackJson,
-        `youtrack.json is malformed — refusing to overwrite it: ${youtrackJson}`,
-      ),
-      youtrackJson,
+      };
+    }
+    const config = { baseUrl, locale: opts.locale ?? "en" };
+    write(JSON.stringify(config, null, 2) + "\n");
+    const outcome: ScaffoldOutcome = {
+      ok: true,
+      status: "missing",
+      created: [],
+      preserved: [],
     };
-  }
-  const config = { baseUrl, locale: opts.locale ?? "en" };
-  writeFileSync(youtrackJson, JSON.stringify(config, null, 2) + "\n", "utf8");
-  const outcome: ScaffoldOutcome = {
-    ok: true,
-    status: "missing",
-    created: [],
-    preserved: [],
-  };
-  outcome.created.push(youtrackJson);
-  const legacyToken = path.join(dir, "youtrack.token");
-  if (existsSync(legacyToken)) outcome.preserved.push(legacyToken);
-  return { ...outcome, status: finalStatus(outcome), youtrackJson };
+    outcome.created.push(youtrackJson);
+    const legacyToken = path.join(dir, "youtrack.token");
+    if (existsSync(legacyToken)) outcome.preserved.push(legacyToken);
+    return { ...outcome, status: finalStatus(outcome), youtrackJson };
+  });
 }
 
 export type VcsScaffold = ScaffoldOutcome & {
@@ -498,37 +498,39 @@ export function scaffoldVcs(dir: string, provider: VcsProvider): VcsScaffold {
   mkdirSync(dir, { recursive: true });
   const vcsJson = path.join(dir, "vcs.json");
 
-  const loaded = loadConfig(vcsJson);
-  if (
-    loaded &&
-    (!loaded.ok ||
-      typeof loaded.value !== "object" ||
-      loaded.value === null ||
-      Array.isArray(loaded.value))
-  ) {
+  return editConfigFile(vcsJson, ({ write }) => {
+    const loaded = loadConfig(vcsJson);
+    if (
+      loaded &&
+      (!loaded.ok ||
+        typeof loaded.value !== "object" ||
+        loaded.value === null ||
+        Array.isArray(loaded.value))
+    ) {
+      return {
+        ...malformedBlock(vcsJson, `vcs.json is malformed — refusing to overwrite it: ${vcsJson}`),
+        vcsJson,
+        provider,
+      };
+    }
+    const config = {
+      provider,
+      defaultTargetBranch: "develop",
+      gitlab: { host: "gitlab.com", apiUrl: "https://gitlab.com/api/v4" },
+      github: { host: "github.com" },
+      pr: { squashOnMerge: true, removeSourceBranch: true, pushBranch: true, confirmSkip: true },
+    };
+    write(JSON.stringify(config, null, 2) + "\n");
+    const outcome: ScaffoldOutcome = { ok: true, status: "missing", created: [], preserved: [] };
+    outcome.created.push(vcsJson);
+
     return {
-      ...malformedBlock(vcsJson, `vcs.json is malformed — refusing to overwrite it: ${vcsJson}`),
+      ...outcome,
+      status: finalStatus(outcome),
       vcsJson,
       provider,
     };
-  }
-  const config = {
-    provider,
-    defaultTargetBranch: "develop",
-    gitlab: { host: "gitlab.com", apiUrl: "https://gitlab.com/api/v4" },
-    github: { host: "github.com" },
-    pr: { squashOnMerge: true, removeSourceBranch: true, pushBranch: true, confirmSkip: true },
-  };
-  writeFileSync(vcsJson, JSON.stringify(config, null, 2) + "\n", "utf8");
-  const outcome: ScaffoldOutcome = { ok: true, status: "missing", created: [], preserved: [] };
-  outcome.created.push(vcsJson);
-
-  return {
-    ...outcome,
-    status: finalStatus(outcome),
-    vcsJson,
-    provider,
-  };
+  });
 }
 
 export function shouldWriteWorkspaces(
@@ -540,51 +542,6 @@ export function shouldWriteWorkspaces(
 
 export function loadWorkspaces(): WorkspaceConfig[] {
   return loadWorkspacesFrom(configDir());
-}
-
-export type WriteWorkspacesResult = {
-  ok: boolean;
-  error?: string;
-  path: string;
-};
-
-export function writeWorkspaces(
-  entries: WorkspaceConfig[],
-  options: { expectedRevision?: string } = {},
-): WriteWorkspacesResult {
-  const file = workspacesPath();
-  const current = readWorkspacesResult(path.dirname(file));
-  if (current.status === "malformed" || current.status === "invalid")
-    return { ok: false, error: current.error, path: file };
-  const expectedRevision = options.expectedRevision ?? current.revision!;
-  if (current.revision !== expectedRevision)
-    return {
-      ok: false,
-      error: `workspace config changed; reload before writing ${file}`,
-      path: file,
-    };
-  const document = { ...current.document, workspaces: entries };
-  const validation = validateWorkspacesDocument(document, file);
-  if (validation.status !== "valid") return { ok: false, error: validation.error, path: file };
-  const content = JSON.stringify(document, null, 2) + "\n";
-  mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  try {
-    writeFileSync(tmp, content, "utf8");
-    if (readWorkspacesResult(path.dirname(file)).revision !== expectedRevision) {
-      try {
-        rmSync(tmp, { force: true });
-      } catch {}
-      return { ok: false, error: `workspace config changed while writing ${file}`, path: file };
-    }
-    renameSync(tmp, file);
-  } catch (err) {
-    try {
-      rmSync(tmp, { force: true });
-    } catch {}
-    return { ok: false, error: `failed to write ${file}: ${(err as Error).message}`, path: file };
-  }
-  return { ok: true, path: file };
 }
 
 // ---------------------------------------------------------------------------
