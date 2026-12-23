@@ -340,11 +340,22 @@ const namedOutputs = (input: readonly string[]): string[] => {
       // `git init <dir>`, `git clone <url> <dir>`, `git worktree add <dir>`, under a leading `-C`.
       const [base, rest] = args[0] === "-C" ? [args[1] ?? ".", args.slice(2)] : [".", args];
       const [sub, ...names] = operands(
-        rest.filter((_, at) => !/^(?:-[bBco]|--(?:branch|depth|origin))$/.test(rest[at - 1] ?? "")),
+        rest.filter(
+          (_, at) =>
+            !/^(?:-[bBco]|--(?:branch|depth|origin|separate-git-dir))$/.test(rest[at - 1] ?? ""),
+        ),
       );
       const made = { init: names[0], clone: names[1], worktree: names[1] }[sub ?? ""];
-      if (made === undefined || (sub === "worktree" && names[0] !== "add")) return [];
-      return [path.isAbsolute(homeExpanded(made)) ? made : path.join(base, made)];
+      return [
+        sub === "worktree" && names[0] !== "add" ? undefined : made,
+        valueOf(rest, /^--separate-git-dir=?(.*)$/s),
+      ].flatMap((file) =>
+        file === undefined
+          ? []
+          : path.isAbsolute(homeExpanded(file))
+            ? file
+            : path.join(base, file),
+      );
     }
     default:
       return [];
@@ -1066,13 +1077,15 @@ const segmentTargets = (
             runIn === dir ? vars : unPwd(),
           ),
         );
-    if (dir !== undefined && words.some((word) => /\bgit\b/.test(word))) {
+    // git in the command itself and in its `$(…)`.
+    if (dir !== undefined && [...words, ...(segment.subs ?? [])].some((x) => /\bgit\b/.test(x))) {
       const known = new Map<string, readonly string[]>([
         ...[...vars].map(([key, value]): [string, string[]] => [key, [value]]),
         ...loops,
       ]);
-      for (const line of substitute(words, known))
-        for (const runs of gitMutationDirs(dir, line.map(quoteWord).join(" ")))
+      const lines = substitute(words, known).map((line) => line.map(quoteWord).join(" "));
+      for (const line of [...lines, ...(segment.subs ?? [])])
+        for (const runs of gitMutationDirs(dir, line))
           targets.push(placeholderIn(runs, DIR_TARGET));
     }
     const edits = editsOf(body);
