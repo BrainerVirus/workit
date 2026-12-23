@@ -5,14 +5,13 @@ release qualification, branch names or commit messages.
 
 ## How a release happens
 
-Releases run on a weekly train (#1054): CI's scheduled run on `main`, Monday
-06:17 UTC, calls the release workflow (semantic-release) once every gate passed
-on that commit, and releases everything merged since the last tag in one
-version (the highest bump wins). A push to `main` runs CI only. An urgent fix
-goes out early only when real work is blocked: `gh workflow run ci.yml --ref
-main -f reason="<the work it unblocks>"`, which runs the same gates first. A
-merge during the train's run makes semantic-release skip (the commit is no
-longer the head); dispatch it then.
+Nothing releases by itself: a release is started by hand, with the owner's
+yes, when the work needs one: `gh workflow run ci.yml --ref main -f
+reason="<what it is for>"`. CI runs every gate on that commit, then calls the
+release workflow (semantic-release), which releases everything merged since the
+last tag in one version (the highest bump wins). A push to `main` runs CI only.
+A merge during the run makes semantic-release skip (the commit is no longer the
+head); start it again then.
 `packages/workit-core/scripts/analyze-release-scope.ts` picks the bump from
 Conventional Commits, and only when a package's published payload changed:
 anything under its `packages/<pkg>/` dir or the sources it bundles. A `docs:`

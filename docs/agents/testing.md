@@ -121,7 +121,7 @@ Keep a model small (about 10,000 states a search; `parts` in `MODELS` splits
 one): a few actors and unions of string literals. A protocol without a race
 between processes or events belongs in a table test. CI's `model checks` job
 runs when a model, the code it copies, the runner or the `tla` pin changes, and
-on the release train; it reads that code's paths from `sources` in `MODELS`.
+before a release; it reads that code's paths from `sources` in `MODELS`.
 
 ## Agent-behaviour eval
 
