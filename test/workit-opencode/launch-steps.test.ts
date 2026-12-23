@@ -82,10 +82,10 @@ const plugin = async (root: string, sessions: Record<string, Session>) => {
     location: { directory: root },
     session: {
       get: async ({ sessionID }: { sessionID: string }) => {
+        // The answer says how the session was when it was asked for.
+        const asked = sessions[sessionID] && { ...sessions[sessionID] };
         await slow[sessionID];
-        return sessions[sessionID]
-          ? { id: sessionID, ...sessions[sessionID], location: { directory: root } }
-          : null;
+        return asked ? { id: sessionID, ...asked, location: { directory: root } } : null;
       },
       hook: noop,
       context: async () => [],
@@ -1721,6 +1721,105 @@ test("Given a continuation from before a plugin reload, When its call fails and 
 
 const rivalOf = (host: Host, prompt: string, id = "call_rival") =>
   host.launch(id, implementer("Rival", prompt));
+
+/** The host's answer about `ses_a` waits while `act` begins; the result lets it come, and gives what `act` did. */
+const slowAnswer = async <T>(host: Host, act: () => Promise<T>): Promise<() => Promise<T>> => {
+  let answer = () => {};
+  host.slow.ses_a = new Promise((resolve) => (answer = resolve));
+  const done = act();
+  await Bun.sleep(30);
+  delete host.slow.ses_a;
+  return () => {
+    answer();
+    return done;
+  };
+};
+
+/** A call let through for `ses_a`, which runs by now. */
+const launchedA = async () => {
+  const value = await fixture();
+  const { prompt } = await value.create("aa", "--branch", "fix/aa");
+  const input = implementer("A", prompt);
+  const launch = async () => {
+    expect(await value.host.launch("call_a", input)).toBeNull();
+    value.sessions.ses_a = { parentID: LEAD, agent: "workit-implementer", time: { busy: 2 } };
+  };
+  /** Its run fails at once, on a usage limit say. */
+  const fails = () => {
+    Object.assign(value.sessions.ses_a, { outcome: "failed", time: { busy: 2, idle: 3 } });
+    return value.host.emit("session.execution.failed", "ses_a");
+  };
+  const created = () => value.host.created("ses_a", "A", "workit-implementer");
+  const state = () => value.by("ses_a")?.data.state;
+  return { value, host: value.host, prompt, input, launch, fails, created, state };
+};
+
+for (const late of [false, true])
+  for (const first of ["result", "creation event"])
+    test(`Given a child that fails while the host's answer about it is on its way, When its ${first} comes first, ${late ? "after" : "within"} the first ten minutes, Then its row is stopped and its worktree free`, async () => {
+      const { host, prompt, input, launch, fails, created, state } = await launchedA();
+      if (late) pastStart();
+      await launch();
+      if (first === "creation event") await created();
+      const answer = await slowAnswer(host, () => host.accepted("call_a", input, "ses_a"));
+      if (first === "result") await created();
+      await fails();
+      await answer();
+      expect(state()).toBe("stopped");
+      expect(await rivalOf(host, prompt)).toBeNull();
+    });
+
+test("Given a child whose call had its result while the host was down, When it fails during the look of the next launch, Then that launch gets its worktree", async () => {
+  const { host, prompt, input, launch, fails, state } = await launchedA();
+  await launch();
+  host.slow.ses_a = Promise.reject(new Error("down"));
+  host.slow.ses_a.catch(() => {});
+  await host.accepted("call_a", input, "ses_a");
+  expect(state()).toBeUndefined();
+  const answer = await slowAnswer(host, () => rivalOf(host, prompt));
+  await fails();
+  expect(await answer()).toBeNull();
+  expect(state()).toBe("stopped");
+});
+
+for (const cancels of [false, true])
+  test(`Given a child that fails during the host's answer, When the lead ${cancels ? "cancels and continues it" : "sends it more work"} before the next one, Then its worker stays for that run`, async () => {
+    const { value, host, prompt, input, launch, fails, state } = await launchedA();
+    await launch();
+    const answer = await slowAnswer(host, () => host.accepted("call_a", input, "ses_a"));
+    await fails();
+    // The look after the row is written waits.
+    const look = await slowAnswer(host, answer);
+    expect(state()).toBe("running");
+    if (cancels) await cancelled(value);
+    expect(await host.launch("call_more", more)).toBeNull();
+    await look();
+    expect(await rivalOf(host, prompt)).toContain("is held by worker");
+    await host.started("call_more", more, "ses_a");
+    expect(state()).toBe("running");
+    await host.ended("ses_a");
+    expect(state()).toBe("stopped");
+  });
+
+for (const [name, time] of [
+  ["runs on", { busy: 2, idle: 1 }],
+  ["has not started yet", undefined],
+  ["is of a host that stops answering", { busy: 2 }],
+] as const)
+  test(`Given a launched child that ${name}, When its call has its result, Then its worker stays running`, async () => {
+    const { value, host, prompt, input, launch, state } = await launchedA();
+    await launch();
+    value.sessions.ses_a.time = time;
+    const answer = await slowAnswer(host, () => host.accepted("call_a", input, "ses_a"));
+    if (name.endsWith("answering")) {
+      value.sessions.ses_a.time = { busy: 2, idle: 3 };
+      host.slow.ses_a = Promise.reject(new Error("down"));
+      host.slow.ses_a.catch(() => {});
+    }
+    await answer();
+    expect(state()).toBe("running");
+    expect(await rivalOf(host, prompt)).toContain("is held by worker");
+  });
 
 /** How often `act` reads every task of the store. */
 const storeReads = async (act: () => Promise<unknown>): Promise<number> => {

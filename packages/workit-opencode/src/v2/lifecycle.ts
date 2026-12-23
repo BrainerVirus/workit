@@ -1520,6 +1520,18 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     return owe();
   };
 
+  /**
+   * Stops the worker just started for `child` when the host says its run is
+   * over: an end that came before the row named the child stopped nothing.
+   */
+  const stopIfOver = async (child: string): Promise<void> => {
+    const binding = lifecycleBindings.get(child);
+    const run = runOfChild(child);
+    const shown = await readSession(child);
+    if (!binding || !shown || (shown.running ?? shown.outcome === undefined)) return;
+    await observeLifecycle(child, binding.parentID, "stopped", binding, false, undefined, run);
+  };
+
   /** Reconcile observed children and lead-settled stops before reserving a new launch. */
   const reconcilePending = async (coordinator: string): Promise<void> => {
     for (const pending of pendingOf(coordinator)) await reconcileOne(pending);
@@ -1562,7 +1574,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     )
       return;
     const terminal = info.outcome !== undefined || pending.completionReport !== undefined;
-    if (!terminal) return;
+    if (!terminal) return stopIfOver(info.id);
     const stopped = await observeLifecycle(
       info.id,
       coordinator,
@@ -1901,6 +1913,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
           const terminal = childSession?.outcome !== undefined || completedOutput;
           terminalObservationRequired = terminal;
           if (generation) started = commitDispatchStart(generation, child, terminal);
+          if (started && !terminal) await stopIfOver(child);
         }
       }
       const completedChild =
