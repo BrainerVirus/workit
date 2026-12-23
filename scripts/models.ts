@@ -132,6 +132,11 @@ export const MODELS: readonly Model[] = [
         breaks: ["restoredIsWhole"],
       },
       {
+        name: "a restore mark written in two steps and removed without a claim (#1311)",
+        set: { MARK: "in two steps", USER: "does nothing" },
+        breaks: ["restoredStays"],
+      },
+      {
         name: "a restore that unlocks before it moves",
         set: { RESTORE_UNLOCKS: "first", USER: "does nothing" },
         breaks: ["trashIsListed"],

@@ -12,11 +12,12 @@
 // - scratch dirs
 // - ignored files
 // - other sessions
+// - the 24 hours in which no cleanup checks a restored worktree: here one may at once
 // - an unmounted trash
 // - a second trash entry
 // - detached landed worktrees whose tip only a backup ref holds
 // - the size pass's byte counts
-// - a keep, or a change of the files, after the claim
+// - a keep, a change of the files, a checkout or a rebase after the claim
 
 /** The user does one thing, so a search for each finds all that one for any finds. */
 const USER = "does any" as
@@ -37,6 +38,7 @@ const BACKUP_AGE = "its days" as "its days" | "any";
 const BACKUP_KEEPS = "under the claim" as "under the claim" | "never read";
 const PURGE_KEEPS = "under the claim" as "under the claim" | "before the claim";
 const PURGE_READS = "changes" as "changes" | "only the age";
+const MARK = "written whole" as "written whole" | "in two steps";
 const RESTORE_READS = "the record" as "the record" | "nothing";
 const RESTORE_UNLOCKS = "last" as "last" | "first";
 
@@ -68,12 +70,14 @@ let restore = "idle" as
   | "has tree"
   | "has both"
   | "back"
+  | "marking"
   | "marked"
   | "created"
   | "revived"
   | "attached"
   | "alone read"
   | "alone"
+  | "alone marking"
   | "alone marked"
   | "alone created";
 let purge = "idle" as "idle" | "read" | "claimed" | "deleting";
@@ -94,12 +98,12 @@ let purging = false;
 /** What the worktree's HEAD names. */
 let head = "branch" as "branch" | "commit";
 let branch = true;
-/** The newest backup ref of the branch, which has the day in its name: today's, a later one's or one whose days are over. */
+/** The newest backup ref of the branch, which has the day in its name: today's, an earlier one's or one whose days are over. */
 let backup = "none" as "none" | "fresh" | "older" | "expired";
-/** The restore mark of the branch: `made` until the branch is there. */
-let mark = "none" as "none" | "made" | "kept";
-/** The restore mark of the worktree. */
-let restored = false;
+/** The restore mark of the branch: `made` until the branch is there, `half` of one, or `lost` though the branch is back. */
+let mark = "none" as "none" | "half" | "made" | "kept" | "lost";
+/** A purge read a mark that is no whole one. */
+let readHalf = false;
 /** The one thing the user does meanwhile. */
 let user = "nothing" as
   | "nothing"
@@ -167,7 +171,13 @@ export const want = (what: "keeps the worktree" | "keeps the branch") => {
 
 /** Code: `movedFrom` finds a commit made after the cleanup judged the branch. */
 export const commit = () => {
-  if (mayDo("commits") && branch) user = "commits";
+  if (!mayDo("commits") || !branch) return;
+  user = "commits";
+  // The mark and the backup name the commit before: they hold nothing of this one.
+  mark = "none";
+  backup = "none";
+  listed = "none";
+  listedEntry = false;
 };
 
 const mayStart = (who: Who) => cleanup[who] === "idle" && (who === "a" || cleanup.a !== "idle");
@@ -175,7 +185,7 @@ const mayStart = (who: Who) => cleanup[who] === "idle" && (who === "a" || cleanu
 /** Code: `removalCheck` */
 export const check = (who: Who) => {
   if (!mayStart(who) || place !== "home" || locked || head !== "branch") return;
-  if (user !== "nothing" || restored || !branch) return;
+  if (user !== "nothing" || !branch) return;
   cleanup[who] = "checked";
 };
 
@@ -293,7 +303,7 @@ const forgetList = () => {
 export const backUp = (who: Who) => {
   if (cleanup[who] !== "has both" && cleanup[who] !== "has branch") return;
   const moved = !branch || (newer() && DELETE_BY === "tip");
-  const held = mark !== "none" && RESTORE_HOLD === "a week";
+  const held = (mark === "made" || mark === "kept") && RESTORE_HOLD === "a week";
   if (moved || held || onBranch() || user === "keeps the branch") {
     end(who, "free");
     return;
@@ -328,7 +338,11 @@ export const restoreClaim = () => {
 };
 
 const endRestore = (left: Claim) => {
-  const alone = restore === "alone" || restore === "alone marked" || restore === "alone created";
+  const alone =
+    restore === "alone" ||
+    restore === "alone marking" ||
+    restore === "alone marked" ||
+    restore === "alone created";
   if (CLAIMS !== "no restore" && restore !== "idle" && restore !== "alone read") {
     if (!alone && place !== "gone") treeClaim = left;
     if (restore !== "has tree" && BRANCH_CLAIM !== "none") branchClaim = left;
@@ -368,31 +382,39 @@ export const restoreMove = () => {
   listedEntry = false;
 };
 
+/** The mark is there, and with it what a restore of an existing branch does. */
+const marked = () => {
+  const alone = restore === "alone" || restore === "alone marking";
+  if (branch) mark = mark === "none" ? "lost" : "kept";
+  else if (mark !== "none") mark = "made";
+  if (!branch) restore = alone ? "alone marked" : "marked";
+  else if (alone) endRestore("free");
+  else restore = "revived";
+};
+
 /** Code: `reviveBranch` writes the mark, unless the branch is at another commit. */
 export const restoreMark = () => {
-  if (restore === "back") {
-    if (branch && newer()) {
-      restore = "attached";
-      return;
-    }
-    mark = branch ? "kept" : "made";
-    restore = branch ? "revived" : "marked";
-  } else if (restore === "alone") {
-    if (branch) {
-      if (!newer()) mark = "kept";
-      endRestore("free");
-      return;
-    }
-    mark = "made";
-    restore = "alone marked";
+  if (restore !== "back" && restore !== "alone") return;
+  if (branch && newer()) {
+    if (restore === "back") restore = "attached";
+    else endRestore("free");
+    return;
   }
+  mark = "half";
+  if (MARK === "written whole") marked();
+  else restore = restore === "back" ? "marking" : "alone marking";
+};
+
+/** Code: `reviveBranch`, the text of a mark that takes two steps. */
+export const restoreMarkText = () => {
+  if (restore === "marking" || restore === "alone marking") marked();
 };
 
 /** Code: `reviveBranch` makes the branch again. */
 export const restoreBranch = () => {
   if (restore !== "marked" && restore !== "alone marked") return;
   branch = true;
-  mark = "kept";
+  mark = mark === "none" ? "lost" : "kept";
   restore = restore === "marked" ? "created" : "alone created";
 };
 
@@ -412,14 +434,9 @@ export const restoreHead = () => {
   restore = "attached";
 };
 
-/** Code: `restoreEntry` marks the worktree restored. */
-export const restoreFile = () => {
-  if (restore === "attached") restored = true;
-};
-
 /** Code: `restoreEntry` unlocks the worktree. */
 export const restoreUnlock = () => {
-  if (restore !== "attached" || !restored) return;
+  if (restore !== "attached") return;
   locked = false;
   endRestore("free");
 };
@@ -437,6 +454,24 @@ export const restoreAlone = () => {
     branchClaim = "held";
   }
   restore = "alone";
+};
+
+/** Code: `readMark`, before any claim: a whole mark names the branch to claim, which here is the only one. */
+export const tidyRead = () => {
+  if (mark === "half") readHalf = true;
+};
+
+/** Code: `tidyBranchClaims` reads the mark again under the claim, and removes one that holds nothing. */
+export const tidyMark = () => {
+  if (BRANCH_CLAIM !== "none" && branchClaim === "held") return;
+  if ((mark === "made" || mark === "kept") && !branch) mark = "none";
+};
+
+/** Code: `tidyBranchClaims` removes a mark it could not read, where marks take two steps. */
+export const tidyHalf = () => {
+  if (!readHalf) return;
+  mark = mark === "kept" ? "lost" : "none";
+  readHalf = false;
 };
 
 /** Code: `purgeTrash` reads the keeps, where that comes before the claim. */
@@ -499,15 +534,16 @@ export const purgeBackup = () => {
   listedEntry = false;
 };
 
-/** Code: `purgeTrash`, `restoredHold` and the reader of `restoredMark` look at the clock; no command runs for a day. */
+/** Code: `purgeTrash` and `readMark` look at the clock; no command runs for a day. */
 export const timePasses = (of: "entry" | "backup" | "mark") => {
   if (cleanup.a !== "idle") return;
-  if (restore !== "idle" || purge !== "idle" || listed !== "none") return;
-  restored = false;
-  if (backup === "fresh") backup = "older";
+  if (restore !== "idle" || purge !== "idle" || listed !== "none" || readHalf) return;
+  // Beside its branch an older one keeps nothing more, and a deletion makes today's.
+  if (branch) backup = "none";
+  else if (backup === "fresh") backup = "older";
   if (of === "mark") mark = "none";
   else if (of === "backup") {
-    if (backup === "older" && (branch || age === "expired")) backup = "expired";
+    if (backup === "older" && age === "expired") backup = "expired";
   } else if (place !== "home") age = age === "fresh" ? "a day" : "expired";
 };
 
@@ -515,6 +551,7 @@ export const timePasses = (of: "entry" | "backup" | "mark") => {
 export const die = (who: Who | "restore" | "purge") => {
   if (who === "restore") endRestore(dead());
   else if (who === "purge") {
+    readHalf = false;
     if (purge === "claimed" || purge === "deleting") treeClaim = dead();
     purge = "idle";
   } else end(who, dead());
@@ -526,6 +563,7 @@ export const oneCleanup = () => !moves(cleanup.a) || !moves(cleanup.b);
 
 const restores = () =>
   restore === "back" ||
+  restore === "marking" ||
   restore === "marked" ||
   restore === "created" ||
   restore === "revived" ||
@@ -551,7 +589,7 @@ export const keptIsKept = () =>
   user !== "keeps the branch" || branch || backup !== "none" || (entry() && head === "commit");
 
 /** A branch that a restore brought back stays. */
-export const restoredStays = () => mark !== "kept" || branch;
+export const restoredStays = () => (mark !== "kept" && mark !== "lost") || branch;
 
 /** No purge deletes a worktree that is changed, kept or trashed today. */
 export const onlyDueGoes = () =>

@@ -94,7 +94,9 @@ it explored and, for each invariant that fails, the shortest trace.
 `test/models/worktree-trash.tla.ts` copies `core/cleanup.ts`: two cleanups, a
 restore, a purge, the user and a crash after any step never work on one
 worktree at once, lose a commit before its days in the trash are over, delete
-what the user changed or keeps, or undo a restore.
+what the user changed or keeps, or delete a branch that a restore brought back.
+A cleanup that checked a worktree earlier can still move it to the trash again
+right after its restore; the branch stays.
 
 A model is a second copy of the logic, so a pass says nothing about code that
 moved on without it, nor about what its head comment lists as not modelled:
@@ -115,7 +117,7 @@ moved on without it, nor about what its head comment lists as not modelled:
   model does not load, has no invariant, runs no step, has an export TLA-ts
   skips, or does not end in 90 s.
 
-Keep a model small (under 20,000 states a search; `parts` in `MODELS` splits
+Keep a model small (about 10,000 states a search; `parts` in `MODELS` splits
 one): a few actors and unions of string literals. A protocol without a race
 between processes or events belongs in a table test. CI's `model checks` job
 runs when a model, the code it copies, the runner or the `tla` pin changes, and
