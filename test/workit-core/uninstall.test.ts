@@ -12,6 +12,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import * as fsMod from "node:fs";
+import fsDefault from "node:fs";
 import { applyUninstall, planUninstall } from "@/packages/workit-cli/src/admin/uninstall";
 
 // Uninstall planning/apply tests run ONLY on temp fixture homes (D-07): every
@@ -61,6 +62,18 @@ const fixture = () => {
       writeFileSync(path.join(pluginDir, "rules", "x.mdc"), "rule");
     },
     cleanup: () => rmSync(root, { recursive: true, force: true }),
+  };
+};
+
+/** Replace readFileSync for both ways the code imports node:fs; returns the undo. */
+const readsThrough = (read: (file: string, real: () => string) => string) => {
+  const real = readFileSync;
+  const spies = [fsMod, fsDefault].map((mod) =>
+    spyOn(mod, "readFileSync").mockImplementation(((p: unknown, opts: unknown) =>
+      read(String(p), () => String(real(p as string, opts as undefined)))) as typeof readFileSync),
+  );
+  return () => {
+    for (const spy of spies) spy.mockRestore();
   };
 };
 
@@ -310,31 +323,64 @@ test("byte-compare read failure fails that action and stops the steps after it (
   const f = tracked();
   f.seedInstalled();
   const plan = planUninstall(f);
-  // Deterministic TOCTOU: the byte-compare re-read of settings.json (the third
-  // read of that path inside apply, after the up-front check and the parse)
-  // throws as if the file vanished after parse — the guard fails THIS action
-  // and the host's later steps are not run (#832 D2).
+  // Deterministic TOCTOU: the compare just before the write (the third read of
+  // settings.json inside apply, after the up-front check and the one under the
+  // lock) throws as if the file vanished: the guard fails THIS action and the
+  // host's later steps are not run (#832 D2).
   let settingsReads = 0;
-  const realReadFileSync = readFileSync;
-  const spy = spyOn(fsMod, "readFileSync").mockImplementation(((p: unknown, opts: unknown) => {
-    if (String(p) === f.cursorSettings && (settingsReads += 1) >= 3) {
+  const restore = readsThrough((file, real) => {
+    if (file === f.cursorSettings && (settingsReads += 1) >= 3)
       throw new Error("simulated vanish between reads");
-    }
-    return realReadFileSync(p as string, opts as undefined);
-  }) as typeof readFileSync);
+    return real();
+  });
   try {
     const result = applyUninstall(plan, f);
     const settingsEntry = result.entries.find((e) => e.path === f.cursorSettings)!;
     expect(settingsEntry.status).toBe("failed");
-    expect(settingsEntry.detail).toContain("read failed");
+    expect(settingsEntry.detail).toContain("not written: simulated vanish");
     expect(result.ok).toBe(false);
     // The steps after it did not run.
     expect(result.entries.find((e) => e.path === f.cursorMcp)!.status).toBe("not-run");
     expect(existsSync(f.cursorPluginDir)).toBe(true);
   } finally {
-    spy.mockRestore();
+    restore();
   }
 });
+
+test.each([1, 2])(
+  "Given another program writes settings.json after uninstall's read %i of it, Then its change is kept, or the row fails naming the file",
+  (after) => {
+    const f = tracked();
+    f.seedInstalled();
+    const plan = planUninstall(f);
+    const theirs = JSON.parse(readFileSync(f.cursorSettings, "utf8"));
+    theirs.theme = "light";
+    let reads = 0;
+    const restore = readsThrough((file, real) => {
+      const text = real();
+      if (file === f.cursorSettings && (reads += 1) === after)
+        f.writeJson(f.cursorSettings, theirs);
+      return text;
+    });
+    let result: ReturnType<typeof applyUninstall>;
+    try {
+      result = applyUninstall(plan, f);
+    } finally {
+      restore();
+    }
+    const left = JSON.parse(readFileSync(f.cursorSettings, "utf8"));
+    expect(left.theme).toBe("light");
+    const row = result.entries.find((e) => e.path === f.cursorSettings)!;
+    if (row.status === "failed") expect(row.detail).toContain(f.cursorSettings);
+    else expect(left.enabled_plugins).toEqual({ other: true });
+    expect(applyUninstall(planUninstall(f), f).ok).toBe(true);
+    expect(JSON.parse(readFileSync(f.cursorSettings, "utf8"))).toEqual({
+      enabled_plugins: { other: true },
+      plugin_dirs: ["/unrelated/dir"],
+      theme: "light",
+    });
+  },
+);
 
 test("rm allow-list survives an ancestor-symlinked HOME (realpath belt does not over-block)", () => {
   if (process.platform === "win32") return;

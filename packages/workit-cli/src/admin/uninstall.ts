@@ -6,10 +6,12 @@
 // (CA-11, CA-12, CA-13, CA-14). Homes are injectable exactly like setup/doctor
 // path options (D-07): tests pass explicit paths and no default ever resolves
 // to a real user directory in tests.
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { hostCommandRefusal, rmSync, writeFileSync } from "./guarded-fs";
+import { hostCommandRefusal, mkdirSync, rmSync, writeRefusal } from "./guarded-fs";
+import { editConfigFile } from "@workit-dev/core/src/core/config";
 import { configDir, stateDir as workitStateDir } from "@workit-dev/core/src/core/workit-paths.mjs";
 import {
   readYtrackSkillRecord,
@@ -187,6 +189,17 @@ type Existing =
   | { kind: "malformed"; error: string }
   | { kind: "record"; value: Record<string, unknown> };
 
+const parseJsonRecord = (raw: string): Exclude<Existing, { kind: "missing" }> => {
+  try {
+    const value = JSON.parse(raw);
+    return isRecord(value)
+      ? { kind: "record", value }
+      : { kind: "malformed", error: "not a JSON object" };
+  } catch {
+    return { kind: "malformed", error: "not valid JSON" };
+  }
+};
+
 const readJsonRecord = (file: string): Existing => {
   let raw: string;
   try {
@@ -198,14 +211,7 @@ const readJsonRecord = (file: string): Existing => {
     if (existsSync(file)) return { kind: "malformed", error: "not readable" };
     return { kind: "missing" };
   }
-  try {
-    const value = JSON.parse(raw);
-    return isRecord(value)
-      ? { kind: "record", value }
-      : { kind: "malformed", error: "not a JSON object" };
-  } catch {
-    return { kind: "malformed", error: "not valid JSON" };
-  }
+  return parseJsonRecord(raw);
 };
 
 // Mirror of the strip() an older Workit's Cursor registration used: trailing-separator-insensitive
@@ -816,44 +822,44 @@ const serializeLike = (original: string, value: unknown): string => {
   return /\r?\n$/u.test(original) ? text + eol : text;
 };
 
+/**
+ * Remove Workit's entries from one host config file, under its lock and from
+ * the bytes read there. The file is replaced whole, so a kill leaves the old or
+ * the new one; one that another program changed meanwhile is refused. The old
+ * file is copied to `backups` first.
+ */
 const applyEditJsonRemove = (
   target: string,
   cleaner: JsonCleaner,
+  backups: string,
 ): { status: UninstallResultStatus; detail?: string } => {
-  const existing = readJsonRecord(target);
-  if (existing.kind === "malformed") {
-    return { status: "failed", detail: `${existing.error} — file untouched` };
-  }
-  if (existing.kind === "missing") {
-    return { status: "skipped", detail: "file already absent" };
-  }
-  const { next, changed } = cleaner(existing.value);
-  // Only-if-changed: byte-preserving when there is nothing to remove.
-  if (!changed) return { status: "skipped", detail: "no workit entries present" };
-  // The byte-compare re-read races any external writer; a vanished/unreadable
-  // file between the two reads must fail THIS action, not abort the rest.
-  let current: string;
+  const absent = { status: "skipped" as const, detail: "file already absent" };
+  if (!existsSync(target)) return absent;
   try {
-    current = readFileSync(target, "utf8");
+    const refused = writeRefusal(target);
+    if (refused) throw new Error(refused);
+    return editConfigFile(target, ({ raw, write }) => {
+      if (raw === null) return absent;
+      const existing = parseJsonRecord(raw);
+      if (existing.kind === "malformed")
+        return { status: "failed", detail: `${existing.error} — file untouched` };
+      const { next, changed } = cleaner(existing.value);
+      // Only-if-changed: byte-preserving when there is nothing to remove.
+      if (!changed) return { status: "skipped", detail: "no workit entries present" };
+      const serialized = serializeLike(raw, next);
+      if (raw === serialized) return { status: "skipped", detail: "already clean" };
+      mkdirSync(backups, { recursive: true, mode: 0o700 });
+      const id = createHash("sha256").update(target).digest("hex").slice(0, 12);
+      const backup = path.join(backups, `${id}-${path.basename(target)}`);
+      write(serialized, backup);
+      return { status: "removed", detail: `the file as it was: ${backup}` };
+    });
   } catch (error) {
     return {
       status: "failed",
-      detail: `read failed before write: ${error instanceof Error ? error.message : String(error)}`,
+      detail: `${target} not written: ${error instanceof Error ? error.message : String(error)}`,
     };
   }
-  const serialized = serializeLike(current, next);
-  if (current === serialized) {
-    return { status: "skipped", detail: "already clean" };
-  }
-  try {
-    writeFileSync(target, serialized, "utf8");
-  } catch (error) {
-    return {
-      status: "failed",
-      detail: `write failed: ${error instanceof Error ? error.message : String(error)}`,
-    };
-  }
-  return { status: "removed" };
 };
 
 const CLAUDE_PLUGIN_ID = /^workit@[A-Za-z0-9._-]+$/;
@@ -923,6 +929,7 @@ function applyAction(
   action: UninstallAction,
   res: ResolvedUninstall,
   paths: UninstallPaths,
+  backups: string,
 ): { status: UninstallResultStatus; detail?: string } {
   let status: UninstallResultStatus;
   let detail: string | undefined;
@@ -1020,7 +1027,7 @@ function applyAction(
       status = "failed";
       detail = `${action.path} is not a recognized uninstall target for this host`;
     } else {
-      const outcome = applyEditJsonRemove(action.path, cleaner);
+      const outcome = applyEditJsonRemove(action.path, cleaner, backups);
       status = outcome.status;
       detail = outcome.detail;
     }
@@ -1051,6 +1058,9 @@ export function applyUninstall(plan: UninstallPlan, paths: UninstallPaths = {}):
   const res = resolveUninstallPaths(paths);
   const entries: UninstallResultEntry[] = [];
   const skipped: UninstallHost[] = [];
+  // Beside upgrade's config backups, one folder per run.
+  const time = new Date().toISOString().replaceAll(":", "-");
+  const backups = path.join(stateDirOf(paths), "upgrades", `${time}-uninstall`);
   for (const hostPlan of plan.hosts) {
     const host = hostPlan.host;
     const blocked = unreadableNow(hostPlan.actions);
@@ -1077,7 +1087,7 @@ export function applyUninstall(plan: UninstallPlan, paths: UninstallPaths = {}):
     for (const action of ordered) {
       const outcome: { status: UninstallResultStatus; detail?: string } = failed
         ? { status: "not-run", detail: `an earlier step for ${host} failed` }
-        : applyAction(action, res, paths);
+        : applyAction(action, res, paths, backups);
       if (outcome.status === "failed") failed = true;
       entries.push({ host, path: action.path, ...outcome });
     }
