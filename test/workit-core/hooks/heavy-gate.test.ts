@@ -645,3 +645,13 @@ test("Given a cd-workit compound wrapping a heavy command, When PreToolUse runs,
   expect(output?.permissionDecision).toBeUndefined();
   expect(String(output?.updatedInput?.command ?? "workit")).toStartWith("workit");
 });
+
+test.each([
+  ["docker compose --profile dev up"],
+  ["docker compose --env-file dev.env --project-name shop up web"],
+])(
+  "Given `%s`, When PreToolUse runs, Then the flags before `up` do not hide the server",
+  (command) => {
+    expect(claude(repo(), command)?.updatedInput?.command).toBe(`workit run --bg -- ${command}`);
+  },
+);
