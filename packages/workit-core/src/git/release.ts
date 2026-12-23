@@ -57,6 +57,7 @@ import {
   deriveForge,
   fetchRefs,
   gitCommonDir,
+  parseRemoteUrl,
   pushRemoteName,
   pushUrl,
   remoteRefTip,
@@ -183,6 +184,70 @@ export function standingTag(cwd: string, tag: string, head: string): StandingTag
   return rows.slice(started).some((row) => row.type === "release.push_started" && row.tag === tag)
     ? "unknown"
     : "unpushed";
+}
+
+/**
+ * The tag of a `release tag` that stopped, when this run may go on from it:
+ * `landed` (the remote took it and the run never ended) or never sent and
+ * still on the commit `at` names. The checks of the run that made it stand:
+ * they were made on this very commit. A tag only this checkout has that is
+ * neither is refused; null when the tag is not a stopped run's to go on with.
+ */
+export function resumeReleaseTag(
+  cwd: string,
+  input: {
+    tag: string;
+    version: string;
+    tagPrefix: string;
+    production: string;
+    at: string | null;
+    again: string;
+  },
+): ForgeResult<{
+  tag: string;
+  version: string;
+  tagPrefix: string;
+  production: string;
+  remote: string;
+  at: string;
+  target: string;
+  trunkTip: string;
+  changelog: string | null;
+  changelogFiles: string[];
+  local: boolean;
+  landed: boolean;
+}> | null {
+  const { tag, version, tagPrefix, production, again } = input;
+  const here = resolveRef(cwd, `refs/tags/${tag}`);
+  const remote = pushRemoteName(cwd, production);
+  const raw = remote ? pushUrl(cwd, remote) : null;
+  if (!here || !remote || !raw) return null;
+  const trunkTip = resolveRef(cwd, `refs/remotes/${remote}/${production}`);
+  const there = remoteRefTip(cwd, raw, `refs/tags/${tag}`);
+  if (!trunkTip || !there.ok) return null;
+  const named = input.at ? resolveRef(cwd, input.at) : null;
+  const landed = there.sha !== null;
+  if (landed) {
+    const ours = there.sha === here && unfinishedStep(cwd, "tag", { tag })?.head === here;
+    if (!ours || (input.at && named !== here)) return null;
+  } else if (here !== (named ?? trunkTip) || standingTag(cwd, tag, here) !== "unpushed")
+    return failure("blocked", ...standingRefusal(cwd, { tag, here, remote, production, again }));
+  return success({
+    tag,
+    version,
+    tagPrefix,
+    production,
+    remote,
+    at: input.at ?? (landed ? tag : `${remote}/${production}`),
+    target: here,
+    trunkTip,
+    changelog: changelogSection(cwd, here, version),
+    changelogFiles: resolveChangelogPaths(cwd, workspaceChangelog(cwd).paths, here).filter(
+      (file) => git(cwd, ["cat-file", "-e", `${here}:${file}`]).ok,
+    ),
+    local: parseRemoteUrl(raw)?.protocol === "file",
+    landed,
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -663,6 +728,9 @@ export function planReleaseFinish(
     return failure(
       "not_found",
       `${branch} is gone and this ledger did not record its merge; nothing to resume`,
+      line.gitflow || line.track
+        ? undefined
+        : `workit release tag ${tag}  # once its release PR is merged`,
     );
   // Production and every merge-back branch: local, not behind the remote,
   // and ahead of it only by this release's own merges.
@@ -1609,9 +1677,10 @@ export function planReleasePackage(
       );
     at = newest.data;
   }
-  const target = resolveRef(cwd, at);
-  if (!target) return failure("not_found", `${at} is not a commit here`);
   const here = resolveRef(cwd, `refs/tags/${tag}`);
+  const stoppedAt = unfinishedStep(cwd, "tag", { tag })?.head;
+  let target = resolveRef(cwd, at);
+  if (!target) return failure("not_found", `${at} is not a commit here`);
   const again = `workit release package ${pkg.name} ${version}${input.at ? ` --at ${shellQuote(at)}` : ""}`;
   const raw = remote ? pushUrl(cwd, remote) : null;
   let there: string | null = null;
@@ -1620,10 +1689,17 @@ export function planReleasePackage(
     if (!tip.ok) return failure(tip.code, tip.error);
     there = tip.sha;
   }
-  const stopped = unfinishedStep(cwd, "tag", { tag })?.head === target;
+  // Published by a run that stopped after its push: a workspace release made
+  // since does not change which commit it was for.
+  if (!input.at && here && there === here && stoppedAt === here) {
+    at = tag;
+    target = here;
+  }
   const resumed =
     here === target &&
-    (there === null ? standingTag(cwd, tag, here) === "unpushed" : stopped && there === here);
+    (there === null
+      ? standingTag(cwd, tag, here) === "unpushed"
+      : stoppedAt === target && there === here);
   if (there && !resumed)
     return failure(
       "blocked",
@@ -1663,15 +1739,30 @@ export function recordPackageStep(
   });
 }
 
-/** The annotated package tag on the plan's commit (message: its changelog section), recorded. */
+/** Whether a `type` row says the plan's tag was made on its commit. */
+export const tagRecorded = (
+  cwd: string,
+  type: string,
+  plan: { tag: string; target: string },
+): boolean =>
+  releaseRows(cwd).some(
+    (row) => row.type === type && row.tag === plan.tag && row.head === plan.target,
+  );
+
+/**
+ * The annotated package tag on the plan's commit (message: its changelog
+ * section), recorded; a resumed one is there and only its row can be missing.
+ */
 export function tagReleasePackage(
   cwd: string,
   plan: PackageReleasePlan,
   actor: LedgerActor,
 ): ForgeResult<void> {
-  recordStep(cwd, actor, "tag", "started", { tag: plan.tag, head: plan.target });
-  const tagged = annotate(cwd, plan.tag, plan.changelog ?? `Release ${plan.tag}`, plan.target);
-  if (!tagged.ok) return failure("failed", `git tag ${plan.tag} failed: ${gitError(tagged)}`);
+  if (!plan.resumed) {
+    recordStep(cwd, actor, "tag", "started", { tag: plan.tag, head: plan.target });
+    const tagged = annotate(cwd, plan.tag, plan.changelog ?? `Release ${plan.tag}`, plan.target);
+    if (!tagged.ok) return failure("failed", `git tag ${plan.tag} failed: ${gitError(tagged)}`);
+  } else if (tagRecorded(cwd, "release.package_tagged", plan)) return success(undefined);
   recordPackageStep(cwd, actor, plan, {
     type: "release.package_tagged",
     head: plan.target,

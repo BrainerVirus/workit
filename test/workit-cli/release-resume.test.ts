@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import type { Io } from "@/packages/workit-cli/src/output";
@@ -304,11 +304,34 @@ const killedAt = async (
   expect(existsSync(hit)).toBe(true);
 };
 
-const FINISH_KILLS: Array<[string, "local" | "remote"]> = [
+/** Paste a printed command in a shell where `workit` is this checkout's CLI, in a process of its own. */
+const paste = (repo: RemoteRepo, command: string) => {
+  const bin = path.join(repo.root, "bin");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(path.join(bin, "cli.mjs"), cliScript(repo.cwd, "process.argv.slice(2)"));
+  writeFileSync(
+    path.join(bin, "workit"),
+    `#!/bin/sh\nexec '${process.execPath}' '${path.join(bin, "cli.mjs")}' "$@"\n`,
+    { mode: 0o755 },
+  );
+  const typed = spawnSync("sh", ["-c", command], {
+    cwd: repo.cwd,
+    encoding: "utf8",
+    timeout: 60_000,
+    stdio: ["ignore", "pipe", "pipe"],
+    env: { ...childEnv(), PATH: `${bin}${path.delimiter}${process.env.PATH}` },
+  });
+  expect(typed.status, typed.stdout + typed.stderr).toBe(0);
+};
+
+const FINISH_KILLS: Array<[string, "local" | "remote" | "push"]> = [
   ["refs/heads/main", "local"],
   ["refs/tags/v1.0.0", "local"],
   ["refs/heads/develop", "local"],
   ["refs/heads/release/1.0.0", "local"],
+  ["refs/heads/main", "push"],
+  ["refs/heads/main", "remote"],
+  ["refs/heads/develop", "remote"],
   ["refs/tags/v1.0.0", "remote"],
 ];
 for (const [ref, where] of FINISH_KILLS)
@@ -395,23 +418,7 @@ posix(
     expect(repo.git("rev-parse", "v1.2.3^{commit}")).toBe(at);
     expect(remoteTag(repo, "v1.2.3")).toBeNull();
 
-    // `workit` on PATH is this checkout's CLI, in a process of its own.
-    const bin = path.join(repo.root, "bin");
-    mkdirSync(bin);
-    writeFileSync(path.join(bin, "cli.mjs"), cliScript(repo.cwd, "process.argv.slice(2)"));
-    writeFileSync(
-      path.join(bin, "workit"),
-      `#!/bin/sh\nexec '${process.execPath}' '${path.join(bin, "cli.mjs")}' "$@"\n`,
-      { mode: 0o755 },
-    );
-    const typed = spawnSync("sh", ["-c", unblock], {
-      cwd: repo.cwd,
-      encoding: "utf8",
-      timeout: 60_000,
-      stdio: ["ignore", "pipe", "pipe"],
-      env: { ...childEnv(), PATH: `${bin}${path.delimiter}${process.env.PATH}` },
-    });
-    expect(typed.status, typed.stdout + typed.stderr).toBe(0);
+    paste(repo, unblock);
     expect(remoteTag(repo, "v1.2.3")).toBe(tip);
   },
 );
@@ -430,6 +437,255 @@ posix(
     const second = await run(["release", "finish"], repo.cwd);
     expect(second.code, second.text).toBe(0);
     expect(remoteTag(repo, "v1.0.0")).toBe(repo.git("rev-parse", "main"));
+  },
+);
+
+/** Take a tag off the remote, as somebody who withdraws a release does. */
+const withdraw = (repo: RemoteRepo, tag: string) =>
+  repo.git("push", "-q", repo.bare, `:refs/tags/${tag}`);
+
+/** github-flow with a dated 1.2.3 on origin/main; its commit. */
+const trunkRepo = () => {
+  const repo = setup("github-flow");
+  const at = commit(repo, "CHANGELOG.md", "# Changelog\n\n## [1.2.3]\n\n- the widget\n");
+  repo.git("push", "-q", "origin", "main");
+  return { repo, at };
+};
+
+/** git-flow with 1.0.0 released and pkg-a dated 0.1.0. */
+const packageRepo = async () => {
+  const repo = await releaseRepo({ releasePackages: { "pkg-a": {} } });
+  commit(repo, "packages/pkg-a/CHANGELOG.md", "# Changelog\n\n## [0.1.0]\n\n- the gadget\n");
+  const done = await run(["release", "finish"], repo.cwd);
+  expect(done.code, done.text).toBe(0);
+  return { repo, at: repo.git("rev-parse", "v1.0.0^{commit}") };
+};
+
+const TAG_VERBS: Array<{
+  verb: string;
+  argv: string[];
+  tag: string;
+  made: () => Promise<{ repo: RemoteRepo; at: string }>;
+}> = [
+  {
+    verb: "release tag",
+    argv: ["release", "tag", "v1.2.3"],
+    tag: "v1.2.3",
+    made: async () => trunkRepo(),
+  },
+  {
+    verb: "release package",
+    argv: ["release", "package", "pkg-a", "0.1.0"],
+    tag: "pkg-a@0.1.0",
+    made: packageRepo,
+  },
+];
+for (const { verb, argv, tag, made } of TAG_VERBS) {
+  for (const where of ["local", "remote"] as const)
+    posix(
+      `Given a ${verb} killed as its tag was written (${where}), When it runs again, Then it goes on with that very tag, and a third run is refused`,
+      async () => {
+        const { repo, at } = await made();
+        await killedAt(argv, repo, `refs/tags/${tag}`, where);
+        const object = repo.git("rev-parse", `refs/tags/${tag}`);
+        const again = await run(argv, repo.cwd);
+        expect(again.code, again.text).toBe(0);
+        expect(repo.git("rev-parse", `refs/tags/${tag}`)).toBe(object);
+        expect(remoteTag(repo, tag)).toBe(at);
+        const third = await run(argv, repo.cwd);
+        expect(third.code).toBe(3);
+        expect(third.json().error).toContain(`tag_exists: origin already has ${tag}`);
+      },
+    );
+
+  posix(
+    `Given a ${verb} killed as its push began, When it runs again, Then it is refused (the remote may have had the tag), and the printed command alone ends with the tag pushed`,
+    async () => {
+      const { repo, at } = await made();
+      await killedAt(argv, repo, `refs/tags/${tag}`, "push");
+      const again = await run(argv, repo.cwd);
+      expect(again.code).toBe(3);
+      expect(again.json().error).toContain(`tag_exists: ${tag} is here at ${at.slice(0, 12)}`);
+      expect(remoteTag(repo, tag)).toBeNull();
+      paste(repo, again.json().unblock);
+      expect(remoteTag(repo, tag)).toBe(at);
+    },
+  );
+
+  posix(
+    `Given a ${verb} whose tag was then withdrawn on the remote, When it runs again, Then it publishes nothing, and only the printed command puts the tag back, on the same commit`,
+    async () => {
+      const { repo, at } = await made();
+      const first = await run(argv, repo.cwd);
+      expect(first.code, first.text).toBe(0);
+      withdraw(repo, tag);
+      const again = await run(argv, repo.cwd);
+      expect(again.code).toBe(3);
+      expect(again.json().error).toContain(`tag_withdrawn: origin had ${tag}`);
+      expect(remoteTag(repo, tag)).toBeNull();
+      paste(repo, again.json().unblock);
+      expect(remoteTag(repo, tag)).toBe(at);
+    },
+  );
+}
+
+posix(
+  "Given a release tag killed before its push and a trunk that moved since, When it runs again, Then the tag is neither pushed nor moved",
+  async () => {
+    const { repo, at } = trunkRepo();
+    await killedAt(["release", "tag", "v1.2.3"], repo, "refs/tags/v1.2.3");
+    repo.pushFromElsewhere("main");
+    const again = await run(["release", "tag", "v1.2.3"], repo.cwd);
+    expect(again.code).toBe(3);
+    expect(again.json().unblock).toBe("git tag -d v1.2.3 && workit release tag v1.2.3");
+    expect(repo.git("rev-parse", "v1.2.3^{commit}")).toBe(at);
+    expect(remoteTag(repo, "v1.2.3")).toBeNull();
+  },
+);
+
+posix(
+  "Given a release tag whose push landed and a trunk that moved since, When it runs again, Then it finishes on the commit it published",
+  async () => {
+    const { repo, at } = trunkRepo();
+    await killedAt(["release", "tag", "v1.2.3"], repo, "refs/tags/v1.2.3", "remote");
+    repo.pushFromElsewhere("main");
+    const again = await run(["release", "tag", "v1.2.3"], repo.cwd);
+    expect(again.code, again.text).toBe(0);
+    expect(again.json().data.target).toBe(at);
+    expect(remoteTag(repo, "v1.2.3")).toBe(at);
+  },
+);
+
+posix(
+  "Given a release tag --at an older commit killed as its push began, When it runs again, Then the printed command keeps --at and tags that commit",
+  async () => {
+    const { repo, at } = trunkRepo();
+    commit(repo, "later.txt", "later\n");
+    repo.git("push", "-q", "origin", "main");
+    const argv = ["release", "tag", "v1.2.3", "--at", at];
+    await killedAt(argv, repo, "refs/tags/v1.2.3", "push");
+    const again = await run(argv, repo.cwd);
+    expect(again.code).toBe(3);
+    paste(repo, again.json().unblock);
+    expect(remoteTag(repo, "v1.2.3")).toBe(at);
+  },
+);
+
+posix(
+  "Given a stopped finish whose tag was withdrawn on the remote, When finish runs again, Then it publishes nothing, and the printed command puts the tag back on the same commit",
+  async () => {
+    const repo = await releaseRepo();
+    await killedAt(["release", "finish"], repo, "refs/tags/v1.0.0", "remote");
+    const merge = remoteTag(repo, "v1.0.0");
+    expect(merge).toBe(repo.git("rev-parse", "main"));
+    withdraw(repo, "v1.0.0");
+    const again = await run(["release", "finish", "1.0.0"], repo.cwd);
+    expect(again.code).toBe(3);
+    expect(again.json().error).toContain("tag_withdrawn: origin");
+    expect(remoteTag(repo, "v1.0.0")).toBeNull();
+    paste(repo, again.json().unblock);
+    expect(remoteTag(repo, "v1.0.0")).toBe(merge);
+    // Finished now: withdrawn once more, a finish finds nothing left to do.
+    withdraw(repo, "v1.0.0");
+    const after = await run(["release", "finish", "1.0.0"], repo.cwd);
+    expect(after.json().error).toContain("no release or hotfix branch for 1.0.0");
+    expect(remoteTag(repo, "v1.0.0")).toBeNull();
+  },
+);
+
+posix(
+  "Given a release merged into main on the remote only, When finish runs, Then it tags that merge and makes no second one",
+  async () => {
+    const repo = await releaseRepo();
+    repo.git("push", "-q", "origin", "release/1.0.0");
+    const other = path.join(repo.root, "forge");
+    repo.git("clone", "-q", repo.bare, other);
+    const elsewhere = (...args: string[]) =>
+      repo.git("-C", other, "-c", "user.name=t", "-c", "user.email=t@t", ...args);
+    elsewhere("merge", "-q", "--no-ff", "-m", "chore: merge 1.0.0", "origin/release/1.0.0");
+    elsewhere("push", "-q", "origin", "main");
+    const merge = repo.remoteTip("main");
+    repo.pushFromElsewhere("main");
+    const done = await run(["release", "finish", "1.0.0"], repo.cwd);
+    expect(done.code, done.text).toBe(0);
+    expect(remoteTag(repo, "v1.0.0")).toBe(merge);
+    expect(repo.git("rev-list", "--count", "--merges", "main")).toBe("1");
+    expect(has(repo, "v1.0.0", "develop")).toBe(true);
+  },
+);
+
+for (const [at, ref] of [
+  ["the merge", "refs/heads/main"],
+  ["the tag", "refs/tags/v1.0.0"],
+  ["the merge-back", "refs/heads/develop"],
+  ["the branch's deletion", "refs/heads/release/1.0.0"],
+])
+  posix(
+    `Given a finish killed at ${at} and main then reset to origin/main, When finish runs again, Then it completes and a tag already made is not made again`,
+    async () => {
+      const repo = await releaseRepo();
+      await killedAt(["release", "finish"], repo, ref);
+      const tags = repo.git("show-ref", "--tags", "-s", "-d", "--head");
+      repo.git("switch", "-q", "main");
+      repo.git("reset", "-q", "--hard", "origin/main");
+      const again = await run(["release", "finish", "1.0.0"], repo.cwd);
+      expect(again.code, again.text).toBe(0);
+      if (ref !== "refs/heads/main") expect(tags).toContain(repo.git("rev-parse", "v1.0.0"));
+      expect(remoteTag(repo, "v1.0.0")).toBe(repo.git("rev-parse", "v1.0.0^{commit}"));
+      expect(has(repo, "v1.0.0", "origin/main")).toBe(true);
+      expect(has(repo, "v1.0.0", "origin/develop")).toBe(true);
+    },
+  );
+
+posix(
+  "Given a finish whose push landed and a local tag that is gone, When finish runs again, Then it takes the published tag instead of making another",
+  async () => {
+    const repo = await releaseRepo();
+    await killedAt(["release", "finish"], repo, "refs/tags/v1.0.0", "remote");
+    const object = repo.git("rev-parse", "v1.0.0");
+    repo.git("tag", "-d", "v1.0.0");
+    const again = await run(["release", "finish", "1.0.0"], repo.cwd);
+    expect(again.code, again.text).toBe(0);
+    expect(repo.git("rev-parse", "v1.0.0")).toBe(object);
+  },
+);
+
+posix(
+  "Given another commit already published as v1.0.0, When finish runs, Then it is refused, and the printed command releases the next version",
+  async () => {
+    const repo = await releaseRepo();
+    const taken = repo.git("rev-parse", "origin/main");
+    repo.git("push", "-q", "origin", "origin/main:refs/tags/v1.0.0");
+    const refused = await run(["release", "finish"], repo.cwd);
+    expect(refused.code).toBe(3);
+    expect(refused.json().error).toContain("tag_exists: origin already has v1.0.0");
+    paste(repo, refused.json().unblock);
+    expect(repo.git("ls-remote", repo.bare, "refs/tags/v1.0.0")).toStartWith(taken);
+    expect(remoteTag(repo, "v1.0.1")).toBe(repo.remoteTip("main"));
+  },
+);
+
+posix(
+  "Given tags signed with an SSH key, When finish and release package make theirs, Then git finds and accepts both signatures",
+  async () => {
+    const repo = await releaseRepo({ releasePackages: { "pkg-a": {} } });
+    const key = path.join(repo.root, "key");
+    const made = spawnSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", key], {
+      timeout: 30_000,
+    });
+    expect(made.status).toBe(0);
+    writeFileSync(path.join(repo.root, "signers"), `t@t ${readFileSync(`${key}.pub`, "utf8")}`);
+    repo.git("config", "gpg.format", "ssh");
+    repo.git("config", "user.signingkey", `${key}.pub`);
+    repo.git("config", "gpg.ssh.allowedSignersFile", path.join(repo.root, "signers"));
+    repo.git("config", "tag.gpgsign", "true");
+    const done = await run(["release", "finish"], repo.cwd);
+    expect(done.code, done.text).toBe(0);
+    const pkg = await run(["release", "package", "pkg-a", "0.1.0"], repo.cwd);
+    expect(pkg.code, pkg.text).toBe(0);
+    // verify-tag exits non-zero, and git() throws, without a good signature.
+    repo.git("verify-tag", "v1.0.0");
+    repo.git("verify-tag", "pkg-a@0.1.0");
   },
 );
 
@@ -486,6 +742,63 @@ posix(
     expect(rows(repo.cwd, "release.pr_opened")).toHaveLength(1);
   },
 );
+
+for (const [ref, where] of [
+  ["refs/heads/release/1.0.0", "push"],
+  ["refs/heads/release/1.0.0", "remote"],
+] as const)
+  posix(
+    `Given a github-flow finish killed as it pushed the release branch (${where}), When finish runs again, Then it opens the one release PR`,
+    async () => {
+      const repo = setup("github-flow", { vcs: { provider: "github", account: "octo" } });
+      await run(["release", "start", "1.0.0"], repo.cwd);
+      const tip = commit(repo, "VERSION", "1.0.0\n");
+      await killedAt(["release", "finish"], repo, ref, where);
+      expect(repo.remoteTip("release/1.0.0")).toBe(where === "remote" ? tip : null);
+      sshForgeRemote(repo, "git@github.com:o/r.git");
+      const runner = replayRunner({
+        "GET user": fixture("github/user.json"),
+        "GET repos/o/r": fixture("github/repo.json"),
+        "CLI auth token --hostname github.com --user octo": "gho_token_for_octo_0000000000000000",
+        "GET repos/o/r/branches/main": fixture("github/branch-main.json"),
+        "GET repos/o/r/rules/branches/main": fixture("github/rules-main.json"),
+        "graphql find": fixture("github/find-none.json"),
+        "POST repos/o/r/pulls": JSON.stringify({
+          number: 7,
+          html_url: "https://github.com/o/r/pull/7",
+          head: { ref: "release/1.0.0", sha: tip },
+          base: { ref: "main" },
+        }),
+      } satisfies Record<string, Reply>);
+      Object.assign(forgeDeps, { runner, sleep: async () => {}, now: () => 0 });
+      const done = await run(["release", "finish"], repo.cwd);
+      expect(done.code, done.text).toBe(0);
+      expect(repo.remoteTip("release/1.0.0")).toBe(tip);
+      expect(
+        runner.calls.filter((call) => call.method === "POST" && call.endpoint.endsWith("/pulls")),
+      ).toHaveLength(1);
+      expect(rows(repo.cwd, "release.pr_opened")).toHaveLength(1);
+    },
+  );
+
+for (const gone of [false, true])
+  posix(
+    `Given a github-flow release whose PR merged${gone ? " and whose branch is gone" : ""}, When finish runs again, Then it pushes nothing and names the command that tags the release`,
+    async () => {
+      const repo = setup("github-flow");
+      await run(["release", "start", "1.0.0"], repo.cwd);
+      commit(repo, "CHANGELOG.md", "# Changelog\n\n## [1.0.0]\n\n- the widget\n");
+      repo.git("switch", "-q", "main");
+      repo.git("merge", "-q", "--no-ff", "-m", "chore: merge", "release/1.0.0");
+      repo.git("push", "-q", "origin", "main");
+      if (gone) repo.git("branch", "-D", "release/1.0.0");
+      const again = await run(["release", "finish", "1.0.0"], repo.cwd);
+      expect(again.code).not.toBe(0);
+      expect(repo.remoteTip("release/1.0.0")).toBeNull();
+      paste(repo, again.json().unblock);
+      expect(remoteTag(repo, "v1.0.0")).toBe(repo.remoteTip("main"));
+    },
+  );
 
 // ---------------------------------------------------------------------------
 // a forge write whose answer never came
