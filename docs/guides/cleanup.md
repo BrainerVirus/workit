@@ -9,7 +9,9 @@ the unstaged changes a killed `workit git commit` left set aside
 ([delivery](delivery.md)), and `workit gc --store` drops stored check logs no
 ledger row names.
 It never forces anything: work that is uncommitted or not merged stays where it
-is, and the output names it.
+is, and the output names it. A merged worktree goes to a
+[trash](#the-trash) first, and `workit gc --restore <name>` brings it back for
+14 days.
 
 ## Where worktrees live
 
@@ -29,8 +31,8 @@ never share a directory.
 Older Workit versions used `$XDG_CACHE_HOME/workit-wt/<repo>/<slice>`
 (default `~/.cache/workit-wt/`). Workit never moves those worktrees, because a
 session may still be using one. That root stays a managed root: merge cleanup
-and `workit gc --worktrees` remove its merged, clean worktrees, and `--apply`
-deletes the directory once it is empty. Until then, `workit doctor` reports it
+and `workit gc --worktrees` move its merged, clean worktrees to the trash inside
+it, and the directory goes once that trash is purged and nothing else is left. Until then, `workit doctor` reports it
 as `info` in the `legacy_dirs` row. Worktrees from even older versions, beside
 the project in `<repo>-wt/` or `workit-wt/`, are still swept too (see below).
 
@@ -42,13 +44,18 @@ and deletes its remote branch, Workit also:
 1. stops the processes registered in the branch's worktree (`workit run --bg`
    dev servers, compose stacks, automation browsers; see
    [Background processes](processes.md));
-2. removes the branch's worktree, if it is clean and Workit made it (under the
-   managed root, or by `workit fanout worktree create`);
+2. moves the branch's worktree to the [trash](#the-trash), if it is clean and
+   Workit made it (under the managed root, or by `workit fanout worktree
+   create`);
 3. moves the checkout you ran the command in off the merged branch, when it is
    on it and clean (see [Your own checkout](#your-own-checkout));
 4. deletes the local branch, once nothing has it checked out;
-5. writes one `cleanup.removed` ledger row that lists the stopped processes,
-   the removed worktree, the switched checkout and the deleted branch.
+5. moves the worktrees of earlier merges that were still in use back then to the
+   trash (see [Merging from inside the worktree](#merging-from-inside-the-worktree));
+6. deletes what has been in the trash for 14 days;
+7. writes `cleanup.removed` ledger rows that list the stopped processes, the
+   removed worktrees and their place in the trash, the switched checkout, the
+   deleted branch and what was purged.
 
 `workit verify-delivery merge` does the same once it confirms the merge and
 the remote no longer has the branch, so a PR merged on the forge's website is
@@ -62,7 +69,8 @@ Some things are always kept, and the merge output says why:
   `.env` or a local config. The output names them. Ignored files under
   `node_modules`, `.workit-scratch`, `dist`, `build`, `bin`, `target`,
   `coverage`, `.turbo`, `.next` or `.cache` are rebuilt by tools, so they never
-  keep a worktree. Only ignored files count: a committed `bin/` of scripts is
+  keep a worktree, and neither does a `node_modules` symlink (the link goes, its
+  target stays). Only ignored files count: a committed `bin/` of scripts is
   part of the branch and is never touched.
   An old `.workit/` directory that an earlier Workit left in the checkout does
   not keep a worktree either, as long as every file in it is one of Workit's
@@ -74,12 +82,26 @@ Some things are always kept, and the merge output says why:
   (see [Regenerable directories](#regenerable-directories)).
 - A worktree in use: a heavy check holds the machine lease from inside it, or
   another session is working in it (see [In use](#in-use)).
-- A worktree with a rebase, bisect, merge, cherry-pick or revert in progress:
-  removing it would lose that operation's state.
-  A fanout worker's scratch dir is not in the worktree at all: it lives in
-  `<state>/scratch/<repo>/<slice>` and goes with its worktree (removed only
-  when it is a real directory you own there, never through a symlink), so
-  Workit never asks a repository to ignore anything.
+- A worktree with a rebase, `git am`, bisect, merge, cherry-pick or revert in
+  progress: removing it would lose that operation's state.
+- A worktree with another registered worktree inside it, at any depth.
+- A worktree git cannot move: one with submodules, or whose files another
+  program holds open on Windows. The output says `kept <name>:` and git's
+  reason.
+- A worktree with a file or directory that cannot be read, or with a `KEEP` file
+  in its `.workit-scratch`.
+- A worktree restored from the trash in the last 24 hours, until it gets a new
+  commit.
+- A worker's scratch dir that holds a file named `KEEP`, at any depth (inside
+  `node_modules` and `.git` does not count). That dir is not in the worktree: it
+  is `<state>/scratch/<repo>/<slice>`, and it is deleted, not trashed, when its
+  worktree goes (only a real directory you own there, never through a symlink).
+  With a `KEEP` file the worktree goes, the whole
+  scratch dir stays, and the output names it. Put a `KEEP` file there when a
+  handoff needs those files, and delete the dir yourself afterwards. On Linux a
+  scratch dir some process has as its working directory stays too. This holds
+  for merges and `workit gc --worktrees`; `workit fanout worktree release`
+  still removes the scratch dir.
 - A worktree that runs a registered process this session may not stop:
   another session's, one started from a plain terminal, or one kept by a
   decision or by workspace `cleanup: keep`. The output names the process and
@@ -93,7 +115,51 @@ Some things are always kept, and the merge output says why:
 - A branch the merge kept on the remote: a stack parent, a fork's branch, or a
   merge run with `--keep-branch` or workspace `deleteBranch: false`.
 - Anything the workspace or a decision keeps (see
-  [Keeping things](#keeping-things)).
+  [Keeping things](#keeping-things)). When the ledger cannot be read, or has a
+  damaged row, a keep may be in it: nothing is removed until it is repaired.
+- Everything, when the command runs with `GIT_DIR`, `GIT_INDEX_FILE` or a
+  similar variable set, as inside a git hook.
+
+### The trash
+
+A merged worktree is moved, not deleted: to `.trash/<name>` beside it, so
+`<state>/worktrees/<repo>/.trash/<name>` for a slice. A second one of the same
+name becomes `<name>-2`. The output says how to undo it:
+
+```text
+moved login-form to the trash (kept until 2027-01-05); undo: workit gc --restore login-form
+```
+
+```bash
+workit gc --trash            # list it: name, date, size, last day
+workit gc --restore <name>   # put a worktree back in its place, on its branch
+workit gc --restore <branch> # or bring back only a deleted branch
+```
+
+Git can hide work from every check (a file flagged `skip-worktree`, a commit
+only the reflog has, a repository inside a tracked directory). All of it is
+still there after a restore: the files, the index, `HEAD`, the reflog and the
+worktree's own refs, also when `git gc --prune=now` ran meanwhile.
+
+- The branch is made again at its old commit when it is missing. When it has
+  moved, or is checked out elsewhere, the worktree comes back detached and the
+  output says so. The branch's upstream setting is not restored.
+- [Regenerable files](#regenerable-directories) (`node_modules`, `dist`, ...)
+  are deleted at once, since they are nearly all of the size. A restore does not
+  bring them back, nor anything else kept in such a directory.
+- When something else took the old place, the restore changes nothing and names
+  it.
+- Every branch cleanup deletes keeps its commit under `refs/workit/trash/`, so
+  its name works with `--restore` too. Workit never pushes or fetches these
+  refs.
+- The entry is a locked worktree in `git worktree list`. Do not unlock it: that
+  takes it out of the trash.
+
+After 14 days the next merge cleanup or `workit gc --worktrees --apply` deletes
+it for good, together with the branch's backup: `purged <name> from the trash`.
+It first looks again, and keeps an entry that got a change or a commit, that is
+in use, or that a decision keeps (`kept <name>:` and the reason). An edit that
+git hides is not seen then, and goes.
 
 ### Your own checkout
 
@@ -111,11 +177,32 @@ when all of these hold:
 
 Workit then stops the registered processes in the checkout, runs `git switch
 <trunk>` and fast-forwards it to the remote trunk. It never resets, forces a
-checkout or stashes, and the directory always stays. When the trunk is checked
-out in another worktree, a linked worktree is detached at the remote trunk
-instead, and the output names `workit gc --worktrees --apply` to remove it once
-you are done. Otherwise the checkout stays on the branch and the output says
-why, for example `it has 1 uncommitted change (wip.txt)`.
+checkout, stashes or overwrites an ignored file that the trunk now tracks. When the trunk is checked out in another worktree, a
+linked worktree is detached at the remote trunk instead, and the output names
+`workit gc --worktrees --apply` to remove it once you are done. Otherwise the
+checkout stays on the branch and the output says why, for example `it has 1
+uncommitted change (wip.txt)`. The directory stays, unless it is a worktree
+Workit made.
+
+### Merging from inside the worktree
+
+A worktree Workit made is detached at the remote trunk, marked as landed, and
+moved to the trash as soon as no process has its working directory in it:
+
+- at the end of the same command, when nothing is in it;
+- otherwise (usually your own shell is still there) by the next `workit pr
+  merge` or `workit verify-delivery merge` in the repository, or by `workit gc
+  --worktrees --apply`. The output names the process that holds it.
+
+Workit reads working directories from `/proc`, so on macOS and Windows the
+worktree always waits for that next command, which then cannot see other
+processes in it.
+
+A merged worktree that was kept for another reason (uncommitted changes, an
+active session) is marked too, so a later merge removes it once the reason is
+gone. If you commit or switch branch in a marked worktree, it is yours again:
+the mark is dropped, the output says `it moved since its merge`, and no later
+merge removes it. `workit gc --worktrees --apply` does once the new work landed.
 
 ### Keeping things
 
@@ -147,7 +234,7 @@ Two opt-outs leave finished work in place:
 
 ```bash
 workit gc --worktrees           # dry run: list what would go, with sizes
-workit gc --worktrees --apply   # remove it
+workit gc --worktrees --apply   # move it to the trash, and purge what expired
 ```
 
 The command looks at every worktree in `git worktree list` and lists one for
@@ -158,11 +245,14 @@ removal only when all of these hold:
   beside a project, or the temp directory (scratch worktrees). A worktree elsewhere qualifies only if
   `workit fanout worktree create` made it.
 - Its commit is on the trunk. That means either merged normally, or
-  squash-merged with the whole branch diff equal to one trunk commit.
+  squash-merged with the whole branch diff equal to one trunk commit,
+  whitespace included (this needs git 2.39; an older git keeps the worktree).
 - It has no uncommitted changes, no gitignored files that cannot be rebuilt
-  (see above), and is not locked.
+  (see above), no other worktree inside it, and is not locked.
 - It is not in use (see [In use](#in-use)), and no rebase, bisect, merge,
   cherry-pick or revert is in progress in it (the output says which).
+- No decision keeps it or its branch, and it runs no registered process this
+  session may not stop.
 - It holds finished work: its branch has commits of its own or its remote
   branch is gone, or it is a Workit worktree detached on a trunk commit (what
   is left once its branch merged). A worktree with none of these (a detached
@@ -173,10 +263,13 @@ removal only when all of these hold:
 Registrations whose directory no longer exists are listed as `stale`, and
 `--apply` prunes them.
 
-With `--apply`, Workit removes each listed worktree with
-`git worktree remove`, deletes its local branch, and deletes the legacy `-wt`
-directory or managed `<repo>` directory if that leaves it empty (and the old
-`~/.cache/workit-wt/` root once nothing is left in it). An already empty
+With `--apply`, Workit checks each listed worktree again right before it
+removes it: one that moved, got a change or came into use meanwhile is kept.
+It moves the worktree to the [trash](#the-trash) and deletes its local branch
+(never a long-lived one). It also deletes what has been in the trash for 14
+days, and then the legacy `-wt` directory or managed `<repo>` directory if that
+leaves it empty (and the old `~/.cache/workit-wt/` root once nothing is left in
+it). An already empty
 `<repo>-wt/` directory beside the project is removed too (the dry run lists
 it); a non-empty one is never touched. It also
 deletes local branches whose remote branch is gone (`git fetch --prune`
@@ -197,15 +290,15 @@ use, however merged it is. It is kept, with the reason, when:
 
 - a check holding the heavy machine lease (`workit lock status`) runs with its
   working directory inside it;
-- another session's live-session marker names it, and that session's process
-  still runs: the recorded process id is running and its start time matches
-  the recorded one. A quiet session counts as live however old its last
-  heartbeat is; only the process ending (or its id being reused) frees the
-  worktree. A marker without a process to check (written on another machine,
-  or where Workit cannot read a process id) counts for 15 minutes after its
-  last heartbeat.
+- a process has its working directory in it (Linux only);
+- another session was active in it in the last 15 minutes: its live-session
+  marker, written on edits and commands that change files, has a heartbeat that
+  recent. A session whose recorded process has ended does not count. A process
+  that still runs proves nothing by itself, because all OpenCode sessions share
+  one server process.
 
-The session running the command never holds a worktree against itself.
+The session running the command never holds a worktree against itself, and
+neither does its family: its lead, and the lead's subagents and workers.
 
 ## Sweeping branches: `workit gc --branches`
 
@@ -220,9 +313,11 @@ when its work is provably on the trunk:
 - **Merged PR.** Its tip is exactly the head of a PR that was merged into the
   trunk or a long-lived branch. This covers squash merges. The check needs the
   forge; without it (no push remote, no credentials, offline), the output says
-  `merged-PR check skipped` and only the git proofs below apply.
-- **Every commit on the trunk.** `git cherry` finds no commit missing from the
-  trunk by patch id, including a branch with no commits off the trunk at all.
+  `merged-PR check skipped` and only the git proofs below apply. One call reads
+  the PRs of every branch.
+- **Every commit on the trunk.** No commit is missing from the trunk by patch
+  id, whitespace included, and no merge commit holds an edit of its own. A
+  branch with no commits off the trunk at all counts too.
 - **Squash proof.** The whole branch diff equals one trunk commit's patch.
 
 A branch is kept, with the reason, when:
@@ -232,11 +327,12 @@ A branch is kept, with the reason, when:
   protected name, and, whatever the policy, `main`, `master`, `develop`,
   `production`, `staging`, `release/*` and `hotfix/*`. Delete one of those by
   hand when you are done with it;
+- a decision keeps it. A ledger that cannot be read keeps every branch;
 - it is checked out in any worktree, including a host's own isolated worktree
   (Claude Code's `.claude/worktrees/agent-*`, branch `worktree-agent-*`). Those
   directories belong to the host: Workit deletes their branch once nothing has
   it checked out, and never removes the directory;
-- it has an open PR;
+- it has an open PR, more than 50 PRs, or the PR lookup failed;
 - its PR was merged into another work branch (a stack parent), not into the
   trunk or a long-lived branch;
 - it has a commit that is not on the trunk by patch id;
@@ -245,7 +341,7 @@ A branch is kept, with the reason, when:
 
 With `--apply`, each branch is deleted only if its tip has not moved since it
 was checked, and one `cleanup.removed` ledger row lists every deleted branch
-with its tip. As with `--worktrees`, the trunk is the remote's default branch
+with its tip. `workit gc --restore <branch>` brings it back for 14 days. As with `--worktrees`, the trunk is the remote's default branch
 as last fetched, so run `git fetch --prune` first.
 
 Every `workit gc` form refuses an option it does not know (exit 2) and changes
@@ -288,8 +384,9 @@ above it, matches an entry. The list adds to the built-in one; it never
 removes a built-in name. Cleanup reads it from the checkout it runs in (a
 linked worktree without its own `.workit/` reads the main checkout's).
 
-Everything under a regenerable directory goes with the worktree, including a
-file a tool would not rebuild: `dist/sub/.env` is discarded, and so is
+Everything ignored under a regenerable directory is deleted when the worktree is
+trashed and no restore brings it back, including a file a tool would not
+rebuild and a clone of another repository: `dist/sub/.env` is discarded, and so is
 `packages/x/skills/notes.md` with the entry above. Keep files you want
 outside those directories.
 
@@ -309,3 +406,16 @@ until it is fixed.
   check and the delete is not seen; its worktree still holds the commits it
   started from, and `git reflog` in it finds them.
 - An admin dir Workit cannot read keeps the branch, with a note.
+- Ignored files under a regenerable directory go for good, whatever they are.
+- An edit made in the milliseconds between the last check and the move goes to
+  the trash with the worktree.
+- The trash has no size limit. Without build output an entry is about the size
+  of a checkout.
+- On macOS and Windows Workit cannot see which processes have their working
+  directory in a worktree, and on Linux not those of another user.
+- A clean filter that drops part of a file hides edits to that part from git,
+  and from Workit: a restore within 14 days has them. The exception is
+  `workit pr merge` run inside the worktree when the trunk changed that file
+  too: git overwrites it when it leaves the branch, before the move.
+- `workit fanout worktree release` and `git worktree remove` do not use the
+  trash.

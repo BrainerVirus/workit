@@ -1,7 +1,14 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -9,7 +16,11 @@ import {
   managedWorktreeRoot,
   sweepWorktrees,
 } from "@/packages/workit-core/src/core/cleanup";
-import { checkoutKey, liveProbe } from "@/packages/workit-core/src/core/live-session";
+import {
+  LIVE_SESSION_TTL_MS,
+  checkoutKey,
+  liveProbe,
+} from "@/packages/workit-core/src/core/live-session";
 import { bootId, leaseDir, processStart } from "@/packages/workit-core/src/core/resources";
 import { spawnHeavyTimeout } from "@/test/shared/timeouts";
 import { removeDir } from "@/test/shared/helpers/remove-dir";
@@ -196,6 +207,7 @@ const liveMarker = (
       heartbeatAt: new Date(Date.now() - ageMs).toISOString(),
     }),
   );
+  return file;
 };
 
 test("Given a merged worktree with a live heavy-lease holder inside it, Then gc --worktrees --apply keeps it with that reason", () => {
@@ -212,17 +224,29 @@ test("Given a merged worktree with a live heavy-lease holder inside it, Then gc 
   expect(existsSync(env.merged)).toBe(true);
 });
 
-test("Given another session's marker whose pid is the same running process but whose heartbeat is an hour old, Then the worktree is kept as live", () => {
+const HOUR = 60 * 60 * 1000;
+
+test("Given another session's marker whose pid is a live shared server, Then a heartbeat within the TTL keeps the worktree and an older one does not (#1169)", () => {
   const env = setup();
-  liveMarker(env.env, env.merged, 60 * 60 * 1000);
-  const applied = sweepWorktrees(env.main, { apply: true, actor, env: env.env });
-  expect(applied.removed).toEqual([]);
-  expect(applied.kept).toEqual([
-    expect.objectContaining({
-      reason: `another live session works in it (other-session, pid ${process.pid})`,
-    }),
-  ]);
-  expect(existsSync(env.merged)).toBe(true);
+  liveMarker(env.env, env.merged, 60 * 1000);
+  const fresh = sweepWorktrees(env.main, { apply: true, actor, env: env.env });
+  expect(fresh.removed).toEqual([]);
+  expect(fresh.kept).toEqual([expect.objectContaining({ reason: LIVE_REASON })]);
+  liveMarker(env.env, env.merged, LIVE_SESSION_TTL_MS + 60 * 1000);
+  const stale = sweepWorktrees(env.main, { apply: true, actor, env: env.env });
+  expect(stale.removed).toHaveLength(1);
+  expect(existsSync(env.merged)).toBe(false);
+});
+
+test("Given a marker that cannot be read, Then its last write says whether someone is there", () => {
+  const env = setup();
+  const file = liveMarker(env.env, env.merged, 0);
+  writeFileSync(file, "{ torn");
+  const kept = sweepWorktrees(env.main, { apply: true, actor, env: env.env });
+  expect(kept.removed).toEqual([]);
+  const old = new Date(Date.now() - HOUR);
+  utimesSync(file, old, old);
+  expect(sweepWorktrees(env.main, { apply: true, actor, env: env.env }).removed).toHaveLength(1);
 });
 
 // Windows has no process start time (the hosts.md lease limit): a reused pid
@@ -239,20 +263,9 @@ test.skipIf(process.platform === "win32")(
 
 const LIVE_REASON = `another live session works in it (other-session, pid ${process.pid})`;
 
-test.if(process.platform === "win32")(
-  "Windows: Given a marker whose pid is alive and whose heartbeat is an hour old, Then the worktree is kept, since pid reuse cannot be ruled out without a start time",
-  () => {
-    const env = setup();
-    liveMarker(env.env, env.merged, 60 * 60 * 1000, process.pid, "recorded-elsewhere");
-    const applied = sweepWorktrees(env.main, { apply: true, actor, env: env.env });
-    expect(applied.removed).toEqual([]);
-    expect(applied.kept).toEqual([expect.objectContaining({ reason: LIVE_REASON })]);
-  },
-);
-
-test("Given a process table that reads no start time (as on Windows), Then a marker whose pid is alive keeps the worktree whatever start it recorded and however old its heartbeat", () => {
+test("Given a process table that reads no start time (as on Windows), Then a fresh marker whose pid is alive keeps the worktree whatever start it recorded", () => {
   const env = setup();
-  liveMarker(env.env, env.merged, 60 * 60 * 1000, process.pid, "recorded-elsewhere");
+  liveMarker(env.env, env.merged, 0, process.pid, "recorded-elsewhere");
   const start = liveProbe.start;
   liveProbe.start = () => null;
   try {
@@ -263,6 +276,18 @@ test("Given a process table that reads no start time (as on Windows), Then a mar
     liveProbe.start = start;
   }
 });
+
+for (const session of ["other-session:worker", "other-session-w-slice"])
+  test(`Given a fresh marker of the sweeping session's lead (${session}), Then its family does not hold the worktree`, () => {
+    const env = setup();
+    liveMarker(env.env, env.merged, 0);
+    const applied = sweepWorktrees(env.main, {
+      apply: true,
+      actor: { ...actor, session },
+      env: env.env,
+    });
+    expect(applied.removed).toHaveLength(1);
+  });
 
 test("Given the sweeping session's own marker, Then it does not hold the worktree", () => {
   const env = setup();
@@ -281,7 +306,7 @@ test("after a merge, a worktree another live session is in is kept with its bran
   mkdirSync(path.dirname(dir), { recursive: true });
   git(env.main, "worktree", "add", "-q", "-b", "feature/busy", dir, "main");
   commit(dir, "b.txt", "b\n");
-  liveMarker(env.env, dir, 60 * 60 * 1000);
+  liveMarker(env.env, dir, 0);
   const out = await cleanupAfterMerge(env.main, "feature/busy", git(dir, "rev-parse", "HEAD"), {
     actor,
     trigger: "pr merge",

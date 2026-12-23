@@ -174,9 +174,9 @@ const checkoutOf = (target: string): string | null => {
 };
 
 /** The marker file of a checkout. */
-export const markerFile = (top: string): string =>
+export const markerFile = (top: string, state: string = resolveStateDir()): string =>
   path.join(
-    resolveStateDir(),
+    state,
     "live-sessions",
     `${createHash("sha256").update(checkoutKey(top)).digest("hex").slice(0, 32)}.json`,
   );
@@ -240,6 +240,37 @@ const isLive = (marker: LiveMarker, deps: LiveDeps): boolean => {
   if (marker.pidStart === null) return true;
   const start = liveProbe.start(marker.pid);
   return start === null || start === marker.pidStart;
+};
+
+/**
+ * The session at work in the checkout `top`, or null: the marker's heartbeat
+ * is within the TTL and its process is not known to be gone. A running pid
+ * alone proves nothing, since OpenCode's sessions share one server process
+ * (#1169). `session` and its family (its lead, the lead's subagents and
+ * workers) never count. A marker that cannot be read counts while its last
+ * write is within the TTL.
+ */
+export const activeSession = (
+  top: string,
+  session: string | null,
+  state: string,
+  deps: LiveDeps = {},
+): { session: string; pid: number | null } | null => {
+  const file = markerFile(top, state);
+  const marker = readMarker(file);
+  if (!marker) {
+    try {
+      const age = (deps.now ?? new Date()).getTime() - fs.statSync(file).mtimeMs;
+      return age <= (deps.ttlMs ?? LIVE_SESSION_TTL_MS)
+        ? { session: "its marker cannot be read", pid: null }
+        : null;
+    } catch {
+      return null;
+    }
+  }
+  const lead = session?.trim() ? leadOf(sessionSafe(session.trim())) : null;
+  if (lead && (leadOf(marker.session) === lead || marker.leads.includes(lead))) return null;
+  return isLive(marker, deps) ? { session: marker.session, pid: marker.pid } : null;
 };
 
 /** The same session, one of its subagents or fanout workers, or its lead: ids alone, no I/O. */

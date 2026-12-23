@@ -8,10 +8,13 @@
 //
 // `workit gc --worktrees [--apply]` (#653) instead lists what finished
 // changes left on disk: merged clean worktrees in Workit's places, stale
-// registrations, merged branches whose remote is gone. Dry run unless --apply.
+// registrations, merged branches whose remote is gone. Dry run unless --apply,
+// which moves the worktrees to the trash and deletes what has been in it for
+// 14 days. `workit gc --trash` lists the trash; `workit gc --restore <name>`
+// puts a worktree back in its place, or a deleted branch on its tip.
 //
 // `workit gc --branches [--apply]` (#835) lists local branches whose work is
-// on the trunk (a merged PR at the tip, `git cherry`, a squash proof) and
+// on the trunk (a merged PR at the tip, every patch, a squash proof) and
 // deletes them with --apply; see core/cleanup.ts sweepBranches.
 //
 // `workit gc --procs [--apply]` (#328) lists registered background processes
@@ -35,13 +38,25 @@ import { TaskStore } from "@workit-dev/core/src/core/task-store";
 import { emit, fail, ok, type Io } from "../output";
 import { workspaceRootFor } from "../task";
 import {
+  directoryBytes,
+  purgeLines,
+  restoreTrash,
   sweepBranches,
   sweepWorktrees,
+  trashEntries,
+  trashedBranches,
+  trashedLine,
   type BranchForge,
+  type BranchPr,
   type BranchSweep,
+  type TrashEntry,
+  type TrashRestore,
+  type TrashedBranch,
   type WorktreeSweep,
 } from "@workit-dev/core/src/core/cleanup";
-import { resolveForge } from "@workit-dev/core/src/forge/resolve";
+import { apiJson } from "@workit-dev/core/src/forge/exec";
+import { resolveForge, type ResolvedForge } from "@workit-dev/core/src/forge/resolve";
+import { failure, success } from "@workit-dev/core/src/forge/types";
 import { actorFromEnv, readLedger, storeRoot } from "@workit-dev/core/src/ledger";
 import {
   gcStoreDb,
@@ -59,10 +74,104 @@ import {
 
 /** The usage line (the registry's gc entry carries the same text). */
 const GC_USAGE =
-  "workit gc [--dry-run | --apply] [--prune-recovery --yes] | --worktrees [--apply] | --branches [--apply] | --procs [--apply] | --unstaged [--apply] | --store [--apply]";
+  "workit gc [--dry-run | --apply] [--prune-recovery --yes] | --worktrees [--apply] | --trash | --restore <name> | --branches [--apply] | --procs [--apply] | --unstaged [--apply] | --store [--apply]";
 
 /** Bound on reaching the forge for the merged-PR check. */
 const FORGE_BUDGET_MS = 15_000;
+
+/** PRs read per branch name, newest first; a name with more is kept. */
+const PRS_PER_BRANCH = 50;
+
+type PrNode = {
+  number: number | string;
+  state: string;
+  base: string;
+  headSha: string | null;
+  /** GitHub: the head repository's owner. */
+  owner?: { login: string } | null;
+  /** GitLab: the source project's id. */
+  project?: number | null;
+};
+type PrList = { pageInfo: { hasNextPage: boolean }; nodes: PrNode[] };
+type PrLists = {
+  data?: { repo: Record<string, PrList | undefined> | null };
+  errors?: { message?: string }[];
+};
+
+/** One GraphQL query with a `b<i>` list per branch name, passed as `$h<i>`. */
+const prListQuery = (kind: ResolvedForge["forge"]["kind"], count: number): string => {
+  const heads = Array.from({ length: count }, (_, index) => index);
+  const vars = heads.map((index) => `$h${index}: String!`).join(", ");
+  const list = (index: number): string =>
+    kind === "github"
+      ? `b${index}: pullRequests(headRefName: $h${index}, first: ${PRS_PER_BRANCH}, orderBy: { field: CREATED_AT, direction: DESC }) { pageInfo { hasNextPage } nodes { number state base: baseRefName headSha: headRefOid owner: headRepositoryOwner { login } } }`
+      : `b${index}: mergeRequests(sourceBranches: [$h${index}], first: ${PRS_PER_BRANCH}, sort: CREATED_DESC) { pageInfo { hasNextPage } nodes { number: iid state base: targetBranch headSha: diffHeadSha project: sourceProjectId } }`;
+  const lists = heads.map(list).join(" ");
+  return kind === "github"
+    ? `query($owner: String!, $name: String!, ${vars}) { repo: repository(owner: $owner, name: $name) { ${lists} } }`
+    : `query($path: ID!, ${vars}) { repo: project(fullPath: $path) { ${lists} } }`;
+};
+
+const prStateOf = (state: string): BranchPr["state"] => {
+  const value = state.toLowerCase();
+  return value === "merged" ? "merged" : value === "closed" ? "closed" : "open";
+};
+
+/** The PRs of every branch in `names`, in one call. */
+const listBranchPrs = (
+  resolved: ResolvedForge,
+  names: readonly string[],
+): ReturnType<BranchForge["listPrs"]> => {
+  const { kind, apiHost, repo } = resolved.forge;
+  const [owner, name] = repo.split("/");
+  const what = `pull requests of ${names.length} branches`;
+  const fields = [
+    ...(kind === "github" ? [`owner=${owner}`, `name=${name}`] : [`path=${repo}`]),
+    ...names.map((head, index) => `h${index}=${head}`),
+  ];
+  const answer = apiJson<PrLists>(
+    resolved.runner,
+    kind === "github" ? "gh" : "glab",
+    apiHost,
+    [
+      "api",
+      "graphql",
+      "-f",
+      `query=${prListQuery(kind, names.length)}`,
+      ...fields.flatMap((field) => ["-f", field]),
+    ],
+    what,
+    FORGE_BUDGET_MS,
+    { graphql: true },
+  );
+  if (!answer.ok) return answer;
+  const lists = answer.data.data?.repo;
+  if (answer.data.errors?.length || !lists)
+    return failure("failed", `${what}: ${answer.data.errors?.[0]?.message ?? "no answer"}`);
+  const headOwner = resolved.headRepo.split("/")[0].toLowerCase();
+  const ours = (node: PrNode): boolean =>
+    kind === "github"
+      ? node.owner?.login.toLowerCase() === headOwner
+      : resolved.headProjectId !== null && node.project === resolved.headProjectId;
+  const out = new Map<string, BranchPr[] | "truncated">();
+  for (const [index, head] of names.entries()) {
+    const list = lists[`b${index}`];
+    if (!list) continue;
+    out.set(
+      head,
+      list.pageInfo.hasNextPage
+        ? "truncated"
+        : list.nodes.map((node) => ({
+            number: Number(node.number),
+            state: prStateOf(node.state),
+            base: node.base,
+            headSha: node.headSha,
+            ours: ours(node),
+          })),
+    );
+  }
+  return success(out);
+};
 
 /** How `gc --branches` reaches the forge; tests swap it for a fake. */
 export const gcDeps = {
@@ -75,17 +184,27 @@ export const gcDeps = {
     });
     if (!resolved.ok) return { skipped: resolved.error };
     announceResolution(io, resolved.data);
-    return resolved.data;
+    return { listPrs: (names) => listBranchPrs(resolved.data, names) };
   },
 };
 
-type Form = "worktrees" | "branches" | "procs" | "unstaged" | "storeDb" | "store";
+type Form =
+  | "worktrees"
+  | "trash"
+  | "restore"
+  | "branches"
+  | "procs"
+  | "unstaged"
+  | "storeDb"
+  | "store";
 
 const ALLOWED: Record<Form, ReadonlySet<string>> = {
   unstaged: new Set(["--unstaged", "--apply", "--dry-run", "--json"]),
   storeDb: new Set(["--store", "--apply", "--dry-run", "--json"]),
   procs: new Set(["--procs", "--apply", "--dry-run", "--json"]),
   worktrees: new Set(["--worktrees", "--apply", "--dry-run", "--json"]),
+  trash: new Set(["--trash", "--json"]),
+  restore: new Set(["--restore", "--json"]),
   branches: new Set(["--branches", "--apply", "--dry-run", "--json"]),
   store: new Set(["--dry-run", "--apply", "--prune-recovery", "--yes", "--json"]),
 };
@@ -142,22 +261,25 @@ const markerLine = (data: MarkerPrune): string => {
 };
 
 const sweepLines = (data: WorktreeSweep): string[] => {
-  const verb = data.apply ? "removed" : "would remove";
+  const trashed = new Map(data.trashed.map((entry) => [entry.from, entry]));
   const done = new Set(data.removed);
   const deleted = new Set(data.deletedBranches);
   return [
-    `workit gc --worktrees${data.apply ? "" : " (dry run; --apply removes)"}`,
+    `workit gc --worktrees${data.apply ? "" : " (dry run; --apply moves them to the trash)"}`,
     ...(data.removable.length || data.goneBranches.length || data.emptyLegacyDirs.length
       ? []
       : ["nothing to remove"]),
-    ...data.removable.map(
-      (entry) =>
-        `${data.apply && !done.has(entry.path) ? "not removed" : verb} ${entry.path}${entry.branch ? ` [${entry.branch}]` : ""}: ${entry.reason}, ${megabytes(entry.bytes)} MB`,
-    ),
+    ...data.removable.map((entry) => {
+      const moved = trashed.get(entry.path);
+      if (moved) return trashedLine(moved);
+      const verb = !data.apply ? "would remove" : done.has(entry.path) ? "removed" : "not removed";
+      return `${verb} ${entry.path}${entry.branch ? ` [${entry.branch}]` : ""}: ${entry.reason}, ${megabytes(entry.bytes)} MB`;
+    }),
     ...data.goneBranches.map(
       (entry) =>
         `${data.apply && !deleted.has(entry.name) ? "not deleted" : data.apply ? "deleted" : "would delete"} branch ${entry.name}: remote gone, ${entry.reason}`,
     ),
+    ...(data.purge ? purgeLines(data.purge) : []),
     ...data.removedScratch.map((dir) => `removed worker scratch ${dir}`),
     ...data.removedDirs.map((dir) => `removed empty ${dir}`),
     ...data.kept.map(
@@ -170,6 +292,28 @@ const sweepLines = (data: WorktreeSweep): string[] => {
       : []),
   ];
 };
+
+type Trash = { worktrees: (TrashEntry & { bytes: number })[]; branches: TrashedBranch[] };
+
+const trashLines = (data: Trash): string[] => [
+  "workit gc --trash (workit gc --restore <name> puts one back)",
+  ...(data.worktrees.length || data.branches.length ? [] : ["the trash is empty"]),
+  ...data.worktrees.map(
+    (entry) =>
+      `${entry.name}${entry.branch ? ` [${entry.branch}]` : ""}: trashed ${entry.at.slice(0, 10)}, ${megabytes(entry.bytes)} MB, kept until ${entry.until}, was ${entry.from}`,
+  ),
+  ...data.branches.map(
+    (entry) =>
+      `branch ${entry.name}: deleted ${entry.at} at ${entry.tip.slice(0, 12)}, kept until ${entry.until}`,
+  ),
+];
+
+const restoreLines = (data: TrashRestore): string[] => [
+  data.path
+    ? `restored ${data.path}${data.branch ? ` and ${data.branch}` : ""}; ignored build output and node_modules are not back: install and build again`
+    : `restored branch ${data.branch}`,
+  ...data.notes,
+];
 
 type StoreDbGc = { apply: boolean } & (StoreDbGcReport | { blobs: null });
 
@@ -213,19 +357,41 @@ export async function run(argv: string[], io: Io): Promise<number> {
   // Any other second form is an unknown argument of the first.
   const form: Form = argv.includes("--worktrees")
     ? "worktrees"
-    : argv.includes("--branches")
-      ? "branches"
-      : argv.includes("--procs")
-        ? "procs"
-        : argv.includes("--unstaged")
-          ? "unstaged"
-          : argv.includes("--store")
-            ? "storeDb"
-            : "store";
-  const unknown = argv.find((arg) => !ALLOWED[form].has(arg));
+    : argv.includes("--trash")
+      ? "trash"
+      : argv.includes("--restore")
+        ? "restore"
+        : argv.includes("--branches")
+          ? "branches"
+          : argv.includes("--procs")
+            ? "procs"
+            : argv.includes("--unstaged")
+              ? "unstaged"
+              : argv.includes("--store")
+                ? "storeDb"
+                : "store";
+  const name = form === "restore" ? argv[argv.indexOf("--restore") + 1] : undefined;
+  if (form === "restore" && (!name || name.startsWith("-")))
+    return emit(io, fail("invalid_input", `--restore needs a name (workit gc --trash lists them)`));
+  const unknown = argv.find(
+    (arg, at) => !ALLOWED[form].has(arg) && !(name && argv[at - 1] === "--restore"),
+  );
   if (unknown) return emit(io, fail("invalid_input", `unknown argument ${unknown}: ${GC_USAGE}`));
   if (argv.includes("--apply") && argv.includes("--dry-run"))
     return emit(io, fail("invalid_input", "pass --apply or --dry-run, not both"));
+  if (form === "trash") {
+    const worktrees = trashEntries(io.cwd).map((entry) => ({
+      ...entry,
+      bytes: directoryBytes(entry.path),
+    }));
+    return emit(io, ok({ worktrees, branches: trashedBranches(io.cwd) }), trashLines);
+  }
+  if (name) {
+    const restored = restoreTrash(io.cwd, name);
+    return "error" in restored
+      ? emit(io, fail("blocked", restored.error, { unblock: "workit gc --trash" }))
+      : emit(io, ok(restored), restoreLines);
+  }
   if (form === "storeDb") return storeDbGc(io, argv.includes("--apply"));
   if (form === "unstaged")
     return emit(

@@ -88,6 +88,8 @@ export type WorktreeEntry = {
   /** refs/heads/<name>, or null when detached. */
   branch: string | null;
   locked: boolean;
+  /** Why it is locked, or null; a worktree in the trash says so here (isTrashed). */
+  lockReason: string | null;
   /** git would prune it: its directory is gone. */
   prunable: boolean;
 };
@@ -113,8 +115,17 @@ const inside = (child: string, parent: string): boolean => {
   return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
 };
 
-/** `git worktree list --porcelain -z`; the first entry is the main worktree. */
-export function listWorktrees(cwd: string): WorktreeEntry[] {
+/** How the lock reason of a worktree in cleanup's trash starts (core/cleanup.ts). */
+export const TRASH_REASON = "workit-trash";
+export const isTrashed = (entry: WorktreeEntry): boolean =>
+  entry.lockReason?.split(" ")[0] === TRASH_REASON;
+
+/** The worktrees in use: every registered one but those in the trash; the first is the main worktree. */
+export const listWorktrees = (cwd: string): WorktreeEntry[] =>
+  registeredWorktrees(cwd).filter((entry) => !isTrashed(entry));
+
+/** `git worktree list --porcelain -z`, the trash included; the first entry is the main worktree. */
+export function registeredWorktrees(cwd: string): WorktreeEntry[] {
   const out: WorktreeEntry[] = [];
   let current: WorktreeEntry | null = null;
   for (const field of gitRun(cwd, ["worktree", "list", "--porcelain", "-z"]).stdout.split("\0")) {
@@ -124,14 +135,17 @@ export function listWorktrees(cwd: string): WorktreeEntry[] {
         head: null,
         branch: null,
         locked: false,
+        lockReason: null,
         prunable: false,
       };
       out.push(current);
     } else if (!current) continue;
     else if (field.startsWith("HEAD ")) current.head = field.slice(5);
     else if (field.startsWith("branch ")) current.branch = field.slice(7);
-    else if (field === "locked" || field.startsWith("locked ")) current.locked = true;
-    else if (field === "prunable" || field.startsWith("prunable ")) current.prunable = true;
+    else if (field === "locked" || field.startsWith("locked ")) {
+      current.locked = true;
+      current.lockReason = field.slice(7) || null;
+    } else if (field === "prunable" || field.startsWith("prunable ")) current.prunable = true;
   }
   return out;
 }
