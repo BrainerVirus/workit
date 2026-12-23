@@ -347,11 +347,13 @@ the raw git/forge gate bypasses above.
 A `workit-implementer` launch whose prompt holds the `WORKTREE:` line that
 `workit fanout worktree create` prints, or names a planned slice, assigns and
 binds its own worker: no `workit_worker` `assign` comes first. A worktree
-that a live worker holds is refused; a launch that OpenCode fails frees its
+that a live implementer holds is refused (an `explore` or judge subagent only
+reads there and holds nothing); a launch that OpenCode fails frees its
 worktree at once, so repeat the call. A `WORKTREE:` line inside a code fence
 or a `>` quote does not count. A finished implementer continues, for
 example for a fix round, when the lead calls `subagent` again with its
-`sessionID`.
+`sessionID`, its own `agent`, a `description` and the new `prompt`; a refusal
+that names such a call prints it whole.
 
 Other launches bind the assigned worker their prompt names. Paste the
 brief `workit fanout brief` renders: its `BINDING:` line names the slice, the
