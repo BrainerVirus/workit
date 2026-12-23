@@ -120,7 +120,9 @@ workit youtrack update ABC-123 --file notes.md --attach shot.png --attach report
   --minutes 165 --state Done
 ```
 
-- `--markdown <text>` or `--file <path>`: one comment.
+- `--markdown <text>` or `--file <path>`: one comment. Time goes to
+  `--minutes`, never into the comment; `--text` is the one-line summary of the
+  work item. See [Time in a comment](#time-in-a-comment).
 - `--attach <file>` (repeatable): files on that comment. A file the comment
   names as `![](shot.png)` shows inline in it; the others sit alongside it.
   Without a comment the files are attached to the issue itself. Two files
@@ -137,6 +139,17 @@ yes the parts run in order (comment, time, then commands) and the result lists
 each one. The run stops at the first failure and says what landed and what
 was not applied; rerunning skips a comment or time that landed (its marker),
 but a command or a file-only attach has no marker, so check the issue first.
+
+### Time in a comment
+
+When the comment of a `note` or `update` says how long the work took ("Total
+time: 2h 15m", "trabajé 3 horas", "tempo gasto: 1h30"), Workit warns and
+refuses nothing. With `--minutes` the warning says to take the time out of the
+comment; without it, it tells the agent to ask you whether to log that time.
+The warning goes to stderr, with `--show` too, and with `--json` it is
+`data.timeInComment` (`found`, the sentence, and `warning`). It reads English,
+Spanish and Portuguese, and skips code, quotes and durations that are content,
+such as a timeout or a build time.
 
 ## Writes ask you first
 

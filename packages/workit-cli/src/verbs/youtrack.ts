@@ -35,6 +35,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { youTrackTarget, youTrackWorkDateMs } from "@workit-dev/core/src/core/youtrack";
 import { ISSUE_RE } from "@workit-dev/core/src/core/youtrack-id";
+import { timeSpentIn } from "@workit-dev/core/src/core/youtrack-time-spent";
 import {
   draftLines,
   forgetDraft,
@@ -193,16 +194,45 @@ const notShown = (
   );
 };
 
-/** emit, with the run's draft in a JSON envelope's data. */
+/** The time spent a comment holds (#1334): a warning on every outcome of the run, never a refusal. */
+type TimeInComment = { found: string; warning: string };
+const timesInComment = new WeakMap<Io, TimeInComment>();
+
+const warnTimeInComment = (io: Io, comment: string, minutes: number | null): void => {
+  const found = timeSpentIn(comment);
+  if (found === null) return;
+  const warning = `the comment holds time spent (${JSON.stringify(found)}): ${
+    minutes
+      ? `--minutes ${minutes} logs it, so take it out of the comment`
+      : "ask the user whether to log it with --minutes <n>, and take it out of the comment"
+  }`;
+  timesInComment.set(io, { found, warning });
+  if (!io.json) io.stderr(`workit: warning: ${warning}\n`);
+};
+
+/** emit, with the run's draft and time warning in a JSON envelope's data. */
 function emit<T>(
   io: Io,
   envelope: Envelope<T>,
   human?: (data: T) => string | readonly string[],
 ): number {
   const shown = drafts.get(io);
-  if (!shown || !io.json) return emitEnvelope(io, envelope, human);
-  const { target, sha256, text, diff } = shown;
-  const data = { ...(envelope.data as object), draft: { target, sha256, text, diff } } as T;
+  const timeInComment = timesInComment.get(io);
+  if ((!shown && !timeInComment) || !io.json) return emitEnvelope(io, envelope, human);
+  const data = {
+    ...(envelope.data as object),
+    ...(shown
+      ? {
+          draft: {
+            target: shown.target,
+            sha256: shown.sha256,
+            text: shown.text,
+            diff: shown.diff,
+          },
+        }
+      : {}),
+    ...(timeInComment ? { timeInComment } : {}),
+  } as T;
   return emitEnvelope(io, { ...envelope, data }, human);
 }
 
@@ -228,6 +258,8 @@ type Plan = {
   action: string;
   effect: string;
   subject: Record<string, unknown>;
+  /** The comment's Markdown, when the call posts one. */
+  comment?: string;
   /** The text the user reads before saying yes, when the call posts one. */
   draft?: Draft;
   /** A ytrack feature the writes need, checked before asking. */
@@ -261,6 +293,7 @@ export async function run(
     loaders.delete(io);
     copies.delete(io);
     drafts.delete(io);
+    timesInComment.delete(io);
   }
 }
 
@@ -310,6 +343,7 @@ async function runVerb(
       ? updatePlan(io, issueId, flags, minutes, when)
       : legacyPlan(io, sub, issueId, flags, minutes, when);
   if (typeof plan === "string") return usage(io, plan, USAGE);
+  if (plan.comment !== undefined) warnTimeInComment(io, plan.comment, minutes);
   if (flags.booleans.has("show")) return showOnly(io, plan.draft, { issueId });
   const unshown = notShown(io, plan.draft, argv, { issueId });
   if (unshown !== null) return unshown;
@@ -398,6 +432,7 @@ function legacyPlan(
         comment: markdown,
         ...(minutes ? { minutes, date: localDate } : {}),
       },
+      comment: markdown,
       draft: {
         target: commentDraftTarget(issueId),
         text: markdown,
@@ -601,6 +636,7 @@ function updatePlan(
     subject,
     ...(comment !== null
       ? {
+          comment,
           draft: {
             target: commentDraftTarget(issueId),
             text: comment,

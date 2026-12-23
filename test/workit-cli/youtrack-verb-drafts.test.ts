@@ -17,7 +17,9 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { subcommandHelp } from "@/packages/workit-cli/src/help";
 import type { Io } from "@/packages/workit-cli/src/output";
+import { VERBS } from "@/packages/workit-cli/src/verbs/registry";
 import { run, type YouTrackDeps } from "@/packages/workit-cli/src/verbs/youtrack";
 import {
   approvalHash,
@@ -271,4 +273,58 @@ it("Given the approved comment posts, Then its print is forgotten: the same text
   const next = await show(["note", "AB2-11", "--file", "post.md"], true);
   expect(next.json().data.draft.diff).toBeNull();
   expect(readFileSync(path.join(dir, "post.md"), "utf8")).toBe("Second note\n");
+});
+
+const TIMED = "Fixed the login loop.\n\nTotal time: 2h 15m\n";
+
+it("Given a comment that holds time spent and --minutes, When --show prints it with --json, Then the warning has its own field and the draft is untouched (#1334)", async () => {
+  for (const verb of ["note", "update"]) {
+    const out = await show([verb, "AB2-20", "--markdown", TIMED, "--minutes", "135"], true);
+    expect(out.code).toBe(0);
+    expect(out.json().data).toMatchObject({
+      shown: true,
+      draft: { text: TIMED },
+      timeInComment: {
+        found: "Total time: 2h 15m",
+        warning: expect.stringContaining("--minutes 135 logs it, so take it out of the comment"),
+      },
+    });
+    expect(out.stderr).toBe("");
+  }
+});
+
+it("Given a comment that holds time spent and no --minutes, When it runs, Then stderr asks whether to log it and the call goes on to the usual ask (#1334)", async () => {
+  const argv = ["update", "AB2-21", "--markdown", TIMED];
+  const shown = await show(argv);
+  expect(shown.code).toBe(0);
+  expect(shown.stderr).toContain(
+    'workit: warning: the comment holds time spent ("Total time: 2h 15m"): ask the user whether to log it with --minutes <n>',
+  );
+  expect(shown.stdout).not.toContain("warning");
+  const asked = await call(argv, true);
+  expect(asked.json().data).toMatchObject({
+    reason: "approval_needed",
+    timeInComment: { found: "Total time: 2h 15m" },
+  });
+});
+
+it("Given a comment whose duration is content, When --show prints it, Then there is no warning (#1334)", async () => {
+  const argv = ["note", "AB2-22", "--markdown", "The request times out after 30 min", "--minutes"];
+  const json = await show([...argv, "45"], true);
+  expect(json.json().data).not.toHaveProperty("timeInComment");
+  expect((await show([...argv, "45"])).stderr).toBe("");
+});
+
+test("Given the help of note and update, When it is read, Then the comment is named with the rule that time goes to --minutes (#1334)", () => {
+  const youtrack = VERBS.find((verb) => verb.name === "youtrack")!;
+  for (const name of ["note", "update"]) {
+    const sub = youtrack.subcommands!.find((entry) => entry.name === name)!;
+    const lines = subcommandHelp(youtrack, sub).text.split("\n");
+    // The first line under the usage, whose first flag is the comment's.
+    expect(lines[0]).toContain("--markdown");
+    expect(lines[2]).toMatch(
+      /^(?:Post a c|C)omment \(time goes to --minutes, never into the comment/u,
+    );
+    expect(lines[2]).toContain("--text is");
+  }
 });
