@@ -39,6 +39,7 @@ import {
   recordPackageStep,
   recordReleaseNotesApproval,
   recordReleaseStep,
+  recordStep,
   releaseNotesContext,
   releaseNotesDecision,
   latestReleaseNotesApproval,
@@ -158,6 +159,7 @@ async function start(argv: string[], io: Io): Promise<number> {
     head: result.data.baseSha,
     why: "the release branch stays local until `workit release finish`",
   });
+  recordStep(io.cwd, actorFromEnv(io.env), "branch", "done", { branch: result.data.branch });
   return emit(io, ok(result.data), (data) => [
     `started ${data.branch} from ${data.base} (${short(data.baseSha)}), local only (held: the Stop hook does not ask to push it); it will be tagged ${data.tag}`,
     `next: commit the version bump, changelog and docs on ${data.branch} (workit git commit), then: workit release finish`,
@@ -172,6 +174,10 @@ const isLocalRemote = (cwd: string, remote: string | null): boolean => {
 
 /** What a finish will do, step by step, from the plan's state. */
 const stepsOf = (plan: FinishPlan, forgeStep: string) => [
+  ...plan.moved.map((name) => ({
+    step: `merge ${plan.remote}/${name} into ${name} (it moved on the remote)`,
+    done: false,
+  })),
   {
     step: `merge ${plan.branch} into ${plan.production} (--no-ff)`,
     done: plan.state.merged,
@@ -337,6 +343,11 @@ async function finish(argv: string[], io: Io): Promise<number> {
   if (!pushed.ok)
     return emit(io, {
       ...pushed,
+      // A base moved since it was read: the push's own advice (a fast-forward)
+      // cannot work on the merges made here; the finish itself merges it in.
+      ...(pushed.error?.startsWith("non_fast_forward") || !pushed.unblock
+        ? { unblock: `${resume}  # goes on from here, and merges in what moved on the remote` }
+        : {}),
       data: { ...pushed.data, step: "push", resume },
     });
   // A published release branch goes too, as git-flow does (only at the tip it had).

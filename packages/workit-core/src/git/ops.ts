@@ -135,8 +135,10 @@ export const gitError = (
     .split(/\r?\n/u)
     .map((value) => value.trim())
     .filter((value) => value && !value.startsWith("hint:"));
+  // Past a stale lock git prints advice; the line that names the file is what helps.
+  const lock = lines.find((line) => /\.lock': File exists/u.test(line));
   return (
-    lines.slice(-max).join(" / ").slice(0, 400) ||
+    (lock ?? lines.slice(-max).join(" / ")).slice(0, 400) ||
     (run.signal ? `git was killed by ${run.signal} (timed out) and printed nothing` : "git failed")
   );
 };
