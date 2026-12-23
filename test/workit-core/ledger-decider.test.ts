@@ -19,7 +19,11 @@ const row = (extra: Record<string, unknown>): ReadRow =>
     ...extra,
   }) as unknown as ReadRow;
 
-const view = (rows: ReadRow[]): LedgerView => ({ branch: () => "feature/x", rows: () => rows });
+const view = (rows: ReadRow[]): LedgerView => ({
+  branch: () => "feature/x",
+  decisions: () => rows,
+  verdicts: () => [],
+});
 const task = { createdAt: "2030-01-01T00:00:00.000Z", decisions: [] } as unknown as TaskRecord;
 
 test("given an open product choice, when only a decider decision exists, then the choice stays open", () => {

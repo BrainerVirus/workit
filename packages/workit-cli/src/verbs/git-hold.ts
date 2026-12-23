@@ -4,19 +4,19 @@
 // ends it. A hold grants nothing and never changes the endpoint.
 import { git } from "@workit-dev/core/src/git/ops";
 import { currentBranch } from "@workit-dev/core/src/git/rev";
-import { actorFromEnv, appendObserved, branchHold, readLedger } from "@workit-dev/core/src/ledger";
+import { actorFromEnv, appendObserved } from "@workit-dev/core/src/ledger";
 import { emit, fail, ok, type Io } from "../output";
 import { usage } from "./forge-common";
+import { liveHold } from "@workit-dev/core/src/ledger-queries";
 
 /** Hold the current branch (`why`, the user's words) or end its hold (`why` null). */
 export function hold(why: string | null, io: Io, line: string): number {
   const clear = why === null;
   const branch = currentBranch(io.cwd);
   if (!branch) return usage(io, "no branch is checked out", line);
-  const ledger = readLedger(io.cwd);
-  if (!ledger.ok) return emit(io, fail(ledger.code, ledger.error));
-  const held = branchHold(ledger.value.rows, branch);
-  if (clear && !held)
+  const held = liveHold(io.cwd, branch);
+  if (!held.ok) return emit(io, fail(held.code, held.error));
+  if (clear && !held.value)
     return emit(io, ok({ branch, held: false, cleared: false }), () => `no hold on ${branch}`);
   const head = git(io.cwd, ["rev-parse", "HEAD"]);
   const row = appendObserved(io.cwd, {

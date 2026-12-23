@@ -59,7 +59,8 @@ import {
 import { apiJson } from "@workit-dev/core/src/forge/exec";
 import { resolveForge, type ResolvedForge } from "@workit-dev/core/src/forge/resolve";
 import { failure, success } from "@workit-dev/core/src/forge/types";
-import { actorFromEnv, readLedger, storeRoot } from "@workit-dev/core/src/ledger";
+import { actorFromEnv, storeRoot } from "@workit-dev/core/src/ledger";
+import { readLedger } from "@workit-dev/core/src/ledger-file";
 import {
   gcStoreDb,
   referencedDigests,
@@ -351,6 +352,7 @@ const storeDbLines = (data: StoreDbGc): string[] => {
 const storeDbGc = (io: Io, apply: boolean): number => {
   const root = storeRoot(io.cwd);
   if (!root.ok) return emit(io, fail("unavailable", root.error));
+  // Every row: any of them may name a blob.
   const ledger = readLedger(io.cwd);
   if (!ledger.ok) return emit(io, fail("unavailable", `cannot read the ledger: ${ledger.error}`));
   try {

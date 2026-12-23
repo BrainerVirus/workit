@@ -7,9 +7,9 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { loadCheckConfig, type NamedCheck } from "../check-config";
 import { headSha } from "../git/rev";
-import { readLedger } from "../ledger";
 import { localCheckRows } from "./policy/check-evidence";
 import { PR_TEMPLATE_DIRS, PR_TEMPLATE_FILES, findPrTemplate, repoRoot } from "./repo-context";
+import { checksAt } from "../ledger-queries";
 
 /** Workit's own template: the sections `references/pr-body.md` in the ship skill explains. */
 export const WORKIT_PR_TEMPLATE = `## Summary
@@ -241,8 +241,8 @@ export function uncheckUnbacked(
 function headCheckEvidence(cwd: string): CheckboxEvidence {
   const config = loadCheckConfig(cwd);
   const head = headSha(cwd);
-  const ledger = readLedger(cwd);
-  const rows = ledger.ok ? localCheckRows(ledger.value.rows) : [];
+  const runs = head ? checksAt(cwd, [head]) : null;
+  const rows = runs?.ok ? localCheckRows(runs.value) : [];
   const fresh = new Set<string>();
   for (const check of config.error ? [] : config.checks) {
     const last = rows.findLast((row) => row.name === check.name && row.head === head && !row.dirty);

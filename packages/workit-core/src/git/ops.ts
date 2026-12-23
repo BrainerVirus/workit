@@ -65,7 +65,7 @@ import {
 import { redactText } from "../forge/redact";
 import { failure, success, type ForgeResult } from "../forge/types";
 import { issuedBinding, sessionClaimRefusal } from "../host-session";
-import { appendObserved, readLedger, type LedgerActor } from "../ledger";
+import { appendObserved, type LedgerActor } from "../ledger";
 import {
   GIT_TIMEOUTS,
   currentBranch,
@@ -87,6 +87,7 @@ import {
   swapLeft,
   type HiddenUnstaged,
 } from "./hide-unstaged";
+import { lastPushedHead } from "../ledger-queries";
 
 /** Commits run the repository's hooks (lint, tests), so they get a long bound. */
 const COMMIT_TIMEOUT_MS = 10 * 60_000;
@@ -1543,22 +1544,8 @@ function initialPushRefusal(
  * moves it to someone else's tip, which would make the force overwrite
  * them). `undefined` means workit has no record.
  */
-export function recordedRemoteTip(cwd: string, plan: PushPlan): string | undefined {
-  const ledger = readLedger(cwd);
-  if (ledger.ok)
-    for (let index = ledger.value.rows.length - 1; index >= 0; index -= 1) {
-      const row = ledger.value.rows[index];
-      if (
-        row.type === "push.verified" &&
-        row.pushed === true &&
-        row.branch === plan.branch &&
-        row.observer === "workit_cli" &&
-        row.head
-      )
-        return row.head;
-    }
-  return undefined;
-}
+export const recordedRemoteTip = (cwd: string, plan: PushPlan): string | undefined =>
+  lastPushedHead(cwd, plan.branch) ?? undefined;
 
 /**
  * `--force-if-includes` semantics: the remote tip was integrated locally, i.e.

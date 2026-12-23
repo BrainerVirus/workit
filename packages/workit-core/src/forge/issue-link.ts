@@ -27,13 +27,14 @@ import {
   type OnceOutcome,
 } from "../core/youtrack-writes";
 import { sliceIssuesFor } from "../fanout";
-import { appendObserved, readLedger, type LedgerActor, type ReadRow } from "../ledger";
+import { appendObserved, type LedgerActor, type StoredRow } from "../ledger";
 import type { ForgeRunner } from "./exec";
 import { createGitHubForge } from "./github";
 import { createGitLabForge } from "./gitlab";
 import { deriveGhIssueFromBranch, deriveYouTrackIssueFromBranch } from "./pr-body";
 import type { ResolvedForge } from "./resolve";
 import type { Forge } from "./types";
+import { linkRows } from "../ledger-queries";
 
 export type ForgeKind = "github" | "gitlab";
 /** What the body line says: a closing keyword, a reference, or a cross-tracker "Related to". */
@@ -342,7 +343,7 @@ export type LinkedIssue = {
 
 /** The issues `pr.linked` rows record for PR `pr` of `repo` (the CLI's own rows only). */
 export function linkedIssues(
-  rows: readonly ReadRow[],
+  rows: readonly StoredRow[],
   target: { pr: number; repo: string },
 ): LinkedIssue[] {
   const out = new Map<string, LinkedIssue>();
@@ -564,9 +565,9 @@ export async function pendingBacklinks(
   deps: { env?: NodeJS.ProcessEnv } = {},
 ): Promise<BacklinkOutcome[]> {
   if (trackerFor(cwd)?.backlink !== true) return [];
-  const ledger = readLedger(cwd);
-  if (!ledger.ok) return [];
-  const links: IssueLink[] = linkedIssues(ledger.value.rows, {
+  const rows = linkRows(cwd);
+  if (!rows.ok) return [];
+  const links: IssueLink[] = linkedIssues(rows.value, {
     pr: pr.number,
     repo: resolved.forge.repo,
   })

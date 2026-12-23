@@ -85,6 +85,20 @@ import {
 } from "./git/rev";
 import { hostSessionFromEnv, issuedBinding, STAMPING_HOSTS } from "./host-session";
 import { bumpStandingRev } from "./hooks/standing-signal";
+import { fileStamp } from "./ledger-file";
+import {
+  branchOfPr,
+  branchRecorded,
+  unverifiedRows,
+  checksForVerdict,
+  handoffRows,
+  importedRows,
+  rowNamed,
+  standingRows,
+  storeRows,
+  verdictRows,
+  voidRows,
+} from "./ledger-queries";
 import { resolveStore } from "./store/paths";
 import { putBlob } from "./store/clone-db/blobs";
 import { withStoreDb } from "./store/clone-db/tasks";
@@ -128,6 +142,8 @@ export const PR_ROW_TYPES: ReadonlySet<string> = new Set([
 
 /** Row types `workit git hold` writes: the user's "not yet" for a branch, and its end. */
 export const HOLD_ROW_TYPES: ReadonlySet<string> = new Set(["branch.hold", "branch.hold.cleared"]);
+/** Row types that start or end a hold. */
+export const HOLD_DECIDERS: ReadonlySet<string> = new Set([...HOLD_ROW_TYPES, "push.verified"]);
 
 /**
  * The branch's live hold (`workit git hold`): the newest `branch.hold` the CLI
@@ -135,14 +151,11 @@ export const HOLD_ROW_TYPES: ReadonlySet<string> = new Set(["branch.hold", "bran
  * branch (`push.verified`) ended it. A hold grants nothing and never changes
  * the endpoint; the Stop hook only stops asking to push or open a PR.
  */
-export function branchHold(rows: readonly ReadRow[], branch: string): ReadRow | null {
-  let hold: ReadRow | null = null;
-  for (const row of rows) {
-    if (row.branch !== branch || row.observer !== "workit_cli") continue;
-    if (row.type === "branch.hold") hold = row;
-    else if (row.type === "branch.hold.cleared" || row.type === "push.verified") hold = null;
-  }
-  return hold;
+export function branchHold<T extends StoredRow>(rows: readonly T[], branch: string): T | null {
+  const last = rows.findLast(
+    (row) => row.branch === branch && row.observer === "workit_cli" && HOLD_DECIDERS.has(row.type),
+  );
+  return last?.type === "branch.hold" ? last : null;
 }
 
 /** Who wrote a row. Unverified: the environment says so (D18). */
@@ -300,18 +313,19 @@ export type RowIntegrity = "verified" | "unverified" | "legacy";
  * of an earlier row (a replayed line).
  */
 export type UnverifiedReason = "unsigned" | "hash_mismatch" | "broken_link" | "duplicate_id";
-/** A row as read back: any known or future type, plus its position. */
-export type ReadRow = RowCommon &
-  Record<string, unknown> & {
-    seq: number;
-    superseded: boolean;
-    /** The row names a `supersedes` target the reader refused (D18 supersede rules). */
-    supersedeIgnored: boolean;
-    /** Set only when read with `{ integrity: true }`. */
-    integrity?: RowIntegrity;
-    /** Why an `unverified` row is unverified. */
-    integrityReason?: UnverifiedReason;
-  };
+/** A row as stored: any known or future type, its common fields normalized. */
+export type StoredRow = RowCommon & Record<string, unknown>;
+/** A stored row, plus its position. */
+export type ReadRow = StoredRow & {
+  seq: number;
+  superseded: boolean;
+  /** The row names a `supersedes` target the reader refused (D18 supersede rules). */
+  supersedeIgnored: boolean;
+  /** Set only when read with `{ integrity: true }`. */
+  integrity?: RowIntegrity;
+  /** Why an `unverified` row is unverified. */
+  integrityReason?: UnverifiedReason;
+};
 
 export type LedgerError = {
   ok: false;
@@ -321,7 +335,7 @@ export type LedgerError = {
 };
 export type LedgerResult<T> = { ok: true; value: T } | LedgerError;
 
-const err = (code: LedgerError["code"], error: string, unblock?: string): LedgerError => ({
+export const err = (code: LedgerError["code"], error: string, unblock?: string): LedgerError => ({
   ok: false,
   code,
   error,
@@ -472,6 +486,9 @@ function cleanRebase(
 
 // ---------------------------------------------------------------------------
 // store root (D13)
+
+/** The whole ledger, for tests; the packages ask ledger-queries.ts (repo rule `ledger-queries`). */
+export { readLedger, readLedgerAt } from "./ledger-file";
 
 export type StoreRoot = { root: string; shared: boolean };
 
@@ -677,7 +694,7 @@ export type AppendOptions = {
 
 const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
 /** The chain hash of a row: over the previous line's hash and the row without `rowHash`. */
-const chainHash = (prevHash: string | null, body: string): string =>
+export const chainHash = (prevHash: string | null, body: string): string =>
   sha256(`${prevHash ?? ""}\n${body}`);
 /** Enough tail to hold the previous row (rows are at most MAX_LINE_BYTES). */
 const TAIL_BYTES = 64 * 1024;
@@ -865,19 +882,10 @@ export function appendHookObserved(
 // ---------------------------------------------------------------------------
 // read (D17: tolerant)
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
+export const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-const str = (value: unknown): string | null => (typeof value === "string" ? value : null);
-
-const normalizeActor = (value: unknown): LedgerActor => {
-  const actor = isRecord(value) ? value : {};
-  return {
-    host: str(actor.host) ?? "unknown",
-    session: str(actor.session),
-    agentId: str(actor.agentId),
-  };
-};
+export const str = (value: unknown): string | null => (typeof value === "string" ? value : null);
 
 type SupersedeRow = Pick<ReadRow, "type" | "actor"> & {
   self?: unknown;
@@ -931,190 +939,14 @@ export type LedgerRead = {
   integrity: LedgerIntegrity | null;
 };
 
-/**
- * Every valid row in append order. A missing file is empty. `integrity`
- * verifies the hash chain too (`ledger check`, `verify-integrity`); other
- * readers, such as the write gate, skip that cost.
- */
-export function readLedger(
-  cwd: string,
-  options: { integrity?: boolean } = {},
-): LedgerResult<LedgerRead> {
-  const file = ledgerPath(cwd);
-  return file.ok ? readLedgerAt(cwd, file.value, options) : file;
-}
-
-/** readLedger of the ledger file at `file` (branch renames read in `cwd`). */
-export function readLedgerAt(
-  cwd: string,
-  file: string,
-  options: { integrity?: boolean },
-): LedgerResult<LedgerRead> {
-  let text = "";
-  let stat: fs.Stats | null = null;
-  try {
-    stat = fs.statSync(file);
-    text = fs.readFileSync(file, "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT")
-      return {
-        ok: true,
-        value: {
-          path: file,
-          rows: [],
-          skipped: 0,
-          integrity: options.integrity ? { chained: 0, legacy: 0, unverified: [] } : null,
-        },
-      };
-    return err("unavailable", `cannot read ${file}: ${(error as Error).message}`);
-  }
-  const rows: ReadRow[] = [];
-  let skipped = 0;
-  const integrity: LedgerIntegrity = { chained: 0, legacy: 0, unverified: [] };
-  // Hashes of every earlier line; null stands for the start of the file.
-  // Lock-free appenders racing on one file chain onto whatever line they saw
-  // last, which can be dozens of lines back, so any earlier line is a valid
-  // link. An edited row fails its own hash and breaks every link to it.
-  const earlier = new Set<string | null>([null]);
-  let chainStarted = false;
-  const ids = new Set<string>();
-  for (const raw of text.split("\n")) {
-    const trimmed = raw.trim();
-    if (!trimmed) continue;
-    // Checked after this line is added: a row cannot name its own line.
-    const linked = (prevHash: string | null): boolean => earlier.has(prevHash);
-    if (options.integrity) earlier.add(sha256(trimmed));
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(trimmed);
-    } catch {
-      skipped += 1;
-      continue;
-    }
-    if (!isRecord(parsed) || !str(parsed.id) || !str(parsed.type) || !str(parsed.at)) {
-      skipped += 1;
-      continue;
-    }
-    let rowIntegrity: RowIntegrity | undefined = options.integrity ? "verified" : undefined;
-    let reason: UnverifiedReason | null = null;
-    if (!options.integrity) {
-      // not verified on this read
-    } else if (typeof parsed.rowHash === "string") {
-      chainStarted = true;
-      const { rowHash, ...body } = parsed;
-      const prevHash = str(parsed.prevHash);
-      if (chainHash(prevHash, JSON.stringify(body)) !== rowHash) reason = "hash_mismatch";
-      else if (!linked(prevHash)) reason = "broken_link";
-    } else if (chainStarted) reason = "unsigned";
-    else rowIntegrity = "legacy";
-    // A replayed copy of an earlier line hashes and links like the original.
-    if (options.integrity && !reason && ids.has(parsed.id as string)) reason = "duplicate_id";
-    if (options.integrity) ids.add(parsed.id as string);
-    if (reason) rowIntegrity = "unverified";
-    const pr = typeof parsed.pr === "number" && Number.isInteger(parsed.pr) ? parsed.pr : undefined;
-    const row: ReadRow = {
-      ...parsed,
-      v: typeof parsed.v === "number" ? parsed.v : LEDGER_VERSION,
-      id: parsed.id as string,
-      at: parsed.at as string,
-      type: parsed.type as string,
-      actor: normalizeActor(parsed.actor),
-      branch: str(parsed.branch),
-      head: str(parsed.head),
-      base: str(parsed.base),
-      baseSha: str(parsed.baseSha),
-      patchId: str(parsed.patchId),
-      diffHash: str(parsed.diffHash),
-      tree: str(parsed.tree),
-      dirty: typeof parsed.dirty === "boolean" ? parsed.dirty : null,
-      ...(pr === undefined ? {} : { pr }),
-      ...(str(parsed.supersedes) ? { supersedes: parsed.supersedes as string } : {}),
-      seq: rows.length + 1,
-      superseded: false,
-      supersedeIgnored: false,
-      ...(rowIntegrity ? { integrity: rowIntegrity } : {}),
-      ...(reason ? { integrityReason: reason } : {}),
-    };
-    rows.push(row);
-    if (!options.integrity) continue;
-    if (rowIntegrity === "verified") integrity.chained += 1;
-    else if (rowIntegrity === "legacy") integrity.legacy += 1;
-    else if (reason)
-      integrity.unverified.push({
-        seq: row.seq,
-        id: row.id,
-        type: row.type,
-        branch: row.branch,
-        reason,
-      });
-  }
-  // Only a well-formed supersede link counts; anything else is ignored. A
-  // link across branch names is checked against the renames (reflog read
-  // only for such links, once per branch). An unverified row's link never
-  // counts: a hand-appended row cannot retire another one (N13).
-  const scopes = new Map<string, BranchScope>();
-  const scopeOf = (branch: string): BranchScope => {
-    let scope = scopes.get(branch);
-    if (!scope) scopes.set(branch, (scope = branchScope(cwd, branch)));
-    return scope;
-  };
-  const byId = new Map<string, ReadRow>();
-  for (const row of rows) {
-    const target = row.supersedes ? byId.get(row.supersedes) : undefined;
-    if (
-      target &&
-      row.integrity !== "unverified" &&
-      supersedeAllowed(row, target, renameAwareBranch(scopeOf, row.branch)) === null
-    )
-      target.superseded = true;
-    else if (row.supersedes) row.supersedeIgnored = true;
-    if (!byId.has(row.id)) byId.set(row.id, row);
-  }
-  // A read that saw exactly the stat'ed file remembers its chain breaks.
-  if (options.integrity && stat && Buffer.byteLength(text) === stat.size)
-    tamperCache.set(file, {
-      size: stat.size,
-      stamp: fileStamp(stat),
-      breaks: integrity.unverified.filter((row) => TAMPER_REASONS.has(row.reason)),
-    });
-  return {
-    ok: true,
-    value: {
-      path: file,
-      rows,
-      skipped,
-      integrity: options.integrity ? integrity : null,
-    },
-  };
-}
-
 /** Chain breaks honest appends never produce: a row edited, removed or moved. */
 const TAMPER_REASONS: ReadonlySet<UnverifiedReason> = new Set(["hash_mismatch", "broken_link"]);
-const tamperCache = new Map<string, { size: number; stamp: string; breaks: UnverifiedRow[] }>();
-/** Inode, mtime and ctime: `touch -r` can restore an mtime, never a ctime. */
-const fileStamp = (stat: fs.Stats): string => `${stat.ino}:${stat.mtimeMs}:${stat.ctimeMs}`;
-
 /**
  * Rows anywhere in the ledger whose chain shows an edit, a removal or a move
- * (`hash_mismatch`, `broken_link`). Cached per file size and mtime; empty
- * when the ledger cannot be read.
+ * (`hash_mismatch`, `broken_link`); empty when the ledger cannot be read.
  */
-export function ledgerTampering(cwd: string): UnverifiedRow[] {
-  const file = ledgerPath(cwd);
-  if (!file.ok) return [];
-  try {
-    const stat = fs.statSync(file.value);
-    const cached = tamperCache.get(file.value);
-    if (cached && cached.size === stat.size && cached.stamp === fileStamp(stat))
-      return cached.breaks;
-  } catch {
-    return [];
-  }
-  const read = readLedger(cwd, { integrity: true });
-  return read.ok
-    ? (read.value.integrity?.unverified ?? []).filter((row) => TAMPER_REASONS.has(row.reason))
-    : [];
-}
+export const ledgerTampering = (cwd: string): UnverifiedRow[] =>
+  unverifiedRows(cwd).filter((row) => TAMPER_REASONS.has(row.reason));
 
 /** How to repair a tampered ledger: see what broke, then start a new one and re-record. */
 export function tamperedUnblock(cwd: string): string {
@@ -1131,25 +963,6 @@ const tamperedWarning = (cwd: string, breaks: readonly UnverifiedRow[]): string 
       ", ",
     )}${breaks.length > 3 ? ", …" : ""}): no verdict is accepted until it is repaired. ${tamperedUnblock(cwd)}`;
 
-export type RowFilter = {
-  branch?: string;
-  pr?: number;
-  type?: string;
-  last?: number;
-};
-
-export function filterRows(rows: readonly ReadRow[], filter: RowFilter): ReadRow[] {
-  const matched = rows.filter(
-    (row) =>
-      (filter.branch === undefined || row.branch === filter.branch) &&
-      (filter.pr === undefined || row.pr === filter.pr) &&
-      (filter.type === undefined || row.type === filter.type),
-  );
-  return filter.last === undefined
-    ? matched
-    : matched.slice(Math.max(0, matched.length - filter.last));
-}
-
 // ---------------------------------------------------------------------------
 // PR → branch (never from arbitrary rows)
 
@@ -1165,12 +978,9 @@ export type PrBranch =
  * branch. Forge refs that disagree, or a tip shared by several branches, are
  * `ambiguous`; nothing at all is `unknown`.
  */
-export function branchForPr(cwd: string, rows: readonly ReadRow[], pr: number): PrBranch {
-  for (let index = rows.length - 1; index >= 0; index -= 1) {
-    const row = rows[index];
-    if (row.pr === pr && row.branch && PR_ROW_TYPES.has(row.type) && row.observer === "workit_cli")
-      return { ok: true, branch: row.branch, source: "pr_row" };
-  }
+export function branchForPr(cwd: string, pr: number): PrBranch {
+  const recorded = branchOfPr(cwd, pr);
+  if (recorded) return { ok: true, branch: recorded, source: "pr_row" };
   const tips = git(cwd, [
     "for-each-ref",
     "--format=%(objectname)",
@@ -1452,7 +1262,7 @@ export function branchScope(cwd: string, branch: string): BranchScope {
 }
 
 /** `supersedeAllowed`'s branch test for rows on `branch`, following its renames. */
-const renameAwareBranch = (scopeOf: (branch: string) => BranchScope, branch: unknown) => {
+export const renameAwareBranch = (scopeOf: (branch: string) => BranchScope, branch: unknown) => {
   return (target: SupersedeRow): boolean => {
     const own = typeof branch === "string" ? branch : null;
     const theirs = typeof target.branch === "string" ? target.branch : null;
@@ -1581,19 +1391,13 @@ export function trustReasons(cwd: string, row: ReadRow): RejectReason[] {
 }
 
 /**
- * `rows` with their place in the hash chain. Rows read without integrity are
- * re-read with it (and with integrity-aware supersede links): every caller of
- * `checkVerdicts` is a gate. A row the re-read cannot match stays unsigned.
+ * Rows to judge with. Every caller of `checkVerdicts` is a gate, so rows read
+ * without their place in the hash chain are read again with it.
  */
 function withIntegrity(cwd: string, rows: readonly ReadRow[]): readonly ReadRow[] {
   if (rows.every((row) => row.integrity !== undefined)) return rows;
-  const read = readLedger(cwd, { integrity: true });
-  const bySeq = new Map(read.ok ? read.value.rows.map((row) => [row.seq, row]) : []);
-  return rows.map((row) => {
-    if (row.integrity !== undefined) return row;
-    const fresh = bySeq.get(row.seq);
-    return fresh && fresh.id === row.id && fresh.at === row.at ? fresh : row;
-  });
+  const read = verdictRows(cwd);
+  return read.ok ? read.value : rows;
 }
 
 const untrusted = (reasons: readonly RejectReason[]): boolean =>
@@ -1764,7 +1568,8 @@ type Verdicts = { check: VerdictCheck; own: OwnFacts & { trusted: boolean } };
 function checkVerdictsOnce(cwd: string, branch: string, ledgerRows: readonly ReadRow[]): Verdicts {
   // Verdicts recorded in another clone of the same remote (#311).
   const imported = importMirroredVerdicts(cwd, branch);
-  const rows = withIntegrity(cwd, imported.length ? [...ledgerRows, ...imported] : ledgerRows);
+  const held = new Set(imported.length ? ledgerRows.map((row) => row.seq) : []);
+  const rows = withIntegrity(cwd, [...ledgerRows, ...imported.filter((row) => !held.has(row.seq))]);
   const head = branchHead(cwd, branch);
   const fallbackBase = defaultBase(cwd);
   const scope = branchScope(cwd, branch);
@@ -2150,8 +1955,9 @@ const importedStamp = new Map<string, string>();
 
 /**
  * Import the mirror's verdicts on `branch` that this checkout's ledger lacks,
- * and return them as read back (with integrity). Empty when there is no
- * mirror, nothing new, or the ledger is busy.
+ * and return them as read back (with integrity), with the local rows their
+ * rank is read against. Empty when there is no mirror, nothing new, or the
+ * ledger is busy.
  */
 function importMirroredVerdicts(cwd: string, branch: string): ReadRow[] {
   const file = verdictMirrorPath(cwd);
@@ -2165,13 +1971,10 @@ function importMirroredVerdicts(cwd: string, branch: string): ReadRow[] {
   }
   const cacheKey = `${local.value}\0${file}`;
   if (importedStamp.get(cacheKey) === stamp) return [];
-  const mirror = readLedgerAt(cwd, file, { integrity: true });
+  const mirror = storeRows(cwd, file, ["verdict", VOID_TYPE]);
   if (!mirror.ok) return [];
-  const candidates = mirror.value.rows.filter(
-    (row) =>
-      (row.type === "verdict" || row.type === VOID_TYPE) &&
-      row.branch === branch &&
-      row.integrity === "verified",
+  const candidates = mirror.value.filter(
+    (row) => row.branch === branch && row.integrity === "verified",
   );
   const added = new Set<string>();
   try {
@@ -2181,9 +1984,9 @@ function importMirroredVerdicts(cwd: string, branch: string): ReadRow[] {
   }
   const done = candidates.length
     ? withLedgerLock(local.value, () => {
-        const have = readLedgerAt(cwd, local.value, {});
-        if (!have.ok) return false;
-        const ids = new Set(have.value.rows.map((row) => row.id));
+        const held = importedRows(cwd, local.value, new Set(candidates.map((row) => row.id)));
+        if (!held.ok) return false;
+        const ids = new Set(held.value.map((row) => row.id));
         for (const row of candidates) {
           if (ids.has(row.id)) continue;
           const {
@@ -2214,8 +2017,8 @@ function importMirroredVerdicts(cwd: string, branch: string): ReadRow[] {
     : true;
   if (done) importedStamp.set(cacheKey, stamp);
   if (!added.size) return [];
-  const read = readLedgerAt(cwd, local.value, { integrity: true });
-  return read.ok ? read.value.rows.filter((row) => added.has(row.id)) : [];
+  const read = importedRows(cwd, local.value, added);
+  return read.ok ? read.value : [];
 }
 
 // ---------------------------------------------------------------------------
@@ -2262,17 +2065,6 @@ const required = (value: string | undefined | null, flag: string): LedgerResult<
   return text ? { ok: true, value: text } : err("invalid_input", `${flag} is required`);
 };
 
-/** The row a `--supersedes` value names: an id, or the row number `ledger list` prints (`#12` or `12`). */
-export function findSupersedeTarget<T extends { id: string; seq: number }>(
-  rows: readonly T[],
-  value: string,
-): T | undefined {
-  const byId = rows.find((row) => row.id === value);
-  if (byId) return byId;
-  const number = /^#?(\d+)$/.exec(value.trim());
-  return number ? rows.find((row) => row.seq === Number(number[1])) : undefined;
-}
-
 /** Refuse a supersede link that the reader would ignore. */
 function checkSupersede(
   context: RecordContext,
@@ -2280,9 +2072,9 @@ function checkSupersede(
   row: { self?: boolean; kind?: string; branch?: string | null } = {},
 ): LedgerResult<string | undefined> {
   if (!context.supersedes) return { ok: true, value: undefined };
-  const ledger = readLedger(context.cwd);
-  if (!ledger.ok) return ledger;
-  const target = findSupersedeTarget(ledger.value.rows, context.supersedes);
+  const named = rowNamed(context.cwd, context.supersedes);
+  if (!named.ok) return named;
+  const target = named.value;
   if (!target) return err("not_found", `no ledger row ${context.supersedes} to supersede`);
   const branch =
     row.branch === undefined ? (context.branch ?? currentBranch(context.cwd)) : row.branch;
@@ -2501,10 +2293,10 @@ export function clearStanding(
   const lead = leadOnly(context, input.lead);
   if (!lead.ok) return lead;
   if (input.target !== null) {
-    const ledger = readLedger(context.cwd);
-    if (!ledger.ok) return ledger;
+    const orders = standingRows(context.cwd);
+    if (!orders.ok) return orders;
     if (
-      !activeStanding(ledger.value.rows, input.fanout, input.leads ?? null).some(
+      !activeStanding(orders.value, input.fanout, input.leads ?? null).some(
         (row) => row.id === input.target,
       )
     )
@@ -2540,9 +2332,9 @@ export function liftStop(
 ): LedgerResult<StandingClearedRow[]> {
   const lead = leadOnly(context, input.lead);
   if (!lead.ok) return lead;
-  const ledger = readLedger(context.cwd);
-  if (!ledger.ok) return ledger;
-  const stops = activeStanding(ledger.value.rows, input.fanout, input.leads ?? null).filter(
+  const orders = standingRows(context.cwd);
+  if (!orders.ok) return orders;
+  const stops = activeStanding(orders.value, input.fanout, input.leads ?? null).filter(
     (row) => row.stop === true,
   );
   if (!stops.length)
@@ -2695,14 +2487,16 @@ export function recordVerdictVoid(
 ): LedgerResult<VerdictVoidRow> {
   const reason = required(input.reason, "--reason");
   if (!reason.ok) return reason;
-  const ledger = readLedger(context.cwd);
-  if (!ledger.ok) return ledger;
-  const target = findSupersedeTarget(ledger.value.rows, input.target);
+  const named = rowNamed(context.cwd, input.target);
+  if (!named.ok) return named;
+  const target = named.value;
   if (!target)
     return err("not_found", `no ledger row ${input.target}`, "workit ledger list --type verdict");
   if (target.type !== "verdict")
     return err("invalid_input", `${target.id} is a ${target.type} row, not a verdict`);
-  const already = verdictVoids(ledger.value.rows).get(target.id);
+  const voids = voidRows(context.cwd);
+  if (!voids.ok) return voids;
+  const already = verdictVoids(voids.value).get(target.id);
   if (already)
     return err(
       "invalid_input",
@@ -3006,7 +2800,6 @@ export type NamedHead = { ok: true; head: string; note: string | null };
  */
 export function namedHead(
   cwd: string,
-  rows: readonly ReadRow[],
   input: { branch: string; tip: string; wanted: string; base: string | null; result: string },
 ): NamedHead | LedgerError | null {
   const { branch, tip, wanted } = input;
@@ -3029,7 +2822,7 @@ export function namedHead(
     baseSha !== null &&
     ((drift?.carries && drift.rule === "rebase") ||
       verdictBasis(keys(sha), keys(tip)) === "carried");
-  if (!same && !older && !wasOn(cwd, rows, branch, sha)) return null;
+  if (!same && !older && !wasOn(cwd, branch, sha)) return null;
   if (!passes(input.result))
     return { ok: true, head: tip, note: `recorded for the tip ${now}; you read ${was}` };
   if (!same) return headMoved(cwd, branch, sha, tip, drift?.files ?? []);
@@ -3041,11 +2834,13 @@ export function namedHead(
 }
 
 /** Whether `sha` was once on `branch`: a reflog of it, or a ledger row, names it. */
-const wasOn = (cwd: string, rows: readonly ReadRow[], branch: string, sha: string): boolean =>
-  rows.some((row) => row.branch === branch && row.head === sha) ||
-  [`refs/heads/${branch}`, `refs/remotes/origin/${branch}`].some((ref) =>
+const wasOn = (cwd: string, branch: string, sha: string): boolean => {
+  const recorded = branchRecorded(cwd, branch, sha);
+  if (recorded.ok && recorded.value) return true;
+  return [`refs/heads/${branch}`, `refs/remotes/origin/${branch}`].some((ref) =>
     (git(cwd, ["log", "-g", "--format=%H", ref, "--"]) ?? "").split("\n").includes(sha),
   );
+};
 
 /**
  * Record an agent-asserted verdict on a branch's committed head. Refused when
@@ -3108,8 +2903,8 @@ export function recordVerdict(
     );
   const missing = branchNotInRepo(context.cwd, branch);
   if (missing) return missing;
-  const ledger = readLedger(context.cwd);
-  if (!ledger.ok) return ledger;
+  const runs = checksForVerdict(context.cwd, branch, input.evidenceRefs ?? []);
+  if (!runs.ok) return runs;
   const key = codeKey(context.cwd, { branch, base: context.base });
   if (!key.head) return err("not_found", `branch "${branch}" has no commit to judge`);
   // Tracked changes only: an untracked file cannot change the head and is
@@ -3130,7 +2925,7 @@ export function recordVerdict(
   // accepted) keeps its no-passing-test warning instead.
   const offHead =
     CHECKED_RESULTS.has(input.result) && input.self !== true
-      ? evidenceOffHead(ledger.value.rows, {
+      ? evidenceOffHead(runs.value, {
           branch,
           head: key.head,
           session,
@@ -3153,7 +2948,7 @@ export function recordVerdict(
     const from = String(moved.row.head).slice(0, 12);
     const unbound =
       stampBound && session
-        ? unstampedRerun(ledger.value.rows, {
+        ? unstampedRerun(runs.value, {
             after: moved.row,
             branch,
             head: key.head,
@@ -3177,15 +2972,17 @@ export function recordVerdict(
   const selfReason: SelfReason | null =
     input.self === true ? "flag" : session && input.derivedFrom !== null ? null : "no_session";
   const self = selfReason !== null;
-  const authored = self
-    ? null
-    : authorVerdict(context.cwd, ledger.value.rows, {
-        branch,
-        base: key.base,
-        head: key.head,
-        session,
-        derivedFrom: input.derivedFrom,
-      });
+  const judging = self ? null : verdictRows(context.cwd);
+  if (judging && !judging.ok) return judging;
+  const authored =
+    judging &&
+    authorVerdict(context.cwd, judging.value, {
+      branch,
+      base: key.base,
+      head: key.head,
+      session,
+      derivedFrom: input.derivedFrom,
+    });
   if (authored) return authored;
   const captureFiles = input.captures ?? [];
   if (
@@ -3193,7 +2990,7 @@ export function recordVerdict(
     kind === "live" &&
     !self &&
     captureFiles.length === 0 &&
-    !passingRunCited(ledger.value.rows, key.head, input.evidenceRefs ?? [])
+    !passingRunCited(runs.value, key.head, input.evidenceRefs ?? [])
   )
     return err(
       "blocked",
@@ -3673,10 +3470,14 @@ export function buildHandoff(
 ): LedgerResult<HandoffBrief> {
   const store = storeRoot(cwd);
   if (!store.ok) return store;
-  const read = readLedger(cwd);
+  const branch = currentBranch(cwd);
+  const last = options.last ?? 10;
+  // First: the pass that checks the chain also answers the reads after it.
+  const judging = branch ? verdictRows(cwd) : null;
+  if (judging && !judging.ok) return judging;
+  const read = handoffRows(cwd, branch, last);
   if (!read.ok) return read;
   const ledger = read.value;
-  const branch = currentBranch(cwd);
   const head = headSha(cwd);
   const base = defaultBase(cwd);
   let ahead: number | null = null;
@@ -3689,7 +3490,7 @@ export function buildHandoff(
       ahead = right;
     }
   }
-  const mine = branch ? filterRows(ledger.rows, { branch }) : [];
+  const mine = branch ? ledger.rows.filter((row) => row.branch === branch) : [];
   const stack = branch ? stackPosition(store.value.root, branch) : null;
   const pr =
     stack?.pr ??
@@ -3697,7 +3498,7 @@ export function buildHandoff(
       (row) => row.pr !== undefined && PR_ROW_TYPES.has(row.type) && row.observer === "workit_cli",
     )?.pr ??
     null;
-  const check = branch ? checkVerdicts(cwd, branch, ledger.rows) : null;
+  const check = branch && judging ? checkVerdicts(cwd, branch, judging.value) : null;
   const checkRows = mine.filter(
     (row) => row.type === "check" && row.observer === "workit_cli" && str(row.name),
   );
@@ -3767,7 +3568,7 @@ export function buildHandoff(
       .filter((row) => row.type === "ruling" && !row.superseded)
       .slice(-5)
       .map(summarizeRow),
-    recent: ledger.rows.slice(-(options.last ?? 10)).map((row) => {
+    recent: ledger.rows.slice(-last).map((row) => {
       const reason = row.type === "handoff" ? outdated(row) : null;
       return { ...summarizeRow(row), ...(reason ? { outdated: reason } : {}) };
     }),

@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
-import type { ReadRow } from "../../ledger";
+import type { RowKey } from "../../ledger-file";
 import type { SqlDb } from "../threads/sqlite";
 import type { ThreadsStore } from "../threads/store";
 import { openStoreDb } from "./schema";
@@ -164,7 +164,7 @@ const sameValue = (a: unknown, b: unknown): boolean =>
   JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 /** The first row where the copy differs from `rows`, or null. */
-const firstMismatch = (db: SqlDb, rows: readonly ReadRow[]): LedgerMismatch | null => {
+const firstMismatch = (db: SqlDb, rows: readonly RowKey[]): LedgerMismatch | null => {
   for (let from = 0; from < rows.length; from += PAGE) {
     const page = db.all(
       "SELECT seq, id, hash, body FROM ledger WHERE seq > $from AND seq <= $to ORDER BY seq",
@@ -198,7 +198,7 @@ const firstMismatch = (db: SqlDb, rows: readonly ReadRow[]): LedgerMismatch | nu
  * so the next import rebuilds it. Never throws: a store.db that cannot open
  * is `unavailable`.
  */
-export const checkLedgerCopy = (file: string, rows: readonly ReadRow[]): LedgerParity => {
+export const checkLedgerCopy = (file: string, rows: readonly RowKey[]): LedgerParity => {
   let store: ThreadsStore;
   try {
     store = openStoreDb(path.dirname(path.dirname(file)));

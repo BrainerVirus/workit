@@ -82,11 +82,9 @@ import {
   checkVerdicts,
   clearStanding,
   commitLine,
-  filterRows,
   liftStop,
   namedHead,
   passes,
-  readLedger,
   parseKeepTarget,
   recordDecision,
   recordRuling,
@@ -104,7 +102,6 @@ import {
   type LedgerRead,
   type DecisionRow,
   type LedgerResult,
-  type ReadRow,
   type RecordContext,
   type VerdictRow,
 } from "@workit-dev/core/src/ledger";
@@ -160,6 +157,16 @@ import { consumeInlineAsk, INLINE_TICKET_ENV } from "@workit-dev/core/src/approv
 import { VOID_ASK_HOST, verdictVoidAsk } from "@workit-dev/core/src/approvals/void-ask";
 import { ensureImplicitTask } from "./implicit-task";
 import { emit, fail, ok, type Io } from "../output";
+import { ledgerKeys } from "@workit-dev/core/src/ledger-file";
+import {
+  branchRecorded,
+  checksAt,
+  listedRows,
+  rowNamed,
+  standingRows,
+  verdictRows,
+  voidRows,
+} from "@workit-dev/core/src/ledger-queries";
 
 /** The registered process ids a decision's `--keep proc:<id>` names; an Error naming one the registry lacks. */
 function keptProcs(io: Io, keep: string[]): string[] | Error {
@@ -194,11 +201,11 @@ function markKept(io: Io, ids: string[], decision: string): void {
  */
 function liftSuperseded(
   io: Io,
-  rows: readonly ReadRow[],
   superseded: string | undefined,
   keptAgain: readonly string[],
 ): string[] {
-  const target = superseded ? rows.find((row) => row.id === superseded) : undefined;
+  const named = superseded ? rowNamed(io.cwd, superseded) : null;
+  const target = named?.ok ? named.value : null;
   if (!target || !Array.isArray(target.keep)) return [];
   const again = new Set(keptAgain);
   const ids = target.keep.flatMap((value) => {
@@ -391,14 +398,12 @@ const nearestResult = (word: string): string | null =>
  * (#1173), or null. `ledger verdict <word>` alone reads branch <word>, so a
  * word is a misspelt result only with --how or when no such branch is known.
  */
-function misspeltVerdict(
-  cwd: string,
-  values: Values,
-  word: string | undefined,
-  rows: readonly ReadRow[],
-): string | null {
-  const known = (branch: string): boolean =>
-    branchNotInRepo(cwd, branch) === null || rows.some((row) => row.branch === branch);
+function misspeltVerdict(cwd: string, values: Values, word: string | undefined): string | null {
+  const known = (branch: string): boolean => {
+    if (branchNotInRepo(cwd, branch) === null) return true;
+    const recorded = branchRecorded(cwd, branch);
+    return recorded.ok && recorded.value;
+  };
   if (word !== undefined && !(VERDICT_RESULTS as readonly string[]).includes(word)) {
     const near = nearestResult(word);
     if (near && (values.how !== undefined || !known(word)))
@@ -417,19 +422,17 @@ function misspeltVerdict(
 
 /** The CLI observed a passing `workit check test` on the verdict's branch and clean head. */
 const passedTestOn = (cwd: string, verdict: VerdictRow): boolean => {
-  const ledger = readLedger(cwd);
-  return (
-    ledger.ok &&
-    ledger.value.rows.some(
+  const runs = verdict.head ? checksAt(cwd, [verdict.head]) : null;
+  return Boolean(
+    runs?.ok &&
+    runs.value.some(
       (row) =>
-        row.type === "check" &&
         row.observer === "workit_cli" &&
         row.name === "test" &&
         row.result === "passed" &&
         row.dirty !== true &&
-        row.branch === verdict.branch &&
-        row.head === verdict.head,
-    )
+        row.branch === verdict.branch,
+    ),
   );
 };
 
@@ -486,9 +489,9 @@ const verdictLines = (check: CoveredCheck): string[] => {
  * when it is (a shadowed verdict was silently ignored before).
  */
 const shadowedWhy = (cwd: string, row: VerdictRow): string | null => {
-  const ledger = readLedger(cwd);
+  const ledger = verdictRows(cwd);
   if (!ledger.ok || !row.branch) return null;
-  const entry = checkVerdicts(cwd, row.branch, ledger.value.rows).verdicts.find(
+  const entry = checkVerdicts(cwd, row.branch, ledger.value).verdicts.find(
     (candidate) => candidate.kind === row.kind,
   );
   if (!entry || entry.verdict.id === row.id) return null;
@@ -585,12 +588,11 @@ const notBranch = (pr: number, branch: string, flag: string): LedgerResult<never
  */
 function targetBranch(
   io: Io,
-  rows: readonly ReadRow[],
   branch: string | undefined,
   pr: number | undefined,
 ): LedgerResult<string | null> {
   if (pr === undefined) return { ok: true, value: branch ?? null };
-  const known = branchForPr(io.cwd, rows, pr);
+  const known = branchForPr(io.cwd, pr);
   const named = (value: string): LedgerResult<string | null> =>
     branch !== undefined && branch !== value ? notBranch(pr, value, branch) : { ok: true, value };
   if (known.ok && known.source === "pr_row") return named(known.branch);
@@ -632,12 +634,7 @@ type Judged = { branch: string; head: string; pr: PrHead };
  * branch is the PR's, whatever the local one is called, so the gate finds it.
  * Null without a remote: there is no PR head to hold the verdict to.
  */
-function judgedPr(
-  io: Io,
-  rows: readonly ReadRow[],
-  values: Values,
-  number: number,
-): LedgerResult<Judged> | null {
+function judgedPr(io: Io, values: Values, number: number): LedgerResult<Judged> | null {
   const asked = readPrHead(io.cwd, number);
   if (!asked.ok)
     return asked.reason === "no_remote"
@@ -676,7 +673,7 @@ function judgedPr(
           : `${checkoutPrHead(pr)}  # judge ${pr.head.slice(0, 12)}, then record again`,
     };
   }
-  const known = branchForPr(io.cwd, rows, number);
+  const known = branchForPr(io.cwd, number);
   const name: LedgerResult<string> =
     known.ok && known.source === "pr_row"
       ? { ok: true, value: known.branch }
@@ -770,19 +767,15 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
     io = routed;
   }
 
-  // The hash chain is verified only where it is reported.
-  const ledger = readLedger(io.cwd, {
-    integrity: sub === "check" || sub === "verdict" || sub === "verify-integrity",
-  });
-  if (!ledger.ok) return failed(io, ledger);
-  const { rows } = ledger.value;
-  const misspelt = sub === "verdict" ? misspeltVerdict(io.cwd, values, rest[0], rows) : null;
+  const misspelt = sub === "verdict" ? misspeltVerdict(io.cwd, values, rest[0]) : null;
   if (misspelt) return usage(io, misspelt);
 
   // Reports, never refuses (D18): the chain catches a hand edit made by
   // mistake, it does not stop a forger.
   if (sub === "verify-integrity") {
     if (rest.length) return usage(io, `unexpected argument: ${rest[0]}`);
+    const ledger = ledgerKeys(io.cwd);
+    if (!ledger.ok) return failed(io, ledger);
     const integrity = ledger.value.integrity ?? {
       chained: 0,
       legacy: 0,
@@ -796,7 +789,7 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
         chained: integrity.chained,
         legacy: integrity.legacy,
         unverified_rows: integrity.unverified,
-        store: checkLedgerCopy(ledger.value.path, rows),
+        store: checkLedgerCopy(ledger.value.path, ledger.value.rows),
       }),
       integrityLines,
     );
@@ -805,13 +798,16 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
   if (sub === "list" || sub === "show") {
     if (rest.length) return usage(io, `unexpected argument: ${rest[0]}`);
     // A voided verdict stays listed, with who voided it and why (#759).
-    const voids = verdictVoids(rows);
-    const listed = filterRows(rows, {
+    const ledger = listedRows(io.cwd, {
       branch: values.branch,
       pr,
       type: values.type,
       last: last ?? 50,
-    }).map((row) => {
+    });
+    if (!ledger.ok) return failed(io, ledger);
+    const retired = voidRows(io.cwd);
+    const voids = verdictVoids(retired.ok ? retired.value : []);
+    const listed = ledger.value.rows.map((row) => {
       const voided = voids.get(row.id);
       return voided ? { ...row, voided } : row;
     });
@@ -852,7 +848,7 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
   if (isRead) {
     if (rest.length > (sub === "verdict" ? 1 : 0))
       return usage(io, `unexpected argument: ${rest.at(-1)}`);
-    const target = targetBranch(io, rows, rest[0] ?? values.branch, pr);
+    const target = targetBranch(io, rest[0] ?? values.branch, pr);
     if (!target.ok) return failed(io, target);
     const branch = target.value ?? currentBranch(io.cwd);
     if (!branch)
@@ -864,9 +860,14 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
       );
     const missing = pr === undefined ? null : missingPrBranch(io, pr, branch);
     if (missing) return emit(io, missing);
-    const covered = checkVerdictsCovered(io.cwd, branch, rows);
-    if (sub !== "check") return emit(io, ok(covered), verdictLines);
-    const store = checkLedgerCopy(ledger.value.path, rows);
+    // First: the one pass over the file also answers the reads after it.
+    const ledger = sub === "check" ? ledgerKeys(io.cwd) : null;
+    if (ledger && !ledger.ok) return failed(io, ledger);
+    const judging = verdictRows(io.cwd);
+    if (!judging.ok) return failed(io, judging);
+    const covered = checkVerdictsCovered(io.cwd, branch, judging.value);
+    if (!ledger) return emit(io, ok(covered), verdictLines);
+    const store = checkLedgerCopy(ledger.value.path, ledger.value.rows);
     const warning = copyWarning(store);
     return emit(
       io,
@@ -879,11 +880,11 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
   const namesCommit = wanted !== undefined && COMMIT_ID.test(wanted);
   // A --head that is no commit id is refused below, once the session is known not to be the author's.
   const named = sub !== "verdict" || namesCommit ? values : { ...values, head: undefined };
-  const judged = sub === "verdict" && pr !== undefined ? judgedPr(io, rows, named, pr) : null;
+  const judged = sub === "verdict" && pr !== undefined ? judgedPr(io, named, pr) : null;
   if (judged && !judged.ok) return failed(io, judged);
   const target: LedgerResult<string | null> = judged
     ? { ok: true, value: judged.value.branch }
-    : targetBranch(io, rows, values.branch, pr);
+    : targetBranch(io, values.branch, pr);
   if (!target.ok) return failed(io, target);
   if (sub === "verdict" && !judged) {
     const misfiled = misfiledVerdict(io.cwd, target.value, values.branch, pr);
@@ -898,7 +899,7 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
   if (wanted !== undefined && !judged && placed) {
     const actual = target.value === null ? headSha(io.cwd) : branchHead(io.cwd, target.value);
     if (sub === "verdict" && actual && verdictBranch)
-      commit = namedHead(io.cwd, rows, {
+      commit = namedHead(io.cwd, {
         branch: verdictBranch,
         tip: actual,
         wanted,
@@ -972,7 +973,7 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
     const lifted: string[] = [];
     if (decision.ok) {
       markKept(io, procs, decision.value.id);
-      lifted.push(...liftSuperseded(io, rows, decision.value.supersedes, procs));
+      lifted.push(...liftSuperseded(io, decision.value.supersedes, procs));
     }
     const shown =
       decision.ok && absent.length
@@ -1046,10 +1047,12 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
     );
   if (verdictBranch !== null) {
     const tip = judged?.value.head ?? branchHead(io.cwd, verdictBranch);
+    const judging = values.self === true ? null : verdictRows(io.cwd);
+    if (judging && !judging.ok) return failed(io, judging);
     const authored =
-      values.self === true
+      judging === null
         ? null
-        : authorVerdict(io.cwd, rows, {
+        : authorVerdict(io.cwd, judging.value, {
             branch: verdictBranch,
             base: values.base ?? defaultBase(io.cwd),
             head: tip,
@@ -1504,9 +1507,10 @@ function verdictCheckEvidence(
     })
   | null {
   const head = judged ?? (branch === null ? headSha(cwd) : resolveRef(cwd, branch));
-  const ledger = readLedger(cwd);
-  if (!head || !ledger.ok) return null;
-  const rows = ledger.value.rows;
+  if (!head) return null;
+  const read = checksAt(cwd, [head]);
+  if (!read.ok) return null;
+  const rows = read.value;
   const dirtyRuns = new Set(
     localCheckRows(rows)
       .filter((row) => row.head === head && row.dirty)
@@ -1526,7 +1530,7 @@ function verdictCheckEvidence(
         id: row.id,
         logDigest: typeof row.logDigest === "string" ? row.logDigest : null,
       });
-  return { ...verdictEvidence(cwd, { head, base, rows }), dirtyRuns, runs };
+  return { ...verdictEvidence(cwd, { head, base }), dirtyRuns, runs };
 }
 
 const EVIDENCE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
@@ -1568,9 +1572,9 @@ type GateReading = {
 
 /** The merge gates' reading of `row`'s branch right after it was recorded. */
 const gateReading = (cwd: string, row: { branch: string | null }): GateReading | null => {
-  const ledger = readLedger(cwd, { integrity: true });
+  const ledger = verdictRows(cwd);
   if (!ledger.ok || !row.branch) return null;
-  const { accepted } = checkVerdicts(cwd, row.branch, ledger.value.rows);
+  const { accepted } = checkVerdicts(cwd, row.branch, ledger.value);
   return {
     accepted: accepted.accepted,
     reasons: accepted.reasons,
@@ -1648,9 +1652,9 @@ async function standing(io: Io, values: Values, args: string[]): Promise<number>
   const leads = target.plan ? planLeads(target.plan) : null;
   if (action === "list") {
     if (rest.length) return usage(io, `unexpected argument: ${rest[0]}`);
-    const ledger = readLedger(io.cwd);
-    if (!ledger.ok) return failed(io, ledger);
-    const orders = activeStanding(ledger.value.rows, fanout, leads).map((row) => ({
+    const recorded = standingRows(io.cwd);
+    if (!recorded.ok) return failed(io, recorded);
+    const orders = activeStanding(recorded.value, fanout, leads).map((row) => ({
       id: row.id,
       at: row.at,
       what: row.what as string,
