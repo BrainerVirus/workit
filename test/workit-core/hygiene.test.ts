@@ -55,21 +55,15 @@ test("openSource heuristic: LICENSE present or private false", () => {
   }
 });
 
-test("ensure creates missing files, preserves existing, requires confirmed", () => {
+test("ensure creates missing files, preserves existing", () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "wf-hygiene-ensure-"));
   try {
     writeFileSync(path.join(dir, "README.md"), "# Custom README\n", "utf8");
-    const no = ensureHygieneFiles(dir, { confirmed: false });
-    expect(no.ok).toBe(false);
-
-    const result = ensureHygieneFiles(dir, { confirmed: true, includeOpenSource: true });
-    expect(result.ok).toBe(true);
-    if (result.ok) {
-      expect(result.created).toContain("CHANGELOG.md");
-      expect(result.created).toContain(".editorconfig");
-      expect(result.created).toContain("LICENSE");
-      expect(result.created).not.toContain("README.md");
-    }
+    const result = ensureHygieneFiles(dir, { includeOpenSource: true });
+    expect(result.created).toContain("CHANGELOG.md");
+    expect(result.created).toContain(".editorconfig");
+    expect(result.created).toContain("LICENSE");
+    expect(result.created).not.toContain("README.md");
     expect(readFileSync(path.join(dir, "README.md"), "utf8")).toBe("# Custom README\n");
     expect(readFileSync(path.join(dir, "CHANGELOG.md"), "utf8")).toContain("## [Unreleased]");
   } finally {
@@ -95,12 +89,9 @@ test("ensure LICENSE uses package.json author when present", () => {
       JSON.stringify({ name: "x", author: "Jane Doe" }),
       "utf8",
     );
-    const result = ensureHygieneFiles(dir, { confirmed: true, includeOpenSource: true });
-    expect(result.ok).toBe(true);
-    if (result.ok) {
-      const license = readFileSync(path.join(dir, "LICENSE"), "utf8");
-      expect(license).toContain("Jane Doe");
-    }
+    ensureHygieneFiles(dir, { includeOpenSource: true });
+    const license = readFileSync(path.join(dir, "LICENSE"), "utf8");
+    expect(license).toContain("Jane Doe");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

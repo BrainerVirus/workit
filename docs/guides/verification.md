@@ -175,7 +175,7 @@ relied on: `checkEvidence: [{name, status, via, rowId, logDigest}]` (`rowId`
 and `logDigest` for a local run, none when green CI covered it).
 
 **What a judged task needs** (`workit policy assess --judge risk=… behavior=…
-product-choice=… plan=…`, or the flat `workit_policy` tool fields):
+product-choice=… plan=…`):
 
 | Judgment | Needed |
 | --- | --- |

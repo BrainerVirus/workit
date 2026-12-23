@@ -8,8 +8,7 @@ has [its own guide](claude-code.md). Cursor and Pi are no longer supported
 `workit uninstall --hosts=cursor|pi` still works on a leftover ([migration](migration.md)).
 
 Every `workit_<family>` tool (MCP, OpenCode) takes one flat object:
-`action` plus primitive or string-list fields (for example `workit_policy`
-`{action:"assess", riskTier:"normal", behaviorChange:true}` or `workit_task`
+`action` plus primitive or string-list fields (for example `workit_task`
 `{action:"start", objective:"…", paths:["src"]}`). Omit `taskId` and
 revisions; nested payloads from older versions still work.
 
@@ -330,8 +329,9 @@ plugin.list` and `opencode plugin list` there list the Workit plugin before it
 reads the version or updates it. Uninstall with `workit uninstall`, or
 remove the entry from `plugins`.
 
-The plugin (V2 `setup()` API, self-contained bundle) registers nine tools: the
-seven task families, read-only `workit_context`, and `workit_init_apply`. It
+The plugin (V2 `setup()` API, self-contained bundle) registers six tools:
+`workit_task`, `workit_evidence`, `workit_finding`, `workit_decision`,
+`workit_worker` and read-only `workit_context`. It
 adds the thirteen skills with `wk-*` commands (an existing user skill with the
 same id wins), direct-child subagent delegation, and context injection on
 session start and after compaction. It also registers the

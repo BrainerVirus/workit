@@ -331,9 +331,7 @@ test("hygiene includeOpenSource defaults to auto-detection when omitted (Task 13
     expect(openPlanned.some((p) => p.path.endsWith("LICENSE"))).toBe(true);
     const closedPlanned = planHygieneFiles(closed);
     expect(closedPlanned.some((p) => p.path.endsWith("LICENSE"))).toBe(false);
-    const applied = ensureHygieneFiles(open, { confirmed: true });
-    expect(applied.ok).toBe(true);
-    expect((applied as { created: string[] }).created).toContain("LICENSE");
+    expect(ensureHygieneFiles(open).created).toContain("LICENSE");
   } finally {
     clean(open);
     clean(closed);

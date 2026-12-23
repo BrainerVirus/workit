@@ -1364,8 +1364,6 @@ export const setupCompletionGuidance = (): string[] => [
   "YouTrack goes through ytrack: `ytrack auth login --host <host>` once; Workit stores no YouTrack token.",
 ];
 
-// Shared per-workspace branch policy writer (CA-06): the initApplyData
-// branch_policy action (OpenCode) and the Task 5 wizard both route
-// through this proposal→write path, so the written bytes are identical. The
+// Per-workspace branch policy writer (CA-06) behind the wizard. The
 // write is idempotent: a matching entry is reported already-configured without
 // touching the file; an existing entry is updated; otherwise appended.

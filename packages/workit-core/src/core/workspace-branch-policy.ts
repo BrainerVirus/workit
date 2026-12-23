@@ -20,9 +20,7 @@ const readFileSafe = (p: string): string | null => {
   }
 };
 
-// The one proposal→write path for a workspace branch policy, shared by the
-// OpenCode `workit_init_apply` branch_policy action (init.ts) and the CLI
-// wizard, so both produce byte-identical workspaces.json writes.
+// The one proposal→write path for a workspace branch policy.
 export function applyWorkspaceBranchPolicy(opts: {
   workspace_root: string;
   env?: NodeJS.ProcessEnv;
@@ -40,7 +38,7 @@ export function applyWorkspaceBranchPolicy(opts: {
   if (status === "malformed" || status === "invalid")
     return { ok: false, error: workspacesError ?? `invalid workspaces.json: ${wsPath}` };
   const detection = detectBranchPolicy(workspace_root);
-  const name = String(env.WORKIT_BP_NAME ?? path.basename(workspace_root));
+  const name = path.basename(workspace_root);
   const integration = (env.WORKIT_BP_INTEGRATION ?? detection.integration) as "pr" | "merge";
   const policy = {
     preset: detection.preset,
@@ -57,17 +55,7 @@ export function applyWorkspaceBranchPolicy(opts: {
   try {
     existing = resolveWorkspaceFrom(workspace_root, dir);
   } catch (error) {
-    const selectedName = env.WORKIT_BP_NAME?.trim();
-    if (!selectedName)
-      return { ok: false, error: error instanceof Error ? error.message : String(error) };
-    try {
-      existing = resolveWorkspaceFrom(workspace_root, dir, selectedName);
-    } catch (selectionError) {
-      return {
-        ok: false,
-        error: selectionError instanceof Error ? selectionError.message : String(selectionError),
-      };
-    }
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
   }
   if (existing?.branchPolicy && isDeepStrictEqual(existing.branchPolicy, policy)) {
     return {

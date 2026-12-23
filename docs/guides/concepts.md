@@ -42,8 +42,8 @@ and never raises a grant
 ([configuration](configuration.md#config-files)).
 
 **Policy.** Judge tracked work on four answers (`workit policy assess --judge
-risk=trivial|normal|high behavior=yes|no product-choice=yes|no plan=yes|no`,
-or the flat `workit_policy` tool fields) and Workit derives what it needs:
+risk=trivial|normal|high behavior=yes|no product-choice=yes|no plan=yes|no`)
+and Workit derives what it needs:
 nothing for trivial work, an observed `workit check test` and the verdict the
 change's review lane asks for, an independent live verdict and a plan for high
 risk. Under the default `verification: "proportional"` the lane comes from the

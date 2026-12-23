@@ -25,10 +25,10 @@ workit youtrack update ABC-123 --file notes.md --attach shot.png --minutes 45 --
 
 `youtrack.json` keeps the rest of the setup (`baseUrl`, `meetingIssue`,
 `timezone`, and so on). Workit passes `baseUrl` to ytrack as `YTRACK_HOST`, so
-both talk to the same instance, and never passes a token. `workit setup` and
-the OpenCode init action write `youtrack.json` without a token and check ytrack
-instead: when it is missing they name the install, and when it is not logged in
-to the configured host they name `ytrack auth login --host <host>`.
+both talk to the same instance, and never passes a token. `workit setup`
+writes `youtrack.json` without a token and checks ytrack instead: when it is
+missing it names the install, and when it is not logged in to the configured
+host it names `ytrack auth login --host <host>`.
 
 An older Workit wrote `youtrack.token` next to `youtrack.json`. Workit no
 longer reads it; delete it once ytrack is logged in.
