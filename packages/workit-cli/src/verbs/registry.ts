@@ -1290,7 +1290,8 @@ export const VERBS: readonly VerbEntry[] = [
         name: "note",
         usage:
           "workit youtrack note <ISSUE> (--markdown <t> | --file <p>) [--minutes <n>] [--date auto|YYYY-MM-DD] [--show]",
-        summary: "Post a comment, optionally logging time",
+        summary:
+          "Post a comment (time goes to --minutes, never into the comment), optionally logging time; for a work item text use update, whose --text is its one-line summary",
       },
       {
         name: "time",
@@ -1308,7 +1309,8 @@ export const VERBS: readonly VerbEntry[] = [
         name: "update",
         usage:
           "workit youtrack update <ISSUE> [--markdown <t> | --file <p>] [--attach <file>]... [--minutes <n> [--text <t>] [--date auto|YYYY-MM-DD]] [--state <S>] [--command '<command>'] [--show]",
-        summary: "Comment (with attachments), log time and change state on one issue under one yes",
+        summary:
+          "Comment (time goes to --minutes, never into the comment; --text is the one-line summary of the work item) with attachments, log time and change state on one issue under one yes",
       },
       {
         name: "show",
