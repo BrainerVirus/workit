@@ -268,7 +268,7 @@ test("a normal launch looks its child up at most twice, whichever of its result 
       const child = { id: "ses_child1", parentID: "coordinator", directory: value.root };
       const call = { tool: "subagent", sessionID: "coordinator", id: "call_1", input: REVIEWER };
       await value.lifecycle.executeBefore(call);
-      value.sessions.set(child.id, { ...child, running: true, busy: 1 });
+      value.sessions.set(child.id, { ...child, running: true, busy: Date.now() });
       const looks = spyOn(value.sessions, "get");
       const created = () =>
         value.lifecycle.handleEvent({
@@ -1082,12 +1082,12 @@ test("Given another process that writes between the read and the write of a work
   const value = fixture();
   try {
     await runningChild(value);
-    const write = TaskStore.prototype.mutateTaskAndWorkspace;
-    const spy = spyOn(TaskStore.prototype, "mutateTaskAndWorkspace");
-    spy.mockImplementationOnce(function (this: TaskStore, input) {
+    const write = TaskStore.prototype.mutateTask;
+    const spy = spyOn(TaskStore.prototype, "mutateTask");
+    spy.mockImplementationOnce(function (this: TaskStore, ...input) {
       spy.mockRestore();
       value.assignWorker("investigator");
-      return write.call(this, input);
+      return write.apply(this, input);
     });
     await value.lifecycle.handleEvent({
       type: "session.execution.succeeded",
@@ -1115,7 +1115,7 @@ for (const [name, end, next] of [
         try {
           await runningChild(value);
           const lookup = value.sessions.get.bind(value.sessions);
-          const spy = spyOn(TaskStore.prototype, "mutateTaskAndWorkspace");
+          const spy = spyOn(TaskStore.prototype, "mutateTask");
           if (cause === "store") spy.mockReturnValue(failure("busy", "locked"));
           else value.sessions.get = () => undefined;
           await value.lifecycle.handleEvent(end);
@@ -1137,7 +1137,7 @@ test("Given a worker's end that could not be written, When its session runs agai
   const value = fixture();
   try {
     await runningChild(value);
-    const spy = spyOn(TaskStore.prototype, "mutateTaskAndWorkspace");
+    const spy = spyOn(TaskStore.prototype, "mutateTask");
     spy.mockReturnValue(failure("busy", "locked"));
     await value.lifecycle.handleEvent(END);
     spy.mockRestore();
