@@ -19,12 +19,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The review lane also reads the changed code: login, permission, SQL, process, file-deletion, secret, CI and new-dependency lines make it stricter and are named with file and line; a change of PNG files only needs the author's own verdict, and a check the merge base does not configure counts as new
 - A branch that you restore is safe from cleanup for 7 days, and `workit stack sync` no longer drops a kept worktree
 - Workit's worktree cleanup is model checked with TLA-ts (`bun run models`), in CI when it changes and before a release
+
 ### Changed
 
 - `workit check` runs a red test run's failing files again alone, once, and says which are likely flaky; the check stays failed. It also runs on the Node version the repository pins when that one is installed
 - A passing `workit ledger verdict` that is not `--self` must name the commit it judged with `--head <sha>`, and is refused when the branch has moved since, unless the patch is the same
 - The git guard and subagent confinement read literal commands and paths, and a raw `git cherry-pick`, `revert`, `am` or `merge` on a protected branch is refused with the workit command to use
 - The ledger, registry and config guards refuse only an edit tool or a shell write to a literal path; the identity-variable and hook-entry scans are gone, so scratch cleanups and isolated test runs are no longer denied by mistake
+
 ### Fixed
 
 - A raw `git push --follow-tags` or a refspec for every tag is refused like `--tags`, and each refusal, also by `workit git push`, names the push of one tag
