@@ -50,9 +50,14 @@ meantime is reused, and nothing runs.
 Workit reads the tree once more when the command ends. If it is no longer the
 one the run started on, a pass is evidence for neither tree: its row carries
 `modifiedWorktree`, the new tree as `treeAfter`, and `dirty: true`, so no gate,
-verdict or reuse counts it. Run the check again; if the check writes those
-files itself, ignore them in git. An edit that is undone before the command
-ends is not seen.
+verdict or reuse counts it, and a group's last line names that check instead of
+saying that all passed. Workit names up to five of the files: when the check
+writes them itself, commit the tracked ones, ignore the untracked ones in git,
+and run it again. An edit that is undone before the command ends is not seen.
+
+A commit made while Workit reads the tree makes it read again. When HEAD never
+holds still, or git cannot read a file of the worktree, the row says
+`dirty: true`: a pass is then no evidence for the head either.
 
 If the checked command removes the checkout it ran in (a worktree deleted while
 the check ran), nothing is recorded: Workit prints the path, says the result was

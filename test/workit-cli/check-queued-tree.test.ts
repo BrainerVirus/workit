@@ -3,7 +3,10 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { localCheckRows } from "@/packages/workit-core/src/core/policy/check-evidence";
+import {
+  checkEvidence,
+  localCheckRows,
+} from "@/packages/workit-core/src/core/policy/check-evidence";
 import { readLedger } from "@/packages/workit-core/src/ledger";
 
 // A queued check names the tree it ran on, not the one from before its wait.
@@ -150,6 +153,30 @@ const setup = (thenIn: string | ((outside: string) => string) = "") => {
 };
 
 const headOf = (root: string) => git(root, "rev-parse", "HEAD");
+/** What a full-lane gate says of `test` on `head`. */
+const gate = (repo: ReturnType<typeof setup>, head: string) =>
+  checkEvidence({
+    lane: "full",
+    head,
+    configured: ["test"],
+    local: localCheckRows(repo.rows()),
+    ci: [],
+  }).needed[0]?.status;
+
+/** Put a `git` first on the checks' PATH that runs `script` (POSIX sh, `$real` is git) before each call. */
+const shimGit = (repo: ReturnType<typeof setup>, script: string) => {
+  const bin = temp("wk-queued-tree-bin-");
+  writeFileSync(
+    path.join(bin, "git"),
+    `#!/bin/sh\nreal='${Bun.which("git")}'\n${script}\nexec "$real" "$@"\n`,
+    { mode: 0o755 },
+  );
+  repo.env.PATH = `${bin}${path.delimiter}${repo.env.PATH}`;
+};
+/** An empty commit during each read of the tree while `when` holds: HEAD never holds still. */
+const movingHead = (when: string) =>
+  `if [ "$1" = write-tree ] && ${when}; then env -u GIT_INDEX_FILE "$real" commit -q --allow-empty -m move; fi`;
+
 const treeOf = (root: string) => git(root, "rev-parse", "HEAD^{tree}");
 
 test("Given a check queued for the lease and a commit meanwhile, When it runs, Then its row names the head and tree it ran on and is a clean pass", async () => {
@@ -243,14 +270,8 @@ test.skipIf(process.platform === "win32")(
     // The command arms the shim: the next `git` call, the first check's look at the tree, stalls.
     const armed = (outside: string) => path.join(outside, "armed");
     const repo = setup((outside) => `fs.writeFileSync(${JSON.stringify(armed(outside))},"");`);
-    const bin = temp("wk-queued-tree-bin-");
     const flag = armed(repo.outside);
-    writeFileSync(
-      path.join(bin, "git"),
-      `#!/bin/sh\nif mv '${flag}' '${flag}.used' 2>/dev/null; then sleep 3; fi\nexec '${Bun.which("git")}' "$@"\n`,
-      { mode: 0o755 },
-    );
-    repo.env.PATH = `${bin}${path.delimiter}${repo.env.PATH}`;
+    shimGit(repo, `if mv '${flag}' '${flag}.used' 2>/dev/null; then sleep 3; fi`);
     repo.hold();
     const checks = [repo.start(), repo.start()];
     await Promise.all(checks.map((check) => check.queued()));
@@ -271,4 +292,81 @@ test("Given a check that finds the lease free, When it runs, Then its row has no
   expect(row).not.toHaveProperty("modifiedWorktree");
   expect(row).not.toHaveProperty("treeAfter");
   expect(check.stderr()).not.toContain("the worktree changed");
+});
+
+const posixTest = test.skipIf(process.platform === "win32");
+
+posixTest(
+  "Given a commit between the reads of HEAD and of the tree, When the check passes, Then the new head has the pass and the old one has none",
+  async () => {
+    const repo = setup();
+    const old = headOf(repo.root);
+    const once = path.join(repo.outside, "once");
+    shimGit(
+      repo,
+      `if [ "$1" = ls-files ] && mkdir '${once}' 2>/dev/null; then echo two > a.txt; env -u GIT_INDEX_FILE "$real" commit -qam edit; fi`,
+    );
+    const check = repo.start();
+    expect(await check.ended, check.stderr()).toBe(0);
+
+    expect(repo.seen()).toBe("two\n");
+    expect(headOf(repo.root)).not.toBe(old);
+    expect(gate(repo, old)).toBe("missing");
+    expect(gate(repo, headOf(repo.root))).toBe("fresh");
+  },
+);
+
+posixTest(
+  "Given a HEAD that never holds still before the command, When the check passes, Then the row is no clean pass",
+  async () => {
+    const repo = setup();
+    shimGit(repo, movingHead(`[ ! -e '${path.join(repo.outside, "seen")}' ]`));
+    const check = repo.start();
+    expect(await check.ended, check.stderr()).toBe(0);
+    const [row] = repo.rows();
+    expect(row).toMatchObject({ result: "passed", dirty: true });
+    expect(gate(repo, String(row.head))).toBe("missing");
+    expect(check.stderr()).toContain("HEAD kept moving");
+  },
+);
+
+posixTest(
+  "Given a HEAD that never holds still after the command, When the check passes, Then the row is no clean pass",
+  async () => {
+    const repo = setup();
+    const old = headOf(repo.root);
+    shimGit(repo, movingHead(`[ -e '${path.join(repo.outside, "seen")}' ]`));
+    const check = repo.start();
+    expect(await check.ended, check.stderr()).toBe(0);
+    expect(repo.rows()[0]).toMatchObject({ dirty: true, modifiedWorktree: true, treeAfter: null });
+    expect(gate(repo, old)).toBe("missing");
+  },
+);
+
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "Given an untracked file that cannot be read, When the check passes, Then it is no clean pass and says why",
+  async () => {
+    const repo = setup();
+    writeFileSync(path.join(repo.root, "secret"), "x", { mode: 0o000 });
+    const check = repo.start();
+    expect(await check.ended, check.stderr()).toBe(0);
+    expect(repo.rows()[0]).toMatchObject({ result: "passed", tree: null, dirty: true });
+    expect(gate(repo, headOf(repo.root))).toBe("missing");
+    expect(check.stderr()).toContain("git could not read the worktree");
+  },
+);
+
+test("Given a check that rewrites a tracked file and writes new ones, When it passes, Then it says to commit the first and ignore the others, naming five at most", async () => {
+  const repo = setup(
+    `fs.writeFileSync("a.txt","fixed\\n");for(let i=0;i<6;i++)fs.writeFileSync("out"+i,"x");`,
+  );
+  // Dirty before the run and untouched by it: not the check's doing.
+  writeFileSync(path.join(repo.root, "mine.txt"), "mine\n");
+  const check = repo.start();
+  expect(await check.ended, check.stderr()).toBe(0);
+  expect(check.stderr()).toContain("commit them: a.txt;");
+  expect(check.stderr()).toContain(
+    "ignore them in git: out0, out1, out2, out3 (2 more files changed)",
+  );
+  expect(check.stderr()).not.toContain("mine.txt");
 });
