@@ -1,7 +1,8 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { MODELS, explore, runModel, withConstants } from "@/scripts/models";
+import { MODELS, runModel, withConstants, type Model } from "@/scripts/models";
 import { REPO_ROOT } from "@/test/shared/helpers/packages";
 import { spawnHeavyTimeout } from "@/test/shared/timeouts";
 
@@ -10,7 +11,6 @@ import { spawnHeavyTimeout } from "@/test/shared/timeouts";
 setDefaultTimeout(spawnHeavyTimeout());
 
 const read = (file: string) => readFileSync(path.join(REPO_ROOT, file), "utf8");
-const sourceOf = (model: string) => /^\/\/ Source: (\S+)$/mu.exec(model)?.[1] ?? "";
 
 type Export = { name: string; code: string[] };
 
@@ -28,7 +28,7 @@ const declares = (source: string, name: string): boolean =>
     source,
   );
 
-/** The functions the model's `Code:` comments name that its source file does not declare. */
+/** The functions the model's `Code:` comments name that its sources do not declare. */
 const missingIn = (model: string, source: string): string[] =>
   [...model.matchAll(/\/\*\*((?:(?!\*\/).)*)\*\//gsu)]
     .flatMap(([, comment = ""]) => codeIn(comment))
@@ -41,8 +41,8 @@ test("every model file is checked by `bun run models`", () => {
   expect(MODELS.map((model) => model.file).toSorted()).toEqual(files.toSorted());
 });
 
-for (const { file, invariants } of MODELS) {
-  test(`${file}: each step names a function its source file still has`, () => {
+for (const { file, sources, invariants } of MODELS) {
+  test(`${file}: each step names a function the code still has`, () => {
     const model = read(file);
     const exported = exportsOf(model);
     expect(
@@ -51,19 +51,23 @@ for (const { file, invariants } of MODELS) {
     ).toEqual(invariants);
     expect(exported.length).toBeGreaterThan(invariants.length);
     expect(
-      missingIn(model, read(sourceOf(model))),
-      `functions gone from ${sourceOf(model)}: bring the model in line with the code`,
+      missingIn(model, sources.map(read).join("\n")),
+      `functions gone from ${sources.join(", ")}: bring the model in line with the code`,
     ).toEqual([]);
   });
-
-  test(`${file}: CI checks it when its source file changes`, () => {
-    const pattern = /grep -E '(\^\(test\/models\/[^']+)'/u.exec(read(".github/workflows/ci.yml"));
-    const triggers = new RegExp(pattern?.[1] ?? "$^", "u");
-    expect(triggers.test(sourceOf(read(file)))).toBe(true);
-    expect(triggers.test(file)).toBe(true);
-    expect(triggers.test("packages/workit-core/src/core/procs.ts")).toBe(false);
-  });
 }
+
+test("CI finds every source file of the models in scripts/models.ts", () => {
+  const command = /sources=\$\((grep [^\n]+) \|\| true\)/u.exec(read(".github/workflows/ci.yml"));
+  const found = spawnSync("bash", ["-c", command?.[1] ?? "false"], {
+    cwd: REPO_ROOT,
+    encoding: "utf8",
+    timeout: 10_000,
+  });
+  expect(found.stdout.trim().split("\n").toSorted()).toEqual(
+    MODELS.flatMap(({ sources }) => sources).toSorted(),
+  );
+});
 
 test("a renamed function is reported", () => {
   const model = "/** Code: `takeLock` */\nexport const lock = () => {};\n";
@@ -79,47 +83,58 @@ export const add = () => {
 export const small = () => count < 3;
 `;
 
-const run = async (source: string, bugs = [] as (typeof MODELS)[number]["bugs"]) => {
-  const lines: string[] = [];
-  const model = { file: "test/models/counter.tla.ts", invariants: [], bugs };
-  const ok = await runModel(model, source, (line) => void lines.push(line));
-  return { ok, text: lines.join("\n") };
+const run = async (source: string, bugs: Model["bugs"] = [], options = {}) => {
+  const model = { file: "test/models/counter.tla.ts", sources: [], invariants: ["small"], bugs };
+  return (await runModel(model, source, options)).join("\n");
 };
 
 test("a model whose invariants hold passes with its states counted", async () => {
-  expect(await run(COUNTER)).toEqual({ ok: true, text: "ok   counter: 3 states, small hold" });
+  expect(await run(COUNTER)).toBe("ok   counter: 3 states, small hold");
 });
 
-test("a broken invariant fails with the shortest trace", async () => {
-  const { ok, text } = await run(COUNTER.replace("count < 3;", "count < 2;"));
-  expect(ok).toBe(false);
-  expect(text).toContain("small does not hold");
+test("every broken invariant is reported, each with its shortest trace", async () => {
+  const text = await run(
+    `${COUNTER.replace("count < 3;", "count < 2;")}export const none = () => count === 0;\n`,
+  );
+  expect(text).toContain("FAIL counter: none does not hold");
+  expect(text).toContain("FAIL counter: small does not hold");
   expect(text).toContain("1. add\n         count = 1\n    2. add\n         count = 2");
 });
 
 test("a check that proves nothing fails", async () => {
-  const noInvariant = COUNTER.replace(/export const small.*\n/u, "");
-  const noStep = COUNTER.replace("if (count < 2)", "if (count > 2)");
-  const noState = "export const fine = () => true;\n";
-  const skipped = `${COUNTER}export const set = (to: any) => {\n  count = to;\n};\n`;
-  const noLoad = `import { gone } from "./gone.ts";\n${COUNTER}export const g = () => gone();\n`;
-  for (const source of [noInvariant, noStep, noState, skipped, noLoad]) {
-    const { ok, text } = await run(source);
-    expect(ok, `${source}\n${text}`).toBe(false);
-    expect(text).toStartWith("FAIL counter: ");
-  }
+  const cases = {
+    "no invariant": COUNTER.replace(/export const small.*\n/u, ""),
+    "no step": COUNTER.replace("if (count < 2)", "if (count > 2)"),
+    "no state": "export const small = () => true;\n",
+    skipped: `${COUNTER}export const set = (to: any) => {\n  count = to;\n};\n`,
+    "does not load": `import { gone } from "./gone.ts";\n${COUNTER}export const g = () => gone();\n`,
+    "invariant gone": COUNTER.replace("small", "little"),
+  };
+  for (const [name, source] of Object.entries(cases))
+    expect(await run(source), name).toStartWith("FAIL counter: ");
+});
+
+test("a search that does not end fails with the model's name", async () => {
+  const endless = `let list: number[] = [];
+export const push = (item: 0 | 1 | 2 | 3) => {
+  list.push(item);
+};
+export const small = () => list.length >= 0;
+`;
+  expect(await run(endless, [], { limitMs: 4_000 })).toBe(
+    "FAIL counter: the search did not end within 4 s",
+  );
 });
 
 test("a known bug the model no longer finds fails", async () => {
-  const found = { name: "steps of three", set: { STEP: "two" }, breaks: "small" };
-  expect((await run(COUNTER, [found])).ok).toBe(true);
-  const { ok, text } = await run(COUNTER.replace("? 1 : 3", "? 1 : 1"), [found]);
-  expect(ok).toBe(false);
-  expect(text).toContain("the model cannot find it: steps of three");
+  const bug = { name: "steps of three", set: { STEP: "two" }, breaks: ["small"] };
+  expect(await run(COUNTER, [bug])).toContain("ok   counter: finds steps of three: small fails");
+  expect(await run(COUNTER.replace("? 1 : 3", "? 1 : 1"), [bug])).toContain(
+    "FAIL counter: the model cannot find steps of three: small holds",
+  );
 });
 
-test("a constant or an invariant the model does not have is an error", async () => {
+test("a constant the model does not have is an error", () => {
   expect(() => withConstants(COUNTER, { STEP: "three" })).toThrow("no constant STEP");
   expect(() => withConstants(COUNTER, { GONE: "two" })).toThrow("no constant GONE");
-  await expect(explore(COUNTER, "counter.tla.ts", "gone")).rejects.toThrow("no invariant gone");
 });

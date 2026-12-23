@@ -89,33 +89,33 @@ commands stay serial; the CI shards choose their own mode ([below](#ci-shards)).
 `bun run models` checks two of Workit's own concurrent protocols with
 [TLA-ts](https://github.com/aidenybai/tla-ts) (npm `tla`, a 0.0.x preview,
 pinned exactly): it runs every order of a model's steps, and prints the states
-it explored and, on a failure, the shortest trace.
+it explored and, for each invariant that fails, the shortest trace.
 
 | Model (`test/models/`) | Code | What must hold |
 | --- | --- | --- |
-| `worktree-trash.tla.ts` | `core/cleanup.ts` | two cleanups, a restore, a purge and a crash after any step never share a worktree or lose its commit |
-| `launch-binding.tla.ts` | `v2/lifecycle.ts` of the OpenCode adapter | late, failed, continued and reloaded launches never leave two running workers on one worktree, and a judge stays one |
+| `worktree-trash.tla.ts` | `core/cleanup.ts` | two cleanups, a restore, a purge and a crash after any step never work on one worktree at once, lose its commit before its days are over, or delete one the user changed or keeps |
+| `launch-binding.tla.ts` | `v2/lifecycle.ts` of the OpenCode adapter | late, failed, cancelled, continued and reloaded launches never leave two running workers on one worktree, a hold nobody uses, or a worker bound to another launch's child; a judge stays one |
 
 A model is a second copy of the logic, so a pass says nothing about code that
-moved on without it:
+moved on without it, nor about what its head comment lists as not modelled:
 
 - Each exported step names the function it stands for (`Code:`), and
   `test/models/models.test.ts` fails when that function is gone or renamed.
   When you change what such a function does, change the model in the same PR.
-- `MODELS` in `scripts/models.ts` lists each model's known bugs: a constant that
-  puts the bug back in, and the invariant that must then fail. A bug the model
-  no longer finds fails the run. `--trace` prints each trace state by state.
-- `open: true` marks a defect the code still has. The run prints it as `OPEN`
-  and passes; the PR that fixes the code drops the mark.
+- A model's constants are what the code does. `MODELS` in `scripts/models.ts`
+  lists the bugs that setting one puts in, and the invariants that must then
+  fail; a bug the model no longer finds fails the run. `--trace` prints each
+  trace state by state. `--alone` takes minutes: it also checks that a bug
+  marked `alone` breaks no other invariant.
 - `tla` exits 0 for a file it could not check. The runner fails instead when a
-  model does not load, has no invariant, runs no step, or has an export TLA-ts
-  skips.
+  model does not load, has no invariant, runs no step, has an export TLA-ts
+  skips, or does not end in 90 s.
 
-Keep a model small: a few actors, unions of string literals, one step per git
-command or hook call. The state of a protocol that has no race between
-processes or events belongs in a table test. CI's `model checks` job runs when
-a model, its source file, the runner or the `tla` pin changes, and on the
-release train; a new model adds its source file to the `changes` job.
+Keep a model small (a few thousand states): a few actors, unions of string
+literals, one step per git command or hook call. A protocol without a race
+between processes or events belongs in a table test. CI's `model checks` job
+runs when a model, the code it copies, the runner or the `tla` pin changes, and
+on the release train; it reads that code's paths from `sources` in `MODELS`.
 
 ## Agent-behaviour eval
 

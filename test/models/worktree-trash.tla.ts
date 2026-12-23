@@ -1,134 +1,211 @@
-// The worktree trash: one merged worktree, two cleanups, a restore and a purge
-// at once, each of which can die after any step. TLA-ts runs every order.
-// Source: packages/workit-core/src/core/cleanup.ts
+// The worktree trash: one merged worktree and its branch, two cleanups, a
+// restore, a purge and the user at once. Each command can die after any step.
+// TLA-ts runs every order.
+// scripts/models.ts lists the code it copies.
 //
-// Each exported step is one git command (or one file write) of that file, and
-// `Code:` names the function it stands for. Not modelled: pinned refs,
-// scratch dirs and ignored files, which no other step reads.
+// Each exported step is one git command or file write of that code, and
+// `Code:` names the function it stands for. The constants are what the code
+// does; scripts/models.ts sets each to a bug that the model must find.
+// Not modelled: pinned refs, scratch dirs, ignored files, other sessions, a
+// trash that is not mounted, a commit made while a cleanup runs, and two
+// cleanups that delete a branch without a trash entry at once: no claim covers
+// that, so a restore of the branch in between is lost.
 
-/** How a lock is taken: in one step, or as `git worktree lock` does (#1272). */
-const LOCK = "exclusive" as "exclusive" | "two-step";
-/**
- * Whether a restore waits for a running cleanup to finish. The code waits only
- * while the worktree is not moved yet: the open defect in scripts/models.ts.
- */
-const RESTORE_WAITS = "always" as "always" | "until-moved";
+/** Who claims the worktree before it works on it (`claimWorktree`). */
+const CLAIMS = "all" as "all" | "no cleanup" | "no restore";
+/** A dead owner's claim is followed by one that only one process can create. */
+const TAKE_OVER = "one" as "one" | "whoever saw it";
+/** `git worktree lock` looks for a lock, then writes one (#1272). */
+const LOCK = "one step" as "one step" | "two steps";
+const BACKUP = "first" as "first" | "never";
+const BACKUP_KEPT = "its days" as "its days" | "until any purge";
+const PURGE_READS = "changes" as "changes" | "only the age";
+const RESTORE_READS = "the record" as "the record" | "nothing";
+const RESTORE_UNLOCKS = "last" as "last" | "first";
 
-type Cleanup = "a" | "b";
-type CleanupStep = "idle" | "checked" | "looked" | "locked" | "moved" | "detached" | "backed-up";
+type Who = "a" | "b";
+type Step =
+  | "idle"
+  | "checked"
+  | "claimed"
+  | "looked"
+  | "locked"
+  | "moved"
+  | "detached"
+  | "backed up";
 
-let cleanup: { a: CleanupStep; b: CleanupStep } = { a: "idle", b: "idle" };
-let restore: "idle" | "back" | "revived" | "attached" = "idle";
-let purge: "idle" | "judged" = "idle";
+let cleanup = { a: "idle", b: "idle" } as Record<Who, Step>;
+let restore = "idle" as "idle" | "claimed" | "back" | "revived" | "attached";
+let purge = "idle" as "idle" | "judged" | "deleting";
+let claim = "free" as "free" | "held" | "dead";
+/** Only where a take-over is two steps: the cleanup found the owner dead, and takes it over next. */
+let sawDead = { a: false, b: false };
 
 /** Where the worktree is; `gone` once purged. */
-let place: "home" | "trash" | "gone" = "home";
-/** The lock file, whose reason also makes the worktree a trash entry. */
+let place = "home" as "home" | "trash" | "gone";
+/** The lock file, whose reason makes the worktree a registered trash entry. */
 let locked = false;
-/** Its 14 days in the trash are over. */
-let expired = false;
+/** Since the lock: under a day, long enough for the size limit, or all its days. */
+let age = "fresh" as "fresh" | "a day" | "expired";
+/** A purge began to delete the tree. */
+let purging = false;
 /** The worktree's HEAD names the branch, or holds the commit itself. */
-let head: "branch" | "commit" = "branch";
+let head = "branch" as "branch" | "commit";
 let branch = true;
-let backup = false;
-let edited = false;
+/** The newest backup ref. */
+let backup = "none" as "none" | "fresh" | "expired";
+/** The user changed or keeps it. */
+let wanted = false;
 /** Restored less than a day ago. */
 let restored = false;
 
-const holds = (who: Cleanup) => cleanup[who] === "locked" || cleanup[who] === "moved";
-const asleep = (who: Cleanup) => cleanup[who] === "idle" || cleanup[who] === "checked";
-/** No cleanup is past its lock: MOVING_MS is longer than one takes, unless it died. */
-const settled = () => asleep("a") && asleep("b");
+const other = (who: Who): Who => (who === "a" ? "b" : "a");
+const mayClaim = () => claim !== "held";
+const release = (who: Who) => {
+  if (CLAIMS !== "no cleanup" && place !== "gone") claim = "free";
+  cleanup[who] = "idle";
+};
+/** Code: `claimWorktree`; whether the cleanup has the claim now. */
+const take = (who: Who): boolean => {
+  if (CLAIMS === "no cleanup") return true;
+  const saw = sawDead[who];
+  sawDead[who] = TAKE_OVER === "whoever saw it" && claim === "dead" && !saw;
+  if (sawDead[who] || (claim === "held" && !saw)) return false;
+  claim = "held";
+  return true;
+};
 
-/** Code: `keepReason` finds what the user changes in the worktree. */
-export const edit = (change: boolean) => {
-  if (place === "home") edited = change;
+/**
+ * Code: `keepReason` finds a change, `keptBy` a keep. Neither comes once a
+ * purge began: what it left of a tree cannot tell a change.
+ */
+export const want = (it: boolean) => {
+  if (place !== "gone" && purge === "idle" && !purging) wanted = it;
 };
 
 /** Code: `sweepWorktrees` lists the worktree and `removalCheck` lets it go. */
-export const check = (who: Cleanup) => {
+export const check = (who: Who) => {
   if (cleanup[who] !== "idle" || place !== "home" || locked) return;
-  if (edited || restored || head !== "branch") return;
+  if (wanted || restored || head !== "branch") return;
   cleanup[who] = "checked";
 };
 
-/** Code: `takeLock`, the first half of a lock taken in two steps. */
-export const lookForLock = (who: Cleanup) => {
-  if (LOCK !== "two-step" || cleanup[who] !== "checked") return;
-  cleanup[who] = locked || place !== "home" ? "idle" : "looked";
+/** Code: `trashWorktree` claims the worktree. */
+export const claimToTrash = (who: Who) => {
+  if (cleanup[who] !== "checked") return;
+  if (take(who)) cleanup[who] = "claimed";
 };
 
-/** Code: `takeLock` */
-export const lock = (who: Cleanup) => {
-  if (cleanup[who] !== (LOCK === "two-step" ? "looked" : "checked")) return;
-  if (LOCK === "exclusive" && (locked || place !== "home")) {
-    cleanup[who] = "idle";
-    return;
+/** Code: `takeLock`, or the first half of one that takes two steps. */
+export const lock = (who: Who) => {
+  if (cleanup[who] !== "claimed") return;
+  if (locked || place !== "home") release(who);
+  else if (LOCK === "two steps") cleanup[who] = "looked";
+  else {
+    locked = true;
+    age = "fresh";
+    cleanup[who] = "locked";
   }
+};
+
+/** Code: `takeLock`, the second half where it takes two steps. */
+export const writeLock = (who: Who) => {
+  if (cleanup[who] !== "looked") return;
   locked = true;
-  expired = false;
+  age = "fresh";
   cleanup[who] = "locked";
 };
 
-/** Code: `trashWorktree` moves the worktree to the trash. */
-export const move = (who: Cleanup) => {
+/** Code: `moveToTrash` moves the worktree beside the others. */
+export const move = (who: Who) => {
   if (cleanup[who] !== "locked" || place !== "home") return;
   place = "trash";
   cleanup[who] = "moved";
 };
 
-/** Code: `trashWorktree` detaches HEAD; where the worktree is away again it stops. */
-export const detach = (who: Cleanup) => {
-  if (cleanup[who] !== "moved") return;
-  if (place === "trash") head = "commit";
-  cleanup[who] = place === "trash" ? "detached" : "idle";
+/** Code: `detachTrashed` */
+export const detach = (who: Who) => {
+  if (cleanup[who] !== "moved" || place !== "trash") return;
+  head = "commit";
+  cleanup[who] = "detached";
 };
 
-/** Code: `trashWorktree` moves the worktree back after a step that failed. */
-export const moveBack = (who: Cleanup) => {
+/** Code: `moveToTrash` moves the worktree back after a step that failed. */
+export const moveBack = (who: Who) => {
   if (cleanup[who] !== "moved" || place !== "trash") return;
   place = "home";
   cleanup[who] = "locked";
 };
 
-/** Code: `trashWorktree` unlocks the worktree it could not move. */
-export const unlock = (who: Cleanup) => {
+/** Code: `moveToTrash` unlocks what it could not move, and `trashWorktree` lets go. */
+export const unlock = (who: Who) => {
   if (cleanup[who] !== "locked") return;
   locked = false;
-  cleanup[who] = "idle";
+  release(who);
 };
 
-/** Code: `backupBranch`, once no worktree is on the branch. */
-export const backUpBranch = (who: Cleanup) => {
-  if (cleanup[who] !== "detached") return;
-  if (!branch || head === "branch") {
-    cleanup[who] = "idle";
+/** Code: `trashWorktree` lets go of the worktree it trashed. */
+export const letGo = (who: Who) => {
+  if (cleanup[who] === "detached") release(who);
+};
+
+/** Code: `finishTrash` detaches, under a claim, what a dead cleanup left on its branch. */
+export const finish = () => {
+  if (!mayClaim() || !locked || place !== "trash" || head !== "branch" || !branch) return;
+  head = "commit";
+  claim = "free";
+};
+
+/**
+ * Code: `dropRef` claims the branch's trash entry, sees that no worktree is on
+ * the branch, and makes the backup (`backupBranch`). `sweepBranches` and later
+ * cleanups delete a branch too, so it need not be this one's own worktree.
+ */
+export const backUpBranch = (who: Who) => {
+  if (cleanup[who] !== "idle" || !branch) return;
+  if (place === "gone" ? cleanup[other(who)] === "backed up" : head === "branch") return;
+  if (place !== "gone" && !take(who)) return;
+  if (BACKUP === "first") backup = "fresh";
+  cleanup[who] = "backed up";
+};
+
+/** Code: `cleanMergedBranch` deletes with `update-ref -d`, which git never refuses. */
+export const dropBranch = (who: Who) => {
+  if (cleanup[who] !== "backed up") return;
+  branch = false;
+  release(who);
+};
+
+/** Code: `restoreTrash` claims the entry and `restoreEntry` reads its record. */
+export const restoreClaim = () => {
+  if (restore !== "idle" || !locked || place === "gone") return;
+  if (purging && RESTORE_READS === "the record") return;
+  if (CLAIMS !== "no restore") {
+    if (!mayClaim()) return;
+    claim = "held";
+  }
+  if (RESTORE_UNLOCKS === "first") locked = false;
+  restore = "claimed";
+};
+
+/** Code: `restoreEntry` moves the worktree back, or finds it was never moved. */
+export const restoreMove = () => {
+  if (restore !== "claimed") return;
+  if (place === "gone") {
+    restore = "idle";
     return;
   }
-  backup = true;
-  cleanup[who] = "backed-up";
-};
-
-/** Code: `deleteBranch`; git refuses a branch that is checked out. */
-export const dropBranch = (who: Cleanup) => {
-  if (cleanup[who] !== "backed-up") return;
-  if (head !== "branch") branch = false;
-  cleanup[who] = "idle";
-};
-
-/** Code: `restoreTrash` moves the worktree back, or finds it was never moved. */
-export const restoreMove = () => {
-  if (restore !== "idle" || !locked || place === "gone") return;
-  if ((RESTORE_WAITS === "always" || place === "home") && !settled()) return;
   place = "home";
   restore = "back";
 };
 
-/** Code: `reviveBranch` makes the branch again and drops its backup. */
+/** Code: `reviveBranch`: a branch that is there keeps its backup. */
 export const restoreBranch = () => {
   if (restore !== "back") return;
-  branch = true;
-  backup = false;
+  if (!branch) {
+    branch = true;
+    backup = "none";
+  }
   restore = "revived";
 };
 
@@ -139,58 +216,127 @@ export const restoreHead = () => {
   restore = "attached";
 };
 
-/** Code: `restoreTrash` marks the worktree restored, then unlocks it. */
+/** Code: `restoreEntry` marks the worktree restored and unlocks it. */
 export const restoreUnlock = () => {
   if (restore !== "attached") return;
   restored = true;
   locked = false;
+  if (CLAIMS !== "no restore") claim = "free";
   restore = "idle";
 };
 
-/** Code: `purgeHold` lets an expired trash entry go. */
-export const judgePurge = () => {
-  if (purge !== "idle" || !locked || !expired || place !== "trash") return;
-  if (head === "commit" && !edited) purge = "judged";
+/** Code: `restoreTrash` brings back a branch alone, by `reviveBranch`. */
+export const restoreOnlyBranch = () => {
+  if (restore !== "idle" || place !== "gone" || branch || backup === "none") return;
+  branch = true;
+  backup = "none";
 };
 
-/** Code: `purgeTrash` removes the worktree for good; git refuses one that is away. */
-export const purgeWorktree = () => {
+/** Code: `purgeEntry` claims the entry and `purgeHold` lets it go: expired, or oldest over the size limit. */
+export const purgeClaim = () => {
+  if (purge !== "idle" || !mayClaim() || !locked || place !== "trash") return;
+  if ((!purging && age === "fresh") || (head === "branch" && !branch)) return;
+  if (wanted && PURGE_READS === "changes") return;
+  claim = "held";
+  purge = "judged";
+};
+
+/** Code: `purgeEntry` records that it deletes (`writeRecord`), before the first file goes. */
+export const purgeMark = () => {
   if (purge !== "judged") return;
+  if (place === "trash") purging = true;
+  purge = "deleting";
+};
+
+/** Code: `purgeEntry` removes what is left; git refuses a path that is no worktree. */
+export const purgeDelete = () => {
+  if (purge !== "deleting") return;
   if (place === "trash") {
     place = "gone";
     locked = false;
+    purging = false;
   }
+  claim = "free";
   purge = "idle";
 };
 
-/** Code: `purgeTrash` deletes the backup ref of a deleted branch. */
+/** Code: `purgeTrash` deletes an expired backup ref, unless an entry that stays was on the branch. */
 export const purgeBackup = () => {
-  if (expired) backup = false;
+  if (BACKUP_KEPT === "until any purge") backup = "none";
+  if (backup === "expired" && !(locked && place !== "gone")) backup = "none";
 };
 
-/** Code: `restoredHold` and `purgeTrash` read the clock; no command runs for days. */
-export const daysPass = () => {
+/** Code: `emptyTrash`: the user takes everything for expired, at any time. */
+export const emptyNow = () => {
+  if (purge !== "idle" || !(locked || place === "gone")) return;
+  age = "expired";
+  if (backup === "fresh") backup = "expired";
+};
+
+/**
+ * Code: `restoredHold` and `purgeTrash` read the clock; no command runs for a
+ * day. A backup is older than the entry only while its branch is still there.
+ */
+export const timePasses = (of: "entry" | "backup") => {
   if (cleanup.a !== "idle" || cleanup.b !== "idle") return;
-  if (restore !== "idle" || purge !== "idle" || place === "gone") return;
+  if (restore !== "idle" || purge !== "idle") return;
   restored = false;
-  expired = locked;
+  if (of === "entry") age = age === "fresh" ? "a day" : "expired";
+  else if (backup === "fresh" && (branch || age === "expired")) backup = "expired";
 };
 
-/** Code: `trashWorktree` or `restoreTrash` or `purgeTrash` dies after any step. */
-export const crash = (who: Cleanup | "restore" | "purge") => {
-  if (who === "restore") restore = "idle";
-  else if (who === "purge") purge = "idle";
-  else cleanup[who] = "idle";
+const claims = (who: Who) =>
+  CLAIMS !== "no cleanup" &&
+  place !== "gone" &&
+  cleanup[who] !== "idle" &&
+  cleanup[who] !== "checked";
+
+/** Code: `claimWorktree`: a command that dies after any step leaves its claim behind. */
+export const die = (who: Who | "restore" | "purge") => {
+  if (who === "restore") {
+    if (restore !== "idle" && CLAIMS !== "no restore") claim = "dead";
+    restore = "idle";
+  } else if (who === "purge") {
+    if (purge !== "idle") claim = "dead";
+    purge = "idle";
+  } else {
+    if (claims(who)) claim = "dead";
+    cleanup[who] = "idle";
+    sawDead[who] = false;
+  }
 };
 
+const works = (who: Who) =>
+  cleanup[who] !== "idle" &&
+  cleanup[who] !== "checked" &&
+  cleanup[who] !== "claimed" &&
+  cleanup[who] !== "looked";
+const restores = () => restore !== "idle" && restore !== "claimed";
+const purges = () => purge === "deleting";
+
+const moves = (who: Who) => works(who) && cleanup[who] !== "backed up";
 /** Two cleanups never move one worktree. */
-export const oneHolder = () => !(holds("a") && holds("b"));
+export const oneCleanup = () => !moves("a") || !moves("b");
 
-/** What is in the trash is still listed there, so a restore finds it. */
+/** A cleanup, a restore and a purge never work on it at once. */
+export const oneAtWork = () => {
+  if (place === "gone") return true;
+  if (works("a") || works("b")) return !restores() && !purges();
+  return !restores() || !purges();
+};
+
+/** What is in the trash is a registered entry, so a restore finds it. */
 export const trashIsListed = () => place !== "trash" || locked;
 
-/** Until the purge, a ref or a detached HEAD keeps the commit. */
-export const commitIsKept = () => place === "gone" || branch || backup || head === "commit";
+/** Until its days are over, the user can find the commit: by branch, backup or trash entry. */
+export const commitIsKept = () =>
+  branch ||
+  backup !== "none" ||
+  (locked && place !== "gone" && head === "commit") ||
+  (place === "gone" && age === "expired");
 
-/** Only an expired worktree without changes is deleted. */
-export const onlyExpiredGoes = () => place !== "gone" || (expired && !edited);
+/** A worktree the user changed or keeps, or trashed today, is never deleted. */
+export const onlyDueGoes = () => place !== "gone" || (!wanted && age !== "fresh");
+
+/** A restore never brings back a tree that a purge began to delete. */
+export const restoredIsWhole = () => place !== "home" || !purging;

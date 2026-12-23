@@ -92,11 +92,13 @@ jobs:
           else
             echo "docs_only=false" >> "$GITHUB_OUTPUT"
           fi
-          # A model, the source file it copies (its `// Source:` line), the
-          # runner, or the TLA-ts pin.
-          model=$(printf '%s\n' "$files" | grep -E '^(test/models/|scripts/models\.ts$|packages/workit-core/src/core/cleanup\.ts$|packages/workit-opencode/src/v2/lifecycle\.ts$)' || true)
-          pin=$(git diff HEAD^1 HEAD -- package.json | grep -E '^[-+] *"tla":' || true)
-          if [[ -n "$model" || -n "$pin" ]]; then
+          # A model, the code it copies (the quoted paths in scripts/models.ts,
+          # the only list), the runner, or the TLA-ts pin. No list: run them.
+          sources=$(grep -oE '"packages/[^"]+"' scripts/models.ts | tr -d '"' || true)
+          model=$(printf '%s\n' "$files" | grep -E '^(test/models/|scripts/models\.ts$)' || true)
+          source=$(printf '%s\n' "$files" | grep -Fx -- "$sources" || true)
+          pin=$(git diff HEAD^1 HEAD -- package.json bun.lock | grep -E '^[-+] *"tla":' || true)
+          if [[ -z "$sources" || -n "$model" || -n "$source" || -n "$pin" ]]; then
             echo "models=true" >> "$GITHUB_OUTPUT"
           else
             echo "models=false" >> "$GITHUB_OUTPUT"

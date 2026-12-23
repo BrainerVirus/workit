@@ -3,12 +3,15 @@
 // every order of the steps in test/models/*.tla.ts, and a crash after any.
 //
 //   bun run models                 check every model, and that it finds its known bugs
+//   bun run models --alone         also check that each bug marked so breaks nothing else (minutes)
 //   bun run models --trace         print the known bugs' traces state by state
 //   bun run models <file.tla.ts>…  check other model files
 //
-// A model that loads nothing, skips a function or explores nothing fails:
-// `tla` itself exits 0 for it. docs/agents/testing.md says how to change one.
+// A model that loads nothing, skips a function, explores nothing or does not
+// end fails: `tla` itself exits 0 for the first ones.
+// docs/agents/testing.md says how to change one.
 import { readFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { check, compile, formatValue, parseConfig } from "tla";
 
@@ -18,56 +21,162 @@ type Bug = {
   name: string;
   /** The model's constants that put the bug in. */
   set: Record<string, string>;
-  /** The invariant that must fail then. */
-  breaks: string;
-  /** The code has this defect today: drop the entry with its fix. */
-  open?: true;
+  /** The invariants that must fail then. */
+  breaks: string[];
+  /** No other invariant fails then, so this one is needed (`--alone`). */
+  alone?: true;
 };
 
-export type Model = { file: string; invariants: string[]; bugs: Bug[] };
+/** `sources`: the code the model copies. CI reads these paths from here, one quoted path a line. */
+export type Model = { file: string; sources: string[]; invariants: string[]; bugs: Bug[] };
 
 export const MODELS: readonly Model[] = [
   {
     file: "test/models/worktree-trash.tla.ts",
-    invariants: ["oneHolder", "trashIsListed", "commitIsKept", "onlyExpiredGoes"],
+    sources: [
+      "packages/workit-core/src/core/cleanup.ts",
+      "packages/workit-core/src/core/store-lock.ts",
+      "packages/workit-core/src/fanout-worktree.ts",
+    ],
+    invariants: [
+      "oneCleanup",
+      "oneAtWork",
+      "trashIsListed",
+      "commitIsKept",
+      "onlyDueGoes",
+      "restoredIsWhole",
+    ],
     bugs: [
       {
-        name: "git's two-step worktree lock (#1272)",
-        set: { LOCK: "two-step" },
-        breaks: "oneHolder",
+        name: "git's two-step worktree lock and no claim (#1272)",
+        set: { CLAIMS: "no cleanup", LOCK: "two steps" },
+        breaks: ["oneCleanup"],
       },
       {
-        name: "a restore while the cleanup still deletes the branch",
-        set: { RESTORE_WAITS: "until-moved" },
-        breaks: "commitIsKept",
-        open: true,
+        name: "two cleanups take over the claim of a dead one",
+        set: { TAKE_OVER: "whoever saw it" },
+        breaks: ["commitIsKept"],
+      },
+      {
+        name: "a restore without a claim beside a purge and a cleanup (#1275)",
+        set: { CLAIMS: "no restore" },
+        breaks: ["oneAtWork", "restoredIsWhole", "commitIsKept"],
+      },
+      {
+        name: "a branch deleted without a backup",
+        set: { BACKUP: "never" },
+        breaks: ["commitIsKept"],
+        alone: true,
+      },
+      {
+        name: "a backup purged before its days are over",
+        set: { BACKUP_KEPT: "until any purge" },
+        breaks: ["commitIsKept"],
+        alone: true,
+      },
+      {
+        name: "a purge that reads only the age",
+        set: { PURGE_READS: "only the age" },
+        breaks: ["onlyDueGoes"],
+        alone: true,
+      },
+      {
+        name: "a restore that unlocks before it moves",
+        set: { RESTORE_UNLOCKS: "first" },
+        breaks: ["trashIsListed"],
+      },
+      {
+        name: "a restore of what a dead purge left",
+        set: { RESTORE_READS: "nothing" },
+        breaks: ["restoredIsWhole"],
       },
     ],
   },
   {
     file: "test/models/launch-binding.tla.ts",
-    invariants: ["oneRunner", "holdIsAlone", "judgeStaysJudge"],
+    sources: [
+      "packages/workit-opencode/src/v2/lifecycle.ts",
+      "packages/workit-opencode/src/v2/launch-match.ts",
+      "packages/workit-opencode/src/v2/child-identity.ts",
+      "packages/workit-core/src/core/task-engine.ts",
+      "packages/workit-core/src/core/workers.ts",
+    ],
+    invariants: [
+      "oneRunner",
+      "ownChild",
+      "judgeStaysJudge",
+      "failedLetsGo",
+      "endedIsStopped",
+      "cancelledLetsGo",
+      "lapsedLetsGo",
+      "openHolds",
+    ],
     bugs: [
       {
         name: "a late start that looks for no other holder (#1270)",
-        set: { LATE_START: "just starts" },
-        breaks: "oneRunner",
+        set: { LATE_START: "none" },
+        breaks: ["oneRunner"],
+        alone: true,
+      },
+      {
+        name: "a created child bound to the first launch that fits (#1281)",
+        set: { CREATED: "the first fit" },
+        breaks: ["ownChild"],
+        alone: true,
       },
       {
         name: "a child of an unknown agent continued as an implementer",
         set: { UNKNOWN_AGENT: "adopted" },
-        breaks: "judgeStaysJudge",
+        breaks: ["judgeStaysJudge"],
+        alone: true,
+      },
+      {
+        name: "a failed launch that keeps its hold",
+        set: { FAILED: "keeps the hold" },
+        breaks: ["failedLetsGo"],
+        alone: true,
+      },
+      {
+        name: "a failed continuation that leaves its worker running",
+        set: { FAILED_CONTINUATION: "stays running" },
+        breaks: ["endedIsStopped"],
+        alone: true,
+      },
+      {
+        name: "an ended child whose worker stays running",
+        set: { END: "is missed" },
+        breaks: ["endedIsStopped"],
+        alone: true,
+      },
+      {
+        name: "a cancel that does nothing",
+        set: { CANCEL: "does nothing" },
+        breaks: ["cancelledLetsGo"],
+        alone: true,
+      },
+      {
+        name: "a hold that never expires",
+        set: { EXPIRY: "is ignored" },
+        breaks: ["lapsedLetsGo"],
+        alone: true,
+      },
+      {
+        name: "a reload that drops the launch line",
+        set: { RELOAD: "drops the line" },
+        breaks: ["openHolds"],
+        alone: true,
       },
     ],
   },
 ];
 
 type Step = { call: string; changed: string[] };
+type Violation = { invariant: string; trace: Step[] };
 export type Outcome = {
   invariants: string[];
   states: number;
-  /** The first invariant that fails, by the shortest way there; null when all hold. */
-  violation: { invariant: string; trace: Step[] } | null;
+  /** Every checked invariant that fails, each by the shortest way there. */
+  violations: Violation[];
 };
 
 /** The model with its constants set, each of which it must declare with that value in its type. */
@@ -82,42 +191,102 @@ export function withConstants(source: string, set: Record<string, string>): stri
   return out;
 }
 
-/** Every order of the model's steps; throws when that proves nothing. `only` checks one invariant. */
-export async function explore(source: string, fileName: string, only?: string): Promise<Outcome> {
+/**
+ * Every order of the model's steps; throws when that proves nothing. `only`
+ * checks these invariants. One that fails is left out and the search repeated,
+ * so that every one that fails is found.
+ */
+export async function explore(
+  source: string,
+  fileName: string,
+  only?: readonly string[],
+): Promise<Outcome> {
   const spec = await compile({ source, fileName });
   // What TLA-ts skips or narrows; its types leave the field out, so a new version may drop it.
   const { notes } = spec as { notes?: unknown };
   if (!Array.isArray(notes)) throw new Error("this TLA-ts version does not say what it skips");
   if (notes.length > 0) throw new Error(`TLA-ts left something out:\n${notes.join("\n")}`);
   const config = parseConfig(spec.config);
-  const { invariants } = config;
+  const invariants = [...config.invariants];
   if (invariants.length === 0) throw new Error("the model has no invariant");
-  if (only !== undefined) {
-    if (!invariants.includes(only)) throw new Error(`the model has no invariant ${only}`);
-    config.invariants = [only];
+  const lost = (only ?? []).filter((invariant) => !invariants.includes(invariant));
+  if (lost.length > 0) throw new Error(`the model has no invariant ${lost.join(", ")}`);
+  config.invariants = [...(only ?? invariants)];
+  const violations: Violation[] = [];
+  for (;;) {
+    const printed: string[] = [];
+    const result = await check({ ...spec, config, onPrint: (line) => void printed.push(line) });
+    const states = result.distinctStates;
+    if (result.status === "invariant-violation" && result.violation) {
+      const { name, trace } = result.violation;
+      violations.push({ invariant: name, trace: stepsOf(trace) });
+      config.invariants = config.invariants.filter((invariant) => invariant !== name);
+      if (config.invariants.length === 0) return { invariants, states, violations };
+      continue;
+    }
+    if (result.status !== "success" || result.queuedStates > 0)
+      throw new Error(`the check stopped: ${result.status}\n${printed.slice(-20).join("\n")}`);
+    // One state is the start alone: no step ever ran.
+    if (states < 2) throw new Error(`the check explored ${states} states: no step ran`);
+    return { invariants, states, violations };
   }
-  const printed: string[] = [];
-  const result = await check({ ...spec, config, onPrint: (line) => void printed.push(line) });
-  const states = result.distinctStates;
-  if (result.status === "invariant-violation" && result.violation) {
-    let before: Record<string, string> = {};
-    const trace = result.violation.trace.map(({ label, state }) => {
-      const now = Object.fromEntries(
-        Object.entries(state).map(([name, value]) => [name, formatValue(value)]),
-      );
-      const changed = Object.keys(now)
-        .filter((name) => now[name] !== before[name])
-        .map((name) => `${name} = ${now[name]}`);
-      before = now;
-      return { call: label?.replace(/ line \d.*$/su, "") ?? "start", changed };
+}
+
+type Trace = NonNullable<Awaited<ReturnType<typeof check>>["violation"]>["trace"];
+
+/** The trace as calls, each with the variables it changed. */
+const stepsOf = (trace: Trace): Step[] => {
+  let before: Record<string, string> = {};
+  return trace.map(({ label, state }) => {
+    const now = Object.fromEntries(
+      Object.entries(state).map(([name, value]) => [name, formatValue(value)]),
+    );
+    const changed = Object.keys(now)
+      .filter((name) => now[name] !== before[name])
+      .map((name) => `${name} = ${now[name]}`);
+    before = now;
+    return { call: label?.replace(/ line \d.*$/su, "") ?? "start", changed };
+  });
+};
+
+/** A search longer than this is taken not to end; the slowest takes a third of it on a busy laptop. */
+const LIMIT_MS = 90_000;
+/** Searches at once: each takes a core and up to 1 GB. */
+const PARALLEL = Math.min(4, os.availableParallelism());
+let running = 0;
+const queue: (() => void)[] = [];
+
+/**
+ * `explore` in a process of its own: a search never yields, so only a kill
+ * ends one that grows without bound.
+ */
+async function exploreWithin(
+  limitMs: number,
+  ...job: Parameters<typeof explore>
+): Promise<Outcome> {
+  if (running >= PARALLEL) await new Promise<void>((resolve) => queue.push(resolve));
+  running += 1;
+  try {
+    const child = Bun.spawn([process.execPath, import.meta.path, "--explore"], {
+      stdin: new Blob([JSON.stringify(job)]),
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: limitMs,
+      killSignal: "SIGKILL",
     });
-    return { invariants, states, violation: { invariant: result.violation.name, trace } };
+    const [text, errors] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ]);
+    if (child.signalCode === "SIGKILL")
+      throw new Error(`the search did not end within ${limitMs / 1000} s`);
+    if (child.exitCode !== 0) throw new Error(errors.trim() || `exit ${child.exitCode}`);
+    return JSON.parse(text) as Outcome;
+  } finally {
+    running -= 1;
+    queue.shift()?.();
   }
-  if (result.status !== "success" || result.queuedStates > 0)
-    throw new Error(`the check stopped: ${result.status}\n${printed.slice(-20).join("\n")}`);
-  // One state is the start alone: no step ever ran.
-  if (states < 2) throw new Error(`the check explored ${states} states: no step ran`);
-  return { invariants, states, violation: null };
 }
 
 const fullTrace = (trace: Step[]): string[] =>
@@ -126,75 +295,100 @@ const fullTrace = (trace: Step[]): string[] =>
     ...changed.map((line) => `         ${line}`),
   ]);
 
-/** Checks one model and its known bugs; whether all is as it must be. */
+const messageOf = (error: unknown): string => (error as Error).message;
+
+type Options = { trace?: boolean; alone?: boolean; limitMs?: number };
+
+/** Checks one model as it is and with each known bug; the lines to print, failures marked FAIL. */
 export async function runModel(
   model: Model,
   source: string,
-  out: (line: string) => void,
-  showTraces = false,
-): Promise<boolean> {
+  { trace: showTraces = false, alone = false, limitMs = LIMIT_MS }: Options = {},
+): Promise<string[]> {
   const name = path.basename(model.file, ".tla.ts");
   const file = path.resolve(REPO, model.file);
-  let ok = true;
-  const fail = (line: string) => {
-    ok = false;
-    out(`FAIL ${name}: ${line}`);
-  };
-  try {
-    const { invariants, states, violation } = await explore(source, file);
+  const search = (set: Record<string, string>, only?: readonly string[]) =>
+    exploreWithin(limitMs, withConstants(source, set), file, only);
+
+  const asIs = async (): Promise<string[]> => {
+    const { invariants, states, violations } = await search({});
     const lost = model.invariants.filter((invariant) => !invariants.includes(invariant));
-    if (lost.length > 0) fail(`TLA-ts does not check ${lost.join(", ")}`);
-    if (violation) {
-      fail(`${violation.invariant} does not hold (${states} states explored); the shortest way:`);
-      for (const line of fullTrace(violation.trace)) out(line);
-    } else out(`ok   ${name}: ${states} states, ${invariants.join(", ")} hold`);
-  } catch (error) {
-    fail((error as Error).message);
-  }
-  for (const bug of model.bugs) {
-    try {
-      const { states, violation } = await explore(withConstants(source, bug.set), file, bug.breaks);
-      if (!violation) {
-        fail(
-          `${bug.breaks} holds in ${states} states with the known bug in, so the model cannot find it: ${bug.name}`,
-        );
-        continue;
-      }
-      const { trace } = violation;
-      out(
-        `${bug.open ? "OPEN" : "ok  "} ${name}: ${bug.open ? "the code still has" : "finds"} ${bug.name}: ${bug.breaks} fails (${states} states)`,
-      );
-      if (showTraces) for (const line of fullTrace(trace)) out(line);
-      else
-        out(
-          `       ${trace
-            .slice(1)
-            .map(({ call }) => call)
-            .join(", ")}`,
-        );
-    } catch (error) {
-      fail(`${bug.name}: ${(error as Error).message}`);
-    }
-  }
-  return ok;
+    if (lost.length > 0) return [`FAIL ${name}: TLA-ts does not check ${lost.join(", ")}`];
+    if (violations.length === 0)
+      return [`ok   ${name}: ${states} states, ${invariants.join(", ")} hold`];
+    return violations.flatMap(({ invariant, trace }) => [
+      `FAIL ${name}: ${invariant} does not hold; the shortest way:`,
+      ...fullTrace(trace),
+    ]);
+  };
+
+  const withBug = async (bug: Bug): Promise<string[]> => {
+    const { states, violations } = await search(bug.set, bug.breaks);
+    const missed = bug.breaks.filter(
+      (invariant) => !violations.some((violation) => violation.invariant === invariant),
+    );
+    if (missed.length > 0)
+      return [
+        `FAIL ${name}: the model cannot find ${bug.name}: ${missed.join(", ")} holds in ${states} states`,
+      ];
+    const lines = violations.flatMap(({ invariant, trace }) => [
+      `ok   ${name}: finds ${bug.name}: ${invariant} fails`,
+      ...(showTraces
+        ? fullTrace(trace)
+        : [
+            `       ${trace
+              .slice(1)
+              .map(({ call }) => call)
+              .join(", ")}`,
+          ]),
+    ]);
+    if (!alone || !bug.alone) return lines;
+    const others = model.invariants.filter((invariant) => !bug.breaks.includes(invariant));
+    const rest = await search(bug.set, others);
+    return rest.violations.length > 0
+      ? [
+          `FAIL ${name}: ${bug.name} also breaks ${rest.violations.map(({ invariant }) => invariant).join(", ")}`,
+        ]
+      : [...lines, `       the other invariants hold (${rest.states} states)`];
+  };
+
+  const settled = await Promise.all([
+    asIs().catch((error: unknown) => [`FAIL ${name}: ${messageOf(error)}`]),
+    ...model.bugs.map((bug) =>
+      withBug(bug).catch((error: unknown) => [`FAIL ${name}: ${bug.name}: ${messageOf(error)}`]),
+    ),
+  ]);
+  return settled.flat();
 }
 
 if (import.meta.main) {
   const args = process.argv.slice(2);
-  const files = args.filter((arg) => arg !== "--trace");
-  const models = files.length
-    ? files.map((file) => ({ file: path.resolve(file), invariants: [], bugs: [] }))
-    : MODELS;
-  let failed = false;
-  for (const model of models) {
+  if (args[0] === "--explore") {
     try {
-      const source = readFileSync(path.resolve(REPO, model.file), "utf8");
-      const ok = await runModel(model, source, console.log, args.includes("--trace"));
-      failed ||= !ok;
+      const job = JSON.parse(await Bun.stdin.text()) as Parameters<typeof explore>;
+      await Bun.write(Bun.stdout, JSON.stringify(await explore(...job)));
     } catch (error) {
-      failed = true;
-      console.log(`FAIL ${model.file}: ${(error as Error).message}`);
+      await Bun.write(Bun.stderr, messageOf(error));
+      process.exitCode = 1;
+    }
+  } else {
+    const files = args.filter((arg) => !arg.startsWith("--"));
+    const models = files.length
+      ? files.map((file) => ({ file: path.resolve(file), sources: [], invariants: [], bugs: [] }))
+      : MODELS;
+    const options = { trace: args.includes("--trace"), alone: args.includes("--alone") };
+    const results = models.map(async (model) => {
+      try {
+        const source = readFileSync(path.resolve(REPO, model.file), "utf8");
+        return await runModel(model, source, options);
+      } catch (error) {
+        return [`FAIL ${model.file}: ${messageOf(error)}`];
+      }
+    });
+    for (const result of results) {
+      const lines = await result;
+      console.log(lines.join("\n"));
+      if (lines.some((line) => line.startsWith("FAIL "))) process.exitCode = 1;
     }
   }
-  process.exitCode = failed ? 1 : 0;
 }
