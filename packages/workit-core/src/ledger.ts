@@ -1267,6 +1267,33 @@ export function branchScope(cwd: string, branch: string): BranchScope {
   };
 }
 
+/**
+ * When a branch that had the name `branch` was last renamed away from it (epoch
+ * ms), or null: its older rows followed it, so a new branch of that name does
+ * not have them. A rename in the branch's own reflog was renamed back. Read
+ * from every reflog, HEAD's too, which outlives the renamed branch.
+ */
+export function nameLeftAt(cwd: string, branch: string): number | null {
+  const log = git(cwd, [
+    "log",
+    "-g",
+    "--all",
+    "--date=unix",
+    "--grep-reflog=renamed refs/heads/",
+    "--format=%gd%x09%gs",
+  ]);
+  const own = new Set<number>();
+  const left = new Set<number>();
+  for (const line of (log ?? "").split("\n")) {
+    const [selector = "", subject = ""] = line.split("\t");
+    const at = /^(?:refs\/heads\/)?(.+)@\{(\d+)\}$/u.exec(selector);
+    if (!at || RENAMED.exec(subject)?.[1] !== branch) continue;
+    (at[1] === branch ? own : left).add(Number(at[2]) * 1000);
+  }
+  const gone = [...left].filter((time) => !own.has(time));
+  return gone.length ? Math.max(...gone) : null;
+}
+
 /** `supersedeAllowed`'s branch test for rows on `branch`, following its renames. */
 export const renameAwareBranch = (scopeOf: (branch: string) => BranchScope, branch: unknown) => {
   return (target: SupersedeRow): boolean => {

@@ -102,3 +102,67 @@ test("G a judgment appended by hand, T it neither raises nor lowers the recorded
   appendFileSync(file.value, `\n${JSON.stringify(forged)}\n`);
   expect(currentJudgment(root)?.riskTier).toBe("high");
 });
+
+/** Rename at `seconds` from now: reflog times are whole seconds, so a rename needs its own. */
+const rename = (root: string, from: string, to: string, seconds: number): void => {
+  const run = spawnSync("git", ["branch", "-m", from, to], {
+    cwd: root,
+    encoding: "utf8",
+    timeout: 10_000,
+    env: {
+      ...process.env,
+      PATH: process.env.PATH,
+      GIT_COMMITTER_NAME: "t",
+      GIT_COMMITTER_EMAIL: "t@t",
+      GIT_COMMITTER_DATE: `@${Math.floor(Date.now() / 1000) + seconds} +0000`,
+    },
+  });
+  if (run.status !== 0) throw new Error(run.stderr);
+};
+
+test("G a branch judged high, W it is renamed, and renamed back, T the raise follows it", () => {
+  const root = repo();
+  judged(root, "high");
+  rename(root, "feature/x", "feature/y", 5);
+  expect(currentJudgment(root)?.riskTier).toBe("high");
+  rename(root, "feature/y", "feature/x", 10);
+  expect(currentJudgment(root)?.riskTier).toBe("high");
+});
+
+test("G a branch judged high, W it is rebased, T the raise stays", () => {
+  const root = repo();
+  judged(root, "high");
+  git(root, "switch", "-q", "main");
+  git(root, "commit", "-q", "--allow-empty", "-m", "moved");
+  git(root, "switch", "-q", "feature/x");
+  git(root, "rebase", "-q", "main");
+  expect(git(root, "merge-base", "main", "HEAD")).toBe(git(root, "rev-parse", "main"));
+  expect(currentJudgment(root)?.riskTier).toBe("high");
+});
+
+test.each([true, false])(
+  "G a branch judged high, renamed and merged (its branch deleted: %p), W a new branch takes the old name, T it starts with no raise",
+  (deleted) => {
+    const root = repo();
+    judged(root, "high");
+    rename(root, "feature/x", "feature/y", 5);
+    record(root, "pr.merged", { pr: 8, branch: "feature/y" });
+    expect(currentJudgment(root)).toBeNull();
+    git(root, "switch", "-q", "main");
+    if (deleted) git(root, "branch", "-q", "-D", "feature/y");
+    git(root, "switch", "-q", "-c", "feature/x");
+    expect(currentJudgment(root)).toBeNull();
+  },
+);
+
+test("G a branch judged high and merged under its own name, W a new branch takes that name, T it starts with no raise and takes its own", () => {
+  const root = repo();
+  judged(root, "high");
+  record(root, "pr.merged", { pr: 8 });
+  git(root, "switch", "-q", "main");
+  git(root, "branch", "-q", "-D", "feature/x");
+  git(root, "switch", "-q", "-c", "feature/x");
+  expect(currentJudgment(root)).toBeNull();
+  judged(root, "high");
+  expect(currentJudgment(root)?.riskTier).toBe("high");
+});

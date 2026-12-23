@@ -174,3 +174,56 @@ test("Given a finding resolved fixed with a passing check, When two more commits
     resolution: { evidenceIds: [verified] },
   });
 });
+
+/** Run `body` in a shell the host gave `env` (a child's session or agent id). */
+const as = async <T>(env: Record<string, string>, body: () => Promise<T>): Promise<T> => {
+  const saved = { ...process.env };
+  delete process.env.WORKIT_AGENT_ID;
+  Object.assign(process.env, env);
+  try {
+    return await body();
+  } finally {
+    for (const key of ["WORKIT_SESSION_ID", "WORKIT_AGENT_ID"])
+      if (saved[key] === undefined) delete process.env[key];
+      else process.env[key] = saved[key];
+  }
+};
+
+test.each([
+  ["a host-derived child session", { WORKIT_SESSION_ID: "lead:child" }],
+  ["a subagent on its lead's session", { WORKIT_SESSION_ID: "lead", WORKIT_AGENT_ID: "a1b2" }],
+])(
+  "Given %s, When it dismisses or defers the lead's finding, Then it is refused, --actor or not; its own it may dismiss, and the lead may do both",
+  async (_who, child) => {
+    const root = checkout();
+    const lead = { WORKIT_SESSION_ID: "lead" };
+    const [first, second] = await as(lead, async () => [
+      await recordFinding(root),
+      await recordFinding(root, { claim: "another" }),
+    ]);
+    const own = await as(child, () => recordFinding(root, { claim: "the child's" }));
+    await as(child, async () => {
+      for (const disposition of ["dismissed", "deferred"]) {
+        const refused = await resolve(root, first, disposition);
+        expect(refused.code).toBe(1);
+        expect(refused.json()).toMatchObject({
+          code: "permission_denied",
+          error: expect.stringContaining("the lead resolves it"),
+        });
+      }
+      const posing = await cli(root, [
+        "finding",
+        "resolve",
+        "--actor",
+        "lead",
+        ...payload({ findingId: first, disposition: "dismissed", reason: "no" }),
+      ]);
+      expect(posing.code).toBe(1);
+      expect((await resolve(root, own)).code).toBe(0);
+    });
+    await as(lead, async () => {
+      expect((await resolve(root, first, "dismissed")).code).toBe(0);
+      expect((await resolve(root, second, "deferred")).code).toBe(0);
+    });
+  },
+);

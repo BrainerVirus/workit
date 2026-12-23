@@ -321,6 +321,20 @@ export const mergeRows = (cwd: string): LedgerResult<ReadRow[]> => {
   return read.ok ? { ok: true, value: read.value.filter(byCli) } : read;
 };
 
+/** The CLI's recorded risks, and the merges that end them, of every branch, that verify in the hash chain, oldest first. */
+export const riskRows = (cwd: string): LedgerResult<ReadRow[]> => {
+  const read = rowsOf(
+    select(
+      cwd,
+      where(
+        (place) => (place.type === "policy.judged" || place.type === "pr.merged") && chained(place),
+      ),
+      true,
+    ),
+  );
+  return read.ok ? { ok: true, value: read.value.filter(byCli) } : read;
+};
+
 /** The CLI's newest `pr.merged` row for a PR. */
 export const lastMergeOf = (cwd: string, pr: number): StoredRow | null => {
   const read = newest(cwd, { types: ["pr.merged"] }, (row) => row.pr === pr && byCli(row));

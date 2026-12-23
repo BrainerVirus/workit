@@ -1,5 +1,5 @@
 // S17 invalid_input rate: realistic agent payloads (flat, aliased,
-// stringified, and the ≤6.x nested assessment) replayed against one branch
+// stringified) replayed against one branch
 // task through every host's parse path and the engine. None is rejected for
 // shape.
 import { afterAll, expect, test } from "bun:test";
@@ -13,12 +13,16 @@ import {
   parseAdvertisedOperation,
   type OperationFamily,
 } from "@/packages/workit-core/src/core";
+import { main } from "@/packages/workit-cli/src/main";
+import { REMOVED_FAMILIES } from "@/packages/workit-core/src/core/task-removed";
 import type { Host } from "@/packages/workit-core/src/core/task-contract";
 
-type Payload = { name: string; family: OperationFamily; input: Record<string, unknown> };
-const { payloads } = JSON.parse(
+type Payload<F = OperationFamily> = { name: string; family: F; input: Record<string, unknown> };
+const { payloads: replayed } = JSON.parse(
   readFileSync(path.join(import.meta.dir, "../fixtures/agent-payloads/replay.json"), "utf8"),
-) as { payloads: Payload[] };
+) as { payloads: Payload<string>[] };
+const removed = replayed.filter(({ family }) => Object.hasOwn(REMOVED_FAMILIES, family));
+const payloads = replayed.filter((payload) => !removed.includes(payload)) as Payload[];
 
 const roots: string[] = [];
 afterAll(() => {
@@ -62,6 +66,21 @@ test.each<Host>(["opencode", "cursor", "pi", "workit_cli"])(
         rejected.push(`${payload.name}: ${result.code} ${JSON.stringify(result.details)}`);
     }
     expect(rejected).toEqual([]);
-    expect(payloads.length).toBeGreaterThanOrEqual(15);
+    expect(payloads.length).toBeGreaterThanOrEqual(7);
   },
 );
+
+test("an old payload of each removed family gets one line: gone since 4.0, and what to use", async () => {
+  expect(removed.map(({ family }) => family).toSorted()).toEqual(["evidence", "policy", "state"]);
+  for (const { family, input } of removed) {
+    let stderr = "";
+    const code = await main([family, String(input.action), "--payload", JSON.stringify(input)], {
+      cwd: tmpdir(),
+      stdout: () => {},
+      stderr: (text) => void (stderr += text),
+    });
+    expect(code, family).toBe(2);
+    expect(stderr.trim().split("\n"), family).toHaveLength(1);
+    expect(stderr).toContain(`workit ${family} is gone since 4.0: ${REMOVED_FAMILIES[family]}`);
+  }
+});

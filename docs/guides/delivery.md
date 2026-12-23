@@ -1173,7 +1173,9 @@ is refused while a finding is open ([review](review.md)).
 
 A helper (a worker launched by OpenCode) can resolve a finding it recorded
 itself while the finding is open, as `fixed` or `dismissed`. A finding recorded
-by someone else, and any deferral or reopening, is left to the lead. Once the
+by someone else, and any deferral or reopening, is left to the lead. A child session of any host
+(`<lead>:<child>`, or a subagent the hook stamped) cannot dismiss or defer a
+finding it did not record, from the CLI either. Once the
 lead resolves or reopens a helper's finding, the lead owns it and the helper
 can no longer resolve it.
 

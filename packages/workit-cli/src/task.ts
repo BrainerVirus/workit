@@ -9,6 +9,7 @@ import {
   TaskStore,
   WorkitCore,
   compactTaskContext,
+  normalizeOperationInput,
   failure,
   success,
   type Capability,
@@ -28,6 +29,7 @@ import { type ErrorCode, type Ref } from "@workit-dev/core/src/core/task-contrac
 import { parseOperation } from "@workit-dev/core/src/core/operations";
 import { commentOnIssue, createIssue, issueTarget } from "@workit-dev/core/src/forge/issue-ops";
 import type { ForgeResult } from "@workit-dev/core/src/forge/types";
+import { childSessionId } from "@workit-dev/core/src/host-session";
 import { actorFromEnv } from "@workit-dev/core/src/ledger";
 import { connect } from "./verbs/forge-common";
 
@@ -372,6 +374,17 @@ const dispatch = (core: WorkitCore, family: OperationFamily, request: unknown): 
   }
 };
 
+/**
+ * The child session this shell is (`<lead>:<child>`), or null in the lead's.
+ * A Claude Code subagent shares its lead's session, so its agent id names it.
+ */
+const childActor = (deps: TaskCliDeps): string | null => {
+  const session = deps.actor ?? process.env.WORKIT_SESSION_ID?.trim() ?? "";
+  const agent = process.env.WORKIT_AGENT_ID?.trim();
+  if (session.includes(":")) return session;
+  return agent ? childSessionId(session || "cli", agent) : null;
+};
+
 const contextFor = (
   root: string,
   deps: TaskCliDeps,
@@ -438,10 +451,14 @@ function queueFinding(
   request: Record<string, unknown>,
   issue: number | null,
 ): Result<{ url: string | null; issue: number }> {
-  const checked = parseOperation("finding", {
-    ...request,
-    taskId: request.taskId ?? PLACEHOLDER_TASK,
-  });
+  const checked = parseOperation(
+    "finding",
+    normalizeOperationInput(
+      "finding",
+      { ...request, taskId: request.taskId ?? PLACEHOLDER_TASK },
+      "workit_cli",
+    ),
+  );
   if (!checked.ok) return checked;
   const input = checked.data as {
     claim: string;
@@ -588,13 +605,19 @@ export async function runTaskCommand(argv: string[], deps: TaskCliDeps = {}): Pr
   } catch {
     // best effort: the next command retries
   }
+  const child = parsed.parsed.family === "finding" ? childActor(deps) : null;
   const core = new WorkitCore(
     store,
     // --actor overrides the provenance actor (e.g. a Codex session id the
     // hook can match); otherwise the ambient actor.
     contextFor(
       root,
-      parsed.parsed.actor !== undefined ? { ...deps, actor: parsed.parsed.actor } : deps,
+      // A child's findings carry its own identity, whatever --actor says.
+      child !== null
+        ? { ...deps, actor: child }
+        : parsed.parsed.actor !== undefined
+          ? { ...deps, actor: parsed.parsed.actor }
+          : deps,
     ),
   );
   let result: Result<unknown>;

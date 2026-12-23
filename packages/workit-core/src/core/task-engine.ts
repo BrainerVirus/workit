@@ -1119,6 +1119,15 @@ export class WorkitCore {
           "helpers resolve their own findings as fixed or dismissed; deferring or reopening is the lead's",
         );
     }
+    if (
+      helperId === null &&
+      (input.disposition === "dismissed" || input.disposition === "deferred") &&
+      !this.leadOrRecorder(finding)
+    )
+      return failure(
+        "permission_denied",
+        `a child session does not ${input.disposition === "dismissed" ? "dismiss" : "defer"} a finding it did not record: report why, and the lead resolves it`,
+      );
     const decisionIds = fullIds(
       "decision",
       input.decisionIds,
@@ -1179,6 +1188,17 @@ export class WorkitCore {
     return entry
       ? success(changed.data.revision, null, entry)
       : failure("recovery_required", "finding disappeared");
+  }
+
+  /** The caller is a lead, or the child session (`<lead>:<child>`) that recorded `finding`. */
+  private leadOrRecorder(finding: Entry<Finding>): boolean {
+    const { actor } = this.context.caller;
+    if (!actor.includes(":")) return true;
+    const session = finding.provenance.session;
+    // A host's own tools record a bound child under its bare id.
+    return (
+      session?.kind === "host" && (session.handle === actor || actor.endsWith(`:${session.handle}`))
+    );
   }
 
   /** The newest check that passed after `finding` was recorded and still holds on this tree. */
