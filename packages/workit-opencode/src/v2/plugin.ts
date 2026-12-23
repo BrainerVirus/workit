@@ -75,6 +75,8 @@ type V2Session = {
   parentID?: string;
   directory: string;
   outcome?: "succeeded" | "failed" | "interrupted";
+  /** The agent the session runs as. */
+  agent?: string;
   model?: { id: string; providerID: string };
   /** Whether a run is in progress; undefined when the host does not say. */
   running?: boolean;
@@ -101,6 +103,7 @@ const sessionFacts = async (ctx: Context, sessionID: string): Promise<V2Session 
       parentID,
       directory,
       outcome,
+      agent: typeof session.agent === "string" ? session.agent : undefined,
       model: session.model,
       // While a run lasts, `idle` still holds the previous run's end.
       running: busy === undefined ? undefined : idle === undefined || idle < busy,
@@ -132,6 +135,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
             parentID: session.parentID,
             directory: session.directory,
             outcome: session.outcome,
+            agent: session.agent,
           }
         : null;
     },

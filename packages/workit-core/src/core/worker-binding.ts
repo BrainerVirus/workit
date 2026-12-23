@@ -27,3 +27,42 @@ export function decodeBinding(payload: string): WorkerBinding | null {
 
 export const bindingLine = (binding: WorkerBinding): string =>
   `${BINDING_PREFIX}${encodeBinding(binding)}`;
+
+const WORKTREE_LINE = /^[ \t]*WORKTREE:[ \t]*(\S.*?)[ \t]*$/gmu;
+
+/** The line a worker's assignment keeps in its scope description: the one worktree it works in. */
+export const worktreeLine = (worktree: string): string => `WORKTREE: ${worktree}`;
+
+/** `text` without its fenced code blocks and `>` quotes: what a prompt says itself, not what it cites. */
+export function unquoted(text: string): string {
+  let fence = "";
+  return text
+    .split("\n")
+    .filter((line) => {
+      const mark = /^[ \t]*(`{3,}|~{3,})(.*)$/u.exec(line);
+      if (fence) {
+        if (mark?.[1].startsWith(fence) && !mark[2].trim()) fence = "";
+        return false;
+      }
+      if (mark && !(mark[1].startsWith("`") && mark[2].includes("`"))) {
+        fence = mark[1];
+        return false;
+      }
+      return !/^[ \t]*>/u.test(line);
+    })
+    .join("\n");
+}
+
+/**
+ * The path of a text's own `WORKTREE:` line (a spawn prompt, a brief with its
+ * `(made by …)` note, or a stored scope description), never a quoted one; null
+ * when it has none, or two that differ.
+ */
+export function parseWorktreeLine(text: string): string | null {
+  const paths = new Set(
+    [...unquoted(text).matchAll(WORKTREE_LINE)].map((match) =>
+      match[1].replace(/[ \t]+\((?:made by|not made yet).*$/u, "").replace(/^`(.*)`$/u, "$1"),
+    ),
+  );
+  return paths.size === 1 ? [...paths][0] : null;
+}
