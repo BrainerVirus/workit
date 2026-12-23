@@ -29,3 +29,10 @@ export const spawnHeavyTimeout = (): number => windowsScaled(LOADED_TIMEOUT_MS);
  * macOS CI runner (three red runs on 2026-12-08). 60 s, 180 s on Windows.
  */
 export const modelTimeout = (): number => windowsScaled(60_000);
+
+/**
+ * The budget for a shared hook that removes temp dirs. It is registered before
+ * a file can set its own default, so it would get the run's 15 s: deleting a
+ * worker's temp root took 17 s on a Windows runner.
+ */
+export const REMOVE_HOOK_MS = 120_000;
