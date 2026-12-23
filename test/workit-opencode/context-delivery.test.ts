@@ -546,7 +546,7 @@ test("Given an open question, When the person writes, Then every provider's mode
     await host.prompt(LEAD, "why is it slow?", "steer", "msg_2");
     expect(told()).toHaveLength(1);
     expect(told()[0]).toMatchObject({ sessionID: LEAD, resume: false, delivery: "steer" });
-    expect(told()[0].text).toMatch(/\[[0-9a-f]{6}\] Tabs or one long page\?/u);
+    expect(told()[0].text).toMatch(/\[[0-9a-f]{6}\] "Tabs or one long page\?"/u);
     await host.prompt(LEAD, "and now?", "steer", "msg_3");
     expect(told()).toHaveLength(1);
     await host.compaction(LEAD);
