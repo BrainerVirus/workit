@@ -45,7 +45,8 @@ import {
   type World,
 } from "./cleanup-world";
 
-setDefaultTimeout(spawnHeavyTimeout());
+// A case here starts up to ten processes one after another: 15.6 s on a loaded runner.
+setDefaultTimeout(spawnHeavyTimeout() * 3);
 afterEach(reset);
 
 const SOURCE = path.resolve(import.meta.dir, "../../packages/workit-core/src/core/cleanup.ts");
@@ -1063,6 +1064,51 @@ test.skipIf(process.platform === "win32")(
     expect(gitDir(fresh)).toBe(path.join(world.main, ".git", "worktrees", "x"));
   },
 );
+
+test.skipIf(process.platform === "win32")(
+  "Given a purge whose git has deleted the claim and the record and not yet the rest, When a keep comes, Then it is too late",
+  () => {
+    const world = setup();
+    const item = swept(world);
+    const admin = path.join(world.main, ".git", "worktrees", "x");
+    const { file, log } = keeper(world, "comes", [`worktree:${item.dir}`]);
+    const { PATH, hit } = shim(
+      world,
+      "worktree remove",
+      "before",
+      `rm -f "${admin}/workit-claim" "${admin}/workit-trashed.json"; ` +
+        `(cd / && exec "${process.execPath}" "${file}" > /dev/null 2>&1) & ` +
+        `for n in $(seq 1500); do [ -e "${log}.waits" ] || [ -e "${log}" ] && break; sleep 0.02; done`,
+    );
+    start(world, job(world, item, "purge"), { PATH });
+    expect(existsSync(hit)).toBe(true);
+    for (let nth = 0; nth < 500 && !existsSync(log); nth++) Bun.sleepSync(20);
+    expect(readFileSync(log, "utf8")).toMatch(/^late: .*its deletion has begun/u);
+  },
+);
+
+test("Given a keep that waits, When the tree goes and git has begun to delete its git dir, Then it is too late", async () => {
+  const world = setup();
+  const item = swept(world);
+  const admin = path.join(world.main, ".git", "worktrees", "x");
+  const value = `worktree:${item.dir}`;
+  const first = keeper(world, "first", [value], 60_000);
+  const holds = Bun.spawn([process.execPath, first.file], { cwd: world.root, env: world.env });
+  const second = keeper(world, "second", [value]);
+  try {
+    while (!existsSync(`${first.log}.held`)) await Bun.sleep(10);
+    const waits = Bun.spawn([process.execPath, second.file], { cwd: world.root, env: world.env });
+    while (!existsSync(`${second.log}.waits`)) await Bun.sleep(5);
+    rmSync(trash(world), { recursive: true, force: true });
+    rmSync(path.join(admin, "gitdir"));
+    rmSync(path.join(admin, "workit-claim"));
+    await waits.exited;
+    expect(readFileSync(second.log, "utf8")).toMatch(/^late: .*its deletion has begun/u);
+  } finally {
+    holds.kill();
+    await holds.exited;
+  }
+});
 
 test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
   "Given a claim that somebody holds, When a keep looks at it, Then it writes nothing beside it",
