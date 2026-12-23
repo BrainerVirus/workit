@@ -485,19 +485,14 @@ its token) that authored neither branch, on a range whose set hash is the
 row's. Its 7 days run from that ledger verdict. Both the store
 (`<state>/verdicts/`) and every ledger (`<git common dir>/workit/ledger/`, a
 bare repository's or a `--separate-git-dir` one's included, or
-`<state>/folders/<slug>/ledger/` outside git) are guarded paths: an agent's Edit,
-Write or shell write to them is denied (the ledger guard), and so is a link or
-mount (`ln`, `cp -s|-l`, `install -l`, `rsync --link-dest`, `mount`, `bindfs`,
-and on Windows `mklink` and `New-Item -ItemType SymbolicLink|Junction|HardLink`)
-to them or a dir that holds them. Removing or moving `.git`, `.git/workit` or
-a dir that holds the ledger (`rm -rf`, `mv`, `rsync --delete`, `Remove-Item`, a
-glob such as `.git/w*`, a `find` that deletes ledger entries) is denied too.
-Only the host runs Workit's hooks: an agent's shell command that runs a hook
-entry itself (`node "$CLAUDE_PLUGIN_ROOT/bin/workit-hook.mjs"`,
-`bun …/hooks/run.ts`, a Codex hook bin, inside `{ …; }`, `if` or a
-loop, behind `flock`, `su -c` or `tmux`, or through `NODE_OPTIONS`) is denied
-on every host, so no agent can feed one a payload that issues a token for a
-subagent that never existed.
+`<state>/folders/<slug>/ledger/` outside git) are guarded paths: an agent's Edit
+or Write in them is denied (the ledger guard), and so is a redirect or one of
+the file commands Workit reads (`cp`, `mv`, `rm`, `tee`, `sed -i` …) on a
+literal path in them.
+A literal path is one the command spells out: absolute, relative to the working
+directory or from the home (`~`, `$HOME`), quoted or not, with `/` or `\` on
+Windows.
+`workit ledger verify-integrity` finds a changed row.
 
 `workit ledger void <id>` of a verdict shared with `--set` also retires the
 set verdict: a void row in the same store, after which it covers no PR in

@@ -15,9 +15,11 @@ agent controls cannot be sealed from inside that shell, on hosts that run
 hooks differently, and two months of trying produced a bug stream: identity
 hardening alone took 33 issues and 32 PRs. So:
 
-- No new anti-forgery or identity hardening. The existing guards
-  (`identity-env.ts`, `hook-entry.ts`, the approval-ticket deny) are frozen;
-  `hook-entry.ts` is the first to go once step 1's A/B closes.
+- No new anti-forgery or identity hardening. The identity-variable scan, the
+  hook-entry scan and the shell walk behind the ledger, registry and config
+  guards are gone (#1204): from 2026-12-09 to 2026-12-21 they denied 80
+  commands, about 75 of them wrongly, and stopped no real mistake. The
+  approval-ticket deny is frozen.
 - A bypass shown by Workit's own reviewers is recorded and closed, not fixed.
   A fix needs a failure observed in real work.
 - That bar is for follow-ups and findings that agents, reviewers and verifiers
@@ -93,6 +95,7 @@ Each one answers a mistake seen in real work:
 |---|---|
 | Raw gate bypasses: `gh pr merge`, `glab mr merge`, a push onto a protected branch or of a release tag, a forge API ref write (a routine `git push` or `gh pr create` gets a nudge toward the `workit` verb, or a deny when the workspace lacks the push or pr grant) | deepseek ran `env -u GH_TOKEN gh pr create`; 135 raw writes passed OpenCode's advisory hook. Kept on every role, not only weak-model roles: `raw-git.ts` has no role branch, and the lead's rate is 3.35 denials per 1k tool calls. |
 | A subagent's write to a literal path outside its worktree (implementer) or scratch dir (verifier, reviewer) | An implementer edits the lead's checkout. |
+| An edit tool, or a shell write to a literal path, on a ledger, a store, the state registries or the user's grants file | The CLI is the only writer; the refusal names the command to use. The ledger's hash chain shows a changed row (`workit ledger verify-integrity`). |
 | An unquoted heredoc whose body runs a command substitution, from a verifier or reviewer | 2026-11-10: a verifier's heredoc in `$HOME` ran `sed -i` over eight of the user's files; one could not be restored. |
 | An implementer's lead-owned git operations (`git worktree remove`, `branch -D`, `update-ref`, a delete push) | The lead owns topology; a worker that removes a worktree loses work. |
 | A raw git command that skips the repository's hooks: `-c core.hooksPath=…` however spelled, `--no-verify` on `commit`, `merge`, `push`, `pull` or `rebase`, `-n` on `commit`, and a `git config` write of `core.hooksPath` in any scope (`--unset` passes) | Agents skipped the commit-msg and pre-commit hooks with `-c core.hooksPath=/dev/null` (#1200); the #1206 verifier found that a `git config core.hooksPath` write left a lasting bypass, and that `pull` and `rebase` run hooks too (#1204). |

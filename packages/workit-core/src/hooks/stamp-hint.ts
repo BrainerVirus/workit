@@ -74,23 +74,3 @@ export const dropPostToolStamps = (env: NodeJS.ProcessEnv, payload: string): voi
     // An unreadable payload drops nothing.
   }
 };
-
-const IDENTITY_ENV =
-  /WORKIT_(?:AGENT_ID|HOST|SESSION_ID|SESSION_TOKEN)|\benv\b[^\n;&|]*\s(?:-[a-z]*i|--ignore-environment|-)(?:\s|$)/u;
-const STATE_NAME =
-  "(?:WORKIT_(?:STATE_DIR|CONFIG)\\w*|XDG_(?:STATE|CONFIG|DATA)_HOME|HOME|USERPROFILE|(?:LOCAL)?APPDATA|OPENCODE_SESSION_ID|PI_SESSION_ID|CODEX_THREAD_ID|CLAUDECODE|CLAUDE_CODE_ENTRYPOINT)";
-const STATE_ENV = new RegExp(
-  `${STATE_NAME}\\s*\\+?=|(?:unset|-u|--unset)[\\s=]+${STATE_NAME}|env:|EnvironmentVariable`,
-  "iu",
-);
-
-/**
- * Text that may set, unset or clear an identity, state or host variable
- * (`NAME=`, `env -u`, `env -i`): the runtime's identity guard reads it
- * (identity-env.ts, #883, #980). The Claude Code launcher's HOST_ENV and
- * ENV_BUILTIN matter only beside a `workit` call, which goes to the runtime anyway.
- */
-export const mayChangeIdentity = (text: string): boolean => {
-  const bare = text.replace(/['"\\]/gu, "");
-  return IDENTITY_ENV.test(bare) || STATE_ENV.test(bare);
-};

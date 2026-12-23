@@ -1,165 +1,176 @@
-// #1151: a ledger guard refusal names the path the command resolves to, the
-// ledger that path holds, and advice that fits the verb (rm or mv); a scratch
-// dir that holds no ledger stays removable.
-import { afterAll, expect, test } from "bun:test";
+// The registry guard (#1204): an edit tool, or a shell write to a literal path,
+// on a ledger, a store or the grants file is refused with the command to use
+// instead. Every other shell command passes: from 2026-12-09 to 2026-12-21 the
+// shell walk it replaces refused 80 commands and stopped no real mistake.
+import { afterAll, beforeAll, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { CLAUDE_CODE_DESCRIPTOR, handleHook } from "@/packages/workit-core/src/hooks/index";
+import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
+import {
+  inRepoLedger,
+  underConfig,
+  underRegistry,
+  writesOf,
+} from "@/packages/workit-core/src/hooks/write-gate";
+import { useConfigHome, type ConfigHome } from "@/test/shared/grant-home";
+import { fixture } from "./hook-fixtures";
 
-// The native realpath expands a Windows 8.3 short name (RUNNER~1), as the guard does.
 const tmp = realpathSync.native(mkdtempSync(path.join(tmpdir(), "workit-ledger-guard-")));
-/** The filesystem root an empty variable resolves to: `/`, or `C:\\` on Windows. */
-const root = path.parse(tmp).root;
 const repo = path.join(tmp, "repo");
-spawnSync("git", ["init", "-q", "-b", "feature/x", repo], { timeout: 30_000 });
+const state = path.join(tmp, "state");
 const ledger = path.join(repo, ".git", "workit", "ledger");
-mkdirSync(ledger, { recursive: true });
-writeFileSync(path.join(ledger, "ledger.jsonl"), "{}\n");
-mkdirSync(path.join(repo, "sub"));
-// The shape of an agent's scratch dir: `/tmp/claude-1000/-/<id>/scratchpad/up`.
-const scratch = path.join(tmp, "claude-1000", "-", "abc", "scratchpad", "up");
-mkdirSync(scratch, { recursive: true });
-afterAll(() => rmSync(tmp, { recursive: true, force: true }));
+const saved = process.env.WORKIT_STATE_DIR;
+let home: ConfigHome;
+beforeAll(() => {
+  process.env.WORKIT_STATE_DIR = state;
+  home = useConfigHome("workit-ledger-guard-home-");
+  spawnSync("git", ["init", "-q", "-b", "feature/x", repo], { timeout: 30_000 });
+  mkdirSync(ledger, { recursive: true });
+  writeFileSync(path.join(ledger, "ledger.jsonl"), "{}\n");
+});
+afterAll(() => {
+  home.restore();
+  if (saved === undefined) delete process.env.WORKIT_STATE_DIR;
+  else process.env.WORKIT_STATE_DIR = saved;
+  rmSync(tmp, { recursive: true, force: true });
+});
 
-/** A path as a POSIX shell spells it: Git Bash takes `C:/…`, and drops an unquoted `\`. */
-const slashed = (file: string) => file.replaceAll("\\", "/");
-/** The platform's temp dir (`/tmp` is none on Windows, and not os.tmpdir() on macOS). */
-const TEMP = slashed(realpathSync.native(tmpdir()));
-
-const shellPre = (cwd: string, command: string) =>
-  handleHook(
-    {
-      host: "opencode",
-      cwd,
-      session: { id: "s-lead", agentId: null, agentType: null, parentId: null },
-      permissionMode: "default",
-      transcriptPath: null,
-      event: {
-        kind: "shell.pre",
-        command,
-        toolUseId: null,
-        toolInput: { command },
-        dialect: "posix",
-      },
-    },
-    { descriptor: CLAUDE_CODE_DESCRIPTOR, addendum: null },
-  );
-const refusal = (cwd: string, command: string): string | null => {
-  const decision = shellPre(cwd, command);
-  return decision.kind === "deny" && decision.reason.includes("ledger guard")
-    ? decision.reason
+/** The guard's refusal of one Claude Code tool call in the repository, or null. */
+const refusal = (tool_name: string, tool_input: Record<string, unknown>): string | null => {
+  const out = dispatchHook(
+    claudeCodeAdapter,
+    fixture("claude-code", "pre-tool-use-write", repo, { tool_name, tool_input }),
+  ).json as {
+    hookSpecificOutput?: { permissionDecision?: string; permissionDecisionReason?: string };
+  };
+  return out.hookSpecificOutput?.permissionDecision === "deny"
+    ? (out.hookSpecificOutput.permissionDecisionReason ?? "")
     : null;
 };
+/** A path as a POSIX shell spells it. */
+const sh = (file: string) => file.replaceAll("\\", "/");
 
-test("Given an agent's scratch dir that holds no ledger, When the command removes it through a variable, a cd chain or a shell function, Then the ledger guard allows it", () => {
+const targets = (): Array<[file: string, guard: string, instead: string]> => [
+  [path.join(ledger, "ledger.jsonl"), "ledger guard", "workit ledger"],
+  [path.join(repo, ".git", "workit", "store.db"), "ledger guard", "workit ledger"],
+  [path.join(state, "verdicts", "sets", "ledger.jsonl"), "ledger guard", "workit ledger"],
+  [path.join(state, "approvals", "grants", "a.json"), "approvals guard", "workit approve"],
+  [path.join(state, "issued", "s.json"), "issued-registry guard", "verifier or reviewer agent"],
+  [path.join(home.configDir, "workspaces.json"), "config guard", "workit grant set"],
+];
+
+test("Given a ledger, a store, a state registry or the grants file, When an edit tool or a literal shell write names it, Then it is refused with what to use instead", () => {
+  for (const [file, guard, instead] of targets()) {
+    for (const [tool, input] of [
+      ["Edit", { file_path: file, old_string: "a", new_string: "b" }],
+      ["Write", { file_path: file, content: "x" }],
+      ["Bash", { command: `echo x >> ${sh(file)}` }],
+      ["Bash", { command: `cp a.json ${sh(file)}` }],
+    ] as const) {
+      const reason = refusal(tool, input);
+      expect(reason, `${tool} ${JSON.stringify(input)}`).toContain(guard);
+      expect(reason).toContain(instead);
+    }
+    expect(refusal("Bash", { command: `cat ${sh(file)}` }), file).toBeNull();
+  }
+});
+
+test("Given one edit command Workit cannot read, When the same call writes a ledger, Then the known write is refused", () => {
+  const file = sh(path.join(ledger, "ledger.jsonl"));
   for (const command of [
-    `S=${scratch}; rm -rf $S; mkdir -p $S; cd $S; get(){ d=$(mktemp -d); echo $d; }`,
-    `S=${scratch}; rm -rf "$S"; mkdir -p "$S"; cd "$S"; get(){ d="$1"; rm -rf "$d"/*; }`,
-    `S=${scratch}\nrm -rf $S\nmkdir -p $S\ncd $S\nget(){ d=$(curl -s x); rm -rf $d; }`,
-    `S=${scratch}; cd $S && rm -rf $S`,
-    `S=${scratch}; get(){ rm -rf $S; }; get`,
-    `d=$(mktemp -d); rm -rf $d`,
+    `git apply x.patch && echo x >> ${file}`,
+    `rm ${file}; patch -p1 < x.patch`,
   ])
-    expect(refusal(repo, command), command).toBeNull();
+    expect(refusal("Bash", { command }), command).toContain("ledger guard");
 });
 
-test("Given a variable that is unset or empty, When rm -rf of it resolves to / or the repository, Then the refusal names the operand as written, the variable, the resolved path and the ledger it holds", () => {
-  for (const [command, resolved, written, variable] of [
-    ["rm -rf $UNSET/", root, "$UNSET/", "$UNSET"],
-    ['rm -rf "$UNSET"/', root, "$UNSET/", "$UNSET"],
-    ["rm -rf $UNSET", repo, "$UNSET", "$UNSET"],
-  ]) {
-    const reason = refusal(repo, command);
-    expect(reason, command).not.toBeNull();
-    expect(reason, command).toContain(
-      `removes \`${written}\`, and \`${variable}\` is unset or empty`,
-    );
-    expect(reason, command).toContain(`resolves to ${resolved},`);
-    expect(reason, command).toContain(ledger);
+test("Given a write inside braces or after a shell keyword, When it names a ledger, Then it is refused", () => {
+  const file = sh(path.join(ledger, "ledger.jsonl"));
+  for (const command of [
+    `{ rm -f ${file}; }`,
+    `if rm ${file}; then echo ok; fi`,
+    `if true; then cp a ${file}; else rm ${file}; fi`,
+    `if true; then echo ok; else rm ${file}; fi`,
+    `for f in a b; do cp $f ${file}; done`,
+  ])
+    expect(refusal("Bash", { command }), command).toContain("ledger guard");
+});
+
+test("Given the home dir spelled ~, $HOME or ${HOME}, quoted or not, When a shell write names the grants file under it, Then it is refused", () => {
+  const prior = process.env.HOME;
+  process.env.HOME = path.dirname(home.configDir);
+  try {
+    const rest = `/${path.basename(home.configDir)}/workspaces.json`;
+    for (const at of [
+      `~${rest}`,
+      `$HOME${rest}`,
+      `\${HOME}${rest}`,
+      `"$HOME${rest}"`,
+      `"\${HOME}"${rest}`,
+    ])
+      expect(refusal("Bash", { command: `cp a.json ${at}` }), at).toContain("config guard");
+  } finally {
+    if (prior === undefined) delete process.env.HOME;
+    else process.env.HOME = prior;
   }
 });
 
-test("Given a variable the command sets, When rm -rf of it reaches a ledger, Then the refusal names the resolved path and the variable as written, never as unset (#1185)", () => {
-  for (const [command, resolved, written] of [
-    ["S=; rm -rf $S/", root, "$S/"],
-    [`H=${slashed(ledger)}; rm -rf $H`, ledger, "$H"],
-  ]) {
-    const reason = refusal(repo, command) ?? "";
-    expect(reason, command).toContain(`removes ${resolved} (\`${written}\`)`);
-    expect(reason, command).not.toContain("unset or empty");
+test("Given a Windows path with backslashes, unquoted or quoted, in Git Bash or PowerShell, When a command writes it, Then its registry is found; a read or a neighbour is none", () => {
+  const winState = "C:\\Users\\RUNNER~1\\st";
+  const config = "C:\\Users\\RUNNER~1\\AppData\\Roaming\\workit";
+  const found = (command: string, dialect: "posix" | "powershell") =>
+    writesOf(command, 0, dialect, "win32", true)
+      .known.map(
+        (file) =>
+          underRegistry(winState, "C:\\w", file, "win32") ??
+          (inRepoLedger(file) ? "ledger" : null) ??
+          (underConfig(config, "C:\\w", file, "win32") ? "grants" : null),
+      )
+      .find(Boolean) ?? null;
+  const files: Array<[file: string, registry: string | null]> = [
+    [`${winState}\\issued\\x`, "issued"],
+    [`${winState}\\approvals/grants/a.json`, "approvals"],
+    [`${winState}\\verdicts\\sets\\ledger.jsonl`, "ledger"],
+    [`${winState}\\folders\\app-1a2b\\ledger\\ledger.jsonl`, "ledger"],
+    ["C:\\repo\\.git\\workit\\ledger\\ledger.jsonl", "ledger"],
+    [`${config}\\workspaces.json`, "grants"],
+    [`${config.toLowerCase()}\\Workspaces.json.SEAL`, "grants"],
+    [`${config}\\youtrack.json`, null],
+    [`${winState}\\folders\\app-1a2b\\tasks\\note.txt`, null],
+  ];
+  for (const [file, registry] of files) {
+    for (const word of [file, `"${file}"`]) {
+      for (const command of [`echo x > ${word}`, `cp x.json ${word}`, `rm -rf ${word}`])
+        expect(found(command, "posix"), command).toBe(registry as never);
+      for (const command of [`echo x > ${word}`, `Set-Content -Path ${word} -Value x`])
+        expect(found(command, "powershell"), command).toBe(registry as never);
+    }
+    for (const command of [`cat ${file}`, `cp ${file} backup.json`])
+      expect(found(command, "posix"), command).toBeNull();
   }
 });
 
-test("Given a temp dir, When a chain removes a .git under it through a variable, a cd or find, Then the ledger guard allows it; the repository's ledger and a link into it stay refused (#1185)", () => {
-  const link = path.join(tmp, "link-to-workit");
-  symlinkSync(
-    path.join(repo, ".git", "workit"),
-    link,
-    process.platform === "win32" ? "junction" : "dir",
+test("Given a symlink to the ledger dir, When an edit tool writes through it, Then it is refused", () => {
+  const link = path.join(tmp, "link");
+  symlinkSync(ledger, link, process.platform === "win32" ? "junction" : "dir");
+  expect(refusal("Write", { file_path: path.join(link, "ledger.jsonl") })).toContain(
+    "ledger guard",
   );
-  const workit = slashed(path.join(repo, ".git", "workit"));
+});
+
+test("Given the command shapes the shell walk refused by mistake, When they run, Then no guard refuses them", () => {
+  const scratch = sh(path.join(tmp, "scratch"));
   for (const command of [
-    `D=${TEMP}/x; rm -rf $D`,
-    `S=${TEMP}/c; cd $S/copy && rm -f .git`,
-    `find ${TEMP}/w -exec rm {} +`,
-    `rm -rf ${TEMP}/${repo.replaceAll(/[\\/:]/g, "-")}-x`,
+    `S=${scratch}; rm -rf $S; mkdir -p $S`,
+    `D="${scratch}/sound"; rm -rf "$D"/*`,
+    `S=${scratch}; rm -rf $S/copy; cp -r . $S/copy; cd $S/copy; rm -f .git`,
+    `export HOME=${scratch}/home; mkdir -p $HOME/.config/workit`,
+    `WORKIT_STATE_DIR=${scratch}/state workit ledger list`,
+    `rm -rf ${scratch}`,
+    "d=$(mktemp -d); rm -rf $d",
+    `python3 - <<'EOF'\nimport sqlite3\nsqlite3.connect("file:${sh(ledger)}/../store.db?mode=ro", uri=True)\nEOF`,
   ])
-    expect(refusal(repo, command), command).toBeNull();
-  for (const command of [
-    "cd $S/copy && rm -f .git",
-    `find ${workit} -exec rm {} +`,
-    `rm -rf ${workit}`,
-    `rm -rf ${slashed(link)}`,
-    `S=${slashed(link)}; rm -rf $S`,
-  ])
-    expect(refusal(repo, command), command).not.toBeNull();
-});
-
-test("Given a literal path or a glob, When rm removes a ledger's dir, Then the refusal names the resolved path and the ledger, and advises removing the files you made", () => {
-  for (const [command, resolved] of [
-    ["rm -rf .git/workit", path.join(repo, ".git", "workit")],
-    ["rm -rf .gi?", path.join(repo, ".git")],
-    [`rm -rf ${repo}`, repo],
-  ]) {
-    const reason = refusal(repo, command) ?? "";
-    expect(reason, command).toContain(`removes ${resolved},`);
-    expect(reason, command).toContain(ledger);
-    expect(reason, command).toContain("Remove the files you made by name");
-    expect(reason, command).not.toContain("unset or empty");
-  }
-});
-
-test("Given a dir that holds a nested repository's ledger, When mv moves it, Then the refusal names the moved dir and the ledger, and advises moving files, not removing them", () => {
-  for (const [cwd, command, moved] of [
-    [tmp, `mv repo ${tmp}/elsewhere`, repo],
-    [path.join(repo, "sub"), `mv -n .. ${tmp}/elsewhere`, repo],
-    [repo, `mv .git/workit ${tmp}/elsewhere`, path.join(repo, ".git", "workit")],
-  ]) {
-    const reason = refusal(cwd, command) ?? "";
-    expect(reason, command).toContain(`moves ${moved},`);
-    expect(reason, command).toContain(ledger);
-    expect(reason, command).toContain("Move the files you made");
-    expect(reason, command).not.toContain("Remove the files you made");
-  }
-});
-
-test("Given a target named like a removal marker Workit cannot read, When the hook reads it, Then the ledger guard still refuses it, unchecked", () => {
-  for (const command of [
-    "echo x > sub/.workit-removed-source~not-json",
-    "touch sub/.workit-removed-source~%7Bbroken",
-  ]) {
-    const reason = refusal(repo, command) ?? "";
-    expect(reason, command).toContain("the Workit ledger");
-  }
-});
-
-test("Given the lead in its repository, When a cd may fail, lands in a dir made in the same command or follows source, Then the ledger guard does not refuse it (#1204 plan §6)", () => {
-  for (const command of [
-    "cd X || exit; rm -rf build",
-    "mkdir x; cd x; rm y",
-    "source venv/bin/activate; rm -rf build",
-  ])
-    expect(refusal(repo, command), command).toBeNull();
+    expect(refusal("Bash", { command }), command).toBeNull();
 });

@@ -118,20 +118,6 @@ test("Given a command with no workit call, Then it stays quiet and stamps nothin
   expect(stamps(lead)).toEqual([]);
 }, 60_000);
 
-// A host variable counts beside a workit run (#981); a Workit identity variable counts alone.
-test("Given a command that sets CODEX_THREAD_ID for a workit run or exports WORKIT_SESSION_ID, When the Codex hook runs, Then the identity guard denies it", () => {
-  for (const command of [
-    "CODEX_THREAD_ID=x workit check lint",
-    "export CODEX_THREAD_ID=x; workit check lint",
-    "export WORKIT_SESSION_ID=x",
-    "unset WORKIT_AGENT_ID",
-  ])
-    expect(
-      pre(command, { lead: thread(), thread: thread() }).hookSpecificOutput?.permissionDecision,
-      command,
-    ).toBe("deny");
-}, 60_000);
-
 test("Given a finished call whose `workit` never ran, When its PostToolUse runs, Then the call's stamp goes; a backgrounded call's stays", () => {
   const lead = thread();
   const sub = thread();

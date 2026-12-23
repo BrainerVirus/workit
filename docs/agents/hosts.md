@@ -339,7 +339,7 @@ nothing. Under the test run marker, a hook pins only a checkout inside the OS
 temp dir (compared after `realpath.native`, so Windows 8.3 names match).
 
 L (known residual): a checkout no hook has touched has no pin and reads the
-env's state dir, so only the identity guard stands between it and a redirect.
+env's state dir.
 That is a folder outside git, and a repository a lead in another one reviews
 only through `--cwd` (#294: its SubagentStart ran in the lead's checkout, so
 it pinned that one, not the reviewed one) until a session starts there.
@@ -440,7 +440,6 @@ use yet), L = host limit (the host has no mechanism for it).
 | Live-session guard (#274) | N `PreToolUse` (edits and shell); owner pid = the hook's parent process | N permission `evaluate` (edits and shell); owner pid = the server process, which runs every child session | N `PreToolUse` (`apply_patch` and shell); X: a per-command `workdir`, if the payload carries one, is not read |
 | Issued-registry guard (#292): agent writes under `<state>/issued*` and `<state>/approvals/` (host-approval requests and grants) | N `PreToolUse` on edit tools and shell writes (also under `workit check -- bash -c`) | N permission `evaluate` (edits and shell) | N `PreToolUse` on `apply_patch` and shell; L: `write_stdin` and specialized shell paths are not interceptable |
 | Hook-denial count ([events spec](../specs/events-db.md#hook-denials)): each deny appends one numeric line (`<epoch ms> <host id> <rule id>`) to `<state>/hook-denials.spool` (`hooks/deny-spool.ts`, no store import); the next CLI run moves it into `<state>/workit.db`. The ledger guard denies an agent's write to `workit.db*`, `threads.db*`, `index.db*` and the spool | N `dispatchHook` | N permission `evaluate` and `execute.before` (`v2/permissions.ts`); a subagent launch only when Workit refuses it, never an internal exception | N `dispatchHook` |
-| Hook-entry guard (#984, `hooks/hook-entry.ts`): an agent shell command that runs Workit's own hook entry is denied, so no agent feeds a hook a payload it wrote (a forged `SubagentStart` would issue a real token, a `SessionStart` rewrite the state-dir pin, a `PreToolUse` stamp any agent id). Entries: each host's launcher, source and bundle (`bin/workit-hook.mjs`, `src/run.ts`, `src/hook.ts`, `dist/workit-hook*.js`, core `src/hooks/run.ts`) and npm bin (`workit-codex-hook`), by basename or by resolved path inside a Workit package; through `node`/`bun`/`deno`/`npx`/`bunx`/a shell, stdin (`node < entry`, `cat entry \| node`, `exec 3<entry; node /dev/fd/3`, `<(cat entry)`), wrappers, env prefixes, `NODE_OPTIONS`/`BUN_OPTIONS` (`--import`, `--require`, `-r`, `--preload`; a prefix or exported), `-c` scripts, heredocs, `$(…)`, every simple command of a compound (`{ …; }`, `if`/`elif`/`else`, `for`/`while`/`until` bodies, `case` arms, function bodies), `$VAR`, a `for`/`select`/`while read … <<<` variable and a literal `$(echo\|printf\|ls …)`, `$(…)` inside `(( ))`, an `at`/`batch` script, a `cd` first, globs and symlinks; a command word the shell builds (`$n`, `${n}`, `$(…)`, a backtick) is denied when any word beside it names an entry. A command Workit does not follow (`flock`, `script -c`, `su -c`, `systemd-run`, `parallel`, `tmux`/`screen`, `ssh`, `docker`, `start`/`Start-Process`, `find -exec`, `xargs` fed by a pipe or an input file, awk's `system`, a git alias, `cmd /c` with `\` paths) is denied when its words name an entry beside an interpreter. The ledger guard also denies removing or moving `.git`, `.git/workit` or a dir that holds the repository's ledger (`rm -rf`, `mv`, `Remove-Item`, `rsync --delete` into it), after globs (`.git/w*`, `.git/workit/*`, `.[!.]* *`) and `$PWD`, loop variables (`for d in .git/w*`), `rsync --del`, and a `find` that deletes (`-delete`, `-exec rm\|truncate\|cp\|sh …`) from in or above the ledger dir when a `-name`/`-path`/`-regex` test or its `-i` form (or none, or a negated one) matches one of its entries. The host runs its hooks itself (exec form, outside the agent's shell tool), so no guard sees them; the launchers send such text to the runtime (`hooks/hook-entry-hint.ts`) | N `PreToolUse` | N permission `evaluate` | N `PreToolUse` |
 | Heavy-command gate (#325, ruling mvid5onk) | N `PreToolUse` after every Workit gate: one simple heavy command (output shaping is not a chain: any redirects and one trailing `\| grep …` filter stay outside the wrapped command; a trailing `[2>&1] \| tail\|head …` is dropped, since piped the exit code would be the filter's (#912): `bun test 2>&1 \| tail -50` becomes `workit check --heavy -- bun test`) gets `updatedInput` `workit check --heavy -- <cmd>` (it waits `--wait`, else `resources.wait`, 30 min by default) with no `permissionDecision` (claude 2.1.306 applies it, then its own permission flow), except under auto mode, where it is denied with `Retry as: workit check --heavy -- <cmd>` (#908); a real chain (`&&`, `;`, several heavy parts) is denied with the split, which names the first heavy segment to run; a command a deny/ask rule names, or one only a `workit` allow would cover (not under `bypassPermissions`), runs as typed, with no note (#429). Rules read: managed-settings.json, `$CLAUDE_CONFIG_DIR`/`~/.claude/settings.json`, project `.claude/settings.json` and `settings.local.json`. L: `--settings`, `--allowedTools`/`--disallowedTools`, SDK `canUseTool` and server-managed policy are unreadable | N `execute.before` runs the permission hook's gates on the original, then rewrites one simple heavy command to `workit check --heavy -- <cmd>` (before the shell-session correlation notes it); `permission.evaluate` denies an allowed chain with heavy parts (ask and deny stand). Rules read: global, project and `.opencode/` `opencode.json(c)` up to the git top, `OPENCODE_CONFIG`, `OPENCODE_CONFIG_CONTENT`: the V2 `permissions` rules whose `action` pattern matches `shell` and every `agents.*.permissions` (#869), and the deprecated V1 `permission.bash`/`shell` and every `agent.*.permission` | X: `PreToolUse` supports `updatedInput` rewrites (learn.chatgpt.com/docs/hooks), unused here; it denies one heavy command (shaped as above) with the exact `workit check --heavy -- <cmd>` and a chain with the split. Rules read: `~/.codex/rules/*.rules` and project `.codex/rules/*.rules` (`prefix_rule`); a rule it cannot parse means pass through. `workit setup` allows `workit check <test|lint|typecheck|build|format|docs>` and `workit lock status|wait` here and in Claude Code (never `check --`) |
 | Exit-code verbs survive a pipe (#912, #1048, `workit-cli/src/main.ts` `exitAnswer`): a Workit verb whose exit code is its answer (`ci wait`, `check`, `pr merge`, `release …`, `verify-delivery`) ends a non-zero exit with one stderr line, `workit: error: <what it did not do> (<reason>, exit N)`, `--json` included (stdout stays one JSON document), so `\| tail` or `\| head` on stdout cannot hide it; no hook denies the pipe | N: the CLI prints it | N | N |
 | Dev-server routing and RSS notice (#328; `core/heavy.ts` `serverCommand`, `hooks/heavy-gate.ts`, `hooks/server-gate.ts`): a raw dev server (`ng serve`, `vite`, `next dev`, `npm start`/`run dev`, `docker compose up` without `-d`; through `npx`, `pnpm exec`, `yarn workspace`, `make`, `nx`, `bundle exec`) is routed to `workit run --bg -- <cmd>` like a heavy command (it wins over the lease: `docker compose up --build`); a chain is denied with the split; a deny/ask rule naming it, or an allow covering `workit` but not the command, leaves it as typed (#429). `workit run --bg` is never an allowed verb (decider ruling A); `workit ps` and `workit stop` are. The gates (raw git, branch policy, the before-write gate) judge `workit run --bg -- <cmd>` as if `<cmd>` ran raw. A process past the memory ceiling leaves `<state>/procs/notices/<session>.json`; the owner session's next hook takes it (renamed, then read: said once) | N `PreToolUse` `updatedInput` with no `permissionDecision`, as for heavy commands (under auto mode a deny with `Retry as: workit run --bg -- <cmd>`, #908); the notice rides `additionalContext` on the next tool call (the launcher fast path loads the runtime while a notice file exists) | N `execute.before` rewrites the command; `permission.evaluate` denies an allowed chain; P: the notice rides the session's next shell result (X: the session context hook would carry it); L: a child session's processes are owned by `<lead>:<child>`, whose notice its shell result does not take | X: `PreToolUse` supports `updatedInput`, unused here: denies with the exact `workit run --bg -- <cmd>` (as for heavy) and a chain with the split; the notice rides `additionalContext` (the quiet path loads the runtime while a notice file exists) |
@@ -576,100 +575,22 @@ Hook run limits (#433):
   `workit pr merge`) or the `workit check <name>` and `workit lock status|wait`
   lease verbs; Claude Code reads the user and the project settings files.
 
-Hook-entry guard limits (#984), every host:
-
-- (L) The interpreter and runtime class: inline code that imports an entry by
-  a path it builds (a literal path in it is read), a copy of an entry run
-  under a new name, a script file or Makefile that runs one
-  (`sh -c "$(cat f)"`, `make`), or a path computed at run time (`$(git
-  rev-parse …)`, `xargs` fed by a program) is not seen; the host OS sandbox is
-  the only stop. `workit doctor` runs the installed hooks itself with its own
-  payloads in a scratch state dir.
-- (L) The ledger guard reads removals the shell spells: one a program makes
-  (`find … | xargs rm`, `perl -e 'rmtree …'`, a path from `$(git rev-parse
-  --git-common-dir)`) is the same runtime class. A `find` test is matched one
-  by one (`-o` and `-type` are not read; a `!`/`-not` counts as no test), so it
-  may deny more than it runs.
-- (L) Not read on purpose: a named file descriptor (`exec {fd}<entry`),
-  `$OLDPWD`, `rsync --remove-source-files` and `tar --remove-files`.
-
 Issued-registry guard limits (#292):
 
-- It judges agent tool calls only; the CLI and the `SubagentStart` hook write
-  the registries unhindered. It is a guard against hand edits, not a sandbox
-  (#329 moves the state into the DB). What survived the second attempt (ledger
-  decision mwcyh6ku, #818), every host:
-  - (L) A program that computes the guarded path at run time (a script that
-    joins or decodes it, a binary, a package script, `make`) is not seen by any
-    hook on any host; only the host OS sandbox stops it.
-  - (L) A shell script produced at run time (`bash -c "$(…)"`, `curl … | bash`)
-    or changed after the hook read it is not judged.
-  - (L) A path the command computes at run time (`$(…)`, a `read` variable,
-    text piped from a program that is not a literal `echo`, `printf` or `cat`)
-    is not resolved. Interpreter code that builds a write target from a
-    guarded dir and such a value is denied as a target Workit could not
-    resolve, without naming the dir (#837); an interpreter reading its script
-    on stdin (`python3 - "$F" <<'EOF'`, `bash -s`) is judged by that script,
-    never by its arguments.
-  - (L) A variable whose value in the command shell differs from the hook's own
-    environment is not resolved.
-  - A link or mount whose source is or holds a guarded path is denied when the
-    command makes it, so a write later in the same command (before the link
-    exists, when the hook reads it) cannot pass through it: `ln` (hard, `-s`,
-    `-f`, `-T`, `--symbolic`), `cp -s|-l|--link|--symbolic-link`, `install -l`,
-    `rsync --link-dest` (a relative dir read from the destination), `mount`,
-    `bindfs`, and on Windows `mklink` (`/D`, `/J`, `/H`) and
-    `New-Item`/`ni -ItemType SymbolicLink|Junction|HardLink`. A `cmd /c "…"` or
-    `pwsh|powershell -Command "…"` script is read statement by statement (`&&`,
-    `&`, `||`, `|`, `;`), and `xargs` or `parallel` is judged with the words
-    its stdin feeds it filled in (a heredoc, a here-string, a literal `echo`,
-    `printf` or `cat` pipe, or `:::` arguments). A `pwsh -File` script, an
-    encoded command (also `-enc:<b64>`), a script on stdin (`… | pwsh`,
-    `pwsh -c -`, `… | cmd`), `iex`, a `cmd` `%VAR%` link name and a command
-    stdin or `{}` names for `xargs` (BSD `-J` too) or `find -exec` count as a
-    writer in the directory they run in (#880). On Windows a
-    command with unquoted `C:\…` paths is judged a second time with them
-    spelled with `/`, since a POSIX shell drops the `\`. A source holds one when it is an ancestor of the state or a config
-    dir, a repository's root, git dir or `workit` dir holding a ledger, or an
-    ancestor of the ledger of the repository the command runs in.
-  - (L) A hard link made and written inside a program Workit cannot read is not
-    seen, nor a link to an ancestor of another repository's ledger (beyond its
-    root, git dir and `workit` dir).
-  - (L) A command handed to a scheduler (`at`, `crontab`, `systemd-run`) is not
-    judged.
-  - (L) An archive extracted into a directory above a guarded path is judged by
-    its destination only; its contents are not read.
-  - (L) On Claude Code and Codex the launcher sends a shell command to the
-    runtime by its text: git/gh/glab, a script run, a guarded name, a
-    user-only Workit call, or, in a checkout with a task store (and always on
-    Windows or PowerShell), a writer verb (`sponge` included) or a file
-    redirect (an fd duplication such as `2>&1`, `>&2` or `>&-`, and
-    `>/dev/null`, are not writes; `>& file` and `>&file` write the file, #843).
-    With no task store a write goes to the registry guard only when
-    `hooks/write-reach.ts` `mayReach` says it may reach a guarded path: no verb
-    list, every word read as a path from every directory a `cd` reaches,
-    through symlinks (a dangling one is followed to the file a write through
-    it creates, #837), hard links, `~`, the hook's own env for an unset `$NAME`,
-    and any glob, brace or set variable near a guarded dir's ancestry; it says
-    yes to every spelling it does not resolve (`~user`, `$'…'`, `${X:-…}`, a
-    `cd` with no literal target, `popd`, `CDPATH`, more than 64 words, and any
-    link or mount form above). A
-    Claude Code edit goes to the runtime with a task store, for a confined
-    agent, or when its file may reach a guarded path. A write whose text
-    hides every marker (a program that writes where its own code says) is not
-    seen.
-  - (L) In a checkout with no task store, a plain write inside the working
-    directory is answered by the launcher, so the live-session guard neither
-    claims nor refuses there.
-  - (L) Tool calls no Workit hook is registered for are not guarded: MCP server
-    tools, Claude Code Monitor, Codex `write_stdin`; and every hook fails open when its
-    runtime cannot load (#820).
-  - (L, #815) Any proof kept in files the agent's OS user can write is
-    forgeable by that user.
-  - (P) Removing a directory above a guarded path is not denied; it can only
-    remove grants or approvals.
-  - (P) An inline interpreter that only reads a guarded file is denied: use
-    `workit grant show`, `cat` or `jq`.
+- It judges agent tool calls only: an edit tool, and a redirect or one of the
+  file commands Workit reads (`cp`, `mv`, `rm`, `tee`, `sed -i` …) on a literal
+  path: one the command spells out, absolute, relative to the working directory
+  or from the home (`~`, `$HOME`, `${HOME}`), quoted or not, with `/` or `\` on
+  Windows, inside `{ …; }` and `if`/`then`/`do`/`else` too. The CLI and the
+  `SubagentStart` hook write the registries unhindered.
+  It catches a hand edit and names the command to use; it is not a sandbox
+  ([threat model](../specs/threat-model.md)). `workit ledger verify-integrity`
+  finds a changed ledger row.
+- A tool call no Workit hook is registered for is not judged, and every hook
+  fails open when its runtime cannot load (#820).
+- (L) In a checkout with no task store, a plain write inside the working
+  directory is answered by the launcher, so the live-session guard neither
+  claims nor refuses there.
 - The Claude Code launcher's fast path and the Codex launcher's quiet path
   send any edit or shell command whose text names `issued` or the state dir,
   or that `mayReach` says may reach a guarded path (held sound against the
