@@ -7,14 +7,22 @@
 //   as do `manual` and a folder of any other name;
 // - every file in it needs KEEP_NEWEST newer copies made by the same command,
 //   and must be KEEP_DAYS older than the last of those.
-// The clock may be wrong, so a folder's age comes from its files' times, never
-// from its name, and is measured against the newer copies, not only against
-// now. stampBackup keeps the copies in the order they were made, so those of a
-// run are always the newest ones.
+// The clock may be wrong and a folder may come back with new file times, so a
+// copy is newer only when both its files' times and its folder's name are
+// later: the newest run by either never goes. Age is measured between the files'
+// times, not only against now. A run marks its folder until stampBackup has
+// dated the copies after every older one; a folder still marked stays.
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { rmdirSync, unlinkSync, utimesSync } from "../admin/guarded-fs";
+import {
+  mkdirSync,
+  rmdirSync,
+  rmSync,
+  unlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "../admin/guarded-fs";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const KEEP_NEWEST = 3;
@@ -31,6 +39,15 @@ export const backupFolder = (stateDir: string, kind: BackupKind): string =>
     `${new Date().toISOString().replaceAll(":", "-")}${kind === "uninstall" ? "-uninstall" : ""}`,
   );
 
+/** In a backup folder from before its first copy until stampBackup is done. */
+const UNFINISHED = ".unfinished";
+
+/** Make `folder` ready for a run's copies; stampBackup ends it. */
+export const openBackup = (folder: string): void => {
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  writeFileSync(path.join(folder, UNFINISHED), "");
+};
+
 /** Where a backup folder keeps its copy of a config file. */
 export const backupCopy = (folder: string, file: string): string =>
   path.join(
@@ -41,15 +58,17 @@ export const backupCopy = (folder: string, file: string): string =>
 const FOLDER = /^\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d\.\d{3}Z(-uninstall)?$/u;
 const COPY = /^[\da-f]{12}-./u;
 
-type Backup = { path: string; kind: BackupKind; files: string[]; time: number };
+type Backup = { path: string; kind: BackupKind; files: string[]; time: number; name: string };
 
-/** The backup in `dir`, null when it is empty, or why the folder is not one Workit may remove. */
-const readBackup = (dir: string): Backup | string | null => {
+/** The backup in `dir`, null when it is empty, or why the folder is not one Workit may remove. `own`: this run's, still marked. */
+const readBackup = (dir: string, own = false): Backup | string | null => {
   const named = FOLDER.exec(path.basename(dir));
   if (!named) return "Workit did not make it";
   try {
     if (!lstatSync(dir).isDirectory()) return "not a folder";
-    const files = readdirSync(dir);
+    const all = readdirSync(dir);
+    if (!own && all.includes(UNFINISHED)) return "the run that made it did not finish its copies";
+    const files = all.filter((name) => name !== UNFINISHED);
     if (!files.length) return null;
     let time = 0;
     for (const name of files) {
@@ -60,7 +79,13 @@ const readBackup = (dir: string): Backup | string | null => {
       // A copy keeps its original's mtime on some systems: the latest of its times is when it was made.
       time = Math.max(time, stat.mtimeMs, stat.ctimeMs, stat.birthtimeMs);
     }
-    return { path: dir, kind: named[1] ? "uninstall" : "upgrade", files, time };
+    return {
+      path: dir,
+      kind: named[1] ? "uninstall" : "upgrade",
+      files,
+      time,
+      name: path.basename(dir),
+    };
   } catch (error) {
     return `it cannot be read (${error instanceof Error ? error.message : String(error)})`;
   }
@@ -79,23 +104,25 @@ const foldersIn = (root: string): string[] => {
 const isBackup = (found: Backup | string | null): found is Backup =>
   found !== null && typeof found === "object";
 
-/** With a clock that is behind, date the copies in `folder` after every older one, so they stay the newest. */
+/** Date the copies in `folder` after every older one (the clock may be behind), then drop its mark. */
 export const stampBackup = (folder: string): void => {
   const newest = Math.max(
     0,
     ...foldersIn(path.dirname(folder))
       .filter((dir) => dir !== folder)
-      .map(readBackup)
+      .map((dir) => readBackup(dir))
       .filter(isBackup)
       .map((backup) => backup.time),
   );
-  const own = readBackup(folder);
-  if (!isBackup(own) || own.time > newest) return;
-  const at = new Date(Math.ceil(newest) + 1);
+  const own = readBackup(folder, true);
   try {
-    for (const name of own.files) utimesSync(path.join(folder, name), at, at);
+    if (isBackup(own) && own.time <= newest) {
+      const at = new Date(Math.ceil(newest) + 1);
+      for (const name of own.files) utimesSync(path.join(folder, name), at, at);
+    }
+    rmSync(path.join(folder, UNFINISHED), { force: true });
   } catch {
-    // The change they were made for goes on; the limit still asks for newer copies before one goes.
+    // The change they were made for goes on; the mark stays, and so the folder.
   }
 };
 
@@ -115,7 +142,10 @@ export const dropUnchanged = (folder: string, files: readonly string[]): boolean
       const saved = bytesOf(copy);
       if (saved && bytesOf(file)?.equals(saved)) unlinkSync(copy);
     }
-    if (!readdirSync(folder).length) rmdirSync(folder);
+    if (readdirSync(folder).every((name) => name === UNFINISHED)) {
+      rmSync(path.join(folder, UNFINISHED), { force: true });
+      rmdirSync(folder);
+    }
   } catch {
     // One that cannot be removed stays.
   }
@@ -139,7 +169,10 @@ const overLimit = (backup: Backup, all: readonly Backup[], now: number): string 
     const newer = all
       .filter(
         (other) =>
-          other.kind === backup.kind && other.time > backup.time && other.files.includes(name),
+          other.kind === backup.kind &&
+          other.time > backup.time &&
+          other.name > backup.name &&
+          other.files.includes(name),
       )
       .map((other) => other.time)
       .toSorted((a, b) => b - a);

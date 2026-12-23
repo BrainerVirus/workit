@@ -434,14 +434,15 @@ copies can hold secrets, so plain `workit gc` removes old ones.
 `workit gc --dry-run` lists each folder it would remove and why.
 
 A folder goes only when every file in it has three newer copies made by the
-same command, and the third newest was made at least 90 days later. The age
-comes from the times of the files, not from the folder's name or the clock of
-the day alone, so the copies of the last run always stay. When in doubt Workit
-keeps the folder. These always stay, and the output names them:
+same command, and the third newest was made at least 90 days later. A copy is
+newer only when both its file time and its folder's name are later, so the
+copies of the last run always stay, also with a wrong clock or after a restore
+that changed the file times. When in doubt Workit keeps the folder. These always stay, and the output names them:
 
 - a folder that also holds an old CLI or a wrapper of yours (`cli-copies/`),
   since that may be the only copy;
 - a folder that holds anything else that is not a config copy;
+- a folder whose run was stopped before it finished its copies;
 - `manual`, and any folder with another name.
 
 An upgrade that succeeds keeps no copy of a file it left unchanged. Delete a

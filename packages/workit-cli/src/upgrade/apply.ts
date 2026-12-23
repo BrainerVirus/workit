@@ -1,13 +1,7 @@
 import { posixLine, shellQuote } from "@workit-dev/core/src/core/person-command";
 import { existsSync, readdirSync, lstatSync } from "node:fs";
 import path from "node:path";
-import {
-  chmodSync,
-  copyFileSync,
-  hostCommandRefusal,
-  mkdirSync,
-  writeRefusal,
-} from "../admin/guarded-fs";
+import { chmodSync, copyFileSync, hostCommandRefusal, writeRefusal } from "../admin/guarded-fs";
 import pkg from "../../package.json" with { type: "json" };
 import {
   claudeConfigDir,
@@ -25,7 +19,7 @@ import {
 } from "../admin/setup";
 
 import { editConfigFile } from "@workit-dev/core/src/core/config";
-import { backupCopy, backupFolder, dropUnchanged, stampBackup } from "./backups";
+import { backupCopy, backupFolder, dropUnchanged, openBackup, stampBackup } from "./backups";
 import { stateDir as workitStateDir } from "@workit-dev/core/src/core/workit-paths.mjs";
 import { describeInstall, describeInstallAt, listInstalls } from "../install/discover";
 import { leftLines, migrateCopies, migrationCopies } from "../install/migrate";
@@ -485,7 +479,7 @@ export async function applyUpgrade(
   if (refused) return { ok: false, error: refused, hosts };
   // Hook launchers find a Node >= the floor from this record when the PATH node is older.
   recordHookNode(deps.env ?? process.env);
-  mkdirSync(backup, { recursive: true, mode: 0o700 });
+  openBackup(backup);
   for (const file of Object.keys(plan.configDigests))
     if (existsSync(file)) {
       const target = backupCopy(backup, file);

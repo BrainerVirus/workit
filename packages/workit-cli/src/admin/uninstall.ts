@@ -9,7 +9,7 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { hostCommandRefusal, mkdirSync, rmSync, writeRefusal } from "./guarded-fs";
+import { hostCommandRefusal, rmSync, writeRefusal } from "./guarded-fs";
 import { editConfigFile, readOnlyRefusal } from "@workit-dev/core/src/core/config";
 import { configDir, stateDir as workitStateDir } from "@workit-dev/core/src/core/workit-paths.mjs";
 import {
@@ -18,7 +18,13 @@ import {
   ytrackSkillRemoval,
   type SkillHost,
 } from "@workit-dev/core/src/core/ytrack-skill";
-import { backupCopy, backupFolder, dropUnchanged, stampBackup } from "../upgrade/backups";
+import {
+  backupCopy,
+  backupFolder,
+  dropUnchanged,
+  openBackup,
+  stampBackup,
+} from "../upgrade/backups";
 import { legacyName } from "../install/legacy-scope";
 import { hostSkillsRoot } from "../upgrade/skill-roots";
 import { ytrackOwnsCopy } from "../upgrade/ytrack-skill";
@@ -323,10 +329,10 @@ type JsonCleaner = (record: Record<string, unknown>) => {
   changed: boolean;
 };
 
-/** What Workit's Pi installer wrote in each list: a file of the checkout or share clone it ran from. */
+/** What Workit's Pi installer wrote in each list: a file of the checkout it ran from, however the path to that is written. */
 const PI_INSTALLED = {
-  extensions: /^(?:\/|[A-Za-z]:\/).*\/packages\/workit-pi\/dist\/workit\.js$/u,
-  skills: /^(?:\/|[A-Za-z]:\/).*\/packages\/workit-pi\/skills\/?$/u,
+  extensions: /(?:^|\/)packages\/workit-pi\/dist\/workit\.js$/u,
+  skills: /(?:^|\/)packages\/workit-pi\/skills\/?$/u,
 };
 
 /** Workit's npm package for Pi, by the name of any version. */
@@ -339,7 +345,7 @@ const isPiPackageName = (value: string): boolean =>
 /** An entry of `~/.pi/config.json` that Workit wrote, never one that only names a path with "workit" in it. */
 const isWorkitPiEntry = (entry: unknown, list: keyof typeof PI_INSTALLED): boolean =>
   typeof entry === "string" &&
-  (isPiPackageName(entry) || PI_INSTALLED[list].test(entry.replaceAll("\\", "/")));
+  (isPiPackageName(entry) || PI_INSTALLED[list].test(entry.replaceAll(/[\\/]+/gu, "/")));
 
 function cleanPiConfig(config: Record<string, unknown>): {
   next: Record<string, unknown>;
@@ -924,13 +930,13 @@ const applyEditJsonRemove = (
       if (raw === serialized) return { status: "skipped", detail: "already clean" };
       const readOnly = readOnlyRefusal(target);
       if (readOnly) throw new Error(readOnly);
-      mkdirSync(backups, { recursive: true, mode: 0o700 });
+      openBackup(backups);
       write(serialized, backup);
       stampBackup(backups);
       return { status: "edited", detail: `the file as it was: ${backup}` };
     });
   } catch (error) {
-    dropUnchanged(backups, [target]);
+    if (dropUnchanged(backups, [target])) stampBackup(backups);
     return {
       status: "failed",
       detail: `${target} not written: ${error instanceof Error ? error.message : String(error)}`,

@@ -1,8 +1,9 @@
 // #1308: the limit on the config backups of `workit upgrade` and `workit
 // uninstall`. A file's change time cannot be set back, so an old copy is one
 // made now and seen from a later clock.
-import { afterEach, expect, setDefaultTimeout, setSystemTime, test } from "bun:test";
+import { afterEach, expect, setDefaultTimeout, setSystemTime, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -17,6 +18,7 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import * as guarded from "@/packages/workit-cli/src/admin/guarded-fs";
 import { applyUninstall, planUninstall } from "@/packages/workit-cli/src/admin/uninstall";
 import { main } from "@/packages/workit-cli/src/main";
 import { applyUpgrade, previewUpgrade } from "@/packages/workit-cli/src/upgrade";
@@ -99,12 +101,24 @@ test("Given newer folders that hold no file, Then they do not count as backups",
   expect([old, ...kept].every((dir) => existsSync(dir))).toBe(true);
 });
 
-test("Given folder names that lie about their age, Then the files' times decide", () => {
+test("Given older folders restored later with new file times, When gc runs the day after, Then the newest run's copy and the restored ones stay", () => {
   const w = world();
-  const old = w.backup(0, { named: 300 });
-  const newer = [w.backup(95, { named: -300 }), w.backup(96, { named: -299 }), w.backup(97)];
-  expect(names(w.sweep(400).removed)).toEqual([old]);
-  expect(newer.every((dir) => existsSync(dir))).toBe(true);
+  const newest = w.backup(0);
+  const restored = [-3, -2, -1].map((named) => w.backup(100, { named }));
+  expect(w.sweep(101)).toMatchObject({ removed: [], kept: 4 });
+  expect([newest, ...restored].every((dir) => existsSync(dir))).toBe(true);
+});
+
+test("Given a folder whose name says it is the newest, or newer ones whose names say they are older, Then nothing goes", () => {
+  const w = world();
+  w.backup(0, { named: 300 });
+  for (const day of [95, 96, 97]) w.backup(day);
+  expect(w.sweep(400)).toMatchObject({ removed: [], kept: 4 });
+  const other = world();
+  other.backup(0);
+  other.backup(95, { named: -300 });
+  for (const day of [96, 97]) other.backup(day);
+  expect(other.sweep(400)).toMatchObject({ removed: [], kept: 4 });
 });
 
 test("Given a gc whose clock is years ahead or behind, Then backups made close together all stay", () => {
@@ -205,6 +219,37 @@ test("Given an uninstall whose clock is behind every earlier backup, Then its ow
     w.sweep(clock);
     expect(existsSync(path.join(w.upgrades, own[0]))).toBe(true);
   }
+});
+
+test("Given a gc that runs between an uninstall's copy and its stamp, with the clock behind, Then the copy stays, also when the run was killed there", () => {
+  const w = world();
+  const paths = uninstallHome(w.home);
+  const file = path.join(w.home, ".config/opencode/opencode.json");
+  const name = `${createHash("sha256").update(file).digest("hex").slice(0, 12)}-opencode.json`;
+  for (const day of [200, 300, 400]) w.backup(day, { files: [name], suffix: "-uninstall" });
+  const before = new Set(readdirSync(w.upgrades));
+  let swept: ReturnType<typeof w.sweep> | undefined;
+  const stamp = spyOn(guarded, "utimesSync").mockImplementation(() => {
+    swept ??= w.sweep(5000);
+    throw new Error("killed");
+  });
+  try {
+    applyUninstall(planUninstall(paths), paths);
+  } finally {
+    stamp.mockRestore();
+  }
+  const own = readdirSync(w.upgrades).filter((dir) => !before.has(dir));
+  expect(own).toHaveLength(1);
+  expect(swept?.removed).toEqual([]);
+  // The stamp never came: every later gc leaves the folder and says why.
+  const later = w.sweep(5000);
+  expect(existsSync(path.join(w.upgrades, own[0], name))).toBe(true);
+  expect(later.left).toEqual([
+    {
+      path: path.join(w.upgrades, own[0]),
+      reason: "the run that made it did not finish its copies",
+    },
+  ]);
 });
 
 const upgradeDeps = (home: string) => ({

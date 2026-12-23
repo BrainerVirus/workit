@@ -15,6 +15,7 @@ import {
   type ToolkitConfig,
 } from "@/packages/workit-core/src/core/config";
 
+import { writeFileAtomic } from "@/packages/workit-core/src/core/safe-write";
 import { checkSeal, writeSeal } from "@/packages/workit-core/src/core/grant-seal";
 
 const savedEnv = new Map<string, string | undefined>();
@@ -281,7 +282,7 @@ const otherGroup = process.getgroups?.().find((gid) => gid !== process.getgid?.(
 
 for (const allowed of [true, false])
   test.skipIf(otherGroup === undefined)(
-    `Given a sealed workspaces.json of another group, When an edit replaces it and the system ${allowed ? "allows" : "refuses"} the change of group, Then it is written with its mode, ${allowed ? "keeps the group" : "without an error"}, and the seal stays valid`,
+    `Given a sealed workspaces.json of another group, When an edit replaces it and the system ${allowed ? "allows" : "refuses"} the change of group, Then it is written ${allowed ? "with its group and mode" : "without an error and the group gets no access"}, and the seal stays valid`,
     () => {
       const dir = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), "wf-config-group-")));
       const chown = allowed
@@ -299,7 +300,7 @@ for (const allowed of [true, false])
         const next = `${JSON.stringify({ workspaces: [{ ...entry, docs: "when-user-facing" }] })}\n`;
         editConfigFile(file, ({ write }) => write(next));
         expect(fs.readFileSync(file, "utf8")).toBe(next);
-        expect(fs.statSync(file).mode & 0o777).toBe(0o640);
+        expect(fs.statSync(file).mode & 0o777).toBe(allowed ? 0o640 : 0o600);
         expect(fs.statSync(file).gid === otherGroup).toBe(allowed);
         expect(checkSeal(dir).state).toBe("valid");
         if (chown) expect(chown).toHaveBeenCalled();
@@ -309,3 +310,41 @@ for (const allowed of [true, false])
       }
     },
   );
+
+test.skipIf(otherGroup === undefined)(
+  "Given a config file of another group, When either writer replaces it, Then the new file has the group before it takes the old one's place",
+  () => {
+    const dir = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), "wf-config-order-")));
+    const file = path.join(dir, "config.json");
+    const real = fs.fchownSync;
+    const chown = spyOn(fs, "fchownSync");
+    try {
+      for (const write of [
+        () => editConfigFile(file, (open) => open.write("new")),
+        () => writeFileAtomic(file, "new"),
+      ]) {
+        writeFileSync(file, "old");
+        fs.chownSync(file, -1, otherGroup!);
+        fs.chmodSync(file, 0o640);
+        let there = "";
+        chown.mockImplementation((fd, uid, gid) => {
+          there = fs.readFileSync(file, "utf8");
+          real(fd, uid, gid);
+        });
+        write();
+        expect(there).toBe("old");
+        expect(fs.readFileSync(file, "utf8")).toBe("new");
+        expect(fs.statSync(file).gid).toBe(otherGroup!);
+        expect(fs.statSync(file).mode & 0o777).toBe(0o640);
+        chown.mockImplementation(() => {
+          throw Object.assign(new Error("not permitted"), { code: "EPERM" });
+        });
+        write();
+        expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+      }
+    } finally {
+      chown.mockRestore();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);

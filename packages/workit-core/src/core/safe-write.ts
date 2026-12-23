@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import {
+import fs, {
   closeSync,
   fchmodSync,
   fsyncSync,
@@ -33,6 +33,25 @@ export function writeFileExclusive(
   }
 }
 
+/**
+ * Give the open file that will replace `old` its owner and group, or only the
+ * group where this user may not set the owner; the mode it may then have. Where
+ * the system refuses the group too, the group it has instead gets no access.
+ */
+export const giveOwner = (fd: number, old: { uid: number; gid: number; mode: number }): number => {
+  const mode = old.mode & 0o777;
+  const now = fs.fstatSync(fd);
+  if (now.uid === old.uid && now.gid === old.gid) return mode;
+  for (const uid of new Set([old.uid, now.uid]))
+    try {
+      fs.fchownSync(fd, uid, old.gid);
+      return mode;
+    } catch {
+      // Not this user's to give: try less.
+    }
+  return now.gid === old.gid ? mode : mode & ~0o070;
+};
+
 export function writeFileAtomic(file: string, content: string, mode?: number): void {
   const absolute = path.resolve(file);
   let parent = path.dirname(absolute);
@@ -64,7 +83,7 @@ export function writeFileAtomic(file: string, content: string, mode?: number): v
   try {
     fd = openSync(temporary, "wx", mode ?? 0o666);
     writeFileSync(fd, content, "utf8");
-    if (existing) fchmodSync(fd, existing.mode & 0o777);
+    if (existing) fchmodSync(fd, giveOwner(fd, existing));
     fsyncSync(fd);
     closeSync(fd);
     fd = undefined;

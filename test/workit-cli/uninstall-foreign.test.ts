@@ -53,6 +53,7 @@ const OWN = {
   extensions: [
     "/home/alice/workit-notes/ext.js",
     "/home/alice/packages/workit-pi/dist/mine.js",
+    "/home/alice/my-packages/workit-pi/dist/workit.js",
     "npm:pi-workit-theme",
     "npm:@workit-dev/pi-extra",
     { path: "/opt/workit/a.js" },
@@ -76,11 +77,20 @@ for (const [name, run] of Object.entries(RUNS)) {
         extensions: [
           "/home/alice/src/workit/packages/workit-pi/dist/workit.js",
           "C:\\src\\workit\\packages\\workit-pi\\dist\\workit.js",
+          "packages/workit-pi/dist/workit.js",
+          "../workit/packages/workit-pi/dist/workit.js",
+          "~/src/workit/packages/workit-pi/dist/workit.js",
+          "file:///home/alice/src/workit/packages/workit-pi/dist/workit.js",
+          "/home/alice/src/workit//packages//workit-pi/dist/workit.js",
           "npm:@workit-dev/pi@2.1.0",
           "npm:@brainervirus/workit-pi",
           ...OWN.extensions,
         ],
-        skills: ["/home/alice/src/workit/packages/workit-pi/skills", ...OWN.skills],
+        skills: [
+          "/home/alice/src/workit/packages/workit-pi/skills",
+          "~/src/workit/packages/workit-pi/skills/",
+          ...OWN.skills,
+        ],
         pi: { extensions: ["npm:@workit-dev/pi", ...OWN.pi.extensions] },
       }),
     );
