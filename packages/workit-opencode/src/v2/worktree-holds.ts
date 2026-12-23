@@ -1,7 +1,7 @@
-// Whether a worker's row keeps its worktree from the next launch: what the row
-// itself says, and what the host says of its child. The row is a copy of the
-// host's truth, kept by events that can come late or not at all, so a launch
-// asks the host before it takes a worktree (docs/agents/hosts.md).
+// Whether a worker keeps its worktree from the next launch. The host says
+// whether its child runs, and the row's leases which messages have yet to start
+// a run; the row's own state is a copy for display, and decides only where the
+// host does not say (docs/agents/hosts.md).
 import type { TaskRecord } from "@workit-dev/core/src/core";
 import { isUncertainWorker } from "@workit-dev/core/src/core/workers";
 import { worktreeOf } from "./launch-match";
@@ -73,8 +73,9 @@ export const workplaceOf = (entry: Worker): string | null =>
 
 /**
  * A message sent to a worker's child: its call, when it was let through, and
- * the start stamp the host showed of the child's last run then. The stamps are
- * compared for equality only, so a clock that jumps changes nothing.
+ * the start stamp the host showed of the child's last run then (0: it did not
+ * say). The stamps are compared for equality only, so a clock that jumps
+ * changes nothing.
  */
 export type Lease = { callID: string; at: number; busy: number };
 
@@ -91,7 +92,7 @@ const leaseIn = (line: string): Lease | null => {
   return match && { at: Number(match[1]), busy: Number(match[2]), callID: match[3] };
 };
 
-const leasesOf = (entry: Worker): Lease[] =>
+export const leasesOf = (entry: Worker): Lease[] =>
   entry.data.assignment.scope.description.split("\n").flatMap((line) => leaseIn(line) ?? []);
 
 /** `entry` without the leases `gone` names. */
@@ -121,9 +122,12 @@ export type ChildFacts = {
   updated?: number;
   /** The child's own subagents. */
   below?: ChildFacts[];
+  /** `running` is what this plugin saw start or end, since the host does not say. */
+  heard?: boolean;
 };
 
-type Calls = Pick<ReadonlySet<string>, "has">;
+/** The calls to a child this plugin let through or heard the result of; `open`: no result yet. */
+type Calls = ReadonlyMap<string, { open: boolean }>;
 
 type Facts = {
   now: number;
@@ -135,11 +139,20 @@ type Facts = {
   closed?: boolean;
   /** The child of the row's launch was seen, but is not bound yet. */
   seen?: boolean;
-  /** The calls of this plugin that have no result yet. */
-  open?: Calls;
-  /** The calls this plugin let through or heard the result of. */
-  known?: Calls;
+  calls?: Calls;
 };
+
+/** Whether the run of a sent message can still come, by its time alone. */
+export const isAwaited = ({ callID, at }: Lease, calls: Calls, now = Date.now()): boolean =>
+  !holdIsOver(at, now) && (calls.has(callID) || now - at <= STARTS_WITHIN_MS);
+
+/** Whether a run came after the message was sent; `starts`: one was just seen to start. */
+export const hasRun = (
+  { callID, busy }: Lease,
+  child: ChildFacts,
+  calls: Calls,
+  starts = false,
+): boolean => !calls.get(callID)?.open && (busy === 0 ? starts : child.busy !== busy);
 
 /** The OpenCode session of the row's child; a row of another host has none. */
 export const childOf = ({ data: { session } }: Worker): string | null =>
@@ -154,36 +167,39 @@ const isLeftBehind = (row: Worker, { busy = 0, updated = 0 }: ChildFacts, server
   // A row keeps whole seconds.
   Math.max(busy, updated) < Date.parse(row.recordedAt) + 1000;
 
+/** Whether `shown`, the row's child or one below it, is in a run that is not dead. */
+const works = (row: Worker, shown: ChildFacts, { now, serverStart = 0 }: Facts): boolean =>
+  shown.running === true &&
+  (shown.heard ||
+    // A run this server began cannot have died with its server, however long it is silent.
+    (shown.busy ?? 0) >= serverStart ||
+    (now - Math.max(shown.busy ?? 0, shown.updated ?? 0) < SILENT_MS &&
+      !isLeftBehind(row, shown, serverStart)));
+
+/** Whether the row's child runs (`busy`) or is about to (`call`); undefined when the host does not say. */
+export const runsBy = (row: Worker, facts: Facts): "busy" | "call" | null | undefined => {
+  const { child, now, calls = new Map() } = facts;
+  if (childOf(row) === null || child?.running === undefined) return undefined;
+  if (works(row, child, facts)) return "busy";
+  const waits = (lease: Lease) =>
+    (calls.has(lease.callID) || !child.heard) &&
+    isAwaited(lease, calls, now) &&
+    !hasRun(lease, child, calls);
+  return leasesOf(row).some(waits) ? "call" : null;
+};
+
 /** Why `row` keeps its worktree from another worker; null when it does not. */
-export const holds = (
-  row: Worker,
-  {
-    now,
-    serverStart = 0,
-    child,
-    closed = false,
-    seen = false,
-    open = new Set<string>(),
-    known = open,
-  }: Facts,
-): HoldReason | null => {
+export const holds = (row: Worker, facts: Facts): HoldReason | null => {
+  const { now, child, closed = false, seen = false } = facts;
   // Every role but the implementer only reads there.
   if (row.data.assignment.role !== "implementer") return null;
-  if (!closed) {
-    if (isLaunching(row, now) || (row.data.state === "assigned" && seen)) return "launching";
-    if (isUncertainWorker(row.data.state)) return "row";
-  }
+  if (!closed && (isLaunching(row, now) || (row.data.state === "assigned" && seen)))
+    return "launching";
+  const live = !closed && isUncertainWorker(row.data.state);
+  const runs = runsBy(row, facts);
   // Another host's row, or a host that does not say: the row alone decides.
-  if (childOf(row) === null || child?.running === undefined) return null;
-  const works = (shown: ChildFacts): boolean =>
-    shown.running === true &&
-    now - Math.max(shown.busy ?? 0, shown.updated ?? 0) < SILENT_MS &&
-    !isLeftBehind(row, shown, serverStart);
-  if (works(child)) return "busy";
-  const waits = ({ callID, at, busy }: Lease): boolean =>
-    !holdIsOver(at, now) &&
-    (known.has(callID) || now - at <= STARTS_WITHIN_MS) &&
-    (open.has(callID) || child.busy === busy);
-  if (!closed && leasesOf(row).some(waits)) return "call";
-  return child.below?.some(works) ? "below" : null;
+  if (runs === undefined) return live ? "row" : null;
+  if (runs === "busy") return live ? "row" : "busy";
+  if (runs === "call" && !closed) return "call";
+  return child?.below?.some((shown) => works(row, shown, facts)) ? "below" : null;
 };
