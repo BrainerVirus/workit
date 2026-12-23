@@ -444,8 +444,6 @@ export function isSetupComplete(results: {
   return (results.youtrack?.ok ?? false) && (results.vcs?.ok ?? false);
 }
 
-// WORKIT_YT_*/WORKIT_VCS_* env overrides are intentionally ignored: the wizard
-// takes values from prompts instead of env.
 // No token: YouTrack goes through ytrack. A leftover youtrack.token is reported preserved,
 // never read or written.
 export function scaffoldYouTrack(

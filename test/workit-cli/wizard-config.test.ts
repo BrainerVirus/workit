@@ -54,7 +54,7 @@ import { cleanupLiveInkInstances } from "@/test/shared/helpers/ink-clean-probe";
 import { checkSeal } from "@/packages/workit-core/src/core/grant-seal";
 import { sealConfig, useConfigHome } from "../shared/grant-home";
 
-// WZ-04-WZ-06, WZ-08, RL-02, RL-06 wizard scope; CA-12, CA-14, CA-22, CA-23.
+// WZ-04-WZ-06, WZ-08, RL-02 wizard scope; CA-12, CA-14, CA-22, CA-23.
 // readSetupState / mergePreset / buildSetupPreview must be pure readers: preview
 // is authoritative, integrations are neutral/optional, malformed state blocks
 // Apply, and nothing touches the filesystem before Apply.
@@ -456,46 +456,6 @@ test("project files outside a git repository are refused with the child repos to
   } finally {
     clean(dir);
     clean(parent);
-  }
-});
-
-test("active environment overrides are exposed in the preview (RL-06)", () => {
-  const dir = tempDir();
-  try {
-    const preview = buildSetupPreview(values({ baseUrl: "https://wizard.example.com" }), {
-      dir,
-      env: { WORKIT_YT_BASE_URL: "https://env.example.com" },
-    });
-    const override = preview.overrides.find((o) => o.envKey === "WORKIT_YT_BASE_URL");
-    expect(override).toBeDefined();
-    expect(override!.value).toBe("https://env.example.com");
-    expect(override!.affects).toContain("baseUrl");
-    // the wizard's own value still wins in the mutation
-    const yt = preview.mutations.find((m) => m.path.endsWith("youtrack.json"));
-    expect(JSON.stringify((yt as { value: unknown }).value)).toContain(
-      "https://wizard.example.com",
-    );
-  } finally {
-    clean(dir);
-  }
-});
-
-test("buildSetupPreview exposes active VCS overrides alongside YouTrack ones (RL-06)", () => {
-  const dir = tempDir();
-  try {
-    const preview = buildSetupPreview(values({ vcsProvider: "gitlab" }), {
-      dir,
-      env: { WORKIT_VCS_PROVIDER: "github", WORKIT_GITLAB_HOST: "gitlab.example.com" },
-    });
-    const provider = preview.overrides.find((o) => o.envKey === "WORKIT_VCS_PROVIDER");
-    expect(provider).toBeDefined();
-    expect(provider!.value).toBe("github");
-    expect(provider!.affects).toContain("provider");
-    const host = preview.overrides.find((o) => o.envKey === "WORKIT_GITLAB_HOST");
-    expect(host).toBeDefined();
-    expect(host!.value).toBe("gitlab.example.com");
-  } finally {
-    clean(dir);
   }
 });
 

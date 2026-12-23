@@ -151,8 +151,8 @@ verb per shell call, never \`cd <dir> && workit\`. zsh-safe: no \`echo =====\`
 Add Co-Authored-By via \`workit git commit --trailer "K: v" -- <paths>\`, never
 an amend.
 The task families (task, evidence, finding, decision, worker) are optional
-continuity for tracked work; a solo edit needs no task. A decision records a user choice; it never authorizes an effect. Judge work
-once with
+continuity for tracked work; a solo edit needs no task. A decision records
+a user choice; it never authorizes an effect. Judge work once with
 \`workit policy assess --judge risk= behavior= product-choice= plan=\`.
 Across repositories, bind items to checkout, branch and endpoint, resolve
 competing targets before a mutation, and reconcile an uncertain

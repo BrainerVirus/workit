@@ -414,16 +414,6 @@ export function SummaryScreen({ draft, dispatch }: ScreenProps): JSX.Element {
           <Text color={inkColor("ok")}>{draft.values.applyProject ? "yes" : "no"}</Text>
         )}
       </Text>
-      {preview.overrides.length > 0 && (
-        <Box flexDirection="column" gap={0}>
-          <Text bold>Environment overrides (not applied by the wizard):</Text>
-          {preview.overrides.map((o) => (
-            <Text key={o.envKey} color={inkColor("warn")}>
-              {o.envKey} → {o.affects}: {o.value}
-            </Text>
-          ))}
-        </Box>
-      )}
       {canApply ? (
         <Box flexDirection="column" gap={0}>
           <Text bold>Will apply:</Text>

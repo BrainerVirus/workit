@@ -120,20 +120,11 @@ export type SetupMutation =
       commands: HostInstallCommand[];
     };
 
-type SetupOverride = {
-  envKey: string;
-  affects: string;
-  value: string;
-  note: string;
-};
-
 export type SetupPreview = {
   ok: boolean;
   /** Path-specific blocking diagnostics, set when any setup file is malformed. */
   blocked: string[];
   mutations: SetupMutation[];
-  /** Environment overrides active for the shell init/apply path (RL-06). */
-  overrides: SetupOverride[];
   /** Credential files left byte-for-byte untouched: a legacy youtrack.token,
    *  which Workit no longer reads. */
   preserved: string[];
@@ -153,37 +144,6 @@ export type SetupPreview = {
   /** Project files were requested outside a git repository: nothing is
    *  planned there, and this names the way out (`cd <repo>`). */
   projectRefused?: string;
-};
-
-const YT_OVERRIDES: { envKey: string; affects: string }[] = [
-  { envKey: "WORKIT_YT_BASE_URL", affects: "youtrack.json baseUrl" },
-  { envKey: "WORKIT_YT_MEETING_ISSUE", affects: "youtrack.json meetingIssue" },
-  { envKey: "WORKIT_YT_WEB_MEETING_ISSUE", affects: "youtrack.json web meeting issue" },
-];
-
-const VCS_OVERRIDES: { envKey: string; affects: string }[] = [
-  { envKey: "WORKIT_VCS_PROVIDER", affects: "vcs.json provider" },
-  { envKey: "WORKIT_VCS_TARGET_BRANCH", affects: "vcs.json defaultTargetBranch" },
-  { envKey: "WORKIT_GITLAB_HOST", affects: "vcs.json gitlab.host" },
-  { envKey: "WORKIT_GITLAB_API_URL", affects: "vcs.json gitlab.apiUrl" },
-  { envKey: "WORKIT_GITHUB_HOST", affects: "vcs.json github.host" },
-];
-
-const SETUP_OVERRIDES = [...YT_OVERRIDES, ...VCS_OVERRIDES];
-
-const activeSetupOverrides = (env: NodeJS.ProcessEnv = process.env): SetupOverride[] => {
-  const overrides: SetupOverride[] = [];
-  for (const { envKey, affects } of SETUP_OVERRIDES) {
-    const value = env[envKey];
-    if (value === undefined || value === "") continue;
-    overrides.push({
-      envKey,
-      affects,
-      value,
-      note: "set in the environment; the interactive wizard does not apply it, but the shell init/apply path would use it",
-    });
-  }
-  return overrides;
 };
 
 // Neutral youtrack.json draft: no organization names, issue IDs, greetings, or
@@ -242,7 +202,6 @@ export function buildSetupPreview(
   let projectRefused: string | undefined;
   let ytrack: SetupPreview["ytrack"];
   let paths: SetupPreview["ytrackPaths"];
-  const overrides = activeSetupOverrides(env);
 
   for (const entry of [state.config, state.youtrack, state.vcs, state.workspaces]) {
     if (entry.status === "malformed") blocked.push(entry.error ?? entry.file);
@@ -366,7 +325,6 @@ export function buildSetupPreview(
     ok: blocked.length === 0,
     blocked,
     mutations,
-    overrides,
     preserved,
     ...(ytrack ? { ytrack } : {}),
     ...(paths ? { ytrackPaths: paths } : {}),
@@ -465,7 +423,6 @@ export function planHostOnlyInstall(
       ok: blocked.length === 0,
       blocked,
       mutations,
-      overrides: [],
       preserved: [],
       platforms: [host],
       state,

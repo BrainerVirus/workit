@@ -1846,7 +1846,7 @@ const checkWorkspaceMatch = (res: Resolved): DoctorCheck => {
     id: "workspace_mismatch",
     status: "fail",
     detail: `current directory ${res.cwd} does not match any configured workspace`,
-    fix: `Add a workspace glob matching this directory to ${file} or run workit init`,
+    fix: `Add a workspace glob matching this directory to ${file}, or ask the user to run \`workit init\` in a terminal`,
   };
 };
 
