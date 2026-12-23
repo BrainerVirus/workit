@@ -6,33 +6,27 @@
 // A query that answers with ReadRows numbers them (`seq`) and marks superseded
 // ones. One that answers with StoredRows reads the newest lines first and knows
 // neither, which is why it is cheap: use it where the row itself is the answer.
-import {
-  indexedPlaces,
-  newestRows,
-  selectRows,
-  type LedgerIndex,
-  type Place,
-  type Selected,
-  type Want,
-} from "./ledger-file";
+import { newestRows, selectRows, type LedgerIndex, type Place, type Want } from "./ledger-file";
 import {
   PR_ROW_TYPES,
   ledgerPath,
+  type LedgerRead,
   type LedgerResult,
   type ReadRow,
   type StoredRow,
+  type UnverifiedRow,
 } from "./ledger";
 
 const select = (
   cwd: string,
   choose: (index: LedgerIndex) => Iterable<number>,
   integrity = false,
-): LedgerResult<Selected> => {
+): LedgerResult<LedgerRead> => {
   const file = ledgerPath(cwd);
-  return file.ok ? selectRows(cwd, file.value, { integrity }, choose) : file;
+  return file.ok ? selectRows(cwd, file.value, integrity, choose) : file;
 };
 
-const rowsOf = (read: LedgerResult<Selected>): LedgerResult<ReadRow[]> =>
+const rowsOf = (read: LedgerResult<LedgerRead>): LedgerResult<ReadRow[]> =>
   read.ok ? { ok: true, value: read.value.rows } : read;
 
 /** The numbers of the rows whose place passes `test`. */
@@ -43,31 +37,36 @@ const where =
 
 const ofTypes = (...types: string[]) => where((place) => types.includes(place.type));
 
+/** The rows matching `want` that `test` accepts, newest first, at most `limit`. */
+const scan = (
+  cwd: string,
+  want: Want,
+  test: (row: StoredRow) => boolean,
+  limit?: number,
+): LedgerResult<StoredRow[]> => {
+  const file = ledgerPath(cwd);
+  if (!file.ok) return file;
+  const rows: StoredRow[] = [];
+  const error = newestRows(file.value, want, (row) => {
+    if (test(row)) rows.push(row);
+    return rows.length === limit;
+  });
+  return error ?? { ok: true, value: rows };
+};
+
 const newest = (
   cwd: string,
   want: Want,
-  test: (row: StoredRow) => boolean = () => true,
+  test: (row: StoredRow) => boolean,
 ): LedgerResult<StoredRow | null> => {
-  const file = ledgerPath(cwd);
-  if (!file.ok) return file;
-  let found: StoredRow | null = null;
-  const read = newestRows(file.value, want, (row) => {
-    if (test(row)) found = row;
-    return found !== null;
-  });
-  return read.ok ? { ok: true, value: found } : read;
+  const read = scan(cwd, want, test, 1);
+  return read.ok ? { ok: true, value: read.value[0] ?? null } : read;
 };
 
 /** Every matching row, oldest first. */
 const every = (cwd: string, want: Want): LedgerResult<StoredRow[]> => {
-  const file = ledgerPath(cwd);
-  if (!file.ok) return file;
-  const rows: StoredRow[] = [];
-  const read = newestRows(file.value, want, (row) => {
-    rows.push(row);
-    return false;
-  });
-  return read.ok ? { ok: true, value: rows.toReversed() } : read;
+  const read = scan(cwd, want, () => true);
+  return read.ok ? { ok: true, value: read.value.toReversed() } : read;
 };
 
 const byCli = (row: StoredRow): boolean => row.observer === "workit_cli";
@@ -105,11 +104,11 @@ const ascending = (numbers: Iterable<number>): number[] =>
   [...new Set(numbers)].toSorted((a, b) => a - b);
 
 const judging = (index: LedgerIndex): number[] => {
-  const chosen = where((place) => JUDGING.has(place.type) || place.integrity === "unverified")(
-    index,
-  );
+  const chosen = where(
+    (place) => JUDGING.has(place.type) || place.marks.integrity === "unverified",
+  )(index);
   const imported = chosen.filter((seq) => index.places[seq - 1].mirrored);
-  return imported.length ? ascending([...chosen, ...anchors(index, imported)]) : chosen;
+  return ascending([...chosen, ...anchors(index, imported)]);
 };
 
 /**
@@ -122,35 +121,25 @@ export const verdictRows = (cwd: string): LedgerResult<ReadRow[]> =>
 
 /** verdictRows of another repository's ledger file. */
 export const verdictRowsAt = (repo: string, file: string): LedgerResult<ReadRow[]> =>
-  rowsOf(selectRows(repo, file, { integrity: true }, judging));
+  rowsOf(selectRows(repo, file, true, judging));
 
-/** Rows just imported from the verdict mirror, with those their rank is read against. */
+/** The verdicts with `ids` that came from the verdict mirror, with the rows their rank is read against. */
 export const importedRows = (
   cwd: string,
   file: string,
   ids: ReadonlySet<string>,
 ): LedgerResult<ReadRow[]> =>
   rowsOf(
-    selectRows(cwd, file, { integrity: true }, (index) => {
+    selectRows(cwd, file, true, (index) => {
       const imported = [...ids].flatMap((id) => index.ids.get(id) ?? []);
       return ascending([...imported, ...anchors(index, imported)]);
     }),
   );
 
-/** The same rows with their place in the hash chain, for rows read without it. */
-export const chainedRows = (cwd: string, rows: readonly ReadRow[]): LedgerResult<ReadRow[]> =>
-  rowsOf(
-    select(cwd, ({ places }) => rows.map((row) => row.seq).filter((seq) => places[seq - 1]), true),
-  );
-
-/** Which of `ids` the ledger file at `file` holds. */
-export const heldIds = (
-  cwd: string,
-  file: string,
-  ids: readonly string[],
-): LedgerResult<Set<string>> => {
-  const read = indexedPlaces(cwd, file, {});
-  return read.ok ? { ok: true, value: new Set(ids.filter((id) => read.value.ids.has(id))) } : read;
+/** The rows outside the hash chain, and why; none when the ledger cannot be read. */
+export const unverifiedRows = (cwd: string): UnverifiedRow[] => {
+  const read = select(cwd, () => [], true);
+  return read.ok ? (read.value.integrity?.unverified ?? []) : [];
 };
 
 /** The rows of `types` in a per-user store: a verdict mirror, or the set verdicts. */
@@ -158,7 +147,7 @@ export const storeRows = (
   cwd: string,
   file: string,
   types: readonly string[],
-): LedgerResult<ReadRow[]> => rowsOf(selectRows(cwd, file, { integrity: true }, ofTypes(...types)));
+): LedgerResult<ReadRow[]> => rowsOf(selectRows(cwd, file, true, ofTypes(...types)));
 
 /** The verdicts the user voided. */
 export const voidRows = (cwd: string): LedgerResult<ReadRow[]> =>
@@ -182,17 +171,14 @@ export const branchRecorded = (
   branch: string,
   head?: string,
 ): LedgerResult<boolean> => {
-  const file = ledgerPath(cwd);
-  if (!file.ok) return file;
-  const read = indexedPlaces(cwd, file.value, {});
-  return read.ok
-    ? {
-        ok: true,
-        value: read.value.places.some(
-          (place) => place.branch === branch && (head === undefined || place.head === head),
-        ),
-      }
-    : read;
+  let recorded = false;
+  const read = select(cwd, ({ places }) => {
+    recorded = places.some(
+      (place) => place.branch === branch && (head === undefined || place.head === head),
+    );
+    return [];
+  });
+  return read.ok ? { ok: true, value: recorded } : read;
 };
 
 // ---------------------------------------------------------------------------
@@ -242,7 +228,7 @@ export const newestCheckOnTree = (
 // decisions, orders and holds
 
 /** The recorded decisions, and how many damaged lines the ledger has (one may have been a decision). */
-export const decisionRows = (cwd: string): LedgerResult<Selected> =>
+export const decisionRows = (cwd: string): LedgerResult<LedgerRead> =>
   select(cwd, ofTypes("decision"));
 
 /** Standing orders and their clears, of every fanout. */
@@ -278,7 +264,7 @@ export const boundWorktree = (cwd: string, session: string, agentId: string): st
 
 /** The skills `session` loaded. */
 export const loadedSkills = (cwd: string, session: string): Set<string> => {
-  const read = every(cwd, { types: ["skill.loaded"], text: session });
+  const read = scan(cwd, { types: ["skill.loaded"], text: session }, () => true);
   return new Set(
     (read.ok ? read.value : []).flatMap((row) =>
       row.actor.session === session && typeof row.skill === "string" ? [row.skill] : [],
@@ -289,15 +275,13 @@ export const loadedSkills = (cwd: string, session: string): Set<string> => {
 // ---------------------------------------------------------------------------
 // commits, pushes, PRs, issues and releases
 
-/** Whether a `commit.recorded` row already names commit `sha`. */
-export const commitRecorded = (cwd: string, sha: string): LedgerResult<boolean> => {
-  const read = newest(
+/** The newest `commit.recorded` row that names commit `sha`. */
+export const commitRow = (cwd: string, sha: string): LedgerResult<StoredRow | null> =>
+  newest(
     cwd,
     { types: ["commit.recorded"], text: sha },
     (row) => row.sha === sha || row.head === sha,
   );
-  return read.ok ? { ok: true, value: read.value !== null } : read;
-};
 
 /** The head of the newest push of `branch` that moved the remote ref. */
 export const lastPushedHead = (cwd: string, branch: string): string | null => {
@@ -332,7 +316,7 @@ export const prStatusesAt = (cwd: string, head: string): LedgerResult<ReadRow[]>
   return read.ok ? { ok: true, value: read.value.filter(byCli) } : read;
 };
 
-const chained = (place: Place): boolean => place.integrity !== "unverified";
+const chained = (place: Place): boolean => place.marks.integrity !== "unverified";
 
 /** The CLI's merge rows (`pr.merged`, and the intent before it) that verify in the hash chain, oldest first. */
 export const mergeRows = (cwd: string): LedgerResult<ReadRow[]> => {
@@ -409,8 +393,11 @@ export const commentedBefore = (
 
 /** This repository's `release.*` rows, oldest first; none when the ledger cannot be read. */
 export const releaseRows = (cwd: string): StoredRow[] => {
-  const read = every(cwd, { types: ["release."] });
-  return read.ok ? read.value : [];
+  const read = select(
+    cwd,
+    where((place) => place.type.startsWith("release.")),
+  );
+  return read.ok ? read.value.rows : [];
 };
 
 // ---------------------------------------------------------------------------
@@ -450,7 +437,7 @@ export const createdWorktrees = (cwd: string): LedgerResult<StoredRow[]> =>
 export const listedRows = (
   cwd: string,
   filter: { branch?: string; pr?: number; type?: string; last: number },
-): LedgerResult<Selected> =>
+): LedgerResult<LedgerRead> =>
   select(cwd, (index) =>
     where(
       (place) =>
@@ -469,7 +456,7 @@ export const handoffRows = (
   cwd: string,
   branch: string | null,
   last: number,
-): LedgerResult<Selected> =>
+): LedgerResult<LedgerRead> =>
   select(cwd, (index) => {
     const { places } = index;
     const recent = places.length - last;

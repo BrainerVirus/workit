@@ -48,7 +48,7 @@ import type { HostDescriptor } from "./descriptor";
 import type { HookDecision, HookInput } from "./protocol";
 import { guardedBranch, inWorkitWorkspace } from "./raw-git";
 import { readSessionMarker, sessionMarkerFile, updateSessionMarker } from "./session-marker";
-import { branchRows, gateRows, verdictRows } from "../ledger-queries";
+import { branchRows, verdictRows } from "../ledger-queries";
 
 const NONE: HookDecision = { kind: "none" };
 
@@ -301,10 +301,10 @@ const unverified = (
   // The merge gate `pr status` read as met for this head (a set or stack
   // verdict, a sealed additiveRiskPaths, #891): its `pr.gate` row stands
   // until the verdict it cited is voided or its set cover expires.
-  // Only the CLI writes that type.
+  // Only the CLI writes that type, and `rows` holds the branch's chained rows only.
   if (
-    gateRows(cwd, branch, check.head).some(
-      (row) => row.integrity !== "unverified" && gateStands(cwd, row, all),
+    rows.some(
+      (row) => row.type === "pr.gate" && row.head === check.head && gateStands(cwd, row, all),
     )
   )
     return null;

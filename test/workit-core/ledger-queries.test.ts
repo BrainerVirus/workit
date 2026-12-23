@@ -185,6 +185,17 @@ const oddLedger = (file: string, head: string): void => {
   // Supersede links the reader refuses: another type, an unknown row.
   add({ type: "decision", what: "wrong", supersedes: order });
   add({ type: "decision", what: "gone", supersedes: "row-none" });
+  // A hand-appended row that names one to supersede: the link counts until the chain is verified.
+  const kept = add({ type: "decision", what: "stands" });
+  odd(
+    JSON.stringify({
+      id: "by-hand",
+      at: new Date(start).toISOString(),
+      type: "decision",
+      actor: { host: "opencode", session: "lead" },
+      supersedes: kept,
+    }),
+  );
   // Blank, torn, not a row, an unknown type, escapes JSON need not write.
   odd("");
   odd("   \t");
@@ -374,7 +385,7 @@ function compare(root: string, file: string, cold: () => void): number {
       );
       fresh();
       same(
-        value(ask.commitRecorded(root, head)),
+        value(ask.commitRow(root, head)) !== null,
         rows.some((r) => r.type === "commit.recorded" && (r.sha === head || r.head === head)),
         `${label} commit ${head}`,
       );
@@ -422,7 +433,7 @@ function compare(root: string, file: string, cold: () => void): number {
     );
     same(
       ask.releaseRows(root),
-      rows.filter((r) => r.type.startsWith("release.")).map(strip),
+      rows.filter((r) => r.type.startsWith("release.")),
       `${label} release`,
     );
     same(
@@ -534,7 +545,7 @@ test("G a ledger with blank, torn, edited, repeated, legacy, escaped and importe
     new Set(["unsigned", "hash_mismatch", "duplicate_id"]),
   );
   expect(whole.rows.filter((row) => row.superseded).length).toBeGreaterThan(2);
-  expect(whole.rows.filter((row) => row.supersedeIgnored)).toHaveLength(2);
+  expect(whole.rows.filter((row) => row.supersedeIgnored)).toHaveLength(3);
   const cold = () => {
     // Another mtime: what is in memory no longer matches the file.
     const at = new Date(statSync(file).mtimeMs - 1_000);

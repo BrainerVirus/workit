@@ -85,14 +85,13 @@ import {
 } from "./git/rev";
 import { hostSessionFromEnv, issuedBinding, STAMPING_HOSTS } from "./host-session";
 import { bumpStandingRev } from "./hooks/standing-signal";
-import { fileStamp, indexedPlaces } from "./ledger-file";
+import { fileStamp } from "./ledger-file";
 import {
   branchOfPr,
   branchRecorded,
-  chainedRows,
+  unverifiedRows,
   checksForVerdict,
   handoffRows,
-  heldIds,
   importedRows,
   rowNamed,
   standingRows,
@@ -337,7 +336,7 @@ export type LedgerError = {
 };
 export type LedgerResult<T> = { ok: true; value: T } | LedgerError;
 
-const err = (code: LedgerError["code"], error: string, unblock?: string): LedgerError => ({
+export const err = (code: LedgerError["code"], error: string, unblock?: string): LedgerError => ({
   ok: false,
   code,
   error,
@@ -947,13 +946,8 @@ const TAMPER_REASONS: ReadonlySet<UnverifiedReason> = new Set(["hash_mismatch", 
  * Rows anywhere in the ledger whose chain shows an edit, a removal or a move
  * (`hash_mismatch`, `broken_link`); empty when the ledger cannot be read.
  */
-export function ledgerTampering(cwd: string): UnverifiedRow[] {
-  const file = ledgerPath(cwd);
-  const read = file.ok ? indexedPlaces(cwd, file.value, { integrity: true }) : file;
-  return read.ok
-    ? (read.value.integrity?.unverified ?? []).filter((row) => TAMPER_REASONS.has(row.reason))
-    : [];
-}
+export const ledgerTampering = (cwd: string): UnverifiedRow[] =>
+  unverifiedRows(cwd).filter((row) => TAMPER_REASONS.has(row.reason));
 
 /** How to repair a tampered ledger: see what broke, then start a new one and re-record. */
 export function tamperedUnblock(cwd: string): string {
@@ -1398,19 +1392,13 @@ export function trustReasons(cwd: string, row: ReadRow): RejectReason[] {
 }
 
 /**
- * `rows` with their place in the hash chain. Rows read without integrity are
- * re-read with it (and with integrity-aware supersede links): every caller of
- * `checkVerdicts` is a gate. A row the re-read cannot match stays unsigned.
+ * Rows to judge with. Every caller of `checkVerdicts` is a gate, so rows read
+ * without their place in the hash chain are read again with it.
  */
 function withIntegrity(cwd: string, rows: readonly ReadRow[]): readonly ReadRow[] {
   if (rows.every((row) => row.integrity !== undefined)) return rows;
-  const read = chainedRows(cwd, rows);
-  const bySeq = new Map(read.ok ? read.value.map((row) => [row.seq, row]) : []);
-  return rows.map((row) => {
-    if (row.integrity !== undefined) return row;
-    const fresh = bySeq.get(row.seq);
-    return fresh && fresh.id === row.id && fresh.at === row.at ? fresh : row;
-  });
+  const read = verdictRows(cwd);
+  return read.ok ? read.value : rows;
 }
 
 const untrusted = (reasons: readonly RejectReason[]): boolean =>
@@ -1997,13 +1985,9 @@ function importMirroredVerdicts(cwd: string, branch: string): ReadRow[] {
   }
   const done = candidates.length
     ? withLedgerLock(local.value, () => {
-        const held = heldIds(
-          cwd,
-          local.value,
-          candidates.map((row) => row.id),
-        );
+        const held = importedRows(cwd, local.value, new Set(candidates.map((row) => row.id)));
         if (!held.ok) return false;
-        const ids = held.value;
+        const ids = new Set(held.value.map((row) => row.id));
         for (const row of candidates) {
           if (ids.has(row.id)) continue;
           const {
@@ -3489,6 +3473,9 @@ export function buildHandoff(
   if (!store.ok) return store;
   const branch = currentBranch(cwd);
   const last = options.last ?? 10;
+  // First: the pass that checks the chain also answers the reads after it.
+  const judging = branch ? verdictRows(cwd) : null;
+  if (judging && !judging.ok) return judging;
   const read = handoffRows(cwd, branch, last);
   if (!read.ok) return read;
   const ledger = read.value;
@@ -3512,8 +3499,6 @@ export function buildHandoff(
       (row) => row.pr !== undefined && PR_ROW_TYPES.has(row.type) && row.observer === "workit_cli",
     )?.pr ??
     null;
-  const judging = branch ? verdictRows(cwd) : null;
-  if (judging && !judging.ok) return judging;
   const check = branch && judging ? checkVerdicts(cwd, branch, judging.value) : null;
   const checkRows = mine.filter(
     (row) => row.type === "check" && row.observer === "workit_cli" && str(row.name),

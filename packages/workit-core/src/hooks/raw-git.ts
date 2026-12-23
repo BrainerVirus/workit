@@ -55,7 +55,7 @@ import {
   wrapperName,
   type Wrapper,
 } from "./shell-wrappers";
-import { commitRecorded } from "../ledger-queries";
+import { commitRow } from "../ledger-queries";
 
 const NONE: HookDecision = { kind: "none" };
 
@@ -3533,7 +3533,7 @@ const settle = (input: HookInput, repo: Repo, file: string): void => {
   const head = headCommit(repo.dir);
   if (!head || head.sha === marker.head || head.committed < marker.at) return;
   if (head.trailer && head.trailer !== session) return;
-  const claimed = commitRecorded(repo.dir, head.sha);
+  const claimed = commitRow(repo.dir, head.sha);
   if (!claimed.ok || claimed.value) return;
   appendHookObserved(repo.dir, {
     type: "commit.recorded",

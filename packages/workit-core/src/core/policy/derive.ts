@@ -207,28 +207,21 @@ export type LedgerView = {
   decisions: () => readonly ReadRow[];
   verdicts: () => readonly ReadRow[];
 };
-export const ledgerView = (root: string): LedgerView => {
-  let branch: string | null | undefined;
-  let decisions: readonly ReadRow[] | undefined;
-  let verdicts: readonly ReadRow[] | undefined;
-  return {
-    branch: () => (branch === undefined ? (branch = currentBranch(root)) : branch),
-    decisions: () => {
-      if (decisions === undefined) {
-        const read = decisionRows(root);
-        decisions = read.ok ? read.value.rows : [];
-      }
-      return decisions;
-    },
-    verdicts: () => {
-      if (verdicts === undefined) {
-        const read = verdictRows(root);
-        verdicts = read.ok ? read.value : [];
-      }
-      return verdicts;
-    },
-  };
+const once = <T>(read: () => T): (() => T) => {
+  let kept: { value: T } | undefined;
+  return () => (kept ??= { value: read() }).value;
 };
+export const ledgerView = (root: string): LedgerView => ({
+  branch: once(() => currentBranch(root)),
+  decisions: once(() => {
+    const read = decisionRows(root);
+    return read.ok ? read.value.rows : [];
+  }),
+  verdicts: once(() => {
+    const read = verdictRows(root);
+    return read.ok ? read.value : [];
+  }),
+});
 
 export type RuleStatus = { met: boolean; reason: string; decisionIds: string[] };
 
