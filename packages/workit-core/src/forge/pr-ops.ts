@@ -21,9 +21,11 @@
 // GitLab `sha=`), so a head that moves after the gates refuses instead of
 // merging unverified code.
 // --delete-branch deletes with a lease on that same SHA.
-// A squash with --subject/--body, or in a workspace with `trailers: false`,
-// sends its own message (the PR title and the branch's commits by default,
-// on stdin) with `Workit-Session:` lines dropped from each trailer block.
+// A squash sends the PR title as its subject (#1166): GitHub's default for a
+// one-commit PR is that commit's subject, which nothing checked. With
+// --subject/--body, or in a workspace with `trailers: false`, it sends the
+// whole message (the PR title and the branch's commits by default, on stdin)
+// with `Workit-Session:` lines dropped from each trailer block.
 import {
   requireGrant,
   resolveAutonomy,
@@ -99,6 +101,12 @@ export type Sleep = (ms: number) => Promise<void>;
 
 /** Post-verification retries: the forge may take a moment to show a new head or merge. */
 const VERIFY_DELAYS_MS = [1_000, 2_000, 4_000];
+
+/**
+ * The wait before each lookup of a create whose outcome is unknown (#1167).
+ * After every lookup but the last, one that found nothing sends it again.
+ */
+const CREATE_LOOKUP_DELAYS_MS = [1_000, 2_000, 4_000];
 
 const noun = (resolved: ResolvedForge): string =>
   resolved.forge.kind === "github" ? "pull request" : "merge request";
@@ -296,6 +304,53 @@ async function verifiedHead(
       );
 }
 
+/**
+ * Open the PR once. A create the forge may have applied before it failed (a
+ * 5xx, a timeout, a dropped connection) is looked up first: the PR it opened
+ * is the result. Only when the forge answered and the lookup finds none is it
+ * sent again; a refusal then (the PR exists after all) is looked up too.
+ */
+async function openOnce(
+  resolved: ResolvedForge,
+  request: Parameters<ResolvedForge["forge"]["createPr"]>[0],
+  find: () => ForgeResult<PrRef | null>,
+  sleep: Sleep,
+): Promise<ForgeResult<PrRef>> {
+  let made = resolved.forge.createPr(request);
+  if (made.ok || !made.unsure) return made;
+  let { unsure } = made;
+  const rerun = `rerun the same workit pr create in a minute: it reuses an open ${noun(resolved)}, so none is opened twice`;
+  for (const [index, delay] of CREATE_LOOKUP_DELAYS_MS.entries()) {
+    if (unsure.remainingMs !== null && delay >= unsure.remainingMs)
+      return failure(
+        made.code,
+        `${made.error}; no time was left to look whether it opened the ${noun(resolved)}`,
+        rerun,
+      );
+    await sleep(delay);
+    const found = find();
+    if (!found.ok)
+      return failure(
+        made.code,
+        `${made.error}; whether it opened the ${noun(resolved)} could not be read (${found.error})`,
+        rerun,
+      );
+    if (found.data?.state === "open") return success(found.data);
+    if (!unsure.resend || index === CREATE_LOOKUP_DELAYS_MS.length - 1) continue;
+    made = resolved.forge.createPr(request);
+    if (made.ok) return made;
+    unsure = made.unsure ?? {
+      resend: false,
+      remainingMs: unsure.remainingMs === null ? null : unsure.remainingMs - delay,
+    };
+  }
+  return failure(
+    made.code,
+    `${made.error}; a lookup found no open ${noun(resolved)} for ${request.head}`,
+    made.unsure ? rerun : (made.unblock ?? rerun),
+  );
+}
+
 export async function createPullRequest(
   cwd: string,
   resolved: ResolvedForge,
@@ -323,26 +378,33 @@ export async function createPullRequest(
 
   // Head AND base: a release branch with an open PR into main still gets
   // its back-merge PR into develop.
-  const existing = resolved.forge.findPr(branch, {
-    owner: resolved.headRepo.split("/")[0] ?? null,
-    projectId: resolved.headProjectId,
-    sha,
-    base: input.base,
-  });
+  const find = () =>
+    resolved.forge.findPr(branch, {
+      owner: resolved.headRepo.split("/")[0] ?? null,
+      projectId: resolved.headProjectId,
+      sha,
+      base: input.base,
+    });
+  const existing = find();
   if (!existing.ok) return existing;
   let created = false;
   let ref: PrRef;
   if (existing.data && existing.data.state === "open") ref = existing.data;
   else {
-    const made = resolved.forge.createPr({
-      head: branch,
-      headRepo: resolved.headRepo,
-      headProjectId: resolved.headProjectId,
-      base: input.base,
-      title: input.title,
-      body: input.body,
-      draft: input.draft,
-    });
+    const made = await openOnce(
+      resolved,
+      {
+        head: branch,
+        headRepo: resolved.headRepo,
+        headProjectId: resolved.headProjectId,
+        base: input.base,
+        title: input.title,
+        body: input.body,
+        draft: input.draft,
+      },
+      find,
+      sleep,
+    );
     if (!made.ok) return made;
     ref = made.data;
     created = true;
@@ -785,28 +847,39 @@ export function nextHint(next: string, number: number, onto?: string): string | 
   }
 }
 
+/** The header a GitHub squash lands: the PR title and its number, once. */
+export const squashHeaderOf = (title: string, number: number): string =>
+  title.trimEnd().endsWith(`(#${number})`) ? title.trimEnd() : `${title} (#${number})`;
+
 /**
- * The squash message workit sends, or null to leave the forge default: only a
- * squash with --subject/--body or in a workspace with `trailers: false`.
- * Defaults: the PR title (GitHub appends `(#n)` like its own default) and the
- * branch's commits as GitHub lists them; Workit-Session lines never survive.
+ * The squash message workit sends, or null to leave the forge default (no
+ * squash, or a PR without a title). The subject is --subject, else the PR
+ * title (`checkedTitle` when the header check read it), with the `(#n)` GitHub
+ * appends to its own default. The body is chosen here only with --subject/--body or
+ * in a workspace with `trailers: false`: the branch's commits as GitHub lists
+ * them; Workit-Session lines never survive.
  */
 function squashMessageFor(
   cwd: string,
   resolved: ResolvedForge,
   input: MergeInput,
   doc: PrStatusDoc,
-): ForgeResult<{ subject: string; body: string }> | null {
+  checkedTitle: string | null,
+): ForgeResult<{ subject: string; body?: string }> | null {
   if (input.method !== "squash") return null;
-  if (input.subject === undefined && input.body === undefined && workspaceTrailers(cwd).enabled)
-    return null;
   let subject = input.subject?.trim() ?? "";
   if (!subject) {
-    const meta = resolved.forge.prMeta(doc.number);
-    if (!meta.ok) return meta;
-    subject =
-      resolved.forge.kind === "github" ? `${meta.data.title} (#${doc.number})` : meta.data.title;
+    let title = checkedTitle;
+    if (title === null) {
+      const meta = resolved.forge.prMeta(doc.number);
+      if (!meta.ok) return meta;
+      title = meta.data.title;
+    }
+    if (!title.trim()) return null;
+    subject = resolved.forge.kind === "github" ? squashHeaderOf(title, doc.number) : title;
   }
+  if (input.subject === undefined && input.body === undefined && workspaceTrailers(cwd).enabled)
+    return success({ subject });
   // An explicit body is kept byte for byte but for its trailer block.
   const body =
     input.body === undefined
@@ -1058,6 +1131,7 @@ export async function mergePullRequest(
     return refuse(`closed: ${label} is closed`, "reopen it on the forge first", {
       reason: "closed",
     });
+  let checkedTitle: string | null = null;
   if (
     input.squashHeader &&
     input.method === "squash" &&
@@ -1066,7 +1140,8 @@ export async function mergePullRequest(
   ) {
     const meta = resolved.forge.prMeta(doc.number);
     if (!meta.ok) return meta;
-    const long = input.squashHeader(meta.data.title, doc.number);
+    checkedTitle = meta.data.title;
+    const long = input.squashHeader(checkedTitle, doc.number);
     if (long) return refuse(long.error, long.unblock, { reason: "title_too_long" });
   }
   // READY implies a ready reading (the blockers came from the same reducer);
@@ -1355,7 +1430,7 @@ export async function mergePullRequest(
     baseRedOverride = baseRed;
   }
 
-  const squashMessage = squashMessageFor(cwd, resolved, input, doc);
+  const squashMessage = squashMessageFor(cwd, resolved, input, doc, checkedTitle);
   if (squashMessage && !squashMessage.ok) return squashMessage;
   let unreported: MergeOutcome["unreported"] = null;
   if (unreportedWait) {

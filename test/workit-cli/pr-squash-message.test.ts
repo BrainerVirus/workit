@@ -211,7 +211,7 @@ test("Given --subject and --body (GitHub), When squash-merging, Then the forge g
   });
 });
 
-test("Given a workspace with trailers: false (GitHub), When squash-merging without flags, Then the PR title and the commits are sent without Workit-Session; a workspace that keeps trailers leaves the forge default", async () => {
+test("Given a workspace with trailers: false (GitHub), When squash-merging without flags, Then the PR title and the commits are sent without Workit-Session; a workspace that keeps trailers sends the title alone", async () => {
   const off = setup("github", github, { trailers: false });
   await verdict(off.repo);
   const result = await run(["pr", "merge", "--json"], off.repo.cwd);
@@ -224,7 +224,11 @@ test("Given a workspace with trailers: false (GitHub), When squash-merging witho
   const on = setup("github", github);
   await verdict(on.repo);
   expect((await run(["pr", "merge", "--json"], on.repo.cwd)).code).toBe(0);
-  expect(mergeCall(on.runner.calls)?.vars).toEqual({ sha: on.head, merge_method: "squash" });
+  expect(mergeCall(on.runner.calls)?.vars).toEqual({
+    sha: on.head,
+    merge_method: "squash",
+    commit_title: "feat: the PR title (#12)",
+  });
   expect(on.runner.inputs).toEqual([]);
 });
 
@@ -309,12 +313,88 @@ test("Given a 96-char title, When merging by merge commit on GitHub or squashing
   expect(squashed.code, squashed.stderr).toBe(0);
 });
 
-test("Given a title that fits with the suffix, When pr merge --squash runs, Then it merges with the forge default as before", async () => {
-  const { repo, runner, head } = setup("github", titledGithub("feat: the PR title"));
+test("Given a one-commit PR whose subject is 98 characters, When pr merge --squash runs, Then the header is the PR title and the number, not that subject (#1166)", async () => {
+  const { repo, runner } = setup("github", titledGithub("feat: the PR title"));
+  const subject = `feat(scope): ${"word ".repeat(16)}abcde`;
+  expect(subject).toHaveLength(98);
+  repo.git("commit", "-q", "--amend", "-m", subject);
+  const head = repo.git("rev-parse", "HEAD");
+  repo.git("push", "-q", "-f", path.join(repo.root, "remote.git"), "feature/x");
+  repo.subs["{{HEAD}}"] = head;
   await verdict(repo);
   const result = await run(["pr", "merge", "--squash", "--json"], repo.cwd);
   expect(result.code, result.stderr).toBe(0);
-  expect(mergeCall(runner.calls)?.vars).toEqual({ sha: head, merge_method: "squash" });
+  expect(mergeCall(runner.calls)?.vars).toEqual({
+    sha: head,
+    merge_method: "squash",
+    commit_title: "feat: the PR title (#12)",
+  });
+});
+
+test("Given a PR title that already ends in its own number, When pr merge --squash runs, Then the header has the number once and is measured so", async () => {
+  // 100 characters with its " (#12)": a second number would be refused as too long.
+  const title = `feat(x): ${"word ".repeat(16)}abcde (#12)`;
+  expect(title).toHaveLength(100);
+  for (const [given, header] of [
+    [title, title],
+    ["feat: part of (#11)", "feat: part of (#11) (#12)"],
+  ]) {
+    const { repo, runner } = setup("github", titledGithub(given));
+    await verdict(repo);
+    const result = await run(["pr", "merge", "--squash", "--json"], repo.cwd);
+    expect(result.code, result.stderr).toBe(0);
+    expect(mergeCall(runner.calls)?.vars.commit_title).toBe(header);
+  }
+});
+
+test("Given a GitHub squash without flags, Then the body GitHub would write itself goes with the title, co-author trailers included", async () => {
+  const body = "* feat: x\n\nCo-authored-by: A <a@b.c>";
+  const { repo, runner, head } = setup("github", () => {
+    const routes = github();
+    const key = 'graphql status {"owner":"o","name":"r","number":"12"}';
+    const status = routes[key] as () => string;
+    return {
+      ...routes,
+      [key]: () => {
+        const doc = JSON.parse(status());
+        doc.data.repository.pullRequest.viewerMergeBodyText = body;
+        return JSON.stringify(doc);
+      },
+    };
+  });
+  await verdict(repo);
+  const result = await run(["pr", "merge", "--squash", "--json"], repo.cwd);
+  expect(result.code, result.stderr).toBe(0);
+  expect(mergeBody(runner)).toEqual({
+    sha: head,
+    merge_method: "squash",
+    commit_title: "feat: the PR title (#12)",
+    commit_message: body,
+  });
+});
+
+test("Given a GitLab squash without flags, Then the MR title is the message, unless the project writes its own from a squash template", async () => {
+  const plain = setup("gitlab", gitlab);
+  await verdict(plain.repo);
+  const sent = await run(["pr", "merge", "--squash", "--json"], plain.repo.cwd);
+  expect(sent.code, sent.stderr).toBe(0);
+  expect(mergeCall(plain.runner.calls)?.vars).toEqual({
+    sha: plain.head,
+    squash: "true",
+    squash_commit_message: "feat: the MR title",
+  });
+
+  const templated = setup("gitlab", () => ({
+    ...gitlab(),
+    [`GET ${GL}`]: JSON.stringify({
+      ...JSON.parse(fixture("gitlab/project.json")),
+      squash_commit_template: "%{title}\n\nSee %{reference}",
+    }),
+  }));
+  await verdict(templated.repo);
+  const kept = await run(["pr", "merge", "--squash", "--json"], templated.repo.cwd);
+  expect(kept.code, kept.stderr).toBe(0);
+  expect(mergeCall(templated.runner.calls)?.vars).toEqual({ sha: templated.head, squash: "true" });
 });
 
 test("pr merge: --subject/--body with a non-squash method, or a multi-line subject, is a usage error and nothing is called", async () => {

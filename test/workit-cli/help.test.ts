@@ -69,7 +69,7 @@ const PARSERS: Record<string, string[]> = {
   sessions: ["verbs/sessions.ts"],
   stats: ["verbs/stats.ts"],
   dashboard: ["verbs/dashboard.ts"],
-  pr: ["verbs/pr.ts"],
+  pr: ["verbs/pr.ts", "../../workit-core/src/forge/pr-args.ts"],
   issue: ["verbs/issue.ts"],
   ci: ["verbs/ci.ts"],
   git: ["verbs/git.ts", "verbs/git-merge.ts"],
@@ -617,7 +617,7 @@ test("given -- after any verb or subcommand, then it ends the options: no-positi
   // The split is the usage grammar's: spot-check both sides.
   const labels = (rows: string[][]) => rows.map((argv) => argv.slice(0, -2).join(" "));
   expect(labels(refused.map((row) => row.argv))).toEqual(
-    expect.arrayContaining(["gc", "init", "evidence record", "pr merge", "git push", "handoff"]),
+    expect.arrayContaining(["gc", "init", "evidence record", "pr template", "git push", "handoff"]),
   );
   expect(labels(positional)).toEqual(
     expect.arrayContaining(["task note", "git commit", "check", "launch", "grant"]),

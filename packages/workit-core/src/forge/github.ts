@@ -45,6 +45,9 @@ export const MERGED_PRS_QUERY = `query($q: String!, $after: String) { search(que
 
 export const BRANCH_CHECKS_QUERY = `query($owner: String!, $name: String!, $ref: String!, $contexts: String) { repository(owner: $owner, name: $name) { object(expression: $ref) { ... on Commit { oid statusCheckRollup { contexts(first: 100, after: $contexts) { pageInfo { hasNextPage endCursor } nodes { __typename ... on CheckRun { name status conclusion detailsUrl databaseId checkSuite { workflowRun { databaseId workflow { databaseId name } } } } ... on StatusContext { context state targetUrl } } } } } } } }`;
 
+/** What GitHub itself would write for a squash, co-author trailers included. */
+const SQUASH_DEFAULT_QUERY = `query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { viewerMergeBodyText(mergeType: SQUASH) } } }`;
+
 const READY_MUTATION = `mutation($id: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $id }) { pullRequest { isDraft } } }`;
 const DRAFT_MUTATION = `mutation($id: ID!) { convertPullRequestToDraft(input: { pullRequestId: $id }) { pullRequest { isDraft } } }`;
 const REPLY_MUTATION = `mutation($thread: ID!, $body: String!) { addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $thread, body: $body }) { comment { url } } }`;
@@ -332,6 +335,20 @@ export function createGitHubForge(options: {
       : failure("failed", `gh api pulls/${number} returned no pull request`);
   };
 
+  /**
+   * The body GitHub would write for this squash by default. The REST docs do
+   * not say what the body becomes when only `commit_title` is sent, so the
+   * default is read and sent with it. Undefined when it cannot be read (an
+   * older GitHub Enterprise has no such field).
+   */
+  const defaultSquashBody = (number: number): string | undefined => {
+    const read = graphql<{
+      repository?: { pullRequest?: { viewerMergeBodyText?: unknown } | null } | null;
+    }>(SQUASH_DEFAULT_QUERY, { owner, name, number }, `squash message of pull request #${number}`);
+    const body = read.ok ? read.data.repository?.pullRequest?.viewerMergeBodyText : undefined;
+    return typeof body === "string" ? body : undefined;
+  };
+
   return {
     kind: "github",
     apiHost,
@@ -605,7 +622,10 @@ export function createGitHubForge(options: {
       if (!created.ok) return created;
       const value = created.data;
       if (typeof value.number !== "number" || typeof value.html_url !== "string")
-        return failure("failed", "gh api pulls returned no pull request number");
+        return failure("failed", "gh api pulls returned no pull request number", undefined, {
+          resend: false,
+          remainingMs: null,
+        });
       return success({
         number: value.number,
         url: value.html_url,
@@ -617,6 +637,11 @@ export function createGitHubForge(options: {
 
     merge(number, mergeOptions) {
       const squash = mergeOptions.method === "squash" ? mergeOptions.squashMessage : undefined;
+      const message =
+        squash && squash.body === undefined
+          ? { subject: squash.subject, body: defaultSquashBody(number) }
+          : squash;
+      const whole = message?.body === undefined ? undefined : message;
       // sha= is GitHub's atomic head guard: 409 when the head moved.
       const merged = apiWrite<{ sha?: string; merged?: boolean; message?: string }>(
         runner,
@@ -627,24 +652,25 @@ export function createGitHubForge(options: {
           "-X",
           "PUT",
           `repos/${repo}/pulls/${number}/merge`,
-          ...(squash
+          ...(whole
             ? ["--input", "-"]
             : [
                 "-f",
                 `sha=${mergeOptions.ready.head}`,
                 "-f",
                 `merge_method=${mergeOptions.method}`,
+                ...(message ? ["-f", `commit_title=${message.subject}`] : []),
               ]),
         ],
         `merge of pull request #${number}`,
         undefined,
         // The squash message rides stdin: argv has a size limit (E2BIG).
-        squash
+        whole
           ? JSON.stringify({
               sha: mergeOptions.ready.head,
               merge_method: mergeOptions.method,
-              commit_title: squash.subject,
-              commit_message: squash.body,
+              commit_title: whole.subject,
+              commit_message: whole.body,
             })
           : undefined,
       );

@@ -756,7 +756,7 @@ export const VERBS: readonly VerbEntry[] = [
     subcommands: [
       {
         name: "status",
-        usage: "workit pr status [--pr <n> | --branch <b>] [--log-lines 60]",
+        usage: "workit pr status [<n> | --pr <n> | --branch <b>] [--log-lines 60]",
         summary: "PR/MR state, failing check log tails, the next action and the command for it",
       },
       {
@@ -777,19 +777,19 @@ export const VERBS: readonly VerbEntry[] = [
       },
       {
         name: "ready",
-        usage: "workit pr ready [--pr <n>] [--undo] [--others-pr --reason <why>]",
+        usage: "workit pr ready [<n> | --pr <n>] [--undo] [--others-pr --reason <why>]",
         summary: "Mark a draft PR/MR ready for review (--undo: back to draft)",
       },
       {
         name: "edit",
         usage:
-          "workit pr edit [--pr <n>] [--title <t>] [--body-file <f|->] [--add-label <l>]… [--remove-label <l>]… [--add-reviewer <login>]… [--base <b>] [--others-pr --reason <why>]",
+          "workit pr edit [<n> | --pr <n>] [--title <t>] [--body-file <f|->] [--add-label <l>]… [--remove-label <l>]… [--add-reviewer <login>]… [--base <b>] [--others-pr --reason <why>]",
         summary:
           "Change the title, body, labels, reviewers or base (the default target or the stack parent)",
       },
       {
         name: "threads",
-        usage: "workit pr threads [--pr <n>]",
+        usage: "workit pr threads [<n> | --pr <n>]",
         summary: "List unresolved review threads with their ids",
       },
       {
@@ -797,13 +797,13 @@ export const VERBS: readonly VerbEntry[] = [
         flagHints: {
           body: 'the text goes through --body-file; - reads stdin: echo "<text>" | workit pr reply --thread <id> --body-file -',
         },
-        usage: "workit pr reply [--pr <n>] --thread <id> [--body-file <f|->] [--resolve]",
+        usage: "workit pr reply [<n> | --pr <n>] --thread <id> [--body-file <f|->] [--resolve]",
         summary: "Reply to an unresolved review thread and/or resolve it",
       },
       {
         name: "merge",
         usage:
-          "workit pr merge [--pr <n>] [--squash|--merge|--rebase | --method squash|merge|rebase] [--subject <s>] [--body <b> | --body-file <f|->] [--delete-branch | --keep-branch] [--unverified --reason <why>] [--base-red-ok --reason <why>] [--others-pr --reason <why>] [--allow-failing <check>… --reason <why>] [--unreported-ok --reason <why>]",
+          "workit pr merge [<n> | --pr <n>] [--squash|--merge|--rebase | --method squash|merge|rebase] [--subject <s>] [--body <b> | --body-file <f|->] [--delete-branch | --keep-branch] [--unverified --reason <why>] [--base-red-ok --reason <why>] [--others-pr --reason <why>] [--allow-failing <check>… --reason <why>] [--unreported-ok --reason <why>]",
         summary:
           "Merge when READY, verified by a non-author and granted; --subject/--body set the squash message",
       },

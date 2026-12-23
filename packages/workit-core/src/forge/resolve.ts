@@ -140,7 +140,11 @@ function clampedRunner(
       timeoutMs = Math.min(timeoutMs, remaining);
     }
     const run = base(bin, args, { ...callOptions, timeoutMs, ...(token ? { token } : {}) });
-    return run.timedOut && run.timeoutMs === undefined ? { ...run, timeoutMs } : run;
+    return {
+      ...run,
+      ...(run.timedOut && run.timeoutMs === undefined ? { timeoutMs } : {}),
+      ...(limits.deadline === null ? {} : { remainingMs: limits.deadline - now() }),
+    };
   };
 }
 
