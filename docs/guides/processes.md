@@ -43,9 +43,30 @@ stop it: workit stop p1abc2def3
   so are the same commands of podman and nerdctl. They are outside that
   one-per-name rule: each start runs. A stop takes their containers away
   ([containers](#containers)).
-- A start that detaches (`docker compose up -d`) returns when its command ends,
-  after at most 90 s. If the command fails half way, `run` prints its last lines
-  and the `workit stop` that removes what it created.
+- A start that detaches (`docker compose up -d`, `docker run -d`) behaves as it
+  does in a shell: `run` prints the command's output on stdout, waits for it to
+  end and returns its exit code. On stderr it adds the id, the published ports
+  and the `workit stop` call. If your shell gives up first, the start goes on.
+- `docker compose up -d` again for the same stack in the same checkout refreshes
+  its row. The containers the second `up` makes belong to that row too.
+
+## What the shell hook sends here
+
+On an agent's shell call, the hook sends a dev server and a docker start that
+leaves containers running to `workit run --bg`. Claude Code and OpenCode rewrite
+the single command. Codex refuses it and names the exact call, and so does every
+host for a chain such as `docker compose up -d && curl …`.
+
+| Sent to `workit run --bg` | Left as typed |
+| --- | --- |
+| `docker compose up`, with or without `-d` | `up --abort-on-container-exit`, `--exit-code-from`, `--no-start` |
+| `docker run -d` | `docker run` without `-d` |
+| the same for `docker-compose`, podman and nerdctl | `docker compose run`, `exec`, `build`, `pull`, `ps`, `logs` |
+| | another daemon: `--context`, `-H`, `DOCKER_HOST`, `DOCKER_CONTEXT`, `ssh`, `sudo` |
+| | a script or `make` target that starts containers inside |
+| | a detached start when `CI` is set |
+
+Your own terminal is never touched.
 
 ## Containers
 
@@ -244,9 +265,9 @@ processes it takes about 16 ms.
 
 ## Limits
 
-- Only what goes through `workit run --bg` is registered. The shell hook sends an
-  attached `docker compose up` there, but not `docker compose up -d` or
-  `docker run`: start those with `workit run --bg -- <cmd>` yourself.
+- Only what goes through `workit run --bg` is registered. Containers that a
+  script or a `make` target starts are not: start those with
+  `workit run --bg -- docker compose up -d` yourself.
 - A container that `compose up --watch` rebuilds after the stack is up counts as
   not created by the start, so that stack is not taken down.
 - Automation browsers on Windows are found and classified the same way, but

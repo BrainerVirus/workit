@@ -35,9 +35,12 @@ import {
   procName,
   readExtra,
   reserveServer,
+  stackRow,
+  supervisorAlive,
   stopProcesses,
   updateExtra,
 } from "@workit-dev/core/src/core/procs";
+import { startMode } from "@workit-dev/core/src/core/procs-docker";
 import { readProc, upsertProc } from "@workit-dev/core/src/store/threads/procs";
 import { emit, fail, ok, type Io } from "../output";
 import { SUPERVISE_ENV, supervise, type SupervisorSpec } from "../procs/supervisor";
@@ -55,8 +58,8 @@ export const runDeps = {
   supervisor: (): string[] => [process.execPath, process.argv[1] ?? "", "run"],
   /** How long a start waits for a port (or the command's exit) before it returns. */
   startBoundMs: 15_000,
-  /** How long a detached docker start (`up -d`, `run -d`) may take: its command ends once the stack is up. */
-  detachedBoundMs: 90_000,
+  /** When a detached docker start (`up -d`, `run -d`) that still pulls or builds is named once. */
+  detachedNoteMs: 60_000,
   /** With --port, how long the command must stay up before the start returns. */
   settleMs: 1_000,
   sampleMs: 30_000,
@@ -178,6 +181,117 @@ const startedLines = (data: Started): string[] => [
   `stop it: workit stop ${data.id}`,
 ];
 
+const logSize = (file: string): number => {
+  try {
+    return fs.statSync(file).size;
+  } catch {
+    return 0;
+  }
+};
+
+/**
+ * Wait for a docker start that ends by itself (`up -d`, `run -d`) as its shell
+ * would: its output as it comes, then its exit code. What Workit adds (the
+ * row, the ports) goes to stderr, so stdout stays the command's own.
+ */
+async function detachedStart(
+  io: Io,
+  start: {
+    id: string;
+    log: string;
+    logFrom: number;
+    name: string;
+    refreshed: boolean;
+    agent: string | null;
+    drop: (reason: string) => void;
+  },
+): Promise<number> {
+  const { id, log } = start;
+  let from = start.logFrom;
+  let output = "";
+  const decoder = new TextDecoder();
+  const follow = () => {
+    const size = logSize(log);
+    if (size <= from) return;
+    const buffer = Buffer.alloc(size - from);
+    const fd = fs.openSync(log, "r");
+    try {
+      from += fs.readSync(fd, buffer, 0, buffer.length, from);
+    } finally {
+      fs.closeSync(fd);
+    }
+    const text = decoder.decode(buffer, { stream: true });
+    output += text;
+    if (!io.json) io.stdout(text);
+  };
+  const begun = Date.now();
+  let noted = false;
+  for (;;) {
+    await runDeps.sleep(100);
+    const extra = readExtra(io.env, id);
+    const waited = Date.now() - begun;
+    follow();
+    if (extra?.state === "refused" || extra?.state === "failed")
+      return emit(
+        io,
+        fail(
+          extra.state === "refused" ? "blocked" : "failed",
+          extra.message ?? "the start did not run",
+          { data: { id }, ...(extra.unblock ? { unblock: extra.unblock } : {}) },
+        ),
+      );
+    if (extra && extra.exitCode !== null) {
+      follow();
+      const code = extra.exitCode;
+      const registered = extra.state !== "exited";
+      const ports = extra.docker?.ports ?? [];
+      if (registered && ports.length) {
+        const store = openProcs(io.env);
+        try {
+          upsertProc(store, id, () => ({ port: ports[0] }));
+        } finally {
+          store.close();
+        }
+      }
+      if (io.json)
+        io.stdout(
+          `${JSON.stringify({ ok: code === 0, code: code === 0 ? "ok" : "failed", data: { id, name: start.name, log, exitCode: code, output, ports, refreshed: start.refreshed, registered } })}\n`,
+        );
+      else
+        io.stderr(
+          registered
+            ? `workit: ${start.refreshed ? "refreshed" : "registered"} ${id}${ports.length ? `, ports ${ports.join(", ")}` : ""}; ${code ? "remove what it created" : start.agent ? "it stops with this session, or" : "stop it"}: workit stop ${id}\n`
+            : "workit: it created no container, so nothing is registered\n",
+        );
+      return code;
+    }
+    // Read again once it is gone: it writes the exit code just before it ends.
+    const lost =
+      extra?.state === "running" &&
+      !supervisorAlive(io.env, id) &&
+      readExtra(io.env, id)?.exitCode === null;
+    if (lost || (extra?.state !== "running" && waited > runDeps.startBoundMs)) {
+      start.drop("its supervisor did not start it in time");
+      return emit(
+        io,
+        fail(
+          "failed",
+          lost
+            ? "its supervisor ended before the start did"
+            : "the supervisor did not start it within the start bound",
+          {
+            data: { id },
+          },
+        ),
+      );
+    }
+    if (!noted && waited > runDeps.detachedNoteMs) {
+      noted = true;
+      io.stderr(`workit: ${id} is still starting; it goes on if this call ends. log: ${log}\n`);
+    }
+  }
+}
+
 export async function run(argv: string[], io: Io): Promise<number> {
   const specText = io.env[SUPERVISE_ENV];
   if (specText) return supervise(JSON.parse(specText) as SupervisorSpec, io.env);
@@ -230,7 +344,17 @@ export async function run(argv: string[], io: Io): Promise<number> {
     { label: "workspaces.json", trust: "machine" as const, value: workspace.value },
     { label: CHECKS_FILE, trust: "repo" as const, value: repoResources(loadCheckConfig(cwd)) },
   ];
-  const id = newProcId();
+  // `up -d` again is how a changed file is applied: the stack keeps its row.
+  const refreshed = (() => {
+    if (kind !== "docker" || startMode(argvToRun) !== "detached") return null;
+    const store = openProcs(env);
+    try {
+      return stackRow(store, env, argvToRun, cwd, agent);
+    } finally {
+      store.close();
+    }
+  })();
+  const id = refreshed?.id ?? newProcId();
   const owner = agent === null ? null : runDeps.hostPid();
   const lead = acting.session ? leadOf(acting.session) : null;
   const host = real.kind === "none" ? null : (acting.host ?? real.host);
@@ -320,7 +444,14 @@ export async function run(argv: string[], io: Io): Promise<number> {
       );
     }
   }
-  updateExtra(env, id, { ...facts, state: "starting" });
+  updateExtra(env, id, {
+    ...facts,
+    state: "starting",
+    exitCode: null,
+    retry: null,
+    message: null,
+    unblock: null,
+  });
   const spec: SupervisorSpec = {
     id,
     argv: argvToRun,
@@ -339,7 +470,10 @@ export async function run(argv: string[], io: Io): Promise<number> {
     expectedRssBytes: EXPECTED_RSS_BYTES,
     sampleMs: runDeps.sampleMs,
     ceilingBytes: runDeps.ceilingBytes,
+    refresh: refreshed !== null,
   };
+  const log = procLogFile(env, id);
+  const logFrom = logSize(log);
   const [command, ...args] = runDeps.supervisor();
   try {
     spawn(command, args, {
@@ -354,15 +488,20 @@ export async function run(argv: string[], io: Io): Promise<number> {
     return emit(io, fail("failed", `could not start the supervisor: ${(error as Error).message}`));
   }
 
-  const log = procLogFile(env, id);
+  if (startMode(argvToRun) === "detached")
+    return detachedStart(io, {
+      id,
+      log,
+      logFrom,
+      name,
+      refreshed: refreshed !== null,
+      agent,
+      drop,
+    });
+
   const started = Date.now();
   let runningSince: number | null = null;
-  const detaches =
-    kind === "docker" && argvToRun.some((word) => /^(?:-d|--detach|--wait)$/u.test(word));
-  const boundMs = detaches
-    ? Math.max(runDeps.startBoundMs, runDeps.detachedBoundMs)
-    : runDeps.startBoundMs;
-  while (Date.now() - started < boundMs) {
+  while (Date.now() - started < runDeps.startBoundMs) {
     await runDeps.sleep(100);
     const extra = readExtra(env, id);
     if (extra?.state === "refused")
@@ -396,18 +535,6 @@ export async function run(argv: string[], io: Io): Promise<number> {
     const seen = portInLog(readLog(log));
     // `docker run -d` exits at once and leaves its containers running under the row.
     const detached = extra.exitCode !== null;
-    // It failed half way (a taken port): what it created is registered, so a stop removes it.
-    if (extra.exitCode)
-      return emit(
-        io,
-        fail(
-          "failed",
-          `${argvToRun.join(" ")} exited ${extra.exitCode}: ${readLog(log).trim().split("\n").slice(-5).join("\n")}`,
-          { data: { id }, unblock: `remove what it created: workit stop ${id}` },
-        ),
-      );
-    // One that detaches is up when its command ends; a port in its log can be the one it failed on.
-    if (detaches && !detached) continue;
     if (
       seen !== null ||
       detached ||

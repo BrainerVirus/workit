@@ -41,7 +41,9 @@ import { scanBrowsers, type FoundBrowser } from "./browsers";
 import { leadOf } from "./live-session";
 import {
   parseDocker,
+  describeDocker,
   sampleDocker,
+  stackKey,
   stopDocker,
   type DockerRunner,
   type DockerStart,
@@ -326,6 +328,35 @@ export function reserveServer(
     if (error instanceof NameTaken) return error.row;
     throw error;
   }
+}
+
+/**
+ * The live row of the stack that `argv` starts again (`up -d` after a changed
+ * file) in the same place by the same session family, its earlier command
+ * ended; that row is refreshed instead of a second one. Null: a new row.
+ */
+export function stackRow(
+  store: ThreadsStore,
+  env: NodeJS.ProcessEnv,
+  argv: string[],
+  cwd: string,
+  session: string | null,
+): ProcRow | null {
+  const start = describeDocker(argv, env);
+  const key = start && stackKey(start, cwd);
+  if (!key) return null;
+  return (
+    liveProcs(store).find((row) => {
+      if (row.kind !== "docker" || !(session ? ownsRow(session, row) : isTerminalRow(row)))
+        return false;
+      const extra = readExtra(env, row.id);
+      return (
+        !!extra?.docker &&
+        (extra.exitCode !== null || !supervisorAlive(env, row.id)) &&
+        stackKey(extra.docker, row.cwd) === key
+      );
+    }) ?? null
+  );
 }
 
 /**
@@ -651,6 +682,7 @@ function stopContainers(
     before: null,
     created: [],
     settled: true,
+    ports: [],
   };
   if (open && !start.settled && start.before) {
     const at = { id: row.id, cwd: row.cwd, env, last: true, timeoutMs: procsDeps.dockerMs };

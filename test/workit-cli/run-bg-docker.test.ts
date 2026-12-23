@@ -6,7 +6,7 @@
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -197,6 +197,7 @@ test.skipIf(!image)(
       const started = await cli(dir, env, ...run);
       expect(started.code).not.toBe(0);
       expect(started.stderr).toContain("workit stop p");
+      expect(started.stdout).toMatch(/already in use|already allocated|bind/u);
       expect(containers(name)).toHaveLength(1);
       await cli(dir, env, "stop", "--session", "s-half");
       expect(containers(name)).toEqual([]);
@@ -205,4 +206,63 @@ test.skipIf(!image)(
     }
   },
   180_000,
+);
+
+test.skipIf(!image)(
+  "Given `up -d` again after the file changed, When it ends, Then the agent sees its output and ports, one row holds old and new containers, and a stop takes all down",
+  async () => {
+    const name = project();
+    const port = await freePort();
+    const web = `    ports: ["127.0.0.1:${port}:80"]\n`;
+    const dir = checkout(name, { web });
+    const env = environment("s-again", temp(), temp());
+    const up = ["run", "--bg", ...noLease, "--", "docker", "compose", "up", "-d"];
+    const first = await cli(dir, env, ...up);
+    expect(first.code, first.stderr).toBe(0);
+    expect(first.stdout).toContain(`${name}-web-1`);
+    expect(first.stderr).toContain(`ports ${port}`);
+    const id = /registered (p\w+)/u.exec(first.stderr)?.[1];
+    const same = await cli(dir, env, ...up);
+    expect(same.code, same.stderr).toBe(0);
+    expect(same.stderr).toContain(`refreshed ${id}, ports ${port}`);
+    // Only this run's output, not the log of the one before.
+    expect(same.stdout).not.toContain("Created");
+    const file = path.join(dir, "compose.yml");
+    const body = readFileSync(file, "utf8").replace("sleep 600", "sleep 700");
+    writeFileSync(
+      file,
+      body.replace(
+        "volumes:\n",
+        `  api:\n    image: ${image}\n    pull_policy: never\n    init: true\n    command: sleep 600\nvolumes:\n`,
+      ),
+    );
+    const changed = await cli(dir, env, ...up);
+    expect(changed.code, changed.stderr).toBe(0);
+    expect(changed.stderr).toContain(`refreshed ${id}`);
+    expect(containers(name, false)).toHaveLength(2);
+    const listed = await cli(dir, env, "ps", "--json");
+    expect(JSON.parse(listed.stdout).data.processes).toHaveLength(1);
+    const stopped = await cli(dir, env, "stop", "--session", "s-again");
+    expect(stopped.stdout).not.toContain("not taken down");
+    expect(containers(name)).toEqual([]);
+  },
+  180_000,
+);
+
+test.skipIf(!image)(
+  "Given `docker run -d`, When it is started, Then stdout is the container id alone and a stop removes that container",
+  async () => {
+    const env = environment("s-run", temp(), temp());
+    const command = ["docker", "run", "-d", "--init", image!, "sleep", "600"];
+    const started = await cli(temp(), env, "run", "--bg", ...noLease, "--", ...command);
+    const id = started.stdout.trim();
+    try {
+      expect(id).toMatch(/^[0-9a-f]{64}$/u);
+      expect((await cli(temp(), env, "stop", "--session", "s-run")).code).toBe(0);
+      expect(docker("container", "inspect", id).status).not.toBe(0);
+    } finally {
+      if (/^[0-9a-f]{64}$/u.test(id)) docker("rm", "-f", id);
+    }
+  },
+  60_000,
 );

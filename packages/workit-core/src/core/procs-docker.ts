@@ -51,6 +51,8 @@ export type DockerStart = {
   created: string[];
   /** True once the stack is up: later containers are somebody else's. */
   settled: boolean;
+  /** The host ports its containers publish. */
+  ports: number[];
 };
 
 const ENGINE_VALUES = new Set(
@@ -95,6 +97,60 @@ export function parseDocker(argv: readonly string[]): Parsed | null {
   const verb = verbAt(argv, at + 1, COMPOSE_VALUES);
   if (argv[verb] !== "up" && argv[verb] !== "run") return null;
   return { engine, compose: argv.slice(0, verb), verb: argv[verb], at: verb };
+}
+
+const REMOTE = /^(?:-H|--host|-c|--context|--connection|--url)(?:=|$)/u;
+/** `up` flags that make it end by itself with a container's result: a test run, not a server. */
+const ENDS_ALONE =
+  /^--(?:abort-on-container-(?:exit|failure)|exit-code-from|no-start|help)(?:=|$)/u;
+/** `run` flags without a value; any other long flag takes the next word. */
+const RUN_SWITCHES = new Set(
+  "--detach --interactive --tty --rm --init --privileged --read-only --publish-all --quiet --replace --no-healthcheck --oom-kill-disable --sig-proxy --disable-content-trust --no-hosts --tls-verify --rmi --help".split(
+    " ",
+  ),
+);
+const isTrue = (word: string): boolean => !/=(?:false|0)$/iu.test(word);
+
+/** Does `docker run <words>` detach? Only the flags before the image count. */
+function runDetaches(words: readonly string[]): boolean {
+  let detached = false;
+  for (let at = 0; at < words.length && words[at].startsWith("-") && words[at] !== "--"; at += 1) {
+    const word = words[at];
+    if (word.startsWith("--")) {
+      if (/^--detach(?:=|$)/u.test(word)) detached = isTrue(word);
+      if (!word.includes("=") && !RUN_SWITCHES.has(word)) at += 1;
+      continue;
+    }
+    // `-dit`, `-dp 80:80`, `-p80:80`: switches, then at most one letter with a value.
+    const switches = /^-([ditPq]*)(.?)(.*)$/u.exec(word);
+    if (switches?.[1].includes("d")) detached = isTrue(word);
+    if (switches?.[2] && switches[2] !== "=" && !switches[3]) at += 1;
+  }
+  return detached;
+}
+
+type StartMode = "attached" | "detached" | null;
+
+/**
+ * How `argv` leaves containers running on this machine: `attached` (it never
+ * returns) or `detached` (`up -d`, `run -d`); null when it does not, or when
+ * its flags name another host or context.
+ */
+export function dockerStart(argv: readonly string[]): StartMode {
+  const at = parseDocker(argv)?.at ?? 0;
+  return argv.slice(0, at).some((word) => REMOTE.test(word)) ? null : startMode(argv);
+}
+
+/** The same, wherever the daemon is. */
+export function startMode(argv: readonly string[]): StartMode {
+  const parsed = parseDocker(argv);
+  if (!parsed) return null;
+  const rest = argv.slice(parsed.at + 1);
+  if (parsed.verb === "run") return !parsed.compose && runDetaches(rest) ? "detached" : null;
+  if (rest.some((word) => ENDS_ALONE.test(word) || word === "-h")) return null;
+  return rest.some((word) => /^(?:-d|--detach|--wait)(?:=|$)/u.test(word) && isTrue(word))
+    ? "detached"
+    : "attached";
 }
 
 /** The command to run: `run` gets the label that names its container ours. */
@@ -181,6 +237,7 @@ type Container = {
   files: string;
   oneOff: boolean;
   proc: string;
+  ports: number[];
 };
 
 const call = (
@@ -208,6 +265,7 @@ const FORMAT = [
   "{{.ID}}",
   "{{.State}}",
   ...[PROJECT, WORKING_DIR, CONFIG_FILES, ONE_OFF, PROC_LABEL].map((key) => `{{.Label "${key}"}}`),
+  "{{.Ports}}",
 ].join("\t");
 
 /** Every container there is, or null when docker cannot be asked. */
@@ -223,8 +281,16 @@ function listContainers(
     .split(/\r?\n/u)
     .filter((line) => line.trim())
     .map((line) => {
-      const [id, state = "", project = "", dir = "", files = "", oneOff = "", proc = ""] =
-        line.split("\t");
+      const [
+        id,
+        state = "",
+        project = "",
+        dir = "",
+        files = "",
+        oneOff = "",
+        proc = "",
+        ports = "",
+      ] = line.split("\t");
       return {
         id: id.trim(),
         state: state.toLowerCase(),
@@ -233,6 +299,7 @@ function listContainers(
         files,
         oneOff: oneOff.toLowerCase() === "true",
         proc: proc.trim(),
+        ports: [...ports.matchAll(/:(\d+)(?:-\d+)?->/gu)].map((match) => Number(match[1])),
       };
     });
 }
@@ -240,27 +307,59 @@ function listContainers(
 const isRunning = (entry: Container): boolean =>
   /^(?:running|restarting|paused|up)/u.test(entry.state);
 
-/** Read what is there before `argv` starts; null when it starts no container or docker cannot be asked. */
+/** What tells two starts of one stack in one place: its directory and files, project name and daemon. */
+export function stackKey(start: DockerStart, cwd: string): string | null {
+  if (!start.compose) return null;
+  const { files, dir } = stackPlace(start.compose, start.env, cwd);
+  const project = takeFlags(start.compose, ["-p", "--project-name"])[1].at(-1);
+  return JSON.stringify([
+    files,
+    dir ?? real(cwd),
+    project ?? start.env.COMPOSE_PROJECT_NAME,
+    start.engine,
+    start.env.DOCKER_HOST,
+  ]);
+}
+
+/** The start `argv` describes, before docker was asked anything; null when it starts no container. */
+export function describeDocker(argv: string[], env: NodeJS.ProcessEnv): DockerStart | null {
+  const parsed = parseDocker(argv);
+  return (
+    parsed && {
+      engine: parsed.engine,
+      compose: parsed.compose,
+      env: Object.fromEntries(START_VARS.map((key) => [key, env[key] ?? null])),
+      before: null,
+      created: [],
+      settled: false,
+      ports: [],
+    }
+  );
+}
+
+/**
+ * Read what is there before `argv` starts; null when it starts no container or
+ * docker cannot be asked. What `earlier` (the same stack, started again) made
+ * does not count as there before: it stays this start's.
+ */
 export function beginDocker(
   run: DockerRunner,
   argv: string[],
   env: NodeJS.ProcessEnv,
-): DockerStart | null {
-  const parsed = parseDocker(argv);
-  if (!parsed) return null;
-  const start: DockerStart = {
-    engine: parsed.engine,
-    compose: parsed.compose,
-    env: Object.fromEntries(START_VARS.map((key) => [key, env[key] ?? null])),
-    before: null,
+  earlier: { created: readonly string[]; containers: readonly string[] } = {
     created: [],
-    settled: false,
-  };
+    containers: [],
+  },
+): DockerStart | null {
+  const start = describeDocker(argv, env);
+  if (!start) return null;
   const all = listContainers(run, start, env);
   if (all === null) return null;
   start.before = {
-    all: all.map((entry) => entry.id),
-    running: all.filter(isRunning).map((entry) => entry.id),
+    all: all.map((entry) => entry.id).filter((id) => !earlier.created.includes(id)),
+    running: all
+      .filter((entry) => isRunning(entry) && !earlier.containers.includes(entry.id))
+      .map((entry) => entry.id),
   };
   return start;
 }
@@ -310,6 +409,7 @@ export function sampleDocker(
     start: {
       ...start,
       created: created.map((entry) => entry.id),
+      ports: [...new Set([...created, ...woken].flatMap((entry) => entry.ports))],
       settled,
       before: settled ? null : before,
     },

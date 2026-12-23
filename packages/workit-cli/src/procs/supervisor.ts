@@ -38,7 +38,12 @@ import {
   type ProcKind,
   type StopRequest,
 } from "@workit-dev/core/src/core/procs";
-import { beginDocker, labelled, sampleDocker } from "@workit-dev/core/src/core/procs-docker";
+import {
+  beginDocker,
+  labelled,
+  sampleDocker,
+  startMode,
+} from "@workit-dev/core/src/core/procs-docker";
 import { readProc, upsertProc } from "@workit-dev/core/src/store/threads/procs";
 import { groupRss, procTree, STOP_GRACE_MS, stopGroup } from "@workit-dev/core/src/core/proc-tree";
 
@@ -68,6 +73,8 @@ export type SupervisorSpec = {
   sampleMs: number;
   /** The RSS past which the owner gets a notice; null: the budget's per-check memoryMax. */
   ceilingBytes: number | null;
+  /** The stack of a row that exists is started again (`stackRow`): its containers stay on the row. */
+  refresh?: boolean;
 };
 
 /**
@@ -143,7 +150,8 @@ export async function supervise(spec: SupervisorSpec, env: NodeJS.ProcessEnv): P
       updateExtra(env, spec.id, { state: "failed", message: STOPPED_EARLY });
       return 1;
     }
-    if (!spec.noLease) {
+    // A stack that already runs takes nothing new.
+    if (!spec.noLease && !spec.refresh) {
       const admitted = admit({
         dir: leaseDir(env),
         kind: "server",
@@ -169,8 +177,14 @@ export async function supervise(spec: SupervisorSpec, env: NodeJS.ProcessEnv): P
     }
     const docker = spec.kind === "docker";
     if (docker) {
-      const begun = beginDocker(procsDeps.docker, spec.argv, childEnv);
-      updateExtra(env, spec.id, { docker: begun, containers: begun ? [] : null });
+      const known = spec.refresh ? readExtra(env, spec.id) : null;
+      const containers = known?.containers ?? [];
+      const begun = beginDocker(procsDeps.docker, spec.argv, childEnv, {
+        created: known?.docker?.created ?? [],
+        containers,
+      });
+      if (begun) updateExtra(env, spec.id, { docker: begun, containers });
+      else if (!known) updateExtra(env, spec.id, { docker: null, containers: null });
     }
     const argv = docker ? labelled(spec.argv, spec.id) : spec.argv;
     const logFile = procLogFile(env, spec.id);
@@ -247,9 +261,11 @@ export async function supervise(spec: SupervisorSpec, env: NodeJS.ProcessEnv): P
     // A first sample soon after the start, then every sampleMs.
     const first = setTimeout(sample, Math.min(2_000, spec.sampleMs));
     const timer = setInterval(sample, spec.sampleMs);
-    const look = docker
-      ? setInterval(sampleContainers, Math.min(CONTAINER_POLL_MS, spec.sampleMs))
-      : undefined;
+    // One that detaches is looked at when its command ends: until then more may come.
+    const look =
+      docker && startMode(spec.argv) !== "detached"
+        ? setInterval(sampleContainers, Math.min(CONTAINER_POLL_MS, spec.sampleMs))
+        : undefined;
     // The stop channel (ruling C): `workit stop` asks here, where the child is held.
     const stop: { done: Promise<unknown> | null } = { done: null };
     const channel = setInterval(() => {

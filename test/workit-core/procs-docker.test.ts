@@ -11,6 +11,7 @@ import {
   procsDeps,
   readExtra,
   reapOrphans,
+  stackRow,
   stopProcesses,
   updateExtra,
 } from "@/packages/workit-core/src/core/procs";
@@ -19,6 +20,7 @@ import {
   labelled,
   PROC_LABEL,
   sampleDocker,
+  startMode,
   type DockerOptions,
 } from "@/packages/workit-core/src/core/procs-docker";
 import { browserDeps } from "@/packages/workit-core/src/core/browsers";
@@ -427,4 +429,49 @@ test("Given `up -d` that just ended and whose containers are not recorded yet, W
   const report = await stop(env);
   expect(report.stopped[0]).toMatchObject({ id, containers: ["web"] });
   expect(left()).toEqual([]);
+});
+
+test("Given a detached stack, When it is started again, Then only its own session's row in that checkout is refreshed", () => {
+  const { cwd, env } = world();
+  const id = start(env, cwd, UP, () => boxes.push(box(cwd, "web")));
+  const store = openProcs(env);
+  try {
+    const found = (argv: string, dir = cwd, session: string | null = "s-owner") =>
+      stackRow(store, env, argv.split(" "), dir, session)?.id;
+    expect(found("docker compose --profile dev up -d")).toBe(id);
+    expect(found("docker compose up -d", cwd, "s-owner:worker")).toBe(id);
+    expect(found("docker compose up -d", cwd, "s-other")).toBeUndefined();
+    expect(found("docker compose up -d", cwd, null)).toBeUndefined();
+    expect(found("docker compose -p other up -d")).toBeUndefined();
+    expect(found("docker compose -f other.yml up -d")).toBeUndefined();
+    expect(found("docker compose up -d", temp())).toBeUndefined();
+    expect(found("docker run -d nginx")).toBeUndefined();
+    // Its first start still runs: nothing to refresh yet.
+    updateExtra(env, id, { exitCode: null, supervisorPid: process.pid });
+    expect(found("docker compose up -d")).toBeUndefined();
+  } finally {
+    store.close();
+  }
+  expect(startMode(UP)).toBe("detached");
+});
+
+test("Given a stack started again, When its containers are recorded, Then the earlier ones stay its own and a stranger's does not join", () => {
+  const { cwd, env } = world();
+  const id = start(env, cwd, UP, () => boxes.push(box(cwd, "web"), box(cwd, "db")));
+  boxes.push(box(cwd, "by-hand"));
+  const extra = readExtra(env, id)!;
+  const begun = beginDocker(procsDeps.docker, UP, env, {
+    created: extra.docker!.created,
+    containers: extra.containers!,
+  })!;
+  // `up` replaced one and added one.
+  boxes = boxes.filter((entry) => entry.id !== "web");
+  boxes.push(box(cwd, "web-2"), box(cwd, "api"));
+  const seen = sampleDocker(procsDeps.docker, begun, extra.containers!, {
+    id,
+    cwd,
+    env,
+    last: true,
+  })!;
+  expect(seen.start.created.toSorted()).toEqual(["api", "db", "web-2"]);
 });
