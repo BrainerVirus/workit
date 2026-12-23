@@ -73,7 +73,7 @@ test("Given an id, When --done names it, Then that one is closed, from a termina
   expect(data.needsYou).toMatchObject([{ id: "a1b2c3", session: "s-a", text: "Blue or green?" }]);
 });
 
-test("Given a guess that expired, When catch-up runs, Then one line counts it, --all lists it as expired and --done takes its id", async () => {
+test("Given a guess that expired, When catch-up runs, Then one line counts it, --expired lists it as expired and --done takes its id", async () => {
   const root = repo();
   for (let message = 0; message < 3; message++)
     appendHookObserved(root, {
@@ -81,9 +81,9 @@ test("Given a guess that expired, When catch-up runs, Then one line counts it, -
       actor: { host: "claude_code", session: "s-b", agentId: null },
     });
   expect((await run(root, "s-b")).out).toBe(
-    "Needs you   nothing\n1 older guess hidden: workit catch-up --all\n",
+    "Needs you   nothing\n1 older guess hidden: workit catch-up --expired\n",
   );
-  expect((await run(root, "s-b", "--all")).out).toBe(
+  expect((await run(root, "s-b", "--expired")).out).toBe(
     "Needs you   nothing\nExpired guesses\n  b1b2c3  ? Post it?  (expired)\n",
   );
   expect(JSON.parse((await run(root, null, "--json")).out).data).toMatchObject({ expired: 1 });

@@ -2,24 +2,28 @@
 // waits for the person. Inside a host it shows the session's own, in a
 // terminal the repository's; `--done <id>` closes the one with that id. A
 // position is no id: another answer may have moved it. Guesses from the text
-// that expired are counted, and listed with `--all`.
+// that expired are counted, and listed with `--expired`.
 import { parseArgs } from "node:util";
 import { actorFromEnv } from "@workit-dev/core/src/ledger";
 import { readAsks, settleAsk, shortId, type OpenAsk } from "@workit-dev/core/src/needs-you";
 import { emit, fail, ok, type Io } from "../output";
 
-const USAGE = "workit catch-up [--all] [--done <id>] [--json]";
+const USAGE = "workit catch-up [--expired] [--done <id>] [--json]";
 
 const withId = (ask: OpenAsk) => ({ id: shortId(ask), ...ask });
 const lineOf = (ask: OpenAsk): string =>
   `  ${shortId(ask)}  ${ask.via === "text" ? "? " : ""}${ask.text}${ask.recommend ? `  (recommended: ${ask.recommend})` : ""}`;
 
 export async function run(argv: string[], io: Io): Promise<number> {
-  let values: { done?: string; all?: boolean };
+  let values: { done?: string; expired?: boolean };
   try {
     ({ values } = parseArgs({
       args: argv,
-      options: { done: { type: "string" }, all: { type: "boolean" }, json: { type: "boolean" } },
+      options: {
+        done: { type: "string" },
+        expired: { type: "boolean" },
+        json: { type: "boolean" },
+      },
       allowPositionals: false,
     }));
   } catch (error) {
@@ -29,13 +33,13 @@ export async function run(argv: string[], io: Io): Promise<number> {
   const read = readAsks(io.cwd, actor.session);
   if (!read.ok) return emit(io, fail(read.code, read.error));
   const { open, expired } = read.value;
-  const { done, all = false } = values;
+  const { done, expired: list = false } = values;
   if (done === undefined) {
     const older = expired.length
-      ? all
+      ? list
         ? ["Expired guesses", ...expired.map((ask) => `${lineOf(ask)}  (expired)`)]
         : [
-            `${expired.length} older ${expired.length === 1 ? "guess" : "guesses"} hidden: workit catch-up --all`,
+            `${expired.length} older ${expired.length === 1 ? "guess" : "guesses"} hidden: workit catch-up --expired`,
           ]
       : [];
     return emit(
@@ -43,7 +47,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
       ok({
         needsYou: open.map(withId),
         expired: expired.length,
-        ...(all ? { expiredGuesses: expired.map(withId) } : {}),
+        ...(list ? { expiredGuesses: expired.map(withId) } : {}),
       }),
       () => [
         ...(open.length ? ["Needs you", ...open.map(lineOf)] : ["Needs you   nothing"]),

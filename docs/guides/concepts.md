@@ -97,7 +97,7 @@ agent gets the open items with their ids, so that it repeats what is still open
 and closes the rest: only when they changed since it was last told, when a `?`
 item is about to expire, or after a compaction or a resume. A `?` item that no
 answer repeats during two of your messages expires at the next one: `workit
-catch-up` counts those, `--all` lists them, and `--done` closes them. A listed
+catch-up` counts those, `--expired` lists them, and `--done` closes them. A listed
 item stays until it is closed.
 
 Workit keeps the agent's words, with secrets, e-mail addresses and codes in links

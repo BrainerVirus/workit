@@ -61,7 +61,7 @@ A list closes only what the agent has seen, and only when it was read whole. An 
 Only when the open set changed since the last note, a `?` item is about to expire, or the agent lost the note (a compaction, a resume, an undo).
 
 **Expiry.** A `?` item that no answer repeats during two messages of the person is hidden at the next one, never lost: `workit catch-up` counts those,
-`--all` lists them, `--done` takes their ids. A listed item never expires.
+`--expired` lists them, `--done` takes their ids. A listed item never expires.
 
 An answer without a list changes nothing, whatever it says. Left out with no typed message in between: it stays (in real lists 4 of 6 such items vanished, at least one still open).
 
@@ -81,7 +81,7 @@ but costs a call and must be thought of; a session that never compacts has only 
 
 ## The verb
 
-`workit catch-up [--session <id> | --repo | --all] [--agent] [--since <time>] [--done <id>] [--json]`
+`workit catch-up [--session <id> | --repo | --all] [--agent] [--since <time>] [--expired] [--done <id>] [--json]`
 
 **One verb, two outputs** from one builder, so they cannot disagree. `--agent` prints the recap; hooks, `resume` and `handoff` print the same text. No verb is called `recap`: two hosts own that word. Default: this session inside a host, the repository in a terminal.
 
