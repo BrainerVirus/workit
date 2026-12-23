@@ -7,7 +7,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -48,15 +48,19 @@ pub struct Identity {
 /// # Errors
 /// When `checkout` is in no git repository, or the store cannot be written.
 pub fn resolve(store: &mut Store, checkout: &Path, scope: &str) -> Result<Identity, Failure> {
-    let seen = Checkout::read(checkout)?;
+    let mut seen = Checkout::read(checkout)?;
+    // git reads the whole history for the root commits, so that is outside
+    // every transaction, and only where they are needed.
+    if seen.origin_is_unknown(store.connection())? {
+        seen.roots = seen.root_commits();
+    }
     let (repo, clone, by) = store.write(|db| seen.find_or_add(db, scope))?;
-    if by == By::New {
-        // A hint for the person who links two repositories, never a reason to
-        // merge them: forks and templates share it. Outside the transaction,
-        // since git reads the whole history for it.
-        let roots = seen.root_commits();
+    if !has_roots(store.connection(), &repo)? {
+        if seen.roots.is_empty() {
+            seen.roots = seen.root_commits();
+        }
         store.write(|db| {
-            for root in &roots {
+            for root in &seen.roots {
                 add_alias(db, &repo, "root_commit", root)?;
             }
             Ok(())
@@ -88,6 +92,8 @@ struct Checkout {
     origin: Option<String>,
     /// The identities of all remotes.
     remotes: Vec<String>,
+    /// The root commits of HEAD, once they are needed.
+    roots: Vec<String>,
 }
 
 /// A clone the store has, and what told that this is it.
@@ -125,6 +131,7 @@ impl Checkout {
             clone_id: read_pointer(&common_dir),
             origin,
             remotes,
+            roots: Vec::new(),
             place,
             common_dir,
         })
@@ -264,19 +271,30 @@ impl Checkout {
             return Ok(true);
         }
         // A new address. With the old one under another remote this is a fork
-        // (`gh repo fork` calls it `upstream`); else the forge renamed it.
+        // (`gh repo fork` calls it `upstream`). Else the forge renamed it, if
+        // the history is still the repository's.
         for remote in &self.remotes {
-            let old: bool = db.query_row(
-                "SELECT EXISTS (SELECT 1 FROM repo_alias
-                                WHERE repo = ?1 AND kind = 'remote' AND value = ?2)",
-                [repo, remote],
-                |row| row.get(0),
-            )?;
-            if old {
+            if has_alias(db, repo, "remote", remote)? {
                 return Ok(false);
             }
         }
-        Ok(true)
+        for root in &self.roots {
+            if has_alias(db, repo, "root_commit", root)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn origin_is_unknown(&self, db: &Connection) -> rusqlite::Result<bool> {
+        let Some(origin) = &self.origin else {
+            return Ok(false);
+        };
+        db.query_row(
+            "SELECT NOT EXISTS (SELECT 1 FROM repo_alias WHERE kind = 'remote' AND value = ?1)",
+            [origin],
+            |row| row.get(0),
+        )
     }
 
     /// For people: the remote's last part, else the folder's name.
@@ -303,6 +321,23 @@ impl Checkout {
             _ => Vec::new(),
         }
     }
+}
+
+fn has_alias(db: &Connection, repo: &str, kind: &str, value: &str) -> rusqlite::Result<bool> {
+    db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM repo_alias WHERE repo = ?1 AND kind = ?2 AND value = ?3)",
+        (repo, kind, value),
+        |row| row.get(0),
+    )
+}
+
+/// False for a new repository, and for one that had no commit so far.
+fn has_roots(db: &Connection, repo: &str) -> rusqlite::Result<bool> {
+    db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM repo_alias WHERE repo = ?1 AND kind = 'root_commit')",
+        [repo],
+        |row| row.get(0),
+    )
 }
 
 fn add_alias(db: &Connection, repo: &str, kind: &str, value: &str) -> rusqlite::Result<()> {
@@ -358,19 +393,7 @@ fn identity_of(checkout: &Path, address: &str) -> Result<Option<String>, Failure
 }
 
 fn across(address: &str) -> Option<String> {
-    let mut address = Address::parse(address)?;
-    // ssh itself knows its config best. Without it the alias stands for
-    // itself, which can only keep two repositories apart.
-    if address.ssh
-        && let Ok(done) = Command::new("ssh")
-            .args(["-G", "--", &address.host])
-            .stdin(Stdio::null())
-            .output()
-        && done.status.success()
-    {
-        address = address.with_ssh_config(&String::from_utf8_lossy(&done.stdout));
-    }
-    Some(address.identity())
+    Address::parse(address).map(|address| address.identity())
 }
 
 /// What git prints; the inner error is git's own answer.

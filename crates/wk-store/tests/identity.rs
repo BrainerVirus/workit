@@ -170,7 +170,7 @@ fn repositories_without_a_remote_are_never_merged() {
 fn two_clones_are_one_repository_whatever_the_form_of_the_address() {
     let mut world = World::new("clones");
     let one = world.repo("one", Some(UPSTREAM));
-    let other = world.repo("other", Some("git@git.example:Acme/Demo.git"));
+    let other = world.repo("other", Some("git@git.example:acme/demo.git"));
     // A clone of a checkout on this machine: that one's origin counts.
     let local = world.temp.join("local");
     git(
@@ -232,6 +232,32 @@ fn a_changed_remote_adds_an_address_to_the_repository() {
         let clone = world.repo(name, Some(origin));
         assert_eq!(world.see(&clone).repo, first.repo, "{name}");
     }
+}
+
+#[test]
+fn a_new_address_with_another_history_is_another_repository() {
+    let mut world = World::new("orphan");
+    let dir = world.repo("demo", Some(UPSTREAM));
+    let first = world.see(&dir);
+    git(&dir, &["checkout", "-q", "--orphan", "other"]);
+    git(&dir, &["commit", "-q", "--allow-empty", "-m", "unrelated"]);
+    git(&dir, &["remote", "set-url", "origin", FORK]);
+    let seen = world.see(&dir);
+    assert_eq!(seen.by, By::New);
+    assert_ne!(seen.repo, first.repo);
+    assert_ne!(seen.clone, first.clone);
+}
+
+#[test]
+fn a_repository_first_seen_empty_keeps_its_history_when_it_gets_an_address() {
+    let mut world = World::new("empty-first");
+    let dir = world.temp.join("demo");
+    git(&world.temp.0, &["init", "-q", dir.to_str().unwrap()]);
+    let first = world.see(&dir);
+    git(&dir, &["commit", "-q", "--allow-empty", "-m", "root"]);
+    world.see(&dir);
+    git(&dir, &["remote", "add", "origin", UPSTREAM]);
+    assert_eq!(world.see(&dir).repo, first.repo);
 }
 
 #[test]
@@ -364,43 +390,4 @@ fn a_folder_outside_git_is_refused() {
         "{error}"
     );
     assert_eq!(world.count("SELECT count(*) FROM repo"), 0);
-}
-
-/// Not a test: `an_ssh_alias_is_the_host_behind_it` with another `ssh`.
-#[cfg(unix)]
-#[test]
-fn with_own_ssh() {
-    if std::env::var_os("WK_OWN_SSH").is_none() {
-        return;
-    }
-    let mut world = World::new("own-ssh");
-    let plain = world.repo("plain", Some("https://github.com/acme/demo"));
-    let alias = world.repo("alias", Some("git@work-gh:acme/demo.git"));
-    let unknown = world.repo("unknown", Some("git@elsewhere:acme/demo.git"));
-    let repo = world.see(&plain).repo;
-    assert_eq!(world.see(&alias).repo, repo);
-    assert_ne!(world.see(&unknown).repo, repo);
-}
-
-#[cfg(unix)]
-#[test]
-fn an_ssh_alias_is_the_host_behind_it() {
-    use std::os::unix::fs::PermissionsExt;
-    let temp = Temp::new("fake-ssh");
-    let ssh = temp.join("ssh");
-    // As `ssh -G` answers; a host it cannot read makes it fail.
-    let script = "#!/bin/sh\n[ \"$*\" = \"-G -- work-gh\" ] && echo hostname github.com\n";
-    fs::write(&ssh, script).unwrap();
-    fs::set_permissions(&ssh, fs::Permissions::from_mode(0o755)).unwrap();
-    let mut path = temp.0.clone().into_os_string();
-    path.push(":");
-    path.push(std::env::var_os("PATH").unwrap());
-    let done = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "with_own_ssh"])
-        .env("WK_OWN_SSH", "1")
-        .env("PATH", path)
-        .output()
-        .unwrap();
-    let said = String::from_utf8_lossy(&done.stdout);
-    assert!(done.status.success(), "{said}");
 }

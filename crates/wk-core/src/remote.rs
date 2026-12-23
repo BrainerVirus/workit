@@ -1,13 +1,17 @@
 //! What a git remote's address says about which repository it is. As
-//! `parseRemoteUrl` and `resolveSshHost` in `packages/workit-core/src/git/rev.ts`
-//! read it, but stricter: two addresses are one only when they surely are.
+//! `parseRemoteUrl` in `packages/workit-core/src/git/rev.ts` reads it, but
+//! stricter: two addresses are one only when they surely are.
+
+/// These ignore the case of a path and a slash before it.
+const FORGES: &[&str] = &["github.com", "gitlab.com", "bitbucket.org"];
 
 /// A remote on another machine.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Address {
-    /// Reached through ssh, whose config may give the host another name.
-    pub ssh: bool,
-    pub host: String,
+    /// Written `host:path`, where a path without a leading slash starts in the
+    /// home of the ssh user. In a URL it always starts at the root.
+    scp: bool,
+    host: String,
     port: Option<String>,
     /// Whose home a relative path is in, on a plain ssh server. A forge has
     /// one user for everybody, `git`, which says nothing.
@@ -30,27 +34,8 @@ impl Address {
             return None;
         }
         parsed.path = name.to_owned();
-        parsed.user = parsed.user.filter(|user| parsed.ssh && user != "git");
+        parsed.user = parsed.user.filter(|user| user != "git");
         Some(parsed)
-    }
-
-    /// With the host and port that `ssh -G <host>` printed.
-    #[must_use]
-    pub fn with_ssh_config(mut self, printed: &str) -> Self {
-        let value = |key: &str| {
-            printed.lines().find_map(|line| {
-                let (found, value) = line.split_once(' ')?;
-                (found == key).then(|| value.trim().to_owned())
-            })
-        };
-        if let Some(host) = value("hostname") {
-            self.host = host;
-        }
-        // A port in the address wins, as it does for ssh.
-        self.port = self
-            .port
-            .or_else(|| value("port").filter(|port| port != "22"));
-        self
     }
 
     /// `host[:port]/path` without scheme and password: the same for the ssh
@@ -67,10 +52,10 @@ impl Address {
         let port = port.map(|port| format!(":{port}")).unwrap_or_default();
         let path = self.path.trim_start_matches('/');
         match &self.user {
-            // Forges ignore case.
-            None => format!("{host}{port}/{}", path.to_lowercase()),
-            // A plain server: files, where `Demo` is not `demo`, and a path
-            // without a leading slash starts in the user's home.
+            None if FORGES.contains(&host) => format!("{host}{port}/{}", path.to_lowercase()),
+            // Perhaps a plain server, with files, where `Demo` is not `demo`.
+            None if self.scp && self.path.starts_with('/') => format!("{host}{port}//{path}"),
+            None => format!("{host}{port}/{path}"),
             Some(_) if self.path.starts_with('/') && !self.path.starts_with("/~") => {
                 format!("{host}{port}//{path}")
             }
@@ -98,7 +83,7 @@ fn scp(address: &str) -> Option<Address> {
     let (user, host) = split_user(place);
     let spaced = host.contains(|c: char| c.is_whitespace() || c == '@');
     (!spaced).then(|| Address {
-        ssh: true,
+        scp: true,
         host: host.to_owned(),
         port: None,
         user,
@@ -123,10 +108,11 @@ fn url(scheme: &str, rest: &str) -> Option<Address> {
         _ => (place, ""),
     };
     Some(Address {
-        ssh,
+        scp: false,
         host: host.to_owned(),
         port: (!port.is_empty() && port != default_port).then(|| port.to_owned()),
-        user,
+        // Only ssh has a user whose home counts.
+        user: user.filter(|_| ssh),
         path: percent_decoded(path)?,
     })
 }
@@ -234,21 +220,27 @@ mod tests {
     }
 
     #[test]
-    fn ssh_config_names_the_host_behind_an_alias() {
-        let at = |address: &str, printed: &str| {
-            Address::parse(address)
-                .unwrap()
-                .with_ssh_config(printed)
-                .identity()
+    fn only_a_forge_ignores_case_and_a_leading_slash() {
+        let of = |host: &str| {
+            ["/srv/x", "srv/x", "srv/X"].map(|path| identity(&format!("git@{host}:{path}")))
         };
-        let github = "user git\nhostname github.com\nport 22\n";
-        assert_eq!(at("git@work-gh:o/r.git", github), "github.com/o/r");
-        let over_https = "hostname ssh.github.com\nport 443\n";
-        assert_eq!(at("git@github.com:o/r", over_https), "github.com/o/r");
-        let own_port = "hostname git.example\nport 2222\n";
-        assert_eq!(at("git@corp:o/r", own_port), "git.example:2222/o/r");
-        assert_eq!(at("ssh://git@corp:99/o/r", own_port), "git.example:99/o/r");
-        assert_eq!(at("git@corp:o/r", ""), "corp/o/r");
+        for forge in ["github.com", "gitlab.com", "bitbucket.org"] {
+            let [one, two, three] = of(forge);
+            assert!(one == two && two == three, "{forge}");
+        }
+        let [one, two, three] = of("git.example");
+        assert!(one != two && two != three && one != three);
+        assert_eq!(identity("https://git.example/srv/x"), two);
+        // The same file, but nothing says so: two.
+        assert_ne!(identity("ssh://git@git.example/srv/x"), one);
+    }
+
+    #[test]
+    fn an_ssh_alias_stands_for_itself() {
+        assert_ne!(
+            identity("git@work-gh:acme/demo.git"),
+            identity("https://github.com/acme/demo")
+        );
     }
 
     #[test]

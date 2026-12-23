@@ -25,7 +25,7 @@ CREATE TABLE repo_alias (
   value TEXT NOT NULL,
   PRIMARY KEY (repo, kind, value)
 ) STRICT, WITHOUT ROWID;
--- One repository per remote. Forks share a root commit, so that is only a hint.
+-- One repository per remote. Forks share a root commit, so that one is no proof by itself.
 CREATE UNIQUE INDEX repo_alias_remote ON repo_alias (value) WHERE kind = 'remote';
 CREATE INDEX repo_alias_value ON repo_alias (kind, value);
 

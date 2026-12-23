@@ -98,8 +98,10 @@ For a checkout, the first answer wins:
 
    With an `origin` the store does not know, it is a fork when another remote
    still has an address of the old repository (`gh repo fork` calls it
-   `upstream`), so it is a new repository. Else the forge renamed it, and the
-   address is added.
+   `upstream`), so it is a new repository. Else the forge renamed it, if a root
+   commit of HEAD is one the store has of that repository, and the address is
+   added. Without that proof it is a new repository: another history, or a
+   shallow or empty clone, which has no root commit to show.
 3. **A new repository.**
 
 | Case | Result |
@@ -115,19 +117,18 @@ For a checkout, the first answer wins:
 An address is `host[:port]/path`, without scheme, password, `.git` or a default
 port. Differences from `remoteIdentity` in `ledger.ts`:
 
-- ssh names the host behind an alias (`ssh -G`), so `git@work-gh:o/r` is
-  `github.com/o/r`. Without ssh the alias stands for itself.
-- With another ssh user than `git` it is a plain server: the path keeps its
-  case, and a relative one belongs to that user's home.
+- An ssh alias stands for itself. So an https clone and an alias clone of one
+  repository are two until a later slice reads ssh's config.
+- Only github.com, gitlab.com and bitbucket.org ignore case and a leading slash.
+  On any other host `git@host:/srv/x`, `git@host:srv/x` and `git@host:srv/X` are
+  three, and `git@host:/srv/x` and `ssh://git@host/srv/x` are two.
+  `https://host/g/p` and `git@host:g/p` are one.
+- With another ssh user than `git`, a relative path belongs to that user's home.
 - A path on this machine counts through that repository's own `origin`. A plain
   folder inside a repository is no address.
 
-What cannot be told: an `origin` changed to an unrelated new address, with the
-old one under no remote, looks like a rename.
-
-The root commits are kept as a hint for a person who links two repositories.
-They never merge any: forks and templates share them. A shallow clone gives
-none.
+Root commits never join two repositories by themselves: forks and templates
+share them. Beside the rename above, they are a hint for a person who links two.
 
 A folder outside git is refused; how it is named here is not decided.
 
@@ -135,3 +136,7 @@ A folder outside git is refused; how it is named here is not decided.
 
 `store doctor`, backups (also the one before a migration), the gate journal,
 the spool, the import, retention and the views for `workit sql`.
+
+The import has to know which ledgers it has read. A clone can become another
+repository (a new `origin`) while its old ledger is still in its `.git`: that
+ledger must not come in again under the new repository.

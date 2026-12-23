@@ -3,7 +3,6 @@
 
 use std::io;
 use std::path::Path;
-use std::time::UNIX_EPOCH;
 
 /// Whether two paths lead to one directory now, a bind mount included.
 pub fn same(one: &Path, other: &Path) -> bool {
@@ -14,10 +13,27 @@ pub fn same(one: &Path, other: &Path) -> bool {
 /// systems give a deleted directory's number out again, so its time of birth
 /// is part of it. `None` where the system does not tell both.
 pub fn proof(dir: &Path) -> Option<String> {
-    let born = std::fs::metadata(dir).ok()?.created().ok()?;
-    let born = born.duration_since(UNIX_EPOCH).ok()?.as_nanos();
+    let born = born(dir)?;
     let (device, file) = number(dir).ok()?;
     Some(format!("{device}:{file}:{born}"))
+}
+
+/// Nanoseconds since 1970. Asks the kernel itself: Rust's `created()` does not
+/// with musl.
+#[cfg(target_os = "linux")]
+fn born(dir: &Path) -> Option<i128> {
+    use rustix::fs::{AtFlags, CWD, StatxFlags, statx};
+    let found = statx(CWD, dir, AtFlags::empty(), StatxFlags::BTIME).ok()?;
+    let has_it = found.stx_mask & StatxFlags::BTIME.bits() != 0;
+    has_it.then(|| {
+        i128::from(found.stx_btime.tv_sec) * 1_000_000_000 + i128::from(found.stx_btime.tv_nsec)
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn born(dir: &Path) -> Option<u128> {
+    let born = std::fs::metadata(dir).ok()?.created().ok()?;
+    Some(born.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos())
 }
 
 #[cfg(unix)]
