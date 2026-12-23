@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- OpenCode: a launch that names a Workit worktree or a planned slice assigns its own worker, `workit-decider` needs no assignment, a finished implementer continues by its `sessionID`, a worktree held by a live worker is refused, and a judge can no longer be continued as an implementer
+- `workit gc --branches` reads the pull requests of all branches in one call, and a change that differs only in whitespace no longer counts as landed
 - OpenCode: Workit's contract, orders and task context now reach Claude models run through the `claude-agent` provider, in lead and child sessions; before, that provider dropped them
 - `workit handoff` and `workit sessions continue-in` show the newest recorded `--next` step first, with its age and, when its branch landed or is gone, why it may be outdated; the computed command follows as `gates:`, then other sessions' steps
 - `workit stats` counts a Claude session run through OpenCode once, counts hook denials only from real host hooks, and credits PRs merged in sibling repositories
@@ -23,6 +25,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `TIER: high`, `medium`, `low` and similar words in a spawn prompt select the matching tier with a note, and an unknown word is refused with the valid tiers instead of silently running as `standard`
 - `workit check --timeout` always ends at its limit plus a short grace, even when the runtime loses the command's exit, a passing run that ends near its limit is no longer recorded as failed because a leftover process holds its output, and the log says when output may be incomplete
 - Claude Code: a finished verifier or reviewer no longer counts as running, so the session is held again for a missing verdict; the hook launcher clears it at `SubagentStop` without loading the runtime
+
+### Added
+
+- `workit gc --trash` lists the worktrees and branches that cleanup removed in the last 14 days, and `workit gc --restore <name>` brings one back
+### Changed
+
+- Merged worktrees go to that trash by themselves once nothing uses them, even when `workit pr merge` ran inside one; before, they stayed on disk until `workit gc --worktrees --apply`
 
 ## [3.2.0] - 2026-12-17
 
