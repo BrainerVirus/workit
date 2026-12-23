@@ -20,6 +20,7 @@ import os from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import { TaskStore, WorkitCore, failure, type TaskRecord } from "@/packages/workit-core/src/core";
+import { workerContextFor } from "@/packages/workit-opencode/src/runtime";
 import definition from "@/packages/workit-opencode/src/v2/plugin";
 import { useConfigHome, type ConfigHome } from "../shared/grant-home";
 import { scope, taskStartRequest } from "../workit-core/task-fixtures";
@@ -118,7 +119,7 @@ const plugin = async (root: string, sessions: Record<string, Session>) => {
   const emit = (type: string, sessionID: string, data: Input = {}) =>
     new Promise<void>((resolve) => {
       settled = resolve;
-      queue.push({ type, data: { sessionID, ...data } });
+      queue.push({ type, created: Date.now(), data: { sessionID, ...data } });
     });
   const call = async (name: string, input: unknown, sessionID: string) =>
     JSON.parse((await tools.get(name).execute(input, { sessionID })).content ?? "null");
@@ -258,7 +259,12 @@ const fixture = async ({ task = true }: { task?: boolean } = {}) => {
     workers().find(
       (entry) => entry.data.session?.kind === "host" && entry.data.session.handle === child,
     );
-  const assign = (objective: string, role = "implementer", actor = LEAD): string => {
+  const assign = (
+    objective: string,
+    role = "implementer",
+    actor = LEAD,
+    description?: string,
+  ): string => {
     const made = core(actor).worker({
       schemaVersion: 1,
       action: "assign",
@@ -266,7 +272,7 @@ const fixture = async ({ task = true }: { task?: boolean } = {}) => {
       assignment: {
         role,
         objective,
-        scope: scope({ paths: ["."] }),
+        scope: scope({ paths: ["."], ...(description && { description }) }),
         decisionIds: [],
         requirementIds: [],
         candidateId: null,
@@ -1455,6 +1461,92 @@ test("Given a store no one can read when an end comes, When the child is cancell
   spy.mockRestore();
   await cancelled(value);
   await runsOn(value, prompt, () => value.host.ended("ses_b"));
+});
+
+test("Given a continuation and a plugin reload, When its call fails, Then the worker is stopped and its worktree is free", async () => {
+  const { value, prompt } = await pair();
+  await value.host.ended("ses_a");
+  expect(await value.host.launch("call_more", more)).toBeNull();
+  const host = await value.restart();
+  await host.failed("call_more", more);
+  expect(value.by("ses_a")?.data.state).toBe("stopped");
+  expect(await host.launch("call_next", implementer("Next", prompt))).toBeNull();
+});
+
+test("Given a child from before the branch had a task that is continued before a plugin reload, When the call fails, Then its new worker is stopped", async () => {
+  const value = await fixture({ task: false });
+  const { prompt, worktree } = await value.create("hotfix", "--branch", "fix/hotfix");
+  await value.host.run("call_1", implementer("Hotfix", prompt), "ses_a");
+  await value.host.ended("ses_a");
+  value.startTask();
+  const input = { ...more, prompt: `WORKTREE: ${worktree}\nGo on.` };
+  expect(await value.host.launch("call_2", input)).toBeNull();
+  expect(value.by("ses_a")?.data.state).toBe("running");
+  await (await value.restart()).failed("call_2", input);
+  expect(value.by("ses_a")?.data.state).toBe("stopped");
+});
+
+for (const seen of ["before", "after"])
+  test(`Given a continuation whose child starts ${seen} a plugin reload, When its call succeeds or a later one fails, Then the worker stays running until the child ends`, async () => {
+    const { value } = await pair();
+    await value.host.ended("ses_a");
+    expect(await value.host.launch("call_more", more)).toBeNull();
+    if (seen === "before") await value.host.began("ses_a");
+    const host = await value.restart();
+    await host.started("call_more", more, "ses_a");
+    expect(value.by("ses_a")?.data.state).toBe("running");
+    expect(await host.launch("call_later", more)).toBeNull();
+    for (const call of ["call_later", "call_more"]) await host.failed(call, more);
+    expect(value.by("ses_a")?.data.state).toBe("running");
+    await host.ended("ses_a");
+    expect(value.by("ses_a")?.data.state).toBe("stopped");
+  });
+
+test("Given a continuation the lead cancelled and made again, When the first call fails late, Then the second one's worker stays running", async () => {
+  const { value } = await pair();
+  await value.host.ended("ses_a");
+  expect(await value.host.launch("call_old", more)).toBeNull();
+  await cancelled(value);
+  expect(await value.host.launch("call_new", more)).toBeNull();
+  await value.host.failed("call_old", more);
+  expect(value.by("ses_a")?.data.state).toBe("running");
+});
+
+test("Given a lead's scope line `RUN: bun test only`, When its worker is continued twice, Then the child still sees that line and none of Workit's own", async () => {
+  const value = await fixture();
+  const { worktree } = await value.create("hotfix", "--branch", "fix/hotfix");
+  const lines = `RUN: bun test only\nWORKTREE: ${worktree}`;
+  const id = value.assign("the hotfix", "implementer", LEAD, lines);
+  const prompt = `WORKTREE: ${worktree}\nWORKER: ${id}`;
+  await value.host.run("call_1", implementer("Hotfix", prompt), "ses_a");
+  const seen = () => {
+    const context = workerContextFor(value.root, "ses_a", LEAD, new Map([["ses_a", LEAD]]));
+    return JSON.parse(context!).scope.description;
+  };
+  for (const call of ["call_2", "call_3"]) {
+    await value.host.ended("ses_a");
+    expect(await value.host.launch(call, more)).toBeNull();
+    expect(seen()).toBe(lines);
+    await value.host.started(call, more, "ses_a");
+    expect(seen()).toBe(lines);
+  }
+  expect(value.by("ses_a")?.data.assignment.scope.description).toContain("\nRUN: 3");
+});
+
+test("Given an end queued behind a slow event, When the lead cancels and continues the child meanwhile, Then the old end does not stop the new run", async () => {
+  const { value, prompt } = await pair();
+  let answer = () => {};
+  value.host.slow.ses_new = new Promise((resolve) => (answer = resolve));
+  // With no agent in the event, the plugin asks the host for it.
+  void value.host.created("ses_new", "New");
+  await Bun.sleep(30);
+  const queued = value.host.ended("ses_a");
+  await Bun.sleep(5);
+  await cancelled(value);
+  await runsOn(value, prompt, () => {
+    answer();
+    return queued;
+  });
 });
 
 test("Given a launch lost before a plugin reload, When the lead's own run has ended, Then a later child binds at its session.created again", async () => {
