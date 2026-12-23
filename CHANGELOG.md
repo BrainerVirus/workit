@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `workit uninstall` removes the Codex plugin, marketplace and agents that Workit installed, Claude Code's marketplace entry and an empty OpenCode `plugins` list, keeps your indentation, and says `edited` for a file it only changed
 - OpenCode: a subagent that ends right after its launch, for example on a usage limit, no longer keeps its worker running and its worktree held
 - Two cleanups at the same moment no longer put one worktree inside another in the trash, and `workit gc --restore` says which tracked files are missing and how to bring them back, also for entries of 3.2.1 and older
 - A raw `git push --follow-tags` or a refspec for every tag is refused like `--tags`, and each refusal, also by `workit git push`, names the push of one tag

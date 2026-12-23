@@ -127,7 +127,8 @@ test("apply removes only workit entries; foreign bytes preserved elsewhere", () 
   const result = applyUninstall(planUninstall(f), f);
   expect(result.ok).toBe(true);
   const statuses = result.entries.map((e) => e.status);
-  expect(statuses.every((s) => s === "removed")).toBe(true);
+  // Three files stay without Workit's entries; the plugin directory goes.
+  expect(statuses).toEqual(["edited", "edited", "edited", "removed"]);
 
   const oc = JSON.parse(readFileSync(f.opencodeConfig, "utf8"));
   expect(oc.plugin).toEqual(["@other/pkg"]);
@@ -441,7 +442,7 @@ test("Given temp files of a killed writer and of a live one beside settings.json
   }).pid;
   writeFileSync(`${f.cursorSettings}.${dead}.tmp`, "secret");
   writeFileSync(`${f.cursorSettings}.${process.ppid}.tmp`, "theirs");
-  expect(settingsRow(f).status).toBe("removed");
+  expect(settingsRow(f).status).toBe("edited");
   const left = readdirSync(path.dirname(f.cursorSettings)).filter((name) => name.endsWith(".tmp"));
   expect(left).toEqual([`settings.json.${process.ppid}.tmp`]);
 });

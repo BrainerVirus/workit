@@ -68,6 +68,7 @@ import {
   type HostInstallCommand,
   runHostCommand,
 } from "./host-install";
+import { serializeLike } from "./json-layout";
 
 // Setup preview + apply (WZ-04-WZ-09, WZ-13-WZ-15; CA-12, CA-14, CA-22, CA-23).
 // buildSetupPreview is a pure reader: it classifies the current setup state and
@@ -1019,14 +1020,14 @@ function applyOpenCode(root: string | null, res: ResolvedApply): SetupResultEntr
   try {
     const refused = writeRefusal(res.opencodeConfig);
     if (refused) throw new Error(refused);
-    return editConfigFile(res.opencodeConfig, ({ write }) => {
+    return editConfigFile(res.opencodeConfig, ({ raw, write }) => {
       const registration = opencodeRegistration(root, res);
       if ("error" in registration) return entry("Failed", registration.error);
       const { existing, merged, pin } = registration;
       if (merged.changed.length === 0) return entry("Skipped", "already registered");
       const readOnly = readOnlyRefusal(res.opencodeConfig);
       if (readOnly) return entry("Failed", readOnly);
-      write(JSON.stringify(merged.config, null, 2) + "\n");
+      write(serializeLike(raw, merged.config));
       if (existing.kind !== "record") return entry("Installed", `pinned ${pin}`);
       return entry(
         "Configured",

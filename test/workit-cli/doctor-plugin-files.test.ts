@@ -63,7 +63,7 @@ test.each([
     mkdirSync(path.join(root, ".codex-plugin"), { recursive: true });
     writeFileSync(
       path.join(codexHome, "config.toml"),
-      `${registered ? `[marketplaces.${marketplace}]\nsource = "x"\n\n` : ""}[plugins."workit@${marketplace}"]\nenabled = true\n`,
+      `${registered ? `[marketplaces.${marketplace}]\nsource = "https://github.com/BrainerVirus/workit.git"\n\n` : ""}[plugins."workit@${marketplace}"]\nenabled = true\n`,
     );
     const fixOf = (report: DoctorReport, id: string) => report.checks.find((c) => c.id === id)!.fix;
     const bare = doctor.run();

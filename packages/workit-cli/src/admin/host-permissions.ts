@@ -41,6 +41,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSyn
 import os from "node:os";
 import path from "node:path";
 import { copyFileSync, guardedHome, mkdirSync, rmSync, writeFileAtomic } from "./guarded-fs";
+import { serializeLike } from "./json-layout";
 import { SEAL_FILE } from "@workit-dev/core/src/core/grant-seal";
 import { stateDir as workitStateDir } from "@workit-dev/core/src/core/heavy-words";
 import { testRunWriteRefusal } from "@workit-dev/core/src/core/account-home";
@@ -1108,7 +1109,7 @@ export function planHostPermissions(options: PlanOptions): PermissionPlan {
           plan.notes.push(`${host}: Workit's permission block is already in ${target.file}`);
         continue;
       }
-      after = JSON.stringify(merged.config, null, 2) + "\n";
+      after = serializeLike(before, merged.config);
       owned = merged.owned;
       if (merged.moved)
         plan.notes.push(

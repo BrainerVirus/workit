@@ -5,7 +5,10 @@ import path from "node:path";
 import {
   CODEX_MARKETPLACE,
   CODEX_MARKETPLACE_URL,
+  CODEX_MARKETPLACES,
   codexMigrationSteps,
+  isCanonicalCodexPackage,
+  isWorkitRepository,
 } from "../upgrade/codex-marketplace";
 
 export type HostId = "opencode" | "codex" | "claude-code";
@@ -26,7 +29,12 @@ export type HostCommandResult = {
 };
 
 export type HostCommandRunner = (step: HostInstallCommand) => HostCommandResult;
-export type HostCommandContext = { home?: string; env?: NodeJS.ProcessEnv };
+export type HostCommandContext = {
+  home?: string;
+  env?: NodeJS.ProcessEnv;
+  /** How long the command may run (default: a minute). */
+  timeoutMs?: number;
+};
 
 /** Why a host command cannot run: one text for the install and uninstall plans and their apply. */
 export const missingExecutable = (name: string): string =>
@@ -257,30 +265,6 @@ export const openCodeInstalledPlugin = (
   return best;
 };
 
-const isCanonicalCodexPackage = (root: string): boolean => {
-  for (const file of [
-    path.join(root, ".codex-plugin", "plugin.json"),
-    path.join(root, "package.json"),
-  ]) {
-    try {
-      const manifest = JSON.parse(readFileSync(file, "utf8")) as {
-        name?: string;
-        repository?: string | { url?: string };
-      };
-      const repository =
-        typeof manifest.repository === "string" ? manifest.repository : manifest.repository?.url;
-      if (
-        (manifest.name === "workit" || manifest.name === "@workit-dev/codex") &&
-        repository?.replace(/\.git$/, "").toLowerCase() === "https://github.com/brainervirus/workit"
-      )
-        return true;
-    } catch {
-      // Try the other manifest path.
-    }
-  }
-  return false;
-};
-
 export const isCodexWorkitInstalled = (
   home: string,
   env: NodeJS.ProcessEnv = process.env,
@@ -405,10 +389,35 @@ export const claudeWorkitInstalls = (
   return found;
 };
 
+export const claudeMarketplacesFile = (home: string, env: NodeJS.ProcessEnv): string =>
+  path.join(claudeConfigDir(home, env), "plugins", "known_marketplaces.json");
+
+/** The source of a marketplace Claude Code knows (`owner/repo`, a URL or a path), null when it has none of that name. */
+export const claudeMarketplaceSource = (
+  home: string,
+  env: NodeJS.ProcessEnv,
+  name: string,
+): string | null => {
+  try {
+    const known = JSON.parse(readFileSync(claudeMarketplacesFile(home, env), "utf8"));
+    if (!known || !Object.hasOwn(known, name)) return null;
+    const { repo, url, path: dir } = known[name]?.source ?? {};
+    return String(repo ?? url ?? dir ?? "an unknown source");
+  } catch {
+    return null;
+  }
+};
+
+/** An install whose plugin manifest is not there: nothing for Claude Code to load, and nothing that says whose it is. */
+export const claudeFilesMissing = (installPath: unknown): boolean =>
+  typeof installPath !== "string" ||
+  !existsSync(path.join(installPath, ".claude-plugin", "plugin.json"));
+
 /**
- * User-scope `workit@*` records in Claude Code's plugin registry whose install
- * directory lost its Workit manifest: registered, so Claude Code reports the
- * plugin installed, but there is nothing for it to load.
+ * User-scope `workit@*` records in Claude Code's plugin registry whose files
+ * are gone: registered, so Claude Code reports the plugin installed, but there
+ * is nothing for it to load. Only Workit's: their marketplace is Workit's
+ * repository, or carried its name and is gone too.
  */
 export const claudeStaleWorkitRecords = (
   home: string,
@@ -428,16 +437,19 @@ export const claudeStaleWorkitRecords = (
   const plugins = registry?.plugins;
   if (!plugins || typeof plugins !== "object") return [];
   return Object.entries(plugins)
-    .filter(
-      ([id, entries]) =>
-        id.startsWith("workit@") &&
-        Array.isArray(entries) &&
+    .filter(([id, entries]) => {
+      if (!id.startsWith("workit@") || !Array.isArray(entries)) return false;
+      const market = id.slice("workit@".length);
+      const source = claudeMarketplaceSource(home, env, market);
+      return (
+        (source === null ? CODEX_MARKETPLACES.includes(market) : isWorkitRepository(source)) &&
         entries.some(
           (entry: { installPath?: unknown; scope?: unknown }) =>
             (entry?.scope === undefined || entry.scope === "user") &&
-            !(typeof entry?.installPath === "string" && isCanonicalClaudePlugin(entry.installPath)),
-        ),
-    )
+            claudeFilesMissing(entry?.installPath),
+        )
+      );
+    })
     .map(([id]) => id);
 };
 
@@ -635,6 +647,7 @@ export function runHostCommand(
       stderr: `Cannot safely execute batch shim ${step.command}; resolve its Node.js CLI entrypoint and retry`,
     };
   }
+  const timeout = context.timeoutMs ?? 60_000;
   const result = spawnSync(step.command, step.args, {
     cwd: step.cwd,
     env: (() => {
@@ -646,13 +659,20 @@ export function runHostCommand(
       return env;
     })(),
     encoding: "utf8",
-    timeout: 60_000,
+    timeout,
     windowsHide: true,
     shell: false,
   });
+  const error: NodeJS.ErrnoException | undefined = result.error;
   return {
     exitCode: result.status ?? (result.error ? 1 : 1),
     stdout: result.stdout ?? "",
-    stderr: result.stderr ?? result.error?.message ?? "",
+    // A command that was stopped or never started says so; its own output may be empty.
+    stderr: [
+      error?.code === "ETIMEDOUT" ? `timed out after ${timeout / 1000} s` : error?.message,
+      result.stderr,
+    ]
+      .filter(Boolean)
+      .join(": "),
   };
 }
