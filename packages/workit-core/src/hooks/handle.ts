@@ -47,6 +47,7 @@ import {
   withContextLine,
 } from "./skill-nudge";
 import { recordPersonSeen } from "./person-seen";
+import { recordAnswerAsks, recordAnswers, recordQuestions } from "./needs-you";
 import { spawnDecision } from "./spawn-gate";
 import { seedStanding, standingDelta } from "./standing";
 import { takeProcNotice } from "./server-gate";
@@ -564,10 +565,15 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
     case "tool.pre":
       // Host permission policy owns other tools; a skill load is recorded.
       if (event.skill) recordSkillLoad(input, event.skill, "tool");
+      if (event.questions) recordQuestions(input, event.questions);
       if (event.agentInput && input.host === "claude_code")
         return spawnDecision(descriptor, input.cwd, event.agentInput, input.permissionMode);
       return NONE;
+    case "question.post":
+      recordAnswers(input, event.questions, event.answers);
+      return NONE;
     case "stop":
+      recordAnswerAsks(input, event.lastMessage);
       return usable(descriptor.events.stop.support) ? stopDecision(input, descriptor) : NONE;
     // A subagent's stop is never blocked; attestation and prompt control
     // arrive with the CLI-observed evidence model.

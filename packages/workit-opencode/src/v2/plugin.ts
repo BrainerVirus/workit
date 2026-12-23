@@ -44,7 +44,13 @@ import {
   settleShellCall,
   type PendingShells,
 } from "./shell-session";
-import { injectSkillNudge, observePerson, observeSkillLoad } from "./skills";
+import {
+  injectSkillNudge,
+  observeAnswer,
+  observePerson,
+  observeQuestion,
+  observeSkillLoad,
+} from "./skills";
 import { installRoleAgents } from "./agents";
 import {
   applySpawnModel,
@@ -346,6 +352,13 @@ const setup = async (ctx: Context): Promise<() => void> => {
     const session = await sessionFacts(ctx, sessionID);
     if (session && sameWorkspace(root, session.directory)) observePerson(root, session, "!");
   };
+  /** Whether the session is a child; null when it is not this checkout's. */
+  const askedByChild = async (sessionID: string): Promise<boolean | null> => {
+    const session = await sessionFacts(ctx, sessionID);
+    return session && sameWorkspace(root, session.directory)
+      ? session.parentID !== undefined
+      : null;
+  };
   await ctx.tool.hook("execute.before", async (event) => {
     // A write naming an approval ticket is refused before it runs (#864).
     checkWriteArgs(event.tool, event.input);
@@ -365,6 +378,11 @@ const setup = async (ctx: Context): Promise<() => void> => {
       });
     }
     if (event.tool === "skill") return observeSkillLoad(root, event);
+    if (event.tool === "question") {
+      const child = await askedByChild(String(event.sessionID));
+      if (child !== null) observeQuestion(root, event, child);
+      return;
+    }
     if (event.tool !== "subagent") return;
     refuseUnknownTier(root, event.input);
     await lifecycle.executeBefore({
@@ -400,6 +418,11 @@ const setup = async (ctx: Context): Promise<() => void> => {
         ...(event.status === "completed" ? { result: event.result } : {}),
       });
       return observeShellResult(root, event as never, failureMemo);
+    }
+    if (event.tool === "question" && event.status === "completed") {
+      const child = await askedByChild(String(event.sessionID));
+      if (child !== null) observeAnswer(root, event, child);
+      return;
     }
     if (event.tool !== "subagent") return;
     if (event.status !== "completed")

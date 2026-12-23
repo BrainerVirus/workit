@@ -1,6 +1,7 @@
 // `person.seen` (docs/specs/catch-up.md): the prompt hook of each host records
 // that the person typed something to a lead session, never what it was, at
-// most once a minute per session. Every failure records nothing: hooks fail open.
+// most once a minute per session, and always after something was asked of them
+// (hooks/needs-you.ts). Every failure records nothing: hooks fail open.
 import fs from "node:fs";
 import path from "node:path";
 import { appendHookObserved } from "../ledger";
@@ -49,21 +50,37 @@ const recentlySeen = (stamp: string): boolean => {
   return last !== undefined && Math.abs(Date.now() - last) < EVERY_MS;
 };
 
+/** A lead session a person sits at, and the store its rows go to. */
+export type PersonSession = { session: string; store: string };
+
+/** Null for a subagent, a program's session, and where Workit keeps no store yet: a hook never creates one. */
+export const personSession = (input: HookInput): PersonSession | null => {
+  const { id: session, agentId } = input.session;
+  if (!session || agentId || headless(input)) return null;
+  const store = resolveStore(input.cwd);
+  if (store instanceof Error || !store.shared || !fs.existsSync(store.dir)) return null;
+  return { session, store: store.dir };
+};
+
+const stampOf = (input: HookInput, { session, store }: PersonSession): string =>
+  `${sessionMarkerFile(input, session, store)}.seen`;
+
+/** The next message gets its row even within the minute: it may be the answer to what was just asked. */
+export const forgetPersonSeen = (input: HookInput, at: PersonSession): void =>
+  fs.rmSync(stampOf(input, at), { force: true });
+
 export function recordPersonSeen(input: HookInput, prompt: string | null | undefined): void {
   try {
-    const { id: session, agentId } = input.session;
-    if (!prompt || !session || agentId || !typed(input.host, prompt) || headless(input)) return;
-    const store = resolveStore(input.cwd);
-    // Only where Workit already keeps a store: a message never creates one.
-    if (store instanceof Error || !store.shared || !fs.existsSync(store.dir)) return;
-    const stamp = `${sessionMarkerFile(input, session, store.dir)}.seen`;
+    const at = prompt && typed(input.host, prompt) ? personSession(input) : null;
+    if (!at) return;
+    const stamp = stampOf(input, at);
     if (recentlySeen(stamp)) return;
     fs.mkdirSync(path.dirname(stamp), { recursive: true });
     fs.writeFileSync(stamp, "");
     appendHookObserved(
       input.cwd,
-      { type: "person.seen", actor: { host: input.host, session, agentId: null } },
-      { store: { root: store.dir, shared: true } },
+      { type: "person.seen", actor: { host: input.host, session: at.session, agentId: null } },
+      { store: { root: at.store, shared: true } },
     );
   } catch {
     // Fail open: a lost row only makes an absence look longer.

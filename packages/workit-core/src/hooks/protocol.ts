@@ -41,7 +41,11 @@ export type HookEvent =
       skill?: string | null;
       /** A subagent spawn's whole tool input (Claude Code's Agent tool), where a default is filled in. */
       agentInput?: Record<string, unknown>;
+      /** The host's question tool: its input, the questions the person is about to see. */
+      questions?: unknown;
     }
+  /** The host's question tool returned: its input, and the person's answers in the host's own shape. */
+  | { kind: "question.post"; questions: unknown; answers: unknown }
   /** A file-writing tool (Edit, Write, apply_patch…): the before-write gate (S17). */
   | {
       kind: "write.pre";
@@ -82,6 +86,7 @@ export const HOOK_EVENT_KINDS = [
   "tool.pre",
   "write.pre",
   "shell.post",
+  "question.post",
   "subagent.start",
   "subagent.stop",
   "prompt.submit",

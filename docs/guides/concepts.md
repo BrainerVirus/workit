@@ -72,6 +72,23 @@ land the stack all or nothing: every PR is checked before any merges
 [delivery and stacks](delivery.md).
 
 
+## What waits for you
+
+An agent that works for hours asks things that later answers bury. Workit keeps
+them, per session, in the ledger:
+
+- the **Needs you** list at the end of an answer (the session contract asks the
+  agent for it), each line with the agent's recommendation;
+- the questions of the host's question tool (Claude Code, OpenCode);
+- in an answer without a list, the sentences that ask you something. They are
+  read from the text, so they carry a `?`.
+
+`workit catch-up` lists what is open. An item goes when you answer it in the
+question tool, when the merge or release it asks for is done, when you wrote and
+the agent's next **Needs you** list leaves it out, or with `workit catch-up --done
+<n>`. An answer without a list closes nothing, even one that says that nothing
+needs you. Secrets are masked before anything is written.
+
 ## Daily workflow
 
 <picture>

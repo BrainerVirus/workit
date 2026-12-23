@@ -3153,6 +3153,12 @@ export function summarizeRow(row: ReadRow): RowSummary {
       summary = `judged by ${row.actor.session ?? "no session"}: ${requirements.length ? requirements.join(", ") : "no requirements"}${lifted.length ? `; lifted ${lifted.join(", ")} (why: ${text("why") || "none given"})` : ""}`;
       break;
     }
+    case "needs.asked":
+      summary = `${text("via") === "text" ? "? " : ""}${text("text")}${text("recommend") ? ` (recommended: ${text("recommend")})` : ""}`;
+      break;
+    case "needs.settled":
+      summary = `${text("item")} ${text("how")}${text("answer") ? `: ${text("answer")}` : ""}`;
+      break;
     case "handoff":
       summary = `next: ${text("next")}${text("note") ? ` (note: ${text("note")})` : ""}`;
       break;

@@ -3,7 +3,9 @@
 // gets one system line naming the skill (core hooks/skill-nudge.ts).
 import {
   promptNudge,
+  recordAnswers,
   recordPersonSeen,
+  recordQuestions,
   recordSkillLoad,
   type HookInput,
 } from "@workit-dev/core/hooks";
@@ -38,6 +40,22 @@ export const observePerson = (
   session: { id: string; parentID?: string },
   text: string,
 ): void => recordPersonSeen(hookInput(root, session.id, session.parentID !== undefined), text);
+
+type QuestionCall = { sessionID: unknown; input: unknown };
+
+/** The `question` tool is about to ask (never in a child session). Never throws. */
+export const observeQuestion = (root: string, event: QuestionCall, child: boolean): void =>
+  recordQuestions(hookInput(root, String(event.sessionID), child), event.input);
+
+/** The `question` tool returned; `metadata.answers` holds the chosen labels, one list per question. */
+export const observeAnswer = (
+  root: string,
+  event: QuestionCall & { result?: unknown },
+  child: boolean,
+): void => {
+  const { metadata } = (event.result ?? {}) as { metadata?: { answers?: unknown } };
+  recordAnswers(hookInput(root, String(event.sessionID), child), event.input, metadata?.answers);
+};
 
 type Part = { type?: unknown; text?: unknown };
 type ContextMessage = { role?: unknown; content?: unknown };

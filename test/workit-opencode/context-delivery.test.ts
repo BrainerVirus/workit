@@ -5,6 +5,7 @@
 import { afterEach, expect, test } from "bun:test";
 import definition from "@/packages/workit-opencode/src/v2/plugin";
 import { readLedger } from "@/packages/workit-core/src/ledger";
+import { waitingForPerson } from "@/packages/workit-core/src/needs-you";
 import { WORKER_ORDERS } from "@/packages/workit-core/src/worker-orders";
 import { LEAD, addOrder, cleanup, standingRepo } from "../workit-core/hooks/standing-fixture";
 
@@ -133,6 +134,9 @@ const boot = async (root: string, model: typeof OTHER) => {
     },
     prompt: (sessionID: string, text = "hello", delivery = "steer") =>
       hooks.get("session.prompt")?.({ sessionID, messageID: "msg_1", prompt: { text }, delivery }),
+    /** The host's `question` tool, before it asks or after it returned. */
+    question: (when: "before" | "after", sessionID: string, call: Record<string, unknown>) =>
+      hooks.get(`tool.execute.${when}`)!({ tool: "question", codemode: false, sessionID, ...call }),
     tool: (sessionID: string) =>
       hooks.get("tool.execute.after")!({
         tool: "read",
@@ -495,4 +499,35 @@ test("Given a typed /wk-* command or a `!` line, When OpenCode reports it, Then 
   await host.emit(line(LEAD));
   expect(seen(shell)).toHaveLength(1);
   expect(JSON.stringify(seen(shell))).not.toContain("zebra");
+});
+
+test("Given the question tool, When the lead asks, Then the question waits until the tool returns an answer; a child's question or a dismissed one changes nothing", async () => {
+  const { root } = standingRepo();
+  const host = await boot(root, OTHER);
+  const input = {
+    questions: [
+      {
+        header: "Layout",
+        question: "Tabs or one page?",
+        options: [{ label: "Tabs (Recommended)" }],
+      },
+      { header: "Name", question: "Which name?", options: [{ label: "Ada" }] },
+    ],
+  };
+  const waiting = () => {
+    const read = waitingForPerson(root, null);
+    if (!read.ok) throw new Error(read.error);
+    return read.value.map((ask) => [ask.session, ask.text, ask.recommend]);
+  };
+  await host.question("before", CHILD, { input });
+  expect(waiting()).toEqual([]);
+  await host.question("before", LEAD, { input });
+  await host.question("after", LEAD, { input, status: "error", error: { message: "dismissed" } });
+  expect(waiting()).toEqual([
+    [LEAD, "Tabs or one page?", "Tabs"],
+    [LEAD, "Which name?", undefined],
+  ]);
+  const result = { content: [], metadata: { answers: [[], ["Ada"]] } };
+  await host.question("after", LEAD, { input, status: "completed", result });
+  expect(waiting()).toEqual([[LEAD, "Tabs or one page?", "Tabs"]]);
 });

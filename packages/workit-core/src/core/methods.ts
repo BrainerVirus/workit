@@ -132,6 +132,9 @@ Autonomy contract:
   start <v>\`, commits, \`finish\`; \`publish\` if asked.
 - Ask only for a product or preference choice, or for authority you lack, with
   your recommended answer. Facts are yours: read, run or prototype.
+- When something waits for the user, end the answer with **Needs you**: one
+  numbered line each with \`(I recommend: …)\`, repeating all that is still
+  open. The heading stays English, the items need not. Nothing waits: no list.
 - Label claims measured (seen this session), inferred, or guess.
   Prose is a note: only a configured check the CLI ran (\`workit check <name>\`)
   satisfies a gate; an ad-hoc \`workit check -- <cmd>\` never does.

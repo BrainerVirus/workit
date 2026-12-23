@@ -18,6 +18,7 @@ export const OPENCODE_DESCRIPTOR: HostDescriptor = {
     "tool.pre": { support: "native", native: 'tool.hook("execute.before")' },
     "write.pre": { support: "native", native: 'permission.hook("evaluate")' },
     "shell.post": { support: "native", native: 'tool.hook("execute.after")' },
+    "question.post": { support: "native", native: 'tool.hook("execute.after")' },
     "subagent.start": { support: "native", native: 'tool.hook("execute.before") subagent' },
     "subagent.stop": { support: "native", native: 'tool.hook("execute.after") subagent' },
     "prompt.submit": { support: "undocumented", native: null },

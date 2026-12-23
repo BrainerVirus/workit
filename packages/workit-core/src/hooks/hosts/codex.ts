@@ -84,6 +84,8 @@ export const CODEX_DESCRIPTOR: HostDescriptor = {
     // PreToolUse covers apply_patch; the files come from the patch body.
     "write.pre": { support: "native", native: "PreToolUse" },
     "shell.post": { support: "native", native: "PostToolUse" },
+    // No hook sees request_user_input: PreToolUse fires for the shell, apply_patch and MCP tools.
+    "question.post": { support: "none", native: null },
     "subagent.start": { support: "native", native: "SubagentStart" },
     "subagent.stop": { support: "native", native: "SubagentStop" },
     "prompt.submit": { support: "native", native: "UserPromptSubmit" },
