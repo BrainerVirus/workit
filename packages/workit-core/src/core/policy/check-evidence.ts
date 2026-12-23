@@ -3,9 +3,16 @@
 // commit, or (where the lane lets CI cover it) a green CI check of that name.
 // A focused lane lets CI cover a check; a full lane needs a local run.
 // A check red on the head and on the merge base too is `pre-existing` (#771):
-// the candidate did not break it, so it does not refuse a verdict.
-import { gateCheckNames, loadCheckConfig } from "../../check-config";
-import { mergeBase } from "../../git/rev";
+// the candidate did not break it, so it does not refuse a verdict. A check the
+// merge base does not configure is new (#1170): nothing can run it there, so
+// its red is the candidate's and no run on the base is asked for.
+import {
+  CHECKS_FILE,
+  gateCheckNames,
+  LEGACY_CHECKS_FILE,
+  loadCheckConfig,
+} from "../../check-config";
+import { fileAt, mergeBase } from "../../git/rev";
 import { type BranchLane, branchLane, type ReviewLane } from "./lane";
 
 export type CheckEvidenceStatus = "fresh" | "failing" | "pre-existing" | "missing";
@@ -19,9 +26,10 @@ export type CheckEvidence = {
   ciCovers: boolean;
   /**
    * A red check only: the merge base it was compared with, and its last local
-   * run there (`missing`: none recorded, so a red cannot be told pre-existing).
+   * run there (`missing`: none recorded, so a red cannot be told pre-existing;
+   * `absent`: the base does not configure the check, so it is new).
    */
-  base?: { sha: string; result: "passed" | "failed" | "missing" };
+  base?: { sha: string; result: "passed" | "failed" | "missing" | "absent" };
 };
 
 export type CheckEvidenceDoc = {
@@ -84,16 +92,40 @@ export function localCheckRows(rows: readonly Record<string, unknown>[]): LocalC
 export const laneMergeBase = (cwd: string, lane: BranchLane): string | null =>
   lane.base && lane.head ? mergeBase(cwd, lane.base, lane.head) : null;
 
+/** The check names of the checks config committed at `rev`; null when it has none that reads. */
+function committedChecks(cwd: string, rev: string): Set<string> | null {
+  const text = fileAt(cwd, rev, CHECKS_FILE) ?? fileAt(cwd, rev, LEGACY_CHECKS_FILE);
+  if (text === null) return null;
+  try {
+    const checks = (JSON.parse(text) as { checks?: unknown } | null)?.checks;
+    return checks && typeof checks === "object" ? new Set(Object.keys(checks)) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The checks `head` adds to the committed config of its merge base. Empty when
+ * either side has no config to compare: a check is new only when both say so.
+ */
+function newChecks(cwd: string, base: string | null, head: string): Set<string> {
+  const now = base ? committedChecks(cwd, head) : null;
+  const old = base && now ? committedChecks(cwd, base) : null;
+  return new Set(old && now ? [...now].filter((name) => !old.has(name)) : []);
+}
+
 /** The evidence of `head` on `branch` (local runs only; CI is read by `pr status`). */
 export function verdictEvidence(
   cwd: string,
   input: { head: string; base?: string | null; rows: readonly Record<string, unknown>[] },
 ): CheckEvidenceDoc {
   const lane = branchLane(cwd, { base: input.base ?? null, head: input.head });
+  const base = laneMergeBase(cwd, lane);
   return checkEvidence({
     lane: lane.lane,
     head: input.head,
-    base: laneMergeBase(cwd, lane),
+    base,
+    added: newChecks(cwd, base, input.head),
     configured: gateCheckNames(loadCheckConfig(cwd), "verification"),
     local: localCheckRows(input.rows),
     ci: [],
@@ -121,10 +153,11 @@ const lastRun = (
 function againstBase(
   red: CheckEvidence,
   local: readonly LocalCheckRow[],
-  range: { base: string | null; head: string },
+  range: { base: string | null; head: string; added?: ReadonlySet<string> },
 ): CheckEvidence {
   const { base } = range;
   if (!base || base === range.head) return red;
+  if (range.added?.has(red.name)) return { ...red, base: { sha: base, result: "absent" } };
   const run = lastRun(local, red.name, base, true);
   const result = run ? (run.passed ? "passed" : "failed") : "missing";
   return {
@@ -139,6 +172,8 @@ export function checkEvidence(input: {
   head: string;
   /** The merge base: a check red there too is pre-existing, not failing. */
   base?: string | null;
+  /** Checks the merge base does not configure (newChecks). */
+  added?: ReadonlySet<string>;
   configured: readonly string[];
   /** Observed `workit check` runs, oldest first. */
   local: readonly LocalCheckRow[];
@@ -152,6 +187,7 @@ export function checkEvidence(input: {
       againstBase({ name, status: "failing", via, ciCovers }, input.local, {
         base: input.base ?? null,
         head: input.head,
+        added: input.added,
       });
     const ci = input.ci.filter((check) => ciMatch(check, name));
     if (ci.some((check) => check.state === "failing")) return red("ci");
@@ -181,6 +217,8 @@ function evidenceState(item: CheckEvidence): string {
     : item.ciCovers
       ? " (run it, or green CI covers it)"
       : " (run workit check " + item.name + " on this head)";
+  if (item.base?.result === "absent")
+    return `${item.status}${via}; a new check, not configured on the merge base ${item.base.sha.slice(0, 12)}`;
   return `${item.status}${via}${item.base?.result === "missing" ? `; no run on the merge base ${item.base.sha.slice(0, 12)} tells whether it was red there` : ""}`;
 }
 
