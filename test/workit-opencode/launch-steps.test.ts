@@ -2569,3 +2569,45 @@ test("Given a host that does not say when a session runs, and a continuation bes
   await (await value.restart()).failed("call_2", more);
   expect(value.by("ses_a")?.data.state).toBe("stopped");
 });
+
+/** The host's stamps of a run 3.1 hours into one tool call, on a server that is older. */
+const longCall = () => {
+  const uptime = spyOn(process, "uptime").mockReturnValue(5 * 3600);
+  cleanups.push(() => uptime.mockRestore());
+  const busy = Date.now() - 3.1 * 3_600_000;
+  return { busy, updated: busy + 1000 };
+};
+
+test("Given a child this server started, 3.1 hours into one tool call, When a rival launches, the plugin reloads and the child reports, Then it keeps its worktree and its report is taken", async () => {
+  const { value, prompt } = await pair();
+  value.sessions.ses_a.time = longCall();
+  const host = await value.restart();
+  expect(await rivalOf(host, prompt)).toContain("is held by worker");
+  const reloaded = await value.restart();
+  for (const _ of [1, 2]) await reloaded.emit("session.step.started", LEAD);
+  expect(value.by("ses_a")?.data.state).toBe("running");
+  expect(await reloaded.call("workit_worker", report("done"), "ses_a")).toMatchObject({ ok: true });
+});
+
+test("Given an idle child whose own subagent is 3.1 hours into one tool call, When a rival launches, Then it waits", async () => {
+  const { value, prompt } = await pair();
+  value.sessions.ses_below = { parentID: "ses_a", time: longCall() };
+  const host = await value.restart();
+  value.sessions.ses_a.time = { busy: stamp - 100, idle: stamp - 50 };
+  await host.emit("session.execution.succeeded", "ses_a");
+  expect(await rivalOf(host, prompt)).toContain("a subagent of its session ses_a still running");
+});
+
+for (const state of ["running", "stopped"])
+  test(`Given a ${state} worker, When the lead cancels it during the look at its child's start, Then the cancel holds`, async () => {
+    const { value, host } = await atWork();
+    if (state === "stopped") {
+      endsQuietly(value);
+      await host.emit("session.execution.succeeded", "ses_a");
+    }
+    value.sessions.ses_a.time = { busy: Date.now() };
+    const answer = await slowAnswer(host, () => host.emit("session.execution.started", "ses_a"));
+    await cancelled(value);
+    await answer();
+    expect(value.by("ses_a")?.data.state).toBe("stopped");
+  });

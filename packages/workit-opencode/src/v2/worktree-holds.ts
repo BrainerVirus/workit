@@ -171,6 +171,8 @@ const isLeftBehind = (row: Worker, { busy = 0, updated = 0 }: ChildFacts, server
 const works = (row: Worker, shown: ChildFacts, { now, serverStart = 0 }: Facts): boolean =>
   shown.running === true &&
   (shown.heard ||
+    // A run this server began cannot have died with its server, however long it is silent.
+    (shown.busy ?? 0) >= serverStart ||
     (now - Math.max(shown.busy ?? 0, shown.updated ?? 0) < SILENT_MS &&
       !isLeftBehind(row, shown, serverStart)));
 

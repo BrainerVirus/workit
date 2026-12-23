@@ -492,6 +492,8 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
   const calls = new Map<string, { child: string; lead: string; open: boolean; at: number }>();
   /** What was seen of a child, beside what the host shows of it now. */
   type Seen = { starts?: boolean; deleted?: boolean; report?: Report | null; leases?: Lease[] };
+  /** How often the lead cancelled the worker of each child. */
+  const cancels = new Map<string, number>();
   /** Children whose rows are looked at again: once no lease of `leases` is awaited, or at the next event. */
   const unsettled = new Map<string, Seen>();
   // Reservation is synchronous (no await between reading the free workers and
@@ -1340,7 +1342,9 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
    * changed while the host was asked is asked about again; what could not be
    * read or written is due at the next event. Whether the rows are right now.
    */
-  const syncRow = async (child: string, seen: Seen = {}): Promise<boolean> => {
+  const syncRow = async (child: string, asked: Seen = {}): Promise<boolean> => {
+    const seen = { ...asked };
+    const before = cancels.get(child);
     for (let looks = 0; looks < LOOKS; looks += 1) {
       const listed = new TaskStore(root).listTasks();
       if (!listed.ok) break;
@@ -1348,6 +1352,8 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
         ({ task, entry }) => task.status !== "closed" && childOf(entry) === child,
       );
       const shown = rows.length === 0 || seen.deleted ? null : await readSession(child);
+      // A cancel wins over a look that began before it.
+      if (cancels.get(child) !== before) seen.starts = false;
       const lead = parentOf(shown);
       const known = ({ task, entry }: Candidate) => workerCoordinatorFor(task, entry) === lead;
       if (shown && lead && sameWorkspace(root, shown.directory) && rows.every(known))
@@ -2023,7 +2029,12 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
       const row = rowsOf(listed.ok ? listed.data : []).find(({ entry }) => entry.id === workerId);
       if (!row) return;
       const child = childOf(row.entry);
-      if (child) changeRows(child, (entry) => withoutLeases(entry, () => true));
+      if (child) {
+        cancels.set(child, (cancels.get(child) ?? 0) + 1);
+        const due = unsettled.get(child);
+        if (due) unsettled.set(child, { ...due, starts: false });
+        changeRows(child, (entry) => withoutLeases(entry, () => true));
+      }
       // A repeated cancel is a new word: what the host showed before it no longer counts.
       changeWorker(row.task.id, workerId, (entry, _, recordedAt) =>
         entry.data.state !== "stopped" || entry.recordedAt === recordedAt

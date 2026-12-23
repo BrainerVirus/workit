@@ -818,13 +818,17 @@ worktree and asks the host for each child (`session.get`, and for an idle child
 is true:
 
 - a launch there has no child yet, for at most 10 minutes;
-- the child is busy and gave a sign of life in the last 3 hours;
+- the child is busy. A run from before this server's start counts only with a
+  sign of life in the last 3 hours; a newer one cannot have died with its
+  server, however long its tool call is silent;
 - a message sent to the child has started no run yet (a lease). The row keeps
   each such message as a `CONTINUING CALL: hold:…` line for at most 10 minutes;
   the run that takes it, its failure, or the lead's `workit_worker` cancel
   through the plugin removes it. One that no call of this plugin stands for
   (sent before a reload, or its lead went on without a result) holds for one
-  second: the launch waits that long and asks again. An accepted message that
+  second: the launch waits that long and asks again. The longest start measured
+  is 163 ms; a message accepted during a plugin reload whose run starts more
+  than a second later can meet another worker (accepted limit). An accepted message that
   starts no run refuses one launch; the next one waits that second;
 - a subagent of the child runs.
 
@@ -835,7 +839,7 @@ host shows then: `running` while the child is busy or a message this plugin
 follows waits, else `stopped`. A row that changed while the host was asked is
 asked about again, and one that could not be written is written at a later event.
 Only a start runs a stopped worker again, so a cancel holds for the run it came
-in; a start nobody sent a message for counts too, unless another worker is in
+in, also when it comes during the look at that run's start (not one from the CLI); a start nobody sent a message for counts too, unless another worker is in
 the worktree by then. At its first event a plugin looks once at every row left
 `running`.
 
@@ -851,7 +855,12 @@ does not hold: its server died. One that another live server runs is free the
 same way until its next step. The host gets 2 seconds for each answer, and for
 all its answers about one worktree; then the rows decide. A cancel from the CLI
 leaves the message lines, so those hold until they run out or the plugin's
-cancel is made. A clock set back while a child runs can show that child as idle.
+cancel is made. A plugin of 3.3.0 or older that sends a message to the same
+child beside this one writes no lease this one can read: until the run starts,
+the worktree can go to another worker (accepted limit). A run that a second
+server began after this one started, and that died with it, reads busy until its
+session is stopped in OpenCode or this server restarts. A clock set back while a
+child runs can show that child as idle.
 
 ## Design background
 
