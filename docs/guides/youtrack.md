@@ -189,8 +189,8 @@ Before asking, Workit reads the issue back:
 - A call that was interrupted or lost its reply is settled by the next
   `note`, `time` or `meeting` call, which reports whether it landed
   (`earlier` in `--json`). While another call may still be sending the write,
-  it says so and how long to wait (`waiting`), and the same write is not
-  posted again.
+  and for two minutes after a call that got no answer, it says so and how long
+  to wait (`waiting`), and the same write is not posted again.
 
 A PR backlink (`issues.backlink: true`) asks the same way: `workit pr create`
 reports it `pending`. On Claude Code the note names the
@@ -334,6 +334,8 @@ with `--json`, and `ytrack issue attach|command` for files and commands.
   the install and `ytrack auth login --host <host>`. Nothing is sent.
 - Exit 4 (not logged in): the command exits 5 (`unavailable`) with
   `ytrack auth login --host <host>` as the fix. Nothing is sent.
-- Exit 2 (cancelled) wrote nothing.
-- Exit 1 is a failure; for a write Workit reads the issue back to learn
-  whether it landed.
+- Exit 1 with a refusal from YouTrack (HTTP 4xx), or with no connection made,
+  wrote nothing.
+- Any other end of a write (exit 1 or 2, or Workit's own 60 s limit) has no
+  known outcome: Workit reads the issue back, and when the write is not there
+  it says the write may still land and does not post it again for two minutes.

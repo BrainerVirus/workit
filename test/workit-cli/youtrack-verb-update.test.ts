@@ -215,7 +215,7 @@ it("Given the comment lands and the work item fails, When the update runs, Then 
   const body = out.json();
   expect(body.data.steps).toEqual([
     { step: "comment", status: "done" },
-    { step: "time", status: "failed" },
+    { step: "time", status: "unknown" },
     { step: "command", status: "not_applied" },
   ]);
   expect(body.error).toContain("landed: comment");

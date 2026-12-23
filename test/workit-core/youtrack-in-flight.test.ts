@@ -13,7 +13,6 @@ import {
 import os from "node:os";
 import path from "node:path";
 import {
-  forgetPending,
   rememberPending,
   settlePending,
   writeOnce,
@@ -66,7 +65,7 @@ const poster = async () => {
   writeFileSync(
     script,
     `import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
-import { forgetPending, rememberPending, writeOnce } from ${JSON.stringify(WRITES)};
+import { rememberPending, writeOnce } from ${JSON.stringify(WRITES)};
 const dir = process.argv[2];
 const marker = ${JSON.stringify(MARKER)};
 const texts = async () => ({ texts: [existsSync(dir + "/comments") ? readFileSync(dir + "/comments", "utf8") : ""], complete: true });
@@ -77,7 +76,6 @@ const out = await writeOnce("ABC-1", marker, "comments", async () => {
   appendFileSync(dir + "/comments", marker + "\\n");
   return { ok: true };
 }, { texts } as any);
-if (out.status !== "unknown") forgetPending(marker);
 console.log(out.status);
 `,
   );
@@ -93,7 +91,7 @@ console.log(out.status);
 /** The same request again, as `workit youtrack note` runs it. */
 const postAgain = async (from = backend()): Promise<OnceOutcome> => {
   rememberPending({ ...PENDING, marker: MARKER });
-  const outcome = await writeOnce(
+  return writeOnce(
     "ABC-1",
     MARKER,
     "comments",
@@ -103,8 +101,6 @@ const postAgain = async (from = backend()): Promise<OnceOutcome> => {
     },
     from,
   );
-  if (outcome.status !== "unknown") forgetPending(MARKER);
-  return outcome;
 };
 
 const pendingFiles = () => {
@@ -185,16 +181,72 @@ test("Given a call killed after its post landed, When the next call looks, Then 
   expect(pendingFiles()).toEqual([]);
 });
 
-test("Given a write that ended without an answer, When it is asked again, Then it is posted at once", async () => {
+/** A post that ends as `result` with nothing on the issue. */
+const postEnding = (result: { ok: false; error: string; data?: unknown }, readable = true) => {
   rememberPending({ ...PENDING, marker: MARKER });
-  const lost = await writeOnce(
+  return writeOnce("ABC-1", MARKER, "comments", async () => result, backend(readable));
+};
+const LOST = { ok: false as const, error: "timeout", data: { outcome: "unknown" } };
+
+for (const readable of [true, false])
+  test(`Given a post that got no answer and ${readable ? "is not on the issue" : "an issue that cannot be read"}, When it is asked again and lands later, Then it is there once`, async () => {
+    expect((await postEnding(LOST, readable)).status).toBe("unknown");
+    const [seen] = await settlePending(backend());
+    expect(seen.landed).toBeNull();
+    expect(seen.waiting).toContain("may still land");
+    const again = await postAgain();
+    expect(again.status).toBe("unknown");
+    expect("error" in again && again.error).toContain("this call posted nothing");
+    writeFileSync(issue(), `${MARKER}\n`);
+    expect((await postAgain()).status).toBe("already_done");
+    expect(comments()).toBe(`${MARKER}\n`);
+    expect((await settlePending(backend()))[0].landed).toBe(true);
+    expect(pendingFiles()).toEqual([]);
+  });
+
+test("Given a post without an answer that is still absent after the wait, When it is asked again, Then it is posted, but not while the issue cannot be read", async () => {
+  await postEnding(LOST);
+  ageRecord(5);
+  expect((await postAgain(backend(false))).status).toBe("unknown");
+  expect(comments()).toBe("");
+  expect((await postAgain()).status).toBe("done");
+  expect(comments()).toBe(`${MARKER}\n`);
+  expect(pendingFiles()).toEqual([]);
+});
+
+test("Given a post YouTrack refused, When it is asked again, Then it is posted at once", async () => {
+  const refused = { ...LOST, data: { outcome: "not_applied" } };
+  expect((await postEnding(refused)).status).toBe("failed");
+  expect(pendingFiles()).toEqual([]);
+  expect((await postAgain()).status).toBe("done");
+});
+
+test("Given a corrupt pending record, When the next call looks, Then it is set aside once with a line that says so", async () => {
+  await postEnding(LOST);
+  const [file] = pendingFiles();
+  writeFileSync(file, '{"issueId": "ABC-1", ');
+  const [seen] = await settlePending(backend());
+  expect(seen.landed).toBeNull();
+  expect(seen.waiting).toContain("corrupt");
+  expect(pendingFiles()).toEqual([`${file}.corrupt`]);
+  expect(await settlePending(backend())).toEqual([]);
+});
+
+test("Given a record another call has taken over, When the first one ends, Then that record stays", async () => {
+  rememberPending({ ...PENDING, marker: MARKER });
+  const [file] = pendingFiles();
+  const mine = JSON.parse(readFileSync(file, "utf8"));
+  const theirs = JSON.stringify({ ...mine, owner: { ...mine.owner, nonce: "theirs" } });
+  const outcome = await writeOnce(
     "ABC-1",
     MARKER,
     "comments",
-    async () => ({ ok: false, error: "timeout" }),
-    backend(false),
+    async () => {
+      writeFileSync(file, theirs);
+      return { ok: true };
+    },
+    backend(),
   );
-  expect(lost.status).toBe("unknown");
-  expect((await postAgain()).status).toBe("done");
-  expect(pendingFiles()).toEqual([]);
+  expect(outcome.status).toBe("done");
+  expect(readFileSync(file, "utf8")).toBe(theirs);
 });

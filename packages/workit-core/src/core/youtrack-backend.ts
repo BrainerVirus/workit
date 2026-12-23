@@ -16,6 +16,7 @@ import {
   ytrackRunner,
   ytrackSupports,
   type YtrackFeature,
+  type YtrackResult,
   type YtrackRun,
 } from "./youtrack-ytrack";
 import { youTrackBaseUrl } from "./youtrack";
@@ -163,49 +164,80 @@ const workDay = (dateMs: number): string => new Date(dateMs).toISOString().slice
 
 const VIEW_FIELDS = "idReadable,summary,description,state,url,customFields,comments";
 
-type Ran = { ok: true; json: unknown } | { ok: false; status: number | null; error: string };
+type Ran =
+  | { ok: true; json: unknown }
+  | {
+      ok: false;
+      status: number | null;
+      /** No ytrack on PATH; a null status without it is a killed ytrack. */
+      missing: boolean;
+      /** The write surely did not land. */
+      refused: boolean;
+      /** `ytrack issue comment`. */
+      what: string;
+      /** `(exit 1): <stderr>`. */
+      detail: string;
+      error: string;
+    };
 type RanFailure = Extract<Ran, { ok: false }>;
+
+/**
+ * What ytrack prints when YouTrack refused the request (a 4xx; a 408 may come
+ * after the server read it) or no connection was made. A comment that landed
+ * before its files failed starts with "the comment was posted" instead.
+ */
+const REFUSED =
+  /^ytrack: (?:HTTP 4(?!08)\d\d\b|issue \S+ not found on |(?:Get|Post) "[^"\n]*": dial tcp )/mu;
+
+function ranFailure(out: YtrackResult, args: string[]): RanFailure {
+  const what = `ytrack ${args.slice(0, 2).join(" ")}`;
+  const base = { ok: false as const, status: out.status, what };
+  if (out.missing)
+    return {
+      ...base,
+      missing: true,
+      refused: true,
+      detail: YTRACK_MISSING,
+      error: `${what}: ${YTRACK_MISSING}`,
+    };
+  if (out.status === YTRACK_EXIT.ok) {
+    const detail = "printed invalid JSON";
+    return { ...base, missing: false, refused: false, detail, error: `${what} ${detail}` };
+  }
+  const text = ytrackDetail(out);
+  const detail = `(exit ${out.status ?? "signal"})${text ? `: ${text}` : ""}`;
+  return {
+    ...base,
+    missing: false,
+    refused:
+      (out.status === YTRACK_EXIT.auth && !out.stderr.includes(" was posted (")) ||
+      (out.status === YTRACK_EXIT.failed && REFUSED.test(out.stderr)),
+    detail,
+    error: `${what} failed ${detail}`,
+  };
+}
 
 function ranJson(run: YtrackRun, args: string[], input?: string): Ran {
   const out = run(args, input);
-  const what = `ytrack ${args.slice(0, 2).join(" ")}`;
-  if (out.missing) return { ok: false, status: null, error: `${what}: ${YTRACK_MISSING}` };
-  if (out.status !== YTRACK_EXIT.ok) {
-    const detail = ytrackDetail(out);
-    return {
-      ok: false,
-      status: out.status,
-      error: `${what} failed (exit ${out.status ?? "signal"})${detail ? `: ${detail}` : ""}`,
-    };
-  }
+  if (out.missing || out.status !== YTRACK_EXIT.ok) return ranFailure(out, args);
   try {
     return { ok: true, json: JSON.parse(out.stdout) as unknown };
   } catch {
-    return {
-      ok: false,
-      status: out.status,
-      error: `${what} printed invalid JSON`,
-    };
+    return ranFailure(out, args);
   }
 }
 
 /** A ytrack call whose output Workit does not read: only its exit counts. */
 function ranPlain(run: YtrackRun, args: string[]): Ran {
   const out = run(args);
-  const what = `ytrack ${args.slice(0, 2).join(" ")}`;
-  if (out.missing) return { ok: false, status: null, error: `${what}: ${YTRACK_MISSING}` };
-  if (out.status === YTRACK_EXIT.ok) return { ok: true, json: null };
-  const detail = ytrackDetail(out);
-  return {
-    ok: false,
-    status: out.status,
-    error: `${what} failed (exit ${out.status ?? "signal"})${detail ? `: ${detail}` : ""}`,
-  };
+  return !out.missing && out.status === YTRACK_EXIT.ok
+    ? { ok: true, json: null }
+    : ranFailure(out, args);
 }
 
 /** The unblock for a failure that sent nothing: install ytrack, or log in to `host`. */
 const unblockFor = (ran: RanFailure, host: string | null): { unblock?: string } =>
-  ran.status === null
+  ran.missing
     ? { unblock: ytrackMissingUnblock(host) }
     : ran.status === YTRACK_EXIT.auth
       ? { unblock: ytrackLogin(host) }
@@ -219,18 +251,16 @@ const readFailure = (ran: RanFailure, host: string | null): IssueOutcome<never> 
 });
 
 /**
- * A failed ytrack write: auth (4), cancel (2) and a missing binary sent
- * nothing; any other failure may have landed, so the caller reads back.
+ * A failed ytrack write. Only a proven refusal is `not_applied`: a missing
+ * ytrack, no login, a 4xx, no connection. Anything else (Workit's own time
+ * limit, a signal, a 5xx, a lost answer) may have landed or still land.
  */
-const writeFailure = (ran: RanFailure, host: string | null): WriteResult => ({
-  ok: false,
-  error: ran.error,
-  outcome:
-    ran.status === YTRACK_EXIT.auth || ran.status === YTRACK_EXIT.cancelled || ran.status === null
-      ? "not_applied"
-      : "unknown",
-  ...unblockFor(ran, host),
-});
+const writeFailure = (ran: RanFailure, host: string | null): WriteResult =>
+  ran.refused
+    ? { ok: false, error: ran.error, outcome: "not_applied", ...unblockFor(ran, host) }
+    : { ok: false, error: unclear(ran), outcome: "unknown" };
+
+const unclear = (ran: RanFailure): string => `${ran.what} gave no clear answer ${ran.detail}`;
 
 /** The backend over `run`; `host` (youtrack.json's baseUrl) names the login in an unblock. */
 export function ytrackBackend(run: YtrackRun, host: string | null = null): YouTrackBackend {
@@ -247,7 +277,15 @@ export function ytrackBackend(run: YtrackRun, host: string | null = null): YouTr
       if (input.description !== undefined) args.push("--description-file", "-");
       args.push("--json", "idReadable,url");
       const ran = ranJson(run, args, input.description);
-      if (!ran.ok) return readFailure(ran, host);
+      if (!ran.ok)
+        return ran.refused
+          ? readFailure(ran, host)
+          : {
+              ok: false,
+              code: "unavailable",
+              error: unclear(ran),
+              unblock: `the issue may have been created: look in ${input.project} before you create it again`,
+            };
       const json = isObj(ran.json) ? ran.json : {};
       return {
         ok: true,
