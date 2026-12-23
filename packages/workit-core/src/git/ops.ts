@@ -80,7 +80,8 @@ import {
   remoteRefTip,
   resolveRef,
 } from "./rev";
-import { hideUnstaged, type HiddenUnstaged } from "./hide-unstaged";
+import { hideUnstaged, processAlive, recoverKilled, type HiddenUnstaged } from "./hide-unstaged";
+import { sweepUnstagedBackups } from "./unstaged-backups";
 
 /** Commits run the repository's hooks (lint, tests), so they get a long bound. */
 const COMMIT_TIMEOUT_MS = 10 * 60_000;
@@ -942,16 +943,6 @@ const literalTop = (file: string) => `:(top,literal)${file}`;
 const PRIVATE_INDEX = /^workit-commit-(\d+)-(\d+)\.index(?:\.lock)?$/u;
 const PRIVATE_INDEX_TTL_MS = 60 * 60_000;
 
-const processAlive = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    // EPERM: the process exists under another user.
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
-};
-
 /**
  * Best effort: remove private indexes (and their locks) a killed commit left
  * in `dir`, those whose process is gone or that are over an hour old.
@@ -1135,6 +1126,8 @@ export function gitCommit(
         "commit from the session this shell really is: never set WORKIT_SESSION_ID by hand for a commit (unset it, or use the id the host put in this shell)",
       );
   }
+  // Before anything is added: a file a killed commit had moved aside is back.
+  const killedCommit = recoverKilled(cwd);
   // A commit that only rewords (amend) or is empty on purpose needs no change.
   const changeRequired = !input.amend && !input.allowEmpty;
 
@@ -1266,8 +1259,11 @@ export function gitCommit(
       },
     });
   } finally {
-    if (partialIndex) rmSync(partialIndex, { force: true });
-    unrestored = hidden?.restore() ?? null;
+    try {
+      unrestored = hidden?.restore(partialIndex ?? undefined) ?? null;
+    } finally {
+      if (partialIndex) rmSync(partialIndex, { force: true });
+    }
   }
   if (!committed.ok) {
     // A path staged whole stays staged whole: a refusing hook's formatter
@@ -1300,9 +1296,14 @@ export function gitCommit(
         : ["diff-tree", "--root", "--no-commit-id", "--name-only", "-r", "-z", sha],
     ).stdout,
   );
-  const leftDirty = dirtEntries(cwd).length;
   const notes: string[] = [];
   if (unrestored) notes.push(unrestored);
+  // After this commit, so it recorded only what its caller saw on disk.
+  if (killedCommit)
+    for (const backup of sweepUnstagedBackups(cwd, { apply: true }).backups)
+      if (!backup.live && backup.action !== "kept")
+        notes.push(`unstaged changes a killed commit left: ${backup.reason}`);
+  const leftDirty = dirtEntries(cwd).length;
   if (rewrote)
     notes.push(
       `rewrote the wip subject to this repository's commit style: ${rewrote} (squash or reword it before the PR)`,
