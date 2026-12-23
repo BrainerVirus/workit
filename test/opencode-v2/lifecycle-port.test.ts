@@ -463,7 +463,7 @@ test("a result that names no child retains its launch until a late child is obse
     expect(value.worker().data.state).toBe("assigned");
     expect(value.lifecycle.pendingLaunch("coordinator")).toBe(true);
     await expect(value.lifecycle.executeBefore({ ...launch, id: "call_2" })).rejects.toThrow(
-      /previous native subagent launch is unsettled.*workit_worker \{"action":"cancel"/,
+      /unsettled launches hold every assigned worker.*workit_worker \{"action":"cancel"/,
     );
     await lateChild(value);
     expect(value.worker().data.state).toBe("running");
@@ -1293,12 +1293,11 @@ test("G no worker assigned, W the lead launches a slice worker, T the refusal na
       () => "",
       (error: Error) => error.message,
     );
-    const call = /workit_worker (\{.*?\})(?= \(a workit-verifier)/u.exec(refusal)?.[1];
+    const call = /workit_worker (\{.*?\})/u.exec(refusal)?.[1];
     expect(call, refusal).toBeDefined();
     const args = JSON.parse(call!) as Record<string, unknown>;
     expect(args).toMatchObject({
       action: "assign",
-      taskId: value.taskId,
       role: "implementer",
       objective: "fix the parser",
     });

@@ -64,7 +64,7 @@ import {
   type SpawnNotes,
   type SwitchNotices,
 } from "./spawn-model";
-import { childStillRuns, createStopControl, runInProgress } from "./stop";
+import { childStillRuns, createStopControl, lastAssistantText, runInProgress } from "./stop";
 import { registerCommands, registerSkills } from "./registry";
 import { pluginSourceFiles } from "../stale-sources";
 import { opencodeShellEnv, useOwnedCliInOpencode } from "../cli-path";
@@ -183,6 +183,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
         : null;
     },
     childrenOf: (sessionID) => childrenOf(ctx, sessionID),
+    lastAnswer: async (sessionID) => lastAssistantText(await ctx.session.context({ sessionID })),
   });
   const claude = createClaudeDelivery(root, lifecycle.directChildren, (message) =>
     ctx.session.synthetic(message),

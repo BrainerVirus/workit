@@ -356,7 +356,7 @@ export const matchBinding = (
 };
 
 /** Most characters of a refusal, and most workers it names: a lead reads each one in its context. */
-const MAX_REFUSAL = 900;
+const MAX_REFUSAL = 599;
 const MAX_NAMED = 3;
 
 /** `text` cut to `max` characters: what a caller or a user wrote never makes a refusal long. */
@@ -402,7 +402,7 @@ export const ambiguousLaunch = (
   free: LaunchCandidate[],
 ): string =>
   listing(
-    `recovery_required: this native subagent launch fits ${items.length} assigned Workit workers${named ? ` and its \`WORKER: ${clip(named, 60)}\` names none of them` : " and names none of them"}; add the line of the one it is for to the prompt and launch again; launching several, give each prompt its own worker's line and relaunch them together`,
+    `recovery_required: this launch fits ${items.length} assigned Workit workers${named ? ` and its \`WORKER: ${clip(named, 40)}\` names none of them` : " and names none of them"}; add the line of the one it is for to the prompt and launch again; launching several, give each its own line and relaunch them together`,
     ": ",
     [...items, ...free.filter((item) => !items.includes(item))].map(workerLine),
   );

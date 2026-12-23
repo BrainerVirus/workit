@@ -12,15 +12,19 @@
 // | ---------------- | -------------------- | --- |
 // | askAbout         | readSession 1        | `rivalLaunches`, whose answer can be late |
 // | askAbout         | deps 1               | not modelled: a subagent of the child |
-// | executeAfter     | launchReturned 1     | in opencode-launch.tla.ts |
-// | executeAfter     | messageAccepted 1    | nothing comes after it |
-// | executeAfter     | messageFailed 1      | nothing comes after it |
+// | executeAfter     | settleCall 1         | then only `keepResults` |
+// | executeAfter     | keepResults 1        | nothing comes after it |
 // | executeBefore    | vetoLaunch 1         | nothing is read after it for a message |
 // | findUnheard      | Promise 1            | `hear` or `leadGoesOn`, then `firstLook` |
 // | handleEvent      | bindCreatedSession 1 | before any read; see opencode-launch.tla.ts |
 // | handleEvent      | findUnheard 1        | `firstLook`, then `settleEvent` |
+// | handleEvent      | handleEvent 1        | then only `keepResults` |
+// | handleEvent      | keepResults 1        | nothing comes after it |
 // | handleEvent      | settleDue 1          | `settleEvent`, then the event's own `settleEvent` |
 // | handleEvent      | syncRow 3            | `settleEvent`; not modelled: a deletion, an event that is no start, end or step |
+// | keepResults      | answerOf 1           | not modelled: it writes only the report of a stopped row, and no hold reads one |
+// | keepResults      | Promise 1            | nothing comes after it |
+// | keepResults      | readSession 1        | as `answerOf` |
 // | messageAccepted  | readSession 1        | `result`, then `settleResult` |
 // | messageAccepted  | syncRow 1            | `settleResult`, then `settleSync`; not modelled: a result with the child's report |
 // | messageFailed    | readSession 1        | `failure`, then `settleFailure` |
@@ -29,6 +33,9 @@
 // | reconcilePending | reconcileOne 1       | before the rows are read; see opencode-launch.tla.ts |
 // | reconcilePending | Promise 1            | not modelled: it reads only the agents that a refusal names |
 // | settleDue        | Promise 1            | `hear`, `leadGoesOn` or `firstLook`, then `settleEvent` |
+// | settleCall       | launchReturned 1     | in opencode-launch.tla.ts |
+// | settleCall       | messageAccepted 1    | then only `keepResults` |
+// | settleCall       | messageFailed 1      | then only `keepResults` |
 // | syncRow          | readSession 1        | the step before `settleEvent` or `settleSync` |
 // | trustedLead      | readSession 1        | before any read |
 // | vetoLaunch       | trustedLead 3        | before any read |
