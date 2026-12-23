@@ -16,7 +16,6 @@ import {
 /** The exact registered Workit tool names in registration order. */
 const TOOL_NAMES = [
   "workit_task",
-  "workit_evidence",
   "workit_finding",
   "workit_decision",
   "workit_worker",

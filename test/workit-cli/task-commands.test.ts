@@ -36,17 +36,9 @@ async function* bytes(value: Uint8Array, split = 1): AsyncIterable<Uint8Array> {
     yield value.slice(offset, Math.min(value.length, offset + split));
 }
 
-test("the CLI exposes exactly the seven families and 22 actions", () => {
-  expect(TASK_FAMILIES).toEqual([
-    "task",
-    "policy",
-    "evidence",
-    "finding",
-    "decision",
-    "worker",
-    "state",
-  ]);
-  expect(Object.values(TASK_ACTIONS).flat()).toHaveLength(22);
+test("the CLI exposes exactly the task families and their actions", () => {
+  expect(TASK_FAMILIES).toEqual(["task", "finding", "decision", "worker"]);
+  expect(Object.values(TASK_ACTIONS).flat()).toHaveLength(16);
 });
 
 test("context read returns Git context without confirmation or metadata writes", async () => {

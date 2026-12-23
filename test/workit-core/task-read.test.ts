@@ -45,7 +45,6 @@ const created = (root: string) => {
 // Every public TaskStore method that appends an event or writes a record.
 const WRITES = [
   "create",
-  "importTask",
   "mutateTask",
   "mutateWorkspace",
   "mutateTaskAndWorkspace",

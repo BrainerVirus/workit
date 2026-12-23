@@ -10,6 +10,7 @@ import {
   migrateLegacyDirs,
   stateDir as workitStateDir,
 } from "@workit-dev/core/src/core/workit-paths.mjs";
+import { REMOVED_FAMILIES } from "@workit-dev/core/src/core/task-removed";
 import { sessionClaimRefusal } from "@workit-dev/core/src/host-session";
 import { claimAgentStamp, agentIdFromHostOnly } from "@workit-dev/core/src/agent-stamp";
 import pkg from "../package.json" with { type: "json" };
@@ -599,8 +600,13 @@ const describe = (entry: VerbEntry) => ({
 
 // A verb that lives under another one (`commit` is `git commit`) is named
 // before the edit-distance guess, which would pick an unrelated verb.
-const unknown = (io: Io, command: string): number =>
-  emit(
+const unknown = (io: Io, command: string): number => {
+  if (Object.hasOwn(REMOVED_FAMILIES, command))
+    return emit(
+      io,
+      fail("invalid_input", `workit ${command} is gone since 4.0: ${REMOVED_FAMILIES[command]}`),
+    );
+  return emit(
     io,
     fail("invalid_input", `unknown command "${command}"`, {
       unblock:
@@ -608,6 +614,7 @@ const unknown = (io: Io, command: string): number =>
         commandUnblock(command),
     }),
   );
+};
 
 const HELP_WORDS: ReadonlySet<string | undefined> = new Set([undefined, "help", "--help", "-h"]);
 const VERSION_WORDS: ReadonlySet<string> = new Set(["version", "--version", "-v"]);

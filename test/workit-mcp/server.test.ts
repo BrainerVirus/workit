@@ -6,7 +6,7 @@ import path from "node:path";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import {
-  TOOL_FAMILIES,
+  OPERATION_FAMILIES,
   flatOperationJsonSchema,
   type OperationContext,
 } from "@/packages/workit-core/src/core";
@@ -46,11 +46,11 @@ test("MCP exposes exactly the family tools with core-derived 2020-12 schemas, th
   try {
     const listed = await client.listTools();
     expect(listed.tools.map((tool) => tool.name)).toEqual([
-      ...TOOL_FAMILIES.map((family) => `workit_${family}`),
+      ...OPERATION_FAMILIES.map((family) => `workit_${family}`),
       "sessions_list",
       "sessions_show",
     ]);
-    for (const family of TOOL_FAMILIES) {
+    for (const family of OPERATION_FAMILIES) {
       const tool = listed.tools.find((candidate) => candidate.name === `workit_${family}`)!;
       expect(tool.inputSchema).toMatchObject(flatOperationJsonSchema(family)!);
       expect(tool.inputSchema.type).toBe("object");
@@ -129,8 +129,8 @@ test("MCP exposes a read-only context resource without adding a tool", async () 
   });
   try {
     const listed = await client.listTools();
-    // Five family tools plus sessions_list and sessions_show; context stays a resource.
-    expect(listed.tools).toHaveLength(7);
+    // Four family tools plus sessions_list and sessions_show; context stays a resource.
+    expect(listed.tools).toHaveLength(6);
     const resources = await client.listResources();
     expect(resources.resources.map((resource) => resource.uri)).toContain("workit://context/git");
     expect(resources.resources.map((resource) => resource.uri)).toContain(
@@ -266,6 +266,12 @@ test("MCP maps exact core results and marks domain failures as errors", async ()
       code: "invalid_input",
       error: "Unknown Workit tool: workit_nope",
     });
+    const removed = await client.callTool({ name: "workit_evidence", arguments: {} });
+    expect(removed.structuredContent).toMatchObject({
+      ok: false,
+      code: "invalid_input",
+      error: expect.stringMatching(/^workit_evidence is gone since 4\.0: workit check <name>/),
+    });
   } finally {
     await client.close();
     await server.close();
@@ -346,7 +352,7 @@ test("MCP publishes every core action of every family tool without a second acti
   });
   try {
     const listed = await client.listTools();
-    for (const family of TOOL_FAMILIES) {
+    for (const family of OPERATION_FAMILIES) {
       const schema = listed.tools.find((tool) => tool.name === `workit_${family}`)!
         .inputSchema as unknown as { properties: { action: { enum: string[] } } };
       const actions = new Set(schema.properties.action.enum);

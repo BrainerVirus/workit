@@ -4,10 +4,12 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { runTaskCommand } from "@/packages/workit-cli/src/task";
+import { TaskStore, WorkitCore } from "@/packages/workit-core/src/core";
+import { worktreeTree } from "@/packages/workit-core/src/git/rev";
+import { checkObservation } from "../workit-core/task-fixtures";
 
-// #317: the finding round-trip in one turn. The session that recorded a
-// finding resolves it with its own evidence; a refused resolve names the
-// evidence its disposition accepts and the ids in the task that fit.
+// #317: the finding round-trip in one turn: a dismissal or a deferral needs a
+// reason, a fix a passing check.
 
 const scope = { description: "checkout", paths: ["."], exclusions: [] };
 const ref = { kind: "file", path: "src/retry.ts", digest: null };
@@ -52,7 +54,6 @@ const recordFinding = async (root: string, extra: Record<string, unknown> = {}) 
       claim: "retry loop swallows the timeout",
       consequence: "a hung call reads as success",
       scope,
-      candidateId: null,
       refs: [ref],
       ...extra,
     }),
@@ -61,89 +62,70 @@ const recordFinding = async (root: string, extra: Record<string, unknown> = {}) 
   return recorded.json().data.id as string;
 };
 
-const recordEvidence = async (
-  root: string,
-  refs: unknown[],
-  extra: Record<string, unknown> = {},
-) => {
-  const recorded = await cli(root, [
-    "evidence",
-    "record",
-    ...payload({
-      evidence: {
-        kind: "investigation",
-        claim: "the timeout now propagates",
-        requirementIds: [],
-        candidateId: null,
-        result: "passed",
-        summary: "read the retry loop",
-        refs,
-        exitCode: null,
-        reviewContext: null,
-      },
-      ...extra,
-    }),
-  ]);
-  expect(recorded.code, JSON.stringify(recorded.json())).toBe(0);
-  return recorded.json().data.id as string;
-};
-
-const resolve = (root: string, findingId: string, evidenceIds: string[], extra: string[] = []) =>
+const resolve = (root: string, findingId: string, disposition = "dismissed") =>
   cli(root, [
     "finding",
     "resolve",
-    ...extra,
-    ...payload({
-      findingId,
-      disposition: "dismissed",
-      reason: "the loop already rethrows",
-      evidenceIds,
-      decisionIds: [],
-    }),
+    ...payload({ findingId, disposition, reason: "the loop already rethrows" }),
   ]);
 
-test("Given a finding recorded this turn, When the same session resolves it with its own evidence, Then it closes", async () => {
-  const root = checkout();
-  const findingId = await recordFinding(root);
-  const evidenceId = await recordEvidence(root, [ref]);
-  const resolved = await resolve(root, findingId, [evidenceId]);
-  expect(resolved.code, JSON.stringify(resolved.json())).toBe(0);
-  expect(resolved.json().data.data).toMatchObject({
-    disposition: "dismissed",
-    resolution: { evidenceIds: [evidenceId] },
+/** A `workit check` the CLI observed on `root`'s current tree. */
+const passCheck = (root: string) => {
+  const store = new TaskStore(root);
+  const found = store.implicitTask({
+    provenance: { kind: "host_observed", host: "workit_cli", session: null, workerId: null },
+    create: false,
   });
-});
+  if (!found.ok || !found.data) throw new Error("no task");
+  const recorded = new WorkitCore(store, {
+    root,
+    caller: { host: "workit_cli", actor: "cli" },
+    capabilities: [],
+    constraints: [],
+    now: () => new Date().toISOString(),
+  }).observeCheck({
+    taskId: found.data.task.id,
+    observation: checkObservation({ tree: worktreeTree(root)!.key }),
+  });
+  if (!recorded.ok) throw new Error(recorded.error);
+  return recorded.data.id;
+};
 
-test("Given no evidence, When the finding is resolved, Then the error names the accepted evidence kinds and the ids that fit", async () => {
+test.each(["dismissed", "deferred"])(
+  "Given a finding, When the lead resolves it as %s with a reason, Then it closes with no evidence or decision",
+  async (disposition) => {
+    const root = checkout();
+    const resolved = await resolve(root, await recordFinding(root), disposition);
+    expect(resolved.code, JSON.stringify(resolved.json())).toBe(0);
+    expect(resolved.json().data.data).toMatchObject({
+      disposition,
+      resolution: { reason: "the loop already rethrows", evidenceIds: [], decisionIds: [] },
+    });
+  },
+);
+
+test("Given no check since the finding, When it is resolved as fixed, Then it is refused naming the command; after a passing check it closes citing it", async () => {
   const root = checkout();
   const findingId = await recordFinding(root);
-  const none = await resolve(root, findingId, []);
-  expect(none.code).toBe(1);
-  expect(none.json().code).toBe("permission_denied");
-  expect(none.json().error).toContain("dismissal requires supporting evidence");
-  expect(none.json().error).toContain(
-    "accepted for dismissed: evidence (check, review, investigation or artifact) with result passed or failed",
-  );
-  expect(none.json().error).toContain("none recorded in this task yet: workit evidence record");
-
-  const fitting = await recordEvidence(root, [ref]);
-  const unrelated = await recordEvidence(root, [{ kind: "file", path: "other.ts", digest: null }]);
-  const wrong = await resolve(root, findingId, [unrelated]);
-  expect(wrong.json().error).toContain("dismissal evidence is unrelated to the finding");
-  expect(wrong.json().error).toContain(`evidence in this task that fits: ${fitting}`);
-  expect(wrong.json().details.guidance).toContain(fitting);
-  expect(wrong.json().error).not.toContain(unrelated);
+  const refused = await resolve(root, findingId, "fixed");
+  expect(refused.code).toBe(1);
+  expect(refused.json()).toMatchObject({
+    code: "permission_denied",
+    error: expect.stringContaining("run `workit check <name>`"),
+  });
+  const checkId = passCheck(root);
+  const fixed = await resolve(root, findingId, "fixed");
+  expect(fixed.json().data.data.resolution.evidenceIds).toEqual([checkId]);
 });
 
 test("Given a finding in another branch's task of the checkout, When resolved without --task, Then it is routed to that task", async () => {
   const root = checkout();
   git(root, ["switch", "-q", "-c", "helper"]);
   const findingId = await recordFinding(root);
-  const evidenceId = await recordEvidence(root, [ref]);
   git(root, ["switch", "-q", "feature/x"]);
   // feature/x's own task, the implicit one here, holds another finding.
   await recordFinding(root, { claim: "branch task finding" });
-  const resolved = await resolve(root, findingId, [evidenceId]);
+  const resolved = await resolve(root, findingId);
   expect(resolved.code, JSON.stringify(resolved.json())).toBe(0);
   expect(resolved.json().data.data.disposition).toBe("dismissed");
 });
@@ -163,8 +145,7 @@ test("Given the retro's wrong finding payloads, When the CLI refuses them, Then 
     const example = JSON.parse(error.match(/Example: (\{.*\})$/u)![1]) as Record<string, unknown>;
     expect(example.action).toBe(action);
     expect(Object.keys(example)).toContain(action === "record" ? "claim" : "findingId");
-    if (action === "resolve")
-      expect(example).toMatchObject({ disposition: "fixed", evidenceIds: ["<evidenceId>"] });
+    if (action === "resolve") expect(example).toMatchObject({ disposition: "fixed" });
   }
 });
 
@@ -172,46 +153,14 @@ test("Given the retro's wrong finding payloads, When the CLI refuses them, Then 
 test("Given a finding resolved fixed with a passing check, When two more commits land and the check is re-recorded, Then it is not listed open and keeps its resolution", async () => {
   const root = checkout();
   const findingId = await recordFinding(root);
-  const check = { kind: "check", claim: "workit check test", exitCode: 0 };
-  const passed = async () => {
-    const recorded = await cli(root, [
-      "evidence",
-      "record",
-      ...payload({
-        evidence: {
-          ...check,
-          requirementIds: [],
-          candidateId: null,
-          result: "passed",
-          summary: "tests pass",
-          refs: [],
-          reviewContext: null,
-        },
-      }),
-    ]);
-    expect(recorded.code, JSON.stringify(recorded.json())).toBe(0);
-    return recorded.json().data.id as string;
-  };
-  const verified = await passed();
-  const resolved = await cli(root, [
-    "finding",
-    "resolve",
-    ...payload({
-      findingId,
-      disposition: "fixed",
-      reason: "the timeout now propagates",
-      evidenceIds: [verified],
-      decisionIds: [],
-    }),
-  ]);
+  const verified = passCheck(root);
+  const resolved = await resolve(root, findingId, "fixed");
   expect(resolved.code, JSON.stringify(resolved.json())).toBe(0);
   for (const step of ["one", "two"]) {
     writeFileSync(path.join(root, "retry.ts"), `${step}\n`);
     git(root, ["add", "retry.ts"]);
     git(root, ["commit", "-q", "-m", step]);
-    // Any evidence after the move, such as a note, used to reopen it.
-    await recordEvidence(root, []);
-    await passed();
+    passCheck(root);
   }
   const open = await cli(root, ["finding", "list", "--status", "open"]);
   expect(open.json().data.findings).toEqual([]);
@@ -225,3 +174,56 @@ test("Given a finding resolved fixed with a passing check, When two more commits
     resolution: { evidenceIds: [verified] },
   });
 });
+
+/** Run `body` in a shell the host gave `env` (a child's session or agent id). */
+const as = async <T>(env: Record<string, string>, body: () => Promise<T>): Promise<T> => {
+  const saved = { ...process.env };
+  delete process.env.WORKIT_AGENT_ID;
+  Object.assign(process.env, env);
+  try {
+    return await body();
+  } finally {
+    for (const key of ["WORKIT_SESSION_ID", "WORKIT_AGENT_ID"])
+      if (saved[key] === undefined) delete process.env[key];
+      else process.env[key] = saved[key];
+  }
+};
+
+test.each([
+  ["a host-derived child session", { WORKIT_SESSION_ID: "lead:child" }],
+  ["a subagent on its lead's session", { WORKIT_SESSION_ID: "lead", WORKIT_AGENT_ID: "a1b2" }],
+])(
+  "Given %s, When it dismisses or defers the lead's finding, Then it is refused, --actor or not; its own it may dismiss, and the lead may do both",
+  async (_who, child) => {
+    const root = checkout();
+    const lead = { WORKIT_SESSION_ID: "lead" };
+    const [first, second] = await as(lead, async () => [
+      await recordFinding(root),
+      await recordFinding(root, { claim: "another" }),
+    ]);
+    const own = await as(child, () => recordFinding(root, { claim: "the child's" }));
+    await as(child, async () => {
+      for (const disposition of ["dismissed", "deferred"]) {
+        const refused = await resolve(root, first, disposition);
+        expect(refused.code).toBe(1);
+        expect(refused.json()).toMatchObject({
+          code: "permission_denied",
+          error: expect.stringContaining("the lead resolves it"),
+        });
+      }
+      const posing = await cli(root, [
+        "finding",
+        "resolve",
+        "--actor",
+        "lead",
+        ...payload({ findingId: first, disposition: "dismissed", reason: "no" }),
+      ]);
+      expect(posing.code).toBe(1);
+      expect((await resolve(root, own)).code).toBe(0);
+    });
+    await as(lead, async () => {
+      expect((await resolve(root, first, "dismissed")).code).toBe(0);
+      expect((await resolve(root, second, "deferred")).code).toBe(0);
+    });
+  },
+);

@@ -2,14 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type {
-  Capability,
-  Policy,
-  Requirement,
-  TaskView,
-} from "@/packages/workit-core/src/core/task-contract";
-import { invariantBootstrap, selectMethods } from "@/packages/workit-core/src/core/methods";
-import { compactTaskContext } from "@/packages/workit-core/src/core/task-context";
+import { invariantBootstrap } from "@/packages/workit-core/src/core/methods";
 import { DEFAULT_ENDPOINT, DEFAULT_ENDPOINTS } from "@/packages/workit-core/src/autonomy";
 import { babysitAction, type NextAction } from "@/packages/workit-core/src/forge/report";
 import {
@@ -35,177 +28,6 @@ const fanoutOrchestration = () =>
     "utf8",
   );
 
-const digest = "a".repeat(64);
-const requirement = (overrides: Partial<Requirement>): Requirement => ({
-  id: digest,
-  ruleId: "fixture",
-  dimension: "verification",
-  scope: { description: "checkout", paths: ["."], exclusions: [] },
-  reason: "fixture requirement",
-  satisfaction: "fixture evidence",
-  before: "close",
-  dependentAction: null,
-  acceptanceAllowed: true,
-  ...overrides,
-});
-
-const policy = (...requirements: Requirement[]): Policy => ({
-  policyVersion: "1.0.0",
-  inputDigest: digest,
-  requirements,
-});
-
-const capability = (overrides: Partial<Capability> = {}): Capability => ({
-  name: "fixture",
-  surface: "fixture",
-  assurance: "agent_guided",
-  reason: "fixture capability",
-  refs: [],
-  ...overrides,
-});
-
-test("a fresh-context-review capability activates the review method", () => {
-  const result = selectMethods(
-    policy(requirement({ ruleId: "fresh-context-review", dimension: "review" })),
-    [
-      capability({
-        name: "fresh-context-review",
-        surface: "task",
-        assurance: "agent_guided",
-      }),
-    ],
-  );
-  expect(result).toMatchObject([{ id: "workit-review", assurance: "agent_guided" }]);
-  const withoutCapability = selectMethods(
-    policy(requirement({ ruleId: "fresh-context-review", dimension: "review" })),
-    [],
-  );
-  expect(withoutCapability).toMatchObject([{ id: "workit-review", assurance: "unavailable" }]);
-});
-
-test("mechanical work routes existing checks to implement and self-review to review", () => {
-  const result = selectMethods(
-    policy(
-      requirement({
-        ruleId: "mechanical-existing-checks",
-        dimension: "verification",
-      }),
-      requirement({ ruleId: "self-review", dimension: "review" }),
-    ),
-    [capability({ name: "review", surface: "review", assurance: "enforced" })],
-  );
-  expect(result.map((method) => method.id)).toEqual(["workit-review", "workit-implement"]);
-});
-
-test("behavior change selects BDD and fresh review independently", () => {
-  const result = selectMethods(
-    policy(
-      requirement({ ruleId: "behavioral-verification", dimension: "testing" }),
-      requirement({ ruleId: "fresh-context-review", dimension: "review" }),
-    ),
-    [
-      capability({
-        name: "testing",
-        surface: "testing",
-        assurance: "enforced",
-      }),
-      capability({ name: "review", surface: "review", assurance: "enforced" }),
-    ],
-  );
-  expect(result.map((method) => method.id)).toEqual(["workit-bdd", "workit-review"]);
-});
-
-test("an open product decision selects shape", () => {
-  expect(
-    selectMethods(
-      policy(requirement({ ruleId: "product-decision", dimension: "decisions" })),
-      [],
-    ).map((method) => method.id),
-  ).toEqual(["workit-shape"]);
-});
-
-test("continuity selects shape without requiring a spec", () => {
-  expect(
-    selectMethods(
-      policy(requirement({ ruleId: "coordination-plan", dimension: "continuity" })),
-      [],
-    ).map((method) => method.id),
-  ).toEqual(["workit-shape"]);
-});
-
-test("helper usefulness selects fanout without formal documents", () => {
-  expect(
-    selectMethods(
-      policy(requirement({ ruleId: "helper-usefulness", dimension: "delegation" })),
-      [],
-    ).map((method) => method.id),
-  ).toEqual(["workit-fanout"]);
-});
-
-test("unavailable independent review remains selected with unavailable assurance", () => {
-  const [review] = selectMethods(
-    policy(requirement({ ruleId: "fresh-context-review", dimension: "review" })),
-    [
-      capability({
-        name: "review",
-        surface: "review",
-        assurance: "unavailable",
-        reason: "no second context",
-      }),
-    ],
-  );
-  expect(review).toMatchObject({
-    id: "workit-review",
-    assurance: "unavailable",
-  });
-  expect(review.reason).toContain("no second context");
-});
-
-test("missing independent review capability remains an unavailable gap", () => {
-  const [review] = selectMethods(
-    policy(requirement({ ruleId: "fresh-context-review", dimension: "review" })),
-    [],
-  );
-  expect(review).toMatchObject({
-    id: "workit-review",
-    assurance: "unavailable",
-  });
-});
-
-test("pre-pr-cleanup selects the deslop method", () => {
-  const result = selectMethods(
-    policy(requirement({ ruleId: "pre-pr-cleanup", dimension: "verification" })),
-    [],
-  );
-  expect(result.map((method) => method.id)).toEqual(["workit-deslop"]);
-});
-
-test("selection has stable registry order and no duplicate methods", () => {
-  const selected = selectMethods(
-    policy(
-      requirement({ ruleId: "self-review", dimension: "review" }),
-      requirement({
-        ruleId: "mechanical-existing-checks",
-        dimension: "verification",
-      }),
-      requirement({ ruleId: "behavioral-verification", dimension: "testing" }),
-      requirement({ ruleId: "fresh-context-review", dimension: "review" }),
-      requirement({ ruleId: "helper-usefulness", dimension: "delegation" }),
-      requirement({ ruleId: "product-decision", dimension: "decisions" }),
-      requirement({ ruleId: "coordination-plan", dimension: "continuity" }),
-    ),
-    [],
-  );
-  expect(selected.map((method) => method.id)).toEqual([
-    "workit-shape",
-    "workit-bdd",
-    "workit-review",
-    "workit-implement",
-    "workit-fanout",
-  ]);
-  expect(new Set(selected.map((method) => method.id)).size).toBe(selected.length);
-});
-
 // Bootstrap and skill text is agent-facing prose: assert only the contract
 // keywords an agent relies on, not whole sentences.
 test("bootstrap defers to native host authority and mandates no Workit preamble", () => {
@@ -219,7 +41,7 @@ test("bootstrap defers to native host authority and mandates no Workit preamble"
 
 test("bootstrap names every shared operation family once, as optional continuity", () => {
   const bootstrap = invariantBootstrap();
-  for (const operation of ["task", "policy", "evidence", "finding", "decision", "worker", "state"])
+  for (const operation of ["task", "finding", "decision", "worker"])
     expect(bootstrap).toContain(operation);
   expect(bootstrap).toMatch(/a solo edit needs no task\./);
 });
@@ -229,34 +51,6 @@ test("continue and ship keep lifecycle and merge authority outside the skill", (
   expect(resume).not.toContain("task.start");
   expect(resume).not.toContain("policy.assess");
   expect(skillText("workit-ship")).toMatch(/does not authorize\s+merge/);
-});
-
-test("compact task context carries selected methods and refreshes with policy", () => {
-  const view = (policyValue: Policy | null) =>
-    ({
-      task: {
-        status: "active",
-        intent: { data: { objective: "ship the release" } },
-        decisions: [],
-        progress: { nextAction: "run checks", blockers: [] },
-        policy: policyValue,
-      },
-      capabilities: [],
-      evidence: [],
-      requirements: [],
-    }) as unknown as TaskView;
-  const unassessed = JSON.parse(compactTaskContext(view(null))) as {
-    methods: unknown;
-  };
-  expect(unassessed.methods).toEqual([]);
-  const assessed = JSON.parse(
-    compactTaskContext(
-      view(policy(requirement({ ruleId: "product-decision", dimension: "decisions" }))),
-    ),
-  ) as { methods: unknown };
-  expect(assessed.methods).toEqual([
-    { id: "workit-shape", assurance: "agent_guided", reason: "fixture requirement" },
-  ]);
 });
 
 // One meaning-bearing phrase per agent-critical rule. Whitespace is flexible

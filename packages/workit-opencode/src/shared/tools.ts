@@ -1,9 +1,9 @@
 import {
-  TOOL_FAMILIES,
+  OPERATION_FAMILIES,
   contextReadJsonSchema,
   flatOperationJsonSchema,
   operationDescription,
-  type ToolFamily,
+  type OperationFamily,
 } from "@workit-dev/core/src/core";
 
 /** One V2 tool registration: exact name, description, and JSON Schema input.
@@ -25,7 +25,7 @@ const objectSchema = (
   additionalProperties: false,
 });
 
-const familyTools = TOOL_FAMILIES.map((family): WorkitToolSpec => ({
+const familyTools = OPERATION_FAMILIES.map((family): WorkitToolSpec => ({
   name: `workit_${family}`,
   description: operationDescription(family),
   input: flatOperationJsonSchema(family)!,
@@ -47,7 +47,7 @@ export const WORKIT_TOOL_CATALOG: readonly WorkitToolSpec[] = [
   },
 ];
 
-export const workitFamilyOf = (toolName: string): ToolFamily | null => {
-  for (const family of TOOL_FAMILIES) if (toolName === `workit_${family}`) return family;
+export const workitFamilyOf = (toolName: string): OperationFamily | null => {
+  for (const family of OPERATION_FAMILIES) if (toolName === `workit_${family}`) return family;
   return null;
 };

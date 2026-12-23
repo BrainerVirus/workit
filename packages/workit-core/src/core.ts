@@ -4,9 +4,7 @@ import path from "node:path";
 
 export {
   SCHEMA_VERSION,
-  POLICY_VERSION,
   OPERATION_FAMILIES,
-  TOOL_FAMILIES,
   success,
   failure,
   canonicalJson,
@@ -15,8 +13,6 @@ export {
   newRevision,
   decisionDigest,
   candidateDigest,
-  requirementId,
-  rewriteRecordRefs,
 } from "./core/task-contract";
 export { operationSchemas, advertisedOperationSchemas, parseOperation } from "./core/operations";
 export {
@@ -28,7 +24,6 @@ export {
 } from "./core/operation-input";
 export type {
   OperationFamily,
-  ToolFamily,
   Caller,
   Scope,
   Ref,
@@ -54,36 +49,20 @@ export type {
   WorkspaceRecord,
   TaskView,
   TaskSummary,
-  ExportBundle,
-  RefMap,
   Result as ContractResult,
 } from "./core/task-contract";
 export type { OperationRequest, TaskStartRequest } from "./core/operations";
 export { TaskStore, runtimeVersion } from "./core/task-store";
 export type { TaskIndexEntry } from "./core/task-store";
-export { compactTaskContext, reconcileResume } from "./core/task-context";
-export type {
-  CompactTaskContext,
-  ResumeObservation,
-  ResumeObservationInput,
-  ResumeReconciliation,
-} from "./core/task-context";
-export { METHODS, invariantBootstrap, selectMethods } from "./core/methods";
-export type { MethodId, SelectedMethod } from "./core/methods";
+export { compactTaskContext } from "./core/task-context";
+export type { CompactTaskContext } from "./core/task-context";
+export { invariantBootstrap } from "./core/methods";
 export { shellBranchPolicyViolation, shellBranchTarget } from "./core/route-intent";
 export { classifyBranchDirt } from "./core/branch";
 export type { BranchDirt } from "./core/branch";
 export { bundleHashOfFile, isEphemeralCachePath, sha256Hex } from "./core/runtime-identity";
-export {
-  captureCandidate,
-  checkPin,
-  evaluateEvidence,
-  evaluateRequirements,
-  evaluateClosure,
-  findingVerificationPasses,
-  resolveBinding,
-} from "./core/task-evaluation";
-export type { CandidateEnvironment, ClosureEvaluation } from "./core/task-evaluation";
+export { captureCandidate, evaluateEvidence } from "./core/task-evaluation";
+export type { CandidateEnvironment } from "./core/task-evaluation";
 export { WorkitCore } from "./core/task-engine";
 export type { OperationContext } from "./core/task-engine";
 export type {

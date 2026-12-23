@@ -178,12 +178,6 @@ export type CreateInput = {
   expectedWorkspaceRevision: Revision | null;
   now?: Utc;
 };
-export type ImportInput = {
-  task: TaskRecord;
-  expectedWorkspaceRevision: Revision | null;
-  workspaceId?: Id;
-  now?: Utc;
-};
 export type ImplicitInput = {
   provenance: Provenance;
   /** Objective for a task this call creates (default: names the branch). */
@@ -441,78 +435,6 @@ export class TaskStore extends TaskReader {
     const ready = this.ready(true);
     if (!ready.ok) return ready;
     return this.withLock(this.paths().checkoutLock, () => this.createLocked(value, true, null));
-  }
-
-  importTask(input: ImportInput): Result<TaskRecord> {
-    const ready = this.ready(true);
-    if (!ready.ok) return ready;
-    return this.withLock<TaskRecord>(this.paths().checkoutLock, () => {
-      const current = this.readWorkspace();
-      if (!current.ok) return current;
-      const origin = input.task.origin;
-      if (current.data && origin) {
-        if (origin.workspaceId === current.data.id) {
-          const source = this.readTask(origin.taskId);
-          if (source.ok) return success(source.data.revision, current.data.revision, source.data);
-          if (source.code !== "not_found") return source;
-          return failure("not_found", "source task is not present in this shared workspace");
-        }
-        const tasks = this.listTasks();
-        if (!tasks.ok) return tasks;
-        const prior = tasks.data.filter(
-          (task) =>
-            task.origin?.workspaceId === origin.workspaceId &&
-            task.origin?.taskId === origin.taskId,
-        );
-        if (prior.length > 1)
-          return failure(
-            "recovery_required",
-            `source task has multiple imported mappings: ${prior.map((task) => task.id).join(", ")}`,
-          );
-        if (prior.length === 1) {
-          const existing = prior[0];
-          if (existing.origin!.exportDigest !== origin.exportDigest)
-            return failure(
-              "revision_conflict",
-              "source task export changed; reconcile the mapped destination task before importing",
-              { taskId: existing.id },
-            );
-          return success(existing.revision, current.data.revision, existing);
-        }
-      }
-      if (
-        current.data
-          ? input.expectedWorkspaceRevision !== current.data.revision
-          : input.expectedWorkspaceRevision !== null
-      )
-        return failure(
-          "revision_conflict",
-          "workspace revision does not match; omit expectedWorkspaceRevision to use the current record",
-          {
-            expectedWorkspaceRevision: input.expectedWorkspaceRevision,
-            actualWorkspaceRevision: current.data?.revision ?? null,
-          },
-        );
-      const timestamp = input.now ?? now();
-      const workspace = this.nextWorkspace(current.data, input.workspaceId);
-      const task = {
-        ...input.task,
-        workspaceId: workspace.id,
-        revision: newRevision(),
-        createdAt: timestamp,
-        updatedAt: timestamp,
-        runtime: {
-          createdWith: input.task.runtime?.createdWith ?? null,
-          updatedWith: runtimeVersion(),
-        },
-      };
-      const validTask = taskRecordSchema.safeParse(task);
-      if (!validTask.success)
-        return failure("invalid_input", "imported task does not satisfy its schema");
-      return this.writeNewTask(current.data, workspace, validTask.data, "task.imported", null, {
-        operation: "import",
-      });
-    });
   }
 
   mutateTask(

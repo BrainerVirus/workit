@@ -32,7 +32,7 @@ exports[`host descriptors match their reviewed snapshots: claude_code 1`] = `
     {
       "assurance": "agent_guided",
       "name": "fresh-context-review",
-      "reason": "independent review runs as a fresh subagent; evidence evaluation enforces reviewer exclusivity",
+      "reason": "independent review runs as a fresh subagent; the ledger tells its verdicts from the author's",
       "refs": [
         {
           "handle": "SubagentStart",
@@ -103,7 +103,7 @@ exports[`host descriptors match their reviewed snapshots: claude_code 1`] = `
         "observed": [
           "subagent.start",
         ],
-        "reason": "independent review runs as a fresh subagent; evidence evaluation enforces reviewer exclusivity",
+        "reason": "independent review runs as a fresh subagent; the ledger tells its verdicts from the author's",
         "refs": [
           "SubagentStart",
         ],
@@ -323,7 +323,7 @@ exports[`host descriptors match their reviewed snapshots: codex_cli 1`] = `
     {
       "assurance": "agent_guided",
       "name": "fresh-context-review",
-      "reason": "independent review runs as a bounded subagent; evidence evaluation enforces reviewer exclusivity, and stops remain untrusted",
+      "reason": "independent review runs as a bounded subagent; the ledger tells its verdicts from the author's, and stops remain untrusted",
       "refs": [
         {
           "handle": "SubagentStart",
@@ -409,7 +409,7 @@ exports[`host descriptors match their reviewed snapshots: codex_cli 1`] = `
         "observed": [
           "subagent.start",
         ],
-        "reason": "independent review runs as a bounded subagent; evidence evaluation enforces reviewer exclusivity, and stops remain untrusted",
+        "reason": "independent review runs as a bounded subagent; the ledger tells its verdicts from the author's, and stops remain untrusted",
         "refs": [
           "SubagentStart",
         ],
@@ -695,7 +695,7 @@ exports[`host descriptors match their reviewed snapshots: opencode 1`] = `
     {
       "assurance": "agent_guided",
       "name": "fresh-context-review",
-      "reason": "independent review runs as a native child session; evidence evaluation enforces creator and duplicate-reviewer exclusion",
+      "reason": "independent review runs as a native child session; the ledger tells its verdicts from the author's",
       "refs": [
         {
           "handle": "subagent",
@@ -734,7 +734,7 @@ exports[`host descriptors match their reviewed snapshots: opencode 1`] = `
       {
         "assurance": "agent_guided",
         "name": "fresh-context-review",
-        "reason": "independent review runs as a native child session; evidence evaluation enforces creator and duplicate-reviewer exclusion",
+        "reason": "independent review runs as a native child session; the ledger tells its verdicts from the author's",
         "refs": [
           "subagent",
         ],
@@ -869,7 +869,7 @@ exports[`host descriptors match their reviewed snapshots: opencode 1`] = `
     {
       "assurance": "agent_guided",
       "name": "fresh-context-review",
-      "reason": "independent review runs as a native child session; evidence evaluation enforces creator and duplicate-reviewer exclusion",
+      "reason": "independent review runs as a native child session; the ledger tells its verdicts from the author's",
       "refs": [
         {
           "handle": "subagent",

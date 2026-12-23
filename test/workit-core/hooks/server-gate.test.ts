@@ -23,10 +23,10 @@ import { handleCodexHook } from "@/packages/workit-codex/hooks/workit-hook";
 import { observeShellBefore, observeShellResult } from "@/packages/workit-opencode/src/v2/shell";
 import { evaluateShellPermission } from "@/packages/workit-opencode/src/v2/permissions";
 import { noticeFile } from "@/packages/workit-core/src/core/procs";
-import { TaskStore, WorkitCore } from "@/packages/workit-core/src/core";
 import { rawInvocations, workitCheckTail } from "@/packages/workit-core/src/hooks/raw-git";
 import { heavyGate } from "@/packages/workit-core/src/hooks/heavy-gate";
 import { procNoticeFile, takeProcNotice } from "@/packages/workit-core/src/hooks/server-gate";
+import { legacyTask } from "../legacy-task";
 
 const KEYS = [
   "PATH",
@@ -353,14 +353,7 @@ test("Given a gate bypass after `workit run --bg --`, When each host's hook runs
 test("Given an open product choice, When a write runs after `workit run --bg --`, Then the before-write gate denies it like raw touch", () => {
   const root = repo();
   mkdirSync(path.join(root, "src"));
-  const core = new WorkitCore(new TaskStore(root), {
-    root,
-    caller: { host: "workit_cli", actor: "cli" },
-    capabilities: [],
-    constraints: [],
-    now: "2026-01-01T00:00:00Z",
-  });
-  expect(core.policy({ action: "assess", productChoiceOpen: "yes" }).ok).toBe(true);
+  legacyTask(root);
   for (const command of [
     "workit run --bg -- touch src/a.ts",
     "workit run --bg -- bash -c 'echo x > src/a.ts'",

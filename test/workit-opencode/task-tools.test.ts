@@ -406,10 +406,9 @@ test("Given each finding record payload OpenCode agents had refused, When replay
           candidateId: "",
           scope: "",
           findingId: "",
-          evidenceIds: [],
           expectedRevision: "",
         },
-        ["taskId", "candidateId", "scope", "findingId", "evidenceIds", "expectedRevision"],
+        ["taskId", "scope", "findingId", "expectedRevision"],
       ],
     ] as [Record<string, unknown>, string[]][])
       for (const session of ["ses_lead", "ses_child"]) {
@@ -449,47 +448,6 @@ test("Given a child that sends an empty taskId on a branch with no task, When it
   }
 });
 
-test("Given a resolve with a short evidence id, When replayed, Then it resolves; with none or an unknown one, the refusal shows the call that works", async () => {
-  const host = await plugin();
-  try {
-    const finding = await host.call("workit_finding", RECORD);
-    const evidence = await host.call("workit_evidence", {
-      action: "record",
-      kind: "check",
-      claim: "fixed",
-      result: "passed",
-      exitCode: 0,
-    });
-    expect(evidence.ok, JSON.stringify(evidence)).toBe(true);
-    const resolve = {
-      action: "resolve",
-      findingId: finding.data.id.slice(0, 8),
-      disposition: "fixed",
-      reason: "done",
-    };
-    for (const evidenceIds of [undefined, ["deadbeef"]]) {
-      const refused = await host.call("workit_finding", { ...resolve, evidenceIds });
-      expect(refused.ok).toBe(false);
-      const example = JSON.parse(/Example: (\{.*\})$/.exec(refused.error)![1]);
-      expect(example).toMatchObject({
-        findingId: finding.data.id,
-        evidenceIds: [evidence.data.id],
-      });
-    }
-    const done = await host.call("workit_finding", {
-      ...resolve,
-      evidenceIds: [evidence.data.id.slice(0, 8)],
-    });
-    expect(done.ok, JSON.stringify(done)).toBe(true);
-    expect(done.data.data).toMatchObject({
-      disposition: "fixed",
-      resolution: { evidenceIds: [evidence.data.id] },
-    });
-  } finally {
-    host.cleanup();
-  }
-});
-
 test("Given an assign with a workerId and a git SHA, When replayed, Then the worker is assigned unpinned and the result names both", async () => {
   const host = await plugin();
   try {
@@ -506,7 +464,7 @@ test("Given an assign with a workerId and a git SHA, When replayed, Then the wor
     expect(assigned.data.id).not.toBe("slice-a");
     expect(assigned.data.data.assignment.candidateId).toBeNull();
     expect(assigned.notes.join("; ")).toContain("workerId");
-    expect(assigned.notes.join("; ")).toContain(SHA);
+    expect(assigned.notes.join("; ")).toContain("candidateId");
   } finally {
     host.cleanup();
   }
@@ -533,35 +491,7 @@ test("Given an assign with an empty paths list, When replayed, Then the worker g
   }
 });
 
-test("Given a reviewer assign without requirement ids, When the printed example is sent, Then it assigns with the same paths, not the whole checkout", async () => {
-  const host = await plugin();
-  try {
-    const assessed = new WorkitCore(new TaskStore(host.root), {
-      root: host.root,
-      caller: { host: "opencode", actor: "ses_lead" },
-      capabilities: [],
-      constraints: [],
-      now: "2026-01-01T00:00:00Z",
-    }).policy({ action: "assess", riskTier: "high", behaviorChange: true });
-    expect(assessed.ok, JSON.stringify(assessed)).toBe(true);
-    const refused = await host.call("workit_worker", {
-      action: "assign",
-      role: "reviewer",
-      objective: "review slice-a",
-      stoppingCondition: "report",
-      paths: ["src"],
-    });
-    expect(refused.ok).toBe(false);
-    const example = JSON.parse(/Example: (\{.*\})$/.exec(refused.error)![1]);
-    const assigned = await host.call("workit_worker", example);
-    expect(assigned.ok, JSON.stringify(assigned)).toBe(true);
-    expect(assigned.data.data.assignment.scope.paths).toEqual(["src"]);
-  } finally {
-    host.cleanup();
-  }
-});
-
-test("Given a worker report citing evidence its task does not hold, When refused, Then the example is the report without it, and that report succeeds", () => {
+test("Given a worker report citing a finding it did not record, When refused, Then the example is the report without it, and that report succeeds", () => {
   const root = mkdtempSync(join(tmpdir(), "workit-opencode-report-"));
   try {
     const store = new TaskStore(root);
@@ -615,13 +545,13 @@ test("Given a worker report citing evidence its task does not hold, When refused
       workerId: assigned.data.id,
       outcome: "completed",
       summary: "done",
-      evidenceIds: [unknown],
+      findingIds: [unknown],
       candidateId: SHA.slice(0, 12),
     });
-    if (refused.ok) throw new Error("an unknown evidence id was accepted");
+    if (refused.ok) throw new Error("an unknown finding id was accepted");
     expect(refused.error).toContain(unknown);
     const example = JSON.parse(/Example: (\{.*\})$/.exec(refused.error)![1]);
-    expect(example).not.toHaveProperty("evidenceIds");
+    expect(example).not.toHaveProperty("findingIds");
     expect(worker.worker(example)).toMatchObject({ ok: true });
   } finally {
     rmSync(root, { recursive: true, force: true });
