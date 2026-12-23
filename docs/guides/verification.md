@@ -665,16 +665,17 @@ branch is checked out in another worktree. Verdicts and author rows follow a
 when you begin and record with `--head <that commit>` (7 or more characters of
 its id, never `HEAD` or a branch name). Without it a pass that is not `--self`
 is refused (`head_required`), naming the tip and when it landed, so a commit
-that lands while you read is never approved unseen. When the tip moved:
+that lands while you read is never approved unseen. A verdict row is always
+for the tip. When the tip moved since the commit you name:
 
-- an older commit of the branch is recorded for that commit; the output says
-  what changed since, and the gate wants a recheck unless that change
-  [carries](#carry-over-and-stack-verdicts);
-- a commit that a rebase, amend or squash took off the branch is recorded for
-  the tip when its patch against the base is the tip's, else for itself.
+- the same patch against the base (a rebase, amend, squash or empty commit) is
+  recorded for the tip, and the output says so;
+- any other pass is refused (`head_moved`), a docs-only change included,
+  naming what changed: read that `git diff`, then record again with
+  `--head <the tip>` and say so in `--how`, or record `failed`.
 
-`failed`, `blocked` and `--self` need no `--head`: they bind the tip, or the
-commit `--head` names. With `--pr <n>` the commit must still be the PR's head.
+`failed`, `blocked` and `--self` need no `--head`; a failure that names an
+older commit is recorded for the tip, and the output says which was read. With `--pr <n>` the commit must still be the PR's head.
 
 **Verdicts from a throwaway clone.** A clone has its own `.git`, so its
 ledger is deleted with it. Every verdict is therefore also appended to a

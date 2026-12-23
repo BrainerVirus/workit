@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import { recordIssuedSession } from "@/packages/workit-core/src/host-session";
-import { appendObserved } from "@/packages/workit-core/src/ledger";
+import { appendObserved, recordVerdict } from "@/packages/workit-core/src/ledger";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -105,11 +105,13 @@ test("Given a commit that landed while a judge read, When it records a pass with
   expect(await verdicts(root)).toEqual([]);
 
   const old = await record(root, "verified", ["--head", s1.slice(0, 7)]);
-  expect(old.code, old.stdout).toBe(0);
-  expect(old.json.data.head).toBe(s1);
-  for (const text of [s1.slice(0, 12), s2.slice(0, 12), "1 file changed", "b.ts", "recheck"])
-    expect(old.stderr).toContain(text);
-  expect(await accepted(root)).toBe(false);
+  expect(old.code, old.stdout).toBe(3);
+  expect(old.json.error).toBe(
+    `head_moved: ${s1.slice(0, 12)} is not the tip of feature/x; since then: 1 file changed, 1 insertion(+), 1 deletion(-) (b.ts)`,
+  );
+  expect(old.json.unblock).toContain(`git diff ${s1.slice(0, 12)} ${s2.slice(0, 12)}`);
+  expect(old.json.unblock).toContain(`--head ${s2.slice(0, 12)}`);
+  expect(await verdicts(root)).toEqual([]);
 
   const tip = await record(root, "verified", ["--head", s2]);
   expect(tip.json.data.head).toBe(s2);
@@ -117,14 +119,19 @@ test("Given a commit that landed while a judge read, When it records a pass with
   expect(await accepted(root)).toBe(true);
 });
 
-test("Given a docs commit after the judged one, When the judge names what it read, Then the verdict binds it and the gate accepts it", async () => {
+test("Given a docs commit after the judged one, When the judge names what it read, Then it is refused; naming the tip records and is accepted", async () => {
   const { root, s1 } = authored();
-  commit(root, "docs/notes.md", "notes\n");
-  expect((await record(root, "verified", ["--head", s1])).json.data.head).toBe(s1);
+  const s2 = commit(root, "docs/notes.md", "notes\n");
+  const old = await record(root, "verified", ["--head", s1]);
+  expect(old.code, old.stdout).toBe(3);
+  expect(old.json.error).toStartWith("head_moved: ");
+  expect(old.json.error).toContain("docs/notes.md");
+  expect(await verdicts(root)).toEqual([]);
+  expect((await record(root, "verified", ["--head", s2])).json.data.head).toBe(s2);
   expect(await accepted(root)).toBe(true);
 });
 
-test("Given a rebase, an amended message or a squash with the same patch, When the judge names the commit it read, Then the tip is bound and the output says so", async () => {
+test("Given a rebase, an amended message, an empty commit or a squash with the same patch, When the judge names the commit it read, Then the tip is bound and the output says so", async () => {
   const rewrites: Array<(root: string) => void> = [
     (root) => {
       git(root, "checkout", "-q", "main");
@@ -133,6 +140,7 @@ test("Given a rebase, an amended message or a squash with the same patch, When t
       git(root, "rebase", "-q", "main");
     },
     (root) => void git(root, "commit", "-q", "--amend", "-m", "another message"),
+    (root) => void git(root, "commit", "-q", "--allow-empty", "-m", "retrigger CI"),
     (root) => {
       git(root, "reset", "-q", "--soft", "main");
       git(root, "commit", "-qm", "squashed");
@@ -151,32 +159,62 @@ test("Given a rebase, an amended message or a squash with the same patch, When t
   }
 });
 
-test("Given an amend that changed the code, When the judge names the commit it read, Then that commit is bound and the gate does not accept the tip", async () => {
+test("Given an amend that changed the code, When the judge names the commit it read, Then a pass is refused and a failure is recorded for the tip", async () => {
   const { root, s1 } = authored();
   writeFileSync(path.join(root, "b.ts"), "export const b = 2;\n");
   git(root, "commit", "-qa", "--amend", "--no-edit");
-  const recorded = await record(root, "verified", ["--head", s1]);
-  expect(recorded.code, recorded.stdout).toBe(0);
-  expect(recorded.json.data.head).toBe(s1);
-  expect(recorded.stderr).toContain("no longer in feature/x");
-  expect(await accepted(root)).toBe(false);
+  const refused = await record(root, "verified", ["--head", s1]);
+  expect(refused.code, refused.stdout).toBe(3);
+  expect(refused.json.error).toStartWith("head_moved: ");
+  const failed = await record(root, "failed", ["--head", s1]);
+  expect(failed.json.data.head).toBe(git(root, "rev-parse", "HEAD"));
 });
 
-test("Given a failed or blocked verdict or --self, When no --head is given, Then the tip is bound; with one, that commit", async () => {
-  for (const [result, ...flags] of [["failed"], ["blocked"], ["tests-verified", "--self"]]) {
+test("Given a failed or blocked verdict, When it names no commit or an older one, Then the tip is bound and the output says what was read", async () => {
+  for (const result of ["failed", "blocked"]) {
     const { root, s1 } = authored();
     const s2 = commit(root, "b.ts", "export const b = 2;\n");
-    const plain = await record(root, result, flags);
-    expect(plain.code, plain.stdout).toBe(0);
-    expect(plain.json.data.head).toBe(s2);
-    expect((await record(root, result, [...flags, "--head", s1])).json.data.head).toBe(s1);
+    expect((await record(root, result)).json.data.head).toBe(s2);
+    const named = await record(root, result, ["--head", s1]);
+    expect(named.code, named.stdout).toBe(0);
+    expect(named.json.data.head).toBe(s2);
+    expect(named.stderr).toContain(
+      `recorded for the tip ${s2.slice(0, 12)}; you read ${s1.slice(0, 12)}`,
+    );
   }
 });
 
+test("Given --self, When it names no commit, Then the tip is bound; an older one is refused", async () => {
+  const { root, s1 } = authored();
+  const s2 = commit(root, "b.ts", "export const b = 2;\n");
+  expect((await record(root, "tests-verified", ["--self"])).json.data.head).toBe(s2);
+  const old = await record(root, "tests-verified", ["--self", "--head", s1]);
+  expect(old.json.error).toStartWith("head_moved: ");
+});
+
+test("Given a detached checkout, When a verdict names no branch, Then the error asks for --branch", async () => {
+  const { root, s1 } = authored();
+  git(root, "switch", "-q", "--detach");
+  for (const head of [[], ["--head", s1]]) {
+    const refused = await run(root, ["ledger", "verdict", "verified", "--how", "x", ...head]);
+    expect(refused.code).toBe(2);
+    expect(refused.json.unblock).toContain("--branch <branch>");
+  }
+});
+
+test("Given a tip that moved between the read of --head and the write, When a pass is recorded, Then it is refused", () => {
+  const { root, s1 } = authored();
+  commit(root, "b.ts", "export const b = 2;\n");
+  const actor = { host: "cli", session: "s-judge", agentId: null };
+  const late = recordVerdict({ cwd: root, actor }, { result: "verified", how: "x", head: s1 });
+  expect(late.ok ? "recorded" : late.error).toStartWith("head_moved: ");
+});
+
 test("Given the branch's author, When it records a pass with no --head or a bad one, Then it gets author_verdict and no word about --head", async () => {
-  const { root } = authored();
+  const { root, s1 } = authored();
+  commit(root, "b.ts", "export const b = 2;\n");
   authoredBy(root, "s-judge");
-  for (const head of [[], ["--head", "HEAD"]]) {
+  for (const head of [[], ["--head", "HEAD"], ["--head", s1]]) {
     const refused = await record(root, "verified", head);
     expect(refused.code).toBe(3);
     expect(refused.json.error).toStartWith("author_verdict");
@@ -184,7 +222,7 @@ test("Given the branch's author, When it records a pass with no --head or a bad 
   }
 });
 
-test("Given a set verdict, When it names no commit, Then nothing is shared; when it names an older one, Then the set holds that commit's diff", async () => {
+test("Given a set verdict, When it names no commit or an older one, Then nothing is shared; the tip is", async () => {
   const { root, s1 } = authored();
   const token = recordIssuedSession(root, "lead", "lead:agent1");
   if (token === null) throw new Error("no token issued");
@@ -195,9 +233,10 @@ test("Given a set verdict, When it names no commit, Then nothing is shared; when
   expect(refused.json.error).toStartWith("head_required");
   expect(await verdicts(root)).toEqual([]);
   const old = await record(root, "verified", [...flags, "--head", s1], env);
+  expect(old.json.error).toStartWith("head_moved: ");
+  expect(await verdicts(root)).toEqual([]);
   const tip = await record(root, "verified", [...flags, "--head", s2], env);
-  expect(old.json.data).toMatchObject({ head: s1, set: { name: "deps" } });
-  expect(tip.json.data.set.hash).not.toBe(old.json.data.set.hash);
+  expect(tip.json.data).toMatchObject({ head: s2, set: { name: "deps" } });
 });
 
 test("Given a judge replacing its own verdict, When it names no commit with --supersedes, Then it is refused", async () => {
@@ -220,20 +259,6 @@ test("Given a PR by number, When a pass names no commit, Then it is refused; an 
     expect((await run(root, [...byNumber, ...head])).json.error).toStartWith("head_required");
   expect((await run(root, [...byNumber, "--head", s1])).json.error).toStartWith("head_moved");
   expect((await run(root, [...byNumber, "--head", s2])).json.data.head).toBe(s2);
-});
-
-test("Given a configured check green only in the CI of the judged commit, When a docs commit moved the tip, Then the verdict on the judged commit records", async () => {
-  const { root } = authored();
-  // Over 100 lines: a lane that needs the configured checks.
-  commit(root, "big.ts", "export {};\n".repeat(150));
-  const read = commit(root, ".workit/checks.json", '{"checks":{"test":["true"]}}\n');
-  const actor = { host: "cli", session: "s-lead", agentId: null };
-  const status = { type: "pr.status", actor, branch: "feature/x", head: read, pr: 7 };
-  commit(root, "docs/notes.md", "notes\n");
-  appendObserved(root, { ...status, checks: "failing" });
-  expect((await record(root, "verified", ["--head", read])).json.error).toContain("check_missing");
-  appendObserved(root, { ...status, checks: "passing" });
-  expect((await record(root, "verified", ["--head", read])).json.data.head).toBe(read);
 });
 
 test("Given a commit that is not the branch's, When a verdict names it with --head, Then it is refused", async () => {

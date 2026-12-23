@@ -526,3 +526,50 @@ test.each([
     expect(merges(runner.calls)).toEqual([]);
   },
 );
+
+/** Another commit on the PR's branch, now its head on the forge too. */
+const nextCommit = (repo: ForgeRepo, file: string, text: string): string => {
+  writeFileSync(path.join(repo.cwd, file), text);
+  repo.git("commit", "-qam", `edit ${file}`);
+  const head = repo.git("rev-parse", "HEAD");
+  repo.subs["{{HEAD}}"] = head;
+  return head;
+};
+const verdictAs = (repo: ForgeRepo, session: string, ...args: string[]) =>
+  run(["ledger", "verdict", ...args, "--how", "x", "--json"], repo.cwd, session);
+
+test("given a judge failed the tip, when another judge passes the older commit, then the pass is refused and neither the author's --self nor --unverified merges", async () => {
+  for (const [files, file, text, ...bypass] of [
+    [SMALL, "src/feature.ts", "export const feature = 2;\n"],
+    [
+      RISKY,
+      "src/hooks/guard.ts",
+      "export const guard = false;\n",
+      "--unverified",
+      "--reason",
+      "asked",
+    ],
+  ] as const) {
+    const { repo, runner, head: s1 } = setup(files, { autonomy: { merge: true } });
+    nextCommit(repo, file, text);
+    expect((await verdictAs(repo, "judge-1", "failed")).code).toBe(0);
+    const older = await verdictAs(repo, "judge-2", "verified", "--head", s1);
+    expect(older.code, older.stdout).toBe(3);
+    expect(older.json().error).toStartWith("head_moved: ");
+    await selfVerdict(repo);
+    const refused = await run(["pr", "merge", ...bypass, "--json"], repo.cwd);
+    expect(refused.code).toBe(3);
+    expect(refused.json().error).toContain(bypass.length ? "failed_verdict" : "failing_verdict");
+    expect(merges(runner.calls)).toHaveLength(0);
+  }
+});
+
+test("given a judge passed the tip, when another judge passes the older commit, then that is refused and the PR still merges", async () => {
+  const { repo, runner, head: s1 } = setup(RISKY);
+  const s2 = nextCommit(repo, "src/hooks/guard.ts", "export const guard = false;\n");
+  expect((await verdictAs(repo, "judge-1", "verified", "--head", s2)).code).toBe(0);
+  expect((await verdictAs(repo, "judge-2", "verified", "--head", s1)).code).toBe(3);
+  const merged = await run(["pr", "merge", "--json"], repo.cwd);
+  expect(merged.code, merged.stdout).toBe(0);
+  expect(merges(runner.calls)).toHaveLength(1);
+});

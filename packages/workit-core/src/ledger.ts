@@ -1204,20 +1204,14 @@ export function branchForPr(cwd: string, rows: readonly ReadRow[], pr: number): 
  */
 export function codeKey(
   cwd: string,
-  options: {
-    branch?: string | null;
-    base?: string | null;
-    /** The commit to key instead of the branch's tip. */
-    head?: string;
-  } = {},
+  options: { branch?: string | null; base?: string | null } = {},
 ): CodeKey {
   const checkedOut = currentBranch(cwd);
   const branch = options.branch ?? checkedOut;
-  const tip = branch ? branchHead(cwd, branch) : headSha(cwd);
-  const head = options.head ?? tip;
+  const head = branch ? branchHead(cwd, branch) : headSha(cwd);
   const base = options.base ?? defaultBase(cwd);
   const baseSha = base ? resolveCommit(cwd, base) : null;
-  const onTree = branch !== null && branch === checkedOut && head === tip;
+  const onTree = branch !== null && branch === checkedOut;
   const tree = onTree ? worktreeTree(cwd) : null;
   return {
     branch,
@@ -2578,9 +2572,8 @@ function untrackedFiles(cwd: string): string[] {
  * Tracked files with uncommitted changes in the checkout that holds `branch`:
  * `cwd` itself when it has the branch checked out (`checkedOut`) or
  * sits exactly on its head (a verifier's detached worktree judges what it
- * holds), else the worktree that has the branch checked out, if any; none for
- * a `head` that is not the branch's tip, which that worktree does not hold.
- * Null when git cannot say.
+ * holds), else the worktree that has the branch checked out, if any. Null
+ * when git cannot say.
  */
 function trackedDirtOf(
   cwd: string,
@@ -2589,7 +2582,6 @@ function trackedDirtOf(
   checkedOut: boolean,
 ): string[] | null {
   if (checkedOut || headSha(cwd) === head) return trackedChangedPaths(cwd);
-  if (branchHead(cwd, branch) !== head) return [];
   const list = git(cwd, ["worktree", "list", "--porcelain"]);
   let worktree: string | null = null;
   for (const line of (list ?? "").split("\n")) {
@@ -2977,26 +2969,48 @@ export function commitLine(cwd: string, sha: string): { subject: string; at: num
   return at ? { subject: subject.join(" "), at: Number(at) } : null;
 }
 
-/** Whether a result passes, so the verdict must name its commit (`--head`): a failure binds the tip unless it names one. */
+/** Whether a result passes, so the verdict must name its commit (`--head`): a failure is for the tip whatever it names. */
 export const passes = (result: string): boolean => PASSING.has(result);
 
-/** What `--head <sha>` binds on a branch whose tip is another commit, and what to say about it. */
-export type NamedHead = { head: string; note: string | null };
+/** `head_moved`: a pass on `was`, which `tip` has left; a verdict row is always for the tip. */
+function headMoved(
+  cwd: string,
+  branch: string,
+  was: string,
+  tip: string,
+  files: readonly string[] = [],
+): LedgerError {
+  const size = git(cwd, ["diff", "--shortstat", was, tip, "--"]) ?? "no file changed";
+  const [read, now] = [was.slice(0, 12), tip.slice(0, 12)];
+  const changed = files.length
+    ? files
+    : (git(cwd, ["diff", "--name-only", was, tip, "--"]) ?? "").split("\n").filter(Boolean);
+  return err(
+    "blocked",
+    `head_moved: ${read} is not the tip of ${branch}; since then: ${size}${changed.length ? ` (${listPaths(changed)})` : ""}`,
+    `read \`git diff ${read} ${now}\`; if your verdict holds, record it again with --head ${now} and say so in --how; else record failed`,
+  );
+}
+
+/** The tip a verdict that names a commit is recorded for, and what to say when it named another. */
+export type NamedHead = { ok: true; head: string; note: string | null };
 
 /**
- * The commit a verdict on `branch` binds when it names `wanted` (at least 7
- * hex characters), or null when that is no commit of the branch: the tip; an
- * older commit; or one a rebase, amend or squash took off the branch (its
- * reflog or a ledger row knows it, or its patch is the tip's). A pass on such
- * a commit whose patch against the base equals the tip's binds the tip.
+ * What a verdict on `branch` that names `wanted` (at least 7 hex characters)
+ * records: always the tip, since a row for an older commit would displace the
+ * current one. A commit whose patch against the base is the tip's (a rebase,
+ * amend, squash or empty commit) stands for it; so does a failure on any
+ * commit the branch had. Any other pass is refused (`head_moved`). Null when
+ * `wanted` is no commit of the branch: neither under its tip nor known to its
+ * reflog or a ledger row.
  */
 export function namedHead(
   cwd: string,
   rows: readonly ReadRow[],
   input: { branch: string; tip: string; wanted: string; base: string | null; result: string },
-): NamedHead | null {
+): NamedHead | LedgerError | null {
   const { branch, tip, wanted } = input;
-  if (tip.startsWith(wanted)) return { head: tip, note: null };
+  if (tip.startsWith(wanted)) return { ok: true, head: tip, note: null };
   const sha = resolveCommit(cwd, wanted);
   // A branch may be named like a commit id: only the id itself counts.
   if (!sha?.startsWith(wanted)) return null;
@@ -3010,24 +3024,19 @@ export function namedHead(
   const drift = baseSha
     ? verdictDrift(cwd, { from: sha, to: tip, fromBase: baseSha, toBase: baseSha, kind: "review" })
     : null;
-  if (!older) {
-    const keys = (head: string) => ({ head, ...rangeKeys(cwd, baseSha ?? "", head) });
-    const same =
-      baseSha !== null &&
-      ((drift?.carries && drift.rule === "rebase") ||
-        verdictBasis(keys(sha), keys(tip)) === "carried");
-    if (same && passes(input.result))
-      return {
-        head: tip,
-        note: `${was} is no longer in ${branch}, but its patch against ${base} is the tip's: recorded for the tip ${now}`,
-      };
-    if (!same && !wasOn(cwd, rows, branch, sha)) return null;
-  }
-  const size = git(cwd, ["diff", "--shortstat", sha, tip, "--"]) ?? "no file changed";
-  const files = drift?.files?.length ? ` (${listPaths(drift.files)})` : "";
+  const keys = (head: string) => ({ head, ...rangeKeys(cwd, baseSha ?? "", head) });
+  const same =
+    baseSha !== null &&
+    ((drift?.carries && drift.rule === "rebase") ||
+      verdictBasis(keys(sha), keys(tip)) === "carried");
+  if (!same && !older && !wasOn(cwd, rows, branch, sha)) return null;
+  if (!passes(input.result))
+    return { ok: true, head: tip, note: `recorded for the tip ${now}; you read ${was}` };
+  if (!same) return headMoved(cwd, branch, sha, tip, drift?.files ?? []);
   return {
-    head: sha,
-    note: `recorded for ${was}, ${older ? "an older commit of" : "no longer in"} ${branch}; the tip moved to ${now} since: ${size}${files}. The gate wants a recheck of ${now} unless that change carries`,
+    ok: true,
+    head: tip,
+    note: `${was} is ${older ? "an older commit of" : "no longer in"} ${branch}, but its patch against ${base} is the tip's: recorded for the tip ${now}`,
   };
 }
 
@@ -3039,8 +3048,8 @@ const wasOn = (cwd: string, rows: readonly ReadRow[], branch: string, sha: strin
   );
 
 /**
- * Record an agent-asserted verdict on a branch's committed head: `input.head`,
- * the commit the judge named, else the tip. Refused on
+ * Record an agent-asserted verdict on a branch's committed head. Refused when
+ * that is no longer `input.head`, the commit the judge named; on
  * uncommitted changes to tracked files (the head would not be what was
  * judged; untracked files are listed on the row), when its evidence ran on
  * another head (the branch moved after the checks), for an author session
@@ -3067,7 +3076,7 @@ export function recordVerdict(
      * the verdict self. An author's derived id is refused like the author.
      */
     derivedFrom?: string | null;
-    /** The commit it binds (`namedHead`); the branch's tip when absent. */
+    /** The tip the judge named (`namedHead`): refused when the branch left it before the write. */
     head?: string;
   },
 ): LedgerResult<VerdictRow> {
@@ -3101,7 +3110,7 @@ export function recordVerdict(
   if (missing) return missing;
   const ledger = readLedger(context.cwd);
   if (!ledger.ok) return ledger;
-  const key = codeKey(context.cwd, { branch, base: context.base, head: input.head });
+  const key = codeKey(context.cwd, { branch, base: context.base });
   if (!key.head) return err("not_found", `branch "${branch}" has no commit to judge`);
   // Tracked changes only: an untracked file cannot change the head and is
   // recorded on the row instead. Any tracked dirt refuses, in the diff or not.
@@ -3211,6 +3220,9 @@ export function recordVerdict(
     }
     storeCapturesInDb(store.value.root, captures, (context.now ?? new Date()).getTime());
   }
+  const now = input.head === undefined ? key.head : branchHead(context.cwd, branch);
+  if (input.head !== undefined && (key.head !== input.head || now !== input.head))
+    return headMoved(context.cwd, branch, input.head, now ?? key.head);
   const recorded = appendRow<VerdictRow>(
     context.cwd,
     {

@@ -102,7 +102,6 @@ import {
   voidCommand,
   dirtyRunRemedy,
   type LedgerRead,
-  type NamedHead,
   type LedgerResult,
   type ReadRow,
   type RecordContext,
@@ -707,7 +706,7 @@ function headRequired(io: Io, branch: string, tip: string | null): number {
       `head_required: say which commit you judged${tip ? `; the tip of ${branch} is ${tip.slice(0, 12)}${shown ? ` ${JSON.stringify(shown.subject.slice(0, 72))}, landed ${ago(shown.at)} ago` : ""}` : ""}`,
       {
         unblock:
-          "add --head <sha>, the id (7 or more characters) of the commit you read; if you read an older one, name that one",
+          "add --head <sha>, the id (7 or more characters) of the commit you read; if the tip moved since, the answer says what changed",
       },
     ),
   );
@@ -891,9 +890,11 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
       return emit(io, fail("invalid_input", misfiled.error, { unblock: misfiled.unblock }));
   }
   const verdictBranch = target.value ?? currentBranch(io.cwd);
-  let commit: NamedHead | null =
-    judged && namesCommit ? { head: judged.value.head, note: null } : null;
-  if (wanted !== undefined && !judged && (sub !== "verdict" || namesCommit)) {
+  let commit: ReturnType<typeof namedHead> =
+    judged && namesCommit ? { ok: true, head: judged.value.head, note: null } : null;
+  // A detached checkout with no --branch is asked for one below.
+  const placed = sub !== "verdict" || (namesCommit && verdictBranch !== null);
+  if (wanted !== undefined && !judged && placed) {
     const actual = target.value === null ? headSha(io.cwd) : branchHead(io.cwd, target.value);
     if (sub === "verdict" && actual && verdictBranch)
       commit = namedHead(io.cwd, rows, {
@@ -911,10 +912,10 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
         io,
         fail(
           "invalid_input",
-          `--head ${values.head} is not the head of ${target.value ?? "this checkout"}${sub === "verdict" ? " nor another commit of it" : ""}${actual ? ` (${actual.slice(0, 12)})` : ""}`,
+          `--head ${values.head} is not the head of ${target.value ?? "this checkout"}${actual ? ` (${actual.slice(0, 12)})` : ""}`,
           {
             unblock:
-              "a verdict is keyed to the branch head, or to an older commit of the branch: name the commit you judged with --head (and its branch with --branch/--pr)",
+              "a verdict is keyed to the branch head: check out the commit to judge and name it with --head (and its branch with --branch/--pr)",
           },
         ),
       );
@@ -1039,16 +1040,18 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
     const unsaid = wanted === undefined && values.self !== true && passes(rest[0]);
     if (tip && ((unsaid && values.how?.trim()) || (wanted !== undefined && !namesCommit)))
       return headRequired(io, verdictBranch, tip);
-  }
+    if (commit && !commit.ok) return failed(io, commit);
+  } else if (headSha(io.cwd) !== null)
+    return emit(
+      io,
+      fail("invalid_input", "HEAD is detached; name the branch the verdict is for", {
+        unblock: "pass --branch <branch>",
+      }),
+    );
   // A verified verdict needs the configured checks: a red or missing one refuses it (#509).
   const evidence =
     values.self !== true && (rest[0] === "verified" || rest[0] === "tests-verified")
-      ? verdictCheckEvidence(
-          io.cwd,
-          target.value,
-          values.base ?? null,
-          commit?.head ?? judged?.value.head,
-        )
+      ? verdictCheckEvidence(io.cwd, target.value, values.base ?? null, judged?.value.head)
       : null;
   const redCheck = evidence?.needed.find((item) => item.status === "failing");
   if (redCheck) {
@@ -1068,10 +1071,7 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
   const missingChecks = evidence?.needed.filter((item) => item.status === "missing") ?? [];
   // A check with no local run is covered when the head's forge CI is green, as the merge gate reads it.
   const ci =
-    missingChecks.length && evidence
-      ? (seenGreen(rows, commit, evidence.head) ??
-        ledgerDeps.headCi(io, target.value, evidence.head))
-      : null;
+    missingChecks.length && evidence ? ledgerDeps.headCi(io, target.value, evidence.head) : null;
   if (missingChecks.length && !ci?.green)
     return emit(
       io,
@@ -1114,7 +1114,7 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
         how: values.how,
         surface: values.surface ?? null,
         self: values.self === true,
-        ...(commit ? { head: commit.head } : {}),
+        ...(commit?.ok && passes(rest[0]) ? { head: commit.head } : {}),
         evidenceRefs: await evidenceRows(io, values.evidence),
         ...(values.capture?.length ? { captures: values.capture } : {}),
         ...(covered.length
@@ -1145,7 +1145,7 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
       `warning: no passing \`workit check test\` observed on ${(verdict.value.head ?? "this head").slice(0, 12)}; run it before a --self verdict\n`,
     );
   filing.recorded = verdict.ok;
-  if (verdict.ok && commit?.note) io.stderr(`workit: ${commit.note}\n`);
+  if (verdict.ok && commit?.ok && commit.note) io.stderr(`workit: ${commit.note}\n`);
   // A set verdict (#891): the same row, shared by its set hash with every repository here.
   const shared =
     verdict.ok && values.set !== undefined
@@ -1200,15 +1200,6 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
 }
 
 type HeadCi = { green: boolean; state: string; pr: number | null };
-
-/** CI on an older commit the verdict names: the forge shows only the PR's tip, so the last `pr status` row of it, if green. */
-function seenGreen(rows: readonly ReadRow[], bound: NamedHead | null, head: string): HeadCi | null {
-  if (!bound?.note) return null;
-  const row = rows.findLast(
-    (item) => item.type === "pr.status" && item.observer === "workit_cli" && item.head === head,
-  );
-  return row?.checks === "passing" ? { green: true, state: "passing", pr: row.pr ?? null } : null;
-}
 
 /**
  * CI on `head` of `branch`'s PR, read as `workit pr status` reads it: green
