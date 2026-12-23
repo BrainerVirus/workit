@@ -5,10 +5,24 @@
 //
 // It lives in the git common dir (`<common>/workit/ci-reruns.jsonl`, design
 // §0 #5) so every worktree of the repository shares it and `git clean` does
-// not drop it. Append-only; unreadable lines are skipped.
+// not drop it. Append-only, except that a rerun the forge refused is taken
+// back; unreadable lines are skipped.
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { acquireFileLockSync, type FileLockSyncHandle } from "@openclaw/fs-safe/file-lock";
+import { reclaim } from "../core/resources";
+import {
+  classifyLockOwner,
+  clearAbandonedReclaimGuard,
+  localLockHost,
+  parseMetadataLockOrNull,
+  processStartOf,
+  TASK_STORE_LOCK,
+  type MetadataLock,
+} from "../core/store-lock";
 import { gitCommonDir } from "../git/rev";
+import { retryTransient } from "../store/event-log";
 
 export type RerunRow = {
   v: 1;
@@ -75,60 +89,85 @@ export function rerunCounts(cwd: string, key: { repo: string; head: string }): M
   return counts;
 }
 
-/** Append rows (one write, O_APPEND). Returns false when the file cannot be written. */
-export function recordReruns(cwd: string, rows: readonly RerunRow[]): boolean {
-  if (rows.length === 0) return true;
+/**
+ * Append rows (one write, O_APPEND) and return how to take them back; null
+ * when the file cannot be written. Call both under `withRerunLock`: a rerun is
+ * recorded before the forge is asked, so a call killed in between still
+ * counts, and only a refusal takes the rows back.
+ */
+export function recordReruns(cwd: string, rows: readonly RerunRow[]): (() => void) | null {
   const file = rerunLogPath(cwd);
-  if (!file) return false;
+  if (!file) return null;
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
+    const size = fs.statSync(file, { throwIfNoEntry: false })?.size ?? 0;
     fs.appendFileSync(file, rows.map((row) => `${JSON.stringify(row)}\n`).join(""));
-    return true;
+    return () => {
+      if (size === 0) fs.rmSync(file, { force: true });
+      else fs.truncateSync(file, size);
+    };
   } catch {
-    return false;
+    return null;
   }
 }
 
 const LOCK_WAIT_MS = 2_000;
-const LOCK_STALE_MS = 60_000;
+/** Older Workit versions left the lock empty, so only its age can tell. */
+const EMPTY_LOCK_STALE_MS = 60_000;
 
-const pause = (ms: number): void => {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-};
+const isEmpty = (file: string): boolean => fs.statSync(file, { throwIfNoEntry: false })?.size === 0;
 
 /**
- * Run `fn` holding `<common>/workit/ci-reruns.lock` (atomic create). Two
- * concurrent `ci rerun`s therefore cannot both pass the once-per-head check.
- * A lock older than a minute is from a dead process and is taken over.
- * Null when the lock stays held past the wait (the caller reports busy).
+ * Run `fn` holding `<common>/workit/ci-reruns.lock` (atomic create, with its
+ * owner in it). Two concurrent `ci rerun`s therefore cannot both pass the
+ * once-per-head check. Only the lock of a process that is gone is taken over,
+ * however long a live one waits for the forge, and a release removes only the
+ * caller's own lock. Null when the lock stays held past the wait (the caller
+ * reports busy).
  */
 export function withRerunLock<T>(cwd: string, fn: () => T): T | null {
   const file = rerunLogPath(cwd);
   if (!file) return fn();
-  const lock = `${file.slice(0, -".jsonl".length)}.lock`;
-  fs.mkdirSync(path.dirname(lock), { recursive: true });
-  const until = Date.now() + LOCK_WAIT_MS;
-  for (;;) {
-    try {
-      fs.closeSync(fs.openSync(lock, "wx"));
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      try {
-        if (Date.now() - fs.statSync(lock).mtimeMs > LOCK_STALE_MS) {
-          fs.rmSync(lock, { force: true });
-          continue;
-        }
-      } catch {
-        continue;
-      }
-      if (Date.now() >= until) return null;
-      pause(50);
-    }
+  const lockPath = `${file.slice(0, -".jsonl".length)}.lock`;
+  fs.mkdirSync(path.dirname(lockPath), { recursive: true });
+  clearAbandonedReclaimGuard(lockPath);
+  // fs-safe never removes a lock without an owner in it.
+  if (isEmpty(lockPath))
+    reclaim(lockPath, (_, ageMs) => ageMs > EMPTY_LOCK_STALE_MS && isEmpty(lockPath));
+  let handle: FileLockSyncHandle;
+  try {
+    handle = acquireFileLockSync<MetadataLock>(lockPath, {
+      lockPath,
+      staleMs: Number.MAX_SAFE_INTEGER,
+      timeoutMs: LOCK_WAIT_MS,
+      retry: { minTimeout: 25, maxTimeout: 100, factor: 1.5, randomize: true },
+      staleRecovery: "remove-if-unchanged",
+      shouldReclaim: ({ payload, nowMs }) => {
+        const held = fs.statSync(lockPath, { throwIfNoEntry: false });
+        const age = held ? nowMs - held.mtimeMs : null;
+        return classifyLockOwner(payload, age, localLockHost(), TASK_STORE_LOCK).state === "stale";
+      },
+      shouldRemoveStaleLock: () => true,
+      parsePayload: parseMetadataLockOrNull,
+      payload: () => ({
+        pid: process.pid,
+        processStart: processStartOf(process.pid),
+        host: localLockHost(),
+        nonce: randomUUID(),
+      }),
+    });
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "file_lock_timeout" || code === "file_lock_stale") return null;
+    throw error;
   }
   try {
     return fn();
   } finally {
-    fs.rmSync(lock, { force: true });
+    try {
+      retryTransient(() => handle.release());
+    } catch {
+      // The rerun is done and recorded; the next call reclaims a lock left here.
+    }
   }
 }

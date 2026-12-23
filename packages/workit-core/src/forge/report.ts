@@ -830,8 +830,8 @@ type RerunOptions = { failed: boolean; names: readonly string[]; reason: string;
 type RerunSubject = { pr: number | null; branch: string | null; head: string };
 
 /**
- * Apply the rerun-once rule, trigger the reruns, and record one row per check
- * whose rerun the forge accepted.
+ * Apply the rerun-once rule and trigger the reruns, with one row per check
+ * recorded before the forge is asked and taken back when it refuses.
  */
 export function executeRerun(
   cwd: string,
@@ -991,10 +991,16 @@ function rerunLocked(
       "treat it as a real failure and fix it; if it is a confirmed flake, rerun with --force",
     );
   const accepted: ForgeCheck[] = [];
+  let recorded = true;
   for (const target of plan.targets) {
+    const checks = plan.checks.filter((check) =>
+      target.kind === "failed_in_run" ? check.runId === target.runId : check.jobId === target.jobId,
+    );
+    const takeBack = recordChecks(cwd, resolved, subject, checks, options);
+    if (!takeBack) recorded = false;
     const done = forge.rerun(target);
     if (!done.ok) {
-      recordAccepted(cwd, resolved, subject, accepted, options);
+      takeBack?.();
       return failure(
         done.code,
         accepted.length
@@ -1003,15 +1009,8 @@ function rerunLocked(
         done.unblock,
       );
     }
-    accepted.push(
-      ...plan.checks.filter((check) =>
-        target.kind === "failed_in_run"
-          ? check.runId === target.runId
-          : check.jobId === target.jobId,
-      ),
-    );
+    accepted.push(...checks);
   }
-  const recorded = recordAccepted(cwd, resolved, subject, accepted, options);
   return success({
     pr: subject.pr,
     branch: subject.branch,
@@ -1024,15 +1023,15 @@ function rerunLocked(
   });
 }
 
-function recordAccepted(
+function recordChecks(
   cwd: string,
   resolved: ResolvedForge,
   subject: RerunSubject,
-  accepted: readonly ForgeCheck[],
+  checks: readonly ForgeCheck[],
   options: { reason: string; force: boolean },
-): boolean {
+): (() => void) | null {
   const at = new Date().toISOString();
-  const rows: RerunRow[] = accepted.map((check) => ({
+  const rows: RerunRow[] = checks.map((check) => ({
     v: 1,
     at,
     type: "ci.rerun",
