@@ -1,5 +1,8 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import fs, { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { retryTransient } from "../store/event-log";
+import { takeMoveLock } from "../store/folder-store";
+import { testRunWriteRefusal } from "./account-home";
 import { configDir as workitConfigDir } from "./workit-paths.mjs";
 import type { Logger } from "./logger";
 import type { CommitFlavorPreset } from "./commit-flavors";
@@ -218,28 +221,117 @@ export type ConfigInput = {
 // RL-02: the single authoritative ToolkitConfig merge. The CLI and OpenCode
 // adapters both route their `config` writes through this so a preset switch
 // resets every derived policy field identically everywhere.
-export const mergeConfigValues = (input: ConfigInput, current: ToolkitConfig): ToolkitConfig => ({
-  locale: input.locale ?? current.locale,
-  localeOptions: input.localeOptions ?? current.localeOptions,
-  branchPolicy: mergePreset(input.preset ?? current.branchPolicy.preset, input, current),
-  commitPolicy: input.commitPolicy ?? current.commitPolicy,
-  // Set only by `workit upgrade --set-updates`; every other write keeps it.
-  ...(current.updates ? { updates: current.updates } : {}),
-});
+export const mergeConfigValues = (input: ConfigInput, current: ToolkitConfig): ToolkitConfig => {
+  const merged: ToolkitConfig = {
+    locale: input.locale ?? current.locale,
+    localeOptions: input.localeOptions ?? current.localeOptions,
+    branchPolicy: mergePreset(input.preset ?? current.branchPolicy.preset, input, current),
+    commitPolicy: input.commitPolicy ?? current.commitPolicy,
+    // Set only by `workit upgrade --set-updates`; every other write keeps it.
+    ...(current.updates ? { updates: current.updates } : {}),
+  };
+  mergedFrom.set(merged, input);
+  return merged;
+};
+/** What a merged config changed, so writeConfig merges it again into the file as it is by then. */
+const mergedFrom = new WeakMap<ToolkitConfig, ConfigInput>();
+
+/**
+ * A config write holds the lock for milliseconds, so one this old belongs to a
+ * dead writer whose pid cannot tell (reused, or killed before it was written);
+ * a dead pid is taken over at once.
+ */
+const CONFIG_LOCK = { waitMs: 5_000, staleMs: 3_000 };
+
+export type OpenConfigFile = {
+  /** The file as it is under the lock; null when missing. */
+  raw: string | null;
+  /** Replace the file whole, copying the old one to `backup` first. */
+  write: (content: string, backup?: string) => void;
+};
+
+/** The file a config path names: a link (into a dotfiles folder) stays a link. */
+const linkedFile = (file: string): string => {
+  try {
+    return fs.realpathSync(file);
+  } catch {
+    return file;
+  }
+};
+
+const rawOrNull = (file: string): string | null => {
+  try {
+    return fs.readFileSync(file, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+};
+
+/**
+ * The one way Workit changes a config file of its own (config.json,
+ * workspaces.json): `edit` reads and writes it under the file's lock, so two
+ * writers never lose each other's change; readers take no lock and always see
+ * a whole file. The mode bits stay. A writer that takes no lock (an editor) is
+ * noticed by its bytes, and the write is refused. Throws when it cannot write.
+ */
+export const editConfigFile = <T>(file: string, edit: (open: OpenConfigFile) => T): T => {
+  const refused = testRunWriteRefusal(file);
+  if (refused) throw new Error(refused);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const target = linkedFile(file);
+  const release = takeMoveLock(target, CONFIG_LOCK);
+  if (!release)
+    throw new Error(
+      `cannot lock ${file} (another write is running, or its folder is read-only); run it again`,
+    );
+  const temp = `${target}.${process.pid}.tmp`;
+  try {
+    const raw = rawOrNull(target);
+    return edit({
+      raw,
+      write: (content, backup) => {
+        const mode = raw === null ? null : fs.statSync(target).mode & 0o777;
+        const fd = fs.openSync(temp, "w", mode ?? 0o666);
+        try {
+          fs.writeFileSync(fd, content, "utf8");
+          if (mode !== null) fs.fchmodSync(fd, mode);
+          fs.fsyncSync(fd);
+        } finally {
+          fs.closeSync(fd);
+        }
+        if (rawOrNull(target) !== raw)
+          throw new Error(`${file} changed during this write; run it again`);
+        if (backup && raw !== null) fs.copyFileSync(target, backup);
+        retryTransient(() => fs.renameSync(temp, target));
+      },
+    });
+  } finally {
+    fs.rmSync(temp, { force: true });
+    release();
+  }
+};
 
 /** A rewrite keeps the file's `"$schema"` first (setup writes it; core/config-schemas.ts). */
 export const writeConfig = (config: ToolkitConfig): void => {
-  const dir = configDir();
-  const file = path.join(dir, "config.json");
-  let schema: unknown;
-  try {
-    schema = (JSON.parse(readSafe(file) ?? "{}") as { $schema?: unknown }).$schema;
-  } catch {
-    schema = undefined;
-  }
-  mkdirSync(dir, { recursive: true });
-  const document = schema === undefined ? config : { $schema: schema, ...config };
-  writeFileSync(file, JSON.stringify(document, null, 2) + "\n", "utf8");
+  const file = path.join(configDir(), "config.json");
+  editConfigFile(file, ({ raw, write }) => {
+    const input = mergedFrom.get(config);
+    let next = config;
+    if (input) {
+      const current = parseConfigResult(raw, file);
+      if (current.status === "malformed") throw new Error(current.error);
+      next = mergeConfigValues(input, current.config ?? DEFAULTS);
+    }
+    let schema: unknown;
+    try {
+      schema = (JSON.parse(raw ?? "{}") as { $schema?: unknown }).$schema;
+    } catch {
+      schema = undefined;
+    }
+    const document = schema === undefined ? next : { $schema: schema, ...next };
+    write(JSON.stringify(document, null, 2) + "\n");
+  });
 };
 
 // Configuration provenance for startup diagnostics: where config.json came from

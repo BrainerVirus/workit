@@ -6,17 +6,18 @@ import path from "node:path";
 import {
   hostCommandRefusal,
   mkdirSync,
-  renameSync,
-  rmSync,
   writeFileExclusive,
   writeFileSync,
+  writeRefusal,
 } from "./guarded-fs";
 import { isDeepStrictEqual } from "node:util";
 import {
+  editConfigFile,
   mergePreset,
   readConfigFromDir,
   resolveConfigDir,
   type BranchPreset,
+  type OpenConfigFile,
   type ToolkitConfig,
 } from "@workit-dev/core/src/core/config";
 import { readSetupState, type SetupState } from "./setup-state";
@@ -276,7 +277,7 @@ export function buildSetupPreview(
     const diskWorkspaces = diskWorkspaceResult.entries;
     if (!isDeepStrictEqual(values.workspaces, diskWorkspaces)) {
       // RL-08: unsupported matcher grammar is rejected before any write —
-      // same gate the direct writeWorkspaces path and the wizard enforce.
+      // same gate the wizard enforces.
       for (const entry of values.workspaces) {
         if (!entry || typeof entry.glob !== "string") continue;
         const v = validateWorkspaceGlob(entry.glob);
@@ -716,6 +717,25 @@ const workspaceEntriesAlreadyMatch = (
   }
 };
 
+/** Run `edit` on one of Workit's config files under its lock; a failed write is a Failed entry. */
+const editMutation = (
+  file: string,
+  edit: (open: OpenConfigFile) => SetupResultEntry,
+): SetupResultEntry => {
+  try {
+    const refused = writeRefusal(file);
+    if (refused) throw new Error(refused);
+    return editConfigFile(file, edit);
+  } catch (error) {
+    return {
+      platform: "core",
+      file,
+      status: "Failed",
+      detail: `failed to write ${file}: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+};
+
 function applyMutation(m: CoreMutation, terminal = false): SetupResultEntry {
   const dir = path.dirname(m.path);
   switch (m.type) {
@@ -731,106 +751,102 @@ function applyMutation(m: CoreMutation, terminal = false): SetupResultEntry {
             detail: "file already exists — preserved",
           };
     }
-    case "merge-json": {
-      const existing = readExisting(m.path);
-      if (existing.kind === "malformed") {
-        return {
-          platform: "core",
-          file: m.path,
-          status: "Failed",
-          detail: `cannot merge into malformed config: ${existing.error}`,
-        };
-      }
-      const merged =
-        existing.kind === "record"
-          ? deepMerge(existing.value, m.value as Record<string, unknown>)
-          : (m.value as Record<string, unknown>);
-      if (existing.kind === "record" && JSON.stringify(existing.value) === JSON.stringify(merged)) {
-        return { platform: "core", file: m.path, status: "Skipped", detail: "already configured" };
-      }
-      mkdirSync(dir, { recursive: true });
-      writeFileSync(m.path, JSON.stringify(schemaFirst(m.path, merged), null, 2) + "\n", "utf8");
-      return existing.kind === "record"
-        ? { platform: "core", file: m.path, status: "Configured" }
-        : { platform: "core", file: m.path, status: "Installed" };
-    }
-    case "update-workspaces": {
-      const prev = readFileSafe(m.path);
-      if (workspaceEntriesAlreadyMatch(prev, m.path, m.entries))
-        return { platform: "core", file: m.path, status: "Skipped", detail: "already configured" };
-      if (workspacesRevision(prev) !== m.expectedRevision) {
-        return {
-          platform: "core",
-          file: m.path,
-          status: "Failed",
-          detail:
-            "workspace config changed after preview; rebuild the preview and review the new values",
-        };
-      }
-      let document: Record<string, unknown> = {};
-      if (prev !== null) {
-        try {
-          const current = validateWorkspacesDocument(JSON.parse(prev), m.path);
-          if (current.status === "malformed" || current.status === "invalid") {
-            return { platform: "core", file: m.path, status: "Failed", detail: current.error };
-          }
-          document = current.document ?? {};
-        } catch {
+    case "merge-json":
+      return editMutation(m.path, ({ write }) => {
+        const existing = readExisting(m.path);
+        if (existing.kind === "malformed") {
           return {
             platform: "core",
             file: m.path,
             status: "Failed",
-            detail: `${m.path} is not valid JSON`,
+            detail: `cannot merge into malformed config: ${existing.error}`,
           };
         }
-      }
-      const proposed = validateWorkspacesDocument({ ...document, workspaces: m.entries }, m.path);
-      if (proposed.status !== "valid") {
-        return { platform: "core", file: m.path, status: "Failed", detail: proposed.error };
-      }
-      const next =
-        JSON.stringify(
-          withSchemaRef("workspaces.json", { ...document, workspaces: m.entries }),
-          null,
-          2,
-        ) + "\n";
-      if (prev === next)
-        return { platform: "core", file: m.path, status: "Skipped", detail: "already configured" };
-      mkdirSync(dir, { recursive: true });
-      // Read before the write: the account's seal decides whether it reseals.
-      const before = sealBefore(dir);
-      const tmp = `${m.path}.${process.pid}.tmp`;
-      try {
-        writeFileSync(tmp, next, "utf8");
-        if (workspacesRevision(readFileSafe(m.path)) !== m.expectedRevision) {
-          rmSync(tmp, { force: true });
+        const merged =
+          existing.kind === "record"
+            ? deepMerge(existing.value, m.value as Record<string, unknown>)
+            : (m.value as Record<string, unknown>);
+        if (
+          existing.kind === "record" &&
+          JSON.stringify(existing.value) === JSON.stringify(merged)
+        ) {
+          return {
+            platform: "core",
+            file: m.path,
+            status: "Skipped",
+            detail: "already configured",
+          };
+        }
+        write(JSON.stringify(schemaFirst(m.path, merged), null, 2) + "\n");
+        return existing.kind === "record"
+          ? { platform: "core", file: m.path, status: "Configured" }
+          : { platform: "core", file: m.path, status: "Installed" };
+      });
+    case "update-workspaces":
+      return editMutation(m.path, ({ raw: prev, write }) => {
+        if (workspaceEntriesAlreadyMatch(prev, m.path, m.entries))
+          return {
+            platform: "core",
+            file: m.path,
+            status: "Skipped",
+            detail: "already configured",
+          };
+        if (workspacesRevision(prev) !== m.expectedRevision) {
           return {
             platform: "core",
             file: m.path,
             status: "Failed",
-            detail: "workspace config changed while applying the preview; rebuild and review it",
+            detail:
+              "workspace config changed after preview; rebuild the preview and review the new values",
           };
         }
-        renameSync(tmp, m.path);
-      } catch (error) {
-        rmSync(tmp, { force: true });
-        return {
-          platform: "core",
-          file: m.path,
-          status: "Failed",
-          detail: `failed to write ${m.path}: ${error instanceof Error ? error.message : String(error)}`,
-        };
-      }
-      const unsealed =
-        sealAfterWrite(before, terminal, m.entries) === "mismatch"
-          ? {
-              detail: `not sealed: grants, endpoint and verification above the last seal (or the D4 defaults) apply after the user runs, in their own terminal: ${SEAL_COMMAND}`,
+        let document: Record<string, unknown> = {};
+        if (prev !== null) {
+          try {
+            const current = validateWorkspacesDocument(JSON.parse(prev), m.path);
+            if (current.status === "malformed" || current.status === "invalid") {
+              return { platform: "core", file: m.path, status: "Failed", detail: current.error };
             }
-          : {};
-      return prev === null
-        ? { platform: "core", file: m.path, status: "Installed", ...unsealed }
-        : { platform: "core", file: m.path, status: "Configured", ...unsealed };
-    }
+            document = current.document ?? {};
+          } catch {
+            return {
+              platform: "core",
+              file: m.path,
+              status: "Failed",
+              detail: `${m.path} is not valid JSON`,
+            };
+          }
+        }
+        const proposed = validateWorkspacesDocument({ ...document, workspaces: m.entries }, m.path);
+        if (proposed.status !== "valid") {
+          return { platform: "core", file: m.path, status: "Failed", detail: proposed.error };
+        }
+        const next =
+          JSON.stringify(
+            withSchemaRef("workspaces.json", { ...document, workspaces: m.entries }),
+            null,
+            2,
+          ) + "\n";
+        if (prev === next)
+          return {
+            platform: "core",
+            file: m.path,
+            status: "Skipped",
+            detail: "already configured",
+          };
+        // Read before the write: the account's seal decides whether it reseals.
+        const before = sealBefore(dir);
+        write(next);
+        const unsealed =
+          sealAfterWrite(before, terminal, m.entries) === "mismatch"
+            ? {
+                detail: `not sealed: grants, endpoint and verification above the last seal (or the D4 defaults) apply after the user runs, in their own terminal: ${SEAL_COMMAND}`,
+              }
+            : {};
+        return prev === null
+          ? { platform: "core", file: m.path, status: "Installed", ...unsealed }
+          : { platform: "core", file: m.path, status: "Configured", ...unsealed };
+      });
     case "append-gitignore": {
       const existing = readFileSafe(m.path) ?? "";
       const existingLines = new Set(

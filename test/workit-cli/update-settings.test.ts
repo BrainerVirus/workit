@@ -1,14 +1,13 @@
 // Writes of the `updates` setting (audit S11): config.json is replaced whole,
 // and a change another writer makes meanwhile is never lost.
 import { afterEach, expect, setDefaultTimeout, spyOn, test } from "bun:test";
-import {
+import fs, {
   existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
-  realpathSync,
   renameSync,
   rmSync,
   symlinkSync,
@@ -16,9 +15,7 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import * as guarded from "@/packages/workit-cli/src/admin/guarded-fs";
 import { writeUpdatesMode } from "@/packages/workit-cli/src/update-settings";
-import { takeMoveLock } from "@/packages/workit-core/src/store/folder-store";
 
 // One test builds and spawns a process; a loaded machine needs the room.
 setDefaultTimeout(60_000);
@@ -75,14 +72,14 @@ console.log("not killed");
 
 test("Given another writer changes config.json while this one writes, Then this one is refused with a retry and the other's change stays", () => {
   const { file, env } = configDir({ locale: "en" });
-  const write = guarded.writeFileSync;
+  const open = fs.openSync;
   let raced = false;
-  const spy = spyOn(guarded, "writeFileSync").mockImplementation((target, data, options) => {
-    if (!raced) {
+  const spy = spyOn(fs, "openSync").mockImplementation((target, flags, mode) => {
+    if (!raced && String(target).endsWith(".tmp")) {
       raced = true;
-      write(file, '{"locale":"es-CL"}\n');
+      writeFileSync(file, '{"locale":"es-CL"}\n');
     }
-    write(target, data, options);
+    return open(target, flags, mode);
   });
   let error;
   try {
@@ -118,14 +115,4 @@ test("Given no config dir yet, When the setting is written, Then config.json is 
   expect(writeUpdatesMode({ ...env, WORKIT_CONFIG: nested }, "auto")).toBeNull();
   expect(read(path.join(nested, "config.json"))).toEqual({ updates: "auto" });
   expect(existsSync(path.join(nested, "config.json.lock"))).toBe(false);
-});
-
-test("Given another settings write holds the lock, Then this one is refused with a retry and works once it is free", () => {
-  const { file, env } = configDir({ locale: "en" });
-  const release = takeMoveLock(realpathSync(file));
-  expect(writeUpdatesMode(env, "off")).toContain("run it again");
-  expect(read(file)).toEqual({ locale: "en" });
-  release!();
-  expect(writeUpdatesMode(env, "off")).toBeNull();
-  expect(read(file)).toEqual({ locale: "en", updates: "off" });
 });

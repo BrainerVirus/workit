@@ -32,10 +32,15 @@
 // - Protected-branch pushes stay denied by the git verbs (except the git-flow
 //   release push above), and the host
 //   permission prompt applies in addition: a host deny always wins.
-import { closeSync, copyFileSync, existsSync, openSync } from "node:fs";
+import { closeSync, existsSync, openSync } from "node:fs";
 import path from "node:path";
-import { grantsHome, testRunWriteRefusal } from "./core/account-home";
-import { configFilePath, resolveConfigDir } from "./core/config";
+import { grantsHome } from "./core/account-home";
+import {
+  configFilePath,
+  editConfigFile,
+  resolveConfigDir,
+  type OpenConfigFile,
+} from "./core/config";
 import { configDir as workitConfigDir } from "./core/workit-paths.mjs";
 import { evalWorld, evalWorldEntry } from "./core/eval-world";
 import {
@@ -51,7 +56,6 @@ import {
   type SealCheck,
   type SealVersion,
 } from "./core/grant-seal";
-import { writeFileAtomic } from "./core/safe-write";
 import {
   checkoutRemotes,
   pushTarget,
@@ -1339,14 +1343,34 @@ export function writeGrants(
   terminal = false,
 ): GrantWrite {
   if (dir === null) return { ok: false, code: "failed", error: accountUnread() ?? NO_ACCOUNT };
-  const before = sealBefore(dir);
-  const current = readWorkspacesResult(dir);
-  if (current.status === "missing")
+  const file = path.join(dir, "workspaces.json");
+  // Nothing to change: no lock, and no config dir made for one.
+  if (!existsSync(file)) return { ok: false, code: "not_found", error: `${file} does not exist` };
+  try {
+    return editConfigFile(file, (open) =>
+      writeGrantsLocked(workspaceName, changes, dir, endpoint, verification, terminal, open),
+    );
+  } catch (error) {
     return {
       ok: false,
-      code: "not_found",
-      error: `${current.path} does not exist`,
+      code: "failed",
+      error: `failed to write ${file}: ${error instanceof Error ? error.message : String(error)}`,
     };
+  }
+}
+
+/** writeGrants under the file's lock: the file and its seal are read, written and resealed here. */
+function writeGrantsLocked(
+  workspaceName: string,
+  changes: readonly { kind: GrantKind; value: GrantValue | undefined }[],
+  dir: string,
+  endpoint: DefaultEndpoint | null | undefined,
+  verification: VerificationMode | null | undefined,
+  terminal: boolean,
+  { write }: OpenConfigFile,
+): GrantWrite {
+  const before = sealBefore(dir);
+  const current = readWorkspacesResult(dir);
   if (current.status !== "valid" || !current.document)
     return {
       ok: false,
@@ -1395,31 +1419,8 @@ export function writeGrants(
       code: "invalid_input",
       error: validated.error ?? "invalid result",
     };
-  // Re-read just before writing: a concurrent edit wins over this one.
-  const latest = readWorkspacesResult(dir);
-  if (latest.revision !== current.revision)
-    return {
-      ok: false,
-      code: "failed",
-      error: `${current.path} changed; retry`,
-    };
-  // A test run never writes the real account's file (#859).
-  const real = testRunWriteRefusal(current.path);
-  if (real) return { ok: false, code: "failed", error: real };
-  let backup: string | null = null;
-  try {
-    if (existsSync(current.path)) {
-      backup = `${current.path}.bak`;
-      copyFileSync(current.path, backup);
-    }
-    writeFileAtomic(current.path, `${JSON.stringify(document, null, 2)}\n`);
-  } catch (error) {
-    return {
-      ok: false,
-      code: "failed",
-      error: `failed to write ${current.path}: ${error instanceof Error ? error.message : String(error)}`,
-    };
-  }
+  const backup = `${current.path}.bak`;
+  write(`${JSON.stringify(document, null, 2)}\n`, backup);
   const full = { ...DEFAULT_GRANTS, ...grants };
   const configured = GRANT_KINDS.filter((kind) => grants[kind] !== undefined);
   return {
@@ -1505,7 +1506,12 @@ export function sealAfterWrite(
     ? before.check.state === "valid"
     : sealed !== null && lowersOnly(sealed, written, version ?? SEAL_VERSION);
   if (!reseal) return "mismatch";
-  writeSeal(before.dir, written, undefined, undefined, terminal ? SEAL_VERSION : version);
+  try {
+    writeSeal(before.dir, written, undefined, undefined, terminal ? SEAL_VERSION : version);
+  } catch {
+    // The entries are written already (a config dir behind a link takes no seal): stricter until sealed.
+    return "mismatch";
+  }
   return "resealed";
 }
 

@@ -1,13 +1,16 @@
 // The `updates` setting and the launch-check cache. Local files only, so
 // doctor reads them without the launch check's prompt, styles and runners.
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
-import { mkdirSync, renameSync, rmSync, writeFileSync } from "./admin/guarded-fs";
+import { mkdirSync, renameSync, writeFileSync, writeRefusal } from "./admin/guarded-fs";
 import { stateDir } from "@workit-dev/core/src/core/heavy-words";
 import { configDir } from "@workit-dev/core/src/core/workit-paths.mjs";
-import { isConfigObject, isUpdatesMode, type UpdatesMode } from "@workit-dev/core/src/core/config";
-import { retryTransient } from "@workit-dev/core/src/store/event-log";
-import { takeMoveLock } from "@workit-dev/core/src/store/folder-store";
+import {
+  editConfigFile,
+  isConfigObject,
+  isUpdatesMode,
+  type UpdatesMode,
+} from "@workit-dev/core/src/core/config";
 
 /** Workit's global config dir, resolved the way `workit upgrade` resolves it. */
 export const workitConfigDir = (env: NodeJS.ProcessEnv): string => configDir(env);
@@ -70,61 +73,25 @@ export const readUpdatesMode = (env: NodeJS.ProcessEnv, dir?: string): UpdatesMo
   }
 };
 
-const readOrNull = (file: string): string | null => {
-  try {
-    return readFileSync(file, "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw error;
-  }
-};
-
-/** The file a config path names: a link into a dotfiles folder stays a link. */
-const linkedFile = (file: string): string => {
-  try {
-    return realpathSync(file);
-  } catch {
-    return file;
-  }
-};
-
-/**
- * Set `updates` in config.json, keeping every other key. Returns an error text
- * or null. The file is replaced whole, under a lock; a writer that takes no
- * lock is noticed by its bytes, and then this write is refused.
- */
+/** Set `updates` in config.json, keeping every other key. Returns an error text or null. */
 export const writeUpdatesMode = (env: NodeJS.ProcessEnv, mode: UpdatesMode): string | null => {
   const file = configFile(env);
-  let release: (() => void) | null = null;
-  let temp: string | null = null;
+  const refused = writeRefusal(file);
+  if (refused) return refused;
   try {
-    mkdirSync(path.dirname(file), { recursive: true });
-    const target = linkedFile(file);
-    release = takeMoveLock(target, { waitMs: 2_000 });
-    if (!release)
-      return `cannot lock ${file} (another write is running, or its folder is read-only); run it again`;
-    const raw = readOrNull(target);
-    let data: unknown = {};
-    try {
-      if (raw !== null) data = JSON.parse(raw);
-    } catch {
-      return `${file} is not valid JSON`;
-    }
-    if (!isConfigObject(data)) return `${file} is not a JSON object`;
-    const next = JSON.stringify({ ...(data as object), updates: mode }, null, 2) + "\n";
-    temp = `${target}.${process.pid}.tmp`;
-    const permissions = raw === null ? undefined : statSync(target).mode & 0o777;
-    writeFileSync(temp, next, { encoding: "utf8", mode: permissions });
-    if (readOrNull(target) !== raw) return `${file} changed during this write; run it again`;
-    const from = temp;
-    retryTransient(() => renameSync(from, target));
-    temp = null;
-    return null;
+    return editConfigFile(file, ({ raw, write }) => {
+      let data: unknown = {};
+      try {
+        if (raw !== null) data = JSON.parse(raw);
+      } catch {
+        return `${file} is not valid JSON`;
+      }
+      if (!isConfigObject(data)) return `${file} is not a JSON object`;
+      write(JSON.stringify({ ...(data as object), updates: mode }, null, 2) + "\n");
+      return null;
+    });
   } catch (error) {
     return error instanceof Error ? error.message : `cannot write ${file}`;
-  } finally {
-    if (temp) rmSync(temp, { force: true });
-    release?.();
   }
 };
 
