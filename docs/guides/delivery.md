@@ -757,7 +757,11 @@ order on every poll; the `ci wait` bullets below give each case in detail.
   one stays on the branch with the reason. Workspace `cleanup: "keep"` or a
   `workit ledger decision … --keep` leaves things in place, and the output
   says so (`kept: workspace cleanup keep`, or the decision id); see
-  [Cleanup](cleanup.md#after-a-merge). An explicit `--delete-branch` refuses a
+  [Cleanup](cleanup.md#after-a-merge). While another cleanup, purge or restore
+  works on the same branch, the merge leaves the local branch and says so
+  (`another cleanup, purge or restore is working on it (pid <n>); try again`);
+  `workit gc --branches --apply` deletes it later. A command that died holds
+  nothing up. An explicit `--delete-branch` refuses a
   protected or base branch before merging. `stack land` never deletes.
 - `pr merge` refuses a PR whose short-lived base (a stacked parent or a work
   branch such as `feature/` or `fix/`) already landed in another branch and has
