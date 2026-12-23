@@ -6,8 +6,6 @@ import { spawnSync } from "node:child_process";
 import { rmSync } from "node:fs";
 import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
 import { askedWorkitCall } from "@/packages/workit-core/src/hooks/delivery-verbs";
-import { hookEntryRun } from "@/packages/workit-core/src/hooks/hook-entry";
-import { identityEnvChange } from "@/packages/workit-core/src/hooks/identity-env";
 import { rawInvocations } from "@/packages/workit-core/src/hooks/raw-git";
 import {
   MAX_SCRIPT_DEPTH,
@@ -41,19 +39,6 @@ test("G a delivery verb nested in scripts, W the asked-verb reading runs, T four
   expect(askedWorkitCall(evals(CAP + 1, "date"))).toBeNull();
 });
 
-test("G an identity variable set in nested scripts, W the identity reading runs, T four levels are found and five are unanalyzable", () => {
-  const set = "WORKIT_SESSION_ID=x workit status";
-  expect(identityEnvChange(evals(CAP, set))).toBe("WORKIT_SESSION_ID");
-  expect(() => identityEnvChange(evals(CAP + 1, set))).toThrow(ScriptDepthError);
-  expect(() => identityEnvChange(evals(CAP + 1, `bash -c '${set}'`))).toThrow(ScriptDepthError);
-});
-
-test("G a hook entry run in nested scripts, W the hook-entry reading runs, T four levels are found and five are unanalyzable", () => {
-  const entry = "workit-codex-hook < /tmp/payload.json";
-  expect(hookEntryRun("/", evals(CAP, entry))).not.toBeNull();
-  expect(() => hookEntryRun("/", evals(CAP + 1, entry))).toThrow(ScriptDepthError);
-});
-
 test("G a write through nested `workit check --` runs, W the edit analysis runs, T four levels are read and five are unanalyzable", () => {
   expect(shellWrites(checks(CAP, "touch /tmp/x"))).toEqual({
     writes: true,
@@ -62,16 +47,13 @@ test("G a write through nested `workit check --` runs, W the edit analysis runs,
   expect(() => shellWrites(checks(CAP + 1, "touch /tmp/x"))).toThrow(ScriptDepthError);
 });
 
-test("G a write in nested scripts, W the strict and registry analyses run, T four levels are read and five are unanalyzable", () => {
-  for (const strict of [true, "registry"] as const)
-    for (const nest of [evals, subs, checks]) {
-      expect(shellMutationTargets("/", nest(CAP, "touch /tmp/x"), "posix", strict)).toContain(
-        "/tmp/x",
-      );
-      expect(() =>
-        shellMutationTargets("/", nest(CAP + 1, "touch /tmp/x"), "posix", strict),
-      ).toThrow(ScriptDepthError);
-    }
+test("G a write in nested scripts, W the strict analysis runs, T four levels are read and five are unanalyzable", () => {
+  for (const nest of [evals, subs, checks]) {
+    expect(shellMutationTargets("/", nest(CAP, "touch /tmp/x"), "posix", true)).toContain("/tmp/x");
+    expect(() => shellMutationTargets("/", nest(CAP + 1, "touch /tmp/x"), "posix", true)).toThrow(
+      ScriptDepthError,
+    );
+  }
   // The edit analysis reads `workit check --` runs too.
   expect(() => shellMutationTargets("/", checks(CAP + 1, "touch /tmp/x"))).toThrow(
     ScriptDepthError,

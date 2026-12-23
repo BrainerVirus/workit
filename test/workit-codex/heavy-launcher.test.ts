@@ -107,7 +107,7 @@ for (const entry of ["source", "dist"] as const)
     const state = env.WORKIT_STATE_DIR ?? "";
     for (const command of [
       `echo forged > ${state}/issued/lead/abc`,
-      `cd ${state} && touch issued-tokens/z`,
+      `touch ${state}/issued-tokens/z`,
     ])
       expect(run(entry, command).hookSpecificOutput.permissionDecision, command).toBe("deny");
     expect(run(entry, `echo ok > ${root}/a.txt`)).toEqual({

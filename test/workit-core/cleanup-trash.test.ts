@@ -371,19 +371,11 @@ test("Given a second sweep that takes the worktree while the first one checks it
   });
 });
 
-test("Given a cleanup killed after it locked a worktree and before it moved it, Then a restore frees it where it is; while the move may still run it is refused", () => {
+test("Given a cleanup killed after it locked a worktree and before it moved it, Then a restore frees it where it is at once", () => {
   const world = setup();
   const { dir, head, branch } = slice(world, "x");
-  const lock = (at: number) => {
-    const stamp = ["workit-trash", new Date(at).toISOString(), branch, head, "x"].join(" ");
-    git(world.main, "worktree", "lock", "--reason", stamp, dir);
-  };
-  lock(Date.now());
-  expect(restoreTrash(world.main, "x")).toEqual({
-    error: "a cleanup is moving x right now; try again",
-  });
-  git(world.main, "worktree", "unlock", dir);
-  lock(Date.now() - DAY);
+  const stamp = ["workit-trash", new Date().toISOString(), branch, head, "x"].join(" ");
+  git(world.main, "worktree", "lock", "--reason", stamp, dir);
   expect(restoreTrash(world.main, "x")).toEqual({ path: dir, branch, notes: [] });
   expect(git(dir, "status", "--porcelain", "--branch")).toBe(`## ${branch}`);
   expect(names(world)).toEqual([]);
@@ -453,9 +445,8 @@ console.log(JSON.stringify(trashWorktree(${JSON.stringify(world.main)}, dir, bra
     const out = await Promise.all(Array.from({ length: 6 }, run));
     const kept = out.flatMap((one) => ("kept" in one ? [one.kept] : []));
     expect(kept).toHaveLength(5);
-    // "it is locked": seen between the lock's creation and its text.
     for (const why of kept)
-      expect(why).toMatch(/^(?:another cleanup (?:took it|is moving it)|it is locked)$/u);
+      expect(why).toMatch(/^another cleanup(?: took it|, purge or restore is working on it)/u);
     expect(names(world)).toContain(name);
     expect(existsSync(path.join(trashDir(world), name, `${name}.txt`))).toBe(true);
   }

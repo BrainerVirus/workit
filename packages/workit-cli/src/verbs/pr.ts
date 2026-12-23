@@ -9,7 +9,9 @@
 // `--unverified --reason` (merge: true only) bypasses the verdict, recorded.
 // `--unreported-ok --reason` merges a head whose CI never reported, after the
 // user's yes (the host's prompt or their own terminal), recorded (#1038).
-// `--subject`/`--body` (squash only) set the squash commit message.
+// A squash lands the PR title as its header (#1166); `--subject`/`--body`
+// (squash only) set the message instead.
+// A bare `<n>` after any verb but create and template is `--pr <n>` (#1173).
 // ready/edit/threads/reply: the lifecycle steps `next` names (audit M13).
 import { progressFor } from "../progress";
 import { endpointMismatch, resolveAutonomy } from "@workit-dev/core/src/autonomy";
@@ -42,6 +44,7 @@ import {
   fillFromCommits,
   mergePullRequest,
   nextHint,
+  squashHeaderOf,
   type CreateOutcome,
   type MergeGrantConsent,
   type MergeInput,
@@ -60,6 +63,7 @@ import {
   INLINE_UNASKED_ENV,
 } from "@workit-dev/core/src/approvals/store";
 import { agentMarker } from "../upgrade/agent-marker";
+import { PR_MERGE_FLAGS, prArgs } from "@workit-dev/core/src/forge/pr-args";
 import { landedBaseGuard } from "@workit-dev/core/src/forge/merge-gate-merged-base";
 import type { MergeMethod } from "@workit-dev/core/src/forge/types";
 import { presentBase } from "@workit-dev/core/src/git/ops";
@@ -127,6 +131,7 @@ import { vcsConfig, type ResolvedReleaseTrack } from "@workit-dev/core/src/core/
 import { checkRoot } from "@workit-dev/core/src/check-config";
 import { changelogApply, rolledNote } from "@workit-dev/core/src/core/changelog";
 import { issueTarget } from "@workit-dev/core/src/forge/issue-ops";
+import { closest } from "../help";
 import { shellQuote } from "../install/paths";
 import { run as runGit } from "./git";
 import { emit, fail, ok, type Io } from "../output";
@@ -141,6 +146,7 @@ import {
   selector,
   unverifiedFlag,
   usage,
+  type FlagSpec,
   type ParsedFlags,
 } from "./forge-common";
 
@@ -497,13 +503,13 @@ export function squashHeaderCheck(cwd: string): MergeInput["squashHeader"] {
   const max = rules?.maxHeader;
   if (!rules || !max || max.level < 2) return undefined;
   return (title, number) => {
-    const header = `${title.split("\n", 1)[0] ?? ""} (#${number})`;
+    const header = squashHeaderOf(title.split("\n", 1)[0] ?? "", number);
     if (header.length <= max.value) return null;
     if (rules.defaultIgnores && DEFAULT_IGNORES.some((pattern) => pattern.test(header)))
       return null;
     const shorter = shortenTitle(title, max.value - ` (#${number})`.length);
     return {
-      error: `title_too_long: the squash commit header ${JSON.stringify(header)} is ${header.length} characters, over the ${max.value} allowed (commitlint header-max-length); GitHub appends " (#${number})" to the PR title`,
+      error: `title_too_long: the squash commit header ${JSON.stringify(header)} is ${header.length} characters, over the ${max.value} allowed (commitlint header-max-length); it is the PR title with its " (#${number})"`,
       unblock: `workit pr edit --pr ${number} --title ${shellQuote(shorter)}  # then workit pr merge again; or --subject <header of at most ${max.value} characters>`,
     };
   };
@@ -554,23 +560,46 @@ const withValue = (sub: string, argv: readonly string[], flag: string, value: st
 const withTitle = (sub: string, argv: readonly string[], title: string): string =>
   withValue(sub, argv, "--title", title);
 
-const STATUS_USAGE = "workit pr status [--pr <n> | --branch <b>] [--log-lines 60] [--json]";
+const STATUS_USAGE = "workit pr status [<n> | --pr <n> | --branch <b>] [--log-lines 60] [--json]";
 /** Every forge call of one `pr create` together, under a typical 120 s host shell timeout (#644). */
 const PR_CREATE_BUDGET_MS = 90_000;
 
 const CREATE_USAGE =
   'workit pr create [--base <b> | --track <t>] (--title <t ≤100 chars> [--body <text> | --body-file <f|->] | --fill) [--issue <#n|ID|url>… [--refs]] [--label <l>]… [--reviewer <login>]… [--draft] [--changelog "<Section>: <entry>" | --no-changelog <reason>] [--json]';
 const MERGE_USAGE =
-  "workit pr merge [--pr <n>] [--squash|--merge|--rebase | --method squash|merge|rebase] [--subject <s>] [--body <b> | --body-file <f|->] [--delete-branch | --keep-branch] [--unverified --reason <why>] [--base-red-ok --reason <why>] [--others-pr --reason <why>] [--allow-failing <check>… --reason <why>] [--unreported-ok --reason <why>] [--json]";
-const READY_USAGE = "workit pr ready [--pr <n>] [--undo] [--others-pr --reason <why>] [--json]";
+  "workit pr merge [<n> | --pr <n>] [--squash|--merge|--rebase | --method squash|merge|rebase] [--subject <s>] [--body <b> | --body-file <f|->] [--delete-branch | --keep-branch] [--unverified --reason <why>] [--base-red-ok --reason <why>] [--others-pr --reason <why>] [--allow-failing <check>… --reason <why>] [--unreported-ok --reason <why>] [--json]";
+const READY_USAGE =
+  "workit pr ready [<n> | --pr <n>] [--undo] [--others-pr --reason <why>] [--json]";
 const EDIT_USAGE =
-  "workit pr edit [--pr <n>] [--title <t>] [--body-file <f|->] [--add-label <l>]… [--remove-label <l>]… [--add-reviewer <login>]… [--base <b>] [--others-pr --reason <why>] [--json]";
-const THREADS_USAGE = "workit pr threads [--pr <n>] [--json]";
+  "workit pr edit [<n> | --pr <n>] [--title <t>] [--body-file <f|->] [--add-label <l>]… [--remove-label <l>]… [--add-reviewer <login>]… [--base <b>] [--others-pr --reason <why>] [--json]";
+const THREADS_USAGE = "workit pr threads [<n> | --pr <n>] [--json]";
 const REPLY_USAGE =
-  "workit pr reply [--pr <n>] --thread <id> [--body-file <f|->] [--resolve] [--json]";
+  "workit pr reply [<n> | --pr <n>] --thread <id> [--body-file <f|->] [--resolve] [--json]";
 const TEMPLATE_USAGE = "workit pr template [--json]";
 const USAGE =
   "workit pr status|create|template|merge|ready|edit|threads|reply ... (workit help pr)";
+
+/**
+ * The flags of a verb that acts on one PR, where a bare `<n>` means `--pr <n>`
+ * (#1173). Two different numbers are refused; any other bare word is too,
+ * naming the option it is nearest to.
+ */
+function parsePrFlags(argv: readonly string[], spec: FlagSpec): ParsedFlags | string {
+  const flags = parseFlags(argv, { ...spec, pr: "list" });
+  if (typeof flags === "string") return flags;
+  const { numbers, stray } = prArgs(argv, spec) ?? { numbers: [], stray: flags.positionals };
+  if (stray.length) {
+    const near = closest(stray[0], Object.keys(spec));
+    return `unexpected argument ${stray[0]}${near ? `; did you mean --${near}?` : ""}`;
+  }
+  if (numbers.length > 1) return `two PR numbers: ${numbers.join(" and ")}; pass one`;
+  const [pr] = numbers;
+  return {
+    ...flags,
+    positionals: [],
+    values: pr === undefined ? flags.values : { ...flags.values, pr },
+  };
+}
 
 /** The command that sets the workspace's prTemplate. */
 const prTemplateHint = (workspace: string | null, value: string): string =>
@@ -659,14 +688,11 @@ const prLabel = (kind: string, number: number): string =>
   `${kind === "github" ? "PR #" : "MR !"}${number}`;
 
 async function status(argv: string[], io: Io): Promise<number> {
-  const flags = parseFlags(argv, {
-    pr: "value",
+  const flags = parsePrFlags(argv, {
     branch: "value",
     "log-lines": "value",
   });
   if (typeof flags === "string") return usage(io, flags, STATUS_USAGE);
-  if (flags.positionals.length)
-    return usage(io, `unexpected argument ${flags.positionals[0]}`, STATUS_USAGE);
   const picked = selector(flags);
   if (typeof picked === "string") return usage(io, picked, STATUS_USAGE);
   const { pr, branch: pickedBranch } = picked;
@@ -1747,24 +1773,7 @@ function mergeGrantConsent(
 }
 
 async function merge(argv: string[], io: Io): Promise<number> {
-  const flags = parseFlags(argv, {
-    pr: "value",
-    method: "value",
-    squash: "boolean",
-    merge: "boolean",
-    rebase: "boolean",
-    "delete-branch": "boolean",
-    "keep-branch": "boolean",
-    unverified: "boolean",
-    "base-red-ok": "boolean",
-    "others-pr": "boolean",
-    "allow-failing": "list",
-    "unreported-ok": "boolean",
-    reason: "value",
-    subject: "value",
-    body: "value",
-    "body-file": "value",
-  });
+  const flags = parsePrFlags(argv, PR_MERGE_FLAGS);
   if (typeof flags === "string") return usage(io, flags, MERGE_USAGE);
   const baseRedOk = flags.booleans.has("base-red-ok");
   const baseRedReason = flags.values.reason?.trim();
@@ -1804,8 +1813,6 @@ async function merge(argv: string[], io: Io): Promise<number> {
       ? null
       : unverifiedFlag(flags);
   if (typeof unverified === "string") return usage(io, unverified, MERGE_USAGE);
-  if (flags.positionals.length)
-    return usage(io, `unexpected argument ${flags.positionals[0]}`, MERGE_USAGE);
   if (flags.booleans.has("delete-branch") && flags.booleans.has("keep-branch"))
     return usage(io, "pass --delete-branch or --keep-branch, not both", MERGE_USAGE);
   const picked = selector(flags);
@@ -1817,8 +1824,14 @@ async function merge(argv: string[], io: Io): Promise<number> {
   if (aliases.length > 1 || (aliases.length === 1 && flags.values.method !== undefined))
     return usage(io, "pass one of --squash, --merge, --rebase or --method", MERGE_USAGE);
   const method = aliases[0] ?? flags.values.method ?? "squash";
-  if (!METHODS.has(method))
-    return usage(io, "--method must be squash, merge or rebase", MERGE_USAGE);
+  if (!METHODS.has(method)) {
+    const near = closest(method, METHODS);
+    return usage(
+      io,
+      `--method must be squash, merge or rebase (got "${method}"${near ? `; did you mean ${near}?` : ""})`,
+      MERGE_USAGE,
+    );
+  }
   const { subject } = flags.values;
   if (flags.values.body !== undefined && flags.values["body-file"] !== undefined)
     return usage(io, "pass --body or --body-file, not both", MERGE_USAGE);
@@ -1990,15 +2003,12 @@ function othersPrFlag(flags: ParsedFlags): { reason: string } | null | string {
 }
 
 async function ready(argv: string[], io: Io): Promise<number> {
-  const flags = parseFlags(argv, {
-    pr: "value",
+  const flags = parsePrFlags(argv, {
     undo: "boolean",
     "others-pr": "boolean",
     reason: "value",
   });
   if (typeof flags === "string") return usage(io, flags, READY_USAGE);
-  if (flags.positionals.length)
-    return usage(io, `unexpected argument ${flags.positionals[0]}`, READY_USAGE);
   const picked = selector(flags);
   if (typeof picked === "string") return usage(io, picked, READY_USAGE);
   const { pr } = picked;
@@ -2019,8 +2029,7 @@ async function ready(argv: string[], io: Io): Promise<number> {
 }
 
 async function edit(argv: string[], io: Io): Promise<number> {
-  const flags = parseFlags(argv, {
-    pr: "value",
+  const flags = parsePrFlags(argv, {
     title: "value",
     "body-file": "value",
     base: "value",
@@ -2031,8 +2040,6 @@ async function edit(argv: string[], io: Io): Promise<number> {
     reason: "value",
   });
   if (typeof flags === "string") return usage(io, flags, EDIT_USAGE);
-  if (flags.positionals.length)
-    return usage(io, `unexpected argument ${flags.positionals[0]}`, EDIT_USAGE);
   const picked = selector(flags);
   if (typeof picked === "string") return usage(io, picked, EDIT_USAGE);
   const { pr } = picked;
@@ -2089,10 +2096,8 @@ async function edit(argv: string[], io: Io): Promise<number> {
 }
 
 async function threads(argv: string[], io: Io): Promise<number> {
-  const flags = parseFlags(argv, { pr: "value" });
+  const flags = parsePrFlags(argv, {});
   if (typeof flags === "string") return usage(io, flags, THREADS_USAGE);
-  if (flags.positionals.length)
-    return usage(io, `unexpected argument ${flags.positionals[0]}`, THREADS_USAGE);
   const picked = selector(flags);
   if (typeof picked === "string") return usage(io, picked, THREADS_USAGE);
   const { pr } = picked;
@@ -2111,15 +2116,12 @@ async function threads(argv: string[], io: Io): Promise<number> {
 }
 
 async function reply(argv: string[], io: Io): Promise<number> {
-  const flags = parseFlags(argv, {
-    pr: "value",
+  const flags = parsePrFlags(argv, {
     thread: "value",
     "body-file": "value",
     resolve: "boolean",
   });
   if (typeof flags === "string") return usage(io, flags, REPLY_USAGE);
-  if (flags.positionals.length)
-    return usage(io, `unexpected argument ${flags.positionals[0]}`, REPLY_USAGE);
   const picked = selector(flags);
   if (typeof picked === "string") return usage(io, picked, REPLY_USAGE);
   const { pr } = picked;
@@ -2149,6 +2151,8 @@ async function reply(argv: string[], io: Io): Promise<number> {
   ]);
 }
 
+const SUBCOMMANDS = ["status", "create", "template", "merge", "ready", "edit", "threads", "reply"];
+
 export async function run(argv: string[], io: Io): Promise<number> {
   const [sub, ...rest] = argv;
   if (sub === "status") return status(rest, io);
@@ -2159,9 +2163,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
   if (sub === "edit") return edit(rest, io);
   if (sub === "threads") return threads(rest, io);
   if (sub === "reply") return reply(rest, io);
-  return usage(
-    io,
-    sub && !sub.startsWith("-") ? `unknown pr subcommand "${sub}"` : "missing pr subcommand",
-    USAGE,
-  );
+  if (!sub || sub.startsWith("-")) return usage(io, "missing pr subcommand", USAGE);
+  const near = closest(sub, SUBCOMMANDS);
+  return usage(io, `unknown pr subcommand "${sub}"${near ? `; did you mean ${near}?` : ""}`, USAGE);
 }

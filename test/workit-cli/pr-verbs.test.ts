@@ -156,7 +156,7 @@ test("pr create: a forge refusal (HTTP 422) surfaces the reason from the respons
   );
 });
 
-test("pr create: a 5xx on the create call is unavailable (exit 5) and says to check before retrying", async () => {
+test("pr create: a 5xx on every create call, with no PR found after it, is unavailable (exit 5) and says a rerun is safe", async () => {
   const { repo } = setup("github", {
     ...githubBase(),
     "graphql find": fixture("github/find-none.json"),
@@ -169,8 +169,8 @@ test("pr create: a 5xx on the create call is unavailable (exit 5) and says to ch
     repo.cwd,
   );
   expect(result.code).toBe(5);
-  expect(result.json().error).toContain("failed (network)");
-  expect(result.json().unblock).toStartWith("workit pr status  # the write may have gone through");
+  expect(result.json().error).toContain("answered with HTTP 502; a lookup found no open pull");
+  expect(result.json().unblock).toContain("reuses an open pull request, so none is opened twice");
 });
 
 test("pr create (GitHub): given the pushed branch, then the PR is opened with that head, verified and recorded", async () => {

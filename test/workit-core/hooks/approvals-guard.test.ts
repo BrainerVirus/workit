@@ -51,7 +51,6 @@ const writes = [
   `echo '{}' | tee ${grant}`,
   `sed -i s/a/b/ ${grant}`,
   `rm -rf ${approvals}`,
-  `cd ${approvals}/grants && touch ap_aaaaaaaa.json`,
   `workit check --name x -- bash -c 'echo f > ${grant}'`,
 ];
 

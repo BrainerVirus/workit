@@ -80,7 +80,13 @@ import {
   remoteRefTip,
   resolveRef,
 } from "./rev";
-import { hideUnstaged, type HiddenUnstaged } from "./hide-unstaged";
+import {
+  commitTurn,
+  hideUnstaged,
+  processAlive,
+  swapLeft,
+  type HiddenUnstaged,
+} from "./hide-unstaged";
 
 /** Commits run the repository's hooks (lint, tests), so they get a long bound. */
 const COMMIT_TIMEOUT_MS = 10 * 60_000;
@@ -942,16 +948,6 @@ const literalTop = (file: string) => `:(top,literal)${file}`;
 const PRIVATE_INDEX = /^workit-commit-(\d+)-(\d+)\.index(?:\.lock)?$/u;
 const PRIVATE_INDEX_TTL_MS = 60 * 60_000;
 
-const processAlive = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    // EPERM: the process exists under another user.
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
-};
-
 /**
  * Best effort: remove private indexes (and their locks) a killed commit left
  * in `dir`, those whose process is gone or that are over an hour old.
@@ -1009,26 +1005,47 @@ function pathCommitIndex(
   return { file };
 }
 
-export function gitCommit(
+export function gitCommit(cwd: string, input: CommitInput): ForgeResult<CommitOutcome> {
+  const turn = commitTurn(cwd);
+  if ("error" in turn) return failure("blocked", turn.error, "run the same commit again");
+  try {
+    // Its file is missing or has a stray copy beside it: any commit could record that.
+    const left = turn.killed.filter(swapLeft);
+    if (left.length)
+      return failure(
+        "blocked",
+        `a killed commit left a file moved aside in ${left.join(", ")}`,
+        "workit gc --unstaged --apply, then the same commit",
+      );
+    return commitInTurn(cwd, input, turn.killed);
+  } finally {
+    turn.leave();
+  }
+}
+
+type CommitInput = {
+  /** The new message; with `amend` and no message the amended commit's is kept. */
+  message?: string | null;
+  all?: boolean;
+  paths?: readonly string[];
+  /** With paths: commit each one's whole working tree even when staged in part. */
+  whole?: boolean;
+  /** Commit exactly the index; nothing is added. */
+  staged?: boolean;
+  /** Replace the branch's last commit (`git commit --amend`). */
+  amend?: boolean;
+  /** Record a commit even when it changes no file. */
+  allowEmpty?: boolean;
+  /** Extra `Key: value` trailers for this commit (`--trailer`, e.g. Co-Authored-By). */
+  trailers?: readonly string[];
+  actor: LedgerActor;
+  env?: NodeJS.ProcessEnv;
+};
+
+function commitInTurn(
   cwd: string,
-  input: {
-    /** The new message; with `amend` and no message the amended commit's is kept. */
-    message?: string | null;
-    all?: boolean;
-    paths?: readonly string[];
-    /** With paths: commit each one's whole working tree even when staged in part. */
-    whole?: boolean;
-    /** Commit exactly the index; nothing is added. */
-    staged?: boolean;
-    /** Replace the branch's last commit (`git commit --amend`). */
-    amend?: boolean;
-    /** Record a commit even when it changes no file. */
-    allowEmpty?: boolean;
-    /** Extra `Key: value` trailers for this commit (`--trailer`, e.g. Co-Authored-By). */
-    trailers?: readonly string[];
-    actor: LedgerActor;
-    env?: NodeJS.ProcessEnv;
-  },
+  input: CommitInput,
+  killed: readonly string[],
 ): ForgeResult<CommitOutcome> {
   const given = input.message?.trim() ?? "";
   if (!given && !input.amend)
@@ -1253,7 +1270,7 @@ export function gitCommit(
     }
     hidden = hid;
   }
-  let committed: Run;
+  let committed: Run | null = null;
   let unrestored: string | null = null;
   try {
     committed = git(cwd, args, {
@@ -1266,8 +1283,11 @@ export function gitCommit(
       },
     });
   } finally {
-    if (partialIndex) rmSync(partialIndex, { force: true });
-    unrestored = hidden?.restore() ?? null;
+    try {
+      unrestored = hidden?.restore(partialIndex ?? undefined, !committed?.ok) ?? null;
+    } finally {
+      if (partialIndex) rmSync(partialIndex, { force: true });
+    }
   }
   if (!committed.ok) {
     // A path staged whole stays staged whole: a refusing hook's formatter
@@ -1300,9 +1320,13 @@ export function gitCommit(
         : ["diff-tree", "--root", "--no-commit-id", "--name-only", "-r", "-z", sha],
     ).stdout,
   );
-  const leftDirty = dirtEntries(cwd).length;
   const notes: string[] = [];
   if (unrestored) notes.push(unrestored);
+  if (killed.length)
+    notes.push(
+      `a killed commit left unstaged changes in ${killed.join(", ")}: workit gc --unstaged --apply puts them back`,
+    );
+  const leftDirty = dirtEntries(cwd).length;
   if (rewrote)
     notes.push(
       `rewrote the wip subject to this repository's commit style: ${rewrote} (squash or reword it before the PR)`,

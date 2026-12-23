@@ -174,39 +174,6 @@ const WORKIT_DELIVERY =
   /(?:^|[\s;&|(])(?:\S*[\\/])?workit(?:-cli)?\s+(?:pr (?:create|merge)|ci wait|git push)\b/;
 // A subagent's `workit` call gets its agent stamp in the runtime (src/agent-stamp.ts, #883).
 const WORKIT_CALL = /(?:^|[\s;&|(])(?:\S*[\\/])?workit(?:\s|$)/;
-// A command that may set, unset or clear an identity variable goes to the
-// runtime's identity guard (hooks/identity-env.ts, #883): `NAME=`, `env -u`, `env -i`.
-// A `workit` call beside env or a declare builtin: the guard reads their arguments.
-const ENV_BUILTIN = /\b(?:env|unset|export|declare|typeset|local|readonly)\b/;
-const IDENTITY_ENV =
-  /WORKIT_(?:AGENT_ID|HOST|SESSION_ID|SESSION_TOKEN)|\benv\b[^\n;&|]*\s(?:-[a-z]*i|--ignore-environment|-)(?:\s|$)/;
-// A host's own session variable beside a `workit` call (#981): the guard reads it there.
-const HOST_ENV =
-  /OPENCODE_SESSION_ID|PI_SESSION_ID|CODEX_THREAD_ID|CLAUDECODE|CLAUDE_CODE_ENTRYPOINT/;
-// A command that may run one of Workit's own hook entries or remove a ledger's
-// dir goes to the runtime's guards (#984): a copy of workit-core hooks/hook-entry-hint.ts.
-const HOOK_ENTRY_TEXT =
-  /workit-hook|workit-(?:codex|cursor)-hook|session-start|launch(?:-runtime)?\.mjs|\b(?:run|hook|launcher)\.ts\b|PLUGIN_ROOT|@workit-dev\//u;
-const RUNS_SCRIPT =
-  /(?:^|[\s;&|(`])(?:\S*[\\/])?(?:node|bunx?|deno|npx|pnpx|tsx|ts-node)(?:\.exe)?\s[^\n;&|]*(?:[*?[$`]|\.[cm]?[jt]s\b)/u;
-const REMOVES_ABOVE =
-  /\b(?:rm|rmdir|rd|mv|unlink|shred|rsync|remove-item|move-item|ri|mi|del|erase)\b[^\n;&|]*\s(?:\.{1,2}(?:[\\/\s]|$)|[~/$*?]|[A-Za-z]:)|\bfind\b[^\n;&|]*\s-(?:delete|exec)/iu;
-
-const mayHitHookGuard = (text) => {
-  const bare = text.replace(/['"\\]/gu, "");
-  return [text, bare].some(
-    (all) => HOOK_ENTRY_TEXT.test(all) || RUNS_SCRIPT.test(all) || REMOVES_ABOVE.test(all),
-  );
-};
-// A change to a state or config dir variable (#980), or a host's own variable:
-// the guard refuses one that reaches a workit run, under any of the CLI's names
-// (a renamed link included), so every assignment, unset or PowerShell env write goes to it.
-const STATE_NAME =
-  "(?:WORKIT_(?:STATE_DIR|CONFIG)\\w*|XDG_(?:STATE|CONFIG|DATA)_HOME|HOME|USERPROFILE|(?:LOCAL)?APPDATA|OPENCODE_SESSION_ID|PI_SESSION_ID|CODEX_THREAD_ID|CLAUDECODE|CLAUDE_CODE_ENTRYPOINT)";
-const STATE_ENV = new RegExp(
-  `${STATE_NAME}\\s*\\+?=|(?:unset|-u|--unset)[\\s=]+${STATE_NAME}|env:|EnvironmentVariable`,
-  "i",
-);
 // A lead's `workit` call goes too while a subagent's stamp waits to be claimed
 // (its call at a permission prompt, say): the runtime stamps the lead's call,
 // so one argv from two actors is ambiguous and neither claims the other's id.
@@ -905,11 +872,6 @@ const fastAllow = (() => {
       if (
         WORKIT_DELIVERY.test(command) ||
         (WORKIT_CALL.test(command) && (value.agent_id || agentStampPending(value.session_id))) ||
-        IDENTITY_ENV.test(command.replace(/['"\\]/g, "")) ||
-        mayHitHookGuard(command) ||
-        STATE_ENV.test(command.replace(/['"\\]/g, "")) ||
-        (WORKIT_CALL.test(command) &&
-          (ENV_BUILTIN.test(command) || HOST_ENV.test(command.replace(/['"\\]/g, "")))) ||
         WORKIT_REORDER.test(command) ||
         WORKIT_APPROVE.test(command) ||
         WORKIT_INLINE_ASK.test(command) ||

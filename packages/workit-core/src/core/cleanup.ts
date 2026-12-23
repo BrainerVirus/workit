@@ -7,7 +7,8 @@
 // `<repo>-wt`/`workit-wt` dirs beside a project, the temp dir), stale
 // registrations, and local branches whose remote is gone once merged.
 // A worktree is not deleted but moved to the trash beside it (trashWorktree)
-// and a deleted branch keeps a backup ref, both for TRASH_DAYS: git can hide
+// and a deleted branch keeps a backup ref, both for TRASH_DAYS (a trash over
+// TRASH_BYTES lets its oldest worktrees go sooner): git can hide
 // work from every check, so a miss costs a restore (`workit gc --restore`).
 // Ignored files under a regenerable dir (the built-in list, plus the repo's
 // `cleanup.regenerable` globs in .workit/checks.json) do not keep a worktree
@@ -17,6 +18,7 @@
 // and goes once no process has its cwd there: at the end of that merge, else
 // at the next merge or gc.
 import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -50,6 +52,13 @@ import { workspaceReleaseTracks, trackBranches } from "./release-tracks";
 import { heldWithin, stopProcesses } from "./procs";
 import { removeTree } from "./remove-tree";
 import { leaseDir, parseLease, staleReason } from "./resources";
+import {
+  classifyLockOwner,
+  localLockHost,
+  parseMetadataLockOrNull,
+  processStartOf,
+  TASK_STORE_LOCK,
+} from "./store-lock";
 import { isWorkitMarkerPath } from "./task-store";
 import { legacyWorktreesDir, stateDir, worktreesDir } from "./workit-paths.mjs";
 import { matchWorkspace, workspaceCleanup } from "./workspaces";
@@ -108,6 +117,15 @@ const namesIn = (dir: string): string[] | null => {
     return fs.readdirSync(dir);
   } catch (error) {
     return missing(error) ? [] : null;
+  }
+};
+
+/** The text of `file`, or null when it cannot be read. */
+const textOf = (file: string): string | null => {
+  try {
+    return fs.readFileSync(file, "utf8");
+  } catch {
+    return null;
   }
 };
 
@@ -499,9 +517,16 @@ const markLanded = (worktree: string, state: Landed): void => {
 };
 
 const landedState = (worktree: string): Landed | null => {
-  const file = landedFile(worktree);
+  const dir = gitDirOf(worktree);
+  return dir === null ? null : landedIn(dir);
+};
+
+/** landedState, from the worktree's git dir. */
+const landedIn = (admin: string): Landed | null => {
   try {
-    const value = file ? (JSON.parse(fs.readFileSync(file, "utf8")) as Partial<Landed>) : null;
+    const value = JSON.parse(
+      fs.readFileSync(path.join(admin, LANDED_FILE), "utf8"),
+    ) as Partial<Landed>;
     return typeof value?.head === "string"
       ? {
           head: value.head,
@@ -767,6 +792,8 @@ export function remoteBranchGone(cwd: string, branch: string): boolean {
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** How long a merged worktree and a deleted branch can be restored. */
 const TRASH_DAYS = 14;
+/** The size one repository's trash may reach before its oldest entries go early. */
+const TRASH_BYTES = 5 * 1024 ** 3;
 /** Beside the worktree, so the move never crosses volumes (it would fail). */
 const TRASH_DIR = ".trash";
 /** `<TRASH_REFS>/<yyyymmdd>[_<n>]/<branch>`: a deleted branch's tip. Local: Workit pushes and fetches named refs only. */
@@ -835,6 +862,173 @@ export const trashEntries = (cwd: string): TrashEntry[] =>
         until: dayAfter(at, TRASH_DAYS),
       };
     });
+
+/** The git dir of every linked worktree, by worktree path; read from the admin dirs, so of one that is away too. */
+const adminDirs = (cwd: string): Map<string, string> => {
+  const out = new Map<string, string>();
+  const common = gitRun(cwd, ["rev-parse", "--git-common-dir"]);
+  if (!common.ok) return out;
+  const root = path.join(path.resolve(cwd, common.stdout.trim()), "worktrees");
+  for (const name of namesIn(root) ?? []) {
+    const admin = path.join(root, name);
+    const link = textOf(path.join(admin, "gitdir"));
+    if (link) out.set(path.dirname(path.resolve(admin, link.trim())), admin);
+  }
+  return out;
+};
+
+/** What linkSync says where the filesystem has no hard links. */
+const NO_LINKS = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EINVAL"]);
+
+/** Create `file` with its text in one step, so nobody sees it empty; throws EEXIST when it is there. */
+const createWhole = (file: string, text: string): void => {
+  const draft = path.join(path.dirname(file), `workit-draft-${process.pid}`);
+  try {
+    fs.writeFileSync(draft, text);
+    fs.linkSync(draft, file);
+  } catch (error) {
+    if (!NO_LINKS.has((error as NodeJS.ErrnoException).code ?? "")) throw error;
+    fs.writeFileSync(file, text, { flag: "wx" });
+  } finally {
+    fs.rmSync(draft, { force: true });
+  }
+};
+
+/** In a worktree's git dir: who moves, purges or restores it now. */
+const CLAIM_FILE = "workit-claim";
+
+/**
+ * Claim a worktree, so that a cleanup, a purge and a restore of it never
+ * overlap: a function that releases it, or why it cannot be had. A claim whose
+ * owner died is not removed but followed by one named after it, which only one
+ * process can create; the last of that chain holds. The first file goes first
+ * on release, so whoever still finds it knows that the chain is whole.
+ */
+const claimWorktree = (admin: string | undefined): (() => void) | string => {
+  if (!admin) return "its git dir cannot be found";
+  const first = path.join(admin, CLAIM_FILE);
+  const mine = JSON.stringify({
+    pid: process.pid,
+    processStart: processStartOf(process.pid),
+    host: localLockHost(),
+    nonce: randomUUID(),
+  });
+  for (;;) {
+    const dead: { file: string; text: string }[] = [];
+    let file = first;
+    try {
+      for (;;)
+        try {
+          createWhole(file, mine);
+          break;
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+          const text = fs.readFileSync(file, "utf8");
+          const owner = parseMetadataLockOrNull(text);
+          const age = Date.now() - fs.statSync(file).mtimeMs;
+          if (classifyLockOwner(owner, age, localLockHost(), TASK_STORE_LOCK).state !== "stale")
+            return `another cleanup, purge or restore is working on it${owner ? ` (pid ${owner.pid})` : ""}; try again`;
+          dead.push({ file, text });
+          file = `${first}-${owner?.nonce ?? `torn-${dead.length}`}`;
+        }
+    } catch (error) {
+      if (!missing(error)) return (error as Error).message;
+      if (!fs.existsSync(admin)) return GONE;
+      // Released while it was read.
+      continue;
+    }
+    const expected = dead[0]?.text ?? mine;
+    if (textOf(first) === expected)
+      return () => {
+        // A purge removes the git dir, and a new worktree may have its name by now.
+        if (textOf(first) !== expected) return;
+        for (const old of [...dead.map((claim) => claim.file), file])
+          fs.rmSync(old, { force: true });
+      };
+    fs.rmSync(file, { force: true });
+  }
+};
+
+/** In the trashed worktree's git dir: the inode of its trash dir, the tree's size, and that a purge began to delete it. */
+const TRASHED_FILE = "workit-trashed.json";
+type TrashRecord = { dir: number | null; bytes: number | null; purging: boolean };
+
+const readRecord = (admin: string | undefined): TrashRecord | null => {
+  const text = admin ? textOf(path.join(admin, TRASHED_FILE)) : null;
+  try {
+    const value = text ? (JSON.parse(text) as Partial<TrashRecord>) : null;
+    return (
+      value && {
+        dir: typeof value.dir === "number" ? value.dir : null,
+        bytes: typeof value.bytes === "number" ? value.bytes : null,
+        purging: value.purging === true,
+      }
+    );
+  } catch {
+    return null;
+  }
+};
+
+const writeRecord = (admin: string, tree: string, bytes: number | null, purging: boolean): void => {
+  const record: TrashRecord = { dir: fs.statSync(path.dirname(tree)).ino, bytes, purging };
+  fs.writeFileSync(path.join(admin, TRASHED_FILE), JSON.stringify(record));
+};
+
+/**
+ * Why a trash entry whose tree is missing is not known to be deleted, or null:
+ * its trash dir is missing or another one, as when the state dir was moved or
+ * is not mounted. Only with that very dir there, by its record, was the tree
+ * deleted by hand.
+ */
+const unreachable = (entry: TrashEntry, record: TrashRecord | null): string | null => {
+  const dir = path.dirname(entry.path);
+  try {
+    fs.lstatSync(entry.path);
+    return null;
+  } catch (error) {
+    if (missing(error))
+      try {
+        if (record?.dir === fs.statSync(dir).ino) return null;
+      } catch {
+        // The dir is away too.
+      }
+  }
+  return `${entry.path} cannot be reached: its directory was moved, unmounted or deleted; if it is gone for good, git worktree remove --force --force ${entry.path}`;
+};
+
+/** Remove an empty trash dir, unless an entry is still registered there: a missing dir reads as unreachable. */
+const tidyTrash = (cwd: string, dir: string): void => {
+  if (!trashEntries(cwd).some((entry) => path.dirname(entry.path) === dir)) removeIfEmpty(dir);
+};
+
+/** Point a trashed tree's HEAD at its commit. Not `git switch --detach`: that runs the post-checkout hook. */
+const detachTrashed = (tree: string, head: string): string | null =>
+  gitError(tree, ["update-ref", "--no-deref", "HEAD", head, head]);
+
+/** The branches trashed trees are still on: a cleanup was cut short, or is under way. */
+const attachedTrash = (
+  cwd: string,
+): { entry: TrashEntry; branch: string; head: string | null }[] => {
+  const entries = new Map(trashEntries(cwd).map((entry) => [entry.path, entry]));
+  return registeredWorktrees(cwd).flatMap(({ path: tree, branch, head }) => {
+    const entry = entries.get(path.resolve(tree));
+    return entry && branch ? [{ entry, branch, head }] : [];
+  });
+};
+
+/** Finish what a cleanup killed between the move and the detach left; the branch may go only then. */
+const finishTrash = (cwd: string): void => {
+  const attached = attachedTrash(cwd).filter(
+    ({ entry, head }) => !unmoved(entry) && head === entry.head,
+  );
+  const admins = attached.length ? adminDirs(cwd) : null;
+  for (const { entry } of attached) {
+    const claim = claimWorktree(admins?.get(entry.path));
+    if (typeof claim === "string") continue;
+    detachTrashed(entry.path, entry.head);
+    claim();
+  }
+};
 
 /** The deleted branches with a backup ref, oldest first. */
 export const trashedBranches = (cwd: string): TrashedBranch[] =>
@@ -905,17 +1099,15 @@ const dropRegenerable = (tree: string, globs: readonly string[]): void => {
 };
 
 /**
- * Lock `worktree` as `git worktree lock --reason` does, for one caller only:
- * git looks for the lock and writes it in two steps, so two cleanups at once
- * can both get it. Why it cannot be had, or null.
+ * Lock `worktree` as `git worktree lock --reason` does, but never over a lock
+ * made meanwhile, and with its text at once: an empty one is what `git worktree
+ * lock` without a reason writes, so a cleanup killed in between must not leave
+ * that. Why it cannot be had, or null.
  */
-const takeLock = (worktree: string, reason: string): string | null => {
-  const dir = gitDirOf(worktree);
-  if (dir === null) return fs.existsSync(worktree) ? "its git dir cannot be read" : GONE;
-  if (path.basename(path.dirname(dir)) !== "worktrees") return "it is no linked worktree";
-  const file = path.join(dir, "locked");
+const takeLock = (worktree: string, admin: string, reason: string): string | null => {
+  const file = path.join(admin, "locked");
   try {
-    fs.writeFileSync(file, `${reason}\n`, { flag: "wx" });
+    createWhole(file, `${reason}\n`);
     return null;
   } catch (error) {
     if (!fs.existsSync(worktree)) return GONE;
@@ -923,7 +1115,7 @@ const takeLock = (worktree: string, reason: string): string | null => {
   }
   try {
     const held = fs.readFileSync(file, "utf8").trim();
-    if (held.startsWith(TRASH_REASON)) return "another cleanup is moving it";
+    if (held.startsWith(TRASH_REASON)) return "a cleanup that was cut short has locked it";
     return held ? `it is locked: ${firstLine(held)}` : "it is locked";
   } catch {
     return "it is locked";
@@ -933,12 +1125,34 @@ const takeLock = (worktree: string, reason: string): string | null => {
 /**
  * Move a merged worktree to the trash beside it, detached at `head`. It stays
  * registered and locked, so git keeps its commits, reflog and index through
- * any gc (its own refs need pinOwnRefs). The lock comes first: only one cleanup can take it, and no
- * sweep sees it half moved. A step that fails is undone; `kept` says why.
+ * any gc (its own refs need pinOwnRefs). The claim comes first, then the lock:
+ * no sweep sees it half moved. A step that fails is undone; `kept` says why.
  */
 export function trashWorktree(
   cwd: string,
   worktree: string,
+  branch: string | null,
+  head: string,
+): { trashed: TrashEntry } | { kept: string } {
+  const admin = gitDirOf(worktree);
+  if (admin === null)
+    return { kept: fs.existsSync(worktree) ? "its git dir cannot be read" : GONE };
+  if (path.basename(path.dirname(admin)) !== "worktrees")
+    return { kept: "it is no linked worktree" };
+  const claim = claimWorktree(admin);
+  if (typeof claim === "string") return { kept: claim };
+  try {
+    return moveToTrash(cwd, worktree, admin, branch, head);
+  } finally {
+    claim();
+  }
+}
+
+/** trashWorktree under its claim. */
+function moveToTrash(
+  cwd: string,
+  worktree: string,
+  admin: string,
   branch: string | null,
   head: string,
 ): { trashed: TrashEntry } | { kept: string } {
@@ -951,7 +1165,7 @@ export function trashWorktree(
   for (let nth = 2; names.has(name) || fs.existsSync(path.join(dir, name)); nth++)
     name = `${slug}-${nth}`;
   const target = path.join(dir, name);
-  const locked = takeLock(worktree, reason);
+  const locked = takeLock(worktree, admin, reason);
   if (locked) return { kept: locked };
   const move = (from: string, to: string): string | null =>
     gitError(cwd, ["worktree", "move", "--force", "--force", from, to], SLOW);
@@ -964,18 +1178,22 @@ export function trashWorktree(
     failed = (error as Error).message;
   }
   if (failed === null) {
-    // Not `git switch --detach`: that runs the post-checkout hook.
-    failed = gitError(target, ["update-ref", "--no-deref", "HEAD", head, head]);
+    failed = detachTrashed(target, head);
     if (failed !== null && move(target, worktree) !== null)
       return { kept: `${failed}; it is in the trash: workit gc --restore ${name}` };
   }
   if (failed !== null) {
     unpin(cwd, pins);
     gitRun(cwd, ["worktree", "unlock", worktree]);
-    removeIfEmpty(dir);
+    tidyTrash(cwd, dir);
     return { kept: failed };
   }
   dropRegenerable(target, repoRegenerable(cwd));
+  try {
+    writeRecord(admin, target, directoryBytes(target), false);
+  } catch {
+    // Unrecorded, its size is measured when asked for.
+  }
   return {
     trashed: {
       name,
@@ -990,17 +1208,21 @@ export function trashWorktree(
 }
 
 export type TrashPurge = {
-  purged: { name: string; at: string }[];
+  /** `early`: before its days were over, for the size limit. */
+  purged: { name: string; at: string; early?: true }[];
   branches: { name: string; at: string }[];
   kept: { name: string; reason: string }[];
   /** Directories left empty, removed. */
   dirs: string[];
+  /** Why the trash stays over its size limit. */
+  over?: string;
 };
 
-/** Why an expired trash entry stays: kept by decision, changed since, or in use; null when it may go. */
+/** Why a trash entry stays: kept by decision, changed since, or in use; null when it may go. */
 const purgeHold = (
   cwd: string,
   entry: TrashEntry,
+  record: TrashRecord | null,
   keeps: readonly KeepDecision[],
   env: NodeJS.ProcessEnv,
 ): string | null => {
@@ -1012,54 +1234,114 @@ const purgeHold = (
   // A restore or a cleanup that was cut short: a worktree in its place is no trash.
   if (unmoved(entry) && fs.existsSync(entry.path))
     return `it is in its own place, ${entry.path}; workit gc --restore ${entry.name} finishes that`;
+  const away = unreachable(entry, record);
+  if (away) return away;
   const now = registeredWorktrees(cwd).find((tree) => path.resolve(tree.path) === entry.path);
-  if (now?.head !== entry.head) return "it moved since it was trashed";
+  if (now?.head !== entry.head || !now.lockReason?.includes(entry.at))
+    return "it moved since it was trashed";
   if (!fs.existsSync(entry.path)) return null;
-  return (
-    keepReason(entry.path, repoRegenerable(cwd))?.reason ??
-    operationInProgress(entry.path) ??
-    processHold(entry.path) ??
-    liveHold(entry.path, { env })
-  );
+  // What a killed purge left of a tree reads as changed.
+  const changed = record?.purging
+    ? null
+    : (keepReason(entry.path, repoRegenerable(cwd))?.reason ?? operationInProgress(entry.path));
+  return changed ?? processHold(entry.path) ?? liveHold(entry.path, { env });
+};
+
+/**
+ * Delete one trash entry for good, under its claim; why it stays, or null. The
+ * record says so before the first file goes: a purge killed midway is finished
+ * by the next one, and a restore does not take what is left for the whole.
+ */
+const purgeEntry = (
+  cwd: string,
+  entry: TrashEntry,
+  admin: string | undefined,
+  keeps: readonly KeepDecision[],
+  env: NodeJS.ProcessEnv,
+): string | null => {
+  const claim = claimWorktree(admin);
+  if (!admin || typeof claim === "string") return String(claim);
+  try {
+    const record = readRecord(admin);
+    const held = purgeHold(cwd, entry, record, keeps, env);
+    if (held) return held;
+    if (fs.existsSync(entry.path)) {
+      writeRecord(admin, entry.path, record?.bytes ?? null, true);
+      removeTree(entry.path);
+    }
+    return gitError(cwd, ["worktree", "remove", "--force", "--force", entry.path], SLOW);
+  } catch (error) {
+    return (error as Error).message;
+  } finally {
+    claim();
+  }
 };
 
 /**
  * Delete for good what has been in the trash for `days`: worktrees nobody
- * changed, uses or keeps, and backup refs of branches nobody keeps.
+ * changed, uses or keeps, and backup refs of branches nobody keeps and no
+ * entry that stays was on. Then, while the trash is over `limit.bytes`, its
+ * oldest worktrees too (their commits stay under the backup refs), but none
+ * younger than a day: a miss must still cost only a restore.
  */
 export function purgeTrash(
   cwd: string,
   days: number = TRASH_DAYS,
   env: NodeJS.ProcessEnv = process.env,
+  limit: { bytes?: number } = {},
 ): TrashPurge {
   const out: TrashPurge = { purged: [], branches: [], kept: [], dirs: [] };
   const expired = (at: string, after: number) => Date.now() - Date.parse(at) >= after * DAY_MS;
-  const entries = trashEntries(cwd).filter((entry) => expired(entry.at, days));
   // A ref knows its day, not its hour: it stays through the last one.
   const branches = trashedBranches(cwd).filter((entry) => expired(entry.at, days + 1));
-  if (!entries.length && !branches.length) return out;
+  const admins = adminDirs(cwd);
+  let left = trashEntries(cwd)
+    .toSorted((a, b) => a.at.localeCompare(b.at))
+    .map((entry) => {
+      const admin = admins.get(entry.path);
+      return { entry, admin, record: readRecord(admin), merged: admin && landedIn(admin)?.merged };
+    });
+  if (!left.length && !branches.length) return out;
   const { keeps, error } = readKeeps(cwd);
   const stop = redirected() ?? error;
-  for (const entry of entries) {
-    const reason =
-      stop ??
-      purgeHold(cwd, entry, keeps, env) ??
-      gitError(cwd, ["worktree", "remove", "--force", "--force", entry.path], SLOW);
+  const drop = ({ entry, admin }: (typeof left)[number], early: boolean): boolean => {
+    const reason = stop ?? purgeEntry(cwd, entry, admin, keeps, env);
     if (reason) {
-      out.kept.push({ name: entry.name, reason });
-      continue;
+      out.kept.push({
+        name: entry.name,
+        reason: early ? `${reason} (the trash is over its size limit)` : reason,
+      });
+      return false;
     }
-    out.purged.push({ name: entry.name, at: entry.at });
+    out.purged.push({ name: entry.name, at: entry.at, ...(early ? { early } : {}) });
+    left = left.filter((other) => other.entry !== entry);
     unpin(cwd, pinsOf(entry.at, entry.head));
-    removeIfEmpty(path.dirname(entry.path));
+    tidyTrash(cwd, path.dirname(entry.path));
     const parent = tidyParent(entry.from, placeOf(entry.from, env), env);
     if (parent) out.dirs.push(parent);
+    return true;
+  };
+  const due = left.filter(({ entry, record }) => expired(entry.at, days) || record?.purging);
+  for (const item of due) drop(item, false);
+  const sized = left
+    .filter(({ entry }) => !unmoved(entry) && fs.existsSync(entry.path))
+    .map((item) => ({ item, bytes: item.record?.bytes ?? directoryBytes(item.entry.path) }));
+  let total = sized.reduce((sum, { bytes }) => sum + bytes, 0);
+  for (const { item, bytes } of sized) {
+    if (total <= (limit.bytes ?? TRASH_BYTES)) break;
+    if (!expired(item.entry.at, 1))
+      out.over = "the trash is over its size limit; what was trashed in the last 24 hours stays";
+    else if (!due.includes(item) && drop(item, true)) total -= bytes;
   }
   for (const { name, ref, tip, at } of branches) {
     const kept = keptBy(keeps, "branch", (target) => target === name);
+    const user = left.find(
+      ({ entry, merged }) => entry.branch === name || entry.head === tip || merged === tip,
+    );
     const reason =
       stop ??
       (kept ? `decision ${kept.decision} keeps it` : null) ??
+      (user ? `its worktree ${user.entry.name} stays in the trash` : null) ??
       gitError(cwd, ["update-ref", "-d", ref, tip]);
     if (reason) out.kept.push({ name, reason });
     else out.branches.push({ name, at });
@@ -1076,6 +1358,35 @@ const purgeRow = (purge: TrashPurge): Record<string, string[]> | null =>
       }
     : null;
 
+/** Write the ledger row of a purge that no other cleanup row carries. */
+const recordPurge = (cwd: string, purge: TrashPurge, actor: LedgerActor, trigger: string) => {
+  const row = purgeRow(purge);
+  return row
+    ? appendObserved(cwd, {
+        type: "cleanup.removed",
+        actor,
+        trigger,
+        worktrees: [],
+        branches: [],
+        ...row,
+      })
+    : null;
+};
+
+/** `gc --trash --purge-now`: purgeTrash for all of it, whatever its age (a branch's backup counts one day more). */
+export function emptyTrash(
+  cwd: string,
+  actor: LedgerActor,
+  env: NodeJS.ProcessEnv = process.env,
+): TrashPurge & { recorded: { id: string } | { error: string } | null } {
+  const purge = purgeTrash(cwd, -1, env);
+  const row = recordPurge(cwd, purge, actor, "gc --trash --purge-now");
+  return {
+    ...purge,
+    recorded: row && (row.ok ? { id: String(row.value.id) } : { error: row.error }),
+  };
+}
+
 export const trashedLine = (entry: TrashEntry): string =>
   `moved ${entry.name} to the trash (kept until ${entry.until}); undo: workit gc --restore ${entry.name}`;
 
@@ -1084,10 +1395,12 @@ const keptLine = (worktree: string, reason: string): string =>
 
 export const purgeLines = (purge: TrashPurge): string[] => [
   ...purge.purged.map(
-    ({ name, at }) => `purged ${name} from the trash (trashed ${at.slice(0, 10)})`,
+    ({ name, at, early }) =>
+      `purged ${name} from the trash (trashed ${at.slice(0, 10)})${early ? ": the oldest one, and the trash was over its size limit" : ""}`,
   ),
   ...purge.branches.map(({ name, at }) => `purged branch ${name} from the trash (trashed ${at})`),
   ...purge.kept.map(({ name, reason }) => `kept ${name}: ${reason}`),
+  ...(purge.over ? [purge.over] : []),
 ];
 
 /** In the worktree's own git dir: the commit it was restored at, so the next sweep does not take it right back. */
@@ -1116,13 +1429,17 @@ export type TrashRestore = {
   notes: string[];
 };
 
-/** Make the local branch `name` at `tip` again and drop its backup refs; why it cannot, or null. */
+/**
+ * Make the local branch `name` at `tip` again and drop its backup refs; why it
+ * cannot, or null. A branch that is there keeps them: a sweep may be deleting it.
+ */
 const reviveBranch = (cwd: string, name: string, tip: string): string | null => {
   const ref = `refs/heads/${name}`;
   const now = gitRun(cwd, ["rev-parse", "--verify", "--quiet", ref]);
   if (now.ok && now.stdout.trim() !== tip)
     return `${name} is at ${now.stdout.trim().slice(0, 12)} now`;
-  const failed = now.ok ? null : gitError(cwd, ["update-ref", ref, tip, ""]);
+  if (now.ok) return null;
+  const failed = gitError(cwd, ["update-ref", ref, tip, ""]);
   if (failed) return failed;
   for (const backup of trashedBranches(cwd))
     if (backup.name === name && backup.tip === tip)
@@ -1144,17 +1461,22 @@ const restoreBranchOf = (cwd: string, entry: TrashEntry, out: TrashRestore): voi
   const head = gitRun(entry.from, ["rev-parse", "--verify", "--quiet", "HEAD"]).stdout.trim();
   const ref = `refs/heads/${entry.branch}`;
   const elsewhere = nativeWorktrees(cwd).find((tree) => tree.branch === ref);
+  if (!head && gitRun(entry.from, ["symbolic-ref", "--quiet", "HEAD"]).stdout.trim() !== ref) {
+    out.notes.push(`its HEAD cannot be read; its commit is ${entry.head}`);
+    return;
+  }
+  // No head: its branch was deleted while it was still on it, and comes back at the recorded commit.
   const failed =
-    (head === entry.head ? null : `it moved to ${head.slice(0, 12)} in the trash`) ??
+    (!head || head === entry.head ? null : `it moved to ${head.slice(0, 12)} in the trash`) ??
     (elsewhere ? `${entry.branch} is checked out in ${elsewhere.path}` : null) ??
     reviveBranch(cwd, entry.branch, entry.head) ??
     gitError(entry.from, ["symbolic-ref", "-m", "workit gc --restore", "HEAD", ref]);
-  if (failed) out.notes.push(`${failed}; the worktree stays detached`);
+  if (failed)
+    out.notes.push(
+      `${failed}; ${head ? "the worktree stays detached" : `its commit is ${entry.head}`}`,
+    );
   else out.branch = entry.branch;
 };
-
-/** Longer than a trash move can take. */
-const MOVING_MS = 2 * SLOW;
 
 /**
  * Undo trashWorktree for the trash entry `name`: back at its old path, on its
@@ -1172,14 +1494,42 @@ export function restoreTrash(cwd: string, name: string): TrashRestore | { error:
     const failed = reviveBranch(cwd, name, backup.tip);
     return failed ? { error: `cannot restore ${name}: ${failed}` } : { ...out, branch: name };
   }
+  const admin = adminDirs(cwd).get(entry.path);
+  const claim = claimWorktree(admin);
+  if (!admin || typeof claim === "string")
+    return { error: `cannot restore ${name}: ${String(claim)}` };
+  try {
+    // Another restore, or a purge, may have had it until now.
+    const now = trashEntries(cwd).find((item) => item.name === name);
+    if (now?.at !== entry.at || now.path !== entry.path)
+      return { error: `cannot restore ${name}: it is no longer in the trash` };
+    return restoreEntry(cwd, entry, admin, out);
+  } finally {
+    claim();
+  }
+}
+
+/** restoreTrash for one worktree, under its claim. */
+function restoreEntry(
+  cwd: string,
+  entry: TrashEntry,
+  admin: string,
+  out: TrashRestore,
+): TrashRestore | { error: string } {
+  const { name } = entry;
+  const record = readRecord(admin);
+  const away = unreachable(entry, record);
+  if (away)
+    return { error: `${away}; its commit is ${entry.head} (git branch <name> ${entry.head})` };
   if (!fs.existsSync(entry.path))
     return {
       error: `${entry.path} was deleted by hand; its commit is ${entry.head} (git branch <name> ${entry.head})`,
     };
-  if (unmoved(entry)) {
-    if (Date.now() - Date.parse(entry.at) < MOVING_MS)
-      return { error: `a cleanup is moving ${name} right now; try again` };
-  } else {
+  if (record?.purging)
+    return {
+      error: `the purge of ${name} was cut short, so its files are not whole; its commit is ${entry.head} (git branch <name> ${entry.head})`,
+    };
+  if (!unmoved(entry)) {
     if (fs.existsSync(entry.from))
       return { error: `${entry.from} is taken; move that away, then restore ${name} again` };
     // It stays locked, so still in the trash for every sweep, until all is back.
@@ -1189,14 +1539,13 @@ export function restoreTrash(cwd: string, name: string): TrashRestore | { error:
       SLOW,
     );
     if (failed) return { error: `cannot restore ${name}: ${failed}` };
-    removeIfEmpty(path.dirname(entry.path));
+    tidyTrash(cwd, path.dirname(entry.path));
   }
   out.path = entry.from;
   restoreBranchOf(cwd, entry, out);
   unmarkLanded(entry.from);
-  const dir = gitDirOf(entry.from);
   const head = gitRun(entry.from, ["rev-parse", "HEAD"]).stdout.trim();
-  if (dir) fs.writeFileSync(path.join(dir, RESTORED_FILE), `${head}\n`);
+  fs.writeFileSync(path.join(admin, RESTORED_FILE), `${head}\n`);
   const failed = gitError(cwd, ["worktree", "unlock", entry.from]);
   if (failed) out.notes.push(`git worktree unlock failed: ${failed}`);
   else unpin(cwd, pinsOf(entry.at, entry.head));
@@ -1391,7 +1740,8 @@ async function leaveMergedBranch(
   const remoteRef = `refs/remotes/${remote}/${trunk}`;
   const fetched = fetchTrunk(cwd, remote, trunk);
   if (!fetched.ok) return `could not fetch ${remote}/${trunk} (${firstLine(fetched.stderr)})`;
-  if (!mergeProof(cwd, tip, remoteRef))
+  // The merge this runs for is proof enough for a slice: it goes to the trash, not away.
+  if (!slice && !mergeProof(cwd, tip, remoteRef))
     return `its change is not on ${remote}/${trunk} by patch id yet`;
   const localTrunk = gitRun(cwd, ["rev-parse", "--verify", "--quiet", `refs/heads/${trunk}`]);
   if (
@@ -1535,16 +1885,7 @@ export async function cleanupAfterMerge(
   sweepLanded(main, out.switched?.path ?? null, held, options, env, out);
   const purge = purgeTrash(main, TRASH_DAYS, env);
   out.notes.push(...purgeLines(purge));
-  const row = purgeRow(purge);
-  if (row)
-    appendObserved(main, {
-      type: "cleanup.removed",
-      actor: options.actor,
-      trigger: options.trigger,
-      worktrees: [],
-      branches: [],
-      ...row,
-    });
+  recordPurge(main, purge, options.actor, options.trigger);
   return out;
 }
 
@@ -1741,7 +2082,9 @@ async function cleanMergedBranch(
     out.trashed.push(trash.trashed);
     out.scratchRemoved = dropScratches(scratches, env, out.notes);
   }
+  finishTrash(cwd);
   const left = nativeWorktrees(cwd);
+  const attached = attachedTrash(cwd).find((tree) => tree.branch === ref);
   // A worktree mid-rebase or mid-bisect shows a detached HEAD, so it never
   // names the branch it works on; update-ref (unlike branch -D) would not
   // notice. Any operation under way in any worktree, read from the admin
@@ -1756,10 +2099,13 @@ async function cleanMergedBranch(
     out.notes.push(
       `worktree ${underway.where}: ${underway.busy}; kept local ${branch} until it ends`,
     );
+  else if (attached)
+    out.notes.push(
+      `kept local ${branch}: it is checked out in ${attached.entry.path}, which a cleanup did not finish moving; workit gc --restore ${attached.entry.name} undoes that`,
+    );
   else if (!left.some((entry) => entry.branch === ref)) {
     // Compare-and-delete: a commit that lands after the last check keeps the branch.
-    const failed =
-      backupBranch(cwd, branch, head) ?? gitError(cwd, ["update-ref", "-d", ref, head]);
+    const failed = dropRef(cwd, branch, head, ["update-ref", "-d", ref, head]);
     if (failed === null) {
       out.branchDeleted = true;
       gitRun(cwd, ["config", "--remove-section", `branch.${branch}`]);
@@ -1916,6 +2262,7 @@ export function sweepWorktrees(
   const patches: TrunkPatches = new Map();
   const proven = (tip: string | null): MergeProof | null =>
     tip && trunk ? mergeProof(cwd, tip, trunk, patches) : null;
+  if (options.apply) finishTrash(cwd);
   const trees = nativeWorktrees(cwd);
   const gone = goneUpstreams(cwd);
   const regenerable = repoRegenerable(cwd);
@@ -1939,7 +2286,11 @@ export function sweepWorktrees(
       continue;
     }
     if (entry.locked) {
-      keep("locked");
+      keep(
+        entry.lockReason
+          ? "locked"
+          : `locked without a reason; if you did not lock it, git worktree unlock ${entry.path}`,
+      );
       continue;
     }
     if (hostOwned(entry.path)) {
@@ -1976,7 +2327,10 @@ export function sweepWorktrees(
       keep("not in a Workit worktree or temp location");
       continue;
     }
-    const landing = proven(entry.head);
+    // Its merge recorded this very tip, on this branch: patch ids miss a squash next to a later trunk change.
+    const mark = branch ? landedState(entry.path) : null;
+    const marked = mark !== null && mark.merged === entry.head && mark.branch === entry.branch;
+    const landing = proven(entry.head) ?? (marked ? "merged" : null);
     if (!landing) {
       keep(
         `not merged into ${trunk ?? trunkName}${branch && gone.has(branch) ? " (its remote branch is gone)" : ""}`,
@@ -2007,6 +2361,7 @@ export function sweepWorktrees(
       !branch && landing === "merged" && (place === "managed" || isFanoutWorktree(entry.path));
     const finished =
       landed ||
+      marked ||
       detachedOnTrunk ||
       (branch && (gone.has(branch) || committedOn(cwd, branch))) ||
       false;
@@ -2022,7 +2377,8 @@ export function sweepWorktrees(
     });
   }
   const sweptBranches = new Set(out.removable.map((entry) => entry.branch).filter(Boolean));
-  const checkedOut = new Set(trees.map((entry) => shortBranch(entry.branch)));
+  // The trash counts: a tree a killed cleanup left there may still be on its branch.
+  const checkedOut = new Set(registeredWorktrees(cwd).map((entry) => shortBranch(entry.branch)));
   const isLongLived = gone.size || sweptBranches.size ? longLived(cwd, trunkName) : () => false;
   for (const [name, tip] of landed ? [] : gone) {
     if (name === trunkName || sweptBranches.has(name) || checkedOut.has(name)) continue;
@@ -2107,7 +2463,7 @@ export function sweepWorktrees(
     if (
       candidate.branch &&
       !isLongLived(candidate.branch) &&
-      !listWorktrees(cwd).some((entry) => entry.branch === `refs/heads/${candidate.branch}`)
+      !registeredWorktrees(cwd).some((entry) => entry.branch === `refs/heads/${candidate.branch}`)
     )
       dropBranch(candidate.branch, at.head);
   }
@@ -2150,11 +2506,33 @@ const pick = (entry: WorktreeEntry, branch: string | null) => ({
   head: entry.head,
 });
 
+/**
+ * Back `branch` up and run `args`, which delete it; why it stayed, or null. Its
+ * trashed worktrees are claimed meanwhile: a restore puts one back on it.
+ */
+const dropRef = (cwd: string, branch: string, tip: string, args: string[]): string | null => {
+  const entries = trashEntries(cwd).filter((entry) => entry.branch === branch);
+  const admins = entries.length ? adminDirs(cwd) : null;
+  const claims: (() => void)[] = [];
+  try {
+    for (const entry of entries) {
+      const claim = claimWorktree(admins?.get(entry.path));
+      if (typeof claim === "string") return claim;
+      claims.push(claim);
+    }
+    const user = registeredWorktrees(cwd).find((tree) => tree.branch === `refs/heads/${branch}`);
+    if (user) return `it is checked out in ${path.resolve(user.path)}`;
+    return backupBranch(cwd, branch, tip) ?? gitError(cwd, args);
+  } finally {
+    for (const claim of claims) claim();
+  }
+};
+
 /** Delete a local branch still at `tip`, its backup ref made first; why it stayed, or null. */
 const deleteBranch = (cwd: string, branch: string, tip: string): string | null => {
   const now = gitRun(cwd, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
   if (!now.ok || now.stdout.trim() !== tip) return `${branch} moved meanwhile; kept it`;
-  const failed = backupBranch(cwd, branch, tip) ?? gitError(cwd, ["branch", "-D", "--", branch]);
+  const failed = dropRef(cwd, branch, tip, ["branch", "-D", "--", branch]);
   return failed && `could not delete local ${branch}: ${failed}`;
 };
 
@@ -2331,10 +2709,11 @@ export function sweepBranches(
     out.notes.push(`cannot list local branches: ${firstLine(refs.stderr)}`);
     return out;
   }
+  if (options.apply) finishTrash(cwd);
   const checkedOut = new Map<string, string>();
-  for (const entry of listWorktrees(cwd)) {
+  for (const entry of registeredWorktrees(cwd)) {
     const name = shortBranch(entry.branch);
-    if (name) checkedOut.set(name, entry.path);
+    if (name) checkedOut.set(name, path.resolve(entry.path));
   }
   const isLongLived = longLived(cwd, trunkName);
   const now = options.now ?? Date.now();

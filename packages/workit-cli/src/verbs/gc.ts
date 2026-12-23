@@ -10,7 +10,8 @@
 // changes left on disk: merged clean worktrees in Workit's places, stale
 // registrations, merged branches whose remote is gone. Dry run unless --apply,
 // which moves the worktrees to the trash and deletes what has been in it for
-// 14 days. `workit gc --trash` lists the trash; `workit gc --restore <name>`
+// 14 days. `workit gc --trash` lists the trash (`--purge-now` deletes all of it
+// that nobody changed, uses or keeps); `workit gc --restore <name>`
 // puts a worktree back in its place, or a deleted branch on its tip.
 //
 // `workit gc --branches [--apply]` (#835) lists local branches whose work is
@@ -39,6 +40,7 @@ import { emit, fail, ok, type Io } from "../output";
 import { workspaceRootFor } from "../task";
 import {
   directoryBytes,
+  emptyTrash,
   purgeLines,
   restoreTrash,
   sweepBranches,
@@ -74,7 +76,7 @@ import {
 
 /** The usage line (the registry's gc entry carries the same text). */
 const GC_USAGE =
-  "workit gc [--dry-run | --apply] [--prune-recovery --yes] | --worktrees [--apply] | --trash | --restore <name> | --branches [--apply] | --procs [--apply] | --unstaged [--apply] | --store [--apply]";
+  "workit gc [--dry-run | --apply] [--prune-recovery --yes] | --worktrees [--apply] | --trash [--purge-now] | --restore <name> | --branches [--apply] | --procs [--apply] | --unstaged [--apply] | --store [--apply]";
 
 /** Bound on reaching the forge for the merged-PR check. */
 const FORGE_BUDGET_MS = 15_000;
@@ -203,7 +205,7 @@ const ALLOWED: Record<Form, ReadonlySet<string>> = {
   storeDb: new Set(["--store", "--apply", "--dry-run", "--json"]),
   procs: new Set(["--procs", "--apply", "--dry-run", "--json"]),
   worktrees: new Set(["--worktrees", "--apply", "--dry-run", "--json"]),
-  trash: new Set(["--trash", "--json"]),
+  trash: new Set(["--trash", "--purge-now", "--json"]),
   restore: new Set(["--restore", "--json"]),
   branches: new Set(["--branches", "--apply", "--dry-run", "--json"]),
   store: new Set(["--dry-run", "--apply", "--prune-recovery", "--yes", "--json"]),
@@ -308,6 +310,16 @@ const trashLines = (data: Trash): string[] => [
   ),
 ];
 
+const purgeNowLines = (data: ReturnType<typeof emptyTrash>): string[] => [
+  "workit gc --trash --purge-now",
+  ...(data.purged.length || data.branches.length ? [] : ["nothing purged"]),
+  ...purgeLines(data),
+  ...data.dirs.map((dir) => `removed empty ${dir}`),
+  ...(data.recorded && "error" in data.recorded
+    ? [`ledger: not recorded (${data.recorded.error})`]
+    : []),
+];
+
 const restoreLines = (data: TrashRestore): string[] => [
   data.path
     ? `restored ${data.path}${data.branch ? ` and ${data.branch}` : ""}; ignored build output and node_modules are not back: install and build again`
@@ -379,6 +391,8 @@ export async function run(argv: string[], io: Io): Promise<number> {
   if (unknown) return emit(io, fail("invalid_input", `unknown argument ${unknown}: ${GC_USAGE}`));
   if (argv.includes("--apply") && argv.includes("--dry-run"))
     return emit(io, fail("invalid_input", "pass --apply or --dry-run, not both"));
+  if (form === "trash" && argv.includes("--purge-now"))
+    return emit(io, ok(emptyTrash(io.cwd, actorFromEnv(io.env), io.env)), purgeNowLines);
   if (form === "trash") {
     const worktrees = trashEntries(io.cwd).map((entry) => ({
       ...entry,

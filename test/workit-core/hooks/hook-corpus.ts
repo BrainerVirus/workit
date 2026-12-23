@@ -1,6 +1,5 @@
 // The hook guards' test literals: every quoted string in the guards' tests,
-// read as a command. Shared by the effectsOf corpus test (#1204 S1) and the
-// shell-parser oracle test (#1235).
+// read as a command. Read by the shell-parser oracle test (#1235).
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
@@ -8,8 +7,8 @@ const ROOT = path.resolve(import.meta.dir, "../../..");
 const SOURCES = [
   "test/workit-core/hooks/{write-gate,raw-git,confine,delivery-verbs}*.test.ts",
   "test/workit-core/hooks/{heavy-gate,judge-scratch,verifier-confine,worktree-confine}.test.ts",
-  "test/workit-core/hooks/{guard-shapes,guard-gaps,ledger-guard-message}.test.ts",
-  "test/workit-core/hooks/{identity-env,write-reach}.test.ts",
+  "test/workit-core/hooks/{guard-gaps,ledger-guard-message}.test.ts",
+  "test/workit-core/hooks/write-reach.test.ts",
   "test/workit-core/heavy*.test.ts",
 ];
 

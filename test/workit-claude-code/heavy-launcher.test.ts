@@ -110,7 +110,7 @@ for (const [label, plugin] of [
         ?.permissionDecision;
     for (const command of [
       `echo forged > ${issued}`,
-      `cd ${env.WORKIT_STATE_DIR} && touch issued-tokens/z`,
+      `touch ${env.WORKIT_STATE_DIR}/issued-tokens/z`,
     ])
       expect(decision(runHook(plugin(), payload(root, command), env)), command).toBe("deny");
     const edit = {

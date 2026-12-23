@@ -264,6 +264,21 @@ export function createGitLabForge(options: {
       `merge request !${iid}`,
     );
 
+  /**
+   * Whether the project writes its squash commits from its own template. One
+   * that cannot be read counts as set, so no message is replaced unseen.
+   */
+  const hasSquashTemplate = (): boolean => {
+    const settings = apiJson<{ squash_commit_template?: unknown }>(
+      runner,
+      "glab",
+      apiHost,
+      api(project),
+      `project ${repo}`,
+    );
+    return !settings.ok || Boolean(settings.data.squash_commit_template);
+  };
+
   const putMr = (iid: number, fields: string[], what: string): ForgeResult<void> => {
     const updated = apiWrite<unknown>(
       runner,
@@ -625,7 +640,15 @@ export function createGitLabForge(options: {
       if (!created.ok) return created;
       const value = created.data;
       if (typeof value.iid !== "number" || typeof value.web_url !== "string")
-        return failure("failed", "glab api merge_requests returned no merge request iid");
+        return failure(
+          "failed",
+          "glab api merge_requests returned no merge request iid",
+          undefined,
+          {
+            resend: false,
+            remainingMs: null,
+          },
+        );
       return success({
         number: value.iid,
         url: value.web_url,
@@ -643,6 +666,10 @@ export function createGitLabForge(options: {
           "invalid_input",
           "GitLab merges with the project's merge method; pass --method squash or merge",
         );
+      const message = squash?.body === undefined ? undefined : squash;
+      // GitLab takes the whole message or none, so a title alone never
+      // replaces what the project's own squash template writes.
+      const title = squash && !message && !hasSquashTemplate() ? squash.subject : undefined;
       const merged = apiWrite<
         GlMr & { merge_commit_sha?: string | null; squash_commit_sha?: string | null }
       >(
@@ -654,25 +681,26 @@ export function createGitLabForge(options: {
           "-X",
           "PUT",
           `${project}/merge_requests/${iid}/merge`,
-          ...(squash
+          ...(message
             ? ["--input", "-"]
             : [
                 "-f",
                 `sha=${mergeOptions.ready.head}`,
                 "-F",
                 `squash=${mergeOptions.method === "squash" ? "true" : "false"}`,
+                ...(title ? ["-f", `squash_commit_message=${title}`] : []),
               ]),
         ],
         `merge of merge request !${iid}`,
         undefined,
         // The squash message rides stdin: argv has a size limit (E2BIG).
-        squash
+        message
           ? JSON.stringify({
               sha: mergeOptions.ready.head,
               squash: true,
-              squash_commit_message: squash.body
-                ? `${squash.subject}\n\n${squash.body}`
-                : squash.subject,
+              squash_commit_message: message.body
+                ? `${message.subject}\n\n${message.body}`
+                : message.subject,
             })
           : undefined,
       );

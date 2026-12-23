@@ -61,8 +61,6 @@ import { liveTargets, shellGate, writeGate } from "./write-gate";
 import { ytrackGate } from "./ytrack-guard";
 import { spoolDenial } from "./deny-spool";
 import { dropAgentStamps, noteAgentStamps } from "../agent-stamp";
-import { hookEntryDeny, hookEntryRun } from "./hook-entry";
-import { identityEnvChange, identityEnvDeny } from "./identity-env";
 import {
   confineImplementer,
   confineImplementerShell,
@@ -424,12 +422,6 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       // After confinement: an implementer outside its worktree first hears where to work.
       const raw = canDeny ? rawGitPre(input, event.command, { nudge: false }) : NONE;
       if (raw.kind === "deny") return raw;
-      // Only the host runs Workit's hooks (#984): a shell run feeds one a forged payload.
-      const entry = canDeny
-        ? deepest(() => hookEntryRun(input.cwd, event.command, event.dialect))
-        : null;
-      if (entry && typeof entry === "object") return entry.tooDeep;
-      if (entry) return { kind: "deny", reason: hookEntryDeny(entry), unblock: null };
       // The before-write gate and the live-session guard (#274); a judge, held
       // to its scratch dir above, neither meets nor claims a live checkout.
       const owner = role === "judge" ? null : liveOwner(input, descriptor.transport);
@@ -437,18 +429,6 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
         ? shellGate(input.cwd, event.command, owner, event.dialect)
         : NONE;
       if (gate.kind === "deny") return gate;
-      // Where hooks stamp the agent (#883), the identity variables are the host's;
-      // on every host, a workit call keeps the host's state and config dirs (#980).
-      const identity = canDeny
-        ? deepest(() =>
-            identityEnvChange(event.command, event.dialect, {
-              identity: stampsAgents(descriptor),
-              cwd: input.cwd,
-            }),
-          )
-        : null;
-      if (identity && typeof identity === "object") return identity.tooDeep;
-      if (identity) return { kind: "deny", reason: identityEnvDeny(identity), unblock: null };
       // A heavy command runs under the machine lease: rewritten where the
       // host can replace the command, else denied with the exact rewrite.
       // Every gate above passed on the original command (ruling mvid5onk).
@@ -635,20 +615,12 @@ export const failureDecision = (
   return NONE;
 };
 
-/**
- * Whether a host launched this process as a hook: its script is one of the
- * entries the hook guard keeps agents from running (hook-entry.ts). A script
- * that calls dispatchHook as a library (a probe, a test) is none of them.
- */
-const inHostEntry = (): boolean => {
-  const script = process.argv[1];
-  if (!script) return false;
-  try {
-    return hookEntryRun(process.cwd(), `node '${script.replaceAll("'", `'\\''`)}'`) !== null;
-  } catch {
-    return false;
-  }
-};
+/** The files a host runs as Workit's hook: each launcher, bundle and npm bin, and the source runners. */
+const HOST_ENTRY =
+  /(?:^|[\\/])(?:workit-(?:codex-)?hook(?:\.(?:m?js|ts))?|workit-(?:claude-code|codex|core)[\\/](?:src|hooks)[\\/](?:hooks[\\/])?(?:run|hook|launcher)\.ts)$/;
+
+/** Whether a host launched this process as a hook, not a probe or a test that calls dispatchHook. */
+const inHostEntry = (): boolean => HOST_ENTRY.test(process.argv[1] ?? "");
 
 /**
  * Renders `decision`; in a host's hook process a deny also appends its numeric

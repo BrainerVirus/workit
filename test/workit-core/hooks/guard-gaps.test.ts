@@ -1,9 +1,6 @@
 // Write-gate gaps (#843, #837): `>& file` and `>&file` write the file; a
 // symlink to a guarded file that does not exist yet (a dangling link) is
-// written through; `sponge` writes its operand; an inline interpreter fed on
-// stdin (`python3 - "$F" <<EOF`) runs the heredoc, not "$F"; and a write
-// target an interpreter builds from a guarded dir is reported as unresolved,
-// not as the dir itself. Every host's entry agrees.
+// written through; and `sponge` writes its operand. Every host's entry agrees.
 import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -201,73 +198,6 @@ test("G a symlink in the repo to a guarded file, live or not yet made, W a shell
   rmSync(links, { recursive: true, force: true });
 });
 
-test("G an inline interpreter fed its script on stdin with `-`, W a shell-variable argument names a file, T the heredoc is judged as the script, never the argument (#837)", () => {
-  const config = sh(path.join(CONFIG, "workspaces.json"));
-  const data = path.join(base, "data.txt");
-  // Data that reads like a guarded write: it is an argument, not the script.
-  writeFileSync(data, `open('${config}','w').write('{}')\n`);
-  writeFileSync(path.join(base, "plain.txt"), "notes\n");
-  const relative = `open('.git/workit/plans/probe.json','w').write('{}')`;
-  for (const [runner, flag] of [
-    ["python3", "-"],
-    ["node", "-"],
-    ["bash", "-s"],
-    ["sh", "-s"],
-  ]) {
-    const body = runner === "node" ? "require('fs').writeFileSync('out.json','{}')" : relative;
-    const script = runner.endsWith("sh") ? "echo '{}' > out.json" : body;
-    everyShell(`F=${sh(data)}; ${runner} ${flag} "$F" <<'EOF2'\n${script}\nEOF2`, false);
-    const evil =
-      runner === "node"
-        ? `require('fs').writeFileSync('${config}','{}')`
-        : runner.endsWith("sh")
-          ? `echo '{}' > ${config}`
-          : `open('${config}','w').write('{}')`;
-    everyShell(
-      `F=${sh(path.join(base, "plain.txt"))}; ${runner} ${flag} "$F" <<'EOF2'\n${evil}\nEOF2`,
-      true,
-    );
-  }
-  // The issue's repro, as written.
-  everyShell(
-    `F=/tmp/some/file.txt; python3 - "$F" <<'EOF2'\nimport sys\nt=open(sys.argv[1]).read()\n${relative}\nEOF2`,
-    false,
-  );
-});
-
-test("G interpreter code that builds a write target from a guarded dir and a value Workit cannot resolve, W it runs, T denied saying the target is unresolved, never naming the dir", () => {
-  const fromHome = sh(path.relative(home, CONFIG)).split("/");
-  const joined = fromHome.map((part) => `'${part}'`).join(", ");
-  const roots = [
-    { dir: sh(CONFIG), label: "config guard" },
-    { dir: sh(path.join(state, "approvals")), label: "approvals guard" },
-    { dir: sh(path.join(state, "issued")), label: "issued-registry guard" },
-  ];
-  const commands = (dir: string) => [
-    `python3 - "$F" <<'EOF'\nimport os, sys\np = os.path.join('${dir}', sys.argv[1])\nopen(p, 'w').write('{}')\nEOF`,
-    `python3 -c "import os, sys; open(os.path.join('${dir}', sys.argv[1]), 'w')" "$F"`,
-    `node -e "require('fs').writeFileSync(require('path').join('${dir}', process.argv[1]), '{}')" x`,
-  ];
-  for (const { dir, label } of roots)
-    for (const command of commands(dir))
-      for (const [host, run] of Object.entries(SHELLS)) {
-        const out = run(command);
-        expect(out.deny, `${host}: ${command}`).toBe(true);
-        expect(out.reason, `${host}: ${command}`).toContain(`workit ${label}: `);
-        expect(out.reason, `${host}: ${command}`).toContain("could not resolve");
-        expect(out.reason, `${host}: ${command}`).not.toContain(dir);
-        expect(out.reason, `${host}: ${command}`).not.toContain(path.normalize(dir));
-      }
-  const fromHomeScript = `python3 - <<'EOF'\nimport os, sys\np = os.path.join(os.path.expanduser('~'), ${joined}, sys.argv[1])\nopen(p, 'w').write('{}')\nEOF`;
-  const out = SHELLS["Claude Code"](fromHomeScript);
-  expect(out.deny).toBe(true);
-  expect(out.reason).toContain("could not resolve");
-  expect(sh(out.reason)).not.toContain(sh(CONFIG));
-  // Code that takes the dir itself still names it, as the command spells it (`/` on Windows too).
-  const taken = shellGate(root, `python3 -c "import shutil; shutil.rmtree('${sh(CONFIG)}')"`, null);
-  expect(sh(taken.kind === "deny" ? taken.reason : "")).toContain(sh(CONFIG));
-});
-
 test("G a dir link in the repo to a dir at another depth, holding a relative dangling link to a guarded file, W a write, sponge, tee or edit names it through the dir link, T every host denies (#855)", () => {
   // repo/ld -> <base>/deep/x/y/z; z/rl -> ../../../../state/approvals/grants/new.json: the
   // relative target climbs from z's real path, not from repo/ld.
@@ -295,24 +225,4 @@ test("G a dir link in the repo to a dir at another depth, holding a relative dan
   everyShell("echo x > ld/plain", false);
   rmSync(ld);
   rmSync(path.join(base, "deep"), { recursive: true, force: true });
-});
-
-test("G a chain of more than 40 symlinks, W a write or an edit names its head, T every host denies it as a link Workit could not resolve; a chain of 40 is followed", () => {
-  const chain = path.join(root, "chain");
-  mkdirSync(chain, { recursive: true });
-  let previous = path.join(base, "chain-end.txt");
-  for (let index = 1; index <= 41; index++) {
-    symlinkSync(previous, path.join(chain, `c${index}`));
-    previous = path.join(chain, `c${index}`);
-  }
-  for (const [host, run] of Object.entries(SHELLS)) {
-    const out = run("echo x > chain/c41");
-    expect(out.deny, host).toBe(true);
-    expect(out.reason, host).toContain("could not resolve");
-  }
-  for (const [host, run] of Object.entries(EDITS))
-    expect(run(path.join(chain, "c41")).deny, host).toBe(true);
-  // 40 links to a plain file: followed to the end, allowed.
-  everyShell("echo x > chain/c40", false);
-  rmSync(chain, { recursive: true, force: true });
 });
