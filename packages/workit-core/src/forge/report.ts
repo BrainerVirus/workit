@@ -11,6 +11,7 @@ import {
   type CiCheck,
   laneMergeBase,
   localCheckRows,
+  newChecks,
 } from "../core/policy/check-evidence";
 import { NO_CHECKS_GRACE_MS, ciPresence, type CiPresence, type CiSource } from "./ci-presence";
 import { readiness, type Readiness, type ReadyHead } from "./readiness";
@@ -397,10 +398,12 @@ export function evidenceFor(
   const ciChecks: CiCheck[] = ci.flatMap((check) =>
     check.state === "skipped" ? [] : [{ name: check.name, state: check.state }],
   );
+  const base = laneMergeBase(cwd, lane);
   return checkEvidence({
     lane: lane.lane,
     head: status.head.sha,
-    base: laneMergeBase(cwd, lane),
+    base,
+    added: newChecks(cwd, base, status.head.sha),
     configured,
     local,
     ci: ciChecks,

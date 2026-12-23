@@ -4,7 +4,7 @@
 // verdict is recorded with the note; red only on the head still refuses.
 import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import { ledgerDeps } from "@/packages/workit-cli/src/verbs/ledger";
@@ -211,34 +211,59 @@ test("Given a head that is its own merge base, When lint is red there, Then it s
   expect(doc.needed[0]?.status).toBe("failing");
 });
 
+const prStatus = (base: string, head: string): ForgePrStatus => ({
+  number: 7,
+  url: "https://example.test/pr/7",
+  state: "open",
+  draft: false,
+  base: "main",
+  baseSha: base,
+  head: { branch: "feature/x", sha: head },
+  mergeable: "yes",
+  conflicts: false,
+  rebaseRequired: false,
+  reviewDecision: null,
+  mergeState: null,
+  inMergeQueue: false,
+  checks: [],
+  requiredContexts: [],
+  threads: [],
+  truncated: false,
+});
+
 test("Given lint red on the merge base and on the PR head, When pr status reads the evidence, Then it shows lint as pre-existing red, not failing", () => {
   const { root, base, head } = repo();
   ran(root, "lint", base, "failed");
   ran(root, "test", head, "passed");
   ran(root, "lint", head, "failed");
-  const status: ForgePrStatus = {
-    number: 7,
-    url: "https://example.test/pr/7",
-    state: "open",
-    draft: false,
-    base: "main",
-    baseSha: base,
-    head: { branch: "feature/x", sha: head },
-    mergeable: "yes",
-    conflicts: false,
-    rebaseRequired: false,
-    reviewDecision: null,
-    mergeState: null,
-    inMergeQueue: false,
-    checks: [],
-    requiredContexts: [],
-    threads: [],
-    truncated: false,
-  };
-  const doc = evidenceFor(root, status);
+  const doc = evidenceFor(root, prStatus(base, head));
   expect(doc.needed.find((item) => item.name === "lint")?.status).toBe("pre-existing");
   expect(doc.satisfied).toBe(true);
   expect(evidenceLines(doc)).toContain(
     `  ~ lint: pre-existing red, also failed on the merge base ${base.slice(0, 12)} (local)`,
   );
+});
+
+test("Given a red check only the PR head's checks config has, When pr status reads the evidence, Then it is a new check and no run on the merge base is asked for", () => {
+  const { root } = repo();
+  const configure = (checks: Record<string, string>) => {
+    mkdirSync(path.join(root, ".workit"), { recursive: true });
+    writeFileSync(path.join(root, ".workit/checks.json"), JSON.stringify({ checks }));
+    git(root, "add", ".");
+    git(root, "commit", "-q", "-m", "checks");
+    return git(root, "rev-parse", "HEAD");
+  };
+  git(root, "checkout", "-q", "main");
+  const base = configure({ test: "x" });
+  git(root, "checkout", "-q", "feature/x");
+  git(root, "rebase", "-q", "main");
+  const head = configure({ test: "x", lint: "y" });
+  ran(root, "test", head, "passed");
+  ran(root, "lint", head, "failed");
+  const doc = evidenceFor(root, prStatus(base, head));
+  expect(doc.needed.find((item) => item.name === "lint")).toMatchObject({
+    status: "failing",
+    base: { sha: base, result: "absent" },
+  });
+  expect(evidenceLines(doc).join("\n")).not.toContain("no run on the merge base");
 });

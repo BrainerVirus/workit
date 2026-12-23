@@ -108,7 +108,7 @@ function committedChecks(cwd: string, rev: string): Set<string> | null {
  * The checks `head` adds to the committed config of its merge base. Empty when
  * either side has no config to compare: a check is new only when both say so.
  */
-function newChecks(cwd: string, base: string | null, head: string): Set<string> {
+export function newChecks(cwd: string, base: string | null, head: string): Set<string> {
   const now = base ? committedChecks(cwd, head) : null;
   const old = base && now ? committedChecks(cwd, base) : null;
   return new Set(old && now ? [...now].filter((name) => !old.has(name)) : []);
