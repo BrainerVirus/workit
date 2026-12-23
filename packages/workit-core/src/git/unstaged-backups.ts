@@ -29,6 +29,7 @@ import {
   discard,
   isMoved,
   MANIFEST,
+  onlyCopies,
   processAlive,
   putBackMoved,
   readManifest,
@@ -183,13 +184,15 @@ const sweepOne = (found: UnstagedBackup, apply: boolean): Swept => {
   const hidden = [...summary(backup, "hidden"), ...summary(backup, "moved")];
   const changed = summary(backup, "changed");
   const unhashable = summary(backup, "unhashable");
+  const copies = manifest ? onlyCopies(backup.dir, manifest) : [];
   const kept = [
-    ...(changed.length ? [`changed since the commit: ${changed.join(", ")}`] : []),
-    ...(unhashable.length ? [`could not hash: ${unhashable.join(", ")}`] : []),
+    ...(changed.length ? [`changed since the commit: ${changed.join(", ")}; not overwritten`] : []),
+    ...(unhashable.length ? [`could not hash: ${unhashable.join(", ")}; not overwritten`] : []),
+    ...(copies.length
+      ? [`only copy of what a hook staged or of an edit: ${copies.join(", ")}`]
+      : []),
   ];
-  const keep = kept.length
-    ? `${kept.join("; ")}; not overwritten, the originals stay in ${backup.dir}`
-    : null;
+  const keep = kept.length ? `${kept.join("; ")}; the folder stays: ${backup.dir}` : null;
   const nothing = backup.files.length ? "every file already restored" : "no file to put back";
   if (!apply) {
     if (hidden.length)
@@ -238,7 +241,8 @@ const sweepOne = (found: UnstagedBackup, apply: boolean): Swept => {
 
 /**
  * List the backup folders and, with `apply`, put each hidden file back and
- * remove a folder once none of its files is changed. Never writes over a
+ * remove a folder once none of its files is changed and it holds no only
+ * copy. Never writes over a
  * changed file, and leaves a worktree alone while a commit runs in it.
  */
 export function sweepUnstagedBackups(cwd: string, options: { apply: boolean }): UnstagedSweep {

@@ -80,7 +80,13 @@ import {
   remoteRefTip,
   resolveRef,
 } from "./rev";
-import { commitTurn, hideUnstaged, processAlive, type HiddenUnstaged } from "./hide-unstaged";
+import {
+  commitTurn,
+  hideUnstaged,
+  processAlive,
+  swapLeft,
+  type HiddenUnstaged,
+} from "./hide-unstaged";
 
 /** Commits run the repository's hooks (lint, tests), so they get a long bound. */
 const COMMIT_TIMEOUT_MS = 10 * 60_000;
@@ -1003,6 +1009,14 @@ export function gitCommit(cwd: string, input: CommitInput): ForgeResult<CommitOu
   const turn = commitTurn(cwd);
   if ("error" in turn) return failure("blocked", turn.error, "run the same commit again");
   try {
+    // Its file is missing or has a stray copy beside it: any commit could record that.
+    const left = turn.killed.filter(swapLeft);
+    if (left.length)
+      return failure(
+        "blocked",
+        `a killed commit left a file moved aside in ${left.join(", ")}`,
+        "workit gc --unstaged --apply, then the same commit",
+      );
     return commitInTurn(cwd, input, turn.killed);
   } finally {
     turn.leave();

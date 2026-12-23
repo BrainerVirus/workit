@@ -523,6 +523,33 @@ export const isMoved = (dir: string, top: string, entry: SavedFile): boolean => 
   );
 };
 
+/** Whether a commit killed inside `swap` left a file of the folder `dir` beside its place. */
+export const swapLeft = (dir: string): boolean => {
+  const manifest = readManifest(dir);
+  return !!manifest?.files.some((entry) => {
+    const beside = besides(dir, path.join(manifest.top, entry.file), entry.file);
+    return [beside.taken, beside.fresh].some((file) => contentOf(file).kind !== "none");
+  });
+};
+
+/**
+ * What only the folder `dir` still holds: files displaced by a second save,
+ * and what a hook staged where neither the staged nor the working-tree file
+ * has it (the commit may have been refused, so it may be nowhere else).
+ */
+export const onlyCopies = (dir: string, manifest: BackupManifest): string[] => [
+  ...displacedIn(dir).map((name) => path.join(dir, name)),
+  ...manifest.files.flatMap(({ file }) => {
+    const copy = path.join(dir, COMMITTED, file);
+    const committed = contentOf(copy);
+    const elsewhere = [path.join(dir, STAGED, file), path.join(manifest.top, file)];
+    return committed.kind === "none" ||
+      elsewhere.some((other) => sameBytes(committed, contentOf(other)))
+      ? []
+      : [copy];
+  }),
+];
+
 // ---------------------------------------------------------------------------
 // One at a time in a worktree: commits, or a restore of killed commits' files.
 //

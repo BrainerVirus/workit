@@ -12,6 +12,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
@@ -223,4 +224,87 @@ test("Given an edit made during the hooks that a formatter job stages, When a la
   expect(readFileSync(copy!, "utf8")).toBe(
     STAGED.replace("A\n", "A;\n").replace("e\n", "edited\n"),
   );
+});
+
+/**
+ * `workit git commit -- f.txt` in its own process, killed before call number
+ * `at` of the file-system calls `calls` that hide the file and put it back.
+ * False once there are fewer calls than that.
+ */
+const killedAt = (repo: { root: string; cwd: string }, calls: string[], at: number): boolean => {
+  const script = path.join(repo.root, "killed.ts");
+  writeFileSync(
+    script,
+    `import fs from "node:fs";
+let count = 0;
+for (const name of ${JSON.stringify(calls)}) {
+  const call = fs[name];
+  fs[name] = (...args) => {
+    if (String(args[0]).match(/unstaged-|\\.workit-/) || String(args[1]).match(/unstaged-|\\.workit-/))
+      if (++count === ${at}) { fs.writeFileSync("../killed", ""); process.kill(process.pid, "SIGKILL"); }
+    return call(...args);
+  };
+}
+const { main } = await import(${JSON.stringify(CLI)});
+await main(["git", "commit", "-m", "feat: x", "--", "f.txt"], { cwd: process.cwd() });
+`,
+  );
+  spawnSync(process.execPath, [script], {
+    cwd: repo.cwd,
+    env: { ...process.env, PATH: process.env.PATH, WORKIT_SESSION_ID: "" },
+    timeout: 60_000,
+  });
+  return existsSync(path.join(repo.root, "killed"));
+};
+
+test("Given a hook that stages an edit and refuses, When the commit is killed at any step and gc --unstaged --apply runs, Then the edit is on disk and a kept folder names it", () => {
+  const edit = STAGED.replace("e\n", "edited\n");
+  let named = 0;
+  for (let at = 1; ; at += 1) {
+    const repo = partly(
+      "sed 's/^e$/edited/' f.txt > ../f && cat ../f > f.txt && git add f.txt && rm ../f\nexit 1",
+    );
+    if (!killedAt(repo, ["renameSync", "linkSync", "rmSync"], at)) break;
+    const holding = () =>
+      (readdirSync(repo.cwd, { recursive: true }) as string[])
+        .map((name) => path.join(repo.cwd, name))
+        .filter((file) => statSync(file).isFile() && readFileSync(file, "utf8") === edit);
+    // Killed before the hooks ran: there is no edit yet.
+    const before = holding().length;
+    const [swept] = sweepUnstagedBackups(repo.cwd, { apply: true }).backups;
+    if (!before) continue;
+    expect(holding().length, `killed before call ${at}: ${swept?.reason}`).toBeGreaterThan(0);
+    if (swept?.reason.includes("only copy of")) {
+      named += 1;
+      expect(swept.reason).toContain(path.join(swept.dir, "committed", "f.txt"));
+      const [again] = sweepUnstagedBackups(repo.cwd, { apply: false }).backups;
+      expect(again.action).toBe("kept");
+    }
+  }
+  expect(named).toBeGreaterThan(0);
+});
+
+test("Given a commit killed while it swaps the file, When every change is committed, Then that is refused until gc --unstaged --apply has run", async () => {
+  let refused = 0;
+  for (let at = 1; ; at += 1) {
+    const repo = partly();
+    if (!killedAt(repo, ["renameSync", "linkSync"], at)) break;
+    if (!readdirSync(repo.cwd).some((name) => name.startsWith(".workit-"))) continue;
+    refused += 1;
+    const head = repo.git("rev-parse", "HEAD");
+    const all = ["git", "commit", "--all", "-m", "feat: all"];
+    const blocked = await cli(repo.cwd, ...all);
+    expect(blocked.code, blocked.said).not.toBe(0);
+    expect(blocked.said).toContain("a killed commit left a file moved aside in");
+    expect(blocked.said).toContain("workit gc --unstaged --apply");
+    expect(repo.git("rev-parse", "HEAD")).toBe(head);
+
+    sweepUnstagedBackups(repo.cwd, { apply: true });
+    const done = await cli(repo.cwd, ...all);
+    expect(done.code, done.said).toBe(0);
+    expect(repo.git("ls-files")).not.toContain(".workit-");
+    expect(repo.git("show", "HEAD:f.txt")).toBe(ORIGINAL.trim());
+  }
+  // Both calls of the swap that hides the file and of the one that puts it back.
+  expect(refused).toBe(4);
 });
