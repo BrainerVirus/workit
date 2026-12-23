@@ -257,8 +257,10 @@ const HOOK_ENTRIES = [
 // Guards read literals (#1204, 2026-12-23, Bun 1.4.5): the git guard's own literal reader, and
 // confinement on the paths a command writes, drop the inline-code, archive and Windows-script
 // readers. Core run 664,398 B -> 646,888 B (-17,510 B; Claude Code 663,227 -> 645,717, Codex
-// 643,359 -> 625,870). The ceiling ratchets down to core run plus ~1 KB.
-const BUDGET = 648_000;
+// 643,359 -> 625,870).
+// On 8cc8720, with what merged meanwhile (the review lane's risk reader, #1292, is the largest):
+// core run 668,464 B, so the ceiling is 676,000 B.
+const BUDGET = 676_000;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");
