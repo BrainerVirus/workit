@@ -116,23 +116,25 @@ export const writeSessionMarker = (file: string, marker: SessionMarker): void =>
  * Read-modify-write: `change` maps the marker as read to the marker to keep.
  * Another hook's rename between the read and ours is detected (the file's
  * text changed) and `change` runs once more on the fresh marker, so an entry
- * of a concurrent hook is not lost. Fails open like the rest.
+ * of a concurrent hook is not lost. Fails open like the rest; false when
+ * nothing was written.
  */
 export const updateSessionMarker = (
   file: string,
   change: (marker: SessionMarker) => SessionMarker,
-): void => {
+): boolean => {
   try {
     for (let attempt = 0; attempt < 2; attempt++) {
       const before = readRaw(file);
       const next = change(parseMarker(before));
       if (attempt === 0 && readRaw(file) !== before) continue;
       writeAtomic(file, next);
-      return;
+      return true;
     }
   } catch {
     // Fail open: without a marker a later nudge repeats.
   }
+  return false;
 };
 
 /** Record that a verifier or reviewer subagent of this lead started or stopped. */
@@ -147,17 +149,18 @@ export const trackJudge = (input: HookInput, agentId: string | null, running: bo
 };
 
 /**
- * Take one run end for this plugin instance; false when another one took it.
+ * Take one run end for this plugin instance; false when another one took it,
+ * or when the marker cannot be written: a hold without a record would repeat.
  * `order` grows with each run end of the session, the same in every instance;
  * `free` lets the next one pass, for the run a hold starts.
  */
 export const takeRunEnd = (file: string, order: number, free: boolean): boolean => {
   let mine = false;
-  updateSessionMarker(file, (marker) => {
+  const written = updateSessionMarker(file, (marker) => {
     mine = order > marker.runEnd.order;
     return mine ? { ...marker, runEnd: { order, free } } : marker;
   });
-  return mine;
+  return mine && written;
 };
 
 /**

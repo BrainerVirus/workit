@@ -2,7 +2,7 @@
 // concurrent hook processes: an update must not lose another's entry, and a
 // write must never leave a half-written file.
 import { afterAll, expect, test } from "bun:test";
-import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import {
   readSessionMarker,
@@ -46,6 +46,21 @@ test("G a marker write, W it completes, T no temporary file is left beside the m
   expect(readdirSync(path.dirname(file))).toEqual([path.basename(file)]);
   expect(JSON.parse(readFileSync(file, "utf8")).stops).toEqual(["checks:1"]);
 });
+
+// Root and Windows write into a directory whatever its mode says.
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "G a marker that cannot be written, W a run end is taken, T nobody gets it, so no hold repeats without a record",
+  () => {
+    const file = markerFile();
+    chmodSync(path.dirname(file), 0o500);
+    try {
+      expect(takeRunEnd(file, 1, true)).toBe(false);
+    } finally {
+      chmodSync(path.dirname(file), 0o700);
+    }
+    expect([takeRunEnd(file, 1, true), takeRunEnd(file, 1, true)]).toEqual([true, false]);
+  },
+);
 
 test("G two instances see the same run end, W both take it, T one gets it, and the marker's other lists stay", () => {
   const file = markerFile();

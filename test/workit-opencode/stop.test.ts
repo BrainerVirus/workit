@@ -4,7 +4,7 @@
 // The events go through the registered plugin's own subscription.
 import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { appendHookObserved, appendObserved } from "@/packages/workit-core/src/ledger";
 import definition from "@/packages/workit-opencode/src/v2/plugin";
@@ -326,6 +326,24 @@ test("Given two plugin instances on one session, or a reload after a hold, When 
   commit(root, "after-reload.txt", ["ses_main"]);
   expect(await reloaded.ended("ses_main")).toEqual([]);
 });
+
+// Root and Windows write into a directory whatever its mode says.
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "Given a session marker that cannot be written, When runs end with an unpushed commit, Then no hold comes: it would repeat without end",
+  async () => {
+    const root = repo();
+    const hooks = path.join(root, ".git", "workit", "hooks");
+    const plugin = await boot(root, { ses_main: { outcome: "succeeded" } });
+    mkdirSync(hooks, { recursive: true });
+    chmodSync(hooks, 0o500);
+    try {
+      for (let run = 0; run < 4; run++) expect(await plugin.ended("ses_main")).toEqual([]);
+    } finally {
+      chmodSync(hooks, 0o700);
+    }
+    expect(await plugin.ended("ses_main")).toEqual(["ses_main"]);
+  },
+);
 
 test("Given a repository Workit does not manage, When a run ends in it, Then nothing is written there", async () => {
   const root = tempRoot("workit-oc-stop-plain-");
