@@ -4,6 +4,7 @@ import { retryTransient } from "../store/event-log";
 import { takeMoveLock } from "../store/folder-store";
 import { testRunWriteRefusal } from "./account-home";
 import { configDir as workitConfigDir } from "./workit-paths.mjs";
+import { giveOwner } from "./safe-write";
 import type { Logger } from "./logger";
 import type { CommitFlavorPreset } from "./commit-flavors";
 
@@ -317,8 +318,9 @@ const isDirectory = (file: string): boolean =>
  * The one way Workit changes a config file of its own (config.json,
  * workspaces.json): `edit` reads and writes it under the file's lock, so two
  * writers never lose each other's change; readers take no lock and always see
- * a whole file. The mode bits stay. A writer that takes no lock (an editor) is
- * noticed by its bytes, and the write is refused. Throws when it cannot write.
+ * a whole file. The mode, owner and group stay (giveOwner says what is done
+ * where the system refuses that). A writer that takes no lock (an editor) is noticed by its
+ * bytes, and the write is refused. Throws when it cannot write.
  *
  * A file that cannot be replaced (a bind mount, a read-only folder) is written
  * in place after the same compare; in a read-only folder there is no lock.
@@ -346,12 +348,14 @@ export const editConfigFile = <T>(file: string, edit: (open: OpenConfigFile) => 
           if (rawOrNull(target) !== raw)
             throw new Error(`${file} changed during this write; run it again`);
         };
-        const mode = raw === null ? 0o666 & ~process.umask() : fs.statSync(target).mode & 0o777;
+        const old = raw === null ? null : fs.statSync(target);
+        let mode = old ? old.mode & 0o777 : 0o666 & ~process.umask();
         if (!inPlace) {
           // The owner's alone until it is in place: a kill leaves it, and it can hold secrets.
           const fd = fs.openSync(temp, "w", mode & 0o600);
           try {
             fs.writeFileSync(fd, content, "utf8");
+            if (old) mode = giveOwner(fd, old);
             fs.fsyncSync(fd);
           } finally {
             fs.closeSync(fd);

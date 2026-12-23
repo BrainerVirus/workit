@@ -5,6 +5,8 @@
 // scripts (`packages/workit-core/scripts/install-*-plugin.sh`) import these so
 // there is exactly one source of truth for registration merging.
 
+import { legacyName } from "../install/legacy-scope";
+
 /** Canonical published OpenCode plugin identity (OpenCode resolves from npm). */
 export const OPENCODE_NPM_PIN = "@workit-dev/opencode";
 
@@ -19,8 +21,15 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 /** Exact identity match — `name` or `name@version` — never a substring (D3). */
 const named = (s: string, name: string) => s === name || s.startsWith(`${name}@`);
 
+/** True for the OpenCode plugin under its name up to 14.x: Workit's to remove, never a pin to keep. */
+const isOldScopePlugin = (s: string): boolean => {
+  const name = legacyName("opencode");
+  const url = s.startsWith("file://") || s.startsWith("git+file://");
+  return named(s, name) || (url && `${s}/`.includes(`/node_modules/${name}/`));
+};
+
 /**
- * True when a plugin identity is a Workit entry. Matched by exact identity,
+ * True when a plugin identity is a Workit entry of any name it had. Matched by exact identity,
  * never by substring: an unrelated plugin whose id merely contains "workit"
  * is preserved (D3), and so is npm's own `workit`: Workit never wrote a bare
  * name. Path-style identities are
@@ -28,6 +37,11 @@ const named = (s: string, name: string) => s === name || s.startsWith(`${name}@`
  * still matches the packages/workit-* path checks.
  */
 export function isWorkitPlugin(value: unknown): boolean {
+  return isOldScopePlugin(String(value).replaceAll("\\", "/")) || isCurrentWorkitPlugin(value);
+}
+
+/** The same for the names in use since 1.0.0: what setup keeps, upgrade updates and doctor checks. */
+export function isCurrentWorkitPlugin(value: unknown): boolean {
   const s = String(value).replaceAll("\\", "/");
   const url = s.startsWith("file://") || s.startsWith("git+file://");
   const pkgPath =

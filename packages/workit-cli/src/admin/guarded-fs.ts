@@ -119,6 +119,11 @@ export const chmodSync = (target: fs.PathLike, mode: fs.Mode): void => {
   fs.chmodSync(target, mode);
 };
 
+export const utimesSync = (target: fs.PathLike, atime: fs.TimeLike, mtime: fs.TimeLike): void => {
+  refuseWrite(target);
+  fs.utimesSync(target, atime, mtime);
+};
+
 export const mkdtempSync = (prefix: string): string => {
   refuseWrite(prefix);
   return fs.mkdtempSync(prefix);
