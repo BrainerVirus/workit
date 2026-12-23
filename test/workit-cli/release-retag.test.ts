@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import type { Io } from "@/packages/workit-cli/src/output";
@@ -246,5 +246,33 @@ test.skipIf(process.platform === "win32")(
     expect(remoteCommit(repo, "1.2.0")).toBe(wrong);
     const missing = await asUser(["1.2.0"], repo.cwd, "1.2.0");
     expect(missing.code).toBe(2);
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "Given an approved retag whose push the remote took but whose answer was lost, When the same retag runs again, Then the forge release is re-pointed and the move recorded, without a second question; after that nothing moves",
+  async () => {
+    const { repo, wrong, right } = wrongTag();
+    const replay = forge();
+    // The transport delivers the push, then fails: the verb cannot tell it landed.
+    const ssh = path.join(repo.root, "fake-ssh");
+    const good = readFileSync(ssh, "utf8");
+    writeFileSync(ssh, good.replace(/exec (git receive-pack '[^']+')/u, "$1; exit 1"));
+    const lost = await asUser(["1.2.0", right], repo.cwd, "1.2.0");
+    expect(lost.code).not.toBe(0);
+    writeFileSync(ssh, good);
+    expect(remoteCommit(repo, "1.2.0")).toBe(right);
+    expect(replay.inputs).toEqual([]);
+    const again = await asUser(["1.2.0", right], repo.cwd, "not asked");
+    expect(again.code, JSON.stringify(again.json())).toBe(0);
+    expect(again.json().data).toMatchObject({ from: wrong, to: right, forge: { repointed: true } });
+    expect(replay.inputs).toHaveLength(1);
+    expect(retagRows(repo.cwd)).toEqual([
+      expect.objectContaining({ from: wrong, to: right, forgeRepointed: true }),
+    ]);
+    expect(repo.git("rev-parse", "1.2.0^{commit}")).toBe(right);
+    const third = await asUser(["1.2.0", right], repo.cwd, "not asked");
+    expect(third.json().data.moved).toBe(false);
+    expect(replay.inputs).toHaveLength(1);
   },
 );

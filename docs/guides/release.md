@@ -229,6 +229,9 @@ on GitLab it says so and you check the release there. One
 `release.retagged` ledger row records `from` and `to`. When the tag is
 already on that commit, nothing moves.
 
+A retag that stopped after the tag moved is finished by running it again: it
+re-points the forge release without asking again.
+
 Like a moved alias, a retagged release is a rewritten tag: clones that
 already fetched it refresh with `git fetch --tags --force`.
 

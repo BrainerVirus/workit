@@ -122,8 +122,8 @@ export function unfinishedStep(
   return last?.type === `release.${step}_started` ? last : null;
 }
 
-/** `tag`: a tag and its push; `draft`: publishing a draft; `branch`: `release start`. */
-export type ReleaseStep = "tag" | "draft" | "branch";
+/** `tag`: a tag and its push; `draft`: publishing a draft; `branch`: `release start`; `retag`. */
+export type ReleaseStep = "tag" | "draft" | "branch" | "retag";
 
 export const recordStep = (
   cwd: string,
