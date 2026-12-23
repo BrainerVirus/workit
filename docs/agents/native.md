@@ -80,6 +80,10 @@ passed the tests and ran the binary; "job" is the whole job.
 | Windows x64 | `windows-latest` | 2,278,912 | 1,202,933 | 41 s | 126 s |
 | Windows arm64 | `windows-11-arm` | 2,079,232 | 1,045,904 | 32 s | 194 s |
 
+With the dependencies cached, a second run built the release binary in 4 to 6 s,
+7 s on macOS arm64 and 19 s on macOS x64, and a job took 49 to 161 s
+(**measured**).
+
 The same Linux files ran on Alpine 3.21 (no glibc), Debian 11 (glibc 2.31) and
 CentOS 7 (glibc 2.17), on x64 and arm64 (**measured**).
 
@@ -134,7 +138,7 @@ leaves no trace of a download.
 | Does npm quarantine a file on macOS? | No: the installed binary has no extended attribute, and it runs (**measured**, arm64 and x64) |
 | Is it signed on macOS? | arm64: ad hoc, by the linker, which Apple silicon requires. x64: not at all, and it runs (**measured**) |
 | Would Gatekeeper accept it? | No: `spctl --assess` rejects it (**measured**). That matters for a file with the quarantine attribute |
-| And a quarantined copy? | It ran from a process on the CI machines (**measured**), but a runner is no user's Mac. On a real Mac: **open**. Expect a block, as for any browser download that is not notarized ([Apple](https://support.apple.com/en-us/102445), **read**) |
+| And a quarantined copy? | It ran from a process on the CI machines with Gatekeeper on (**measured**), but a runner is no user's Mac. On a real Mac: **open**. Expect a block, as for any browser download that is not notarized ([Apple](https://support.apple.com/en-us/102445), **read**) |
 | Does a desktop app that runs npm add quarantine? | **Open**: needs a real Mac, `xattr -l` under each host's desktop app |
 | Does npm mark a file as downloaded on Windows? | No: there is no `Zone.Identifier` stream, and it runs (**measured**, x64 and arm64) |
 | Is SmartScreen in the way? | It judges downloaded files by reputation ([Microsoft](https://learn.microsoft.com/en-us/windows/security/operating-system-security/virus-and-threat-protection/microsoft-defender-smartscreen/), **read**). Even a copy marked as downloaded ran when a process started it (**measured**). A double click in Explorer: **open** |
