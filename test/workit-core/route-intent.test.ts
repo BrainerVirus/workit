@@ -97,7 +97,9 @@ test("Given a branch named through another git verb, a compound command or shell
     ["git symbolic-ref HEAD refs/heads/chore/x", "chore/x"],
     ["git symbolic-ref -m why HEAD refs/heads/chore/x", "chore/x"],
     ["git subtree split --prefix lib -b chore/x", "chore/x"],
-    // Compound commands.
+    // Compound commands, and a value the command itself sets.
+    ["B=chore/x; git switch -c $B", "chore/x"],
+    ["cd . && B='chore/x'; git switch -c ${B}", "chore/x"],
     ["{ git switch -c chore/x; }", "chore/x"],
     ["if git fetch; then git switch -c chore/x; fi", "chore/x"],
     ["while false; do :; done; until true; do git switch -c chore/x; done", "chore/x"],

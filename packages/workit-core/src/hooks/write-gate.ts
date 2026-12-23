@@ -26,10 +26,9 @@ import { appendHookObserved, ledgerPath } from "../ledger";
 import type { HookDecision } from "./protocol";
 import {
   inWorkitWorkspace,
-  rawInvocations,
+  gitRuns,
   workitCheckTail,
   skipWorkitGlobals,
-  substitute,
   workitInvocations,
   type RawInvocation,
   analysisDenial,
@@ -577,10 +576,10 @@ const inert = (args: readonly string[], sub: string): boolean =>
   );
 
 /** The directories mutating git commands in `command`, run in `cwd`, change; one that cannot be known is skipped. */
-const gitMutationDirs = (cwd: string, command: string): string[] => {
+const gitMutationDirs = (cwd: string, command: string, dialect: ShellDialect): string[] => {
   let invocations: readonly RawInvocation[];
   try {
-    invocations = rawInvocations(command);
+    invocations = gitRuns(command, dialect);
   } catch {
     return [];
   }
@@ -1076,17 +1075,6 @@ const segmentTargets = (
             runIn === dir ? vars : unPwd(),
           ),
         );
-    // git in the command itself and in its `$(…)`.
-    if (dir !== undefined && [...words, ...(segment.subs ?? [])].some((x) => /\bgit\b/.test(x))) {
-      const known = new Map<string, readonly string[]>([
-        ...[...vars].map(([key, value]): [string, string[]] => [key, [value]]),
-        ...loops,
-      ]);
-      const lines = substitute(words, known).map((line) => line.map(quoteWord).join(" "));
-      for (const line of [...lines, ...(segment.subs ?? [])])
-        for (const runs of gitMutationDirs(dir, line))
-          targets.push(placeholderIn(runs, DIR_TARGET));
-    }
     const edits = editsOf(body);
     if (edits === null) {
       if (dir !== undefined) targets.push(placeholderIn(dir, DIR_TARGET));
@@ -1156,7 +1144,10 @@ export const shellMutationTargets = (
   confined = false,
 ): string[] => {
   try {
-    return recording(() => segmentTargets(cwd, command, dialect, 0, confined));
+    return recording(() => [
+      ...segmentTargets(cwd, command, dialect, 0, confined),
+      ...gitMutationDirs(cwd, command, dialect).map((dir) => placeholderIn(dir, DIR_TARGET)),
+    ]);
   } catch (error) {
     // Past the nesting cap the command is unanalyzable.
     if (error instanceof ScriptDepthError) throw error;

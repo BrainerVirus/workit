@@ -280,7 +280,11 @@ for (const host of ["claude_code", "codex", "opencode"] as const)
       const root = repo(true);
       const rows = [
         ["git cherry-pick abc123", BRANCH_FIRST],
-        ["git cherry-pick --continue", BRANCH_FIRST],
+        ["git cherry-pick --continue", "`git cherry-pick --abort`"],
+        ["git merge --continue", "`git merge --abort`"],
+        ["git merge -m '--abort' feature/y", "workit pr merge"],
+        ["git merge origin/main", "`git merge --ff-only origin/main`"],
+        ["W=.; git -C $W cherry-pick abc123", BRANCH_FIRST],
         ["git revert --no-edit HEAD", BRANCH_FIRST],
         ["git am 0001.patch", BRANCH_FIRST],
         ["git merge feature/y", "workit pr merge"],
@@ -294,7 +298,14 @@ for (const host of ["claude_code", "codex", "opencode"] as const)
         expect(reason, command).toContain(verb);
       }
       // These make no commit.
-      for (const command of ["git merge --abort", "git cherry-pick --quit", "git merge --ff-only"])
+      for (const command of [
+        "git merge --abort",
+        "git cherry-pick --quit",
+        "git merge --ff-only origin/main",
+        "git cherry-pick -xn abc123",
+        "git cherry-pick -nx abc123",
+        "git revert -sn HEAD",
+      ])
         expect(decisionOn(host, root, command), command).toBeNull();
       git(root, "checkout", "-q", "-b", "feature/x");
       for (const [command] of rows) expect(decisionOn(host, root, command), command).toBeNull();

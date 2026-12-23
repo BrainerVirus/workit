@@ -376,3 +376,17 @@ test("G an owned and a free checkout, W writes follow popd, a ( … ) group or a
       command,
     ).toBe("deny");
 });
+
+test("G an owned worktree, W git reaches it through a variable set after a cd, or a loop's own cd, T still denied", () => {
+  const root = repo();
+  const other = repo();
+  own(root);
+  const base = path.dirname(root);
+  for (const command of [
+    `cd ${other} && W=${root}; git -C $W merge --no-edit origin/main`,
+    `cd ${other} && W=${root}; git -C $W checkout -- a.ts`,
+    `cd ${other} && git fetch -q origin && W=${root}; git -C "$W" rebase --onto origin/main abc`,
+    `cd ${base} && for d in ${path.basename(root)}; do (cd $d && git pull -q --ff-only); done`,
+  ])
+    expect(decisionOf(claudeShell(other, command)), command).toBe("deny");
+});
