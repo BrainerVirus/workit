@@ -1,0 +1,4 @@
+# Windows: link the C runtime into the .exe, so it needs no Visual C++
+# redistributable. The Linux musl targets are static by default.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

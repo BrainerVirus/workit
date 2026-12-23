@@ -51,7 +51,7 @@ test("config directories do not detect host presence; registrations mark configu
     mkdirSync(path.join(home, ".config", "opencode"), { recursive: true });
     writeFileSync(
       path.join(home, ".config", "opencode", "opencode.json"),
-      JSON.stringify({ plugins: ["workit"] }),
+      JSON.stringify({ plugins: ["@workit-dev/opencode"] }),
       "utf8",
     );
     mkdirSync(path.join(home, ".codex"), { recursive: true });

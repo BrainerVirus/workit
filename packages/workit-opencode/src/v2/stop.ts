@@ -46,7 +46,7 @@ export const runInProgress = ({ busy, idle }: RunTime): boolean | undefined =>
   busy === undefined ? undefined : idle === undefined || idle < busy;
 
 /** A run with no sign of life this long died with its server: nothing will end it. */
-const SILENT_MS = 3 * 3_600_000;
+export const SILENT_MS = 3 * 3_600_000;
 /** A child created this recently was launched and has yet to start. */
 const LAUNCH_MS = 60_000;
 

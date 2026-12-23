@@ -1,0 +1,153 @@
+name: Rust
+
+# The native crates (docs/agents/native.md). Its own workflow, and no required
+# check: `bun run check` and ci.yml need no Rust. It publishes nothing.
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - "crates/**"
+      - ".cargo/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".github/workflows/rust.yml"
+  pull_request:
+    branches: [main]
+    paths: *paths
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: rust-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: never
+  NODE_CURRENT: "24.22.3"
+
+jobs:
+  native:
+    name: native ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x64, runner: ubuntu-24.04, target: x86_64-unknown-linux-musl }
+          - { name: linux-arm64, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+          - { name: darwin-arm64, runner: macos-latest, target: aarch64-apple-darwin }
+          - { name: darwin-x64, runner: macos-15-intel, target: x86_64-apple-darwin }
+          - { name: win32-x64, runner: windows-latest, target: x86_64-pc-windows-msvc }
+          - { name: win32-arm64, runner: windows-11-arm, target: aarch64-pc-windows-msvc }
+    defaults:
+      run:
+        shell: bash
+    env:
+      NAME: ${{ matrix.name }}
+      TARGET: ${{ matrix.target }}
+      # Both Linux targets: SQLite's C code must meet musl's headers.
+      CC_x86_64_unknown_linux_musl: musl-gcc
+      CC_aarch64_unknown_linux_musl: musl-gcc
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_CURRENT }}
+
+      # Reads rust-toolchain.toml.
+      - name: Install the pinned toolchain
+        run: |
+          rustup toolchain install
+          rustup target add "$TARGET"
+
+      - name: Install the musl C compiler
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -yq musl-tools
+
+      - name: Restore cargo cache
+        id: cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            target
+          key: rust-${{ matrix.target }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml', '.cargo/config.toml') }}
+
+      - name: Format
+        if: matrix.name == 'linux-x64'
+        run: cargo fmt --check
+
+      - name: Clippy
+        run: cargo clippy --locked --target "$TARGET" --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --locked --target "$TARGET"
+
+      - name: Build the release binary
+        env:
+          CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
+        run: |
+          start=$(date +%s)
+          cargo build --locked --release --target "$TARGET" -p workit-native
+          seconds=$(( $(date +%s) - start ))
+          exe=workit-native
+          if [[ "$RUNNER_OS" == Windows ]]; then exe=workit-native.exe; fi
+          mkdir -p dist
+          cp "target/$TARGET/release/$exe" dist/
+          {
+            echo "## $NAME"
+            echo
+            echo "| target | bytes | gzip -9 bytes | release build | dependencies cached |"
+            echo "| --- | --- | --- | --- | --- |"
+            echo "| $TARGET | $(wc -c < "dist/$exe" | tr -d ' ') | $(gzip -9c "dist/$exe" | wc -c | tr -d ' ') | $seconds s | ${CACHE_HIT:-false} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "BINARY=dist/$exe" >> "$GITHUB_ENV"
+
+      - name: Run it on this runner
+        run: |
+          report() { printf '\n%s\n\n```\n' "$1"; "${@:2}" 2>&1; printf '```\n'; }
+          mkdir -p "$RUNNER_TEMP/probe"
+          {
+            report "version" "$BINARY" --version
+            report "doctor" "$BINARY" doctor
+            report "store-probe" "$BINARY" store-probe "$RUNNER_TEMP/probe"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # One old glibc (2.17), one less old (2.31) and no glibc at all.
+      - name: Run it on old and musl distributions
+        if: runner.os == 'Linux'
+        run: |
+          for image in alpine:3.21 debian:11 centos:7; do
+            {
+              printf '\n%s\n\n```\n' "$image"
+              docker run --rm -v "$PWD/dist:/native:ro" "$image" \
+                sh -c '/native/workit-native doctor && /native/workit-native store-probe /tmp'
+              printf '```\n'
+            } | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+
+      # What npm, the system's protections and a broken file do to it.
+      - name: Install it through npm
+        run: |
+          {
+            printf '\nnpm delivery\n\n```\n'
+            node crates/workit-native/scripts/npm-delivery.mjs "$BINARY"
+            printf '```\n'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the binary
+        uses: actions/upload-artifact@v7
+        with:
+          name: workit-native-${{ matrix.name }}
+          path: ${{ env.BINARY }}
+          if-no-files-found: error
+          retention-days: 14
