@@ -225,3 +225,45 @@ test("grant set shows key old -> new with raise green and lower yellow; NO_COLOR
   expect(plain.out).not.toContain("\x1b[");
   expect(plain.out).toContain("merge: true -> false");
 });
+
+/** A terminal where another writer changes the file each time the user is asked, `times` times. */
+const changedWhileAsked = (times: number, asked: string[]): GrantDeps => ({
+  ...terminalDeps(true, asked),
+  confirm: async (question) => {
+    asked.push(question);
+    if (asked.length <= times) {
+      const next = doc();
+      next.workspaces[0].autonomy = { merge: asked.length % 2 === 1 ? false : "verified" };
+      seed(next.workspaces);
+    }
+    return true;
+  },
+});
+
+test.each([
+  ["grant", ["set", "w", "merge=true"]],
+  ["workspace", ["set", "w", "youtrack.writes=auto"]],
+])(
+  "Given the file changes while %s asks, Then the user is asked again once, and never a third time",
+  async (verb, argv) => {
+    for (const times of [1, 9]) {
+      seed([{ name: "w", glob: `${root}/**`, vcs: GH, autonomy: { merge: "verified" } }]);
+      const asked: string[] = [];
+      const { io, out } = make({ json: true });
+      const run = verb === "grant" ? runGrant : runWorkspace;
+      const code = await run(argv, io, changedWhileAsked(times, asked));
+      expect(asked).toHaveLength(2);
+      const [entry] = doc().workspaces;
+      if (times === 1) {
+        expect(code, out()).toBe(0);
+        // The other writer's change stays, unless the user raised that very grant.
+        expect(entry.autonomy).toEqual({ merge: verb === "grant" });
+      } else {
+        expect(code).not.toBe(0);
+        expect(out()).toContain("the file keeps changing, run it again");
+        expect(entry.autonomy).toEqual({ merge: "verified" });
+        expect(entry.youtrack).toBeUndefined();
+      }
+    }
+  },
+);

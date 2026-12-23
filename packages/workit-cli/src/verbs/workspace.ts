@@ -106,6 +106,7 @@ import { emit, fail, ok, type Io } from "../output";
 import { askLine, askOrCancel, cancelled, confirmKey } from "../prompt";
 import { createStyle, type Style } from "../style";
 import {
+  FileChanged,
   agentMarker,
   atTerminal,
   confirmWith,
@@ -113,6 +114,7 @@ import {
   sealLines,
   settleSeal,
   type GrantDeps,
+  startOver,
 } from "./grant";
 
 const USAGE =
@@ -360,29 +362,11 @@ const load = (io: Io): WorkspacesResult | number => {
 
 const entriesOf = (current: WorkspacesResult): Entry[] => current.entries;
 
-/** workspaces.json changed between a verb's read and its write: the verb starts over (startOver). */
-class WorkspacesChanged extends Error {}
-
-/**
- * Run a verb again on the file as it is now when another writer changed it
- * meanwhile: what it judged (a grant raise, the release-notes gate) was the old
- * file, so it is judged, and asked, again. A verb prints only after its write.
- */
-const startOver = async (io: Io, verb: () => Promise<number>): Promise<number> => {
-  for (let attempt = 1; ; attempt += 1)
-    try {
-      return await verb();
-    } catch (error) {
-      if (!(error instanceof WorkspacesChanged)) throw error;
-      if (attempt >= 5) return emit(io, fail("invalid_input", error.message));
-    }
-};
-
 /**
  * Validate, back up and write under the file's lock (editConfigFile). The seal
  * is read before the write and settled after it (autonomy.ts sealAfterWrite);
  * `terminal` is the user at a terminal outside an agent. Throws
- * WorkspacesChanged when the file is no longer the one in `current`.
+ * FileChanged when the file is no longer the one in `current`.
  */
 const save = (
   current: WorkspacesResult,
@@ -402,8 +386,7 @@ const save = (
     return { ok: false, error: validated.error ?? "invalid workspaces.json" };
   try {
     return editConfigFile(current.path, ({ raw, write }) => {
-      if (workspacesRevision(raw) !== current.revision)
-        throw new WorkspacesChanged(`${current.path} changed; retry`);
+      if (workspacesRevision(raw) !== current.revision) throw new FileChanged(current.path);
       const before = sealBefore(path.dirname(current.path));
       const backup = `${current.path}.bak`;
       write(`${JSON.stringify(document, null, 2)}\n`, backup);
@@ -415,7 +398,7 @@ const save = (
       };
     });
   } catch (error) {
-    if (error instanceof WorkspacesChanged) throw error;
+    if (error instanceof FileChanged) throw error;
     return {
       ok: false,
       error: `failed to write ${current.path}: ${error instanceof Error ? error.message : String(error)}`,
@@ -1397,9 +1380,9 @@ export async function runWorkspace(
   // Names and specs never start with --; a bare `--` before them is dropped.
   const [sub, ...rest] = argv.filter((arg) => arg !== "--json" && arg !== "--");
   if (sub === undefined || sub === "list") return list(rest, io);
-  if (sub === "add") return startOver(io, () => add(rest, io, deps));
-  if (sub === "set") return startOver(io, () => set(rest, io, deps));
-  if (sub === "rm") return startOver(io, () => rm(rest, io, deps));
+  if (sub === "add") return startOver(io, deps, (asking) => add(rest, io, asking));
+  if (sub === "set") return startOver(io, deps, (asking) => set(rest, io, asking));
+  if (sub === "rm") return startOver(io, deps, (asking) => rm(rest, io, asking));
   if (sub === "seal") return sealVerb(rest, io, deps);
   return usage(io, `unknown subcommand "${sub}"`);
 }

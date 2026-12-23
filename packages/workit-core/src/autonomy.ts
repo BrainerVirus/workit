@@ -1317,9 +1317,38 @@ export type GrantWrite =
     })
   | {
       ok: false;
-      code: "not_found" | "invalid_input" | "failed";
+      /** `changed`: `judge` refused the file as it is under the lock; nothing was written. */
+      code: "not_found" | "invalid_input" | "failed" | "changed";
       error: string;
     };
+
+/** One workspace's grants as configured: what a raise is judged against. */
+export type GrantRow = EndpointView & {
+  name: string;
+  glob: string;
+  grants: Grants;
+  configured: GrantKind[];
+  verification: VerificationMode;
+};
+
+const grantRow = (entry: WorkspaceConfig): GrantRow => {
+  const { grants } = configuredGrants(entry);
+  const full = { ...DEFAULT_GRANTS, ...grants };
+  const configured = GRANT_KINDS.filter((kind) => grants[kind] !== undefined);
+  return {
+    name: entry.name,
+    glob: entry.glob,
+    grants: full,
+    configured,
+    ...endpointView(entry, {
+      workspace: entry.name,
+      grants: full,
+      configured,
+      accountConfigured: Boolean(entry.vcs?.account),
+    }),
+    verification: verificationOf(entry),
+  };
+};
 
 /** What a write did to the seal (see sealAfterWrite). */
 export type SealAfter = "unchanged" | "resealed" | "mismatch";
@@ -1327,7 +1356,9 @@ export type SealAfter = "unchanged" | "resealed" | "mismatch";
 /**
  * Set (`value`) or unset (`undefined`) grants of a named workspace in the
  * user's workspaces.json. The caller decides whether raising is allowed (an
- * interactive terminal only); this only writes, atomically, after copying
+ * interactive terminal only) in `judge`, which gets the very row being
+ * replaced, under the lock: a decision on an earlier read could undo what the
+ * user lowered since. Without a `false` from it this writes, atomically, after copying
  * the previous file to `workspaces.json.bak`. A legacy `autoApprove` is
  * folded into `autonomy` on the first write and removed.
  */
@@ -1341,6 +1372,7 @@ export function writeGrants(
   verification?: VerificationMode | null,
   /** The user at an interactive terminal outside an agent (see sealAfterWrite). */
   terminal = false,
+  judge: (row: GrantRow) => boolean = () => true,
 ): GrantWrite {
   if (dir === null) return { ok: false, code: "failed", error: accountUnread() ?? NO_ACCOUNT };
   const file = path.join(dir, "workspaces.json");
@@ -1348,7 +1380,7 @@ export function writeGrants(
   if (!existsSync(file)) return { ok: false, code: "not_found", error: `${file} does not exist` };
   try {
     return editConfigFile(file, (open) =>
-      writeGrantsLocked(workspaceName, changes, dir, endpoint, verification, terminal, open),
+      writeGrantsLocked(workspaceName, changes, dir, endpoint, verification, terminal, judge, open),
     );
   } catch (error) {
     return {
@@ -1367,6 +1399,7 @@ function writeGrantsLocked(
   endpoint: DefaultEndpoint | null | undefined,
   verification: VerificationMode | null | undefined,
   terminal: boolean,
+  judge: (row: GrantRow) => boolean,
   { write }: OpenConfigFile,
 ): GrantWrite {
   const before = sealBefore(dir);
@@ -1387,6 +1420,9 @@ function writeGrantsLocked(
       code: "not_found",
       error: `no workspace named "${workspaceName}" in ${current.path}`,
     };
+  const row = current.entries.find((item) => item.name === workspaceName);
+  if (!row || !judge(grantRow(row)))
+    return { ok: false, code: "changed", error: `${current.path} changed` };
   const { grants } = configuredGrants(entry);
   for (const { kind, value } of changes)
     if (value === undefined) delete grants[kind];
@@ -1705,38 +1741,12 @@ export function identityDenial(
 /** Every workspace's grants, for `workit grant show --all`. */
 export function listGrants(dir: string | null = shownGrantsDir()): {
   path: string;
-  workspaces: (EndpointView & {
-    name: string;
-    glob: string;
-    grants: Grants;
-    configured: GrantKind[];
-    verification: VerificationMode;
-  })[];
+  workspaces: GrantRow[];
   error?: string;
 } {
   if (dir === null) return { path: "", workspaces: [], error: accountUnread() ?? NO_ACCOUNT };
   const current = readWorkspacesResult(dir);
   if (current.status === "malformed" || current.status === "invalid")
     return { path: current.path, workspaces: [], error: current.error };
-  return {
-    path: current.path,
-    workspaces: current.entries.map((entry) => {
-      const { grants } = configuredGrants(entry);
-      const full = { ...DEFAULT_GRANTS, ...grants };
-      const configured = GRANT_KINDS.filter((kind) => grants[kind] !== undefined);
-      return {
-        name: entry.name,
-        glob: entry.glob,
-        grants: full,
-        configured,
-        ...endpointView(entry, {
-          workspace: entry.name,
-          grants: full,
-          configured,
-          accountConfigured: Boolean(entry.vcs?.account),
-        }),
-        verification: verificationOf(entry),
-      };
-    }),
-  };
+  return { path: current.path, workspaces: current.entries.map(grantRow) };
 }

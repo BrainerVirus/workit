@@ -96,6 +96,8 @@ export type SetupPreviewInput = {
   baseUrl: string;
   vcsProvider: VcsProvider | "skip";
   workspaces: WorkspaceConfig[];
+  /** The revision `workspaces` was read at (the wizard's start); absent: read by the preview. */
+  workspacesRevision?: string;
   applyProject: boolean;
   /** Optional global commit policy used as the base for repository overrides. */
   commitPolicy?: ToolkitConfig["commitPolicy"];
@@ -256,7 +258,6 @@ export function buildSetupPreview(
       path: path.join(state.configDir, "config.json"),
       value: {
         locale: values.locale,
-        localeOptions: current.localeOptions,
         ...(values.commitPolicy === undefined ? {} : { commitPolicy: values.commitPolicy }),
         branchPolicy: mergePreset(
           values.branchPreset,
@@ -291,7 +292,7 @@ export function buildSetupPreview(
           type: "update-workspaces",
           path: path.join(state.configDir, "workspaces.json"),
           entries: values.workspaces,
-          expectedRevision: diskWorkspaceResult.revision!,
+          expectedRevision: values.workspacesRevision ?? diskWorkspaceResult.revision!,
         });
       }
     }

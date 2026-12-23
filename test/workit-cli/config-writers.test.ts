@@ -19,6 +19,9 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { applySetupPreview, buildSetupPreview } from "@/packages/workit-cli/src/admin/setup";
+import { createInitialDraft } from "@/packages/workit-cli/src/wizard-state";
+import { configDir } from "@/packages/workit-core/src/core/workit-paths.mjs";
 
 setDefaultTimeout(60_000);
 
@@ -37,13 +40,18 @@ beforeAll(async () => {
   const from = (file: string) => JSON.stringify(path.join(REPO, "packages", file));
   writeFileSync(
     entry,
-    `import { writeGrants } from ${from("workit-core/src/autonomy.ts")};
+    `import { grantsHome, shownGrantsDir, writeGrants } from ${from("workit-core/src/autonomy.ts")};
+import { runGrant } from ${from("workit-cli/src/verbs/grant.ts")};
+import fs from "node:fs";
 import { applyWorkspaceBranchPolicy } from ${from("workit-core/src/core/workspace-branch-policy.ts")};
 import { mergeConfigValues, readConfig, writeConfig } from ${from("workit-core/src/core/config.ts")};
 import { applySetupPreview, buildSetupPreview } from ${from("workit-cli/src/admin/setup.ts")};
 import { runWorkspace } from ${from("workit-cli/src/verbs/workspace.ts")};
 import { writeUpdatesMode } from ${from("workit-cli/src/update-settings.ts")};
 const dir = process.env.WORKIT_CONFIG;
+// Grants are read from the account's home: here only ever this test's.
+grantsHome.resolve = () => process.env.HOME;
+if (shownGrantsDir() !== dir) throw new Error("the grants dir is not the test's: " + shownGrantsDir());
 const must = (result) => { if (!result.ok) throw new Error(JSON.stringify(result)); };
 const setup = (workspaces) => {
   const values = { platforms: [], locale: "es-CL", branchPreset: "gitflow", branchAllowed: "", branchProtected: "", baseUrl: "", vcsProvider: "skip", workspaces, applyProject: false };
@@ -52,18 +60,28 @@ const setup = (workspaces) => {
   const preview = buildSetupPreview(values, options);
   return () => must(applySetupPreview(preview, { ...options, configDir: dir, stateDir: dir + "/state" }));
 };
+const verb = (run, argv, env, answer) => async () => {
+  let out = "";
+  const io = { cwd: dir, env, json: false, stdout: (text) => void (out += text), stderr: (text) => void (out += text) };
+  const deps = { interactive: () => answer !== undefined, ask: async () => "", confirm: async () => answer };
+  if ((await run(argv, io, deps)) !== 0) throw new Error(out);
+};
+const AGENT = { ...process.env, CLAUDECODE: "1" };
 export const writers = {
+  userLowers: () => verb(runGrant, ["set", "w", "pr=false"], process.env, true),
+  agentKeeps: () => verb(runGrant, ["set", "w", "pr=true"], AGENT),
+  setupLate: () => {
+    const write = setup([]);
+    fs.writeFileSync(dir + "/config.json", '{"locale":"en","localeOptions":["fr"]}');
+    return write;
+  },
   grant: () => () => must(writeGrants("w", [{ kind: "push", value: false }], dir)),
   endpoint: () => () => must(writeGrants("w", [], dir, "green")),
   policy: () => () => must(applyWorkspaceBranchPolicy({ workspace_root: process.env.CHECKOUT, env: process.env })),
   init: () => { const next = mergeConfigValues({ locale: "es-CL" }, readConfig()); return () => writeConfig(next); },
   updates: () => () => { const error = writeUpdatesMode(process.env, "off"); if (error) throw new Error(error); },
   setup: () => setup([]),
-  workspace: () => async () => {
-    let out = "";
-    const io = { cwd: dir, env: process.env, json: false, stdout: (text) => void (out += text), stderr: (text) => void (out += text) };
-    if ((await runWorkspace(["set", "w", "docs=when-user-facing"], io)) !== 0) throw new Error(out);
-  },
+  workspace: () => verb(runWorkspace, ["set", "w", "docs=when-user-facing"], process.env),
 };
 `,
   );
@@ -100,11 +118,11 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-const world = (name: "config.json" | "workspaces.json") => {
+const world = (name: "config.json" | "workspaces.json", entry: object = {}) => {
   const home = temp();
-  const dir = path.join(home, "config");
+  const dir = configDir({ HOME: home, USERPROFILE: home });
   const checkout = path.join(home, "repo");
-  mkdirSync(dir);
+  mkdirSync(dir, { recursive: true });
   mkdirSync(checkout);
   const file = path.join(dir, name);
   const glob = `${checkout.split(path.sep).join("/")}/**`;
@@ -112,7 +130,7 @@ const world = (name: "config.json" | "workspaces.json") => {
     file,
     name === "config.json"
       ? '{"locale":"en"}\n'
-      : `${JSON.stringify({ workspaces: [{ name: "w", glob }] })}\n`,
+      : `${JSON.stringify({ workspaces: [{ name: "w", glob, ...entry }] })}\n`,
   );
   const run = async (writer: string, gate = "", ready = "") => {
     const child = Bun.spawn([NODE, path.join(built, "write.mjs"), writer, file, gate, ready], {
@@ -143,8 +161,10 @@ const together = async (w: ReturnType<typeof world>, first: string, second: stri
   const two = await w.run(second);
   writeFileSync(gate, "");
   const done = await one;
-  expect(done.code, done.err).toBe(0);
-  expect(two.code, two.err).toBe(0);
+  return [done, two] as const;
+};
+const bothWrite = async (w: ReturnType<typeof world>, first: string, second: string) => {
+  for (const done of await together(w, first, second)) expect(done.code, done.err).toBe(0);
 };
 
 test.each([
@@ -156,7 +176,7 @@ test.each([
   "Given %s and %s write config.json at once, Then the locale and the updates mode both survive",
   async (first, second) => {
     const w = world("config.json");
-    await together(w, first, second);
+    await bothWrite(w, first, second);
     expect(w.read()).toMatchObject({ locale: "es-CL", updates: "off" });
   },
 );
@@ -168,7 +188,7 @@ test.each([
   "Given %s and %s write workspaces.json at once, Then the grant and the branch policy both survive",
   async (first, second) => {
     const w = world("workspaces.json");
-    await together(w, first, second);
+    await bothWrite(w, first, second);
     const [entry] = w.read().workspaces;
     expect(entry.autonomy).toEqual({ push: false });
     expect(entry.branchPolicy).toBeDefined();
@@ -182,7 +202,7 @@ test.each([
   "Given %s set and %s set write workspaces.json at once, Then the docs mode and the grant both survive",
   async (first, second) => {
     const w = world("workspaces.json");
-    await together(w, first, second);
+    await bothWrite(w, first, second);
     expect(w.read().workspaces[0]).toMatchObject({
       docs: "when-user-facing",
       autonomy: { push: false },
@@ -192,7 +212,7 @@ test.each([
 
 test("Given two grant sets at once, Then both survive", async () => {
   const w = world("workspaces.json");
-  await together(w, "grant", "endpoint");
+  await bothWrite(w, "grant", "endpoint");
   expect(w.read().workspaces[0]).toMatchObject({
     autonomy: { push: false },
     defaultEndpoint: "green",
@@ -242,3 +262,56 @@ test.skipIf(process.platform === "win32").each(WRITERS)(
     expect(statSync(target).mode & 0o777).toBe(0o660);
   },
 );
+
+test("Given the user lowers a grant while an agent sets it as it was, Then the agent's raise is refused", async () => {
+  const w = world("workspaces.json", { autonomy: { pr: true } });
+  const [user, agent] = await together(w, "userLowers", "agentKeeps");
+  expect(user.code, user.err).toBe(0);
+  expect(w.read().workspaces[0].autonomy).toEqual({ pr: false });
+  expect(agent.code).not.toBe(0);
+  expect(agent.err).toContain("grant_raise_refused: raising pr");
+});
+
+test("Given an agent sets a grant as it was while the user lowers it, Then the lower value stays", async () => {
+  const w = world("workspaces.json", { autonomy: { pr: true } });
+  await bothWrite(w, "agentKeeps", "userLowers");
+  expect(w.read().workspaces[0].autonomy).toEqual({ pr: false });
+});
+
+test("Given localeOptions change after setup's preview, When setup applies, Then they stay", async () => {
+  const w = world("config.json");
+  const done = await w.run("setupLate");
+  expect(done.code, done.err).toBe(0);
+  expect(w.read()).toMatchObject({ locale: "es-CL", localeOptions: ["fr"] });
+});
+
+test("Given a grant lowered after the setup wizard opened, When the wizard applies an edited workspace, Then it is refused and the grant stays lowered", () => {
+  const w = world("workspaces.json", { autonomy: { pr: true } });
+  const before = process.env.WORKIT_CONFIG;
+  process.env.WORKIT_CONFIG = w.dir;
+  try {
+    const { values } = createInitialDraft();
+    const lowered = w.read();
+    lowered.workspaces[0].autonomy.pr = false;
+    writeFileSync(w.file, JSON.stringify(lowered));
+    const edited = {
+      ...values,
+      workspaces: values.workspaces.map((entry) => ({
+        ...entry,
+        docs: "when-user-facing" as const,
+      })),
+    };
+    const options = { cwd: w.home, home: w.home, env: { ...process.env, HOME: w.home } };
+    const preview = buildSetupPreview(edited, { ...options, dir: w.dir });
+    const result = applySetupPreview(preview, {
+      ...options,
+      configDir: w.dir,
+      stateDir: path.join(w.home, "state"),
+    });
+    expect(w.read().workspaces[0].autonomy.pr).toBe(false);
+    expect(result.ok).toBe(false);
+  } finally {
+    if (before === undefined) delete process.env.WORKIT_CONFIG;
+    else process.env.WORKIT_CONFIG = before;
+  }
+});

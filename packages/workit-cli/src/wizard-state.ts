@@ -16,10 +16,10 @@ import {
   DOCS_MODES,
   PR_TEMPLATE_MODES,
   RELEASE_NOTES_MODES,
+  readWorkspacesResult,
   validateWorkspaceGlob,
 } from "@workit-dev/core/src/core/workspaces.ts";
 import {
-  loadWorkspaces,
   parseList,
   setWorkspaceEditorValue,
   setProfileEditorValue,
@@ -99,6 +99,8 @@ export type SetupValues = {
   basePath: string;
   vcsProvider: VcsProvider | "skip";
   workspaces: WorkspaceConfig[];
+  /** The file revision `workspaces` was read at. */
+  workspacesRevision?: string;
   applyProject: boolean;
   /** Accepted branch-policy proposal (set when the branchPolicy screen was
    *  accepted, undefined when skipped or the repo was not a git repo). */
@@ -449,6 +451,7 @@ export function createInitialDraft(
   // RL-02/CA-23: the draft's allowed/protected values always derive from the
   // preset (one shared merge), never from divergent persisted values.
   const policy = mergePreset(config.branchPolicy.preset, {}, config);
+  const workspaces = readWorkspacesResult();
   return {
     screen: "platforms",
     values: {
@@ -468,7 +471,9 @@ export function createInitialDraft(
       // No silent provider default: "skip" is an explicit configure-later
       // choice, never an assumed host.
       vcsProvider: "skip",
-      workspaces: loadWorkspaces(),
+      workspaces: workspaces.entries,
+      // Apply refuses when the file changed since: a grant lowered meanwhile stays lowered.
+      workspacesRevision: workspaces.revision,
       applyProject: false,
     },
     errors: {},
