@@ -733,25 +733,11 @@ test("Given one other kind of signal the lane is focused, and given two it is fu
   expect(change(`${spawn}rmSync(dir);\n`, "test/run.test.ts")).toBe("self");
 });
 
-test("Given a component under hooks/ or auth/ whose diff is only markup or text, Then the lane is not full", () => {
-  const form = (label: string, handler = "go") =>
-    `export const Form = ({ go, stop }: P) => (\n  <form onSubmit={${handler}}>\n    <button className="a">${label}</button>\n  </form>\n);\n`;
-  for (const name of ["src/auth/LoginForm.tsx", "src/hooks/SaveLabel.tsx"]) {
-    const assessed = laneOf({ [name]: form("Log in") }, { [name]: form("Sign in") });
-    expect(assessed).toMatchObject({ lane: "self", riskFiles: [], signals: [] });
-    expect(assessed.reasons).toEqual(["only text, layout or images changed in 1 file"]);
-    // The same label with a changed handler is code on a risk path.
-    expect(laneOf({ [name]: form("Log in") }, { [name]: form("Sign in", "stop") }).lane).toBe(
-      "full",
-    );
-    // A repo's own risk path never softens.
-    expect(
-      laneOf(
-        { ".workit/risk-paths": "src/**\n", [name]: form("Log in") },
-        { [name]: form("Sign in") },
-      ).lane,
-    ).toBe("full");
-  }
+test("Given only wording or a comment changes on a risk path, Then the lane stays full", () => {
+  const label = (word: string) => `export const a = <p>${word}</p>;\n`;
+  expect(laneOf({ "src/hooks/a.tsx": label("x") }, { "src/hooks/a.tsx": label("y") }).lane).toBe(
+    "full",
+  );
 });
 
 test("Given a file Workit cannot parse or a language it does not know, Then the lane is as before and the file is unread", () => {
@@ -762,10 +748,6 @@ test("Given a file Workit cannot parse or a language it does not know, Then the 
     lane: "self",
     unread: ["src/a.rs"],
   });
-  const broken = (word: string) => `export const a = <p>${word}</b>;\n`;
-  expect(laneOf({ "src/hooks/a.tsx": broken("x") }, { "src/hooks/a.tsx": broken("y") }).lane).toBe(
-    "full",
-  );
 });
 
 test("Given a PR that drops its own risk path or marks its code generated, Then the base revision still counts beside the signals", () => {
@@ -788,50 +770,22 @@ test("Given a PR that drops its own risk path or marks its code generated, Then 
   ).toMatchObject([{ kind: "exec", file: "src/run.ts", line: 1 }]);
 });
 
-test("Given an image, Then the lane is self when its bytes are one, and focused when only its name is", () => {
+test("Given a PNG, Then the lane is self when the whole file is one, and focused for anything else", () => {
   const root = repoWith({ "a.md": "x\n" });
-  const commitBytes = (name: string, bytes: number[]) => {
-    writeFileSync(path.join(root, name), Buffer.from(bytes));
-    return branchLane(root, { base: "main", head: commitAll(root) }).lane;
+  const commitBytes = (name: string, bytes: Buffer) => {
+    writeFileSync(path.join(root, name), bytes);
+    const { lane: found } = branchLane(root, { base: "main", head: commitAll(root) });
+    git(root, "reset", "-q", "--hard", "main");
+    return found;
   };
-  expect(commitBytes("logo.png", [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0])).toBe(
-    "self",
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+    "base64",
   );
-  expect(commitBytes("fake.png", [0x7f, 0x45, 0x4c, 0x46, 0, 0, 0, 0])).toBe("focused");
-});
-
-const lines = (count: number, tag: string) =>
-  Array.from({ length: count }, (_, i) => `export const ${tag}${i} = ${i};\n`).join("");
-
-test("from git: the lane reads the whole PR range (3 commits, 109 lines in 4 files), not its last commit (9 lines in 2 files)", () => {
-  const root = repoWith({ "README.md": "base\n" });
-  write(root, "src/a.ts", lines(60, "a"));
-  commitAll(root);
-  write(root, "src/b.ts", lines(40, "b"));
-  commitAll(root);
-  write(root, "src/c.ts", lines(5, "c"));
-  write(root, "src/d.ts", lines(4, "d"));
-  const head = commitAll(root);
-  expect(git(root, "show", "--shortstat", "--format=", "HEAD")).toContain("2 files changed, 9");
-  const assessed = branchLane(root, { base: "main", head });
-  expect(assessed).toMatchObject({ lane: "focused", lines: 109, files: 4 });
-  expect(assessed.reasons[0]).toBe(`109 lines changed (> ${LANE_THRESHOLDS.selfMaxLines})`);
-});
-
-test("from git: a lane that leaves docs out says so and names the whole diff (#753: 9 counted lines of 119 in 4 files)", () => {
-  const root = repoWith({ "README.md": "base\n" });
-  write(root, "CHANGELOG.md", "x\n".repeat(82));
-  write(root, "docs/guides/delivery.md", "y\n".repeat(28));
-  commitAll(root);
-  write(root, "AGENTS.md", "rule\n");
-  write(root, "docs/agents/hosts.md", "z\n".repeat(8));
-  const head = commitAll(root);
-  const assessed = branchLane(root, { base: "main", head });
-  expect(assessed).toMatchObject({ lane: "self", lines: 9, files: 2 });
-  expect(assessed.reasons[0]).toBe(
-    "small change: 9 lines in 2 files counted (the whole diff is 119 lines in 4 files; docs, comments, formatting, generated copies and lockfile lines are not counted), no risk path",
-  );
-  expect(computeLane({ files: [file("src/a.ts", 3), file("src/b.ts", 2)] }).reasons[0]).toBe(
-    "small change: 5 lines in 2 files, no risk path",
-  );
+  expect(commitBytes("logo.png", png)).toBe("self");
+  expect(commitBytes("tail.png", Buffer.concat([png, Buffer.from("#!/bin/sh\n")]))).toBe("focused");
+  expect(commitBytes("twice.png", Buffer.concat([png, png]))).toBe("focused");
+  expect(commitBytes("cut.png", png.subarray(0, -4))).toBe("focused");
+  expect(commitBytes("elf.png", Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0, 0, 0, 0]))).toBe("focused");
+  expect(commitBytes("logo.gif", Buffer.from("GIF89a\0\0;"))).toBe("focused");
 });

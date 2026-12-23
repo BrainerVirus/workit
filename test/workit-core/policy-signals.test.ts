@@ -95,6 +95,7 @@ test("Given words that only look risky, a comment or an untouched sink, Then not
     "// login() then spawn(cmd) and SELECT a FROM b",
     'const text = "please log in, then select a row from the list";',
     "const all = path.join(root, name);",
+    "const notSecret = true;",
   ])
     expect([line, added("a.ts", line)]).toEqual([line, []]);
   expect(added("k.yaml", "# password")).toEqual([]);
@@ -157,4 +158,23 @@ test("line diff: an insertion, a deletion and a move name only their own lines",
   const now = Array.from({ length: 2000 }, (_, index) => `b${index}`);
   const far = changedLines(["same", ...old], ["same", ...now]);
   expect([far.removed.length, far.added.length, far.added[0]]).toEqual([2000, 2000, 2]);
+});
+
+test("Given a minified or very large file, Then it is scanned in bounded time, its signals are kept and it counts as unread", () => {
+  // Quadratic before the bound: 234 KB on one line took 4.9 s.
+  const objects = (count: number) => `f([${"{a:1},".repeat(count)}`;
+  const minified = riskSignals("a.js", "", `${objects(40_000)}]);spawnSync("ls");\n`);
+  expect(minified).toEqual({
+    signals: [{ kind: "exec", file: "a.js", line: 1, side: "added", match: "spawnSync" }],
+    unread: true,
+  });
+  const long = riskSignals("a.ts", "", `${"x();\n".repeat(110_000)}login();\n`);
+  expect(long.unread).toBe(true);
+  expect(long.signals).toMatchObject([{ kind: "auth", line: 110_001 }]);
+  // The same objects one per line stay under the bounds and are lexed.
+  const lines = `${objects(1)}\n${"{a:1},\n".repeat(40_000)}]);\nlogin();\n`;
+  expect(riskSignals("a.js", "", lines)).toMatchObject({
+    signals: [{ kind: "auth", line: 40_003 }],
+    unread: false,
+  });
 });

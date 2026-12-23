@@ -4,8 +4,8 @@
 // lane: `pr merge`, `stack land`, the Stop hook and `policy assess`.
 //
 //   none     docs, comment or formatting-only, or generated copies: no verdict
-//   self     a small, low-risk behavior change, or only text, layout or
-//            images: the author's `--self` verdict
+//   self     a small, low-risk behavior change, or only PNG images: the
+//            author's `--self` verdict
 //   focused  a normal behavior change, one risk signal, or any lockfile or
 //            unread binary change: an accepted non-author verdict
 //   full     a risk path, a login or permission signal, two kinds of signal, a
@@ -18,13 +18,10 @@
 // copies and repo risk paths are read from the base revision only, so a
 // change can neither mark its own code generated nor drop a risk path.
 //
-// The changed code decides too (#1261). Raising takes one signal: a changed
-// line that logs in, checks a permission, runs a process, builds SQL, deletes
-// files, handles a secret or adds a dependency (signals.ts), whatever the file
-// is called. Lowering takes proof on every changed line: a built-in risk word
-// in a component's path (`hooks/`, `auth/`) does not make a change full when
-// both sides of the file prove it is only text or layout (text-only.ts); the
-// author's own verdict is still asked. A repo's own risk paths never soften.
+// The changed code raises the lane too (#1261), whatever the file is called: a
+// changed line that logs in, checks a permission, runs a process, builds SQL,
+// deletes files, handles a secret or adds a dependency is a risk signal
+// (signals.ts). Signals never lower a lane.
 //
 // Two content rules soften a risk path or an opaque lockfile (#891), each
 // read from both sides of the file and failing closed: a GitHub workflow
@@ -59,7 +56,6 @@ import { generatedByAttributes } from "./attributes";
 import { isManifest, manifestEdit, type ManifestEdit } from "./dep-bump";
 import { riskSignals, SIGNAL_LABELS, type RiskSignal } from "./signals";
 import { cosmeticChange, hasOpaqueLineBreak, textOf } from "./substance";
-import { textOnlyChange } from "./text-only";
 import { isWorkflowFile, workflowEdit, type WorkflowEdit } from "./workflow-edit";
 
 export const REVIEW_LANES = ["none", "self", "focused", "full"] as const;
@@ -165,9 +161,7 @@ export type ChangedFile = {
   binary?: boolean;
   /** Only whitespace, blank-line or comment changes. */
   cosmetic?: boolean;
-  /** Proven on both sides to change only visible text or layout (text-only.ts). */
-  text?: boolean;
-  /** An image or font by its own bytes: a binary that runs nothing. */
+  /** A whole PNG on every side it exists on, with nothing after its end: it runs nothing. */
   asset?: boolean;
   /** What the changed lines do (signals.ts). */
   signals?: readonly RiskSignal[];
@@ -219,7 +213,6 @@ export type FileKind =
   | "generated"
   | "lockfile"
   | "test"
-  | "text"
   | "asset"
   | "behavior";
 
@@ -239,8 +232,7 @@ export function kindOf(file: ChangedFile): FileKind {
   if (LOCKFILES.has(basename(file.path))) return "lockfile";
   if (isDoc(file.path)) return "doc";
   if (file.cosmetic) return "cosmetic";
-  if (TEST_PATH.test(file.path)) return "test";
-  return file.text ? "text" : "behavior";
+  return TEST_PATH.test(file.path) ? "test" : "behavior";
 }
 
 const globCache = new Map<string, RegExp>();
@@ -272,23 +264,19 @@ export function globMatch(pattern: string, file: string): boolean {
 export function isRiskPath(file: string, extra: readonly string[] = []): boolean {
   if (extra.some((pattern) => globMatch(pattern, file))) return true;
   if (RISK_FILES.has(file) || RISK_NAMES.has(basename(file))) return true;
-  return !TEST_PATH.test(file) && !isDoc(file) && hasRiskWord(file);
+  if (TEST_PATH.test(file) || isDoc(file)) return false;
+  return file
+    .split("/")
+    .map((segment, index, all) =>
+      index === all.length - 1 ? segment.replace(/\.[^.]+$/u, "") : segment,
+    )
+    .some((segment) =>
+      segment
+        .toLowerCase()
+        .split(/[-_.]/u)
+        .some((token) => RISK_TOKENS.has(token)),
+    );
 }
-
-/** Whether a directory or the name (extension aside) of `file` holds a risk token. */
-const hasRiskWord = (file: string): boolean =>
-  file
-    .replace(/\.[^./]+$/u, "")
-    .toLowerCase()
-    .split(/[-_./]/u)
-    .some((token) => RISK_TOKENS.has(token));
-
-/**
- * A risk path by a built-in word alone, whose change is proven to be text or
- * layout: its name says nothing about what changed.
- */
-const softened = (file: ChangedFile, extra: readonly string[]): boolean =>
-  file.text === true && !file.binary && !extra.some((pattern) => globMatch(pattern, file.path));
 
 /** The globs of a risk-paths file: one per line, `#` comments and blank lines skipped. */
 export const parseRiskPaths = (text: string): string[] =>
@@ -378,7 +366,6 @@ export function computeLane(input: LaneInput): LaneAssessment {
   // A risk path is decided first and overrides every other kind.
   const riskFiles = input.files
     .filter((file) => isRiskPath(file.path, extra) && !relaxed.has(file.path))
-    .filter((file) => !softened(file, extra))
     .map((file) => file.path);
   const risky = new Set(riskFiles);
   const kinds = input.files.map((file) => ({
@@ -388,8 +375,8 @@ export function computeLane(input: LaneInput): LaneAssessment {
   const behavior = kinds.filter(
     (entry) => entry.kind !== "doc" && entry.kind !== "cosmetic" && entry.kind !== "generated",
   );
-  /** Files with behavior to read: text and images change what is shown, never what runs. */
-  const running = behavior.filter((entry) => entry.kind !== "text" && entry.kind !== "asset");
+  /** Files with behavior to read: an image changes what is shown, never what runs. */
+  const running = behavior.filter((entry) => entry.kind !== "asset");
   const lines = running
     .filter((entry) => entry.kind !== "lockfile")
     .reduce((sum, entry) => sum + entry.file.added + entry.file.deleted, 0);
@@ -404,7 +391,7 @@ export function computeLane(input: LaneInput): LaneAssessment {
   const counted =
     diffLines === lines && input.files.length === behavior.length
       ? ""
-      : ` counted (the whole diff is ${plural(diffLines, "line")} in ${plural(input.files.length, "file")}; docs, comments, formatting, ${behavior.length === running.length ? "" : "text, images, "}generated copies and lockfile lines are not counted)`;
+      : ` counted (the whole diff is ${plural(diffLines, "line")} in ${plural(input.files.length, "file")}; docs, comments, formatting, ${behavior.length === running.length ? "" : "images, "}generated copies and lockfile lines are not counted)`;
   const result = (
     lane: ReviewLane,
     reasons: string[],
@@ -466,9 +453,7 @@ export function computeLane(input: LaneInput): LaneAssessment {
         .join(", ")}${opaque.length > 3 ? ", …" : ""}`,
     ]);
   if (!running.length)
-    return result("self", [
-      `only text, layout or images changed in ${plural(behavior.length, "file")}`,
-    ]);
+    return result("self", [`only PNG images changed in ${plural(behavior.length, "file")}`]);
   return result("self", [
     `small change: ${plural(lines, "line")} in ${plural(behavior.length, "file")}${counted}, no risk path`,
   ]);
@@ -478,39 +463,39 @@ export function computeLane(input: LaneInput): LaneAssessment {
 type Sides = { before: Uint8Array; after: Uint8Array };
 const NOTHING = new Uint8Array();
 
-/** Past this a file is not read for signals (it stays `unread`). */
-const MAX_SIGNAL_BYTES = 2 * 1024 * 1024;
-
 /** What the changed lines of a behavior file do, from both of its sides. */
 function signalsOf(
   file: string,
   sides: Sides | undefined,
 ): Pick<ChangedFile, "signals" | "unread"> {
-  const small = sides && sides.before.length + sides.after.length <= MAX_SIGNAL_BYTES;
-  const before = small ? textOf(sides.before) : null;
-  const after = small ? textOf(sides.after) : null;
+  const before = sides ? textOf(sides.before) : null;
+  const after = sides ? textOf(sides.after) : null;
   if (before === null || after === null) return { signals: [], unread: true };
   return riskSignals(file, before, after);
 }
 
-/** The leading bytes, in hex, of the image and font formats browsers read; none runs code. */
-const ASSET_BYTES: readonly (readonly [RegExp, RegExp])[] = [
-  [/\.png$/iu, /^89504e470d0a1a0a/u],
-  [/\.jpe?g$/iu, /^ffd8ff/u],
-  [/\.gif$/iu, /^47494638(?:37|39)61/u],
-  [/\.webp$/iu, /^52494646.{8}57454250/u],
-  [/\.ico$/iu, /^00000100/u],
-  [/\.woff2?$/iu, /^774f46(?:46|32)/u],
-];
+const PNG_MAGIC = "89504e470d0a1a0a";
 
-/** Whether every side that exists is an image or a font, by name and by content. */
+/** Whether `bytes` is one whole PNG: its chunks follow each other and IEND ends the file. */
+function wholePng(bytes: Buffer): boolean {
+  if (bytes.toString("hex", 0, 8) !== PNG_MAGIC) return false;
+  let at = 8;
+  // A chunk: 4 bytes of length, 4 of type, the data, 4 of checksum.
+  while (at + 12 <= bytes.length) {
+    const end = at + 12 + bytes.readUInt32BE(at);
+    if (bytes.toString("latin1", at + 4, at + 8) === "IEND") return end === bytes.length;
+    at = end;
+  }
+  return false;
+}
+
+/** Whether every side that exists is a whole PNG, by name and by content. */
 function isAsset(file: string, sides: Sides): boolean {
-  const magic = ASSET_BYTES.find(([name]) => name.test(file))?.[1];
   const present = [sides.before, sides.after].filter((bytes) => bytes.length > 0);
   return (
-    magic !== undefined &&
+    /\.png$/iu.test(file) &&
     present.length > 0 &&
-    present.every((bytes) => magic.test(Buffer.from(bytes.subarray(0, 16)).toString("hex")))
+    present.every((bytes) => wholePng(Buffer.from(bytes)))
   );
 }
 
@@ -534,14 +519,11 @@ function untrackedStat(cwd: string, file: string): { stat: ChangedFile; sides?: 
 const REGULAR = new Set(["100644", "100755"]);
 const ABSENT = /^0+$/u;
 
-type ContentFacts = Pick<
-  ChangedFile,
-  "binary" | "cosmetic" | "text" | "asset" | "workflow" | "manifest"
->;
+type ContentFacts = Pick<ChangedFile, "binary" | "cosmetic" | "asset" | "workflow" | "manifest">;
 
 /**
  * What the content of each file of `fork..head` (or the working tree) says,
- * and its two sides. A change is cosmetic (substance.ts) or text (text-only.ts)
+ * and its two sides. A change is cosmetic (substance.ts)
  * only for a regular file on both sides with the same mode; workflows and
  * manifests get their own reading. A file git lists but this cannot read has
  * no facts, so it stays a behavior change.
@@ -558,10 +540,14 @@ function readContents(
       (REGULAR.has(entry.oldMode) || ABSENT.test(entry.oldMode)) &&
       (REGULAR.has(entry.newMode) || ABSENT.test(entry.newMode)),
   );
-  const blobs = readBlobs(
-    cwd,
-    regular.flatMap((entry) => [entry.oldBlob, entry.newBlob]).filter((id) => !ABSENT.test(id)),
-  );
+  const read = (entries: typeof regular) =>
+    readBlobs(
+      cwd,
+      entries.flatMap((entry) => [entry.oldBlob, entry.newBlob]).filter((id) => !ABSENT.test(id)),
+    );
+  // Added files too large to read together leave the edited ones readable: an
+  // unread diff would be focused where its size or path makes it full.
+  const blobs = read(regular) ?? read(regular.filter((entry) => entry.oldMode === entry.newMode));
   if (!blobs) return null;
   const facts = new Map<string, ContentFacts>();
   const sides = new Map<string, Sides>();
@@ -603,7 +589,7 @@ function editFacts(file: string, { before, after }: Sides): ContentFacts {
         // others: such a file is read as opaque, like a binary.
         hasOpaqueLineBreak(old) || hasOpaqueLineBreak(now)
         ? { binary: true }
-        : { text: textOnlyChange(file, before, after) }),
+        : {}),
   };
 }
 

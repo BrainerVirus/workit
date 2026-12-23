@@ -8,7 +8,8 @@
 // function, class or route whose own name is about login or permissions counts
 // as that (`if (tries > 5)` in `login()`). The lexer is deslop's
 // (deslop/lex.ts): line based, no parser, so a construct it misreads can hide
-// or add a signal, never lower a lane.
+// or add a signal, never lower a lane. A generated or minified file (see
+// OVERSIZE) gets a plain scan of its changed lines and counts as `unread` too.
 //
 // Read: TypeScript, JavaScript, Python, Java, Kotlin, Go, SQL, YAML,
 // Dockerfile, the scripts and bindings of HTML, Vue and Svelte, and the
@@ -41,7 +42,7 @@ export type RiskSignal = {
 
 export type SignalReading = {
   signals: RiskSignal[];
-  /** The file's language is not one this reads: no signal says nothing about it. */
+  /** Not a language this reads, or too large to lex: no signal says nothing about it. */
   unread: boolean;
 };
 
@@ -131,7 +132,7 @@ const wordsOf = (identifier: string): string =>
 const AUTH_WORDS =
   / (?:auth|authn|authz|oauth2?|oidc|saml|sso|login|logout|logon|signin|signout|passwords?|passwd|passphrase|permissions?|permit all|deny all|(?:un)?authori[sz](?:e[ds]?|ation|er)|(?:un)?authenticat(?:e[ds]?|ion|or)|jwt|csrf|xsrf|cors|credentials?|impersonat(?:e|ion)|rbac|acl|privileges?|totp|mfa|bearer|sign (?:in|out)|log (?:in|out)|(?:access|refresh|auth|session|id) token|session cookie|set cookie|is admin|(?:has|have|require|check|user) roles?|roles allowed) /u;
 const SECRET_WORDS =
-  / (?:secrets?|(?:api|private|signing|encryption|secret) ?keys?|apikey|keystore|hmac|bcrypt|argon2|pbkdf2|scrypt|cipher|decipher) /u;
+  /(?<! (?:not|non|no)) (?:secrets?|(?:api|private|signing|encryption|secret) ?keys?|apikey|keystore|hmac|bcrypt|argon2|pbkdf2|scrypt|cipher|decipher) /u;
 
 type Rule = {
   kind: SignalKind;
@@ -154,7 +155,7 @@ const COMMON: Rule[] = [
     kind: "auth",
     in: "text",
     pattern:
-      /["'`](?:Authorization|Set-Cookie|WWW-Authenticate|Access-Control-Allow-[\w-]+)["'`]/iu,
+      /["'`](?:Authori[sz]ation|Set-Cookie|WWW-Authenticate|Access-Control-Allow-[\w-]+)["'`]/iu,
     label: "an authentication or CORS header",
   },
   {
@@ -364,60 +365,71 @@ function authScopes(view: View, indented: boolean): (string | null)[] {
 }
 
 function indentScopes(code: readonly string[]): (string | null)[] {
-  const stack: { indent: number; name: string }[] = [];
+  const stack: { indent: number; scope: string | null }[] = [];
   let open = 0;
   return code.map((line) => {
     if (line.trim() && open === 0) {
       const indent = line.search(/\S/u);
       while (stack.length && indent <= (stack.at(-1)?.indent ?? 0)) stack.pop();
       const name = /^\s*(?:async\s+)?(?:def|class)\s+(\w+)/u.exec(line)?.[1];
-      if (name) stack.push({ indent, name });
+      if (name)
+        stack.push({ indent, scope: stack.at(-1)?.scope ?? (aboutAuth(name) ? name : null) });
     }
     for (const char of line) {
       if ("([{".includes(char)) open += 1;
       else if (")]}".includes(char)) open = Math.max(0, open - 1);
     }
-    return stack.find((entry) => aboutAuth(entry.name))?.name ?? null;
+    return stack.at(-1)?.scope ?? null;
   });
 }
 
-/** A block header longer than this is data (a huge array of objects), not a declaration. */
-const MAX_HEADER = 4000;
+/** A block header this long is data (an array of objects) and declares nothing. */
+const MAX_HEADER = 500;
 
 function braceScopes(view: View): (string | null)[] {
-  const stack: { scope: string | null; header: string; from: number }[] = [];
+  type Block = { scope: string | null; header: string; from: number; parens: number };
+  const stack: Block[] = [];
   let header = "";
   let from = 0;
-  const active = (): string | null => stack.find((entry) => entry.scope !== null)?.scope ?? null;
+  /** Parentheses the header has open. */
+  let parens = 0;
+  const reset = (block?: Block): void => {
+    header = block?.header ?? "";
+    parens = block?.parens ?? 0;
+    from = block?.from ?? from;
+  };
   return view.code.map((line, index) => {
-    let scope = active();
+    let scope = stack.at(-1)?.scope ?? null;
     for (const char of line) {
       if (char === "{") {
-        const name = declaredName(header);
+        const outer = stack.at(-1)?.scope ?? null;
+        const skip = outer !== null || header.length >= MAX_HEADER;
+        const name = skip ? null : declaredName(header);
         const route =
+          !skip &&
           /(?:=>|\bfunction\b[^{]*)\s*$/u.test(header) &&
           ROUTE.test(view.text.slice(from, index + 1).join("\n"));
         stack.push({
-          scope: aboutAuth(name) ? name : route ? "a login or token route" : null,
+          scope: outer ?? (aboutAuth(name) ? name : route ? "a login or token route" : null),
           header,
           from,
+          parens,
         });
-        scope ??= active();
-        header = "";
+        scope ??= stack.at(-1)?.scope ?? null;
+        reset();
       } else if (char === "}") {
         const closed = stack.pop();
         // `login({ user }) {`: the braces sat inside the header's parentheses.
-        const inside =
-          closed !== undefined && closed.header.split("(").length > closed.header.split(")").length;
-        header = inside ? closed.header : "";
-        if (inside) from = closed.from;
-      } else if (char === ";") header = "";
+        reset(closed && closed.parens > 0 ? closed : undefined);
+      } else if (char === ";") reset();
       else {
+        if (char === "(") parens += 1;
+        if (char === ")") parens -= 1;
         if (!header.trim()) from = index;
         if (header.length < MAX_HEADER) header += char;
       }
     }
-    header += " ";
+    if (header.length < MAX_HEADER) header += " ";
     return scope;
   });
 }
@@ -454,11 +466,14 @@ function wordHits(code: string): Hit[] {
 const SQL_REACH = 40;
 
 /** Whether 0-based `line` is in a string that holds SQL, one opened on an earlier line included. */
-function inSql(view: View, line: number): boolean {
+function inSql(view: View, line: number, seen: Map<number, boolean>): boolean {
   if (view.text[line].trim() === view.code[line].trim()) return false;
   for (let at = line; at >= Math.max(0, line - SQL_REACH); at -= 1) {
     if (at < line && /[;{}]\s*$/u.test(view.code[at])) return false;
-    if (view.text[at] !== view.code[at] && SQL_STATEMENT.test(view.text[at])) return true;
+    const holds =
+      seen.get(at) ?? (view.text[at] !== view.code[at] && SQL_STATEMENT.test(view.text[at]));
+    seen.set(at, holds);
+    if (holds) return true;
   }
   return false;
 }
@@ -481,6 +496,7 @@ function readerFor(file: string, language: Language, view: View): Reader {
     };
   if (language === "markup") return (line) => ruleHits(MARKUP_RULES, "", view.text[line]);
   const scopes = language === "yaml" ? null : authScopes(view, language === "py");
+  const sqlLines = new Map<number, boolean>();
   return (line) => {
     const code = view.code[line];
     const text = view.text[line];
@@ -490,7 +506,7 @@ function readerFor(file: string, language: Language, view: View): Reader {
       ...(ci ? [{ kind: "ci" as const, match: "a pipeline definition" }] : []),
       ...wordHits(code),
       ...ruleHits(RULES[language], code, text),
-      ...(language !== "yaml" && inSql(view, line)
+      ...(language !== "yaml" && inSql(view, line, sqlLines)
         ? [{ kind: "sql" as const, match: "an SQL string" }]
         : []),
       ...(scope ? [{ kind: "auth" as const, match: `inside ${scope}` }] : []),
@@ -606,17 +622,62 @@ function dependencySignals(file: string, before: string, after: string): RiskSig
     }));
 }
 
+/** Past either bound a file is generated or minified: lexing it costs seconds and says little. */
+const OVERSIZE = { characters: 512 * 1024, line: 4000 };
+
+const oversize = (text: string): boolean =>
+  text.length > OVERSIZE.characters || text.split("\n").some((line) => line.length > OVERSIZE.line);
+
+/** The plain scan reads a long line in pieces, each repeating the end of the one before. */
+const PIECE = 2000;
+const OVERLAP = 100;
+
+/** The word and pattern rules over the changed lines as written, comments and strings included. */
+function plainSignals(
+  file: string,
+  language: Language,
+  before: string,
+  after: string,
+): RiskSignal[] {
+  const old = before.split("\n");
+  const now = after.split("\n");
+  const changed = changedLines(old, now);
+  /** A piece is read as a file of one line. */
+  const read = (piece: string): Hit[] => {
+    const view = { raw: [piece], code: [piece], text: [piece] };
+    return [
+      ...readerFor(file, language, view)(0),
+      ...(language === "markup" ? readerFor(file, "js", view)(0) : []),
+      ...(SQL_STATEMENT.test(piece) ? [{ kind: "sql" as const, match: "an SQL string" }] : []),
+    ];
+  };
+  return [
+    ...changed.added.map((line) => ({ side: "added" as const, line, text: now[line - 1] })),
+    ...changed.removed.map((line) => ({ side: "removed" as const, line, text: old[line - 1] })),
+  ].flatMap(({ side, line, text }) => {
+    const found = new Map<SignalKind, string>();
+    for (let at = 0; at < text.length; at += PIECE - OVERLAP)
+      for (const { kind, match } of read(text.slice(at, at + PIECE)))
+        if (!found.has(kind)) found.set(kind, match);
+    return [...found].map(([kind, match]) => ({ kind, file, line, side, match }));
+  });
+}
+
 /**
  * The risk signals of `file` changed from `before` to `after` (an empty text
  * for a file that did not exist or is gone).
  */
 export function riskSignals(file: string, before: string, after: string): SignalReading {
+  const large = oversize(before) || oversize(after);
   if (MANIFEST.test(basename(file))) {
+    // JSON.parse is safe at any size; the line patterns are not.
+    if (large && !file.endsWith(".json")) return { signals: [], unread: true };
     const signals = dependencySignals(file, before, after);
     return { signals: signals ?? [], unread: signals === null };
   }
   const language = languageOf(file);
   if (!language) return { signals: [], unread: true };
+  if (large) return { signals: plainSignals(file, language, before, after), unread: true };
   const signals = codeSignals(file, language, before, after);
   if (language === "markup")
     signals.push(
