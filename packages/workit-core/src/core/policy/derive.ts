@@ -4,7 +4,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { currentBranch } from "../../git/rev";
-import { STRONG_RESULTS, checkVerdicts, readLedger, type ReadRow } from "../../ledger";
+import { STRONG_RESULTS, checkVerdicts, type ReadRow } from "../../ledger";
 import type { VerificationMode } from "../../autonomy";
 import { branchLane, laneNeed, type BranchLane } from "./lane";
 import {
@@ -16,6 +16,7 @@ import {
   type Scope,
   type TaskRecord,
 } from "../task-contract";
+import { decisionRows, verdictRows } from "../../ledger-queries";
 
 export const RULES = {
   test: "check:test",
@@ -200,22 +201,27 @@ export function deriveRequirements(
 export const latestJudgment = (task: TaskRecord): Judgment | null =>
   task.judgments?.at(-1)?.data ?? null;
 
-/** Lazily read ledger rows and the checked-out branch, once per evaluation. */
-export type LedgerView = { branch: () => string | null; rows: () => readonly ReadRow[] };
-export const ledgerView = (root: string): LedgerView => {
-  let branch: string | null | undefined;
-  let rows: readonly ReadRow[] | undefined;
-  return {
-    branch: () => (branch === undefined ? (branch = currentBranch(root)) : branch),
-    rows: () => {
-      if (rows === undefined) {
-        const read = readLedger(root);
-        rows = read.ok ? read.value.rows : [];
-      }
-      return rows;
-    },
-  };
+/** The checked-out branch and the ledger's decision and verdict rows, each read at most once per evaluation. */
+export type LedgerView = {
+  branch: () => string | null;
+  decisions: () => readonly ReadRow[];
+  verdicts: () => readonly ReadRow[];
 };
+const once = <T>(read: () => T): (() => T) => {
+  let kept: { value: T } | undefined;
+  return () => (kept ??= { value: read() }).value;
+};
+export const ledgerView = (root: string): LedgerView => ({
+  branch: once(() => currentBranch(root)),
+  decisions: once(() => {
+    const read = decisionRows(root);
+    return read.ok ? read.value.rows : [];
+  }),
+  verdicts: once(() => {
+    const read = verdictRows(root);
+    return read.ok ? read.value : [];
+  }),
+});
 
 export type RuleStatus = { met: boolean; reason: string; decisionIds: string[] };
 
@@ -237,7 +243,7 @@ export const productDecision = (task: TaskRecord, ledger: LedgerView): RuleStatu
   const branch = ledger.branch();
   // Outside git (no branch) the checkout's own ledger rows carry no branch either.
   const row = ledger
-    .rows()
+    .decisions()
     .findLast(
       (item) =>
         item.type === "decision" &&
@@ -314,7 +320,7 @@ const verdict = (ruleId: string, root: string, ledger: LedgerView): RuleStatus =
   const branch = ledger.branch();
   if (!branch)
     return { met: false, reason: "no branch is checked out to hold a verdict", decisionIds: [] };
-  const check = checkVerdicts(root, branch, ledger.rows());
+  const check = checkVerdicts(root, branch, ledger.verdicts());
   const failing = check.accepted.reasons.includes("failing_verdict");
   const strong = (entry: (typeof check.verdicts)[number]) =>
     STRONG_RESULTS.has(String(entry.verdict.result));

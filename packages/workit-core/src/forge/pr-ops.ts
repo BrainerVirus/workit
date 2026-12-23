@@ -57,7 +57,6 @@ import {
   branchHead,
   failedVerdictUnblock,
   tamperedUnblock,
-  readLedger,
   unboundRecovery,
   type CarryNote,
   type LedgerActor,
@@ -96,6 +95,7 @@ import {
   type MergeMethod,
   type PrRef,
 } from "./types";
+import { prStatusesAt, verdictRows } from "../ledger-queries";
 
 export type Sleep = (ms: number) => Promise<void>;
 
@@ -787,17 +787,9 @@ const blockersWith = (doc: PrStatusDoc, ci: ReturnType<typeof prReadiness>) =>
  */
 const awaitedMs = (cwd: string, doc: PrStatusDoc, actor: LedgerActor): number => {
   recordPrStatus(cwd, doc, actor);
-  const ledger = readLedger(cwd, { integrity: true });
-  if (!ledger.ok) return 0;
-  const first = ledger.value.rows.find(
-    (row) =>
-      row.type === "pr.status" &&
-      row.observer === "workit_cli" &&
-      row.integrity !== "unverified" &&
-      row.pr === doc.number &&
-      row.repo === doc.repo &&
-      row.head === doc.head.sha,
-  );
+  const seen = prStatusesAt(cwd, doc.head.sha);
+  if (!seen.ok) return 0;
+  const first = seen.value.find((row) => row.pr === doc.number && row.repo === doc.repo);
   const at = first ? Date.parse(String(first.at)) : Number.NaN;
   return Number.isFinite(at) ? Math.max(0, mergeGateDeps.now() - at) : 0;
 };
@@ -1277,7 +1269,7 @@ export async function mergePullRequest(
       reason: othersBypass.reason.trim(),
     };
   }
-  const ledger = readLedger(cwd, { integrity: true });
+  const ledger = verdictRows(cwd);
   if (!ledger.ok) return ledger;
   const borrowed = borrowForgeHead(cwd, resolved, { branch, head, number: doc.number });
   if (!borrowed.ok)
@@ -1290,7 +1282,7 @@ export async function mergePullRequest(
   let gate: ReturnType<typeof prLaneGate>;
   try {
     // A lower PR of a stack may be covered by the verdict at its top (#334).
-    check = checkVerdictsCovered(cwd, branch, ledger.value.rows, { ci: doc.checks.state });
+    check = checkVerdictsCovered(cwd, branch, ledger.value, { ci: doc.checks.state });
     gate = prLaneGate(cwd, check, { branch, base: doc.base, head, ci: doc.checks.state });
   } finally {
     borrowed.release();

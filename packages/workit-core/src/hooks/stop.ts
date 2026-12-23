@@ -43,11 +43,12 @@ import { currentJudgment } from "../core/policy/current-judgment";
 import { gateStands } from "../core/verdict-set";
 import { branchLane, laneNeed } from "../core/policy/lane";
 import { currentBranch, pushRemoteName } from "../git/rev";
-import { branchHold, checkVerdicts, readLedger, type ReadRow } from "../ledger";
+import { branchHold, checkVerdicts, type ReadRow } from "../ledger";
 import type { HostDescriptor } from "./descriptor";
 import type { HookDecision, HookInput } from "./protocol";
 import { guardedBranch, inWorkitWorkspace } from "./raw-git";
 import { readSessionMarker, sessionMarkerFile, updateSessionMarker } from "./session-marker";
+import { branchRows, verdictRows } from "../ledger-queries";
 
 const NONE: HookDecision = { kind: "none" };
 
@@ -287,24 +288,23 @@ const prBase = (rows: readonly ReadRow[]): string | null => {
 const unverified = (
   cwd: string,
   branch: string,
-  all: readonly ReadRow[],
+  rows: readonly ReadRow[],
   descriptor: HostDescriptor,
   verification: VerificationMode,
   head: string | null,
 ): StopObligation | null => {
+  const judging = verdictRows(cwd);
+  if (!judging.ok) return null;
+  const all = judging.value.filter((row) => row.integrity !== "unverified");
   const check = checkVerdicts(cwd, branch, all);
   if (check.accepted.accepted || check.accepted.reasons.includes("failing_verdict")) return null;
   // The merge gate `pr status` read as met for this head (a set or stack
   // verdict, a sealed additiveRiskPaths, #891): its `pr.gate` row stands
   // until the verdict it cited is voided or its set cover expires.
-  // Only the CLI writes that type, and `all` holds chained rows only.
+  // Only the CLI writes that type, and `rows` holds the branch's chained rows only.
   if (
-    all.some(
-      (row) =>
-        row.type === "pr.gate" &&
-        row.branch === branch &&
-        row.head === check.head &&
-        gateStands(cwd, row, all),
+    rows.some(
+      (row) => row.type === "pr.gate" && row.head === check.head && gateStands(cwd, row, all),
     )
   )
     return null;
@@ -313,7 +313,7 @@ const unverified = (
   let independent: boolean;
   if (verification === "proportional") {
     const lane = branchLane(cwd, {
-      base: prBase(all.filter((row) => row.branch === branch)),
+      base: prBase(rows),
       head,
       judgment,
     });
@@ -352,10 +352,9 @@ export function stopObligation(
     if (!branch || guardedBranch(input.cwd, branch)) return null;
     // Read with the hash chain: a hand-appended row neither creates nor
     // clears an obligation, and verdicts are judged with integrity (N1).
-    const ledger = readLedger(input.cwd, { integrity: true });
-    if (!ledger.ok) return null;
-    const all = ledger.value.rows.filter((row) => row.integrity !== "unverified");
-    const rows = all.filter((row) => row.branch === branch);
+    const recorded = branchRows(input.cwd, branch);
+    if (!recorded.ok) return null;
+    const rows = recorded.value;
     const mine = rows.filter((row) => sessionOf(row) === session);
     const commits = new Set(
       mine
@@ -384,7 +383,7 @@ export function stopObligation(
     }
     // A PR opens without a verdict: only green and merged need one.
     if (!delivered || (endpoint !== "green" && endpoint !== "merged")) return null;
-    const left = unverified(input.cwd, branch, all, descriptor, autonomy.verification, head);
+    const left = unverified(input.cwd, branch, rows, descriptor, autonomy.verification, head);
     return left ? { ...left, head } : null;
   } catch {
     return null;

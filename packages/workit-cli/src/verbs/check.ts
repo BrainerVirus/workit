@@ -91,10 +91,9 @@ import {
   actorFromEnv,
   appendObserved,
   codeKey,
-  readLedger,
   storeRoot,
   type CodeKey,
-  type ReadRow,
+  type StoredRow,
 } from "@workit-dev/core/src/ledger";
 import { emit, fail, ok, type EnvelopeCode, type Io } from "../output";
 import { progressFor, type ProgressStep } from "../progress";
@@ -134,6 +133,7 @@ import {
 } from "@workit-dev/core/src/core/heavy-eta";
 import { announce, BACKGROUND_HINT } from "./forge-common";
 import { configDir } from "@workit-dev/core/src/core/workit-paths.mjs";
+import { newestCheckOnTree } from "@workit-dev/core/src/ledger-queries";
 
 const USAGE =
   'workit check [--list] | workit check <name> [--full] [--force] [--io] [--wait <dur> | --no-wait] [--no-lease --reason "<why>"] | workit check [--name <n>] [--shell] [--heavy | --io] [--full] [--wait <dur> | --no-wait] [--timeout <s>] [--task <id>] [--json] -- <cmd…>';
@@ -435,22 +435,19 @@ async function recordInTask(
 function reusablePass(
   cwd: string,
   want: { name: string; argv: readonly string[]; cwd: string; tree: string },
-): ReadRow | null {
-  const read = readLedger(cwd);
-  if (!read.ok) return null;
+): StoredRow | null {
   const argv = JSON.stringify(boundedArgv(want.argv).argv);
-  const last = read.value.rows.findLast(
+  const read = newestCheckOnTree(
+    cwd,
+    want.name,
+    want.tree,
     (row) =>
-      row.type === "check" &&
-      row.observer === "workit_cli" &&
-      row.result !== "interrupted" &&
-      row.name === want.name &&
       row.configured === true &&
       row.shell !== true &&
       row.cwd === want.cwd &&
-      row.tree === want.tree &&
       JSON.stringify(row.argv) === argv,
   );
+  const last = read.ok ? read.value : null;
   return last?.result === "passed" &&
     last.exitCode === 0 &&
     last.timedOut !== true &&

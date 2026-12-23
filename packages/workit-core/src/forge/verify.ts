@@ -30,12 +30,13 @@ import {
   remoteRefTip,
   resolveRef,
 } from "../git/rev";
-import { appendObserved, readLedger, type LedgerActor } from "../ledger";
+import { appendObserved, type LedgerActor } from "../ledger";
 import { landedBranch, type LandedBranch } from "./merge-gate-merged-base";
 import { selectPr } from "./report";
 import type { ResolvedForge } from "./resolve";
 import { redactText } from "./redact";
 import { failure, success, type ForgeResult } from "./types";
+import { lastMergeOf } from "../ledger-queries";
 
 export type DeliveryEndpoint = "pushed" | "pr" | "merged" | "released";
 
@@ -299,13 +300,7 @@ export function verifyMerged(
   ];
   let trunk = pr.base;
   if (pr.state === "merged") {
-    const ledger = readLedger(cwd);
-    const row = ledger.ok
-      ? ledger.value.rows.findLast(
-          (entry) =>
-            entry.type === "pr.merged" && entry.pr === pr.number && entry.observer === "workit_cli",
-        )
-      : undefined;
+    const row = lastMergeOf(cwd, pr.number);
     const mergeSha = typeof row?.mergeSha === "string" ? row.mergeSha : null;
     if (mergeSha) {
       const tip = remoteRefTip(cwd, resolved.baseRemote, `refs/heads/${pr.base}`);

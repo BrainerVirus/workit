@@ -114,7 +114,6 @@ import {
   actorFromEnv,
   appendObserved,
   carryLabel,
-  readLedger,
   type CarryNote,
   type LedgerActor,
   type ReadRow,
@@ -149,6 +148,7 @@ import {
   type FlagSpec,
   type ParsedFlags,
 } from "./forge-common";
+import { gateRows, linkRows, mergeRows, verdictRows } from "@workit-dev/core/src/ledger-queries";
 
 const CONVENTIONAL_TYPES = [
   "build",
@@ -766,9 +766,9 @@ async function status(argv: string[], io: Io): Promise<number> {
 
 /** The issues `pr.linked` rows record for this PR; null when the ledger is unreadable. */
 function issuesBlock(cwd: string, doc: { number: number; repo: string }): LinkedIssue[] | null {
-  const ledger = readLedger(cwd);
-  if (!ledger.ok) return null;
-  return linkedIssues(ledger.value.rows, { pr: doc.number, repo: doc.repo });
+  const rows = linkRows(cwd);
+  if (!rows.ok) return null;
+  return linkedIssues(rows.value, { pr: doc.number, repo: doc.repo });
 }
 
 const NEED_TEXT = {
@@ -816,9 +816,9 @@ function verdictBlock(
   },
   actor?: LedgerActor,
 ) {
-  const ledger = readLedger(cwd, { integrity: true });
+  const ledger = verdictRows(cwd);
   if (!ledger.ok) return null;
-  const check = checkVerdictsCovered(cwd, branch, ledger.value.rows, {
+  const check = checkVerdictsCovered(cwd, branch, ledger.value, {
     ci: doc.checks?.state ?? null,
   });
   // A merged PR's verdict is the one its merge was accepted on: the branch
@@ -828,14 +828,11 @@ function verdictBlock(
     // Only the CLI's own chained merge record, for this PR on this base (one
     // clone can merge PR #N on two forge repos); else its merge intent, written
     // before a merge call that failed although the forge merged.
+    const merges = mergeRows(cwd);
     const mine = (type: string) =>
-      ledger.value.rows.findLast(
+      (merges.ok ? merges.value : []).findLast(
         (candidate) =>
-          candidate.type === type &&
-          candidate.observer === "workit_cli" &&
-          candidate.integrity !== "unverified" &&
-          candidate.pr === doc.number &&
-          candidate.base === doc.base,
+          candidate.type === type && candidate.pr === doc.number && candidate.base === doc.base,
       );
     const merged = mine("pr.merged");
     const row = merged ?? mine("pr.merge.intent");
@@ -863,7 +860,7 @@ function verdictBlock(
   const met =
     gate !== null && gate.satisfied && (gate.need === "none" || check.head === doc.head.sha);
   if (met && actor)
-    recordGate(cwd, ledger.value.rows, {
+    recordGate(cwd, ledger.value, {
       actor,
       branch,
       head: doc.head.sha,
@@ -924,16 +921,7 @@ function recordGate(
     check: { set: SetCover | null; cover: StackCover | null };
   },
 ): void {
-  if (
-    rows.some(
-      (row) =>
-        row.type === "pr.gate" &&
-        row.branch === input.branch &&
-        row.head === input.head &&
-        gateStands(cwd, row, rows),
-    )
-  )
-    return;
+  if (gateRows(cwd, input.branch, input.head).some((row) => gateStands(cwd, row, rows))) return;
   appendObserved(cwd, {
     type: "pr.gate",
     actor: input.actor,
