@@ -383,10 +383,10 @@ test("G an owned worktree, W git reaches it through a variable set after a cd, o
   own(root);
   const base = path.dirname(root);
   for (const command of [
-    `cd ${other} && W=${root}; git -C $W merge --no-edit origin/main`,
-    `cd ${other} && W=${root}; git -C $W checkout -- a.ts`,
-    `cd ${other} && git fetch -q origin && W=${root}; git -C "$W" rebase --onto origin/main abc`,
-    `cd ${base} && for d in ${path.basename(root)}; do (cd $d && git pull -q --ff-only); done`,
+    `cd ${q(other)} && W=${q(root)}; git -C $W merge --no-edit origin/main`,
+    `cd ${q(other)} && W=${q(root)}; git -C $W checkout -- a.ts`,
+    `cd ${q(other)} && git fetch -q origin && W=${q(root)}; git -C "$W" rebase --onto origin/main abc`,
+    `cd ${q(base)} && for d in ${path.basename(root)}; do (cd $d && git pull -q --ff-only); done`,
   ])
     expect(decisionOf(claudeShell(other, command)), command).toBe("deny");
 });

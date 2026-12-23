@@ -700,7 +700,7 @@ test("Given a repository or remote the command names through a variable, When th
   for (const command of [
     "R=acme/open; gh release edit v1 -R $R --title x",
     'cd . && R=acme/open; gh pr create -R "$R" --fill',
-    `U=${w.innocent}; git push $U feature/x`,
+    `U='${w.innocent}'; git push $U feature/x`,
     "R=acme/strict; R=acme/open; gh pr create -R $R --fill",
     "gh release edit v1 -R $R --title x",
     "git push $U feature/x",
@@ -710,7 +710,7 @@ test("Given a repository or remote the command names through a variable, When th
     "R=acme/strict; gh pr create -R $R --fill",
     "R=acme/open; R=acme/strict; gh pr create -R $R --fill",
     `U='${w.bare}'; git push "$U" feature/x`,
-    `cd . && W=${w.atk}; git -C $W push origin feature/x`,
+    `cd . && W='${w.atk}'; git -C $W push origin feature/x`,
   ])
     expect(denied(w.own, command), command).toContain("strict");
 });
