@@ -3,6 +3,8 @@
 // removes unreferenced candidate blobs and crashed writers' temp files, and
 // prunes `workit check` log blobs and verdict capture blobs (LOG_RETENTION)
 // and the per-user markers hooks read past their retention (core/markers.ts).
+// It also removes the config backups of upgrade and uninstall that are over
+// their limit (upgrade/backups.ts), and lists each one with the reason.
 // A 2.x `.workit/recovery` directory left by migration is only reported unless
 // `--prune-recovery --yes`. `--dry-run` is read-only; `--apply` names the default.
 //
@@ -67,6 +69,7 @@ import {
   type StoreDbGcReport,
 } from "@workit-dev/core/src/core/blob-store";
 import { announceResolution, forgeDeps } from "./forge-common";
+import { KEEP_DAYS, KEEP_NEWEST, sweepConfigBackups, type BackupSweep } from "../upgrade/backups";
 import { reapOrphans, type OrphanReport } from "@workit-dev/core/src/core/procs";
 import { pruneMarkers, type MarkerPrune } from "@workit-dev/core/src/core/markers";
 import { stateDir } from "@workit-dev/core/src/core/workit-paths.mjs";
@@ -261,6 +264,25 @@ const markerLine = (data: MarkerPrune): string => {
     .filter(([, count]) => count.removed > 0)
     .map(([dir, count]) => `${dir} ${count.removed}`);
   return `state markers: ${data.dryRun ? "would" : "did"} remove ${data.removed}${removed.length ? ` (${removed.join(", ")})` : ""}, kept ${data.kept}`;
+};
+
+/** Folders named under one reason before the rest are only counted. */
+const LEFT_SHOWN = 3;
+
+const backupLines = (data: BackupSweep): string[] => {
+  const left = new Map<string, string[]>();
+  for (const entry of data.left)
+    left.set(entry.reason, [...(left.get(entry.reason) ?? []), entry.path]);
+  return [
+    `config backups: ${data.dryRun ? "would" : "did"} remove ${data.removed.length}, kept ${data.kept} (newest ${KEEP_NEWEST} of each file, and ≤${KEEP_DAYS} days)`,
+    ...data.removed.map(
+      (entry) => `  ${data.dryRun ? "would remove" : "removed"} ${entry.path}: ${entry.reason}`,
+    ),
+    ...[...left].map(([reason, paths]) => {
+      const more = paths.length - LEFT_SHOWN;
+      return `  left ${paths.slice(0, LEFT_SHOWN).join(", ")}${more > 0 ? ` and ${more} more (--json lists them)` : ""}: ${reason}`;
+    }),
+  ];
 };
 
 const sweepLines = (data: WorktreeSweep): string[] => {
@@ -484,7 +506,8 @@ export async function run(argv: string[], io: Io): Promise<number> {
         ...(result.code === "busy" ? { unblock: "retry `workit gc`" } : {}),
       }),
     );
-  return emit(io, ok({ ...result.data, logs, captures, markers }), (data) => {
+  const configBackups = sweepConfigBackups(stateDir(io.env), { dryRun });
+  return emit(io, ok({ ...result.data, logs, captures, markers, configBackups }), (data) => {
     const verb = data.dryRun ? "would" : "did";
     const { compacted, blobs, legacyRecovery } = data;
     return [
@@ -493,6 +516,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
       `candidate blobs: ${verb} remove ${blobs.removed} (${megabytes(blobs.removedBytes)} MB), kept ${blobs.kept}`,
       `temporary files: ${verb} remove ${data.temporary.removed}`,
       markerLine(data.markers),
+      ...backupLines(data.configBackups),
       ...(legacyRecovery
         ? [
             legacyRecovery.removed

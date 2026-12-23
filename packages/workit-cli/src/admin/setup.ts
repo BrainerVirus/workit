@@ -11,8 +11,8 @@ import {
   writeRefusal,
 } from "./guarded-fs";
 import { isDeepStrictEqual } from "node:util";
+import { editConfigFile } from "./edit-config";
 import {
-  editConfigFile,
   readOnlyRefusal,
   mergePreset,
   readConfigFromDir,
@@ -33,7 +33,7 @@ import { isConfigSchemaFile, withSchemaRef } from "@workit-dev/core/src/core/con
 import { GITIGNORE_ENTRIES } from "@workit-dev/core/src/core/gitignore";
 import { planHygieneFiles, projectTarget } from "@workit-dev/core/src/core/hygiene";
 import { packageRoot } from "@workit-dev/core/src/core/package-root";
-import { isWorkitPlugin, mergeOpenCodeConfig, OPENCODE_NPM_PIN } from "./registration";
+import { isCurrentWorkitPlugin, mergeOpenCodeConfig, OPENCODE_NPM_PIN } from "./registration";
 import { runDoctor, type DoctorReport } from "./doctor";
 import { sealAfterWrite, sealBefore } from "@workit-dev/core/src/autonomy";
 import { SEAL_COMMAND } from "@workit-dev/core/src/core/grant-seal";
@@ -959,7 +959,7 @@ const opencodeRegistration = (
       ? [...listOf(existing.value.plugins), ...listOf(existing.value.plugin)]
       : [];
   const configuredPin = configuredPlugins.find(
-    (entry): entry is string => typeof entry === "string" && isWorkitPlugin(entry),
+    (entry): entry is string => typeof entry === "string" && isCurrentWorkitPlugin(entry),
   );
   const pin = configuredPin ?? resolvedPin;
   const merged = mergeOpenCodeConfig(existing.kind === "record" ? existing.value : {}, pin);

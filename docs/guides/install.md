@@ -108,6 +108,8 @@ target leaves the script a foreign file, reported and never moved.
   wrapper, a move that leaves a link to the launcher in its place. Wrappers go first, so no
   `workit` on PATH runs a copy removed after it; a copy that a wrapper that could not be
   replaced still runs is kept, and the row says why.
+  `workit gc` never removes these backups: delete the folder once you no longer need it
+  ([config backups](cleanup.md#config-backups-of-upgrade-and-uninstall)).
 - On `N`, in an agent's shell, or with `--json`, nothing is removed. The CLI row prints
   the exact commands that back up and remove each copy.
 

@@ -91,7 +91,7 @@ import {
 import { repoDir } from "@workit-dev/core/src/core/repo-paths";
 import { strayEntries } from "@workit-dev/core/src/store/folder-store";
 import { CHECKOUT_LEFTOVERS } from "@workit-dev/core/src/core/checkout-leftovers";
-import { OPENCODE_NPM_PIN, isWorkitPlugin } from "./registration";
+import { OPENCODE_NPM_PIN, isCurrentWorkitPlugin } from "./registration";
 import {
   readWorkspacesResult,
   resolveWorkspaceFrom,
@@ -443,7 +443,7 @@ const pluginEntries = (cfg: Record<string, any> | null): string[] => {
   return [
     ...new Set(
       entries.filter(
-        (entry): entry is string => typeof entry === "string" && isWorkitPlugin(entry),
+        (entry): entry is string => typeof entry === "string" && isCurrentWorkitPlugin(entry),
       ),
     ),
   ];

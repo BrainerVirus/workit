@@ -6,12 +6,12 @@
 // (CA-11, CA-12, CA-13, CA-14). Homes are injectable exactly like setup/doctor
 // path options (D-07): tests pass explicit paths and no default ever resolves
 // to a real user directory in tests.
-import { createHash } from "node:crypto";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { hostCommandRefusal, mkdirSync, rmSync, writeRefusal } from "./guarded-fs";
-import { editConfigFile, readOnlyRefusal } from "@workit-dev/core/src/core/config";
+import { editConfigFile } from "./edit-config";
+import { readOnlyRefusal } from "@workit-dev/core/src/core/config";
 import { configDir, stateDir as workitStateDir } from "@workit-dev/core/src/core/workit-paths.mjs";
 import {
   readYtrackSkillRecord,
@@ -19,6 +19,8 @@ import {
   ytrackSkillRemoval,
   type SkillHost,
 } from "@workit-dev/core/src/core/ytrack-skill";
+import { backupCopy, backupFolder, dropUnchanged, stampBackup } from "../upgrade/backups";
+import { legacyName } from "../install/legacy-scope";
 import { hostSkillsRoot } from "../upgrade/skill-roots";
 import { ytrackOwnsCopy } from "../upgrade/ytrack-skill";
 import { completionFile, ownedCompletionFiles, removeCompletion } from "../completion/install";
@@ -322,6 +324,24 @@ type JsonCleaner = (record: Record<string, unknown>) => {
   changed: boolean;
 };
 
+/** What Workit's Pi installer wrote in each list: a file of the checkout or share clone it ran from. */
+const PI_INSTALLED = {
+  extensions: /^(?:\/|[A-Za-z]:\/).*\/packages\/workit-pi\/dist\/workit\.js$/u,
+  skills: /^(?:\/|[A-Za-z]:\/).*\/packages\/workit-pi\/skills\/?$/u,
+};
+
+/** Workit's npm package for Pi, by the name of any version. */
+const isPiPackageName = (value: string): boolean =>
+  ["@workit-dev/pi", legacyName("pi")].some((name) => {
+    const spec = value.replace(/^npm:/u, "");
+    return spec === name || (spec.startsWith(`${name}@`) && !spec.slice(name.length).includes("/"));
+  });
+
+/** An entry of `~/.pi/config.json` that Workit wrote, never one that only names a path with "workit" in it. */
+const isWorkitPiEntry = (entry: unknown, list: keyof typeof PI_INSTALLED): boolean =>
+  typeof entry === "string" &&
+  (isPiPackageName(entry) || PI_INSTALLED[list].test(entry.replaceAll("\\", "/")));
+
 function cleanPiConfig(config: Record<string, unknown>): {
   next: Record<string, unknown>;
   changed: boolean;
@@ -331,7 +351,7 @@ function cleanPiConfig(config: Record<string, unknown>): {
   for (const key of ["extensions", "skills"] as const) {
     const value = next[key];
     if (!Array.isArray(value)) continue;
-    const kept = value.filter((entry) => !String(entry).includes("workit"));
+    const kept = value.filter((entry) => !isWorkitPiEntry(entry, key));
     if (kept.length !== value.length) {
       next[key] = kept;
       changed = true;
@@ -339,7 +359,7 @@ function cleanPiConfig(config: Record<string, unknown>): {
   }
   const pi = isRecord(next.pi) ? { ...next.pi } : null;
   if (pi && Array.isArray(pi.extensions)) {
-    const kept = pi.extensions.filter((entry) => !String(entry).includes("workit"));
+    const kept = pi.extensions.filter((entry) => !isWorkitPiEntry(entry, "extensions"));
     if (kept.length !== pi.extensions.length) {
       pi.extensions = kept;
       next.pi = pi;
@@ -354,10 +374,7 @@ const isWorkitPiPackage = (entry: unknown): boolean => {
   const source = isRecord(entry) ? entry.source : entry;
   if (typeof source !== "string") return false;
   const value = source.replaceAll("\\", "/").replace(/\/+$/u, "");
-  return (
-    /^(?:npm:)?@workit-dev\/pi(?:@[^/]+)?$/u.test(value) ||
-    /(?:^|\/)packages\/workit-pi$/u.test(value)
-  );
+  return isPiPackageName(value) || /(?:^|\/)packages\/workit-pi$/u.test(value);
 };
 
 // Inverse of `pi install npm:@workit-dev/pi`: drop Workit's entries from Pi's `packages`.
@@ -892,6 +909,7 @@ const applyEditJsonRemove = (
 ): { status: UninstallResultStatus; detail?: string } => {
   const absent = { status: "skipped" as const, detail: "file already absent" };
   if (!existsSync(target)) return absent;
+  const backup = backupCopy(backups, target);
   try {
     const refused = writeRefusal(target);
     if (refused) throw new Error(refused);
@@ -908,12 +926,12 @@ const applyEditJsonRemove = (
       const readOnly = readOnlyRefusal(target);
       if (readOnly) throw new Error(readOnly);
       mkdirSync(backups, { recursive: true, mode: 0o700 });
-      const id = createHash("sha256").update(target).digest("hex").slice(0, 12);
-      const backup = path.join(backups, `${id}-${path.basename(target)}`);
       write(serialized, backup);
+      stampBackup(backups);
       return { status: "edited", detail: `the file as it was: ${backup}` };
     });
   } catch (error) {
+    dropUnchanged(backups, [target]);
     return {
       status: "failed",
       detail: `${target} not written: ${error instanceof Error ? error.message : String(error)}`,
@@ -1153,8 +1171,7 @@ export function applyUninstall(plan: UninstallPlan, paths: UninstallPaths = {}):
   const entries: UninstallResultEntry[] = [];
   const skipped: UninstallHost[] = [];
   // Beside upgrade's config backups, one folder per run.
-  const time = new Date().toISOString().replaceAll(":", "-");
-  const backups = path.join(stateDirOf(paths), "upgrades", `${time}-uninstall`);
+  const backups = backupFolder(stateDirOf(paths), "uninstall");
   for (const hostPlan of plan.hosts) {
     const host = hostPlan.host;
     const blocked = unreadableNow(hostPlan.actions);

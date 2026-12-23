@@ -40,7 +40,14 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { copyFileSync, guardedHome, mkdirSync, rmSync, writeFileAtomic } from "./guarded-fs";
+import {
+  copyFileSync,
+  guardedHome,
+  keepingOwner,
+  mkdirSync,
+  rmSync,
+  writeFileAtomic,
+} from "./guarded-fs";
 import { serializeLike } from "./json-layout";
 import { SEAL_FILE } from "@workit-dev/core/src/core/grant-seal";
 import { stateDir as workitStateDir } from "@workit-dev/core/src/core/heavy-words";
@@ -1286,7 +1293,7 @@ export function applyHostPermissions(
         );
       }
       mkdirSync(path.dirname(target), { recursive: true });
-      writeFileAtomic(target, change.after);
+      keepingOwner(target, () => writeFileAtomic(target, change.after));
       record.hosts[change.host] = next(change);
       entries.push({ host: change.host, file: change.file, status: "written" });
     } catch (error) {
