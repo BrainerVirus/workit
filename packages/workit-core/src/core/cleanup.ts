@@ -1836,6 +1836,14 @@ export function underKeeps<T>(
       );
     });
   const admins = trees.length ? adminDirs(cwd) : null;
+  /** The place and the branch of a half-deleted entry are in use again: the keep means what is there now. */
+  const reused = ({ path: at, from, branch }: TrashEntry): boolean =>
+    !dirs.has(canonical(at)) &&
+    (!dirs.has(canonical(from)) ||
+      trees.some((tree) => !trash.has(tree.at) && canonical(tree.at) === canonical(from))) &&
+    (!branch ||
+      !names.has(branch) ||
+      gitRun(cwd, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]).ok);
   const claims: (() => void)[] = [];
   // Worktrees first, then branches, as everyone who needs both.
   const withBranches = (left: readonly string[]): T =>
@@ -1853,7 +1861,7 @@ export function underKeeps<T>(
       const claim = admin ? claimWorktree(admin) : GONE;
       if (typeof claim !== "string") claims.push(claim);
       const begun = readRecord(admin)?.purging && trash.get(at);
-      if (begun)
+      if (begun && !reused(begun))
         return late(
           `${at}: its deletion has begun; its commit is ${begun.head} (git branch <name> ${begun.head})`,
         );

@@ -102,6 +102,7 @@ import {
   voidCommand,
   dirtyRunRemedy,
   type LedgerRead,
+  type DecisionRow,
   type LedgerResult,
   type ReadRow,
   type RecordContext,
@@ -138,7 +139,7 @@ import {
   verdictEvidence,
   type CheckEvidenceDoc,
 } from "@workit-dev/core/src/core/policy/check-evidence";
-import { keepDecisions } from "@workit-dev/core/src/core/cleanup";
+import { keepDecisions, underKeeps } from "@workit-dev/core/src/core/cleanup";
 import { keepProc, openProcs, unkeepProc } from "@workit-dev/core/src/core/procs";
 import { readProc } from "@workit-dev/core/src/store/threads/procs";
 import { checkLedgerCopy, type LedgerParity } from "@workit-dev/core/src/store/clone-db/ledger";
@@ -946,14 +947,24 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
         fail("not_found", procs.message, { unblock: "workit ps lists the registered processes" }),
       );
     const decision = await recorded(
-      recordDecision(context, {
-        what: text,
-        why: values.why,
-        refs: values.ref,
-        by: values.by,
-        views: values.view,
-        keep: values.keep,
-      }),
+      underKeeps<LedgerResult<DecisionRow>>(
+        io.cwd,
+        values.keep ?? [],
+        () =>
+          recordDecision(context, {
+            what: text,
+            why: values.why,
+            refs: values.ref,
+            by: values.by,
+            views: values.view,
+            keep: values.keep,
+          }),
+        (why) => ({
+          ok: false,
+          code: "blocked",
+          error: `the keep came too late, nothing was recorded: ${why}`,
+        }),
+      ),
     );
     const lifted: string[] = [];
     if (decision.ok) {

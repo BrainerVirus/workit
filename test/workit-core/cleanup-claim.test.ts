@@ -808,3 +808,26 @@ test("Given a keep that is being recorded, When a purge runs right then, Then it
   expect(restoreTrash(world.main, "x")).toMatchObject({ path: item.dir, branch: item.branch });
   comesBack(world, item);
 });
+
+test("Given a purge killed while it deleted an entry, and its branch and place in use again, Then a keep of those is recorded, one of the old entry is refused, and the next purge ends that", () => {
+  const world = setup();
+  const item = swept(world);
+  start(world, job(world, item, "purge", midway(`process.kill(process.pid, "SIGKILL");`)));
+  const keep = (...values: string[]) =>
+    underKeeps(
+      world.main,
+      values,
+      () => "recorded",
+      (why) => why,
+    );
+  const begun = expect.stringContaining("its deletion has begun");
+  expect(keep(`worktree:${item.dir}`)).toEqual(begun);
+  expect(keep(`branch:${item.branch}`)).toEqual(begun);
+  git(world.main, "worktree", "add", "-q", "-b", item.branch, item.dir, item.head);
+  expect(keep(`worktree:${item.dir}`)).toBe("recorded");
+  expect(keep(`branch:${item.branch}`)).toBe("recorded");
+  expect(keep(`worktree:${trash(world)}`)).toEqual(begun);
+  expect(purgeTrash(world.main, 14, world.env)).toMatchObject({ purged: [{ name: "x" }] });
+  expect(keep(`worktree:${item.dir}`, `branch:${item.branch}`)).toBe("recorded");
+  expect(git(item.dir, "status", "--porcelain", "--branch")).toBe("## feature/x");
+});
