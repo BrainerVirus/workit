@@ -54,7 +54,7 @@ import { heavyCommand } from "./core/heavy";
 import { repoResources, resolveResourceSettings } from "./core/resources";
 import { worktreesDir } from "./core/workit-paths.mjs";
 import { resolveWorkspace, workspaceDelegation, type DelegationMode } from "./core/workspaces";
-import { stackFileName } from "./stack";
+import { stackFileName, withRecordLockSync } from "./stack";
 
 export const FANOUT_VERSION = 1;
 export const TIERS = ["mundane", "standard", "hard"] as const;
@@ -342,6 +342,9 @@ export type PlanDefaults = {
 
 type Parsed = { ok: true; plan: FanoutFile } | { ok: false; problems: string[] };
 
+const planNameOf = (raw: unknown, name?: string | null): string =>
+  name ?? (isRecord(raw) && typeof raw.name === "string" ? raw.name.trim() : "");
+
 /**
  * Validate a plan document. Every problem is reported at once, so one edit
  * fixes them all; the brief fields GOAL, SCOPE, ACCEPTANCE, VERIFY and
@@ -350,7 +353,7 @@ type Parsed = { ok: true; plan: FanoutFile } | { ok: false; problems: string[] }
 export function parsePlan(raw: unknown, defaults: PlanDefaults, name?: string | null): Parsed {
   const problems: string[] = [];
   if (!isRecord(raw)) return { ok: false, problems: ["the plan must be a JSON object"] };
-  const planName = name ?? (typeof raw.name === "string" ? raw.name.trim() : "");
+  const planName = planNameOf(raw, name);
   if (!planName || planName.length > 200 || /\p{Cc}/u.test(planName))
     problems.push('name: pass --name or set a 1-200 character "name"');
   const trunk =
@@ -1233,13 +1236,19 @@ export function sliceIssuesFor(cwd: string, branch: string | null): string[] {
   return [...new Set(issues)];
 }
 
-function writeFanout(cwd: string, plan: FanoutFile): FanoutResult<string> {
-  const dir = fanoutsDir(cwd);
-  if (!dir.ok) return dir;
-  const file = path.join(dir.data, stackFileName(plan.name));
+/** The stored plan's text, to tell whether another process changed it; null when there is none. */
+const storedText = (file: string): string | null => {
+  try {
+    return fs.readFileSync(file, "utf8");
+  } catch {
+    return null;
+  }
+};
+
+/** Atomic write (temp file + rename); the caller holds the plan's lock. */
+function writeFanout(file: string, plan: FanoutFile): FanoutResult<string> {
   const temp = `${file}.${process.pid}.tmp`;
   try {
-    fs.mkdirSync(dir.data, { recursive: true });
     fs.writeFileSync(temp, `${JSON.stringify(plan, null, 2)}\n`);
     fs.renameSync(temp, file);
     return { ok: true, data: file };
@@ -1391,6 +1400,8 @@ export function planFanout(
       `session ${session} is a worker or verifier id; only a lead takes the lead`,
       "run --take-lead from the lead's own session",
     );
+  const file = path.join(dir.data, stackFileName(planNameOf(input.raw, input.name)));
+  const before = storedText(file);
   const parsed = parsePlan(
     input.trunk && isRecord(input.raw) ? { ...input.raw, trunk: input.trunk } : input.raw,
     {
@@ -1475,30 +1486,42 @@ export function planFanout(
       { name: plan.name, caseCollisions: clashes, overlaps },
     );
 
-  const existing = readFanout(cwd, plan.name);
-  const previous = existing.ok ? existing.data : null;
-  plan.createdAt = previous?.createdAt || now.toISOString();
-  // A re-plan keeps the lead (and a plan from before leads stays without one)
-  // unless this session takes it over.
-  plan.leadSession = input.takeLead ? session : previous ? previous.leadSession : session;
-  plan.formerLeads = [
-    ...new Set([
-      ...(previous?.formerLeads ?? []),
-      ...(previous?.leadSession && previous.leadSession !== plan.leadSession
-        ? [previous.leadSession]
-        : []),
-    ]),
-  ].filter((former) => former !== plan.leadSession);
-  plan.updatedAt = now.toISOString();
-  // Per slice: the same definition continues its run; a changed one starts anew.
-  for (const slice of plan.slices) {
-    slice.hash = sliceHash(slice);
-    const before = previous?.slices.find((old) => old.id === slice.id);
-    slice.hashSince =
-      before && before.hash === slice.hash ? before.hashSince || plan.updatedAt : plan.updatedAt;
-  }
-  const written = writeFanout(cwd, plan);
-  if (!written.ok) return written;
+  // Read, change and write under one lock, and only on the plan this run began
+  // with: a re-plan stored meanwhile is never replaced by one that missed it.
+  const stored = withRecordLockSync(file, `fanout plan ${plan.name}`, () => {
+    if (storedText(file) !== before)
+      return fanoutFail(
+        "busy",
+        `fanout plan ${plan.name} was changed by another workit fanout plan while this one ran`,
+        "check that plan.json still has every slice you want (workit fanout status), then run workit fanout plan again",
+      );
+    const existing = readFanout(cwd, plan.name);
+    const previous = existing.ok ? existing.data : null;
+    plan.createdAt = previous?.createdAt || now.toISOString();
+    // A re-plan keeps the lead (and a plan from before leads stays without one)
+    // unless this session takes it over.
+    plan.leadSession = input.takeLead ? session : previous ? previous.leadSession : session;
+    plan.formerLeads = [
+      ...new Set([
+        ...(previous?.formerLeads ?? []),
+        ...(previous?.leadSession && previous.leadSession !== plan.leadSession
+          ? [previous.leadSession]
+          : []),
+      ]),
+    ].filter((former) => former !== plan.leadSession);
+    plan.updatedAt = now.toISOString();
+    // Per slice: the same definition continues its run; a changed one starts anew.
+    for (const slice of plan.slices) {
+      slice.hash = sliceHash(slice);
+      const old = previous?.slices.find((item) => item.id === slice.id);
+      slice.hashSince =
+        old && old.hash === slice.hash ? old.hashSince || plan.updatedAt : plan.updatedAt;
+    }
+    const written = writeFanout(file, plan);
+    return written.ok ? { ok: true, data: previous } : written;
+  });
+  if (!stored.ok) return stored;
+  const previous = stored.data;
   if (previous && plan.leadSession !== previous.leadSession)
     appendObserved(cwd, {
       type: "fanout.lead.changed",
@@ -1559,7 +1582,7 @@ export function planFanout(
       name: plan.name,
       trunk: plan.trunk,
       fanIn: plan.fanIn,
-      file: written.data,
+      file,
       created: previous === null,
       slices: plan.slices.map(({ id, branch, base, worktree, tier, dependsOn, scope, owns }) => ({
         id,
