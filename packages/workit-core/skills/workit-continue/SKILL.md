@@ -19,6 +19,7 @@ description: Keep work on track across interruptions and sessions - sort new inp
 ```sh
 workit git commit -m "wip: <state>" --all   # nothing lives only in your context
 workit handoff --note "<state in one line>" --next "<next command>" --record
+workit stop --within .   # the servers and stacks this session started here
 ```
 
 The brief carries the branch, HEAD, dirty state, check freshness, verdict,
