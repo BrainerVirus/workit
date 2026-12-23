@@ -95,6 +95,40 @@ const strength = (text: string, entry: Worker): number => {
   return score;
 };
 
+/** An agent Workit does not ship (`general`, `explore`, a user's own): it needs no assignment. */
+export const isNativeAgent = (agent: unknown): agent is string =>
+  typeof agent === "string" && agent !== "" && !agent.startsWith("workit-");
+
+/**
+ * The waiting workers a native agent's launch names itself, outside quotes,
+ * so that nothing is guessed: by id on a `WORKER:` or `WORKIT WORKER ID:`
+ * line, else the one worker of `free` whose slice that line names or whose
+ * whole objective is a line of the prompt. Empty: it runs without a worker.
+ */
+export const namedWorkers = (
+  input: unknown,
+  waiting: LaunchCandidate[],
+  free: LaunchCandidate[],
+): LaunchCandidate[] => {
+  const text = unquoted(launchText(input).text);
+  const names = [...text.matchAll(/^[ \t]*(?:WORKER|WORKIT WORKER ID):[ \t]*(\S+)/gmu)].map(
+    (match) => match[1],
+  );
+  const byId = waiting.filter(({ entry }) => names.includes(entry.id));
+  if (byId.length > 0) return byId;
+  const lines = new Set(
+    text.split("\n").map((line) => normalize(line.replace(/^[ \t]*[A-Z]+:/u, ""))),
+  );
+  const evident = free.filter(({ entry }) => {
+    const goal = normalize(entry.data.assignment.objective);
+    return (
+      names.some((name) => namesSlice(entry, name.replace(/\+try\d+$/u, ""))) ||
+      (goal.length >= MIN_OBJECTIVE && lines.has(goal))
+    );
+  });
+  return new Set(evident.map(({ entry }) => signature(entry))).size === 1 ? evident : [];
+};
+
 /** The worktree a launch works in, and the planned slice that owns it, if any. */
 export type LaunchTarget = { worktree: string; slice: Slice | null };
 
@@ -319,14 +353,54 @@ export const matchBinding = (
   return busy ? { kind: "named_elsewhere", workerId: busy.entry.id } : null;
 };
 
+/** Most characters of a refusal, and most workers it names: a lead reads each one in its context. */
+const MAX_REFUSAL = 900;
+const MAX_NAMED = 3;
+
+/** `text` cut to `max` characters: what a caller or a user wrote never makes a refusal long. */
+export const clip = (text: string, max: number): string =>
+  text.length > max ? `${text.slice(0, max - 1)}…` : text;
+
+/** `head`, then the first of `items` (three at most) that keep it a short refusal, and a count of the rest. */
+export const listing = (head: string, intro: string, items: string[]): string => {
+  const shown: string[] = [];
+  const text = (rest: number): string =>
+    `${head}${intro}${shown.join("; ")}${rest > 0 ? `; and ${rest} more` : ""}`;
+  for (const item of items.slice(0, MAX_NAMED)) {
+    shown.push(item);
+    if (text(items.length).length <= MAX_REFUSAL) continue;
+    shown.pop();
+    break;
+  }
+  return shown.length === 0 ? head : text(items.length - shown.length);
+};
+
+/** The slice a worker's row is for, in brackets: its worktree's name, or the `<slice>:` that opens its objective. */
+export const sliceLabel = (entry: Worker): string => {
+  const worktree = worktreeOf(entry);
+  const name =
+    worktree === null
+      ? /^([\w.+-]+):\s/u.exec(entry.data.assignment.objective)?.[1]
+      : path.basename(worktree);
+  return name ? ` (${clip(name, 40)})` : "";
+};
+
+/** The prompt line that names `entry`, and what it is. */
+export const workerLine = ({ entry }: LaunchCandidate): string =>
+  `\`WORKER: ${entry.id}\` for ${entry.data.assignment.role}${sliceLabel(entry)}`;
+
 /**
  * The refusal for a launch that fits several assignments: the exact line that
- * names each worker, and the prompt's own `WORKER:` name when it matched none.
+ * names each worker, the ones it fits first and then the `free` others, and
+ * the prompt's own `WORKER:` name when it matched none.
  */
-export const ambiguousLaunch = (items: LaunchCandidate[], named: string | null = null): string =>
-  `recovery_required: this native subagent launch fits ${items.length} assigned Workit workers${named ? ` and its \`WORKER: ${named}\` names none of them (no worker id, and no objective, stopping condition or scope path holds that word)` : " and names none of them"}; add the line of the one it is for to the subagent prompt and launch again: ${items
-    .map(
-      ({ entry }) =>
-        `\`WORKER: ${entry.id}\` for ${entry.data.assignment.role}: ${entry.data.assignment.objective} (${entry.data.assignment.scope.paths.join(", ")})`,
-    )
-    .join("; ")}`;
+export const ambiguousLaunch = (
+  items: LaunchCandidate[],
+  named: string | null,
+  free: LaunchCandidate[],
+): string =>
+  listing(
+    `recovery_required: this native subagent launch fits ${items.length} assigned Workit workers${named ? ` and its \`WORKER: ${clip(named, 60)}\` names none of them` : " and names none of them"}; add the line of the one it is for to the prompt and launch again; launching several, give each prompt its own worker's line and relaunch them together`,
+    ": ",
+    [...items, ...free.filter((item) => !items.includes(item))].map(workerLine),
+  );

@@ -375,13 +375,13 @@ test("Given 3 assigned workers and 3 launches whose prompts carry `WORKIT WORKER
   }
 });
 
-test("Given 3 assigned workers and 3 launches naming none, When launched together, Then each refusal lists the 3 worker ids and objectives for a one-step batch retry", async () => {
+test("Given 3 assigned workers and 3 launches naming none, When launched together, Then each refusal lists the 3 worker ids for a one-step batch retry, with no objective text", async () => {
   const value = fixture();
   try {
     const ids = SLICES.map((slice) => value.assign("implementer", slice.goal, [...slice.paths]));
     const results = await Promise.allSettled(
       [0, 1, 2].map((index) =>
-        value.launch(`call_${index}`, { prompt: "do your part", agent: "general" }),
+        value.launch(`call_${index}`, { prompt: "do your part", agent: "workit-implementer" }),
       ),
     );
     for (const result of results) {
@@ -389,10 +389,9 @@ test("Given 3 assigned workers and 3 launches naming none, When launched togethe
       const message = String((result as PromiseRejectedResult).reason);
       expect(message).toContain("fits 3 assigned Workit workers");
       SLICES.forEach((slice, index) => {
-        expect(message).toContain(ids[index]);
-        expect(message).toContain(slice.goal);
+        expect(message).toContain(`\`WORKER: ${ids[index]}\``);
+        expect(message).not.toContain(slice.goal);
       });
-      expect(message).toContain("`WORKIT WORKER ID: <id>`");
       expect(message).toContain("relaunch them together");
     }
     expect(value.lifecycle.pendingLaunch("lead")).toBe(false);
@@ -409,9 +408,7 @@ test("Given a refusal that listed only the role-matched workers, Then it also na
     const c = value.assign("implementer", "build the parser", ["src/cli/**"]);
     const refused = value.launch("call_1", { prompt: "ROLE: reviewer\nplease review" });
     await expect(refused).rejects.toThrow(new RegExp(`${a}.*${b}`));
-    await expect(refused).rejects.toThrow(
-      `the other assigned workers: \`WORKIT WORKER ID: ${c}\` for implementer: build the parser`,
-    );
+    await expect(refused).rejects.toThrow(`\`WORKER: ${c}\` for implementer`);
   } finally {
     value.cleanup();
   }

@@ -234,7 +234,11 @@ test("Given 10 parallel launches whose prompts are generated briefs with BINDING
       agent: "general",
     }));
     // Without the line the same prompts fit every worker equally.
-    const bare = await value.host.launch("call_bare", { ...inputs[0], prompt: "GOAL: build" });
+    const bare = await value.host.launch("call_bare", {
+      ...inputs[0],
+      prompt: "GOAL: build",
+      agent: "workit-implementer",
+    });
     expect(bare).toContain("recovery_required");
     // Reverse order: a launch never takes the oldest assignment.
     const refusals = await Promise.all(

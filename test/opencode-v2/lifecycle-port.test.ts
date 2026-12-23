@@ -209,7 +209,7 @@ test("a fresh managed launch correlates in memory, then binds the observed child
       tool: "subagent",
       sessionID: "coordinator",
       id: "call_1",
-      input: { description: "child", prompt: "work", agent: "general" },
+      input: { description: "child", prompt: `WORKER: ${value.worker().id}`, agent: "general" },
     });
     // The correlation is in memory only: no dispatching state is written.
     expect(value.worker().data).toMatchObject({ state: "assigned", session: null });

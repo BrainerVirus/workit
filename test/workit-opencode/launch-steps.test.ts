@@ -884,19 +884,29 @@ test("Given a refusal that prints a subagent call, When it is sent as printed, T
   await value.plan("api", "web");
   const [api, web] = [await value.create("api"), await value.create("web")];
   // A brief an ordinary agent runs: its continuation must not switch it to another agent.
-  const general = { agent: "general", description: "Slice api", prompt: api.prompt };
+  const own = value.assign("api: ship api");
+  const general = {
+    agent: "general",
+    description: "Slice api",
+    prompt: `WORKTREE: ${api.worktree}\nWORKER: ${own}\nBuild it.`,
+  };
   await value.host.run("call_api", general, "ses_api");
   await value.host.run("call_web", implementer("Slice web", web.prompt), "ses_web");
   const judge = { agent: "workit-reviewer", description: "Review", prompt: api.prompt };
   await value.host.run("call_r", judge, "ses_r");
   for (const host of [value.host, await value.restart()]) {
     const refusals = {
-      unbound: await host.launch("call_1", implementer("Fix round", "Fix the open findings.")),
       held: await host.launch("call_2", implementer("Fix round", api.prompt)),
       judge: await host.launch("call_3", { ...implementer("Fix", "Fix it."), sessionID: "ses_r" }),
       invented: await host.launch("call_4", { prompt: "Go on.", sessionID: "ses_none" }),
     };
     const printed = Object.values(refusals).map(printedCalls);
+    // With several to choose from it prints the fields that turn the same call into a continuation.
+    const fresh = implementer("Fix round", "Fix the open findings.");
+    const fields = [
+      ...(await host.launch("call_1", fresh))!.matchAll(/\{"sessionID"[^}]*\}/gu),
+    ].map((match) => JSON.parse(match[0]));
+    printed.unshift(fields.map((field) => ({ ...fresh, ...field })));
     expect(printed.map((calls) => calls.map(({ sessionID, agent }) => [sessionID, agent]))).toEqual(
       [
         [
@@ -964,29 +974,138 @@ test("Given a verifier launched for a reviewer assignment, When its session.crea
   expect(value.by("ses_v")).toMatchObject({ id, data: { state: "running" } });
 });
 
-test("Given an explore launch with a WORKTREE line, Then Workit assigns it no worker, and once assigned by the printed call it runs and never holds the worktree, also when continued", async () => {
+/** An unassigned child is no worker to Workit's tools: no row, and no report as one. */
+const hasNoWorker = async (value: Awaited<ReturnType<typeof fixture>>, child: string) => {
+  for (const handle of [child, `${LEAD}:${child}`]) expect(value.by(handle)).toBeUndefined();
+  const reported = await value.host.call("workit_worker", report("mine"), child);
+  expect(reported).toMatchObject({ ok: false, code: "permission_denied" });
+};
+
+const audit = (agent: string, prompt = "Audit the parser; change nothing.") => ({
+  agent,
+  description: "Audit",
+  prompt,
+});
+
+/** Starts `count` implementers, each on its own worktree, with ids as long as the host's. */
+const crowd = async (value: Awaited<ReturnType<typeof fixture>>, count: number) => {
+  const made = [];
+  for (let index = 0; index < count; index += 1) {
+    const one = await value.create(`slice-${index}`, "--branch", `fix/slice-${index}`);
+    const child = `ses_d5f6f9890ffeJxs64khdl0q${index}`;
+    const input = implementer(`Slice ${index}: ${"a long objective ".repeat(12)}`, one.prompt);
+    await value.host.run(`call_w${index}`, input, child);
+    made.push({ ...one, child });
+  }
+  return made;
+};
+
+for (const agent of ["general", "explore", "my-auditor"])
+  test(`Given nothing assigned, When the lead launches ${agent}, with or without a WORKTREE line, Then it runs without a worker, holds nothing and continues, also after a restart`, async () => {
+    const value = await fixture();
+    const { prompt, worktree } = await value.create("hotfix", "--branch", "fix/hotfix");
+    const spare = await value.create("spare", "--branch", "fix/spare");
+    await value.host.run("call_a", audit(agent), "ses_a");
+    await value.host.run("call_b", audit(agent, prompt), "ses_b");
+    expect(value.workers()).toHaveLength(0);
+    await hasNoWorker(value, "ses_b");
+    // It holds no worktree, and runs on one an implementer holds.
+    await value.host.run("call_i", implementer("Hotfix", prompt), "ses_i");
+    await value.host.run("call_c", audit(agent, prompt), "ses_c");
+    await value.host.ended("ses_b");
+    for (const [index, host] of [value.host, await value.restart()].entries()) {
+      const more = { ...audit(agent, `WORKTREE: ${worktree}\nLook again.`), sessionID: "ses_b" };
+      await host.run(`call_more_${index}`, more, "ses_b");
+      // Not even on a free worktree does it become an implementer.
+      const turned = {
+        ...implementer("Fix", `WORKTREE: ${spare.worktree}\nFix it.`),
+        sessionID: "ses_a",
+      };
+      expect(await host.launch(`call_turn_${index}`, turned)).toContain(
+        "delegation_lineage_denied",
+      );
+    }
+    value.sessions.ses_other = {};
+    value.assign("its own work", "implementer", "ses_other");
+    const foreign = { ...audit(agent), sessionID: "ses_b" };
+    expect(await value.host.launch("call_f", foreign, "ses_other")).toContain(
+      "delegation_lineage_denied",
+    );
+    expect(value.workers().filter((entry) => entry.data.session !== null)).toHaveLength(1);
+  });
+
+test("Given eight running workers, When the lead launches a general agent, Then it runs without a worker", async () => {
+  const value = await fixture();
+  await crowd(value, 8);
+  const before = value.workers();
+  await value.host.run("call_a", audit("general"), "ses_a");
+  expect(value.workers()).toEqual(before);
+});
+
+test("Given one waiting assignment, When a general agent does not name it, Then it runs without a worker and the assignment waits; When it names it by id, Then it binds and holds its worktree", async () => {
   const value = await fixture();
   const { prompt, worktree } = await value.create("hotfix", "--branch", "fix/hotfix");
-  const look = {
-    agent: "explore",
-    description: "Map the parser",
-    prompt: `WORKTREE: ${worktree}\nMap the parser.`,
-  };
-  const own = value.assign("something else entirely");
-  const refused = await value.host.launch("call_e", look);
-  expect(value.workers()).toHaveLength(1);
-  const assign = JSON.parse(/workit_worker (\{"action":"assign".*?\})/u.exec(refused ?? "")![1]);
-  expect(assign).toMatchObject({ role: "investigator", objective: "Map the parser" });
-  expect((await value.host.call("workit_worker", assign, LEAD)).ok).toBe(true);
-  await value.host.run("call_e2", look, "ses_e");
-  expect(value.by("ses_e")?.data.assignment.role).toBe("investigator");
+  const id = value.assign("rewrite the parser");
+  const mentions = `Audit how worker ${id} would rewrite the parser.\n> WORKER: ${id}`;
+  await value.host.run("call_a", audit("general", mentions), "ses_a");
+  expect(value.by("ses_a")).toBeUndefined();
+  expect(value.workers().map((entry) => entry.data.state)).toEqual(["assigned"]);
+  const named = audit("general", `WORKTREE: ${worktree}\nWORKER: ${id}\nDo it.`);
+  await value.host.run("call_b", named, "ses_b");
+  expect(value.by("ses_b")).toMatchObject({ id, data: { state: "running" } });
+  expect(await value.host.launch("call_c", implementer("Hotfix", prompt))).toContain("is held by");
+});
 
-  await value.host.run("call_i", implementer("Hotfix", prompt), "ses_i");
-  expect(value.by("ses_i")?.data.state).toBe("running");
-  await value.host.ended("ses_e");
-  await value.host.run("call_e3", { ...look, sessionID: "ses_e" }, "ses_e");
-  expect(value.by("ses_e")?.data.state).toBe("running");
-  await value.host.ended("ses_i");
-  expect(await value.host.launch("call_i2", implementer("Fix round", prompt))).toBeNull();
-  expect(value.workers().find((entry) => entry.id === own)?.data.state).toBe("assigned");
+test("Given a general agent with a worker and one without, launched together with one title, When the second's session.created comes first, Then it does not take the worker", async () => {
+  const value = await fixture();
+  const id = value.assign("rewrite the parser");
+  const work = audit("general", `WORKER: ${id}`);
+  expect(await value.host.launch("call_w", work)).toBeNull();
+  expect(await value.host.launch("call_a", audit("general"))).toBeNull();
+  await value.host.created("ses_a", "Audit", "general");
+  expect(value.by("ses_a")).toBeUndefined();
+  await value.host.started("call_a", audit("general"), "ses_a");
+  await value.host.started("call_w", work, "ses_w");
+  expect(value.by("ses_w")).toMatchObject({ id, data: { state: "running" } });
+  expect(value.by("ses_a")).toBeUndefined();
+});
+
+test("Given ten running workers, When a launch or continuation is refused, Then the refusal has at most 900 characters, three workers by id and no objective", async () => {
+  const value = await fixture();
+  const made = await crowd(value, 10);
+  const free = await value.create("spare", "--branch", "fix/spare");
+  await value.host.run("call_r", { ...audit("workit-reviewer"), prompt: "Review." }, "ses_r");
+  const long = "a very long request ".repeat(40);
+  const unknown = free.prompt.replace(/^WORKER: .*$/mu, `WORKER: ${"x".repeat(300)}`);
+  const refusals: Record<string, string | null> = {
+    unbound: await value.host.launch("c1", implementer(long, long)),
+    held: await value.host.launch("c2", implementer(long, made[0].prompt)),
+    unknown: await value.host.launch("c3", implementer(long, unknown)),
+    judge: await value.host.launch("c4", { ...implementer(long, long), sessionID: "ses_r" }),
+    invented: await value.host.launch("c5", {
+      ...audit(long, long),
+      model: long,
+      sessionID: `ses_${long}`,
+    }),
+    nested: await value.host.launch("c6", audit("general"), made[0].child),
+    elsewhere: await value.host.launch("c7", {
+      ...implementer(long, free.prompt),
+      sessionID: "ses_r",
+    }),
+  };
+  const ids = Array.from({ length: 5 }, (_, index) => value.assign(`${index} ${long}`));
+  refusals.ambiguous = await value.host.launch("c8", implementer("Go", "Go on."));
+  for (const [index, id] of ids.entries())
+    await value.host.launch(`c_${index}`, implementer(`W ${index}`, `WORKER: ${id}`));
+  refusals.unsettled = await value.host.launch("c9", implementer("Go", "Go on."));
+  for (const [name, refused] of Object.entries(refusals)) {
+    expect(refused, name).toMatch(/^(?:recovery_required|delegation_lineage_denied): /u);
+    expect(refused!.length, `${name}: ${refused}`).toBeLessThanOrEqual(900);
+    expect(refused, name).not.toContain("a long objective");
+    const named = [...value.workers()].filter((entry) => refused!.includes(entry.id));
+    expect(named.length, name).toBeLessThanOrEqual(3);
+  }
+  expect(refusals.unbound).toMatch(/slice-0.*; and \d+ more$/u);
+  expect(refusals.ambiguous).toContain("; and 2 more");
+  expect(refusals.unsettled).toContain("; and 2 more");
 });
