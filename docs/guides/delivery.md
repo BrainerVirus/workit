@@ -451,7 +451,10 @@ legacy HEAD`) is not. A command that changes into a directory is judged
   that ever fails the error names the copy under the git dir's `workit/`.
   A commit killed before that leaves the copy: `workit doctor` reports it
   (`unstaged_backups`) and `workit gc --unstaged --apply` puts back each file
-  still at its staged content, never one edited since.
+  still at its staged content, never one edited since; the next
+  `workit git commit` does the same. A file edited while the hooks run keeps
+  the edit: it is merged with the unstaged rest, or, when they overlap, the
+  file holds the edit and a note names the copy with the unstaged rest.
   Agents stage hunks
   by cutting `git diff -- <file>` down to the hunks they want (whole hunks;
   line counts are recounted) and passing it to `workit git stage --patch
