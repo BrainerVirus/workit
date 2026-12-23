@@ -211,8 +211,24 @@ const operationInProgress = (worktree: string): string | null => {
   return found ? `a ${found[1]} is in progress` : null;
 };
 
+/** The files of a git dir that name the branches a detached rebase or bisect works on. */
+const WORKS_ON = [
+  "rebase-merge/head-name",
+  "rebase-merge/update-refs",
+  "rebase-apply/head-name",
+  "BISECT_START",
+];
+
+const worksOn = (admin: string, branch: string): boolean =>
+  WORKS_ON.some((file) =>
+    textOf(path.join(admin, file))
+      ?.split(/\r?\n/u)
+      .some((line) => line === `refs/heads/${branch}` || line === branch),
+  );
+
 /**
- * An operation under way anywhere in the repository, read from the admin
+ * An operation under way anywhere in the repository (with `branch`: one that
+ * works on that branch), read from the admin
  * dirs (the common git dir and each `<common>/worktrees/<id>/`), never
  * through a worktree's path: a locked worktree whose directory is away, or a
  * prunable one, still has its rebase state there. `unreadable` when an admin
@@ -220,10 +236,10 @@ const operationInProgress = (worktree: string): string | null => {
  */
 export function operationsUnderway(
   cwd: string,
+  branch?: string,
 ): { where: string; busy: string } | { unreadable: string } | null {
-  const common = gitRun(cwd, ["rev-parse", "--git-common-dir"]);
-  if (!common.ok) return { unreadable: `git rev-parse --git-common-dir failed in ${cwd}` };
-  const root = path.resolve(cwd, common.stdout.trim());
+  const root = gitDirs(cwd)?.commonDir;
+  if (!root) return { unreadable: `git rev-parse --git-common-dir failed in ${cwd}` };
   const admins = [root];
   try {
     const nested = path.join(root, "worktrees");
@@ -240,7 +256,7 @@ export function operationsUnderway(
       return { unreadable: `${admin} cannot be read` };
     }
     const found = OPERATIONS.find(([entry]) => names.has(entry));
-    if (!found) continue;
+    if (!found || (branch !== undefined && !worksOn(admin, branch))) continue;
     let where = admin;
     try {
       // A linked worktree's admin dir names its `.git` file in `gitdir`.
@@ -959,6 +975,17 @@ const claimWorktree = (admin: string | undefined): (() => void) | string =>
 
 /** In the common git dir, one per branch (`<BRANCH_CLAIM><hash of its name>`): who deletes, restores or forgets it now. */
 const BRANCH_CLAIM = "workit-branch-";
+/** Beside it (`<RESTORED_MARK><hash>`): when (ms) a restore brought the branch back, for whoever judged it before. Kept a day. */
+const RESTORED_MARK = "workit-restored-";
+
+/** The end of a branch's file names. Lower case: `X` and `x` are one ref file where the filesystem ignores case. */
+const branchHash = (branch: string): string =>
+  createHash("sha256").update(branch.toLowerCase()).digest("hex").slice(0, 32);
+
+const restoredMark = (cwd: string, branch: string): string | null => {
+  const common = gitDirs(cwd)?.commonDir;
+  return common ? path.join(common, `${RESTORED_MARK}${branchHash(branch)}`) : null;
+};
 
 /**
  * Run `act` while no other process deletes the branch, drops a backup ref of
@@ -972,9 +999,9 @@ const underBranch = <T>(
   held: (reason: string) => T,
 ): T => {
   const common = gitDirs(cwd)?.commonDir;
-  // Lower case: `X` and `x` are one ref file where the filesystem ignores case.
-  const hash = createHash("sha256").update(branch.toLowerCase()).digest("hex").slice(0, 32);
-  const claim = common ? claimIn(common, `${BRANCH_CLAIM}${hash}`) : "its git dir cannot be found";
+  const claim = common
+    ? claimIn(common, `${BRANCH_CLAIM}${branchHash(branch)}`)
+    : "its git dir cannot be found";
   if (typeof claim === "string") return held(claim);
   try {
     return act();
@@ -983,13 +1010,22 @@ const underBranch = <T>(
   }
 };
 
-/** Remove the branch claims, and drafts of one, that killed processes left; nobody else may ask for that branch again. */
+/**
+ * Remove the branch claims, and drafts of one, that killed processes left, for
+ * nobody else may ask for that branch again; and the marks of old restores.
+ */
 const tidyBranchClaims = (cwd: string): void => {
   if (redirected()) return;
   const common = gitDirs(cwd)?.commonDir;
   const names = (common && namesIn(common)?.filter((name) => name.startsWith("workit-"))) || [];
   if (!common || !names.length) return;
-  const remove = (name: string) => fs.rmSync(path.join(common, name), { force: true });
+  const remove = (name: string) => {
+    try {
+      fs.rmSync(path.join(common, name), { force: true });
+    } catch {
+      // Not ours to delete, or a read-only git dir: it stays.
+    }
+  };
   const claims = names.filter((name) => name.startsWith(BRANCH_CLAIM));
   for (const first of new Set(claims.map((name) => name.split("-").slice(0, 3).join("-")))) {
     const claim = claimIn(common, first);
@@ -998,11 +1034,12 @@ const tidyBranchClaims = (cwd: string): void => {
     if (!names.includes(first)) for (const name of claims) if (name.startsWith(first)) remove(name);
     claim();
   }
-  for (const name of names)
-    if (/^workit-draft-\d+$/u.test(name)) {
-      const at = fs.statSync(path.join(common, name), { throwIfNoEntry: false })?.mtimeMs;
-      if (at !== undefined && Date.now() - at > 60_000) remove(name);
-    }
+  for (const name of names) {
+    const draft = /^workit-draft-\d+$/u.test(name);
+    if (!draft && !name.startsWith(RESTORED_MARK)) continue;
+    const at = fs.statSync(path.join(common, name), { throwIfNoEntry: false })?.mtimeMs;
+    if (at !== undefined && Date.now() - at > (draft ? 60_000 : DAY_MS)) remove(name);
+  }
 };
 
 /** In the trashed worktree's git dir: the inode of its trash dir, the tree's size, and that a purge began to delete it. */
@@ -1494,13 +1531,20 @@ export type TrashRestore = {
 /**
  * Under the branch's claim: make the local branch `name` at `tip` again and
  * drop its backup refs; why it cannot, or null. A branch that is there keeps
- * them: a Workit that does not know the claim may be deleting it.
+ * them: a Workit that does not know the claim may be deleting it. The mark
+ * tells a cleanup that judged the branch before not to delete it after.
  */
 const reviveBranch = (cwd: string, name: string, tip: string): string | null => {
   const ref = `refs/heads/${name}`;
   const now = gitRun(cwd, ["rev-parse", "--verify", "--quiet", ref]);
   if (now.ok && now.stdout.trim() !== tip)
     return `${name} is at ${now.stdout.trim().slice(0, 12)} now`;
+  try {
+    const mark = restoredMark(cwd, name);
+    if (mark) fs.writeFileSync(mark, String(Date.now()));
+  } catch (error) {
+    return (error as Error).message;
+  }
   if (now.ok) return null;
   const failed = gitError(cwd, ["update-ref", ref, tip, ""]);
   if (failed) return failed;
@@ -2005,6 +2049,7 @@ async function cleanMergedBranch(
     recorded: null,
   };
   if (!branch || branch.startsWith("-") || !mergedHead) return out;
+  const judged = Date.now();
   const elsewhere = redirected();
   if (elsewhere) {
     out.notes.push(elsewhere);
@@ -2189,11 +2234,9 @@ async function cleanMergedBranch(
     );
   else if (!left.some((entry) => entry.branch === ref)) {
     // Compare-and-delete: a commit that lands after the last check keeps the branch.
-    const failed = dropRef(cwd, branch, head, ["update-ref", "-d", ref, head]);
-    if (failed === null) {
-      out.branchDeleted = true;
-      gitRun(cwd, ["config", "--remove-section", `branch.${branch}`]);
-    } else
+    const failed = dropRef(cwd, branch, head, judged);
+    if (failed === null) out.branchDeleted = true;
+    else
       out.notes.push(
         `could not delete local ${branch} at ${head.slice(0, 12)}: ${failed}; kept it`,
       );
@@ -2343,6 +2386,7 @@ export function sweepWorktrees(
     out.notes.push(elsewhere);
     return out;
   }
+  const judged = Date.now();
   const patches: TrunkPatches = new Map();
   const proven = (tip: string | null): MergeProof | null =>
     tip && trunk ? mergeProof(cwd, tip, trunk, patches) : null;
@@ -2509,7 +2553,7 @@ export function sweepWorktrees(
   }
 
   const dropBranch = (name: string, tip: string) => {
-    const failed = deleteBranch(cwd, name, tip);
+    const failed = deleteBranch(cwd, name, tip, judged);
     if (failed) out.notes.push(failed);
     else out.deletedBranches.push(name);
   };
@@ -2590,13 +2634,29 @@ const pick = (entry: WorktreeEntry, branch: string | null) => ({
   head: entry.head,
 });
 
+/** Forget the settings of a deleted branch. The file is read first: most have none, and git is a process more. */
+const dropBranchConfig = (cwd: string, branch: string): void => {
+  const common = gitDirs(cwd)?.commonDir;
+  const text = common ? textOf(path.join(common, "config")) : null;
+  if (text?.includes(`"${branch.replaceAll('"', '\\"')}"`))
+    gitRun(cwd, ["config", "--local", "--remove-section", `branch.${branch}`]);
+};
+
 /**
- * Back `branch` up at `tip` and run `args`, which delete it; why it stayed, or
- * null. Its trashed worktrees are claimed meanwhile, for a restore puts one
+ * Back `branch` up at `tip` and delete it, as every deletion of a local branch
+ * here does; why it stayed, or null. `judged` (ms): when the caller began to
+ * decide that it may go; one restored since then stays. Not `git branch -D`:
+ * that deletes a commit made after the last look at the tip. What that
+ * refuses (a worktree or a rebase on the branch) is refused here. Its trashed worktrees are claimed meanwhile, for a restore puts one
  * back on it, and then the branch, so the backup made or found here is still
  * there when the branch goes.
  */
-const dropRef = (cwd: string, branch: string, tip: string, args: string[]): string | null => {
+export const dropRef = (
+  cwd: string,
+  branch: string,
+  tip: string,
+  judged: number,
+): string | null => {
   const entries = trashEntries(cwd).filter((entry) => entry.branch === branch);
   const admins = entries.length ? adminDirs(cwd) : null;
   const claims: (() => void)[] = [];
@@ -2613,9 +2673,20 @@ const dropRef = (cwd: string, branch: string, tip: string, args: string[]): stri
         const ref = `refs/heads/${branch}`;
         const user = registeredWorktrees(cwd).find((tree) => tree.branch === ref);
         if (user) return `it is checked out in ${path.resolve(user.path)}`;
+        const underway = operationsUnderway(cwd, branch);
+        if (underway)
+          return "unreadable" in underway
+            ? `cannot tell whether an operation is under way (${underway.unreadable})`
+            : `worktree ${underway.where}: ${underway.busy}`;
         const now = gitRun(cwd, ["rev-parse", "--verify", "--quiet", ref]);
         if (now.stdout.trim() !== tip) return now.ok ? "it moved meanwhile" : "it is gone already";
-        return backupBranch(cwd, branch, tip) ?? gitError(cwd, args);
+        const mark = restoredMark(cwd, branch);
+        if (mark && Number(textOf(mark) ?? -1) >= judged) return "it was restored meanwhile";
+        const failed =
+          backupBranch(cwd, branch, tip) ??
+          gitError(cwd, ["update-ref", "--no-deref", "-d", ref, tip]);
+        if (failed === null) dropBranchConfig(cwd, branch);
+        return failed;
       },
       (held) => held,
     );
@@ -2625,8 +2696,8 @@ const dropRef = (cwd: string, branch: string, tip: string, args: string[]): stri
 };
 
 /** Delete a local branch still at `tip`, its backup ref made first; why it stayed, or null. */
-const deleteBranch = (cwd: string, branch: string, tip: string): string | null => {
-  const failed = dropRef(cwd, branch, tip, ["branch", "-D", "--", branch]);
+const deleteBranch = (cwd: string, branch: string, tip: string, judged: number): string | null => {
+  const failed = dropRef(cwd, branch, tip, judged);
   return failed && `could not delete local ${branch}: ${failed}`;
 };
 
@@ -2794,6 +2865,7 @@ export function sweepBranches(
     out.notes.push(`${stop}; every branch is kept`);
     return out;
   }
+  const judged = Date.now();
   const refs = gitRun(cwd, [
     "for-each-ref",
     "--format=%(refname:short)%09%(objectname)",
@@ -2870,7 +2942,7 @@ export function sweepBranches(
   }
   if (!options.apply) return out;
   for (const entry of out.deletable) {
-    const failed = deleteBranch(cwd, entry.name, entry.tip);
+    const failed = deleteBranch(cwd, entry.name, entry.tip, judged);
     if (failed) out.notes.push(failed);
     else out.deleted.push(entry.name);
   }

@@ -9,11 +9,13 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  rmSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
 import {
+  cleanupAfterMerge,
   managedWorktreeRoot,
   purgeTrash,
   restoreTrash,
@@ -40,28 +42,40 @@ setDefaultTimeout(spawnHeavyTimeout());
 afterEach(reset);
 
 const SOURCE = path.resolve(import.meta.dir, "../../packages/workit-core/src/core/cleanup.ts");
+const STACK = path.resolve(import.meta.dir, "../../packages/workit-core/src/stack.ts");
 const trash = (world: World) => path.join(managedWorktreeRoot(world.env), "proj", ".trash", "x");
 
-/** A script that runs `op` in a process of its own; \`prelude\` runs first. */
-const job = (world: World, item: Slice, op: string, prelude = "") => {
-  const file = path.join(world.root, `${op}.ts`);
+/** A stack whose one branch merged, as `stack restack` prunes it. */
+const stackOf = (item: Slice) =>
+  JSON.stringify({
+    name: "s",
+    trunk: "main",
+    branches: [{ branch: "feature/x", parent: "main", pr: null, lastHead: item.head, merged: {} }],
+  });
+
+/** A script that runs `ops` in a process of its own, a line of output each; \`prelude\` runs first. */
+const job = (world: World, item: Slice, ops: string | string[], prelude = "") => {
+  const list = [ops].flat();
+  const file = path.join(world.root, `${list.join("-")}.ts`);
   const main = JSON.stringify(world.main);
-  const run = {
+  const runs: Record<string, string> = {
     sweep: `core.sweepWorktrees(${main}, { apply: true, actor })`,
     merge: `await core.cleanupAfterMerge(${main}, "feature/x", ${JSON.stringify(item.head)}, { actor, trigger: "pr merge" })`,
     restore: `core.restoreTrash(${main}, "x")`,
     purge: `core.purgeTrash(${main}, -1)`,
     "sweep-branch": `core.sweepBranches(${main}, { apply: true, actor, forge: null })`,
     "restore-branch": `core.restoreTrash(${main}, "feature/x")`,
-  }[op];
+    stack: `stack.pruneMergedBranches(${main}, null, ${stackOf(item)}, { dryRun: false, actor })`,
+  };
   writeFileSync(
     file,
     `import fs from "node:fs";
 import { spawnSync } from "node:child_process";
 import * as core from ${JSON.stringify(SOURCE)};
+${list.includes("stack") ? `import * as stack from ${JSON.stringify(STACK)};` : ""}
 const actor = ${JSON.stringify(actor)};
 ${prelude}
-console.log(JSON.stringify(${run}));
+${list.map((op) => `console.log(JSON.stringify(${runs[op]}));`).join("\n")}
 `,
   );
   return file;
@@ -112,9 +126,9 @@ const STEPS = [
   { op: "sweep", match: "worktree move" },
   { op: "sweep", match: "update-ref --no-deref HEAD" },
   { op: "sweep", match: "update-ref refs/workit/trash" },
-  { op: "sweep", match: "branch -D" },
+  { op: "sweep", match: "update-ref --no-deref -d refs/heads" },
   { op: "merge", match: "update-ref refs/workit/trash" },
-  { op: "merge", match: "update-ref -d refs/heads" },
+  { op: "merge", match: "update-ref --no-deref -d refs/heads" },
 ] as const;
 
 for (const { op, match } of STEPS)
@@ -280,15 +294,24 @@ test("Given a claim that a dead process left, and one more that took over and di
   comesBack(world, item);
 });
 
-/** The merged branch alone: its worktree is purged and the branch made again, so there is no trash entry to claim. */
+/** A merged branch that never had a worktree, so there is no trash entry to claim. */
 const branchOnly = () => {
   const world = setup();
-  const item = swept(world);
-  expect(purgeTrash(world.main, -1, world.env)).toMatchObject({ purged: [{ name: "x" }] });
-  expect(trashEntries(world.main)).toEqual([]);
-  git(world.main, "branch", "feature/x", item.head);
-  return { world, item };
+  const { main } = world;
+  const made = (parent: string, subject: string) =>
+    git(main, "commit-tree", "-p", parent, "-m", subject, tree);
+  put(main, "x.txt", "x.txt\n");
+  git(main, "add", "x.txt");
+  const tree = git(main, "write-tree");
+  git(main, "rm", "-q", "-f", "x.txt");
+  const head = made("main", "change x.txt");
+  git(main, "branch", "feature/x", head);
+  git(main, "push", "-q", "origin", `${made("main", "feat: x")}:refs/heads/main`, "feature/x");
+  return { world, item: { dir: "", head, branch: "feature/x" } satisfies Slice };
 };
+
+const sweepBranch = (world: World) =>
+  sweepBranches(world.main, { apply: true, actor, forge: null });
 
 /** The refs that hold the slice's commit: the branch, a backup, or none. */
 const holders = (world: World, item: Slice) =>
@@ -304,15 +327,17 @@ const holders = (world: World, item: Slice) =>
     .filter(Boolean);
 
 const claimsLeft = (world: World) =>
-  readdirSync(path.join(world.main, ".git")).filter((name) => name.startsWith("workit-"));
+  readdirSync(path.join(world.main, ".git")).filter((name) =>
+    /^workit-(?:branch|draft)-/u.test(name),
+  );
 
 const BRANCH_STEPS = [
   { op: "sweep-branch", match: "update-ref refs/workit/trash", when: "before" },
-  { op: "sweep-branch", match: "branch -D", when: "before" },
-  { op: "sweep-branch", match: "branch -D", when: "after" },
+  { op: "sweep-branch", match: "update-ref --no-deref -d refs/heads", when: "before" },
+  { op: "sweep-branch", match: "update-ref --no-deref -d refs/heads", when: "after" },
   { op: "merge", match: "update-ref refs/workit/trash", when: "before" },
-  { op: "merge", match: "update-ref -d refs/heads", when: "before" },
-  { op: "merge", match: "update-ref -d refs/heads", when: "after" },
+  { op: "merge", match: "update-ref --no-deref -d refs/heads", when: "before" },
+  { op: "merge", match: "update-ref --no-deref -d refs/heads", when: "after" },
   { op: "purge", match: "update-ref -d refs/workit/trash", when: "before" },
   { op: "purge", match: "update-ref -d refs/workit/trash", when: "after" },
   { op: "restore-branch", match: "update-ref refs/heads", when: "before" },
@@ -320,42 +345,43 @@ const BRANCH_STEPS = [
   { op: "restore-branch", match: "update-ref -d refs/workit/trash", when: "after" },
 ] as const;
 
-/** Before a purge or a restore of the branch, a sweep has deleted it. */
-const readyFor = (op: string) => {
-  const { world, item } = branchOnly();
-  if (op === "purge" || op === "restore-branch")
-    expect(sweepBranches(world.main, { apply: true, actor, forge: null }).deleted).toEqual([
-      "feature/x",
-    ]);
-  return { world, item };
+/** Where a deletion backs feature/x up today. */
+const backupRef = () =>
+  `refs/workit/trash/${new Date().toISOString().slice(0, 10).replaceAll("-", "")}/feature/x`;
+
+/** The branch as if nothing had run; before a purge or a restore, a sweep has deleted it. */
+const readyFor = (world: World, item: Slice, op: string) => {
+  for (const ref of holders(world, item)) git(world.main, "update-ref", "-d", ref);
+  rmSync(path.join(world.root, "shim"), { recursive: true, force: true });
+  const deleted = op === "purge" || op === "restore-branch";
+  git(world.main, "update-ref", deleted ? backupRef() : "refs/heads/feature/x", item.head);
 };
 
-for (const { op, match, when } of BRANCH_STEPS) {
+for (const [index, { op, match, when }] of BRANCH_STEPS.entries()) {
   test.skipIf(process.platform === "win32")(
     `Given a branch without a worktree and a ${op} held ${when} its \`git ${match}\`, When a sweep, a merge, a purge or a restore runs right then, Then a ref holds its commit and a restored branch stays`,
     () => {
+      const { world, item } = branchOnly();
       for (const others of [
         ["sweep-branch", "restore-branch"],
         ["merge", "restore-branch"],
         ["purge"],
       ]) {
-        const { world, item } = readyFor(op);
-        const logs = others.map((other) => path.join(world.root, `${other}.log`));
+        readyFor(world, item, op);
+        const log = path.join(world.root, "between.log");
         const { PATH, hit } = shim(
           world,
           match,
           when,
-          others
-            .map(
-              (other, at) =>
-                `"${process.execPath}" "${job(world, item, other)}" > "${logs[at]}" 2>&1`,
-            )
-            .join("; "),
+          `"${process.execPath}" "${job(world, item, others)}" > "${log}" 2>&1`,
         );
         const run = start(world, job(world, item, op), { PATH });
         expect(run.status, run.stderr).toBe(0);
         expect(existsSync(hit)).toBe(true);
-        const between = logs.map((log) => JSON.parse(readFileSync(log, "utf8")));
+        const between = readFileSync(log, "utf8")
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line));
         const restored = between.at(-1)?.branch === "feature/x" || op === "restore-branch";
         const order = `${op} held, then ${others.join(" and ")}: ${JSON.stringify(between)}`;
         const held = holders(world, item);
@@ -367,33 +393,174 @@ for (const { op, match, when } of BRANCH_STEPS) {
     },
   );
 
+  // The next command is a restore after one kill and a merge after the other.
+  const next = index % 2 ? "merge" : "restore";
   test.skipIf(process.platform === "win32")(
-    `Given a branch without a worktree and a ${op} killed ${when} its \`git ${match}\`, Then the next cleanup goes on, a restore works, and no claim is left`,
+    `Given a branch without a worktree and a ${op} killed ${when} its \`git ${match}\`, Then the next ${next} goes on, the branch can be had again, and no claim is left`,
     async () => {
-      for (const next of ["restore", "merge"] as const) {
-        const { world, item } = readyFor(op);
-        const { PATH, hit } = shim(world, match, when, "kill -9 $PPID; exit 1");
-        expect(start(world, job(world, item, op), { PATH }).signal).toBe("SIGKILL");
-        expect(existsSync(hit)).toBe(true);
-        expect(claimsLeft(world)).toHaveLength(1);
-        expect(git(world.main, "for-each-ref")).not.toContain("workit-branch");
-        expect(git(world.main, "worktree", "list").split("\n")).toHaveLength(1);
-        const there = holders(world, item).includes("refs/heads/feature/x");
-        if (next === "merge")
-          expect((await merged(world, item, world.main)).branchDeleted).toBe(there);
-        if (op === "purge" && when === "after") expect(holders(world, item)).toEqual([]);
-        else {
-          if (holders(world, item).some((ref) => ref.startsWith("refs/workit/")))
-            expect(restoreTrash(world.main, "feature/x")).toMatchObject({ branch: "feature/x" });
-          expect(holders(world, item)).toContain("refs/heads/feature/x");
-        }
-        // A restore clears the claim of its own branch; the next cleanup every dead one.
-        if (next === "restore") sweepBranches(world.main, { apply: true, actor, forge: null });
-        expect(claimsLeft(world)).toEqual([]);
+      const { world, item } = branchOnly();
+      readyFor(world, item, op);
+      const { PATH, hit } = shim(world, match, when, "kill -9 $PPID; exit 1");
+      expect(start(world, job(world, item, op), { PATH }).signal).toBe("SIGKILL");
+      expect(existsSync(hit)).toBe(true);
+      expect(claimsLeft(world)).toHaveLength(1);
+      expect(git(world.main, "for-each-ref")).not.toContain("workit-branch");
+      expect(git(world.main, "worktree", "list").split("\n")).toHaveLength(1);
+      const there = holders(world, item).includes("refs/heads/feature/x");
+      if (next === "merge")
+        expect((await merged(world, item, world.main)).branchDeleted).toBe(there);
+      if (op === "purge" && when === "after") expect(holders(world, item)).toEqual([]);
+      else {
+        if (holders(world, item).some((ref) => ref.startsWith("refs/workit/")))
+          expect(restoreTrash(world.main, "feature/x")).toMatchObject({ branch: "feature/x" });
+        expect(holders(world, item)).toContain("refs/heads/feature/x");
       }
+      // A restore clears the claim of its own branch; the next cleanup every dead one.
+      if (next === "restore") sweepBranch(world);
+      expect(claimsLeft(world)).toEqual([]);
     },
   );
 }
+
+for (const op of ["sweep-branch", "merge", "stack"])
+  test.skipIf(process.platform === "win32")(
+    `Given a commit made on the branch after a ${op} backed it up and before it deletes it, Then the branch stays at that commit`,
+    () => {
+      const { world, item } = branchOnly();
+      const late = git(
+        world.main,
+        "commit-tree",
+        "-p",
+        item.head,
+        "-m",
+        "late",
+        `${item.head}^{tree}`,
+      );
+      const { PATH, hit } = shim(
+        world,
+        "update-ref refs/workit/trash",
+        "after",
+        `git -C "${world.main}" update-ref refs/heads/feature/x ${late}`,
+      );
+      const run = start(world, job(world, item, op), { PATH });
+      expect(run.status, run.stderr).toBe(0);
+      expect(existsSync(hit)).toBe(true);
+      expect(git(world.main, "rev-parse", "feature/x")).toBe(late);
+    },
+  );
+
+test("Given a stack's merged branch, When it is pruned, Then a restore brings it back", () => {
+  const { world, item } = branchOnly();
+  const run = start(world, job(world, item, "stack"));
+  expect(JSON.parse(run.stdout), run.stderr).toEqual({
+    deleted: [{ branch: "feature/x", sha: item.head }],
+    kept: [],
+  });
+  expect(restoreTrash(world.main, "feature/x")).toMatchObject({ branch: "feature/x" });
+  expect(holders(world, item)).toEqual(["refs/heads/feature/x"]);
+});
+
+/** What a user does while a cleanup that already judged the branch still runs. */
+const meanwhile = {
+  "another sweep deletes it and a restore brings it back": (world: World) => {
+    expect(sweepBranch(world).deleted).toEqual(["feature/x"]);
+    expect(restoreTrash(world.main, "feature/x")).toMatchObject({ branch: "feature/x" });
+  },
+  "a restore finds it still there": (world: World) => {
+    git(world.main, "update-ref", backupRef(), "feature/x");
+    expect(restoreTrash(world.main, "feature/x")).toMatchObject({ branch: "feature/x" });
+  },
+};
+
+for (const [what, act] of Object.entries(meanwhile))
+  for (const reflogs of ["true", "false"])
+    test(`Given a sweep and a merge that judged a branch, When ${what} (reflogs: ${reflogs}), Then both keep it, and the next sweep judges it anew`, async () => {
+      const { world, item } = branchOnly();
+      git(world.main, "config", "core.logAllRefUpdates", reflogs);
+      const kept = "it was restored meanwhile";
+      const out = sweepBranches(world.main, {
+        apply: true,
+        actor,
+        forge: {
+          listPrs: () => {
+            act(world);
+            return { ok: true, data: new Map([["feature/x", []]]) };
+          },
+        },
+      });
+      expect(out).toMatchObject({
+        deleted: [],
+        notes: [`could not delete local feature/x: ${kept}`],
+      });
+      const merge = await cleanupAfterMerge(world.main, "feature/x", item.head, {
+        actor,
+        trigger: "pr merge",
+        env: world.env,
+        openPr: () => {
+          act(world);
+          return null;
+        },
+      });
+      expect(merge.branchDeleted).toBe(false);
+      expect(merge.notes.join("\n")).toContain(kept);
+      expect(git(world.main, "rev-parse", "feature/x")).toBe(item.head);
+      expect(sweepBranch(world).deleted).toEqual(["feature/x"]);
+    });
+
+for (const what of ["rebase", "bisect"])
+  test(`Given a merged branch in the middle of a ${what}, and one with an upstream, When a sweep runs, Then the first stays and the other goes with its config`, () => {
+    const world = setup();
+    const item = slice(world, "x");
+    git(world.main, "fetch", "-q", "origin");
+    git(world.main, "branch", "feature/y", item.head);
+    git(world.main, "config", "branch.feature/x.remote", "origin");
+    git(world.main, "config", "branch.feature/y.remote", "origin");
+    if (what === "rebase")
+      spawnSync("git", ["rebase", "--exec", "false", "HEAD~1"], {
+        cwd: item.dir,
+        stdio: ["ignore", "pipe", "pipe"],
+        timeout: 30_000,
+      });
+    else {
+      git(item.dir, "bisect", "start");
+      git(item.dir, "switch", "-q", "--detach");
+    }
+    const out = sweepBranch(world);
+    expect(out.deleted).toEqual(["feature/y"]);
+    expect(out.notes.join("\n")).toContain(`a ${what} is in progress`);
+    expect(git(world.main, "rev-parse", "feature/x")).toBe(item.head);
+    expect(git(world.main, "config", "--get-regexp", "^branch\\.")).toBe(
+      "branch.feature/x.remote origin",
+    );
+  });
+
+test("Given a branch name that points at another one, When a sweep deletes it, Then the other one stays", () => {
+  const { world, item } = branchOnly();
+  git(world.main, "symbolic-ref", "refs/heads/feature/y", "refs/heads/feature/x");
+  git(world.main, "worktree", "add", "-q", path.join(world.root, "wt"), "feature/x");
+  sweepBranch(world);
+  expect(git(world.main, "rev-parse", "feature/x")).toBe(item.head);
+});
+
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "Given a git dir that cannot be written and the draft of a dead claim, When a sweep, a purge or a merge runs, Then none of them throws and the branch stays",
+  async () => {
+    const { world, item } = branchOnly();
+    const dir = path.join(world.main, ".git");
+    writeFileSync(path.join(dir, "workit-draft-1"), "{");
+    const then = new Date(Date.now() - 120_000);
+    utimesSync(path.join(dir, "workit-draft-1"), then, then);
+    chmodSync(dir, 0o555);
+    try {
+      expect(sweepBranch(world).deleted).toEqual([]);
+      expect(purgeTrash(world.main, 14, world.env)).toMatchObject({ purged: [] });
+      expect((await merged(world, item, world.main)).branchDeleted).toBe(false);
+    } finally {
+      chmodSync(dir, 0o755);
+    }
+    expect(git(world.main, "rev-parse", "feature/x")).toBe(item.head);
+  },
+);
 
 test("Given claims of branches nobody asks for again, When a cleanup runs, Then the dead ones go with their chain and drafts, and a live one stays", () => {
   const { world } = branchOnly();

@@ -1296,7 +1296,8 @@ workit stack land [--name <n>] [--dry-run] [--max <n>] [--method squash|merge|re
   has it checked out, and only when no commit can be lost: the tip is on the
   trunk, is the head the PR merged at, or is contained in the branch's
   current remote tip. Otherwise it keeps the branch and says why. Each
-  deletion prints the sha (`git branch <name> <sha>` restores it) and is
+  deletion prints the sha (`git branch <name> <sha>` restores it, and for 14
+  days `workit gc --restore <name>` too) and is
   recorded in the ledger (`stack.branch.deleted`). A failed sync deletes
   nothing. Remote branches are left to the forge's delete-on-merge. Plan the stack (`workit stack plan`) before the parent
   merges: the recorded parent tip is what `--onto` replays from.
