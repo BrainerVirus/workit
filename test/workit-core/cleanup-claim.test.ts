@@ -963,7 +963,7 @@ test.skipIf(process.platform === "win32")(
   },
 );
 
-/** A process that runs `underKeeps` for `values`, holds it \`hold\` ms, and writes what came out to a log. */
+/** A process that runs `underKeeps` for `values`, holds it \`hold\` ms, and writes what came out to a log; `<log>.waits` says that it waits. */
 const keeper = (world: World, name: string, values: string[], hold = 0) => {
   const file = path.join(world.root, `${name}.ts`);
   const log = path.join(world.root, `${name}.log`);
@@ -971,6 +971,11 @@ const keeper = (world: World, name: string, values: string[], hold = 0) => {
     file,
     `import { writeFileSync } from "node:fs";
 import { underKeeps } from ${JSON.stringify(SOURCE)};
+const pause = Atomics.wait;
+Atomics.wait = (...args) => {
+  writeFileSync(${JSON.stringify(`${log}.waits`)}, "");
+  return pause(...args);
+};
 const out = underKeeps(
   ${JSON.stringify(world.main)},
   ${JSON.stringify(values)},
@@ -1027,7 +1032,7 @@ test.skipIf(process.platform === "win32")(
       world,
       "status --porcelain",
       "before",
-      `(cd / && exec "${process.execPath}" "${file}" > /dev/null 2>&1) & sleep 1`,
+      `(cd / && exec "${process.execPath}" "${file}" > /dev/null 2>&1) & for n in $(seq 1500); do [ -e "${log}.waits" ] && break; sleep 0.02; done`,
     );
     const run = start(world, job(world, item, "purge"), { PATH });
     expect(existsSync(hit)).toBe(true);
