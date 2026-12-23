@@ -118,8 +118,6 @@ test("packed Codex launcher uses the shipped node command and lists read-only fa
     expect(launcher.responses[1].result.serverInfo.name).toBe("workit");
     expect(launcher.responses[2].result.tools.map((tool: { name: string }) => tool.name)).toEqual([
       "workit_task",
-      "workit_policy",
-      "workit_state",
       "sessions_list",
       "sessions_show",
     ]);

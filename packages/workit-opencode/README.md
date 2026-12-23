@@ -4,8 +4,8 @@
 [![npm](https://img.shields.io/npm/v/@workit-dev/opencode.svg)](https://www.npmjs.com/package/@workit-dev/opencode)
 [![license: MIT](https://img.shields.io/badge/license-MIT-green.svg)](https://github.com/BrainerVirus/workit/blob/main/LICENSE)
 
-[Workit](https://github.com/BrainerVirus/workit) for OpenCode 2.0.18+: the seven task families,
-read-only `workit_context` and `workit_init_apply` as native tools, the
+[Workit](https://github.com/BrainerVirus/workit) for OpenCode 2.0.18+: the five task tools
+and read-only `workit_context` as native tools, the
 thirteen method skills with `/wk-*` commands, the `workit-implementer`,
 `-verifier`, `-reviewer`, `-decider` and `-babysitter` subagents on their
 `models.roles` models, direct-child delegation, and

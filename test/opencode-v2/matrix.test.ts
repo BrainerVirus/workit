@@ -36,14 +36,11 @@ const OPENCODE = "@workit-dev/opencode";
 
 const WORKIT_TOOL_NAMES = [
   "workit_task",
-  "workit_policy",
   "workit_evidence",
   "workit_finding",
   "workit_decision",
   "workit_worker",
-  "workit_state",
   "workit_context",
-  "workit_init_apply",
 ];
 
 type Lane = {

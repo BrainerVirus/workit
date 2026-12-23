@@ -6,6 +6,7 @@ import {
   parseAdvertisedOperation,
   normalizeOperationInput,
   OPERATION_FAMILIES,
+  TOOL_FAMILIES,
   operationSchemas,
 } from "@/packages/workit-core/src/core";
 import {
@@ -27,7 +28,7 @@ const propertyDepth = (node: unknown): number => {
 };
 
 test("given MCP tool schemas, then max depth is 1 with no projection or union", () => {
-  for (const family of OPERATION_FAMILIES) {
+  for (const family of TOOL_FAMILIES) {
     const schema = flatOperationJsonSchema(family)!;
     expect(propertyDepth(schema), family).toBe(1);
     expect(JSON.stringify(schema)).not.toMatch(/"(oneOf|anyOf|allOf)"/);
@@ -36,14 +37,13 @@ test("given MCP tool schemas, then max depth is 1 with no projection or union", 
 });
 
 test("read-only projections keep only read actions and drop families without one", () => {
-  const actions = (family: (typeof OPERATION_FAMILIES)[number]) =>
+  const actions = (family: (typeof TOOL_FAMILIES)[number]) =>
     (
       flatOperationJsonSchema(family, { readOnly: true }) as {
         properties: { action: { enum: string[] } };
       } | null
     )?.properties.action.enum ?? null;
   expect(actions("task")).toEqual(["list", "inspect"]);
-  expect(actions("policy")).toEqual(["preview", "explain"]);
   expect(actions("evidence")).toBeNull();
 });
 
@@ -107,14 +107,13 @@ test("canonical nested payloads pass through normalization unchanged in meaning"
 });
 
 test("given an advertised key, then at least one action of its family accepts it", () => {
-  for (const family of OPERATION_FAMILIES) {
+  for (const family of TOOL_FAMILIES) {
     const properties = Object.keys(
       (flatOperationJsonSchema(family)!.properties ?? {}) as Record<string, unknown>,
     ).filter((key) => key !== "action");
     const accepted = new Set(
       OPERATION_ACTIONS[family].flatMap((action) => [...actionKeys(family, action)!.accepted]),
     );
-    if (family === "policy") continue; // every policy key is a judgment value
     for (const key of properties) expect(accepted.has(key), `${family}.${key}`).toBe(true);
   }
 });
@@ -167,7 +166,7 @@ test("given flat-field calls that parsed before per-action schemas, then they st
 });
 
 test("given a family schema, then its properties are exactly its actions' flat keys", () => {
-  for (const family of OPERATION_FAMILIES) {
+  for (const family of TOOL_FAMILIES) {
     const properties = Object.keys(
       (flatOperationJsonSchema(family)!.properties ?? {}) as Record<string, unknown>,
     ).filter((key) => key !== "action");

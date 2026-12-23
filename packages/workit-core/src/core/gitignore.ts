@@ -20,9 +20,7 @@ export const GITIGNORE_ENTRIES = [
 
 export const ensureProjectGitignore = (
   workspaceRoot: string,
-  confirmed: boolean,
-): { ok: true; path: string; added: string[] } | { ok: false; error: string } => {
-  if (!confirmed) return { ok: false, error: "confirmed: true required" };
+): { path: string; added: string[] } => {
   const file = path.join(workspaceRoot, ".gitignore");
   const existing = existsSync(file) ? readFileSync(file, "utf8") : "";
   const existingLines = new Set(
@@ -48,5 +46,5 @@ export const ensureProjectGitignore = (
   } else if (!existsSync(file)) {
     writeFileSync(file, "", "utf8");
   }
-  return { ok: true, path: file, added };
+  return { path: file, added };
 };

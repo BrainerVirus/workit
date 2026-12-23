@@ -68,11 +68,6 @@ test("root tsconfig typechecks every maintained TS surface", () => {
   }
 });
 
-test("hosts publish only the shared seven operation families", async () => {
-  const { OPERATION_FAMILIES } = await import("@/packages/workit-core/src/core");
-  expect(OPERATION_FAMILIES).toHaveLength(7);
-});
-
 test("source markers report only files edited after process load", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "workit-source-marker-"));
   const oldFile = path.join(dir, "old.ts");

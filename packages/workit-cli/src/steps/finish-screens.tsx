@@ -32,8 +32,7 @@ const projectTargetFor = (base: string): ProjectTarget => {
 // instead of navigating back (I2); the integration edit stays a component-local
 // select (selects already have correct b/Esc semantics on this screen).
 // Accepting stores the proposal into values.branchPolicy so runInit applies it
-// through the same shared helper the host init action uses (byte-identical
-// write).
+// through applyWizardBranchPolicy.
 type BranchPolicyEditMode = "menu" | "integration";
 
 const BRANCH_POLICY_ACTIONS: { label: string; value: string }[] = [
@@ -415,16 +414,6 @@ export function SummaryScreen({ draft, dispatch }: ScreenProps): JSX.Element {
           <Text color={inkColor("ok")}>{draft.values.applyProject ? "yes" : "no"}</Text>
         )}
       </Text>
-      {preview.overrides.length > 0 && (
-        <Box flexDirection="column" gap={0}>
-          <Text bold>Environment overrides (not applied by the wizard):</Text>
-          {preview.overrides.map((o) => (
-            <Text key={o.envKey} color={inkColor("warn")}>
-              {o.envKey} → {o.affects}: {o.value}
-            </Text>
-          ))}
-        </Box>
-      )}
       {canApply ? (
         <Box flexDirection="column" gap={0}>
           <Text bold>Will apply:</Text>

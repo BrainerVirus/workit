@@ -10,6 +10,7 @@ import {
   type OperationFamily,
   type Ref,
   type Result,
+  type ToolFamily,
 } from "./task-contract";
 import { OPERATION_ACTIONS, advertisedOperationSchemas } from "./operations";
 
@@ -23,7 +24,7 @@ const str = (d?: string, values?: string[]): Field & { d?: string } => ({
   ...(d ? { d } : {}),
 });
 const list = (d?: string): Field & { d?: string } => ({ type: "array", ...(d ? { d } : {}) });
-const bool = (d?: string): Field & { d?: string } => ({ type: "boolean", ...(d ? { d } : {}) });
+const bool = (): Field => ({ type: "boolean" });
 const int = (d?: string): Field & { d?: string } => ({ type: "integer", ...(d ? { d } : {}) });
 
 const scopeFields = {
@@ -54,12 +55,12 @@ const FLAT: Record<OperationFamily, FamilySpec> = {
   },
   policy: {
     fields: {
-      riskTier: str("low=trivial, medium=normal.", ["trivial", "normal", "high", "low", "medium"]),
-      behaviorChange: bool("Observable behavior changes."),
-      productChoiceOpen: bool("A product/preference choice is still open."),
-      needsPlan: bool("Needs a written plan or spec first."),
+      riskTier: str(undefined, ["trivial", "normal", "high", "low", "medium"]),
+      behaviorChange: bool(),
+      productChoiceOpen: bool(),
+      needsPlan: bool(),
       note: str(),
-      refs: list("Plan/spec paths or URLs."),
+      refs,
     },
   },
   evidence: {
@@ -121,7 +122,7 @@ const FLAT: Record<OperationFamily, FamilySpec> = {
     },
   },
   state: {
-    fields: { bundle: { type: "object", d: "An export bundle (object or JSON string)." } },
+    fields: { bundle: { type: "object" } },
   },
 };
 
@@ -131,18 +132,15 @@ const COMMON: Record<string, Field & { d?: string }> = {
   expectedWorkspaceRevision: str(),
 };
 
-const DESCRIPTIONS: Record<OperationFamily, string> = {
+const DESCRIPTIONS: Record<ToolFamily, string> = {
   task: "Workit task lifecycle for this branch's task (optional continuity).",
-  policy:
-    "Judge the work in four flat calls (riskTier, behaviorChange, productChoiceOpen, needsPlan); Workit derives the checks, verdicts, decisions and plan it needs.",
   evidence: "Record a note-level evidence entry; only `workit check` runs satisfy check gates.",
   finding: "Record or resolve a review finding.",
   decision: "Record or revoke a user decision (never an authorization).",
   worker: "Assign, report or cancel a bounded helper.",
-  state: "Export or import a task handoff bundle.",
 };
 /** One-line tool description shared by every host. */
-export const operationDescription = (family: OperationFamily): string =>
+export const operationDescription = (family: ToolFamily): string =>
   `${DESCRIPTIONS[family]} Flat fields; omit taskId and revisions.`;
 
 const READ_TASK_FIELDS = new Set(["status", "query", "limit", "view"]);
@@ -176,11 +174,7 @@ export function flatActionKeys(family: OperationFamily, action: string): FlatAct
 
 const property = (field: Field & { d?: string }): Record<string, unknown> => {
   const base =
-    field.type === "array"
-      ? { type: "array", items: { type: "string" } }
-      : field.type === "object"
-        ? { type: "object" }
-        : { type: field.type };
+    field.type === "array" ? { type: "array", items: { type: "string" } } : { type: field.type };
   return {
     ...base,
     ...(field.enum ? { enum: field.enum } : {}),
@@ -202,14 +196,11 @@ const actionLine = (family: OperationFamily, action: string): string | null => {
 
 /**
  * Which fields go with which action, when the flat property list cannot say:
- * two or more actions with fields. Policy's fields are all judgments of the
- * same calls, so its tool description already says it.
+ * two or more actions with fields.
  */
-const actionGuide = (family: OperationFamily, actions: string[]): string | null => {
+const actionGuide = (family: ToolFamily, actions: string[]): string | null => {
   const lines = actions.flatMap((action) => actionLine(family, action) ?? []);
-  return family === "policy" || lines.length < 2
-    ? null
-    : `Per action (* required): ${lines.join("; ")}.`;
+  return lines.length < 2 ? null : `Per action (* required): ${lines.join("; ")}.`;
 };
 
 /**
@@ -219,7 +210,7 @@ const actionGuide = (family: OperationFamily, actions: string[]): string | null 
  * Families with no read-only action return null under `readOnly`.
  */
 export function flatOperationJsonSchema(
-  family: OperationFamily,
+  family: ToolFamily,
   options: { readOnly?: boolean } = {},
 ): Record<string, unknown> | null {
   const actions = options.readOnly
@@ -231,8 +222,7 @@ export function flatOperationJsonSchema(
     action: { type: "string", enum: actions, ...(guide ? { description: guide } : {}) },
   };
   // Reads advertise only what reads take: no revisions, and task reads only their filters.
-  const readField = (name: string) =>
-    name === "taskId" || (family === "task" ? READ_TASK_FIELDS.has(name) : family === "policy");
+  const readField = (name: string) => name === "taskId" || READ_TASK_FIELDS.has(name);
   const taken = new Set(actions.flatMap((action) => flatActionKeys(family, action)!.accepted));
   for (const [name, field] of Object.entries(fieldsOf(family)))
     if (options.readOnly ? readField(name) : taken.has(name)) properties[name] = property(field);
@@ -241,7 +231,7 @@ export function flatOperationJsonSchema(
 
 /** One action's own flat JSON Schema: its fields only, its required ones required. */
 export function actionOperationJsonSchema(
-  family: OperationFamily,
+  family: ToolFamily,
   action: string,
 ): Record<string, unknown> | null {
   const keys = flatActionKeys(family, action);
@@ -259,7 +249,7 @@ export function actionOperationJsonSchema(
 }
 
 /** The advertised schema of a family (all actions). */
-export const operationJsonSchema = (family: OperationFamily): Record<string, unknown> =>
+export const operationJsonSchema = (family: ToolFamily): Record<string, unknown> =>
   flatOperationJsonSchema(family)!;
 
 // ---------------------------------------------------------------------------

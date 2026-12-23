@@ -160,10 +160,9 @@ export async function runInit() {
       (applied) => (applied.ok ? "done" : "failed"),
     );
     // CA-06: the branch-policy screen is applied separately through the shared
-    // proposal→write helper (byte-identical to the host init action) right
-    // after the setup preview; its status line joins the summary below. The
-    // shared seam builds the hermetic env, so runInit and the parity test
-    // cannot drift.
+    // proposal→write helper right after the setup preview; its status line joins
+    // the summary below. The shared seam builds the hermetic env, so runInit and
+    // its test cannot drift.
     let exitCode = result.exitCode;
     if (exit.values.branchPolicy) {
       const policy = exit.values.branchPolicy;

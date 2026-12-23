@@ -1,14 +1,14 @@
 import {
-  OPERATION_FAMILIES,
+  TOOL_FAMILIES,
   contextReadJsonSchema,
   flatOperationJsonSchema,
   operationDescription,
-  type OperationFamily,
+  type ToolFamily,
 } from "@workit-dev/core/src/core";
 
 /** One V2 tool registration: exact name, description, and JSON Schema input.
  * The catalog is shared by every non-SDK V2 surface (and future hosts) so the
- * 10 names and shapes cannot drift per adapter. */
+ * names and shapes cannot drift per adapter. */
 export type WorkitToolSpec = {
   name: string;
   description: string;
@@ -25,7 +25,7 @@ const objectSchema = (
   additionalProperties: false,
 });
 
-const familyTools = OPERATION_FAMILIES.map((family): WorkitToolSpec => ({
+const familyTools = TOOL_FAMILIES.map((family): WorkitToolSpec => ({
   name: `workit_${family}`,
   description: operationDescription(family),
   input: flatOperationJsonSchema(family)!,
@@ -45,48 +45,9 @@ export const WORKIT_TOOL_CATALOG: readonly WorkitToolSpec[] = [
       return objectSchema(context.properties, context.required ?? []);
     })(),
   },
-  {
-    name: "workit_init_apply",
-    description: "Apply a confirmed toolkit initialization action",
-    input: objectSchema(
-      {
-        confirmed: { type: "boolean" },
-        action: {
-          type: "string",
-          enum: [
-            "youtrack_scaffold",
-            "youtrack_json",
-            "youtrack_token_placeholder",
-            "vcs_scaffold",
-            "config",
-            "gitignore",
-            "hygiene",
-            "branch_policy",
-          ],
-        },
-        base_url: { type: "string" },
-        meeting_issue: { type: "string" },
-        vcs_provider: { type: "string", enum: ["gitlab", "github"] },
-        vcs_target_branch: { type: "string" },
-        name: { type: "string" },
-        develop_branch: { type: "string" },
-        integration: { type: "string", enum: ["pr", "merge"] },
-        locale: { type: "string" },
-        locale_options: { type: "array", items: { type: "string" } },
-        branch_policy_preset: {
-          type: "string",
-          enum: ["gitflow", "github-flow", "trunk-based", "custom"],
-        },
-        branch_policy_allowed: { type: "array", items: { type: "string" } },
-        branch_policy_protected: { type: "array", items: { type: "string" } },
-        include_open_source: { type: "boolean" },
-      },
-      ["confirmed", "action"],
-    ),
-  },
 ];
 
-export const workitFamilyOf = (toolName: string): OperationFamily | null => {
-  for (const family of OPERATION_FAMILIES) if (toolName === `workit_${family}`) return family;
+export const workitFamilyOf = (toolName: string): ToolFamily | null => {
+  for (const family of TOOL_FAMILIES) if (toolName === `workit_${family}`) return family;
   return null;
 };

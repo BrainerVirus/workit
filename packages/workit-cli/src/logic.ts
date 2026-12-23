@@ -361,8 +361,8 @@ export function setTrackEditorValue(
 export const createReleaseTrack = emptyTrack;
 
 export type ProjectSetupResult = {
-  gitignore: { ok: true; path: string; added: string[] } | { ok: false; error: string };
-  hygiene: { ok: true; created: string[] } | { ok: false; error: string };
+  gitignore: { path: string; added: string[] };
+  hygiene: { created: string[] };
   openSource: boolean;
   created: string[];
 };
@@ -372,12 +372,9 @@ export function runProjectSetup(
   opts: { includeOpenSource?: boolean } = {},
 ): ProjectSetupResult {
   const openSource = opts.includeOpenSource ?? hygieneFiles(root).openSource;
-  const gitignore = ensureProjectGitignore(root, true);
-  const hygiene = ensureHygieneFiles(root, { confirmed: true, includeOpenSource: openSource });
-  const created = [
-    ...(gitignore.ok ? gitignore.added : []),
-    ...(hygiene.ok ? hygiene.created : []),
-  ];
+  const gitignore = ensureProjectGitignore(root);
+  const hygiene = ensureHygieneFiles(root, { includeOpenSource: openSource });
+  const created = [...gitignore.added, ...hygiene.created];
   return { gitignore, hygiene, openSource, created };
 }
 
@@ -445,9 +442,6 @@ export function isSetupComplete(results: {
   return (results.youtrack?.ok ?? false) && (results.vcs?.ok ?? false);
 }
 
-// ponytail: mirrors scripts/init/apply.sh write_youtrack_json in TS — initApply shells out to
-// bash (CA-01 forbids bash); WORKIT_YT_*/WORKIT_VCS_* env overrides intentionally ignored
-// (wizard takes values from prompts instead of env; parity pinned by test/scaffold-parity.test.ts).
 // No token: YouTrack goes through ytrack. A leftover youtrack.token is reported preserved,
 // never read or written.
 export function scaffoldYouTrack(
@@ -556,12 +550,9 @@ export {
 } from "./admin/setup";
 export type { VcsProvider };
 
-// CA-06: the wizard's branch-policy apply routes through the same shared
-// proposal→write helper as the host init action (init.ts branch_policy), so
-// both produce byte-identical workspaces.json writes on the same fixture.
-// The env override construction lives HERE (not in the host entrypoint) so the
-// wizard and the host side cannot drift; ambient WORKIT_BP_* overrides are
-// stripped so both sides are hermetic.
+// CA-06: the wizard's branch-policy apply. The env override construction lives
+// HERE so runInit and its test cannot drift; ambient WORKIT_BP_* overrides are
+// stripped so the write is hermetic.
 export function applyWizardBranchPolicy(
   branchPolicy: WorkspaceBranchPolicy | undefined,
   workspace_root: string,
@@ -570,7 +561,6 @@ export function applyWizardBranchPolicy(
   const clean: NodeJS.ProcessEnv = { ...env };
   delete clean.WORKIT_BP_INTEGRATION;
   delete clean.WORKIT_BP_DEVELOP;
-  delete clean.WORKIT_BP_NAME;
   clean.WORKIT_WORKSPACE_ROOT = workspace_root;
   if (branchPolicy?.integration) clean.WORKIT_BP_INTEGRATION = branchPolicy.integration;
   if (branchPolicy?.developBranch) clean.WORKIT_BP_DEVELOP = branchPolicy.developBranch;

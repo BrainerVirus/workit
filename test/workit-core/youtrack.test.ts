@@ -1,13 +1,5 @@
 import { expect, test } from "bun:test";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -43,7 +35,6 @@ import {
   postUpdate,
 } from "@/packages/workit-core/src/core/youtrack-tools";
 import { youTrackWorkDateMs } from "@/packages/workit-core/src/core/youtrack";
-import { initApplyData } from "@/packages/workit-core/src/core/init";
 
 test("comment success plus ambiguous time failure does not recommend retry", async () => {
   const result = await postUpdate(
@@ -228,35 +219,6 @@ test("AR-07: non-object youtrack.json shapes fail closed with the exact path", (
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-});
-
-test("Given no ytrack, When init scaffolds YouTrack, Then youtrack.json has no token and the result names the ytrack install", () => {
-  const xdg = mkdtempSync(path.join(os.tmpdir(), "wf-youtrack-init-"));
-  withNeutralXdg(xdg, () => {
-    const out = initApplyData("youtrack_scaffold");
-    const directory = path.join(xdg, "workit");
-    const config = JSON.parse(readFileSync(path.join(directory, "youtrack.json"), "utf8"));
-    expect(config.tokenFile).toBeUndefined();
-    expect(config.tokenDefaults).toBeUndefined();
-    expect(existsSync(path.join(directory, "youtrack.token"))).toBe(false);
-    expect(out.ytrack).toMatchObject({ ok: false, reason: "missing" });
-    expect(out.ytrack.unblock).toContain("github.com/BrainerVirus/youtrack-cli");
-    expect(out.ytrack.unblock).toContain("ytrack auth login --host youtrack.example.com");
-    expect(out.instruction).toContain(out.ytrack.unblock);
-  });
-  rmSync(xdg, { recursive: true, force: true });
-});
-
-test("Given an older host, When it asks init for the token placeholder, Then nothing is written and the answer names ytrack", () => {
-  const xdg = mkdtempSync(path.join(os.tmpdir(), "wf-youtrack-noplaceholder-"));
-  withNeutralXdg(xdg, () => {
-    const out = initApplyData("youtrack_token_placeholder");
-    expect(out.ok).toBe(false);
-    expect(out.error).toContain("no longer uses a YouTrack token file");
-    expect(out.unblock).toContain("ytrack auth login");
-    expect(existsSync(path.join(xdg, "workit", "youtrack.token"))).toBe(false);
-  });
-  rmSync(xdg, { recursive: true, force: true });
 });
 
 test("meeting context exposes only the configured meetingIssue", () => {

@@ -536,7 +536,14 @@ test("Given an assign with an empty paths list, When replayed, Then the worker g
 test("Given a reviewer assign without requirement ids, When the printed example is sent, Then it assigns with the same paths, not the whole checkout", async () => {
   const host = await plugin();
   try {
-    await host.call("workit_policy", { action: "assess", riskTier: "high", behaviorChange: true });
+    const assessed = new WorkitCore(new TaskStore(host.root), {
+      root: host.root,
+      caller: { host: "opencode", actor: "ses_lead" },
+      capabilities: [],
+      constraints: [],
+      now: "2026-01-01T00:00:00Z",
+    }).policy({ action: "assess", riskTier: "high", behaviorChange: true });
+    expect(assessed.ok, JSON.stringify(assessed)).toBe(true);
     const refused = await host.call("workit_worker", {
       action: "assign",
       role: "reviewer",

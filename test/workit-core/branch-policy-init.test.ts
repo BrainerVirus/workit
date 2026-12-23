@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { initApplyData } from "@/packages/workit-core/src/core/init";
+import { applyWorkspaceBranchPolicy } from "@/packages/workit-core/src/core/workspace-branch-policy";
 
 const repoWith = (branches: string[]) => {
   const root = mkdtempSync(path.join(os.tmpdir(), "wf-bpi-"));
@@ -25,16 +25,14 @@ const cfgDir = () => {
 };
 
 test(
-  "CA-03: branch_policy init creates the workspace entry idempotently",
+  "CA-03: the branch policy write creates the workspace entry idempotently",
   () => {
     const root = repoWith(["main", "develop"]);
     const cfg = cfgDir();
     const prev = process.env.WORKIT_CONFIG;
     try {
       process.env.WORKIT_CONFIG = cfg;
-      const first = initApplyData("branch_policy", {
-        WORKIT_WORKSPACE_ROOT: root,
-      });
+      const first = applyWorkspaceBranchPolicy({ workspace_root: root, env: {} });
       expect(first.ok).toBe(true);
       expect(first.status).toBe("configured");
       expect(first.policy.preset).toBe("gitflow");
@@ -44,14 +42,12 @@ test(
       expect(ws.workspaces[0].glob).toBe(`${root}/**`);
       expect(ws.workspaces[0].branchPolicy.preset).toBe("gitflow");
 
-      const second = initApplyData("branch_policy", {
-        WORKIT_WORKSPACE_ROOT: root,
-      });
+      const second = applyWorkspaceBranchPolicy({ workspace_root: root, env: {} });
       expect(second.status).toBe("already-configured");
 
-      const edited = initApplyData("branch_policy", {
-        WORKIT_WORKSPACE_ROOT: root,
-        WORKIT_BP_INTEGRATION: "pr",
+      const edited = applyWorkspaceBranchPolicy({
+        workspace_root: root,
+        env: { WORKIT_BP_INTEGRATION: "pr" },
       });
       expect(edited.status).toBe("updated");
       const ws2 = JSON.parse(readFileSync(path.join(cfg, "workspaces.json"), "utf8"));
@@ -67,16 +63,14 @@ test(
 );
 
 test(
-  "CA-03: branch_policy init creates workspaces.json from a fresh config dir",
+  "CA-03: the branch policy write creates workspaces.json from a fresh config dir",
   () => {
     const root = repoWith(["main", "develop"]);
     const cfg = mkdtempSync(path.join(os.tmpdir(), "wf-bpi-fresh-"));
     const prev = process.env.WORKIT_CONFIG;
     try {
       process.env.WORKIT_CONFIG = cfg;
-      const first = initApplyData("branch_policy", {
-        WORKIT_WORKSPACE_ROOT: root,
-      });
+      const first = applyWorkspaceBranchPolicy({ workspace_root: root, env: {} });
       expect(first.ok).toBe(true);
       expect(first.status).toBe("configured");
       expect(first.policy.preset).toBe("gitflow");
