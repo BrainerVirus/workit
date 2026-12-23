@@ -76,6 +76,7 @@ counts bumps it, so a session still on disk never mixes old and new counts. A
 session whose transcript the host has since pruned keeps its row, counted by
 the reader of its day: the index is the only record left of it (so an OpenCode
 copy indexed before version 3 stays when its transcript is already gone).
+Version 4 counts again what two syncs at once could double before it.
 
 ## Readers
 
@@ -106,6 +107,9 @@ failure.
   denials), and Workit refusals (any other tool result of a Workit call naming
   a refusal code). A hook denial is never also counted as a refusal, even when
   its text names a code or says `Retry as`.
+  A sync adds a part only while the watermark it read from is unchanged, checked
+  in the same transaction; otherwise it reads again from the new watermark, so
+  two syncs at once count each part once.
 - **Codex**: the `threads` table of the highest `state_<N>.sqlite` under
   `CODEX_HOME` (else `~/.codex`), opened read-only with `PRAGMA query_only`.
   Reads id, created/updated (ms when present, else seconds), `tokens_used`
