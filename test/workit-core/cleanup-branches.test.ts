@@ -1,9 +1,16 @@
 import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { sweepBranches, type BranchForge } from "@/packages/workit-core/src/core/cleanup";
+import {
+  purgeTrash,
+  restoreTrash,
+  sweepBranches,
+  type BranchForge,
+} from "@/packages/workit-core/src/core/cleanup";
+import { localLockHost } from "@/packages/workit-core/src/core/store-lock";
 import type { PrState } from "@/packages/workit-core/src/forge/types";
 import { readLedger } from "@/packages/workit-core/src/ledger";
 import { useConfigHome, type ConfigHome } from "@/test/shared/grant-home";
@@ -294,4 +301,41 @@ test("Given a fork's open PR and a fork's merged PR on same-named branches, Then
   ]);
   const down = sweep(() => ({ ok: false, code: "unavailable", error: "offline" }));
   expect(down.kept).toEqual([{ name: "feature/s", reason: "PR lookup failed (offline)" }]);
+});
+
+test("Given a live process that works on a branch, Then a sweep, a purge and a restore of it leave it and name the process; once that one is dead they go on", () => {
+  const env = setup();
+  const tip = squashMerged(env.main, "feature/s");
+  const hash = createHash("sha256").update("feature/s").digest("hex").slice(0, 32);
+  const file = path.join(env.main, ".git", `workit-branch-${hash}`);
+  const claimedBy = (pid: number) =>
+    writeFileSync(
+      file,
+      JSON.stringify({ pid, processStart: null, host: localLockHost(), nonce: "n" }),
+    );
+  const busy = `another cleanup, purge or restore is working on it (pid ${process.pid}); try again`;
+  const sweep = () => sweepBranches(env.main, { apply: true, actor, forge: null, now: later() });
+
+  claimedBy(process.pid);
+  expect(sweep()).toMatchObject({
+    deleted: [],
+    notes: [`could not delete local feature/s: ${busy}`],
+  });
+  claimedBy(2 ** 30);
+  expect(sweep().deleted).toEqual(["feature/s"]);
+  expect(existsSync(file)).toBe(false);
+
+  claimedBy(process.pid);
+  expect(purgeTrash(env.main, -1)).toMatchObject({
+    branches: [],
+    kept: [{ name: "feature/s", reason: busy }],
+  });
+  expect(restoreTrash(env.main, "feature/s")).toEqual({
+    error: `cannot restore feature/s: ${busy}`,
+  });
+  expect(branches(env.main)).toEqual(["main"]);
+  claimedBy(2 ** 30);
+  expect(restoreTrash(env.main, "feature/s")).toMatchObject({ branch: "feature/s" });
+  expect(git(env.main, "rev-parse", "feature/s")).toBe(tip);
+  expect(existsSync(file)).toBe(false);
 });

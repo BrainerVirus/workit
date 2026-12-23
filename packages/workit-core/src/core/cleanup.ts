@@ -18,7 +18,7 @@
 // and goes once no process has its cwd there: at the end of that merge, else
 // at the next merge or gc.
 import { spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -36,6 +36,7 @@ import {
 } from "../fanout-worktree";
 import type { ForgeResult, PrState } from "../forge/types";
 import { gitRedirectsIn } from "../git/env-redirect";
+import { gitDirs } from "../git/facts";
 import { GIT_TIMEOUTS, pushRemoteName } from "../git/rev";
 import { FANOUT_TOKEN_FILE } from "../hooks/worktree-confine";
 import {
@@ -210,8 +211,24 @@ const operationInProgress = (worktree: string): string | null => {
   return found ? `a ${found[1]} is in progress` : null;
 };
 
+/** The files of a git dir that name the branches a detached rebase or bisect works on. */
+const WORKS_ON = [
+  "rebase-merge/head-name",
+  "rebase-merge/update-refs",
+  "rebase-apply/head-name",
+  "BISECT_START",
+];
+
+const worksOn = (admin: string, branch: string): boolean =>
+  WORKS_ON.some((file) =>
+    textOf(path.join(admin, file))
+      ?.split(/\r?\n/u)
+      .some((line) => line === `refs/heads/${branch}` || line === branch),
+  );
+
 /**
- * An operation under way anywhere in the repository, read from the admin
+ * An operation under way anywhere in the repository (with `branch`: one that
+ * works on that branch), read from the admin
  * dirs (the common git dir and each `<common>/worktrees/<id>/`), never
  * through a worktree's path: a locked worktree whose directory is away, or a
  * prunable one, still has its rebase state there. `unreadable` when an admin
@@ -219,10 +236,10 @@ const operationInProgress = (worktree: string): string | null => {
  */
 export function operationsUnderway(
   cwd: string,
+  branch?: string,
 ): { where: string; busy: string } | { unreadable: string } | null {
-  const common = gitRun(cwd, ["rev-parse", "--git-common-dir"]);
-  if (!common.ok) return { unreadable: `git rev-parse --git-common-dir failed in ${cwd}` };
-  const root = path.resolve(cwd, common.stdout.trim());
+  const root = gitDirs(cwd)?.commonDir;
+  if (!root) return { unreadable: `git rev-parse --git-common-dir failed in ${cwd}` };
   const admins = [root];
   try {
     const nested = path.join(root, "worktrees");
@@ -239,7 +256,7 @@ export function operationsUnderway(
       return { unreadable: `${admin} cannot be read` };
     }
     const found = OPERATIONS.find(([entry]) => names.has(entry));
-    if (!found) continue;
+    if (!found || (branch !== undefined && !worksOn(admin, branch))) continue;
     let where = admin;
     try {
       // A linked worktree's admin dir names its `.git` file in `gitdir`.
@@ -897,19 +914,22 @@ const createWhole = (file: string, text: string): void => {
 /** In a worktree's git dir: who moves, purges or restores it now. */
 const CLAIM_FILE = "workit-claim";
 
+/** This process's start time, read once: macOS spawns `ps` for it, and a sweep claims every branch it deletes. */
+let ownStart: string | null = null;
+
 /**
- * Claim a worktree, so that a cleanup, a purge and a restore of it never
- * overlap: a function that releases it, or why it cannot be had. A claim whose
- * owner died is not removed but followed by one named after it, which only one
- * process can create; the last of that chain holds. The first file goes first
- * on release, so whoever still finds it knows that the chain is whole.
+ * Create the claim file `name` in `dir`: a function that releases it, or why
+ * it cannot be had. A claim whose owner died is not removed but followed by
+ * one named after it, which only one process can create; the last of that
+ * chain holds. The first file goes first on release, so whoever still finds it
+ * knows that the chain is whole.
  */
-const claimWorktree = (admin: string | undefined): (() => void) | string => {
-  if (!admin) return "its git dir cannot be found";
-  const first = path.join(admin, CLAIM_FILE);
+const claimIn = (dir: string, name: string): (() => void) | string => {
+  const first = path.join(dir, name);
+  ownStart ??= processStartOf(process.pid);
   const mine = JSON.stringify({
     pid: process.pid,
-    processStart: processStartOf(process.pid),
+    processStart: ownStart,
     host: localLockHost(),
     nonce: randomUUID(),
   });
@@ -933,7 +953,7 @@ const claimWorktree = (admin: string | undefined): (() => void) | string => {
         }
     } catch (error) {
       if (!missing(error)) return (error as Error).message;
-      if (!fs.existsSync(admin)) return GONE;
+      if (!fs.existsSync(dir)) return GONE;
       // Released while it was read.
       continue;
     }
@@ -946,6 +966,79 @@ const claimWorktree = (admin: string | undefined): (() => void) | string => {
           fs.rmSync(old, { force: true });
       };
     fs.rmSync(file, { force: true });
+  }
+};
+
+/** Claim a worktree, so that a cleanup, a purge and a restore of it never overlap. */
+const claimWorktree = (admin: string | undefined): (() => void) | string =>
+  admin ? claimIn(admin, CLAIM_FILE) : "its git dir cannot be found";
+
+/** In the common git dir, one per branch (`<BRANCH_CLAIM><hash of its name>`): who deletes, restores or forgets it now. */
+const BRANCH_CLAIM = "workit-branch-";
+/** Beside it (`<RESTORED_MARK><hash>`): when (ms) a restore brought the branch back, for whoever judged it before. Kept a day. */
+const RESTORED_MARK = "workit-restored-";
+
+/** The end of a branch's file names. Lower case: `X` and `x` are one ref file where the filesystem ignores case. */
+const branchHash = (branch: string): string =>
+  createHash("sha256").update(branch.toLowerCase()).digest("hex").slice(0, 32);
+
+const restoredMark = (cwd: string, branch: string): string | null => {
+  const common = gitDirs(cwd)?.commonDir;
+  return common ? path.join(common, `${RESTORED_MARK}${branchHash(branch)}`) : null;
+};
+
+/**
+ * Run `act` while no other process deletes the branch, drops a backup ref of
+ * it or restores it; `held` answers when one does. Whoever needs a claim of a
+ * worktree too takes that one first.
+ */
+const underBranch = <T>(
+  cwd: string,
+  branch: string,
+  act: () => T,
+  held: (reason: string) => T,
+): T => {
+  const common = gitDirs(cwd)?.commonDir;
+  const claim = common
+    ? claimIn(common, `${BRANCH_CLAIM}${branchHash(branch)}`)
+    : "its git dir cannot be found";
+  if (typeof claim === "string") return held(claim);
+  try {
+    return act();
+  } finally {
+    claim();
+  }
+};
+
+/**
+ * Remove the branch claims, and drafts of one, that killed processes left, for
+ * nobody else may ask for that branch again; and the marks of old restores.
+ */
+const tidyBranchClaims = (cwd: string): void => {
+  if (redirected()) return;
+  const common = gitDirs(cwd)?.commonDir;
+  const names = (common && namesIn(common)?.filter((name) => name.startsWith("workit-"))) || [];
+  if (!common || !names.length) return;
+  const remove = (name: string) => {
+    try {
+      fs.rmSync(path.join(common, name), { force: true });
+    } catch {
+      // Not ours to delete, or a read-only git dir: it stays.
+    }
+  };
+  const claims = names.filter((name) => name.startsWith(BRANCH_CLAIM));
+  for (const first of new Set(claims.map((name) => name.split("-").slice(0, 3).join("-")))) {
+    const claim = claimIn(common, first);
+    if (typeof claim === "string") continue;
+    // Without its first file a chain is what a killed release left.
+    if (!names.includes(first)) for (const name of claims) if (name.startsWith(first)) remove(name);
+    claim();
+  }
+  for (const name of names) {
+    const draft = /^workit-draft-\d+$/u.test(name);
+    if (!draft && !name.startsWith(RESTORED_MARK)) continue;
+    const at = fs.statSync(path.join(common, name), { throwIfNoEntry: false })?.mtimeMs;
+    if (at !== undefined && Date.now() - at > (draft ? 60_000 : DAY_MS)) remove(name);
   }
 };
 
@@ -1291,6 +1384,7 @@ export function purgeTrash(
   limit: { bytes?: number } = {},
 ): TrashPurge {
   const out: TrashPurge = { purged: [], branches: [], kept: [], dirs: [] };
+  tidyBranchClaims(cwd);
   const expired = (at: string, after: number) => Date.now() - Date.parse(at) >= after * DAY_MS;
   // A ref knows its day, not its hour: it stays through the last one.
   const branches = trashedBranches(cwd).filter((entry) => expired(entry.at, days + 1));
@@ -1342,7 +1436,12 @@ export function purgeTrash(
       stop ??
       (kept ? `decision ${kept.decision} keeps it` : null) ??
       (user ? `its worktree ${user.entry.name} stays in the trash` : null) ??
-      gitError(cwd, ["update-ref", "-d", ref, tip]);
+      underBranch<string | null>(
+        cwd,
+        name,
+        () => gitError(cwd, ["update-ref", "-d", ref, tip]),
+        (held) => held,
+      );
     if (reason) out.kept.push({ name, reason });
     else out.branches.push({ name, at });
   }
@@ -1430,14 +1529,22 @@ export type TrashRestore = {
 };
 
 /**
- * Make the local branch `name` at `tip` again and drop its backup refs; why it
- * cannot, or null. A branch that is there keeps them: a sweep may be deleting it.
+ * Under the branch's claim: make the local branch `name` at `tip` again and
+ * drop its backup refs; why it cannot, or null. A branch that is there keeps
+ * them: a Workit that does not know the claim may be deleting it. The mark
+ * tells a cleanup that judged the branch before not to delete it after.
  */
 const reviveBranch = (cwd: string, name: string, tip: string): string | null => {
   const ref = `refs/heads/${name}`;
   const now = gitRun(cwd, ["rev-parse", "--verify", "--quiet", ref]);
   if (now.ok && now.stdout.trim() !== tip)
     return `${name} is at ${now.stdout.trim().slice(0, 12)} now`;
+  try {
+    const mark = restoredMark(cwd, name);
+    if (mark) fs.writeFileSync(mark, String(Date.now()));
+  } catch (error) {
+    return (error as Error).message;
+  }
   if (now.ok) return null;
   const failed = gitError(cwd, ["update-ref", ref, tip, ""]);
   if (failed) return failed;
@@ -1447,12 +1554,18 @@ const reviveBranch = (cwd: string, name: string, tip: string): string | null => 
   return null;
 };
 
-/** The branch step of a restore: back on `entry.branch` at its commit, else detached there with a note. */
-const restoreBranchOf = (cwd: string, entry: TrashEntry, out: TrashRestore): void => {
+/**
+ * The branch step of a restore: back on `entry.branch` at its commit, else
+ * detached there with a note. `backup`: of the branch its merge deleted when
+ * it detached the worktree on the trunk.
+ */
+const restoreBranchOf = (
+  cwd: string,
+  entry: TrashEntry,
+  backup: TrashedBranch | undefined,
+  out: TrashRestore,
+): void => {
   if (!entry.branch) {
-    // Its merge had detached it on the trunk and deleted the branch.
-    const merged = landedState(entry.from)?.merged;
-    const backup = trashedBranches(cwd).findLast((branch) => branch.tip === merged);
     if (!backup || reviveBranch(cwd, backup.name, backup.tip)) return;
     out.branch = backup.name;
     out.notes.push(`it is detached, as it was; git switch ${backup.name} puts it on its branch`);
@@ -1491,7 +1604,12 @@ export function restoreTrash(cwd: string, name: string): TrashRestore | { error:
   if (!entry) {
     const backup = trashedBranches(cwd).findLast((item) => item.name === name);
     if (!backup) return { error: `nothing in the trash is named ${name}` };
-    const failed = reviveBranch(cwd, name, backup.tip);
+    const failed = underBranch(
+      cwd,
+      name,
+      () => reviveBranch(cwd, name, backup.tip),
+      (held) => held,
+    );
     return failed ? { error: `cannot restore ${name}: ${failed}` } : { ...out, branch: name };
   }
   const admin = adminDirs(cwd).get(entry.path);
@@ -1503,17 +1621,27 @@ export function restoreTrash(cwd: string, name: string): TrashRestore | { error:
     const now = trashEntries(cwd).find((item) => item.name === name);
     if (now?.at !== entry.at || now.path !== entry.path)
       return { error: `cannot restore ${name}: it is no longer in the trash` };
-    return restoreEntry(cwd, entry, admin, out);
+    const tip = entry.branch ? null : landedIn(admin)?.merged;
+    const backup = tip ? trashedBranches(cwd).findLast((item) => item.tip === tip) : undefined;
+    const restore = () => restoreEntry(cwd, entry, admin, backup, out);
+    const branch = entry.branch ?? backup?.name;
+    // Before the worktree moves: once it is out of the trash, no second restore puts it on its branch.
+    return branch
+      ? underBranch<ReturnType<typeof restore>>(cwd, branch, restore, (held) => ({
+          error: `cannot restore ${name}: ${held}`,
+        }))
+      : restore();
   } finally {
     claim();
   }
 }
 
-/** restoreTrash for one worktree, under its claim. */
+/** restoreTrash for one worktree, under its claim and its branch's. */
 function restoreEntry(
   cwd: string,
   entry: TrashEntry,
   admin: string,
+  backup: TrashedBranch | undefined,
   out: TrashRestore,
 ): TrashRestore | { error: string } {
   const { name } = entry;
@@ -1542,7 +1670,7 @@ function restoreEntry(
     tidyTrash(cwd, path.dirname(entry.path));
   }
   out.path = entry.from;
-  restoreBranchOf(cwd, entry, out);
+  restoreBranchOf(cwd, entry, backup, out);
   unmarkLanded(entry.from);
   const head = gitRun(entry.from, ["rev-parse", "HEAD"]).stdout.trim();
   fs.writeFileSync(path.join(admin, RESTORED_FILE), `${head}\n`);
@@ -1921,6 +2049,7 @@ async function cleanMergedBranch(
     recorded: null,
   };
   if (!branch || branch.startsWith("-") || !mergedHead) return out;
+  const judged = Date.now();
   const elsewhere = redirected();
   if (elsewhere) {
     out.notes.push(elsewhere);
@@ -2105,11 +2234,9 @@ async function cleanMergedBranch(
     );
   else if (!left.some((entry) => entry.branch === ref)) {
     // Compare-and-delete: a commit that lands after the last check keeps the branch.
-    const failed = dropRef(cwd, branch, head, ["update-ref", "-d", ref, head]);
-    if (failed === null) {
-      out.branchDeleted = true;
-      gitRun(cwd, ["config", "--remove-section", `branch.${branch}`]);
-    } else
+    const failed = dropRef(cwd, branch, head, judged);
+    if (failed === null) out.branchDeleted = true;
+    else
       out.notes.push(
         `could not delete local ${branch} at ${head.slice(0, 12)}: ${failed}; kept it`,
       );
@@ -2259,6 +2386,7 @@ export function sweepWorktrees(
     out.notes.push(elsewhere);
     return out;
   }
+  const judged = Date.now();
   const patches: TrunkPatches = new Map();
   const proven = (tip: string | null): MergeProof | null =>
     tip && trunk ? mergeProof(cwd, tip, trunk, patches) : null;
@@ -2425,7 +2553,7 @@ export function sweepWorktrees(
   }
 
   const dropBranch = (name: string, tip: string) => {
-    const failed = deleteBranch(cwd, name, tip);
+    const failed = deleteBranch(cwd, name, tip, judged);
     if (failed) out.notes.push(failed);
     else out.deletedBranches.push(name);
   };
@@ -2506,11 +2634,29 @@ const pick = (entry: WorktreeEntry, branch: string | null) => ({
   head: entry.head,
 });
 
+/** Forget the settings of a deleted branch. The file is read first: most have none, and git is a process more. */
+const dropBranchConfig = (cwd: string, branch: string): void => {
+  const common = gitDirs(cwd)?.commonDir;
+  const text = common ? textOf(path.join(common, "config")) : null;
+  if (text?.includes(`"${branch.replaceAll('"', '\\"')}"`))
+    gitRun(cwd, ["config", "--local", "--remove-section", `branch.${branch}`]);
+};
+
 /**
- * Back `branch` up and run `args`, which delete it; why it stayed, or null. Its
- * trashed worktrees are claimed meanwhile: a restore puts one back on it.
+ * Back `branch` up at `tip` and delete it, as every deletion of a local branch
+ * here does; why it stayed, or null. `judged` (ms): when the caller began to
+ * decide that it may go; one restored since then stays. Not `git branch -D`:
+ * that deletes a commit made after the last look at the tip. What that
+ * refuses (a worktree or a rebase on the branch) is refused here. Its trashed worktrees are claimed meanwhile, for a restore puts one
+ * back on it, and then the branch, so the backup made or found here is still
+ * there when the branch goes.
  */
-const dropRef = (cwd: string, branch: string, tip: string, args: string[]): string | null => {
+export const dropRef = (
+  cwd: string,
+  branch: string,
+  tip: string,
+  judged: number,
+): string | null => {
   const entries = trashEntries(cwd).filter((entry) => entry.branch === branch);
   const admins = entries.length ? adminDirs(cwd) : null;
   const claims: (() => void)[] = [];
@@ -2520,19 +2666,38 @@ const dropRef = (cwd: string, branch: string, tip: string, args: string[]): stri
       if (typeof claim === "string") return claim;
       claims.push(claim);
     }
-    const user = registeredWorktrees(cwd).find((tree) => tree.branch === `refs/heads/${branch}`);
-    if (user) return `it is checked out in ${path.resolve(user.path)}`;
-    return backupBranch(cwd, branch, tip) ?? gitError(cwd, args);
+    return underBranch<string | null>(
+      cwd,
+      branch,
+      () => {
+        const ref = `refs/heads/${branch}`;
+        const user = registeredWorktrees(cwd).find((tree) => tree.branch === ref);
+        if (user) return `it is checked out in ${path.resolve(user.path)}`;
+        const underway = operationsUnderway(cwd, branch);
+        if (underway)
+          return "unreadable" in underway
+            ? `cannot tell whether an operation is under way (${underway.unreadable})`
+            : `worktree ${underway.where}: ${underway.busy}`;
+        const now = gitRun(cwd, ["rev-parse", "--verify", "--quiet", ref]);
+        if (now.stdout.trim() !== tip) return now.ok ? "it moved meanwhile" : "it is gone already";
+        const mark = restoredMark(cwd, branch);
+        if (mark && Number(textOf(mark) ?? -1) >= judged) return "it was restored meanwhile";
+        const failed =
+          backupBranch(cwd, branch, tip) ??
+          gitError(cwd, ["update-ref", "--no-deref", "-d", ref, tip]);
+        if (failed === null) dropBranchConfig(cwd, branch);
+        return failed;
+      },
+      (held) => held,
+    );
   } finally {
     for (const claim of claims) claim();
   }
 };
 
 /** Delete a local branch still at `tip`, its backup ref made first; why it stayed, or null. */
-const deleteBranch = (cwd: string, branch: string, tip: string): string | null => {
-  const now = gitRun(cwd, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
-  if (!now.ok || now.stdout.trim() !== tip) return `${branch} moved meanwhile; kept it`;
-  const failed = dropRef(cwd, branch, tip, ["branch", "-D", "--", branch]);
+const deleteBranch = (cwd: string, branch: string, tip: string, judged: number): string | null => {
+  const failed = dropRef(cwd, branch, tip, judged);
   return failed && `could not delete local ${branch}: ${failed}`;
 };
 
@@ -2700,6 +2865,7 @@ export function sweepBranches(
     out.notes.push(`${stop}; every branch is kept`);
     return out;
   }
+  const judged = Date.now();
   const refs = gitRun(cwd, [
     "for-each-ref",
     "--format=%(refname:short)%09%(objectname)",
@@ -2709,7 +2875,10 @@ export function sweepBranches(
     out.notes.push(`cannot list local branches: ${firstLine(refs.stderr)}`);
     return out;
   }
-  if (options.apply) finishTrash(cwd);
+  if (options.apply) {
+    tidyBranchClaims(cwd);
+    finishTrash(cwd);
+  }
   const checkedOut = new Map<string, string>();
   for (const entry of registeredWorktrees(cwd)) {
     const name = shortBranch(entry.branch);
@@ -2773,7 +2942,7 @@ export function sweepBranches(
   }
   if (!options.apply) return out;
   for (const entry of out.deletable) {
-    const failed = deleteBranch(cwd, entry.name, entry.tip);
+    const failed = deleteBranch(cwd, entry.name, entry.tip, judged);
     if (failed) out.notes.push(failed);
     else out.deleted.push(entry.name);
   }

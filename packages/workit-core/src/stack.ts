@@ -43,6 +43,7 @@ import path from "node:path";
 import { requireGrant, type GrantDecision } from "./autonomy";
 import { pushTarget } from "./core/remotes";
 import { isProtectedTarget } from "./core/branch";
+import { dropRef } from "./core/cleanup";
 import { classifyLockOwner, localLockHost, processStartOf } from "./core/store-lock";
 import {
   baseTarget,
@@ -2077,7 +2078,8 @@ export type PruneOutcome = {
  * stack last recorded, and only when no commit can be lost: the tip is on
  * the trunk, or is the head the PR merged at, or is contained in the
  * branch's current remote tip. Each deletion names its sha (restore with
- * `git branch <name> <sha>`) and is recorded in the ledger. Remote branches
+ * `git branch <name> <sha>`, or `workit gc --restore <name>` while its backup
+ * is kept) and is recorded in the ledger. Remote branches
  * are left to the forge's delete-on-merge.
  */
 export function pruneMergedBranches(
@@ -2086,6 +2088,7 @@ export function pruneMergedBranches(
   stack: StackFile,
   options: { dryRun: boolean; actor: LedgerActor },
 ): PruneOutcome {
+  const judged = Date.now();
   const outcome: PruneOutcome = { deleted: [], kept: [] };
   const remote = remoteFor(cwd, ctx?.resolved ?? null, stack.trunk);
   const trunkSha = trunkTip(cwd, remote, stack.trunk);
@@ -2122,9 +2125,9 @@ export function pruneMergedBranches(
       continue;
     }
     if (!options.dryRun) {
-      const removed = gitRun(cwd, ["branch", "-D", "--", entry.branch]);
-      if (!removed.ok) {
-        keep(entry.branch, `git branch -D failed: ${removed.stderr.trim().split("\n")[0] ?? ""}`);
+      const failed = dropRef(cwd, entry.branch, tip, judged);
+      if (failed) {
+        keep(entry.branch, `could not delete it: ${failed}`);
         continue;
       }
       appendObserved(cwd, {

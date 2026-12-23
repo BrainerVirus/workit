@@ -159,7 +159,7 @@ worktree's own refs, also when `git gc --prune=now` ran meanwhile.
 - A cleanup that was killed halfway loses nothing. The next one finishes a move
   it finds done; when only the lock was made, the branch stays and the output
   names the `workit gc --restore <name>` that frees the worktree.
-- A cleanup, a purge and a restore never work on one worktree at the same time.
+- A cleanup, a purge and a restore never work on one worktree or one branch at the same time.
   The later one leaves it alone and says so: `another cleanup, purge or restore
   is working on it (pid <n>); try again`. A command that died holds nothing up.
 - A purge that was killed while it deleted a worktree is finished by the next
