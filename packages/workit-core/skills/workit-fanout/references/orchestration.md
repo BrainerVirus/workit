@@ -133,7 +133,7 @@ A batch verifier takes several slices on one surface in one session: for
 each branch it checks out the head, runs that slice's VERIFY, and records its
 own `workit ledger verdict <result> --branch <b> --head <sha> --how "<evidence>"`.
 Every verdict is keyed to that branch's head SHA; a slice whose head moves
-after it needs a new one. Batch at most about 4 slices.
+after it needs a new one. Batch about 4 at most.
 
 ## Review panel (high risk only)
 
