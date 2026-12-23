@@ -1,6 +1,7 @@
-// One temp root per test run: every temp dir a test, or a process it spawned,
-// makes lands under it (test/shared/run-temp-setup.ts points TMPDIR, TMP and
-// TEMP there), so removing the root removes them all. `bun test --isolate` and
+// One temp root per test run: test/shared/run-temp-setup.ts points TMPDIR, TMP
+// and TEMP there, so removing the root removes every temp dir a test makes, or
+// a process it gave its `process.env`. `Bun.spawnSync` without `env` passes the
+// environment bun started with, the system temp dir in it. `bun test --isolate` and
 // `--parallel` run the preloads again for each file, so there it is one root
 // per file and no worker ever removes another's.
 import { spawn } from "node:child_process";
@@ -24,10 +25,13 @@ import { identityAlive, runnerIdentity } from "@/scripts/eval/tripwire";
 const RUN_ROOT_PREFIX = "wkt-";
 /** The process that owns a root, as `<pid>.<start>`. */
 export const OWNER_FILE = ".owner";
+/** What `runnerIdentity` writes there, and nothing else. */
+const OWNER = /^\d+\.\d+$/u;
 const MAX_AGE_MS = 24 * 3600 * 1000;
 
+/** The root is absolute even in a relative TMPDIR: its watcher runs from `/`. */
 export const makeRunRoot = (base: string): string => {
-  const root = mkdtempSync(path.join(base, RUN_ROOT_PREFIX));
+  const root = mkdtempSync(path.join(path.resolve(base), RUN_ROOT_PREFIX));
   writeFileSync(path.join(root, OWNER_FILE), runnerIdentity());
   return root;
 };
@@ -57,7 +61,7 @@ export const removeRunRoot = (root: string): string | null => {
 /**
  * Remove the roots in `base` whose run was killed before it could: older than
  * a day, made by this user, their owner gone. Only a real dir with a regular
- * owner file counts, so nothing a run did not make is touched.
+ * owner file in the exact format counts, so nothing a run did not make is touched.
  */
 export const sweepRunRoots = (base: string, now = Date.now()): string[] => {
   const me = process.getuid?.();
@@ -67,13 +71,16 @@ export const sweepRunRoots = (base: string, now = Date.now()): string[] => {
     .filter((root) => {
       try {
         const stat = lstatSync(root);
-        const owner = path.join(root, OWNER_FILE);
+        const file = path.join(root, OWNER_FILE);
+        const owner = lstatSync(file);
+        if (!owner.isFile()) return false;
+        const identity = readFileSync(file, "utf8");
         return (
           stat.isDirectory() &&
           (me === undefined || stat.uid === me) &&
-          lstatSync(owner).isFile() &&
-          now - lstatSync(owner).mtimeMs > MAX_AGE_MS &&
-          !identityAlive(readFileSync(owner, "utf8").trim()) &&
+          now - owner.mtimeMs > MAX_AGE_MS &&
+          OWNER.test(identity) &&
+          !identityAlive(identity) &&
           removeRunRoot(root) === null
         );
       } catch {

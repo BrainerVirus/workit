@@ -118,6 +118,17 @@ test("Given two parallel workers, When one finishes its file first, Then the oth
   expect(status).toBe(0);
 });
 
+test.skipIf(!posix)(
+  "Given a relative TMPDIR and --bail, When a test fails, Then the watcher still finds and removes the root",
+  async () => {
+    const fixture = project({ "a.test.ts": `test("a", () => { leak(); expect(1).toBe(2); });` });
+    const relative = path.relative(fixture.dir, fixture.system);
+    Object.assign(fixture.env, { TMPDIR: relative, TMP: relative, TEMP: relative });
+    expect(bunTest(fixture, "--bail").status).toBe(1);
+    expect(await leftIn(fixture.system)).toEqual([]);
+  },
+);
+
 test.skipIf(!posix).each([
   ["SIGINT", "--isolate"],
   ["SIGINT", "--parallel=2"],
@@ -154,12 +165,16 @@ test("Given roots of dead and live runs, When a later run starts, Then only a de
   const dead = aged(system, DEAD_OWNER, DAY_MS + 60_000);
   const recent = aged(system, DEAD_OWNER, DAY_MS - 3_600_000);
   const live = aged(system, null, 3 * DAY_MS); // owned by this process
+  // Not what a run writes there, so not a run's.
+  const strange = ["", "99999999", "99999999.", "x.1", `${DEAD_OWNER} y`, `${DEAD_OWNER}\n`].map(
+    (owner) => aged(system, owner, 2 * DAY_MS),
+  );
   mkdirSync(path.join(system, "wkt-no-owner"));
   mkdirSync(path.join(system, "workit-hook-state-old"));
   expect(readdirSync(system)).toContain(dead);
   expect(bunTest(fixture).status).toBe(0);
   expect(readdirSync(system).toSorted()).toEqual(
-    [recent, live, "wkt-no-owner", "workit-hook-state-old"].toSorted(),
+    [recent, live, ...strange, "wkt-no-owner", "workit-hook-state-old"].toSorted(),
   );
 });
 

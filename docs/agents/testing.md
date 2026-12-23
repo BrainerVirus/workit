@@ -159,7 +159,10 @@ after `--bail`, Ctrl-C or a kill, a small watcher outside the run removes it
 within seconds (not on Windows). A root left even so is removed by a later run
 once it is a day old and its process is gone. A child whose env drops `TMPDIR`
 still writes to the system temp dir: spread `process.env` into a child's env,
-and never write `/tmp` by hand. Nothing else in the temp dir is touched.
+and never write `/tmp` by hand. `Bun.spawnSync` without `env` drops it too: it
+passes the environment bun started with. A frame or snapshot that wraps a temp
+path needs a root of fixed length (`wizard-golden.test.tsx`).
+Nothing else in the temp dir is touched.
 
 The test preload (`test/shared/state-isolation.ts`) also sets the run marker
 `WORKIT_TEST_RUN` to its temp dir, which every child process inherits, and
