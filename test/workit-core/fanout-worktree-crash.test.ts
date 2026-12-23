@@ -117,6 +117,8 @@ echo '{"name":"leftpad","version":"1.0.0"}' > node_modules/leftpad/package.json`
     ["user.name", "t"],
     ["user.email", "t@t"],
     ["commit.gpgsign", "false"],
+    // Windows would check the files out with CRLF.
+    ["core.autocrlf", "false"],
     ["core.hooksPath", hooks],
   ])
     git(cwd, "config", key, value);
