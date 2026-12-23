@@ -56,6 +56,7 @@
 // - a hook or event that waits on the host while the plugin reloads or the lead goes on
 // - a row that changed and changed back while the host was asked, or three times in one look
 // - a row that cannot be written: `syncRow` keeps it as it keeps one the host is silent about
+// - a start and its cancel in one second before a reload, which the row cannot tell apart
 // - a cancel from the CLI, reports, judges, other leads, tasks and worktrees
 
 /** What goes wrong meanwhile; a search for each keeps them small. */
@@ -92,6 +93,8 @@ const DEAD_RUN = "is over" as "is over" | "is believed";
 const FIRST_LOOK = "at each row" as "at each row" | "never";
 /** A cancelled message that runs all the same. */
 const CANCELLED = "meets nobody" as "meets nobody" | "meets a rival";
+/** The start of a run that the lead cancelled, handled after the cancel. */
+const LATE_START = "changes nothing" as "changes nothing" | "runs again";
 /** When the run of an accepted message comes. */
 const STARTS = "within a second" as "within a second" | "at any time";
 
@@ -230,6 +233,10 @@ const tidy = () => {
   letGo = false;
 };
 
+/** Code: `writeRow`: a start runs a stopped worker again, but not the start of a run that was cancelled since. */
+const startsRow = (starts: boolean) =>
+  starts && rival !== "there" && (!cancelled || LATE_START === "runs again");
+
 /** Code: `writeRow`, and what `syncRow` keeps for a later event. */
 const write = (at: number, starts: boolean) => {
   const follows = followed("a") || followed("b");
@@ -244,7 +251,7 @@ const write = (at: number, starts: boolean) => {
     stop();
     if (!keeps.a) drop("a");
     if (!keeps.b) drop("b");
-  } else if (now === "busy" && (row === "running" || (starts && rival !== "there"))) {
+  } else if (now === "busy" && (row === "running" || startsRow(starts))) {
     if (row === "stopped" || line !== "none") rowChanges();
     else if ((lease.a >= 0 && !keeps.a) || (lease.b >= 0 && !keeps.b)) rowChanges();
     row = "running";
@@ -632,6 +639,7 @@ export const endedIsFree = () => {
 /** The row follows the host once the child's events and one look are handled. */
 export const rowFollowsHost = () => {
   if (!handled() || !looked || due !== "nothing" || rival === "there") return true;
-  if (cancelled || dead || lease.a >= 0 || lease.b >= 0) return true;
+  if (cancelled) return row === "stopped";
+  if (dead || lease.a >= 0 || lease.b >= 0) return true;
   return (row === "running") === runs(emitted);
 };

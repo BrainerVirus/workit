@@ -276,6 +276,12 @@ export const MODELS: readonly Model[] = [
         alone: true,
       },
       {
+        name: "a cancelled run whose start is handled late and shows the worker as running",
+        set: { LATE_START: "runs again", MISHAP: "a cancel" },
+        breaks: ["rowFollowsHost"],
+        alone: true,
+      },
+      {
         name: "known limit: a cancelled message that runs all the same (#1326)",
         set: { CANCELLED: "meets a rival", MISHAP: "a cancel" },
         breaks: ["oneRunner"],

@@ -498,7 +498,8 @@ test("Given Codex threads' checks on one head and a code change since, Then each
   // The subagent's fresh run does not clear the lead's.
   const forLead = codexVerdict(root, lead);
   expect(forLead.ok ? "recorded" : forLead.error).toContain("head_moved");
-});
+  // Three CLI starts: 16.3 s on Windows.
+}, 60_000);
 
 test("Given a Codex subagent shell that forges the lead's CODEX_THREAD_ID, When no lead stamp waits, Then its row is bound to no agent", () => {
   const root = featureCheckRepo();
