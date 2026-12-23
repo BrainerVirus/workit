@@ -17,7 +17,7 @@ import {
 } from "../admin/guarded-fs";
 import { retryTransient } from "@workit-dev/core/src/store/event-log";
 import { takeMoveLock } from "@workit-dev/core/src/store/folder-store";
-import { launcherCmd, launcherScript } from "./launcher";
+import { CURRENT_OLD, launcherCmd, launcherScript } from "./launcher";
 import { type InstallNode } from "./node";
 import {
   CLI_PACKAGE_NAME,
@@ -45,8 +45,6 @@ export type InstallContext = {
 const STAGING = ".staging-";
 /** Versions kept besides `current`: the previous one, for a hand rollback. */
 const KEEP_PREVIOUS = 1;
-/** Where Windows keeps the old `current` during a swap. */
-const CURRENT_OLD = ".current-old";
 /** How long an installer waits for another one's swap and cleanup. */
 const SWAP_LOCK = { waitMs: 60_000, staleMs: 10 * 60_000 };
 
@@ -87,8 +85,7 @@ export const isOwnedLauncher = (file: string): boolean => {
  * Point `current` at `dir` (below versions/): a new link beside it renamed
  * over it (atomic on POSIX). Windows uses a junction, which a rename cannot
  * replace: the old one is set aside first and comes back when the new one is
- * refused (a kill between the two renames is the only non-atomic moment,
- * recorded in install.md).
+ * refused. Killed between the two renames, the launcher runs the old one.
  */
 const swapCurrent = (
   env: NodeJS.ProcessEnv,
@@ -202,7 +199,8 @@ const pruneVersions = (versions: string, keep: string[]): void => {
 
 /**
  * Make the finished `staging` current, under the swap lock. The directory
- * `current` points to is never moved or removed: a reinstall of that version
+ * `current` points to (`.current-old` after a Windows swap was killed) is never
+ * moved or removed: a reinstall of that version
  * goes beside it, as versions/<version>-<pid>.
  */
 const activate = (
@@ -212,7 +210,9 @@ const activate = (
   platform: NodeJS.Platform,
 ): string => {
   const paths = ownedPaths(env, platform);
-  const live = path.basename(realpathOr(paths.current));
+  const live = path.basename(
+    realpathOr(isLink(paths.current) ? paths.current : path.join(paths.root, CURRENT_OLD)),
+  );
   const name = live === version ? `${version}-${process.pid}` : version;
   const dir = versionDir(paths.root, name);
   rmSync(dir, { recursive: true, force: true });

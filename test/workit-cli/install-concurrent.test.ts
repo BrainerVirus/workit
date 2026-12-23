@@ -16,7 +16,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import * as guarded from "@/packages/workit-cli/src/admin/guarded-fs";
-import { installOwned } from "@/packages/workit-cli/src/install/owned";
+import { installOwned, writeLaunchers } from "@/packages/workit-cli/src/install/owned";
 import { entryOf, ownedPaths, ownedVersion } from "@/packages/workit-cli/src/install/paths";
 
 setDefaultTimeout(120_000);
@@ -176,7 +176,7 @@ test("Given an installer between its swap and its cleanup, When a second one swa
   expect(runCurrent(home)).toBe("3.0.0");
 });
 
-// Windows cannot replace a junction in one step; its launcher covers that kill.
+// Windows cannot replace a junction in one step; its launcher covers that kill (below).
 test.skipIf(process.platform === "win32").each([
   ["an upgrade", "2.0.0", ["1.0.0", "2.0.0"]],
   ["a reinstall of the current version", "1.0.0", ["1.0.0"]],
@@ -250,5 +250,67 @@ test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
       chmodSync(stuck, 0o755);
     }
     expect(ownedVersion(env)).toBe("2.0.0");
+  },
+);
+
+/** An install killed between the two renames of a Windows swap. */
+const killedInSwap = (home: string, version: string) => {
+  const env = envOf(home);
+  const paths = ownedPaths(env, "win32");
+  const dir = path.join(paths.versions, version);
+  stagePackage(dir, version);
+  symlinkSync(dir, path.join(paths.root, ".current-old"), "junction");
+  return { env, dir, paths };
+};
+
+test.if(process.platform === "win32")(
+  "Given an install killed inside the swap, When the real workit.cmd runs, Then the old version starts, and the next install removes .current-old",
+  async () => {
+    const home = tempHome();
+    const { env, paths } = killedInSwap(home, "1.0.0");
+    writeLaunchers({ env, installNode: NODE });
+    const launch = () => {
+      const ran = spawnSync(
+        process.env.ComSpec ?? "cmd.exe",
+        ["/d", "/s", "/c", `""${paths.launcher}" --version"`],
+        {
+          encoding: "utf8",
+          timeout: 30_000,
+          windowsVerbatimArguments: true,
+          env: { ...process.env, PATH: process.env.PATH, WORKIT_NODE: "" },
+        },
+      );
+      return ran.stdout.trim() || ran.stderr;
+    };
+    expect(existsSync(paths.current)).toBe(false);
+    expect(launch()).toBe("1.0.0");
+    expect((await installOwned("2.0.0", { env, node, run: fakeNpm })).ok).toBe(true);
+    expect(launch()).toBe("2.0.0");
+    expect(readdirSync(paths.root)).not.toContain(".current-old");
+  },
+);
+
+test.each(["1.0.0", "2.0.0"])(
+  "Given an install killed inside a Windows swap from 1.0.0, When %s is installed, Then the version still in use is kept until the end and .current-old goes",
+  async (version) => {
+    const { env, dir, paths } = killedInSwap(tempHome(), "1.0.0");
+    const removed: string[] = [];
+    const rm = guarded.rmSync;
+    const spy = spyOn(guarded, "rmSync").mockImplementation((target, options) => {
+      removed.push(String(target));
+      rm(target, options);
+    });
+    let result;
+    try {
+      result = await installOwned(version, { env, platform: "win32", node, run: fakeNpm });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(result.ok).toBe(true);
+    // The only copy that starts, and the one the running CLI loads from.
+    expect(removed).not.toContain(dir);
+    expect(existsSync(entryOf(dir))).toBe(true);
+    expect(ownedVersion(env, "win32")).toBe(version);
+    expect(readdirSync(paths.root).toSorted()).toEqual(["current", "versions"]);
   },
 );
