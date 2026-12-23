@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { TaskStore, WorkitCore, success } from "@/packages/workit-core/src/core";
 import type { Provenance } from "@/packages/workit-core/src/core/task-contract";
-import * as ledger from "@/packages/workit-core/src/ledger";
+import * as queries from "@/packages/workit-core/src/ledger-queries";
 import { closeDeliveredTasks } from "@/packages/workit-core/src/core/task-delivery";
 import { appendObserved, readLedger } from "@/packages/workit-core/src/ledger";
 import { caller } from "./task-fixtures";
@@ -130,7 +130,7 @@ test("Given an unchanged ledger, When implicitTask runs twice, Then the second c
   record(root, "commit.recorded", "feature/cached");
   await Bun.sleep(2100);
   touch();
-  const reads = spyOn(ledger, "readLedger");
+  const reads = spyOn(queries, "deliveryRows");
   try {
     touch();
     expect(reads).toHaveBeenCalledTimes(0);

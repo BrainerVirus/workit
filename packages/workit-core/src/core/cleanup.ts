@@ -43,7 +43,6 @@ import {
   appendObserved,
   ledgerPath,
   parseKeepTarget,
-  readLedger,
   type KeepTarget,
   type LedgerActor,
   type ReadRow,
@@ -64,6 +63,7 @@ import {
 import { isWorkitMarkerPath } from "./task-store";
 import { legacyWorktreesDir, stateDir, worktreesDir } from "./workit-paths.mjs";
 import { matchWorkspace, workspaceCleanup } from "./workspaces";
+import { decisionRows } from "../ledger-queries";
 
 const SLOW = GIT_TIMEOUTS.worktree;
 /** Dirty paths named in output and ledger rows. */
@@ -1882,7 +1882,7 @@ const keepsIn = (row: ReadRow, cwd: string): (KeepDecision | null)[] => {
 
 /** Every keep the user recorded (`workit ledger decision … --keep`), superseded ones left out. */
 export function keepDecisions(cwd: string): KeepDecision[] {
-  const ledger = readLedger(cwd);
+  const ledger = decisionRows(cwd);
   return ledger.ok
     ? ledger.value.rows.flatMap((row) => keepsIn(row, cwd)).filter((keep) => keep !== null)
     : [];
@@ -1890,7 +1890,7 @@ export function keepDecisions(cwd: string): KeepDecision[] {
 
 /** keepDecisions for a removal: a ledger, row or keep that cannot be read may keep anything, so it is an error. */
 const readKeeps = (cwd: string): { keeps: KeepDecision[]; error: string | null } => {
-  const ledger = readLedger(cwd);
+  const ledger = decisionRows(cwd);
   const unreadable = (why: string) => ({
     keeps: [],
     error: `the keep decisions cannot be read (${why})`,

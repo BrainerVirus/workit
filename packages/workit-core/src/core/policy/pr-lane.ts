@@ -2,10 +2,11 @@
 // what `pr merge`, `stack land` and `pr status` read (#333).
 import { resolveAutonomy, type VerificationMode } from "../../autonomy";
 import { currentBranch } from "../../git/rev";
-import { readLedger, type VerdictCheck } from "../../ledger";
+import { type VerdictCheck } from "../../ledger";
 import { currentJudgment } from "./current-judgment";
 import { overriddenBranchLane } from "../risk-override";
 import { laneGate, type BranchLane, type LaneGate } from "./lane";
+import { prStatusesAt } from "../../ledger-queries";
 
 export type PrLaneGate = LaneGate & { verification: VerificationMode; lane: BranchLane };
 
@@ -35,15 +36,8 @@ export function prLaneGate(
 
 /** The checks state of the newest `pr.status` row the CLI recorded for `head`, or null. */
 export function recordedCi(cwd: string, head: string): string | null {
-  const ledger = readLedger(cwd, { integrity: true });
-  if (!ledger.ok) return null;
-  const row = ledger.value.rows.findLast(
-    (candidate) =>
-      candidate.type === "pr.status" &&
-      candidate.observer === "workit_cli" &&
-      candidate.integrity !== "unverified" &&
-      candidate.head === head,
-  );
+  const seen = prStatusesAt(cwd, head);
+  const row = seen.ok ? seen.value.at(-1) : undefined;
   return typeof row?.checks === "string" ? row.checks : null;
 }
 

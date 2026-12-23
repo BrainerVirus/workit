@@ -1,8 +1,9 @@
 import { readFileSync, writeFileSync } from "node:fs";
-import { ledgerPath, readLedger } from "../ledger";
+import { ledgerPath } from "../ledger";
 import { fileSignature, racySignature, type TaskStore } from "./task-store";
 import { success, type Utc } from "./task-contract";
 import { workerBlocksTransition } from "./workers";
+import { deliveryRows } from "../ledger-queries";
 
 /**
  * Close every open task whose branch the ledger shows merged (`pr.merged`) and
@@ -35,16 +36,12 @@ export function closeDeliveredTasks(
       // no marker yet
     }
   }
-  const ledger = readLedger(store.root);
-  if (!ledger.ok) return 0;
-  const rows = ledger.value.rows as {
-    type: string;
-    branch?: unknown;
-    pr?: unknown;
-    id: string;
-    at: string;
-    expect?: unknown;
-  }[];
+  const read = deliveryRows(
+    store.root,
+    new Set(open.flatMap((entry) => (entry.branch === null ? [] : [entry.branch]))),
+  );
+  if (!read.ok) return 0;
+  const rows = read.value;
   const after = (row: { at: string }, since: string) => Date.parse(row.at) >= Date.parse(since);
   for (const entry of open) {
     const merged = rows.findLast(

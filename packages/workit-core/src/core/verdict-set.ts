@@ -34,7 +34,6 @@ import {
   binaryRangeDiff,
   hashOfDiff,
   MAX_LINE_BYTES,
-  readLedgerAt,
   remoteIdentity,
   sealed,
   trustReasons,
@@ -45,6 +44,7 @@ import {
   type VerdictRow,
 } from "../ledger";
 import { LOCKFILES } from "./policy/lane";
+import { storeRows, verdictRowsAt } from "../ledger-queries";
 
 /** How long a set verdict covers matching PRs after it was recorded. */
 export const SET_TTL_MS = 7 * 86_400_000;
@@ -58,6 +58,10 @@ const SET_VOID = "verdict.set.voided";
 /** The per-user store every repository's gates read. */
 export const setStorePath = (): string =>
   path.join(resolveStateDir(), "verdicts", "sets", "ledger.jsonl");
+
+/** The store's set verdicts and their voids, their place in its hash chain included. */
+const setStoreRows = (cwd: string): LedgerResult<ReadRow[]> =>
+  storeRows(cwd, setStorePath(), [SET_ROW, SET_VOID]);
 
 /** The set hash of a range and the lockfiles left out of it. */
 export type SetKey = { hash: string; lockfiles: string[] };
@@ -199,9 +203,9 @@ export function recordSetVoid(
   input: { target: string; reason: string; actor: LedgerActor },
   now: Date = new Date(),
 ): LedgerResult<boolean> {
-  const read = readLedgerAt(cwd, setStorePath(), {});
+  const read = setStoreRows(cwd);
   if (!read.ok) return read;
-  if (!read.value.rows.some((row) => row.type === SET_ROW && row.id === input.target))
+  if (!read.value.some((row) => row.type === SET_ROW && row.id === input.target))
     return { ok: true, value: false };
   const written = appendLine(
     setStorePath(),
@@ -251,11 +255,11 @@ export function gateStands(
     typeof gate.expires === "string" ? Date.parse(gate.expires) : Date.parse(gate.at) + SET_TTL_MS;
   if (!(until > now)) return false;
   if (id === null) return true;
-  const read = readLedgerAt(cwd, setStorePath(), { integrity: true });
+  const read = setStoreRows(cwd);
   return (
     read.ok &&
-    !distrusted(cwd, id, read.value.rows, SET_ROW) &&
-    !read.value.rows.some(
+    !distrusted(cwd, id, read.value, SET_ROW) &&
+    !read.value.some(
       (row) => row.type === SET_VOID && row.target === id && row.integrity === "verified",
     )
   );
@@ -300,11 +304,11 @@ type CoverInput = {
  */
 function setRows(cwd: string, input: CoverInput) {
   if (!input.base || !input.head) return null;
-  const read = readLedgerAt(cwd, setStorePath(), { integrity: true });
-  if (!read.ok || read.value.rows.length === 0) return null;
+  const read = setStoreRows(cwd);
+  if (!read.ok || read.value.length === 0) return null;
   const key = setDiffKey(cwd, input.base, input.head);
   if (!key) return null;
-  const rows = read.value.rows.filter((row) => row.integrity === "verified");
+  const rows = read.value.filter((row) => row.integrity === "verified");
   const voided = new Set(rows.filter((row) => row.type === SET_VOID).map((row) => row.target));
   const matching = rows.filter((row) => row.type === SET_ROW && row.setHash === key.hash);
   const now = input.now ?? Date.now();
@@ -341,8 +345,8 @@ function backed(row: ReadRow, ledgers: Map<string, readonly ReadRow[] | null>): 
   const repo = path.dirname(path.dirname(path.dirname(file)));
   let rows = ledgers.get(file);
   if (rows === undefined) {
-    const read = readLedgerAt(repo, file, { integrity: true });
-    rows = read.ok ? read.value.rows : null;
+    const read = verdictRowsAt(repo, file);
+    rows = read.ok ? read.value : null;
     ledgers.set(file, rows);
   }
   const verdict = rows?.find((candidate) => candidate.id === row.id);
