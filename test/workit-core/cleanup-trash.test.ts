@@ -21,6 +21,7 @@ import {
   sweepBranches,
   sweepWorktrees,
   trashEntries,
+  type trashWorktree,
   trashedBranches,
 } from "@/packages/workit-core/src/core/cleanup";
 import { ledgerPath, readLedger, recordDecision } from "@/packages/workit-core/src/ledger";
@@ -421,6 +422,43 @@ test("Given a restore while a sweep is about to take the same worktree, Then the
     expect.objectContaining({ reason: "restored from the trash in the last 24 hours" }),
   ]);
   expect(git(item.dir, "status", "--porcelain", "--branch")).toBe("## feature/x");
+});
+
+test("Given cleanups in several processes that take one worktree at the same moment, Then exactly one has it, the others say so, and it stays locked in the trash", async () => {
+  const world = setup();
+  const source = path.resolve(import.meta.dir, "../../packages/workit-core/src/core/cleanup.ts");
+  const script = path.join(world.root, "take.ts");
+  writeFileSync(
+    script,
+    `import { trashWorktree } from ${JSON.stringify(source)};
+const [dir, branch, head, at] = process.argv.slice(2);
+while (Date.now() < Number(at)) {}
+console.log(JSON.stringify(trashWorktree(${JSON.stringify(world.main)}, dir, branch, head)));
+`,
+  );
+  for (const name of ["p", "q", "r"]) {
+    const item = slice(world, name);
+    const at = String(Date.now() + 1_500);
+    const run = async () => {
+      const child = spawn(process.execPath, [script, item.dir, item.branch, item.head, at], {
+        cwd: world.root,
+        env: world.env,
+        stdio: ["ignore", "pipe", "inherit"],
+      });
+      let stdout = "";
+      child.stdout.on("data", (chunk) => (stdout += chunk));
+      await new Promise((resolve) => child.on("close", resolve));
+      return JSON.parse(stdout) as ReturnType<typeof trashWorktree>;
+    };
+    const out = await Promise.all(Array.from({ length: 6 }, run));
+    const kept = out.flatMap((one) => ("kept" in one ? [one.kept] : []));
+    expect(kept).toHaveLength(5);
+    // "it is locked": seen between the lock's creation and its text.
+    for (const why of kept)
+      expect(why).toMatch(/^(?:another cleanup (?:took it|is moving it)|it is locked)$/u);
+    expect(names(world)).toContain(name);
+    expect(existsSync(path.join(trashDir(world), name, `${name}.txt`))).toBe(true);
+  }
 });
 
 test("Given two sweeps in processes of their own at the same time, Then every merged worktree is in the trash once and restores", async () => {

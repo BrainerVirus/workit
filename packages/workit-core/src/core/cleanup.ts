@@ -905,6 +905,32 @@ const dropRegenerable = (tree: string, globs: readonly string[]): void => {
 };
 
 /**
+ * Lock `worktree` as `git worktree lock --reason` does, for one caller only:
+ * git looks for the lock and writes it in two steps, so two cleanups at once
+ * can both get it. Why it cannot be had, or null.
+ */
+const takeLock = (worktree: string, reason: string): string | null => {
+  const dir = gitDirOf(worktree);
+  if (dir === null) return fs.existsSync(worktree) ? "its git dir cannot be read" : GONE;
+  if (path.basename(path.dirname(dir)) !== "worktrees") return "it is no linked worktree";
+  const file = path.join(dir, "locked");
+  try {
+    fs.writeFileSync(file, `${reason}\n`, { flag: "wx" });
+    return null;
+  } catch (error) {
+    if (!fs.existsSync(worktree)) return GONE;
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") return (error as Error).message;
+  }
+  try {
+    const held = fs.readFileSync(file, "utf8").trim();
+    if (held.startsWith(TRASH_REASON)) return "another cleanup is moving it";
+    return held ? `it is locked: ${firstLine(held)}` : "it is locked";
+  } catch {
+    return "it is locked";
+  }
+};
+
+/**
  * Move a merged worktree to the trash beside it, detached at `head`. It stays
  * registered and locked, so git keeps its commits, reflog and index through
  * any gc (its own refs need pinOwnRefs). The lock comes first: only one cleanup can take it, and no
@@ -925,13 +951,8 @@ export function trashWorktree(
   for (let nth = 2; names.has(name) || fs.existsSync(path.join(dir, name)); nth++)
     name = `${slug}-${nth}`;
   const target = path.join(dir, name);
-  const locked = gitError(cwd, ["worktree", "lock", "--reason", reason, worktree]);
-  if (locked) {
-    if (!fs.existsSync(worktree)) return { kept: GONE };
-    return {
-      kept: locked.includes(`reason: ${TRASH_REASON}`) ? "another cleanup is moving it" : locked,
-    };
-  }
+  const locked = takeLock(worktree, reason);
+  if (locked) return { kept: locked };
   const move = (from: string, to: string): string | null =>
     gitError(cwd, ["worktree", "move", "--force", "--force", from, to], SLOW);
   let failed: string | null;
