@@ -1039,8 +1039,8 @@ export type RawAction =
       globs?: Array<{ source: string; destination: string }>;
       /** `:` (or push.default=matching): every branch both sides have. */
       matching?: true;
-      /** `--follow-tags`: annotated tags may go along. */
-      followTags?: true;
+      /** `--follow-tags`: the refs pushed (`HEAD` for none named), whose annotated tags go along. */
+      followTags?: string[];
       /** `--receive-pack`/`--exec`: a command, not the URL, decides what is reached. */
       transport?: true;
     }
@@ -1096,6 +1096,7 @@ const pushRefspecs = (specs: readonly string[]) => {
   let force = false;
   let matching = false;
   const targets: Array<string | null> = [];
+  const sources: string[] = [];
   const tags: string[] = [];
   const deleted: string[] = [];
   const globs: Array<{ source: string; destination: string }> = [];
@@ -1111,6 +1112,7 @@ const pushRefspecs = (specs: readonly string[]) => {
     const source = colon >= 0 ? spec.slice(0, colon) : spec;
     const destination = colon >= 0 ? spec.slice(colon + 1) : spec;
     if (!destination) continue;
+    if (source) sources.push(CURRENT_BRANCH.test(source) ? "HEAD" : source);
     if (destination.includes("*")) {
       globs.push({ source, destination });
       continue;
@@ -1121,8 +1123,12 @@ const pushRefspecs = (specs: readonly string[]) => {
     targets.push(name);
     if (colon === 0 && name !== null) deleted.push(name);
   }
-  return { force, matching, targets, tags, deleted, globs };
+  return { force, matching, targets, sources, tags, deleted, globs };
 };
+
+/** `arg` is `option` or an abbreviation git takes for it, `shortest` or longer (`--tag`). */
+const abbreviates = (arg: string, option: string, shortest: string): boolean =>
+  arg.startsWith(shortest) && option.startsWith(arg);
 
 export const pushAction = (args: string[]): RawAction | null => {
   let force = false;
@@ -1153,13 +1159,14 @@ export const pushAction = (args: string[]): RawAction | null => {
       transport = true;
       if (!arg.includes("=")) index++;
     } else if (PUSH_VALUE_OPTIONS.has(arg)) index++;
-    else if (arg === "--follow-tags") followTags = true;
+    else if (abbreviates(arg, "--follow-tags", "--fol")) followTags = true;
+    else if (arg === "--no-follow-tags") followTags = false;
     else if (arg === "--force" || /^-[a-zA-Z]*f[a-zA-Z]*$/.test(arg)) force = true;
     else if (arg.startsWith("--force-with-lease") || arg === "--force-if-includes") lease = true;
     else if (arg === "--delete" || arg === "-d") deletes = true;
-    else if (arg === "--tags") allTags = wholesale = true;
+    else if (abbreviates(arg, "--tags", "--ta")) allTags = wholesale = true;
     else if (arg === "--all" || arg === "--branches") allBranches = wholesale = true;
-    else if (arg === "--mirror") mirror = wholesale = true;
+    else if (abbreviates(arg, "--mirror", "--m")) mirror = wholesale = true;
     else if (!arg.startsWith("-")) positionals.push(arg);
   }
   if (dryRun) return null;
@@ -1184,7 +1191,7 @@ export const pushAction = (args: string[]): RawAction | null => {
     ...(implicit ? { implicit: true as const } : {}),
     ...(parsed.globs.length ? { globs: parsed.globs } : {}),
     ...(parsed.matching ? { matching: true as const } : {}),
-    ...(followTags ? { followTags: true as const } : {}),
+    ...(followTags ? { followTags: implicit ? ["HEAD"] : parsed.sources } : {}),
     ...(transport ? { transport: true as const } : {}),
   };
 };
@@ -2465,10 +2472,66 @@ const isReleaseTagName = (name: string, prefix: string): boolean =>
 const isTag = (facts: RefFacts, name: string): boolean =>
   facts.tags.has(name) && !facts.heads.has(name);
 
+/** The push of one named tag, the way out of a push that sends them all. */
+const oneTagPush = (dir: string): string =>
+  `push the one tag you mean with ${quote(`workit git push --release ${tagPrefixOf(dir)}<version>`)}`;
+
+/** What `--tags` and `--mirror` do beyond the refs they name (#1229). */
+const EVERY_TAG = "It sends every local tag the remote lacks, a test or fixture tag included";
+
+/** The sentence a refusal of a push that sends every tag ends with, whatever refused it. */
+const everyTag = (action: PushAction, dir: string): string =>
+  action.allTags || action.mirror ? ` ${EVERY_TAG}: ${oneTagPush(dir)}.` : "";
+
+/** At most this many tags are named in a refusal. */
+const MAX_NAMED_TAGS = 5;
+
+/**
+ * Why a raw `--follow-tags` push is refused, or null: annotated tags its refs
+ * reach that the remote lacks would go along unnamed (#1229). The remote is
+ * asked only when there is such a tag; unreadable, the push is not judged.
+ */
+const followTagsRefusal = (
+  action: PushAction,
+  repo: Repo,
+  facts: RefFacts,
+  remote: string,
+): string | null => {
+  if (!action.followTags || action.deletes) return null;
+  const sources = [
+    ...action.followTags,
+    ...(action.allBranches || action.matching
+      ? [...facts.heads].map((head) => `refs/heads/${head}`)
+      : []),
+    // A ref the shell computes is not judged; a glob names no single commit.
+  ].filter((source) => !/[$`*]/.test(source));
+  if (!sources.length) return null;
+  const reached = spawnSync(
+    "git",
+    [
+      "for-each-ref",
+      "--format=%(objecttype) %(refname)",
+      ...sources.map((source) => `--merged=${source}`),
+      "refs/tags",
+    ],
+    { cwd: repo.dir, encoding: "utf8", timeout: 5_000, windowsHide: true },
+  );
+  const annotated = (reached.stdout ?? "")
+    .split("\n")
+    .filter((line) => line.startsWith("tag refs/tags/"))
+    .map((line) => line.slice("tag refs/tags/".length));
+  if (!annotated.length) return null;
+  const listed = remoteRefs(repo, remote, "tags");
+  const missing = listed ? annotated.filter((tag) => !listed.has(tag)) : [];
+  if (!missing.length) return null;
+  const more = missing.length - MAX_NAMED_TAGS;
+  const named = `${missing.slice(0, MAX_NAMED_TAGS).join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
+  return `workit: raw ${quote("git push --follow-tags")} also sends ${missing.length > 1 ? "tags" : "tag"} ${named}, which ${remote} does not have. Push the branch with ${quote("workit git push")} (it sends no tag), and ${oneTagPush(repo.dir)}, under the ${quote("release")} grant.`;
+};
+
 /**
  * A raw tag push (`git push origin v1.0`, `refs/tags/v1.0`, `--tags`) skips
- * the release grant: denied with the workit command. `--follow-tags` only
- * nudges (it pushes annotated tags the pushed commits already reach).
+ * the release grant: denied with the workit command.
  */
 const tagRefusal = (action: PushAction, facts: RefFacts, dir: string): string | null => {
   // A release tag or release package tag not made yet (`2.1.0` where the
@@ -2505,12 +2568,13 @@ const tagRefusal = (action: PushAction, facts: RefFacts, dir: string): string | 
   const create = unmade.length
     ? ` ${unmade.join(", ")} is not a tag here yet: create it first with ${quote(`git tag -a ${unmade[0]} -m '<notes>' <release commit>`)}${unmade.every((name) => isReleaseTagName(name, tagPrefix)) ? "" : `, or let ${quote("workit release package <name> <version>")} tag, push and publish it`}.`
     : "";
-  return `workit: raw ${quote(`git push${action.allTags ? " --tags" : ""}`)} of ${tags.length ? `tag ${tags.join(", ")}` : "tags"} bypasses the release grant. Push a release tag with ${quote(`workit git push --release ${named}`)} (${shapes.join(", ")} tags whose commit the production branch already has; a tag never moves), under the ${quote("release")} grant (if refused, ask the user to run ${quote("workit grant set <workspace> release=true")}).${create}`;
+  return `workit: raw ${quote(`git push${action.allTags ? " --tags" : ""}`)} of ${tags.length ? `tag ${tags.join(", ")}` : "tags"} bypasses the release grant. Push a release tag with ${quote(`workit git push --release ${named}`)} (${shapes.join(", ")} tags whose commit the production branch already has; a tag never moves), under the ${quote("release")} grant (if refused, ask the user to run ${quote("workit grant set <workspace> release=true")}).${create}${action.allTags ? ` ${EVERY_TAG}.` : ""}`;
 };
 
-/** The remote's branches (`ls-remote --heads`, bounded); null when it cannot be read. */
-const remoteHeads = (repo: Repo, remote: string): Set<string> | null => {
-  const listed = spawnSync("git", ["ls-remote", "--heads", remote], {
+/** The remote's branches or tags (`ls-remote`, bounded); null when it cannot be read. */
+const remoteRefs = (repo: Repo, remote: string, kind: "heads" | "tags"): Set<string> | null => {
+  const prefix = `refs/${kind}/`;
+  const listed = spawnSync("git", ["ls-remote", `--${kind}`, remote], {
     cwd: repo.dir,
     encoding: "utf8",
     timeout: 3_000,
@@ -2522,8 +2586,8 @@ const remoteHeads = (repo: Repo, remote: string): Set<string> | null => {
     (listed.stdout ?? "")
       .split("\n")
       .map((line) => line.split("\t")[1] ?? "")
-      .filter((ref) => ref.startsWith("refs/heads/"))
-      .map((ref) => ref.slice(11)),
+      .filter((ref) => ref.startsWith(prefix))
+      .map((ref) => ref.slice(prefix.length)),
   );
 };
 
@@ -2541,7 +2605,8 @@ const offPolicyPush = (action: PushAction, repo: Repo, facts: RefFacts, remote: 
   // Unreachable answers yes: fail open.
   let listed: Set<string> | null | undefined;
   const remoteHas = (branch: string) =>
-    (listed === undefined ? (listed = remoteHeads(repo, remote)) : listed)?.has(branch) ?? true;
+    (listed === undefined ? (listed = remoteRefs(repo, remote, "heads")) : listed)?.has(branch) ??
+    true;
   for (const branch of names) {
     // A name the shell computes is not judged (like `git switch -c $B`).
     if (!branch || /[$`]/.test(branch)) continue;
@@ -2578,12 +2643,13 @@ const nudgeFor = (action: RawAction): string | null => {
 
 /**
  * Why a raw push to workit's push remote is refused, or null: `--mirror`,
- * a protected branch or the default target, a tag, or a new off-policy name.
+ * a protected branch or the default target, a tag (`--follow-tags` ones
+ * included), or a new off-policy name.
  */
 const pushRefusal = (action: PushAction, repo: Repo, config: GitConfig): string | null => {
   if (!toPushRemote(repo, action.remote, config)) return null;
   if (action.mirror)
-    return `workit: raw ${quote("git push --mirror")} rewrites and deletes every remote ref, protected branches and tags included. Push one branch with ${quote("workit git push")}.`;
+    return `workit: raw ${quote("git push --mirror")} rewrites and deletes every remote ref, protected branches and tags included. Push one branch with ${quote("workit git push")}.${everyTag(action, repo.dir)}`;
   const remote = action.remote ?? pushRemoteOf(config, repo.branch) ?? "origin";
   const facts = refFacts(repo, remote);
   const targets = pushedBranches(action, repo, config, facts, remote);
@@ -2599,11 +2665,12 @@ const pushRefusal = (action: PushAction, repo: Repo, config: GitConfig): string 
       !action.blindForce && !action.deletes && !facts.remoteHeads.has(guarded)
         ? ` ${remote} has no ${guarded} as last fetched: if it is a new, empty remote, ${quote("workit git push")} from ${guarded} makes that first push (it checks the remote first).`
         : "";
-    return refusal(action, guarded, repo.dir) + first;
+    return refusal(action, guarded, repo.dir) + first + everyTag(action, repo.dir);
   }
   return (
     tagRefusal(pushed, facts, repo.dir) ??
-    (action.deletes ? null : offPolicyPush(pushed, repo, facts, remote))
+    (action.deletes ? null : offPolicyPush(pushed, repo, facts, remote)) ??
+    followTagsRefusal(action, repo, facts, remote)
   );
 };
 
@@ -3378,7 +3445,7 @@ const grantRefusal = (
   for (const kind of kinds) {
     const denied = rawGrantDenial(repo.dir, kind, target);
     if (denied)
-      return `${action.kind === "merge" ? `${refusal(action, null)} ` : ""}workit: raw ${quote(invocation.tool)} here needs the ${kind} grant: ${denied.error}. ${denied.unblock}; meanwhile ${quote(kind === "push" ? "workit git push" : kind === "release" ? "workit git push --release" : `workit pr ${kind === "pr" ? "create" : kind}`)} says what is allowed.`;
+      return `${action.kind === "merge" ? `${refusal(action, null)} ` : ""}workit: raw ${quote(invocation.tool)} here needs the ${kind} grant: ${denied.error}. ${denied.unblock}; meanwhile ${quote(kind === "push" ? "workit git push" : kind === "release" ? "workit git push --release" : `workit pr ${kind === "pr" ? "create" : kind}`)} says what is allowed.${action.kind === "push" ? everyTag(action, repo.dir) : ""}`;
   }
   return null;
 };

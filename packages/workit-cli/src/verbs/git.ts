@@ -390,6 +390,14 @@ async function push(
       "workit never force-pushes blindly; use --force-with-lease (the lease is the tip workit last recorded)",
       PUSH_USAGE,
     );
+  // #1229: one push once sent every local tag, test tags included.
+  const tags = argv.find((arg) => /^--(?:tags|mirror|follow-tags)$/u.test(arg));
+  if (tags)
+    return usage(
+      io,
+      `${tags} would send tags nobody named; workit git push sends one branch and no tag. Push one release tag with: workit git push --release <tag>`,
+      PUSH_USAGE,
+    );
   const normalized = argv.map((arg) => (arg === "-u" ? "--set-upstream" : arg));
   const flags = parseFlags(normalized, {
     "set-upstream": "boolean",
