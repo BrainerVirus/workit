@@ -275,10 +275,10 @@ export function sampleDocker(
   run: DockerRunner,
   start: DockerStart,
   known: readonly string[],
-  at: { id: string; cwd: string; env: NodeJS.ProcessEnv; last?: boolean },
+  at: { id: string; cwd: string; env: NodeJS.ProcessEnv; last?: boolean; timeoutMs?: number },
 ): { containers: string[]; start: DockerStart } | null {
   if (start.settled || start.before === null) return { containers: [...known], start };
-  const all = listContainers(run, start, at.env);
+  const all = listContainers(run, start, at.env, at.timeoutMs);
   if (all === null) return null;
   const { before } = start;
   const place = start.compose && stackPlace(start.compose, start.env, at.cwd);

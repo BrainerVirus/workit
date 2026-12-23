@@ -640,6 +640,7 @@ function stopContainers(
   /** The record may still be open: the supervisor ran until this stop. */
   open: boolean,
 ): { failed: string | null; notes: string[]; containers: string[] } {
+  const deadline = Date.now() + procsDeps.dockerMs;
   const extra = readExtra(env, row.id);
   let containers = extra?.containers ?? null;
   // A row from before #1248 has only ids that ran after its start: stopped, never removed.
@@ -652,7 +653,7 @@ function stopContainers(
     settled: true,
   };
   if (open && !start.settled && start.before) {
-    const at = { id: row.id, cwd: row.cwd, env, last: true };
+    const at = { id: row.id, cwd: row.cwd, env, last: true, timeoutMs: procsDeps.dockerMs };
     const seen = sampleDocker(procsDeps.docker, start, containers ?? [], at);
     if (!seen) {
       updateExtra(env, row.id, { containers: null });
@@ -672,7 +673,7 @@ function stopContainers(
       .filter((other) => other.kind === "docker" && other.id !== row.id)
       .flatMap((other) => readExtra(env, other.id)?.containers ?? []),
   );
-  const at = { cwd: row.cwd, env, others, timeoutMs: procsDeps.dockerMs };
+  const at = { cwd: row.cwd, env, others, timeoutMs: Math.max(1, deadline - Date.now()) };
   return { ...stopDocker(procsDeps.docker, start, containers, at), containers };
 }
 

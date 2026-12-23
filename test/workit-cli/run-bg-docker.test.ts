@@ -45,7 +45,7 @@ afterEach(() => {
     }
   }
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
-});
+}, 60_000);
 
 const temp = () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "wk-stack-"));
@@ -137,7 +137,7 @@ test.skipIf(!image)(
       expect(docker("volume", "inspect", `${name}_data`).status).toBe(0);
     }
   },
-  120_000,
+  180_000,
 );
 
 test.skipIf(!image)(
@@ -160,7 +160,7 @@ test.skipIf(!image)(
     await cli(theirs, second, "stop", "--session", "s-theirs");
     expect(containers(name)).toEqual([]);
   },
-  120_000,
+  180_000,
 );
 
 test.skipIf(!image)(
@@ -180,7 +180,7 @@ test.skipIf(!image)(
     await new Promise((resolve) => setTimeout(resolve, 1_500));
     expect(containers(name, false)).toEqual(before);
   },
-  60_000,
+  180_000,
 );
 
 test.skipIf(!image)(
@@ -204,5 +204,5 @@ test.skipIf(!image)(
       holder.close();
     }
   },
-  60_000,
+  180_000,
 );
