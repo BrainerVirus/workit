@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import path from "node:path";
 import {
@@ -10,9 +10,6 @@ import {
 } from "@workit-dev/core/src/core/config.ts";
 import {
   loadWorkspacesFrom,
-  readWorkspacesResult,
-  validateWorkspacesDocument,
-  workspacesPath,
   type WorkspaceConfig,
   type WorkspaceProfile,
   type ReleaseTrack,
@@ -540,51 +537,6 @@ export function shouldWriteWorkspaces(
 
 export function loadWorkspaces(): WorkspaceConfig[] {
   return loadWorkspacesFrom(configDir());
-}
-
-export type WriteWorkspacesResult = {
-  ok: boolean;
-  error?: string;
-  path: string;
-};
-
-export function writeWorkspaces(
-  entries: WorkspaceConfig[],
-  options: { expectedRevision?: string } = {},
-): WriteWorkspacesResult {
-  const file = workspacesPath();
-  const current = readWorkspacesResult(path.dirname(file));
-  if (current.status === "malformed" || current.status === "invalid")
-    return { ok: false, error: current.error, path: file };
-  const expectedRevision = options.expectedRevision ?? current.revision!;
-  if (current.revision !== expectedRevision)
-    return {
-      ok: false,
-      error: `workspace config changed; reload before writing ${file}`,
-      path: file,
-    };
-  const document = { ...current.document, workspaces: entries };
-  const validation = validateWorkspacesDocument(document, file);
-  if (validation.status !== "valid") return { ok: false, error: validation.error, path: file };
-  const content = JSON.stringify(document, null, 2) + "\n";
-  mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  try {
-    writeFileSync(tmp, content, "utf8");
-    if (readWorkspacesResult(path.dirname(file)).revision !== expectedRevision) {
-      try {
-        rmSync(tmp, { force: true });
-      } catch {}
-      return { ok: false, error: `workspace config changed while writing ${file}`, path: file };
-    }
-    renameSync(tmp, file);
-  } catch (err) {
-    try {
-      rmSync(tmp, { force: true });
-    } catch {}
-    return { ok: false, error: `failed to write ${file}: ${(err as Error).message}`, path: file };
-  }
-  return { ok: true, path: file };
 }
 
 // ---------------------------------------------------------------------------

@@ -1,25 +1,19 @@
 import { expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { vcsConfig } from "@/packages/workit-core/src/core/vcs-config";
 import { prBuildBody, prCreate } from "@/packages/workit-core/src/core/pr-create";
-import { validateWorkspaceGlob } from "@/packages/workit-core/src/core/workspaces";
+import {
+  validateWorkspaceGlob,
+  validateWorkspacesDocument,
+} from "@/packages/workit-core/src/core/workspaces";
 import {
   prReadyContext,
   resolvePrBranchContext,
 } from "@/packages/workit-core/src/core/repo-context";
-import { writeWorkspaces } from "@/packages/workit-cli/src/logic";
 import { stubCli } from "@/test/shared/helpers/stub-cli";
 import { stripsWorkitKey } from "@/test/shared/helpers/env";
 
@@ -869,35 +863,22 @@ test(
   { timeout: 60_000 },
 );
 
-test("RL-08: writeWorkspaces rejects unsupported glob grammar at write time", () => {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "wf-ws-write-"));
-  try {
-    withEnv({ WORKIT_CONFIG: dir }, () => {
-      const ok = writeWorkspaces([
-        { name: "work", glob: "/home/*/work/**", vcs: { provider: "gitlab" } },
-      ]);
-      expect(ok.ok).toBe(true);
-      expect(ok.path).toBe(path.join(dir, "workspaces.json"));
-      expect(existsSync(ok.path)).toBe(true);
-      for (const bad of [
-        "/home/*/[abc]/**",
-        "/home/*/x?/**",
-        "/home/*/{a,b}/**",
-        "**/[ab]/**",
-        "!**",
-        "/home/*/@(a|b)/**",
-        "/home/*/+(a|b)/**",
-      ]) {
-        const r = writeWorkspaces([{ name: "work", glob: bad, vcs: { provider: "gitlab" } }]);
-        expect(r.ok).toBe(false);
-        expect(r.error).toContain("unsupported");
-      }
-      expect(validateWorkspaceGlob("**").ok).toBe(true);
-      expect(validateWorkspaceGlob("/x/?/**").ok).toBe(false);
-    });
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+test("RL-08: a workspaces.json with unsupported glob grammar is invalid", () => {
+  const validate = (glob: string) =>
+    validateWorkspacesDocument({ workspaces: [{ name: "work", glob }] }, "workspaces.json");
+  expect(validate("/home/*/work/**").status).toBe("valid");
+  for (const bad of [
+    "/home/*/[abc]/**",
+    "/home/*/x?/**",
+    "/home/*/{a,b}/**",
+    "**/[ab]/**",
+    "!**",
+    "/home/*/@(a|b)/**",
+    "/home/*/+(a|b)/**",
+  ])
+    expect(validate(bad).error).toContain("unsupported");
+  expect(validateWorkspaceGlob("**").ok).toBe(true);
+  expect(validateWorkspaceGlob("/x/?/**").ok).toBe(false);
 });
 
 test.skipIf(process.platform === "win32")(
