@@ -108,7 +108,7 @@ export function deriveRequirements(
             reason:
               "This workspace requires independent verification: a session that did not author the change records the verdict.",
             satisfaction:
-              "An independent session records a passing verdict: `workit ledger verdict verified --how <what it exercised>`.",
+              "An independent session records a passing verdict: `workit ledger verdict verified --head <commit judged> --how <what it exercised>`.",
             before: "close",
             acceptanceAllowed: false,
           })
@@ -132,7 +132,7 @@ export function deriveRequirements(
         dimension: "review",
         reason: "High risk: an independent verifier must exercise the live surface.",
         satisfaction:
-          "An independent verifier runs the real surface and records `workit ledger verdict verified --kind live --how <what it exercised>`.",
+          "An independent verifier runs the real surface and records `workit ledger verdict verified --kind live --head <commit judged> --how <what it exercised>`.",
         before: "close",
         acceptanceAllowed: false,
       }),
@@ -342,7 +342,7 @@ const verdict = (ruleId: string, root: string, ledger: LedgerView): RuleStatus =
   const unblock =
     ruleId === RULES.self
       ? "record your own verdict after an observed `workit check test`: `workit ledger verdict tests-verified --self --how <what you ran>` (shown as self-reviewed), or have a verifier record one"
-      : `an independent session records \`workit ledger verdict verified${ruleId === RULES.verified ? " --kind live" : ""} --how <what it exercised>\``;
+      : `an independent session records \`workit ledger verdict verified${ruleId === RULES.verified ? " --kind live" : ""} --head <commit judged> --how <what it exercised>\``;
   return { met: false, reason: `${why}: ${unblock}`, decisionIds: [] };
 };
 

@@ -20,6 +20,7 @@ import { CAPTURE_MAX_BYTES, pruneCaptures } from "@/packages/workit-core/src/che
 import { readBlob } from "@/packages/workit-core/src/core/blob-store";
 import { appendObserved, readLedger, storeRoot } from "@/packages/workit-core/src/ledger";
 import { openStoreDb } from "@/packages/workit-core/src/store/clone-db/schema";
+import { judgingTip } from "@/test/shared/helpers/judging-tip";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -61,7 +62,7 @@ const featureRepo = (): string => {
 
 const run = async (cwd: string, argv: string[]) => {
   let stdout = "";
-  const code = await main(["ledger", "verdict", ...argv, "--json"], {
+  const code = await main(judgingTip(cwd, ["ledger", "verdict", ...argv, "--json"]), {
     cwd,
     env: { ...process.env, WORKIT_SESSION_ID: "s-reviewer" },
     stdout: (text) => void (stdout += text),

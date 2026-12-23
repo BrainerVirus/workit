@@ -10,6 +10,7 @@ import { main } from "@/packages/workit-cli/src/main";
 import { appendObserved } from "@/packages/workit-core/src/ledger";
 import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
 import { fixture, tempRoot } from "./hook-fixtures";
+import { judgingTip } from "@/test/shared/helpers/judging-tip";
 
 const roots: string[] = [];
 afterAll(() => {
@@ -70,13 +71,14 @@ const verdict = async (cwd: string, line: string, env: NodeJS.ProcessEnv = LEAD_
     .replace("<verified|failed|blocked>", "verified")
     .replace("<live|unit>", "unit")
     .replace("--branch <branch>", "--branch feature/x")
+    .replace("--head <commit you read>", "")
     .replace('--how "<what you ran and saw>"', "")
     .split(" ")
     .filter(Boolean)
     .slice(1);
   let stdout = "";
   let stderr = "";
-  const code = await main([...argv, "--how", "ran the suite", "--json"], {
+  const code = await main(judgingTip(cwd, [...argv, "--how", "ran the suite", "--json"]), {
     cwd,
     env: { ...process.env, ...env },
     stdout: (text) => void (stdout += text),

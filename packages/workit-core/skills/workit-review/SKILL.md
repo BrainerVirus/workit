@@ -20,7 +20,7 @@ per PR after its last push; a second pass on an unchanged head is waste.
 A stale verdict showing `reverify: focused (<files>)` in `workit pr status`: re-check only
 those files since the judged head and reuse green CI there (no fresh install, no full suite).
 
-1. Pin the candidate: `git rev-parse HEAD`, the base, `git diff <base>...HEAD`;
+1. Note the commit: `git rev-parse HEAD`; the base, `git diff <base>...HEAD`;
    for a PR, `workit pr status --json` (checks, unresolved threads).
 2. Find the intent: acceptance criteria, spec, PR body, and the recorded
    choices (`workit ledger list --type decision`).
@@ -41,8 +41,8 @@ those files since the judged head and reuse green CI there (no fresh install, no
    (hunk, test or command output), concrete fix. Introduced issues get fixed;
    pre-existing ones become follow-ups; inconclusive ones escalate.
 7. Record the verdict:
-   `workit ledger verdict verified|failed|blocked --kind review --branch <b> --how "<what you ran and read>"`
-   under your own session (the one the lead or the hook gave you).
+   `workit ledger verdict verified|failed|blocked --kind review --branch <b> --head <that commit> --how "<what you ran and read>"`
+   under your own session.
 8. **Bound the loop.** A failed verdict gets one fix round and one recheck of
    the changed hunks. Still failing, or stuck: no third round; the lead spawns
    the decider agent by name, no model (workit-fanout). A product choice: the user.

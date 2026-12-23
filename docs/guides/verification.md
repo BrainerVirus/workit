@@ -145,7 +145,7 @@ The ledger is a repo-wide, append-only record shared by all worktrees.
 ```bash
 workit ledger decision "Use SQLite for the cache" --why "single-process, no server"
 workit ledger ruling "Skip Windows for now" --why "no users" --cost-if-wrong "port later"
-workit ledger verdict verified --how "workit check test; drove the CLI" --kind live --capture .workit-scratch/run.log
+workit ledger verdict verified --head 1a2b3c4d5e6f --how "workit check test; drove the CLI" --kind live --capture .workit-scratch/run.log
 workit ledger verdict              # current and accepted verdicts for this branch
 workit ledger check [--pr <n>]     # verified, self-reviewed or unreviewed?
 workit ledger decision "Keep the flag off" --by decider --why "reversible" --view "A: on" --view "B: off"  # a tie-breaker agent's call: never the user's answer, never a verdict
@@ -437,7 +437,7 @@ dependency bump across a dozen services) is reviewed once. A non-author
 verifier judges one of the PRs and records its verdict with `--set <name>`:
 
 ```bash
-workit ledger verdict verified --how "<what was exercised>" --set deps-2026-11 \
+workit ledger verdict verified --head <commit judged> --how "<what was exercised>" --set deps-2026-11 \
   --session <lead>:<agent id> --token=<token>
 ```
 
@@ -556,7 +556,7 @@ one of these:
 An issued id is bound to its subagent: the hook mints a random token, hands it
 only to that subagent in its SubagentStart context, and stores only the
 token's sha256. The context carries the whole verdict command, filled in:
-`workit ledger verdict <verified|failed|blocked> --kind <live|unit> --branch <b> --session <lead>:<agent id> --token=<token> --how "…"`
+`workit ledger verdict <verified|failed|blocked> --kind <live|unit> --branch <b> --head <commit you read> --session <lead>:<agent id> --token=<token> --how "…"`
 (`--kind review` for a reviewer; the branch is the checkout's, or `<branch>`
 on a protected branch or a detached HEAD). A SubagentStart fired again for an
 id already issued prints no command: spawn a fresh verifier instead. An OpenCode child gets the same line without `--session` and
@@ -660,6 +660,22 @@ commits, and over a docs-only or bookkeeping (or, for a `unit` verdict,
 test-only) follow-up ([carry-over](#carry-over-and-stack-verdicts)). A dirty tree is refused, also when the
 branch is checked out in another worktree. Verdicts and author rows follow a
 `git branch -m` rename (through the branch's reflog).
+
+**A passing verdict names the commit it judged.** Note `git rev-parse HEAD`
+when you begin and record with `--head <that commit>` (7 or more characters of
+its id, never `HEAD` or a branch name). Without it a pass that is not `--self`
+is refused (`head_required`), naming the tip and when it landed, so a commit
+that lands while you read is never approved unseen. A verdict row is always
+for the tip. When the tip moved since the commit you name:
+
+- the same patch against the base (a rebase, amend, squash or empty commit) is
+  recorded for the tip, and the output says so;
+- any other pass is refused (`head_moved`), a docs-only change included,
+  naming what changed: read that `git diff`, then record again with
+  `--head <the tip>` and say so in `--how`, or record `failed`.
+
+`failed`, `blocked` and `--self` need no `--head`; a failure that names an
+older commit is recorded for the tip, and the output says which was read. With `--pr <n>` the commit must still be the PR's head.
 
 **Verdicts from a throwaway clone.** A clone has its own `.git`, so its
 ledger is deleted with it. Every verdict is therefore also appended to a

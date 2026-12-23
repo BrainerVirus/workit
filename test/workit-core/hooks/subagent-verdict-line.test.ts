@@ -14,6 +14,7 @@ import {
   dispatchHook,
 } from "@/packages/workit-core/src/hooks/index";
 import { fixture, tempRoot, withProtectedMain } from "./hook-fixtures";
+import { judgingTip } from "@/test/shared/helpers/judging-tip";
 
 const roots: string[] = [];
 afterAll(() => {
@@ -76,6 +77,7 @@ const argvOf = (line: string): string[] =>
   line
     .replace("<verified|failed|blocked>", "verified")
     .replace("<live|unit>", "live")
+    .replace("--head <commit you read>", "")
     .replace('--how "<what you ran and saw>"', "")
     .split(" ")
     .filter(Boolean)
@@ -94,7 +96,7 @@ test("Given a verifier and a reviewer spawned on Claude Code, When they start, T
     const line = lineIn(claude(root, agent, id));
     expect(line, agent).toMatch(
       new RegExp(
-        `^workit ledger verdict <verified\\|failed\\|blocked> --cwd ${top(root)} --kind ${kind} --branch feature/x --session claude-session-1:${id} --token=[0-9a-f]{36} --how "<what you ran and saw>"$`,
+        `^workit ledger verdict <verified\\|failed\\|blocked> --cwd ${top(root)} --kind ${kind} --branch feature/x --head <commit you read> --session claude-session-1:${id} --token=[0-9a-f]{36} --how "<what you ran and saw>"$`,
         "u",
       ),
     );
@@ -105,10 +107,10 @@ test("Given a verifier and a reviewer spawned on Claude Code, When they start, T
 test("Given a verifier and a reviewer spawned on Codex, When they start, Then the line carries no --session and no --token", () => {
   const root = repo();
   expect(lineIn(codex(root, "workit-verifier"))).toBe(
-    `workit ledger verdict <verified|failed|blocked> --cwd ${top(root)} --kind <live|unit> --branch feature/x --how "<what you ran and saw>"`,
+    `workit ledger verdict <verified|failed|blocked> --cwd ${top(root)} --kind <live|unit> --branch feature/x --head <commit you read> --how "<what you ran and saw>"`,
   );
   expect(lineIn(codex(root, "workit-reviewer", "agent-2"))).toBe(
-    `workit ledger verdict <verified|failed|blocked> --cwd ${top(root)} --kind review --branch feature/x --how "<what you ran and saw>"`,
+    `workit ledger verdict <verified|failed|blocked> --cwd ${top(root)} --kind review --branch feature/x --head <commit you read> --how "<what you ran and saw>"`,
   );
   expect(codex(root, "workit-verifier", "agent-3")).not.toMatch(/--token|--session/u);
 });
@@ -191,7 +193,14 @@ test("Given the verdict line a Claude Code verifier received, When it runs it as
   const capture = path.join(tempRoot("workit-verdict-capture-"), "run.log");
   writeFileSync(capture, "observed\n");
   const code = await main(
-    [...argvOf(line ?? ""), "--how", "ran the suite", "--capture", capture, "--json"],
+    judgingTip(root, [
+      ...argvOf(line ?? ""),
+      "--how",
+      "ran the suite",
+      "--capture",
+      capture,
+      "--json",
+    ]),
     {
       cwd: root,
       env: { ...process.env, WORKIT_HOST: "claude_code", WORKIT_SESSION_ID: "claude-session-1" },

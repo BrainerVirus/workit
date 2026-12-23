@@ -15,6 +15,7 @@ import {
   withHome,
   type RemoteRepo,
 } from "@/test/shared/helpers/git-remote";
+import { judgingTip } from "@/test/shared/helpers/judging-tip";
 
 // S11 `workit git branch|commit|push` and `verify-delivery push` against real
 // git: a temp checkout whose origin is a local bare repository.
@@ -70,7 +71,7 @@ const run = async (argv: string[], cwd: string, env: NodeJS.ProcessEnv = SESSION
     stdout: (text) => void (stdout += text),
     stderr: (text) => void (stderr += text),
   };
-  const code = await main(argv, io);
+  const code = await main(judgingTip(io.cwd, argv), io);
   return { code, stdout, stderr, json: () => JSON.parse(stdout) };
 };
 

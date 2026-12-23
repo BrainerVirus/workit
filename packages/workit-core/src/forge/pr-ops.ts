@@ -1379,7 +1379,7 @@ export async function mergePullRequest(
         ? `after an observed passing \`workit check test\`, the author runs: workit ledger verdict tests-verified --self --how "<what you ran>" --branch ${branch} (or a verifier records one)${bypassHint}`
         : check.accepted.reasons.includes("unbound_session")
           ? `${unboundRecovery(check.accepted.verdict?.actor.session ?? check.current.verdict?.actor.session ?? null, branch)}${bypassHint}`
-          : `an independent session verifies the head and runs: workit ledger verdict verified --how "<what was exercised>" --branch ${branch}${bypassHint}`,
+          : `an independent session verifies the head and runs: workit ledger verdict verified --head <commit judged> --how "<what was exercised>" --branch ${branch}${bypassHint}`,
       { reason: "needs_verdict", verdict: summary },
     );
   }

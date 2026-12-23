@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import os from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
+import { judgingTip } from "@/test/shared/helpers/judging-tip";
 
 // #759: a verdict about a branch is filed only in the repo that has the branch.
 
@@ -44,7 +45,7 @@ const workspace = (): string => {
 const run = async (cwd: string, argv: string[]) => {
   let stdout = "";
   let stderr = "";
-  const code = await main(argv, {
+  const code = await main(judgingTip(cwd, argv), {
     cwd,
     env: { ...process.env, WORKIT_SESSION_ID: "s-reviewer" },
     stdout: (text) => void (stdout += text),
@@ -156,6 +157,8 @@ test("from the parent of the workspace's repos, a --branch verdict is recorded i
     "live run",
     "--branch",
     "feature/y",
+    "--head",
+    git(repoB, "rev-parse", "feature/y"),
   ]);
 
   expect(recorded.code).toBe(0);

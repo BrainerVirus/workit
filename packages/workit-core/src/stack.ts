@@ -1413,7 +1413,7 @@ export function qualify(
         : `${label} has no accepted independent verdict for ${doc.head.sha.slice(0, 12)}${verdict.lane && verdict.lane !== "none" ? ` (lane ${verdict.lane})` : ""} (${verdict.reasons.join(", ") || "none"})`,
       verdict.need === "self"
         ? `after an observed passing \`workit check test\`, the author runs: workit ledger verdict tests-verified --self --how "<what you ran>" --branch ${entry.branch}${bypassHint}`
-        : `an independent session verifies ${entry.branch} and runs: workit ledger verdict verified --how "<what was exercised>" --branch ${entry.branch}${bypassHint}`,
+        : `an independent session verifies ${entry.branch} and runs: workit ledger verdict verified --head <commit judged> --how "<what was exercised>" --branch ${entry.branch}${bypassHint}`,
     );
   }
   if (!grant.allowed)
