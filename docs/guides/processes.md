@@ -39,11 +39,59 @@ stop it: workit stop p1abc2def3
   the same moment one runs; the other waits until that one is up and names it.
   A start that fails or dies frees the name. `workit stop` on a process that
   is still starting cancels the start: its command does not run on.
-- `docker compose up`, `docker-compose up` and `docker run` are docker rows,
-  outside that one-per-name rule: each start runs. Workit records the containers the start created (the difference in
-  `docker ps -q` before and after) and a stop runs `docker stop` on exactly
-  those. It never runs `down`, `rm`, `-v` or `prune`. When docker can't be
-  asked, the row is report-only.
+- `docker compose up`, `docker-compose up` and `docker run` are docker rows, and
+  so are the same commands of podman and nerdctl. They are outside that
+  one-per-name rule: each start runs. A stop takes their containers away
+  ([containers](#containers)).
+- A start that detaches (`docker compose up -d`) returns when its command ends,
+  after at most 90 s. If the command fails half way, `run` prints its last lines
+  and the `workit stop` that removes what it created.
+
+## Containers
+
+A stopped container keeps its name, so a stack that is only stopped gets in the
+way of the next start. Stopping a stack therefore takes it down:
+
+```sh
+docker compose <the flags of the start> -p <project> down --remove-orphans
+```
+
+It runs in the directory of the start, with the start's files, profiles and
+`COMPOSE_*` and `DOCKER_*` variables. It never gets `-v` or `--rmi`, so volumes
+and images stay.
+
+`down` runs only when this start created every container of the project. Two
+checkouts whose folders have the same name share one project, and `down` in one
+would end the other's stack. In that case Workit stops and removes only the
+containers this start created, and prints why:
+
+```text
+p1abc2def3: not taken down: 1 container of project shop not created by this start; only its own were stopped and removed
+```
+
+What counts as created by the start:
+
+- For compose, a container that was not there before, with compose's labels for
+  the directory and files of the start. Workit stops looking once the stack
+  runs, so a container you add to the project later is not counted.
+- For `docker run`, the container with the label `dev.workit.proc=<id>`, which
+  Workit adds to the command.
+
+| The container | On a stop |
+| --- | --- |
+| created by this start | stopped and removed |
+| there before, stopped, and started again by this start | stopped, not removed |
+| running before the start, or added by hand | left alone |
+| recorded by another live start too | left to that one |
+
+If `down` fails, for example because the compose file was deleted, Workit removes
+the start's own containers one by one. All docker calls of one stop share 60 s.
+If they don't finish, or docker doesn't answer, the row stays, and the next
+sweep (`workit stop --orphans`, which also runs at a session start) tries again,
+even while the owner's host still runs.
+
+If docker couldn't be asked at the start, Workit doesn't know the containers. It
+touches none of them and says so.
 
 ## Memory
 
@@ -76,7 +124,9 @@ workit stop --orphans     # processes whose owner's host process is gone
 workit run --bg --restart p1abc2def3
 ```
 
-A stop sends SIGTERM to the process group, waits 10 s, then sends SIGKILL.
+A stop sends SIGTERM to the process group, waits 10 s, then sends SIGKILL. The
+client of a docker row gets SIGKILL at once: on SIGTERM, an attached
+`compose up` stops the whole project, including what ran before it.
 Before each signal it checks the leader is still the process it recorded (its
 start time): a pid that another process took is never signalled, and the row
 ends saying so. Every stop writes a `proc.stopped` ledger row with the reason.
@@ -129,7 +179,9 @@ subagent's end from the session's, so Workit doesn't use it: a Codex
 session's processes stop at the next session start after Codex exits.
 OpenCode has neither a start nor an exit event. A deleted OpenCode session's processes stop. The reap runs on the first
 event the plugin sees after OpenCode starts. A server that exits leaves its
-processes to the next reap, from any host. The [host parity
+processes to the next reap, from any host. An OpenCode server often runs for
+days, so finishing the work in a session stops nothing by itself: run
+`workit stop --within .` then. The [host parity
 table](../agents/hosts.md#host-parity) has the details per host.
 
 ## Automation browsers
@@ -192,6 +244,11 @@ processes it takes about 16 ms.
 
 ## Limits
 
+- Only what goes through `workit run --bg` is registered. The shell hook sends an
+  attached `docker compose up` there, but not `docker compose up -d` or
+  `docker run`: start those with `workit run --bg -- <cmd>` yourself.
+- A container that `compose up --watch` rebuilds after the stack is up counts as
+  not created by the start, so that stack is not taken down.
 - Automation browsers on Windows are found and classified the same way, but
   they are never stopped. Workit can't prove who owns one: Windows records no
   host process for a session, and Workit can't read another process's
@@ -222,7 +279,7 @@ processes it takes about 16 ms.
 | `<state>/threads.db` | the registry rows (`procs` table, [threads spec](../specs/threads.md)) |
 | `<state>/procs/logs/<id>.log` | the process's stdout and stderr |
 | `<state>/procs/notices/<session>.json` | RSS ceiling notices for one owner session |
-| `<state>/procs/rows/<id>.json` | per-row facts the table has no column for (name, command, host pid start, containers, start state; [sidecar](../specs/threads.md#the-per-row-sidecar)) |
+| `<state>/procs/rows/<id>.json` | per-row facts the table has no column for (name, command, host pid start, containers and how they were started, start state; [sidecar](../specs/threads.md#the-per-row-sidecar)) |
 | `<state>/procs/rows/<id>.stop` | a pending stop request for the row's supervisor (the Windows stop path) |
 | `<state>/procs/teardown.log` | what each session-end stop and session-start reap did, including why a row was kept (restarted past 1 MB) |
 | `<state>/procs/reap-at-start.stamp` | when the last session-start reap ran |

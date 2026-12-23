@@ -55,6 +55,8 @@ export const runDeps = {
   supervisor: (): string[] => [process.execPath, process.argv[1] ?? "", "run"],
   /** How long a start waits for a port (or the command's exit) before it returns. */
   startBoundMs: 15_000,
+  /** How long a detached docker start (`up -d`, `run -d`) may take: its command ends once the stack is up. */
+  detachedBoundMs: 90_000,
   /** With --port, how long the command must stay up before the start returns. */
   settleMs: 1_000,
   sampleMs: 30_000,
@@ -355,7 +357,12 @@ export async function run(argv: string[], io: Io): Promise<number> {
   const log = procLogFile(env, id);
   const started = Date.now();
   let runningSince: number | null = null;
-  while (Date.now() - started < runDeps.startBoundMs) {
+  const detaches =
+    kind === "docker" && argvToRun.some((word) => /^(?:-d|--detach|--wait)$/u.test(word));
+  const boundMs = detaches
+    ? Math.max(runDeps.startBoundMs, runDeps.detachedBoundMs)
+    : runDeps.startBoundMs;
+  while (Date.now() - started < boundMs) {
     await runDeps.sleep(100);
     const extra = readExtra(env, id);
     if (extra?.state === "refused")
@@ -389,6 +396,18 @@ export async function run(argv: string[], io: Io): Promise<number> {
     const seen = portInLog(readLog(log));
     // `docker run -d` exits at once and leaves its containers running under the row.
     const detached = extra.exitCode !== null;
+    // It failed half way (a taken port): what it created is registered, so a stop removes it.
+    if (extra.exitCode)
+      return emit(
+        io,
+        fail(
+          "failed",
+          `${argvToRun.join(" ")} exited ${extra.exitCode}: ${readLog(log).trim().split("\n").slice(-5).join("\n")}`,
+          { data: { id }, unblock: `remove what it created: workit stop ${id}` },
+        ),
+      );
+    // One that detaches is up when its command ends; a port in its log can be the one it failed on.
+    if (detaches && !detached) continue;
     if (
       seen !== null ||
       detached ||

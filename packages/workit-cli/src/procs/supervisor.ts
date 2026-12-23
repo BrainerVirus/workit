@@ -6,8 +6,8 @@
 //     once when it does not fit or the machine is under critical pressure;
 //   - starts the command in a process group of its own, logging to
 //     `<state>/procs/logs/<id>.log`, and records the row in the threads store;
-//   - for docker, records the containers this start created (a `docker ps -q`
-//     diff) so a stop touches exactly those;
+//   - for docker, records the containers this start made (core/procs-docker.ts)
+//     until the stack is up, so a stop touches exactly those;
 //   - samples the group's RSS every `sampleMs`, keeps the row and the budget
 //     charge current, and writes one notice past the ceiling;
 //   - ends the row when the command exits on its own.
@@ -26,10 +26,10 @@ import {
 } from "@workit-dev/core/src/core/resources";
 import {
   claimStart,
-  dockerIds,
   dropStart,
   endProc,
   openProcs,
+  procsDeps,
   procLogFile,
   readExtra,
   stopRequestFile,
@@ -38,6 +38,7 @@ import {
   type ProcKind,
   type StopRequest,
 } from "@workit-dev/core/src/core/procs";
+import { beginDocker, labelled, sampleDocker } from "@workit-dev/core/src/core/procs-docker";
 import { readProc, upsertProc } from "@workit-dev/core/src/store/threads/procs";
 import { groupRss, procTree, STOP_GRACE_MS, stopGroup } from "@workit-dev/core/src/core/proc-tree";
 
@@ -127,12 +128,8 @@ async function endChild(
   return "SIGKILL";
 }
 
-/** Container ids in `after` that were not running `before`. */
-const added = (before: string[] | null, after: string[] | null): string[] | null => {
-  if (before === null || after === null) return null;
-  const running = new Set(before);
-  return after.filter((id) => !running.has(id));
-};
+/** How often a docker start is looked at until its stack is up. */
+const CONTAINER_POLL_MS = 2_000;
 
 export async function supervise(spec: SupervisorSpec, env: NodeJS.ProcessEnv): Promise<number> {
   const store = openProcs(env);
@@ -170,11 +167,16 @@ export async function supervise(spec: SupervisorSpec, env: NodeJS.ProcessEnv): P
       }
       admission = admitted.admission;
     }
-    const before = spec.kind === "docker" ? dockerIds(spec.cwd) : [];
+    const docker = spec.kind === "docker";
+    if (docker) {
+      const begun = beginDocker(procsDeps.docker, spec.argv, childEnv);
+      updateExtra(env, spec.id, { docker: begun, containers: begun ? [] : null });
+    }
+    const argv = docker ? labelled(spec.argv, spec.id) : spec.argv;
     const logFile = procLogFile(env, spec.id);
     fs.mkdirSync(path.dirname(logFile), { recursive: true, mode: 0o700 });
     const log = fs.openSync(logFile, "a", 0o600);
-    const child = spawn(spec.argv[0], spec.argv.slice(1), {
+    const child = spawn(argv[0], argv.slice(1), {
       cwd: spec.cwd,
       env: childEnv,
       detached: true,
@@ -223,17 +225,16 @@ export async function supervise(spec: SupervisorSpec, env: NodeJS.ProcessEnv): P
     }
     updateExtra(env, spec.id, { state: "running" });
 
-    const sampleContainers = () => {
-      if (spec.kind !== "docker") return;
-      const now = added(before, dockerIds(spec.cwd));
-      const known = readExtra(env, spec.id)?.containers ?? [];
-      updateExtra(env, spec.id, {
-        // Unreadable once: report-only (ruling 4); never guess which containers are ours.
-        containers: now === null || known === null ? null : [...new Set([...known, ...now])],
-      });
+    const sampleContainers = (last = false) => {
+      const extra = readExtra(env, spec.id);
+      if (!extra?.docker || extra.docker.settled) return;
+      const at = { id: spec.id, cwd: spec.cwd, env: childEnv, last };
+      const seen = sampleDocker(procsDeps.docker, extra.docker, extra.containers ?? [], at);
+      // Unreadable once: the next look tells. At the end it is report-only: never guess whose they are.
+      if (seen) updateExtra(env, spec.id, { containers: seen.containers, docker: seen.start });
+      else if (last) updateExtra(env, spec.id, { containers: null });
     };
     const sample = () => {
-      sampleContainers();
       const rss = groupRss(pid);
       if (rss === null) return;
       const row = upsertProc(store, spec.id, () => ({ rss, rssAt: new Date().toISOString() }));
@@ -246,6 +247,9 @@ export async function supervise(spec: SupervisorSpec, env: NodeJS.ProcessEnv): P
     // A first sample soon after the start, then every sampleMs.
     const first = setTimeout(sample, Math.min(2_000, spec.sampleMs));
     const timer = setInterval(sample, spec.sampleMs);
+    const look = docker
+      ? setInterval(sampleContainers, Math.min(CONTAINER_POLL_MS, spec.sampleMs))
+      : undefined;
     // The stop channel (ruling C): `workit stop` asks here, where the child is held.
     const stop: { done: Promise<unknown> | null } = { done: null };
     const channel = setInterval(() => {
@@ -259,11 +263,12 @@ export async function supervise(spec: SupervisorSpec, env: NodeJS.ProcessEnv): P
     const { code, signal } = await exited;
     clearTimeout(first);
     clearInterval(timer);
+    clearInterval(look);
     clearInterval(channel);
     // A stop in progress finishes (its grace, its SIGKILL to what is left of the
     // group) and records its signal before the row reads as exited.
     if (stop.done) await stop.done;
-    sampleContainers();
+    sampleContainers(true);
     const containers = readExtra(env, spec.id)?.containers;
     // `docker run -d` exits at once and leaves its container: the row lives until `workit stop`.
     if (spec.kind === "docker" && (containers === null || (containers?.length ?? 0) > 0)) {

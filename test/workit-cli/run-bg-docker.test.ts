@@ -1,0 +1,208 @@
+// #1248 on a real docker: a compose stack that `workit run --bg` started is
+// gone after the stop, its volume stays, and the next start takes the same
+// port. Skipped where docker, compose or a small local image is missing:
+// nothing is pulled. Every container, network and volume here has a random
+// project name, and only those are removed.
+import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { main } from "@/packages/workit-cli/src/main";
+import { runDeps } from "@/packages/workit-cli/src/verbs/run";
+
+const docker = (...args: string[]) =>
+  spawnSync("docker", args, { encoding: "utf8", timeout: 60_000 });
+const words = (text: string) => text.split(/\s+/u).filter(Boolean);
+
+const image =
+  process.platform !== "win32" && docker("compose", "version").status === 0
+    ? ["alpine:3.21", "alpine:latest", "alpine:3.20", "busybox:latest"].find(
+        (name) => docker("image", "inspect", name).status === 0,
+      )
+    : undefined;
+
+const saved = { ...runDeps };
+const dirs: string[] = [];
+const projects: string[] = [];
+
+beforeAll(() => {
+  const cli = path.resolve(import.meta.dir, "../../packages/workit-cli/src/main.ts");
+  runDeps.supervisor = () => [process.execPath, cli, "run"];
+  runDeps.hostPid = () => null;
+});
+afterAll(() => void Object.assign(runDeps, saved));
+afterEach(() => {
+  for (const project of projects.splice(0)) {
+    const mine = ["--filter", `label=com.docker.compose.project=${project}`];
+    const ids = words(docker("ps", "-aq", ...mine).stdout);
+    if (ids.length) docker("rm", "-f", ...ids);
+    for (const kind of ["volume", "network"]) {
+      const found = words(docker(kind, "ls", "-q", ...mine).stdout);
+      if (found.length) docker(kind, "rm", ...found);
+    }
+  }
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+const temp = () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "wk-stack-"));
+  dirs.push(dir);
+  return dir;
+};
+const freePort = () =>
+  new Promise<number>((resolve) => {
+    const server = net.createServer();
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address() as net.AddressInfo;
+      server.close(() => resolve(port));
+    });
+  });
+
+/** A checkout whose folder is `project`, with `services` (name to its extra lines). */
+const checkout = (project: string, services: Record<string, string>) => {
+  const dir = path.join(temp(), project);
+  mkdirSync(dir);
+  const body = Object.entries(services).map(
+    ([name, more]) =>
+      `  ${name}:\n    image: ${image}\n    pull_policy: never\n    init: true\n    command: sleep 600\n${more}`,
+  );
+  writeFileSync(path.join(dir, "compose.yml"), `services:\n${body.join("")}volumes:\n  data:\n`);
+  return dir;
+};
+const project = () => {
+  const name = `wkdown${randomBytes(5).toString("hex")}`;
+  projects.push(name);
+  return name;
+};
+const environment = (session: string, state: string, config: string) => {
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    PATH: process.env.PATH,
+    WORKIT_SESSION_ID: session,
+    WORKIT_HOST: "claude-code",
+    WORKIT_LEASE: "",
+    WORKIT_WORKSPACE_ROOT: "",
+    WORKIT_STATE_DIR: state,
+    WORKIT_CONFIG_DIR: config,
+  };
+  for (const key of ["OPENCODE_SESSION_ID", "PI_SESSION_ID", "CODEX_THREAD_ID"]) delete env[key];
+  return env;
+};
+const cli = async (cwd: string, env: NodeJS.ProcessEnv, ...argv: string[]) => {
+  let stdout = "";
+  let stderr = "";
+  const code = await main(argv, {
+    cwd,
+    env,
+    stdout: (text) => void (stdout += text),
+    stderr: (text) => void (stderr += text),
+  });
+  return { code, stdout, stderr };
+};
+const containers = (name: string, all = true) =>
+  words(
+    docker("ps", all ? "-aq" : "-q", "--filter", `label=com.docker.compose.project=${name}`).stdout,
+  );
+const until = async (check: () => boolean) => {
+  for (let turn = 0; turn < 100 && !check(); turn += 1)
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(check()).toBe(true);
+};
+const noLease = ["--no-lease", "--reason", "test"];
+
+test.skipIf(!image)(
+  "Given a compose stack with a port and a volume, When it is stopped and started again, Then it is gone, its volume stays and the port is taken again, detached or attached",
+  async () => {
+    const name = project();
+    const port = await freePort();
+    const dir = checkout(name, {
+      web: `    ports: ["127.0.0.1:${port}:80"]\n    volumes: ["data:/data"]\n`,
+      db: "",
+    });
+    const env = environment("s-stack", temp(), temp());
+    for (const flags of [["-d"], []]) {
+      const run = ["run", "--bg", ...noLease, "--port", String(port), "--"];
+      const started = await cli(dir, env, ...run, "docker", "compose", "up", ...flags);
+      expect(started.code, started.stderr).toBe(0);
+      await until(() => containers(name, false).length === 2);
+      expect(docker("port", `${name}-web-1`).stdout).toContain(`:${port}`);
+      const stopped = await cli(dir, env, "stop", "--session", "s-stack");
+      expect(stopped.code, stopped.stderr).toBe(0);
+      expect(stopped.stdout).not.toContain("not taken down");
+      expect(containers(name), stopped.stdout).toEqual([]);
+      expect(docker("network", "inspect", `${name}_default`).status).not.toBe(0);
+      expect(docker("volume", "inspect", `${name}_data`).status).toBe(0);
+    }
+  },
+  120_000,
+);
+
+test.skipIf(!image)(
+  "Given two checkouts with one folder name and a session each, When one stops, Then the other's container runs on",
+  async () => {
+    const name = project();
+    const [state, config] = [temp(), temp()];
+    const mine = checkout(name, { web: "" });
+    const theirs = checkout(name, { api: "" });
+    const up = ["run", "--bg", ...noLease, "--", "docker", "compose", "up", "-d"];
+    const first = environment("s-mine", state, config);
+    const second = environment("s-theirs", state, config);
+    expect((await cli(mine, first, ...up)).code).toBe(0);
+    const [web] = containers(name);
+    expect((await cli(theirs, second, ...up)).code).toBe(0);
+    const api = containers(name).find((id) => id !== web);
+    const stopped = await cli(mine, first, "stop", "--session", "s-mine");
+    expect(stopped.stdout).toContain(`not taken down: 1 container of project ${name}`);
+    expect(containers(name, false)).toEqual([api!]);
+    await cli(theirs, second, "stop", "--session", "s-theirs");
+    expect(containers(name)).toEqual([]);
+  },
+  120_000,
+);
+
+test.skipIf(!image)(
+  "Given a stack that already runs, When an attached `up` over it is stopped, Then the stack runs on",
+  async () => {
+    const name = project();
+    const dir = checkout(name, { web: "" });
+    const env = environment("s-over", temp(), temp());
+    expect(spawnSync("docker", ["compose", "up", "-d"], { cwd: dir, timeout: 60_000 }).status).toBe(
+      0,
+    );
+    const before = containers(name, false);
+    const run = ["run", "--bg", ...noLease, "--port", "9", "--", "docker", "compose", "up"];
+    const started = await cli(dir, env, ...run);
+    expect(started.code, started.stderr).toBe(0);
+    await cli(dir, env, "stop", "--session", "s-over");
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    expect(containers(name, false)).toEqual(before);
+  },
+  60_000,
+);
+
+test.skipIf(!image)(
+  "Given a port that is taken, When `up -d` fails half way, Then run says so and a stop removes what it created",
+  async () => {
+    const name = project();
+    const holder = net.createServer();
+    await new Promise<void>((resolve) => holder.listen(0, "127.0.0.1", resolve));
+    const { port } = holder.address() as net.AddressInfo;
+    try {
+      const dir = checkout(name, { web: `    ports: ["127.0.0.1:${port}:80"]\n` });
+      const env = environment("s-half", temp(), temp());
+      const run = ["run", "--bg", ...noLease, "--", "docker", "compose", "up", "-d"];
+      const started = await cli(dir, env, ...run);
+      expect(started.code).not.toBe(0);
+      expect(started.stderr).toContain("workit stop p");
+      expect(containers(name)).toHaveLength(1);
+      await cli(dir, env, "stop", "--session", "s-half");
+      expect(containers(name)).toEqual([]);
+    } finally {
+      holder.close();
+    }
+  },
+  60_000,
+);
