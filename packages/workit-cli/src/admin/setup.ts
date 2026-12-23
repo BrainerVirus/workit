@@ -13,6 +13,7 @@ import {
 import { isDeepStrictEqual } from "node:util";
 import {
   editConfigFile,
+  readOnlyRefusal,
   mergePreset,
   readConfigFromDir,
   resolveConfigDir,
@@ -1023,6 +1024,8 @@ function applyOpenCode(root: string | null, res: ResolvedApply): SetupResultEntr
       if ("error" in registration) return entry("Failed", registration.error);
       const { existing, merged, pin } = registration;
       if (merged.changed.length === 0) return entry("Skipped", "already registered");
+      const readOnly = readOnlyRefusal(res.opencodeConfig);
+      if (readOnly) return entry("Failed", readOnly);
       write(JSON.stringify(merged.config, null, 2) + "\n");
       if (existing.kind !== "record") return entry("Installed", `pinned ${pin}`);
       return entry(

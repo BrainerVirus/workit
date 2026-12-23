@@ -299,6 +299,17 @@ const sweepTemps = (target: string): void => {
   }
 };
 
+/** Why a host's own config file must not be replaced: its user made it read-only. Else null. */
+export const readOnlyRefusal = (file: string): string | null => {
+  if (!existsSync(file)) return null;
+  try {
+    fs.accessSync(file, fs.constants.W_OK);
+    return null;
+  } catch {
+    return `${file} is read-only; make it writable, then run again`;
+  }
+};
+
 const isDirectory = (file: string): boolean =>
   fs.statSync(file, { throwIfNoEntry: false })?.isDirectory() === true;
 
@@ -307,8 +318,7 @@ const isDirectory = (file: string): boolean =>
  * workspaces.json): `edit` reads and writes it under the file's lock, so two
  * writers never lose each other's change; readers take no lock and always see
  * a whole file. The mode bits stay. A writer that takes no lock (an editor) is
- * noticed by its bytes, and the write is refused; so is one of a read-only file.
- * Throws when it cannot write.
+ * noticed by its bytes, and the write is refused. Throws when it cannot write.
  *
  * A file that cannot be replaced (a bind mount, a read-only folder) is written
  * in place after the same compare; in a read-only folder there is no lock.
@@ -336,19 +346,12 @@ export const editConfigFile = <T>(file: string, edit: (open: OpenConfigFile) => 
           if (rawOrNull(target) !== raw)
             throw new Error(`${file} changed during this write; run it again`);
         };
-        if (raw !== null)
-          try {
-            fs.accessSync(target, fs.constants.W_OK);
-          } catch {
-            throw new Error(`${file} is read-only; make it writable, then run again`);
-          }
+        const mode = raw === null ? 0o666 & ~process.umask() : fs.statSync(target).mode & 0o777;
         if (!inPlace) {
-          const mode = raw === null ? 0o666 & ~process.umask() : fs.statSync(target).mode & 0o777;
-          // The owner's alone until it is whole: a kill leaves it, and it can hold secrets.
+          // The owner's alone until it is in place: a kill leaves it, and it can hold secrets.
           const fd = fs.openSync(temp, "w", mode & 0o600);
           try {
             fs.writeFileSync(fd, content, "utf8");
-            fs.fchmodSync(fd, mode);
             fs.fsyncSync(fd);
           } finally {
             fs.closeSync(fd);
@@ -359,6 +362,7 @@ export const editConfigFile = <T>(file: string, edit: (open: OpenConfigFile) => 
         if (!inPlace)
           try {
             retryTransient(() => fs.renameSync(temp, target));
+            fs.chmodSync(target, mode);
             return;
           } catch (error) {
             if ((error as NodeJS.ErrnoException).code !== "EBUSY") throw error;

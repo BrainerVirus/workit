@@ -10,9 +10,8 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { pruneBackups } from "./config-backups";
 import { hostCommandRefusal, mkdirSync, rmSync, writeRefusal } from "./guarded-fs";
-import { editConfigFile } from "@workit-dev/core/src/core/config";
+import { editConfigFile, readOnlyRefusal } from "@workit-dev/core/src/core/config";
 import { configDir, stateDir as workitStateDir } from "@workit-dev/core/src/core/workit-paths.mjs";
 import {
   readYtrackSkillRecord,
@@ -849,6 +848,8 @@ const applyEditJsonRemove = (
       if (!changed) return { status: "skipped", detail: "no workit entries present" };
       const serialized = serializeLike(raw, next);
       if (raw === serialized) return { status: "skipped", detail: "already clean" };
+      const readOnly = readOnlyRefusal(target);
+      if (readOnly) throw new Error(readOnly);
       mkdirSync(backups, { recursive: true, mode: 0o700 });
       const id = createHash("sha256").update(target).digest("hex").slice(0, 12);
       const backup = path.join(backups, `${id}-${path.basename(target)}`);
@@ -1093,7 +1094,6 @@ export function applyUninstall(plan: UninstallPlan, paths: UninstallPaths = {}):
       entries.push({ host, path: action.path, ...outcome });
     }
   }
-  pruneBackups(path.dirname(backups));
   return {
     ok: entries.every((e) => e.status === "removed" || e.status === "skipped"),
     entries,

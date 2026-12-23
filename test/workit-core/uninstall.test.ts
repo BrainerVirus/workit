@@ -416,11 +416,19 @@ test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     f.seedInstalled();
     const before = readFileSync(f.cursorSettings, "utf8");
     chmodSync(f.cursorSettings, 0o400);
-    const row = settingsRow(f);
+    const paths = { ...f, stateDir: path.join(f.root, "state") };
+    const result = applyUninstall(planUninstall(paths), paths);
+    const row = result.entries.find((e) => e.path === f.cursorSettings)!;
     expect(row.status).toBe("failed");
     expect(row.detail).toContain(`${f.cursorSettings} is read-only`);
     expect(readFileSync(f.cursorSettings, "utf8")).toBe(before);
     expect(statSync(f.cursorSettings).mode & 0o777).toBe(0o400);
+    // Cursor alone: OpenCode's edit has its own backup in this run's folder.
+    const cursorOnly = planUninstall(paths);
+    cursorOnly.hosts = cursorOnly.hosts.filter((h) => h.host === "cursor");
+    const second = { ...paths, stateDir: path.join(f.root, "state-2") };
+    expect(applyUninstall(cursorOnly, second).ok).toBe(false);
+    expect(existsSync(path.join(second.stateDir, "upgrades"))).toBe(false);
   },
 );
 
@@ -448,30 +456,6 @@ test("Given a directory at settings.json.lock, When uninstall runs, Then the row
   expect(row.status).toBe("failed");
   expect(row.detail).toContain(`${lock} is a directory`);
   expect(existsSync(lock)).toBe(true);
-});
-
-test("Given old config backups, When uninstall runs, Then the newest three of each kind stay, none past 90 days, and other names are left", () => {
-  const f = tracked();
-  f.seedInstalled();
-  const stateDir = path.join(f.root, "state");
-  const upgrades = path.join(stateDir, "upgrades");
-  const daysAgo = (days: number) =>
-    new Date(Date.now() - days * 86_400_000).toISOString().replaceAll(":", "-");
-  const [one, two, three, four, old] = [1, 2, 3, 4, 100].map(daysAgo);
-  const names = [one, two, three, four, old].flatMap((time) => [time, `${time}-uninstall`]);
-  for (const name of [...names, "manual"]) {
-    mkdirSync(path.join(upgrades, name), { recursive: true });
-    writeFileSync(path.join(upgrades, name, "copy.json"), "{}");
-  }
-  const paths = { ...f, stateDir };
-  expect(applyUninstall(planUninstall(paths), paths).ok).toBe(true);
-  const left = readdirSync(upgrades);
-  expect(left.filter((name) => names.includes(name)).toSorted()).toEqual(
-    [one, two, three, `${one}-uninstall`, `${two}-uninstall`].toSorted(),
-  );
-  // Beside those: `manual` and this run's own backup.
-  expect(left).toContain("manual");
-  expect(left).toHaveLength(7);
 });
 
 test("rm allow-list survives an ancestor-symlinked HOME (realpath belt does not over-block)", () => {

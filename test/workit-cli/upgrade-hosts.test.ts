@@ -2,6 +2,7 @@
 // a temp HOME, no real host, process list, registry or ~/.config.
 import { expect, test } from "bun:test";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -817,6 +818,26 @@ test("Given apply leaves the old Codex registration in place, Then the row fails
     w.cleanup();
   }
 });
+
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "Given a read-only config.json that holds trustedPaths, When upgrade applies, Then the key goes and the host steps run",
+  async () => {
+    const w = world();
+    const config = path.join(w.home, ".config/workit/config.json");
+    try {
+      write(config, { locale: "en", trustedPaths: ["/old"] });
+      chmodSync(config, 0o400);
+      const result = await applyUpgrade(previewUpgrade(["codex"], w.deps), w.deps);
+      expect(result.ok, result.error).toBe(true);
+      expect(result.hosts).toContainEqual(
+        expect.objectContaining({ host: "codex", status: "updated" }),
+      );
+      expect(JSON.parse(readFileSync(config, "utf8"))).toEqual({ locale: "en" });
+    } finally {
+      w.cleanup();
+    }
+  },
+);
 
 test("Given a host launched as `node …/codex.js`, Then the process is detected by its script basename", () => {
   expect(

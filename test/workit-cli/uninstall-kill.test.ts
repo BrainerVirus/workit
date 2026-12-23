@@ -135,7 +135,7 @@ test("Given an uninstall killed at any write, Then every host config file is who
       kills += 1;
       const temps = leftovers(home);
       left += temps.length;
-      if (first.at === "writeFileSync" && process.platform !== "win32")
+      if (process.platform !== "win32")
         for (const file of temps) expect(statSync(file).mode & 0o777).toBe(0o600);
       const second = await run(home, 0);
       expect(second.code, second.err).toBe(0);
