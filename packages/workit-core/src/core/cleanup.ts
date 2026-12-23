@@ -925,8 +925,13 @@ const writeWhole = (file: string, text: string): void => {
   }
 };
 
-/** Create `file` with its text in one step, so nobody sees it empty; throws EEXIST when it is there. */
+/**
+ * Create `file` with its text in one step, so nobody sees it empty; throws
+ * EEXIST when it is there, before it writes a draft: whoever only waits leaves
+ * nothing in a directory that the owner may be deleting.
+ */
 const createWhole = (file: string, text: string): void => {
+  if (fs.existsSync(file)) throw Object.assign(new Error(`${file} exists`), { code: "EEXIST" });
   const draft = draftOf(file);
   try {
     fs.writeFileSync(draft, text);
@@ -1474,7 +1479,17 @@ const purgeEntry = (
       writeRecord(admin, entry.path, record?.bytes ?? null, true);
       removeTree(entry.path);
     }
-    return gitError(cwd, ["worktree", "remove", "--force", "--force", entry.path], SLOW);
+    const failed = gitError(cwd, ["worktree", "remove", "--force", "--force", entry.path], SLOW);
+    if (!failed || fs.existsSync(entry.path)) return failed;
+    // The name may be another worktree's by now: that one is not touched, and this one is gone.
+    const tree = treeOf(admin);
+    if (tree && tree !== entry.path) return null;
+    // Git deletes the claim with the rest: somebody who waits for it can write there before the
+    // directory goes, and git then leaves it. With a HEAD or a lock and no tree it is being made.
+    if (!tree && ["HEAD", "locked"].some((name) => fs.existsSync(path.join(admin, name))))
+      return failed;
+    removeTree(admin);
+    return null;
   } catch (error) {
     return (error as Error).message;
   } finally {
@@ -1976,10 +1991,14 @@ export function underKeeps<T>(
   const begun = (what: string, head: string | null) =>
     `${what}: its deletion has begun; its commit is ${head} (git branch <name> ${head})`;
   /** What the first try found, with its commit: gone at a later one, it was deleted meanwhile. */
-  let first: { trees: KeepTree[]; tips: Map<string, string | null> } | null = null;
+  let first: { trees: (KeepTree & { there: boolean })[]; tips: Map<string, string | null> } | null =
+    null;
   for (const end = Date.now() + KEEP_WAIT_MS; ;) {
     const trees = keepTrees(cwd, dirs, names);
-    first ??= { trees, tips: new Map([...names].map((name) => [name, branchTip(cwd, name)])) };
+    first ??= {
+      trees: trees.map((tree) => ({ ...tree, there: fs.existsSync(tree.at) })),
+      tips: new Map([...names].map((name) => [name, branchTip(cwd, name)])),
+    };
     const claims: (() => void)[] = [];
     try {
       let busy: string | null = null;
@@ -2003,17 +2022,27 @@ export function underKeeps<T>(
       for (const { at, admin, entry, head } of trees)
         if (entry && !reused(entry) && readRecord(admin)?.purging)
           return refuse(begun(at, head), false);
-      const gone = first.trees.find(({ admin }) => !admin || !fs.existsSync(admin));
+      const gone = first.trees.find(({ at, admin, there }) => {
+        if (!admin || !fs.existsSync(admin)) return true;
+        if (!there || fs.existsSync(at)) return false;
+        // Its tree went while this waited, and git may still be deleting its git dir; a restore moved it.
+        const now = treeOf(admin);
+        return !now || now === at || !fs.existsSync(now);
+      });
       if (gone) return refuse(begun(gone.at, gone.head), false);
       for (const [name, tip] of first.tips)
         if (tip && !tips.get(name)) return refuse(begun(name, tip), false);
-      if (!busy)
+      // No tree and no record: git is deleting the rest, or an older entry is out of reach. Time tells.
+      const leaving = trees.some(
+        ({ at, admin, entry }) => entry && !fs.existsSync(at) && !readRecord(admin),
+      );
+      if (!busy && !(leaving && Date.now() < end))
         return record(
           targets.flatMap((one) =>
             keepIsHere(cwd, one, trees, tips) ? [] : `${one.kind}:${one.target}`,
           ),
         );
-      if (Date.now() >= end) return refuse(busy, true);
+      if (busy && Date.now() >= end) return refuse(busy, true);
     } finally {
       for (const release of claims) release();
     }
