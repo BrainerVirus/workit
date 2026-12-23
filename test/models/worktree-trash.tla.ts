@@ -162,22 +162,28 @@ export const change = () => {
   if (purge !== "claimed" && purge !== "deleting") user = "changes files";
 };
 
+/** No cleanup may delete the branch any more, so its mark and its backup decide nothing. */
+const onlyBranch = () => {
+  mark = "none";
+  backup = "none";
+  listed = "none";
+  listedEntry = false;
+};
+
 /** Code: `readKeeps` reads the user's keeps; one is recorded under the claims of what it names. */
 export const want = (what: "keeps the worktree" | "keeps the branch") => {
   if (!mayDo(what) || purging || (place !== "gone" && treeClaim === "held")) return;
   if (what === "keeps the worktree" ? place === "gone" : branchClaim === "held") return;
-  if (branch || backup !== "none" || entry()) user = what;
+  if (!branch && backup === "none" && !entry()) return;
+  user = what;
+  if (what === "keeps the branch" && branch) onlyBranch();
 };
 
 /** Code: `movedFrom` finds a commit made after the cleanup judged the branch. */
 export const commit = () => {
   if (!mayDo("commits") || !branch) return;
   user = "commits";
-  // The mark and the backup name the commit before: they hold nothing of this one.
-  mark = "none";
-  backup = "none";
-  listed = "none";
-  listedEntry = false;
+  onlyBranch();
 };
 
 const mayStart = (who: Who) => cleanup[who] === "idle" && (who === "a" || cleanup.a !== "idle");
