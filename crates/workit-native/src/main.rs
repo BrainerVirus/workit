@@ -2,7 +2,6 @@
 //! runs on every system Workit supports. No product path calls it.
 
 mod doctor;
-mod filesystem;
 mod store_probe;
 
 use std::ffi::OsString;

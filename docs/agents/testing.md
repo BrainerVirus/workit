@@ -304,7 +304,8 @@ bytes of a file outside those paths needs its own `.gitattributes` rule.
 `crates/` has its own gates, `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`
 and `cargo test`, and its own workflow (`.github/workflows/rust.yml`), which runs only when
 the Rust files change and is not a required check. `bun run check` and `ci.yml` need no Rust.
-How to build and what the workflow proves: [native.md](native.md).
+How to build and what the workflow proves: [native.md](native.md). The store's tests
+(`crates/wk-store/tests/`) make git repositories, so `cargo test` needs `git` on PATH.
 
 ## CI-only checks
 

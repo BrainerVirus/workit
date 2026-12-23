@@ -308,7 +308,7 @@ name = "wk-core"
 version = "0.0.0"
 
 [[package]]
-name = "workit-native"
+name = "wk-store"
 version = "0.0.0"
 dependencies = [
  "rusqlite",
@@ -316,6 +316,16 @@ dependencies = [
  "serde_json",
  "windows-sys 0.101.0",
  "wk-core",
+]
+
+[[package]]
+name = "workit-native"
+version = "0.0.0"
+dependencies = [
+ "rusqlite",
+ "serde_json",
+ "wk-core",
+ "wk-store",
 ]
 
 [[package]]

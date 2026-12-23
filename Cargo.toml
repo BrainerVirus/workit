@@ -13,12 +13,13 @@ publish = false
 # Each dependency carries its reason; `cargo tree` stays short on purpose.
 [workspace.dependencies]
 wk-core = { path = "crates/wk-core" }
+wk-store = { path = "crates/wk-store" }
 # The store. `bundled` compiles SQLite in, so no machine's old system library
 # is ever used (WAL-reset corruption, fixed in 3.51.3).
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 # JSON output with correct escaping of paths.
 serde_json = "1.0.157"
-# macOS only: statfs(2) without unsafe code of our own.
+# statfs(2) on macOS and statx(2) on Linux without unsafe code of our own.
 rustix = { version = "1.1.7", features = ["fs"] }
 # Windows only: the file system name and whether the drive is a network one.
 windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
