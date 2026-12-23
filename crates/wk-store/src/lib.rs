@@ -4,6 +4,7 @@
 
 mod error;
 pub mod filesystem;
+pub mod identity;
 mod open;
 pub mod schema;
 
