@@ -5,10 +5,12 @@
 // Two ways in, both a block at a time, so the file never sits in memory:
 //   - `newestRows`: from the last line back, parsing only lines that can match,
 //     for a caller that needs no row number and may stop at the first hit;
-//   - `selectRows`: one pass numbers every row, checks its supersede link (and
-//     its place in the hash chain when asked) and keeps where each line is, not
-//     what it says. The caller's rows are then read by position. The places are
-//     kept per file until it changes, so a process passes over it once.
+//   - `selectRows`: one pass numbers every row (and checks its place in the hash
+//     chain when asked) and keeps where each line is, not what it says. The
+//     caller's rows are then read by position. The places are kept per file
+//     until it changes, so a process passes over it once. Only what the file
+//     alone says is kept: a supersede link can depend on branch renames, which
+//     git knows and the file's stamp does not, so links are settled per read.
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import {
@@ -23,7 +25,6 @@ import {
   supersedeAllowed,
   type BranchScope,
   type LedgerActor,
-  type LedgerError,
   type LedgerIntegrity,
   type LedgerRead,
   type LedgerResult,
@@ -36,6 +37,7 @@ const BLOCK = 1024 * 1024;
 const NEWLINE = 0x0a;
 /** A stat this close to the file's last write may miss another one in the same clock tick. */
 const RACY_MS = 20;
+const CHANGED = "the ledger changed";
 
 const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
 
@@ -122,20 +124,35 @@ function* linesOf(fd: number, size: number, newestFirst = false): Generator<Line
   }
 }
 
-/** Runs `read` on the open file, or not at all when there is none; the error when it cannot be read. */
-function withFile(file: string, read: (fd: number, stat: fs.Stats) => void): LedgerError | null {
+/**
+ * What `read` makes of the open file, or `none` when there is none. An append
+ * meanwhile is past what `read` was told to look at; a file cut shorter
+ * meanwhile is read again, once.
+ */
+function withFile<T>(
+  file: string,
+  none: T,
+  read: (fd: number, stat: fs.Stats) => T,
+  again = true,
+): LedgerResult<T> {
   let fd: number | null = null;
+  let size = 0;
   try {
     fd = fs.openSync(file, "r");
-    read(fd, fs.fstatSync(fd));
-    return null;
+    const stat = fs.fstatSync(fd);
+    ({ size } = stat);
+    const value = read(fd, stat);
+    if (fs.fstatSync(fd).size >= size) return { ok: true, value };
+    if (!again) throw new Error(CHANGED);
   } catch (error) {
-    return fd === null && (error as NodeJS.ErrnoException).code === "ENOENT"
-      ? null
-      : err("unavailable", `cannot read ${file}: ${(error as Error).message}`);
+    if (fd === null && (error as NodeJS.ErrnoException).code === "ENOENT")
+      return { ok: true, value: none };
+    if (!again || fd === null || fs.fstatSync(fd).size >= size)
+      return err("unavailable", `cannot read ${file}: ${(error as Error).message}`);
   } finally {
     if (fd !== null) fs.closeSync(fd);
   }
+  return withFile(file, none, read, false);
 }
 
 // ---------------------------------------------------------------------------
@@ -154,9 +171,12 @@ export type Place = {
   mirrored: boolean;
   offset: number;
   length: number;
-  /** What the rest of the file says of the row. */
-  marks: Pick<ReadRow, "superseded" | "supersedeIgnored" | "integrity" | "integrityReason">;
+  /** Its place in the hash chain, when verified. */
+  chain: Pick<ReadRow, "integrity" | "integrityReason">;
 };
+
+/** A row that names one to supersede; whether it may is settled at each read. */
+type Link = { seq: number; row: StoredRow; target: number; targetRow: StoredRow | null };
 
 export type LedgerIndex = {
   /** By row number: `places[seq - 1]`. */
@@ -167,8 +187,7 @@ export type LedgerIndex = {
   repeats: { id: string; seq: number }[];
   skipped: number;
   integrity: LedgerIntegrity | null;
-  /** An unverified row names a row to supersede: the link counts only where the chain is not verified. */
-  disputed: boolean;
+  links: Link[];
 };
 
 const indexes = new Map<string, { stamp: string; index: LedgerIndex }>();
@@ -184,10 +203,10 @@ const cachedIndex = (file: string, stat: fs.Stats): LedgerIndex | null => {
 
 /** Passes over the whole file once; the hash chain is verified when there is an `integrity` to count into. */
 function buildIndex(
-  cwd: string,
   fd: number,
   size: number,
   integrity: LedgerIntegrity | null,
+  visit?: (key: RowKey) => void,
 ): LedgerIndex {
   const places: Place[] = [];
   const ids = new Map<string, number>();
@@ -205,7 +224,7 @@ function buildIndex(
     const text = str(value);
     return text && (names.get(text) ?? (names.set(text, text), text));
   };
-  const links: { row: StoredRow; place: Place; target: Place | undefined }[] = [];
+  const links: Link[] = [];
   for (const { text, offset, length } of linesOf(fd, size)) {
     if (integrity) earlier.add(sha256(text));
     const parsed = parseRow(text);
@@ -225,7 +244,7 @@ function buildIndex(
       mirrored: typeof parsed.mirroredFrom === "string",
       offset,
       length,
-      marks: { superseded: false, supersedeIgnored: false },
+      chain: {},
     };
     if (integrity) {
       let reason: UnverifiedReason | undefined;
@@ -239,45 +258,50 @@ function buildIndex(
       } else if (chainStarted) reason = "unsigned";
       // A replayed copy of an earlier line hashes and links like the original.
       if (!reason && ids.has(id)) reason = "duplicate_id";
-      place.marks.integrity = reason ? "unverified" : signed ? "verified" : "legacy";
+      place.chain.integrity = reason ? "unverified" : signed ? "verified" : "legacy";
       if (reason) {
-        place.marks.integrityReason = reason;
+        place.chain.integrityReason = reason;
         integrity.unverified.push({ seq, id, type: place.type, branch: place.branch, reason });
       } else integrity[signed ? "chained" : "legacy"] += 1;
     }
     places.push(place);
     if (str(parsed.supersedes))
       links.push({
+        seq,
         row: normalize(parsed),
-        place,
-        target: places[(ids.get(parsed.supersedes as string) ?? 0) - 1],
+        target: ids.get(parsed.supersedes as string) ?? 0,
+        targetRow: null,
       });
     if (ids.has(id)) repeats.push({ id, seq });
     else ids.set(id, seq);
+    visit?.({ seq, id, at: parsed.at as string, type: place.type, rowHash: parsed.rowHash });
   }
-  // Only a well-formed supersede link counts; anything else is ignored. A
-  // link across branch names is checked against the renames (reflog read
-  // only for such links, once per branch). An unverified row's link never
-  // counts: a hand-appended row cannot retire another one (N13).
+  const line = lineReader(fd);
+  for (const link of links) if (link.target) link.targetRow = line(places[link.target - 1]);
+  return { places, ids, repeats, links, skipped, integrity };
+}
+
+/**
+ * The links that count for the rows `chosen`, as [the row, the one it retires].
+ * Only a well-formed link does; anything else is ignored. A link across branch
+ * names is checked against the renames (reflog read only for such links, once
+ * per branch). With the chain verified an unverified row's link never counts:
+ * a hand-appended row cannot retire another one (N13).
+ */
+function linksOf(cwd: string, index: LedgerIndex, chosen: ReadonlySet<number>, verify: boolean) {
   const scopes = new Map<string, BranchScope>();
   const scopeOf = (branch: string): BranchScope => {
     let scope = scopes.get(branch);
     if (!scope) scopes.set(branch, (scope = branchScope(cwd, branch)));
     return scope;
   };
-  const line = lineReader(fd);
-  let disputed = false;
-  for (const { row, place, target } of links) {
-    disputed ||= place.marks.integrity === "unverified";
-    if (
-      target &&
-      place.marks.integrity !== "unverified" &&
-      supersedeAllowed(row, line(target), renameAwareBranch(scopeOf, row.branch)) === null
-    )
-      target.marks.superseded = true;
-    else place.marks.supersedeIgnored = true;
-  }
-  return { places, ids, repeats, skipped, integrity, disputed };
+  return index.links.filter(
+    ({ seq, row, target, targetRow }) =>
+      targetRow &&
+      (chosen.has(seq) || chosen.has(target)) &&
+      !(verify && index.places[seq - 1].chain.integrity === "unverified") &&
+      supersedeAllowed(row, targetRow, renameAwareBranch(scopeOf, row.branch)) === null,
+  );
 }
 
 /** Reads the rows at places of `fd`; ones close together share a read. */
@@ -292,10 +316,36 @@ const lineReader = (fd: number): ((place: Place) => StoredRow) => {
       held = fs.readSync(fd, buffer, 0, buffer.length, at);
     }
     const row = parseRow(buffer.toString("utf8", offset - at, offset - at + length).trim());
-    if (!row) throw new Error("the ledger changed");
+    if (!row) throw new Error(CHANGED);
     return normalize(row);
   };
 };
+
+/** Passes over the file, and keeps its index for as long as the file stays as it is. */
+function scanFile(
+  file: string,
+  fd: number,
+  stat: fs.Stats,
+  verify: boolean,
+  visit?: (key: RowKey) => void,
+): LedgerIndex {
+  const settled = Date.now() - stat.mtimeMs > RACY_MS;
+  const index = buildIndex(
+    fd,
+    stat.size,
+    verify ? { chained: 0, legacy: 0, unverified: [] } : null,
+    visit,
+  );
+  if (settled) indexes.set(file, { stamp: fileStamp(stat), index });
+  return index;
+}
+
+const nothing = (file: string, verify: boolean): LedgerRead => ({
+  path: file,
+  rows: [],
+  skipped: 0,
+  integrity: verify ? { chained: 0, legacy: 0, unverified: [] } : null,
+});
 
 /**
  * The rows whose numbers `choose` returns (ascending), from the ledger file at
@@ -303,35 +353,47 @@ const lineReader = (fd: number): ((place: Place) => StoredRow) => {
  * is not asked. `verify` checks the hash chain too; other readers skip that
  * cost.
  */
-export function selectRows(
+export const selectRows = (
   cwd: string,
   file: string,
   verify: boolean,
   choose: (index: LedgerIndex) => Iterable<number>,
-): LedgerResult<LedgerRead> {
-  const out: LedgerRead = {
-    path: file,
-    rows: [],
-    skipped: 0,
-    integrity: verify ? { chained: 0, legacy: 0, unverified: [] } : null,
-  };
-  const error = withFile(file, (fd, stat) => {
+): LedgerResult<LedgerRead> =>
+  withFile(file, nothing(file, verify), (fd, stat) => {
     let index = cachedIndex(file, stat);
-    if (!index || (verify ? !index.integrity : index.integrity && index.disputed)) {
-      const settled = Date.now() - stat.mtimeMs > RACY_MS;
-      index = buildIndex(cwd, fd, stat.size, out.integrity);
-      if (settled) indexes.set(file, { stamp: fileStamp(stat), index });
-    }
-    out.skipped = index.skipped;
-    if (verify) out.integrity = index.integrity;
+    if (!index || (verify && !index.integrity)) index = scanFile(file, fd, stat, verify);
+    const { places, skipped, integrity } = index;
+    const chosen = new Set(choose(index));
+    const links = linksOf(cwd, index, chosen, verify);
+    const retired = new Set(links.map((link) => link.target));
+    const counted = new Set(links.map((link) => link.seq));
     const line = lineReader(fd);
-    for (const seq of choose(index)) {
-      const place = index.places[seq - 1];
-      const { integrity: _integrity, integrityReason: _reason, ...marks } = place.marks;
-      out.rows.push({ ...line(place), seq, ...(verify ? place.marks : marks) });
-    }
+    const rows = [...chosen].map((seq): ReadRow => {
+      const row = line(places[seq - 1]);
+      return {
+        ...row,
+        seq,
+        superseded: retired.has(seq),
+        supersedeIgnored: Boolean(row.supersedes) && !counted.has(seq),
+        ...(verify ? places[seq - 1].chain : {}),
+      };
+    });
+    return { path: file, rows, skipped, integrity: verify ? integrity : null };
   });
-  return error ?? { ok: true, value: out };
+
+/** What tells a row apart from its copy in store.db. */
+export type RowKey = Pick<ReadRow, "seq" | "id" | "at" | "type"> & { rowHash?: unknown };
+
+type LedgerKeys = Omit<LedgerRead, "rows"> & { rows: RowKey[] };
+/** Every row's key and the state of the hash chain, from one pass that later reads share. */
+export function ledgerKeys(cwd: string): LedgerResult<LedgerKeys> {
+  const file = ledgerPath(cwd);
+  if (!file.ok) return file;
+  return withFile<LedgerKeys>(file.value, nothing(file.value, true), (fd, stat) => {
+    const rows: RowKey[] = [];
+    const { skipped, integrity } = scanFile(file.value, fd, stat, true, (key) => rows.push(key));
+    return { path: file.value, rows, skipped, integrity };
+  });
 }
 
 /** Which rows `newestRows` looks for; each field given must match. */
@@ -344,16 +406,17 @@ export type Want = {
 };
 
 /**
- * The rows matching `want`, newest first; `visit` returns true to stop. A line
- * without the wanted values is not parsed. JSON writes a string in one way
- * unless it escapes a character it need not (`\u`, `\/`), so a line with such
- * an escape is parsed whatever it holds.
+ * The rows matching `want` that `test` accepts, newest first, at most `limit`.
+ * A line without the wanted values is not parsed. JSON writes a string in one
+ * way unless it escapes a character it need not (`\u`, `\/`), so a line with
+ * such an escape is parsed whatever it holds.
  */
 export function newestRows(
   file: string,
   want: Want,
-  visit: (row: StoredRow) => boolean,
-): LedgerError | null {
+  test: (row: StoredRow) => boolean,
+  limit?: number,
+): LedgerResult<StoredRow[]> {
   const { types, branch, heads, text } = want;
   const matches = (row: Pick<StoredRow, "type" | "branch" | "head">): boolean =>
     types.includes(row.type) &&
@@ -366,19 +429,26 @@ export function newestRows(
     needles.every((any) => any.some((needle) => line.includes(needle))) ||
     line.includes("\\u") ||
     line.includes("\\/");
-  return withFile(file, (fd, stat) => {
+  function* candidates(fd: number, stat: fs.Stats): Generator<StoredRow> {
     const index = cachedIndex(file, stat);
     if (index) {
       const line = lineReader(fd);
-      for (const place of index.places.toReversed())
-        if (matches(place) && visit(line(place))) return;
+      for (const place of index.places.toReversed()) if (matches(place)) yield line(place);
       return;
     }
     for (const line of linesOf(fd, stat.size, true)) {
       const parsed = possible(line.text) ? parseRow(line.text) : null;
       const row = parsed && normalize(parsed);
-      if (row && matches(row) && visit(row)) return;
+      if (row && matches(row)) yield row;
     }
+  }
+  return withFile(file, [], (fd, stat) => {
+    const rows: StoredRow[] = [];
+    for (const row of candidates(fd, stat)) {
+      if (test(row)) rows.push(row);
+      if (rows.length === limit) break;
+    }
+    return rows;
   });
 }
 

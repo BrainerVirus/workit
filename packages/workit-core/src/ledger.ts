@@ -142,6 +142,8 @@ export const PR_ROW_TYPES: ReadonlySet<string> = new Set([
 
 /** Row types `workit git hold` writes: the user's "not yet" for a branch, and its end. */
 export const HOLD_ROW_TYPES: ReadonlySet<string> = new Set(["branch.hold", "branch.hold.cleared"]);
+/** Row types that start or end a hold. */
+export const HOLD_DECIDERS: ReadonlySet<string> = new Set([...HOLD_ROW_TYPES, "push.verified"]);
 
 /**
  * The branch's live hold (`workit git hold`): the newest `branch.hold` the CLI
@@ -149,14 +151,11 @@ export const HOLD_ROW_TYPES: ReadonlySet<string> = new Set(["branch.hold", "bran
  * branch (`push.verified`) ended it. A hold grants nothing and never changes
  * the endpoint; the Stop hook only stops asking to push or open a PR.
  */
-export function branchHold(rows: readonly ReadRow[], branch: string): ReadRow | null {
-  let hold: ReadRow | null = null;
-  for (const row of rows) {
-    if (row.branch !== branch || row.observer !== "workit_cli") continue;
-    if (row.type === "branch.hold") hold = row;
-    else if (row.type === "branch.hold.cleared" || row.type === "push.verified") hold = null;
-  }
-  return hold;
+export function branchHold<T extends StoredRow>(rows: readonly T[], branch: string): T | null {
+  const last = rows.findLast(
+    (row) => row.branch === branch && row.observer === "workit_cli" && HOLD_DECIDERS.has(row.type),
+  );
+  return last?.type === "branch.hold" ? last : null;
 }
 
 /** Who wrote a row. Unverified: the environment says so (D18). */

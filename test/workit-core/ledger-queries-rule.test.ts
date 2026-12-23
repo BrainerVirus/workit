@@ -9,7 +9,7 @@ import { main } from "@/scripts/repo-rules/check.mts";
 const root = mkdtempSync(path.join(os.tmpdir(), "wk-ledger-rule-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-test("G a new caller of the whole ledger, one beyond the named exceptions, and a query, W the repo rules run, T only the first two are reported", () => {
+test("G a new caller of the whole ledger, one beyond the named exceptions, and a query, W the repo rules run, T all but the query and the exception are reported", () => {
   const files: Record<string, string> = {
     // The shape every caller had before the named queries.
     "packages/workit-core/src/hooks/nudge.ts": `import { readLedger } from "../ledger";
@@ -18,6 +18,13 @@ export const rows = (cwd: string) => readLedger(cwd);
     "packages/workit-cli/src/verbs/gc.ts": `import * as ledger from "@workit-dev/core/src/ledger-file";
 export const named = (cwd: string) => ledger.readLedger(cwd);
 export const another = (cwd: string) => ledger.readLedger(cwd);
+`,
+    "packages/workit-core/src/hooks/raw.ts": `import fs from "node:fs";
+import { ledgerPath, readLedger as whole } from "../ledger";
+export const rows = (cwd: string) => {
+  const file = ledgerPath(cwd);
+  return file.ok ? fs.readFileSync(file.value, "utf8") : whole;
+};
 `,
     "packages/workit-core/src/hooks/stop.ts": `import { branchRows } from "../ledger-queries";
 export const mine = (cwd: string) => branchRows(cwd, "feature/x");
@@ -38,6 +45,8 @@ export const mine = (cwd: string) => branchRows(cwd, "feature/x");
   expect(hits.toSorted()).toEqual([
     "packages/workit-cli/src/verbs/gc.ts:3",
     "packages/workit-core/src/hooks/nudge.ts:2",
+    "packages/workit-core/src/hooks/raw.ts:2",
+    "packages/workit-core/src/hooks/raw.ts:5",
   ]);
   expect(lines.join("\n")).toContain("ledger-queries.ts");
 });

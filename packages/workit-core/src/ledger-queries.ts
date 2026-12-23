@@ -8,7 +8,9 @@
 // neither, which is why it is cheap: use it where the row itself is the answer.
 import { newestRows, selectRows, type LedgerIndex, type Place, type Want } from "./ledger-file";
 import {
+  HOLD_DECIDERS,
   PR_ROW_TYPES,
+  branchHold,
   ledgerPath,
   type LedgerRead,
   type LedgerResult,
@@ -45,13 +47,7 @@ const scan = (
   limit?: number,
 ): LedgerResult<StoredRow[]> => {
   const file = ledgerPath(cwd);
-  if (!file.ok) return file;
-  const rows: StoredRow[] = [];
-  const error = newestRows(file.value, want, (row) => {
-    if (test(row)) rows.push(row);
-    return rows.length === limit;
-  });
-  return error ?? { ok: true, value: rows };
+  return file.ok ? newestRows(file.value, want, test, limit) : file;
 };
 
 const newest = (
@@ -105,7 +101,7 @@ const ascending = (numbers: Iterable<number>): number[] =>
 
 const judging = (index: LedgerIndex): number[] => {
   const chosen = where(
-    (place) => JUDGING.has(place.type) || place.marks.integrity === "unverified",
+    (place) => JUDGING.has(place.type) || place.chain.integrity === "unverified",
   )(index);
   const imported = chosen.filter((seq) => index.places[seq - 1].mirrored);
   return ascending([...chosen, ...anchors(index, imported)]);
@@ -235,18 +231,10 @@ export const decisionRows = (cwd: string): LedgerResult<LedgerRead> =>
 export const standingRows = (cwd: string): LedgerResult<ReadRow[]> =>
   rowsOf(select(cwd, ofTypes("standing", "standing.cleared")));
 
-/**
- * The branch's live hold (`workit git hold`): the newest `branch.hold` the CLI
- * wrote for it, unless a later `branch.hold.cleared` or a push that moved the
- * branch (`push.verified`) ended it.
- */
+/** `branchHold` read from the end: the newest row that can start or end a hold decides alone. */
 export const liveHold = (cwd: string, branch: string): LedgerResult<StoredRow | null> => {
-  const last = newest(
-    cwd,
-    { types: ["branch.hold", "branch.hold.cleared", "push.verified"], branch },
-    byCli,
-  );
-  return last.ok && last.value?.type !== "branch.hold" ? { ok: true, value: null } : last;
+  const last = newest(cwd, { types: [...HOLD_DECIDERS], branch }, byCli);
+  return last.ok ? { ok: true, value: last.value && branchHold([last.value], branch) } : last;
 };
 
 /** The worktree a `worktree.bound` row last bound this subagent to. */
@@ -316,7 +304,7 @@ export const prStatusesAt = (cwd: string, head: string): LedgerResult<ReadRow[]>
   return read.ok ? { ok: true, value: read.value.filter(byCli) } : read;
 };
 
-const chained = (place: Place): boolean => place.marks.integrity !== "unverified";
+const chained = (place: Place): boolean => place.chain.integrity !== "unverified";
 
 /** The CLI's merge rows (`pr.merged`, and the intent before it) that verify in the hash chain, oldest first. */
 export const mergeRows = (cwd: string): LedgerResult<ReadRow[]> => {

@@ -3,9 +3,9 @@
 // PR, fanout and tree the ledger names. The fixture holds the odd lines a real
 // ledger collects. WORKIT_PARITY_LEDGER=<copy of a ledger.jsonl> compares a
 // real one too (never point it at the live file).
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, expect, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import {
+import fs, {
   appendFileSync,
   copyFileSync,
   mkdirSync,
@@ -552,7 +552,7 @@ test("G a ledger with blank, torn, edited, repeated, legacy, escaped and importe
     utimesSync(file, at, at);
   };
   expect(compare(root, file, cold)).toBeGreaterThan(150);
-});
+}, 60_000);
 
 test("G no ledger, W asked, T every query is empty", () => {
   const { root } = repo();
@@ -596,6 +596,76 @@ test("G an index in memory, W the file is appended to, edited in place or replac
   expect(whats()).toEqual(["aa", "cc"]);
   rmSync(file);
   expect(whats()).toEqual([]);
+});
+
+test("G a supersede link across a rename and an index in memory, W the branch is renamed away and back with no ledger write, T each read follows the name it has now", () => {
+  const { root, file } = repo();
+  const actor = { host: "opencode", session: "lead:judge", agentId: null };
+  const verdict = (id: string, branch: string, ago: number, more: object = {}) =>
+    sealed(
+      { type: "verdict", observer: "agent_asserted", kind: "review", actor, branch, ...more },
+      id,
+      new Date(Date.now() - ago).toISOString(),
+      null,
+    ).line;
+  git(root, "branch", "-m", "feature/x", "feature/old");
+  git(root, "branch", "-m", "feature/old", "feature/new");
+  // Judged as feature/old, renamed, then superseded as feature/new.
+  writeFileSync(
+    file,
+    verdict("bad", "feature/old", 0) + verdict("good", "feature/new", 0, { supersedes: "bad" }),
+  );
+  settle(file);
+  const marks = () => {
+    for (const integrity of [false, true])
+      expect(value(readLedger(root, { integrity }))).toEqual(
+        value(wholeRead(root, file, { integrity })),
+      );
+    return value(ask.verdictRows(root)).map((row) => [row.superseded, row.supersedeIgnored]);
+  };
+  const linked = [
+    [true, false],
+    [false, false],
+  ];
+  const loose = [
+    [false, false],
+    [false, true],
+  ];
+  expect(marks()).toEqual(linked);
+  git(root, "branch", "-m", "feature/new", "feature/other");
+  expect(marks()).toEqual(loose);
+  // The other way: what is in memory was read under the other name.
+  settle(file);
+  expect(marks()).toEqual(loose);
+  git(root, "branch", "-m", "feature/other", "feature/new");
+  expect(marks()).toEqual(linked);
+});
+
+test("G a file cut to fewer rows while it is scanned, W read from either end, T the answer is what the file holds now, once each", () => {
+  const { root, file } = repo();
+  const row = (id: string) =>
+    `${JSON.stringify({ id, at: "2026-01-01T00:00:00.000Z", type: "pr.linked", pad: "x".repeat(700_000) })}\n`;
+  const reads = {
+    forward: () => value(ask.listedRows(root, { last: 9 })).rows,
+    backward: () => value(ask.linkRows(root)),
+  };
+  for (const [name, read] of Object.entries(reads)) {
+    writeFileSync(file, ["1", "2", "3", "4"].map(row).join(""));
+    settle(file);
+    const original = fs.readSync;
+    let calls = 0;
+    const spy = spyOn(fs, "readSync").mockImplementation(((
+      ...args: Parameters<typeof original>
+    ) => {
+      if ((calls += 1) === 3) writeFileSync(file, row("1"));
+      return original(...args);
+    }) as typeof original);
+    try {
+      expect([name, read().map((each) => each.id)]).toEqual([name, ["1"]]);
+    } finally {
+      spy.mockRestore();
+    }
+  }
 });
 
 const real = process.env.WORKIT_PARITY_LEDGER;

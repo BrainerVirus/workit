@@ -157,7 +157,7 @@ import { consumeInlineAsk, INLINE_TICKET_ENV } from "@workit-dev/core/src/approv
 import { VOID_ASK_HOST, verdictVoidAsk } from "@workit-dev/core/src/approvals/void-ask";
 import { ensureImplicitTask } from "./implicit-task";
 import { emit, fail, ok, type Io } from "../output";
-import { readLedger } from "@workit-dev/core/src/ledger-file";
+import { ledgerKeys } from "@workit-dev/core/src/ledger-file";
 import {
   branchRecorded,
   checksAt,
@@ -528,12 +528,6 @@ const copyLine = (store: LedgerParity): string =>
       ? `store.db copy: ${store.jsonl_rows} row(s) match ledger.jsonl`
       : `warning: ${copyWarning(store) ?? "store.db's ledger copy differs from ledger.jsonl"}`;
 
-/**
- * Every row with its place in the hash chain: `verify-integrity` reports on
- * all of them, and both it and `ledger check` compare each with store.db's copy.
- */
-const wholeLedger = (cwd: string): LedgerResult<LedgerRead> => readLedger(cwd, { integrity: true });
-
 const integrityLines = (data: {
   intact: boolean;
   chained: number;
@@ -780,7 +774,7 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
   // mistake, it does not stop a forger.
   if (sub === "verify-integrity") {
     if (rest.length) return usage(io, `unexpected argument: ${rest[0]}`);
-    const ledger = wholeLedger(io.cwd);
+    const ledger = ledgerKeys(io.cwd);
     if (!ledger.ok) return failed(io, ledger);
     const integrity = ledger.value.integrity ?? {
       chained: 0,
@@ -866,12 +860,13 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
       );
     const missing = pr === undefined ? null : missingPrBranch(io, pr, branch);
     if (missing) return emit(io, missing);
+    // First: the one pass over the file also answers the reads after it.
+    const ledger = sub === "check" ? ledgerKeys(io.cwd) : null;
+    if (ledger && !ledger.ok) return failed(io, ledger);
     const judging = verdictRows(io.cwd);
     if (!judging.ok) return failed(io, judging);
     const covered = checkVerdictsCovered(io.cwd, branch, judging.value);
-    if (sub !== "check") return emit(io, ok(covered), verdictLines);
-    const ledger = wholeLedger(io.cwd);
-    if (!ledger.ok) return failed(io, ledger);
+    if (!ledger) return emit(io, ok(covered), verdictLines);
     const store = checkLedgerCopy(ledger.value.path, ledger.value.rows);
     const warning = copyWarning(store);
     return emit(
