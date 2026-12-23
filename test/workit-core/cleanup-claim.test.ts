@@ -1006,3 +1006,68 @@ test.skipIf(process.platform === "win32")(
     );
   },
 );
+
+test.skipIf(process.platform === "win32")(
+  "Given a sweep that moves a worktree to the trash while a keep looks it up, Then the keep is recorded and the worktree restores",
+  () => {
+    const world = setup();
+    const item = slice(world, "x");
+    git(world.main, "fetch", "-q", "origin");
+    const { file, log } = keeper(world, "keep", [`worktree:${item.dir}`]);
+    // The keep has listed the worktrees and not read their git dirs yet.
+    const { PATH, hit } = shim(
+      world,
+      "rev-parse --git-common-dir",
+      "before",
+      `"${process.execPath}" "${job(world, item, "sweep")}" > /dev/null 2>&1`,
+    );
+    start(world, file, { PATH });
+    expect(existsSync(hit)).toBe(true);
+    expect(existsSync(trash(world))).toBe(true);
+    expect(readFileSync(log, "utf8")).toBe("recorded");
+    comesBack(world, item);
+  },
+);
+
+test.skipIf(process.platform !== "linux")(
+  "Given two restored branches whose names differ only in case, Then the next cleanup keeps both, and one that goes leaves the hold of the other",
+  () => {
+    const { world, item } = branchOnly();
+    git(world.main, "branch", "feature/X", item.head);
+    expect(sweepBranch(world).deleted.toSorted()).toEqual(["feature/X", "feature/x"]);
+    for (const name of ["feature/x", "feature/X"])
+      expect(restoreTrash(world.main, name)).toMatchObject({ branch: name });
+    expect(sweepBranch(world)).toMatchObject({ deleted: [], notes: [] });
+    git(world.main, "branch", "-q", "-D", "feature/X");
+    expect(sweepBranch(world).deleted).toEqual([]);
+    expect(marks(world)).toHaveLength(1);
+    expect(git(world.main, "rev-parse", "feature/x")).toBe(item.head);
+  },
+);
+
+test("Given a restore mark with a date years ahead, Then a cleanup counts its 7 days from now and writes that down", () => {
+  const { world, item } = restoredBranch(-3000);
+  const day = (at: number) => new Date(at).toISOString().slice(0, 10);
+  const before = Date.now();
+  const [kept] = sweepBranch(world).kept;
+  const now = Date.now();
+  expect(
+    [before, now].map((at) => `restored ${day(at)}, kept until ${day(at + 7 * DAY)}`),
+  ).toContain(kept.reason);
+  const text = readFileSync(path.join(world.main, ".git", marks(world)[0]), "utf8");
+  const { at } = JSON.parse(text) as { at: number };
+  expect(at).toBeGreaterThanOrEqual(before);
+  expect(at).toBeLessThanOrEqual(now);
+  expect(git(world.main, "rev-parse", "feature/x")).toBe(item.head);
+});
+
+for (const at of ["1e300", "1e999", "9000000000000000"])
+  test(`Given a restore mark dated ${at}, Then neither a dry run nor a sweep throws, and the mark holds nothing and goes`, () => {
+    const { world } = restoredBranch(0);
+    const file = path.join(world.main, ".git", marks(world)[0]);
+    writeFileSync(file, readFileSync(file, "utf8").replace(/\d{13}/u, at));
+    const dry = sweepBranches(world.main, { apply: false, actor, forge: null });
+    expect(dry.deletable).toMatchObject([{ name: "feature/x" }]);
+    expect(sweepBranch(world).deleted).toEqual(["feature/x"]);
+    expect(marks(world)).toEqual([]);
+  });

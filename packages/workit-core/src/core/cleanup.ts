@@ -982,16 +982,18 @@ const claimWorktree = (admin: string | undefined): (() => void) | string =>
 
 /** In the common git dir, one per branch (`<BRANCH_CLAIM><hash of its name>`): who deletes, restores or forgets it now. */
 const BRANCH_CLAIM = "workit-branch-";
-/** Beside it (`<RESTORED_MARK><hash>`): the restore that brought the branch back, which no cleanup undoes for RESTORED_DAYS. */
+/** Beside it (`<RESTORED_MARK><hash of the exact name>`): the restore that brought the branch back, which no cleanup undoes for RESTORED_DAYS. */
 const RESTORED_MARK = "workit-restored-";
 
-/** The end of a branch's file names. Lower case: `X` and `x` are one ref file where the filesystem ignores case. */
-const branchHash = (branch: string): string =>
-  createHash("sha256").update(branch.toLowerCase()).digest("hex").slice(0, 32);
+const nameHash = (name: string): string =>
+  createHash("sha256").update(name).digest("hex").slice(0, 32);
+
+/** The end of a branch's claim. Lower case: `X` and `x` are one ref file where the filesystem ignores case. */
+const branchHash = (branch: string): string => nameHash(branch.toLowerCase());
 
 const restoredMark = (cwd: string, branch: string): string | null => {
   const common = gitDirs(cwd)?.commonDir;
-  return common ? path.join(common, `${RESTORED_MARK}${branchHash(branch)}`) : null;
+  return common ? path.join(common, `${RESTORED_MARK}${nameHash(branch)}`) : null;
 };
 
 const RESTORED_DAYS = 7;
@@ -1002,6 +1004,7 @@ const readMark = (file: string): Restored | null => {
   try {
     const mark = JSON.parse(textOf(file) ?? "null") as Partial<Restored> | null;
     return typeof mark?.at === "number" &&
+      !Number.isNaN(new Date(mark.at).getTime()) &&
       typeof mark.branch === "string" &&
       typeof mark.tip === "string"
       ? { at: mark.at, branch: mark.branch, tip: mark.tip }
@@ -1017,7 +1020,7 @@ const restoredBranchHold = (cwd: string, branch: string, tip: string): string | 
   const mark = file ? readMark(file) : null;
   if (mark?.branch !== branch || mark.tip !== tip) return null;
   if (Date.now() - mark.at >= RESTORED_DAYS * DAY_MS) return null;
-  const at = new Date(mark.at).toISOString();
+  const at = new Date(Math.min(mark.at, Date.now())).toISOString();
   return `restored ${at.slice(0, 10)}, kept until ${dayAfter(at, RESTORED_DAYS)}`;
 };
 
@@ -1054,13 +1057,15 @@ const tidyBranchClaims = (cwd: string): void => {
   const common = gitDirs(cwd)?.commonDir;
   const names = (common && namesIn(common)?.filter((name) => name.startsWith("workit-"))) || [];
   if (!common || !names.length) return;
-  const remove = (name: string) => {
+  const attempt = (act: () => void) => {
     try {
-      fs.rmSync(path.join(common, name), { force: true });
+      act();
     } catch {
-      // Not ours to delete, or a read-only git dir: it stays.
+      // Not ours to change, or a read-only git dir: it stays.
     }
   };
+  const remove = (name: string) =>
+    attempt(() => fs.rmSync(path.join(common, name), { force: true }));
   const claims = names.filter((name) => name.startsWith(BRANCH_CLAIM));
   for (const first of new Set(claims.map((name) => name.split("-").slice(0, 3).join("-")))) {
     const claim = claimIn(common, first);
@@ -1081,6 +1086,14 @@ const tidyBranchClaims = (cwd: string): void => {
           () => {
             if (!restoredBranchHold(cwd, mark.branch, branchTip(cwd, mark.branch) ?? ""))
               remove(name);
+            // The clock was ahead: its days count from now.
+            else if (mark.at > Date.now())
+              attempt(() =>
+                fs.writeFileSync(
+                  path.join(common, name),
+                  JSON.stringify({ ...mark, at: Date.now() }),
+                ),
+              );
           },
           () => {},
         );
@@ -1944,6 +1957,7 @@ const keepTrees = (
   cwd: string,
   dirs: ReadonlySet<string>,
   names: ReadonlySet<string>,
+  retry = true,
 ): KeepTree[] => {
   const trash = new Map(trashEntries(cwd).map((entry) => [entry.path, entry]));
   const trees = registeredWorktrees(cwd)
@@ -1958,7 +1972,11 @@ const keepTrees = (
       return named ? [{ at, entry, branch, head: entry?.head ?? tree.head }] : [];
     });
   const admins = trees.length ? adminDirs(cwd) : null;
-  return trees.map((tree) => ({ ...tree, admin: admins?.get(tree.at) }));
+  const found = trees.map((tree) => ({ ...tree, admin: admins?.get(tree.at) }));
+  if (!retry || found.every(({ admin }) => admin)) return found;
+  // Moved, or deleted, between the two reads: only a deleted one is not listed again.
+  const again = keepTrees(cwd, dirs, names, false);
+  return again.length < found.length ? found : again;
 };
 
 /** Something by the name of the keep is here: also in the trash, or as the backup of a deleted branch. */
