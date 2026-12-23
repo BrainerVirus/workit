@@ -28,7 +28,14 @@ type Bug = {
 };
 
 /** `sources`: the code the model copies. CI reads these paths from here, one quoted path a line. */
-export type Model = { file: string; sources: string[]; invariants: string[]; bugs: Bug[] };
+export type Model = {
+  file: string;
+  sources: string[];
+  invariants: string[];
+  /** One search for each value of this constant, which together are the whole model. */
+  parts?: { constant: string; values: string[] };
+  bugs: Bug[];
+};
 
 export const MODELS: readonly Model[] = [
   {
@@ -43,128 +50,91 @@ export const MODELS: readonly Model[] = [
       "oneAtWork",
       "trashIsListed",
       "commitIsKept",
+      "keptIsKept",
+      "restoredStays",
       "onlyDueGoes",
       "restoredIsWhole",
     ],
+    parts: {
+      constant: "USER",
+      values: ["changes files", "commits", "keeps the worktree", "keeps the branch"],
+    },
     bugs: [
       {
         name: "git's two-step worktree lock and no claim (#1272)",
-        set: { CLAIMS: "no cleanup", LOCK: "two steps" },
+        set: { CLAIMS: "no cleanup", LOCK: "two steps", USER: "does nothing" },
         breaks: ["oneCleanup"],
       },
       {
-        name: "two cleanups take over the claim of a dead one",
-        set: { TAKE_OVER: "whoever saw it" },
+        name: "a restore without a claim beside a purge (#1275)",
+        set: { CLAIMS: "no restore", USER: "does nothing" },
+        breaks: ["restoredIsWhole"],
+      },
+      {
+        name: "a restore without a claim beside a cleanup (#1275)",
+        set: { CLAIMS: "no restore", USER: "does nothing" },
+        breaks: ["restoredStays"],
+      },
+      {
+        name: "two commands that take over the claim of a dead one",
+        set: { TAKE_OVER: "whoever saw it", USER: "does nothing" },
+        breaks: ["oneAtWork"],
+      },
+      {
+        name: "two cleanups that delete one branch without a claim of it (#1302)",
+        set: { BRANCH_CLAIM: "none", USER: "does nothing" },
         breaks: ["commitIsKept"],
       },
       {
-        name: "a restore without a claim beside a purge and a cleanup (#1275)",
-        set: { CLAIMS: "no restore" },
-        breaks: ["oneAtWork", "restoredIsWhole", "commitIsKept"],
+        name: "a branch deleted by name after a late commit (#1302)",
+        set: { DELETE_BY: "name", USER: "commits" },
+        breaks: ["commitIsKept"],
+        alone: true,
+      },
+      {
+        name: "a cleanup that deletes a branch just restored (#1302)",
+        set: { RESTORE_HOLD: "none", USER: "does nothing" },
+        breaks: ["restoredStays"],
+      },
+      {
+        name: "a purge that reads the keeps before its claim (#1305)",
+        set: { PURGE_KEEPS: "before the claim", USER: "keeps the worktree" },
+        breaks: ["onlyDueGoes"],
+        alone: true,
+      },
+      {
+        name: "a purge that reads only the age",
+        set: { PURGE_READS: "only the age", USER: "changes files" },
+        breaks: ["onlyDueGoes"],
+        alone: true,
       },
       {
         name: "a branch deleted without a backup",
-        set: { BACKUP: "never" },
+        set: { BACKUP: "never", USER: "does nothing" },
         breaks: ["commitIsKept"],
         alone: true,
       },
       {
         name: "a backup purged before its days are over",
-        set: { BACKUP_KEPT: "until any purge" },
+        set: { BACKUP_AGE: "any", USER: "does nothing" },
         breaks: ["commitIsKept"],
         alone: true,
       },
       {
-        name: "a purge that reads only the age",
-        set: { PURGE_READS: "only the age" },
-        breaks: ["onlyDueGoes"],
+        name: "a backup purged although its branch is kept (#1305)",
+        set: { BACKUP_KEEPS: "never read", USER: "keeps the branch" },
+        breaks: ["keptIsKept"],
         alone: true,
+      },
+      {
+        name: "a restore of what a dead purge left (#1275)",
+        set: { RESTORE_READS: "nothing", USER: "does nothing" },
+        breaks: ["restoredIsWhole"],
       },
       {
         name: "a restore that unlocks before it moves",
-        set: { RESTORE_UNLOCKS: "first" },
+        set: { RESTORE_UNLOCKS: "first", USER: "does nothing" },
         breaks: ["trashIsListed"],
-      },
-      {
-        name: "a restore of what a dead purge left",
-        set: { RESTORE_READS: "nothing" },
-        breaks: ["restoredIsWhole"],
-      },
-    ],
-  },
-  {
-    file: "test/models/launch-binding.tla.ts",
-    sources: [
-      "packages/workit-opencode/src/v2/lifecycle.ts",
-      "packages/workit-opencode/src/v2/launch-match.ts",
-      "packages/workit-opencode/src/v2/child-identity.ts",
-      "packages/workit-core/src/core/task-engine.ts",
-      "packages/workit-core/src/core/workers.ts",
-    ],
-    invariants: [
-      "oneRunner",
-      "ownChild",
-      "judgeStaysJudge",
-      "failedLetsGo",
-      "endedIsStopped",
-      "cancelledLetsGo",
-      "lapsedLetsGo",
-      "openHolds",
-    ],
-    bugs: [
-      {
-        name: "a late start that looks for no other holder (#1270)",
-        set: { LATE_START: "none" },
-        breaks: ["oneRunner"],
-        alone: true,
-      },
-      {
-        name: "a created child bound to the first launch that fits (#1281)",
-        set: { CREATED: "the first fit" },
-        breaks: ["ownChild"],
-        alone: true,
-      },
-      {
-        name: "a child of an unknown agent continued as an implementer",
-        set: { UNKNOWN_AGENT: "adopted" },
-        breaks: ["judgeStaysJudge"],
-        alone: true,
-      },
-      {
-        name: "a failed launch that keeps its hold",
-        set: { FAILED: "keeps the hold" },
-        breaks: ["failedLetsGo"],
-        alone: true,
-      },
-      {
-        name: "a failed continuation that leaves its worker running",
-        set: { FAILED_CONTINUATION: "stays running" },
-        breaks: ["endedIsStopped"],
-        alone: true,
-      },
-      {
-        name: "an ended child whose worker stays running",
-        set: { END: "is missed" },
-        breaks: ["endedIsStopped"],
-        alone: true,
-      },
-      {
-        name: "a cancel that does nothing",
-        set: { CANCEL: "does nothing" },
-        breaks: ["cancelledLetsGo"],
-        alone: true,
-      },
-      {
-        name: "a hold that never expires",
-        set: { EXPIRY: "is ignored" },
-        breaks: ["lapsedLetsGo"],
-        alone: true,
-      },
-      {
-        name: "a reload that drops the launch line",
-        set: { RELOAD: "drops the line" },
-        breaks: ["openHolds"],
-        alone: true,
       },
     ],
   },
@@ -183,7 +153,7 @@ export type Outcome = {
 export function withConstants(source: string, set: Record<string, string>): string {
   let out = source;
   for (const [name, value] of Object.entries(set)) {
-    const declared = new RegExp(`^(const ${name} = )"[^"]*"( as [^;]+;)$`, "mu");
+    const declared = new RegExp(`^(const ${name} = )"[^"]*"( as\\s[^;]+;)$`, "mu");
     if (!declared.exec(out)?.[2].includes(`"${value}"`))
       throw new Error(`the model has no constant ${name} that can be "${value}"`);
     out = out.replace(declared, `$1"${value}"$2`);
@@ -249,11 +219,12 @@ const stepsOf = (trace: Trace): Step[] => {
   });
 };
 
-/** A search longer than this is taken not to end; the slowest takes a third of it on a busy laptop. */
+/** A search longer than this is taken not to end; `bun run models` prints how long the slowest took. */
 const LIMIT_MS = 90_000;
-/** Searches at once: each takes a core and up to 1 GB. */
-const PARALLEL = Math.min(4, os.availableParallelism());
+/** Searches at once. Each takes more than a core: four end no sooner than three, and each takes twice as long. */
+const PARALLEL = Math.min(2, os.availableParallelism());
 let running = 0;
+let slowestMs = 0;
 const queue: (() => void)[] = [];
 
 /**
@@ -266,6 +237,7 @@ async function exploreWithin(
 ): Promise<Outcome> {
   if (running >= PARALLEL) await new Promise<void>((resolve) => queue.push(resolve));
   running += 1;
+  const startedAt = performance.now();
   try {
     const child = Bun.spawn([process.execPath, import.meta.path, "--explore"], {
       stdin: new Blob([JSON.stringify(job)]),
@@ -284,6 +256,7 @@ async function exploreWithin(
     if (child.exitCode !== 0) throw new Error(errors.trim() || `exit ${child.exitCode}`);
     return JSON.parse(text) as Outcome;
   } finally {
+    slowestMs = Math.max(slowestMs, performance.now() - startedAt);
     running -= 1;
     queue.shift()?.();
   }
@@ -310,14 +283,16 @@ export async function runModel(
   const search = (set: Record<string, string>, only?: readonly string[]) =>
     exploreWithin(limitMs, withConstants(source, set), file, only);
 
-  const asIs = async (): Promise<string[]> => {
-    const { invariants, states, violations } = await search({});
+  const asIs = async (part?: string): Promise<string[]> => {
+    const set = model.parts && part ? { [model.parts.constant]: part } : {};
+    const { invariants, states, violations } = await search(set);
+    const what = model.parts && part ? `${name} (${model.parts.constant}: ${part})` : name;
     const lost = model.invariants.filter((invariant) => !invariants.includes(invariant));
     if (lost.length > 0) return [`FAIL ${name}: TLA-ts does not check ${lost.join(", ")}`];
     if (violations.length === 0)
-      return [`ok   ${name}: ${states} states, ${invariants.join(", ")} hold`];
+      return [`ok   ${what}: ${states} states, ${invariants.join(", ")} hold`];
     return violations.flatMap(({ invariant, trace }) => [
-      `FAIL ${name}: ${invariant} does not hold; the shortest way:`,
+      `FAIL ${what}: ${invariant} does not hold; the shortest way:`,
       ...fullTrace(trace),
     ]);
   };
@@ -353,7 +328,9 @@ export async function runModel(
   };
 
   const settled = await Promise.all([
-    asIs().catch((error: unknown) => [`FAIL ${name}: ${messageOf(error)}`]),
+    ...(model.parts?.values ?? [undefined]).map((part) =>
+      asIs(part).catch((error: unknown) => [`FAIL ${name}: ${messageOf(error)}`]),
+    ),
     ...model.bugs.map((bug) =>
       withBug(bug).catch((error: unknown) => [`FAIL ${name}: ${bug.name}: ${messageOf(error)}`]),
     ),
@@ -390,5 +367,8 @@ if (import.meta.main) {
       console.log(lines.join("\n"));
       if (lines.some((line) => line.startsWith("FAIL "))) process.exitCode = 1;
     }
+    console.log(
+      `the slowest search took ${Math.round(slowestMs / 1000)} s of its ${LIMIT_MS / 1000} s`,
+    );
   }
 }

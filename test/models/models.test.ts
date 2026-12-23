@@ -134,6 +134,14 @@ test("a known bug the model no longer finds fails", async () => {
   );
 });
 
+test("a model in parts is searched once for each, and one that fails is named", async () => {
+  const parts = { constant: "STEP", values: ["one", "two"] };
+  const model = { file: "counter.tla.ts", sources: [], invariants: ["small"], parts, bugs: [] };
+  const lines = await runModel(model, COUNTER);
+  expect(lines[0]).toBe("ok   counter (STEP: one): 3 states, small hold");
+  expect(lines[1]).toStartWith("FAIL counter (STEP: two): small does not hold");
+});
+
 test("a constant the model does not have is an error", () => {
   expect(() => withConstants(COUNTER, { STEP: "three" })).toThrow("no constant STEP");
   expect(() => withConstants(COUNTER, { GONE: "two" })).toThrow("no constant GONE");

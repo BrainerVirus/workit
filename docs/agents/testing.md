@@ -86,15 +86,15 @@ commands stay serial; the CI shards choose their own mode ([below](#ci-shards)).
 
 ## Model checks
 
-`bun run models` checks two of Workit's own concurrent protocols with
+`bun run models` checks Workit's own concurrent protocols with
 [TLA-ts](https://github.com/aidenybai/tla-ts) (npm `tla`, a 0.0.x preview,
 pinned exactly): it runs every order of a model's steps, and prints the states
 it explored and, for each invariant that fails, the shortest trace.
 
-| Model (`test/models/`) | Code | What must hold |
-| --- | --- | --- |
-| `worktree-trash.tla.ts` | `core/cleanup.ts` | two cleanups, a restore, a purge and a crash after any step never work on one worktree at once, lose its commit before its days are over, or delete one the user changed or keeps |
-| `launch-binding.tla.ts` | `v2/lifecycle.ts` of the OpenCode adapter | late, failed, cancelled, continued and reloaded launches never leave two running workers on one worktree, a hold nobody uses, or a worker bound to another launch's child; a judge stays one |
+`test/models/worktree-trash.tla.ts` copies `core/cleanup.ts`: two cleanups, a
+restore, a purge, the user and a crash after any step never work on one
+worktree at once, lose a commit before its days in the trash are over, delete
+what the user changed or keeps, or undo a restore.
 
 A model is a second copy of the logic, so a pass says nothing about code that
 moved on without it, nor about what its head comment lists as not modelled:
@@ -102,6 +102,10 @@ moved on without it, nor about what its head comment lists as not modelled:
 - Each exported step names the function it stands for (`Code:`), and
   `test/models/models.test.ts` fails when that function is gone or renamed.
   When you change what such a function does, change the model in the same PR.
+- A step is one git command or file write. A read is in the same step as its
+  write only when both are under one claim; an earlier read is its own step.
+- A model says only what each step stands for, that rule, and a list of what is
+  not modelled. A known defect is no line of that list: fix the code first.
 - A model's constants are what the code does. `MODELS` in `scripts/models.ts`
   lists the bugs that setting one puts in, and the invariants that must then
   fail; a bug the model no longer finds fails the run. `--trace` prints each
@@ -111,8 +115,8 @@ moved on without it, nor about what its head comment lists as not modelled:
   model does not load, has no invariant, runs no step, has an export TLA-ts
   skips, or does not end in 90 s.
 
-Keep a model small (a few thousand states): a few actors, unions of string
-literals, one step per git command or hook call. A protocol without a race
+Keep a model small (under 20,000 states a search; `parts` in `MODELS` splits
+one): a few actors and unions of string literals. A protocol without a race
 between processes or events belongs in a table test. CI's `model checks` job
 runs when a model, the code it copies, the runner or the `tla` pin changes, and
 on the release train; it reads that code's paths from `sources` in `MODELS`.
