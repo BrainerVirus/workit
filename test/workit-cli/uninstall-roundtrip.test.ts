@@ -20,6 +20,10 @@ import os from "node:os";
 import path from "node:path";
 import type { Io } from "@/packages/workit-cli/src/output";
 import { CODEX_LEGACY_MARKETPLACE as OLD } from "@/packages/workit-cli/src/upgrade/codex-marketplace";
+import {
+  claudeStaleWorkitRecords,
+  runHostCommand,
+} from "@/packages/workit-cli/src/admin/host-install";
 import { run as install } from "@/packages/workit-cli/src/verbs/install";
 import { run as setup } from "@/packages/workit-cli/src/verbs/setup";
 import { run as uninstall } from "@/packages/workit-cli/src/verbs/uninstall";
@@ -360,7 +364,7 @@ test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
 );
 
 const oldPlugin = `\n[plugins."workit@${OLD}"]\nenabled = true\n`;
-const oldMarketplace = `\n[marketplaces.${OLD}]\nsource_type = "git"\nsource = "https://example.com/old.git"\n`;
+const oldMarketplace = `\n[marketplaces.${OLD}]\nsource_type = "git"\nsource = "https://github.com/BrainerVirus/workit.git"\n`;
 
 for (const [name, toml, clone] of [
   ["under the earlier marketplace name", oldMarketplace + oldPlugin, OLD],
@@ -388,6 +392,10 @@ posix(
     const config = path.join(w.home, ".codex/config.toml");
     const own = `${readFileSync(config, "utf8")}\n[marketplaces.workit]\nsource_type = "local"\nsource = "/src/workit"\n`;
     write(config, `${own}\n[plugins."workit@workit"]\nenabled = true\n`);
+    write(
+      path.join(w.home, ".codex/plugins/cache/workit/workit/1.0.0/.codex-plugin/plugin.json"),
+      CANONICAL,
+    );
     const run = await runIn(uninstall, w, ["--hosts=codex", "--yes"]);
     expect(run.code, run.text).toBe(0);
     expect(readFileSync(config, "utf8")).toBe(own);
@@ -406,8 +414,182 @@ posix(
     write(registry, value);
     const run = await runIn(uninstall, w, ["--hosts=claude-code", "--preview"]);
     expect(run.text).toContain("plugin uninstall workit@workit --scope user");
-    expect(run.text).not.toContain("claude plugin marketplace remove workit");
+    expect(run.text).not.toContain("\n  claude plugin marketplace remove workit\n");
     expect(run.text).toContain("/src/other");
     expect(existsSync(registry)).toBe(true);
   },
 );
+
+/** Adds to the user's config.toml: a local marketplace and its enabled plugins, each with cached files. */
+const ownCodex = (
+  w: World,
+  market: string,
+  plugins: Record<string, unknown>,
+  source = "/src/gym",
+) => {
+  const root = path.join(w.home, ".codex");
+  const config = path.join(root, "config.toml");
+  const tables = Object.keys(plugins).map(
+    (name) => `\n[plugins."${name}@${market}"]\nenabled = true\n`,
+  );
+  write(
+    config,
+    `${readFileSync(config, "utf8")}\n[marketplaces.${market}]\nsource_type = "local"\nsource = "${source}"\n${tables.join("")}`,
+  );
+  for (const [name, manifest] of Object.entries(plugins))
+    write(
+      path.join(root, `plugins/cache/${market}/${name}/1.0.0/.codex-plugin/plugin.json`),
+      manifest,
+    );
+};
+const GYM = { name: "workit", version: "1.0.0", repository: "https://github.com/me/gym" };
+
+for (const market of ["workit", OLD])
+  posix(
+    `Given the user's own workit@${market} from their own marketplace, Then both stay and the rows say how to remove them`,
+    async () => {
+      const w = world();
+      ownCodex(w, market, { workit: GYM });
+      const before = files(w, "codex");
+      const run = await runIn(uninstall, w, ["--hosts=codex", "--yes"]);
+      expect(run.code, run.text).toBe(0);
+      expect(files(w, "codex")).toEqual(before);
+      expect(run.text).toContain(`\`codex plugin remove workit@${market}\``);
+      expect(run.text).toContain(`\`codex plugin marketplace remove ${market}\``);
+      expect(run.text).toContain("Nothing removed.");
+    },
+  );
+
+posix(
+  "Given the user's own marketplace under the earlier name with their tool and Workit's plugin, Then only Workit's plugin goes",
+  async () => {
+    const w = world();
+    const config = path.join(w.home, ".codex/config.toml");
+    ownCodex(w, OLD, { tool: { name: "tool" } });
+    const before = files(w, "codex");
+    write(config, `${readFileSync(config, "utf8")}\n[plugins."workit@${OLD}"]\nenabled = true\n`);
+    write(
+      path.join(w.home, `.codex/plugins/cache/${OLD}/workit/1.0.0/.codex-plugin/plugin.json`),
+      CANONICAL,
+    );
+    const run = await runIn(uninstall, w, ["--hosts=codex", "--yes"]);
+    expect(run.code, run.text).toBe(0);
+    expect(files(w, "codex")).toEqual(before);
+  },
+);
+
+posix(
+  "Given another plugin installed from Workit's marketplace, Then the marketplace stays and its row names that plugin",
+  async () => {
+    const w = world();
+    ownCodex(w, "workit", { tool: { name: "tool" } }, "https://github.com/BrainerVirus/workit.git");
+    const before = files(w, "codex");
+    const run = await runIn(uninstall, w, ["--hosts=codex", "--yes"]);
+    expect(files(w, "codex")).toEqual(before);
+    expect(run.text).toContain("tool@workit");
+  },
+);
+
+posix(
+  "Given a registered workit@workit without files whose marketplace is the user's, Then it stays; with that marketplace gone, it goes",
+  async () => {
+    const w = world();
+    const config = path.join(w.home, ".codex/config.toml");
+    const base = readFileSync(config, "utf8");
+    const plugin = `\n[plugins."workit@workit"]\nenabled = true\n`;
+    const own = `${base}\n[marketplaces.workit]\nsource_type = "local"\nsource = "/src/gym"\n${plugin}`;
+    write(config, own);
+    await runIn(uninstall, w, ["--hosts=codex", "--yes"]);
+    expect(readFileSync(config, "utf8")).toBe(own);
+    write(config, base + plugin);
+    await runIn(uninstall, w, ["--hosts=codex", "--yes"]);
+    expect(readFileSync(config, "utf8")).toBe(base);
+  },
+);
+
+posix(
+  "Given an agent of the user's that starts as Workit's do but has another name, Then it stays",
+  async () => {
+    const { w } = await installed("codex");
+    const mine = path.join(w.home, ".codex/agents/workit-gym.toml");
+    write(mine, '# Generated by Workit 2.0.0 from x\nname = "gym"\n');
+    await runIn(uninstall, w, ["--hosts=codex", "--yes"]);
+    expect(existsSync(mine)).toBe(true);
+    expect(existsSync(path.join(w.home, ".codex/agents/workit-verifier.toml"))).toBe(false);
+  },
+);
+
+/** The user's own plugin in Claude Code's registry, with the marketplace it came from. */
+const ownClaude = (w: World, id: string, source: unknown, manifest: unknown = GYM) => {
+  const root = path.join(w.home, ".claude/plugins");
+  const [name, market] = id.split("@");
+  const dir = path.join(root, "cache", market, name, "1.0.0");
+  if (manifest) write(path.join(dir, ".claude-plugin/plugin.json"), manifest);
+  const known = JSON.parse(readFileSync(path.join(root, "known_marketplaces.json"), "utf8"));
+  write(path.join(root, "known_marketplaces.json"), { ...known, [market]: { source } });
+  const registry = JSON.parse(readFileSync(path.join(root, "installed_plugins.json"), "utf8"));
+  registry.plugins[id] = [{ installPath: dir, version: "1.0.0", scope: "user" }];
+  write(path.join(root, "installed_plugins.json"), registry);
+};
+const LOCAL = { source: "directory", path: "/src/gym" };
+const WORKIT_SOURCE = { source: "github", repo: "BrainerVirus/workit" };
+
+posix(
+  "Given the user's own workit@workit in Claude Code, Then plugin and marketplace stay and the rows say how to remove them",
+  async () => {
+    const w = world();
+    ownClaude(w, "workit@workit", LOCAL);
+    const before = files(w, "claude-code");
+    const run = await runIn(uninstall, w, ["--hosts=claude-code", "--yes"]);
+    expect(run.code, run.text).toBe(0);
+    expect(files(w, "claude-code")).toEqual(before);
+    expect(run.text).toContain("`claude plugin uninstall workit@workit --scope user`");
+    expect(run.text).toContain("`claude plugin marketplace remove workit`");
+  },
+);
+
+posix(
+  "Given the user's other plugin from Workit's marketplace in Claude Code, Then the marketplace stays",
+  async () => {
+    const w = world();
+    ownClaude(w, "tool@workit", WORKIT_SOURCE, { name: "tool" });
+    const before = files(w, "claude-code");
+    const run = await runIn(uninstall, w, ["--hosts=claude-code", "--yes"]);
+    expect(files(w, "claude-code")).toEqual(before);
+    expect(run.text).toContain("tool@workit");
+  },
+);
+
+test("Given Claude Code records named workit, Then only one of Workit's whose files are gone is stale", () => {
+  const stale = (id: string, source: unknown, manifest: unknown) => {
+    const w = world();
+    ownClaude(w, id, source, manifest);
+    return claudeStaleWorkitRecords(w.home, w.env);
+  };
+  expect(stale("workit@workit", WORKIT_SOURCE, null)).toEqual(["workit@workit"]);
+  expect(stale("workit@workit", LOCAL, null)).toEqual([]);
+  expect(stale("workit@workit", LOCAL, GYM)).toEqual([]);
+  expect(stale("workit@mine", LOCAL, GYM)).toEqual([]);
+});
+
+test("Given the user's own OpenCode plugins named like Workit, Then uninstall leaves the file as it is", async () => {
+  const w = world();
+  const config = path.join(w.home, ".config/opencode/opencode.json");
+  const mine = '{\n  "plugins": ["workit", "workit@1.0.0", "local/workit", "workit-gym"]\n}\n';
+  write(config, mine);
+  const run = await runIn(uninstall, w, ["--hosts=opencode", "--yes"]);
+  expect(run.code, run.text).toBe(0);
+  expect(readFileSync(config, "utf8")).toBe(mine);
+});
+
+test("Given a host command that hangs, Then its error says it timed out, not only exit 1", () => {
+  const step = {
+    command: process.execPath,
+    args: ["-e", "setInterval(() => {}, 1000)"],
+    purpose: "x",
+  };
+  const w = world();
+  const result = runHostCommand(step, { home: w.home, env: w.env, timeoutMs: 300 });
+  expect(result.exitCode).not.toBe(0);
+  expect(result.stderr).toContain("timed out after 0.3 s");
+});

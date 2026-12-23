@@ -73,11 +73,14 @@ test("Codex setup moves an install registered under the old marketplace name to 
     mkdirSync(path.join(cached, ".codex-plugin"), { recursive: true });
     writeFileSync(
       path.join(cached, ".codex-plugin", "plugin.json"),
-      JSON.stringify({ name: "workit" }),
+      JSON.stringify({
+        name: "workit",
+        repository: "https://github.com/BrainerVirus/workit",
+      }),
     );
     writeFileSync(
       path.join(home, ".codex", "config.toml"),
-      `[marketplaces.${oldName}]\nsource = "x"\n\n[plugins."workit@${oldName}"]\nenabled = true\n`,
+      `[marketplaces.${oldName}]\nsource = "https://github.com/BrainerVirus/workit.git"\n\n[plugins."workit@${oldName}"]\nenabled = true\n`,
     );
     for (const mode of ["install", "upgrade"] as const) {
       const commands = planHostInstall("codex", {

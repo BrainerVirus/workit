@@ -36,6 +36,7 @@ import {
 } from "./host-permissions";
 import {
   claudeConfigDir,
+  claudeMarketplacesFile,
   claudeWorkitInstalls,
   findHostExecutable,
   hostCommand,
@@ -44,8 +45,7 @@ import {
   type HostCommandRunner,
 } from "./host-install";
 import {
-  claudeMarketplaceRemoval,
-  claudeMarketplacesFile,
+  claudeRemoval,
   codexAgentFiles,
   codexRemoval,
   codexStillThere,
@@ -671,7 +671,7 @@ export function planUninstall(paths: UninstallPaths = {}): UninstallPlan {
   // pin is never recorded.
   const { home, env } = hostPaths;
   const claudeInstalls = claudeWorkitInstalls(home, env, paths.cwd ?? process.cwd());
-  const claudeMarketplace = claudeMarketplaceRemoval(home, env, claudeInstalls);
+  const claudeNative = claudeRemoval(home, env, claudeInstalls);
   const claudeRegistry = path.join(claudeConfigDir(home, env), "plugins", "installed_plugins.json");
   const marketplaces = claudeMarketplacesFile(home, env);
   const registryUnreadable = [
@@ -680,7 +680,7 @@ export function planUninstall(paths: UninstallPaths = {}): UninstallPlan {
   ];
   // The host command needs `claude`: the plan says so now, not apply later.
   const claudeMissing =
-    claudeInstalls.length > 0 || (claudeMarketplace && "step" in claudeMarketplace)
+    claudeInstalls.length > 0 || claudeNative.steps.length > 0
       ? missingCommand("claude", paths, "; install Claude Code or put claude on PATH")
       : [];
   const claude: UninstallHostPlan = {
@@ -700,21 +700,15 @@ export function planUninstall(paths: UninstallPaths = {}): UninstallPlan {
         cwd: install.projectPath,
       })),
       // After the plugin, and from the home: a project's own settings stay out of it.
-      ...(claudeMarketplace && "step" in claudeMarketplace
-        ? [
-            {
-              kind: "host-command" as const,
-              path: claudeMarketplace.step.path,
-              detail: `claude ${claudeMarketplace.step.args.join(" ")}`,
-              command: "claude" as const,
-              args: claudeMarketplace.step.args,
-              cwd: home,
-            },
-          ]
-        : []),
-      ...(claudeMarketplace && "kept" in claudeMarketplace
-        ? [{ kind: "keep-foreign" as const, ...claudeMarketplace.kept }]
-        : []),
+      ...claudeNative.steps.map((step) => ({
+        kind: "host-command" as const,
+        path: step.path,
+        detail: `claude ${step.args.join(" ")}`,
+        command: "claude" as const,
+        args: step.args,
+        cwd: home,
+      })),
+      ...claudeNative.kept.map((part) => ({ kind: "keep-foreign" as const, ...part })),
     ],
   };
 
@@ -951,12 +945,7 @@ const hostCommandPending = (
       ? () => codexRemoval(res.codexHome).steps.some((step) => step.args.join(" ") === line)
       : null;
   if (CLAUDE_MARKETPLACE.test(line))
-    return action.cwd === home
-      ? () => {
-          const left = claudeMarketplaceRemoval(home, env, []);
-          return left !== null && "step" in left;
-        }
-      : null;
+    return action.cwd === home ? () => claudeRemoval(home, env, []).steps.length > 0 : null;
   const [, id, scope] = CLAUDE_UNINSTALL.exec(line) ?? [];
   // user scope runs anywhere; project/local only from their project.
   if (!id || (scope === "user") !== (action.cwd === null)) return null;

@@ -114,7 +114,7 @@ export const codexWorkitPlugins = (codexHome: string): CodexWorkitPlugin[] => {
 };
 
 /** A marketplace in config.toml: its `source`, or null when it is not configured. */
-export const codexMarketplace = (codexHome: string, name: string): { source: string } | null => {
+const codexMarketplace = (codexHome: string, name: string): { source: string } | null => {
   const table = readTomlTables(path.join(codexHome, "config.toml")).get(`marketplaces\0${name}`);
   return table ? { source: String(table.source ?? "") } : null;
 };
@@ -123,11 +123,123 @@ export const codexMarketplace = (codexHome: string, name: string): { source: str
 export const codexMarketplaceClone = (codexHome: string, name: string): string =>
   path.join(codexHome, ".tmp", "marketplaces", name);
 
-/** `[plugins."workit@<marketplace>"]` in Codex's config.toml, not disabled. */
-export const codexPluginRegistered = (configFile: string, marketplace: string): boolean =>
-  codexWorkitPlugins(path.dirname(configFile)).some(
-    (plugin) => plugin.marketplace === marketplace && plugin.enabled,
+/** The names Workit's install gave its marketplace; anyone may use them, so a name proves nothing. */
+export const CODEX_MARKETPLACES = [CODEX_MARKETPLACE, CODEX_LEGACY_MARKETPLACE];
+
+/** The agent files the Workit plugin copies into `<codexHome>/agents/`. */
+export const CODEX_AGENT_FILES = [
+  "workit-babysitter.toml",
+  "workit-decider.toml",
+  "workit-implementer.toml",
+  "workit-reviewer.toml",
+  "workit-verifier.toml",
+];
+
+/** Whether a marketplace source is Workit's repository: a URL, an SSH address or `owner/repo`. */
+export const isWorkitRepository = (source: string): boolean =>
+  /(?:^|[/:])brainervirus\/workit(?:\.git)?\/?$/iu.test(source);
+
+type CodexManifest = { name?: string; repository?: string | { url?: string } };
+
+/** The package's own manifests; none when its files are missing or cut short. */
+const codexManifests = (root: string) =>
+  [path.join(root, ".codex-plugin", "plugin.json"), path.join(root, "package.json")].flatMap(
+    (file) => {
+      try {
+        const manifest: CodexManifest | null = JSON.parse(readFileSync(file, "utf8"));
+        return manifest && typeof manifest === "object" ? [manifest] : [];
+      } catch {
+        return [];
+      }
+    },
   );
+
+export const isCanonicalCodexPackage = (root: string): boolean =>
+  codexManifests(root).some(({ name, repository }) => {
+    const url = typeof repository === "string" ? repository : repository?.url;
+    return (
+      (name === "workit" || name === "@workit-dev/codex") &&
+      url?.replace(/\.git$/, "").toLowerCase() === "https://github.com/brainervirus/workit"
+    );
+  });
+
+/**
+ * Why a `workit@…` plugin is not proven to be Workit's, or null when it is:
+ * its cached files name Workit's repository, or it has none and its
+ * marketplace is Workit's, or was and is gone (a half moved install).
+ */
+export const codexPluginDoubt = (codexHome: string, plugin: CodexWorkitPlugin): string | null => {
+  const roots = plugin.versions.map((version) => path.join(plugin.cache, version));
+  if (roots.some(isCanonicalCodexPackage)) return null;
+  if (roots.some((root) => codexManifests(root).length > 0))
+    return "its files do not name Workit's repository";
+  const configured = codexMarketplace(codexHome, plugin.marketplace);
+  if (configured)
+    return isWorkitRepository(configured.source)
+      ? null
+      : `its files are missing and its marketplace comes from ${configured.source || "an unknown source"}`;
+  return CODEX_MARKETPLACES.includes(plugin.marketplace)
+    ? null
+    : "its files and its marketplace are missing";
+};
+
+/** The other plugins, registered or cached, that come from a marketplace. */
+const codexPluginsFrom = (codexHome: string, name: string): string[] => {
+  const ids = [...readTomlTables(path.join(codexHome, "config.toml")).keys()]
+    .map((key) => key.split("\0"))
+    .filter(([kind, id, ...rest]) => kind === "plugins" && rest.length === 0 && id)
+    .map(([, id]) => id);
+  const cached = dirNames(path.join(codexHome, "plugins", "cache", name)).map(
+    (plugin) => `${plugin}@${name}`,
+  );
+  const doubtful = codexWorkitPlugins(codexHome).some(
+    (plugin) => plugin.marketplace === name && codexPluginDoubt(codexHome, plugin) !== null,
+  );
+  return [...new Set([...ids, ...cached])].filter(
+    (id) => id.endsWith(`@${name}`) && (id !== `workit@${name}` || doubtful),
+  );
+};
+
+/** The remote a clone was made from, null when it does not say. */
+const cloneSource = (clone: string): string | null => {
+  try {
+    const config = readFileSync(path.join(clone, ".git", "config"), "utf8");
+    return /^\s*url\s*=\s*(\S+)/mu.exec(config)?.[1] ?? null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Why the marketplace of that name is not proven to be Workit's alone, null
+ * when it is; undefined when there is none. A clone config.toml does not name
+ * is what a killed add leaves: Codex lists nothing from it and refuses the
+ * next add, so only a remote of someone else's keeps it.
+ */
+export const codexMarketplaceDoubt = (
+  codexHome: string,
+  name: string,
+): string | null | undefined => {
+  const configured = codexMarketplace(codexHome, name);
+  const clone = codexMarketplaceClone(codexHome, name);
+  if (!configured && !existsSync(clone)) return undefined;
+  const source = configured ? configured.source : cloneSource(clone);
+  if (source !== null && !isWorkitRepository(source))
+    return `it comes from ${source || "an unknown source"}, not from Workit's repository`;
+  const users = codexPluginsFrom(codexHome, name);
+  return users.length > 0 ? `${users.join(", ")} ${users.length === 1 ? "uses" : "use"} it` : null;
+};
+
+/** Workit's own plugin is in Codex's config.toml under that marketplace, not disabled. */
+export const codexPluginRegistered = (configFile: string, marketplace: string): boolean => {
+  const codexHome = path.dirname(configFile);
+  return codexWorkitPlugins(codexHome).some(
+    (plugin) =>
+      plugin.marketplace === marketplace &&
+      plugin.enabled &&
+      codexPluginDoubt(codexHome, plugin) === null,
+  );
+};
 
 /**
  * The Codex commands that move an install off the old marketplace name. Codex
@@ -135,8 +247,10 @@ export const codexPluginRegistered = (configFile: string, marketplace: string): 
  * added; its plugin keeps running from Codex's cache, and is removed last. Its
  * registration is also the record of a move under way: killed or failed at any
  * step, Codex still has Workit and the next run finds the old name and goes on.
- * Null when neither config.toml nor `installed` (Codex's inventory listed a
- * Workit plugin under the old marketplace) shows an old registration.
+ * Null when neither config.toml nor `installed` (Codex's inventory listed
+ * Workit's npm plugin under the old marketplace) shows an old registration of
+ * Workit's; one of the user's under that name is left alone. Throws when a
+ * marketplace of the user's holds the new name.
  */
 export const codexMigrationSteps = (
   configFile: string,
@@ -147,20 +261,31 @@ export const codexMigrationSteps = (
     plugin:
       options.installed === true ||
       codexWorkitPlugins(codexHome).some(
-        (plugin) => plugin.marketplace === CODEX_LEGACY_MARKETPLACE && plugin.registered,
+        (plugin) =>
+          plugin.marketplace === CODEX_LEGACY_MARKETPLACE &&
+          plugin.registered &&
+          codexPluginDoubt(codexHome, plugin) === null,
       ),
     // Only config.toml knows whether the old marketplace is configured: removing
     // one Codex does not have exits 1 and would fail the whole migration.
-    marketplace: codexMarketplace(codexHome, CODEX_LEGACY_MARKETPLACE) !== null,
+    marketplace:
+      codexMarketplace(codexHome, CODEX_LEGACY_MARKETPLACE) !== null &&
+      codexMarketplaceDoubt(codexHome, CODEX_LEGACY_MARKETPLACE) === null,
   };
   if (!legacy.marketplace && !legacy.plugin) return null;
+  // Codex would install `workit` from the user's marketplace and Workit's own would then go.
+  const present = codexMarketplace(codexHome, CODEX_MARKETPLACE);
+  if (present && !isWorkitRepository(present.source))
+    throw new Error(
+      `a marketplace named ${CODEX_MARKETPLACE} from ${present.source || "an unknown source"} is in the way of Workit's; if you do not need it, run \`codex plugin marketplace remove ${CODEX_MARKETPLACE}\`, then run this again`,
+    );
   const steps: CodexStep[] = [];
   if (legacy.marketplace)
     steps.push({
       args: ["plugin", "marketplace", "remove", CODEX_LEGACY_MARKETPLACE],
       purpose: "Remove the Workit Codex marketplace registered under the old name",
     });
-  const added = codexMarketplace(codexHome, CODEX_MARKETPLACE) !== null;
+  const added = present !== null;
   // An add killed between its clone and config.toml: Codex refuses the next add until it is removed.
   if (!added && existsSync(codexMarketplaceClone(codexHome, CODEX_MARKETPLACE)))
     steps.push({

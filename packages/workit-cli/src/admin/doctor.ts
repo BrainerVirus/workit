@@ -154,6 +154,7 @@ import {
   CODEX_AGENT_MARKER,
   CODEX_LEGACY_MARKETPLACE,
   codexHomeDir,
+  codexPluginDoubt,
   codexWorkitPlugins,
   readTomlTables,
 } from "../upgrade/codex-marketplace";
@@ -968,7 +969,13 @@ const codexHomeOf = (res: Resolved): string => res.codexHome ?? codexHomeDir(res
 const codexWorkitInstalls = (res: Resolved): CodexWorkitInstall[] => {
   const codexHome = codexHomeOf(res);
   return codexWorkitPlugins(codexHome)
-    .filter((plugin) => plugin.enabled)
+    .filter(
+      (plugin) =>
+        plugin.enabled &&
+        // The user's own `workit` under the earlier name is not a move to finish.
+        (plugin.marketplace !== CODEX_LEGACY_MARKETPLACE ||
+          codexPluginDoubt(codexHome, plugin) === null),
+    )
     .map(({ id, marketplace, cache, versions }) => {
       const version = versions.reduce<string | null>(
         (best, v) => (best && semverAtLeast(best, v) ? best : v),

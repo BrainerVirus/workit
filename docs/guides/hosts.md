@@ -438,8 +438,12 @@ sessions are never killed; that host is skipped with its pid.
 Uninstall with `workit uninstall`. It runs `codex plugin remove workit@workit`
 and `codex plugin marketplace remove workit` (and the same for an install under
 the earlier marketplace name), then deletes the agent files the plugin copied to
-`~/.codex/agents/`. Your own plugins, marketplaces and agents stay, a
-marketplace named `workit` that you added from a checkout included.
+`~/.codex/agents/`. Your own plugins, marketplaces and agents stay, also
+under the names Workit uses: a plugin goes when its files or its marketplace name
+Workit's repository, and a marketplace when it is Workit's repository and no
+other plugin comes from it. For one that stays, the row says why and which
+command removes it. Claude Code's follow the same rule. `workit upgrade` also
+leaves a marketplace of yours under the earlier name alone.
 
 An install registered under the marketplace's earlier name is moved by
 `workit upgrade` (and `workit setup`): it removes that marketplace, registers

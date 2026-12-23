@@ -137,6 +137,8 @@ export const sources = (
         fromNpm(plugin),
     );
     if (legacy || codexPluginRegistered(paths.codexConfig, CODEX_LEGACY_MARKETPLACE)) {
+      // A move that cannot run (a marketplace of the user's holds the new name) fails this host here.
+      codexMigrationSteps(paths.codexConfig, { installed: legacy !== undefined });
       result.push({
         host: "codex",
         selector: "@workit-dev/codex",

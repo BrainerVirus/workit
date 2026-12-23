@@ -359,7 +359,10 @@ const applyEntry = async (
     // The inventory lists no plugin whose marketplace is gone; config.toml does.
     codexPluginRegistered(paths.codexConfig, CODEX_LEGACY_MARKETPLACE) ||
     installed.some(
-      (plugin) => plugin.name === "workit" && plugin.marketplaceName === CODEX_LEGACY_MARKETPLACE,
+      (plugin) =>
+        plugin.name === "workit" &&
+        plugin.marketplaceName === CODEX_LEGACY_MARKETPLACE &&
+        plugin.source?.package === "@workit-dev/codex",
     )
   )
     return fail(
