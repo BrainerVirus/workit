@@ -53,6 +53,8 @@ export type V2SessionInfo = {
   outcome?: "succeeded" | "failed" | "interrupted";
   /** The agent the session runs as, when the host's lookup says it. */
   agent?: string;
+  /** Whether a run is in progress; undefined when the host does not say. */
+  running?: boolean;
 };
 
 export type V2LifecycleDeps = {
@@ -385,8 +387,8 @@ const runOf = (entry: Worker): number =>
 /** The call that continues a worker, on its row until its child runs again: a reload keeps it. */
 const callLine = (callID: string): string => `CONTINUING CALL: ${callID}`;
 
-const continuedBy = (entry: Worker, callID: string): boolean =>
-  entry.data.assignment.scope.description.split("\n").includes(callLine(callID));
+const openCallOf = (entry: Worker): string | undefined =>
+  /^CONTINUING CALL: (\S+)$/mu.exec(entry.data.assignment.scope.description)?.[1];
 
 /** Where a started worker works: a start whose second write failed left only its launch line. */
 const workplaceOf = (entry: Worker): string | null =>
@@ -458,7 +460,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
   const childAgents = new Map<string, string>();
   /** Running children the lead sent more work: their next run is that work, not a stray start. */
   const followUps = new Set<string>();
-  /** The last round's report by the call that continues its worker, put back when that call fails. */
+  /** The last round's report by each continuing call this plugin let through, put back when it fails. */
   const lastReports = new Map<string, Worker["data"]["report"]>();
   /** When each child was last continued: an event published before is of an older run. */
   const continuedAt = new Map<string, number>();
@@ -1115,10 +1117,31 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
   /** A continuation that failed before its child ran again: the worker is stopped as it was. */
   const undoContinuation = (child: string, callID: string): void =>
     changeRunning(child, (row) => {
-      if (!continuedBy(row, callID)) return row;
+      if (openCallOf(row) !== callID) return row;
       const report = row.data.report ?? lastReports.get(callID) ?? null;
       return { ...row, data: { ...row.data, state: "stopped", report } };
     });
+
+  /**
+   * Stops a worker whose continuing call ended while no plugin listened: its
+   * child does not run, and its lead is past that call (a next step or run of
+   * the lead, or no run at all). Should the child start after all, it runs on.
+   */
+  const settleForgotten = async (sessionID: string, terminal: boolean): Promise<void> => {
+    const listed = new TaskStore(root).listTasks();
+    for (const { task, entry } of rowsOf(listed.ok ? listed.data : [])) {
+      const [child, callID] = [handleOf(entry), openCallOf(entry)];
+      const lead = workerCoordinatorFor(task, entry);
+      if (entry.data.state !== "running" || !child || !callID || !lead) continue;
+      if (lastReports.has(callID) || child === sessionID) continue;
+      if (lead !== sessionID && !(terminal && (await readSession(lead))?.running === false))
+        continue;
+      if ((await readSession(child))?.running !== false) continue;
+      lifecycleBindings.set(child, { parentID: lead, taskId: task.id, workerId: entry.id });
+      followUps.add(child);
+      undoContinuation(child, callID);
+    }
+  };
 
   /** The child of a continuation runs: its call's failure no longer stops the worker. */
   const continuationRuns = (child: string): void =>
@@ -1641,10 +1664,12 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
         rememberFailed(open ?? launchOf(coordinator, event.id, event.input));
     const run = child ? runOfChild(child) : undefined;
     if (event.status === "error" && continued !== undefined) {
-      undoContinuation(String(continued), event.id);
       followUps.delete(String(continued));
+      // The start of a child that runs may have come while no plugin listened.
+      if ((await readSession(String(continued)))?.running !== true)
+        undoContinuation(String(continued), event.id);
+      lastReports.delete(event.id);
     }
-    lastReports.delete(event.id);
     // While a continued child runs, its session still shows the last run's
     // outcome: only this call's output or the run's own event ends it.
     const continues = continued !== undefined;
@@ -1810,6 +1835,8 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     // Taken before any runs: one that fails again owes its end anew.
     const due = [...owedEnds].filter(([owing]) => terminal || (owing === sessionID && !starts));
     for (const [, write] of due) await write();
+    if (sessionID && (starts || terminal || type === "session.step.started"))
+      await settleForgotten(sessionID, terminal);
     if (!starts && !terminal && type !== "session.deleted") return;
     if (!sessionID) return;
     if (terminal) endedLeads.add(sessionID);

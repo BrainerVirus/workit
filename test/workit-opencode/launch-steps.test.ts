@@ -40,7 +40,12 @@ afterEach(() => {
 });
 
 const LEAD = "ses_lead";
-type Session = { parentID?: string; outcome?: string; agent?: string };
+type Session = {
+  parentID?: string;
+  outcome?: string;
+  agent?: string;
+  time?: { busy: number; idle?: number };
+};
 type Input = Record<string, unknown>;
 
 const git = (cwd: string, ...args: string[]): string => {
@@ -196,7 +201,7 @@ const plugin = async (root: string, sessions: Record<string, Session>) => {
     expect(await launch(id, input)).toBeNull();
     await started(id, input, child);
   };
-  return { slow, call, launch, created, began, started, finished, failed, ended, run };
+  return { slow, emit, call, launch, created, began, started, finished, failed, ended, run };
 };
 
 const slice = (id: string) => ({
@@ -1547,6 +1552,86 @@ test("Given an end queued behind a slow event, When the lead cancels and continu
     answer();
     return queued;
   });
+});
+
+/** What the host says of a session's run. */
+const RUNS = { busy: 2, idle: 1 };
+const IDLE = { busy: 1, idle: 2 };
+
+/** `ses_a` continued by a call that a plugin which has since reloaded let through. */
+const forgotten = async () => {
+  const { value, prompt } = await pair();
+  await value.host.ended("ses_a");
+  value.sessions[LEAD].time = RUNS;
+  value.sessions.ses_a.time = IDLE;
+  expect(await value.host.launch("call_more", more)).toBeNull();
+  const host = await value.restart();
+  const state = () => value.by("ses_a")?.data.state;
+  return { value, prompt, host, state };
+};
+
+for (const [name, type, session] of [
+  ["the lead's next step", "session.step.started", LEAD],
+  ["the end of the lead's run", "session.execution.failed", LEAD],
+  ["another run's end once the lead is idle", "session.execution.succeeded", "ses_b"],
+] as const)
+  test(`Given a continuation whose call failed while no plugin listened, When ${name} comes, Then the worker is stopped unless its child runs or the host does not say`, async () => {
+    const { value, prompt, host, state } = await forgotten();
+    if (session !== LEAD) {
+      // The lead still runs, so its call may be open.
+      await host.emit(type, session);
+      expect(state()).toBe("running");
+      value.sessions[LEAD].time = IDLE;
+    }
+    for (const time of [RUNS, undefined]) {
+      value.sessions.ses_a.time = time;
+      await host.emit(type, session);
+      expect(state()).toBe("running");
+    }
+    value.sessions.ses_a.time = IDLE;
+    const down = Promise.reject(new Error("down"));
+    down.catch(() => {});
+    host.slow.ses_a = down;
+    await host.emit(type, session);
+    expect(state()).toBe("running");
+    delete host.slow.ses_a;
+    await host.emit(type, session);
+    expect(state()).toBe("stopped");
+    expect(await host.launch("call_next", implementer("Next", prompt))).toBeNull();
+  });
+
+test("Given a continuation stopped as forgotten, When its child starts after all, Then the same worker runs again", async () => {
+  const { host, state } = await forgotten();
+  await host.emit("session.step.started", LEAD);
+  expect(state()).toBe("stopped");
+  await host.began("ses_a");
+  expect(state()).toBe("running");
+});
+
+test("Given a continuation this plugin let through, When the lead's next step comes before the child starts, Then the worker stays running", async () => {
+  const { value } = await pair();
+  await value.host.ended("ses_a");
+  value.sessions.ses_a.time = IDLE;
+  expect(await value.host.launch("call_more", more)).toBeNull();
+  await value.host.emit("session.step.started", LEAD);
+  expect(value.by("ses_a")?.data.state).toBe("running");
+});
+
+test("Given a continuation whose child started while no plugin listened, When its call fails late, Then the worker stays running while the host says the child runs", async () => {
+  const { value, host, state } = await forgotten();
+  value.sessions.ses_a.time = RUNS;
+  await host.failed("call_more", more);
+  expect(state()).toBe("running");
+  await host.ended("ses_a");
+  expect(state()).toBe("stopped");
+});
+
+test("Given a continuation from before a plugin reload, When its call fails and the host does not answer for the child, Then the worker is stopped", async () => {
+  const { host, state } = await forgotten();
+  host.slow.ses_a = Promise.reject(new Error("down"));
+  host.slow.ses_a.catch(() => {});
+  await host.failed("call_more", more);
+  expect(state()).toBe("stopped");
 });
 
 test("Given a launch lost before a plugin reload, When the lead's own run has ended, Then a later child binds at its session.created again", async () => {

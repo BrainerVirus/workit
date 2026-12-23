@@ -150,6 +150,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
             directory: session.directory,
             outcome: session.outcome,
             agent: session.agent,
+            running: session.running,
           }
         : null;
     },
