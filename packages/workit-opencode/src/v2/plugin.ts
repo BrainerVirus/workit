@@ -20,6 +20,7 @@ import { boundInput, nativeWorkerFor, toolCallerFor } from "../tools/workit";
 import type { WorkerBinding } from "@workit-dev/core/src/core/worker-binding";
 import { createContextTool } from "../tools/context";
 import { createV2Lifecycle } from "./lifecycle";
+import type { ChildFacts } from "./worktree-holds";
 import {
   createClaudeDelivery,
   injectAgentContext,
@@ -84,6 +85,7 @@ type V2Session = {
   /** When the last run began, and when the last one ended. */
   busy?: number;
   idle?: number;
+  updated?: number;
   /** An undo the next prompt will commit, which also deletes messages sent before that. */
   undoStaged?: boolean;
 };
@@ -111,6 +113,7 @@ const sessionFacts = async (ctx: Context, sessionID: string): Promise<V2Session 
       running: runInProgress(session.time ?? {}),
       busy: session.time?.busy,
       idle: session.time?.idle,
+      updated: session.time?.updated,
       undoStaged: session.revert !== undefined,
     };
   } catch {
@@ -122,6 +125,16 @@ const sessionFacts = async (ctx: Context, sessionID: string): Promise<V2Session 
 const childRuns = async (ctx: Context, parentID: string): Promise<boolean> => {
   const { data } = await ctx.session.list({ parentID, limit: 100 });
   return data.some((child) => childStillRuns(child.time, Date.now()));
+};
+
+/** What the host shows of the session's direct children, one just launched as running. */
+const childrenOf = async (ctx: Context, parentID: string): Promise<ChildFacts[]> => {
+  const { data } = await ctx.session.list({ parentID, limit: 100 });
+  return data.map(({ time }) => ({
+    running: childStillRuns(time, Date.now()),
+    busy: time.busy ?? time.created,
+    updated: time.updated,
+  }));
 };
 
 /** The pause before the event stream is opened again, doubled per try without an event. */
@@ -158,9 +171,11 @@ const setup = async (ctx: Context): Promise<() => void> => {
             running: session.running,
             busy: session.busy,
             idle: session.idle,
+            updated: session.updated,
           }
         : null;
     },
+    childrenOf: (sessionID) => childrenOf(ctx, sessionID),
   });
   const claude = createClaudeDelivery(root, lifecycle.directChildren, (message) =>
     ctx.session.synthetic(message),
@@ -193,7 +208,11 @@ const setup = async (ctx: Context): Promise<() => void> => {
       nativeWorker: nativeWorkerFor(lifecycle.directChildren, session.id),
     });
     const run = core[family] as unknown as (request: unknown) => unknown;
-    return run.call(core, parsed.data);
+    const result = run.call(core, parsed.data) as { ok: boolean };
+    const { action, workerId: named } = parsed.data as { action: string; workerId?: string };
+    if (family === "worker" && action === "cancel" && result.ok && named)
+      lifecycle.workerCancelled(named);
+    return result;
   };
   await ctx.tool.transform((editor) => {
     for (const spec of WORKIT_TOOL_CATALOG) {
