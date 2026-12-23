@@ -8,6 +8,12 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
+import {
+  inRepoLedger,
+  shellWrites,
+  underConfig,
+  underRegistry,
+} from "@/packages/workit-core/src/hooks/write-gate";
 import { useConfigHome, type ConfigHome } from "@/test/shared/grant-home";
 import { fixture } from "./hook-fixtures";
 
@@ -68,6 +74,81 @@ test("Given a ledger, a store, a state registry or the grants file, When an edit
       expect(reason).toContain(instead);
     }
     expect(refusal("Bash", { command: `cat ${sh(file)}` }), file).toBeNull();
+  }
+});
+
+test("Given one edit command Workit cannot read, When the same call writes a ledger, Then the known write is refused", () => {
+  const file = sh(path.join(ledger, "ledger.jsonl"));
+  for (const command of [
+    `git apply x.patch && echo x >> ${file}`,
+    `rm ${file}; patch -p1 < x.patch`,
+  ])
+    expect(refusal("Bash", { command }), command).toContain("ledger guard");
+});
+
+test("Given a write inside braces or after a shell keyword, When it names a ledger, Then it is refused", () => {
+  const file = sh(path.join(ledger, "ledger.jsonl"));
+  for (const command of [
+    `{ rm -f ${file}; }`,
+    `if rm ${file}; then echo ok; fi`,
+    `if true; then cp a ${file}; else rm ${file}; fi`,
+    `if true; then echo ok; else rm ${file}; fi`,
+    `for f in a b; do cp $f ${file}; done`,
+  ])
+    expect(refusal("Bash", { command }), command).toContain("ledger guard");
+});
+
+test("Given the home dir spelled ~, $HOME or ${HOME}, quoted or not, When a shell write names the grants file under it, Then it is refused", () => {
+  const prior = process.env.HOME;
+  process.env.HOME = path.dirname(home.configDir);
+  try {
+    const rest = `/${path.basename(home.configDir)}/workspaces.json`;
+    for (const at of [
+      `~${rest}`,
+      `$HOME${rest}`,
+      `\${HOME}${rest}`,
+      `"$HOME${rest}"`,
+      `"\${HOME}"${rest}`,
+    ])
+      expect(refusal("Bash", { command: `cp a.json ${at}` }), at).toContain("config guard");
+  } finally {
+    if (prior === undefined) delete process.env.HOME;
+    else process.env.HOME = prior;
+  }
+});
+
+test("Given a Windows path with backslashes, unquoted or quoted, in Git Bash or PowerShell, When a command writes it, Then its registry is found; a read or a neighbour is none", () => {
+  const winState = "C:\\Users\\RUNNER~1\\st";
+  const config = "C:\\Users\\RUNNER~1\\AppData\\Roaming\\workit";
+  const found = (command: string, dialect: "posix" | "powershell") =>
+    (shellWrites(command, 0, dialect, "win32").targets ?? [])
+      .map(
+        (file) =>
+          underRegistry(winState, "C:\\w", file, "win32") ??
+          (inRepoLedger(file) ? "ledger" : null) ??
+          (underConfig(config, "C:\\w", file, "win32") ? "grants" : null),
+      )
+      .find(Boolean) ?? null;
+  const files: Array<[file: string, registry: string | null]> = [
+    [`${winState}\\issued\\x`, "issued"],
+    [`${winState}\\approvals/grants/a.json`, "approvals"],
+    [`${winState}\\verdicts\\sets\\ledger.jsonl`, "ledger"],
+    [`${winState}\\folders\\app-1a2b\\ledger\\ledger.jsonl`, "ledger"],
+    ["C:\\repo\\.git\\workit\\ledger\\ledger.jsonl", "ledger"],
+    [`${config}\\workspaces.json`, "grants"],
+    [`${config.toLowerCase()}\\Workspaces.json.SEAL`, "grants"],
+    [`${config}\\youtrack.json`, null],
+    [`${winState}\\folders\\app-1a2b\\tasks\\note.txt`, null],
+  ];
+  for (const [file, registry] of files) {
+    for (const word of [file, `"${file}"`]) {
+      for (const command of [`echo x > ${word}`, `cp x.json ${word}`, `rm -rf ${word}`])
+        expect(found(command, "posix"), command).toBe(registry as never);
+      for (const command of [`echo x > ${word}`, `Set-Content -Path ${word} -Value x`])
+        expect(found(command, "powershell"), command).toBe(registry as never);
+    }
+    for (const command of [`cat ${file}`, `cp ${file} backup.json`])
+      expect(found(command, "posix"), command).toBeNull();
   }
 });
 

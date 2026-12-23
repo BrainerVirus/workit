@@ -487,6 +487,9 @@ row's. Its 7 days run from that ledger verdict. Both the store
 bare repository's or a `--separate-git-dir` one's included, or
 `<state>/folders/<slug>/ledger/` outside git) are guarded paths: an agent's Edit,
 Write, or shell write to a literal path in them, is denied (the ledger guard).
+A literal path is one the command spells out: absolute, relative to the working
+directory or from the home (`~`, `$HOME`), quoted or not, with `/` or `\` on
+Windows.
 `workit ledger verify-integrity` finds a changed row.
 
 `workit ledger void <id>` of a verdict shared with `--set` also retires the

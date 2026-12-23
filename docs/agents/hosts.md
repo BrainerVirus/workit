@@ -578,7 +578,9 @@ Hook run limits (#433):
 Issued-registry guard limits (#292):
 
 - It judges agent tool calls only: an edit tool, or a shell write to a literal
-  path. The CLI and the `SubagentStart` hook write the registries unhindered.
+  path: one the command spells out, absolute, relative to the working directory
+  or from the home (`~`, `$HOME`, `${HOME}`), quoted or not, with `/` or `\` on
+  Windows, inside `{ …; }` and `if`/`then`/`do`/`else` too. The CLI and the `SubagentStart` hook write the registries unhindered.
   It catches a hand edit and names the command to use; it is not a sandbox
   ([threat model](../specs/threat-model.md)). `workit ledger verify-integrity`
   finds a changed ledger row.
