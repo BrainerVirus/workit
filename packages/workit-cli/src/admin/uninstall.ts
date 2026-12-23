@@ -10,8 +10,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { hostCommandRefusal, mkdirSync, rmSync, writeRefusal } from "./guarded-fs";
-import { editConfigFile } from "./edit-config";
-import { readOnlyRefusal } from "@workit-dev/core/src/core/config";
+import { editConfigFile, readOnlyRefusal } from "@workit-dev/core/src/core/config";
 import { configDir, stateDir as workitStateDir } from "@workit-dev/core/src/core/workit-paths.mjs";
 import {
   readYtrackSkillRecord,

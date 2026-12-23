@@ -351,7 +351,7 @@ export const VERBS: readonly VerbEntry[] = [
     usage:
       "workit gc [--dry-run | --apply] [--prune-recovery --yes] | --worktrees [--apply] | --trash [--purge-now] | --restore <name> | --branches [--apply] | --procs [--apply] | --unstaged [--apply] | --store [--apply]",
     summary:
-      "Compact long task event logs, drop unreferenced blobs and old check logs; report (or prune) 2.x recovery copies; --worktrees lists (--apply moves to a 14-day trash) clean worktrees whose work is on the trunk; --trash lists that trash (--purge-now empties it) and --restore puts one of it back; --branches lists (--apply deletes) local branches whose work is on the trunk; --procs lists (--apply stops) orphaned background processes; --unstaged lists (--apply restores) what a killed commit set aside; --store lists (--apply drops) store.db blobs no ledger row names, older than 30 days",
+      "Compact long task event logs, drop unreferenced blobs, old check logs and old config backups of upgrade and uninstall; report (or prune) 2.x recovery copies; --worktrees lists (--apply moves to a 14-day trash) clean worktrees whose work is on the trunk; --trash lists that trash (--purge-now empties it) and --restore puts one of it back; --branches lists (--apply deletes) local branches whose work is on the trunk; --procs lists (--apply stops) orphaned background processes; --unstaged lists (--apply restores) what a killed commit set aside; --store lists (--apply drops) store.db blobs no ledger row names, older than 30 days",
     load: () => import("./gc"),
   },
   {

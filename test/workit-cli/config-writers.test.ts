@@ -4,6 +4,7 @@
 import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import {
   chmodSync,
+  chownSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -246,19 +247,25 @@ test.each(WRITERS)(
   },
 );
 
+/** A group of this user's that a new file does not get, when there is one. */
+const otherGroup = process.getgroups?.().find((gid) => gid !== process.getgid?.());
+
 test.skipIf(process.platform === "win32").each(WRITERS)(
-  "Given a linked file with its own mode, When %s writes %s, Then the link and the mode stay",
+  "Given a linked file with its own mode and group, When %s writes %s, Then the link, the mode and the group stay",
   async (writer, name) => {
     const w = world(name);
     const target = path.join(w.home, "dotfiles.json");
     renameSync(w.file, target);
+    if (otherGroup !== undefined) chownSync(target, -1, otherGroup);
     chmodSync(target, 0o660);
+    const { uid, gid } = statSync(target);
     symlinkSync(target, w.file);
     const before = readFileSync(target, "utf8");
     const done = await w.run(writer);
     expect(done.code, done.err).toBe(0);
     expect(lstatSync(w.file).isSymbolicLink()).toBe(true);
     expect(readFileSync(target, "utf8")).not.toBe(before);
+    expect(statSync(target)).toMatchObject({ uid, gid });
     expect(statSync(target).mode & 0o777).toBe(0o660);
   },
 );

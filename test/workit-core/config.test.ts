@@ -1,8 +1,9 @@
-import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { expect, spyOn, test } from "bun:test";
+import fs, { mkdtempSync, realpathSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
+  editConfigFile,
   readConfig,
   readConfigFromDir,
   readConfigTyped,
@@ -13,6 +14,8 @@ import {
   PRESETS,
   type ToolkitConfig,
 } from "@/packages/workit-core/src/core/config";
+
+import { checkSeal, writeSeal } from "@/packages/workit-core/src/core/grant-seal";
 
 const savedEnv = new Map<string, string | undefined>();
 
@@ -272,3 +275,37 @@ test("Given an old config.json that still has a timezone, When it is read, Then 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+/** A group of this user's that a new file does not get, when there is one. */
+const otherGroup = process.getgroups?.().find((gid) => gid !== process.getgid?.());
+
+for (const allowed of [true, false])
+  test.skipIf(otherGroup === undefined)(
+    `Given a sealed workspaces.json of another group, When an edit replaces it and the system ${allowed ? "allows" : "refuses"} the change of group, Then it is written with its mode, ${allowed ? "keeps the group" : "without an error"}, and the seal stays valid`,
+    () => {
+      const dir = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), "wf-config-group-")));
+      const chown = allowed
+        ? null
+        : spyOn(fs, "fchownSync").mockImplementation(() => {
+            throw Object.assign(new Error("not permitted"), { code: "EPERM" });
+          });
+      try {
+        const file = path.join(dir, "workspaces.json");
+        const entry = { name: "w", glob: "/w/**", autonomy: { push: false } };
+        writeFileSync(file, JSON.stringify({ workspaces: [entry] }));
+        fs.chownSync(file, -1, otherGroup!);
+        fs.chmodSync(file, 0o640);
+        writeSeal(dir, [entry]);
+        const next = `${JSON.stringify({ workspaces: [{ ...entry, docs: "when-user-facing" }] })}\n`;
+        editConfigFile(file, ({ write }) => write(next));
+        expect(fs.readFileSync(file, "utf8")).toBe(next);
+        expect(fs.statSync(file).mode & 0o777).toBe(0o640);
+        expect(fs.statSync(file).gid === otherGroup).toBe(allowed);
+        expect(checkSeal(dir).state).toBe("valid");
+        if (chown) expect(chown).toHaveBeenCalled();
+      } finally {
+        chown?.mockRestore();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );

@@ -11,8 +11,8 @@ import {
   writeRefusal,
 } from "./guarded-fs";
 import { isDeepStrictEqual } from "node:util";
-import { editConfigFile } from "./edit-config";
 import {
+  editConfigFile,
   readOnlyRefusal,
   mergePreset,
   readConfigFromDir,

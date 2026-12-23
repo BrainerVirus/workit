@@ -124,26 +124,6 @@ export const utimesSync = (target: fs.PathLike, atime: fs.TimeLike, mtime: fs.Ti
   fs.utimesSync(target, atime, mtime);
 };
 
-/**
- * Run `replace`, which puts a new file in the place of `file`, then give that
- * the owner and group the old one had. Where the system allows only the group
- * (not root) it is the group, and where it allows neither the file stays as written.
- */
-export const keepingOwner = (file: string, replace: () => void): void => {
-  const before = fs.statSync(file, { throwIfNoEntry: false });
-  replace();
-  const after = before && fs.statSync(file, { throwIfNoEntry: false });
-  if (!before || !after || (before.uid === after.uid && before.gid === after.gid)) return;
-  refuseWrite(file);
-  for (const uid of new Set([before.uid, after.uid]))
-    try {
-      fs.chownSync(file, uid, before.gid);
-      return;
-    } catch {
-      // Not this user's to give: try less.
-    }
-};
-
 export const mkdtempSync = (prefix: string): string => {
   refuseWrite(prefix);
   return fs.mkdtempSync(prefix);

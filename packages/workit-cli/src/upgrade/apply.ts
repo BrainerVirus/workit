@@ -24,7 +24,7 @@ import {
   type SetupResult,
 } from "../admin/setup";
 
-import { editConfigFile } from "../admin/edit-config";
+import { editConfigFile } from "@workit-dev/core/src/core/config";
 import { backupCopy, backupFolder, dropUnchanged, stampBackup } from "./backups";
 import { stateDir as workitStateDir } from "@workit-dev/core/src/core/workit-paths.mjs";
 import { describeInstall, describeInstallAt, listInstalls } from "../install/discover";

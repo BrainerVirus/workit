@@ -310,6 +310,24 @@ export const readOnlyRefusal = (file: string): string | null => {
   }
 };
 
+/**
+ * Give a file that replaces another the owner and group the old one had, or
+ * only the group where this user may not set the owner. Where the system
+ * allows neither (no permission, Windows) it stays as written.
+ */
+export const giveOwner = (file: number | string, old: { uid: number; gid: number }): void => {
+  try {
+    const now = typeof file === "number" ? fs.fstatSync(file) : fs.statSync(file);
+    if (now.uid === old.uid && now.gid === old.gid) return;
+    for (const uid of new Set([old.uid, now.uid]))
+      try {
+        if (typeof file === "number") fs.fchownSync(file, uid, old.gid);
+        else fs.chownSync(file, uid, old.gid);
+        return;
+      } catch {}
+  } catch {}
+};
+
 const isDirectory = (file: string): boolean =>
   fs.statSync(file, { throwIfNoEntry: false })?.isDirectory() === true;
 
@@ -317,8 +335,9 @@ const isDirectory = (file: string): boolean =>
  * The one way Workit changes a config file of its own (config.json,
  * workspaces.json): `edit` reads and writes it under the file's lock, so two
  * writers never lose each other's change; readers take no lock and always see
- * a whole file. The mode bits stay. A writer that takes no lock (an editor) is
- * noticed by its bytes, and the write is refused. Throws when it cannot write.
+ * a whole file. The mode bits stay, and so do the owner and group where the
+ * system allows it. A writer that takes no lock (an editor) is noticed by its
+ * bytes, and the write is refused. Throws when it cannot write.
  *
  * A file that cannot be replaced (a bind mount, a read-only folder) is written
  * in place after the same compare; in a read-only folder there is no lock.
@@ -346,12 +365,14 @@ export const editConfigFile = <T>(file: string, edit: (open: OpenConfigFile) => 
           if (rawOrNull(target) !== raw)
             throw new Error(`${file} changed during this write; run it again`);
         };
-        const mode = raw === null ? 0o666 & ~process.umask() : fs.statSync(target).mode & 0o777;
+        const old = raw === null ? null : fs.statSync(target);
+        const mode = old ? old.mode & 0o777 : 0o666 & ~process.umask();
         if (!inPlace) {
           // The owner's alone until it is in place: a kill leaves it, and it can hold secrets.
           const fd = fs.openSync(temp, "w", mode & 0o600);
           try {
             fs.writeFileSync(fd, content, "utf8");
+            if (old) giveOwner(fd, old);
             fs.fsyncSync(fd);
           } finally {
             fs.closeSync(fd);
