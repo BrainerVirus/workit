@@ -6,6 +6,8 @@ import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import { appendObserved } from "@/packages/workit-core/src/ledger";
 import { recordIssuedSession } from "@/packages/workit-core/src/host-session";
+import { forgeDeps } from "@/packages/workit-cli/src/verbs/forge-common";
+import { fixture, replayRunner } from "@/test/shared/helpers/forge-replay";
 
 // S13 verbs (design §2.1): `workit ledger …` and the bare `workit handoff`.
 
@@ -832,37 +834,156 @@ for (const ref of ["refs/pull/7/head", "refs/merge-requests/7/head"])
     expect(git(root, "for-each-ref")).toBe(before);
   });
 
-test("Given a detached checkout without the PR's branch, When a verdict is recorded by number, Then the branch is fetched and the verdict is keyed to its head", async () => {
+/** A reviewer's clone detached at PR 7's head s1; `push` moves the PR to a new s2 behind its back. */
+const reviewerClone = () => {
   const root = featureRepo();
-  const tip = withRemote(root, "refs/pull/7/head");
-  git(root, "checkout", "-q", "--detach", "main");
-  git(root, "branch", "-q", "-D", "feature/x");
-  git(root, "update-ref", "-d", "refs/remotes/origin/feature/x");
-  const recorded = await run(root, [
+  const s1 = withRemote(root, "refs/pull/7/head");
+  const origin = git(root, "remote", "get-url", "origin");
+  const clone = mkdtempSync(path.join(os.tmpdir(), "wk-ledger-clone-"));
+  dirs.push(clone);
+  git(clone, "clone", "-q", origin, ".");
+  git(clone, "checkout", "-q", "--detach", s1);
+  const push = (): string => {
+    git(root, "commit", "-q", "--allow-empty", "-m", "pushed meanwhile");
+    git(root, "push", "-q", "origin", "HEAD:feature/x", "HEAD:refs/pull/7/head");
+    return git(root, "rev-parse", "HEAD");
+  };
+  const record = (...extra: string[]) =>
+    run(clone, ["ledger", "verdict", "verified", "--how", "x", "--pr", "7", ...extra, "--json"]);
+  const verdicts = async () =>
+    (await run(clone, ["ledger", "list", "--type", "verdict", "--json"])).json().data.rows;
+  return { root, clone, s1, push, record, verdicts };
+};
+
+for (const row of [false, true])
+  test(`Given a checkout at s1 and s2 pushed to the PR meanwhile${row ? ", with a pr row" : ""}, When a verdict is recorded by number, Then it is refused naming both commits, and the command it prints makes the next one bind s2`, async () => {
+    const { clone, s1, push, record, verdicts } = reviewerClone();
+    if (row)
+      appendObserved(clone, {
+        type: "pr.created",
+        actor: { host: "cli", session: "author", agentId: null },
+        branch: "feature/x",
+        head: s1,
+        pr: 7,
+      });
+    const s2 = push();
+    const before = git(clone, "for-each-ref");
+    for (const extra of [[], ["--branch", "feature/x"], ["--head", s1]]) {
+      const refused = await record(...extra);
+      expect(refused.code, refused.stdout).toBe(3);
+      expect(refused.json().error).toContain(s1.slice(0, 12));
+      expect(refused.json().error).toContain(`PR 7 is at ${s2.slice(0, 12)} on origin`);
+      expect(refused.json().error).toContain("an older commit of it");
+      expect(refused.json().unblock).toStartWith(
+        "git fetch origin refs/pull/7/head && git switch --detach FETCH_HEAD",
+      );
+    }
+    expect(await verdicts()).toEqual([]);
+    expect(git(clone, "for-each-ref")).toBe(before);
+
+    git(clone, "fetch", "-q", "origin", "refs/pull/7/head");
+    git(clone, "switch", "-q", "--detach", "FETCH_HEAD");
+    const recorded = await record();
+    expect(recorded.code, recorded.stdout).toBe(0);
+    expect(recorded.json().data).toMatchObject({ branch: "feature/x", head: s2 });
+  });
+
+test("Given a checkout whose HEAD is no commit of the PR, When a verdict is recorded by number, Then it is refused saying how to get the PR, unless --head names the PR's head", async () => {
+  const { clone, s1, record, verdicts } = reviewerClone();
+  git(clone, "switch", "-q", "main");
+  const refused = await record();
+  expect(refused.code).toBe(3);
+  expect(refused.json().error).toContain("is no commit of PR 7");
+  expect(refused.json().unblock).toContain("git fetch origin refs/pull/7/head");
+  expect(await verdicts()).toEqual([]);
+  const named = await record("--head", s1);
+  expect(named.code, named.stdout).toBe(0);
+  expect(named.json().data).toMatchObject({ branch: "feature/x", head: s1 });
+});
+
+test("Given a PR that moved, or whose branch is not here, When check, decision or ruling reads it by number, Then no ref moves", async () => {
+  const { clone, push } = reviewerClone();
+  push();
+  const read = async () => {
+    const before = git(clone, "for-each-ref");
+    const check = await run(clone, ["ledger", "check", "--pr", "7", "--json"]);
+    for (const argv of [
+      ["decision", "d", "--why", "w"],
+      ["ruling", "r", "--why", "w", "--cost-if-wrong", "c"],
+    ]) {
+      const recorded = await run(clone, ["ledger", ...argv, "--pr", "7", "--json"]);
+      expect(recorded.code, recorded.stdout).toBe(0);
+      expect(recorded.json().data.branch).toBe("feature/x");
+    }
+    expect(git(clone, "for-each-ref")).toBe(before);
+    return check;
+  };
+  expect((await read()).json().data.branch).toBe("feature/x");
+  git(clone, "update-ref", "-d", "refs/remotes/origin/feature/x");
+  const missing = await read();
+  expect(missing.json().error).toContain("PR 7 is branch feature/x, which this checkout does not");
+  expect(missing.json().unblock).toStartWith(
+    "git fetch origin feature/x:refs/remotes/origin/feature/x",
+  );
+});
+
+test("Given a local branch with another name at the PR's head, When a verdict is recorded by number, Then it is filed under the PR's branch and the gate accepts it", async () => {
+  const { clone, push, record } = reviewerClone();
+  const s2 = push();
+  git(clone, "fetch", "-q", "--refmap=", "origin", "refs/pull/7/head:refs/heads/review/7");
+  git(clone, "switch", "-q", "review/7");
+  const recorded = await record();
+  expect(recorded.code, recorded.stdout).toBe(0);
+  expect(recorded.json().data).toMatchObject({
+    branch: "feature/x",
+    head: s2,
+    gate: { accepted: true },
+  });
+  const check = await run(clone, ["ledger", "check", "--branch", "feature/x", "--json"]);
+  expect(check.json().data.accepted.accepted).toBe(true);
+});
+
+test("Given a fork's PR, whose branch only the forge knows, When a verdict is recorded by number, Then it is filed under that branch and leaves no ref", async () => {
+  const { root, clone, s1, record } = reviewerClone();
+  git(root, "push", "-q", "origin", ":feature/x");
+  git(clone, "fetch", "-q", "--prune", "origin");
+  git(clone, "remote", "set-url", "--push", "origin", "https://github.com/o/r.git");
+  const original = forgeDeps.runner;
+  forgeDeps.runner = replayRunner({
+    "GET user": fixture("github/user.json"),
+    "GET repos/o/r": fixture("github/repo.json"),
+    "GET repos/o/r/pulls/7": JSON.stringify({ number: 7, head: { ref: "patch-1" } }),
+  });
+  try {
+    const before = git(clone, "for-each-ref");
+    const recorded = await record();
+    expect(recorded.code, recorded.stdout).toBe(0);
+    expect(recorded.json().data).toMatchObject({ branch: "patch-1", head: s1 });
+    expect(git(clone, "for-each-ref")).toBe(before);
+  } finally {
+    forgeDeps.runner = original;
+  }
+});
+
+test("Given a local branch of the PR's name at another commit, or a number the remote lacks, When a verdict is recorded by number, Then it is refused and that branch stays", async () => {
+  const { clone, record, verdicts } = reviewerClone();
+  git(clone, "branch", "feature/x", "main");
+  const before = git(clone, "for-each-ref");
+  const other = await record();
+  expect(other.code).toBe(3);
+  expect(other.json().error).toContain("feature/x here is at");
+  const missing = await run(clone, [
     "ledger",
     "verdict",
     "failed",
     "--how",
-    "read it",
+    "x",
     "--pr",
-    "7",
+    "8",
     "--json",
   ]);
-  expect(recorded.code, recorded.stdout).toBe(0);
-  expect(recorded.json().data).toMatchObject({ branch: "feature/x", head: tip });
-});
-
-test("Given a local branch behind the PR head, or a number the remote lacks, When a verdict is recorded by number, Then it is refused saying which", async () => {
-  const root = featureRepo();
-  withRemote(root, "refs/pull/7/head");
-  git(root, "reset", "-q", "--hard", "HEAD~1");
-  git(root, "commit", "-q", "--allow-empty", "-m", "other");
-  const record = (pr: string) =>
-    run(root, ["ledger", "verdict", "failed", "--how", "x", "--pr", pr, "--json"]);
-  const behind = await record("7");
-  expect(behind.code).toBe(2);
-  expect(behind.json().error).toContain("but feature/x here is at");
-  const missing = await record("8");
   expect(missing.code).toBe(2);
   expect(missing.json().error).toContain("origin has no PR 8");
+  expect(await verdicts()).toEqual([]);
+  expect(git(clone, "for-each-ref")).toBe(before);
 });
