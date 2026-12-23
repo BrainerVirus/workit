@@ -1,5 +1,14 @@
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { spawn as startProcess } from "node:child_process";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { exhaustedProviders } from "@/packages/workit-core/src/core/model-fallback";
@@ -61,11 +70,11 @@ afterAll(() => {
 const LIMIT = "You've hit your weekly limit · resets 7pm (America/Santiago)";
 
 /** A subagent transcript as Claude Code writes it: spawn prompt first, the API error last. */
-const transcript = (prompt: string, last: Record<string, unknown>): void => {
+const transcript = (prompt: string, last: Record<string, unknown>, agent = "a1"): void => {
   const dir = path.join(claudeDir, "projects", claudeProjectSlug(cwd), "session-1", "subagents");
   mkdirSync(dir, { recursive: true });
   writeFileSync(
-    path.join(dir, "agent-a1.jsonl"),
+    path.join(dir, `agent-${agent}.jsonl`),
     [
       { type: "user", message: { role: "user", content: prompt } },
       {
@@ -218,4 +227,42 @@ test("G the Claude Code launcher, W a SubagentStop carries a usage limit, T it l
   expect(limited.status, limited.stderr).toBe(0);
   expect(limited.json).toEqual({});
   expect(exhaustedProviders().map((one) => one.provider)).toEqual(["anthropic"]);
+}, 60_000);
+
+test("G four hook processes that see the same ten deaths, W each scans the transcripts at once, T each worker is sent again by one of them", async () => {
+  const agents = Array.from({ length: 10 }, (_, n) => `w${n}`);
+  for (const agent of agents) transcript(`GOAL: ${agent}`, apiError(LIMIT), agent);
+  const gate = temp("wk-model-limit-gate-");
+  const script = `
+    import { scanClaudeTranscripts } from ${JSON.stringify(
+      path.join(import.meta.dir, "../../../packages/workit-core/src/hooks/model-limit.ts"),
+    )};
+    import { existsSync, writeFileSync } from "node:fs";
+    const [gate, me, cwd] = process.argv.slice(-3);
+    writeFileSync(gate + "/ready-" + me, "");
+    while (!existsSync(gate + "/go")) {}
+    process.stdout.write(JSON.stringify(scanClaudeTranscripts(cwd, process.env)));
+  `;
+  const runs = [0, 1, 2, 3].map(
+    (me) =>
+      new Promise<string[]>((done, fail) => {
+        const child = startProcess(process.execPath, ["-e", script, gate, String(me), cwd], {
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+        let out = "";
+        let err = "";
+        child.stdout.on("data", (chunk) => (out += chunk));
+        child.stderr.on("data", (chunk) => (err += chunk));
+        child.on("close", (code) => (code === 0 ? done(JSON.parse(out)) : fail(new Error(err))));
+      }),
+  );
+  const ready = (async () => {
+    while (readdirSync(gate).length < 4) await Bun.sleep(5);
+    writeFileSync(path.join(gate, "go"), "");
+  })();
+  const [notes] = await Promise.all([Promise.all(runs), ready]);
+  const again = notes.flat().filter((note) => note.includes("Re-dispatch it once"));
+  expect(again.map((note) => /worker agent-(w\d)/u.exec(note)?.[1] ?? "").toSorted()).toEqual(
+    agents,
+  );
 }, 60_000);

@@ -45,7 +45,7 @@ import {
 import { appendHookObserved, readLedger } from "../ledger";
 import { resolveStore, resolveTaskKey, type StoreLocation } from "../store/paths";
 import type { HookDecision, HookInput } from "./protocol";
-import { readSessionMarker, sessionMarkerFile, writeSessionMarker } from "./session-marker";
+import { readSessionMarker, sessionMarkerFile, updateSessionMarker } from "./session-marker";
 import { segmentsOf, ShellAnalysisError, type Segment, type ShellDialect } from "./shell-words";
 import {
   MAX_SCRIPT_DEPTH,
@@ -2764,10 +2764,11 @@ const unseenNudges = (input: HookInput, nudges: Map<string, string>, store: stri
   const agent = input.session.agentId ? `${input.session.agentId}:` : "";
   const fresh = [...nudges.keys()].filter((kind) => !marker.raw.includes(agent + kind));
   if (fresh.length)
-    writeSessionMarker(file, {
-      ...marker,
-      raw: [...marker.raw, ...fresh.map((kind) => agent + kind)],
-    });
+    // On the marker as it is now: a judge may have ended since it was read.
+    updateSessionMarker(file, (now) => ({
+      ...now,
+      raw: [...now.raw, ...fresh.map((kind) => agent + kind)],
+    }));
   return fresh.map((kind) => nudges.get(kind) as string);
 };
 
