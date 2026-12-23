@@ -1014,6 +1014,13 @@ const readMark = (file: string): Restored | null => {
   }
 };
 
+/** Whole or not at all: who reads it meanwhile must not find half a mark. A killed write leaves a draft that tidyBranchClaims removes. */
+const writeMark = (file: string, mark: Restored): void => {
+  const draft = path.join(path.dirname(file), `workit-draft-${process.pid}`);
+  fs.writeFileSync(draft, JSON.stringify(mark));
+  fs.renameSync(draft, file);
+};
+
 /** Why no cleanup takes `branch` at `tip`: it was restored there in the last RESTORED_DAYS; else null. */
 const restoredBranchHold = (cwd: string, branch: string, tip: string): string | null => {
   const file = restoredMark(cwd, branch);
@@ -1076,27 +1083,23 @@ const tidyBranchClaims = (cwd: string): void => {
   }
   for (const name of names) {
     if (name.startsWith(RESTORED_MARK)) {
-      const mark = readMark(path.join(common, name));
-      // Under the claim: a restore writes the mark before it makes the branch.
-      if (!mark) remove(name);
-      else
-        underBranch(
-          cwd,
-          mark.branch,
-          () => {
-            if (!restoredBranchHold(cwd, mark.branch, branchTip(cwd, mark.branch) ?? ""))
-              remove(name);
-            // The clock was ahead: its days count from now.
-            else if (mark.at > Date.now())
-              attempt(() =>
-                fs.writeFileSync(
-                  path.join(common, name),
-                  JSON.stringify({ ...mark, at: Date.now() }),
-                ),
-              );
-          },
-          () => {},
-        );
+      const file = path.join(common, name);
+      // One that nobody can read holds nothing and stays: its branch, and so its claim, is unknown.
+      const branch = readMark(file)?.branch;
+      if (branch === undefined) continue;
+      // Read again under the claim: a restore writes the mark before it makes the branch.
+      underBranch(
+        cwd,
+        branch,
+        () => {
+          const mark = readMark(file);
+          if (!restoredBranchHold(cwd, branch, branchTip(cwd, branch) ?? "")) remove(name);
+          // The clock was ahead: its days count from now.
+          else if (mark && mark.at > Date.now())
+            attempt(() => writeMark(file, { ...mark, at: Date.now() }));
+        },
+        () => {},
+      );
     }
     if (!/^workit-draft-\d+$/u.test(name)) continue;
     const at = fs.statSync(path.join(common, name), { throwIfNoEntry: false })?.mtimeMs;
@@ -1609,7 +1612,7 @@ const reviveBranch = (cwd: string, name: string, tip: string): string | null => 
   try {
     const mark = restoredMark(cwd, name);
     const restored: Restored = { at: Date.now(), branch: name, tip };
-    if (mark) fs.writeFileSync(mark, JSON.stringify(restored));
+    if (mark) writeMark(mark, restored);
   } catch (error) {
     return (error as Error).message;
   }
