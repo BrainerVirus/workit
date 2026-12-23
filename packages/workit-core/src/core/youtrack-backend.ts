@@ -187,7 +187,7 @@ type RanFailure = Extract<Ran, { ok: false }>;
  * before its files failed starts with "the comment was posted" instead.
  */
 const REFUSED =
-  /^ytrack: (?:HTTP 4(?!08)\d\d\b|issue \S+ not found on |(?:Get|Post) "[^"\n]*": dial tcp )/mu;
+  /^ytrack: (?:HTTP 4(?!08)\d\d\b|issue \S+ not found on |(?:Get|Post) "[^"\n]*": dial tcp[: ])/mu;
 
 function ranFailure(out: YtrackResult, args: string[]): RanFailure {
   const what = `ytrack ${args.slice(0, 2).join(" ")}`;

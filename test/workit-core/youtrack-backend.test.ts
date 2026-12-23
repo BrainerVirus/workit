@@ -327,6 +327,7 @@ describe.skipIf(process.platform === "win32")("ytrack backend (stub on PATH)", (
       "ytrack: HTTP 403 from yt.example.test (chosen by --host): Forbidden",
       "ytrack: issue ABC-1 not found on yt.example.test (or you cannot see it)",
       'ytrack: Post "https://yt.example.test/api/issues/ABC-1/comments": dial tcp 127.0.0.1:443: connect: connection refused',
+      'ytrack: Post "https://yt.example.test/api/issues/ABC-1/comments": dial tcp: lookup yt.example.test: no such host',
     ])
       expect([refused, await outcomeOf(refused)]).toEqual([refused, "not_applied"]);
     for (const open of [
