@@ -53,9 +53,8 @@ In order, it:
    `ci_unknown`. On GitLab the commit date counts. The default,
    `trunkCi=required`, refuses an empty set (`ci_unknown`).
 4. Refuses a tag that already exists here or on the remote (`tag_exists`):
-   a release tag never moves. When only this checkout has it (a run stopped
-   before its push, or it was made by hand), the refusal names the command that
-   deletes it here and tags again.
+   a release tag never moves. The tag of a run that stopped is the exception
+   ([below](#a-release-that-stopped)).
 5. When the repository keeps a changelog (`CHANGELOG.md` or the workspace's
    `changelogPath`), requires a `## [X.Y.Z]` section at that commit
    (`changelog_section_missing`, which names the heading it looked for: the
@@ -161,12 +160,27 @@ were killed, timed out or lost the network are run again as they were, and go
 on from where they stopped:
 
 - `release start` checks out the branch it made and records it.
-- `release finish` skips the merges, the tag and the pushes that are done.
+- `release finish` skips the merges, the tag and the pushes that are done. It
+  also goes on when the release merge or the tag is only on the remote, and when
+  your local production branch was reset: the tagged merge goes back in, and the
+  tag stays on it. Outside git-flow it pushes the branch and opens the release PR
+  once; when that PR has merged it is refused and names `workit release tag`.
+- `release tag` and `release package` go on from the tag they made when they
+  stopped before the push began, or after the remote took it. That needs the same
+  commit: when the trunk moved before the push, they are refused.
 - `release publish --draft` that published the draft but never got the answer,
   or stopped in `--wait`, records it and goes on waiting.
 
-`release tag` and `release package` do not go on from a tag that is already
-here: they are refused `tag_exists`.
+A version tag names one commit for ever, so two cases stay refusals. Each prints
+the command that goes on:
+
+- `tag_exists`: the tag is here, the remote does not have it, and Workit cannot
+  prove that the remote never had it (the run stopped during its push, or the tag
+  was made by hand). The command deletes the local tag and runs the same call
+  again, `--at` included.
+- `tag_withdrawn`: the remote had the tag and no longer does. No verb publishes it
+  again by itself. The command puts it back on the same commit; otherwise release
+  the next version.
 
 ## `workit release tag <vX.Y.Z> --float-major`
 
