@@ -30,6 +30,7 @@ import { localLockHost } from "@/packages/workit-core/src/core/store-lock";
 import { spawnHeavyTimeout } from "@/test/shared/timeouts";
 import {
   actor,
+  added,
   commit,
   git,
   gitDir,
@@ -1230,15 +1231,114 @@ fs.writeFileSync = (file, text, options) => {
   expect(purgeTrash(world.main, 14, world.env)).toMatchObject({ purged: [{ name: "x" }] });
 });
 
-for (const lost of ["x.txt", ".git", null])
-  test(`Given a record that an older Workit left cut off, and ${lost ?? "nothing"} missing from the tree, Then a restore ${lost ? "is refused with the commit" : "brings it back"}`, () => {
+/** The note of a restore that finds `names` missing, `total` in all. */
+const missingNote = (item: Slice, total: string, names: string) =>
+  `${total} missing (${names}); git -C ${item.dir} checkout-index --all --index --quiet brings back what is missing and changes no other file. Files that git does not track may be gone too.`;
+
+const RECORD = "workit-trashed.json";
+const RECORDS: Record<string, (file: string) => void> = {
+  "no record, as 3.2.1 leaves it": (file) => rmSync(file),
+  "a record that names no purge": (file) =>
+    expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ purging: false }),
+  "a cut record": (file) => writeFileSync(file, '{"dir":12'),
+};
+
+for (const [what, record] of Object.entries(RECORDS))
+  test(`Given a half-deleted trash entry with ${what}, Then a restore gives it back, first names what is missing, and its command brings back only that`, () => {
     const world = setup();
-    const item = swept(world);
-    writeFileSync(path.join(gitDir(trash(world)), "workit-trashed.json"), '{"dir":12');
-    if (lost) rmSync(path.join(trash(world), lost));
-    if (!lost) return comesBack(world, item);
+    const dir = added(world, "x");
+    for (const name of ["a", "b", "c", "d", "edited", "hidden"]) put(dir, `${name}.txt`);
+    commit(dir, "x.txt");
+    const item = land(world, dir, "x");
+    git(world.main, "fetch", "-q", "origin");
+    expect(sweep(world).removed).toEqual([dir]);
+    record(path.join(gitDir(trash(world)), RECORD));
+    for (const name of ["a", "b", "c", "d"]) rmSync(path.join(trash(world), `${name}.txt`));
     expect(restoreTrash(world.main, "x")).toEqual({
-      error: expect.stringContaining(`its files are not whole; its commit is ${item.head}`),
+      path: dir,
+      branch: "feature/x",
+      missing: 4,
+      notes: [missingNote(item, "4 tracked files", "a.txt, b.txt, c.txt, ...")],
     });
-    expect(existsSync(item.dir)).toBe(false);
+    expect(existsSync(path.join(dir, "a.txt"))).toBe(false);
+    put(dir, "edited.txt", "mine\n");
+    git(dir, "update-index", "--assume-unchanged", "hidden.txt");
+    put(dir, "hidden.txt", "mine too\n");
+    // With an edit there it reports failure, after it wrote what was missing.
+    spawnSync("git", ["-C", dir, "checkout-index", "--all", "--index", "--quiet"], {
+      timeout: 30_000,
+    });
+    expect(git(dir, "status", "--porcelain")).toBe("M edited.txt");
+    for (const [name, text] of [
+      ["edited", "mine\n"],
+      ["hidden", "mine too\n"],
+    ])
+      expect(readFileSync(path.join(dir, `${name}.txt`), "utf8")).toBe(text);
   });
+
+test("Given a cut record and a sparse checkout with a skip-worktree file that the user deleted, Then a restore brings it back without a word", () => {
+  const world = setup();
+  const dir = added(world, "x");
+  for (const file of ["in/a.txt", "out/b.txt", "in/flagged.txt"]) put(dir, file);
+  commit(dir, "x.txt");
+  land(world, dir, "x");
+  git(dir, "sparse-checkout", "set", "in");
+  git(dir, "update-index", "--skip-worktree", "in/flagged.txt");
+  rmSync(path.join(dir, "in/flagged.txt"));
+  expect(existsSync(path.join(dir, "out/b.txt"))).toBe(false);
+  git(world.main, "fetch", "-q", "origin");
+  expect(sweep(world).removed).toEqual([dir]);
+  writeFileSync(path.join(gitDir(trash(world)), RECORD), '{"dir":12');
+  expect(restoreTrash(world.main, "x")).toEqual({ path: dir, branch: "feature/x", notes: [] });
+});
+
+test.skipIf(process.platform !== "linux")(
+  "Given a cut record and a file name that is not UTF-8, Then a restore is silent while the file is there and counts it when it is not",
+  () => {
+    for (const gone of [false, true]) {
+      const world = setup();
+      const dir = added(world, "x");
+      const name = (at: string) =>
+        Buffer.concat([Buffer.from(`${at}/caf`), Buffer.from([0xe9]), Buffer.from(".txt")]);
+      writeFileSync(name(dir), "x\n");
+      commit(dir, "x.txt");
+      const item = land(world, dir, "x");
+      git(world.main, "fetch", "-q", "origin");
+      expect(sweep(world).removed).toEqual([dir]);
+      writeFileSync(path.join(gitDir(trash(world)), RECORD), '{"dir":12');
+      if (gone) rmSync(name(trash(world)));
+      expect(restoreTrash(world.main, "x")).toEqual({
+        path: dir,
+        branch: "feature/x",
+        ...(gone ? { missing: 1 } : {}),
+        notes: gone ? [missingNote(item, "1 tracked file", "caf\uFFFD.txt")] : [],
+      });
+    }
+  },
+);
+
+test("Given a tracked file that the user deleted, hidden from git, before the cleanup, Then a restore names it and does not bring it back", () => {
+  const world = setup();
+  const item = slice(world, "x");
+  git(item.dir, "update-index", "--assume-unchanged", "x.txt");
+  rmSync(path.join(item.dir, "x.txt"));
+  git(world.main, "fetch", "-q", "origin");
+  expect(sweep(world).removed).toEqual([item.dir]);
+  expect(restoreTrash(world.main, "x")).toMatchObject({
+    path: item.dir,
+    missing: 1,
+    notes: [missingNote(item, "1 tracked file", "x.txt")],
+  });
+  expect(existsSync(path.join(item.dir, "x.txt"))).toBe(false);
+});
+
+test("Given a trash entry whose .git file is gone, Then a restore is refused with its commit and moves nothing", () => {
+  const world = setup();
+  const item = swept(world);
+  rmSync(path.join(trash(world), ".git"));
+  expect(restoreTrash(world.main, "x")).toEqual({
+    error: `${trash(world)} has no .git file, so git cannot restore it; its commit is ${item.head} (git branch <name> ${item.head})`,
+  });
+  expect(existsSync(item.dir)).toBe(false);
+  expect(existsSync(path.join(trash(world), "x.txt"))).toBe(true);
+});

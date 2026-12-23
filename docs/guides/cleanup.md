@@ -164,8 +164,15 @@ worktree's own refs, also when `git gc --prune=now` ran meanwhile.
   is working on it (pid <n>); try again`. A command that died holds nothing up.
 - A purge that was killed while it deleted a worktree is finished by the next
   one. Until then a restore of it is refused with its commit, since files are
-  missing. So is an entry of Workit 3.2.1 or older whose record in the git dir
-  was cut off, when a tracked file is missing.
+  missing.
+- A restore looks for tracked files that are not there, whichever version of
+  Workit made or purged the entry: 3.2.1 and older leave no trace of a purge that
+  was killed. It still puts the worktree back, and says how many are missing, the
+  first three names and the command that brings them back without changing any
+  other file (`missing` in `--json`). Files git does not track may be gone too.
+  Files left out by a sparse checkout or flagged `skip-worktree` do not count.
+- A worktree whose `.git` file is gone cannot be restored: the output names its
+  commit.
 
 After 14 days the next merge cleanup or `workit gc --worktrees --apply` deletes
 it for good, together with the branch's backup: `purged <name> from the trash`.

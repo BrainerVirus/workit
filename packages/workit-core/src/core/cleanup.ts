@@ -1150,25 +1150,6 @@ const writeRecord = (admin: string, tree: string, bytes: number | null, purging:
 };
 
 /**
- * The record is there but unreadable (Workit 3.2.1 and older wrote it in
- * place, so a kill could cut it), and a tracked file is missing or git cannot
- * list them: a purge may have deleted part of the tree.
- */
-const maybeHalfDeleted = (tree: string, admin: string): boolean => {
-  if (readRecord(admin) || !fs.existsSync(path.join(admin, TRASHED_FILE))) return false;
-  const own = gitDirOf(tree);
-  // Without its .git file, git would answer for a repository around it.
-  if (own === null || canonical(own) !== canonical(admin)) return true;
-  const files = gitBytes(tree, ["ls-files", "-z"]);
-  return (
-    files === null ||
-    nulList(Buffer.from(files, "latin1").toString()).some(
-      (file) => !fs.lstatSync(path.join(tree, file), { throwIfNoEntry: false }),
-    )
-  );
-};
-
-/**
  * Why a trash entry whose tree is missing is not known to be deleted, or null:
  * its trash dir is missing or another one, as when the state dir was moved or
  * is not mounted. Only with that very dir there, by its record, was the tree
@@ -1656,7 +1637,35 @@ export type TrashRestore = {
   path: string | null;
   /** The branch that is back, or null. */
   branch: string | null;
+  /** How many tracked files are not in the restored worktree; absent when none is known to be. */
+  missing?: number;
   notes: string[];
+};
+
+/**
+ * Say which tracked files a restored worktree lacks: a purge that was killed
+ * may have deleted them (Workit 3.2.1 and older leave no record of that), or
+ * the user did before the cleanup, so nothing is brought back unasked. Git
+ * leaves out skip-worktree files. The command it names writes only files that
+ * are not there: `git restore -- .` would undo an edit, a hidden one too.
+ */
+const noteMissing = (tree: string, out: TrashRestore): void => {
+  const deleted = gitBytes(tree, [...FULL_READ, "ls-files", "-z", "--deleted"]);
+  if (deleted === null) {
+    out.notes.push("git cannot list its files, so some may be missing");
+    return;
+  }
+  const files = nulList(deleted);
+  if (!files.length) return;
+  out.missing = files.length;
+  const shown = files.slice(0, 3).map((file) =>
+    Buffer.from(file, "latin1")
+      .toString()
+      .replace(/\p{Cc}/gu, "?"),
+  );
+  out.notes.push(
+    `${count(files.length, "tracked file")} missing (${shown.join(", ")}${files.length > 3 ? ", ..." : ""}); git -C ${tree} checkout-index --all --index --quiet brings back what is missing and changes no other file. Files that git does not track may be gone too.`,
+  );
 };
 
 /**
@@ -1785,9 +1794,13 @@ function restoreEntry(
     return {
       error: `${entry.path} was deleted by hand; its commit is ${entry.head} (git branch <name> ${entry.head})`,
     };
-  if (record?.purging || (!unmoved(entry) && maybeHalfDeleted(entry.path, admin)))
+  if (record?.purging)
     return {
       error: `the purge of ${name} was cut short, so its files are not whole; its commit is ${entry.head} (git branch <name> ${entry.head})`,
+    };
+  if (!fs.existsSync(path.join(entry.path, ".git")))
+    return {
+      error: `${entry.path} has no .git file, so git cannot restore it; its commit is ${entry.head} (git branch <name> ${entry.head})`,
     };
   if (!unmoved(entry)) {
     if (fs.existsSync(entry.from))
@@ -1798,6 +1811,7 @@ function restoreEntry(
     tidyTrash(cwd, path.dirname(entry.path));
   }
   out.path = entry.from;
+  noteMissing(entry.from, out);
   restoreBranchOf(cwd, entry, backup, out);
   unmarkLanded(entry.from);
   const head = gitRun(entry.from, ["rev-parse", "HEAD"]).stdout.trim();
