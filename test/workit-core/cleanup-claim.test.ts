@@ -831,3 +831,30 @@ test("Given a purge killed while it deleted an entry, and its branch and place i
   expect(keep(`worktree:${item.dir}`, `branch:${item.branch}`)).toBe("recorded");
   expect(git(item.dir, "status", "--porcelain", "--branch")).toBe("## feature/x");
 });
+
+test.skipIf(process.platform === "win32")(
+  "Given a stack that prunes its merged branch, When the user keeps the branch while the stack still looks at it, Then it stays, the reason names the decision, and no backup is made",
+  () => {
+    const { world, item } = branchOnly();
+    readyFor(world, item, "stack");
+    const { PATH, hit } = shim(
+      world,
+      "worktree list",
+      "before",
+      keepNow(world, "branch:feature/x"),
+    );
+    const run = start(world, job(world, item, "stack"), { PATH });
+    expect(run.status, run.stderr).toBe(0);
+    expect(existsSync(hit)).toBe(true);
+    expect(JSON.parse(run.stdout)).toEqual({
+      deleted: [],
+      kept: [
+        {
+          branch: "feature/x",
+          reason: expect.stringMatching(/^could not delete it: decision \S+ keeps it$/u),
+        },
+      ],
+    });
+    expect(holders(world, item)).toEqual(["refs/heads/feature/x"]);
+  },
+);
