@@ -1168,7 +1168,7 @@ const unreachable = (entry: TrashEntry, record: TrashRecord | null): string | nu
         // The dir is away too.
       }
   }
-  return `${entry.path} cannot be reached: its directory was moved, unmounted or deleted; if it is gone for good, git worktree remove --force --force ${entry.path}`;
+  return `${entry.path} cannot be reached: its directory was moved, unmounted or deleted; if it is gone for good, git worktree remove --force --force ${shellQuote(entry.path)}`;
 };
 
 /** Remove an empty trash dir, unless an entry is still registered there: a missing dir reads as unreachable. */
@@ -1380,7 +1380,7 @@ function moveToTrash(
   if (failed === null) {
     failed = detachTrashed(target, head);
     if (failed !== null && moveTree(cwd, admin, target, worktree) !== null)
-      return { kept: `${failed}; it is in the trash: workit gc --restore ${name}` };
+      return { kept: `${failed}; it is in the trash: workit gc --restore ${shellQuote(name)}` };
   }
   if (failed !== null) {
     // Not back in its place: it stays locked, with its commits.
@@ -1429,7 +1429,7 @@ const purgeHold = (
 ): string | null => {
   // A restore or a cleanup that was cut short: a worktree in its place is no trash.
   if (unmoved(entry) && fs.existsSync(entry.path))
-    return `it is in its own place, ${entry.path}; workit gc --restore ${entry.name} finishes that`;
+    return `it is in its own place, ${entry.path}; workit gc --restore ${shellQuote(entry.name)} finishes that`;
   const away = unreachable(entry, record);
   if (away) return away;
   const now = registeredWorktrees(cwd).find((tree) => path.resolve(tree.path) === entry.path);
@@ -1599,7 +1599,7 @@ export function emptyTrash(
 }
 
 export const trashedLine = (entry: TrashEntry): string =>
-  `moved ${entry.name} to the trash (kept until ${entry.until}); undo: workit gc --restore ${entry.name}`;
+  `moved ${entry.name} to the trash (kept until ${entry.until}); undo: workit gc --restore ${shellQuote(entry.name)}`;
 
 const keptLine = (worktree: string, reason: string): string =>
   `kept ${path.basename(worktree)}: ${reason}`;
@@ -1642,6 +1642,10 @@ export type TrashRestore = {
   notes: string[];
 };
 
+/** `text` as one shell word: bare when it holds only safe characters, else single-quoted. */
+const shellQuote = (text: string): string =>
+  /^[\w./:@%+=,-]+$/u.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`;
+
 /**
  * Say which tracked files a restored worktree lacks: a purge that was killed
  * may have deleted them (Workit 3.2.1 and older leave no record of that), or
@@ -1664,7 +1668,7 @@ const noteMissing = (tree: string, out: TrashRestore): void => {
       .replace(/\p{Cc}/gu, "?"),
   );
   out.notes.push(
-    `${count(files.length, "tracked file")} missing (${shown.join(", ")}${files.length > 3 ? ", ..." : ""}); git -C ${tree} checkout-index --all --index --quiet brings back what is missing and changes no other file. Files that git does not track may be gone too.`,
+    `${count(files.length, "tracked file")} missing (${shown.join(", ")}${files.length > 3 ? ", ..." : ""}); git -C ${shellQuote(tree)} checkout-index --all --index --quiet brings back what is missing and changes no other file (it exits 1 when it left an edited file alone). Files that git does not track may be gone too.`,
   );
 };
 
@@ -2531,7 +2535,7 @@ async function cleanMergedBranch(
     );
   else if (attached)
     out.notes.push(
-      `kept local ${branch}: it is checked out in ${attached.entry.path}, which a cleanup did not finish moving; workit gc --restore ${attached.entry.name} undoes that`,
+      `kept local ${branch}: it is checked out in ${attached.entry.path}, which a cleanup did not finish moving; workit gc --restore ${shellQuote(attached.entry.name)} undoes that`,
     );
   else if (!left.some((entry) => entry.branch === ref)) {
     // Compare-and-delete: a commit that lands after the last check keeps the branch.
@@ -2722,7 +2726,7 @@ export function sweepWorktrees(
       keep(
         entry.lockReason
           ? "locked"
-          : `locked without a reason; if you did not lock it, git worktree unlock ${entry.path}`,
+          : `locked without a reason; if you did not lock it, git worktree unlock ${shellQuote(entry.path)}`,
       );
       continue;
     }

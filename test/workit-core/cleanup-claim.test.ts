@@ -1233,7 +1233,7 @@ fs.writeFileSync = (file, text, options) => {
 
 /** The note of a restore that finds `names` missing, `total` in all. */
 const missingNote = (item: Slice, total: string, names: string) =>
-  `${total} missing (${names}); git -C ${item.dir} checkout-index --all --index --quiet brings back what is missing and changes no other file. Files that git does not track may be gone too.`;
+  `${total} missing (${names}); git -C ${process.platform === "win32" ? `'${item.dir}'` : item.dir} checkout-index --all --index --quiet brings back what is missing and changes no other file (it exits 1 when it left an edited file alone). Files that git does not track may be gone too.`;
 
 const RECORD = "workit-trashed.json";
 const RECORDS: Record<string, (file: string) => void> = {
@@ -1264,10 +1264,11 @@ for (const [what, record] of Object.entries(RECORDS))
     put(dir, "edited.txt", "mine\n");
     git(dir, "update-index", "--assume-unchanged", "hidden.txt");
     put(dir, "hidden.txt", "mine too\n");
-    // With an edit there it reports failure, after it wrote what was missing.
-    spawnSync("git", ["-C", dir, "checkout-index", "--all", "--index", "--quiet"], {
+    const back = spawnSync("git", ["-C", dir, "checkout-index", "--all", "--index", "--quiet"], {
       timeout: 30_000,
     });
+    expect(back.status).toBe(1);
+    expect(readFileSync(path.join(dir, "a.txt"), "utf8")).toBe("x\n");
     expect(git(dir, "status", "--porcelain")).toBe("M edited.txt");
     for (const [name, text] of [
       ["edited", "mine\n"],
@@ -1275,6 +1276,34 @@ for (const [what, record] of Object.entries(RECORDS))
     ])
       expect(readFileSync(path.join(dir, `${name}.txt`), "utf8")).toBe(text);
   });
+
+test.skipIf(process.platform === "win32")(
+  "Given a half-deleted trash entry whose directory name has a space, an apostrophe and a command, When the printed command runs in a shell, Then the files are back and nothing else ran",
+  () => {
+    const world = setup();
+    const name = "a b'c $(touch PWNED)";
+    const dir = path.join(managedWorktreeRoot(world.env), "proj", name);
+    mkdirSync(path.dirname(dir), { recursive: true });
+    git(world.main, "worktree", "add", "-q", "-b", "feature/x", dir, "main");
+    commit(dir, "x.txt");
+    land(world, dir, "x");
+    git(world.main, "fetch", "-q", "origin");
+    expect(sweep(world).removed).toEqual([dir]);
+    rmSync(path.join(path.dirname(trash(world)), name, "x.txt"));
+    const back = restoreTrash(world.main, name);
+    if ("error" in back) throw new Error(back.error);
+    const command = /; (git -C .+ --quiet) brings back/u.exec(back.notes[0])?.[1] ?? "";
+    const cwd = path.join(world.root, "empty");
+    mkdirSync(cwd);
+    const run = spawnSync("sh", ["-c", command], { cwd, encoding: "utf8", timeout: 30_000 });
+    expect(run.status, `${command}: ${run.stderr}`).toBe(0);
+    expect(readFileSync(path.join(dir, "x.txt"), "utf8")).toBe("x.txt\n");
+    expect(readdirSync(cwd)).toEqual([]);
+    expect(git(dir, "status", "--porcelain")).toBe("");
+    const all = readdirSync(world.root, { recursive: true, encoding: "utf8" });
+    expect(all.filter((file) => path.basename(file) === "PWNED")).toEqual([]);
+  },
+);
 
 test("Given a cut record and a sparse checkout with a skip-worktree file that the user deleted, Then a restore brings it back without a word", () => {
   const world = setup();

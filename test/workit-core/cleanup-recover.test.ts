@@ -220,7 +220,7 @@ test("Given a lock the user made without a reason, which git writes as an empty 
   expect(swept.removed).toEqual([]);
   expect(swept.kept).toEqual([
     expect.objectContaining({
-      reason: `locked without a reason; if you did not lock it, git worktree unlock ${item.dir}`,
+      reason: `locked without a reason; if you did not lock it, git worktree unlock ${process.platform === "win32" ? `'${item.dir}'` : item.dir}`,
     }),
   ]);
   expect(existsSync(path.join(gitDir(item.dir), "locked"))).toBe(true);

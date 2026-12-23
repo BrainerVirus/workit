@@ -169,7 +169,9 @@ worktree's own refs, also when `git gc --prune=now` ran meanwhile.
   Workit made or purged the entry: 3.2.1 and older leave no trace of a purge that
   was killed. It still puts the worktree back, and says how many are missing, the
   first three names and the command that brings them back without changing any
-  other file (`missing` in `--json`). Files git does not track may be gone too.
+  other file (`missing` in `--json`). That command exits 1 when it left an edited
+  file alone, and stops with 128 when a file stands where a tracked directory
+  was. Files git does not track may be gone too.
   Files left out by a sparse checkout or flagged `skip-worktree` do not count.
 - A worktree whose `.git` file is gone cannot be restored: the output names its
   commit.
