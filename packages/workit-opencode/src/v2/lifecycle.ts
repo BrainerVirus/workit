@@ -385,6 +385,10 @@ const withHold = (entry: Worker, hold: LaunchHold | null): Worker =>
     ...(hold ? [holdLine(hold)] : []),
   ]);
 
+/** Which run of its child a row is at: a reopen counts it up on the row, where a reload keeps it. */
+const runOf = (entry: Worker): number =>
+  Number(/^RUN: (\d+)$/mu.exec(entry.data.assignment.scope.description)?.[1] ?? 1);
+
 /** Where a started worker works: a start whose second write failed left only its launch line. */
 const workplaceOf = (entry: Worker): string | null =>
   worktreeOf(entry) ?? holdOf(entry)?.worktree ?? null;
@@ -1056,10 +1060,22 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     return held && launchOf(coordinator, callID, input, held);
   };
 
+  /** Leads whose run ended since this start: no launch call from before it is still open. */
+  const endedLeads = new Set<string>();
   /** Whether a launch from before this start has no result yet: with its title unknown, any child may be its own. */
   const heldBeforeStart = (coordinator: string): boolean => {
     const known = new Set([...launches].map(({ callID }) => callID));
+    if (endedLeads.has(coordinator)) return false;
     return heldRows(coordinator).some(({ callID }) => !known.has(callID));
+  };
+
+  /** The run the worker of `child` is at now; undefined when it has none yet. */
+  const runOfChild = (child: string): number | undefined => {
+    const listed = new TaskStore(root).listTasks();
+    const row = rowsOf(listed.ok ? listed.data : []).findLast(
+      ({ task, entry }) => task.status === "active" && handleOf(entry) === child,
+    );
+    return row && runOf(row.entry);
   };
 
   /** Puts a stopped worker back to running for its child's next round; false when it could not. */
@@ -1073,7 +1089,11 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
       reopened = row.data.state === "running";
       if (task.status !== "active" || row.data.state !== "stopped") return row;
       reopened = true;
-      const next = startedRow(coordinator, { task, entry: row }, worktree);
+      owedEnds.delete(handleOf(row) ?? "");
+      const next = rescoped(startedRow(coordinator, { task, entry: row }, worktree), (lines) => [
+        ...lines.filter((line) => !line.startsWith("RUN: ")),
+        `RUN: ${runOf(row) + 1}`,
+      ]);
       return { ...next, recordedAt, data: { ...next.data, state: "running", report: null } };
     });
     return written && reopened;
@@ -1229,6 +1249,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
   /** Worker ends that could not be written, by session: the next event writes them. */
   const owedEnds = new Map<string, () => Promise<boolean>>();
 
+  /** Writes what was seen of a child. An end is of the `run` it was seen in: an older run's is dropped. */
   const observeLifecycle = async (
     sessionID: string,
     parentID: string,
@@ -1236,13 +1257,15 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     binding?: { taskId: string; workerId: string },
     deleted = false,
     report?: CompletionReport,
+    run?: number,
   ): Promise<boolean> => {
     // What this observation says is newer than an end still owed.
     owedEnds.delete(sessionID);
     const owe = (): false => {
-      if (state === "stopped")
+      const written = typeof selected === "object" && selected?.entry.data.state === "stopped";
+      if (state === "stopped" && !written)
         owedEnds.set(sessionID, () =>
-          observeLifecycle(sessionID, parentID, state, binding, deleted, report),
+          observeLifecycle(sessionID, parentID, state, binding, deleted, report, run),
         );
       return false;
     };
@@ -1268,6 +1291,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     let selected = select();
     if (selected === "unreadable") return owe();
     if (selected === null) return false;
+    run ??= runOf(selected.entry);
     if (!deleted) {
       const observed = await readSession(sessionID);
       if (!observed) return owe();
@@ -1284,6 +1308,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
       if (selected === "unreadable") return owe();
       if (selected === null) return false;
       const { store, task, entry, workspaceRevision } = selected;
+      if (state === "stopped" && runOf(entry) !== run) return true;
       const result = coreFor(store, parentID, true).observeWorkerLifecycle({
         taskId: task.id,
         workerId: entry.id,
@@ -1358,6 +1383,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
       info.outcome === "failed" || info.outcome === "interrupted"
         ? undefined
         : pending.completionReport,
+      row ? runOf(row) : undefined,
     );
     if (stopped) launches.delete(pending);
   };
@@ -1600,6 +1626,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     if (event.status === "error" && !generation && continued === undefined)
       if (open || !holdIsOver(startedAt))
         rememberFailed(open ?? launchOf(coordinator, event.id, event.input));
+    const run = child ? runOfChild(child) : undefined;
     const resumed = continuations.get(event.id);
     continuations.delete(event.id);
     if (resumed && event.status === "error" && !resumed.started) undoContinuation(resumed);
@@ -1666,6 +1693,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
             binding,
             false,
             report,
+            run,
           );
         }
       }
@@ -1687,8 +1715,9 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
   /**
    * A created child binds a worker only when exactly one launch that can still
    * be open fits its title (the call's description) and agent, of every launch
-   * of its lead: with a worker, without one, or failed. Otherwise, and while a
-   * launch from before this start may be open, its call's result says whose it is.
+   * of its lead: with a worker, without one, or failed. Otherwise (two launches
+   * with one title too, on purpose), and while a launch from before this start
+   * may be open, its call's result says whose it is.
    */
   const bindCreatedSession = async (data: {
     sessionID: string;
@@ -1769,6 +1798,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     for (const [, write] of due) await write();
     if (!starts && !terminal && type !== "session.deleted") return;
     if (!sessionID) return;
+    if (terminal) endedLeads.add(sessionID);
     const binding = lifecycleBindings.get(sessionID);
     if (type === "session.deleted") {
       const directory = event.location?.directory;
