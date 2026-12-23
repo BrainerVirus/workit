@@ -204,6 +204,30 @@ test("Given merge not granted and a mergeable PR, When the agent runs workit pr 
   expect(again.code).not.toBe(0);
 });
 
+test("Given a bare PR number OpenCode's prompt did not name, When the user said yes, Then nothing merges and the retry spells --pr, whose yes merges it (#1173)", async () => {
+  const { repo, runner } = setup();
+  const approve = (words: string[]) => {
+    const command = `workit ${words.join(" ")}`;
+    const asks: ApprovalAsks = new Map();
+    ask(repo.cwd, command, asks);
+    const create = { command, env: {} as Record<string, string | undefined> };
+    applyApprovalTicket(asks, SESSION, create);
+    return run(
+      [...words, "--json"],
+      repo.cwd,
+      shell("opencode", { [INLINE_TICKET_ENV]: create.env[INLINE_TICKET_ENV]! }),
+    );
+  };
+  const bare = await approve(["pr", "merge", "12", "--keep-branch"]);
+  expect(bare.code).toBe(3);
+  expect(bare.json().error).toContain("the host's prompt did not name PR 12");
+  expect(bare.json().unblock).toEndWith("workit pr merge --pr 12 --keep-branch");
+  expect(merges(runner.calls)).toEqual([]);
+
+  expect((await approve(["pr", "merge", "--pr", "12", "--keep-branch"])).code).toBe(0);
+  expect(merges(runner.calls)).toHaveLength(1);
+});
+
 test("Given merge not granted on OpenCode, When the call runs without the prompt's yes (the user said no, or it was not plain), Then nothing merges and the refusal names the plain call OpenCode asks on, not a terminal step", async () => {
   const { repo, runner, workspaces } = setup();
   const before = readFileSync(workspaces, "utf8");

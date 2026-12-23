@@ -12,6 +12,9 @@ right form: `workit status` points at `workit task status`, `pr create --head`
 at switching branches). Alternate spellings work: `--fanout` and `--name` both
 select a fanout plan, `ledger verdict --sha <sha>` is `--head <sha>` (the sha
 must be the head being judged), and `task list --status all` lists every task.
+`pr status|merge|ready|edit|threads|reply <n>` is `--pr <n>`; two different
+numbers are refused. An unknown `pr` or `ledger` subcommand, verdict result or
+argument names the nearest valid one.
 Global flags:
 `--json` (envelope `{"ok","code","data","error"?,"unblock"?}`), `--cwd <dir>`,
 `--session <id>` (act as that session; beats `WORKIT_SESSION_ID`), `--version`. Exit codes: `0` ok, `1` failed, `2` usage, `3` blocked,
@@ -60,9 +63,9 @@ text.
 | `workit test-audit [--diff] [--mutate]` | Flag tautological tests; optional diff-scoped mutation |
 | `workit deslop scan\|result` | Class the comments, suppressions and debug leftovers a branch adds, by review lane, with no agent; record one result line per PR ([review depth](review.md)). `deslop scan <paths…> \| --all [--limit <n>]` classes every line of existing files (`--all`: the repo's tracked files), ranked per file and class, skipped files counted; advisory, as the classifier was tuned on added lines |
 | `workit knowledge lint` | Lint AGENTS.md budget, local links, scaffold-only and duplicated rules; register as `workit check knowledge` |
-| `workit ledger decision\|ruling\|verdict\|standing\|list\|check\|verify-integrity\|finding\|void\|add` | Decisions, rulings, SHA-keyed verdicts, a fanout's standing orders and the hash chain; `finding` runs `workit finding`; `void` (yours, at a terminal) voids a verdict that is wrong on its face |
+| `workit ledger decision\|ruling\|verdict\|standing\|list\|check\|verify-integrity\|finding\|void\|add` | Decisions, rulings, SHA-keyed verdicts, a fanout's standing orders and the hash chain; `finding` runs `workit finding`; `void` (yours, at a terminal) voids a verdict that is wrong on its face; `--pr <n>` asks the remote for the PR's head when it was never fetched |
 | `workit git branch\|commit\|stage\|unstage\|push\|rebase\|merge\|hold\|trailers` | Policy-checked branch (`--carry` moves uncommitted work onto it) and commit; hunk staging; leased push with verified remote tip; rebase onto the trunk, or merge it in through the repo's hooks (`merge --continue` after a conflict); `hold` records your "not yet" so the Stop hook stops asking to push |
-| `workit pr status\|create\|template\|ready\|edit\|threads\|reply\|merge` | PR state and next action; SHA-bound create; the body template; review threads; gated merge |
+| `workit pr status\|create\|template\|ready\|edit\|threads\|reply\|merge` | PR state and next action; SHA-bound create; the body template; review threads; gated merge, whose squash header is the PR title (with ` (#n)` on GitHub; a GitLab project's own squash template is kept). A read the forge answers with a 5xx is retried; a create is looked up before it is sent again |
 | `workit issue view\|comment\|close\|create` | Read, comment on, close or open an issue on the workspace's GitHub or GitLab tracker (writes need the `pr` grant) |
 | `workit ci wait\|rerun\|logs` | Wait for CI on the PR head; rerun failed jobs once per head; print the failing jobs' log tails |
 | `workit stack plan\|status\|sync\|restack\|land` | Base-branch PR stacks: plan, restack after a parent merged, land root first |
