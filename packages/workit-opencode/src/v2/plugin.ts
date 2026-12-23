@@ -348,6 +348,11 @@ const setup = async (ctx: Context): Promise<() => void> => {
       // Fail open: a throw here would refuse the user's prompt or fail the tool.
     }
   };
+  /** A `!` line has no prompt hook, only this event; an agent's shell is a tool call. */
+  const observeShellLine = async (sessionID: string): Promise<void> => {
+    const session = await sessionFacts(ctx, sessionID);
+    if (session && sameWorkspace(root, session.directory)) observePerson(root, session, "!");
+  };
   await ctx.tool.hook("execute.before", async (event) => {
     // A write naming an approval ticket is refused before it runs (#864).
     checkWriteArgs(event.tool, event.input);
@@ -489,6 +494,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
             // One event that cannot be handled must not cost the later ones.
           }
           void stopControl.onEvent(event);
+          if (event.type === "session.shell.started") void observeShellLine(event.data.sessionID);
         }
       } catch {
         // Event delivery must never break hook delivery.

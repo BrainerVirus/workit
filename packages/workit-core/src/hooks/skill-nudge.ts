@@ -204,7 +204,7 @@ const nudgeText = (input: HookInput, skill: WorkitSkill, why: string): string =>
 
 /** A skill the prompt already loads: `/wk-shape`, `/workit:shape`, Pi's expanded
  * `/skill:` block, or OpenCode's rewritten `/wk-*` command. */
-export const promptLoads = (prompt: string): string | null =>
+const promptLoads = (prompt: string): string | null =>
   /^\s*\/(?:skill:)?([\w:-]+)/.exec(prompt)?.[1] ??
   /^\s*<skill name="([\w:-]+)"/.exec(prompt)?.[1] ??
   /^\s*Load the (workit-[a-z-]+) skill with the skill tool\b/.exec(prompt)?.[1] ??

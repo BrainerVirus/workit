@@ -1,5 +1,5 @@
 // `person.seen` (docs/specs/catch-up.md): the prompt hook of each host records
-// that the person typed a message to a lead session, never what it said, at
+// that the person typed something to a lead session, never what it was, at
 // most once a minute per session. Every failure records nothing: hooks fail open.
 import fs from "node:fs";
 import path from "node:path";
@@ -7,26 +7,28 @@ import { appendHookObserved } from "../ledger";
 import type { HookInput } from "./protocol";
 import { sessionMarkerFile } from "./session-marker";
 import { resolveStore } from "../store/paths";
-import { promptLoads, relayedMessage, workitSkillOf } from "./skill-nudge";
+import { relayedMessage } from "./skill-nudge";
 
 const EVERY_MS = 60_000;
 
 /**
- * What a host puts through its prompt hook that nobody typed as a message: a
- * slash command (`/compact`, never a path like `/tmp/x`), or a block the host
- * writes itself, whose tag has two words (`<task-notification>`,
+ * A block the host writes itself: its tag has two words (`<task-notification>`,
  * `<local-command-stdout>`, `<bash-input>`, `<subagent_notification>`).
  */
-const NOT_A_MESSAGE = /^\s*(?:\/[\w:-]+(?:\s|$)|<[a-z]+[-_][\w-]+[\s>])/;
+const HOST_BLOCK = /^\s*<[a-z]+[-_][\w-]+[\s>]/;
+/** A slash command (`/review 12`), never a path (`/tmp/x`). */
+const COMMAND = /^\s*\/[\w:-]+(?:\s|$)/;
 
-/** OpenCode rewrites a `/wk-*` command into a sentence that loads its skill. */
-const loadsSkill = (prompt: string): boolean => workitSkillOf(promptLoads(prompt) ?? "") !== null;
-
-const typed = (prompt: string): boolean =>
+/**
+ * A slash command counts on OpenCode, whose automations never reach the prompt
+ * hook. Claude Code sends `/loop 20m /review` through the same event as a typed
+ * `/review`, and Codex an exec prompt, with nothing that tells them apart.
+ */
+const typed = (host: HookInput["host"], prompt: string): boolean =>
   prompt.trim() !== "" &&
-  !NOT_A_MESSAGE.test(prompt) &&
+  !HOST_BLOCK.test(prompt) &&
   !relayedMessage(prompt) &&
-  !loadsSkill(prompt);
+  (host === "opencode" || !COMMAND.test(prompt));
 
 /** `claude -p` and the SDKs: a program sends the prompt. */
 const headless = (input: HookInput): boolean =>
@@ -41,7 +43,7 @@ const recentlySeen = (stamp: string): boolean => {
 export function recordPersonSeen(input: HookInput, prompt: string | null | undefined): void {
   try {
     const { id: session, agentId } = input.session;
-    if (!prompt || !session || agentId || !typed(prompt) || headless(input)) return;
+    if (!prompt || !session || agentId || !typed(input.host, prompt) || headless(input)) return;
     const store = resolveStore(input.cwd);
     // Only where Workit already keeps a store: a message never creates one.
     if (store instanceof Error || !store.shared || !fs.existsSync(store.dir)) return;

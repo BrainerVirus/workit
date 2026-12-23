@@ -84,7 +84,7 @@ for (const host of HOSTS) {
       expect(readFileSync(path.join(file.parentPath, file.name), "utf8")).not.toContain("zebra");
   });
 
-  test(`${host.host}: Given what nobody typed as a message, When the prompt hook runs, Then no row`, () => {
+  test(`${host.host}: Given a host block, a relayed message, or a command that a program could have sent, When the prompt hook runs, Then no row`, () => {
     const cwd = repo();
     for (const prompt of [
       "<task-notification>\n<status>completed</status>\n</task-notification>",

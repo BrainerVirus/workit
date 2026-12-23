@@ -32,7 +32,7 @@ export const observeSkillLoad = (
     recordSkillLoad(hookInput(root, String(event.sessionID), false), input.id, "tool");
 };
 
-/** The session prompt hook: the person typed a message (never a child session's prompt). Never throws. */
+/** The person typed a message, a command or a `!` line (never in a child session). Never throws. */
 export const observePerson = (
   root: string,
   session: { id: string; parentID?: string },
