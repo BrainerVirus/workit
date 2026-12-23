@@ -247,10 +247,12 @@ test("shell write recognition: working-tree edits only, with their targets; neve
 });
 
 const SCRATCH = "/tmp/x";
+const SOURCE = "src/core.ts";
+const LOCAL = "a";
 /** Commands the before-write gate reads as it did before the registry guard got its own reading (#1280). */
 const UNCHANGED = [
-  "if true; then rm src/core.ts; fi",
-  "{ rm -f a; }",
+  `if true; then rm ${SOURCE}; fi`,
+  `{ rm -f ${LOCAL}; }`,
   `S=${SCRATCH}; for p in a b; do mkdir -p $S/$p; done`,
 ];
 
