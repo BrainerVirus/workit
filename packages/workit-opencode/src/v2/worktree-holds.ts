@@ -155,13 +155,16 @@ type Facts = {
 export const isAwaited = ({ callID, at }: Lease, calls: Calls, now = Date.now()): boolean =>
   !holdIsOver(at, now) && (calls.has(callID) || now - at <= STARTS_WITHIN_MS);
 
-/** Whether a run came after the message was sent; `starts`: one was just seen to start. */
+/** Whether a run came after the message was sent; `starts`: when one that was just seen to start did so. */
 export const hasRun = (
-  { callID, busy }: Lease,
+  { callID, at, busy }: Lease,
   child: ChildFacts,
   calls: Calls,
-  starts = false,
-): boolean => !calls.get(callID)?.open && (busy === 0 ? starts : child.busy !== busy);
+  starts?: number,
+): boolean =>
+  !calls.get(callID)?.open &&
+  // The start of an earlier run can wait in the queue.
+  (busy === 0 ? starts !== undefined && (child.heard || starts >= at) : child.busy !== busy);
 
 /** The OpenCode session of the row's child; a row of another host has none. */
 export const childOf = ({ data: { session } }: Worker): string | null =>

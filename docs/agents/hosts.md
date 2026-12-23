@@ -820,14 +820,17 @@ every implementer row that names the worktree. The worktree is held while:
 - the child is busy. A run from before this server started counts only with a
   sign of life in the last 3 hours and, once its row is stopped, since the stop;
 - a message to the child has started no run (a `CONTINUING CALL: hold:…` line on
-  the row), for at most 10 minutes: until a run takes it, it fails, or the lead
-  cancels through the plugin. A message no call of this plugin stands for holds
-  for 1 second; an accepted one that starts no run refuses one launch;
+  the row), for at most 10 minutes from its call's result, when the host has it:
+  until a run takes it, it fails, or the lead cancels through the plugin. A result
+  or failure changes only its own message's line. A message no call of this
+  plugin stands for holds for 1 second, from when it was let through or its lead
+  went on without a result; an accepted one that starts no run refuses one launch;
 - a subagent of the child runs.
 
 The row decides only where the host cannot: before 2.2.2, with no answer within
 2 seconds (for all children of a worktree together), and for a row of Claude Code
-or Codex. A launch asks again when rows change meanwhile, 3 times at most.
+or Codex. A launch asks again when rows change meanwhile, or when a message could
+still start its run at the time of the question, 3 times at most.
 
 **What a row's state means:** `running` or `stopped` is a copy for display
 (`fanout status`, the CLI) and for the child's own Workit tools, written at each
@@ -837,19 +840,27 @@ worktree. A start from before a cancel, handled late or after a plugin reload,
 leaves the row `stopped`.
 
 **Two servers:** a server gets no events of another one's runs, so the refusal
-goes by the stamps. A step in the last 10 minutes and since this server started:
-wait, or use another worktree. Else the server died, or the run is in a long tool call, which
-OpenCode does not tell apart; the refusal says to wait if another server is open.
-If none is, it prints what frees the worktree: a cancel for a run older than this
-server, else a `subagent` call that continues the session, since only a new run
-ends what OpenCode shows of the dead one.
+goes by the stamps. It names another worktree first, then to wait. After 10
+minutes without a step the server died, or the run is in a long tool call, which
+OpenCode does not tell apart: only then the refusal ends with a command, to be
+used only if no other OpenCode server is open. That is a cancel for a run older
+than this server, else a `subagent` call that continues the session, since only
+a new run ends what OpenCode shows of the dead one. Another lead gets no command
+for a run begun after this server's start: only the child's own lead can continue
+it. A closed task gets the `subagent` call and never a cancel.
 
 Limits:
 
 - A cancelled worker whose child a second live server still runs, in a run begun
   before this server started, is free until that run's next step: until then two
   workers can share the worktree.
-- A message accepted during a plugin reload whose run starts more than 1 second
+- The command used while another server is open can put two runs in one worktree:
+  the cancel frees it beside a live run, and the continued session runs in both.
+- After a plugin reload this server's own child looks like another server's until
+  its next step.
+- The child of a launch that failed or ran out, when it comes late, is bound also
+  beside a cancelled worker whose child still runs: there only the rows decide.
+- A message let through before a plugin reload whose run starts more than 1 second
   later can meet another worker; so can one sent by a plugin of 3.3.0 or older.
 - A cancel from the CLI leaves the message lines until they run out.
 - A start handled after a plugin reload shows a cancelled row as `running` when

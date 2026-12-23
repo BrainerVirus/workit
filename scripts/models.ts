@@ -192,7 +192,7 @@ export const MODELS: readonly Model[] = [
         alone: true,
       },
       {
-        name: "not fixed yet: a late child bound beside a cancelled worker that still runs",
+        name: "known limit: a late child bound beside a cancelled worker that still runs (#1330)",
         set: { LATE_HOLDER: "is any", FIRST: "implementer, no reload" },
         breaks: ["oneRunner"],
       },
@@ -243,7 +243,7 @@ export const MODELS: readonly Model[] = [
       },
       {
         name: "a launch that decides on rows that changed while the host was asked (#1326)",
-        set: { LOOK: "of any rows", ANSWERS: "in any order", MISHAP: "nothing" },
+        set: { LOOK: "of any rows", MISHAP: "nothing" },
         breaks: ["oneRunner"],
       },
       {
@@ -294,36 +294,6 @@ export const MODELS: readonly Model[] = [
       {
         name: "known limit: a launch while the host is silent (#1326)",
         set: { SILENT: "meets a run", MISHAP: "a silent host" },
-        breaks: ["oneRunner"],
-      },
-      {
-        name: "not fixed yet: a call that waits over a second before the host has its message",
-        set: { WAIT: "any time", MISHAP: "nothing" },
-        breaks: ["oneRunner"],
-      },
-      {
-        name: "not fixed yet: an answer that is older than a message's second",
-        set: { ANSWER: "any time", MISHAP: "nothing" },
-        breaks: ["oneRunner"],
-      },
-      {
-        name: "not fixed yet: a result's answer that comes after the run's end was handled",
-        set: { ANSWERS: "in any order", MISHAP: "nothing" },
-        breaks: ["rowFollowsHost"],
-      },
-      {
-        name: "not fixed yet: one result's late answer takes the message after it",
-        set: { TAKES: "any message", MISHAP: "a second message at once, none fails" },
-        breaks: ["oneRunner"],
-      },
-      {
-        name: "not fixed yet: the first message's run counts as the second one's",
-        set: { STAMP: "of an older run", MISHAP: "a second message at once, none fails" },
-        breaks: ["oneRunner"],
-      },
-      {
-        name: "not fixed yet: a message from before the first run, that comes after it",
-        set: { EARLY: "comes at any time", MISHAP: "a message before the first run" },
         breaks: ["oneRunner"],
       },
     ],

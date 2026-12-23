@@ -2721,6 +2721,17 @@ for (const pause of [0, 5000])
     expect(await rivalBeforeStart(value, prompt, "call_r2")).toContain("is held by worker");
   });
 
+test("Given a message the host takes 5000 ms after it was let through, When two launches come before the host answers about it, Then both are refused", async () => {
+  const { value, host, prompt } = await idleA();
+  expect(await host.launch("call_1", more)).toBeNull();
+  wait(5000);
+  const answer = await slowAnswer(host, () => host.accepted("call_1", more, "ses_a"));
+  expect(await rivalOf(host, prompt)).toContain("has not started a run yet");
+  expect(await rivalOf(host, prompt, "call_r2")).toContain("has not started a run yet");
+  await answer();
+  expect(await rivalBeforeStart(value, prompt, "call_r3")).toContain("is held by worker");
+});
+
 for (const pause of [0, 5000])
   test(`Given a message let through ${pause} ms before its lead's run is cut off, When a launch comes before the message's run starts, Then it is refused`, async () => {
     const { value, host, prompt } = await idleA();
@@ -2819,4 +2830,29 @@ test("Given a child that wakes by itself while the host's idle answer is on its 
   await began;
   expect(value.by("ses_a")?.data.state).toBe("running");
   expect(await host.call("workit_worker", report("done"), "ses_a")).toMatchObject({ ok: true });
+});
+
+test("Given two messages the host has while their results are lost, When the first one's run is over, Then a launch before the second one's run is refused", async () => {
+  const { value, host, prompt } = await idleA();
+  for (const id of ["call_1", "call_2"]) expect(await host.launch(id, more)).toBeNull();
+  says(value, "starts");
+  const began = Date.now();
+  says(value, "ends");
+  await Bun.sleep(5);
+  await host.emit("session.execution.interrupted", LEAD);
+  // The first run's start is handled only now.
+  await host.emit("session.execution.started", "ses_a", {}, began);
+  expect(await rivalBeforeStart(value, prompt)).toContain("is held by worker");
+});
+
+test("Given a message whose run starts and ends while the host answers about its result, When both are handled first, Then the row is stopped", async () => {
+  const { value, host } = await idleA();
+  expect(await host.launch("call_1", more)).toBeNull();
+  says(value, "starts");
+  const answer = await slowAnswer(host, () => host.accepted("call_1", more, "ses_a"));
+  await host.emit("session.execution.started", "ses_a");
+  says(value, "ends");
+  await host.emit("session.execution.succeeded", "ses_a");
+  await answer();
+  expect(value.by("ses_a")?.data.state).toBe("stopped");
 });
