@@ -194,8 +194,9 @@ const removeStaleStaging = (versions: string): void => {
 
 /** Old versions beyond `keep`, and the `.old-*` directories earlier releases left. */
 const pruneVersions = (versions: string, keep: string[]): void => {
+  const kept = new Set(keep);
   for (const name of listOr(versions))
-    if (name.startsWith(".old-") || (/^\d+\.\d+\.\d+/.test(name) && !keep.includes(name)))
+    if (name.startsWith(".old-") || (/^\d+\.\d+\.\d+/.test(name) && !kept.has(name)))
       bestEffort(() => rmSync(path.join(versions, name), { recursive: true, force: true }));
 };
 
