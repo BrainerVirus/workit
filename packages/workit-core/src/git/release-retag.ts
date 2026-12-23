@@ -33,7 +33,8 @@ const tagMessage = (cwd: string, value: string): string | null => {
   const body = git(cwd, ["cat-file", "tag", value]).stdout;
   const start = body.indexOf("\n\n");
   const message = start === -1 ? "" : body.slice(start + 2);
-  const signed = message.search(/^-----BEGIN (?:PGP|SSH) SIGNATURE-----/mu);
+  // Not only at a line's start: git glued an SSH signature to a message with no last newline.
+  const signed = message.search(/-----BEGIN (?:PGP|SSH) SIGNATURE-----\r?\n/u);
   const text = (signed === -1 ? message : message.slice(0, signed)).trimEnd();
   return text ? `${text}\n` : "";
 };

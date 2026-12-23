@@ -686,6 +686,16 @@ posix(
     // verify-tag exits non-zero, and git() throws, without a good signature.
     repo.git("verify-tag", "v1.0.0");
     repo.git("verify-tag", "pkg-a@0.1.0");
+    commit(repo, "next.txt", "next\n");
+    repo.git("switch", "-q", "main");
+    repo.git("merge", "-q", "develop");
+    repo.git("push", "-q", "origin", "main");
+    writeFileSync(path.join(repo.cwd, "CHANGELOG.md"), "# Changelog\n\n## [1.0.1]\n\n- next\n");
+    repo.git("commit", "-qam", "chore: 1.0.1");
+    repo.git("push", "-q", "origin", "main");
+    const tagged = await run(["release", "tag", "v1.0.1"], repo.cwd);
+    expect(tagged.code, tagged.text).toBe(0);
+    repo.git("verify-tag", "v1.0.1");
   },
 );
 

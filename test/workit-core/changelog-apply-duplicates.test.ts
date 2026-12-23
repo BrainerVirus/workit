@@ -75,3 +75,30 @@ test("Given duplicate headings under a released version, When apply adds an entr
   expect(text).toContain("### Fixed\n\n- new fix\n");
   expect(result.note).toBeUndefined();
 });
+
+for (const [name, before, after] of [
+  [
+    "entries under another heading",
+    "### Fixed\n\n- a fix\n",
+    "### Fixed\n\n- a fix\n\n### Added\n\n- new\n",
+  ],
+  [
+    "a file with no last newline",
+    "### Fixed\n\n- a fix",
+    "### Fixed\n\n- a fix\n\n### Added\n\n- new\n",
+  ],
+  ["an empty Unreleased", "", "### Added\n\n- new\n"],
+  [
+    "a release right below",
+    "### Fixed\n\n- a fix\n\n## [1.0.0]\n\n- old\n",
+    "### Fixed\n\n- a fix\n\n### Added\n\n- new\n\n## [1.0.0]\n\n- old\n",
+  ],
+])
+  test(`Given ${name}, When apply adds a new category, Then its heading has one blank line on each side`, () => {
+    const dir = setup();
+    const file = path.join(dir, "CHANGELOG.md");
+    writeFileSync(file, `# Changelog\n\n## [Unreleased]\n\n${before}`);
+    const result = changelogApply({ workspace_root: dir, entries: { Added: ["new"] } });
+    expect(result.error).toBeUndefined();
+    expect(readFileSync(file, "utf8")).toBe(`# Changelog\n\n## [Unreleased]\n\n${after}`);
+  });

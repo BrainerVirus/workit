@@ -758,7 +758,8 @@ export function createReleaseTag(
     "-a",
     "--cleanup=verbatim",
     "-m",
-    plan.changelog ? `${plan.tag}\n\n${plan.changelog}` : `Release ${plan.tag}`,
+    // The last newline keeps an SSH signature on a line of its own, where git finds it.
+    plan.changelog ? `${plan.tag}\n\n${plan.changelog.trimEnd()}\n` : `Release ${plan.tag}\n`,
     "--",
     plan.tag,
     plan.target,
