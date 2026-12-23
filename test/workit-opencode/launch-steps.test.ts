@@ -1722,108 +1722,159 @@ test("Given a continuation from before a plugin reload, When its call fails and 
 const rivalOf = (host: Host, prompt: string, id = "call_rival") =>
   host.launch(id, implementer("Rival", prompt));
 
-/** The host accepts a follow-up; its run, if one is owed, has not started. */
-const accepted = async (value: Fixture, id: string, host = value.host) => {
-  await host.accepted(id, more, "ses_a");
+/** How often `act` reads every task of the store. */
+const storeReads = async (act: () => Promise<unknown>): Promise<number> => {
+  const spy = spyOn(TaskStore.prototype, "listTasks");
+  await act();
+  const { length } = spy.mock.calls;
+  spy.mockRestore();
+  return length;
 };
 
 for (const says of [true, false])
-  for (const order of ["before", "after"])
-    test(`Given a follow-up sent while the worker's row runs, When that run's end is handled ${order} its call's result on a host that ${says ? "says" : "does not say"} when a session runs, Then no launch takes the worktree until the follow-up's own run ended`, async () => {
-      const { value, prompt } = await pair();
-      if (says) value.sessions.ses_a.time = RUNS;
-      expect(await value.host.launch("call_more", more)).toBeNull();
-      if (order === "after") await accepted(value, "call_more");
-      await value.host.ended("ses_a");
-      if (order === "before") await accepted(value, "call_more");
-      expect(value.by("ses_a")?.data.state).toBe("stopped");
-      const refused = await rivalOf(value.host, prompt);
-      expect(refused).toContain("a follow-up sent to it may still start there");
-      expect(refused).toContain("launch again unchanged in your next turn");
-      expect(refused).not.toContain('"action":"cancel"');
-      expect(printedCalls(refused)).toMatchObject([{ sessionID: "ses_a" }]);
-      await value.host.began("ses_a");
-      expect(value.by("ses_a")?.data.state).toBe("running");
-      expect(await rivalOf(value.host, prompt)).toContain("is held by worker");
-      await value.host.ended("ses_a");
-      expect(await rivalOf(value.host, prompt)).toBeNull();
-    });
+  test(`Given a follow-up whose run ends before the call has its result, on a host that ${says ? "says" : "does not say"} when a session runs, Then no launch takes the worktree until the follow-up's own run ended`, async () => {
+    const { value, prompt } = await pair();
+    if (says) value.sessions.ses_a.time = RUNS;
+    expect(await value.host.launch("call_more", more)).toBeNull();
+    await value.host.ended("ses_a");
+    await value.host.accepted("call_more", more, "ses_a");
+    const refused = await rivalOf(value.host, prompt);
+    expect(refused).toContain("has not started yet; launch again unchanged now");
+    expect(refused).not.toContain("minutes");
+    expect(printedCalls(refused)).toMatchObject([{ sessionID: "ses_a" }]);
+    await value.host.began("ses_a");
+    expect(value.by("ses_a")?.data.state).toBe("running");
+    expect(await rivalOf(value.host, prompt)).toContain("is held by worker");
+    await value.host.ended("ses_a");
+    expect(value.by("ses_a")?.data.state).toBe("stopped");
+    expect(await rivalOf(value.host, prompt)).toBeNull();
+  });
 
-test("Given a follow-up that came after the run it was sent to, When the plugin reloads and the lead steps on, Then its worktree stays held and its worker runs again once it starts", async () => {
+for (const reload of ["no", "a"])
+  test(`Given a running worker that took a follow-up and ends while its lead is mid-turn, with ${reload} plugin reload, When the lead launches there, Then the first launch goes through`, async () => {
+    const { value, prompt } = await pair();
+    for (const id of ["ses_a", LEAD]) value.sessions[id].time = RUNS;
+    expect(await value.host.launch("call_more", more)).toBeNull();
+    await value.host.accepted("call_more", more, "ses_a");
+    await value.host.emit("session.step.started", LEAD);
+    const host = reload === "a" ? await value.restart() : value.host;
+    await host.ended("ses_a");
+    await host.emit("session.step.started", LEAD);
+    expect(await rivalOf(host, prompt)).toBeNull();
+  });
+
+test("Given a follow-up in a running child, When the lead steps, also after a plugin reload, Then no step but a plugin's first reads the store, and its end reads it as often as any other", async () => {
+  const { value } = await pair();
+  for (const id of ["ses_a", "ses_b", LEAD]) value.sessions[id].time = RUNS;
+  expect(await value.host.launch("call_more", more)).toBeNull();
+  const step = (host: Host) => () => host.emit("session.step.started", LEAD);
+  // This plugin goes before the call has its result, so the row still names it.
+  const host = await value.restart();
+  expect(await storeReads(step(host))).toBe(1);
+  for (const _ of [1, 2, 3]) expect(await storeReads(step(host))).toBe(0);
+  const plain = await storeReads(() => host.ended("ses_b"));
+  expect(await storeReads(() => host.ended("ses_a"))).toBeLessThanOrEqual(plain);
+});
+
+test("Given a follow-up that came after the run it was sent to, When the plugin reloads and the lead steps on, Then its worktree stays held and its worker runs on once it starts", async () => {
   const { value, prompt } = await pair();
   value.sessions.ses_a.time = IDLE;
   expect(await value.host.launch("call_more", more)).toBeNull();
   await value.host.emit("session.execution.succeeded", "ses_a");
   const host = await value.restart();
-  await accepted(value, "call_more", host);
+  await host.accepted("call_more", more, "ses_a");
   for (const _ of [1, 2, 3]) await host.emit("session.step.started", LEAD);
-  expect(await rivalOf(host, prompt)).toContain("may still start there");
+  expect(await rivalOf(host, prompt)).toContain("has not started yet");
   await host.began("ses_a");
   expect(value.by("ses_a")?.data.state).toBe("running");
 });
 
-test("Given a follow-up whose call fails after the run it was sent to ended, Then the worktree is free at once; one that fails while that run lasts leaves the worker running", async () => {
+test("Given a worker that reported, When a follow-up fails after the run it was sent to ended, Then the worktree is free at once and the report is back; one that fails while that run lasts leaves the worker running", async () => {
   const { value, prompt } = await pair();
+  value.sessions.ses_a.time = RUNS;
   expect(await value.host.launch("call_1", more)).toBeNull();
   await value.host.failed("call_1", more);
   expect(value.by("ses_a")?.data.state).toBe("running");
+  await value.host.call("workit_worker", report("round 1"), "ses_a");
   expect(await value.host.launch("call_2", more)).toBeNull();
   await value.host.ended("ses_a");
-  expect(await rivalOf(value.host, prompt)).toContain("may still start there");
+  expect(await rivalOf(value.host, prompt)).toContain("is held by worker");
   await value.host.failed("call_2", more);
+  expect(value.by("ses_a")?.data.report).toMatchObject({ summary: "round 1" });
   expect(await rivalOf(value.host, prompt)).toBeNull();
 });
 
-test("Given two follow-ups to one worker, When the second fails after the run ended, Then the first still holds the worktree", async () => {
-  const { value, prompt } = await pair();
-  for (const call of ["call_1", "call_2"]) expect(await value.host.launch(call, more)).toBeNull();
-  await value.host.ended("ses_a");
-  await accepted(value, "call_1");
-  await value.host.failed("call_2", more);
-  expect(await rivalOf(value.host, prompt)).toContain("may still start there");
-  await value.host.began("ses_a");
-  expect(value.by("ses_a")?.data.state).toBe("running");
-});
-
-for (const [name, sent, events] of [
-  ["the run took", RUNS, ["session.step.started", "session.step.started"]],
-  ["came too late", IDLE, ["session.execution.succeeded", "session.execution.started"]],
-] as const)
-  test(`Given a follow-up that ${name} and that starts no run, When the lead goes on, Then the worktree is free, and a start that comes after all runs the same worker`, async () => {
+for (const fails of ["call_1", "call_2"])
+  test(`Given two follow-ups to one worker, When ${fails} fails and the run ends, Then the other still holds the worktree`, async () => {
     const { value, prompt } = await pair();
-    value.sessions.ses_a.time = sent;
-    expect(await value.host.launch("call_more", more)).toBeNull();
-    await accepted(value, "call_more");
+    for (const call of ["call_1", "call_2"]) expect(await value.host.launch(call, more)).toBeNull();
+    await value.host.failed(fails, more);
     await value.host.ended("ses_a");
-    const [first, second] = events;
-    await value.host.emit(first, LEAD);
-    expect(await rivalOf(value.host, prompt)).toContain("may still start there");
-    await value.host.emit(second, LEAD);
-    const spy = spyOn(TaskStore.prototype, "listTasks");
-    for (const _ of [1, 2]) await value.host.emit("session.step.started", LEAD);
-    expect(spy.mock.calls.length).toBeLessThanOrEqual(1);
-    spy.mockRestore();
-    expect(await rivalOf(value.host, prompt)).toBeNull();
-    await value.host.failed("call_rival", implementer("Rival", prompt));
+    expect(await rivalOf(value.host, prompt)).toContain("is held by worker");
     await value.host.began("ses_a");
     expect(value.by("ses_a")?.data.state).toBe("running");
   });
 
-test("Given a follow-up whose lead never goes on, When ten minutes pass after the end, Then another lead gets its worktree; before that it is told to make its own", async () => {
+/** `ses_a` with a follow-up that came too late for its run and whose own run never starts. */
+const neverStarts = async () => {
   const { value, prompt } = await pair();
+  value.sessions.ses_a.time = IDLE;
+  value.sessions[LEAD].time = RUNS;
   expect(await value.host.launch("call_more", more)).toBeNull();
-  await value.host.ended("ses_a");
+  await value.host.accepted("call_more", more, "ses_a");
+  await value.host.emit("session.execution.succeeded", "ses_a");
+  return { value, prompt };
+};
+
+test("Given a follow-up that starts no run, When the refused launch is sent again unchanged, Then it goes through; without a launch the lead's next run frees the worktree, and a late start runs the same worker", async () => {
+  const first = await neverStarts();
+  expect(await rivalOf(first.value.host, first.prompt)).toContain("launch again unchanged now");
+  expect(await rivalOf(first.value.host, first.prompt)).toBeNull();
+
+  const { value } = await neverStarts();
+  await value.host.emit("session.execution.succeeded", LEAD);
+  expect(value.by("ses_a")?.data.state).toBe("running");
+  await value.host.emit("session.execution.started", LEAD);
+  expect(value.by("ses_a")?.data.state).toBe("stopped");
+  await value.host.began("ses_a");
+  expect(value.by("ses_a")?.data.state).toBe("running");
+});
+
+test("Given a follow-up that starts no run, When another lead launches there, Then it is told to make its own worktree, until the first lead is idle at two ends of a run", async () => {
+  const { value, prompt } = await neverStarts();
   value.sessions.ses_other = {};
   const other = (id: string) => value.host.launch(id, implementer("Other", prompt), "ses_other");
   expect(await other("call_o1")).toContain("workit fanout worktree create <slice>");
-  setSystemTime(new Date(Date.now() + 11 * 60_000));
+  value.sessions[LEAD].time = IDLE;
+  for (const _ of [1, 2]) await value.host.emit("session.execution.succeeded", "ses_b");
   expect(await other("call_o2")).toBeNull();
+});
+
+test("Given a follow-up whose result comes after a plugin reload while its run goes on, When that run ends, Then the first launch goes through", async () => {
+  const { value, prompt } = await pair();
+  for (const id of ["ses_a", LEAD]) value.sessions[id].time = RUNS;
+  expect(await value.host.launch("call_more", more)).toBeNull();
+  const host = await value.restart();
+  await host.accepted("call_more", more, "ses_a");
+  await host.ended("ses_a");
+  expect(await rivalOf(host, prompt)).toBeNull();
+});
+
+test("Given a follow-up whose call was cut off with its lead's run, When the child has ended too, Then the worker is stopped", async () => {
+  const { value, prompt } = await pair();
+  for (const id of ["ses_a", LEAD]) value.sessions[id].time = RUNS;
+  expect(await value.host.launch("call_more", more)).toBeNull();
+  await value.host.ended("ses_a");
+  expect(value.by("ses_a")?.data.state).toBe("running");
+  await value.host.emit("session.execution.interrupted", LEAD);
+  expect(value.by("ses_a")?.data.state).toBe("stopped");
+  expect(await rivalOf(value.host, prompt)).toBeNull();
 });
 
 test("Given a running worker with a follow-up, When the lead cancels it, Then its worktree is free at once", async () => {
   const { value, prompt } = await pair();
   expect(await value.host.launch("call_more", more)).toBeNull();
-  await accepted(value, "call_more");
+  await value.host.accepted("call_more", more, "ses_a");
   await cancelled(value);
   expect(await rivalOf(value.host, prompt)).toBeNull();
 });
