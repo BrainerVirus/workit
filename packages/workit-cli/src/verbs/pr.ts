@@ -44,6 +44,7 @@ import {
   fillFromCommits,
   mergePullRequest,
   nextHint,
+  squashHeaderOf,
   type CreateOutcome,
   type MergeGrantConsent,
   type MergeInput,
@@ -502,13 +503,13 @@ export function squashHeaderCheck(cwd: string): MergeInput["squashHeader"] {
   const max = rules?.maxHeader;
   if (!rules || !max || max.level < 2) return undefined;
   return (title, number) => {
-    const header = `${title.split("\n", 1)[0] ?? ""} (#${number})`;
+    const header = squashHeaderOf(title.split("\n", 1)[0] ?? "", number);
     if (header.length <= max.value) return null;
     if (rules.defaultIgnores && DEFAULT_IGNORES.some((pattern) => pattern.test(header)))
       return null;
     const shorter = shortenTitle(title, max.value - ` (#${number})`.length);
     return {
-      error: `title_too_long: the squash commit header ${JSON.stringify(header)} is ${header.length} characters, over the ${max.value} allowed (commitlint header-max-length); GitHub appends " (#${number})" to the PR title`,
+      error: `title_too_long: the squash commit header ${JSON.stringify(header)} is ${header.length} characters, over the ${max.value} allowed (commitlint header-max-length); it is the PR title with its " (#${number})"`,
       unblock: `workit pr edit --pr ${number} --title ${shellQuote(shorter)}  # then workit pr merge again; or --subject <header of at most ${max.value} characters>`,
     };
   };

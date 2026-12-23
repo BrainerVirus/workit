@@ -153,7 +153,7 @@ export const loginHint = (bin: CliBin, apiHost: string): string =>
 
 /** Transport trouble (DNS, TCP, TLS, a 5xx from the forge): retryable, exit 5. */
 const NETWORK =
-  /error connecting|could not resolve|no such host|connection (refused|reset|timed out)|network is unreachable|i\/o timeout|tls handshake|unexpected eof|\bHTTP 5\d\d\b|bad gateway|service unavailable|gateway time-?out/iu;
+  /error connecting|could not resolve|no such host|connection (refused|reset|timed out)|network is unreachable|i\/o timeout|tls handshake|\bEOF\b|broken pipe|server closed|goaway|stream error|closed network connection|forcibly closed|\bHTTP 5\d\d\b|bad gateway|service unavailable|gateway time-?out/iu;
 
 export const isNetworkError = (text: string): boolean => NETWORK.test(text);
 
@@ -470,7 +470,8 @@ export function apiWrite<T>(
     // applied the write: look before writing again.
     if (
       !failed.ok &&
-      failed.code === "unavailable" &&
+      // A 2xx whose body never came whole was applied, whatever the CLI says.
+      (failed.code === "unavailable" || (run.http && run.http.status < 300)) &&
       !run.missing &&
       !isRateLimited(run) &&
       !/ is not authenticated for /u.test(failed.error)

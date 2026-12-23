@@ -331,6 +331,48 @@ test("Given a one-commit PR whose subject is 98 characters, When pr merge --squa
   });
 });
 
+test("Given a PR title that already ends in its own number, When pr merge --squash runs, Then the header has the number once and is measured so", async () => {
+  // 100 characters with its " (#12)": a second number would be refused as too long.
+  const title = `feat(x): ${"word ".repeat(16)}abcde (#12)`;
+  expect(title).toHaveLength(100);
+  for (const [given, header] of [
+    [title, title],
+    ["feat: part of (#11)", "feat: part of (#11) (#12)"],
+  ]) {
+    const { repo, runner } = setup("github", titledGithub(given));
+    await verdict(repo);
+    const result = await run(["pr", "merge", "--squash", "--json"], repo.cwd);
+    expect(result.code, result.stderr).toBe(0);
+    expect(mergeCall(runner.calls)?.vars.commit_title).toBe(header);
+  }
+});
+
+test("Given a GitHub squash without flags, Then the body GitHub would write itself goes with the title, co-author trailers included", async () => {
+  const body = "* feat: x\n\nCo-authored-by: A <a@b.c>";
+  const { repo, runner, head } = setup("github", () => {
+    const routes = github();
+    const key = 'graphql status {"owner":"o","name":"r","number":"12"}';
+    const status = routes[key] as () => string;
+    return {
+      ...routes,
+      [key]: () => {
+        const doc = JSON.parse(status());
+        doc.data.repository.pullRequest.viewerMergeBodyText = body;
+        return JSON.stringify(doc);
+      },
+    };
+  });
+  await verdict(repo);
+  const result = await run(["pr", "merge", "--squash", "--json"], repo.cwd);
+  expect(result.code, result.stderr).toBe(0);
+  expect(mergeBody(runner)).toEqual({
+    sha: head,
+    merge_method: "squash",
+    commit_title: "feat: the PR title (#12)",
+    commit_message: body,
+  });
+});
+
 test("Given a GitLab squash without flags, Then the MR title is the message, unless the project writes its own from a squash template", async () => {
   const plain = setup("gitlab", gitlab);
   await verdict(plain.repo);

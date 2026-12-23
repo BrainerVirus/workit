@@ -170,3 +170,28 @@ test("Given a create that timed out and no PR found, Then it is looked up but ne
   expect(result.code).toBe(5);
   expect(result.sent()).toBe(1);
 });
+
+for (const forge of FORGES)
+  for (const [what, drop] of [
+    ["EOF", { stderr: 'Post "https://forge.example/api": EOF' }],
+    ["a reset", { stderr: "read tcp 10.0.0.1:1->10.0.0.2:443: read: connection reset by peer" }],
+    ["an answer cut short", { stderr: "unexpected EOF", http: { status: 201, headers: {} } }],
+    [
+      "a 201 without its body",
+      { stderr: "unexpected end of JSON input", http: { status: 201, headers: {} } },
+    ],
+  ] as const) {
+    test(`Given a create whose connection drops (${what}, ${forge.kind}) after the PR was opened, Then the PR is looked up and reported, and not sent again`, async () => {
+      const result = await create(forge, [{ ...replyError(""), ...drop }], (sent) => sent > 0);
+      expect(result.code, JSON.stringify(result.doc)).toBe(0);
+      expect(result.doc.data).toMatchObject({ number: 12, created: true });
+      expect(result.sent()).toBe(1);
+    });
+
+    test(`Given a create whose connection drops (${what}, ${forge.kind}) and no PR found, Then it is not sent again and a rerun is said to be safe`, async () => {
+      const result = await create(forge, [{ ...replyError(""), ...drop }], () => false);
+      expect(result.code).toBe(5);
+      expect(result.sent()).toBe(1);
+      expect(result.doc.unblock).toContain("so none is opened twice");
+    });
+  }

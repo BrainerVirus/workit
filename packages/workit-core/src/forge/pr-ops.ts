@@ -847,11 +847,15 @@ export function nextHint(next: string, number: number, onto?: string): string | 
   }
 }
 
+/** The header a GitHub squash lands: the PR title and its number, once. */
+export const squashHeaderOf = (title: string, number: number): string =>
+  title.trimEnd().endsWith(`(#${number})`) ? title.trimEnd() : `${title} (#${number})`;
+
 /**
  * The squash message workit sends, or null to leave the forge default (no
  * squash, or a PR without a title). The subject is --subject, else the PR
  * title (`checkedTitle` when the header check read it), with the `(#n)` GitHub
- * appends to its own default. The body is sent only with --subject/--body or
+ * appends to its own default. The body is chosen here only with --subject/--body or
  * in a workspace with `trailers: false`: the branch's commits as GitHub lists
  * them; Workit-Session lines never survive.
  */
@@ -872,7 +876,7 @@ function squashMessageFor(
       title = meta.data.title;
     }
     if (!title.trim()) return null;
-    subject = resolved.forge.kind === "github" ? `${title} (#${doc.number})` : title;
+    subject = resolved.forge.kind === "github" ? squashHeaderOf(title, doc.number) : title;
   }
   if (input.subject === undefined && input.body === undefined && workspaceTrailers(cwd).enabled)
     return success({ subject });
