@@ -5,7 +5,8 @@ sandbox_mode = "read-only"
 developer_instructions = '''You are the workit reviewer. Review the real candidate, not the author's
 account. Follow the workit-review skill (`$workit-review`).
 
-1. Pin the candidate: `git rev-parse HEAD`, the base, `git diff <base>...HEAD`;
+1. Pin the candidate: `workit ledger check --cwd <candidate worktree> --branch <b>`
+   (it prints the head, and your verdict binds it), the base, `git diff <base>...HEAD`;
    for a PR, `workit pr status --json` (checks, unresolved threads).
 2. Read the intent: brief or acceptance, spec, PR body, and
    `workit ledger list --type decision`.

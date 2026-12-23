@@ -80,7 +80,10 @@ import {
   checkVerdicts,
   clearStanding,
   filterRows,
+  judgedHead,
   liftStop,
+  namedHead,
+  noteSeen,
   readLedger,
   parseKeepTarget,
   recordDecision,
@@ -833,6 +836,8 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
     const missing = pr === undefined ? null : missingPrBranch(io, pr, branch);
     if (missing) return emit(io, missing);
     const covered = checkVerdictsCovered(io.cwd, branch, rows);
+    // What this session has before it: its verdict binds that commit (audit V1).
+    noteSeen(io.cwd, actorFromEnv(io.env), branch, rows);
     if (sub !== "check") return emit(io, ok(covered), verdictLines);
     const store = checkLedgerCopy(ledger.value.path, rows);
     const warning = copyWarning(store);
@@ -854,7 +859,13 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
     if (misfiled)
       return emit(io, fail("invalid_input", misfiled.error, { unblock: misfiled.unblock }));
   }
-  if (values.head !== undefined && !judged) {
+  // A verdict may name the tip or an older commit of its branch; any other row, the tip.
+  const verdictBranch = sub === "verdict" ? (target.value ?? currentBranch(io.cwd)) : null;
+  const wantedHead = values.head?.trim().toLowerCase();
+  let named = judged && wantedHead !== undefined ? judged.value.head : null;
+  if (!judged && wantedHead !== undefined && verdictBranch !== null)
+    named = namedHead(io.cwd, verdictBranch, wantedHead, values.base ?? null);
+  if (values.head !== undefined && !judged && named === null) {
     const actual = target.value === null ? headSha(io.cwd) : resolveRef(io.cwd, target.value);
     const wanted = values.head.trim().toLowerCase();
     if (!actual || wanted.length < 4 || !actual.startsWith(wanted))
@@ -865,7 +876,7 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
           `--head ${values.head} is not the head of ${target.value ?? "this checkout"}${actual ? ` (${actual.slice(0, 12)})` : ""}`,
           {
             unblock:
-              "a verdict is keyed to the branch head: check out the commit to judge (or pass --branch/--pr), or drop --head",
+              "a verdict is keyed to the branch head, or to the older commit of the branch that --head names: check --head (or pass --branch/--pr), or drop it",
           },
         ),
       );
@@ -973,10 +984,23 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
           : refusal.unblock,
       }),
     );
+  // The commit that was judged, before anything asks for checks on a newer one.
+  const settled: LedgerResult<string> =
+    named === null
+      ? judgedHead(context, {
+          result: rest[0],
+          kind: values.kind,
+          self: values.self === true,
+          ...("derivedFrom" in acting ? { derivedFrom: acting.derivedFrom } : {}),
+          ...(judged ? { tip: judged.value.head } : {}),
+        })
+      : { ok: true, value: named };
+  if (!settled.ok && settled.code !== "not_found") return failed(io, settled);
+  const head = settled.ok ? settled.value : undefined;
   // A verified verdict needs the configured checks: a red or missing one refuses it (#509).
   const evidence =
     values.self !== true && (rest[0] === "verified" || rest[0] === "tests-verified")
-      ? verdictCheckEvidence(io.cwd, target.value, values.base ?? null, judged?.value.head)
+      ? verdictCheckEvidence(io.cwd, target.value, values.base ?? null, head)
       : null;
   const redCheck = evidence?.needed.find((item) => item.status === "failing");
   if (redCheck) {
@@ -1039,6 +1063,7 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
         how: values.how,
         surface: values.surface ?? null,
         self: values.self === true,
+        ...(head ? { head } : {}),
         evidenceRefs: await evidenceRows(io, values.evidence),
         ...(values.capture?.length ? { captures: values.capture } : {}),
         ...(covered.length
@@ -1069,6 +1094,11 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
       `warning: no passing \`workit check test\` observed on ${(verdict.value.head ?? "this head").slice(0, 12)}; run it before a --self verdict\n`,
     );
   filing.recorded = verdict.ok;
+  const tip = verdict.ok && verdict.value.branch ? branchHead(io.cwd, verdict.value.branch) : null;
+  if (verdict.ok && tip !== null && verdict.value.head !== tip)
+    io.stderr(
+      `workit: recorded for ${(verdict.value.head ?? "").slice(0, 12)}, the commit that was judged; ${verdict.value.branch} is now at ${tip.slice(0, 12)}\n`,
+    );
   // A set verdict (#891): the same row, shared by its set hash with every repository here.
   const shared =
     verdict.ok && values.set !== undefined

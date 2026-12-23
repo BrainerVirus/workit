@@ -1204,14 +1204,20 @@ export function branchForPr(cwd: string, rows: readonly ReadRow[], pr: number): 
  */
 export function codeKey(
   cwd: string,
-  options: { branch?: string | null; base?: string | null } = {},
+  options: {
+    branch?: string | null;
+    base?: string | null;
+    /** A commit of the branch to key instead of its tip. */
+    head?: string;
+  } = {},
 ): CodeKey {
   const checkedOut = currentBranch(cwd);
   const branch = options.branch ?? checkedOut;
-  const head = branch ? branchHead(cwd, branch) : headSha(cwd);
+  const tip = branch ? branchHead(cwd, branch) : headSha(cwd);
+  const head = options.head ?? tip;
   const base = options.base ?? defaultBase(cwd);
   const baseSha = base ? resolveCommit(cwd, base) : null;
-  const onTree = branch !== null && branch === checkedOut;
+  const onTree = branch !== null && branch === checkedOut && head === tip;
   const tree = onTree ? worktreeTree(cwd) : null;
   return {
     branch,
@@ -2572,8 +2578,9 @@ function untrackedFiles(cwd: string): string[] {
  * Tracked files with uncommitted changes in the checkout that holds `branch`:
  * `cwd` itself when it has the branch checked out (`checkedOut`) or
  * sits exactly on its head (a verifier's detached worktree judges what it
- * holds), else the worktree that has the branch checked out, if any. Null
- * when git cannot say.
+ * holds), else the worktree that has the branch checked out, if any; none when
+ * `head` is no longer the branch's tip, which that worktree has left. Null when
+ * git cannot say.
  */
 function trackedDirtOf(
   cwd: string,
@@ -2582,6 +2589,7 @@ function trackedDirtOf(
   checkedOut: boolean,
 ): string[] | null {
   if (checkedOut || headSha(cwd) === head) return trackedChangedPaths(cwd);
+  if (branchHead(cwd, branch) !== head) return [];
   const list = git(cwd, ["worktree", "list", "--porcelain"]);
   let worktree: string | null = null;
   for (const line of (list ?? "").split("\n")) {
@@ -2933,8 +2941,248 @@ function unstampedRerun(
   );
 }
 
+/** What `ledger check` and `ledger verdict <branch>` leave behind: the tip a session read. */
+const SEEN_TYPE = "judge.seen";
+/** Rows that show which commit of the branch a judge had before it. */
+const SIGHTINGS: ReadonlySet<string> = new Set([SEEN_TYPE, "check", "pr.status", "ruling"]);
+/** Rows of a session that runs the branch: it follows the tip, so its newest sighting counts. */
+const STEWARD_ROWS: ReadonlySet<string> = new Set([
+  "pr.created",
+  "push.verified",
+  "fanout.worktree.created",
+]);
+
+const isAncestor = (cwd: string, older: string, newer: string): boolean =>
+  safeRef(older) && safeRef(newer) && gitRun(cwd, ["merge-base", "--is-ancestor", older, newer]).ok;
+
+/** Whether `sha` is a commit of `branch` itself: under its tip, and not one the base has too. */
+const isOlderCommit = (cwd: string, sha: string, tip: string, base: string | null): boolean =>
+  isAncestor(cwd, sha, tip) && !(base !== null && isAncestor(cwd, sha, base));
+
+/** The branch's reflog here, newest first: each tip and the second it was set. */
+function tipHistory(cwd: string, branch: string): Array<{ sha: string; at: number }> {
+  if (!safeRef(branch)) return [];
+  const refs = [`refs/heads/${branch}`, `refs/remotes/origin/${branch}`];
+  const ref = refs.find((name) => resolveCommit(cwd, name) !== null);
+  const log = ref && git(cwd, ["log", "-g", "--date=unix", "--format=%H%x09%gd", ref, "--"]);
+  return (log || "").split("\n").flatMap((line) => {
+    const [sha = "", selector = ""] = line.split("\t");
+    const at = Number(/@\{(\d+)\}$/u.exec(selector)?.[1]);
+    return sha && Number.isFinite(at) ? [{ sha, at }] : [];
+  });
+}
+
+/** Whether `session` itself wrote `row`: a lead's row never counts for its subagent, nor the reverse. */
+const wroteRow = (session: string, row: ReadRow, stampBound: boolean): boolean => {
+  if (row.type === "check") return sessionOwnsRun(session, row, stampBound);
+  if (sessionOwnsRun(session, row, false)) return true;
+  const other = row.actor.session;
+  return (
+    other !== null &&
+    row.actor.agentId === null &&
+    (derivesFrom(session, other) || derivesFrom(other, session))
+  );
+};
+
+const cleanRunOn = (row: ReadRow, head: string): boolean =>
+  row.type === "check" &&
+  row.observer === "workit_cli" &&
+  row.result !== "interrupted" &&
+  row.dirty !== true &&
+  row.head === head;
+
+/** Whether a commit of `from..to` is known, by its ledger row or trailer, to be another session's. */
+function othersCommitted(
+  cwd: string,
+  rows: readonly ReadRow[],
+  session: string,
+  from: string,
+  to: string,
+): boolean {
+  if (from === to) return false;
+  const since = new Set((git(cwd, ["rev-list", `${from}..${to}`, "--"]) ?? "").split("\n"));
+  const authors = rows
+    .filter((row) => row.type === "commit.recorded" && row.head !== null && since.has(row.head))
+    .map((row) => str(row.session) ?? row.actor.session);
+  return [...authors, ...trailerSessions(cwd, from, to)].some(
+    (author) => author !== null && !authoredBy(new Set([author]), session),
+  );
+}
+
 /**
- * Record an agent-asserted verdict on a branch's committed head. Refused on
+ * The commit a session's verdict on `branch` is about, from what it left
+ * behind, or null when nothing shows it (the verdict then binds the tip):
+ *   - a checkout standing detached on the tip or an older commit of the branch;
+ *   - `--self`: the newest commit the author's own rows name, once a commit
+ *     another session made landed on it;
+ *   - else what the judge had first since its last verdict here: the tip when
+ *     it loaded the review skill, or its first sighting. Its own clean check
+ *     run on the tip counts as having seen it. Without a sighting since, a
+ *     verdict that supersedes one is about the commit that one judged.
+ */
+function judgedFrom(
+  cwd: string,
+  rows: readonly ReadRow[],
+  input: {
+    branch: string;
+    tip: string;
+    base: string | null;
+    session: string | null;
+    self: boolean;
+    stampBound: boolean;
+    supersedes?: string;
+  },
+): string | null {
+  const { branch, tip, session, stampBound } = input;
+  if (currentBranch(cwd) === null) {
+    const here = headSha(cwd);
+    if (here === tip || (here && isOlderCommit(cwd, here, tip, input.base))) return here;
+  }
+  if (!session) return null;
+  const own = rows.filter((row) => wroteRow(session, row, stampBound));
+  const scope = branchScope(cwd, branch);
+  const here = own.filter((row) => row.head !== null && scope(row));
+  if (input.self) {
+    const named = here.filter((row) => row.type !== "verdict" && row.type !== "pr.status");
+    const newest = named.some((row) => row.head === tip) ? tip : named.at(-1)?.head;
+    return newest && othersCommitted(cwd, rows, session, newest, tip) ? newest : null;
+  }
+  const last = here.findLast((row) => row.type === "verdict");
+  const seen = here.filter((row) => row.seq > (last?.seq ?? 0) && SIGHTINGS.has(row.type));
+  if (seen.some((row) => cleanRunOn(row, tip))) return tip;
+  if (here.some((row) => STEWARD_ROWS.has(row.type))) return seen.at(-1)?.head ?? null;
+  const judgedAt = own.findLast((row) => row.type === "verdict")?.seq ?? 0;
+  const loaded = own.findLast(
+    (row) =>
+      row.type === "skill.loaded" &&
+      row.skill === "workit-review" &&
+      row.seq > judgedAt &&
+      row.seq < (seen[0]?.seq ?? Number.POSITIVE_INFINITY),
+  );
+  if (loaded) {
+    const at = Date.parse(loaded.at) / 1000;
+    const then = tipHistory(cwd, branch).find((entry) => entry.at <= at);
+    if (then) return then.sha;
+  }
+  const replaced = input.supersedes ? findSupersedeTarget(rows, input.supersedes) : undefined;
+  return seen[0]?.head ?? replaced?.head ?? null;
+}
+
+/**
+ * The commit a verdict binds (audit V1): the one that was judged, never a tip
+ * the branch moved to meanwhile. The tip when the judge had it, when nothing
+ * shows what it had, or when the change since carries (core/policy/carry.ts);
+ * a failed or blocked verdict binds the judged commit; a passing one is
+ * refused `head_moved`, naming both commits, what changed and the ways on.
+ * `tip`: the PR's head for a `--pr` verdict, whose branch may not be here.
+ */
+export function judgedHead(
+  context: RecordContext,
+  input: {
+    result: string;
+    kind?: string;
+    self?: boolean;
+    derivedFrom?: string | null;
+    tip?: string;
+  },
+): LedgerResult<string> {
+  const { cwd } = context;
+  const branch = context.branch ?? currentBranch(cwd);
+  const tip = input.tip ?? (branch ? branchHead(cwd, branch) : null);
+  if (!branch || !tip) return err("not_found", `branch "${branch}" has no commit to judge`);
+  const ledger = readLedger(cwd);
+  if (!ledger.ok) return ledger;
+  const session = input.derivedFrom ?? context.actor.session;
+  const base = context.base ?? defaultBase(cwd);
+  const from = judgedFrom(cwd, ledger.value.rows, {
+    branch,
+    tip,
+    base,
+    session,
+    self: input.self === true,
+    ...(context.supersedes ? { supersedes: context.supersedes } : {}),
+    stampBound:
+      session !== null &&
+      (STAMPING_HOSTS.has(context.actor.host) || issuedBinding(cwd, session) !== null),
+  });
+  if (from === null || from === tip || resolveCommit(cwd, from) === null)
+    return { ok: true, value: tip };
+  const baseSha = base ? resolveCommit(cwd, base) : null;
+  const drift = baseSha
+    ? verdictDrift(cwd, {
+        from,
+        to: tip,
+        fromBase: baseSha,
+        toBase: baseSha,
+        kind: input.kind ?? "review",
+      })
+    : null;
+  if (drift?.carries) return { ok: true, value: tip };
+  if (FAILING.has(input.result)) return { ok: true, value: from };
+  const [was, now] = [from.slice(0, 12), tip.slice(0, 12)];
+  const size = git(cwd, ["diff", "--shortstat", from, tip, "--"]);
+  const files = drift?.files?.length ? `: ${listPaths(drift.files)}` : "";
+  return err(
+    "blocked",
+    `head_moved: ${branch} is at ${now}, but you judged ${was}, ${isAncestor(cwd, from, tip) ? "an older commit of it" : "which is no longer on it"}; since then ${size ?? "a change landed"}${files}. A verdict binds only the commit that was judged, so nothing was recorded`,
+    `git diff ${was} ${now}  # look at the difference, then record again with --head ${now}; or record for the commit you judged with --head ${was} (the gate will not count it for ${now})`,
+  );
+}
+
+/**
+ * The commit `--head <wanted>` names for a verdict on `branch`: its tip, an
+ * older commit of it, or a tip it had here before an amend; null for any other.
+ */
+export function namedHead(
+  cwd: string,
+  branch: string,
+  wanted: string,
+  base: string | null,
+): string | null {
+  const tip = branchHead(cwd, branch);
+  if (!tip || !/^[0-9a-f]{4,64}$/u.test(wanted)) return null;
+  if (tip.startsWith(wanted)) return tip;
+  const sha = resolveCommit(cwd, wanted);
+  if (!sha) return null;
+  const trunk = base ?? defaultBase(cwd);
+  if (isOlderCommit(cwd, sha, tip, trunk)) return sha;
+  const had = tipHistory(cwd, branch).some((entry) => entry.sha === sha);
+  return had && !(trunk !== null && isAncestor(cwd, sha, trunk)) ? sha : null;
+}
+
+/**
+ * Leave a trace of the tip a session read, so a later verdict of its own
+ * binds it: one row per tip, none for a session that authored the branch or a
+ * tip the base has. Best effort: a read never fails for it.
+ */
+export function noteSeen(
+  cwd: string,
+  actor: LedgerActor,
+  branch: string,
+  rows: readonly ReadRow[],
+): void {
+  const { session } = actor;
+  const tip = branchHead(cwd, branch);
+  if (!session || !tip) return;
+  const self = actor.agentId === null ? session : `${session}:${actor.agentId}`;
+  const own = rows.filter((row) => row.branch === branch && wroteRow(self, row, false));
+  if (own.some((row) => row.type === "commit.recorded")) return;
+  const last = own.findLast((row) => row.type === "verdict" || SIGHTINGS.has(row.type));
+  if (last?.head === tip) return;
+  const base = defaultBase(cwd);
+  if (base !== null && isAncestor(cwd, tip, base)) return;
+  appendObserved(cwd, {
+    type: SEEN_TYPE,
+    actor,
+    branch,
+    head: tip,
+    what: `read ${branch} at ${tip.slice(0, 12)}`,
+  });
+}
+
+/**
+ * Record an agent-asserted verdict on a branch's committed head: `input.head`,
+ * the judged commit the CLI settled with `judgedHead`, else the tip. Refused on
  * uncommitted changes to tracked files (the head would not be what was
  * judged; untracked files are listed on the row), when its evidence ran on
  * another head (the branch moved after the checks), for an author session
@@ -2961,6 +3209,8 @@ export function recordVerdict(
      * the verdict self. An author's derived id is refused like the author.
      */
     derivedFrom?: string | null;
+    /** The judged commit (`judgedHead`, or the one --head names); the branch's tip when absent. */
+    head?: string;
   },
 ): LedgerResult<VerdictRow> {
   if (!(VERDICT_RESULTS as readonly string[]).includes(input.result))
@@ -2993,7 +3243,7 @@ export function recordVerdict(
   if (missing) return missing;
   const ledger = readLedger(context.cwd);
   if (!ledger.ok) return ledger;
-  const key = codeKey(context.cwd, { branch, base: context.base });
+  const key = codeKey(context.cwd, { branch, base: context.base, head: input.head });
   if (!key.head) return err("not_found", `branch "${branch}" has no commit to judge`);
   // Tracked changes only: an untracked file cannot change the head and is
   // recorded on the row instead. Any tracked dirt refuses, in the diff or not.

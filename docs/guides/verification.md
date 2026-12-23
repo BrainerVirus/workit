@@ -661,6 +661,29 @@ test-only) follow-up ([carry-over](#carry-over-and-stack-verdicts)). A dirty tre
 branch is checked out in another worktree. Verdicts and author rows follow a
 `git branch -m` rename (through the branch's reflog).
 
+**A verdict binds the commit that was judged**, not one the branch moved to
+meanwhile. `workit ledger check` and `workit ledger verdict <branch>` note the
+head they print for the session that ran them; its first such read, check run,
+ruling or recorded `pr status` since its last verdict on the branch (or the
+tip when it loaded the `workit-review` skill) is the commit it started on. A
+checkout standing detached on a commit of the branch says so by itself. When
+the tip has moved since:
+
+- a passing verdict is refused (`head_moved`), naming both commits and the
+  files and lines that changed. Look at that `git diff` and record with
+  `--head <new>`, or record for the commit you judged with `--head <old>`,
+  which the gate does not count for the new one;
+- nothing changes for a follow-up that carries (docs, bookkeeping, a clean
+  rebase), or once the session's own clean `workit check` ran on the new head;
+- `failed` and `blocked` are never refused: they bind the commit that was
+  judged, and stderr says so;
+- `--self` is refused only when a commit known to be another session's landed
+  after the newest one the author's own rows name.
+
+A session with no such trace (it read with plain git only, or was rechecking
+and ran nothing since its last verdict) binds the tip: pass `--head <sha>` to
+name what it read.
+
 **Verdicts from a throwaway clone.** A clone has its own `.git`, so its
 ledger is deleted with it. Every verdict is therefore also appended to a
 per-user mirror keyed by the clone's `origin` remote (host and path, any URL
