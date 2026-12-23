@@ -84,6 +84,7 @@ type V2Session = {
   /** When the last run began, and when the last one ended. */
   busy?: number;
   idle?: number;
+  updated?: number;
   /** An undo the next prompt will commit, which also deletes messages sent before that. */
   undoStaged?: boolean;
 };
@@ -111,6 +112,7 @@ const sessionFacts = async (ctx: Context, sessionID: string): Promise<V2Session 
       running: runInProgress(session.time ?? {}),
       busy: session.time?.busy,
       idle: session.time?.idle,
+      updated: session.time?.updated,
       undoStaged: session.revert !== undefined,
     };
   } catch {
@@ -158,9 +160,11 @@ const setup = async (ctx: Context): Promise<() => void> => {
             running: session.running,
             busy: session.busy,
             idle: session.idle,
+            updated: session.updated,
           }
         : null;
     },
+    childRuns: (sessionID) => childRuns(ctx, sessionID),
   });
   const claude = createClaudeDelivery(root, lifecycle.directChildren, (message) =>
     ctx.session.synthetic(message),
@@ -193,7 +197,11 @@ const setup = async (ctx: Context): Promise<() => void> => {
       nativeWorker: nativeWorkerFor(lifecycle.directChildren, session.id),
     });
     const run = core[family] as unknown as (request: unknown) => unknown;
-    return run.call(core, parsed.data);
+    const result = run.call(core, parsed.data) as { ok: boolean };
+    const { action, workerId: named } = parsed.data as { action: string; workerId?: string };
+    if (family === "worker" && action === "cancel" && result.ok && named)
+      lifecycle.workerCancelled(named);
+    return result;
   };
   await ctx.tool.transform((editor) => {
     for (const spec of WORKIT_TOOL_CATALOG) {
