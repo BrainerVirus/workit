@@ -67,6 +67,9 @@ what to fix.
 - Conventional Commits: commitlint on commit messages (`bun run hooks:install`)
   and on the PR title in CI (`.github/workflows/pr-title.yml`).
 - Lint, format, types and unused exports: `bun run check` and `bun run knip`.
+- Rust ([native.md](docs/agents/native.md)): rustfmt and clippy; `unwrap`, `expect`, `panic!` and
+  slice indexing are denied outside tests, and `unsafe` outside a function that allows it
+  (`Cargo.toml`, run by `.github/workflows/rust.yml`).
 - Repo rules, each from a cited past mistake (`scripts/repo-rules/plugin.mts`,
   run by `bun run lint`): synchronous child processes carry a `timeout`
   (`spawn-timeout`, and `test-spawn-timeout` under `test/`); a child env spreading `process.env` re-declares `PATH`
