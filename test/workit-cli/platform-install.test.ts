@@ -325,7 +325,8 @@ test("unreadable platform config is Failed with the path, never rewritten (EACCE
     expect(result.exitCode).toBe(1);
     const entry = result.entries.find((e) => e.file === opencodeCfg);
     expect(entry?.status).toBe("Failed");
-    expect(entry?.detail).toContain(opencodeCfg);
+    // macOS's temp dir is a symlink, and the write goes to the real file.
+    expect(entry?.detail).toContain(realpathSync(opencodeCfg));
     // no write attempt: the original bytes are untouched once perms are restored
     chmodSync(opencodeCfg, 0o644);
     expect(readFileSync(opencodeCfg, "utf8")).toBe(original);
