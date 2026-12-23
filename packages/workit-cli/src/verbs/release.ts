@@ -39,7 +39,6 @@ import {
   recordPackageStep,
   recordReleaseNotesApproval,
   recordReleaseStep,
-  pushRefused,
   recordStep,
   releaseNotesContext,
   releaseNotesDecision,
@@ -330,8 +329,6 @@ async function finish(argv: string[], io: Io): Promise<number> {
   );
   if (!merged.ok) return forgeFail(io, merged, { step: "merge", resume });
   const notes = [...plan.notes];
-  // Recorded before it is sent: a run that stops here cannot say the remote never had it.
-  recordStep(io.cwd, actor, "push", "started", { tag: plan.tag, head: merged.data.tagTarget });
   const pushed = await progressFor(io).run(
     "Pushing the release branches and tag",
     () =>
@@ -343,8 +340,6 @@ async function finish(argv: string[], io: Io): Promise<number> {
       ),
     (r) => (r.ok ? "done" : "failed"),
   );
-  if (pushed.ok) recordStep(io.cwd, actor, "push", "done", { tag: plan.tag });
-  else pushRefused(io.cwd, actor, { ...plan, error: String(pushed.error) });
   if (!pushed.ok)
     return emit(io, {
       ...pushed,
@@ -808,7 +803,8 @@ async function releasePackage(argv: string[], io: Io): Promise<number> {
   const plan = planned.data;
   const local = isLocalRemote(io.cwd, plan.remote);
   const decision = releaseNotesDecision(io.cwd, plan);
-  const resume = `workit release package ${plan.package} ${plan.version}${latest ? " --latest" : ""}`;
+  // Once tagged, a rerun refuses the existing tag: the push path finishes the job.
+  const resume = `workit git push --release ${plan.tag}`;
   const forgeStep = decision.publish
     ? `forge release ${plan.tag} (notes: ${decision.source === "draft" ? "the draft" : "built from the changelog"}; ${latest ? "Latest" : "not Latest"})`
     : `forge release ${plan.tag}: skipped (releaseNotes ${decision.mode}${decision.mode === "review" ? ": unapproved" : ""})`;
@@ -850,7 +846,6 @@ async function releasePackage(argv: string[], io: Io): Promise<number> {
   const actor = actorFromEnv(io.env);
   const tagged = tagReleasePackage(io.cwd, plan, actor);
   if (!tagged.ok) return forgeFail(io, tagged, { step: "tag" });
-  recordStep(io.cwd, actor, "push", "started", { tag: plan.tag, head: plan.target });
   const pushed = await progressFor(io).run(
     `Pushing ${plan.tag}`,
     () =>
@@ -862,15 +857,13 @@ async function releasePackage(argv: string[], io: Io): Promise<number> {
       ),
     (r) => (r.ok ? "done" : "failed"),
   );
-  if (pushed.ok) recordStep(io.cwd, actor, "push", "done", { tag: plan.tag });
-  else pushRefused(io.cwd, actor, { ...plan, error: String(pushed.error) });
   if (!pushed.ok) {
-    // Only the tag this very run made, and only while the remote lacks it.
-    const untagged = !plan.made && untagReleasePackage(io.cwd, plan);
+    // Only the tag this run made, and only while the remote lacks it.
+    const untagged = untagReleasePackage(io.cwd, plan);
     if (!untagged)
       return emit(io, {
         ...pushed,
-        unblock: `${resume}  # goes on from the tag; or drop it: git tag -d ${plan.tag}`,
+        unblock: `${resume}  # or drop the local tag: git tag -d ${plan.tag}`,
         data: { ...pushed.data, step: "push", resume },
       });
     return emit(io, {
@@ -919,16 +912,14 @@ async function releasePackage(argv: string[], io: Io): Promise<number> {
     });
   }
   const verified = verifyReleased(io.cwd, { tag: plan.tag, actor }, forgeDeps.npm);
-  if (!verified.ok) return forgeFail(io, verified, { step: "verify", resume });
+  if (!verified.ok) return forgeFail(io, verified, { step: "verify" });
   if (!verified.data.delivered)
     return emit(
       io,
       fail("failed", `release_unverified: ${plan.tag} is not on ${plan.remote ?? "the remote"}`, {
-        unblock: resume,
-        data: { step: "verify", resume, report: verified.data },
+        data: { step: "verify", report: verified.data },
       }),
     );
-  recordStep(io.cwd, actor, "tag", "done", { tag: plan.tag });
   return emit(io, ok({ ...plan, latest, push: pushed.data, forgeRelease, notes }), () => [
     `tagged ${plan.tag} on ${plan.at} (${short(plan.target)}) and pushed it to ${plan.remote ?? "the remote"}; remote tag verified`,
     ...(forgeRelease

@@ -53,8 +53,9 @@ In order, it:
    `ci_unknown`. On GitLab the commit date counts. The default,
    `trunkCi=required`, refuses an empty set (`ci_unknown`).
 4. Refuses a tag that already exists here or on the remote (`tag_exists`):
-   a release tag never moves. The exception is a tag this command made itself
-   in a run that stopped (see [below](#a-release-that-stopped)).
+   a release tag never moves. When only this checkout has it (a run stopped
+   before its push, or it was made by hand), the refusal names the command that
+   deletes it here and tags again.
 5. When the repository keeps a changelog (`CHANGELOG.md` or the workspace's
    `changelogPath`), requires a `## [X.Y.Z]` section at that commit
    (`changelog_section_missing`, which names the heading it looked for: the
@@ -70,8 +71,7 @@ In order, it:
    branch moves, so the checkout can be on any branch, even behind.
 7. Pushes the tag through `workit git push --release`, with the same grant,
    identity and remote-tip checks. When the push is refused, it deletes the
-   local tag it made so a rerun can tag again. When it cannot tell whether
-   the remote has the tag, it keeps it, and a rerun goes on from there.
+   local tag it made so a rerun can tag again.
 8. With `--wait` (`--timeout`, default 30m, one deadline for the CI wait
    and this one; `--interval`, default 30s), it polls the workflow runs on the tag (GitHub Actions runs, GitLab tag
    pipelines), showing each run and its state. It fails when one fails, and
@@ -156,33 +156,17 @@ does.
 
 ## A release that stopped
 
-A release command that was killed, timed out or lost the network is run again
-as it was: it goes on from where it stopped. This holds for `release start`,
-`release finish`, `release publish`, `release tag` and `release package`.
-Each one records what it is about to make before it makes it, so on the next
-run it knows its own work:
+`release start`, `release finish`, `release publish` and `release retag` that
+were killed, timed out or lost the network are run again as they were, and go
+on from where they stopped:
 
-- `release tag` and `release package` go on from the tag they made, on the
-  commit they recorded, never on a newer trunk tip. That commit's checks
-  passed before it was tagged, so CI is not read again. The grants and, under
-  `releaseNotes: review`, your approval of the current draft are. A tag at
-  another commit, a tag you made yourself and a finished release are refused
-  `tag_exists`, as before. A tag whose commit the trunk no longer has is
-  refused `tag_unreleased` and stays.
+- `release start` checks out the branch it made and records it.
+- `release finish` skips the merges, the tag and the pushes that are done.
 - `release publish --draft` that published the draft but never got the answer,
   or stopped in `--wait`, records it and goes on waiting.
-- `release start` checks out the branch it made and records it.
 
-A version tag names one commit for ever. When the remote had the tag of a run
-that stopped and lacks it now (somebody withdrew the release), `release tag`,
-`release package` and `release finish` are refused `tag_withdrawn`: nothing is
-tagged or pushed. The
-refusal names the next version's command, and the one that publishes the same
-commit again if that is what you want. A run killed while it was pushing the
-tag cannot know whether the remote took it: when the remote lacks the tag on
-the next run, `release tag` and `release package` refuse the same way. A
-finish pushes production and the tag together, so it goes on when the remote's
-production does not have the release merge.
+`release tag` and `release package` do not go on from a tag that is already
+here: they are refused `tag_exists`.
 
 ## `workit release tag <vX.Y.Z> --float-major`
 
@@ -296,12 +280,9 @@ branch that also has commits of its own (diverged) is still refused with
 A finish push is refused when somebody pushed to one of those branches after the
 finish read them. Run `workit release finish <version>` again: it merges the
 remote branch into the local one, which then holds only this release's merges
-and what moved, and pushes. When production is what moved and neither the
-release merge nor its tag ever reached the remote, the tag is made again on the
-new production commit, so the release holds everything production has. A release
-merge the remote's production already has keeps the tag, whatever landed after
-it. A tag you made by hand is never overwritten (`tag_exists`). `--dry-run`
-lists these merges.
+and what moved, and pushes. The tag stays on the release merge the first run
+made, so a commit that landed on production in between is not in that release.
+`--dry-run` lists these merges.
 
 A finish merges, tags, pushes and publishes, which can outlast a host's shell
 timeout: its first line (on stderr) says to run it in the background, like

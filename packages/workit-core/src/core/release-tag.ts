@@ -277,12 +277,6 @@ export function planReleaseTag(
       `not_on_trunk: ${at} (${target.slice(0, 12)}) is not on ${remote}/${production}; a release tag goes on a commit the trunk has`,
       `workit release tag ${tag}  # the trunk tip, once the release commit is merged`,
     );
-  if (resolveRef(cwd, `refs/tags/${tag}`))
-    return failure(
-      "blocked",
-      `tag_exists: ${tag} already exists locally; a release tag never moves`,
-      `workit git push --release ${tag}  # when it is the right commit and not pushed yet; else tag the next version`,
-    );
   const tip = remoteRefTip(cwd, raw, `refs/tags/${tag}`);
   if (!tip.ok) return failure(tip.code, tip.error);
   if (tip.sha)
@@ -290,6 +284,13 @@ export function planReleaseTag(
       "blocked",
       `tag_exists: ${remote} already has ${tag} at ${tip.sha.slice(0, 12)}; a release tag never moves`,
       `tag the next version instead: workit release tag ${tagPrefix}<next version>`,
+    );
+  const local12 = resolveRef(cwd, `refs/tags/${tag}`)?.slice(0, 12);
+  if (local12)
+    return failure(
+      "blocked",
+      `tag_exists: ${tag} is here at ${local12} and ${remote} does not have it (a run stopped before its push, or it was made by hand); a release tag never moves, so nothing was tagged or pushed`,
+      `git tag -d ${tag} && workit release tag ${tag}`,
     );
   const settings = workspaceChangelog(cwd);
   const ws = settings.workspace ?? "<workspace>";
