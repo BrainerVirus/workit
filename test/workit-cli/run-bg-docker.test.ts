@@ -324,7 +324,11 @@ test.skipIf(!image)(
     expect(containers(name), swept.stdout).toEqual([]);
     expect(docker("network", "inspect", `${name}_default`).status).not.toBe(0);
     expect(docker("volume", "inspect", volume ?? "none").status).toBe(0);
-    docker("volume", "rm", volume!);
+    // A busy daemon can refuse the first try.
+    await until(() => {
+      docker("volume", "rm", volume!);
+      return docker("volume", "inspect", volume!).status !== 0;
+    });
   },
   180_000,
 );
