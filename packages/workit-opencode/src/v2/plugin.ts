@@ -12,7 +12,6 @@ import {
 } from "@workit-dev/core/src/core";
 import { changedSourcesSinceLoad, markSourcesLoaded } from "@workit-dev/core/src/core/boundary";
 import { capabilitiesFor, OPENCODE_DESCRIPTOR } from "@workit-dev/core/hooks";
-import { executeInitApply, initApplyRuntime } from "../shared/init-apply";
 import { sameWorkspace } from "../shared/session";
 import { WORKIT_TOOL_CATALOG, workitFamilyOf } from "../shared/tools";
 import { boundInput, nativeWorkerFor, toolCallerFor } from "../tools/workit";
@@ -284,11 +283,6 @@ const setup = async (ctx: Context): Promise<() => void> => {
             return respond(runFamily(family, input, { ...session, id: identity }, store, null));
           }
           if (family !== null) return respond(runFamily(family, input, session, store, workerId));
-          if (spec.name === "workit_init_apply") {
-            // The shared executor already returns the contract JSON; prose
-            // checking stays core-side.
-            return { content: executeInitApply(input as never, root, initApplyRuntime) };
-          }
           return respond(failure("not_found", `unknown Workit tool ${spec.name}`));
         },
       });

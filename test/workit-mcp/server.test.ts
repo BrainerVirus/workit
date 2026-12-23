@@ -6,7 +6,7 @@ import path from "node:path";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import {
-  OPERATION_FAMILIES,
+  TOOL_FAMILIES,
   flatOperationJsonSchema,
   type OperationContext,
 } from "@/packages/workit-core/src/core";
@@ -39,18 +39,18 @@ const connect = async (host: "codex_cli" | "codex_desktop", provider: NativeCont
   return { client, server };
 };
 
-test("MCP exposes exactly the eight family tools with core-derived 2020-12 schemas, then the two session tools", async () => {
+test("MCP exposes exactly the family tools with core-derived 2020-12 schemas, then the two session tools", async () => {
   const { client, server } = await connect("codex_cli", {
     current: async () => context("codex_cli", root, true),
   });
   try {
     const listed = await client.listTools();
     expect(listed.tools.map((tool) => tool.name)).toEqual([
-      ...OPERATION_FAMILIES.map((family) => `workit_${family}`),
+      ...TOOL_FAMILIES.map((family) => `workit_${family}`),
       "sessions_list",
       "sessions_show",
     ]);
-    for (const family of OPERATION_FAMILIES) {
+    for (const family of TOOL_FAMILIES) {
       const tool = listed.tools.find((candidate) => candidate.name === `workit_${family}`)!;
       expect(tool.inputSchema).toMatchObject(flatOperationJsonSchema(family)!);
       expect(tool.inputSchema.type).toBe("object");
@@ -102,8 +102,6 @@ test("unattested MCP callers see only read-only actions", async () => {
     const listed = await client.listTools();
     expect(listed.tools.map((tool) => tool.name)).toEqual([
       "workit_task",
-      "workit_policy",
-      "workit_state",
       "sessions_list",
       "sessions_show",
     ]);
@@ -118,7 +116,7 @@ test("unattested MCP callers see only read-only actions", async () => {
   }
 });
 
-test("MCP exposes a read-only context resource without adding an eighth tool", async () => {
+test("MCP exposes a read-only context resource without adding a tool", async () => {
   const workspaceRoot = mkdtempSync(path.join(os.tmpdir(), "workit-mcp-context-"));
   spawnSync("git", ["init", "-q"], { cwd: workspaceRoot });
   spawnSync("git", ["config", "user.email", "test@example.invalid"], { cwd: workspaceRoot });
@@ -131,8 +129,8 @@ test("MCP exposes a read-only context resource without adding an eighth tool", a
   });
   try {
     const listed = await client.listTools();
-    // Seven family tools plus sessions_list and sessions_show; context stays a resource.
-    expect(listed.tools).toHaveLength(9);
+    // Five family tools plus sessions_list and sessions_show; context stays a resource.
+    expect(listed.tools).toHaveLength(7);
     const resources = await client.listResources();
     expect(resources.resources.map((resource) => resource.uri)).toContain("workit://context/git");
     expect(resources.resources.map((resource) => resource.uri)).toContain(
@@ -263,7 +261,11 @@ test("MCP maps exact core results and marks domain failures as errors", async ()
 
     const unknown = await client.callTool({ name: "workit_nope", arguments: {} });
     expect(unknown.isError).toBe(true);
-    expect(unknown.structuredContent).toMatchObject({ ok: false, code: "invalid_input" });
+    expect(unknown.structuredContent).toMatchObject({
+      ok: false,
+      code: "invalid_input",
+      error: "Unknown Workit tool: workit_nope",
+    });
   } finally {
     await client.close();
     await server.close();
@@ -331,7 +333,7 @@ test("MCP resolves the trusted provider root and leaves read-only task listing b
   }
 });
 
-test("MCP publishes every core action in every family without a second action table", async () => {
+test("MCP publishes every core action of every family tool without a second action table", async () => {
   const families = new Map<string, Set<string>>();
   for (const fixture of operationCorpus()) {
     const action = String((fixture.input as { action: string }).action);
@@ -344,7 +346,7 @@ test("MCP publishes every core action in every family without a second action ta
   });
   try {
     const listed = await client.listTools();
-    for (const family of OPERATION_FAMILIES) {
+    for (const family of TOOL_FAMILIES) {
       const schema = listed.tools.find((tool) => tool.name === `workit_${family}`)!
         .inputSchema as unknown as { properties: { action: { enum: string[] } } };
       const actions = new Set(schema.properties.action.enum);

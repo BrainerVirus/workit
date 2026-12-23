@@ -1,11 +1,12 @@
 import {
-  OPERATION_FAMILIES,
+  TOOL_FAMILIES,
   WorkitCore,
   TaskStore,
   failure,
   parseAdvertisedOperation,
   success,
   type OperationFamily,
+  type ToolFamily,
   type OperationContext,
   type ContractResult as Result,
   type Entry,
@@ -228,7 +229,7 @@ export const createWorkitTools = ({
   client,
   directChildren = new Map<string, string>(),
 }: WorkitToolOptions = {}): Record<string, NativeTool> => {
-  const make = (family: OperationFamily): NativeTool => ({
+  const make = (family: ToolFamily): NativeTool => ({
     description: `Workit ${family} operations backed by the shared task contract.`,
     execute: async (args, context) => {
       if (!client) {
@@ -282,7 +283,7 @@ export const createWorkitTools = ({
     },
   });
   const tools = Object.fromEntries(
-    OPERATION_FAMILIES.map((family) => [`workit_${family}`, make(family)]),
+    TOOL_FAMILIES.map((family) => [`workit_${family}`, make(family)]),
   );
   return {
     ...tools,

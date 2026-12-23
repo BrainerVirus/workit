@@ -5,6 +5,7 @@
 import { expect, test } from "bun:test";
 import {
   OPERATION_FAMILIES,
+  TOOL_FAMILIES,
   flatOperationJsonSchema,
   parseAdvertisedOperation,
   success,
@@ -239,7 +240,7 @@ const violations = (schema: Schema, value: Record<string, unknown>): string[] =>
 };
 
 test("Given each action of each workit_* tool, When its example is generated, Then it validates against that action's advertised schema", () => {
-  for (const family of OPERATION_FAMILIES)
+  for (const family of TOOL_FAMILIES)
     for (const action of OPERATION_ACTIONS[family]) {
       const schema = actionOperationJsonSchema(family, action) as Schema;
       const example = exampleOperation(family, action);

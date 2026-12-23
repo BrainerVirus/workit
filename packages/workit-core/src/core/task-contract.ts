@@ -14,6 +14,15 @@ export const OPERATION_FAMILIES = [
   "state",
 ] as const;
 export type OperationFamily = (typeof OPERATION_FAMILIES)[number];
+/** The families hosts register as `workit_<family>` tools; the CLI serves every family. */
+export const TOOL_FAMILIES = [
+  "task",
+  "evidence",
+  "finding",
+  "decision",
+  "worker",
+] as const satisfies readonly OperationFamily[];
+export type ToolFamily = (typeof TOOL_FAMILIES)[number];
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const digestPattern = /^[0-9a-f]{64}$/;

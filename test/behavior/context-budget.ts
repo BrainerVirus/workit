@@ -21,7 +21,7 @@ import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import { invariantBootstrap } from "@/packages/workit-core/src/core/methods";
 import { flatOperationJsonSchema } from "@/packages/workit-core/src/core/operation-input";
-import { OPERATION_FAMILIES } from "@/packages/workit-core/src/core/task-contract";
+import { TOOL_FAMILIES } from "@/packages/workit-core/src/core/task-contract";
 import {
   claudeCodeAdapter,
   codexAdapter,
@@ -195,7 +195,7 @@ export const measureBudget = async (): Promise<Record<string, number>> => {
   });
 
   let schemas = 0;
-  for (const family of OPERATION_FAMILIES) {
+  for (const family of TOOL_FAMILIES) {
     const size = JSON.stringify(flatOperationJsonSchema(family)).length;
     sizes[`schema.${family}`] = size;
     schemas += size;

@@ -6,6 +6,7 @@ export {
   SCHEMA_VERSION,
   POLICY_VERSION,
   OPERATION_FAMILIES,
+  TOOL_FAMILIES,
   success,
   failure,
   canonicalJson,
@@ -27,6 +28,7 @@ export {
 } from "./core/operation-input";
 export type {
   OperationFamily,
+  ToolFamily,
   Caller,
   Scope,
   Ref,
