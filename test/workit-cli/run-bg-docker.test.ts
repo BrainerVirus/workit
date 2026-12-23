@@ -38,7 +38,8 @@ afterEach(() => {
   for (const project of projects.splice(0)) {
     const mine = ["--filter", `label=com.docker.compose.project=${project}`];
     const ids = words(docker("ps", "-aq", ...mine).stdout);
-    if (ids.length) docker("rm", "-f", ...ids);
+    // -v: only the anonymous volumes of this test's own containers.
+    if (ids.length) docker("rm", "-f", "-v", ...ids);
     for (const kind of ["volume", "network"]) {
       const found = words(docker(kind, "ls", "-q", ...mine).stdout);
       if (found.length) docker(kind, "rm", ...found);

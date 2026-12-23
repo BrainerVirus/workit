@@ -66,6 +66,11 @@ host for a chain such as `docker compose up -d && curl …`.
 | | a script or `make` target that starts containers inside |
 | | a detached start when `CI` is set |
 
+The call a refusal names carries every literal `cd`, `pushd` and variable that
+reaches the docker command. When one can't be told (a variable set in the chain,
+`source`, `popd`) or the compose file comes on stdin (`-f -`), the refusal names
+no call and says what to do, because a guess could hit another stack.
+
 Your own terminal is never touched.
 
 ## Containers
@@ -81,35 +86,39 @@ It runs in the directory of the start, with the start's files, profiles and
 `COMPOSE_*` and `DOCKER_*` variables. It never gets `-v` or `--rmi`, so volumes
 and images stay.
 
-`down` runs only when this start created every container of the project. Two
-checkouts whose folders have the same name share one project, and `down` in one
-would end the other's stack. In that case Workit stops and removes only the
-containers this start created, and prints why:
+What existed before the start is never the start's. `down` runs only when the
+start created every container of the project. Otherwise Workit stops and removes
+only the ones it created, and prints why:
 
 ```text
 p1abc2def3: not taken down: 1 container of project shop not created by this start; only its own were stopped and removed
 ```
 
-What counts as created by the start:
+A container counts as created by the start when all of these are true:
 
-- For compose, a container that was not there before, with compose's labels for
-  the directory and files of the start. Workit stops looking once the stack
-  runs, so a container you add to the project later is not counted.
-- For `docker run`, the container with the label `dev.workit.proc=<id>`, which
-  Workit adds to the command.
+- For compose, its labels have the project, directory and files of the start.
+  For `docker run`, it has the label `dev.workit.proc=<id>`, which Workit adds.
+- It was not there before, and it appeared before the stack was up. A container
+  you add later is not counted.
+- Its service (or its name, for `docker run`) had no container before the start,
+  running or stopped. When `up -d` recreates a changed service, the new
+  container still belongs to whoever had the old one.
 
 | The container | On a stop |
 | --- | --- |
 | created by this start | stopped and removed |
-| there before, stopped, and started again by this start | stopped, not removed |
-| running before the start, or added by hand | left alone |
-| recorded by another live start too | left to that one |
+| there before the start, also when this start woke or recreated it | left alone |
+| added by hand, or recreated by you | left alone |
+| created by this start, and another session ran `up` on the stack since | left while that session's row lives; `workit ps` names both |
 
-If `down` fails, for example because the compose file was deleted, Workit removes
-the start's own containers one by one. All docker calls of one stop share 60 s.
-If they don't finish, or docker doesn't answer, the row stays, and the next
-sweep (`workit stop --orphans`, which also runs at a session start) tries again,
-even while the owner's host still runs.
+Removing a container leaves its anonymous volumes attached to nothing. Workit
+keeps them and prints each one's id and where it was mounted.
+
+If `down` fails, for example because the compose file can't be read, Workit
+removes the start's own containers and networks one by one. All docker calls of
+one stop share 60 s. If they don't finish, or docker doesn't answer, the row
+stays. The next sweep tries again when the stop came from the end of the session
+or of its work ([orphans](#orphans)).
 
 If docker couldn't be asked at the start, Workit doesn't know the containers. It
 touches none of them and says so.
@@ -141,7 +150,7 @@ workit ps --all           # with the recently ended ones
 workit stop p1abc2def3
 workit stop --within .    # everything started in this checkout
 workit stop --session <id>
-workit stop --orphans     # processes whose owner's host process is gone
+workit stop --orphans     # processes whose owner's host process is gone (containers are only listed)
 workit run --bg --restart p1abc2def3
 ```
 
@@ -174,6 +183,15 @@ workit gc --procs          # list the orphans
 workit gc --procs --apply  # stop them, with a proc.stopped ledger row each
 ```
 
+Containers are different: a host that is gone doesn't prove that the session is
+over, because OpenCode restarts and its sessions go on. A sweep takes containers
+down only when their session ended (its own end event, or it was deleted) or its
+work was delivered, and that stop could not finish. All others stay for good,
+and these name them with the `workit stop <id>` that ends them:
+
+- `workit ps`, at the end of the row
+- `workit gc --procs` and `workit stop --orphans`, as `listed`
+
 ## When a session ends
 
 When the host session ends, Workit stops the processes it registered, and its
@@ -197,12 +215,14 @@ every 10 minutes per user.
 Each host has its own end event. Claude Code's SessionEnd ends a session on
 logout, exit or `other`. Codex has one, but it can't tell a
 subagent's end from the session's, so Workit doesn't use it: a Codex
-session's processes stop at the next session start after Codex exits.
+session's processes stop at the next session start after Codex exits, and its
+containers stay until you stop them.
 OpenCode has neither a start nor an exit event. A deleted OpenCode session's processes stop. The reap runs on the first
 event the plugin sees after OpenCode starts. A server that exits leaves its
 processes to the next reap, from any host. An OpenCode server often runs for
 days, so finishing the work in a session stops nothing by itself: run
-`workit stop --within .` then. The [host parity
+`workit stop --within .` then. After a restart its sessions' containers are
+still there. The [host parity
 table](../agents/hosts.md#host-parity) has the details per host.
 
 ## Automation browsers
@@ -268,6 +288,9 @@ processes it takes about 16 ms.
 - Only what goes through `workit run --bg` is registered. Containers that a
   script or a `make` target starts are not: start those with
   `workit run --bg -- docker compose up -d` yourself.
+- A person's own `up` on a stack an agent created is not known to Workit: a
+  service it recreates stays, one it leaves unchanged goes down with the agent's
+  session.
 - A container that `compose up --watch` rebuilds after the stack is up counts as
   not created by the start, so that stack is not taken down.
 - Automation browsers on Windows are found and classified the same way, but
