@@ -42,8 +42,24 @@ type Sandbox = { root: string; project: string; config: string; home: string };
 
 const ENV_KEYS = ["HOME", "WORKIT_CONFIG", "WORKIT_WORKSPACE_ROOT"] as const;
 
+/**
+ * The wizard wraps at a fixed width, so where a line that names the sandbox
+ * breaks depends on how long its path is. Every sandbox root is padded to this
+ * length, above what any system's temp dir needs (macOS about 85 characters).
+ */
+const ROOT_LENGTH = 100;
+
+const makeRoot = (): string => {
+  const base = realpathSync(mkdtempSync(path.join(os.tmpdir(), "wk-golden-")));
+  const padding = ROOT_LENGTH - base.length - path.sep.length;
+  if (padding < 1) throw new Error(`temp dir too long for the golden frames: ${base}`);
+  const root = path.join(base, "x".repeat(padding));
+  mkdirSync(root);
+  return root;
+};
+
 async function inSandbox(run: (box: Sandbox) => Promise<void>): Promise<void> {
-  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "wk-golden-")));
+  const root = makeRoot();
   const box: Sandbox = {
     root,
     project: path.join(root, "project"),
@@ -78,7 +94,7 @@ async function inSandbox(run: (box: Sandbox) => Promise<void>): Promise<void> {
       if (saved[key] === undefined) delete process.env[key];
       else process.env[key] = saved[key];
     }
-    rmSync(root, { recursive: true, force: true });
+    rmSync(path.dirname(root), { recursive: true, force: true });
   }
 }
 
@@ -263,7 +279,7 @@ test("golden: a full walk through every wizard screen and editor mode renders th
       workit — workflow rails for agentic codingStep 5 — Workspace rootAbsolute path where your projects live (e.g. /work):Enter to continue · Esc Back
 
       ### workspaces: empty
-      workit — workflow rails for agentic codingStep 5 — WorkspacesNo workspaces configured yet.  Add workspace  Use current project (<tmp>/project)❯ Done  Advanced global commit policyEnter to continue · b Back · Esc Cancel
+      workit — workflow rails for agentic codingStep 5 — WorkspacesNo workspaces configured yet.  Add workspace  Use current project(<tmp>/project)❯ Done  Advanced global commit policyEnter to continue · b Back · Esc Cancel
 
       ### workspaceName
       workit — workflow rails for agentic codingStep 5 — Workspaces · NameNew workspace name:e.g. workEnter to continue · Esc Back
@@ -272,31 +288,31 @@ test("golden: a full walk through every wizard screen and editor mode renders th
       workit — workflow rails for agentic codingStep 5 — Workspaces · PatternWorkspace pattern (glob, e.g. /work/**):e.g. /work/**Enter to continue · Esc Back
 
       ### workspaceGlob: preview
-      workit — workflow rails for agentic codingStep 5 — Workspaces · PatternWorkspace pattern (glob, e.g. /work/**):<tmp>/project/**Match preview (shared matcher):✓ matches <tmp>/project✗ no match <tmp>✓ matches <tmp>/project/child-repoEnter to continue · Esc Back
+      workit — workflow rails for agentic codingStep 5 — Workspaces · PatternWorkspace pattern (glob, e.g. /work/**):<tmp>/project/**Match preview (shared matcher):✓ matches <tmp>/project✗ no match <tmp>✓ matches<tmp>/project/child-repoEnter to continue · Esc Back
 
       ### workspaceProvider
       workit — workflow rails for agentic codingStep 5 — Workspaces · ProviderVersion control provider for this workspace:  GitLab❯ GitHub  Skip — configure laterEnter to save · b Back · Esc Cancel
 
       ### workspaces: one entry
-      workit — workflow rails for agentic codingStep 5 — Workspaces✓ matches work — ? — <tmp>/project/**  Edit work (<tmp>/project/**)  Remove work  Add workspace  Use current project (<tmp>/project)❯ Done  Advanced global commit policy  Advanced settings for workEnter to continue · b Back · Esc Cancel
+      workit — workflow rails for agentic codingStep 5 — Workspaces✓ matches work — ? —<tmp>/project/**  Edit work(<tmp>/project/**)  Remove work  Add workspace  Use current project(<tmp>/project)❯ Done  Advanced global commit policy  Advanced settings for workEnter to continue · b Back · Esc Cancel
 
       ### workspaces: add current
-      workit — workflow rails for agentic codingStep 5 — Workspaces✓ matches work — ? — <tmp>/project/**✓ matches project — github — <tmp>/project/**  Edit work (<tmp>/project/**)  Edit project (<tmp>/project/**)  Remove work  Remove project  Add workspace  Use current project (<tmp>/project)❯ Done  Advanced global commit policy  Advanced settings for work  Advanced settings for projectEnter to continue · b Back · Esc Cancel
+      workit — workflow rails for agentic codingStep 5 — Workspaces✓ matches work — ? —<tmp>/project/**✓ matches project — github —<tmp>/project/**  Edit work(<tmp>/project/**)  Edit project(<tmp>/project/**)  Remove work  Remove project  Add workspace  Use current project(<tmp>/project)❯ Done  Advanced global commit policy  Advanced settings for work  Advanced settings for projectEnter to continue · b Back · Esc Cancel
 
       ### workspaces: edit first
       workit — workflow rails for agentic codingStep 5 — Workspaces · NameEdit workspace name (work):workEnter to continue · Esc Back
 
       ### workspaces: edit glob
-      workit — workflow rails for agentic codingStep 5 — Workspaces · PatternWorkspace pattern (glob, e.g. /work/**):<tmp>/project/**Match preview (shared matcher):✓ matches <tmp>/project✗ no match <tmp>✓ matches <tmp>/project/child-repoEnter to continue · Esc Back
+      workit — workflow rails for agentic codingStep 5 — Workspaces · PatternWorkspace pattern (glob, e.g. /work/**):<tmp>/project/**Match preview (shared matcher):✓ matches <tmp>/project✗ no match <tmp>✓ matches<tmp>/project/child-repoEnter to continue · Esc Back
 
       ### workspaces: edit provider
       workit — workflow rails for agentic codingStep 5 — Workspaces · ProviderVersion control provider for this workspace:  GitLab  GitHub❯ Skip — configure laterEnter to save · b Back · Esc Cancel
 
       ### workspaces: edited
-      workit — workflow rails for agentic codingStep 5 — Workspaces✓ matches work — ? — <tmp>/project/**✓ matches project — github — <tmp>/project/**  Edit work (<tmp>/project/**)  Edit project (<tmp>/project/**)  Remove work  Remove project  Add workspace  Use current project (<tmp>/project)❯ Done  Advanced global commit policy  Advanced settings for work  Advanced settings for projectEnter to continue · b Back · Esc Cancel
+      workit — workflow rails for agentic codingStep 5 — Workspaces✓ matches work — ? —<tmp>/project/**✓ matches project — github —<tmp>/project/**  Edit work(<tmp>/project/**)  Edit project(<tmp>/project/**)  Remove work  Remove project  Add workspace  Use current project(<tmp>/project)❯ Done  Advanced global commit policy  Advanced settings for work  Advanced settings for projectEnter to continue · b Back · Esc Cancel
 
       ### workspaces: remove second
-      workit — workflow rails for agentic codingStep 5 — Workspaces✓ matches work — ? — <tmp>/project/**  Edit work (<tmp>/project/**)  Remove work  Add workspace  Use current project (<tmp>/project)❯ Done  Advanced global commit policy  Advanced settings for workEnter to continue · b Back · Esc Cancel
+      workit — workflow rails for agentic codingStep 5 — Workspaces✓ matches work — ? —<tmp>/project/**  Edit work(<tmp>/project/**)  Remove work  Add workspace  Use current project(<tmp>/project)❯ Done  Advanced global commit policy  Advanced settings for workEnter to continue · b Back · Esc Cancel
 
       ### advanced: main
       workit — workflow rails for agentic codingAdvanced workspace settings · workChoose a setting to edit. Lists use comma-separated values; blank clears an override.Hosting provider account: inherited / unsetDefault target branch: inherited / unsetWorkspace YouTrack URL: inherited / unsetLink issues in YouTrack: inheritLink GitHub issues on pull requests: inheritBranch preset: inheritAllowed branch patterns: inherited / unsetProtected branches: inherited / unsetDevelop branch: inherited / unsetIntegration method (pr or merge): mergeFeature prefix: inherited / unsetBugfix prefix: inherited / unsetRelease prefix: inherited / unsetHotfix prefix: inherited / unsetCommit policy preset: inheritCustom commit pattern: inherited / unsetDefault profile name: inherited / unsetChangelog step before a PR: offDocs refresh before a PR: offPR description template: autoRelease notes on workit release finish: auto  Hosting provider account  Default target branch  Workspace YouTrack URL  Link issues in YouTrack  Link GitHub issues on pull requests  Branch preset  Allowed branch patterns  Protected branches  Develop branch  Integration method (pr or merge)  Feature prefix  Bugfix prefix  Release prefix  Hotfix prefix  Commit policy preset  Custom commit pattern  Default profile name  Changelog step before a PR  Docs refresh before a PR  PR description template  Release notes on workit release finish  Manage profiles  Manage release tracks❯ Save workspace settings
@@ -449,7 +465,7 @@ test("golden: a full walk through every wizard screen and editor mode renders th
       workit — workflow rails for agentic codingAdvanced workspace settings · workChoose a setting to edit. Lists use comma-separated values; blank clears an override.Hosting provider account: inherited / unsetDefault target branch: inherited / unsetWorkspace YouTrack URL: inherited / unsetLink issues in YouTrack: trueLink GitHub issues on pull requests: inheritBranch preset: inheritAllowed branch patterns: inherited / unsetProtected branches: inherited / unsetDevelop branch: inherited / unsetIntegration method (pr or merge): mergeFeature prefix: inherited / unsetBugfix prefix: inherited / unsetRelease prefix: inherited / unsetHotfix prefix: inherited / unsetCommit policy preset: inheritCustom commit pattern: inherited / unsetDefault profile name: releaseChangelog step before a PR: offDocs refresh before a PR: offPR description template: autoRelease notes on workit release finish: auto  Hosting provider account  Default target branch  Workspace YouTrack URL  Link issues in YouTrack  Link GitHub issues on pull requests  Branch preset  Allowed branch patterns  Protected branches  Develop branch  Integration method (pr or merge)  Feature prefix  Bugfix prefix  Release prefix  Hotfix prefix  Commit policy preset  Custom commit pattern  Default profile name  Changelog step before a PR  Docs refresh before a PR  PR description template  Release notes on workit release finish  Manage profiles  Manage release tracks❯ Save workspace settings
 
       ### workspaces: saved
-      workit — workflow rails for agentic codingStep 5 — Workspaces✓ matches work — ? — <tmp>/project/**  Edit work (<tmp>/project/**)  Remove work  Add workspace  Use current project (<tmp>/project)❯ Done  Advanced global commit policy  Advanced settings for workEnter to continue · b Back · Esc Cancel
+      workit — workflow rails for agentic codingStep 5 — Workspaces✓ matches work — ? —<tmp>/project/**  Edit work(<tmp>/project/**)  Remove work  Add workspace  Use current project(<tmp>/project)❯ Done  Advanced global commit policy  Advanced settings for workEnter to continue · b Back · Esc Cancel
 
       ### globalCommitPolicy
       workit — workflow rails for agentic codingAdvanced global commit policyDefault convention used when a workspace has no commit override.❯ Conventional commits  Gitmoji  Ticket prefix  Freeform  Custom pattern  Auto-detect  Edit custom pattern…  DoneEnter to select · b Back
@@ -464,13 +480,13 @@ test("golden: a full walk through every wizard screen and editor mode renders th
       workit — workflow rails for agentic codingAdvanced global commit policyDefault convention used when a workspace has no commit override.Custom pattern: ^feat  Conventional commits❯ Gitmoji  Ticket prefix  Freeform  Custom pattern  Auto-detect  Edit custom pattern…  DoneEnter to select · b Back
 
       ### workspaces: back from commit policy
-      workit — workflow rails for agentic codingStep 5 — Workspaces✓ matches work — ? — <tmp>/project/**  Edit work (<tmp>/project/**)  Remove work  Add workspace  Use current project (<tmp>/project)❯ Done  Advanced global commit policy  Advanced settings for workEnter to continue · b Back · Esc Cancel
+      workit — workflow rails for agentic codingStep 5 — Workspaces✓ matches work — ? —<tmp>/project/**  Edit work(<tmp>/project/**)  Remove work  Add workspace  Use current project(<tmp>/project)❯ Done  Advanced global commit policy  Advanced settings for workEnter to continue · b Back · Esc Cancel
 
       ### project: refused
-      workit — workflow rails for agentic codingStep 6 — Project setupSkipped: <tmp>/project is not a git repository, so no project files were added there; cd <repo> (or gitinit here) and run workit init againY/ny to keep this note in the summary · n to skip it · either adds no project files · b Back · Esc Cancel
+      workit — workflow rails for agentic codingStep 6 — Project setupSkipped: <tmp>/project is not a git repository, so no project files were added there; cd <repo> (or git init here) and run workit init againY/ny to keep this note in the summary · n to skip it · either adds no project files · b Back · Esc Cancel
 
       ### summary
-      workit — workflow rails for agentic codingReviewPlatforms: opencodeLocale: es-CLBranch policy: custom — allowed: feature/*, bugfix/*, hotfix/*, release/* · protected: main, develop, master, prod,productionSample checkout: <tmp>/project · workspace workEffective branch policy: gitflow · target develop · source profile:releaseEffective commit policy: conventional · source profile:releaseYouTrack base URL: https://example.youtrack.cloudytrack: not on PATH · install ytrack (https://github.com/BrainerVirus/youtrack-cli: install.sh, or install.ps1 onWindows), then ytrack auth login --host example.youtrack.cloudVCS provider: githubProject hygiene: skipped — <tmp>/project is not a git repository, so no project files were added there;cd <repo> (or git init here) and run workit init againWill apply:+ write <tmp>/config/config.json+ update <tmp>/config/workspaces.json (1 workspace)+ write <tmp>/config/youtrack.json+ write <tmp>/config/vcs.json+ register opencode: <tmp>/home/.config/opencode/opencode.jsonY/ny to apply · b Back · Esc Cancel
+      workit — workflow rails for agentic codingReviewPlatforms: opencodeLocale: es-CLBranch policy: custom — allowed: feature/*, bugfix/*, hotfix/*, release/* · protected: main, develop, master, prod,productionSample checkout:<tmp>/project · workspace workEffective branch policy: gitflow · target develop · source profile:releaseEffective commit policy: conventional · source profile:releaseYouTrack base URL: https://example.youtrack.cloudytrack: not on PATH · install ytrack (https://github.com/BrainerVirus/youtrack-cli: install.sh, or install.ps1 onWindows), then ytrack auth login --host example.youtrack.cloudVCS provider: githubProject hygiene: skipped —<tmp>/project is not agit repository, so no project files were added there; cd <repo> (or git init here) and run workit init againWill apply:+ write<tmp>/config/config.json+ update <tmp>/config/workspaces.json (1 workspace)+ write <tmp>/config/youtrack.json+ write<tmp>/config/vcs.json+ register opencode: <tmp>/home/.config/opencode/opencode.jsonY/ny to apply · b Back · Esc Cancel
 
       ### summary: apply
       workit — workflow rails for agentic codingExiting…
@@ -593,7 +609,7 @@ test("golden: the branch-policy screens in a git checkout render the same frames
     rec.frames.push(`### onExit\n${rec.normalize(JSON.stringify(exits, null, 2))}`);
     expect(rec.frames.join("\n\n")).toMatchInlineSnapshot(`
       "### workspaces
-      workit — workflow rails for agentic codingStep 5 — WorkspacesNo workspaces configured yet.  Add workspace  Use current project (<tmp>/project)❯ Done  Advanced global commit policyEnter to continue · b Back · Esc Cancel
+      workit — workflow rails for agentic codingStep 5 — WorkspacesNo workspaces configured yet.  Add workspace  Use current project(<tmp>/project)❯ Done  Advanced global commit policyEnter to continue · b Back · Esc Cancel
 
       ### branchPolicy
       workit — workflow rails for agentic codingStep 5 — Branch policyDetected preset: gitflowDevelop branch: developIntegration: mergePrefixes: feature/*, bugfix/*, release/*, hotfix/*Protected: main, develop❯ Accept defaults  Edit integration  Edit develop  SkipEnter to continue · b Back · Esc Cancel
@@ -611,16 +627,16 @@ test("golden: the branch-policy screens in a git checkout render the same frames
       workit — workflow rails for agentic codingStep 5 — Branch policyDetected preset: gitflowDevelop branch: develop-nextIntegration: prPrefixes: feature/*, bugfix/*, release/*, hotfix/*Protected: main, develop❯ Accept defaults  Edit integration  Edit develop  SkipEnter to continue · b Back · Esc Cancel
 
       ### branchPolicy: back to workspaces
-      workit — workflow rails for agentic codingStep 5 — WorkspacesNo workspaces configured yet.  Add workspace  Use current project (<tmp>/project)❯ Done  Advanced global commit policyEnter to continue · b Back · Esc Cancel
+      workit — workflow rails for agentic codingStep 5 — WorkspacesNo workspaces configured yet.  Add workspace  Use current project(<tmp>/project)❯ Done  Advanced global commit policyEnter to continue · b Back · Esc Cancel
 
       ### branchPolicy: again
       workit — workflow rails for agentic codingStep 5 — Branch policyDetected preset: gitflowDevelop branch: develop-nextIntegration: prPrefixes: feature/*, bugfix/*, release/*, hotfix/*Protected: main, develop❯ Accept defaults  Edit integration  Edit develop  SkipEnter to continue · b Back · Esc Cancel
 
       ### project
-      workit — workflow rails for agentic codingStep 6 — Project setupApply gitignore + hygiene in <tmp>/project? (Existing files are never overwritten.)y/Ny to add project files · n to skip · b Back · Esc Cancel
+      workit — workflow rails for agentic codingStep 6 — Project setupApply gitignore + hygiene in<tmp>/project? (Existingfiles are never overwritten.)y/Ny to add project files · n to skip · b Back · Esc Cancel
 
       ### summary
-      workit — workflow rails for agentic codingReviewPlatforms: opencodeLocale: enBranch policy: gitflow — allowed: feature/*, bugfix/*, hotfix/*, release/* · protected: main, develop, master, prod,productionSample checkout: <tmp>/project · no matching workspaceEffective branch policy: gitflow · target develop · source user-defaultEffective commit policy: conventional · source user-defaultYouTrack base URL: — (skip)VCS provider: skipProject hygiene: noWill apply:+ write <tmp>/config/config.json+ register opencode: <tmp>/home/.config/opencode/opencode.jsonY/ny to apply · b Back · Esc Cancel
+      workit — workflow rails for agentic codingReviewPlatforms: opencodeLocale: enBranch policy: gitflow — allowed: feature/*, bugfix/*, hotfix/*, release/* · protected: main, develop, master, prod,productionSample checkout:<tmp>/project · nomatching workspaceEffective branch policy: gitflow · target develop · source user-defaultEffective commit policy: conventional · source user-defaultYouTrack base URL: — (skip)VCS provider: skipProject hygiene: noWill apply:+ write<tmp>/config/config.json+ register opencode: <tmp>/home/.config/opencode/opencode.jsonY/ny to apply · b Back · Esc Cancel
 
       ### cancel
       workit — workflow rails for agentic codingExiting…

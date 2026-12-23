@@ -8,7 +8,7 @@ import {
   SelectList,
   SCREEN_PLACEHOLDERS,
 } from "../../packages/workit-cli/src/steps";
-import { renderInk } from "../shared/helpers/ink-tty";
+import { renderInk, UNWRAPPED } from "../shared/helpers/ink-tty";
 import { REPO_ROOT } from "../shared/helpers/packages";
 import {
   createInitialDraft,
@@ -883,7 +883,7 @@ test("locale selection preserves English and scrolls beyond the first five optio
 test("outside a git repository the project step refuses and plans no project files", async () => {
   await withNonGitRoot(async () => {
     const cleanup = withSeedConfig(seedConfig);
-    const tty = await renderInk(<Wizard onExit={noop} />);
+    const tty = await renderInk(<Wizard onExit={noop} />, { columns: UNWRAPPED });
     try {
       await tty.keys(ENTER, ENTER, DOWN, ENTER, ENTER, ENTER, ENTER, ENTER);
       expect(tty.lastFrame()).toContain("Step 6 — Project setup");

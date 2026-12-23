@@ -37,15 +37,15 @@ const list = (dir: string): string[] => {
 const worktreeDirs = (stateDir: string): Set<string> =>
   new Set(list(path.join(stateDir, "worktrees")).flatMap(list));
 
-const tempRoots = (): string[] => {
-  const roots = [os.tmpdir()];
-  try {
-    roots.push(realpathSync(os.tmpdir()));
-  } catch {
-    // tmpdir missing: the plain path is all we have.
-  }
-  return roots;
-};
+/** The run's own temp root and the system's (for a child whose env dropped TMPDIR), links resolved too. */
+const tempRoots = (): string[] =>
+  [os.tmpdir(), process.env.WORKIT_TEST_SYSTEM_TEMP ?? os.tmpdir()].flatMap((root) => {
+    try {
+      return [root, realpathSync(root)];
+    } catch {
+      return [root]; // removed already
+    }
+  });
 
 /** True when the worktree's `.git` file names a gitdir inside the temp dir: a test repo's. */
 const fromTempRepo = (worktree: string, roots: string[]): boolean => {

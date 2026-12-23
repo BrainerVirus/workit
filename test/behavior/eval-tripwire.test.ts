@@ -1011,7 +1011,7 @@ test("Given dead worlds with a mode-0 subdir and with a link to a victim dir, a 
   writeFileSync(path.join(foreign, RUNNER_MARKER), "999999.1");
   roots.push(foreign);
   const me = process.getuid?.() ?? 0;
-  expect(sweepWorlds(tmp, Date.now(), me + 4242).removed).not.toContain(foreign);
+  expect((await sweepWorlds(tmp, Date.now(), me + 4242)).removed).not.toContain(foreign);
   expect(existsSync(foreign)).toBe(true);
 });
 
