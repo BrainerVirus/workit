@@ -240,6 +240,8 @@ naming the obligation and the workit command that clears it:
   behavior change at normal risk; high risk or
   `verification: independent` needs a verifier that did not author it. Not raised while a
   verifier or reviewer this session started is still running.
+On OpenCode every obligation waits while any subagent of the session still
+runs.
 
 Each obligation blocks once per head and session, not once per turn.
 
