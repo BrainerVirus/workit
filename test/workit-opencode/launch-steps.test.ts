@@ -11,6 +11,7 @@ import {
   expect,
   setDefaultTimeout,
   setSystemTime,
+  spyOn,
   test,
 } from "bun:test";
 import { spawnSync } from "node:child_process";
@@ -18,7 +19,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import os from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
-import { TaskStore, WorkitCore, type TaskRecord } from "@/packages/workit-core/src/core";
+import { TaskStore, WorkitCore, failure, type TaskRecord } from "@/packages/workit-core/src/core";
 import definition from "@/packages/workit-opencode/src/v2/plugin";
 import { useConfigHome, type ConfigHome } from "../shared/grant-home";
 import { scope, taskStartRequest } from "../workit-core/task-fixtures";
@@ -1160,6 +1161,151 @@ for (const kind of ["with", "without"])
       kind === "with" ? `WORKTREE: ${a.worktree}` : undefined,
     );
   });
+
+test("Given a launch from before a reload that is over ten minutes old with no result, When its child appears beside a newer launch of the same title, Then it does not take the newer launch's worker", async () => {
+  const value = await fixture();
+  const a = await value.create("aa", "--branch", "fix/aa");
+  const b = await value.create("bb", "--branch", "fix/bb");
+  const first = implementer("Fix", a.prompt);
+  const next = implementer("Fix", b.prompt);
+  expect(await value.host.launch("call_1", first)).toBeNull();
+  const host = await value.restart();
+  setSystemTime(new Date(Date.now() + 11 * 60_000));
+  expect(await host.launch("call_2", next)).toBeNull();
+  await host.created("ses_a", "Fix", "workit-implementer");
+  expect(value.by("ses_a")).toBeUndefined();
+  await host.started("call_1", first, "ses_a");
+  await host.started("call_2", next, "ses_b");
+  for (const [child, { worktree }] of [
+    ["ses_a", a],
+    ["ses_b", b],
+  ] as const)
+    expect(value.by(child)?.data).toMatchObject({
+      state: "running",
+      assignment: { scope: { description: `WORKTREE: ${worktree}` } },
+    });
+});
+
+test("Given two launches with one title, When another plugin puts the second's description back, Then its child does not take the first one's worker", async () => {
+  const value = await fixture();
+  pastStart();
+  const [a, b] = [value.assign("rewrite the parser"), value.assign("rewrite the exporter")];
+  const first = implementer("Fix", `WORKER: ${a}`);
+  const second = implementer("Fix", `WORKER: ${b}`);
+  expect(await value.host.launch("call_a", first)).toBeNull();
+  expect(await value.host.launch("call_b", second)).toBeNull();
+  second.description = "Fix";
+  await value.host.created("ses_b", "Fix", "workit-implementer");
+  expect(value.by("ses_b")).toBeUndefined();
+  await value.host.started("call_b", second, "ses_b");
+  await value.host.started("call_a", first, "ses_a");
+  expect(value.by("ses_b")?.id).toBe(b);
+  expect(value.by("ses_a")?.id).toBe(a);
+});
+
+test("Given a reviewer assignment, When a judge names an implementer that is being launched, or a second judge comes beside the first, Then each runs without a worker", async () => {
+  const value = await fixture();
+  const work = value.assign("rewrite the parser");
+  const review = value.assign("review the parser", "reviewer");
+  expect(await value.host.launch("call_w", implementer("Parser", `WORKER: ${work}`))).toBeNull();
+  const naming = { ...failedJudge, prompt: `Verify the work.\nWORKER: ${work}` };
+  await value.host.run("call_n", naming, "ses_n");
+  expect(value.by("ses_n")).toBeUndefined();
+  expect(value.workers().find((entry) => entry.id === review)?.data.state).toBe("assigned");
+
+  const [one, two] = [{ ...failedJudge }, { ...failedJudge, description: "Verify again" }];
+  expect(await value.host.launch("call_1", one)).toBeNull();
+  expect(await value.host.launch("call_2", two)).toBeNull();
+  await value.host.started("call_2", two, "ses_2");
+  await value.host.started("call_1", one, "ses_1");
+  expect(value.by("ses_1")?.id).toBe(review);
+  expect(value.by("ses_2")).toBeUndefined();
+  expect(value.by(`${LEAD}:ses_2`)?.data.binding).toMatchObject({ role: "reviewer" });
+});
+
+/** Runs `act` while the `nth` ledger write fails; whether that write was reached. */
+const failingWrite = async (nth: number, act: () => Promise<unknown>): Promise<boolean> => {
+  let writes = 0;
+  const spies = (["mutateTask", "mutateTaskAndWorkspace"] as const).map((name) => {
+    const write = TaskStore.prototype[name] as (...args: unknown[]) => unknown;
+    return spyOn(TaskStore.prototype, name).mockImplementation(function (
+      this: TaskStore,
+      ...args: unknown[]
+    ) {
+      writes += 1;
+      return (writes === nth ? failure("busy", "locked") : write.apply(this, args)) as never;
+    });
+  });
+  try {
+    await act();
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+  }
+  return writes >= nth;
+};
+
+for (const nth of [1, 2])
+  test(`Given ledger write ${nth} of an implementer launch fails, When it is refused, Then no row is left, and the same launch then works`, async () => {
+    const value = await fixture();
+    const { prompt } = await value.create("hotfix", "--branch", "fix/hotfix");
+    let refused: string | null = null;
+    await failingWrite(nth, async () => {
+      refused = await value.host.launch("call_1", implementer("Hotfix", prompt));
+    });
+    expect(value.workers()).toHaveLength(refused === null ? 1 : 0);
+    const again = refused === null ? "call_1" : "call_2";
+    const input = implementer("Hotfix", prompt);
+    if (refused !== null) expect(await value.host.launch(again, input)).toBeNull();
+    await value.host.started(again, input, "ses_fix");
+    expect(value.workers()).toHaveLength(1);
+    expect(value.by("ses_fix")?.data.state).toBe("running");
+  });
+
+for (const nth of [1, 2])
+  test(`Given ledger write ${nth} of a child's start fails, Then its worktree stays held, also after a restart`, async () => {
+    const value = await fixture();
+    const { worktree } = await value.create("hotfix", "--branch", "fix/hotfix");
+    const id = value.assign("take the hotfix over");
+    const input = implementer("Hotfix", `WORKTREE: ${worktree}\nWORKER: ${id}`);
+    expect(await value.host.launch("call_1", input)).toBeNull();
+    // The start event that follows the call's result would write again.
+    const reached = await failingWrite(nth, () => value.host.started("call_1", input, "ses_one"));
+    expect(reached).toBe(true);
+    const second = implementer("Second", `WORKTREE: ${worktree}\nGo on.`);
+    const host = await value.restart();
+    for (const one of [value.host, host])
+      expect(await one.launch("call_2", second)).toMatch(/is held by worker/u);
+  });
+
+test("Given a worker left on another branch's task, When its move to this branch fails half-way, Then no copy of it is left here", async () => {
+  const value = await fixture();
+  const id = value.assign("the old work");
+  git(value.root, "switch", "-q", "-c", "feature/next");
+  value.startTask();
+  const input = () => implementer("Old work", `WORKER: ${id}`);
+  const reached = await failingWrite(2, async () => {
+    expect(await value.host.launch("call_1", input())).not.toBeNull();
+  });
+  expect(reached).toBe(true);
+  expect(value.workers().filter((entry) => entry.data.state !== "stopped")).toEqual([]);
+  expect(await value.host.launch("call_2", input())).toBeNull();
+});
+
+test("Given an implementer launched before the branch had a task, When its continuation cannot start it as a worker, Then no assigned row is left and the same call then works", async () => {
+  const value = await fixture({ task: false });
+  const { prompt, worktree } = await value.create("hotfix", "--branch", "fix/hotfix");
+  await value.host.run("call_1", implementer("Hotfix", prompt), "ses_old");
+  await value.host.ended("ses_old");
+  value.startTask();
+  const more = { ...implementer("More", `WORKTREE: ${worktree}\nGo on.`), sessionID: "ses_old" };
+  const reached = await failingWrite(2, async () => {
+    expect(await value.host.launch("call_2", more)).toContain("recovery_required");
+  });
+  expect(reached).toBe(true);
+  expect(value.workers().filter((entry) => entry.data.state !== "stopped")).toEqual([]);
+  expect(await value.host.launch("call_3", more)).toBeNull();
+  expect(value.by("ses_old")?.data.state).toBe("running");
+});
 
 test("Given a brief with a BINDING line and no waiting worker, When general or explore launches it, Then it runs without a worker and holds nothing", async () => {
   const value = await fixture();
