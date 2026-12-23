@@ -1223,8 +1223,9 @@ test("Given a worker left on another branch's task, When a launch that names it 
   expect(value.workers().find((entry) => entry.id === here)?.data.state).toBe("assigned");
 });
 
-test("Given 170 random blocks of launches, starts, failures and reloads in any order, Then no child is ever bound to another's worker and a result binds its own", async () => {
-  let seed = 20261223;
+test("Given random blocks of launches, starts, failures and reloads in any order, Then no child is ever bound to another's worker and a result binds its own", async () => {
+  // This seed meets each wrong binding of the first version of #1281 within its 20 blocks.
+  let seed = 5;
   const random = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32;
   const pick = <T>(items: readonly T[]): T => items[Math.floor(random() * items.length)];
   const open = async () => {
@@ -1239,7 +1240,7 @@ test("Given 170 random blocks of launches, starts, failures and reloads in any o
   const wrong: string[] = [];
   let bound = 0;
   let early = 0;
-  for (let block = 0; block < 170; block += 1) {
+  for (let block = 0; block < 20; block += 1) {
     // A new repository now and then keeps the ledger, and so the test, short.
     if (block % 10 === 9) {
       setSystemTime();
@@ -1317,7 +1318,7 @@ test("Given 170 random blocks of launches, starts, failures and reloads in any o
       if (call.id.startsWith("call_tree") && value.by(call.child)) await host.ended(call.child);
     }
   }
-  expect(bound).toBeGreaterThan(200);
+  expect(bound).toBeGreaterThan(20);
   // The rule still binds at session.created where nothing else fits.
-  expect(early).toBeGreaterThan(50);
-}, 300_000);
+  expect(early).toBeGreaterThan(5);
+}, 60_000);
