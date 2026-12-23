@@ -69,7 +69,3 @@ export const realpathOr = (file: string): string => {
     return path.resolve(file);
   }
 };
-
-/** Single-quote for a POSIX shell (the commands Workit prints). */
-export const shellQuote = (value: string): string =>
-  /^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`;

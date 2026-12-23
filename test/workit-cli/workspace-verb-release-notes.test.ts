@@ -123,7 +123,7 @@ test.each(SHELLS)(
     expect(envelope.code).toBe("blocked");
     expect(envelope.error).toContain("grant_raise_refused");
     expect(envelope.error).toContain("release-notes gate");
-    expect(envelope.unblock).toContain("workit workspace set app 'releaseNotes=off'");
+    expect(envelope.unblock).toContain("workit workspace set app releaseNotes=off");
     expect(asked).toEqual([]);
     expect(readFileSync(file(), "utf8")).toBe(before);
     expect(readFileSync(sealFile(), "utf8")).toBe(seal);

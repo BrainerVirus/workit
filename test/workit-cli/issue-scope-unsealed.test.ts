@@ -1,3 +1,4 @@
+import { printedAfter, pasteBoard, posix, SHELLS } from "@/test/shared/helpers/paste";
 import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -51,9 +52,9 @@ test("Given externalRepos lists the repository but the seal is not valid, When i
     JSON.stringify({
       workspaces: [
         {
-          name: "w",
+          name: "ann's work",
           glob: `${repo.root.replaceAll("\\", "/")}/**`,
-          externalRepos: ["acme/tool"],
+          externalRepos: ["acme/*"],
         },
       ],
     }),
@@ -72,8 +73,18 @@ test("Given externalRepos lists the repository but the seal is not valid, When i
   expect(code, stdout).toBe(3);
   const result = JSON.parse(stdout);
   expect(result.error).toContain("outside_owner: acme/tool");
-  expect(result.unblock).toEndWith(
-    `workit workspace set w externalRepos='["acme/tool"]', then workit workspace seal`,
-  );
   expect(runner.calls.filter((call) => call.method === "POST")).toEqual([]);
+  const board = pasteBoard();
+  try {
+    for (const shell of posix ? SHELLS : [])
+      expect(
+        board.workitCalls(shell, printedAfter(result.unblock, "outside the agent host: ")),
+        shell,
+      ).toEqual([
+        ["workspace", "set", "ann's work", 'externalRepos=["acme/*","acme/tool"]'],
+        ["workspace", "seal"],
+      ]);
+  } finally {
+    board.cleanup();
+  }
 });

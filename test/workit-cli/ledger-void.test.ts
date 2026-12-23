@@ -142,7 +142,7 @@ test("an agent shell cannot void a verdict, and neither can a headless one; noth
   expect(agent.json().error).toContain("void_refused");
   expect(agent.json().error).toContain("CLAUDECODE");
   // One command the user can paste as is: `workit` appears once, before --cwd.
-  const command = `workit --cwd ${root} ledger void ${stray} --reason "<why it is wrong on its face>"`;
+  const command = `workit ledger void --cwd ${root} ${stray} --reason '<why it is wrong on its face>'`;
   expect(agent.json().unblock).toBe(
     `ask the user to run, in a terminal outside the agent host (not Claude Code's \`!\` prefix or an agent shell): ${command}`,
   );
@@ -200,7 +200,7 @@ test("the verdict read names the void path for a failing verdict", async () => {
   const root = featureRepo();
   const stray = await strayFailure(root);
   const read = await run(root, ["ledger", "verdict", "feature/x"], userEnv());
-  expect(read.stdout).toContain(`workit ledger void ${stray} --reason`);
+  expect(read.stdout).toContain(`workit ledger void --cwd ${root} ${stray} --reason`);
 });
 
 // #792 item 22: a voided verdict retires nothing, so the failure it superseded stands again.

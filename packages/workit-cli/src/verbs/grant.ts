@@ -29,6 +29,7 @@
 // seal matched before, and anywhere when it only lowers the sealed values;
 // otherwise the terminal shows the change and offers to seal, and the output
 // names `workit workspace seal` (autonomy.ts sealAfterWrite).
+import { personLine } from "@workit-dev/core/src/core/person-command";
 import { isDeepStrictEqual } from "node:util";
 import {
   DEFAULT_ENDPOINT,
@@ -521,7 +522,7 @@ function show(argv: string[], io: Io): number {
     ...(endpointMismatch(data) ? [`note: ${endpointMismatch(data)}`] : []),
     ...describeReleaseTracks(tracks).map((line) => `  ${line}`),
     ...describeReleasePackages(packages).map((line) => `  ${line}`),
-    "raising a grant needs the user: workit grant set <workspace> <kind>=<value>",
+    `raising a grant needs the user: ${data.workspace ? personLine(["workit", "grant", "set", data.workspace]) : "workit grant set <workspace>"} <kind>=<value>`,
     ...remotes.notes.map((note) => `note: ${note}`),
   ]);
 }
@@ -589,7 +590,7 @@ async function change(
   ];
   const raised = raisedAbove(entry);
   if (raised.length > 0) {
-    const command = `workit grant ${verb} ${workspace} ${specs.join(" ")}`;
+    const command = personLine(["workit", "grant", verb, workspace, ...specs]);
     const agent = agentMarker(io.env);
     if (!deps.interactive() || agent)
       return emit(

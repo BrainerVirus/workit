@@ -742,3 +742,32 @@ test.skipIf(!posix)(
   },
   60_000,
 );
+
+test.each([
+  // [remote, printed]
+  ["git@github.com:o/r.git", "git@github.com:o/r.git"],
+  ["github.com:o/r.git", "github.com:o/r.git"],
+  ["s3cret@github.com:o/r.git", "github.com:o/r.git"],
+  ["user:s3cret@github.com:o/r.git", "github.com:o/r.git"],
+  ["user:s3/cr@et@github.com:o/r.git", "github.com:o/r.git"],
+  ["git@github.com:o/r.git#s3cret", "git@github.com:o/r.git"],
+  ["ssh://git@github.com/o/r", "ssh://git@github.com/o/r"],
+  ["ssh://s3cret@github.com/o/r", "ssh://github.com/o/r"],
+  ["https://user:s3cret@github.com/o/r", "https://github.com/o/r"],
+  ["https://user:s3@cret@github.com/o/r", "https://github.com/o/r"],
+  ["https://user:s3/cret@github.com/o/r", "<unparseable remote>"],
+  ["https://user:1/s3cret@github.com/o/r", "<unparseable remote>"],
+  ["https://s3/cret@github.com/o/r", "<unparseable remote>"],
+  ["https://s3#cret@github.com/o/r", "<unparseable remote>"],
+  ["https://github.com/o/r#s3cret", "https://github.com/o/r"],
+  ["https://github.com/o/r?t=s3cret", "https://github.com/o/r"],
+  ["user:s3/cret@github.com/o/r", "<unparseable remote>"],
+  ["s3cret@github.com/o/r", "<unparseable remote>"],
+  ["github.com/o/r#s3cret", "github.com/o/r"],
+  ["acme/*", "acme/*"],
+  ["git@github.com:acme/*", "git@github.com:acme/*"],
+  ["/srv/a@b/x.git", "/srv/a@b/x.git"],
+  ["origin", "origin"],
+])("Given the remote %s, When it is printed, Then it reads %s", (remote, printed) => {
+  expect(redactRemote(remote)).toBe(printed);
+});

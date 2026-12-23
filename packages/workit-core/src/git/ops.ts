@@ -55,6 +55,7 @@ import { pushTargetIsStable } from "../core/pr-create";
 import { readReleaseTracks, recordBranchBase, trackBranchName } from "../core/release-tracks";
 import { packageOfTag, packageTagShapes, workspaceReleasePackages } from "../core/release-packages";
 import { configFilePath } from "../core/config";
+import { personStepsIn, workitAt } from "../core/person-command";
 import { vcsConfig, type ResolvedReleaseTrack } from "../core/vcs-config";
 import {
   resolveRuntimeReleaseTracks,
@@ -1526,7 +1527,7 @@ function initialPushRefusal(
   if (!protectedTips.length)
     return protectedFailure(
       `${plan.remote} already has refs but no protected branch, and that history is not reviewed protected history, so workit git push refuses this first push; the user makes it in a terminal`,
-      `git push -u ${plan.remote} ${plan.branch}  # run by the user in a terminal, not by an agent`,
+      `the user runs, in their own terminal: ${personStepsIn(cwd, [["git", "push", "-u", plan.remote, plan.branch]])}`,
     );
   const reviewed = [...new Set(protectedTips)].some(
     (tip) => git(cwd, ["merge-base", "--is-ancestor", plan.sha, tip]).ok,
@@ -2123,7 +2124,7 @@ export function executeReleasePush(
       return failure(
         "blocked",
         `tag_exists: ${plan.remote} already has ${ref.name} at ${before.sha.slice(0, 12)}, not ${ref.sha.slice(0, 12)}; a release tag never moves`,
-        `git tag -d ${ref.name}  # tag the next version instead; only when the published ${ref.name} is on the wrong commit, ask the user to run: workit release retag ${ref.name} ${ref.sha.slice(0, 12)}`,
+        `git tag -d ${ref.name}  # tag the next version instead; only when the published ${ref.name} is on the wrong commit, ask the user to run: ${workitAt(cwd, "release retag", [ref.name, ref.sha.slice(0, 12)])}`,
       );
     if (!git(cwd, ["merge-base", "--is-ancestor", before.sha, ref.sha]).ok)
       return failure(

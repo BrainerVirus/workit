@@ -569,7 +569,7 @@ test("grant show warns when this checkout's origin is a stricter workspace's rem
   );
   expect(lines[0]).not.toContain("claims no remotes");
   expect(none).toContain(
-    "note: workspace w claims no remotes, so a folder outside it whose origin is git@github.com:acme/strict.git keeps that folder's grants; to claim it, the user runs in their own terminal: workit workspace set w remotes=git@github.com:acme/strict.git",
+    `note: workspace w claims no remotes, so a folder outside it whose origin is git@github.com:acme/strict.git keeps that folder's grants; to claim it, the user runs in their own terminal: ${process.platform === "win32" ? "in Git Bash: " : ""}workit workspace set w 'remotes=["git@github.com:acme/strict.git"]'`,
   );
   writeFileSync(
     file(),

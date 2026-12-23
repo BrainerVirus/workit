@@ -1496,7 +1496,7 @@ export function qualify(
     return stop(
       "failed_verdict",
       `${label} has a current independent failed verdict${verdict.failedVerdictId ? ` (${verdict.failedVerdictId})` : ""} for ${doc.head.sha.slice(0, 12)}; --unverified never lands over a rejection`,
-      failedVerdictUnblock(verdict.failedVerdictId ?? null),
+      failedVerdictUnblock(verdict.failedVerdictId ?? null, ctx.cwd),
     );
   if (!(bypass && allowUnverified) && !verdict.satisfied) {
     const bypassHint = allowUnverified

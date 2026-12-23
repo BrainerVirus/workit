@@ -3,13 +3,14 @@
 // backed up under the upgrade's backup dir, then removed with its own tool.
 // A person at a terminal answers y/N first; anywhere else Workit removes
 // nothing and prints the exact commands.
+import { posixLine, shellQuote } from "@workit-dev/core/src/core/person-command";
 import { existsSync, lstatSync, readlinkSync } from "node:fs";
 import path from "node:path";
 import { copyFileSync, cpSync, mkdirSync, writeFileSync } from "../admin/guarded-fs";
 import { describeInstall, listInstalls, npmPackageOfFile, type FoundInstall } from "./discover";
 import { type InstallNode } from "./node";
 import { linkLauncher, removeFile, type InstallRun } from "./owned";
-import { CLI_PACKAGE_NAME, ownedPaths, realpathOr, shellQuote } from "./paths";
+import { CLI_PACKAGE_NAME, ownedPaths, realpathOr } from "./paths";
 
 export type MigrationCopy = FoundInstall & { kind: "npm" | "volta" | "wrapper" };
 
@@ -60,17 +61,26 @@ export const removalCommand = (
   context: { backup: string; launcher: string; linked: string; platform?: NodeJS.Platform },
 ): string => {
   const target = backupOf(context.backup, copy, index);
-  const save = `mkdir -p ${shellQuote(target)}`;
+  // It ends on what the backup holds: mv and cp say nothing.
+  const line = (work: string) =>
+    posixLine(
+      `mkdir -p ${shellQuote(target)} && ${work} && ls ${shellQuote(target)}`,
+      context.platform,
+    );
   // What PATH finds where the launcher belongs becomes a link to the launcher.
   const relink = relinks(copy, context.linked, context.platform ?? process.platform)
     ? ` && ln -sf ${shellQuote(context.launcher)} ${shellQuote(copy.path)}`
     : "";
   if (copy.kind === "wrapper")
-    return `${save} && mv ${shellQuote(copy.path)} ${shellQuote(path.join(target, path.basename(copy.path)))}${relink}`;
-  const keep = `${save} && cp -R ${shellQuote(copy.packageDir ?? copy.realpath)} ${shellQuote(path.join(target, "package"))}`;
+    return line(
+      `mv ${shellQuote(copy.path)} ${shellQuote(path.join(target, path.basename(copy.path)))}${relink}`,
+    );
+  const keep = `cp -R ${shellQuote(copy.packageDir ?? copy.realpath)} ${shellQuote(path.join(target, "package"))}`;
   return copy.kind === "volta"
-    ? `${keep} && volta uninstall ${CLI_PACKAGE_NAME}${relink}`
-    : `${keep} && npm uninstall --global --prefix ${shellQuote(copy.prefix ?? "")} ${CLI_PACKAGE_NAME}${relink}`;
+    ? line(`${keep} && volta uninstall ${CLI_PACKAGE_NAME}${relink}`)
+    : line(
+        `${keep} && npm uninstall --global --prefix ${shellQuote(copy.prefix ?? "")} ${CLI_PACKAGE_NAME}${relink}`,
+      );
 };
 
 export type MigrationOutcome = {

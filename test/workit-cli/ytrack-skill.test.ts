@@ -468,7 +468,7 @@ describe("doctor ytrack_skill reads `ytrack skill list --json`", () => {
           copy("/my repo/skills", "stale", { managed: false }),
         ),
       ),
-    ).toMatchObject({ fix: 'ytrack skill install --dir "/my repo/skills"' });
+    ).toMatchObject({ fix: "ytrack skill install --dir '/my repo/skills'" });
   });
 
   posix("Given no copy of the skill, Then the row names `ytrack skill install`", () => {

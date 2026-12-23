@@ -97,6 +97,7 @@ import {
   supersedeAllowed,
   unboundRecovery,
   verdictVoids,
+  personVoidCommand,
   voidCommand,
   dirtyRunRemedy,
   type LedgerRead,
@@ -453,7 +454,7 @@ const testCheckExpected = (cwd: string, verdict: VerdictRow): boolean => {
   return !files?.length || !files.every((file) => PROSE.test(file.path));
 };
 
-const verdictLines = (check: CoveredCheck): string[] => {
+const verdictLines = (check: CoveredCheck, cwd: string): string[] => {
   const lines = [
     `${check.branch} @ ${(check.head ?? "no commit").slice(0, 12)}: current: ${check.current.basis}${typeof check.current.verdict?.result === "string" ? ` (${check.current.verdict.result})` : ""}; ${check.accepted.accepted ? "accepted" : `not accepted (${check.accepted.reasons.join(", ")})`}; review: ${check.review}`,
   ];
@@ -475,7 +476,7 @@ const verdictLines = (check: CoveredCheck): string[] => {
   const failing = check.accepted.verdict?.id;
   if (check.accepted.reasons.includes("failing_verdict") && typeof failing === "string")
     lines.push(
-      `void: only if ${failing} is wrong on its face (wrong repo or branch), the user runs in their own terminal: ${voidCommand(failing)}`,
+      `void: only if ${failing} is wrong on its face (wrong repo or branch), the user runs in their own terminal: ${personVoidCommand(failing, cwd)}`,
     );
   if (!check.accepted.accepted && check.accepted.reasons.includes("no_verdict"))
     lines.push(
@@ -866,13 +867,13 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
     const judging = verdictRows(io.cwd);
     if (!judging.ok) return failed(io, judging);
     const covered = checkVerdictsCovered(io.cwd, branch, judging.value);
-    if (!ledger) return emit(io, ok(covered), verdictLines);
+    if (!ledger) return emit(io, ok(covered), (check) => verdictLines(check, io.cwd));
     const store = checkLedgerCopy(ledger.value.path, ledger.value.rows);
     const warning = copyWarning(store);
     return emit(
       io,
       ok({ ...covered, warnings: [...covered.warnings, ...(warning ? [warning] : [])], store }),
-      verdictLines,
+      (check) => verdictLines(check, io.cwd),
     );
   }
 
@@ -1434,7 +1435,7 @@ async function voidVerdict(io: Io, values: Values, args: string[]): Promise<numb
           unblock:
             agent === "OPENCODE" && io.env.OPENCODE_SESSION_ID
               ? `retry it as its own plain call (no cd, chain, pipe or env prefix around it) with the real reason, so OpenCode asks the user on it: ${voidCommand(args[0], io.cwd)}`
-              : `ask the user to run, in a terminal outside the agent host (not Claude Code's \`!\` prefix or an agent shell): ${voidCommand(args[0], io.cwd)}`,
+              : `ask the user to run, in a terminal outside the agent host (not Claude Code's \`!\` prefix or an agent shell): ${personVoidCommand(args[0], io.cwd)}`,
         },
       ),
     );

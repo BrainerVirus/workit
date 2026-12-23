@@ -1,3 +1,4 @@
+import { personSteps } from "@workit-dev/core/src/core/person-command";
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -199,7 +200,10 @@ export const fixFor = (host: UpgradeHost): string =>
   host === "codex"
     ? "workit upgrade --hosts=codex"
     : host === "claude-code"
-      ? "claude plugin marketplace update workit && claude plugin update workit@workit"
+      ? personSteps([
+          "claude plugin marketplace update workit",
+          "claude plugin update workit@workit",
+        ])
       : host === "opencode"
         ? OPENCODE_UPDATE
         : CLI_FIX;

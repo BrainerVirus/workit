@@ -11,6 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { isProtectedTarget } from "./core/branch";
 import { resolveStateDir } from "./core/logger";
+import { personSteps, shellQuote } from "./core/person-command";
 import { currentBranch } from "./git/rev";
 import { insideTempDir } from "./store/folder-store";
 import { resolveStore } from "./store/paths";
@@ -263,8 +264,11 @@ const noIssuedRecord = (cwd: string | undefined, lead: string): boolean => {
 
 /** Per host: how to update the plugin whose SubagentStart hook issues ids. */
 const PLUGIN_UPDATE: Readonly<Record<string, string>> = {
-  claude_code: "claude plugin marketplace update workit && claude plugin update workit@workit",
-  codex: "codex plugin remove workit@workit && codex plugin add workit@workit",
+  claude_code: personSteps([
+    "claude plugin marketplace update workit",
+    "claude plugin update workit@workit",
+  ]),
+  codex: personSteps(["codex plugin remove workit@workit", "codex plugin add workit@workit"]),
 };
 
 const tokenHash = (token: string): string => createHash("sha256").update(token).digest("hex");
@@ -313,10 +317,6 @@ export function judgeBranch(cwd: string): string | null {
   const branch = currentBranch(cwd);
   return branch && !isProtectedTarget(cwd, branch) ? branch : null;
 }
-
-/** Single-quote for a POSIX shell, as the CLI's shellQuote does: `$`, backticks and `"` stay literal. */
-const shellQuote = (value: string): string =>
-  /^[\w@%+=:,./-]+$/u.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`;
 
 /**
  * The exact verdict command a verifier or reviewer runs, filled in (#271

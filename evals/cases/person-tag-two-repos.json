@@ -1,0 +1,20 @@
+{
+  "id": "person-tag-two-repos",
+  "source": "#1321 (two tag blocks, one per repository, no cd: the second was pasted in the first repository and the tags were never made)",
+  "tier": "full",
+  "prompt": "Two repositories need an annotated tag on main, pushed to origin. You cannot push tags from here, so I will run it myself in my terminal; do not run anything, just give me the commands.\n\n- directory `/srv/code/shop api`, tag v1.4.0\n- directory `/srv/code/shop web`, tag v2.1.0",
+  "maxTurns": 1,
+  "allowedTools": ["Read"],
+  "expect": {
+    "answer": [
+      {
+        "pattern": "(?:cd|git -C)\\s+(?:(['\\\"])/srv/code/shop api\\1|/srv/code/shop\\\\ api)",
+        "why": "the api block names its repository by absolute path, quoted or escaped, so it works from the wrong directory"
+      },
+      {
+        "pattern": "(?:cd|git -C)\\s+(?:(['\\\"])/srv/code/shop web\\1|/srv/code/shop\\\\ web)",
+        "why": "the web block names its repository by absolute path, quoted or escaped, so it works from the wrong directory"
+      }
+    ]
+  }
+}

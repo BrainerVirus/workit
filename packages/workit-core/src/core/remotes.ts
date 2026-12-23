@@ -8,7 +8,7 @@
 import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
-import { readSshConfig, resolveSshHost, type SshConfig } from "../git/rev";
+import { readSshConfig, redactRemote, resolveSshHost, type SshConfig } from "../git/rev";
 import { accountHome } from "./account-home";
 
 const FORGE_SCHEMES = new Set(["ssh", "git", "http", "https", "git+ssh", "ssh+git"]);
@@ -231,6 +231,7 @@ export const remoteMatches = (pattern: string, key: string): boolean => {
   return parsed.owner ? key.startsWith(`${parsed.key}/`) : key === parsed.key;
 };
 
+/** `url` is for display and carries no credentials (redactRemote); `key` is what is compared. */
 export type CheckoutRemote = { name: string; url: string; key: string };
 
 /**
@@ -269,8 +270,9 @@ export const checkoutRemotes = (cwd: string): CheckoutRemote[] | Error => {
     if (!match) continue;
     const [, name, url] = match;
     const key = remoteKey(url, base);
-    if (key === null) return Error(`remote ${name} of ${cwd} has a URL workit cannot read: ${url}`);
-    if (!out.some((item) => item.key === key)) out.push({ name, url, key });
+    if (key === null)
+      return Error(`remote ${name} of ${cwd} has a URL workit cannot read: ${redactRemote(url)}`);
+    if (!out.some((item) => item.key === key)) out.push({ name, url: redactRemote(url), key });
   }
   return out;
 };
@@ -392,7 +394,7 @@ export const pushTarget = (
   const override = transportOverride(git, remote, env);
   if (override)
     return Error(
-      `${override} decides what the push to ${remote} reaches, not its URL, so its target is unknown`,
+      `${override} decides what the push to ${redactRemote(remote)} reaches, not its URL, so its target is unknown`,
     );
   const run = git(["remote", "get-url", "--push", "--all", remote]);
   // No remote by that name: git pushes to it as a URL (the caller applies insteadOf).
@@ -403,7 +405,7 @@ export const pushTarget = (
         ? [remote]
         : [];
   if (!urls.some(Boolean))
-    return Error(`git could not resolve the push URLs of remote ${remote} in ${cwd}`);
+    return Error(`git could not resolve the push URLs of remote ${redactRemote(remote)} in ${cwd}`);
   let top: string | undefined;
   const base = (): string => {
     if (top === undefined) {
@@ -413,13 +415,15 @@ export const pushTarget = (
     return top;
   };
   const remotes: CheckoutRemote[] = [];
+  // A push may name a URL in place of a remote: it is printed like one.
+  const shown = redactRemote(remote);
   for (const url of urls.filter(Boolean)) {
     const key = remoteKey(url, base);
     if (key === null)
       return Error(
-        `remote ${remote} has a push URL that names no repository workit can read: ${url}`,
+        `remote ${shown} has a push URL that names no repository workit can read: ${redactRemote(url)}`,
       );
-    remotes.push({ name: remote, url, key });
+    remotes.push({ name: shown, url: redactRemote(url), key });
   }
   return { remotes };
 };

@@ -2,6 +2,7 @@
 // host, and `workit sessions continue-in <id> --host <h>` starts it in
 // another host with a short resume brief as the first prompt. Both run from
 // the session's cwd; `--print` prints the argv instead of running it.
+import { FOLDER, pasteBoard, posix, SHELLS } from "@/test/shared/helpers/paste";
 import { afterEach, expect, test } from "bun:test";
 import {
   chmodSync,
@@ -26,7 +27,7 @@ afterEach(() => {
 });
 
 /** The fixture transcripts with their cwd pointed at `work` (a real directory unless `missing`). */
-const setup = (options: { missing?: boolean; deep?: boolean } = {}) => {
+const setup = (options: { missing?: boolean; deep?: boolean; folder?: string } = {}) => {
   const root = mkdtempSync(path.join(os.tmpdir(), "wk-sessions-resume-"));
   dirs.push(root);
   const projects = path.join(root, "projects");
@@ -34,7 +35,7 @@ const setup = (options: { missing?: boolean; deep?: boolean } = {}) => {
   // deep: a ~3.6 KB cwd of two-byte characters, so the head lines alone pass the 4 KB brief cap.
   const work = options.deep
     ? path.join(root, ...Array.from({ length: 18 }, () => "é".repeat(100)))
-    : path.join(root, "work");
+    : path.join(root, options.folder ?? "work");
   if (!options.missing) mkdirSync(work, { recursive: true });
   const transcript = path.join(projects, "-home-dev-proj", `${OTHER}.jsonl`);
   writeFileSync(transcript, readFileSync(transcript, "utf8").replaceAll("/home/dev/proj", work));
@@ -189,3 +190,20 @@ test("Given a subagent transcript, When resume runs, Then it refuses and names t
     `workit sessions resume ${SUBAGENT_LEAD}`,
   );
 });
+
+test.skipIf(!posix)(
+  "Given a session in a folder a shell would split, When the printed resume is pasted elsewhere, Then the host resumes it in that folder",
+  async () => {
+    const { root, work, env } = setup({ folder: FOLDER });
+    const printed = await cli(root, env, ["sessions", "resume", OTHER, "--print"]);
+    const board = pasteBoard();
+    try {
+      for (const shell of SHELLS)
+        expect(board.recorded(shell, printed.stdout.trim()), shell).toEqual([
+          { tool: "claude", cwd: work, argv: ["--resume", OTHER] },
+        ]);
+    } finally {
+      board.cleanup();
+    }
+  },
+);

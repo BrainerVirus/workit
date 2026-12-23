@@ -48,7 +48,7 @@ const refused = async (cwd: string, env: NodeJS.ProcessEnv, args: string[] = ["1
 };
 
 const TERMINAL =
-  "ask the user to run in a terminal outside the agent host: workit release notes approve";
+  "ask the user to run in a terminal outside the agent host: workit release notes approve --cwd";
 /** The retry call an unblock names first, or null. */
 const retryIn = (unblock: string): string | null =>
   /^retry it as its own plain call .*?: (workit release .+?); only if no prompt shows the draft, /u.exec(
@@ -64,7 +64,7 @@ test("Given a Claude Code agent shell, When approve is refused, Then the unblock
     expect(out.unblock, marker).toContain(`so ${host} asks the user on it with the draft`);
     expect(retryIn(out.unblock), marker).toBe(`workit release notes approve --cwd ${base} 1.0.0`);
     expect(out.unblock.indexOf(TERMINAL), marker).toBeGreaterThan(out.unblock.indexOf("retry"));
-    expect(out.unblock.endsWith(`${TERMINAL} 1.0.0`), marker).toBe(true);
+    expect(out.unblock.endsWith(`${TERMINAL} ${base} 1.0.0`), marker).toBe(true);
   }
 });
 

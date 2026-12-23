@@ -27,6 +27,7 @@
 // rest sit alongside), the time, then the commands (--state S is `State S`).
 // It stops at the first failure and names what landed. Attachments are checked
 // before asking: each file must exist and ytrack must have --attach.
+import { shellQuote } from "@workit-dev/core/src/core/person-command";
 import { progressFor } from "../progress";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -136,10 +137,6 @@ const presentDraft = (io: Io, draft: Draft): void => {
   drafts.set(io, shown);
   if (!io.json) for (const line of draftLines(shown, draft.what)) io.stdout(`${line}\n`);
 };
-
-/** A word as the shell reads it back: quoted when it holds anything but plain characters. */
-const shellQuote = (word: string): string =>
-  /^[\w@%+=:,./-]+$/u.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`;
 
 /** The same call with `--show`: what prints the text for the user to approve. */
 const showCall = (argv: readonly string[]): string =>
