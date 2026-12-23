@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { gitExec, runChangelogRoll } from "./changelog-roll";
+import { gitExec, runChangelogRoll, withChangelogLock } from "./changelog-roll";
 import { writeFileAtomic } from "./safe-write";
 import { resolveWorkspaceRoot } from "./scripts";
 
@@ -289,6 +289,23 @@ function applyChangelog(
   entries: Record<string, string[]>,
   normalizeOnly: boolean,
 ): Record<string, any> {
+  const file = realTarget(target);
+  // Read and written under one lock, or two applies at once lose an entry.
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  return (
+    withChangelogLock(file, () => applyLocked(cwd, target, file, entries, normalizeOnly)) ?? {
+      error: `another write to ${target} is in progress; nothing was written, retry in a moment`,
+    }
+  );
+}
+
+function applyLocked(
+  cwd: string,
+  target: string,
+  file: string,
+  entries: Record<string, string[]>,
+  normalizeOnly: boolean,
+): Record<string, any> {
   const source = readChangelogSource(target);
   if ("error" in source) return { error: source.error };
   const rolled = source.exists ? rollShipped(cwd, target, source.text) : null;
@@ -296,7 +313,7 @@ function applyChangelog(
   if ("error" in rendered) return { error: rendered.error };
   // A temp file beside it, then a rename (as `changelog roll` writes): a crash
   // never leaves half a changelog, and writeFileAtomic keeps the file's mode.
-  writeFileAtomic(realTarget(target), rendered.text);
+  writeFileAtomic(file, rendered.text);
   return { ...rendered.result, path: target, ...(rolled ? { rolled: rolled.roll } : {}) };
 }
 

@@ -19,6 +19,7 @@ import { ytrackHostName } from "../core/youtrack-ytrack";
 import {
   findDuplicate,
   markerPresent,
+  rememberPending,
   withMarker,
   writeOnce,
   youTrackMarker,
@@ -411,6 +412,18 @@ async function youTrackBacklink(
       };
   }
   let approval: string | null = null;
+  try {
+    rememberPending({
+      issueId,
+      step: "backlink",
+      action: "workit pr backlink",
+      where: "comments",
+      marker,
+    });
+  } catch (error) {
+    // The PR exists by now, so a held lock must not end `pr create`.
+    return { status: "unknown", note: error instanceof Error ? error.message : String(error) };
+  }
   const outcome = await writeOnce(issueId, marker, "comments", async () => {
     try {
       const value = await defaultOperations.postComment(issueId, withMarker(text, marker), root);
