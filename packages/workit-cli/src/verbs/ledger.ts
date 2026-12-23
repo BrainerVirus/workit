@@ -985,7 +985,7 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
       }),
     );
   // The commit that was judged, before anything asks for checks on a newer one.
-  const settled: LedgerResult<string> =
+  const settled: ReturnType<typeof judgedHead> =
     named === null
       ? judgedHead(context, {
           result: rest[0],
@@ -994,9 +994,9 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
           ...("derivedFrom" in acting ? { derivedFrom: acting.derivedFrom } : {}),
           ...(judged ? { tip: judged.value.head } : {}),
         })
-      : { ok: true, value: named };
+      : { ok: true, value: { head: named } };
   if (!settled.ok && settled.code !== "not_found") return failed(io, settled);
-  const head = settled.ok ? settled.value : undefined;
+  const head = settled.ok ? settled.value.head : undefined;
   // A verified verdict needs the configured checks: a red or missing one refuses it (#509).
   const evidence =
     values.self !== true && (rest[0] === "verified" || rest[0] === "tests-verified")
@@ -1094,6 +1094,7 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
       `warning: no passing \`workit check test\` observed on ${(verdict.value.head ?? "this head").slice(0, 12)}; run it before a --self verdict\n`,
     );
   filing.recorded = verdict.ok;
+  if (verdict.ok && settled.ok && settled.value.note) io.stderr(`workit: ${settled.value.note}\n`);
   const tip = verdict.ok && verdict.value.branch ? branchHead(io.cwd, verdict.value.branch) : null;
   if (verdict.ok && tip !== null && verdict.value.head !== tip)
     io.stderr(

@@ -2959,17 +2959,104 @@ const isAncestor = (cwd: string, older: string, newer: string): boolean =>
 const isOlderCommit = (cwd: string, sha: string, tip: string, base: string | null): boolean =>
   isAncestor(cwd, sha, tip) && !(base !== null && isAncestor(cwd, sha, base));
 
-/** The branch's reflog here, newest first: each tip and the second it was set. */
-function tipHistory(cwd: string, branch: string): Array<{ sha: string; at: number }> {
-  if (!safeRef(branch)) return [];
-  const refs = [`refs/heads/${branch}`, `refs/remotes/origin/${branch}`];
-  const ref = refs.find((name) => resolveCommit(cwd, name) !== null);
-  const log = ref && git(cwd, ["log", "-g", "--date=unix", "--format=%H%x09%gd", ref, "--"]);
-  return (log || "").split("\n").flatMap((line) => {
+type RefEntry = { sha: string; at: number };
+
+/** A ref's reflog here, newest first: each value and the moment (ms, whole seconds) it was set. */
+function refHistory(cwd: string, ref: string): RefEntry[] {
+  if (resolveCommit(cwd, ref) === null) return [];
+  const log = git(cwd, ["log", "-g", "--date=unix", "--format=%H%x09%gd", ref, "--"]);
+  return (log ?? "").split("\n").flatMap((line) => {
     const [sha = "", selector = ""] = line.split("\t");
-    const at = Number(/@\{(\d+)\}$/u.exec(selector)?.[1]);
+    const at = Number(/@\{(\d+)\}$/u.exec(selector)?.[1]) * 1000;
     return sha && Number.isFinite(at) ? [{ sha, at }] : [];
   });
+}
+
+/** The reflogs that can say when `branch` moved: its own, then its remote-tracking ref's. */
+const branchHistories = (cwd: string, branch: string): RefEntry[][] =>
+  safeRef(branch)
+    ? [`refs/heads/${branch}`, `refs/remotes/origin/${branch}`].map((ref) => refHistory(cwd, ref))
+    : [];
+
+/** When the commit object was written here: its loose file's time, which no commit date fakes; null once packed. */
+function writtenAt(cwd: string, sha: string): number | null {
+  const gitDir = gitDirs(cwd)?.commonDir;
+  if (!gitDir) return null;
+  try {
+    return fs.statSync(path.join(gitDir, "objects", sha.slice(0, 2), sha.slice(2))).mtimeMs;
+  } catch {
+    return null;
+  }
+}
+
+/** Rows that put a commit on a branch, written as it happened. */
+const LANDING_ROWS: ReadonlySet<string> = new Set([
+  "commit.recorded",
+  "branch.rebased",
+  "stack.restacked",
+  "push.verified",
+]);
+
+/**
+ * When `tip` was put on `branch`, and the commit it had before, or null when
+ * nothing here says. A reflog's oldest entry only says when the ref arrived in
+ * this clone, so it never counts. A reflog takes its time from the
+ * committer date, so a backdated commit is dated by its object's file and its
+ * ledger row, whichever is later.
+ */
+function landedAt(
+  cwd: string,
+  rows: readonly ReadRow[],
+  branch: string,
+  tip: string,
+): { at: number; before: string | null } | null {
+  const moves = branchHistories(cwd, branch).flatMap((history) => {
+    const older = history.findIndex((entry) => entry.sha !== tip);
+    return older > 0 ? [{ at: history[older - 1].at, before: history[older].sha }] : [];
+  });
+  const scope = branchScope(cwd, branch);
+  const landings = rows.filter(
+    (row) => LANDING_ROWS.has(row.type) && row.head === tip && scope(row),
+  );
+  const move = moves.toSorted((a, b) => a.at - b.at)[0];
+  const made = landings.findLast((row) => row.type !== "push.verified");
+  if (move)
+    return {
+      at: Math.max(move.at, writtenAt(cwd, tip) ?? 0, made ? Date.parse(made.at) : 0),
+      before: move.before,
+    };
+  const row = made ?? landings[0];
+  return row ? { at: Date.parse(row.at), before: str(row.previous) ?? str(row.fromHead) } : null;
+}
+
+/** The commit `branch` was at when the clock read `at`, or null when no reflog here goes back that far. */
+const tipAt = (cwd: string, branch: string, tip: string, at: number): string | null => {
+  for (const history of branchHistories(cwd, branch)) {
+    const then = history.find((entry) => entry.sha !== tip && entry.at <= at);
+    if (then) return then.sha;
+  }
+  return null;
+};
+
+/** OpenCode's `ses_<12 hex>` holds the inverted low 36 bits of its creation in ms (then a counter). */
+const OPENCODE_ID = /^ses_([0-9a-f]{9})[0-9a-f]{3}/u;
+const OPENCODE_SPAN = 2 ** 36;
+/** Codex's thread id is a UUIDv7: its first 48 bits are its creation in ms. */
+const UUID_V7 = /^([0-9a-f]{8})-([0-9a-f]{4})-7[0-9a-f]{3}-/u;
+
+/** When the host created `session`, read from its own id, or null (Claude Code's says nothing). */
+function createdAt(actor: LedgerActor, session: string, now: number): number | null {
+  const id = session.slice(session.lastIndexOf(":") + 1);
+  let at = Number.NaN;
+  if (actor.host === "opencode") {
+    const low = OPENCODE_SPAN - 1 - Number.parseInt(OPENCODE_ID.exec(id)?.[1] ?? "", 16);
+    at = now - ((((now - low) % OPENCODE_SPAN) + OPENCODE_SPAN) % OPENCODE_SPAN);
+  } else if (actor.host.startsWith("codex")) {
+    const [, high, low] = UUID_V7.exec(id) ?? [];
+    at = Number.parseInt(`${high}${low}`, 16);
+  }
+  // A session older than this is a changed id format, not a judge.
+  return at <= now && now - at < 90 * 86_400_000 ? at : null;
 }
 
 /** Whether `session` itself wrote `row`: a lead's row never counts for its subagent, nor the reverse. */
@@ -3009,19 +3096,25 @@ function othersCommitted(
   );
 }
 
+/** What a verdict is about: `head` null when nothing shows it; `began` when time, not a trace, says it. */
+type Judged = { head: string | null; began?: number; landed?: number };
+
 /**
- * The commit a session's verdict on `branch` is about, from what it left
- * behind, or null when nothing shows it (the verdict then binds the tip):
- *   - a checkout standing detached on the tip or an older commit of the branch;
+ * The commit a session's verdict on `branch` is about:
+ *   - the one its checkout stands detached on, the tip or an older one of the branch;
  *   - `--self`: the newest commit the author's own rows name, once a commit
  *     another session made landed on it;
- *   - else what the judge had first since its last verdict here: the tip when
- *     it loaded the review skill, or its first sighting. Its own clean check
- *     run on the tip counts as having seen it. Without a sighting since, a
- *     verdict that supersedes one is about the commit that one judged.
+ *   - the tip, once its own clean check ran there;
+ *   - the first commit it left a trace of (SIGHTINGS) since its last verdict
+ *     here; a `pr status` or `ci wait` only names the PR's head, so it never
+ *     vouches for a tip put there after the session began;
+ *   - with no trace here at all, the tip unless it was put there after the
+ *     review skill was loaded, or the session began: its start row, its own id
+ *     or its first ledger row;
+ *   - a verdict that supersedes one: the commit that one judged.
  */
 function judgedFrom(
-  cwd: string,
+  context: RecordContext,
   rows: readonly ReadRow[],
   input: {
     branch: string;
@@ -3030,50 +3123,73 @@ function judgedFrom(
     session: string | null;
     self: boolean;
     stampBound: boolean;
-    supersedes?: string;
   },
-): string | null {
+): Judged {
+  const { cwd, actor } = context;
   const { branch, tip, session, stampBound } = input;
   if (currentBranch(cwd) === null) {
     const here = headSha(cwd);
-    if (here === tip || (here && isOlderCommit(cwd, here, tip, input.base))) return here;
+    if (here === tip || (here && isOlderCommit(cwd, here, tip, input.base))) return { head: here };
   }
-  if (!session) return null;
+  if (!session) return { head: null };
   const own = rows.filter((row) => wroteRow(session, row, stampBound));
   const scope = branchScope(cwd, branch);
   const here = own.filter((row) => row.head !== null && scope(row));
   if (input.self) {
     const named = here.filter((row) => row.type !== "verdict" && row.type !== "pr.status");
     const newest = named.some((row) => row.head === tip) ? tip : named.at(-1)?.head;
-    return newest && othersCommitted(cwd, rows, session, newest, tip) ? newest : null;
+    const theirs = newest && othersCommitted(cwd, rows, session, newest, tip);
+    return { head: theirs ? newest : tip };
   }
   const last = here.findLast((row) => row.type === "verdict");
   const seen = here.filter((row) => row.seq > (last?.seq ?? 0) && SIGHTINGS.has(row.type));
-  if (seen.some((row) => cleanRunOn(row, tip))) return tip;
-  if (here.some((row) => STEWARD_ROWS.has(row.type))) return seen.at(-1)?.head ?? null;
-  const judgedAt = own.findLast((row) => row.type === "verdict")?.seq ?? 0;
-  const loaded = own.findLast(
-    (row) =>
-      row.type === "skill.loaded" &&
-      row.skill === "workit-review" &&
-      row.seq > judgedAt &&
-      row.seq < (seen[0]?.seq ?? Number.POSITIVE_INFINITY),
-  );
-  if (loaded) {
-    const at = Date.parse(loaded.at) / 1000;
-    const then = tipHistory(cwd, branch).find((entry) => entry.at <= at);
-    if (then) return then.sha;
+  if (seen.some((row) => cleanRunOn(row, tip))) return { head: tip };
+  if (here.some((row) => STEWARD_ROWS.has(row.type))) return { head: seen.at(-1)?.head ?? null };
+  const first = seen[0];
+  if (first && first.type !== "pr.status") {
+    const loaded = loadedReview(own, first.seq);
+    if (loaded === null) return { head: first.head };
   }
-  const replaced = input.supersedes ? findSupersedeTarget(rows, input.supersedes) : undefined;
-  return seen[0]?.head ?? replaced?.head ?? null;
+  const began = loadedReview(own, first?.seq) ?? (last ? null : sessionBegan(actor, session, own));
+  const landing = began === null ? null : landedAt(cwd, rows, branch, tip);
+  if (began !== null && landing) {
+    if (landing.at <= began) return { head: tip };
+    const had = tipAt(cwd, branch, tip, began) ?? landing.before;
+    return { head: had, began, landed: landing.at };
+  }
+  const replaced = context.supersedes ? findSupersedeTarget(rows, context.supersedes) : undefined;
+  return { head: first?.head ?? replaced?.head ?? null };
 }
+
+/** When the session loaded the review skill since its last verdict and before its row `until`, or null. */
+function loadedReview(own: readonly ReadRow[], until = Number.POSITIVE_INFINITY): number | null {
+  const judged = own.findLast((row) => row.type === "verdict")?.seq ?? 0;
+  const row = own.findLast(
+    (candidate) =>
+      candidate.type === "skill.loaded" &&
+      candidate.skill === "workit-review" &&
+      candidate.seq > judged &&
+      candidate.seq < until,
+  );
+  return row ? Date.parse(row.at) : null;
+}
+
+/** The earliest moment a session shows: its id's creation time, or its first row (its SubagentStart one). */
+function sessionBegan(actor: LedgerActor, session: string, own: readonly ReadRow[]): number | null {
+  const first = own[0] ? Date.parse(own[0].at) : null;
+  const created = createdAt(actor, session, Date.now());
+  return created !== null && first !== null ? Math.min(created, first) : (created ?? first);
+}
+
+const stamp = (ms: number): string => new Date(ms).toISOString().replace(/\.\d+Z$/u, "Z");
 
 /**
  * The commit a verdict binds (audit V1): the one that was judged, never a tip
- * the branch moved to meanwhile. The tip when the judge had it, when nothing
- * shows what it had, or when the change since carries (core/policy/carry.ts);
- * a failed or blocked verdict binds the judged commit; a passing one is
- * refused `head_moved`, naming both commits, what changed and the ways on.
+ * the branch moved to meanwhile. The tip when the judge had it, or when the
+ * change since carries (core/policy/carry.ts: docs, a rebase with the patch
+ * unchanged); a failed or blocked verdict binds the judged commit; a passing
+ * one is refused `head_moved`, naming both commits, what changed and the ways
+ * on. When nothing shows what the session had, the tip, with a `note` saying so.
  * `tip`: the PR's head for a `--pr` verdict, whose branch may not be here.
  */
 export function judgedHead(
@@ -3085,47 +3201,64 @@ export function judgedHead(
     derivedFrom?: string | null;
     tip?: string;
   },
-): LedgerResult<string> {
+): LedgerResult<{ head: string; note?: string }> {
   const { cwd } = context;
   const branch = context.branch ?? currentBranch(cwd);
   const tip = input.tip ?? (branch ? branchHead(cwd, branch) : null);
   if (!branch || !tip) return err("not_found", `branch "${branch}" has no commit to judge`);
   const ledger = readLedger(cwd);
   if (!ledger.ok) return ledger;
+  const { rows } = ledger.value;
   const session = input.derivedFrom ?? context.actor.session;
   const base = context.base ?? defaultBase(cwd);
-  const from = judgedFrom(cwd, ledger.value.rows, {
+  const judged = judgedFrom(context, rows, {
     branch,
     tip,
     base,
     session,
     self: input.self === true,
-    ...(context.supersedes ? { supersedes: context.supersedes } : {}),
     stampBound:
       session !== null &&
       (STAMPING_HOSTS.has(context.actor.host) || issuedBinding(cwd, session) !== null),
   });
-  if (from === null || from === tip || resolveCommit(cwd, from) === null)
-    return { ok: true, value: tip };
+  const now = tip.slice(0, 12);
+  const from = judged.head !== null && resolveCommit(cwd, judged.head) ? judged.head : null;
+  if (from === tip) return { ok: true, value: { head: tip } };
+  if (from === null && judged.began === undefined) {
+    const landing = landedAt(cwd, rows, branch, tip);
+    const when = landing ? `put on ${branch} at ${stamp(landing.at)}` : "landing time unknown";
+    const note = `bound to ${now} (${when}): nothing here shows which commit this session began on; --head <sha> names another`;
+    return { ok: true, value: { head: tip, note } };
+  }
   const baseSha = base ? resolveCommit(cwd, base) : null;
-  const drift = baseSha
-    ? verdictDrift(cwd, {
-        from,
-        to: tip,
-        fromBase: baseSha,
-        toBase: baseSha,
-        kind: input.kind ?? "review",
-      })
-    : null;
-  if (drift?.carries) return { ok: true, value: tip };
-  if (FAILING.has(input.result)) return { ok: true, value: from };
-  const [was, now] = [from.slice(0, 12), tip.slice(0, 12)];
-  const size = git(cwd, ["diff", "--shortstat", from, tip, "--"]);
+  const drift =
+    from && baseSha
+      ? verdictDrift(cwd, {
+          from,
+          to: tip,
+          fromBase: baseSha,
+          toBase: baseSha,
+          kind: input.kind ?? "review",
+        })
+      : null;
+  if (drift?.carries) return { ok: true, value: { head: tip } };
+  if (FAILING.has(input.result)) return { ok: true, value: { head: from ?? tip } };
+  const was = from?.slice(0, 12);
+  const size = from ? git(cwd, ["diff", "--shortstat", from, tip, "--"]) : null;
   const files = drift?.files?.length ? `: ${listPaths(drift.files)}` : "";
+  const relation =
+    from && isAncestor(cwd, from, tip) ? "an older commit of it" : "which is no longer on it";
+  const since = judged.landed === undefined ? "" : ` since ${stamp(judged.landed)}`;
+  const had =
+    judged.began === undefined
+      ? `you judged ${was}, ${relation}`
+      : `your session began at ${stamp(judged.began)}${was ? `, when it was at ${was}, ${relation}` : ""}`;
   return err(
     "blocked",
-    `head_moved: ${branch} is at ${now}, but you judged ${was}, ${isAncestor(cwd, from, tip) ? "an older commit of it" : "which is no longer on it"}; since then ${size ?? "a change landed"}${files}. A verdict binds only the commit that was judged, so nothing was recorded`,
-    `git diff ${was} ${now}  # look at the difference, then record again with --head ${now}; or record for the commit you judged with --head ${was} (the gate will not count it for ${now})`,
+    `head_moved: ${branch} is at ${now}${since}, but ${had}; since then ${size ?? "it changed"}${files}. A verdict binds only the commit that was judged, so nothing was recorded`,
+    was
+      ? `git diff ${was} ${now}  # look at the difference, then record again with --head ${now} (also when you did read it); or record for the commit you judged with --head ${was} (the gate will not count it for ${now})`
+      : `record again with --head ${now} if that is the commit you read; else read it first`,
   );
 }
 
@@ -3146,7 +3279,7 @@ export function namedHead(
   if (!sha) return null;
   const trunk = base ?? defaultBase(cwd);
   if (isOlderCommit(cwd, sha, tip, trunk)) return sha;
-  const had = tipHistory(cwd, branch).some((entry) => entry.sha === sha);
+  const had = branchHistories(cwd, branch).some((log) => log.some((entry) => entry.sha === sha));
   return had && !(trunk !== null && isAncestor(cwd, sha, trunk)) ? sha : null;
 }
 

@@ -69,6 +69,7 @@ import {
 } from "./worktree-confine";
 import { agentSteering, judgeChecksLine, workitRole, type WorkitRole } from "./steering";
 import type { HookDecision, HookEventKind, HookInput, HostAdapter, RenderedHook } from "./protocol";
+import { appendHookObserved } from "../ledger";
 import { WORKER_ORDERS } from "../worker-orders";
 
 /**
@@ -235,6 +236,13 @@ const roleStartText = (
   // (An isolated judge's text is rebuilt with cwd "": the hook's own cwd then.)
   // Issued once: a replayed SubagentStart for the same id gets no token.
   const token = session ? recordIssuedSession(cwd, session, own) : null;
+  // When it began: a verdict never binds a commit put on the branch later (audit V1).
+  if (token && worktreeTop(cwd) !== null)
+    appendHookObserved(cwd, {
+      type: "judge.started",
+      actor: { host: input.host, session, agentId: event.agentId },
+      what: `${judge} ${event.agentId} started`,
+    });
   // Already issued: without its token the id is refused (unbound_session).
   if (session && !token)
     return `${readOnly} ${own} was already issued to an earlier subagent, so no token is handed out again and a verdict under it would be refused (unbound_session). Record no verdict as ${own}: spawn a fresh verifier or reviewer, which gets its own session and token.`;

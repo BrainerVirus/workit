@@ -680,9 +680,16 @@ the tip has moved since:
 - `--self` is refused only when a commit known to be another session's landed
   after the newest one the author's own rows name.
 
-A session with no such trace (it read with plain git only, or was rechecking
-and ran nothing since its last verdict) binds the tip: pass `--head <sha>` to
-name what it read.
+A session with no such trace (it read with plain git only) is held to the time
+it began: a Claude Code judge's SubagentStart row, the creation time in an
+OpenCode or Codex session id, else the session's first ledger row. A passing
+verdict is refused the same way when the tip was put on the branch after that,
+by the branch's reflog, its remote-tracking ref's or the ledger. A backdated
+commit counts from when its object was written here. A `pr status` or `ci wait`
+names the PR's head, so it never vouches for a commit that landed after the
+session began. When the start or the landing cannot be known, or the session
+rechecks and left nothing since its last verdict, the verdict binds the tip,
+and one stderr line says which commit that is and when it landed.
 
 **Verdicts from a throwaway clone.** A clone has its own `.git`, so its
 ledger is deleted with it. Every verdict is therefore also appended to a

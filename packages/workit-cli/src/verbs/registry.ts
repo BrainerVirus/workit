@@ -1211,7 +1211,7 @@ export const VERBS: readonly VerbEntry[] = [
         },
         usage: `workit ledger verdict <result> --how "<method/evidence>" [--head <sha>] [--kind unit|live|perf|review] [--base <ref>] [--surface ui|cli|api] [--evidence <ref>]… [--capture <file>]… [--self] [--set <name>] ${LEDGER_ACTOR} | ledger verdict [<branch>]`,
         summary:
-          "Record a SHA-keyed verdict on the branch head (result: verified, tests-verified, type-check-only, blocked, failed), or show the current verdicts; an independent live verified verdict needs a --capture (log, screenshot, HTTP transcript) or --evidence <a passing check run on the head>; --set also shares it with every PR on this machine whose diff is the same",
+          "Record a SHA-keyed verdict on the commit you judged (result: verified, tests-verified, type-check-only, blocked, failed; --head names it: the branch's tip or an older commit of it), or show the current verdicts; an independent live verified verdict needs a --capture (log, screenshot, HTTP transcript) or --evidence <a passing check run on the head>; --set also shares it with every PR on this machine whose diff is the same",
       },
       {
         name: "list",
