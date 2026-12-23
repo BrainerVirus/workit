@@ -50,7 +50,6 @@ import {
 } from "@workit-dev/core/src/core/youtrack-drafts";
 import {
   findDuplicate,
-  forgetPending,
   markerPresent,
   rememberPending,
   settlePending,
@@ -784,7 +783,7 @@ async function runPlan(
         io,
         fail(
           outcome.status === "unknown" ? "unavailable" : "failed",
-          `${entry.label} ${outcome.status === "unknown" ? "may not have landed" : "failed"}: ${outcome.error}${summary ? ` (${summary})` : ""}`,
+          `${entry.label} ${outcome.status === "unknown" ? "may or may not have landed" : "failed"}: ${outcome.error}${summary ? ` (${summary})` : ""}`,
           {
             data: {
               issueId,
@@ -797,7 +796,9 @@ async function runPlan(
               ? { unblock }
               : outcome.status === "unknown"
                 ? {
-                    unblock: `check ${issueId} in YouTrack; re-running is safe for a comment or time (the marker skips a write that already landed), not for a command or attachment`,
+                    unblock: entry.where
+                      ? `it may still land: check ${issueId} in YouTrack, and do not post it again for two minutes; after that the same command reads the issue first and posts only what is not there`
+                      : `it may still land: check ${issueId} in YouTrack, and do not run it again before you know it did not`,
                   }
                 : {}),
           },
@@ -866,7 +867,6 @@ async function runStep(io: Io, plan: Plan, entry: Step, yt: YouTrackBackend): Pr
     undefined,
     { signals: true },
   );
-  if (outcome.status !== "unknown") forgetPending(marker);
   return outcome;
 }
 
@@ -963,7 +963,7 @@ export function askFirst(
 const earlierLines = (earlier: EarlierWrite[]): string[] =>
   earlier.map(
     (write) =>
-      `earlier ${write.action} (${write.step}, ${write.at}): ${write.landed === null ? "still unknown; check the issue in YouTrack" : write.landed ? "it landed" : "it did not land"}`,
+      `earlier ${write.action} (${write.step}, ${write.at}): ${write.landed === null ? (write.waiting ?? "still unknown; check the issue in YouTrack") : write.landed ? "it landed" : "it did not land"}`,
   );
 
 /** A backend write in writeOnce's shape: the outcome rides in data. */
@@ -1157,7 +1157,7 @@ async function create(
       io,
       fail(
         written.outcome === "not_applied" ? "failed" : "unavailable",
-        `${step.label} failed on the new issue ${issueId}: ${written.error} (landed: create${steps
+        `${step.label} ${written.outcome === "not_applied" ? "failed" : "may or may not have landed"} on the new issue ${issueId}: ${written.error} (landed: create${steps
           .filter((entry) => entry.status === "done" && entry.step !== "create")
           .map((entry) => `, ${entry.step}`)
           .join("")}${rest.length ? `; not applied: ${rest.join(", ")}` : ""})`,

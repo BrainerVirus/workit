@@ -3,14 +3,22 @@
 // `<!-- workit-action:<sha256> -->`, derived from the request. Before writing,
 // the issue is read back and a write whose marker is already present is
 // skipped (`already_done`); after a write with an unknown outcome (a timeout
-// after the server applied it), the read-back settles it instead of a retry
-// posting a duplicate.
-import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+// after the server applied it), the read-back settles it; one it does not
+// find may still land, so the record stays and a retry posts nothing for a while.
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import type { ApprovalFields } from "../approvals/store";
 import { youTrackWritesMode as writesModeFor, type YouTrackWritesMode } from "../autonomy";
 import { resolveStateDir } from "./logger";
+import { ownerRecord, withOwnedLock } from "./owned-lock";
 import { writeFileAtomic } from "./safe-write";
+import {
+  classifyLockOwner,
+  hostAwareLockTimeout,
+  localLockHost,
+  TASK_STORE_LOCK,
+  type MetadataLock,
+} from "./store-lock";
 import { sha256 } from "./task-contract";
 import { youTrackBaseUrl, youTrackWorkTimezone } from "./youtrack";
 import { youTrackBackend, type OwnEntry, type YouTrackBackend } from "./youtrack-backend";
@@ -53,7 +61,11 @@ export type OnceOutcome =
     }
   | { status: "failed" | "unknown"; error: string; data?: unknown };
 
-/** Write at most once: skip when the marker is there, read back an unknown outcome. */
+/**
+ * Write at most once: skip when the marker is there, read back an unknown
+ * outcome. A write another call may still be sending is `unknown` and names
+ * the wait: its marker is not on the issue yet, so a second post would double it.
+ */
 export async function writeOnce(
   issueId: string,
   marker: string,
@@ -61,9 +73,38 @@ export async function writeOnce(
   write: () => Promise<WriteResult>,
   backend: YouTrackBackend = youTrackBackend(),
 ): Promise<OnceOutcome> {
+  const claim = claimed.get(marker) ?? null;
+  claimed.delete(marker);
+  let known = false;
+  try {
+    const outcome = await writeUnlessSent(issueId, marker, where, write, backend, claim);
+    known = outcome.status !== "unknown";
+    return outcome;
+  } finally {
+    if (claim) closePending(marker, claim, known);
+  }
+}
+
+async function writeUnlessSent(
+  issueId: string,
+  marker: string,
+  where: MarkerWhere,
+  write: () => Promise<WriteResult>,
+  backend: YouTrackBackend,
+  claim: Claim | null,
+): Promise<OnceOutcome> {
+  // Asked before the read: a write that lands during it is one the read can miss.
+  const other = claim ? null : readPending(pendingFile(marker));
+  const waiting = other && stillSending(other.entry);
   const before = await markerPresent(issueId, marker, where, backend);
   if (before === true) return { status: "already_done" };
+  if (waiting) return notPosted(waiting);
+  if (before === null && claim?.earlier)
+    return notPosted(
+      `an earlier call may have posted this write (${claim.earlier.at}) and ${issueId} cannot be read to check; check it in YouTrack`,
+    );
   const precheck = before === null ? { precheck: "inconclusive" as const } : {};
+  if (claim) claim.sent = true;
   const result = await write();
   if (result.ok) return { status: "done", data: result.data, ...precheck };
   const outcome = (result.data as { outcome?: unknown } | undefined)?.outcome;
@@ -73,14 +114,21 @@ export async function writeOnce(
       error: result.error ?? "not applied",
       data: result.data,
     };
-  const settled = await markerPresent(issueId, marker, where, backend);
-  if (settled === true) return { status: "settled", ...precheck };
+  if ((await markerPresent(issueId, marker, where, backend)) === true)
+    return { status: "settled", ...precheck };
+  // Not on the issue proves nothing yet: YouTrack may still be applying it.
   return {
-    status: settled === false ? "failed" : "unknown",
-    error: result.error ?? "YouTrack write failed",
+    status: "unknown",
+    error: result.error ?? "YouTrack gave no clear answer",
     data: result.data,
   };
 }
+
+const notPosted = (why: string): OnceOutcome => ({
+  status: "unknown",
+  error: `this call posted nothing: ${why}`,
+  data: { outcome: "unknown", unblock: `${why}; then run this again` },
+});
 
 // ------------------------------------------------- asking first (#780)
 
@@ -208,6 +256,8 @@ export type PendingWrite = {
   where: MarkerWhere;
   marker: string;
   at: string;
+  /** The process sending it; null once it ended without an answer (at `at`). Absent on older records. */
+  owner?: MetadataLock | null;
 };
 
 const PENDING_MAX_AGE_MS = 7 * 24 * 60 * 60_000;
@@ -215,28 +265,142 @@ const pendingDir = (): string => path.join(resolveStateDir(), "youtrack", "pendi
 const pendingFile = (marker: string): string =>
   path.join(pendingDir(), `${sha256(marker).slice(0, 32)}.json`);
 
-/** Note a write before it is sent, so a killed or timed-out call is settled next time. */
-export const rememberPending = (write: Omit<PendingWrite, "at">): void => {
-  mkdirSync(pendingDir(), { recursive: true });
-  writeFileAtomic(
-    pendingFile(write.marker),
-    `${JSON.stringify({ ...write, at: new Date().toISOString() }, null, 2)}\n`,
+const LOCK_WAIT_MS = 5_000;
+const withPendingLock = <T>(file: string, fn: () => T): T | null =>
+  withOwnedLock(`${file}.lock`, hostAwareLockTimeout(LOCK_WAIT_MS), fn);
+
+/**
+ * How long a write without a known outcome may still land. A killed call
+ * leaves its ytrack running: ytrack's own limit is 60 s, after a read-back of
+ * at most as long. A call that lost the answer leaves YouTrack applying it.
+ * Until then an absent marker proves nothing.
+ */
+const MAY_LAND_MS = 2 * 60_000;
+
+/** A write this process noted in `rememberPending`, until `writeOnce` closes it. */
+type Claim = {
+  nonce: string;
+  /** The unsettled record of the same write that this one replaced. */
+  earlier: PendingWrite | null;
+  sent: boolean;
+};
+const claimed = new Map<string, Claim>();
+
+/** Why the write may still land, and how long to wait; null once its absence proves it did not. */
+const stillSending = ({ owner, at }: PendingWrite): string | null => {
+  const age = Date.now() - Date.parse(at);
+  if (owner && classifyLockOwner(owner, age, localLockHost(), TASK_STORE_LOCK).state !== "stale")
+    return `another workit call (pid ${owner.pid}, started ${at}) is still sending this write; wait for it to end and do not post it again`;
+  return age < MAY_LAND_MS
+    ? `a call sent this write (${at}) and got no answer, so it may still land; wait until ${new Date(Date.parse(at) + MAY_LAND_MS).toISOString()} and do not post it again before`
+    : null;
+};
+
+const isPending = (value: unknown): value is PendingWrite => {
+  const entry = value as Partial<PendingWrite> | null;
+  return (
+    !!entry &&
+    [entry.issueId, entry.step, entry.action, entry.marker, entry.at].every(
+      (field) => typeof field === "string",
+    ) &&
+    (entry.where === "comments" || entry.where === "workItems")
   );
 };
 
-export const forgetPending = (marker: string): void => {
-  rmSync(pendingFile(marker), { force: true });
+/** The record and its exact bytes; `entry` is null when they are no record, the whole when it is gone. */
+const readRecord = (file: string): { raw: string; entry: PendingWrite | null } | null => {
+  let raw: string;
+  try {
+    raw = readFileSync(file, "utf8");
+  } catch {
+    return null;
+  }
+  try {
+    const value: unknown = JSON.parse(raw);
+    return { raw, entry: isPending(value) ? value : null };
+  } catch {
+    return { raw, entry: null };
+  }
 };
 
-export type EarlierWrite = Omit<PendingWrite, "marker" | "where"> & {
+const readPending = (file: string): { entry: PendingWrite } | null => {
+  const entry = readRecord(file)?.entry;
+  return entry ? { entry } : null;
+};
+
+const writePending = (entry: PendingWrite): void =>
+  writeFileAtomic(pendingFile(entry.marker), `${JSON.stringify(entry, null, 2)}\n`);
+
+/**
+ * Note a write before it is sent, so a killed or timed-out call is settled
+ * next time. A write that may still land keeps its record, and `writeOnce`
+ * then posts nothing. `writeOnce` closes the record it was given here.
+ */
+export const rememberPending = (write: Omit<PendingWrite, "at" | "owner">): void => {
+  mkdirSync(pendingDir(), { recursive: true });
+  const file = pendingFile(write.marker);
+  const noted = withPendingLock(file, () => {
+    const earlier = readPending(file)?.entry ?? null;
+    if (earlier && stillSending(earlier)) return true;
+    const owner = ownerRecord();
+    writePending({ ...write, at: new Date().toISOString(), owner });
+    claimed.set(write.marker, { nonce: owner.nonce, earlier, sent: false });
+    return true;
+  });
+  if (!noted) throw new Error(`${file}.lock is held by another workit call; nothing was posted`);
+};
+
+/**
+ * Close this call's own record: gone once the outcome is known, else kept with
+ * no owner and dated now, when YouTrack may last have been handed the write.
+ */
+const closePending = (marker: string, claim: Claim, known: boolean): void => {
+  const file = pendingFile(marker);
+  try {
+    withPendingLock(file, () => {
+      const entry = readPending(file)?.entry;
+      if (entry?.owner?.nonce !== claim.nonce) return;
+      if (!known && claim.sent)
+        writePending({ ...entry, owner: null, at: new Date().toISOString() });
+      else if (!known && claim.earlier) writePending(claim.earlier);
+      else rmSync(file, { force: true });
+    });
+  } catch {
+    // The write's outcome matters more; the next call settles the record.
+  }
+};
+
+/** Move a record that cannot be read out of the way, and say where it went. */
+const setAside = (file: string): EarlierWrite => {
+  const at = statSync(file, { throwIfNoEntry: false })?.mtime ?? new Date();
+  let where = `${file}.corrupt`;
+  try {
+    renameSync(file, where);
+  } catch {
+    where = file;
+  }
+  return {
+    issueId: "unknown",
+    step: "unreadable record",
+    action: "YouTrack write",
+    at: at.toISOString(),
+    landed: null,
+    waiting: `its record is corrupt, so its outcome is not known; it is set aside as ${where}`,
+  };
+};
+
+export type EarlierWrite = Omit<PendingWrite, "marker" | "where" | "owner"> & {
   /** true: it landed; false: it did not; null: still unknown (kept for the next call). */
   landed: boolean | null;
+  /** Set while it may still be on its way: who sends it and how long to wait. */
+  waiting?: string;
 };
 
 /**
  * Read back every write an earlier call started but never settled (an
  * interrupt, a crash, a lost reply) and say whether it landed. Settled ones
- * are forgotten; unknown ones stay for the next call.
+ * are forgotten; unknown ones stay for the next call. One that may still be
+ * on its way is `waiting`, never "did not land".
  */
 export async function settlePending(backend: YouTrackBackend): Promise<EarlierWrite[]> {
   let names: string[];
@@ -248,22 +412,33 @@ export async function settlePending(backend: YouTrackBackend): Promise<EarlierWr
   const out: EarlierWrite[] = [];
   for (const name of names) {
     const file = path.join(pendingDir(), name);
-    let entry: PendingWrite;
-    try {
-      entry = JSON.parse(readFileSync(file, "utf8")) as PendingWrite;
-    } catch {
-      rmSync(file, { force: true });
+    const record = readRecord(file);
+    if (!record) continue;
+    const { raw, entry } = record;
+    if (!entry) {
+      out.push(setAside(file));
       continue;
     }
-    const landed = await markerPresent(entry.issueId, entry.marker, entry.where, backend);
-    if (landed !== null || Date.now() - Date.parse(entry.at) > PENDING_MAX_AGE_MS)
-      rmSync(file, { force: true });
+    // Asked before the read: a write that lands during it is one the read can miss.
+    const sending = stillSending(entry);
+    const read = await markerPresent(entry.issueId, entry.marker, entry.where, backend);
+    const waiting = read === true ? null : sending;
+    const landed = waiting ? null : read;
+    const settled = landed !== null || Date.now() - Date.parse(entry.at) > PENDING_MAX_AGE_MS;
+    // Its own call may have settled it, or sent it again, during the read.
+    const same = withPendingLock(file, () => {
+      if (readRecord(file)?.raw !== raw) return false;
+      if (settled && !waiting) rmSync(file, { force: true });
+      return true;
+    });
+    if (same === false) continue;
     out.push({
       issueId: entry.issueId,
       step: entry.step,
       action: entry.action,
       at: entry.at,
       landed,
+      ...(waiting ? { waiting } : {}),
     });
   }
   return out;

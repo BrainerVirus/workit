@@ -14,11 +14,12 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { LAUNCHER_MARKER, ownedLauncherPath } from "@/packages/workit-core/src/core/cli-locate";
+import { REMOVE_HOOK_MS } from "../timeouts";
 
 const dirs: string[] = [];
 afterAll(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
-});
+}, REMOVE_HOOK_MS);
 
 export const script = (file: string, body: string): void => {
   mkdirSync(path.dirname(file), { recursive: true });

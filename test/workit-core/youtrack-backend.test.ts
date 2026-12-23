@@ -12,6 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   youTrackBackend,
+  ytrackBackend,
   youTrackWriteGate,
 } from "@/packages/workit-core/src/core/youtrack-backend";
 import {
@@ -42,6 +43,7 @@ if [ -n "$YTRACK_TOKEN" ]; then echo TOKEN-IN-ENV >> "$STUB_DIR/calls"; fi
 key="$1-$2"
 cat > "$STUB_DIR/$key.stdin"
 printf '%s\\n' "$YTRACK_HOST" > "$STUB_DIR/host"
+if [ -f "$STUB_DIR/$key.hang" ]; then exec sleep 20; fi
 if [ -f "$STUB_DIR/$key.json" ]; then cat "$STUB_DIR/$key.json"; fi
 if [ -f "$STUB_DIR/$key.err" ]; then cat "$STUB_DIR/$key.err" >&2; fi
 if [ -f "$STUB_DIR/$key.exit" ]; then exit "$(cat "$STUB_DIR/$key.exit")"; fi
@@ -296,7 +298,7 @@ describe.skipIf(process.platform === "win32")("ytrack backend (stub on PATH)", (
     expect(await youTrackBackend(env()).ownEntries("ABC-1", "comments")).toBeNull();
   });
 
-  test("Given ytrack exit 4 or 2 on a write, Then it is not_applied; exit 1 is unknown", async () => {
+  test("Given ytrack exit 4 on a write, Then it is not_applied; a cancel or exit 1 without a refusal is unknown", async () => {
     const backend = youTrackBackend(env());
     answer("issue-comment", {}, 4, "authentication required");
     expect(await backend.addComment("ABC-1", "x")).toMatchObject({
@@ -304,14 +306,51 @@ describe.skipIf(process.platform === "win32")("ytrack backend (stub on PATH)", (
       outcome: "not_applied",
       unblock: "ytrack auth login --host yt.example.test",
     });
-    answer("issue-comment", {}, 2);
-    expect(await backend.addComment("ABC-1", "x")).toMatchObject({
-      outcome: "not_applied",
-    });
+    // ytrack exits 2 for a signal too, which can end a request already sent.
+    answer("issue-comment", {}, 2, "cancelled");
+    expect(await backend.addComment("ABC-1", "x")).toMatchObject({ outcome: "unknown" });
     answer("issue-comment", {}, 1, "timeout");
-    expect(await backend.addComment("ABC-1", "x")).toMatchObject({
-      outcome: "unknown",
-    });
+    const lost = await backend.addComment("ABC-1", "x");
+    expect(lost).toMatchObject({ outcome: "unknown" });
+    expect(!lost.ok && lost.error).not.toContain("failed");
+  });
+
+  test("Given ytrack exit 1, Then only a refusal it names is not_applied", async () => {
+    const backend = youTrackBackend(env());
+    const outcomeOf = async (stderr: string, exit = 1) => {
+      answer("issue-comment", {}, exit, stderr);
+      const result = await backend.addComment("ABC-1", "x");
+      return result.ok ? "ok" : result.outcome;
+    };
+    for (const refused of [
+      "ytrack: HTTP 400: Bad text (invalid)",
+      "ytrack: HTTP 403 from yt.example.test (chosen by --host): Forbidden",
+      "ytrack: issue ABC-1 not found on yt.example.test (or you cannot see it)",
+      'ytrack: Post "https://yt.example.test/api/issues/ABC-1/comments": dial tcp 127.0.0.1:443: connect: connection refused',
+      'ytrack: Post "https://yt.example.test/api/issues/ABC-1/comments": dial tcp: lookup yt.example.test: no such host',
+    ])
+      expect([refused, await outcomeOf(refused)]).toEqual([refused, "not_applied"]);
+    for (const open of [
+      "ytrack: HTTP 502: HTTP 404 upstream",
+      "ytrack: HTTP 408: Request Timeout",
+      "ytrack: POST https://yt.example.test/api: request timed out after 30s (YTRACK_TIMEOUT)",
+      'ytrack: Post "https://yt.example.test/api": EOF',
+      "ytrack: the comment was posted (https://yt.example.test/issue/ABC-1), but 1 of 1 files are neither on it nor shown by it: a.png (HTTP 403)",
+    ])
+      expect([open, await outcomeOf(open)]).toEqual([open, "unknown"]);
+    expect(await outcomeOf("ytrack: the comment was posted (u), but HTTP 401", 4)).toBe("unknown");
+  });
+
+  test("Given Workit's own time limit kills ytrack in a write, Then the outcome is unknown and nothing advises an install", async () => {
+    writeFileSync(path.join(stub, "issue-comment.hang"), "");
+    writeFileSync(path.join(stub, "issue-create.hang"), "");
+    const backend = ytrackBackend(ytrackRunner(env(), BASE, 500), BASE);
+    const comment = await backend.addComment("ABC-1", "x");
+    expect(comment).toMatchObject({ ok: false, outcome: "unknown" });
+    expect(JSON.stringify(comment)).not.toMatch(/install|not on PATH|failed/u);
+    const created = await backend.createIssue({ project: "ABC", summary: "New" });
+    expect(created).toMatchObject({ ok: false, code: "unavailable" });
+    expect(!created.ok && created.unblock).toContain("may have been created");
   });
 
   test("Given ytrack, When its status is read for the doctor, Then version and the active host's auth state come back without a token", () => {
