@@ -890,8 +890,7 @@ const homeExpanded = (file: string): string => {
  * directory that segment runs in (`cd`, `pushd`/`popd`, `( … )` groups). A
  * relative target in an unknown directory is skipped. `confined` (a
  * subagent's confinement) also reads one `sh -c '…'` script and the output
- * files of a few more commands (`chmod`, `curl -o`), and judges no
- * relative target after a directory change inside a loop or a condition.
+ * files of a few more commands (`chmod`, `curl -o`).
  */
 const segmentTargets = (
   cwd: string,
