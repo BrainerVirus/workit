@@ -1381,7 +1381,7 @@ export const VERBS: readonly VerbEntry[] = [
     usage:
       "workit catch-up [--session <id> | --repo] [--agent] [--since <time>] [--expired] [--done <id>]",
     summary:
-      "What happened while you were away: what needs you, done, running, trouble, next; of this session, or of the repository in a terminal. --agent prints the recap with ids and commands; --done <id> closes a question",
+      "What happened while you were away: needs you, done, running, trouble, next; --agent prints the recap with ids, --done <id> closes a question",
     examples: [
       "workit catch-up",
       "workit catch-up --repo --since 8h",
