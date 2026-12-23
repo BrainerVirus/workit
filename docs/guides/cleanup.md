@@ -52,7 +52,8 @@ and deletes its remote branch, Workit also:
 4. deletes the local branch, once nothing has it checked out;
 5. moves the worktrees of earlier merges that were still in use back then to the
    trash (see [Merging from inside the worktree](#merging-from-inside-the-worktree));
-6. deletes what has been in the trash for 14 days;
+6. deletes what has been in the trash for 14 days, and the oldest worktrees of a
+   trash [over its size limit](#size-limit-and-emptying-it);
 7. writes `cleanup.removed` ledger rows that list the stopped processes, the
    removed worktrees and their place in the trash, the switched checkout, the
    deleted branch and what was purged.
@@ -132,6 +133,7 @@ moved login-form to the trash (kept until 2027-01-05); undo: workit gc --restore
 
 ```bash
 workit gc --trash            # list it: name, date, size, last day
+workit gc --trash --purge-now # delete all of it now, for good
 workit gc --restore <name>   # put a worktree back in its place, on its branch
 workit gc --restore <branch> # or bring back only a deleted branch
 ```
@@ -154,12 +156,39 @@ worktree's own refs, also when `git gc --prune=now` ran meanwhile.
   refs.
 - The entry is a locked worktree in `git worktree list`. Do not unlock it: that
   takes it out of the trash.
+- A cleanup that was killed halfway loses nothing. The next one finishes a move
+  it finds done; when only the lock was made, the branch stays and the output
+  names the `workit gc --restore <name>` that frees the worktree.
 
 After 14 days the next merge cleanup or `workit gc --worktrees --apply` deletes
 it for good, together with the branch's backup: `purged <name> from the trash`.
 It first looks again, and keeps an entry that got a change or a commit, that is
 in use, or that a decision keeps (`kept <name>:` and the reason). An edit that
 git hides is not seen then, and goes.
+
+When the state dir was moved or is not mounted, nothing is purged: the entry is
+kept as one that `cannot be reached`, and so are the backups of deleted
+branches. Put the directory back, or run `git worktree repair <new path>` for a
+moved entry. When it is gone for good, the output has the command that drops the
+entry. An entry you deleted by hand from a trash that is still there is purged
+as usual.
+
+#### Size limit and emptying it
+
+The trash of a repository may hold 5 GB. Over that, the same cleanups delete its
+oldest worktrees before their 14 days are over, until it fits:
+
+```text
+purged login-form from the trash (trashed 2026-12-22): the oldest one, and the trash was over its size limit
+```
+
+The checks above hold here too, so an entry that was changed, is in use or is
+kept by a decision stays. So do the newest entry and those the same command
+moved there, whatever their size. The commits of a branch deleted with such a
+worktree stay restorable by the branch's name for the 14 days.
+
+`workit gc --trash --purge-now` deletes every worktree and branch backup in the
+trash at once, whatever its age, with the same checks. Nothing brings them back.
 
 ### Your own checkout
 
@@ -172,7 +201,7 @@ when all of these hold:
   ignore, and no rebase, merge, cherry-pick or bisect in progress;
 - no other live session and no heavy-check lease holder works in it;
 - the change is on the fetched remote trunk, by patch id (a squash merge
-  counts);
+  counts). A worktree Workit made does not need this: the merge is proof enough;
 - your local trunk has no commits the remote trunk lacks.
 
 Workit then stops the registered processes in the checkout, runs `git switch
@@ -247,8 +276,14 @@ removal only when all of these hold:
 - Its commit is on the trunk. That means either merged normally, or
   squash-merged with the whole branch diff equal to one trunk commit,
   whitespace included (this needs git 2.39; an older git keeps the worktree).
+  A worktree that `workit pr merge` or `workit verify-delivery merge` cleaned up
+  after, but had to leave, counts as merged while its branch is still at the
+  commit that merged. Without that record, a squash merge within three lines of
+  another trunk change is not recognised, and the worktree stays.
 - It has no uncommitted changes, no gitignored files that cannot be rebuilt
-  (see above), no other worktree inside it, and is not locked.
+  (see above), no other worktree inside it, and is not locked. A lock without a
+  reason is never removed, since git writes the same empty file for yours; the
+  output names the `git worktree unlock` for one you did not make.
 - It is not in use (see [In use](#in-use)), and no rebase, bisect, merge,
   cherry-pick or revert is in progress in it (the output says which).
 - No decision keeps it or its branch, and it runs no registered process this
@@ -409,8 +444,8 @@ until it is fixed.
 - Ignored files under a regenerable directory go for good, whatever they are.
 - An edit made in the milliseconds between the last check and the move goes to
   the trash with the worktree.
-- The trash has no size limit. Without build output an entry is about the size
-  of a checkout.
+- The 5 GB limit of the trash is per repository and cannot be configured.
+  Without build output an entry is about the size of a checkout.
 - On macOS and Windows Workit cannot see which processes have their working
   directory in a worktree, and on Linux not those of another user.
 - A clean filter that drops part of a file hides edits to that part from git,
