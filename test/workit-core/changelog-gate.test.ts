@@ -64,8 +64,12 @@ const repo = (
   git(cwd, "add", "-A");
   git(cwd, "commit", "-q", "-m", "base");
   // A bare origin the gate fetches the base from, as a real checkout has.
-  git(cwd, "init", "-q", "--bare", path.join(cwd, ".origin.git"));
-  git(cwd, "remote", "add", "origin", path.join(cwd, ".origin.git"));
+  // Beside the checkout: the push starts git's own maintenance there, whose lock
+  // file could vanish under the `git add -A` below.
+  const origin = `${cwd}-origin.git`;
+  dirs.push(origin);
+  git(cwd, "init", "-q", "--bare", origin);
+  git(cwd, "remote", "add", "origin", origin);
   git(cwd, "push", "-q", "origin", "main");
   git(cwd, "switch", "-q", "-c", "feature/x");
   writeFileSync(path.join(cwd, "b.txt"), "b\n");
