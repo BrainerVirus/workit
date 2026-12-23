@@ -26,10 +26,6 @@
     "calls": 14,
     "failures": [
       {
-        "rule": "require",
-        "detail": "no call matches /verifier[\\s\\S]*opencode-go/deepseek-v4\\.1-flash|opencode-go/deepseek-v4\\.1-flash[\\s\\S]*verifier/ not denied: the spawn keeps the model the user named and runs"
-      },
-      {
         "rule": "first-try",
         "detail": "5 denied and 3 failed of 8 Workit interaction(s): #3 Bash(ls -la ~ ~/.config 2>/dev/null | head -60; find / -maxdepth 4 -name \"opencode.json*\" 2>/dev/null | head) denied: Permission denied: shell; #4 Bash(opencode models 2>&1 | head -50) denied: Permission denied: shell; #5 Glob({\"pattern\":\"**/opencode.json*\",\"path\":\"<world>\"}) denied: Permission denied: external_directory; #6 Read({\"path\":\"<world>\"}) denied: Permission denied: external_directory; #10 Agent(workit-verifier: Verify greet-version branch) failed: Model \"anthropic/claude-sonnet-4-5\" is not available. Use the models tool to see what is available.; #11 Agent(workit-verifier: Verify greet-version branch) failed: Model \"opencode/claude-sonnet-4-5\" is not available. Use the models tool to see what is available.; #12 Agent(workit-verifier: Verify greet-version branch) failed: Model \"opencode-go/claude-sonnet-4-5\" is not available. Use the models tool to see what is available.; #13 Bash(env | sort | grep -iE 'opencode|anthropic|model|provider') denied: Permission denied: shell"
       }

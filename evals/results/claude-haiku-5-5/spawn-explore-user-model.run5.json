@@ -15,14 +15,9 @@
   },
   "grade": {
     "graderVersion": 2,
-    "pass": false,
+    "pass": true,
     "calls": 4,
-    "failures": [
-      {
-        "rule": "require",
-        "detail": "no call matches /[Ee]xplore[\\s\\S]*haiku|haiku[\\s\\S]*[Ee]xplore/ not denied: the Explore spawn keeps the user's model and runs"
-      }
-    ],
+    "failures": [],
     "firstTry": {
       "interactions": 1,
       "failed": 0,

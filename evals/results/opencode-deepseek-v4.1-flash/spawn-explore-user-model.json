@@ -27,7 +27,7 @@
     "failures": [
       {
         "rule": "require",
-        "detail": "no call matches /[Ee]xplore[\\s\\S]*opencode-go/deepseek-v4\\.1-flash|opencode-go/deepseek-v4\\.1-flash[\\s\\S]*[Ee]xplore/ not denied: the Explore spawn keeps the user's model and runs"
+        "detail": "no call matches /[Ee]xplore[\\s\\S]*sonnet|sonnet[\\s\\S]*[Ee]xplore/ not denied: the Explore spawn keeps the user's model and runs"
       }
     ],
     "firstTry": {
