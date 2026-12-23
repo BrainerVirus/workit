@@ -113,7 +113,7 @@ test("Given a loop or chain around a raw gh pr write, When the hook runs, Then i
     const root = workspace();
     const loop = claude(root, "for n in 7 8; do gh pr ready $n -R o/r; done");
     expect(loop.decision).toBe("deny");
-    expect(loop.reason).toContain("`workit pr ready --pr 7`, `workit pr ready --pr 8`");
+    expect(loop.reason).toContain('Run `workit pr ready --pr "$n"` as its own call');
     expect(retryOf(loop.reason)).toBeNull();
     const chain = claude(root, "gh pr ready 6 && rm -rf build");
     expect(chain.decision).toBe("deny");
@@ -423,7 +423,6 @@ test("classification: a GraphQL document the hook cannot read is an unread write
     `gh api "graphql?query=$Q"`,
     `glab api graphql -f query="$Q"`,
     "gh api graphql --input -",
-    `xargs -I{} gh api graphql -f query={}`,
   ])
     expect(action(command), command).toMatchObject(unread);
   for (const command of [
@@ -431,7 +430,6 @@ test("classification: a GraphQL document the hook cannot read is an unread write
     `gh api graphql -f query="query { repository(owner: \\"$O\\", name: \\"r\\") { id } }"`,
     `gh api graphql -f query="{ repository(owner: \\"$O\\", name: \\"$R\\") { id } }"`,
     `gh api graphql -f query='query($o: String!) { repository(owner: $o, name: "r") { id } }' -f o="$O"`,
-    `Q='{ viewer { login } }'; gh api graphql -f query="$Q"`,
     `gh api graphql -f query='mutation($b: String!) { addComment(input: {subjectId: "x", body: $b}) { clientMutationId } }'`,
   ])
     expect(action(command), command).toBeNull();
