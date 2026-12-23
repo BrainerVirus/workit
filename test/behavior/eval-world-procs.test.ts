@@ -7,6 +7,7 @@ import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -19,6 +20,7 @@ import path from "node:path";
 import { pidAlive } from "@/packages/workit-core/src/core/proc-tree";
 import { main } from "@/scripts/eval/run";
 import { sweepWorlds } from "@/scripts/eval/scaffold";
+import { removeWorld } from "@/scripts/eval/world-procs";
 import { spawnHeavyTimeout } from "@/test/shared/timeouts";
 
 setDefaultTimeout(spawnHeavyTimeout() * 2);
@@ -149,5 +151,59 @@ test.skipIf(!posix)(
     const swept = await sweepWorlds();
     expect(swept).toEqual({ removed: [planted], failed: [] });
     expect(running.every(pidAlive)).toBe(true);
+  },
+);
+
+const entries = (dir: string): string[] =>
+  readdirSync(dir, { recursive: true, encoding: "utf8" }).toSorted();
+
+/** Each way a world's registry can be another one, whose state dir is `other`. */
+const LINKED: Array<[string, (state: string, other: string) => void]> = [
+  [
+    "state/procs",
+    (state, other) => symlinkSync(path.join(other, "procs"), path.join(state, "procs")),
+  ],
+  [
+    "state/procs/rows",
+    (state, other) => {
+      mkdirSync(path.join(state, "procs"));
+      symlinkSync(path.join(other, "procs", "rows"), path.join(state, "procs", "rows"));
+    },
+  ],
+  ...([symlinkSync, linkSync] as const).map((link): (typeof LINKED)[number] => [
+    `a row of state/procs/rows (${link.name})`,
+    (state, other) => {
+      const rows = path.join("procs", "rows");
+      mkdirSync(path.join(state, rows), { recursive: true });
+      for (const name of readdirSync(path.join(other, rows)))
+        link(path.join(other, rows, name), path.join(state, rows, name));
+    },
+  ]),
+  ...([symlinkSync, linkSync] as const).map((link): (typeof LINKED)[number] => [
+    `state/threads.db (${link.name})`,
+    (state, other) => {
+      for (const name of readdirSync(other).filter((file) => file.startsWith("threads.db")))
+        link(path.join(other, name), path.join(state, name));
+    },
+  ]),
+];
+
+test.skipIf(!posix).each(LINKED)(
+  "Given a world where %s is a link to another registry, When it is removed, Then that registry's server and supervisor keep running and only the world goes",
+  async (_part, plant) => {
+    const { root } = setup();
+    const file = path.join(root, "pids");
+    const other = path.join(deadWorld(root, file), "state");
+    const running = started(file);
+    const registry = entries(other);
+    const world = mkdtempSync(path.join(os.tmpdir(), "workit-eval-planted-"));
+    mkdirSync(path.join(world, "state"));
+    plant(path.join(world, "state"), other);
+    await removeWorld(world);
+    // A signal just sent takes a moment to end a process.
+    await Bun.sleep(200);
+    expect(running.map(pidAlive)).toEqual([true, true, true]);
+    expect(existsSync(world)).toBe(false);
+    expect(entries(other)).toEqual(registry);
   },
 );
