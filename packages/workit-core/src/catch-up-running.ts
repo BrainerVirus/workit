@@ -2,7 +2,6 @@
 // that hold a lease and the registered background commands of this repository.
 // Read-only: a dead one is left out here and ended by `workit ps` or `lock status`.
 import fs from "node:fs";
-import { ledgerDurations } from "./core/heavy-eta";
 import { liveProcs, openProcs, procName, rowRunning } from "./core/procs";
 import { admittedHolders, leaseDir, liveHolders, slotFreeCheck } from "./core/resources";
 import { currentBranch } from "./git/rev";
@@ -16,8 +15,6 @@ export type RunningItem = {
   branch: string | null;
   session: string | null;
   since: string;
-  /** How long it took the last times. */
-  usualMs: number | null;
   /** The pid, the registry id or the worktree: what a command takes. */
   ref: string;
   cwd: string;
@@ -44,7 +41,6 @@ export const runningNow = (cwd: string, env: NodeJS.ProcessEnv): RunningItem[] =
   };
   const checks = orNone(() => {
     const dir = leaseDir(env);
-    const usual = ledgerDurations();
     return [
       ...[...liveHolders(dir, SLOTS).values()].filter((holder) => !holder.kind),
       ...admittedHolders(dir).flatMap(({ record, stale }) =>
@@ -59,7 +55,6 @@ export const runningNow = (cwd: string, env: NodeJS.ProcessEnv): RunningItem[] =
               branch: currentBranch(holder.cwd),
               session: holder.session,
               since: holder.startedAt,
-              usualMs: usual(holder),
               ref: String(holder.pid),
               cwd: holder.cwd,
             },
@@ -81,7 +76,6 @@ export const runningNow = (cwd: string, env: NodeJS.ProcessEnv): RunningItem[] =
                 branch: row.branch,
                 session: row.lead ?? row.session,
                 since: row.startedAt,
-                usualMs: null,
                 ref: row.id,
                 cwd: row.cwd,
               },

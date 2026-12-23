@@ -173,8 +173,7 @@ const runningLine = (item: CatchUp["running"][number], now: string, words: Words
         ? [name, checkWord(item.name, words)].filter(Boolean).join(": ")
         : (name ?? plain(item.name, MAX_NAME));
   const time = Date.parse(now) - Date.parse(item.since);
-  const longer = item.usualMs !== null && time > item.usualMs;
-  return `${what} · ${timeOf(time, words)}${longer ? `, ${words.longer}` : ""}`;
+  return `${what} · ${timeOf(time, words)}`;
 };
 
 const troubleLine = (item: Trouble, now: string, words: Words): string => {

@@ -113,15 +113,15 @@ Done       29 since yesterday, 16 new (+)
   +  2 new       risky lines get a stricter review; name flaky tests
   +  5 inside    tests 3, changelog 1, less code 1
   earlier: 13 merged, 2.3.1 released
-Running    Windows installs without a prompt · 40 min
-Trouble    Windows installs without a prompt: the review found a problem · being worked on
+Running    installer · 40 min
+Trouble    installer: the review found a problem · being worked on
 Next       2.4.0, then the storage work
 ```
 
 - **Done** counts merged PRs since the day you were last here, by the kind in their
   titles; up to five new ones get a line each. `+` marks what came after you left.
 - **Running** has the checks that hold a lease, the registered background commands
-  and the helpers that did something in the last half hour, "longer than usual" when they are.
+  and the helpers that did something in the last half hour, the newest first.
 - **Trouble** has the configured checks, reviews and PR checks whose newest run failed
   at the commit the branch still ends at. A later pass, a new commit or the merge clears
   it; on the trunk also a release. A check that fails inside a running piece counts after an hour.
@@ -129,7 +129,7 @@ Next       2.4.0, then the storage work
   that are ready to merge: green in the last day and passed by a session that did not write
   them. What the forge itself still asks for is not known here.
 
-A piece has the title of its PR, else the first sentence of its slice's goal, else its branch.
+A piece has the title of its PR, else the words of its branch.
 You are here when you type in any session of the repository. A part that nothing is known
 about is left out.
 

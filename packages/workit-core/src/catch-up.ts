@@ -6,7 +6,7 @@ import fs from "node:fs";
 import { pieceName, readTitle, type Merged } from "./catch-up-done";
 import { runningNow, type RunningItem } from "./catch-up-running";
 import { leadOf } from "./core/live-session";
-import { gitRun, readFanout } from "./fanout";
+import { gitRun } from "./fanout";
 import {
   STRONG_RESULTS,
   branchHold,
@@ -82,7 +82,7 @@ export type CatchUp = {
     released: { tag: string; at: string; isNew: boolean }[];
     commits: number;
   };
-  /** `title`: what the piece is about, in words; null on the trunk. */
+  /** Newest first. `title`: what the piece is about, in words; null on the trunk. */
   running: (RunningItem & { title: string | null })[];
   /** Newest first. */
   trouble: Trouble[];
@@ -138,7 +138,24 @@ const mergedPr = (row: StoredRow): number | null =>
     ? row.pr
     : null;
 
-const mergesIn = (rows: readonly StoredRow[]): Omit<Merged, "isNew">[] => {
+/**
+ * What merged, and when. A row that only found a PR merged may come long after
+ * the merge: it counts, and dates it, only when an earlier one of `all` the rows
+ * that were read has the PR open.
+ */
+const mergesIn = (
+  rows: readonly StoredRow[],
+  all: readonly StoredRow[],
+): Omit<Merged, "isNew">[] => {
+  const opened = new Map<number, string>();
+  for (const row of all)
+    if (
+      byCli(row) &&
+      row.pr !== undefined &&
+      !opened.has(row.pr) &&
+      (row.type === "pr.created" || (row.type === "pr.status" && row.state === "open"))
+    )
+      opened.set(row.pr, row.at);
   const merges = new Map<number, Omit<Merged, "isNew">>();
   const subjects = new Map<string, string>();
   for (const row of rows) {
@@ -148,6 +165,8 @@ const mergesIn = (rows: readonly StoredRow[]): Omit<Merged, "isNew">[] => {
     const pr = mergedPr(row);
     if (pr === null) continue;
     const known = merges.get(pr);
+    const open = opened.get(pr);
+    if (row.type !== "pr.merged" && !known && !(open !== undefined && open <= row.at)) continue;
     merges.set(pr, {
       pr,
       at: known?.at ?? row.at,
@@ -262,21 +281,6 @@ const readyIn = (
   });
 };
 
-/** The middle of how long earlier pieces took from their worktree to their merge; null with fewer than three. */
-const usualPiece = (rows: readonly StoredRow[]): number | null => {
-  const started = new Map<string, number>();
-  const took: number[] = [];
-  for (const row of rows) {
-    if (!row.branch) continue;
-    if (row.type === "fanout.worktree.created") started.set(row.branch, ms(row.at));
-    const from = started.get(row.branch);
-    if (from === undefined || mergedPr(row) === null) continue;
-    took.push(ms(row.at) - from);
-    started.delete(row.branch);
-  }
-  return took.length < 3 ? null : took.toSorted((a, b) => a - b)[took.length >> 1];
-};
-
 /** The helpers' pieces that are not over and had a step, or a check that runs, lately. */
 const piecesIn = (
   rows: readonly StoredRow[],
@@ -291,7 +295,6 @@ const piecesIn = (
     lastStep.set(row.branch, ms(row.at));
     if (row.type === "fanout.worktree.created") pieces.set(row.branch, row);
   }
-  const usualMs = usualPiece(rows);
   return [...pieces].flatMap(([branch, row]): RunningItem[] => {
     const dir = str(row.path);
     if ((ended.get(branch) ?? "") > row.at || !dir || !fs.existsSync(dir)) return [];
@@ -304,7 +307,6 @@ const piecesIn = (
         branch,
         session: row.actor.session,
         since: row.at,
-        usualMs,
         ref: dir,
         cwd: dir,
       },
@@ -361,20 +363,6 @@ const branchTips = (cwd: string): Map<string, string> => {
   );
 };
 
-/** The first sentence of a slice's goal. */
-const goalOf = (cwd: string, fanout: unknown, branch: string): string | null => {
-  const plan = str(fanout) ? readFanout(cwd, String(fanout)) : null;
-  const goal = plan?.ok && plan.data?.slices.find((slice) => slice.branch === branch)?.goal;
-  return (
-    (goal &&
-      goal
-        .split(/(?<=[.!?])\s/u)[0]
-        .trim()
-        .replace(/\.$/u, "")) ||
-    null
-  );
-};
-
 const build = (
   cwd: string,
   read: RecentWork,
@@ -424,13 +412,12 @@ const build = (
     const of = byBranch.get(branch) ?? [];
     const title = str(of.findLast((row) => str(row.title))?.title);
     if (title) return readTitle({ title, branch, pr: 0 }).text;
-    const made = of.findLast((row) => row.type === "fanout.worktree.created");
-    return goalOf(cwd, made?.fanout, branch) ?? pieceName(branch) ?? branch;
+    return pieceName(branch) ?? branch;
   };
 
   const live = processes.filter((each) => own(each.session));
   const running = [...piecesIn(rows, ended, live, now), ...live]
-    .toSorted((a, b) => ms(a.since) - ms(b.since))
+    .toSorted((a, b) => ms(b.since) - ms(a.since))
     .map((item) => ({
       ...item,
       title: item.branch && !TRUNK.test(item.branch) ? nameOf(item.branch) : null,
@@ -469,7 +456,7 @@ const build = (
     done: {
       since: iso(start),
       cut: start > wanted,
-      merged: mergesIn(rows)
+      merged: mergesIn(rows, read.rows)
         .filter(({ at }) => counted(at))
         .map((each) => ({ ...each, isNew: isNew(each.at) })),
       released: rows.flatMap((row) =>

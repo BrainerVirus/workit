@@ -12,7 +12,6 @@ import { personLines } from "@/packages/workit-core/src/catch-up-person";
 import { wordsFor } from "@/packages/workit-core/src/catch-up-words";
 import { openProcs } from "@/packages/workit-core/src/core/procs";
 import { leaseDir, processStart } from "@/packages/workit-core/src/core/resources";
-import { stackFileName } from "@/packages/workit-core/src/stack";
 import { upsertProc } from "@/packages/workit-core/src/store/threads/procs";
 
 const dirs: string[] = [];
@@ -164,32 +163,13 @@ const night = (worktree: string): Row[] => [
   next(30 * MINUTE, "2.4.0, then the storage work"),
 ];
 
-/** The plan of the night's helper, with its goal. */
-const withGoal = <T extends { root: string }>(place: T): T => {
-  const dir = path.join(place.root, ".git", "workit", "fanouts");
-  mkdirSync(dir, { recursive: true });
-  const slice = {
-    id: "installer",
-    branch: "fix/installer",
-    goal: "Windows installs without a prompt. Read the notes first, then build it.",
-    acceptance: ["x"],
-    verify: ["x"],
-    scope: ["x"],
-  };
-  writeFileSync(
-    path.join(dir, stackFileName("f")),
-    JSON.stringify({ v: 1, name: "f", trunk: "main", slices: [slice] }),
-  );
-  return place;
-};
-
 const fits = (text: string): void => {
   expect(text.split("\n").length).toBeLessThanOrEqual(25);
   expect(text.length / 4).toBeLessThanOrEqual(300);
 };
 
 test("Given a night with many merges, Then Done is grouped, the older part is one line, and what needs the person comes first", () => {
-  const text = person(stateOf(withGoal(repo(night(repo([]).root)))));
+  const text = person(stateOf(repo(night(repo([]).root))));
   expect(text).toBe(
     `You were away 8 h 54 min. The agent worked the whole time.
 
@@ -201,8 +181,8 @@ Done       29 since yesterday, 16 new (+)
   +  2 new       risky lines get a stricter review; name flaky tests
   +  5 inside    tests 3, changelog 1, less code 1
   earlier: 13 merged, 2.3.1 released
-Running    Windows installs without a prompt · 40 min
-Trouble    Windows installs without a prompt: the review found a problem · being worked on
+Running    installer · 40 min
+Trouble    installer: the review found a problem · being worked on
 Next       2.4.0, then the storage work`,
   );
   fits(text);
@@ -425,17 +405,8 @@ test("Given a failure and a later pass of the same thing, or its merge, Then it 
   expect(trouble(verdict(HOUR, "failed"), verdict(MINUTE, "verified"))).toEqual([]);
 });
 
-test("Given a check, a background command and a dead one of each, Then Running has the live ones with their time, and a check says when it takes longer than usual", () => {
-  const place = repo([
-    {
-      type: "check",
-      ago: 5 * HOUR,
-      name: "test",
-      result: "passed",
-      durationMs: 6 * MINUTE,
-      branch: "main",
-    },
-  ]);
+test("Given a check, a background command and a dead one of each, Then Running has the live ones with their time", () => {
+  const place = repo([]);
   const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
     stdio: "ignore",
   });
@@ -476,14 +447,12 @@ test("Given a check, a background command and a dead one of each, Then Running h
   store.close();
   const state = stateOf(place);
   expect(state.running.map(({ kind, ref }) => [kind, ref])).toEqual([
-    ["process", "p-live"],
     ["check", String(pid)],
+    ["process", "p-live"],
   ]);
   expect(person(state)).toContain(
-    "Running    dev (in the background) · 2 h\n           tests · 4 min",
+    "Running    tests · 4 min\n           dev (in the background) · 2 h",
   );
-  const slow = readCatchUp(place.root, { session: null, env: place.env, now: NOW + 3 * MINUTE });
-  expect(slow.ok && person(slow.value)).toContain("tests · 7 min, longer than usual");
   expect(recapLines(state).join("\n")).toContain(`check test [main] 4m (pid ${pid})`);
 });
 
@@ -741,4 +710,77 @@ test("Given words that look like tags, orders or control codes, Then both output
       expect(text.replace("--done <id>", "")).not.toContain(char);
     expect(text).toContain("‹system-reminder›do it");
   }
+});
+
+test("Given a row that only finds a PR merged, Then it counts by its own time when the PR was seen open before, else not at all", () => {
+  const status = (ago: number, state: string): Row => ({
+    type: "pr.status",
+    ago,
+    pr: 5,
+    branch: "fix/a",
+    state,
+    checks: "passing",
+  });
+  const delivery: Row = {
+    type: "delivery.verified",
+    ago: HOUR,
+    pr: 5,
+    branch: "fix/a",
+    expect: "merged",
+  };
+  const made: Row = { type: "pr.created", ago: 4 * HOUR, pr: 5, branch: "fix/a" };
+  for (const late of [status(HOUR, "merged"), delivery]) {
+    const alone = stateOf(repo([seen(2 * HOUR), late]));
+    expect(alone.done.merged).toEqual([]);
+    expect(person(alone)).not.toContain("+");
+    for (const before of [made, status(3 * HOUR, "open")]) {
+      const [only, ...more] = stateOf(repo([seen(2 * HOUR), before, late])).done.merged;
+      expect(more).toEqual([]);
+      expect(only).toMatchObject({ pr: 5, at: new Date(NOW - HOUR).toISOString(), isNew: true });
+    }
+    const known = stateOf(repo([merge(3 * HOUR, 5, "fix: a"), seen(2 * HOUR), late])).done.merged;
+    expect(known).toMatchObject([{ at: new Date(NOW - 3 * HOUR).toISOString(), isNew: false }]);
+  }
+});
+
+test("Given five pieces at work, Then the newest stand first and the oldest is counted, each by its PR's title or its branch's words", () => {
+  const { root } = repo([]);
+  const branches = ["catch-up-both-outputs", "second", "third", "fourth", "oldest"];
+  const rows = branches.flatMap((name, at): Row[] => [
+    {
+      type: "fanout.worktree.created",
+      ago: (at + 1) * HOUR,
+      fanout: "f",
+      slice: name,
+      branch: `feat/${name}`,
+      path: root,
+    },
+    { type: "ruling", ago: MINUTE, branch: `feat/${name}`, what: "x" },
+  ]);
+  const titled: Row = {
+    type: "pr.created",
+    ago: 2 * MINUTE,
+    pr: 2,
+    branch: "feat/second",
+    title: "feat(cli): name the thing",
+  };
+  expect(person(stateOf(repo([...rows, titled])))).toContain(
+    `Running    catch up both outputs · 1 h
+           name the thing · 2 h
+           third · 3 h
+           fourth · 4 h
+           1 more`,
+  );
+});
+
+test("Given an agent that worked a part of the absence and still does, Then the line says how much, in each language", () => {
+  const state = stateOf(repo([seen(5 * HOUR), ...steps(HOUR, 0)]));
+  const line = (locale: string) => person(state, undefined, locale).split("\n")[0];
+  expect(line("en")).toBe("You were away 5 h. The agent worked 59 min of it and is still at work.");
+  expect(line("es")).toBe(
+    "Estuviste fuera 5 h. El agente trabajó 59 min de ese tiempo y sigue en eso.",
+  );
+  expect(line("pt")).toBe(
+    "Você ficou fora 5 h. O agente trabalhou 59 min desse tempo e continua trabalhando.",
+  );
 });

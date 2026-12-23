@@ -96,7 +96,7 @@ const sections = (state: CatchUp, max: number, checkout: Checkout | null): Secti
       "running",
       state.running.map(
         (item) =>
-          `${item.kind} ${item.name}${on(item.branch)} ${age(item.since, now)}${item.usualMs !== null && Date.parse(now) - Date.parse(item.since) > item.usualMs ? ", longer than usual" : ""} (${item.kind === "check" ? `pid ${item.ref}` : item.ref})`,
+          `${item.kind} ${item.name}${on(item.branch)} ${age(item.since, now)} (${item.kind === "check" ? `pid ${item.ref}` : item.ref})`,
       ),
     ),
     section(
