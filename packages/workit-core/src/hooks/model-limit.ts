@@ -7,8 +7,8 @@
 //
 // Claude Code: the Agent hook (agent-model.ts) reads the tails of this
 // project's recent transcripts, where a dead worker's last assistant entry is
-// the limit text. OpenCode: the plugin's subagent execute.after hands the
-// result or error text here.
+// the limit text. OpenCode: the plugin hands a failed subagent
+// call's error here, and a background subagent's `session.execution.failed`.
 import { closeSync, openSync, readdirSync, readSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -197,15 +197,29 @@ export type LimitSeen = {
 /**
  * Mark the provider of a usage limit in `text` exhausted. `model` is the model
  * that ran (its provider wins over one the text names); `host` resolves a bare
- * model name. Null when `text` is no usage limit or names no provider.
+ * model name; `quota` says the host itself classified the error as a spent
+ * quota, whatever its wording, and `retryAfterMs` is the wait it gave, used
+ * when the text names no reset. Null when this is no usage limit or names no
+ * provider.
  */
 export const recordUsageLimit = (
   text: string,
-  context: { cwd: string; host: string; model?: string | null; now?: Date },
+  context: {
+    cwd: string;
+    host: string;
+    model?: string | null;
+    quota?: boolean;
+    retryAfterMs?: number;
+    now?: Date;
+  },
 ): LimitSeen | null => {
   const now = context.now ?? new Date();
-  const limit = parseUsageLimit(text, now);
+  const limit =
+    parseUsageLimit(text, now) ??
+    (context.quota ? { provider: providerIn(text), family: null, resetAt: null } : null);
   if (!limit) return null;
+  const resetAt =
+    limit.resetAt ?? (context.retryAfterMs ? new Date(now.getTime() + context.retryAfterMs) : null);
   const provider =
     (context.model ? providerOf(context.model, context.host) : null) ??
     limit.provider ??
@@ -214,8 +228,8 @@ export const recordUsageLimit = (
   const family = limit.family ?? null;
   const key = family && provider === "anthropic" ? `${provider}/${family}` : provider;
   const until =
-    limit.resetAt && limit.resetAt.getTime() > now.getTime()
-      ? limit.resetAt
+    resetAt && resetAt.getTime() > now.getTime()
+      ? resetAt
       : new Date(now.getTime() + limitWindowMs(context.cwd));
   const reason = text.trim().split("\n")[0] ?? "";
   const entry = markExhausted(key, until, reason, now);

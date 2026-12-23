@@ -1,5 +1,6 @@
-// Stop control on OpenCode V2: when a main session goes idle with a provable
-// unmet obligation (core stopDecision), one synthetic message names it and
+// Stop control on OpenCode V2: when a main session's run succeeds
+// (`session.execution.succeeded`; the host does not publish the deprecated
+// `session.idle`) with a provable unmet obligation (core stopDecision), one synthetic message names it and
 // resumes the session (`ctx.session.synthetic` with `resume: true`,
 // @opencode/client 2.0.18). OpenCode has no stop hook and no loop guard: the
 // run that continuation starts always ends freely. Child sessions, other
@@ -13,6 +14,8 @@ type IdleSession = {
   parentID?: string;
   directory: string;
   outcome?: "succeeded" | "failed" | "interrupted";
+  /** A later run is already in progress. */
+  running?: boolean;
 };
 
 export type StopPort = {
@@ -41,18 +44,27 @@ export const lastAssistantText = (messages: readonly unknown[]): string | null =
   return null;
 };
 
-/** One stop controller per plugin: `onIdle` handles a `session.idle` event. */
+/** One stop controller per plugin: `onEvent` takes the host's event stream. */
 export const createStopControl = (root: string, port: StopPort) => {
   const continued = new Set<string>();
   return {
-    onIdle: async (sessionID: string): Promise<boolean> => {
+    onEvent: async (event: { type: string; data?: unknown }): Promise<boolean> => {
       try {
+        const { sessionID } = record(event.data);
+        if (typeof sessionID !== "string") return false;
+        // The continuation ended without success: the next run is judged again.
+        if (
+          event.type === "session.execution.failed" ||
+          event.type === "session.execution.interrupted"
+        )
+          continued.delete(sessionID);
+        if (event.type !== "session.execution.succeeded") return false;
         if (continued.delete(sessionID)) return false;
         const session = await port.getSession(sessionID);
         if (!session || session.parentID !== undefined) return false;
         // Only a run that finished on its own: an interrupted (Esc) or failed
         // one is never resumed.
-        if (session.outcome !== "succeeded") return false;
+        if (session.outcome !== "succeeded" || session.running) return false;
         if (!sameWorkspace(root, session.directory)) return false;
         const lastMessage = lastAssistantText(await port.messages(sessionID));
         const decision = stopDecision(

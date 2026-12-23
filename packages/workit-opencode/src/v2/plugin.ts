@@ -52,6 +52,7 @@ import {
   refuseUnknownTier,
   injectLeadSwitch,
   injectSpawnNotes,
+  observeChildLimit,
   observeSubagentLimit,
   type SpawnNotes,
   type SwitchNotices,
@@ -416,9 +417,12 @@ const setup = async (ctx: Context): Promise<() => void> => {
   });
   const registeredSkills = await registerSkills(ctx as never);
   await registerCommands(ctx as never, registeredSkills);
+  const sessionPort = {
+    getSession: (sessionID: string) => sessionFacts(ctx, sessionID),
+    messages: async (sessionID: string) => await ctx.session.context({ sessionID }),
+  };
   const stopControl = createStopControl(root, {
-    getSession: (sessionID) => sessionFacts(ctx, sessionID),
-    messages: async (sessionID) => await ctx.session.context({ sessionID }),
+    ...sessionPort,
     resume: (sessionID, text) =>
       ctx.session.synthetic({
         sessionID,
@@ -433,8 +437,10 @@ const setup = async (ctx: Context): Promise<() => void> => {
       for await (const event of ctx.event.subscribe({
         signal: subscription.signal,
       })) {
+        // First: the lead may launch the next worker as soon as it hears of the death.
+        void observeChildLimit(root, event, sessionPort, spawnNotes);
         await lifecycle.handleEvent(event);
-        if (event.type === "session.idle") void stopControl.onIdle(String(event.data.sessionID));
+        void stopControl.onEvent(event);
       }
     } catch {
       // Subscription end and abort are normal teardown; event delivery must

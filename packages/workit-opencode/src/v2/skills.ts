@@ -17,14 +17,14 @@ const hookInput = (root: string, sessionID: string, subagent: boolean): HookInpu
   event: { kind: "context.turn" },
 });
 
-/** Before OpenCode's skill tool runs: record a Workit skill load. Never throws. */
+/** Before OpenCode's skill tool runs with `{ id }`: record a Workit skill load. Never throws. */
 export const observeSkillLoad = (
   root: string,
   event: { sessionID: string; input: unknown },
 ): void => {
-  const input = event.input as { name?: unknown } | null;
-  if (typeof input?.name === "string")
-    recordSkillLoad(hookInput(root, String(event.sessionID), false), input.name, "tool");
+  const input = event.input as { id?: unknown } | null;
+  if (typeof input?.id === "string")
+    recordSkillLoad(hookInput(root, String(event.sessionID), false), input.id, "tool");
 };
 
 type Part = { type?: unknown; text?: unknown };

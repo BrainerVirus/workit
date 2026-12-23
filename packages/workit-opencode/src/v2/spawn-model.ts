@@ -8,7 +8,8 @@
 // no tier refuses the spawn. A continuation (input
 // `sessionID`) keeps its child's model. The lead learns what changed on its
 // next turn, through the session context hook. A subagent whose result or
-// error is a usage limit marks its provider exhausted (#655): the next spawn
+// error is a usage limit (a background one dies after its launch completed, as
+// `session.execution.failed`) marks its provider exhausted (#655): the next spawn
 // of its role falls back, and the lead is told to re-dispatch it once. A lead
 // on an exhausted provider gets a one-line switch notice.
 import {
@@ -19,7 +20,9 @@ import {
   roleForAgentType,
 } from "@workit-dev/core/src/core/role-models";
 import { spoolDenial } from "@workit-dev/core/src/hooks/deny-spool";
+import { modelKey } from "@workit-dev/core/src/hooks/model-switch";
 import { recordUsageLimit, redispatchNote } from "@workit-dev/core/src/hooks/model-limit";
+import { sameWorkspace } from "../shared/session";
 
 /** What the subagent tool's `model` takes: `providerID/modelID`, optionally `#variant`. */
 const opencodeSubagentModel = (value: string): string | null => {
@@ -127,6 +130,67 @@ export const observeSubagentLimit = (
     prompt: typeof fields.prompt === "string" ? fields.prompt : null,
   });
   notes.set(event.sessionID, [...(notes.get(event.sessionID) ?? []), note]);
+};
+
+const recordOf = (value: unknown): Record<string, unknown> =>
+  typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
+
+type ChildPort = {
+  getSession: (sessionID: string) => Promise<{
+    parentID?: string;
+    directory: string;
+    agent?: string;
+    model?: { id: string; providerID: string };
+  } | null>;
+  /** The session's messages, oldest first (`ctx.session.context`). */
+  messages: (sessionID: string) => Promise<readonly unknown[]>;
+};
+
+/** The prompt a child was launched with: its first user message, or null. */
+const launchPrompt = async (port: ChildPort, sessionID: string): Promise<string | null> => {
+  try {
+    const first = (await port.messages(sessionID)).map(recordOf).find((one) => one.type === "user");
+    return typeof first?.text === "string" ? first.text : null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * A background subagent's launch completes at once, so its death arrives as
+ * its own `session.execution.failed` event: when that error is a usage limit,
+ * mark the child's provider exhausted and queue the re-dispatch note for its
+ * lead. Never throws.
+ */
+export const observeChildLimit = async (
+  root: string,
+  event: { type: string; data?: unknown },
+  port: ChildPort,
+  notes: SpawnNotes,
+): Promise<void> => {
+  if (event.type !== "session.execution.failed") return;
+  try {
+    const { sessionID, error } = recordOf(event.data);
+    const { type, message, retryAfterMs } = recordOf(error);
+    if (typeof sessionID !== "string" || typeof message !== "string") return;
+    const child = await port.getSession(sessionID);
+    if (!child?.parentID || !sameWorkspace(root, child.directory)) return;
+    const seen = recordUsageLimit(message, {
+      cwd: root,
+      host: "opencode",
+      model: modelKey(child.model),
+      quota: type === "provider.quota",
+      retryAfterMs: typeof retryAfterMs === "number" ? retryAfterMs : undefined,
+    });
+    if (!seen) return;
+    const note = redispatchNote(seen, {
+      label: `subagent ${child.agent ?? "general"}`,
+      prompt: await launchPrompt(port, sessionID),
+    });
+    notes.set(child.parentID, [...(notes.get(child.parentID) ?? []), note]);
+  } catch {
+    // Fail open: the limit is noticed again at the next death.
+  }
 };
 
 /** Sessions already told to switch, keyed by session and reset time. */

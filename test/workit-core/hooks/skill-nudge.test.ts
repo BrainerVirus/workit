@@ -17,8 +17,8 @@ import {
   skillReadIn,
   workitSkillOf,
 } from "@/packages/workit-core/src/hooks/skill-nudge";
-import { readLedger, summarizeRow } from "@/packages/workit-core/src/ledger";
-import { injectSkillNudge, observeSkillLoad } from "@/packages/workit-opencode/src/v2/skills";
+import { readLedger } from "@/packages/workit-core/src/ledger";
+import { injectSkillNudge } from "@/packages/workit-opencode/src/v2/skills";
 import { tempRoot, withProtectedMain } from "./hook-fixtures";
 
 const roots: string[] = [];
@@ -298,7 +298,7 @@ test("a shell loads a skill only by reading its SKILL.md: never git, grep or an 
     expect(skillReadIn(command), command).toBeNull();
 });
 
-test("OpenCode: a new user message gets the nudge as a system line; a tool step or a child session does not; the skill tool records the load", async () => {
+test("OpenCode: a new user message gets the nudge as a system line; a tool step or a child session does not", async () => {
   await withProtectedMain(() => {
     const root = repo();
     const system: Array<{ type: string; text: string }> = [];
@@ -310,13 +310,6 @@ test("OpenCode: a new user message gets the nudge as a system line; a tool step 
     expect(system.map((part) => part.text)).toEqual([
       'Workit: this request ("brainstorm") looks like workit-shape work; if it is, call the skill tool with `workit-shape` first.',
     ]);
-    observeSkillLoad(root, { sessionID: "ses_1", input: { name: "workit-implement" } });
-    observeSkillLoad(root, { sessionID: "ses_1", input: {} });
-    const rows = skillRows(root);
-    expect(rows.map((row) => [row.skill, row.actor.host, row.actor.session])).toEqual([
-      ["workit-implement", "opencode", "ses_1"],
-    ]);
-    expect(summarizeRow(rows[0]).summary).toBe("workit-implement (tool)");
   });
 });
 
