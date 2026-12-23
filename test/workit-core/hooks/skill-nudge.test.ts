@@ -2,9 +2,9 @@
 // asking for a skill's work and a delivery command each get one advisory line
 // naming the skill, once per session and never after it loaded the skill;
 // every Workit skill load is a `skill.loaded` ledger row.
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, expect, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import fs, { existsSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import {
   claudeCodeAdapter,
@@ -17,6 +17,12 @@ import {
   skillReadIn,
   workitSkillOf,
 } from "@/packages/workit-core/src/hooks/skill-nudge";
+import type { HookInput } from "@/packages/workit-core/src/hooks/protocol";
+import {
+  readSessionMarker,
+  sessionMarkerFile,
+  trackJudge,
+} from "@/packages/workit-core/src/hooks/session-marker";
 import { readLedger } from "@/packages/workit-core/src/ledger";
 import { injectSkillNudge } from "@/packages/workit-opencode/src/v2/skills";
 import { tempRoot, withProtectedMain } from "./hook-fixtures";
@@ -327,4 +333,40 @@ test("hosts that load skills as files: a SKILL.md read is the load (Codex shell)
       ["workit-debug", "read", "codex_cli"],
     ]);
   });
+});
+
+test("G a judge that ends just after a skill hook read the marker, W the hook writes its nudge or its load, T neither change is lost", () => {
+  for (const [act, list] of [
+    [(root: string) => prompt(root, "the login test is flaky again"), "nudged"],
+    [(root: string) => loadSkill(root, "workit-debug"), "loaded"],
+  ] as const) {
+    const root = repo();
+    const input = {
+      host: "claude_code",
+      cwd: root,
+      session: { id: "s-lead", agentId: null },
+    } as HookInput;
+    const file = sessionMarkerFile(input, "s-lead");
+    if (!file) throw new Error("no marker file");
+    trackJudge(input, "judge-1", true);
+    const read = fs.readFileSync;
+    let ended = false;
+    const spy = spyOn(fs, "readFileSync").mockImplementation(((...args: [string, "utf8"]) => {
+      const text = read(...args);
+      if (!ended && args[0] === file) {
+        ended = true;
+        trackJudge(input, "judge-1", false);
+      }
+      return text;
+    }) as typeof fs.readFileSync);
+    try {
+      act(root);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(ended).toBe(true);
+    const marker = readSessionMarker(file);
+    expect(marker[list]).toEqual(["workit-debug"]);
+    expect(marker.judges).toEqual([]);
+  }
 });
