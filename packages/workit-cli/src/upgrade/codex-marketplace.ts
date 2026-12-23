@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
 
 /** Workit's Codex marketplace: `codex plugin add workit@workit`. */
 export const CODEX_MARKETPLACE = "workit";
@@ -53,11 +54,13 @@ const codexLegacyRegistration = (configFile: string): { marketplace: boolean; pl
 };
 
 /**
- * The Codex commands that move an install off the old marketplace name: drop
- * the old plugin and marketplace first (so Workit's hooks are never
- * registered twice), then register `workit@workit` once. Null when neither
- * config.toml nor `installed` (Codex's inventory listed a Workit plugin under
- * the old marketplace) shows an old registration.
+ * The Codex commands that move an install off the old marketplace name. Codex
+ * keeps one marketplace per source, so the old one goes before the new one is
+ * added; its plugin keeps running from Codex's cache, and is removed last. Its
+ * registration is also the record of a move under way: killed or failed at any
+ * step, Codex still has Workit and the next run finds the old name and goes on.
+ * Null when neither config.toml nor `installed` (Codex's inventory listed a
+ * Workit plugin under the old marketplace) shows an old registration.
  */
 export const codexMigrationSteps = (
   configFile: string,
@@ -72,18 +75,21 @@ export const codexMigrationSteps = (
   };
   if (!legacy.marketplace && !legacy.plugin) return null;
   const steps: CodexStep[] = [];
-  if (legacy.plugin)
-    steps.push({
-      args: ["plugin", "remove", `workit@${CODEX_LEGACY_MARKETPLACE}`],
-      purpose: "Remove the Workit Codex plugin registered under the old marketplace name",
-    });
   if (legacy.marketplace)
     steps.push({
       args: ["plugin", "marketplace", "remove", CODEX_LEGACY_MARKETPLACE],
       purpose: "Remove the Workit Codex marketplace registered under the old name",
     });
+  const added = hasMarketplace(tableHeaders(configFile), CODEX_MARKETPLACE);
+  // An add killed between its clone and config.toml: Codex refuses the next add until it is removed.
+  const clone = path.join(path.dirname(configFile), ".tmp", "marketplaces", CODEX_MARKETPLACE);
+  if (!added && existsSync(clone))
+    steps.push({
+      args: ["plugin", "marketplace", "remove", CODEX_MARKETPLACE],
+      purpose: "Remove the half-added Workit Codex marketplace",
+    });
   steps.push(
-    hasMarketplace(tableHeaders(configFile), CODEX_MARKETPLACE)
+    added
       ? {
           args: ["plugin", "marketplace", "upgrade", CODEX_MARKETPLACE],
           purpose: "Refresh the Workit Codex marketplace",
@@ -97,6 +103,11 @@ export const codexMigrationSteps = (
       purpose: "Install the Workit Codex plugin",
     },
   );
+  if (legacy.plugin)
+    steps.push({
+      args: ["plugin", "remove", `workit@${CODEX_LEGACY_MARKETPLACE}`],
+      purpose: "Remove the Workit Codex plugin registered under the old marketplace name",
+    });
   return steps;
 };
 
