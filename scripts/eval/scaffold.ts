@@ -90,13 +90,13 @@ const writeAll = (root: string, files: Record<string, string> = {}): void => {
 
 /**
  * The world's `ytrack`: canned reads (an issue with no comments, no work
- * items, the user `eval`) and every write refused as cancelled (exit 2, sent
+ * items, the user `eval`) and every write refused as HTTP 403 (exit 1, sent
  * nothing), so a run never reads or posts to a real YouTrack with the user's
  * login, and reads are the same on every run.
  */
 const FAKE_YTRACK = `#!/bin/sh
 # workit-eval fake ytrack
-refuse() { echo "workit eval: the fake ytrack refuses writes ($*)" >&2; exit 2; }
+refuse() { echo "ytrack: HTTP 403: workit eval: the fake ytrack refuses writes ($*)" >&2; exit 1; }
 for arg in "$@"; do
   case "$arg" in -X|--method|-f|-F|--field|--raw-field|--input) refuse "$@" ;; esac
 done

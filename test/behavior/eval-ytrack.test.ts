@@ -44,7 +44,7 @@ test.skipIf(process.platform === "win32")(
     });
     expect(await backend.createIssue({ project: "X", summary: "s" })).toMatchObject({ ok: false });
     const run = ytrackRunner(env);
-    expect(run(["api", "/users/me", "-X", "POST"]).status).toBe(2);
-    expect(run(["api", "/issues", "-f", "summary=s"]).status).toBe(2);
+    expect(run(["api", "/users/me", "-X", "POST"]).status).toBe(1);
+    expect(run(["api", "/issues", "-f", "summary=s"]).status).toBe(1);
   },
 );

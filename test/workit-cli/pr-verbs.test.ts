@@ -17,6 +17,7 @@ import {
   type ForgeRepo,
   type Reply,
 } from "@/test/shared/helpers/forge-replay";
+import { judgingTip } from "@/test/shared/helpers/judging-tip";
 
 // S11 `workit pr create|merge` and `verify-delivery pr|merged|released` over
 // recorded GitHub/GitLab API shapes (fake gh/glab), on a checkout whose
@@ -52,7 +53,7 @@ const run = async (argv: string[], cwd: string, session = "author-1") => {
     stdout: (text) => void (stdout += text),
     stderr: (text) => void (stderr += text),
   };
-  const code = await main(argv, io);
+  const code = await main(judgingTip(io.cwd, argv), io);
   return { code, stdout, stderr, json: () => JSON.parse(stdout) };
 };
 

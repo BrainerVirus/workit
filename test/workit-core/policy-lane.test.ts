@@ -284,7 +284,7 @@ test("comments: code after a block comment, an HTML comment or a continuation st
       { "web/page.html": "<p>hi</p>\n" },
       { "web/page.html": "<p>hi</p>\n<!-- x --><script>alert(1)</script>\n" },
     ).lane,
-  ).toBe("self");
+  ).toBe("focused");
   expect(
     laneOf(
       { "src/app/t.ts": "export const ms = 60\n  * 60;\n" },
@@ -698,38 +698,94 @@ test("lockfile-only and binary-only changes are focused, not self", () => {
   expect(lane([file("assets/logo.png", 0, { binary: true })])).toBe("focused");
 });
 
-const lines = (count: number, tag: string) =>
-  Array.from({ length: count }, (_, i) => `export const ${tag}${i} = ${i};\n`).join("");
+// #1261: the lane reads the changed code, not only the file's name.
 
-test("from git: the lane reads the whole PR range (3 commits, 109 lines in 4 files), not its last commit (9 lines in 2 files)", () => {
-  const root = repoWith({ "README.md": "base\n" });
-  write(root, "src/a.ts", lines(60, "a"));
-  commitAll(root);
-  write(root, "src/b.ts", lines(40, "b"));
-  commitAll(root);
-  write(root, "src/c.ts", lines(5, "c"));
-  write(root, "src/d.ts", lines(4, "d"));
-  const head = commitAll(root);
-  expect(git(root, "show", "--shortstat", "--format=", "HEAD")).toContain("2 files changed, 9");
-  const assessed = branchLane(root, { base: "main", head });
-  expect(assessed).toMatchObject({ lane: "focused", lines: 109, files: 4 });
-  expect(assessed.reasons[0]).toBe(`109 lines changed (> ${LANE_THRESHOLDS.selfMaxLines})`);
+test("Given a login or permission change in a file with an ordinary name, Then the lane is full and names the line", () => {
+  const users = (tries: number) =>
+    `export function login(u: User) {\n  if (u.tries > ${tries}) return null;\n  return u;\n}\n`;
+  const assessed = laneOf({ "src/users.ts": users(5) }, { "src/users.ts": users(50) });
+  expect(assessed).toMatchObject({ lane: "full", riskFiles: [] });
+  expect(assessed.reasons[0]).toBe(
+    "the changed code touches authentication or permission: src/users.ts:2 (inside login)",
+  );
+  expect(assessed.signals).toContainEqual({
+    kind: "auth",
+    file: "src/users.ts",
+    line: 2,
+    side: "added",
+    match: "inside login",
+  });
+  // New, deleted and untracked files are read too.
+  expect(laneOf({ "a.md": "x\n" }, { "src/users.ts": users(5) }).lane).toBe("full");
+  expect(laneOf({ "src/users.ts": users(5) }, { "src/users.ts": null }).lane).toBe("full");
+  const root = repoWith({ "a.md": "x\n" });
+  write(root, "src/users.ts", users(5));
+  expect(branchLane(root, { base: "main", head: null, workingTree: true }).lane).toBe("full");
 });
 
-test("from git: a lane that leaves docs out says so and names the whole diff (#753: 9 counted lines of 119 in 4 files)", () => {
-  const root = repoWith({ "README.md": "base\n" });
-  write(root, "CHANGELOG.md", "x\n".repeat(82));
-  write(root, "docs/guides/delivery.md", "y\n".repeat(28));
-  commitAll(root);
-  write(root, "AGENTS.md", "rule\n");
-  write(root, "docs/agents/hosts.md", "z\n".repeat(8));
-  const head = commitAll(root);
-  const assessed = branchLane(root, { base: "main", head });
-  expect(assessed).toMatchObject({ lane: "self", lines: 9, files: 2 });
-  expect(assessed.reasons[0]).toBe(
-    "small change: 9 lines in 2 files counted (the whole diff is 119 lines in 4 files; docs, comments, formatting, generated copies and lockfile lines are not counted), no risk path",
+test("Given one other kind of signal the lane is focused, and given two it is full; tests raise nothing", () => {
+  const spawn = 'spawnSync("ls");\n';
+  const change = (text: string, name = "src/run.ts") =>
+    laneOf({ "a.md": "x\n" }, { [name]: text }).lane;
+  expect(change("run();\n")).toBe("self");
+  expect(change(spawn)).toBe("focused");
+  expect(change(`${spawn}rmSync(dir);\n`)).toBe("full");
+  expect(change(`${spawn}rmSync(dir);\n`, "test/run.test.ts")).toBe("self");
+});
+
+test("Given only wording or a comment changes on a risk path, Then the lane stays full", () => {
+  const label = (word: string) => `export const a = <p>${word}</p>;\n`;
+  expect(laneOf({ "src/hooks/a.tsx": label("x") }, { "src/hooks/a.tsx": label("y") }).lane).toBe(
+    "full",
   );
-  expect(computeLane({ files: [file("src/a.ts", 3), file("src/b.ts", 2)] }).reasons[0]).toBe(
-    "small change: 5 lines in 2 files, no risk path",
+});
+
+test("Given a file Workit cannot parse or a language it does not know, Then the lane is as before and the file is unread", () => {
+  expect(
+    laneOf({ "src/auth/a.rs": "fn a() {}\n" }, { "src/auth/a.rs": "fn b() {}\n" }),
+  ).toMatchObject({ lane: "full" });
+  expect(laneOf({ "src/a.rs": "fn a() {}\n" }, { "src/a.rs": "fn b() {}\n" })).toMatchObject({
+    lane: "self",
+    unread: ["src/a.rs"],
+  });
+});
+
+test("Given a PR that drops its own risk path or marks its code generated, Then the base revision still counts beside the signals", () => {
+  const base = {
+    ".workit/risk-paths": "src/billing/**\n",
+    "src/billing/Fee.tsx": "export const Fee = () => <p>Fee</p>;\n",
+    "src/run.ts": "run();\n",
+  };
+  expect(
+    laneOf(base, {
+      ".workit/risk-paths": "# none\n",
+      "src/billing/Fee.tsx": "export const Fee = () => <p>Price</p>;\n",
+    }).riskFiles,
+  ).toEqual([".workit/risk-paths", "src/billing/Fee.tsx"]);
+  expect(
+    laneOf(base, {
+      ".gitattributes": "src/** linguist-generated\n",
+      "src/run.ts": 'spawnSync("ls");\n',
+    }).signals,
+  ).toMatchObject([{ kind: "exec", file: "src/run.ts", line: 1 }]);
+});
+
+test("Given a PNG, Then the lane is self when the whole file is one, and focused for anything else", () => {
+  const root = repoWith({ "a.md": "x\n" });
+  const commitBytes = (name: string, bytes: Buffer) => {
+    writeFileSync(path.join(root, name), bytes);
+    const { lane: found } = branchLane(root, { base: "main", head: commitAll(root) });
+    git(root, "reset", "-q", "--hard", "main");
+    return found;
+  };
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+    "base64",
   );
+  expect(commitBytes("logo.png", png)).toBe("self");
+  expect(commitBytes("tail.png", Buffer.concat([png, Buffer.from("#!/bin/sh\n")]))).toBe("focused");
+  expect(commitBytes("twice.png", Buffer.concat([png, png]))).toBe("focused");
+  expect(commitBytes("cut.png", png.subarray(0, -4))).toBe("focused");
+  expect(commitBytes("elf.png", Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0, 0, 0, 0]))).toBe("focused");
+  expect(commitBytes("logo.gif", Buffer.from("GIF89a\0\0;"))).toBe("focused");
 });

@@ -79,6 +79,9 @@ type V2Session = {
   model?: { id: string; providerID: string };
   /** Whether a run is in progress; undefined when the host does not say. */
   running?: boolean;
+  /** When the last run began, and when the last one ended. */
+  busy?: number;
+  idle?: number;
   /** An undo the next prompt will commit, which also deletes messages sent before that. */
   undoStaged?: boolean;
 };
@@ -104,6 +107,8 @@ const sessionFacts = async (ctx: Context, sessionID: string): Promise<V2Session 
       agent: typeof session.agent === "string" ? session.agent : undefined,
       model: session.model,
       running: runInProgress(session.time ?? {}),
+      busy: session.time?.busy,
+      idle: session.time?.idle,
       undoStaged: session.revert !== undefined,
     };
   } catch {
@@ -148,6 +153,9 @@ const setup = async (ctx: Context): Promise<() => void> => {
             directory: session.directory,
             outcome: session.outcome,
             agent: session.agent,
+            running: session.running,
+            busy: session.busy,
+            idle: session.idle,
           }
         : null;
     },

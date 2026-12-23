@@ -59,6 +59,7 @@ jobs:
       contents: read
     outputs:
       docs_only: ${{ steps.diff.outputs.docs_only }}
+      models: ${{ steps.diff.outputs.models }}
     steps:
       - uses: actions/checkout@v7
         if: github.event_name == 'pull_request'
@@ -75,6 +76,9 @@ jobs:
           set -euo pipefail
           if [[ "$EVENT" != pull_request ]]; then
             echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            # The release train checks the models; a push to main was checked in its PR.
+            if [[ "$EVENT" == push ]]; then models=false; else models=true; fi
+            echo "models=$models" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # --no-renames lists both sides of a move, so moving code into
@@ -87,6 +91,17 @@ jobs:
             echo "docs_only=true" >> "$GITHUB_OUTPUT"
           else
             echo "docs_only=false" >> "$GITHUB_OUTPUT"
+          fi
+          # A model, the code it copies (the quoted paths in scripts/models.ts,
+          # the only list), the runner, or the TLA-ts pin. No list: run them.
+          sources=$(grep -oE '"packages/[^"]+"' scripts/models.ts | tr -d '"' || true)
+          model=$(printf '%s\n' "$files" | grep -E '^(test/models/|scripts/models\.ts$)' || true)
+          source=$(printf '%s\n' "$files" | grep -Fx -- "$sources" || true)
+          pin=$(git diff HEAD^1 HEAD -- package.json bun.lock | grep -E '^[-+] *"tla":' || true)
+          if [[ -z "$sources" || -n "$model" || -n "$source" || -n "$pin" ]]; then
+            echo "models=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "models=false" >> "$GITHUB_OUTPUT"
           fi
 
   # Static gates that need no build: one install, all checks in parallel.
@@ -177,6 +192,38 @@ jobs:
             fi
           done
           exit "$failed"
+
+  # Every order of the steps of Workit's own concurrent protocols
+  # (docs/agents/testing.md#model-checks). "test (ubuntu-latest)" requires it.
+  models:
+    name: model checks
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.models != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Restore bun cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-
+
+      - name: Install deps
+        run: bun install --frozen-lockfile
+
+      - name: Check the models
+        run: bun run models
 
   # Every test directory on Linux (unit + packaging tiers), so a new suite
   # cannot silently escape CI. The unit tier runs as four shards balanced by
@@ -314,7 +361,7 @@ jobs:
 
   test:
     name: test (ubuntu-latest)
-    needs: [changes, unit, packaging]
+    needs: [changes, unit, packaging, models]
     # Always runs, so a failed, timed-out or cancelled leg fails this required
     # check instead of skipping it (a skipped check counts as passing).
     if: ${{ always() }}
@@ -326,8 +373,11 @@ jobs:
         env:
           LEGS: ${{ needs.unit.result }} ${{ needs.packaging.result }}
           DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
+          MODELS: ${{ needs.models.result }}
+          MODELS_CHANGED: ${{ needs.changes.outputs.models }}
         run: |
-          echo "ubuntu legs: $LEGS (docs_only=$DOCS_ONLY)"
+          echo "ubuntu legs: $LEGS (docs_only=$DOCS_ONLY), models: $MODELS (changed=$MODELS_CHANGED)"
+          if [[ "$MODELS" != success && ! ("$MODELS" == skipped && "$MODELS_CHANGED" == false) ]]; then exit 1; fi
           if [[ "$LEGS" == "success success" ]]; then exit 0; fi
           if [[ "$LEGS" == "skipped skipped" && "$DOCS_ONLY" == true ]]; then exit 0; fi
           exit 1

@@ -6,6 +6,7 @@ import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import { ledgerDeps } from "@/packages/workit-cli/src/verbs/ledger";
 import { checkVerdicts, readLedger } from "@/packages/workit-core/src/ledger";
+import { judgingTip } from "@/test/shared/helpers/judging-tip";
 
 // #759: the user voids a verdict that is wrong on its face (filed on the wrong
 // repo or branch) from a terminal; an agent shell never can.
@@ -63,7 +64,7 @@ const userEnv = (): NodeJS.ProcessEnv => {
 const run = async (cwd: string, argv: string[], env: NodeJS.ProcessEnv) => {
   let stdout = "";
   let stderr = "";
-  const code = await main(argv, {
+  const code = await main(judgingTip(cwd, argv), {
     cwd,
     env,
     stdout: (text) => void (stdout += text),

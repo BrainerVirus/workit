@@ -1,24 +1,14 @@
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { detectBranchPolicy } from "./branch-policy";
-import { configDir } from "./config";
+import { configDir, editConfigFile, type OpenConfigFile } from "./config";
 import {
   readWorkspacesResult,
   resolveWorkspaceFrom,
   validateWorkspaceGlob,
   validateWorkspacesDocument,
-  workspacesRevision,
   type WorkspaceConfig,
 } from "./workspaces";
-
-const readFileSafe = (p: string): string | null => {
-  try {
-    return readFileSync(p, "utf8");
-  } catch {
-    return null;
-  }
-};
 
 // The one proposal→write path for a workspace branch policy.
 export function applyWorkspaceBranchPolicy(opts: {
@@ -27,17 +17,36 @@ export function applyWorkspaceBranchPolicy(opts: {
 }): Record<string, any> {
   const { workspace_root, env = process.env } = opts;
   const dir = path.join(env.WORKIT_CONFIG ?? configDir());
+  const wsPath = path.join(dir, "workspaces.json");
+  // git runs before the lock is taken: a holder keeps it for milliseconds.
+  const detection = detectBranchPolicy(workspace_root);
+  try {
+    return editConfigFile(wsPath, (open) => applyLocked(workspace_root, env, dir, detection, open));
+  } catch (error) {
+    return {
+      ok: false,
+      error: `failed to write ${wsPath}: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+}
+
+/** applyWorkspaceBranchPolicy under the file's lock: everything is read here. */
+function applyLocked(
+  workspace_root: string,
+  env: NodeJS.ProcessEnv,
+  dir: string,
+  detection: ReturnType<typeof detectBranchPolicy>,
+  { write }: OpenConfigFile,
+): Record<string, any> {
   const {
     status,
     path: wsPath,
     entries,
     document,
-    revision,
     error: workspacesError,
   } = readWorkspacesResult(dir);
   if (status === "malformed" || status === "invalid")
     return { ok: false, error: workspacesError ?? `invalid workspaces.json: ${wsPath}` };
-  const detection = detectBranchPolicy(workspace_root);
   const name = path.basename(workspace_root);
   const integration = (env.WORKIT_BP_INTEGRATION ?? detection.integration) as "pr" | "merge";
   const policy = {
@@ -73,32 +82,7 @@ export function applyWorkspaceBranchPolicy(opts: {
     return { ok: false, error: `workspace name ${JSON.stringify(name)} is already configured` };
   const proposed = validateWorkspacesDocument({ ...document, workspaces: next }, wsPath);
   if (proposed.status !== "valid") return { ok: false, error: proposed.error };
-  if (workspacesRevision(readFileSafe(wsPath)) !== revision)
-    return {
-      ok: false,
-      error: `workspaces.json changed while applying the branch policy: ${wsPath}`,
-    };
-  mkdirSync(path.dirname(wsPath), { recursive: true });
-  const tmp = `${wsPath}.${process.pid}.tmp`;
-  try {
-    writeFileSync(tmp, JSON.stringify({ ...document, workspaces: next }, null, 2) + "\n", "utf8");
-    if (workspacesRevision(readFileSafe(wsPath)) !== revision) {
-      rmSync(tmp, { force: true });
-      return {
-        ok: false,
-        error: `workspaces.json changed while applying the branch policy: ${wsPath}`,
-      };
-    }
-    renameSync(tmp, wsPath);
-  } catch (error) {
-    try {
-      rmSync(tmp, { force: true });
-    } catch {}
-    return {
-      ok: false,
-      error: `failed to write ${wsPath}: ${error instanceof Error ? error.message : String(error)}`,
-    };
-  }
+  write(JSON.stringify({ ...document, workspaces: next }, null, 2) + "\n");
   return {
     ok: true,
     status: existing ? "updated" : "configured",

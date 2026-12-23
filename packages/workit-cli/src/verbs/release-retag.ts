@@ -7,9 +7,10 @@
 // one `release.retagged` row records the old and new commit.
 import { INLINE_UNASKED_ENV } from "@workit-dev/core/src/approvals/store";
 import { UNSAFE_TEXT } from "@workit-dev/core/src/approvals/inline";
-import { moveReleaseTag } from "@workit-dev/core/src/git/ops";
+import { git, moveReleaseTag } from "@workit-dev/core/src/git/ops";
+import { recordStep, unfinishedStep } from "@workit-dev/core/src/git/release";
 import { planRetag, repointForgeRelease } from "@workit-dev/core/src/git/release-retag";
-import { parseRemoteUrl } from "@workit-dev/core/src/git/rev";
+import { parseRemoteUrl, resolveRef } from "@workit-dev/core/src/git/rev";
 import { actorFromEnv, appendObserved } from "@workit-dev/core/src/ledger";
 import { shellQuote } from "../install/paths";
 import { emit, fail, ok, type Io } from "../output";
@@ -44,14 +45,28 @@ export async function releaseRetag(flags: ParsedFlags, io: Io, deps: GrantDeps):
     (r) => (r.ok ? "done" : "failed"),
   );
   if (!planned.ok) return forgeFail(io, planned, { tag });
-  const { rawUrl, previous, message, ...plan } = planned.data;
+  const { rawUrl, previous, message, ...read } = planned.data;
+  // The tag is there because a retag the user approved moved it and stopped
+  // before its forge release and its row: go on from the move, on that yes.
+  const started = read.from === read.to ? unfinishedStep(io.cwd, "retag", { tag }) : null;
+  const stopped = started?.head === read.to && typeof started.from === "string" ? started : null;
+  const plan = stopped ? { ...read, from: String(stopped.from) } : read;
   const data = { ...plan, annotated: message !== null };
+  const command = `workit release retag ${word(tag, "<tag>")} ${plan.to}`;
+  const actor = actorFromEnv(io.env);
+  if (stopped) {
+    // The failed push put the local tag back: it follows the remote again,
+    // unless the user moved it since.
+    const local = resolveRef(io.cwd, `refs/tags/${tag}`);
+    if (local === null || local === plan.from)
+      git(io.cwd, ["update-ref", `refs/tags/${tag}`, previous]);
+    return finishRetag();
+  }
   if (plan.from === plan.to)
     return emit(io, ok({ ...data, moved: false }), () => [
       `${tag} on ${plan.remote} is already at ${short(plan.to)}; nothing moved`,
     ]);
   // The user's own yes: only a person at a terminal outside an agent host.
-  const command = `workit release retag ${word(tag, "<tag>")} ${plan.to}`;
   const agent = agentMarker(io.env);
   const unasked = io.env[INLINE_UNASKED_ENV];
   if (unasked || agent || !deps.interactive()) {
@@ -80,6 +95,8 @@ export async function releaseRetag(flags: ParsedFlags, io: Io, deps: GrantDeps):
   if (answer === null) return cancelled(io);
   if (answer.trim() !== tag)
     return emit(io, fail("blocked", `retag not approved; ${tag} stays at ${short(plan.from)}`));
+  // Recorded before the move: a push that lands unseen is finished by a rerun.
+  recordStep(io.cwd, actor, "retag", "started", { tag, head: plan.to, from: plan.from });
   const moved = progressFor(io).runSync(
     `Moving ${tag} to ${short(plan.to)}`,
     () =>
@@ -94,50 +111,58 @@ export async function releaseRetag(flags: ParsedFlags, io: Io, deps: GrantDeps):
     (r) => (r.ok ? "done" : "failed"),
   );
   if (!moved.ok) return forgeFail(io, moved, { tag });
-  // A local path remote has no forge; elsewhere the release follows the tag.
-  const local = parseRemoteUrl(rawUrl)?.protocol === "file";
-  let forge: { repointed: boolean; url: string | null; note: string | null; error?: string };
-  if (local)
-    forge = {
-      repointed: false,
-      url: null,
-      note: "the push remote is a local path: no forge release",
-    };
-  else {
-    const connected = connect(io, plan.production);
-    const repointed = connected.ok ? repointForgeRelease(connected.data, tag, plan.to) : connected;
-    forge = repointed.ok
-      ? repointed.data
-      : {
-          repointed: false,
-          url: null,
-          note: `the tag moved, but its forge release was not re-pointed: ${repointed.error}`,
-          error: repointed.error,
-        };
+  return finishRetag();
+
+  /** The forge release follows the tag, then the move is recorded. */
+  function finishRetag(): number {
+    // A local path remote has no forge; elsewhere the release follows the tag.
+    const local = parseRemoteUrl(rawUrl)?.protocol === "file";
+    let forge: { repointed: boolean; url: string | null; note: string | null; error?: string };
+    if (local)
+      forge = {
+        repointed: false,
+        url: null,
+        note: "the push remote is a local path: no forge release",
+      };
+    else {
+      const connected = connect(io, plan.production);
+      const repointed = connected.ok
+        ? repointForgeRelease(connected.data, tag, plan.to)
+        : connected;
+      forge = repointed.ok
+        ? repointed.data
+        : {
+            repointed: false,
+            url: null,
+            note: `the tag moved, but its forge release was not re-pointed: ${repointed.error}`,
+            error: repointed.error,
+          };
+    }
+    appendObserved(io.cwd, {
+      type: "release.retagged",
+      actor,
+      tag,
+      version: plan.version,
+      remote: plan.remote,
+      from: plan.from,
+      to: plan.to,
+      forgeRepointed: forge.repointed,
+      via: "terminal",
+    });
+    const result = { ...data, moved: true, forge };
+    const said = `moved ${tag} on ${plan.remote} from ${short(plan.from)} to ${short(plan.to)}; remote tag verified`;
+    if (forge.error)
+      return emit(
+        io,
+        fail("failed", `${said}; ${forge.note}`, {
+          unblock: `${command}  # again: the tag already moved, so it only re-points the forge release`,
+          data: result,
+        }),
+      );
+    recordStep(io.cwd, actor, "retag", "done", { tag });
+    return emit(io, ok(result), () => [
+      `${said}${forge.repointed ? `; forge release re-pointed${forge.url ? `: ${forge.url}` : ""}` : ""}`,
+      ...(forge.note ? [`note: ${forge.note}`] : []),
+    ]);
   }
-  appendObserved(io.cwd, {
-    type: "release.retagged",
-    actor: actorFromEnv(io.env),
-    tag,
-    version: plan.version,
-    remote: plan.remote,
-    from: plan.from,
-    to: plan.to,
-    forgeRepointed: forge.repointed,
-    via: "terminal",
-  });
-  const result = { ...data, moved: true, forge };
-  const said = `moved ${tag} on ${plan.remote} from ${short(plan.from)} to ${short(plan.to)}; remote tag verified`;
-  if (forge.error)
-    return emit(
-      io,
-      fail("failed", `${said}; ${forge.note}`, {
-        unblock: `re-point the release ${tag} on the forge to ${plan.to} by hand (the tag already moved, so a rerun changes nothing)`,
-        data: result,
-      }),
-    );
-  return emit(io, ok(result), () => [
-    `${said}${forge.repointed ? `; forge release re-pointed${forge.url ? `: ${forge.url}` : ""}` : ""}`,
-    ...(forge.note ? [`note: ${forge.note}`] : []),
-  ]);
 }

@@ -2,6 +2,7 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
+  statSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -110,6 +111,28 @@ test("selected OpenCode applies, registers package-native assets, doctor verifie
     clean(dir);
   }
 });
+
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "Given a read-only opencode.json, When setup applies, Then its row fails saying so and the file keeps its bytes and mode",
+  () => {
+    const home = tempDir("workit-install-home-");
+    const dir = tempDir("workit-install-cfg-");
+    const opencodeCfg = path.join(home, ".config", "opencode", "opencode.json");
+    try {
+      mkdirSync(path.dirname(opencodeCfg), { recursive: true });
+      writeFileSync(opencodeCfg, '{"model":"m"}');
+      chmodSync(opencodeCfg, 0o400);
+      const row = apply(dir, home).entries.find((e) => e.file === opencodeCfg);
+      expect(row?.status).toBe("Failed");
+      expect(row?.detail).toContain("is read-only");
+      expect(readFileSync(opencodeCfg, "utf8")).toBe('{"model":"m"}');
+      expect(statSync(opencodeCfg).mode & 0o777).toBe(0o400);
+    } finally {
+      clean(home);
+      clean(dir);
+    }
+  },
+);
 
 test("selected OpenCode configures idempotently; second apply changes nothing (WZ-14)", () => {
   const home = tempDir("workit-install-home-");
@@ -302,7 +325,8 @@ test("unreadable platform config is Failed with the path, never rewritten (EACCE
     expect(result.exitCode).toBe(1);
     const entry = result.entries.find((e) => e.file === opencodeCfg);
     expect(entry?.status).toBe("Failed");
-    expect(entry?.detail).toContain(opencodeCfg);
+    // macOS's temp dir is a symlink, and the write goes to the real file.
+    expect(entry?.detail).toContain(realpathSync(opencodeCfg));
     // no write attempt: the original bytes are untouched once perms are restored
     chmodSync(opencodeCfg, 0o644);
     expect(readFileSync(opencodeCfg, "utf8")).toBe(original);

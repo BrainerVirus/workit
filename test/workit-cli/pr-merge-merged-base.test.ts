@@ -7,6 +7,7 @@ import { forgeDeps } from "@/packages/workit-cli/src/verbs/forge-common";
 import { mergeGateDeps } from "@/packages/workit-core/src/forge/report";
 import { useConfigHome, type ConfigHome } from "../shared/grant-home";
 import { makeStackForge, type StackForge } from "@/test/shared/helpers/stack-forge";
+import { judgingTip } from "@/test/shared/helpers/judging-tip";
 
 // #752: PR B based on PR A's branch was merged into A's branch after A had
 // squash-merged into main with its branch kept, so B's change never reached
@@ -43,7 +44,7 @@ const run = async (argv: string[], cwd: string, session = "author-1") => {
     stdout: (text) => void (stdout += text),
     stderr: (text) => void (stderr += text),
   };
-  const code = await main(argv, io);
+  const code = await main(judgingTip(io.cwd, argv), io);
   return { code, stdout, stderr, json: () => JSON.parse(stdout) };
 };
 

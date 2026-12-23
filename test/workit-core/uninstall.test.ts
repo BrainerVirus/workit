@@ -5,13 +5,18 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
+  realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import * as fsMod from "node:fs";
+import fsDefault from "node:fs";
 import { applyUninstall, planUninstall } from "@/packages/workit-cli/src/admin/uninstall";
 
 // Uninstall planning/apply tests run ONLY on temp fixture homes (D-07): every
@@ -20,7 +25,8 @@ import { applyUninstall, planUninstall } from "@/packages/workit-cli/src/admin/u
 // (CA-11/CA-12/CA-14).
 
 const fixture = () => {
-  const root = mkdtempSync(path.join(os.tmpdir(), "wk-uninstall-"));
+  // Real path: a temp dir behind a link (macOS /var) is not the path the writer reads.
+  const root = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), "wk-uninstall-")));
   const home = path.join(root, "home");
   const configDir = path.join(home, ".config", "workit");
   mkdirSync(path.join(configDir, "skills"), { recursive: true });
@@ -61,6 +67,18 @@ const fixture = () => {
       writeFileSync(path.join(pluginDir, "rules", "x.mdc"), "rule");
     },
     cleanup: () => rmSync(root, { recursive: true, force: true }),
+  };
+};
+
+/** Replace readFileSync for both ways the code imports node:fs; returns the undo. */
+const readsThrough = (read: (file: string, real: () => string) => string) => {
+  const real = readFileSync;
+  const spies = [fsMod, fsDefault].map((mod) =>
+    spyOn(mod, "readFileSync").mockImplementation(((p: unknown, opts: unknown) =>
+      read(String(p), () => String(real(p as string, opts as undefined)))) as typeof readFileSync),
+  );
+  return () => {
+    for (const spy of spies) spy.mockRestore();
   };
 };
 
@@ -109,7 +127,8 @@ test("apply removes only workit entries; foreign bytes preserved elsewhere", () 
   const result = applyUninstall(planUninstall(f), f);
   expect(result.ok).toBe(true);
   const statuses = result.entries.map((e) => e.status);
-  expect(statuses.every((s) => s === "removed")).toBe(true);
+  // Three files stay without Workit's entries; the plugin directory goes.
+  expect(statuses).toEqual(["edited", "edited", "edited", "removed"]);
 
   const oc = JSON.parse(readFileSync(f.opencodeConfig, "utf8"));
   expect(oc.plugin).toEqual(["@other/pkg"]);
@@ -310,30 +329,134 @@ test("byte-compare read failure fails that action and stops the steps after it (
   const f = tracked();
   f.seedInstalled();
   const plan = planUninstall(f);
-  // Deterministic TOCTOU: the byte-compare re-read of settings.json (the third
-  // read of that path inside apply, after the up-front check and the parse)
-  // throws as if the file vanished after parse — the guard fails THIS action
-  // and the host's later steps are not run (#832 D2).
+  // Deterministic TOCTOU: the compare just before the write (the third read of
+  // settings.json inside apply, after the up-front check and the one under the
+  // lock) throws as if the file vanished: the guard fails THIS action and the
+  // host's later steps are not run (#832 D2).
   let settingsReads = 0;
-  const realReadFileSync = readFileSync;
-  const spy = spyOn(fsMod, "readFileSync").mockImplementation(((p: unknown, opts: unknown) => {
-    if (String(p) === f.cursorSettings && (settingsReads += 1) >= 3) {
+  const restore = readsThrough((file, real) => {
+    if (file === f.cursorSettings && (settingsReads += 1) >= 3)
       throw new Error("simulated vanish between reads");
-    }
-    return realReadFileSync(p as string, opts as undefined);
-  }) as typeof readFileSync);
+    return real();
+  });
   try {
     const result = applyUninstall(plan, f);
     const settingsEntry = result.entries.find((e) => e.path === f.cursorSettings)!;
     expect(settingsEntry.status).toBe("failed");
-    expect(settingsEntry.detail).toContain("read failed");
+    expect(settingsEntry.detail).toContain("not written: simulated vanish");
     expect(result.ok).toBe(false);
     // The steps after it did not run.
     expect(result.entries.find((e) => e.path === f.cursorMcp)!.status).toBe("not-run");
     expect(existsSync(f.cursorPluginDir)).toBe(true);
   } finally {
+    restore();
+  }
+});
+
+test.each([1, 2])(
+  "Given another program writes settings.json after uninstall's read %i of it, Then its change is kept, or the row fails naming the file",
+  (after) => {
+    const f = tracked();
+    f.seedInstalled();
+    const plan = planUninstall(f);
+    const theirs = JSON.parse(readFileSync(f.cursorSettings, "utf8"));
+    theirs.theme = "light";
+    let reads = 0;
+    const restore = readsThrough((file, real) => {
+      const text = real();
+      if (file === f.cursorSettings && (reads += 1) === after)
+        f.writeJson(f.cursorSettings, theirs);
+      return text;
+    });
+    let result: ReturnType<typeof applyUninstall>;
+    try {
+      result = applyUninstall(plan, f);
+    } finally {
+      restore();
+    }
+    const left = JSON.parse(readFileSync(f.cursorSettings, "utf8"));
+    expect(left.theme).toBe("light");
+    const row = result.entries.find((e) => e.path === f.cursorSettings)!;
+    if (row.status === "failed") expect(row.detail).toContain(f.cursorSettings);
+    else expect(left.enabled_plugins).toEqual({ other: true });
+    expect(applyUninstall(planUninstall(f), f).ok).toBe(true);
+    expect(JSON.parse(readFileSync(f.cursorSettings, "utf8"))).toEqual({
+      enabled_plugins: { other: true },
+      plugin_dirs: ["/unrelated/dir"],
+      theme: "light",
+    });
+  },
+);
+
+const settingsRow = (f: ReturnType<typeof fixture>) =>
+  applyUninstall(planUninstall(f), f).entries.find((e) => e.path === f.cursorSettings)!;
+
+test("Given another program writes settings.json while uninstall backs it up, Then its change stays and the row fails", () => {
+  const f = tracked();
+  f.seedInstalled();
+  const copy = fsDefault.copyFileSync;
+  const spy = spyOn(fsDefault, "copyFileSync").mockImplementation((from, to, mode) => {
+    copy(from, to, mode);
+    if (String(from) === f.cursorSettings) f.writeJson(f.cursorSettings, { theirs: true });
+  });
+  let row: ReturnType<typeof settingsRow>;
+  try {
+    row = settingsRow(f);
+  } finally {
     spy.mockRestore();
   }
+  expect(row.status).toBe("failed");
+  expect(row.detail).toContain("changed during this write");
+  expect(JSON.parse(readFileSync(f.cursorSettings, "utf8"))).toEqual({ theirs: true });
+});
+
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "Given a read-only settings.json, When uninstall runs, Then the row fails saying so and the file keeps its bytes and mode",
+  () => {
+    const f = tracked();
+    f.seedInstalled();
+    const before = readFileSync(f.cursorSettings, "utf8");
+    chmodSync(f.cursorSettings, 0o400);
+    const paths = { ...f, stateDir: path.join(f.root, "state") };
+    const result = applyUninstall(planUninstall(paths), paths);
+    const row = result.entries.find((e) => e.path === f.cursorSettings)!;
+    expect(row.status).toBe("failed");
+    expect(row.detail).toContain(`${f.cursorSettings} is read-only`);
+    expect(readFileSync(f.cursorSettings, "utf8")).toBe(before);
+    expect(statSync(f.cursorSettings).mode & 0o777).toBe(0o400);
+    // Cursor alone: OpenCode's edit has its own backup in this run's folder.
+    const cursorOnly = planUninstall(paths);
+    cursorOnly.hosts = cursorOnly.hosts.filter((h) => h.host === "cursor");
+    const second = { ...paths, stateDir: path.join(f.root, "state-2") };
+    expect(applyUninstall(cursorOnly, second).ok).toBe(false);
+    expect(existsSync(path.join(second.stateDir, "upgrades"))).toBe(false);
+  },
+);
+
+test("Given temp files of a killed writer and of a live one beside settings.json, When uninstall edits it, Then only the dead one's goes", () => {
+  const f = tracked();
+  f.seedInstalled();
+  const dead = Bun.spawnSync([process.execPath, "--version"], {
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 10_000,
+  }).pid;
+  writeFileSync(`${f.cursorSettings}.${dead}.tmp`, "secret");
+  writeFileSync(`${f.cursorSettings}.${process.ppid}.tmp`, "theirs");
+  expect(settingsRow(f).status).toBe("edited");
+  const left = readdirSync(path.dirname(f.cursorSettings)).filter((name) => name.endsWith(".tmp"));
+  expect(left).toEqual([`settings.json.${process.ppid}.tmp`]);
+});
+
+test("Given a directory at settings.json.lock, When uninstall runs, Then the row names it, and it stays", () => {
+  const f = tracked();
+  f.seedInstalled();
+  const lock = `${f.cursorSettings}.lock`;
+  mkdirSync(lock);
+  utimesSync(lock, 1, 1);
+  const row = settingsRow(f);
+  expect(row.status).toBe("failed");
+  expect(row.detail).toContain(`${lock} is a directory`);
+  expect(existsSync(lock)).toBe(true);
 });
 
 test("rm allow-list survives an ancestor-symlinked HOME (realpath belt does not over-block)", () => {

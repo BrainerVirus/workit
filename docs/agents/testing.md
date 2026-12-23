@@ -84,6 +84,45 @@ commands stay serial; the CI shards choose their own mode ([below](#ci-shards)).
   because `bin/` is how Claude Code puts `workit` on the agent's PATH, and
   fails on any other (#1060).
 
+## Model checks
+
+`bun run models` checks Workit's own concurrent protocols with
+[TLA-ts](https://github.com/aidenybai/tla-ts) (npm `tla`, a 0.0.x preview,
+pinned exactly): it runs every order of a model's steps, and prints the states
+it explored and, for each invariant that fails, the shortest trace.
+
+`test/models/worktree-trash.tla.ts` copies `core/cleanup.ts`: two cleanups, a
+restore, a purge, the user and a crash after any step never work on one
+worktree at once, lose a commit before its days in the trash are over, delete
+what the user changed or keeps, or delete a branch that a restore brought back.
+A cleanup that checked a worktree earlier can still move it to the trash again
+right after its restore; the branch stays.
+
+A model is a second copy of the logic, so a pass says nothing about code that
+moved on without it, nor about what its head comment lists as not modelled:
+
+- Each exported step names the function it stands for (`Code:`), and
+  `test/models/models.test.ts` fails when that function is gone or renamed.
+  When you change what such a function does, change the model in the same PR.
+- A step is one git command or file write. A read is in the same step as its
+  write only when both are under one claim; an earlier read is its own step.
+- A model says only what each step stands for, that rule, and a list of what is
+  not modelled. A known defect is no line of that list: fix the code first.
+- A model's constants are what the code does. `MODELS` in `scripts/models.ts`
+  lists the bugs that setting one puts in, and the invariants that must then
+  fail; a bug the model no longer finds fails the run. `--trace` prints each
+  trace state by state. `--alone` takes minutes: it also checks that a bug
+  marked `alone` breaks no other invariant.
+- `tla` exits 0 for a file it could not check. The runner fails instead when a
+  model does not load, has no invariant, runs no step, has an export TLA-ts
+  skips, or does not end in 90 s.
+
+Keep a model small (about 10,000 states a search; `parts` in `MODELS` splits
+one): a few actors and unions of string literals. A protocol without a race
+between processes or events belongs in a table test. CI's `model checks` job
+runs when a model, the code it copies, the runner or the `tla` pin changes, and
+on the release train; it reads that code's paths from `sources` in `MODELS`.
+
 ## Agent-behaviour eval
 
 Changes to what agents see (hook text, nudges, denials, tool schemas, skills,

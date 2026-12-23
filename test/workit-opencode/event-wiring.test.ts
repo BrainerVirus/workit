@@ -3,7 +3,9 @@
 // call's input is `{ id }`, and a background subagent that runs out of quota
 // ends as `session.execution.failed` long after its launch completed.
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import {
   exhaustedProviders,
@@ -343,4 +345,27 @@ test("Given an event no handler can read, and then a stream that breaks, When a 
   await plugin.emit("session.execution.started", { sessionID: CHILD });
   await until("the stream breaks", () => !plugin.stream.ends);
   await seen("the death after the stream broke");
+});
+
+test("Given a repository Workit does not manage, When OpenCode runs in it with the plugin, Then nothing appears under .git/workit", async () => {
+  const root = mkdtempSync(path.join(tmpdir(), "workit-oc-plain-"));
+  try {
+    spawnSync("git", ["init", "-q", "-b", "main", root], { timeout: 10_000 });
+    const plugin = await boot(root);
+    await plugin.context(LEAD);
+    await plugin.context(CHILD);
+    await plugin.before("shell", LEAD, { command: "git status" });
+    await plugin.before("subagent", LEAD, { agent: "general", description: "Look", prompt: "Go." });
+    await plugin.after(LEAD);
+    await plugin.before("read", CHILD, { path: "a.txt" });
+    await plugin.after(CHILD);
+    for (const type of ["started", "succeeded", "failed"])
+      for (const sessionID of [CHILD, LEAD])
+        await plugin.emit(`session.execution.${type}`, { sessionID });
+    await plugin.emit("session.deleted", { sessionID: CHILD });
+    await Bun.sleep(30);
+    expect(existsSync(path.join(root, ".git", "workit"))).toBe(false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

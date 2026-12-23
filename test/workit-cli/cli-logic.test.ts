@@ -13,9 +13,7 @@ import {
   shouldWriteWorkspaces,
   validateBaseUrl,
   validateLocale,
-  writeWorkspaces,
 } from "@/packages/workit-cli/src/logic";
-import { readWorkspacesResult, resolveWorkspace } from "@/packages/workit-core/src/core/workspaces";
 import { PRESETS, type ToolkitConfig } from "@/packages/workit-core/src/core/config";
 import { withTempConfigDir as withConfigDir } from "@/test/shared/helpers/env";
 
@@ -301,72 +299,6 @@ test("shouldWriteWorkspaces: same list → false, different → true", () => {
   ).toBe(true);
 });
 
-test("writeWorkspaces replaces the whole list", () => {
-  withConfigDir((dir) => {
-    const a = writeWorkspaces([entry("work", "/home/**/work/**")]);
-    expect(a.ok).toBe(true);
-    expect(a.path).toBe(wsFile(dir));
-    expect(loadWorkspaces()).toEqual([entry("work", "/home/**/work/**")]);
-
-    writeWorkspaces([entry("personal", "/home/**/personal/**")]);
-    expect(loadWorkspaces()).toEqual([entry("personal", "/home/**/personal/**")]);
-  });
-});
-
-test("writeWorkspaces removes entries when written with fewer", () => {
-  withConfigDir((_dir) => {
-    writeWorkspaces([entry("work", "/home/**/work/**"), entry("personal", "/home/**/personal/**")]);
-    writeWorkspaces([entry("work", "/home/**/work/**")]);
-    expect(loadWorkspaces()).toEqual([entry("work", "/home/**/work/**")]);
-  });
-});
-
-test("writeWorkspaces preserves unrelated metadata and rejects stale revisions", () => {
-  withConfigDir((dir) => {
-    const original = {
-      futureConfig: { retain: true },
-      workspaces: [entry("work", "/home/**/work/**")],
-    };
-    writeFileSync(wsFile(dir), JSON.stringify(original, null, 2) + "\n", "utf8");
-    const revision = readWorkspacesResult(dir).revision!;
-    const r = writeWorkspaces([entry("work", "/home/**/new-work/**")], {
-      expectedRevision: revision,
-    });
-    expect(r.ok).toBe(true);
-    expect(JSON.parse(readFileSync(wsFile(dir), "utf8"))).toEqual({
-      futureConfig: { retain: true },
-      workspaces: [entry("work", "/home/**/new-work/**")],
-    });
-    const stale = writeWorkspaces([entry("personal", "/home/**/personal/**")], {
-      expectedRevision: revision,
-    });
-    expect(stale.ok).toBe(false);
-    expect(stale.error).toContain("reload before writing");
-    expect(loadWorkspaces()).toEqual([entry("work", "/home/**/new-work/**")]);
-  });
-});
-
-test("writeWorkspaces refuses to overwrite malformed existing config", () => {
-  withConfigDir((dir) => {
-    const before = "garbage{{";
-    writeFileSync(wsFile(dir), before, "utf8");
-    const r = writeWorkspaces([entry("work", "/home/**/work/**")]);
-    expect(r.ok).toBe(false);
-    expect(r.error).toContain("not valid JSON");
-    expect(readFileSync(wsFile(dir), "utf8")).toBe(before);
-  });
-});
-
-test("written file resolves via resolveWorkspace (parity CA-02)", () => {
-  withConfigDir((dir) => {
-    const projectDir = path.join(dir, "projects", "work", "repo");
-    writeWorkspaces([
-      entry("work", `${path.join(dir, "projects", "work", "**").split(path.sep).join("/")}`),
-    ]);
-    expect(resolveWorkspace(projectDir)?.name).toBe("work");
-  });
-});
-
 test("skip = no writeWorkspaces call → file untouched", () => {
   withConfigDir((dir) => {
     const original =
@@ -374,82 +306,5 @@ test("skip = no writeWorkspaces call → file untouched", () => {
     writeFileSync(wsFile(dir), original, "utf8");
     expect(loadWorkspaces()).toEqual([entry("work", "/home/**/work/**")]);
     expect(readFileSync(wsFile(dir), "utf8")).toBe(original);
-  });
-});
-
-test("writeWorkspaces keeps YouTrack independent and rejects an unknown issue tracker without writing", () => {
-  withConfigDir((dir) => {
-    const entries = [
-      {
-        name: "work",
-        glob: "/w/**",
-        vcs: { provider: "github" as const },
-        youtrack: { link_issues: true },
-      },
-      { name: "x", glob: "/x/**", youtrack: { link_issues: true } },
-    ];
-    expect(writeWorkspaces(entries).ok).toBe(true);
-    const before = readFileSync(wsFile(dir), "utf8");
-    const unknownTracker = writeWorkspaces([
-      {
-        name: "personal",
-        glob: "/p/**",
-        vcs: { provider: "gitlab" },
-        issues: { provider: "jira" as never, link: true },
-      },
-    ]);
-    expect(unknownTracker.ok).toBe(false);
-    expect(unknownTracker.error).toContain("issues.provider");
-    expect(readFileSync(wsFile(dir), "utf8")).toBe(before);
-    expect(loadWorkspaces()).toEqual(entries);
-  });
-});
-
-test("writeWorkspaces accepts matching provider/linking combos", () => {
-  withConfigDir((_dir) => {
-    const gitlabYt = writeWorkspaces([
-      {
-        name: "work",
-        glob: "/w/**",
-        vcs: { provider: "gitlab", defaultTargetBranch: "develop" },
-        youtrack: { link_issues: true },
-      },
-    ]);
-    expect(gitlabYt.ok).toBe(true);
-
-    const githubIssues = writeWorkspaces([
-      {
-        name: "personal",
-        glob: "/p/**",
-        vcs: { provider: "github", defaultTargetBranch: "main" },
-        issues: { provider: "github", link_on_pr: true },
-      },
-    ]);
-    expect(githubIssues.ok).toBe(true);
-  });
-});
-
-test("writeWorkspaces validates entries: no name / no glob / bad provider / null → error, file not written", () => {
-  withConfigDir((dir) => {
-    const missingName = writeWorkspaces([{ glob: "/x/**" } as { name: string; glob: string }]);
-    expect(missingName.ok).toBe(false);
-    expect(missingName.error).toContain("name");
-
-    const missingGlob = writeWorkspaces([{ name: "work" } as { name: string; glob: string }]);
-    expect(missingGlob.ok).toBe(false);
-    expect(missingGlob.error).toContain("glob");
-
-    const badProvider = writeWorkspaces([
-      { name: "x", glob: "/x/**", vcs: { provider: "bitbucket" as never } },
-    ]);
-    expect(badProvider.ok).toBe(false);
-    expect(badProvider.error).toContain("bitbucket");
-
-    const nullEntry = writeWorkspaces([null as never]);
-    expect(nullEntry.ok).toBe(false);
-    expect(nullEntry.error).toContain("null");
-
-    expect(existsSync(wsFile(dir))).toBe(false);
-    expect(loadWorkspaces()).toEqual([]);
   });
 });

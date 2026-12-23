@@ -1,6 +1,9 @@
 import { TaskStore } from "@workit-dev/core/src/core";
 import { sessionCompactContext, unfinishedTaskOffer } from "@workit-dev/core/hooks";
 
+/** The lines the V2 lifecycle keeps in a continued worker's scope description, in full: a lead's own stay. */
+export const CONTINUATION_LINE = /^(?:RUN: \d+|CONTINUING CALL: \S+)$/u;
+
 export const compactContextFor = (root: string, sessionID: string): string | null => {
   try {
     return sessionCompactContext(
@@ -52,12 +55,14 @@ export const workerContextFor = (
       if (!task.ok) return null;
       const worker = task.data.workers.find((item) => item.id === bound.workerId);
       if (!worker) continue;
+      const { scope } = worker.data.assignment;
+      const lines = scope.description.split("\n").filter((line) => !CONTINUATION_LINE.test(line));
       return JSON.stringify({
         taskId: task.data.id,
         workerId: worker.id,
         session: { kind: "host", host: "opencode", handle: sessionID },
         role: worker.data.assignment.role,
-        scope: worker.data.assignment.scope,
+        scope: { ...scope, description: lines.join("\n") },
         readOnly: worker.data.assignment.role !== "implementer",
         stoppingCondition: worker.data.assignment.stoppingCondition,
       });

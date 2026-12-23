@@ -155,7 +155,7 @@ test("Given --follow-tags, When a raw push runs, Then it is refused whatever tag
       [follow, "git push origin feature/x"],
       ["git push --follow", "git push"],
       ["git push --no-follow-tags --follow-tags -u origin feature/x", "-u origin feature/x`"],
-      ['git push --follow-tags origin "$B"', 'git push origin "$B"'],
+      ['git push --follow-tags origin "$B"', "git push origin <ref>"],
     ]) {
       const reason = denial(root, command);
       expect(reason, command).toContain("tags nobody named");

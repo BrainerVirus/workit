@@ -22,7 +22,8 @@ const named = (s: string, name: string) => s === name || s.startsWith(`${name}@`
 /**
  * True when a plugin identity is a Workit entry. Matched by exact identity,
  * never by substring: an unrelated plugin whose id merely contains "workit"
- * is preserved (D3). Path-style identities are
+ * is preserved (D3), and so is npm's own `workit`: Workit never wrote a bare
+ * name. Path-style identities are
  * compared with normalized separators so a Windows file:// pin (backslashes)
  * still matches the packages/workit-* path checks.
  */
@@ -33,13 +34,7 @@ export function isWorkitPlugin(value: unknown): boolean {
     /\/(?:packages\/workit-(?:opencode|cursor)|node_modules\/@workit-dev\/(?:opencode|cursor))(?:\/|$)/.test(
       s,
     );
-  return (
-    named(s, "workit") ||
-    named(s, "local/workit") ||
-    named(s, "@workit-dev/opencode") ||
-    named(s, "@workit-dev/cursor") ||
-    (url && pkgPath)
-  );
+  return named(s, "@workit-dev/opencode") || named(s, "@workit-dev/cursor") || (url && pkgPath);
 }
 
 /** Deduplicate every Workit plugin identity to one pin. */

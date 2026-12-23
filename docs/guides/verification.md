@@ -145,7 +145,7 @@ The ledger is a repo-wide, append-only record shared by all worktrees.
 ```bash
 workit ledger decision "Use SQLite for the cache" --why "single-process, no server"
 workit ledger ruling "Skip Windows for now" --why "no users" --cost-if-wrong "port later"
-workit ledger verdict verified --how "workit check test; drove the CLI" --kind live --capture .workit-scratch/run.log
+workit ledger verdict verified --head 1a2b3c4d5e6f --how "workit check test; drove the CLI" --kind live --capture .workit-scratch/run.log
 workit ledger verdict              # current and accepted verdicts for this branch
 workit ledger check [--pr <n>]     # verified, self-reviewed or unreviewed?
 workit ledger decision "Keep the flag off" --by decider --why "reversible" --view "A: on" --view "B: off"  # a tie-breaker agent's call: never the user's answer, never a verdict
@@ -197,9 +197,9 @@ Workit computes a review lane from the diff of the branch against its base
 | Lane | When | Needs |
 | --- | --- | --- |
 | `none` | only docs (`.md`, `.mdx`, `.rst`, `.adoc` outside agent instructions, or a bare `LICENSE`/`CHANGELOG`; a `.txt` such as `requirements.txt` or `CMakeLists.txt` is behavior), comment, whitespace or formatting edits, or generated copies (`linguist-generated` in the base revision's `.gitattributes`) | no verdict |
-| `self` | at most 100 changed lines in at most 5 behavior files, no risk path, no lockfile or binary; or a [dependency bump](#additive-workflow-edits-and-dependency-bumps) | the author's own `--self` verdict (or an independent one); a dependency bump also needs green CI on the head |
-| `focused` | more than 100 lines, more than 5 behavior files, or a lockfile or binary change | an accepted non-author verdict |
-| `full` | 500+ lines, any file on a risk path, or a high-risk judgment | an accepted non-author verdict (a high-risk judgment still asks a `live` one at task close) |
+| `self` | at most 100 changed lines in at most 5 behavior files, no risk path, no [risk signal](#risk-read-from-the-changed-code), no lockfile or binary; only PNG images; or a [dependency bump](#additive-workflow-edits-and-dependency-bumps) | the author's own `--self` verdict (or an independent one); a dependency bump also needs green CI on the head |
+| `focused` | more than 100 lines, more than 5 behavior files, one kind of risk signal, or a lockfile or binary change (a whole PNG is not one) | an accepted non-author verdict |
+| `full` | 500+ lines, any file on a risk path, a login or permission signal, two kinds of risk signal, or a high-risk judgment | an accepted non-author verdict (a high-risk judgment still asks a `live` one at task close) |
 
 Lines count code, tests and agent instructions (`SKILL.md`, `AGENTS.md`,
 `CLAUDE.md`, `GEMINI.md`, `skills/`, `agents/`, `commands/`, `rules/`, `prompts/`);
@@ -234,6 +234,37 @@ formatting, it counts as a behavior change.
   `full`. Built in: a path part such as `auth`, `security`, `secret`, `gate`,
   `policy`, `hooks`, `release`, `migrations` or `.github/workflows` (never a
   test or a doc), CI files, every `.gitattributes`, and `.workit/risk-paths`.
+
+#### Risk read from the changed code
+
+A file's name says little about its risk, so Workit also reads the added and
+removed lines. The reason names the first line of each kind:
+`the changed code touches authentication or permission: src/users.ts:2 (inside
+login)`.
+
+**One signal raises the lane.** A login or permission signal, or two different
+kinds, makes it `full`; any other single kind makes it at least `focused`.
+
+| Signal | Examples |
+| --- | --- |
+| authentication or permission | an identifier such as `isAdmin`, `checkPermission`, `jwt`, `@PreAuthorize`; a `/login` route; an `Authorization` or CORS header; SQL `GRANT`; a Kubernetes role; any changed line inside a function, class or route named for one |
+| SQL | a query in a string, a raw query call, any statement in a `.sql` file |
+| process or code execution | `spawn`, `exec`, `eval`, `shell: true`, `subprocess`, `exec.Command`, `innerHTML` |
+| filesystem deletion or path | `rm`, `unlink`, `chmod`, `shutil.rmtree`, a path built from a request |
+| crypto or secret | hashing and ciphers, `apiKey`, `rejectUnauthorized`, `verify=False`, a key literal |
+| CI or release | a changed line of a pipeline, compose or `Dockerfile` |
+| new dependency | a dependency added, or moved to another source, in `package.json`, `go.mod`, `Cargo.toml`, `pyproject.toml` or `requirements*.txt` |
+
+Read by tokens, without a parser: TypeScript, JavaScript, Python, Java, Kotlin,
+Go, SQL, YAML, Dockerfile, and the scripts of HTML, Vue and Svelte. Comments,
+tests, docs and generated copies raise nothing. In any other language, or when
+a rule misses, the lane is what the size and the path make it.
+
+**Signals never lower a lane.** A generated or minified file (over 512 KB, or
+with a line over 4,000 characters) gets a plain scan that also reads comments
+and strings, and is listed as unread. A `.png` that is one whole image, with
+nothing after its end, needs only the author's own verdict; every other binary
+stays `focused`.
 
 #### Additive workflow edits and dependency bumps
 
@@ -437,7 +468,7 @@ dependency bump across a dozen services) is reviewed once. A non-author
 verifier judges one of the PRs and records its verdict with `--set <name>`:
 
 ```bash
-workit ledger verdict verified --how "<what was exercised>" --set deps-2026-11 \
+workit ledger verdict verified --head <commit judged> --how "<what was exercised>" --set deps-2026-11 \
   --session <lead>:<agent id> --token=<token>
 ```
 
@@ -556,7 +587,7 @@ one of these:
 An issued id is bound to its subagent: the hook mints a random token, hands it
 only to that subagent in its SubagentStart context, and stores only the
 token's sha256. The context carries the whole verdict command, filled in:
-`workit ledger verdict <verified|failed|blocked> --kind <live|unit> --branch <b> --session <lead>:<agent id> --token=<token> --how "…"`
+`workit ledger verdict <verified|failed|blocked> --kind <live|unit> --branch <b> --head <commit you read> --session <lead>:<agent id> --token=<token> --how "…"`
 (`--kind review` for a reviewer; the branch is the checkout's, or `<branch>`
 on a protected branch or a detached HEAD). A SubagentStart fired again for an
 id already issued prints no command: spawn a fresh verifier instead. An OpenCode child gets the same line without `--session` and
@@ -660,6 +691,22 @@ commits, and over a docs-only or bookkeeping (or, for a `unit` verdict,
 test-only) follow-up ([carry-over](#carry-over-and-stack-verdicts)). A dirty tree is refused, also when the
 branch is checked out in another worktree. Verdicts and author rows follow a
 `git branch -m` rename (through the branch's reflog).
+
+**A passing verdict names the commit it judged.** Note `git rev-parse HEAD`
+when you begin and record with `--head <that commit>` (7 or more characters of
+its id, never `HEAD` or a branch name). Without it a pass that is not `--self`
+is refused (`head_required`), naming the tip and when it landed, so a commit
+that lands while you read is never approved unseen. A verdict row is always
+for the tip. When the tip moved since the commit you name:
+
+- the same patch against the base (a rebase, amend, squash or empty commit) is
+  recorded for the tip, and the output says so;
+- any other pass is refused (`head_moved`), a docs-only change included,
+  naming what changed: read that `git diff`, then record again with
+  `--head <the tip>` and say so in `--how`, or record `failed`.
+
+`failed`, `blocked` and `--self` need no `--head`; a failure that names an
+older commit is recorded for the tip, and the output says which was read. With `--pr <n>` the commit must still be the PR's head.
 
 **Verdicts from a throwaway clone.** A clone has its own `.git`, so its
 ledger is deleted with it. Every verdict is therefore also appended to a
@@ -891,4 +938,4 @@ check behavior rather than reading code.
 
 ## Which checks a verdict needs
 
-A `test:packaging` script is the named check `packaging` (`workit check packaging`, under the lease). For a focused or full lane, `workit pr status` lists every configured check as `evidence`: fresh when a local `workit check` ran on that exact head (a run reused from a passing run of the same clean tree counts, see [checks.md](checks.md#reusing-a-passing-run)), or, in a focused lane, when CI is green for a check of that name. A full lane needs the local run there. A missing or red check is not `verified`: `workit ledger verdict verified` (or `tests-verified`) refuses while a configured check has a red local run on the head, or has no fresh passing local run and the head's PR CI is not green (no PR or unreadable CI counts as not green). The refusal names the `workit check <name>` to run, or `workit ci wait --pr <n>` to wait for CI. A check red on the head and also red in the last local run of its configured command on the merge base (`workit check <name>`; an ad-hoc `workit check --name <name> -- <cmd>` there does not count) is a pre-existing red: it does not refuse the verdict, the verdict row records `pre-existing red: <name> (base <sha>; failures not compared)`, and `pr status` shows it as `~ <name>: pre-existing red`. Red on the head with no run on the merge base still refuses, and the refusal names the commands that record one (`git worktree add --detach <new dir> <sha>`, then `workit check --cwd <new dir> <name>`). A run records pass or fail only, so a new failure inside a check already red on the merge base is not told apart from the old ones: review that check's log on the head when the change touches what it covers. A verifier's or reviewer's SubagentStart text (Claude Code, Codex) lists the configured checks it runs.
+A `test:packaging` script is the named check `packaging` (`workit check packaging`, under the lease). For a focused or full lane, `workit pr status` lists every configured check as `evidence`: fresh when a local `workit check` ran on that exact head (a run reused from a passing run of the same clean tree counts, see [checks.md](checks.md#reusing-a-passing-run)), or, in a focused lane, when CI is green for a check of that name. A full lane needs the local run there. A missing or red check is not `verified`: `workit ledger verdict verified` (or `tests-verified`) refuses while a configured check has a red local run on the head, or has no fresh passing local run and the head's PR CI is not green (no PR or unreadable CI counts as not green). The refusal names the `workit check <name>` to run, or `workit ci wait --pr <n>` to wait for CI. A check red on the head and also red in the last local run of its configured command on the merge base (`workit check <name>`; an ad-hoc `workit check --name <name> -- <cmd>` there does not count) is a pre-existing red: it does not refuse the verdict, the verdict row records `pre-existing red: <name> (base <sha>; failures not compared)`, and `pr status` shows it as `~ <name>: pre-existing red`. Red on the head with no run on the merge base still refuses, and the refusal names the commands that record one (`git worktree add --detach <new dir> <sha>`, then `workit check --cwd <new dir> <name>`). A check that the committed checks config of the head has and that of the merge base does not is new: its red is the change's own, and no run on the merge base is asked for. A run records pass or fail only, so a new failure inside a check already red on the merge base is not told apart from the old ones: review that check's log on the head when the change touches what it covers. A verifier's or reviewer's SubagentStart text (Claude Code, Codex) lists the configured checks it runs.

@@ -26,9 +26,6 @@ test("isWorkitPlugin matches every Workit identity, never unrelated plugins or t
     "file:///x/node_modules/@workit-dev/opencode",
     "file:///x/node_modules/@workit-dev/opencode/dist/plugin.js",
     "file:///x/packages/workit-opencode/src/plugin.ts",
-    "workit",
-    "local/workit",
-    "workit@1.0.0",
   ]) {
     expect(isWorkitPlugin(id), id).toBe(true);
   }
@@ -36,6 +33,10 @@ test("isWorkitPlugin matches every Workit identity, never unrelated plugins or t
     "@dietrichgebert/ponytail",
     "@opencode-ai/plugin",
     "my-plugin",
+    // npm's `workit` is someone else's package; Workit never wrote a bare name.
+    "workit",
+    "local/workit",
+    "workit@1.0.0",
     "@workit-dev/opencode-helper",
     "@workit-dev/cursor-tools",
     "@workit-dev/opencode-extra",

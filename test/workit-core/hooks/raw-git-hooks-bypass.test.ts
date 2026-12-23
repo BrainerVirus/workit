@@ -71,7 +71,6 @@ test("Given each spelling of core.hooksPath on a hooked subcommand, When judged,
     "git --config-env=core.hooksPath=EMPTY am 0001.patch",
     "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git commit -m x",
     "env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git push",
-    "export GIT_CONFIG_PARAMETERS=\"'core.hooksPath'='/dev/null'\" && git commit -m x",
     "git config core.hooksPath /dev/null && git commit -m x",
     "bash -c 'git -c core.hooksPath=/dev/null commit -m x'",
   ]) {

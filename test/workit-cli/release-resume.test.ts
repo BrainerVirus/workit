@@ -1,0 +1,577 @@
+import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { main } from "@/packages/workit-cli/src/main";
+import type { Io } from "@/packages/workit-cli/src/output";
+import { forgeDeps } from "@/packages/workit-cli/src/verbs/forge-common";
+import { grantsHome } from "@/packages/workit-core/src/autonomy";
+import { branchHold, readLedger } from "@/packages/workit-core/src/ledger";
+import { fixture, replayRunner, replyError, type Reply } from "@/test/shared/helpers/forge-replay";
+import {
+  makeRemoteRepo,
+  sshForgeRemote,
+  withHome,
+  type RemoteRepo,
+} from "@/test/shared/helpers/git-remote";
+import { useConfigHome, type ConfigHome } from "../shared/grant-home";
+
+// A release verb that stopped goes on when it is run again: a push refused
+// because a base moved, a process killed between two steps (a real child,
+// killed by a git hook) and a forge write whose answer never came. A release
+// tag never moves: one that stands in the way is refused with the command that
+// clears it. Real checkouts on a local bare remote.
+
+setDefaultTimeout(120_000);
+
+const ROOT = path.resolve(import.meta.dir, "../..");
+const posix = test.skipIf(process.platform === "win32");
+
+let configDir = "";
+let configHome: ConfigHome;
+const original = { ...forgeDeps };
+beforeAll(() => {
+  configHome = useConfigHome("wk-release-resume-");
+  configDir = configHome.configDir;
+});
+afterAll(() => configHome.restore());
+
+const repos: RemoteRepo[] = [];
+afterEach(() => {
+  Object.assign(forgeDeps, original);
+  for (const name of ["workspaces.json", "config.json"])
+    rmSync(path.join(configDir, name), { force: true });
+  for (const repo of repos.splice(0)) repo.cleanup();
+});
+
+const run = async (argv: string[], cwd: string) => {
+  let stdout = "";
+  let stderr = "";
+  const io: Partial<Io> = {
+    cwd,
+    env: { ...process.env, WORKIT_SESSION_ID: "author-1" },
+    stdout: (text) => void (stdout += text),
+    stderr: (text) => void (stderr += text),
+  };
+  const code = await withHome(configHome.home, () => main([...argv, "--json"], io));
+  return { code, text: stdout + stderr, json: () => JSON.parse(stdout) };
+};
+
+const setup = (preset: "gitflow" | "github-flow", entry: Record<string, unknown> = {}) => {
+  writeFileSync(path.join(configDir, "config.json"), JSON.stringify({ branchPolicy: { preset } }));
+  const repo = makeRemoteRepo();
+  repos.push(repo);
+  writeFileSync(
+    path.join(configDir, "workspaces.json"),
+    JSON.stringify({
+      workspaces: [
+        {
+          name: "w",
+          glob: `${repo.root.replaceAll("\\", "/")}/**`,
+          autonomy: { release: true },
+          ...entry,
+        },
+      ],
+    }),
+  );
+  return repo;
+};
+
+const commit = (repo: RemoteRepo, file: string, text: string) => {
+  repo.write(file, text);
+  repo.git("add", "-A");
+  repo.git("commit", "-qm", `chore: ${file}`);
+  return repo.git("rev-parse", "HEAD");
+};
+
+/** git-flow: main plus a develop one commit ahead, both on origin. */
+const flowRepo = (entry: Record<string, unknown> = {}) => {
+  const repo = setup("gitflow", entry);
+  repo.git("switch", "-q", "-c", "develop");
+  commit(repo, "develop.txt", "develop\n");
+  repo.git("push", "-q", "origin", "develop");
+  return repo;
+};
+
+/** git-flow with release/1.0.0 started and bumped. */
+const releaseRepo = async (entry: Record<string, unknown> = {}) => {
+  const repo = flowRepo(entry);
+  const started = await run(["release", "start", "1.0.0"], repo.cwd);
+  expect(started.code, started.text).toBe(0);
+  commit(repo, "CHANGELOG.md", "# Changelog\n\n## [1.0.0] - 2026-10-14\n\n- the widget\n");
+  return repo;
+};
+
+const rows = (cwd: string, type: string) => {
+  const ledger = readLedger(cwd);
+  if (!ledger.ok) throw new Error(ledger.error);
+  return ledger.value.rows.filter((row) => row.type === type);
+};
+
+const remoteTag = (repo: RemoteRepo, tag: string) =>
+  repo.git("ls-remote", repo.bare, `refs/tags/${tag}^{}`).split("\t")[0] || null;
+
+const has = (repo: RemoteRepo, ancestor: string, tip: string) =>
+  repo.git("rev-list", "-n", "1", ancestor, `^${tip}`) === "";
+
+/** A push that never reaches the remote, with `then` done elsewhere before the rerun. */
+const refusedOnce = (repo: RemoteRepo, moved: () => void) => {
+  // The pre-push hook runs after the verb's own checks: the base moves right there.
+  const hook = path.join(repo.root, "hooks", "pre-push");
+  writeFileSync(hook, "#!/bin/sh\necho 'the remote moved' >&2\nexit 1\n", { mode: 0o755 });
+  return () => {
+    rmSync(hook);
+    moved();
+  };
+};
+
+// ---------------------------------------------------------------------------
+// a base that moved before the finish push
+
+const moves: Array<[string, string[]]> = [
+  ["develop", ["develop"]],
+  ["main", ["main"]],
+  ["both", ["develop", "main"]],
+];
+for (const [name, branches] of moves)
+  posix(
+    `Given a finish whose push was refused and ${name} moved on origin, When finish runs again, Then it merges the new commits in and finishes, with the tag still on the first merge`,
+    async () => {
+      const repo = await releaseRepo();
+      const elsewhere: Record<string, string> = {};
+      const move = refusedOnce(repo, () => {
+        for (const branch of branches)
+          elsewhere[branch] = repo.pushFromElsewhere(branch, `${branch}-elsewhere.txt`);
+      });
+      const first = await run(["release", "finish"], repo.cwd);
+      expect(first.code).not.toBe(0);
+      expect(first.json().data).toMatchObject({ step: "push" });
+      move();
+      // Dry run: the plan says what it will merge and moves nothing.
+      const before = repo.git("rev-parse", "main", "develop", "v1.0.0");
+      const dry = await run(["release", "finish", "1.0.0", "--dry-run"], repo.cwd);
+      expect(dry.code, dry.text).toBe(0);
+      for (const branch of branches)
+        expect(dry.json().data.steps).toContainEqual({
+          step: `merge origin/${branch} into ${branch} (it moved on the remote)`,
+          done: false,
+        });
+      expect(repo.git("rev-parse", "main", "develop", "v1.0.0")).toBe(before);
+      const merge = repo.git("rev-parse", "main");
+      const tagObject = repo.git("rev-parse", "v1.0.0");
+
+      const second = await run(["release", "finish", "1.0.0"], repo.cwd);
+      expect(second.code, second.text).toBe(0);
+      for (const [branch, sha] of Object.entries(elsewhere))
+        expect(has(repo, sha, `refs/heads/${branch}`), branch).toBe(true);
+      expect(repo.remoteTip("main")).toBe(repo.git("rev-parse", "main"));
+      expect(repo.remoteTip("develop")).toBe(repo.git("rev-parse", "develop"));
+      // A release tag never moves: it stays on the merge the first run made.
+      expect(repo.git("rev-parse", "v1.0.0")).toBe(tagObject);
+      expect(remoteTag(repo, "v1.0.0")).toBe(merge);
+      expect(has(repo, merge, "refs/remotes/origin/main")).toBe(true);
+      expect(has(repo, merge, "develop")).toBe(true);
+      expect(rows(repo.cwd, "release.finished")).toHaveLength(1);
+    },
+  );
+
+posix(
+  "Given origin/develop that moves between the finish's read and its push, When the push is refused, Then the unblock is a command that finishes the release",
+  async () => {
+    const repo = await releaseRepo();
+    // As the tag is written, somebody else's push lands on develop.
+    const other = path.join(repo.root, "elsewhere.sh");
+    repo.git("clone", "-q", repo.bare, path.join(repo.root, "racer"));
+    writeFileSync(
+      other,
+      `#!/bin/sh\nset -e\n[ "$1" = committed ] || exit 0\ngrep -q refs/tags/v1.0.0 || exit 0\nrm -f "$0"\nunset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE\nR='${repo.root}/racer'\ngit -C "$R" switch -q develop\ngit -C "$R" -c user.name=t -c user.email=t@t -c core.hooksPath=/dev/null commit -q --allow-empty -m 'chore: raced'\ngit -C "$R" -c core.hooksPath=/dev/null push -q origin develop\n`,
+      { mode: 0o755 },
+    );
+    repo.git("config", "core.hooksPath", path.join(repo.root, "race-hooks"));
+    mkdirSync(path.join(repo.root, "race-hooks"));
+    writeFileSync(
+      path.join(repo.root, "race-hooks", "reference-transaction"),
+      `#!/bin/sh\n[ -x '${other}' ] || exit 0\nexec '${other}' "$@"\n`,
+      { mode: 0o755 },
+    );
+    const first = await run(["release", "finish"], repo.cwd);
+    expect(first.code).not.toBe(0);
+    expect(first.json().error).toContain("non_fast_forward: origin/develop");
+    expect(first.json().unblock).toStartWith("workit release finish 1.0.0");
+    const second = await run(["release", "finish", "1.0.0"], repo.cwd);
+    expect(second.code, second.text).toBe(0);
+    expect(repo.remoteTip("develop")).toBe(repo.git("rev-parse", "develop"));
+  },
+);
+
+posix(
+  "Given a stopped finish and a commit of the user's own on a diverged develop, When finish runs, Then it is refused, and the printed command makes the next finish work",
+  async () => {
+    const repo = await releaseRepo();
+    const move = refusedOnce(repo, () => void repo.pushFromElsewhere("develop"));
+    await run(["release", "finish"], repo.cwd);
+    move();
+    repo.git("switch", "-q", "develop");
+    commit(repo, "own.txt", "own\n");
+    const refused = await run(["release", "finish", "1.0.0"], repo.cwd);
+    expect(refused.code).toBe(3);
+    expect(refused.json().error).toContain("branch_behind: local develop");
+    const unblock = String(refused.json().unblock);
+    expect(unblock).not.toContain("--ff-only");
+    expect(unblock).toContain("git switch develop && git reset --keep origin/develop");
+    repo.git("switch", "-q", "develop");
+    repo.git("reset", "--keep", "origin/develop");
+    const done = await run(["release", "finish", "1.0.0"], repo.cwd);
+    expect(done.code, done.text).toBe(0);
+    expect(has(repo, "v1.0.0", "develop")).toBe(true);
+  },
+);
+
+// ---------------------------------------------------------------------------
+// a kill between two steps
+
+/** A module that runs the CLI in `cwd` on `argv` (an expression) with this file's config. */
+const cliScript = (cwd: string, argv: string, before = "") => {
+  grantsHome.resolve(); // seals the config the child reads
+  return `
+    const { writeFileSync } = await import("node:fs");
+    const { grantsHome } = await import(${JSON.stringify(path.join(ROOT, "packages/workit-core/src/autonomy.ts"))});
+    grantsHome.resolve = () => ${JSON.stringify(configHome.home)};
+    const { main } = await import(${JSON.stringify(path.join(ROOT, "packages/workit-cli/src/main.ts"))});
+    ${before}
+    process.exit(await main(${argv}, { cwd: ${JSON.stringify(cwd)} }));
+  `;
+};
+
+const childEnv = () => ({
+  ...process.env,
+  HOME: configHome.home,
+  WORKIT_SESSION_ID: "author-1",
+});
+
+/**
+ * Run the verb in a real process and SIGKILL it as `ref` is written, in the
+ * checkout or on the remote, or in the pre-push hook (`push`, which then
+ * sends nothing). Resolves once every git it started has ended.
+ */
+const killedAt = async (
+  argv: string[],
+  repo: RemoteRepo,
+  ref: string,
+  where: "local" | "remote" | "push" = "local",
+) => {
+  const hooks = path.join(repo.root, where === "remote" ? "remote-hooks" : "hooks");
+  mkdirSync(hooks, { recursive: true });
+  if (where === "remote") repo.git("--git-dir", repo.bare, "config", "core.hooksPath", hooks);
+  const pidFile = path.join(repo.root, "victim.pid");
+  const hit = path.join(repo.root, "killed");
+  rmSync(hit, { force: true });
+  const kill = `: > '${hit}'\nkill -9 "$(cat '${pidFile}')"\n`;
+  const hook = path.join(hooks, where === "push" ? "pre-push" : "reference-transaction");
+  writeFileSync(
+    hook,
+    where === "push"
+      ? `#!/bin/sh\n${kill}exit 1\n`
+      : `#!/bin/sh\n[ "$1" = committed ] || exit 0\nwhile read -r old new ref; do\nif [ "$ref" = '${ref}' ]; then\n${kill}exit 0\nfi\ndone\n`,
+    { mode: 0o755 },
+  );
+  const script = cliScript(
+    repo.cwd,
+    JSON.stringify([...argv, "--json"]),
+    `writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));`,
+  );
+  const child = spawn(process.execPath, ["-e", script], {
+    cwd: ROOT,
+    detached: true,
+    stdio: ["ignore", "pipe", "pipe"],
+    env: childEnv(),
+  });
+  let out = "";
+  child.stdout.on("data", (chunk) => void (out += chunk));
+  child.stderr.on("data", (chunk) => void (out += chunk));
+  const signal = await new Promise((resolve) => child.on("exit", (_code, by) => resolve(by)));
+  const group = -(child.pid as number);
+  for (let alive = true; alive;) {
+    try {
+      process.kill(group, 0);
+      await Bun.sleep(20);
+    } catch {
+      alive = false;
+    }
+  }
+  rmSync(hook);
+  expect(signal, out).toBe("SIGKILL");
+  expect(existsSync(hit)).toBe(true);
+};
+
+const FINISH_KILLS: Array<[string, "local" | "remote"]> = [
+  ["refs/heads/main", "local"],
+  ["refs/tags/v1.0.0", "local"],
+  ["refs/heads/develop", "local"],
+  ["refs/heads/release/1.0.0", "local"],
+  ["refs/tags/v1.0.0", "remote"],
+];
+for (const [ref, where] of FINISH_KILLS)
+  posix(
+    `Given a finish killed as ${ref} was written (${where}), When finish runs again, Then it completes without repeating a merge or the tag`,
+    async () => {
+      const repo = await releaseRepo();
+      await killedAt(["release", "finish"], repo, ref, where);
+      const again = await run(["release", "finish", "1.0.0"], repo.cwd);
+      expect(again.code, again.text).toBe(0);
+      expect(repo.git("rev-list", "--count", "--merges", "main")).toBe("1");
+      expect(remoteTag(repo, "v1.0.0")).toBe(repo.git("rev-parse", "main"));
+      expect(repo.remoteTip("develop")).toBe(repo.git("rev-parse", "develop"));
+      expect(repo.git("branch", "--list", "release/*")).toBe("");
+    },
+  );
+
+posix(
+  "Given a release branch no start recorded and a finish killed as it deleted it, When finish runs again, Then it completes",
+  async () => {
+    const repo = flowRepo();
+    repo.git("switch", "-q", "-c", "release/1.0.0");
+    commit(repo, "VERSION", "1.0.0\n");
+    await killedAt(["release", "finish"], repo, "refs/heads/release/1.0.0");
+    const again = await run(["release", "finish", "1.0.0"], repo.cwd);
+    expect(again.code, again.text).toBe(0);
+    expect(remoteTag(repo, "v1.0.0")).toBe(repo.git("rev-parse", "main"));
+  },
+);
+
+posix(
+  "Given a start killed as the release branch was written, When the same start runs again, Then it goes on: recorded and held; a finished start is still refused",
+  async () => {
+    const repo = flowRepo();
+    await killedAt(["release", "start", "1.0.0"], repo, "refs/heads/release/1.0.0");
+    const other = await run(["release", "start", "1.1.0"], repo.cwd);
+    expect(other.json().error).toContain("release_exists: release/1.0.0");
+    const again = await run(["release", "start", "1.0.0"], repo.cwd);
+    expect(again.code, again.text).toBe(0);
+    expect(again.json().data).toMatchObject({
+      branch: "release/1.0.0",
+      base: "develop",
+      baseSha: repo.git("rev-parse", "develop"),
+    });
+    expect(repo.git("branch", "--show-current")).toBe("release/1.0.0");
+    expect(rows(repo.cwd, "release.started")).toHaveLength(1);
+    const ledger = readLedger(repo.cwd);
+    if (!ledger.ok) throw new Error(ledger.error);
+    expect(branchHold(ledger.value.rows, "release/1.0.0")).not.toBeNull();
+    const third = await run(["release", "start", "1.0.0"], repo.cwd);
+    expect(third.json().error).toContain("release_exists: release/1.0.0");
+  },
+);
+
+posix(
+  "Given a publish killed as the remote took the release branch, When publish runs again, Then it records the publish",
+  async () => {
+    const repo = await releaseRepo();
+    await killedAt(["release", "publish"], repo, "refs/heads/release/1.0.0", "remote");
+    const again = await run(["release", "publish"], repo.cwd);
+    expect(again.code, again.text).toBe(0);
+    expect(rows(repo.cwd, "release.published")).toHaveLength(1);
+  },
+);
+
+// ---------------------------------------------------------------------------
+// a release tag never moves
+
+posix(
+  "Given a release tag killed in a pre-push hook and a trunk that moved, When it runs again, Then it is refused, and the printed command alone ends with the tag pushed at the trunk's tip",
+  async () => {
+    const repo = setup("github-flow");
+    const at = commit(repo, "CHANGELOG.md", "# Changelog\n\n## [1.2.3]\n\n- the widget\n");
+    repo.git("push", "-q", "origin", "main");
+    await killedAt(["release", "tag", "v1.2.3"], repo, "refs/tags/v1.2.3", "push");
+    const tip = repo.pushFromElsewhere("main");
+    const refused = await run(["release", "tag", "v1.2.3"], repo.cwd);
+    expect(refused.code).toBe(3);
+    expect(refused.json().error).toBe(
+      `tag_exists: v1.2.3 is here at ${at.slice(0, 12)} and origin does not have it (a run stopped before its push, or it was made by hand); a release tag never moves, so nothing was tagged or pushed`,
+    );
+    const unblock = refused.json().unblock;
+    expect(unblock).toBe("git tag -d v1.2.3 && workit release tag v1.2.3");
+    expect(repo.git("rev-parse", "v1.2.3^{commit}")).toBe(at);
+    expect(remoteTag(repo, "v1.2.3")).toBeNull();
+
+    // `workit` on PATH is this checkout's CLI, in a process of its own.
+    const bin = path.join(repo.root, "bin");
+    mkdirSync(bin);
+    writeFileSync(path.join(bin, "cli.mjs"), cliScript(repo.cwd, "process.argv.slice(2)"));
+    writeFileSync(
+      path.join(bin, "workit"),
+      `#!/bin/sh\nexec '${process.execPath}' '${path.join(bin, "cli.mjs")}' "$@"\n`,
+      { mode: 0o755 },
+    );
+    const typed = spawnSync("sh", ["-c", unblock], {
+      cwd: repo.cwd,
+      encoding: "utf8",
+      timeout: 60_000,
+      stdio: ["ignore", "pipe", "pipe"],
+      env: { ...childEnv(), PATH: `${bin}${path.delimiter}${process.env.PATH}` },
+    });
+    expect(typed.status, typed.stdout + typed.stderr).toBe(0);
+    expect(remoteTag(repo, "v1.2.3")).toBe(tip);
+  },
+);
+
+posix(
+  "Given a finished 1.0.0 whose tag was deleted here and on the remote, When 1.0.0 is started and finished again, Then it is released again",
+  async () => {
+    const repo = await releaseRepo();
+    const first = await run(["release", "finish"], repo.cwd);
+    expect(first.code, first.text).toBe(0);
+    repo.git("push", "-q", "origin", ":refs/tags/v1.0.0");
+    repo.git("tag", "-d", "v1.0.0");
+    const started = await run(["release", "start", "1.0.0"], repo.cwd);
+    expect(started.code, started.text).toBe(0);
+    commit(repo, "fix.txt", "fix\n");
+    const second = await run(["release", "finish"], repo.cwd);
+    expect(second.code, second.text).toBe(0);
+    expect(remoteTag(repo, "v1.0.0")).toBe(repo.git("rev-parse", "main"));
+  },
+);
+
+posix(
+  "Given a lock file a killed git left on the tag, When finish runs again, Then the error names the file",
+  async () => {
+    const repo = await releaseRepo();
+    mkdirSync(path.join(repo.cwd, ".git/refs/tags"), { recursive: true });
+    writeFileSync(path.join(repo.cwd, ".git/refs/tags/v1.0.0.lock"), "");
+    const failed = await run(["release", "finish"], repo.cwd);
+    expect(failed.json().error).toContain("refs/tags/v1.0.0.lock");
+  },
+);
+
+posix(
+  "Given github-flow and a release PR the forge opened but whose answer was lost, When finish runs, Then it finds that PR and opens no second one",
+  async () => {
+    const repo = setup("github-flow", { vcs: { provider: "github", account: "octo" } });
+    await run(["release", "start", "1.0.0"], repo.cwd);
+    commit(repo, "VERSION", "1.0.0\n");
+    sshForgeRemote(repo, "git@github.com:o/r.git");
+    let made = 0;
+    const found = () => {
+      const page = JSON.parse(fixture("github/find-pr.json"));
+      for (const node of page.data.repository.pullRequests.nodes)
+        Object.assign(node, {
+          headRefName: "release/1.0.0",
+          headRefOid: repo.git("rev-parse", "release/1.0.0"),
+          baseRefName: "main",
+          state: "OPEN",
+        });
+      return JSON.stringify(page);
+    };
+    const runner = replayRunner({
+      "GET user": fixture("github/user.json"),
+      "GET repos/o/r": fixture("github/repo.json"),
+      "CLI auth token --hostname github.com --user octo": "gho_token_for_octo_0000000000000000",
+      "GET repos/o/r/branches/main": fixture("github/branch-main.json"),
+      "GET repos/o/r/rules/branches/main": fixture("github/rules-main.json"),
+      "graphql find": () => (made ? found() : fixture("github/find-none.json")),
+      "POST repos/o/r/pulls": () => {
+        made += 1;
+        return replyError(
+          made === 1
+            ? "gh: Gateway Timeout (HTTP 504)"
+            : "gh: Validation Failed (HTTP 422) A pull request already exists for o:release/1.0.0.",
+        );
+      },
+    } satisfies Record<string, Reply>);
+    Object.assign(forgeDeps, { runner, sleep: async () => {}, now: () => 0 });
+    const done = await run(["release", "finish"], repo.cwd);
+    expect(done.code, done.text).toBe(0);
+    expect(made).toBe(1);
+    expect(rows(repo.cwd, "release.pr_opened")).toHaveLength(1);
+  },
+);
+
+// ---------------------------------------------------------------------------
+// a forge write whose answer never came
+
+posix(
+  "Given a draft publish the forge did but whose answer was lost, When release publish --draft runs again, Then it records the publish once and writes nothing more; after that it is not_a_draft",
+  async () => {
+    const repo = setup("github-flow", { vcs: { provider: "github", account: "octo" } });
+    repo.git("tag", "-a", "v1.2.0", "-m", "Release v1.2.0");
+    repo.git("push", "-q", "origin", "v1.2.0");
+    sshForgeRemote(repo, "git@github.com:o/r.git");
+    let published = false;
+    const url = "https://github.com/o/r/releases/tag/v1.2.0";
+    const release = () => ({ id: 55, tag_name: "v1.2.0", draft: !published, html_url: url });
+    const runner = replayRunner({
+      "GET user": fixture("github/user.json"),
+      "GET repos/o/r": fixture("github/repo.json"),
+      "CLI auth token --hostname github.com --user octo": "gho_token_for_octo_0000000000000000",
+      "GET repos/o/r/releases?per_page=100": () => JSON.stringify([release()]),
+      "GET repos/o/r/releases/tags/v1.2.0": () => JSON.stringify(release()),
+      "PATCH repos/o/r/releases/55": () => {
+        published = true;
+        return replyError("gh: Gateway Timeout (HTTP 504)");
+      },
+    } satisfies Record<string, Reply>);
+    Object.assign(forgeDeps, { runner, sleep: async () => {}, now: () => 0 });
+    const argv = ["release", "publish", "--draft", "v1.2.0"];
+    expect((await run(argv, repo.cwd)).code).not.toBe(0);
+    const latest = await run([...argv, "--latest"], repo.cwd);
+    expect(latest.json().error).toContain("not_a_draft");
+    const again = await run(argv, repo.cwd);
+    expect(again.code, again.text).toBe(0);
+    expect(again.json().data).toMatchObject({ tag: "v1.2.0", url });
+    expect(runner.calls.filter((call) => call.method === "PATCH")).toHaveLength(1);
+    expect(rows(repo.cwd, "release.draft_published")).toHaveLength(1);
+    const third = await run(argv, repo.cwd);
+    expect(third.json().error).toContain("not_a_draft");
+  },
+);
+
+posix(
+  "Given a published draft whose --wait stopped, When the same call runs again, Then it waits for the workflow and records the publish once",
+  async () => {
+    const repo = setup("github-flow", { vcs: { provider: "github", account: "octo" } });
+    repo.git("tag", "-a", "v1.2.0", "-m", "Release v1.2.0");
+    repo.git("push", "-q", "origin", "v1.2.0");
+    sshForgeRemote(repo, "git@github.com:o/r.git");
+    let published = false;
+    let reads = 0;
+    const release = () => ({
+      id: 55,
+      tag_name: "v1.2.0",
+      draft: !published,
+      html_url: "https://github.com/o/r/releases/tag/v1.2.0",
+    });
+    const runner = replayRunner({
+      "GET user": fixture("github/user.json"),
+      "GET repos/o/r": fixture("github/repo.json"),
+      "CLI auth token --hostname github.com --user octo": "gho_token_for_octo_0000000000000000",
+      "GET repos/o/r/releases?per_page=100": () => JSON.stringify([release()]),
+      "GET repos/o/r/releases/tags/v1.2.0": () => JSON.stringify(release()),
+      "PATCH repos/o/r/releases/55": () => {
+        published = true;
+        return JSON.stringify(release());
+      },
+      "GET repos/o/r/actions/runs?branch=v1.2.0&event=release&per_page=20": () =>
+        JSON.stringify({
+          workflow_runs: [
+            {
+              id: 9,
+              name: "upload",
+              head_branch: "v1.2.0",
+              status: "completed",
+              conclusion: reads++ === 0 ? "failure" : "success",
+              html_url: "https://github.com/o/r/actions/runs/9",
+            },
+          ],
+        }),
+    } satisfies Record<string, Reply>);
+    Object.assign(forgeDeps, { runner, sleep: async () => {}, now: () => 0 });
+    const argv = ["release", "publish", "--draft", "v1.2.0", "--wait"];
+    expect((await run(argv, repo.cwd)).code).not.toBe(0);
+    const again = await run(argv, repo.cwd);
+    expect(again.code, again.text).toBe(0);
+    expect(again.json().data.runs).toHaveLength(1);
+    expect(runner.calls.filter((call) => call.method === "PATCH")).toHaveLength(1);
+    expect(rows(repo.cwd, "release.draft_published")).toHaveLength(1);
+  },
+);

@@ -11,6 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import { appendObserved } from "@/packages/workit-core/src/ledger";
+import { judgingTip } from "@/test/shared/helpers/judging-tip";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -47,7 +48,7 @@ const featureRepo = (author: string): string => {
 
 const run = async (cwd: string, argv: string[], env: NodeJS.ProcessEnv) => {
   let stdout = "";
-  const code = await main(argv, {
+  const code = await main(judgingTip(cwd, argv), {
     cwd,
     env: { PATH: process.env.PATH, HOME: process.env.HOME, ...env },
     stdout: (text) => void (stdout += text),

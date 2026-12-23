@@ -131,15 +131,15 @@ Which session id a verdict carries, per host:
 
 A batch verifier takes several slices on one surface in one session: for
 each branch it checks out the head, runs that slice's VERIFY, and records its
-own `workit ledger verdict <result> --branch <b> --how "<evidence>"`. Every
-verdict is keyed to that branch's head SHA; a slice whose head moves after
-it needs a new one. Batch at most what fits one context, about 4 slices.
+own `workit ledger verdict <result> --branch <b> --head <sha> --how "<evidence>"`.
+Every verdict is keyed to that branch's head SHA; a slice whose head moves
+after it needs a new one. Batch about 4 at most.
 
 ## Review panel (high risk only)
 
 At risk=high only, 2-3 fresh reviewers (workit-review), each on a model
 other than the author's (Claude Code: a different `model`), each records
-`workit ledger verdict <result> --kind review --branch <b> --how "<findings>"`.
+`workit ledger verdict <result> --kind review --branch <b> --head <sha> --how "<findings>"`.
 Land only when every panel verdict passes. Below high risk a panel costs
 more than it finds.
 

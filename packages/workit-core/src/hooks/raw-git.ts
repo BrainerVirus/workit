@@ -45,7 +45,7 @@ import {
 import { appendHookObserved, readLedger } from "../ledger";
 import { resolveStore, resolveTaskKey, type StoreLocation } from "../store/paths";
 import type { HookDecision, HookInput } from "./protocol";
-import { readSessionMarker, sessionMarkerFile, writeSessionMarker } from "./session-marker";
+import { readSessionMarker, sessionMarkerFile, updateSessionMarker } from "./session-marker";
 import { segmentsOf, ShellAnalysisError, type Segment, type ShellDialect } from "./shell-words";
 import {
   MAX_SCRIPT_DEPTH,
@@ -78,14 +78,11 @@ export type RawInvocation = {
   /** gh/glab: the indexes into `args` of the words the shell expands (`"$Q"`,
    * `$(cat q)`), or `all` when another command builds them (`xargs`, `find -exec`). */
   expanded?: number[] | "all";
-  /** The variable or option that moved git to a repository the hook cannot
-   * read (`GIT_DIR=$X`, `--git-dir "$X"`): `dir` is then undefined. */
-  redirect?: string;
 };
 
 export const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "ash", "mksh", "yash", "fish"]);
-export const POWERSHELLS = new Set(["pwsh", "powershell"]);
-export const EVALS = new Set(["eval", "iex", "invoke-expression"]);
+const POWERSHELLS = new Set(["pwsh", "powershell"]);
+const EVALS = new Set(["eval", "iex", "invoke-expression"]);
 /**
  * Wrappers that run the command after their options (shell-wrappers.ts),
  * less `chrt`, the package runners, `busybox` and `!` (a keyword here).
@@ -97,9 +94,9 @@ export const WRAPPERS: Readonly<Record<string, Wrapper>> = Object.fromEntries(
 export const KEYWORDS = new Set(["if", "then", "else", "elif", "while", "until", "do", "!", "{"]);
 const DECLARATIONS = new Set(["export", "local", "declare", "readonly", "typeset"]);
 const SCRIPT_FLAG = /^-[a-zA-Z]*c[a-zA-Z]*$/;
-export const CD = new Set(["cd", "chdir", "set-location", "sl"]);
-export const PUSHD = new Set(["pushd", "push-location"]);
-export const POPD = new Set(["popd", "pop-location"]);
+const CD = new Set(["cd", "chdir", "set-location", "sl"]);
+const PUSHD = new Set(["pushd", "push-location"]);
+const POPD = new Set(["popd", "pop-location"]);
 /** git global options that take the next word as their value. */
 const GIT_VALUE_OPTIONS = new Set([
   "-c",
@@ -139,12 +136,8 @@ const joinDir = (base: Dir, raw: string): Dir => {
   return base === null || isAbsolute(expanded) ? expanded : path.join(base, expanded);
 };
 
-/** An inner script's directory, relative to the one it was started in. */
-const rebase = (base: Dir, inner: Dir): Dir =>
-  inner === null ? base : inner === undefined ? undefined : joinDir(base, inner);
-
 /** The directory operand of `cd`/`Set-Location` (`-Path x`, `-LiteralPath x`). */
-export const cdTarget = (words: string[]): string | null => {
+const cdTarget = (words: string[]): string | null => {
   const args = words.slice(1);
   const flag = args.findIndex((word) => /^-(?:literal)?path$/i.test(word));
   if (flag >= 0) return args[flag + 1] ?? null;
@@ -256,7 +249,7 @@ const literalOutput = (segment: Segment | undefined): string | undefined => {
   return undefined;
 };
 
-export const stdinOf = (segment: Segment, previous: Segment | undefined): string | undefined =>
+const stdinOf = (segment: Segment, previous: Segment | undefined): string | undefined =>
   segment.stdin ? segment.stdin.join("\n") : literalOutput(previous);
 
 /** xargs options that take a value (`-n 1`, `-d '\n'`, BSD's `-R 2`). */
@@ -277,7 +270,7 @@ const XARGS_VALUES = new Set(
  * every input word at once. Input that is not spelled out on
  * the command line adds nothing, like a `$VAR` name it stays unjudged.
  */
-export const xargsCommands = (words: string[], input: string | undefined): string[][] => {
+const xargsCommands = (words: string[], input: string | undefined): string[][] => {
   let replace: string | null = null;
   let insert: string | null = null;
   let index = 1;
@@ -314,7 +307,7 @@ export const xargsCommands = (words: string[], input: string | undefined): strin
 };
 
 /** The commands `find … -exec cmd … ;` runs. */
-export const findCommands = (words: string[]): string[][] => {
+const findCommands = (words: string[]): string[][] => {
   const found: string[][] = [];
   for (let index = 1; index < words.length; index++) {
     if (!/^-(?:exec|execdir|ok|okdir)$/.test(words[index])) continue;
@@ -329,44 +322,42 @@ export const findCommands = (words: string[]): string[][] => {
 /**
  * `pwsh` and Windows PowerShell parameters as each matches them: the full
  * name, the shortest prefix it takes, exact aliases, and what it does.
- * `script` runs the rest of the line (`-Command`) or the next word
- * (`-CommandWithArgs`), `encoded` decodes it, `opaque` runs or loads code
- * Workit does not read (a file, a settings or session config, a login
- * profile, stdin after the script), `value` takes one word, `info` prints and
- * exits, `switch` takes none.
+ * `script` runs the rest of the line (`-Command`), `args` the next word
+ * (`-CommandWithArgs`), `encoded` decodes it, `value` takes one word, `info`
+ * prints and exits, `switch` takes none.
  */
 type PowershellParameter = {
   name: string;
   min: number;
   aliases?: string[];
-  kind: "script" | "args" | "encoded" | "opaque" | "value" | "info" | "switch";
+  kind: "script" | "args" | "encoded" | "value" | "info" | "switch";
   /** `pwsh` only, or Windows PowerShell only. */
   host?: "pwsh" | "powershell";
 };
 const POWERSHELL_PARAMETERS: PowershellParameter[] = [
   { name: "command", min: 1, kind: "script" },
   { name: "commandwithargs", min: 8, aliases: ["cwa"], kind: "args", host: "pwsh" },
-  { name: "configurationname", min: 7, aliases: ["config"], kind: "opaque" },
-  { name: "configurationfile", min: 14, kind: "opaque", host: "pwsh" },
+  { name: "configurationname", min: 7, aliases: ["config"], kind: "value" },
+  { name: "configurationfile", min: 14, kind: "value", host: "pwsh" },
   { name: "custompipename", min: 2, kind: "value", host: "pwsh" },
   { name: "encodedcommand", min: 3, aliases: ["e", "ec"], kind: "encoded" },
-  { name: "encodedarguments", min: 8, aliases: ["ea"], kind: "opaque", host: "pwsh" },
+  { name: "encodedarguments", min: 8, aliases: ["ea"], kind: "value", host: "pwsh" },
   { name: "executionpolicy", min: 2, aliases: ["ep"], kind: "value" },
-  { name: "file", min: 1, kind: "opaque" },
+  { name: "file", min: 1, kind: "value" },
   { name: "help", min: 1, aliases: ["?"], kind: "info" },
   { name: "inputformat", min: 3, aliases: ["if"], kind: "value" },
   { name: "interactive", min: 4, aliases: ["i"], kind: "switch", host: "pwsh" },
-  { name: "login", min: 1, kind: "opaque", host: "pwsh" },
+  { name: "login", min: 1, kind: "value", host: "pwsh" },
   { name: "mta", min: 3, kind: "switch" },
-  { name: "noexit", min: 3, kind: "opaque" },
+  { name: "noexit", min: 3, kind: "value" },
   { name: "nologo", min: 3, kind: "switch" },
   { name: "noninteractive", min: 3, kind: "switch" },
   { name: "noprofile", min: 3, kind: "switch" },
   { name: "noprofileloadtime", min: 10, kind: "switch", host: "pwsh" },
   { name: "outputformat", min: 1, aliases: ["of"], kind: "value" },
-  { name: "psconsolefile", min: 2, kind: "opaque", host: "powershell" },
-  { name: "settingsfile", min: 2, aliases: ["settings"], kind: "opaque", host: "pwsh" },
-  { name: "sshservermode", min: 2, aliases: ["sshs"], kind: "opaque", host: "pwsh" },
+  { name: "psconsolefile", min: 2, kind: "value", host: "powershell" },
+  { name: "settingsfile", min: 2, aliases: ["settings"], kind: "value", host: "pwsh" },
+  { name: "sshservermode", min: 2, aliases: ["sshs"], kind: "value", host: "pwsh" },
   { name: "sta", min: 3, kind: "switch" },
   { name: "version", min: 1, kind: "info", host: "pwsh" },
   { name: "version", min: 1, kind: "value", host: "powershell" },
@@ -374,41 +365,20 @@ const POWERSHELL_PARAMETERS: PowershellParameter[] = [
   { name: "workingdirectory", min: 2, aliases: ["wd"], kind: "value" },
 ];
 
-/** What `pwsh`/`powershell` runs: the script text Workit reads, and whether it also runs code it cannot. */
-const powershellRun = (
-  words: string[],
-  stdin?: string,
-): { script: string | null; opaque: boolean } => {
-  const { script, opaque, dir } = powershellParameters(words, stdin);
-  // `-WorkingDirectory X` before the script moves there first: the script's paths are X's.
-  return {
-    script:
-      script !== null && dir !== undefined
-        ? `Set-Location -LiteralPath '${dir.replaceAll("'", "''")}'; ${script}`
-        : script,
-    opaque,
-  };
-};
-
-/** `powershellRun` before its `-WorkingDirectory` (`dir`) is applied. */
-const powershellParameters = (
-  words: string[],
-  stdin?: string,
-): { script: string | null; opaque: boolean; dir?: string } => {
+/**
+ * The script `pwsh`/`powershell` runs: `-Command …` (the rest of the line),
+ * `-CommandWithArgs`, `-EncodedCommand` (base64 UTF-16LE), or Windows
+ * PowerShell's positional command. Null for a script file or an interactive shell.
+ */
+const powershellScript = (words: string[], stdin?: string): string | null => {
   const host = /powershell/i.test(words[0] ?? "") ? "powershell" : "pwsh";
-  let opaque = false;
-  let dir: string | undefined;
   for (let index = 1; index < words.length; index++) {
     const word = words[index];
     // Windows PowerShell runs its positional words as a command; `pwsh`'s is a script file.
-    if (!/^[-/]/.test(word))
-      return host === "powershell"
-        ? { script: words.slice(index).join(" "), opaque, dir }
-        : { script: null, opaque: true };
+    if (!/^[-/]/.test(word)) return host === "powershell" ? words.slice(index).join(" ") : null;
     const [, key = "", glued] = /^(?:--?|\/)([^:=]*)(?:[:=](.*))?$/s.exec(word) ?? [];
     const flag = key.toLowerCase();
-    // A parameter PowerShell matches by its aliases or a long enough prefix; none, or two, is code
-    // Workit cannot place, so the rest is read as switches and the command counts as opaque.
+    // A parameter PowerShell matches by its aliases or a long enough prefix; none, or two, is read as a switch.
     const matches = POWERSHELL_PARAMETERS.filter(
       (parameter) =>
         (parameter.host ?? host) === host &&
@@ -416,69 +386,25 @@ const powershellParameters = (
         (parameter.aliases?.includes(flag) ||
           (flag.length >= parameter.min && parameter.name.startsWith(flag))),
     );
-    if (matches.length !== 1) {
-      opaque = true;
-      continue;
-    }
-    const [{ kind, name }] = matches;
+    if (matches.length !== 1) continue;
+    const [{ kind }] = matches;
     const value = glued ?? words[index + 1];
-    if (name === "workingdirectory") dir = value;
-    if (kind === "info") return { script: null, opaque: opaque || index < words.length - 1 };
-    if (kind === "encoded") {
-      try {
-        return {
-          script: Buffer.from(value ?? "", "base64").toString("utf16le"),
-          opaque: true,
-          dir,
-        };
-      } catch {
-        return { script: null, opaque: true };
-      }
-    }
-    if (kind === "args")
-      return {
-        script: value ?? null,
-        opaque: opaque || glued !== undefined || value === undefined,
-        dir,
-      };
+    if (kind === "info") return null;
+    if (kind === "encoded") return Buffer.from(value ?? "", "base64").toString("utf16le");
+    if (kind === "args") return value ?? null;
     if (kind === "script") {
-      // `-c -` reads the script on stdin; `-Command:…` is not a form Workit reads.
-      if (value === "-") return { script: stdin ?? null, opaque: true, dir };
-      const rest =
-        glued === undefined ? words.slice(index + 1) : [glued, ...words.slice(index + 1)];
-      return {
-        script: rest.join(" ") || null,
-        opaque: opaque || glued !== undefined || !rest.length,
-        dir,
-      };
+      // `-c -` reads the script on stdin.
+      if (value === "-") return stdin ?? null;
+      const rest = words.slice(index + 1);
+      return (glued === undefined ? rest : [glued, ...rest]).join(" ") || null;
     }
-    opaque ||= kind === "opaque";
     if (kind !== "switch" && glued === undefined) index++;
   }
-  // No script: it reads one on stdin (`… | pwsh`, `pwsh -s`) or runs interactively.
-  return { script: null, opaque: true };
+  return null;
 };
 
-/**
- * The script `pwsh`/`powershell` runs: `-Command …` (the rest of the line),
- * `-CommandWithArgs`, `-EncodedCommand` (base64 UTF-16LE), or Windows
- * PowerShell's positional command. Null for a script file or an interactive shell.
- */
-export const powershellScript = (words: string[], stdin?: string): string | null =>
-  powershellRun(words, stdin).script;
-
-/**
- * Whether `pwsh`/`powershell` runs code a reader cannot see as text: a
- * `-File` script, `-EncodedCommand` (also glued, `-enc:<b64>`), a `-Command`
- * glued to its parameter or read from stdin (`-c -`), a parameter that loads
- * code (`-SettingsFile`, `-ConfigurationName`, `-PSConsoleFile`, `-Login`,
- * `-NoExit`), one PowerShell would not match by itself, `pwsh`'s positional
- * script file, or no script at all (`… | pwsh`: stdin).
- */
-export const powershellOpaque = (words: string[]): boolean => powershellRun(words).opaque;
-
 /** The script `cmd /c …` (or `/k`) runs. */
-export const cmdScript = (words: string[]): string | null => {
+const cmdScript = (words: string[]): string | null => {
   const at = words.findIndex((word, index) => index > 0 && /^\/[ck]$/i.test(word));
   if (at > 0) return words.slice(at + 1).join(" ");
   const attached = words.find((word, index) => index > 0 && /^\/[ck]./i.test(word));
@@ -508,7 +434,7 @@ export const shellScript = (words: string[], stdin: string | undefined): string 
 };
 
 /** The command `script -c '…'` (util-linux) runs. */
-export const scriptCommand = (words: string[]): string | undefined => {
+const scriptCommand = (words: string[]): string | undefined => {
   for (let index = 1; index < words.length; index++) {
     const word = words[index];
     if (word === "--command" || /^-[a-zA-Z]*c$/.test(word)) return words[index + 1];
@@ -521,7 +447,7 @@ export const scriptCommand = (words: string[]): string | undefined => {
 const PARALLEL_VALUES = new Set(["-j", "--jobs", "-N", "-n", "-S", "--sshlogin", "-P", "--delay"]);
 
 /** The commands `parallel cmd … ::: a b` runs: one per argument after `:::`. */
-export const parallelCommands = (words: string[]): string[][] => {
+const parallelCommands = (words: string[]): string[][] => {
   let index = 1;
   while (index < words.length && words[index].startsWith("-"))
     index += PARALLEL_VALUES.has(words[index]) ? 2 : 1;
@@ -575,35 +501,12 @@ const splitString = (line: string[]): string | null => {
   return null;
 };
 
-/** git config options that read, list or remove: nothing is set. */
-const CONFIG_READS =
-  /^(?:--get\S*|-l|--list|--unset\S*|--remove-section|--rename-section|-e|--edit|--show-\S+|--name-only)$/;
-
-/**
- * The `-c` options equivalent to what one git invocation sets for the ones
- * after it in the same command: `remote add|set-url <name> <url>` and
- * `config [scope] <key> <value>` (`config set <key> <value>`).
- */
-const configSetBy = (args: readonly string[]): string[] => {
-  const positionals = args.filter((arg, index) => index > 0 && !arg.startsWith("-"));
-  if (args[0] === "remote" && (positionals[0] === "add" || positionals[0] === "set-url")) {
-    const [, name, url] = positionals;
-    const key = args.includes("--push") ? "pushurl" : "url";
-    return name && url ? ["-c", `remote.${name}.${key}=${url}`] : [];
-  }
-  if (args[0] !== "config" || args.some((arg) => CONFIG_READS.test(arg))) return [];
-  const [key, value] = positionals[0] === "set" ? positionals.slice(1) : positionals;
-  return key?.includes(".") && value !== undefined && positionals.length <= 3
-    ? ["-c", `${key}=${value}`]
-    : [];
-};
-
 /**
  * A git invocation from the words after `git`: global options are read up
  * to the subcommand; `-C` moves the directory and the configuration options
  * are kept so an alias is resolved under them.
  */
-export const gitInvocation = (
+const gitInvocation = (
   words: string[],
   dir: Dir,
   env: Record<string, string> = {},
@@ -613,25 +516,22 @@ export const gitInvocation = (
   let here = dir;
   const config = [...inherited];
   let gitDir = env.GIT_DIR;
-  let from = "GIT_DIR";
   let index = 0;
   for (; index < words.length; index++) {
     const word = words[index];
     if (word === "-C") here = words[index + 1] ? joinDir(here, words[++index]) : here;
     else if (GIT_CONFIG_OPTIONS.has(word)) {
-      if (word === "--git-dir") [gitDir, from] = [words[index + 1], "--git-dir"];
+      if (word === "--git-dir") gitDir = words[index + 1];
       if (words[index + 1] !== undefined) config.push(word, words[++index]);
     } else if (/^--(?:config-env|git-dir)=/.test(word)) {
-      if (word.startsWith("--git-dir="))
-        [gitDir, from] = [word.slice("--git-dir=".length), "--git-dir"];
+      if (word.startsWith("--git-dir=")) gitDir = word.slice("--git-dir=".length);
       config.push(word);
     } else if (GIT_VALUE_OPTIONS.has(word)) index++;
     else if (!word.startsWith("-")) break;
   }
   // The common directory holds the refs and remotes a push reads (#545).
-  if (env.GIT_COMMON_DIR) [gitDir, from] = [env.GIT_COMMON_DIR, "GIT_COMMON_DIR"];
+  if (env.GIT_COMMON_DIR) gitDir = env.GIT_COMMON_DIR;
   // `--git-dir x/.git` (or GIT_DIR) works on the repository at x, wherever the shell is.
-  const known = here !== undefined;
   if (gitDir) here = joinDir(here, gitDir.replace(/(?:^|[\\/]+)\.git[\\/]*$/, "") || ".");
   return {
     tool: "git",
@@ -640,37 +540,26 @@ export const gitInvocation = (
     ...(config.length ? { config } : {}),
     ...(Object.keys(env).length ? { env } : {}),
     ...(stdin === undefined ? {} : { stdin }),
-    ...(known && here === undefined ? { redirect: from } : {}),
   };
 };
 
 /**
- * Every git/gh/glab invocation in a shell command: `&&`/`;`/`|` chains,
- * `cd`/`pushd`/`popd` before it (scoped to `( … )` groups), `git -C dir`,
- * env prefixes, compound commands (`if`, `for`, `{ …; }`), literal
- * variables and loop lists, command substitutions, `bash -c '…'`, `eval`,
- * `xargs`, `find -exec`, `pwsh -Command`/`-EncodedCommand`, `cmd /c` and
- * shells fed a heredoc or a literal pipe. One hook call asks several
- * times for the same command: the last answers are kept.
+ * The git/gh/glab invocations a shell command spells out: in `&&`/`;`/`|`
+ * chains and `( … )` groups, after a literal `cd`/`pushd`/`popd`, past env
+ * assignments, shell keywords and wrappers (`sudo`, `env X=y`, `timeout 30`),
+ * in the command `workit check -- …` runs and in one `sh -c '…'` script. Words
+ * are read as written, a name a plain assignment set (`R=o/r; …`) as its value.
+ * One hook call asks several times for the same command:
+ * the last answers are kept.
  */
 export function rawInvocations(
   command: string,
   dialect: ShellDialect = "posix",
-  depth = 0,
-  inherited: Record<string, string> = {},
 ): readonly RawInvocation[] {
-  if (depth > 0) return walk(command, dialect, depth, undefined, inherited);
   const key = `${dialect}\0${command}`;
   const cached = RECENT.get(key);
   if (cached) return cached;
-  let found: RawInvocation[];
-  try {
-    found = walk(command, dialect, depth);
-  } catch (error) {
-    throw error instanceof ShellAnalysisError
-      ? error
-      : new ShellAnalysisError(error instanceof Error ? error.message : String(error));
-  }
+  const found = literalInvocations(command, dialect, null);
   RECENT.set(key, found);
   if (RECENT.size > 8) RECENT.delete(RECENT.keys().next().value as string);
   return found;
@@ -679,15 +568,125 @@ export function rawInvocations(
 /** The invocations of the last few commands parsed (pure: same text, same answer). */
 const RECENT = new Map<string, readonly RawInvocation[]>();
 
+/** Words that may give a name another value (`for x in …`, `read x`): it is unknown afterwards. */
+const REBINDS = new Set(
+  "for select read mapfile readarray getopts unset local declare readonly typeset export".split(
+    " ",
+  ),
+);
+
 /**
- * Every command line a shell command runs, past the same wrappers, nesting
- * and chains rawInvocations reads (`bash -c '…'`, `flock f -c '…'`, `xargs`,
- * `timeout 30`, env prefixes): the words after the prefixes, outermost first.
+ * The words of `segment` with each `$NAME`/`${NAME}` the shell expands there read
+ * as the value a plain assignment earlier in the same command gave it.
+ */
+const withAssigned = (segment: Segment, vars: ReadonlyMap<string, string>): string[] =>
+  vars.size === 0 || !segment.expands
+    ? segment.words
+    : segment.words.map((word, index) =>
+        segment.expands?.includes(index)
+          ? word.replace(VARIABLE, (whole, braced, bare) => vars.get(braced ?? bare) ?? whole)
+          : word,
+      );
+
+/** Notes what `segment` assigns; true when it only assigns (`R=o/r`, `export B=x`). */
+const assigns = (segment: Segment, vars: Map<string, string>): boolean => {
+  const words = segment.words[0] === "export" ? segment.words.slice(1) : segment.words;
+  const only = words.length > 0 && words.every((word) => ASSIGNMENT.test(word));
+  if (only)
+    for (const word of words) {
+      const [, name, value] = ASSIGNMENT.exec(word)!;
+      if (/[$`*?[]/.test(value)) vars.delete(name);
+      else vars.set(name, value);
+    }
+  else if (
+    KEYWORDS.has(words[0]) ||
+    words.some((word) => REBINDS.has(word) || /^\w+\+=/.test(word))
+  )
+    for (const word of words) vars.delete(word.split(/\+?=/)[0]);
+  return only;
+};
+
+function literalInvocations(
+  command: string,
+  dialect: ShellDialect,
+  start: Dir,
+  /** Inside a `sh -c` script: the assignments before the shell. */
+  outer?: Record<string, string>,
+): RawInvocation[] {
+  const found: RawInvocation[] = [];
+  let dir = start;
+  let stack: Dir[] = [];
+  const groups: Array<{ dir: Dir; stack: Dir[]; vars: Map<string, string> }> = [];
+  const script = (text: string | undefined, from: Dir, env: Record<string, string>) => {
+    if (text !== undefined && !outer) found.push(...literalInvocations(text, "posix", from, env));
+  };
+  const visit = (input: string[], from: Dir, stdin?: string, expands: readonly number[] = []) => {
+    // PowerShell `$x = git …`: the assignment runs the command.
+    const line = /^\$[\w:]+$/.test(input[0] ?? "") && input[1] === "=" ? input.slice(2) : input;
+    const { words, env: own } = stripPrefixes(line);
+    const env = { ...outer, ...own };
+    const name = commandName(words[0]);
+    // The gates judge what `workit check … -- <cmd>` runs as if it ran raw, in its `--cwd`.
+    const wrapped = workitCheckTail(words);
+    if (wrapped) {
+      const at = wrapped.cwd === null ? from : joinDir(from, wrapped.cwd);
+      if ("script" in wrapped) script(wrapped.script, at, env);
+      else visit(wrapped.argv, at);
+    } else if (CD.has(name)) {
+      const target = cdTarget(words);
+      dir = target === null ? os.homedir() : joinDir(dir, target);
+    } else if (PUSHD.has(name)) {
+      const target = cdTarget(words);
+      stack.push(dir);
+      dir = target === null || target === "-" ? undefined : joinDir(dir, target);
+    } else if (POPD.has(name)) dir = stack.pop();
+    // `flock <file> -c '…'`: the wrapper's script.
+    else if (name === "-c" || name === "--command") script(words[1], from, env);
+    else if (SHELLS.has(name)) script(shellScript(words, undefined), from, env);
+    else if (name === "git") found.push(gitInvocation(words.slice(1), from, env, stdin));
+    else if (name === "gh" || name === "glab") {
+      // `words` is `input` past its prefixes: an index into `input` less that many, less the tool.
+      const shift = input.length - words.length + 1;
+      const expanded = expands.filter((at) => at >= shift).map((at) => at - shift);
+      found.push({
+        tool: name,
+        dir: from,
+        args: words.slice(1),
+        ...(Object.keys(env).length ? { env } : {}),
+        ...(stdin === undefined ? {} : { stdin }),
+        ...(expanded.length ? { expanded } : {}),
+      });
+    }
+  };
+  let vars = new Map<string, string>();
+  const segments = segmentsOf(command, dialect);
+  for (const [index, segment] of segments.entries()) {
+    if (segment.group === "open") groups.push({ dir, stack: [...stack], vars: new Map(vars) });
+    else if (segment.group === "close")
+      ({ dir, stack, vars } = groups.pop() ?? { dir, stack, vars });
+    else if (segment.unanalyzable) throw new ShellAnalysisError(segment.unanalyzable);
+    else if (!assigns(segment, vars))
+      visit(
+        withAssigned(segment, vars),
+        dir,
+        stdinOf(segment, segments[index - 1]),
+        segment.expands,
+      );
+  }
+  return found;
+}
+
+/**
+ * Every command line a shell command runs, for the readers that look for a
+ * command name wherever it runs (heavy commands, ytrack, pgrep): through
+ * wrappers, known variables and loops, substitutions and nested scripts
+ * (`bash -c '…'`, `flock f -c '…'`, `xargs`). The words after the prefixes,
+ * outermost first. Throws ShellAnalysisError when it cannot be read.
  */
 export function commandLines(command: string, dialect: ShellDialect = "posix"): string[][] {
   const lines: string[][] = [];
   try {
-    walk(command, dialect, 0, lines);
+    collectLines(command, dialect, 0, null, {}, (words) => lines.push(words));
   } catch (error) {
     throw error instanceof ShellAnalysisError
       ? error
@@ -696,149 +695,119 @@ export function commandLines(command: string, dialect: ShellDialect = "posix"): 
   return lines;
 }
 
-function walk(
+/**
+ * The git invocations the same reading finds, each with its directory, through
+ * `workit check -- …` too: the live-session guard's, which asks where git runs.
+ */
+export function gitRuns(command: string, dialect: ShellDialect = "posix"): RawInvocation[] {
+  const found: RawInvocation[] = [];
+  collectLines(
+    command,
+    dialect,
+    0,
+    null,
+    {},
+    (words, dir, env) => {
+      if (commandName(words[0]) === "git") found.push(gitInvocation(words.slice(1), dir, env));
+    },
+    true,
+  );
+  return found;
+}
+
+function collectLines(
   command: string,
   dialect: ShellDialect,
   depth: number,
-  seen?: string[][],
-  inherited: Record<string, string> = {},
-): RawInvocation[] {
-  const found: RawInvocation[] = [];
-  let dir: Dir = null;
-  const groups: Array<{ dir: Dir; stack: Dir[] }> = [];
-  let stack: Dir[] = [];
+  start: Dir,
+  inherited: Record<string, string>,
+  emit: (words: string[], dir: Dir, env: Record<string, string>) => void,
+  /** Read what `workit check -- …` runs too. */
+  checks = false,
+): void {
   const vars = new Map<string, string[]>();
-  // `export GIT_DIR=…` and earlier `git remote add` / `git config` in the
-  // same command change what the git invocations after them see.
-  const exported: Record<string, string> = { ...inherited };
-  // A nested shell inherits the exports and its own prefix (`GIT_DIR=x bash -c …`).
-  let prefix: Record<string, string> = {};
-  const sessionConfig: string[] = [];
-  const nested = (script: string | null | undefined, inner: ShellDialect) => {
+  let dir = start;
+  let stack: Dir[] = [];
+  const groups: Array<{ dir: Dir; stack: Dir[] }> = [];
+  const exported = { ...inherited };
+  let env = exported;
+  const nested = (script: string | null | undefined, inner: ShellDialect = "posix") => {
     if (!script) return;
     if (depth >= MAX_DEPTH) throw new ScriptDepthError();
-    const env = { ...exported, ...prefix };
-    const inside = seen
-      ? walk(script, inner, depth + 1, seen, env)
-      : rawInvocations(script, inner, depth + 1, env);
-    for (const invocation of inside)
-      found.push({ ...invocation, dir: rebase(dir, invocation.dir) });
+    collectLines(script, inner, depth + 1, dir, env, emit, checks);
   };
-  const visit = (
-    input: string[],
-    stdin: string | undefined,
-    hops: number,
-    expands: readonly number[] | "all" = "all",
-  ) => {
-    // PowerShell `$x = git …`: the assignment runs the command.
+  const visit = (input: string[], stdin: string | undefined, hops: number) => {
     const line = /^\$[\w:]+$/.test(input[0] ?? "") && input[1] === "=" ? input.slice(2) : input;
     const split = splitString(line);
-    if (split !== null) return nested(split, "posix");
-    const { words, env } = stripPrefixes(line);
-    prefix = env;
+    if (split !== null) return nested(split);
+    const { words, env: own } = stripPrefixes(line);
+    env = { ...exported, ...own };
     const name = commandName(words[0]);
     if (!name) return;
-    seen?.push(words);
-    // `flock <file> -c '…'`: the wrapper's script.
-    if (name === "-c" || name === "--command") return nested(words[1], "posix");
-    // A wrapper run (`xargs`, `find -exec`, `workit check --`) is one more hop.
-    const runs = (lines: string[][]) => {
-      if (lines.length && hops >= MAX_DEPTH) throw new ScriptDepthError();
-      for (const next of lines) visit(next, undefined, hops + 1);
+    emit(words, dir, env);
+    // A wrapper run (`xargs`, `find -exec`) is one more hop.
+    const runs = (found: string[][]) => {
+      if (found.length && hops >= MAX_DEPTH) throw new ScriptDepthError();
+      for (const next of found) visit(next, undefined, hops + 1);
     };
-    // The gates judge what `workit check … -- <cmd>` runs as if it ran raw.
-    // (The heavy-command reader, `seen`, stops at workit: a wrapped command
-    // already runs under the lease.)
-    const wrapped = seen ? null : workitCheckTail(words);
+    const wrapped = checks ? workitCheckTail(words) : null;
     if (wrapped) {
-      // `--cwd <dir>` is where the wrapped command runs, not the shell's directory.
       const outer = dir;
       if (wrapped.cwd !== null) dir = joinDir(dir, wrapped.cwd);
-      if ("script" in wrapped) nested(wrapped.script, "posix");
+      if ("script" in wrapped) nested(wrapped.script);
       else runs([wrapped.argv]);
       dir = outer;
-      return;
-    }
-    if (CD.has(name)) {
+    } else if (name === "-c" || name === "--command") nested(words[1]);
+    else if (CD.has(name)) {
       const target = cdTarget(words);
       dir = target === null ? os.homedir() : joinDir(dir, target);
     } else if (PUSHD.has(name)) {
       const target = cdTarget(words);
       stack.push(dir);
       dir = target === null || target === "-" ? undefined : joinDir(dir, target);
-    } else if (POPD.has(name)) dir = stack.length ? stack.pop() : undefined;
+    } else if (POPD.has(name)) dir = stack.pop();
     else if (EVALS.has(name)) {
       // `Invoke-Expression -Command '…'`: the parameter name is not script.
       const args = /^-c(?:o(?:m(?:m(?:a(?:n(?:d)?)?)?)?)?)?$/i.test(words[1] ?? "")
         ? words.slice(2)
         : words.slice(1);
       nested(args.join(" "), dialect);
-    } else if (SHELLS.has(name)) nested(shellScript(words, stdin), "posix");
+    } else if (SHELLS.has(name)) nested(shellScript(words, stdin));
     else if ((name === "source" || name === ".") && dialect === "posix")
-      nested(processSubstitutionText(words[1]), "posix");
+      nested(processSubstitutionText(words[1]));
     else if (name === "trap" && dialect === "posix" && !/^-[lp]$/.test(words[1] ?? ""))
-      nested(words[1], "posix");
-    else if (name === "script") nested(scriptCommand(words), "posix");
+      nested(words[1]);
+    else if (name === "script") nested(scriptCommand(words));
     else if (name === "parallel") runs(parallelCommands(words));
     else if (dialect === "powershell" && /^(?:start-process|saps|start)$/.test(name)) {
       const started = startProcessCommand(words);
       if (started) runs([started]);
     } else if (POWERSHELLS.has(name)) nested(powershellScript(words, stdin), "powershell");
     else if (name === "cmd") nested(cmdScript(words), "powershell");
-    else if (name === "xargs" || name === "find")
-      runs(name === "xargs" ? xargsCommands(words, stdin) : findCommands(words));
-    else if (name === "gh" || name === "glab") {
-      // `words` is `input` past its prefixes: an index into `input` less that many, less the tool.
-      const shift = input.length - words.length + 1;
-      const expanded =
-        expands === "all" ? expands : expands.filter((at) => at >= shift).map((at) => at - shift);
-      found.push({
-        tool: name,
-        dir,
-        args: words.slice(1),
-        ...(Object.keys({ ...exported, ...env }).length ? { env: { ...exported, ...env } } : {}),
-        ...(stdin === undefined ? {} : { stdin }),
-        ...(expanded.length ? { expanded } : {}),
-      });
-    } else if (name === "git") {
-      const invocation = gitInvocation(
-        words.slice(1),
-        dir,
-        { ...exported, ...env },
-        stdin,
-        sessionConfig,
-      );
-      found.push(invocation);
-      sessionConfig.push(...configSetBy(invocation.args));
-    }
+    else if (name === "xargs") runs(xargsCommands(words, stdin));
+    else if (name === "find") runs(findCommands(words));
   };
   const segments = segmentsOf(command, dialect);
   for (const [index, segment] of segments.entries()) {
-    if (segment.group === "open") {
-      groups.push({ dir, stack: [...stack] });
-      continue;
-    }
-    if (segment.group === "close") {
-      const saved = groups.pop();
-      if (saved) ({ dir, stack } = saved);
+    if (segment.group) {
+      if (segment.group === "open") groups.push({ dir, stack: [...stack] });
+      else ({ dir, stack } = groups.pop() ?? { dir, stack });
       continue;
     }
     if (segment.unanalyzable) throw new ShellAnalysisError(segment.unanalyzable);
-    for (const sub of segment.subs ?? []) nested(sub, "posix");
+    for (const sub of segment.subs ?? []) nested(sub);
     const set = assignments(segment.words, vars);
-    if (set) {
+    if (set)
       for (const [name, values] of set) {
         vars.set(name, values);
         if (segment.words[0] === "export" && GIT_CONFIG_ENV.test(name) && values[0] !== undefined)
           exported[name] = values[0];
       }
-      continue;
+    else {
+      const stdin = stdinOf(segment, segments[index - 1]);
+      for (const line of substitute(segment.words, vars)) visit(line, stdin, 0);
     }
-    const stdin = stdinOf(segment, segments[index - 1]);
-    for (const line of substitute(segment.words, vars))
-      visit(line, stdin, 0, segment.expands ?? []);
   }
-  return found;
 }
 
 const LAUNCHERS = new Set([
@@ -1013,6 +982,8 @@ export function skipWorkitGlobals(args: readonly string[]): {
 /** What one raw invocation means for workit. */
 export type RawAction =
   | { kind: "commit"; amend: boolean }
+  /** `git cherry-pick|revert|am|merge`: it commits onto the current branch. */
+  | { kind: "history"; verb: string }
   | {
       kind: "push";
       /** Branches named by the refspecs; `null` stands for the current branch. */
@@ -1638,6 +1609,14 @@ const subtreePush = (args: string[]): RawAction | null => {
   return remote && branch ? pushAction(["push", remote, `HEAD:refs/heads/${branch}`]) : null;
 };
 
+/** git verbs that commit onto the current branch, each with the options under which it makes no commit. */
+const COMMITTING: Record<string, RegExp> = {
+  "cherry-pick": /^(?:--abort|--quit|-[esrx]*n[a-zA-Z]*|--no-commit)$/,
+  revert: /^(?:--abort|--quit|-[esrx]*n[a-zA-Z]*|--no-commit)$/,
+  am: /^(?:--abort|--quit|--show-current-patch(?:=.*)?)$/,
+  merge: /^(?:--abort|--quit|--no-commit|--squash|--ff-only)$/,
+};
+
 /** The workit meaning of one invocation; null for read-only, help or unrelated ones. */
 export function rawAction(invocation: RawInvocation): RawAction | null {
   const args = invocation.args;
@@ -1651,6 +1630,12 @@ export function rawAction(invocation: RawInvocation): RawAction | null {
       return args.includes("--dry-run")
         ? null
         : { kind: "commit", amend: args.includes("--amend") };
+    if (Object.hasOwn(COMMITTING, first ?? ""))
+      return args.some(
+        (arg, at) => COMMITTING[first].test(arg) && !VALUE_OPTIONS.git.has(args[at - 1]),
+      )
+        ? null
+        : { kind: "history", verb: first };
     if (first === "push") return pushAction(args);
     // `git send-pack <remote> <refspec>…` pushes like `git push`.
     if (first === "send-pack")
@@ -1812,79 +1797,16 @@ const GIT_COMMANDS = new Set(
   ).split(" "),
 );
 
-/** The commands workit judges: what help.autocorrect may turn a typo into. */
-const JUDGED_COMMANDS = [
-  "push",
-  "commit",
-  "switch",
-  "checkout",
-  "branch",
-  "worktree",
-  "stash",
-  "update-ref",
-  "symbolic-ref",
-  "fetch",
-  "pull",
-  "subtree",
-];
-
-/** Edits between two words, a swap of neighbours counting as one (git's typos). */
-const editDistance = (a: string, b: string): number => {
-  let before: number[] = [];
-  let previous = Array.from({ length: b.length + 1 }, (_, index) => index);
-  for (let i = 1; i <= a.length; i++) {
-    const row = [i];
-    for (let j = 1; j <= b.length; j++) {
-      row[j] = Math.min(
-        previous[j] + 1,
-        row[j - 1] + 1,
-        previous[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1),
-      );
-      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1])
-        row[j] = Math.min(row[j], before[j - 2] + 1);
-    }
-    [before, previous] = [previous, row];
-  }
-  return previous[b.length];
-};
-
-/** With help.autocorrect set to run, the judged command a typo runs as (unique and within 2 edits). */
-const autocorrected = (name: string, config: GitConfig): string | null => {
-  const setting = (configValue(config, "help.autocorrect") ?? "0").toLowerCase();
-  if (setting !== "immediate" && !/^-?[1-9]\d*$/.test(setting)) return null;
-  let best: string | null = null;
-  let bestDistance = 3;
-  let tie = false;
-  for (const command of JUDGED_COMMANDS) {
-    const distance = editDistance(name, command);
-    if (distance < bestDistance) [best, bestDistance, tie] = [command, distance, false];
-    else if (distance === bestDistance) tie = true;
-  }
-  return tie ? null : best;
-};
-
 const shellQuote = (word: string) => `'${word.replaceAll("'", "'\\''")}'`;
 
-/** A `!` alias's `$1`…`$9`, `$@` and `$*` with the arguments git hands it. */
-const positional = (script: string, args: readonly string[]): string => {
-  const word = (arg: string) => (/^[\w./@+:=-]+$/.test(arg) ? arg : shellQuote(arg));
-  return script
-    .replace(/\$\{?([1-9])\}?/g, (_, n: string) => word(args[Number(n) - 1] ?? ""))
-    .replace(/\$\{?[@*]\}?/g, args.map(word).join(" "));
-};
-
 /**
- * A git invocation as git runs it once its alias is resolved: aliases from
- * the repository and user config, `-c alias.x=…` and GIT_CONFIG_* all count,
- * and expand recursively. A `!` alias is a shell script, read like any
- * other command line. With help.autocorrect set to run, a near-miss of a
- * judged command runs as that command. git's own commands spawn nothing.
+ * A git invocation as git runs it once its alias is resolved: a plain alias of
+ * the repository or user config, read once. git's own commands spawn nothing.
  */
 export const expandGitAliases = (
   root: string,
   invocation: RawInvocation,
   cache: ConfigCache = new Map(),
-  depth = 0,
 ): RawInvocation[] => {
   const sub = invocation.args[0];
   if (
@@ -1892,45 +1814,22 @@ export const expandGitAliases = (
     invocation.dir === undefined ||
     !sub ||
     sub.startsWith("-") ||
-    GIT_COMMANDS.has(sub) ||
-    depth >= MAX_DEPTH
+    GIT_COMMANDS.has(sub)
   )
     return [invocation];
   const dir = path.resolve(root, invocation.dir ?? ".");
   if (!fs.existsSync(dir)) return [invocation];
-  const config = gitConfig(dir, invocation, cache);
-  const alias = configValue(config, `alias.${sub.toLowerCase()}`);
-  if (alias === undefined) {
-    const corrected = autocorrected(sub, config);
-    return corrected
-      ? [{ ...invocation, args: [corrected, ...invocation.args.slice(1)] }]
-      : [invocation];
-  }
-  const rest = invocation.args.slice(1);
-  const expanded = alias.startsWith("!")
-    ? // A shell alias inherits the outer -c options and environment.
-      rawInvocations([positional(alias.slice(1), rest), ...rest.map(shellQuote)].join(" ")).map(
-        (inner) => ({
-          ...inner,
-          dir: rebase(invocation.dir, inner.dir),
-          ...(inner.tool === "git" && (invocation.config || inner.config)
-            ? { config: [...(invocation.config ?? []), ...(inner.config ?? [])] }
-            : {}),
-          ...(inner.tool === "git" && (invocation.env || inner.env)
-            ? { env: { ...invocation.env, ...inner.env } }
-            : {}),
-        }),
-      )
-    : [
-        gitInvocation(
-          [...(segmentsOf(alias)[0]?.words ?? []), ...rest],
-          invocation.dir,
-          invocation.env,
-          invocation.stdin,
-          invocation.config,
-        ),
-      ];
-  return expanded.flatMap((inner) => expandGitAliases(root, inner, cache, depth + 1));
+  const alias = configValue(gitConfig(dir, invocation, cache), `alias.${sub.toLowerCase()}`);
+  if (alias === undefined || alias.startsWith("!")) return [invocation];
+  return [
+    gitInvocation(
+      [...(segmentsOf(alias)[0]?.words ?? []), ...invocation.args.slice(1)],
+      invocation.dir,
+      invocation.env,
+      invocation.stdin,
+      invocation.config,
+    ),
+  ];
 };
 
 /** A remote URL in a comparable form: no scheme, credentials, port, trailing `/` or `.git`. */
@@ -2092,18 +1991,22 @@ export const shellWord = (text: string, expands = false): string => {
   return `'${text.replaceAll("'", "'\\''")}'`;
 };
 
-/** The words `command` writes for the shell to expand, in nested scripts too (`bash -c '…'`). */
+/**
+ * The words `command` writes for the shell to expand, or with `expanded` false the
+ * ones it writes as they stand, in nested scripts too (`bash -c '…'`).
+ */
 const expandingWords = (
   command: string,
   dialect: ShellDialect,
   found = new Set<string>(),
   depth = 0,
+  expanded = true,
 ): Set<string> => {
   for (const segment of segmentsOf(command, dialect))
     segment.words.forEach((text, index) => {
-      if (segment.expands?.includes(index)) found.add(text);
-      else if (depth < MAX_DEPTH && /\s/u.test(text))
-        expandingWords(text, "posix", found, depth + 1);
+      if (!!segment.expands?.includes(index) === expanded) found.add(text);
+      if (!segment.expands?.includes(index) && depth < MAX_DEPTH && /\s/u.test(text))
+        expandingWords(text, "posix", found, depth + 1, expanded);
     });
   return found;
 };
@@ -2124,6 +2027,16 @@ export const expandsIn = (command: string, dialect: ShellDialect = "posix") => {
   return (text: string): boolean => (expanding ??= expandingWords(command, dialect)).has(text);
 };
 
+/** A word of a call a refusal prints: as itself, or `<what>` for a value only the shell knows. */
+type Advice = (text: string, what: string) => string;
+const adviceFor = (command: string, dialect: ShellDialect): Advice => {
+  let written: Set<string> | undefined;
+  const literal = (text: string) =>
+    (written ??= expandingWords(command, dialect, new Set(), 0, false)).has(text);
+  return (text, what) => (/[$`]/.test(text) && !literal(text) ? `<${what}>` : shellWord(text));
+};
+const PLACEHOLDER = /<[a-z][\w-]*>/;
+
 /**
  * Whether `command` is one call to retry faithfully: a single command (past
  * wrappers), or one after `cd <dir> &&` steps the retry's `--cwd` carries.
@@ -2134,8 +2047,10 @@ const oneCall = (command: string, dialect: ShellDialect): boolean => {
 };
 
 /** A flag and its value as the workit CLI reads it: a value starting with `-` joins with `=`. */
-const flagWord = (flag: string, value: string, asWritten: (text: string) => string): string[] =>
-  value.startsWith("-") ? [`${flag}=${asWritten(value)}`] : [flag, asWritten(value)];
+const flagWord = (flag: string, value: string, advice: Advice): string[] => {
+  const word = advice(value, flag.replace(/^--(?:add-|remove-)?/, ""));
+  return value.startsWith("-") ? [`${flag}=${word}`] : [flag, word];
+};
 
 /**
  * How a raw PR/MR write's flags map onto the workit verb: a boolean flag to
@@ -2229,7 +2144,7 @@ const prRetry = (
   repo: Repo,
   invocation: RawInvocation,
   cache: ConfigCache,
-  asWritten: (text: string) => string,
+  advice: Advice,
 ): PrWrite | null => {
   const forge = invocation.tool;
   if (forge === "git") return null;
@@ -2276,7 +2191,7 @@ const prRetry = (
       // A list the shell expands (`"$L"`) splits only after it runs.
       if (split && given.includes(",") && /[$`]/.test(given)) return null;
       for (const item of split ? given.split(",").filter(Boolean) : [given])
-        words.push(...flagWord(flag, item, asWritten));
+        words.push(...flagWord(flag, item, advice));
     } else if (arg.startsWith("-") || selector !== undefined) return null;
     else selector = arg;
   }
@@ -2292,7 +2207,7 @@ const prRetry = (
     const number = url?.[2] ?? /^[#!]?(\d+)$/.exec(selector)?.[1];
     if (url) repos.push(url[1]);
     if (number) pr.push("--pr", number);
-    else if (/\$[A-Za-z_{]/.test(selector)) pr.push("--pr", asWritten(selector));
+    else if (/\$[A-Za-z_{]/.test(selector)) pr.push("--pr", advice(selector, "number"));
     else if (selector !== repo.branch) return null;
   }
   const env = invocation.env ?? {};
@@ -2328,7 +2243,7 @@ const prWriteRefusal = (writes: PrWrite[], retry: boolean): string => {
   const raws = [...new Set(writes.map((write) => quote(write.raw)))].join(", ");
   const calls = writes.map((write) => quote(write.call)).join(", ");
   const why = `workit: raw ${raws} changes the PR past workit's checks (the pr grant, and that the PR is this session's own).`;
-  if (retry && writes.length === 1)
+  if (retry && writes.length === 1 && !PLACEHOLDER.test(calls))
     return `${why} Run ${calls} instead.\nRetry as: ${writes[0].call}`;
   return `${why} Run ${writes.length > 1 ? `each as its own call: ${calls}` : `${calls} as its own call`}, in place of the raw ${writes.length > 1 ? "ones" : "one"}; the rest of this command is yours to run apart.`;
 };
@@ -2493,15 +2408,11 @@ const unnamedTags = (action: PushAction, dir: string): string =>
       : "";
 
 /** The same push without `--follow-tags`, as written. */
-const withoutFollowTags = (
-  invocation: RawInvocation,
-  repo: Repo,
-  asWritten: (text: string) => string,
-): string =>
+const withoutFollowTags = (invocation: RawInvocation, repo: Repo, advice: Advice): string =>
   [
     "git",
     ...(invocation.dir ? ["-C", shellWord(repo.dir)] : []),
-    ...invocation.args.filter((arg) => !isFollowTags(arg)).map(asWritten),
+    ...invocation.args.filter((arg) => !isFollowTags(arg)).map((arg) => advice(arg, "ref")),
   ].join(" ");
 
 /** `--follow-tags` can send tags nobody named (#1229): refused like `--tags`, whatever tags exist. */
@@ -2529,7 +2440,7 @@ const tagRefusal = (action: PushAction, facts: RefFacts, dir: string): string | 
         packageOfTag(name, (packages ??= workspaceReleasePackages(dir).packages)) !== null),
   );
   const tags = [
-    ...(action.tags ?? []),
+    ...(action.tags ?? []).map((tag) => (/[$`]/.test(tag) ? "<tag>" : tag)),
     ...action.targets.filter((name): name is string => name !== null && isTag(facts, name)),
     ...unmade,
   ];
@@ -2613,6 +2524,7 @@ const nudgeFor = (action: RawAction): string | null => {
     case "pr-read":
     case "forge":
     case "merge":
+    case "history":
     case "ref-write":
       return null;
   }
@@ -2732,7 +2644,7 @@ export const inWorkitWorkspace = (dir: string): boolean => {
 export const rawDelivery = (cwd: string, command: string, dialect: ShellDialect): boolean =>
   mentionsRawTool(command) &&
   actionsIn(cwd, command, dialect).some(
-    ({ action }) => action.kind !== "commit" && action.kind !== "pr-read",
+    ({ action }) => !["commit", "history", "pr-read"].includes(action.kind),
   );
 
 /** Cheap pre-filter: no git/gh/glab word, nothing to do. */
@@ -2764,10 +2676,11 @@ const unseenNudges = (input: HookInput, nudges: Map<string, string>, store: stri
   const agent = input.session.agentId ? `${input.session.agentId}:` : "";
   const fresh = [...nudges.keys()].filter((kind) => !marker.raw.includes(agent + kind));
   if (fresh.length)
-    writeSessionMarker(file, {
-      ...marker,
-      raw: [...marker.raw, ...fresh.map((kind) => agent + kind)],
-    });
+    // On the marker as it is now: a judge may have ended since it was read.
+    updateSessionMarker(file, (now) => ({
+      ...now,
+      raw: [...now.raw, ...fresh.map((kind) => agent + kind)],
+    }));
   return fresh.map((kind) => nudges.get(kind) as string);
 };
 
@@ -3010,10 +2923,25 @@ const cdCommitCall = (input: HookInput, command: string, target: string, repo: R
   ].join(" ");
 };
 
+/** A cherry-pick, revert, am or merge on protected `branch` (#1176), with the way out. */
+const historyRefusal = (verb: string, args: readonly string[], branch: string): string => {
+  const branchFirst = `${quote("workit git branch --kind feature --slug <slug>")}, run it there, then ${quote("workit git push")} and ${quote("workit pr merge")}`;
+  const land = `Land a branch with ${quote("workit pr merge")}; to bring ${branch} into your branch, run ${quote("workit git merge [<base>]")} on that branch.`;
+  const upstream = args.find((arg) => arg.endsWith(`/${branch}`) && !/[$`]/.test(arg));
+  const way = args.some((arg) => /^(?:--continue|--skip|--resolved|-r)$/.test(arg))
+    ? `Drop it with ${quote(`git ${verb} --abort`)}. ${verb === "merge" ? land : `Then branch: ${branchFirst}.`}`
+    : verb !== "merge"
+      ? `Branch first: ${branchFirst}.`
+      : upstream
+        ? `To bring ${branch} up to date, run ${quote(`git merge --ff-only ${upstream}`)}. ${land}`
+        : land;
+  return `workit: raw ${quote(`git ${verb}`)} on ${branch}, a protected branch, commits there. ${way}`;
+};
+
 /**
  * Why a raw commit is refused, or null: onto a protected branch (workit
- * never commits there, as `workit git commit` reads it), or a `cd <worktree>
- * && … git commit` chain. Judged in a Workit workspace, and wherever the
+ * never commits there, as `workit git commit` reads it), by `git commit` or a
+ * verb that commits (#1176), or a `cd <worktree> && … git commit` chain. Judged in a Workit workspace, and wherever the
  * user's config names protected branches. A command that switches branch or
  * runs workit first commits elsewhere: its branch is not judged.
  */
@@ -3023,7 +2951,8 @@ const commitRefusal = (
   dialect: ShellDialect,
   { action, repo, invocation, workit }: Located,
 ): string | null => {
-  if (action.kind !== "commit" || !(workit || policyDeclared())) return null;
+  if (action.kind !== "commit" && action.kind !== "history") return null;
+  if (!(workit || policyDeclared())) return null;
   const switches =
     workitInvocations(command, dialect).length > 0 ||
     rawInvocations(command, dialect).some((raw) =>
@@ -3034,6 +2963,8 @@ const commitRefusal = (
     guarded =
       !!repo.branch && resolveBranchPolicyFor(repo.dir).protected.has(repo.branch.toLowerCase());
   } catch {}
+  if (action.kind === "history")
+    return guarded && !switches ? historyRefusal(action.verb, invocation.args, repo.branch!) : null;
   if (guarded && !switches && noRefs(repo))
     return `workit: raw ${quote("git commit")} on ${repo.branch}, a protected branch. This repository has no commit yet, so its root commit may go there: run ${quote("workit git commit -m '<msg>' [--all | -- <paths>]")} (it adds the Workit-Session trailer; later work goes on a branch).`;
   if (guarded && !switches)
@@ -3049,7 +2980,7 @@ const commitRefusal = (
 // skipping the repository's git hooks (#1200)
 
 /** git subcommands that run the repository's commit, merge, push or rebase hooks. */
-export const HOOKED = new Set([
+const HOOKED = new Set([
   "commit",
   "merge",
   "push",
@@ -3200,25 +3131,18 @@ export function rawGitPre(
   options: { nudge?: boolean } = {},
 ): HookDecision {
   try {
-    // No textual pre-filter: quoting, escapes and encoded scripts hide the
-    // tool's name from one (`g''it`, `pwsh -EncodedCommand`).
     const dialect = dialectOf(input);
     const nudges = new Map<string, string>();
     const prWrites: PrWrite[] = [];
-    const asWritten = wordsOf(command, dialect);
+    const advice = adviceFor(command, dialect);
     let store: string | null = null;
     const cache: ConfigCache = new Map();
-    // A push git's environment sends to a repository the hook cannot read (#545).
-    const blind = rawInvocations(command, dialect).find(
-      (raw) => raw.redirect && rawAction(raw)?.kind === "push",
-    );
-    if (blind?.redirect) return deny(blindRedirect(blind.redirect));
     const skipped = hooksBypassIn(input.cwd, command, dialect, cache);
     if (skipped) return deny(skipped);
     const located = actionsIn(input.cwd, command, dialect, cache, true);
     // Grants first (#589): a resolved "not granted" denies; only a crash fails open.
     for (const { action, repo, invocation } of located) {
-      const refused = grantRefusal(action, repo, invocation, cache, asWritten);
+      const refused = grantRefusal(action, repo, invocation, cache, advice);
       if (refused) return deny(refused);
     }
     for (const found of located) {
@@ -3229,22 +3153,22 @@ export function rawGitPre(
       if (!workit) continue;
       store ??= repo.location.dir;
       if (action.kind === "merge") {
-        const retry = prRetry(input.cwd, repo, invocation, cache, asWritten);
+        const retry = prRetry(input.cwd, repo, invocation, cache, advice);
         const named = !retry
           ? ""
-          : oneCall(command, dialect)
+          : oneCall(command, dialect) && !PLACEHOLDER.test(retry.call)
             ? `\nRetry as: ${retry.call}`
             : ` Run ${quote(retry.call)} as its own call, in place of the raw one; the rest of this command is yours to run apart.`;
         return deny(`${refusal(action, null)}${named}`);
       }
       if (action.kind === "ref-write") return deny(refWriteRefusal(action));
       if (action.kind === "forge" && action.grant === "pr") {
-        const retry = prRetry(input.cwd, repo, invocation, cache, asWritten);
+        const retry = prRetry(input.cwd, repo, invocation, cache, advice);
         if (retry) prWrites.push(retry);
       }
       if (action.kind === "push") {
         const refused = pushRefusal(action, repo, gitConfig(repo.dir, invocation, cache), () =>
-          withoutFollowTags(invocation, repo, asWritten),
+          withoutFollowTags(invocation, repo, advice),
         );
         if (refused) return deny(refused);
       }
@@ -3376,10 +3300,14 @@ const grantRefusal = (
   repo: Repo,
   invocation: RawInvocation,
   cache: ConfigCache,
-  asWritten: (text: string) => string,
+  advice: Advice,
 ): string | null => {
   const env = invocation.env ?? {};
   const kinds: GrantKind[] = [];
+  // A repository or remote only the shell knows: the checkout's own grant decides.
+  const named =
+    action.kind === "push" ? action.remote : "repo" in action ? action.repo : env.GH_REPO;
+  const unknown = /[$`]/.test(named ?? "");
   let target: LazyTarget = () =>
     forgeRepo(
       action.kind !== "commit" && "forge" in action && action.forge === "gh",
@@ -3393,8 +3321,7 @@ const grantRefusal = (
     target = () => {
       const config = gitConfig(repo.dir, invocation, cache);
       const remote = action.remote ?? pushRemoteOf(config, repo.branch) ?? "origin";
-      if (action.transport || /[$`]/.test(remote))
-        return Error("--receive-pack or the shell decides it");
+      if (action.transport) return Error("--receive-pack decides it");
       const replay = (invocation.config ?? []).filter(
         (item, at, all) => !item.startsWith("--git-dir") && all[at - 1] !== "--git-dir",
       );
@@ -3430,7 +3357,7 @@ const grantRefusal = (
       ...(action.unread ? ["merge" as const] : []),
     );
   for (const kind of kinds) {
-    const denied = rawGrantDenial(repo.dir, kind, target);
+    const denied = rawGrantDenial(repo.dir, kind, unknown ? undefined : target);
     if (denied) {
       // Only the option needs the release grant: the push without it is named too.
       const optionOnly =
@@ -3443,7 +3370,7 @@ const grantRefusal = (
       const tail =
         action.kind !== "push"
           ? ""
-          : `${optionOnly ? ` Push without ${quote("--follow-tags")}: ${quote(withoutFollowTags(invocation, repo, asWritten))}.` : ""}${unnamedTags(action, repo.dir)}`;
+          : `${optionOnly ? ` Push without ${quote("--follow-tags")}: ${quote(withoutFollowTags(invocation, repo, advice))}.` : ""}${unnamedTags(action, repo.dir)}`;
       return `${action.kind === "merge" ? `${refusal(action, null)} ` : ""}workit: raw ${quote(invocation.tool)} here needs the ${kind} grant: ${denied.error}. ${denied.unblock}; meanwhile ${quote(kind === "push" ? "workit git push" : kind === "release" ? "workit git push --release" : `workit pr ${kind === "pr" ? "create" : kind}`)} says what is allowed.${tail}`;
     }
   }
@@ -3488,9 +3415,6 @@ const deny = (reason: string): HookDecision => ({
   reason,
   unblock: null,
 });
-
-const blindRedirect = (from: string): string =>
-  `workit: ${quote(from)} sends this push to a repository the shell hook cannot read, so it does not run. ${from.startsWith("-") ? `Drop ${quote(from)}` : `Unset ${from}`}, or cd into the repository and push with ${quote("workit git push")}.`;
 
 /**
  * A command the shell hook could not analyze is refused, not waved through:

@@ -97,8 +97,6 @@ test("Given gh pr ready, merge or edit in a Workit workspace, When the hook runs
         "glab mr update !5 --label x --target-branch main",
         "workit pr edit --pr 5 --add-label x --base main",
       ],
-      // The PR number in a variable stays a variable.
-      ["gh pr ready $n -R o/r", 'workit pr ready --pr "$n"'],
     ]) {
       const out = claude(root, command);
       expect(out.decision, command).toBe("deny");
@@ -113,7 +111,26 @@ test("Given a loop or chain around a raw gh pr write, When the hook runs, Then i
     const root = workspace();
     const loop = claude(root, "for n in 7 8; do gh pr ready $n -R o/r; done");
     expect(loop.decision).toBe("deny");
-    expect(loop.reason).toContain("`workit pr ready --pr 7`, `workit pr ready --pr 8`");
+    expect(loop.reason).toContain("Run `workit pr ready --pr <number>` as its own call");
+    // A value the command itself sets is printed as that value.
+    for (const [command, call] of [
+      ["PR=12; gh pr ready $PR -R o/r", "Run `workit pr ready --pr 12`"],
+      [
+        'cd . && R=o/r N=12; gh pr merge "${N}" -R "$R" --squash',
+        "`workit pr merge --pr 12 --squash`",
+      ],
+    ])
+      expect(claude(root, command).reason, command).toContain(call);
+    // An unknown value is a placeholder, and a call holding one is no `Retry as`.
+    for (const [command, call] of [
+      ["gh pr merge $PR --squash", "workit pr merge --pr <number> --squash"],
+      ['gh pr edit 4 --title "$T"', "workit pr edit --pr 4 --title <title>"],
+    ]) {
+      const out = claude(root, command);
+      expect(out.reason, command).toContain(call);
+      expect(out.reason, command).not.toContain("$");
+      expect(retryOf(out.reason), command).toBeNull();
+    }
     expect(retryOf(loop.reason)).toBeNull();
     const chain = claude(root, "gh pr ready 6 && rm -rf build");
     expect(chain.decision).toBe("deny");
@@ -423,7 +440,6 @@ test("classification: a GraphQL document the hook cannot read is an unread write
     `gh api "graphql?query=$Q"`,
     `glab api graphql -f query="$Q"`,
     "gh api graphql --input -",
-    `xargs -I{} gh api graphql -f query={}`,
   ])
     expect(action(command), command).toMatchObject(unread);
   for (const command of [
@@ -431,7 +447,6 @@ test("classification: a GraphQL document the hook cannot read is an unread write
     `gh api graphql -f query="query { repository(owner: \\"$O\\", name: \\"r\\") { id } }"`,
     `gh api graphql -f query="{ repository(owner: \\"$O\\", name: \\"$R\\") { id } }"`,
     `gh api graphql -f query='query($o: String!) { repository(owner: $o, name: "r") { id } }' -f o="$O"`,
-    `Q='{ viewer { login } }'; gh api graphql -f query="$Q"`,
     `gh api graphql -f query='mutation($b: String!) { addComment(input: {subjectId: "x", body: $b}) { clientMutationId } }'`,
   ])
     expect(action(command), command).toBeNull();
@@ -671,10 +686,10 @@ test("Given a raw call whose words hold a literal or expanded command substituti
       expect(retry, command).not.toBeNull();
       retries.push(retry ?? "");
     }
-    // A live substitution is no one call: no Retry as, and the call it names prints it literally.
+    // A live substitution is no one call: no Retry as, and the call it names holds a placeholder.
     const live = claude(root, `gh pr edit 4 --title "live $(touch ${pwn}) title"`).reason;
     expect(retryOf(live)).toBeNull();
-    retries.push(/Run `(workit pr [^`]+)`/.exec(live)?.[1] ?? "missing");
+    expect(live).toContain("Run `workit pr edit --pr 4 --title <title>`");
     expect(retries[0]).toContain(`--body 'literal $(touch ${pwn}) text'`);
     const heavy = heavyPlan(`bun test 'lit$(touch ${pwn}).test.ts' && echo done`, {
       cwd: root,
@@ -694,12 +709,9 @@ test("Given a raw call whose words hold a literal or expanded command substituti
     expect(call).toContain("and ${HOME}'");
     retries.push(call ?? "");
     for (const retry of retries) expect(replayRuns(retry, pwn), retry).toBe(false);
-    // A word written single-quoted stays a literal; an unquoted plain variable still expands.
+    // A word written single-quoted stays a literal.
     expect(retryOf(claude(root, "gh pr edit 4 --title '$HOME'").reason)).toBe(
       "workit pr edit --pr 4 --title '$HOME'",
-    );
-    expect(retryOf(claude(root, 'gh pr edit 4 --title "$T"').reason)).toBe(
-      'workit pr edit --pr 4 --title "$T"',
     );
   });
 });

@@ -2,9 +2,8 @@
 // `approvals` and `verdicts` registries, a ledger, a config dir)? The launchers' cheap test before the
 // runtime loads (ruling hook-reach-2026-11-13): in a checkout with no task
 // store, a write the registry guard (write-gate.ts) may deny goes to the
-// runtime, and every other write is answered by the launcher. No verb list:
-// it reads every word as a path. Where it and the gate could disagree, it
-// says yes. The Codex launcher imports this module as its own chunk; the
+// runtime, and every other write is answered by the launcher. The gate reads
+// literal paths, so this reads every word as one. The Codex launcher imports this module as its own chunk; the
 // Claude Code launcher (bin/workit-hook.mjs) carries the region between the
 // markers as plain JavaScript, held equal after type erasure by
 // test/workit-core/hooks/write-reach.test.ts.
@@ -62,15 +61,12 @@ const hasTaskStore = (cwd: string): boolean => {
   }
 };
 
-/** The guarded dirs' tests: `at` a guarded path or below it, `above` one (an ancestor). */
-/** canon's answer for a symlink chain too long to follow: it may reach a guarded path. */
-const LOST = "\0lost";
-
+/** The guarded dirs' tests: `canon` a file's real path, `at` a guarded path or below it. */
 const reachTests = (dirs: ReachDirs) => {
   const fold = (value: string) => (dirs.fold ? value.toLowerCase() : value);
   // write-gate.ts canonical: the nearest existing ancestor's real path, then the
   // rest; a dangling symlink on the way is followed to the file a write creates,
-  // a relative one from its directory's real path; past 40 links, LOST.
+  // a relative one from its directory's real path.
   const canon = (file: string): string => {
     let dir = path.resolve(file);
     let rest = "";
@@ -91,8 +87,7 @@ const reachTests = (dirs: ReachDirs) => {
         } catch {
           // Not a symlink: the next ancestor.
         }
-        if (link !== null) {
-          if (++hops > 40) return LOST;
+        if (link !== null && hops++ <= 40) {
           dir = path.join(link, rest);
           rest = "";
         } else if (path.dirname(dir) === dir) return fold(path.resolve(file));
@@ -122,104 +117,52 @@ const reachTests = (dirs: ReachDirs) => {
       );
     });
   const at = (file: string) =>
-    file === LOST ||
     configs.some((dir) => within(dir, file)) ||
     (within(state, file) &&
       /^(?:issued[^\\/]*|approvals|verdicts|agent-stamps|folders[\\/][^\\/]+[\\/](?:ledger|store\.db(?:-wal|-shm|-journal)?))(?:[\\/]|$)/.test(
         path.relative(state, file),
       )) ||
     repoLedger(file);
-  const above = (file: string) => within(file, state) || configs.some((dir) => within(file, dir));
-  const linked = (file: string) => {
-    try {
-      const stat = statSync(file, { throwIfNoEntry: false });
-      return Boolean(stat?.isFile() && stat.nlink > 1);
-    } catch {
-      return false;
-    }
-  };
-  return { canon, at, above, linked };
+  return { canon, at };
 };
 
-/** Whether an edit of `file` may reach a guarded path: through a symlink, a hard link, or by name. */
+/** Whether an edit of `file` reaches a guarded path, by name or through a symlink. */
 const fileReaches = (file: string, cwd: string, dirs: ReachDirs): boolean => {
-  const { canon, at, linked } = reachTests(dirs);
-  const target = canon(path.resolve(cwd, file));
-  return at(target) || linked(target);
+  const { canon, at } = reachTests(dirs);
+  return at(canon(path.resolve(cwd, file)));
 };
 
-/** Whether shell `text` run in `cwd` may write at or above a guarded path. */
+/** Whether shell `text` run in `cwd` may write a guarded path: one of its words names one. */
 const mayReachWith = (text: string, cwd: string, dirs: ReachDirs): boolean => {
-  const { canon, at, above, linked } = reachTests(dirs);
-  // a. The command runs at or above a guarded path.
-  const here = canon(cwd);
-  if (at(here) || above(here)) return true;
-  // b. A guarded path the word split below cannot spell.
+  const { canon, at } = reachTests(dirs);
+  const bare = text.replace(/\\\r?\n/g, "").replace(/['"\\]/g, "");
+  // Left to the runtime: an ANSI-C quote, a brace list, and a guarded dir whose own name
+  // holds a character the split below cuts at.
   const BREAKS = /[\s;&|()<>=:,]/;
-  if ([dirs.state, ...dirs.configs].some((dir) => BREAKS.test(dir)) && /[/~]/.test(text))
-    return true;
-  // c. Spellings this test does not resolve.
-  const joined = text.replace(/\\\r?\n/g, "");
-  const bare = joined.replace(/['"\\]/g, "");
   if (
-    /\$['"]/.test(joined) ||
-    /~[\w+-]|\$\{(?:!|\w+[^\w}])|\bpopd\b/.test(bare) ||
-    /(?:^|[\s;&|(])(?:cd|pushd|chdir)(?:\s+-\S*)*\s*(?:$|[;&|)\n$`])/.test(bare) ||
-    (dirs.env.CDPATH !== undefined && /\b(?:cd|pushd)\b/.test(bare)) ||
-    // A link or mount (`ln`, `cp -l|-s`, `install -l`, `rsync --link-dest`, `mount`,
-    // `bindfs`, `mklink`, `New-Item -ItemType SymbolicLink`): the gate judges its source.
-    /(?:^|[\s;&|(/])(?:ln|mount|bindfs|mklink)(?:\s|$)/i.test(bare) ||
-    /(?:^|[\s;&|(/])(?:cp|install)\s[^;&|\n]*\s(?:-[a-zA-Z]*[ls]|--(?:link|symbolic-link)\b)/.test(
-      bare,
-    ) ||
-    /--link-dest\b|\b(?:symboliclink|junction|hardlink)\b/i.test(bare)
+    /\$['"]/.test(text) ||
+    /(?<!\$)\{[^\s{}]*,[^\s{}]*\}/.test(bare) ||
+    ([dirs.state, ...dirs.configs].some((dir) => BREAKS.test(dir)) && /[/~]/.test(bare))
   )
     return true;
-  // d. Every word as a path, from every directory a `cd` may reach.
-  const bound = (name: string) =>
-    new RegExp(`(?:^|[^\\w$])${name}=|\\bfor\\s+${name}\\b|\\bread\\b[^;&|\\n]*\\b${name}\\b`).test(
-      bare,
-    );
-  const expanded = bare.replace(
-    /\$\{([A-Za-z_]\w*)\}|\$([A-Za-z_]\w*)/g,
-    (all: string, braced: string | undefined, plain: string | undefined) => {
-      const name = braced ?? plain ?? "";
-      return /^(?:OLD)?PWD$/.test(name) || bound(name) ? all : (dirs.env[name] ?? "");
-    },
-  );
-  const words = expanded.split(/[\s;&|()<>=:,]+/).filter(Boolean);
-  if (words.length > 64) return true;
+  const words = new Set(bare.split(/[\s;&|()<>=:,]+/).filter(Boolean));
+  if (words.size > 64) return true;
   const home = dirs.env.HOME || dirs.home;
-  const literal = (word: string) => {
-    const cut = word.split(/[$`*?[{]/)[0] ?? "";
-    return cut === "~" || cut.startsWith("~/") ? home + cut.slice(1) : cut;
-  };
-  const bases = [path.resolve(cwd)];
-  for (let index = 0; index < words.length; index++) {
-    if (!/^(?:cd|pushd|chdir)$/.test(words[index] ?? "")) continue;
-    let next = index + 1;
-    while (words[next]?.startsWith("-")) next++;
-    const target = literal(words[next] ?? "");
-    bases.push(...bases.map((base) => path.resolve(base, target)));
-    if (bases.length > 8) return true;
-  }
-  const globby = /[$`*?[{]/.test(expanded);
-  const seen = new Set<string>();
-  for (const word of words) {
-    const forms = [word];
-    if (word.startsWith("-"))
-      for (let from = 1; from < word.length; from++) forms.push(word.slice(from));
-    for (const form of forms)
-      for (const base of bases) {
-        const file = canon(path.resolve(base, literal(form)));
-        if (seen.has(file)) continue;
-        seen.add(file);
-        if (at(file) || linked(file)) return true;
-        if (globby && (above(file) || above(path.dirname(file)))) return true;
-      }
-  }
-  return false;
+  const reaches = (word: string) =>
+    at(
+      canon(
+        path.resolve(
+          cwd,
+          word.replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/, () => home),
+        ),
+      ),
+    );
+  // `-t<dir>`, `-o<file>`: a path glued to its option is read too.
+  return [...words].some(
+    (word) => reaches(word) || (word.startsWith("-") && reaches(word.replace(/^-+[a-zA-Z]*/, ""))),
+  );
 };
+
 /**
  * The guarded dirs for `env`: its state and config dirs, the default config
  * dir and the OS account's, each built by core/workit-paths.mjs (`paths`).
@@ -249,11 +192,11 @@ const guardedDirs = (env: NodeJS.ProcessEnv, paths: ReachPaths): ReachDirs => {
 export const reachDirs = (env: NodeJS.ProcessEnv = process.env): ReachDirs =>
   guardedDirs(env, { configDir, stateDir, userHome });
 
-/** Whether shell `text` run in `cwd` may write at or above a guarded path (see the header). */
+/** Whether shell `text` run in `cwd` may write a guarded path (see the header). */
 export const mayReach = (text: string, cwd: string): boolean =>
   mayReachWith(text, cwd, reachDirs());
 
-/** Whether an edit of `file` may reach a guarded path. */
+/** Whether an edit of `file` reaches a guarded path. */
 export const editReaches = (file: string, cwd: string): boolean =>
   fileReaches(file, cwd, reachDirs());
 

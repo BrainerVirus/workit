@@ -1,5 +1,13 @@
-import { expect, test } from "bun:test";
-import { checkEvidence } from "../../packages/workit-core/src/core/policy/check-evidence";
+import { afterAll, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {
+  checkEvidence,
+  evidenceLines,
+  verdictEvidence,
+} from "../../packages/workit-core/src/core/policy/check-evidence";
 
 const HEAD = "a".repeat(40);
 const configured = ["test", "lint", "typecheck", "packaging", "check"];
@@ -88,4 +96,52 @@ test("G this repo's real CI job names, T `lint` matches none, `test` the test ga
   expect(matched("lint")).toEqual([]);
   expect(matched("test")).toEqual(names.filter((name) => name.startsWith("test (")));
   expect(matched("packaging")).toEqual(["ubuntu packaging"]);
+});
+
+const roots: string[] = [];
+afterAll(() => {
+  for (const dir of roots) rmSync(dir, { recursive: true, force: true });
+});
+
+// #1170: a verifier was told to run, on the merge base, a check the base does not have.
+test("G a red check the merge base does not configure, T it is new and stays failing, with no run on the base asked for", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "workit-new-check-"));
+  roots.push(root);
+  const git = (...args: string[]) => {
+    const run = spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], {
+      cwd: root,
+      encoding: "utf8",
+      timeout: 30_000,
+    });
+    if (run.status !== 0) throw new Error(run.stderr);
+    return run.stdout.trim();
+  };
+  const commit = (checks: Record<string, string>, files: Record<string, string>) => {
+    mkdirSync(path.join(root, ".workit"), { recursive: true });
+    writeFileSync(path.join(root, ".workit/checks.json"), JSON.stringify({ checks }));
+    for (const [name, text] of Object.entries(files)) writeFileSync(path.join(root, name), text);
+    git("add", "-A");
+    git("commit", "-q", "-m", "change");
+    return git("rev-parse", "HEAD");
+  };
+  git("init", "-q", "-b", "main");
+  const base = commit({ test: "bun test" }, { "a.ts": "a();\n" });
+  git("switch", "-q", "-c", "feature/x");
+  const head = commit({ test: "bun test", lint: "bun lint" }, { "a.ts": 'spawnSync("ls");\n' });
+  const failed = (name: string) => ({
+    type: "check",
+    observer: "workit_cli",
+    configured: true,
+    result: "failed",
+    name,
+    head,
+  });
+  const doc = verdictEvidence(root, { head, base: "main", rows: [failed("test"), failed("lint")] });
+  expect(doc.needed).toMatchObject([
+    { name: "test", status: "failing", base: { sha: base, result: "missing" } },
+    { name: "lint", status: "failing", base: { sha: base, result: "absent" } },
+  ]);
+  expect(evidenceLines(doc).at(-1)).toBe(
+    `  x lint: failing (local); a new check, not configured on the merge base ${base.slice(0, 12)}`,
+  );
 });

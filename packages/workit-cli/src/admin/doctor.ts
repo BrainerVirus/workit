@@ -151,6 +151,14 @@ import { removalCommand, type MigrationCopy } from "../install/migrate";
 import { ownedPaths, ownedVersion, realpathOr, shellQuote } from "../install/paths";
 import { readUpdateCache, readUpdatesMode } from "../update-settings";
 import {
+  CODEX_AGENT_MARKER,
+  CODEX_LEGACY_MARKETPLACE,
+  codexHomeDir,
+  codexPluginDoubt,
+  codexWorkitPlugins,
+  readTomlTables,
+} from "../upgrade/codex-marketplace";
+import {
   grantedCommands,
   nativeDenyHealth,
   permissionCoverage,
@@ -947,51 +955,6 @@ const checkCodexPin = (res: Resolved): DoctorCheck => {
 // `$CODEX_HOME/config.toml` and installs under
 // `$CODEX_HOME/plugins/cache/<marketplace>/<plugin>/<version>`.
 
-/** The `[table]` key/values of a TOML file Codex writes; enough for the tables read here. */
-const readTomlTables = (file: string): Map<string, Record<string, string | boolean>> => {
-  const tables = new Map<string, Record<string, string | boolean>>();
-  let text: string;
-  try {
-    text = readFileSync(file, "utf8");
-  } catch {
-    return tables;
-  }
-  const unquote = (raw: string): string => {
-    const s = raw.trim();
-    if (s.startsWith('"')) {
-      try {
-        return JSON.parse(s) as string;
-      } catch {
-        return s.slice(1, -1);
-      }
-    }
-    return s.startsWith("'") ? s.slice(1, -1) : s;
-  };
-  const SEGMENT = /\s*("(?:[^"\\]|\\.)*"|'[^']*'|[A-Za-z0-9_-]+)\s*(?:\.|$)/y;
-  let current: Record<string, string | boolean> = {};
-  tables.set("", current);
-  for (const line of text.split(/\r?\n/)) {
-    const header = /^\s*\[([^[\]]+)\]\s*(?:#.*)?$/.exec(line);
-    if (header) {
-      const parts: string[] = [];
-      SEGMENT.lastIndex = 0;
-      let match: RegExpExecArray | null;
-      while (SEGMENT.lastIndex < header[1].length && (match = SEGMENT.exec(header[1])))
-        parts.push(unquote(match[1]));
-      const key = parts.join("\0");
-      current = tables.get(key) ?? {};
-      tables.set(key, current);
-      continue;
-    }
-    const pair = /^\s*("(?:[^"\\]|\\.)*"|[A-Za-z0-9_-]+)\s*=\s*(.+?)\s*$/.exec(line);
-    if (!pair) continue;
-    const value = pair[2].replace(/\s+#[^"']*$/, "");
-    current[unquote(pair[1])] =
-      value === "true" ? true : value === "false" ? false : unquote(value);
-  }
-  return tables;
-};
-
 type CodexWorkitInstall = {
   id: string;
   marketplace: string;
@@ -1000,45 +963,39 @@ type CodexWorkitInstall = {
   configFile: string;
 };
 
-const codexHomeOf = (res: Resolved): string =>
-  res.codexHome ?? (res.env.CODEX_HOME || path.join(res.home, ".codex"));
+const codexHomeOf = (res: Resolved): string => res.codexHome ?? codexHomeDir(res.home, res.env);
 
 /** Enabled `workit@<marketplace>` plugins and their newest cached install. */
 const codexWorkitInstalls = (res: Resolved): CodexWorkitInstall[] => {
   const codexHome = codexHomeOf(res);
-  const configFile = path.join(codexHome, "config.toml");
-  const installs: CodexWorkitInstall[] = [];
-  for (const [key, table] of readTomlTables(configFile)) {
-    const [kind, id, ...rest] = key.split("\0");
-    if (
-      kind !== "plugins" ||
-      rest.length > 0 ||
-      !id?.startsWith("workit@") ||
-      table.enabled === false
+  return codexWorkitPlugins(codexHome)
+    .filter(
+      (plugin) =>
+        plugin.enabled &&
+        // The user's own `workit` under the earlier name is not a move to finish.
+        (plugin.marketplace !== CODEX_LEGACY_MARKETPLACE ||
+          codexPluginDoubt(codexHome, plugin) === null),
     )
-      continue;
-    const marketplace = id.slice("workit@".length);
-    const dir = path.join(codexHome, "plugins", "cache", marketplace, "workit");
-    let versions: string[] = [];
-    try {
-      versions = readdirSync(dir).filter((v) => existsSync(path.join(dir, v, ".codex-plugin")));
-    } catch {
-      versions = [];
-    }
-    const version = versions.reduce<string | null>(
-      (best, v) => (best && semverAtLeast(best, v) ? best : v),
-      null,
-    );
-    installs.push({
-      id,
-      marketplace,
-      root: version ? path.join(dir, version) : null,
-      version,
-      configFile,
+    .map(({ id, marketplace, cache, versions }) => {
+      const version = versions.reduce<string | null>(
+        (best, v) => (best && semverAtLeast(best, v) ? best : v),
+        null,
+      );
+      return {
+        id,
+        marketplace,
+        root: version ? path.join(cache, version) : null,
+        version,
+        configFile: path.join(codexHome, "config.toml"),
+      };
     });
-  }
-  return installs;
 };
+
+/** The command that reinstalls one; under the old marketplace name, the move to the new one. */
+const codexReinstall = ({ id, marketplace }: CodexWorkitInstall): string =>
+  marketplace === CODEX_LEGACY_MARKETPLACE
+    ? "workit upgrade --hosts=codex"
+    : `codex plugin remove ${id} && codex plugin add ${id}`;
 
 const snakeEvent = (event: string): string =>
   event.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
@@ -1142,7 +1099,7 @@ const checkCodexHooks = (res: Resolved): DoctorCheck => {
     const trust = codexHookTrust(install, tables);
     if (!trust) {
       problems.push(`${install.id}: no installed hooks/hooks.json`);
-      reinstall ??= `codex plugin remove ${install.id} && codex plugin add ${install.id}`;
+      reinstall ??= codexReinstall(install);
       continue;
     }
     total += trust.length;
@@ -1175,8 +1132,6 @@ const checkCodexHooks = (res: Resolved): DoctorCheck => {
   };
 };
 
-/** First line of a Workit-generated Codex agent (workit-codex scripts/agents.ts). */
-const CODEX_AGENT_MARKER = "# Generated by Workit";
 const AGENT_MARKER_VERSION = /^# Generated by Workit (\d+\.\d+\.\d+)\b/;
 const agentMarkerVersion = (text: string): string | null =>
   AGENT_MARKER_VERSION.exec(text)?.[1] ?? null;
@@ -1213,10 +1168,13 @@ const checkCodexAgents = (res: Resolved): DoctorCheck => {
         : [];
     if (files.length === 0) {
       problems.push(`${install.id} ${install.version ?? "?"} bundles no agents`);
-      fixes.push(`codex plugin remove ${install.id} && codex plugin add ${install.id}`);
+      fixes.push(codexReinstall(install));
       continue;
     }
-    const install_fix = `node ${JSON.stringify(path.join(install.root!, "dist", "launch-mcp.js"))} --install-agents, then start a new Codex session`;
+    const install_fix =
+      install.marketplace === CODEX_LEGACY_MARKETPLACE
+        ? codexReinstall(install)
+        : `node ${JSON.stringify(path.join(install.root!, "dist", "launch-mcp.js"))} --install-agents, then start a new Codex session`;
     const pluginVersion = readJson(path.join(install.root!, "package.json"))?.version;
     const version =
       typeof pluginVersion === "string" ? (pluginVersion.match(SEMVER)?.[0] ?? null) : null;
@@ -1360,11 +1318,25 @@ const checkLauncher = (res: Resolved): DoctorCheck => {
 };
 
 // A host config that registers the Workit plugin whose files are gone loads
-// nothing, silently. Read-only: the config and the directory, nothing run.
+// nothing, silently; one still under the old Codex marketplace name is a move
+// that was interrupted (upgrade removes that plugin last). Read-only: the config and the directory, nothing run.
 const checkPluginFiles = (res: Resolved): DoctorCheck => {
   const problems: string[] = [];
   const fixes: string[] = [];
   for (const install of codexWorkitInstalls(res)) {
+    if (install.marketplace === CODEX_LEGACY_MARKETPLACE) {
+      // The move removes the old marketplace first and its plugin last.
+      const moving = !readTomlTables(install.configFile).has(
+        ["marketplaces", CODEX_LEGACY_MARKETPLACE].join("\0"),
+      );
+      problems.push(
+        moving
+          ? `Codex still has ${install.id}: the move to workit@workit has not finished`
+          : `Codex's ${install.id} is still under Workit's earlier marketplace name; the upgrade moves it to workit@workit`,
+      );
+      fixes.push(codexReinstall(install));
+      continue;
+    }
     if (install.root) continue;
     problems.push(
       `Codex enables ${install.id} in ${install.configFile}, but no plugin files are cached for it`,
@@ -1982,6 +1954,8 @@ const checkSessionHook = (res: Resolved): DoctorCheck => {
 const UNSTAGED_STATE_TEXT: Record<BackupFileState, string> = {
   restored: "matches the working tree",
   hidden: "differs (working tree still at the staged content)",
+  moved: "is missing (the commit was killed while it replaced the file)",
+  gone: "has no copy left in the folder",
   changed: "differs (edited since)",
   unhashable: "could not hash the working-tree file (git hash-object failed)",
 };
@@ -2015,7 +1989,9 @@ export const unstagedBackupsCheck = (cwd: string): DoctorCheck | null => {
   const describe = (backup: (typeof left)[number]) => {
     const files = backup.problem
       ? backup.problem
-      : backup.files.map((entry) => `${entry.file} ${UNSTAGED_STATE_TEXT[entry.state]}`).join(", ");
+      : backup.files
+          .map((entry) => `${entry.file} ${UNSTAGED_STATE_TEXT[entry.state]}`)
+          .join(", ") || "no file to put back";
     return `${backup.dir} (${ageText(backup.ageMs)} old): ${files}`;
   };
   return {
@@ -3287,7 +3263,7 @@ const checkHookIssuedSessions = (res: Resolved): DoctorCheck => {
             {
               label: `Codex ${install.id} ${install.version ?? "?"}`,
               root: install.root,
-              fix: `codex plugin remove ${install.id} && codex plugin add ${install.id}`,
+              fix: codexReinstall(install),
             },
           ]
         : [],

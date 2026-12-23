@@ -6,10 +6,15 @@
 // first `<prefix><x.y.z>` tag whose changelog already holds it, so the result
 // depends only on the tags, never on when the file was last rolled. Only the
 // file and local git (`for-each-ref`, `cat-file`) are read: no forge, no grant.
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { accessSync, constants, existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { configuredTagPrefix, git } from "../git/ops";
+import { gitCommonDir } from "../git/rev";
+import { resolveStateDir } from "./logger";
+import { withOwnedLock } from "./owned-lock";
 import { writeFileAtomic } from "./safe-write";
+import { hostAwareLockTimeout } from "./store-lock";
 
 /** Runs a command and returns its stdout; throws on a non-zero exit. */
 export type Exec = (cmd: string, args: string[], input?: string) => string;
@@ -706,6 +711,33 @@ export const gitExec =
     return run.stdout;
   };
 
+const LOCK_WAIT_MS = 5_000;
+
+/**
+ * Run `fn`, which reads and writes the changelog `file` (its real path), as
+ * its only writer; null when another one keeps the lock. The lock lies in the
+ * repository's common git dir, or in the state dir outside a repository,
+ * never in the user's tree; its name is the file's path, so another worktree's
+ * changelog is not blocked. A sandbox that keeps that directory read-only runs
+ * `fn` without the lock.
+ */
+export function withChangelogLock<T>(file: string, fn: () => T): T | null {
+  const common = gitCommonDir(path.dirname(file));
+  const dir = path.join(common ? path.join(common, "workit") : resolveStateDir(), "locks");
+  try {
+    mkdirSync(dir, { recursive: true });
+    accessSync(dir, constants.W_OK);
+  } catch {
+    return fn();
+  }
+  const key = createHash("sha256").update(file).digest("hex").slice(0, 16);
+  return withOwnedLock(
+    path.join(dir, `changelog-${key}.lock`),
+    hostAwareLockTimeout(LOCK_WAIT_MS),
+    fn,
+  );
+}
+
 export interface ChangelogRollInput {
   cwd: string;
   /** The changelog, relative to `cwd` (default `CHANGELOG.md`). */
@@ -744,10 +776,31 @@ export type ChangelogRollRun =
       notes: string;
       warnings: string[];
     }
-  | { ok: false; code: "not_found" | "refused"; path: string; error: string; lines: string[] };
+  | {
+      ok: false;
+      code: "not_found" | "refused" | "busy";
+      path: string;
+      error: string;
+      lines: string[];
+    };
 
 /** Rolls (and with `release`, releases) the changelog at `input.path`, writing only a safe result. */
 export function runChangelogRoll(input: ChangelogRollInput): ChangelogRollRun {
+  const rel = input.path ?? "CHANGELOG.md";
+  const file = path.resolve(input.cwd, rel);
+  if (!input.write || !existsSync(file)) return rollOnce(input);
+  return (
+    withChangelogLock(realpathSync(file), () => rollOnce(input)) ?? {
+      ok: false,
+      code: "busy",
+      path: rel,
+      error: `${rel}: another changelog write is in progress; nothing was written, retry in a moment`,
+      lines: [],
+    }
+  );
+}
+
+function rollOnce(input: ChangelogRollInput): ChangelogRollRun {
   const rel = input.path ?? "CHANGELOG.md";
   const file = path.resolve(input.cwd, rel);
   let text: string;

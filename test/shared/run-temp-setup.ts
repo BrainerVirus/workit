@@ -3,6 +3,7 @@
 import { afterAll } from "bun:test";
 import { tmpdir } from "node:os";
 import { makeRunRoot, removeRunRoot, sweepRunRoots, watchRunRoot } from "./run-temp";
+import { REMOVE_HOOK_MS } from "./timeouts";
 
 const systemTemp = tmpdir();
 // For real-state-guard.ts, and tests that check nothing lands there.
@@ -15,7 +16,7 @@ for (const key of ["TMPDIR", "TMP", "TEMP"]) process.env[key] = root;
 afterAll(() => {
   const failed = removeRunRoot(root);
   if (failed) console.error(`test temp root left for a later run to remove: ${root}: ${failed}`);
-});
+}, REMOVE_HOOK_MS);
 
 // Once per process, not per file: reading a crowded temp dir takes a while.
 if (process.uptime() < 10) sweepRunRoots(systemTemp);

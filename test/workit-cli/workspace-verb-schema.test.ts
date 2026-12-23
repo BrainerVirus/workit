@@ -72,6 +72,8 @@ test("Given setup writing config.json and workspaces.json, Then each starts with
     );
     const draft = createInitialDraft(readConfigFromDir(dir));
     draft.values.workspaces = [{ ...ENTRY }];
+    // The draft read the config home; this preview is about `dir`.
+    draft.values.workspacesRevision = readWorkspacesResult(dir).revision;
     draft.values.locale = "en";
     const preview = buildSetupPreview(draft.values, { dir, cwd: dir, env: {} });
     expect(preview.ok).toBe(true);

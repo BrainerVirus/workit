@@ -272,3 +272,44 @@ test("G a linked worktree, W a cd-chain commit no workit call reproduces exactly
     ).toContain(`workit git --cwd ${asWord(wt)} commit -m 'docs: notes' --all`);
   });
 });
+
+// #1176: a raw cherry-pick onto main went through, and a release push followed it.
+for (const host of ["claude_code", "codex", "opencode"] as const)
+  test(`G a protected main, W a raw cherry-pick, revert, am or merge there, T ${host} denies it naming the workit verb; on a feature branch it runs`, async () => {
+    await withProtectedMain(() => {
+      const root = repo(true);
+      const rows = [
+        ["git cherry-pick abc123", BRANCH_FIRST],
+        ["git cherry-pick --continue", "`git cherry-pick --abort`"],
+        ["git merge --continue", "`git merge --abort`"],
+        ["git merge -m '--abort' feature/y", "workit pr merge"],
+        ["git merge origin/main", "`git merge --ff-only origin/main`"],
+        ["W=.; git -C $W cherry-pick abc123", BRANCH_FIRST],
+        ["git merge $R/main", "run `workit git merge [<base>]` on that branch"],
+        ["git revert --no-edit HEAD", BRANCH_FIRST],
+        ["git am 0001.patch", BRANCH_FIRST],
+        ["git merge feature/y", "workit pr merge"],
+        ["git -c user.name=x merge --no-ff feature/y", "workit git merge"],
+        ["cd . && env A=b timeout 30 git revert HEAD", BRANCH_FIRST],
+        ["bash -c 'git fetch && git merge feature/y'", "workit pr merge"],
+      ] as const;
+      for (const [command, verb] of rows) {
+        const reason = decisionOn(host, root, command);
+        expect(reason, command).toContain("commits there");
+        expect(reason, command).toContain(verb);
+        expect(reason, command).not.toContain("$");
+      }
+      // These make no commit.
+      for (const command of [
+        "git merge --abort",
+        "git cherry-pick --quit",
+        "git merge --ff-only origin/main",
+        "git cherry-pick -xn abc123",
+        "git cherry-pick -nx abc123",
+        "git revert -sn HEAD",
+      ])
+        expect(decisionOn(host, root, command), command).toBeNull();
+      git(root, "checkout", "-q", "-b", "feature/x");
+      for (const [command] of rows) expect(decisionOn(host, root, command), command).toBeNull();
+    });
+  });

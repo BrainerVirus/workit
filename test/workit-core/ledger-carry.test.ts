@@ -306,7 +306,7 @@ test("Given a hand-appended verdict, When a docs-only commit follows, Then it ne
 /** A function whose early return sits behind three identical context lines. */
 const ROLE = (name: string, early: string) =>
   `export function ${name}(u: unknown): boolean {\n  const a = 1;\n  const b = 2;\n  const c = 3;\n  if (u) return ${early};\n  const d = 4;\n  const e = 5;\n  return !!(a + b + c + d + e);\n}\n`;
-const ROLES = (admin: string, guest: string) => ROLE("isAdmin", admin) + ROLE("isGuest", guest);
+const ROLES = (admin: string, guest: string) => ROLE("isActive", admin) + ROLE("isGuest", guest);
 
 /**
  * main and feature/x both hold src/roles.ts; the branch flips isAdmin and is

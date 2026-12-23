@@ -419,8 +419,9 @@ test("Given a committed drain whose taken spool cannot be removed, When the drai
 test.skipIf(process.platform !== "linux")(
   "Given a check command that works for a while, When it ends, Then its run carries CPU ms and peak RSS of its process tree and leaves its usage for the event write",
   async () => {
+    // Works by CPU time, not by the clock: a loaded runner gives a process less of it.
     const script =
-      "const keep = Buffer.alloc(64 * 1024 * 1024, 1); const end = Date.now() + 700; let n = 0; while (Date.now() < end) n += keep[n % keep.length]; console.log(n > 0);";
+      "const keep = Buffer.alloc(64 * 1024 * 1024, 1); let n = 0; while (process.cpuUsage().user < 600_000) n += keep[n % keep.length]; console.log(n > 0);";
     const slot = Symbol.for("workit.checkUsage");
     (globalThis as Record<symbol, unknown>)[slot] = [];
     const run = await runCheckCommand([process.execPath, "-e", script], {

@@ -8,6 +8,7 @@ import { appendObserved } from "@/packages/workit-core/src/ledger";
 import { recordIssuedSession } from "@/packages/workit-core/src/host-session";
 import { forgeDeps } from "@/packages/workit-cli/src/verbs/forge-common";
 import { fixture, replayRunner } from "@/test/shared/helpers/forge-replay";
+import { judgingTip } from "@/test/shared/helpers/judging-tip";
 
 // S13 verbs (design §2.1): `workit ledger …` and the bare `workit handoff`.
 
@@ -42,7 +43,7 @@ const featureRepo = (): string => {
 const run = async (cwd: string, argv: string[], env: NodeJS.ProcessEnv = {}) => {
   let stdout = "";
   let stderr = "";
-  const code = await main(argv, {
+  const code = await main(judgingTip(cwd, argv), {
     cwd,
     env: { ...process.env, WORKIT_SESSION_ID: "s-reviewer", ...env },
     stdout: (text) => void (stdout += text),

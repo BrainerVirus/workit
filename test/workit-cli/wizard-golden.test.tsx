@@ -556,6 +556,7 @@ test("golden: a full walk through every wizard screen and editor mode renders th
                 }
               }
             ],
+            "workspacesRevision": "769b8995b8bf4407c89e906d67601a46266d34922a63ab1754440eecb0657aab",
             "applyProject": true
           }
         }
@@ -661,6 +662,7 @@ test("golden: the branch-policy screens in a git checkout render the same frames
             "issueTracker": "youtrack",
             "vcsProvider": "skip",
             "workspaces": [],
+            "workspacesRevision": "769b8995b8bf4407c89e906d67601a46266d34922a63ab1754440eecb0657aab",
             "applyProject": false,
             "branchPolicyDetected": {
               "preset": "gitflow",

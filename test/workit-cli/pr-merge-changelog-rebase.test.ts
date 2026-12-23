@@ -18,6 +18,7 @@ import {
   type ForgeRepo,
   type Reply,
 } from "@/test/shared/helpers/forge-replay";
+import { judgingTip } from "@/test/shared/helpers/judging-tip";
 
 // #923: `pr merge` on a PR GitHub reports conflicting, where git shows the
 // workspace changelog as the only conflict, rebases the branch with the
@@ -57,7 +58,7 @@ const run = async (argv: string[], cwd: string, session = "author-1") => {
     stdout: (text) => void (stdout += text),
     stderr: (text) => void (stderr += text),
   };
-  const code = await main(argv, io);
+  const code = await main(judgingTip(io.cwd, argv), io);
   return { code, stdout, stderr, json: () => JSON.parse(stdout) };
 };
 

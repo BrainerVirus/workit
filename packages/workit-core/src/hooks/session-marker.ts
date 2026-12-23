@@ -3,7 +3,13 @@
 // nudged about or loaded, and which raw-git nudge kinds it was shown, so each
 // nudge fires once per session. Each hook is a fresh process, so the marker
 // lives on disk. Every failure reads as an empty marker: hooks fail open.
-import { createHash } from "node:crypto";
+//
+// Hooks of one session run at the same time, so an update appends one line
+// with only its own change to `<marker>.log` and never writes back what it
+// read: no change is lost and no lock is waited for. Only `judges` changes in
+// the marker file itself, which Claude Code's launcher (bin/workit-hook.mjs)
+// reads and rewrites without this runtime. Both files are one session's: small.
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { resolveStore } from "../store/paths";
@@ -68,10 +74,28 @@ const readRaw = (file: string): string => {
   }
 };
 
+/** The lists whose changes go to the log. */
+const LISTS = ["nudged", "loaded", "raw", "stops"] as const;
+type Lists = Partial<Record<(typeof LISTS)[number], string[]>>;
+/** One update: what it adds to the lists and what it sets. */
+type Change = {
+  id: string;
+  add?: Lists;
+  model?: string | null;
+  runEnd?: SessionMarker["runEnd"];
+};
+
+const runEndOf = (value: unknown): SessionMarker["runEnd"] => {
+  const runEnd = value as { order?: unknown; free?: unknown } | null | undefined;
+  return {
+    order: typeof runEnd?.order === "number" ? runEnd.order : 0,
+    free: runEnd?.free === true,
+  };
+};
+
 const parseMarker = (text: string): SessionMarker => {
   try {
     const value = JSON.parse(text) as Record<string, unknown>;
-    const runEnd = value.runEnd as { order?: unknown; free?: unknown } | undefined;
     return {
       nudged: list(value.nudged),
       loaded: list(value.loaded),
@@ -79,17 +103,45 @@ const parseMarker = (text: string): SessionMarker => {
       stops: list(value.stops),
       judges: list(value.judges),
       model: typeof value.model === "string" ? value.model : null,
-      runEnd: {
-        order: typeof runEnd?.order === "number" ? runEnd.order : 0,
-        free: runEnd?.free === true,
-      },
+      runEnd: runEndOf(value.runEnd),
     };
   } catch {
     return { ...EMPTY };
   }
 };
 
-export const readSessionMarker = (file: string): SessionMarker => parseMarker(readRaw(file));
+const applyChange = (marker: SessionMarker, line: Record<string, unknown>): SessionMarker => {
+  const next = { ...marker };
+  const add = (line.add ?? {}) as Record<string, unknown>;
+  for (const key of LISTS) next[key] = [...new Set([...marker[key], ...list(add[key])])];
+  if (typeof line.model === "string") next.model = line.model;
+  // Two instances may append the same run end: the first one stands.
+  const runEnd = runEndOf(line.runEnd);
+  if (runEnd.order > marker.runEnd.order) next.runEnd = runEnd;
+  return next;
+};
+
+const logOf = (file: string): string => `${file}.log`;
+
+/** The marker with its logged changes, and the ids of the changes whose run end stood. */
+const readMarker = (file: string): { marker: SessionMarker; stood: Set<unknown> } => {
+  let marker = parseMarker(readRaw(file));
+  const stood = new Set<unknown>();
+  for (const raw of readRaw(logOf(file)).split("\n")) {
+    if (!raw) continue;
+    try {
+      const line = JSON.parse(raw) as Record<string, unknown>;
+      const next = applyChange(marker, line);
+      if (next.runEnd !== marker.runEnd) stood.add(line.id);
+      marker = next;
+    } catch {
+      // A line a killed hook cut short; the next one is whole again.
+    }
+  }
+  return { marker, stood };
+};
+
+export const readSessionMarker = (file: string): SessionMarker => readMarker(file).marker;
 
 /** Write through a temp file in the same directory and rename: a reader never sees half a marker. */
 const writeAtomic = (file: string, marker: SessionMarker): void => {
@@ -112,29 +164,67 @@ export const writeSessionMarker = (file: string, marker: SessionMarker): void =>
   }
 };
 
+const added = (from: readonly string[], to: readonly string[]): string[] =>
+  to.filter((item) => !from.includes(item));
+
+/** Append what `after` adds to `before` as one write; the line's id. */
+const appendChange = (file: string, before: SessionMarker, after: SessionMarker): string => {
+  const add: Lists = {};
+  for (const key of LISTS) {
+    const items = added(before[key], after[key]);
+    if (items.length) add[key] = items;
+  }
+  const line: Change = { id: randomUUID() };
+  if (Object.keys(add).length) line.add = add;
+  if (after.model !== before.model) line.model = after.model;
+  if (after.runEnd !== before.runEnd) line.runEnd = after.runEnd;
+  if (Object.keys(line).length > 1) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    // The leading newline ends a line a killed hook cut short.
+    fs.appendFileSync(logOf(file), `\n${JSON.stringify(line)}\n`);
+  }
+  return line.id;
+};
+
 /**
- * Read-modify-write: `change` maps the marker as read to the marker to keep.
- * Another hook's rename between the read and ours is detected (the file's
- * text changed) and `change` runs once more on the fresh marker, so an entry
- * of a concurrent hook is not lost. Fails open like the rest; false when
- * nothing was written.
+ * Apply a change of `judges` to the marker file as it is now. Another hook's
+ * rename between the read and ours is detected (the file's text changed) and
+ * the change is applied once more to the fresh file.
+ */
+const changeJudges = (file: string, before: SessionMarker, after: SessionMarker): void => {
+  const more = added(before.judges, after.judges);
+  const gone = added(after.judges, before.judges);
+  if (!more.length && !gone.length) return;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const text = readRaw(file);
+    const marker = parseMarker(text);
+    const rest = marker.judges.filter((id) => !gone.includes(id) && !more.includes(id));
+    if (attempt === 0 && readRaw(file) !== text) continue;
+    writeAtomic(file, { ...marker, judges: [...rest, ...more] });
+    return;
+  }
+};
+
+/**
+ * `change` maps the marker as read to the marker to keep; it may add to the
+ * lists, and remove from `judges`. Only what it changed is written, so what a
+ * concurrent hook writes meanwhile stays. Fails open like the rest; false when
+ * the change could not be written.
  */
 export const updateSessionMarker = (
   file: string,
   change: (marker: SessionMarker) => SessionMarker,
 ): boolean => {
   try {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const before = readRaw(file);
-      const next = change(parseMarker(before));
-      if (attempt === 0 && readRaw(file) !== before) continue;
-      writeAtomic(file, next);
-      return true;
-    }
+    const before = readSessionMarker(file);
+    const after = change(before);
+    appendChange(file, before, after);
+    changeJudges(file, before, after);
+    return true;
   } catch {
     // Fail open: without a marker a later nudge repeats.
+    return false;
   }
-  return false;
 };
 
 /** Record that a verifier or reviewer subagent of this lead started or stopped. */
@@ -155,12 +245,14 @@ export const trackJudge = (input: HookInput, agentId: string | null, running: bo
  * `free` lets the next one pass, for the run a hold starts.
  */
 export const takeRunEnd = (file: string, order: number, free: boolean): boolean => {
-  let mine = false;
-  const written = updateSessionMarker(file, (marker) => {
-    mine = order > marker.runEnd.order;
-    return mine ? { ...marker, runEnd: { order, free } } : marker;
-  });
-  return mine && written;
+  try {
+    const before = readSessionMarker(file);
+    if (order <= before.runEnd.order) return false;
+    const id = appendChange(file, before, { ...before, runEnd: { order, free } });
+    return readMarker(file).stood.has(id);
+  } catch {
+    return false;
+  }
 };
 
 /**

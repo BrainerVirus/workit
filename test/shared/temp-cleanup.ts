@@ -4,5 +4,6 @@
 import "./run-temp-setup";
 import { afterAll } from "bun:test";
 import { removeTarballDirs } from "./helpers/packages";
+import { REMOVE_HOOK_MS } from "./timeouts";
 
-afterAll(removeTarballDirs);
+afterAll(removeTarballDirs, REMOVE_HOOK_MS);
