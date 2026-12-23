@@ -1982,6 +1982,8 @@ const checkSessionHook = (res: Resolved): DoctorCheck => {
 const UNSTAGED_STATE_TEXT: Record<BackupFileState, string> = {
   restored: "matches the working tree",
   hidden: "differs (working tree still at the staged content)",
+  moved: "is missing (the commit was killed while it replaced the file)",
+  gone: "has no copy left in the folder",
   changed: "differs (edited since)",
   unhashable: "could not hash the working-tree file (git hash-object failed)",
 };
@@ -2015,7 +2017,9 @@ export const unstagedBackupsCheck = (cwd: string): DoctorCheck | null => {
   const describe = (backup: (typeof left)[number]) => {
     const files = backup.problem
       ? backup.problem
-      : backup.files.map((entry) => `${entry.file} ${UNSTAGED_STATE_TEXT[entry.state]}`).join(", ");
+      : backup.files
+          .map((entry) => `${entry.file} ${UNSTAGED_STATE_TEXT[entry.state]}`)
+          .join(", ") || "no file to put back";
     return `${backup.dir} (${ageText(backup.ageMs)} old): ${files}`;
   };
   return {

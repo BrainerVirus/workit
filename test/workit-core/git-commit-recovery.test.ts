@@ -1,0 +1,310 @@
+// What a killed `workit git commit` leaves behind: another commit changes none
+// of it and says how to get it back, whatever state the folder is in, and
+// `gc --unstaged` puts it back only while no commit runs in that worktree.
+import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
+import { spawn, spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import path from "node:path";
+import { hideUnstaged } from "@/packages/workit-core/src/git/hide-unstaged";
+import { sweepUnstagedBackups } from "@/packages/workit-core/src/git/unstaged-backups";
+import { useConfigHome, type ConfigHome } from "../shared/grant-home";
+import { makeRemoteRepo, type RemoteRepo } from "@/test/shared/helpers/git-remote";
+
+setDefaultTimeout(60_000);
+
+const CLI = path.resolve(import.meta.dir, "../../packages/workit-cli/src/main.ts");
+let configHome: ConfigHome;
+beforeAll(() => {
+  configHome = useConfigHome("wk-git-recovery-");
+  writeFileSync(
+    path.join(configHome.configDir, "config.json"),
+    JSON.stringify({ branchPolicy: { preset: "github-flow" } }),
+  );
+});
+afterAll(() => configHome.restore());
+
+const repos: RemoteRepo[] = [];
+afterEach(() => {
+  for (const repo of repos.splice(0)) repo.cleanup();
+});
+
+const BASE = "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\n";
+const STAGED = BASE.replace("a\n", "A\n");
+const ORIGINAL = STAGED.replace("j\n", "J\n");
+
+const partly = (hook = "true") => {
+  const repo = makeRemoteRepo();
+  repos.push(repo);
+  repo.git("config", "core.autocrlf", "false");
+  repo.write("f.txt", BASE);
+  repo.git("add", "-A");
+  repo.git("commit", "-q", "-m", "chore: f");
+  repo.git("checkout", "-q", "-b", "feature/x");
+  const hookFile = path.join(repo.root, "hooks", "pre-commit");
+  writeFileSync(hookFile, `#!/bin/sh\nset -e\n${hook}\n`);
+  chmodSync(hookFile, 0o755);
+  repo.write("f.txt", STAGED);
+  repo.git("add", "f.txt");
+  repo.write("f.txt", ORIGINAL);
+  const store = path.join(realpathSync.native(repo.cwd), ".git", "workit");
+  return { ...repo, store, text: () => readFileSync(path.join(repo.cwd, "f.txt"), "utf8") };
+};
+
+const deadPid = () => spawnSync(process.execPath, ["-e", ""], { timeout: 30_000 }).pid;
+
+/** f.txt hidden by a commit that then died; its folder. */
+const killed = (repo: { cwd: string; store: string }) => {
+  const hidden = hideUnstaged(repo.cwd, ["f.txt"]);
+  if ("error" in hidden) throw new Error(hidden.error);
+  const name = readdirSync(repo.store).find((entry) => entry.startsWith("unstaged-"))!;
+  const dir = path.join(repo.store, name.replace(/^unstaged-\d+/u, `unstaged-${deadPid()}`));
+  renameSync(path.join(repo.store, name), dir);
+  return dir;
+};
+
+const cli = (cwd: string, ...argv: string[]) => {
+  const child = spawn(process.execPath, [CLI, ...argv], {
+    cwd,
+    env: { ...process.env, PATH: process.env.PATH, WORKIT_SESSION_ID: "" },
+  });
+  let said = "";
+  child.stdout.on("data", (chunk) => (said += chunk));
+  child.stderr.on("data", (chunk) => (said += chunk));
+  return new Promise<{ code: number | null; said: string }>((resolve) =>
+    child.once("close", (code) => resolve({ code, said })),
+  );
+};
+
+const until = async (file: string) => {
+  const deadline = Date.now() + 30_000;
+  while (!existsSync(file) && Date.now() < deadline) await Bun.sleep(20);
+  expect(existsSync(file)).toBe(true);
+};
+
+test("Given a killed commit's folder and another commit hiding the same file, When a third commit and gc --unstaged --apply run, Then neither writes the file and the third names the folder", async () => {
+  // A formatter job that restages: what is on disk at the end is committed.
+  const repo = partly(
+    "git diff --cached --name-only | grep -qx f.txt || exit 0\ntouch ../runs\nwhile [ ! -e ../go ]; do sleep 0.05; done\ngit add f.txt",
+  );
+  const dir = killed(repo);
+  repo.write("f.txt", STAGED.replace("h\n", "H\n"));
+  const live = cli(repo.cwd, "git", "commit", "-m", "feat: b", "--", "f.txt");
+  await until(path.join(repo.root, "runs"));
+
+  repo.write("g.txt", "g\n");
+  const third = await cli(repo.cwd, "git", "commit", "-m", "feat: c", "--", "g.txt");
+  const thirdText = repo.text();
+  const swept = sweepUnstagedBackups(repo.cwd, { apply: true });
+  const sweptText = repo.text();
+  writeFileSync(path.join(repo.root, "go"), "");
+  await live;
+
+  expect(third.code, third.said).toBe(0);
+  expect(third.said).toContain(dir);
+  expect(third.said).toContain("workit gc --unstaged --apply");
+  expect(thirdText).toBe(STAGED);
+  expect(sweptText).toBe(STAGED);
+  expect(swept.backups.map((backup) => backup.action)).toEqual(["kept", "kept"]);
+  // Its own hidden change is back (git refuses it: the third commit moved HEAD).
+  expect(repo.text()).toBe(STAGED.replace("h\n", "H\n"));
+  expect(readFileSync(path.join(dir, "0"), "utf8")).toBe(ORIGINAL);
+});
+
+test("Given a commit of whole files that runs in one worktree, When gc --unstaged --apply runs, Then that worktree is left alone and the others are restored", async () => {
+  const repo = partly(
+    "git diff --cached --name-only | grep -qx g.txt || exit 0\ntouch ../runs\nwhile [ ! -e ../go ]; do sleep 0.05; done",
+  );
+  const other = path.join(repo.root, "other");
+  repo.git("worktree", "add", "-q", "-b", "feature/y", other);
+  writeFileSync(path.join(other, "f.txt"), STAGED);
+  spawnSync("git", ["add", "f.txt"], { cwd: other, timeout: 20_000 });
+  writeFileSync(path.join(other, "f.txt"), ORIGINAL);
+  killed(repo);
+  killed({
+    cwd: other,
+    store: path.join(repo.store, "..", "worktrees", "other", "workit"),
+  });
+  repo.write("g.txt", "g\n");
+  const live = cli(repo.cwd, "git", "commit", "-m", "feat: g", "--", "g.txt");
+  await until(path.join(repo.root, "runs"));
+
+  sweepUnstagedBackups(repo.cwd, { apply: true });
+  const during = repo.text();
+  const elsewhere = readFileSync(path.join(other, "f.txt"), "utf8");
+  writeFileSync(path.join(repo.root, "go"), "");
+  expect((await live).code).toBe(0);
+
+  expect(during).toBe(STAGED);
+  expect(elsewhere).toBe(ORIGINAL);
+  sweepUnstagedBackups(repo.cwd, { apply: true });
+  expect(repo.text()).toBe(ORIGINAL);
+});
+
+test("Given a gc --unstaged that is putting files back, When a commit starts, Then it waits until that one is done", async () => {
+  const repo = partly();
+  mkdirSync(repo.store, { recursive: true });
+  // This process is the one that restores.
+  const turn = path.join(repo.store, `restoring-${process.pid}-${Date.now()}`);
+  writeFileSync(turn, "");
+  const waiting = cli(repo.cwd, "git", "commit", "-m", "feat: x", "--", "f.txt");
+  expect(await Promise.race([waiting.then(() => "done"), Bun.sleep(3_000)])).toBeUndefined();
+  rmSync(turn);
+  const result = await waiting;
+  expect(result.code, result.said).toBe(0);
+  expect(repo.text()).toBe(ORIGINAL);
+});
+
+const BROKEN: Record<string, (dir: string) => void> = {
+  "only its manifest and committed/ left": (dir) => {
+    rmSync(path.join(dir, "0"));
+    rmSync(path.join(dir, "staged"), { recursive: true });
+    mkdirSync(path.join(dir, "committed"));
+  },
+  "nothing in it": (dir) => {
+    rmSync(dir, { recursive: true });
+    mkdirSync(dir);
+  },
+  "a damaged manifest": (dir) => writeFileSync(path.join(dir, "files.json"), "{"),
+  "a manifest of nothing": (dir) =>
+    writeFileSync(path.join(dir, "files.json"), '{"version":1,"top":"/","files":[null]}'),
+  "a folder where a copy was": (dir) => {
+    rmSync(path.join(dir, "0"));
+    mkdirSync(path.join(dir, "0"));
+  },
+};
+
+for (const [name, damage] of Object.entries(BROKEN))
+  test(`Given a killed commit's folder with ${name}, Then commits and gc --unstaged work`, async () => {
+    const repo = partly();
+    const dir = killed(repo);
+    repo.write("f.txt", ORIGINAL);
+    damage(dir);
+    repo.write("g.txt", "g\n");
+    const commit = await cli(repo.cwd, "git", "commit", "-m", "feat: g", "--", "g.txt");
+    expect(commit.code, commit.said).toBe(0);
+    const swept = await cli(repo.cwd, "gc", "--unstaged", "--apply");
+    expect(swept.code, swept.said).toBe(0);
+    expect(repo.text()).toBe(ORIGINAL);
+  });
+
+test("Given a killed commit, When several gc --unstaged --apply run at once, Then none fails and the file is its original", async () => {
+  const repo = partly();
+  const dir = killed(repo);
+  const runs = await Promise.all(
+    Array.from({ length: 5 }, () => cli(repo.cwd, "gc", "--unstaged", "--apply")),
+  );
+  for (const run of runs) expect(run.code, run.said).toBe(0);
+  expect(repo.text()).toBe(ORIGINAL);
+  expect(existsSync(dir)).toBe(false);
+  expect(readdirSync(repo.store).filter((name) => /^(?:restoring|unstaged)-/u.test(name))).toEqual(
+    [],
+  );
+});
+
+test("Given an edit made during the hooks that a formatter job stages, When a later job refuses the commit, Then a copy with the edit is kept and named", async () => {
+  const repo = partly(
+    "sed 's/^A$/A;/; s/^e$/edited/' f.txt > ../f && cat ../f > f.txt && git add f.txt\nexit 1",
+  );
+  const result = await cli(repo.cwd, "git", "commit", "-m", "feat: x", "--", "f.txt");
+  expect(result.code).toBe(1);
+  expect(repo.text()).toBe(ORIGINAL);
+  const copy = result.said.match(/\S*refused-\S*f\.txt/u)?.[0];
+  expect(copy, result.said).toBeDefined();
+  expect(readFileSync(copy!, "utf8")).toBe(
+    STAGED.replace("A\n", "A;\n").replace("e\n", "edited\n"),
+  );
+});
+
+/**
+ * `workit git commit -- f.txt` in its own process, killed before call number
+ * `at` of the file-system calls `calls` that hide the file and put it back.
+ * False once there are fewer calls than that.
+ */
+const killedAt = (repo: { root: string; cwd: string }, calls: string[], at: number): boolean => {
+  const script = path.join(repo.root, "killed.ts");
+  writeFileSync(
+    script,
+    `import fs from "node:fs";
+let count = 0;
+for (const name of ${JSON.stringify(calls)}) {
+  const call = fs[name];
+  fs[name] = (...args) => {
+    if (String(args[0]).match(/unstaged-|\\.workit-/) || String(args[1]).match(/unstaged-|\\.workit-/))
+      if (++count === ${at}) { fs.writeFileSync("../killed", ""); process.kill(process.pid, "SIGKILL"); }
+    return call(...args);
+  };
+}
+const { main } = await import(${JSON.stringify(CLI)});
+await main(["git", "commit", "-m", "feat: x", "--", "f.txt"], { cwd: process.cwd() });
+`,
+  );
+  spawnSync(process.execPath, [script], {
+    cwd: repo.cwd,
+    env: { ...process.env, PATH: process.env.PATH, WORKIT_SESSION_ID: "" },
+    timeout: 60_000,
+  });
+  return existsSync(path.join(repo.root, "killed"));
+};
+
+test("Given a hook that stages an edit and refuses, When the commit is killed at any step and gc --unstaged --apply runs, Then the edit is on disk and a kept folder names it", () => {
+  const edit = STAGED.replace("e\n", "edited\n");
+  let named = 0;
+  for (let at = 1; ; at += 1) {
+    const repo = partly(
+      "sed 's/^e$/edited/' f.txt > ../f && cat ../f > f.txt && git add f.txt && rm ../f\nexit 1",
+    );
+    if (!killedAt(repo, ["renameSync", "linkSync", "rmSync"], at)) break;
+    const holding = () =>
+      (readdirSync(repo.cwd, { recursive: true }) as string[])
+        .map((name) => path.join(repo.cwd, name))
+        .filter((file) => statSync(file).isFile() && readFileSync(file, "utf8") === edit);
+    // Killed before the hooks ran: there is no edit yet.
+    const before = holding().length;
+    const [swept] = sweepUnstagedBackups(repo.cwd, { apply: true }).backups;
+    if (!before) continue;
+    expect(holding().length, `killed before call ${at}: ${swept?.reason}`).toBeGreaterThan(0);
+    if (swept?.reason.includes("only copy of")) {
+      named += 1;
+      expect(swept.reason).toContain(path.join(swept.dir, "committed", "f.txt"));
+      const [again] = sweepUnstagedBackups(repo.cwd, { apply: false }).backups;
+      expect(again.action).toBe("kept");
+    }
+  }
+  expect(named).toBeGreaterThan(0);
+});
+
+test("Given a commit killed while it swaps the file, When every change is committed, Then that is refused until gc --unstaged --apply has run", async () => {
+  let refused = 0;
+  for (let at = 1; ; at += 1) {
+    const repo = partly();
+    if (!killedAt(repo, ["renameSync", "linkSync"], at)) break;
+    if (!readdirSync(repo.cwd).some((name) => name.startsWith(".workit-"))) continue;
+    refused += 1;
+    const head = repo.git("rev-parse", "HEAD");
+    const all = ["git", "commit", "--all", "-m", "feat: all"];
+    const blocked = await cli(repo.cwd, ...all);
+    expect(blocked.code, blocked.said).not.toBe(0);
+    expect(blocked.said).toContain("a killed commit left a file moved aside in");
+    expect(blocked.said).toContain("workit gc --unstaged --apply");
+    expect(repo.git("rev-parse", "HEAD")).toBe(head);
+
+    sweepUnstagedBackups(repo.cwd, { apply: true });
+    const done = await cli(repo.cwd, ...all);
+    expect(done.code, done.said).toBe(0);
+    expect(repo.git("ls-files")).not.toContain(".workit-");
+    expect(repo.git("show", "HEAD:f.txt")).toBe(ORIGINAL.trim());
+  }
+  // Both calls of the swap that hides the file and of the one that puts it back.
+  expect(refused).toBe(4);
+});

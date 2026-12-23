@@ -149,6 +149,7 @@ v1 has no column for. It keeps them in one JSON file per row,
 | `argv` | the command as started, for `workit run --bg --restart <id>` |
 | `state` | `starting`, `refused`, `running`, `exited` or `failed`: how the supervisor tells the starting CLI what happened |
 | `hostPidStart` | the start time of `host_pid`, so a reused host pid never keeps a dead owner alive (ruling B) |
+| `starterPid`, `starterStart` | the `workit run --bg` that reserved the row; until `pid` is set, the row is live only while it or the supervisor runs |
 | `supervisorPid`, `supervisorStart` | the supervisor that holds the child, for the stop channel (ruling C) |
 | `containers` | the container ids a docker start created (a `docker ps -q` diff); null when the diff could not be read, which makes the row report-only (ruling 4) |
 | `exitCode`, `message`, `unblock` | how the command ended, or why the start was refused |
