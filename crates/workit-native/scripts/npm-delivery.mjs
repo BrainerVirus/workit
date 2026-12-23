@@ -101,6 +101,7 @@ try {
   if (process.platform === "darwin") {
     facts.attributes = run("xattr", ["-l", installed]);
     facts.signature = run("codesign", ["-dv", installed]);
+    facts.gatekeeper_status = run("spctl", ["--status"]);
     facts.gatekeeper = run("spctl", ["--assess", "--type", "execute", "-vv", installed]);
     // The same file as a browser would leave it.
     const downloaded = path.join(root, "downloaded");

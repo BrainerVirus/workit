@@ -1,0 +1,178 @@
+# Native code
+
+Read before touching `crates/`, `Cargo.toml` or `.github/workflows/rust.yml`.
+
+Status: slice 0 of #1254. One binary, `workit-native`, is built and run on six
+systems. Nothing ships it and no product path calls it. It exists to find what
+stands between a Rust binary and users before the per-user store is written in
+Rust.
+
+Each claim below is marked **measured** (a run of `rust.yml` or a command on
+2026-12-23), **read** (the vendor's documentation or source) or **open**.
+
+## Build and test
+
+`rust-toolchain.toml` pins the compiler. With rustup, `rustup toolchain install`
+in the checkout fetches it and leaves your default alone. A C compiler is needed
+too: SQLite is compiled in.
+
+```bash
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+cargo run -p workit-native -- doctor
+```
+
+The static Linux binary needs a C compiler for musl. Without one, build in a
+container:
+
+```bash
+docker run --rm -u "$(id -u)" -v "$PWD:/src" -w /src rust:1.100.1-alpine \
+  cargo build --locked --release -p workit-native
+```
+
+`bun run check` and `ci.yml` need no Rust, and no npm package holds `crates/`.
+
+## Layout
+
+| Path | What it holds |
+| --- | --- |
+| `crates/wk-core` | Rules without I/O: where the store is, which SQLite may write it, which file systems cannot hold it. `unsafe` is forbidden |
+| `crates/workit-native` | The binary: asks the system, runs SQLite, prints |
+| `crates/workit-native/scripts/npm-delivery.mjs` | Installs a built binary through npm and reports what the system did with it (CI) |
+| `.cargo/config.toml` | Links the C runtime into the Windows `.exe` |
+
+`store_dir.rs` repeats the data directory rule of
+[`workit-paths.mjs`](file-locations.md). Change both together.
+
+| Dependency | Why |
+| --- | --- |
+| `rusqlite`, `bundled` | The store. It compiles SQLite 3.55.0 in, so an old system library is never used; writing needs 3.51.3 or newer (`sqlite.rs`) |
+| `serde_json` | JSON output with correct escaping |
+| `rustix`, macOS only | `statfs` without `unsafe` of ours |
+| `windows-sys`, Windows only | The file system's name, and whether a drive is a network one |
+
+## Commands
+
+- `workit-native --version`
+- `workit-native doctor`: system, architecture, the store's place, whether it can
+  be written, its file system and the SQLite version. To test writing it creates
+  and removes one small file in the nearest directory that exists. Exit 1 when
+  the store could not work there: not writable, a network file system, or an old
+  SQLite.
+- `workit-native store-probe <dir>`: two processes append to one WAL database.
+  This one appends 1,000 rows, one transaction each, and kills the other after
+  row 500. It then checks integrity, that no row the killed process reported is
+  lost, and that no transaction is half applied, and prints the times as JSON.
+  Exit 1 and the database is kept when a check fails. It does not test power loss.
+
+## The six systems
+
+**Measured** in the first `rust.yml` run, without a cache. All six had a runner,
+passed the tests and ran the binary; "job" is the whole job.
+
+| System | Runner | Bytes | gzip -9 | Release build | Job |
+| --- | --- | --- | --- | --- | --- |
+| Linux x64 (musl) | `ubuntu-24.04` | 2,699,072 | 1,389,386 | 54 s | 122 s |
+| Linux arm64 (musl) | `ubuntu-24.04-arm` | 2,510,824 | 1,340,218 | 54 s | 117 s |
+| macOS arm64 | `macos-latest` | 2,250,736 | 1,146,309 | 31 s | 82 s |
+| macOS x64 | `macos-15-intel` | 2,274,376 | 1,218,041 | 98 s | 180 s |
+| Windows x64 | `windows-latest` | 2,278,912 | 1,202,933 | 41 s | 126 s |
+| Windows arm64 | `windows-11-arm` | 2,079,232 | 1,045,904 | 32 s | 194 s |
+
+The same Linux files ran on Alpine 3.21 (no glibc), Debian 11 (glibc 2.31) and
+CentOS 7 (glibc 2.17), on x64 and arm64 (**measured**).
+
+Store probe, one run each, in milliseconds (**measured**; shared runners, so
+read the size and not the digits):
+
+| System | Append beside the other process, p50 / p95 / max | Append alone, p50 / p95 / max | Reopen and check |
+| --- | --- | --- | --- |
+| Linux x64 | 0.032 / 0.094 / 104 | 0.022 / 0.051 / 4.2 | 6.9 |
+| Linux arm64 | 0.020 / 0.040 / 8.3 | 0.016 / 0.038 / 29 | 1.9 |
+| macOS arm64 | 0.019 / 0.049 / 13 | 0.019 / 0.041 / 2.1 | 1.2 |
+| macOS x64 | 0.082 / 0.167 / 184 | 0.077 / 0.153 / 4.7 | 7.1 |
+| Windows x64 | 0.029 / 0.058 / 95 | 0.029 / 0.057 / 4.7 | 4.2 |
+| Windows arm64 | 0.030 / 0.089 / 21 | 0.022 / 0.046 / 11 | 2.5 |
+
+The slowest appends probably wait for the other writer or for a checkpoint, which
+syncs the file (inferred, not traced). On a laptop one append took 562 ms
+(**measured**), so a hook must not write the database itself.
+
+## How the binary can reach users
+
+Nothing is decided by this slice. Sizes are gzip, from the table above.
+
+| Way | A user downloads | For | Against |
+| --- | --- | --- | --- |
+| One optional npm package per system (`os`, `cpu`) | 1.0 to 1.4 MB | npm picks the right one, no install script; esbuild does this for 26 systems (**read**, its `package.json`) | absent after `--omit=optional` (**measured**); npm once left other systems out of a lockfile ([npm/cli#4828](https://github.com/npm/cli/issues/4828), closed in 2025, **read**) |
+| All six in the package | 7.3 MB (14.1 MB on disk) | always there, whatever the flags | every user stores five files they cannot run, and each update repeats them |
+| Download in `postinstall` | 1.0 to 1.4 MB | one package | does not run under `--ignore-scripts`; needs a second host and checksums of our own |
+| `cargo install` | the sources | none for our users | needs Rust and a C compiler |
+
+Recommended for the CLI: optional packages, with the versions pinned to the
+CLI's. With a local install of that shape, npm 11 on all six systems took the
+package of the system, skipped the other one, kept the bytes and kept the
+executable bit, all under `--ignore-scripts` (**measured**). esbuild's own
+`postinstall` only replaces its JavaScript launcher with the binary and repairs
+a missing package (**read**).
+
+The host plugins are **open**. Claude Code installs a plugin's dependencies only
+from a lockfile, without scripts, with the user's own package manager and within
+60 s ([docs](https://code.claude.com/docs/en/plugins/loading), **read**). Whether
+that brings optional packages for the right system is not tested. For Codex we
+found no statement that it installs dependencies at all. Putting all six in the
+plugin, or using the CLI's copy, avoids both questions.
+
+## Unsigned files
+
+We sign nothing. macOS and Windows judge a file by how it arrived, and npm
+leaves no trace of a download.
+
+| Question | Answer |
+| --- | --- |
+| Does npm quarantine a file on macOS? | No: the installed binary has no extended attribute, and it runs (**measured**, arm64 and x64) |
+| Is it signed on macOS? | arm64: ad hoc, by the linker, which Apple silicon requires. x64: not at all, and it runs (**measured**) |
+| Would Gatekeeper accept it? | No: `spctl --assess` rejects it (**measured**). That matters for a file with the quarantine attribute |
+| And a quarantined copy? | It ran from a process on the CI machines (**measured**), but a runner is no user's Mac. On a real Mac: **open**. Expect a block, as for any browser download that is not notarized ([Apple](https://support.apple.com/en-us/102445), **read**) |
+| Does a desktop app that runs npm add quarantine? | **Open**: needs a real Mac, `xattr -l` under each host's desktop app |
+| Does npm mark a file as downloaded on Windows? | No: there is no `Zone.Identifier` stream, and it runs (**measured**, x64 and arm64) |
+| Is SmartScreen in the way? | It judges downloaded files by reputation ([Microsoft](https://learn.microsoft.com/en-us/windows/security/operating-system-security/virus-and-threat-protection/microsoft-defender-smartscreen/), **read**). Even a copy marked as downloaded ran when a process started it (**measured**). A double click in Explorer: **open** |
+| And antivirus? | It ran with Defender's real-time protection on (arm64 runner; it is off on the x64 one, **measured**). Other products, and Defender's verdict on a wide release: **open** |
+
+So the npm way needs no certificate for what we could measure. A download
+outside npm would need a Developer ID and notarization on macOS, and a
+certificate on Windows.
+
+## The name on Windows
+
+`workit-native` without `.exe` finds `workit-native.exe` from Node, `cmd`,
+PowerShell and Git Bash (**measured**). A POSIX script named `workit-native`
+beside it changes that (**measured**):
+
+| Started from | With the script beside the `.exe` |
+| --- | --- |
+| Node `spawn`, `cmd` | the `.exe` runs |
+| Git Bash | the script runs |
+| PowerShell | neither: no output and no error |
+
+So never put a script of the same name beside the `.exe` on Windows. Name the
+`.exe` in full there, or give the script another name.
+
+## A missing or broken binary
+
+Today nothing falls back, because nothing calls it. **Measured** through Node's
+`spawnSync`:
+
+| Case | Linux | macOS | Windows |
+| --- | --- | --- | --- |
+| Missing | `ENOENT` | `ENOENT` | `ENOENT` |
+| Cut in half | killed by `SIGSEGV` | system error -88 | `EFTYPE` |
+
+A caller must therefore treat a start error, a signal and a wrong `--version` as
+one case: broken. The plan for the slices that call it (**open** until built):
+
+- A hook runs today's Node code instead, and records that it did.
+- The store has one implementation, so it has no second one to fall back to. A
+  hook leaves its event in the spool file, a merge gate fails closed, and the
+  message names `workit doctor` and the reinstall command.
