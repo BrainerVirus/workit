@@ -552,10 +552,14 @@ test.skipIf(process.platform !== "linux")(
 test("Given a file written while node_modules is deleted, When released, Then the release stops and keeps it, the next one names it, and --force removes it", async () => {
   const at = await world();
   await ok(create(at));
+  // Windows cannot run the fake `bun`, so the test makes what an install leaves.
+  mkdirSync(path.join(at.wt, "node_modules", "dep"), { recursive: true });
+  writeFileSync(path.join(at.wt, "node_modules", "dep", "index.js"), "1;\n");
   const notes = path.join(at.wt, "notes.txt");
   const real = fs.rmSync;
   fs.rmSync = (file, options) => {
-    if (String(file) === path.join(at.wt, "node_modules")) writeFileSync(notes, "mine\n");
+    // By name: Windows spells the temp dir in two ways.
+    if (path.basename(String(file)) === "node_modules") writeFileSync(notes, "mine\n");
     return real(file, options);
   };
   let failed: Awaited<ReturnType<typeof run>>;
