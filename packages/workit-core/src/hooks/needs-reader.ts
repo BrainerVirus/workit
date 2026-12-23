@@ -1,7 +1,7 @@
 // What an answer says is waiting for the person (docs/specs/catch-up.md): the
 // **Needs you** list at its end, else the sentences that ask. Pure text in,
 // asks out; hooks/needs-you.ts keeps them. The patterns are the ones measured
-// on 180 answers read by hand: 7 lists with 0 false, 34 of 41 asks with 2 false.
+// on 180 answers read by hand: 7 lists, 0 false; with the sentences 35 of 41 asks, 2 false.
 
 export type Ask = {
   text: string;
@@ -14,8 +14,8 @@ export type AskList = { asks: Ask[]; complete: boolean };
 
 const HEADING =
   /^\s*(?:#{1,4}\s*|\*\*)\W*((?:still |also )?(?:needs? (?:you|your \w+)|(?:what )?i need (?:from )?you|waiting (?:on|for) you|(?:\w+ )?(?:decisions?|questions?|steps?|to-?dos?) for you|(?:still )?pending (?:for|on) you|for you|your (?:call|decision|turn)|yours to decide|still yours|for you to (?:do|decide)|preguntas para ti|necesito de ti|pendiente tuyo)[^*\n]{0,40})\W*(?:\*\*)?:?\s*(.*)$/i;
-/** The contract's own heading, which a weak model may leave without its marks. */
-const NEEDS_YOU = /^needs you\b/i;
+/** The contract's own heading, which a weak model may translate or leave without its marks. */
+const NEEDS_YOU = /^(?:needs you|necesito de ti|pendiente tuyo)\b/i;
 const BARE_NEEDS_YOU = /^\s*needs you\s*:?\s*$/i;
 const NEXT_HEADING = /^\s*(?:#{1,4}\s+\S|\*\*[^*]{2,70}\*\*:?\s*$|---+\s*$)/;
 const BULLET = /^(\s*)(?:[-*+•]|\d+[.)])\s+(.*)$/;

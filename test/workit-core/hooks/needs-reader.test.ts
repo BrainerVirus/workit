@@ -26,7 +26,13 @@ test("Given a Needs you list, When it is read, Then each numbered line is one as
 });
 
 test("Given the heading's other spellings, When the list is read, Then it is found; text after the next heading or paragraph is not part of it", () => {
-  for (const heading of ["## Needs you", "**Needs you:**", "Needs you:", "### 🔔 Needs you (2)"])
+  for (const heading of [
+    "## Needs you",
+    "**Needs you:**",
+    "Needs you:",
+    "### 🔔 Needs you (2)",
+    "**Necesito de ti**",
+  ])
     expect(
       readList(`${heading}\n\n- Pick a color\n- Approve the text\n\nI go on with the tests.`),
       heading,
