@@ -13,7 +13,8 @@
 //   pushes production, the merge-back branches and the tag through the
 //   existing `--release` push, publishes the forge release and verifies it.
 // - publish is the one path that pushes a release branch (verbs/release.ts).
-import { readLedger, appendObserved, type LedgerActor } from "../ledger";
+import { appendObserved, type LedgerActor } from "../ledger";
+import { releaseRows } from "../ledger-queries";
 import { failure, success, type ForgeResult } from "../forge/types";
 import { vcsConfig } from "../core/vcs-config";
 import { trackBranchName } from "../core/release-tracks";
@@ -90,13 +91,6 @@ const versionIn = (template: string, branch: string): string | null => {
 };
 
 type ReleaseRow = Record<string, unknown> & { type: string };
-
-/** This repository's release.* ledger rows, oldest first. */
-const releaseRows = (cwd: string): ReleaseRow[] => {
-  const ledger = readLedger(cwd);
-  if (!ledger.ok) return [];
-  return ledger.value.rows.filter((row) => row.type.startsWith("release."));
-};
 
 const record = (cwd: string, actor: LedgerActor, row: ReleaseRow): void => {
   appendObserved(cwd, { ...row, actor });
