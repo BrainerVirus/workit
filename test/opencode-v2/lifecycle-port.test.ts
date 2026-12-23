@@ -261,6 +261,40 @@ test("a fresh managed launch correlates in memory, then binds the observed child
   }
 });
 
+test("a normal launch looks its child up at most twice, whichever of its result and its creation comes first", async () => {
+  for (const createdFirst of [true, false]) {
+    const value = fixture();
+    try {
+      const child = { id: "ses_child1", parentID: "coordinator", directory: value.root };
+      const call = { tool: "subagent", sessionID: "coordinator", id: "call_1", input: REVIEWER };
+      await value.lifecycle.executeBefore(call);
+      value.sessions.set(child.id, { ...child, running: true, busy: 1 });
+      const looks = spyOn(value.sessions, "get");
+      const created = () =>
+        value.lifecycle.handleEvent({
+          type: "session.created",
+          data: {
+            sessionID: child.id,
+            parentID: child.parentID,
+            agent: REVIEWER.agent,
+            location: { directory: value.root },
+          },
+        });
+      if (createdFirst) await created();
+      await value.lifecycle.executeAfter({
+        ...call,
+        status: "completed",
+        result: { metadata: { sessionID: child.id }, content: [] },
+      });
+      if (!createdFirst) await created();
+      expect(value.worker().data.state).toBe("running");
+      expect(looks.mock.calls.filter(([id]) => id === child.id).length).toBeLessThanOrEqual(2);
+    } finally {
+      value.cleanup();
+    }
+  }
+});
+
 test("a resumed V2 coordinator claims its own assigned worker on an older task", async () => {
   const value = fixture("creator", "coordinator");
   try {
