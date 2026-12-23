@@ -106,7 +106,7 @@ function* linesOf(fd: number, size: number, newestFirst = false): Generator<Line
     const start = newestFirst && at ? block.indexOf(NEWLINE) + 1 : 0;
     const end =
       newestFirst || at + block.length >= size ? block.length : block.lastIndexOf(NEWLINE) + 1;
-    if (!block.length) return;
+    if (!block.length) throw new Error(CHANGED);
     const cut = start === end || (newestFirst && at > 0 && !start);
     span = cut ? span * 2 : Math.min(span * 2, BLOCK);
     if (cut) continue;
@@ -141,6 +141,7 @@ function withFile<T>(
     fd = fs.openSync(file, "r");
     const stat = fs.fstatSync(fd);
     ({ size } = stat);
+    if (!stat.isFile()) throw new Error("not a regular file");
     const value = read(fd, stat);
     if (fs.fstatSync(fd).size >= size) return { ok: true, value };
     if (!again) throw new Error(CHANGED);

@@ -668,6 +668,65 @@ test("G a file cut to fewer rows while it is scanned, W read from either end, T 
   }
 });
 
+/** One of each way in: rows by number, the newest lines, the whole file. */
+const askAll = (root: string) => [
+  ask.decisionRows(root),
+  ask.standingRows(root),
+  ask.liveHold(root, "feature/x"),
+  readLedger(root),
+];
+const unavailable = Array.from({ length: 4 }, () => ({ ok: false, code: "unavailable" }));
+
+test("G something in the ledger's place that is no regular file and says it holds 0 bytes (a directory on Windows), W asked, T unavailable, never empty", () => {
+  const { root, file } = repo();
+  writeFileSync(file, "");
+  const original = fs.fstatSync;
+  const spy = spyOn(fs, "fstatSync").mockImplementation(((fd: number) =>
+    Object.assign(original(fd), { size: 0, isFile: () => false })) as typeof original);
+  try {
+    expect(askAll(root)).toMatchObject(unavailable);
+  } finally {
+    spy.mockRestore();
+  }
+  rmSync(file);
+  mkdirSync(file);
+  expect(askAll(root)).toMatchObject(unavailable);
+});
+
+test("G no ledger or one of 0 bytes, W asked, T ok and empty", () => {
+  const { root, file } = repo();
+  const empty = () => {
+    const [decisions, standing, hold, whole] = askAll(root);
+    expect(decisions).toMatchObject({ ok: true, value: { rows: [], skipped: 0 } });
+    expect(standing).toEqual({ ok: true, value: [] });
+    expect(hold).toEqual({ ok: true, value: null });
+    expect(whole).toMatchObject({ ok: true, value: { rows: [], skipped: 0 } });
+  };
+  empty();
+  writeFileSync(file, "");
+  empty();
+});
+
+test("G a read that gives 0 bytes before the end of an unchanged file, W read from either end, T unavailable, never part of the rows", () => {
+  const { root, file } = repo();
+  const row = (id: string) =>
+    `${JSON.stringify({ id, at: "2026-01-01T00:00:00.000Z", type: "pr.linked", pad: "x".repeat(700_000) })}\n`;
+  writeFileSync(file, ["1", "2", "3", "4"].map(row).join(""));
+  settle(file);
+  const original = fs.readSync;
+  for (const read of [() => ask.listedRows(root, { last: 9 }), () => ask.linkRows(root)]) {
+    let calls = 0;
+    const spy = spyOn(fs, "readSync").mockImplementation(((...args: Parameters<typeof original>) =>
+      (calls += 1) >= 3 ? 0 : original(...args)) as typeof original);
+    try {
+      expect(read()).toMatchObject({ ok: false, code: "unavailable" });
+      expect(calls).toBeGreaterThanOrEqual(3);
+    } finally {
+      spy.mockRestore();
+    }
+  }
+});
+
 const real = process.env.WORKIT_PARITY_LEDGER;
 test.skipIf(!real)(
   "G a copy of a real ledger, W each query runs over all its branches and heads, T it answers what reading the whole file answers",
