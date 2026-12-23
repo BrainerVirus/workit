@@ -11,6 +11,7 @@
 import { createHash } from "node:crypto";
 import { requireGrant } from "../autonomy";
 import { canonicalJson } from "../core/task-contract";
+import { mergeTarget } from "../forge/pr-args";
 import { currentBranch } from "../git/rev";
 import { segmentsOf } from "../hooks/shell-words";
 import { verbIndex } from "./call";
@@ -40,7 +41,8 @@ export const mergeNeedsGrant = (cwd: string): boolean => {
  * The ask for `workit pr merge <args>` in the checkout of `cwd`, as the plugin
  * shows it and the verb binds its yes: the call's words (`--json` aside), the
  * checkout's git common dir and its branch, so a yes covers this one call on
- * this branch in this repository. Null when the checkout cannot be read.
+ * this branch in this repository. The PR is named as the verb reads it, and
+ * not at all when the words do not settle it. Null when the checkout cannot be read.
  */
 export const mergeGrantAsk = (
   args: readonly string[],
@@ -52,8 +54,13 @@ export const mergeGrantAsk = (
   const words = args.filter((word) => word !== "--json");
   const branch = currentBranch(cwd);
   const action = ["workit pr merge", ...words].join(" ");
-  const pr = words.find((_, at) => words[at - 1] === "--pr");
-  const which = pr ? `PR #${pr}` : `the PR of branch ${branch ?? "(detached)"}`;
+  const target = mergeTarget(words);
+  const which =
+    target === null
+      ? "a PR (which one cannot be told from its words)"
+      : target.number === null
+        ? `the PR of branch ${branch ?? "(detached)"}`
+        : `PR #${target.number}`;
   return {
     kind: "merge-grant",
     action,

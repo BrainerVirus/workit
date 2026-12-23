@@ -62,6 +62,7 @@ import {
   INLINE_UNASKED_ENV,
 } from "@workit-dev/core/src/approvals/store";
 import { agentMarker } from "../upgrade/agent-marker";
+import { PR_MERGE_FLAGS, prArgs } from "@workit-dev/core/src/forge/pr-args";
 import { landedBaseGuard } from "@workit-dev/core/src/forge/merge-gate-merged-base";
 import type { MergeMethod } from "@workit-dev/core/src/forge/types";
 import { presentBase } from "@workit-dev/core/src/git/ops";
@@ -577,9 +578,6 @@ const TEMPLATE_USAGE = "workit pr template [--json]";
 const USAGE =
   "workit pr status|create|template|merge|ready|edit|threads|reply ... (workit help pr)";
 
-/** `4`, `#4` or `!4`: the PR a verb acts on, as `gh` takes it. */
-const PR_WORD = /^[#!]?([1-9]\d{0,8})$/u;
-
 /**
  * The flags of a verb that acts on one PR, where a bare `<n>` means `--pr <n>`
  * (#1173). Two different numbers are refused; any other bare word is too,
@@ -588,16 +586,12 @@ const PR_WORD = /^[#!]?([1-9]\d{0,8})$/u;
 function parsePrFlags(argv: readonly string[], spec: FlagSpec): ParsedFlags | string {
   const flags = parseFlags(argv, { ...spec, pr: "list" });
   if (typeof flags === "string") return flags;
-  const numbers = new Set(flags.lists.pr ?? []);
-  for (const word of flags.positionals) {
-    const number = PR_WORD.exec(word)?.[1];
-    if (number === undefined) {
-      const near = closest(word, Object.keys(spec));
-      return `unexpected argument ${word}${near ? `; did you mean --${near}?` : ""}`;
-    }
-    numbers.add(number);
+  const { numbers, stray } = prArgs(argv, spec) ?? { numbers: [], stray: flags.positionals };
+  if (stray.length) {
+    const near = closest(stray[0], Object.keys(spec));
+    return `unexpected argument ${stray[0]}${near ? `; did you mean --${near}?` : ""}`;
   }
-  if (numbers.size > 1) return `two PR numbers: ${[...numbers].join(" and ")}; pass one`;
+  if (numbers.length > 1) return `two PR numbers: ${numbers.join(" and ")}; pass one`;
   const [pr] = numbers;
   return {
     ...flags,
@@ -1711,19 +1705,8 @@ function mergeGrantConsent(
   io: Io,
   argv: readonly string[],
   workspace: string | null,
-  pr: number | null,
 ): MergeGrantConsent | null {
-  // The prompt names the PR it reads after a literal `--pr`, else the branch's
-  // PR, so a call that spells the number another way is asked again in that form.
-  const misnamed = pr !== null && !argv.some((_, at) => argv[at - 1] === "--pr");
-  const spelt = misnamed
-    ? [
-        "--pr",
-        String(pr),
-        ...argv.filter((arg) => arg !== `--pr=${pr}` && PR_WORD.exec(arg)?.[1] !== String(pr)),
-      ]
-    : argv;
-  const call = `workit pr merge ${spelt
+  const call = `workit pr merge ${argv
     .filter((arg) => arg !== "--json")
     .map(shellQuote)
     .join(" ")}`.trimEnd();
@@ -1739,13 +1722,6 @@ function mergeGrantConsent(
           unblock: `drop --unreported-ok and run it as its own plain call so OpenCode asks the user to allow this one merge: ${call.replace(/ --unreported-ok\b/u, "")}`,
         }
       : null;
-  if (ticket && misnamed)
-    return {
-      ok: false,
-      reason: "approval_not_bound",
-      error: `approval_not_bound: nothing was merged; ${granted} and the host's prompt did not name PR ${pr}, so the yes does not cover it`,
-      unblock: `run it as its own plain call so OpenCode asks the user about PR ${pr} by number: ${call}`,
-    };
   if (ticket) {
     const ask = mergeGrantAsk(argv, io.cwd, workspace);
     const used = ask
@@ -1796,23 +1772,7 @@ function mergeGrantConsent(
 }
 
 async function merge(argv: string[], io: Io): Promise<number> {
-  const flags = parsePrFlags(argv, {
-    method: "value",
-    squash: "boolean",
-    merge: "boolean",
-    rebase: "boolean",
-    "delete-branch": "boolean",
-    "keep-branch": "boolean",
-    unverified: "boolean",
-    "base-red-ok": "boolean",
-    "others-pr": "boolean",
-    "allow-failing": "list",
-    "unreported-ok": "boolean",
-    reason: "value",
-    subject: "value",
-    body: "value",
-    "body-file": "value",
-  });
+  const flags = parsePrFlags(argv, PR_MERGE_FLAGS);
   if (typeof flags === "string") return usage(io, flags, MERGE_USAGE);
   const baseRedOk = flags.booleans.has("base-red-ok");
   const baseRedReason = flags.values.reason?.trim();
@@ -1928,7 +1888,7 @@ async function merge(argv: string[], io: Io): Promise<number> {
                 },
               }
             : {}),
-          grantConsent: (workspace) => mergeGrantConsent(io, argv, workspace, pr),
+          grantConsent: (workspace) => mergeGrantConsent(io, argv, workspace),
           ...(subject !== undefined ? { subject } : {}),
           ...(body !== undefined ? { body } : {}),
           ...(squashHeader ? { squashHeader } : {}),
