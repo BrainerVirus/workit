@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Two cleanups at the same moment no longer put one worktree inside another in the trash, and a purge killed while it writes its record no longer lets a restore bring back a tree with files missing
 - A raw `git push --follow-tags` or a refspec for every tag is refused like `--tags`, and each refusal, also by `workit git push`, names the push of one tag
 - Cleanup: a slice merged next to a later trunk change no longer stays for ever, a killed cleanup or a moved state directory loses nothing, the trash is limited to 5 GB per repository, and `workit gc --trash --purge-now` empties it
 - OpenCode: skill loads are recorded, a finished run with an open obligation such as unpushed commits is held once, after its subagents ended, a background worker that hits a usage limit moves the next launch to the next model (on `claude-agent` per Claude family), and event delivery survives an error
