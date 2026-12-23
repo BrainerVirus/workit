@@ -84,6 +84,62 @@ Every other ending is the command's own result:
 }
 ```
 
+## Failing test files run once more
+
+When a test check fails, Workit reruns only the files that failed, once, inside
+the same lease and `--timeout`:
+
+```text
+workit: check test: 1 test file failed; rerunning test/a.test.ts
+workit check test: passed, exit 0 in 41200 ms (configured; flaky: test/a.test.ts failed, then passed alone); …
+```
+
+- **They pass alone:** the check passes. The summary line, the ledger row and
+  `--json` (`flaky`), and the task's evidence name the files. The full log keeps
+  the first failure, and `durationMs` covers every run. A reused pass names them
+  too.
+- **They fail again:** that is the result, and its output is what you see.
+- **The branch changed one of them** (against its merge base, uncommitted and
+  untracked changes included): that file must pass alone twice. When the merge
+  base is unknown, every failing file must.
+- **The rerun times out, or does not show the tests passing:** the first failure
+  stands, and Workit says so.
+
+Workit reads the output of Bun, Vitest, Jest, `node --test` and pytest. Nothing
+is rerun, and the failure stands as it is, when:
+
+- the check is not a test run, was started with `--shell`, timed out, was
+  killed, or printed more than the 2 MB of log Workit keeps;
+- the output does not account for every failure: a run stopped early (`--bail`,
+  `-x`), an unhandled Vitest error, a missed coverage threshold, a file name
+  that is not in the repo;
+- more than 10 files failed;
+- the command cannot be narrowed to files. Package scripts are followed, but
+  not ones with shell syntax beyond `&&`, a `post` script, or an earlier step
+  that may run tests itself. A repo script that starts the runner
+  (`bun scripts/test.ts`) gets the files as extra arguments, so it should run
+  only those when it is given some;
+- the machine runs Windows.
+
+Only local runs are rerun. CI results that gate a merge are read as CI reports
+them.
+
+## The Node a check runs on
+
+A check runs on the Node its repo pins: `.node-version`, else `.nvmrc`, else
+`engines.node` in package.json. When the active `node` does not match and fnm,
+nvm, volta, mise or asdf has a matching one installed, the command gets that one
+first on its PATH:
+
+```text
+workit: running on Node 24.22.3: .node-version pins 24, and the active one is 22.23.4
+```
+
+Of several matching installs, it takes the newest of the lowest matching major.
+Nothing is ever installed: with no match the check runs on the active Node, and
+if it fails, the last line names the mismatch. An alias such as `lts/*` is not
+read, and Windows always keeps the active Node.
+
 ## Mirror CI locally
 
 Declare the checks your CI workflow runs as the `ci` group, then run
