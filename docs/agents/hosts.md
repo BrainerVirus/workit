@@ -846,8 +846,9 @@ ends what OpenCode shows of the dead one.
 
 Limits:
 
-- A stopped row whose child another live server runs, begun before this server
-  started, is free until that run's next step.
+- A cancelled worker whose child a second live server still runs, in a run begun
+  before this server started, is free until that run's next step: until then two
+  workers can share the worktree.
 - A message accepted during a plugin reload whose run starts more than 1 second
   later can meet another worker; so can one sent by a plugin of 3.3.0 or older.
 - A cancel from the CLI leaves the message lines until they run out.
