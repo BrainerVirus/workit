@@ -18,6 +18,7 @@ import { holdsLiveState, isUncertainWorker } from "@workit-dev/core/src/core/wor
 import { selectFanout } from "@workit-dev/core/src/fanout";
 import { currentBranch, worktreeTree } from "@workit-dev/core/src/git/rev";
 import { nativeWorkerFor, workerCoordinatorFor, type DirectChildren } from "../tools/workit";
+import { CONTINUATION_LINE } from "../runtime";
 import { sameWorkspace } from "../shared/session";
 import { spoolDenial } from "@workit-dev/core/src/hooks/deny-spool";
 import { endSession, reapAtStart } from "@workit-dev/core/src/hooks/teardown";
@@ -52,6 +53,11 @@ export type V2SessionInfo = {
   outcome?: "succeeded" | "failed" | "interrupted";
   /** The agent the session runs as, when the host's lookup says it. */
   agent?: string;
+  /** Whether a run is in progress; undefined when the host does not say. */
+  running?: boolean;
+  /** The host's stamps of the last run's start and of the last run's end. */
+  busy?: number;
+  idle?: number;
 };
 
 export type V2LifecycleDeps = {
@@ -138,16 +144,6 @@ type CompletionReport = { outcome: "completed"; summary: string; evidenceIds: []
 
 type Worker = TaskRecord["workers"][number];
 type Candidate = { task: TaskRecord; entry: Worker };
-
-/** A finished child the lead continues by its sessionID: its worker, reopened for one more round. */
-type Continuation = {
-  taskId: string;
-  workerId: string;
-  childID: string;
-  /** The last round's report, put back when the continuation never started. */
-  report: Worker["data"]["report"];
-  started: boolean;
-};
 
 /** How long a launch that shows no child and no result keeps its worktree. */
 const LAUNCH_HOLD_MINUTES = 10;
@@ -389,6 +385,12 @@ const withHold = (entry: Worker, hold: LaunchHold | null): Worker =>
 const runOf = (entry: Worker): number =>
   Number(/^RUN: (\d+)$/mu.exec(entry.data.assignment.scope.description)?.[1] ?? 1);
 
+/** The call that continues a worker, on its row until its child runs again: a reload keeps it. */
+const callLine = (callID: string): string => `CONTINUING CALL: ${callID}`;
+
+const openCallOf = (entry: Worker): string | undefined =>
+  /^CONTINUING CALL: (\S+)$/mu.exec(entry.data.assignment.scope.description)?.[1];
+
 /** Where a started worker works: a start whose second write failed left only its launch line. */
 const workplaceOf = (entry: Worker): string | null =>
   worktreeOf(entry) ?? holdOf(entry)?.worktree ?? null;
@@ -459,8 +461,14 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
   const childAgents = new Map<string, string>();
   /** Running children the lead sent more work: their next run is that work, not a stray start. */
   const followUps = new Set<string>();
-  /** Reopened workers by the `subagent` call that continues them. */
-  const continuations = new Map<string, Continuation>();
+  /** The last round's report by each continuing call this plugin let through, put back when it fails. */
+  const lastReports = new Map<string, Worker["data"]["report"]>();
+  /** Each continued child as the host showed it then, until a later run of it ends. */
+  const continuedFrom = new Map<string, V2SessionInfo>();
+  /** Whether a row may hold a continuing call from before this start; looked up at the first run or step. */
+  let mayBeForgotten = true;
+  /** Those calls whose child did not run at the last look: it may be only just starting. */
+  const doubted = new Set<string>();
   // Reservation is synchronous (no await between reading the free workers and
   // recording the launch), so two concurrent calls never reserve the same worker.
   const launches = new Set<PreparedDispatch>();
@@ -624,15 +632,15 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
   /**
    * Assigns the worker a launch on `target` is for: from its planned
    * slice, else from the launch's own description. Its scope is the task's,
-   * as for an assign call that names none, and records the worktree and,
-   * for a launch, its `callID`, in the one write that makes the row.
+   * as for an assign call that names none, and records the worktree and
+   * the `call` line it is made for, in the one write that makes the row.
    */
   const assignTarget = (
     coordinator: string,
     taskId: string,
     input: unknown,
     target: LaunchTarget,
-    callID: string | null = null,
+    call: string,
   ): Candidate | { refused: string } => {
     const store = new TaskStore(root);
     const task = store.readTask(taskId);
@@ -646,8 +654,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     });
     if (!task.ok) return refused(task.error);
     const { paths, exclusions } = task.data.intent.data.scope;
-    const lines = [worktreeLine(worktree)];
-    if (callID !== null) lines.push(holdLine({ callID, at: Date.now(), auto: true, worktree }));
+    const lines = [worktreeLine(worktree), call];
     const assigned = coreFor(store, coordinator).worker({
       schemaVersion: 1,
       action: "assign",
@@ -894,7 +901,8 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
       );
       if (unknown !== null)
         return { refused: unknownLaunch(coordinator, unknown, target, unreserved) };
-      const made = assignTarget(coordinator, current, input, target, callID);
+      const hold = { callID, at: Date.now(), auto: true, worktree: target.worktree };
+      const made = assignTarget(coordinator, current, input, target, holdLine(hold));
       if ("refused" in made) return made;
       match = { kind: "bound", item: made };
       auto = true;
@@ -1083,6 +1091,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     coordinator: string,
     { task: { id: taskId }, entry: stopped }: Candidate,
     worktree: string | null,
+    callID: string | null = null,
   ): boolean => {
     let reopened = false;
     const written = changeWorker(taskId, stopped.id, (row, task, recordedAt) => {
@@ -1091,25 +1100,82 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
       reopened = true;
       owedEnds.delete(handleOf(row) ?? "");
       const next = rescoped(startedRow(coordinator, { task, entry: row }, worktree), (lines) => [
-        ...lines.filter((line) => !line.startsWith("RUN: ")),
+        ...lines.filter((line) => !CONTINUATION_LINE.test(line)),
         `RUN: ${runOf(row) + 1}`,
+        ...(callID === null ? [] : [callLine(callID)]),
       ]);
       return { ...next, recordedAt, data: { ...next.data, state: "running", report: null } };
     });
     return written && reopened;
   };
 
-  /** A continuation that failed before its child ran again: the worker is stopped as it was. */
-  const undoContinuation = ({ taskId, workerId, report }: Continuation): void => {
-    changeWorker(taskId, workerId, (row) =>
-      row.data.state === "running"
-        ? {
-            ...row,
-            data: { ...row.data, state: "stopped", report: row.data.report ?? report },
-          }
-        : row,
-    );
+  /** Changes the running worker of `child`, if it has one. */
+  const changeRunning = (child: string, change: (row: Worker) => Worker): void => {
+    const listed = new TaskStore(root).listTasks();
+    for (const { task, entry } of rowsOf(listed.ok ? listed.data : []))
+      if (entry.data.state === "running" && handleOf(entry) === child)
+        changeWorker(task.id, entry.id, (row) =>
+          row.data.state === "running" ? change(row) : row,
+        );
   };
+
+  /** A continuation that failed before its child ran again: the worker is stopped as it was. */
+  const undoContinuation = (child: string, callID: string): void =>
+    changeRunning(child, (row) => {
+      if (openCallOf(row) !== callID) return row;
+      const report = row.data.report ?? lastReports.get(callID) ?? null;
+      return { ...row, data: { ...row.data, state: "stopped", report } };
+    });
+
+  /**
+   * Stops a worker whose continuing call ended while no plugin listened: its
+   * child does not run, and its lead is past that call (a next step or run of
+   * the lead, or no run at all), at two events in a row. Should the child
+   * start after all, it runs on.
+   */
+  const settleForgotten = async (sessionID: string, terminal: boolean): Promise<void> => {
+    if (!mayBeForgotten) return;
+    const listed = new TaskStore(root).listTasks();
+    if (!listed.ok) return;
+    let open = false;
+    for (const { task, entry } of rowsOf(listed.data)) {
+      const [child, callID] = [handleOf(entry), openCallOf(entry)];
+      const lead = workerCoordinatorFor(task, entry);
+      if (entry.data.state !== "running" || !child || !callID || !lead) continue;
+      if (lastReports.has(callID)) continue;
+      open = true;
+      if (child === sessionID) continue;
+      if (lead !== sessionID && !(terminal && (await readSession(lead))?.running === false))
+        continue;
+      const running = (await readSession(child))?.running;
+      const again = doubted.delete(callID);
+      if (running === false && !again) doubted.add(callID);
+      if (running !== false || !again) continue;
+      lifecycleBindings.set(child, { parentID: lead, taskId: task.id, workerId: entry.id });
+      followUps.add(child);
+      undoContinuation(child, callID);
+    }
+    mayBeForgotten = open;
+  };
+
+  /**
+   * Whether an event of a continued child waited behind a slow one and is of
+   * an older run: the host still shows the run stamps of when it was continued.
+   * They are compared for equality only, so a clock that jumps changes nothing.
+   */
+  const isOfOlderRun = async (child: string, starts: boolean): Promise<boolean> => {
+    const then = continuedFrom.get(child);
+    if (then?.idle === undefined) return false;
+    const shown = await readSession(child);
+    if (continuedFrom.get(child) !== then) return isOfOlderRun(child, starts);
+    return shown?.idle === then.idle && !(starts && shown.busy !== then.busy);
+  };
+
+  /** The child of a continuation runs: its call's failure no longer stops the worker. */
+  const continuationRuns = (child: string): void =>
+    changeRunning(child, (row) =>
+      rescoped(row, (lines) => lines.filter((line) => !line.startsWith(callLine("")))),
+    );
 
   /**
    * The persisted judge rows of `child` launched by `coordinator`, by its
@@ -1456,28 +1522,26 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     }
     directChildren.set(child.id, coordinator);
     const continued = last
-      ? reopenedWorker(coordinator, last, worktree)
+      ? reopenedWorker(coordinator, last, worktree, event.id)
       : adoptedWorker(coordinator, event, child, worktree);
-    lifecycleBindings.set(child.id, {
-      parentID: coordinator,
-      taskId: continued.taskId,
-      workerId: continued.workerId,
-    });
-    continuations.set(event.id, { ...continued, childID: child.id, started: false });
+    lifecycleBindings.set(child.id, { parentID: coordinator, ...continued });
+    lastReports.set(event.id, last?.entry.data.report ?? null);
+    continuedFrom.set(child.id, child);
   };
 
-  type Continued = Pick<Continuation, "taskId" | "workerId" | "report">;
+  type Continued = { taskId: string; workerId: string };
 
   const reopenedWorker = (
     coordinator: string,
     last: Candidate,
     worktree: string | null,
+    callID: string,
   ): Continued => {
-    if (!reopenWorker(coordinator, last, worktree))
+    if (!reopenWorker(coordinator, last, worktree, callID))
       throw new LaunchRefused(
         `recovery_required: worker ${last.entry.id} could not be reopened (its task changed meanwhile); launch again unchanged`,
       );
-    return { taskId: last.task.id, workerId: last.entry.id, report: last.entry.data.report };
+    return { taskId: last.task.id, workerId: last.entry.id };
   };
 
   const adoptedWorker = (
@@ -1505,7 +1569,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     // The row's own words: the target's slice when a plan holds the worktree.
     const target = launchTarget(root, { prompt: worktreeLine(worktree) }).target;
     if (target === null) throw new LaunchRefused(unassignedContinuation(event.input, agent));
-    const made = assignTarget(coordinator, current, event.input, target);
+    const made = assignTarget(coordinator, current, event.input, target, callLine(event.id));
     if ("refused" in made) throw new LaunchRefused(made.refused);
     const pending = launchOf(coordinator, event.id, event.input, {
       taskId: made.task.id,
@@ -1519,7 +1583,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
         "recovery_required: Workit could not record this child as a worker (its task changed meanwhile); launch again unchanged",
       );
     }
-    return { taskId: made.task.id, workerId: made.entry.id, report: null };
+    return { taskId: made.task.id, workerId: made.entry.id };
   };
 
   /** The refusal of an implementer launch on a worktree a live worker holds, or null. */
@@ -1627,10 +1691,13 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
       if (open || !holdIsOver(startedAt))
         rememberFailed(open ?? launchOf(coordinator, event.id, event.input));
     const run = child ? runOfChild(child) : undefined;
-    const resumed = continuations.get(event.id);
-    continuations.delete(event.id);
-    if (resumed && event.status === "error" && !resumed.started) undoContinuation(resumed);
-    if (event.status === "error") followUps.delete(String(record(event.input).sessionID));
+    if (event.status === "error" && continued !== undefined) {
+      followUps.delete(String(continued));
+      // The start of a child that runs may have come while no plugin listened.
+      if ((await readSession(String(continued)))?.running !== true)
+        undoContinuation(String(continued), event.id);
+      lastReports.delete(event.id);
+    }
     // While a continued child runs, its session still shows the last run's
     // outcome: only this call's output or the run's own event ends it.
     const continues = continued !== undefined;
@@ -1796,6 +1863,8 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     // Taken before any runs: one that fails again owes its end anew.
     const due = [...owedEnds].filter(([owing]) => terminal || (owing === sessionID && !starts));
     for (const [, write] of due) await write();
+    if (sessionID && (starts || terminal || type === "session.step.started"))
+      await settleForgotten(sessionID, terminal);
     if (!starts && !terminal && type !== "session.deleted") return;
     if (!sessionID) return;
     if (terminal) endedLeads.add(sessionID);
@@ -1816,9 +1885,9 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
       await observeLifecycle(sessionID, binding?.parentID ?? "", "stopped", binding, true);
       return;
     }
-    if (starts)
-      for (const resumed of continuations.values())
-        if (resumed.childID === sessionID) resumed.started = true;
+    if (await isOfOlderRun(sessionID, starts)) return;
+    if (starts && (mayBeForgotten || continuedFrom.has(sessionID))) continuationRuns(sessionID);
+    if (terminal) continuedFrom.delete(sessionID);
     if (starts && binding) runFollowUp(sessionID, binding);
     const state = starts ? "running" : "stopped";
     await observeLifecycle(sessionID, binding?.parentID ?? "", state, binding);
