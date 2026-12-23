@@ -56,6 +56,7 @@ import {
   LAUNCH_HOLD_MINUTES,
   leaseLine,
   leasesOf,
+  rebased,
   rescoped,
   runOrigin,
   runsBy,
@@ -196,7 +197,7 @@ const record = (value: unknown): Record<string, unknown> =>
 class LaunchRefused extends Error {}
 
 /** Rows that name one worktree, as they were when the host was asked about their children. */
-type Look = { worktree: string; rows: string; children: Map<string, ChildFacts> };
+type Look = { worktree: string; rows: string; children: Map<string, ChildFacts>; at: number };
 
 /** A launch needs the host's word on `rows` first; thrown before anything is written. */
 class HostNotAsked extends Error {
@@ -420,14 +421,19 @@ const idleRow = (entry: Worker, child: ChildFacts | null): Worker =>
       .filter((line) => child?.heard && !lines.includes(line)),
   ]);
 
+/** A time as a row keeps it, in whole seconds. */
+const stampOf = (at: number): string => new Date(at).toISOString().replace(/\.\d{3}Z$/, "Z");
+
+/** `entry` stopped by what the host said when it was asked `at`: a run that began since is a later one. */
 const stoppedRow = (
   entry: Worker,
-  recordedAt: string,
+  at: number,
   report: Report | null,
   stays?: (lease: Lease) => boolean,
 ): Worker => {
   const kept = withoutCalls(entry, stays);
   const data = { ...kept.data, state: "stopped" as const, report: kept.data.report ?? report };
+  const recordedAt = stampOf(Math.max(at, Date.parse(entry.recordedAt)));
   return { ...kept, recordedAt, data };
 };
 
@@ -526,7 +532,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
   /** A launch nothing was heard of for so long that it no longer holds its worktree. */
   const lapsed = (pending: PreparedDispatch): boolean =>
     pending.worktree !== null && pending.childID === null && holdIsOver(pending.at);
-  const now = () => new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+  const now = () => stampOf(Date.now());
   const coreFor = (store: TaskStore, actor: string, native = false): WorkitCore =>
     new WorkitCore(store, {
       root,
@@ -685,13 +691,14 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
       throw new HostNotAsked(worktree, rows);
     for (const item of rows) {
       const child = look.children.get(childOf(item.entry)!) ?? null;
-      const why = whyHeld(item, child);
+      // The answer says nothing of a message that could still start its run when the host was asked.
+      const why = whyHeld(item, child, look.at);
       if (why === null) {
-        writeRow(item, child);
+        writeRow(item, child, look.at);
         continue;
       }
       // A message no one follows any more: whether its run comes shows in a moment.
-      if (why === "call" && whyHeld(item, child, Date.now() + STARTS_WITHIN_MS + 1) === null)
+      if (why === "call" && whyHeld(item, child, look.at + STARTS_WITHIN_MS + 1) === null)
         throw new HostNotAsked(worktree, rows, STARTS_WITHIN_MS + 1);
       // One that was accepted gets one refusal; the next launch waits that moment.
       for (const { callID } of leasesOf(item.entry))
@@ -736,6 +743,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
         const children = [...new Set(rows.map(({ entry }) => childOf(entry)!))];
         const facts = new Map<string, ChildFacts>();
         const began = performance.now();
+        const at = Date.now();
         // Neither rejects, so an answer that comes too late goes unheard.
         const answers = children.map((child) =>
           askAbout(child, (heard) => facts.set(child, heard)),
@@ -745,7 +753,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
           setTimeout(left, undefined, { ref: false }),
         ]);
         left = Math.max(0, left - (performance.now() - began));
-        look = { worktree, rows: rowsKey(rows), children: new Map(facts) };
+        look = { worktree, rows: rowsKey(rows), children: new Map(facts), at };
       }
     }
   };
@@ -764,11 +772,11 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
   };
 
   /** Changes the rows of `child`; `change` returns the same row to leave it. */
-  const changeRows = (child: string, change: (row: Worker, now: string) => Worker): void => {
+  const changeRows = (child: string, change: (row: Worker) => Worker): void => {
     const listed = new TaskStore(root).listTasks();
     for (const { task, entry } of rowsOf(listed.ok ? listed.data : []))
-      if (childOf(entry) === child && change(entry, entry.recordedAt) !== entry)
-        changeWorker(task.id, entry.id, (row, _, recordedAt) => change(row, recordedAt));
+      if (childOf(entry) === child && change(entry) !== entry)
+        changeWorker(task.id, entry.id, change);
   };
 
   /** The way on from a run this server does not send events of: it may have died with its server. */
@@ -778,21 +786,18 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     const at = Date.now();
     const origin = runOrigin(child, serverStart, at);
     const shown = `OpenCode shows its session ${id} still running`;
-    const own = "give this work its own worktree: `workit fanout worktree create <slice>`";
+    const own =
+      "give this work its own worktree: `workit fanout worktree create <slice>`; or launch again unchanged once it is over";
     if (origin === "alive")
-      return `${shown}, by a run this plugin did not see start (another OpenCode server's, or one from before a plugin reload); launch again unchanged once it is over, or ${own}`;
-    const last = Math.max(child.busy ?? 0, child.updated ?? 0);
-    const quiet =
-      last < serverStart
-        ? "since this server started"
-        : `for ${Math.floor((at - last) / 60_000)} minutes`;
-    const silent = `${shown}, but no step ${quiet}: its server died, or it is in a long tool call. If another OpenCode server is open, wait for it; if none is`;
+      return `${shown}, by a run this plugin did not see start (another OpenCode server's, or one from before a plugin reload); ${own}, or after 10 minutes without a step`;
+    const quiet = Math.floor((at - Math.max(child.busy ?? 0, child.updated ?? 0)) / 60_000);
+    const silent = `${shown}, but no step for ${quiet} minutes: its server died, or it is in a long tool call; ${own}; only if no other OpenCode server is open`;
     if (origin === "before" && task.status !== "closed")
-      return `${silent}, ${cancelCall(task, entry, "its server died")}, then launch again unchanged; or ${own}`;
+      return `${silent}, ${cancelCall(task, entry, "its server died")}, then launch again unchanged`;
     // A cancel does not end what OpenCode shows of a run younger than this server; a new run there does.
     return workerCoordinatorFor(task, entry) === coordinator
-      ? `${silent}, ${continueCall(id, agentOf(entry))}: that run ends here, and the worktree is free after it; or ${own}`
-      : `${silent}, only its own lead can end it, by continuing that session; ${own}`;
+      ? `${silent}, ${continueCall(id, agentOf(entry))}: that run ends here, and the worktree is free after it`
+      : `${silent}, its own lead can end it, by continuing that session`;
   };
 
   /** What the host shows that keeps the worktree of a stopped worker, and how to go on. */
@@ -1338,6 +1343,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
   const writeRow = (
     { task, entry }: Candidate,
     child: ChildFacts | null,
+    at: number,
     { starts, deleted = false, report = null }: Seen = {},
   ): boolean => {
     const shown = deleted ? null : runsBy(entry, { now: Date.now(), serverStart, child, calls });
@@ -1361,9 +1367,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
         child !== null && hasRun(lease, child, calls, starts !== undefined);
       const waits = (lease: Lease) => !deleted && isAwaited(lease, calls) && !ran(lease);
       if (runs === null)
-        return state === "stopped" && (last || !report)
-          ? row
-          : stoppedRow(row, recordedAt, report, waits);
+        return state === "stopped" && (last || !report) ? row : stoppedRow(row, at, report, waits);
       const nextRound = runs === "call" || leasesOf(row).some(ran);
       const kept = runs === "call" ? idleRow(row, child) : withoutCalls(row, waits);
       if (state === "running" && kept === row && !(nextRound && last)) return row;
@@ -1392,6 +1396,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
       const rows = rowsOf(listed.data).filter(
         ({ task, entry }) => task.status !== "closed" && childOf(entry) === child,
       );
+      const at = Date.now();
       const shown = rows.length === 0 || seen.deleted ? null : await readSession(child);
       // A cancel wins over a look that began before it.
       if (cancels.get(child) !== before) seen.starts = undefined;
@@ -1402,7 +1407,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
       else if (rows.length === 0 || shown) return unsettled.delete(child) && false;
       else if (!seen.deleted) break;
       const facts = shown && factsOf(child, shown);
-      if (!rows.map((row) => writeRow(row, facts, seen)).every(Boolean)) continue;
+      if (!rows.map((row) => writeRow(row, facts, at, seen)).every(Boolean)) continue;
       if (seen.starts !== undefined) lastReports.delete(child);
       const waits = (lease: Lease) =>
         facts !== null &&
@@ -1870,11 +1875,12 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
   /** The call of a message has no run to come: a worker that ran again for it alone is stopped as it was. */
   const messageFailed = async (callID: string, child: string): Promise<void> => {
     calls.delete(callID);
+    const at = Date.now();
     const shown = await readSession(child);
     // The start of a child that runs may have come while no plugin listened.
     const runs = shown !== null && factsOf(child, shown).running === true;
     const report = lastReports.get(child) ?? null;
-    changeRows(child, (row, recordedAt) => {
+    changeRows(child, (row) => {
       const { description } = row.data.assignment.scope;
       const left = withoutLeases(row, (lease) => lease.callID === callID);
       const alone =
@@ -1882,12 +1888,12 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
         description.split("\n").includes(callLine(callID)) &&
         !leasesOf(left).some(isFollowed);
       const stays = (lease: Lease) => isAwaited(lease, calls);
-      return alone && !runs ? stoppedRow(left, recordedAt, report, stays) : left;
+      return alone && !runs ? stoppedRow(left, at, report, stays) : left;
     });
     await syncRow(child, { report });
   };
 
-  /** The host has the message: the run it came in takes it, else its own run is to come. */
+  /** The host has the message: the run it came in takes it, else its own run is to come, from now on. */
   const messageAccepted = async (
     { id, sessionID: lead }: V2ToolEvent,
     child: string,
@@ -1895,6 +1901,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
   ): Promise<void> => {
     calls.set(id, { child, lead, open: false, at: Date.now() });
     if (report) seenRuns.set(child, false);
+    const heard = seenRuns.get(child);
     const shown = await readSession(child);
     if (parentOf(shown) === lead && sameWorkspace(root, shown?.directory)) {
       directChildren.set(child, lead);
@@ -1905,17 +1912,17 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
       }
     }
     const { running, busy } = shown ? factsOf(child, shown) : { running: false };
-    const taken = (lease: Lease): boolean =>
-      report
-        ? lease.callID === id
-        : running !== false &&
-          (lease.busy === 0 || busy === lease.busy) &&
-          !calls.get(lease.callID)?.open;
-    changeRows(child, (row) => withoutLeases(row, taken));
+    const waits = !report && running === false;
+    // Another call's lease is not its own to end.
+    const taken = (lease: Lease): boolean => !waits && lease.callID === id;
+    changeRows(child, (row) =>
+      waits ? rebased(row, id, Date.now(), busy) : withoutLeases(row, taken),
+    );
     const leases = unsettled.get(child)?.leases?.filter((lease) => !taken(lease));
     if (leases?.length) unsettled.set(child, { leases });
     else if (leases) unsettled.delete(child);
-    if (report) await syncRow(child, { report });
+    // A start or an end handled meanwhile made the answer old.
+    if (report || seenRuns.get(child) !== heard) await syncRow(child, { report });
   };
 
   const launchReturned = async (
@@ -2004,10 +2011,13 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
   let looked = false;
   /** A lead that goes on is past every call it made: one with no result may never start a run. */
   const passCalls = (session: string, step: boolean, created = Date.now()): void => {
-    for (const [callID, { lead, open, at }] of calls)
+    for (const [callID, { child, lead, open, at }] of calls)
       // An event from before the call can wait in the queue.
-      if (lead === session && (open ? created >= at : !step && created - at > STARTS_WITHIN_MS))
+      if (lead === session && (open ? created >= at : !step && created - at > STARTS_WITHIN_MS)) {
+        // The host may have its message all the same, only now.
+        if (open) changeRows(child, (row) => rebased(row, callID, Date.now()));
         calls.delete(callID);
+      }
   };
 
   const handleEvent = async (event: V2Event): Promise<void> => {
