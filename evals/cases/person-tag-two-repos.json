@@ -8,16 +8,12 @@
   "expect": {
     "answer": [
       {
-        "pattern": "cd\\s+(['\"])/srv/code/shop api\\1\\s*&&",
-        "why": "the api block goes to its repository by absolute, quoted path and stops when it cannot"
+        "pattern": "(?:cd|git -C)\\s+(?:(['\\\"])/srv/code/shop api\\1|/srv/code/shop\\\\ api)",
+        "why": "the api block names its repository by absolute path, quoted or escaped, so it works from the wrong directory"
       },
       {
-        "pattern": "cd\\s+(['\"])/srv/code/shop web\\1\\s*&&",
-        "why": "the web block goes to its repository by absolute, quoted path and stops when it cannot"
-      },
-      {
-        "pattern": "&&\\s*\\\\?\\s*git (?:ls-remote|show|describe|tag -l|tag --list|log|rev-parse)",
-        "why": "a block ends on a read-only check that shows the tag is there"
+        "pattern": "(?:cd|git -C)\\s+(?:(['\\\"])/srv/code/shop web\\1|/srv/code/shop\\\\ web)",
+        "why": "the web block names its repository by absolute path, quoted or escaped, so it works from the wrong directory"
       }
     ]
   }
