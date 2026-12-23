@@ -1480,10 +1480,16 @@ const purgeEntry = (
       removeTree(entry.path);
     }
     const failed = gitError(cwd, ["worktree", "remove", "--force", "--force", entry.path], SLOW);
+    if (!failed || fs.existsSync(entry.path)) return failed;
+    // The name may be another worktree's by now: that one is not touched, and this one is gone.
+    const tree = treeOf(admin);
+    if (tree && tree !== entry.path) return null;
     // Git deletes the claim with the rest: somebody who waits for it can write there before the
-    // directory goes, and git then leaves it, no longer a worktree it knows.
-    if (failed && !fs.existsSync(entry.path) && fs.existsSync(admin)) removeTree(admin);
-    return fs.existsSync(admin) || fs.existsSync(entry.path) ? failed : null;
+    // directory goes, and git then leaves it. With a HEAD or a lock and no tree it is being made.
+    if (!tree && ["HEAD", "locked"].some((name) => fs.existsSync(path.join(admin, name))))
+      return failed;
+    removeTree(admin);
+    return null;
   } catch (error) {
     return (error as Error).message;
   } finally {

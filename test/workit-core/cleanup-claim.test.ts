@@ -1043,6 +1043,27 @@ test.skipIf(process.platform === "win32")(
   },
 );
 
+test.skipIf(process.platform === "win32")(
+  "Given an entry that somebody removed and whose name a new worktree took, When its purge goes on, Then the new worktree and its staged work stay",
+  () => {
+    const world = setup();
+    const item = swept(world);
+    const fresh = path.join(world.root, "fresh", "x");
+    const { PATH, hit } = shim(
+      world,
+      "worktree remove",
+      "before",
+      `git -C "${world.main}" worktree remove --force --force "${trash(world)}"; ` +
+        `git -C "${world.main}" worktree add -q --detach "${fresh}"; echo new > "${fresh}/new.txt"; git -C "${fresh}" add new.txt`,
+    );
+    const run = start(world, job(world, item, "purge"), { PATH });
+    expect(existsSync(hit)).toBe(true);
+    expect(run.status, run.stderr).toBe(0);
+    expect(git(fresh, "status", "--porcelain")).toBe("A  new.txt");
+    expect(gitDir(fresh)).toBe(path.join(world.main, ".git", "worktrees", "x"));
+  },
+);
+
 test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
   "Given a claim that somebody holds, When a keep looks at it, Then it writes nothing beside it",
   async () => {
