@@ -1,0 +1,22 @@
+[package]
+name = "workit-native"
+description = "Workit's native binary: a probe of the way to users, not a product yet"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rusqlite.workspace = true
+serde_json.workspace = true
+wk-core.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+rustix.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[lints]
+workspace = true

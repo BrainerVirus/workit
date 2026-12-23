@@ -28,3 +28,6 @@ packages/workit-claude-code/skills/
 packages/workit-claude-code/assets/
 packages/workit-codex/skills/
 packages/workit-opencode/assets/skills/
+
+# Rust build output (docs/agents/native.md)
+/target/
