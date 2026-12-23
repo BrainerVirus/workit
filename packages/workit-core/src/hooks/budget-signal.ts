@@ -1,15 +1,12 @@
-// The worker tool-call budget (retro P9, ruling mvrhg6lc). A brief's TIMEBOX
-// names `N tool calls`; the spawn that carries it records N for the next
-// subagent of that type (`<store>/budget/spawns-<lead>.jsonl`), SubagentStart
-// binds it to the agent (`<store>/budget/<agent>.json`: limit and the last
-// multiple told), and every pre-tool hook of that agent appends one byte to
-// `<store>/budget/<agent>.calls`. At N calls (and 2N, 3N…) one line rides the
-// standing-order channel; the call is never denied. An agent without a
-// budget file is never counted.
-// fs, path and crypto only: the Codex launcher imports this before the
-// runtime, and the Claude Code launcher (bin/workit-hook.mjs) keeps a copy of
-// spawnBudget, noteSpawnBudget and tickBudget that
-// test/workit-core/hooks/budget-signal.test.ts holds equal.
+// The worker tool-call budget (retro P9, ruling mvrhg6lc), counted only by
+// the Codex launcher. A spawn whose prompt has a TIMEBOX line naming `N tool
+// calls` records N for the next subagent of that type
+// (`<store>/budget/spawns-<lead>.jsonl`), SubagentStart binds it to the agent
+// (`<store>/budget/<agent>.json`: limit and the last multiple told), and every
+// pre-tool hook of that agent appends one byte to `<store>/budget/<agent>.calls`.
+// At N calls (and 2N, 3N…) one line rides the standing-order channel; the call
+// is never denied. An agent without a budget file is never counted.
+// fs, path and crypto only: the Codex launcher imports this before the runtime.
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -169,23 +166,6 @@ export const budgetLine = (cwd: string, session: string, agentId: string | null)
   }
 };
 
-/**
- * For a host that rebuilds its context on every model call (OpenCode): the
- * line while the budget stands reached, else null. Never marks it told.
- */
-export const budgetStanding = (
-  cwd: string,
-  session: string,
-  agentId: string | null,
-): string | null => {
-  try {
-    const at = reachedOf(cwd, session, agentId);
-    return at && at.reached > 0 ? lineFor(at.budget.limit * at.reached) : null;
-  } catch {
-    return null;
-  }
-};
-
 /** Codex tools Workit may deny; any other PreToolUse is never denied there. */
 const CODEX_GATED = new Set(["bash", "unifiedexec", "shell", "applypatch", "edit", "write"]);
 
@@ -234,8 +214,6 @@ export type BudgetHooks = {
   line: (input: HookInput) => string | null;
   /** SubagentStart: bind the queued budget. */
   start: (input: HookInput, agentId: string, agentType: string) => void;
-  /** A lead's spawn the gate let through (Claude Code: untyped is general-purpose). */
-  spawn: (input: HookInput, spawn: Record<string, unknown>) => void;
   /** SubagentStop: drop the agent's files. */
   stop: (input: HookInput, agentId: string) => void;
 };
@@ -244,15 +222,6 @@ export const budgetHooks: BudgetHooks = {
   line: (input) => budgetLine(input.cwd, input.session.id ?? "", input.session.agentId),
   start: (input, agentId, agentType) =>
     void claimSpawnBudget(input.cwd, input.session.id ?? "", agentId, agentType),
-  spawn: (input, spawn) => {
-    if (!input.session.agentId)
-      noteSpawnBudget(
-        input.cwd,
-        input.session.id ?? "",
-        String(spawn.subagent_type || "general-purpose"),
-        String(spawn.prompt ?? ""),
-      );
-  },
   stop: (input, agentId) => {
     try {
       dropBudget(input.cwd, input.session.id ?? "", agentId);

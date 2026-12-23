@@ -73,8 +73,8 @@ import { WORKER_ORDERS } from "../worker-orders";
 
 /**
  * `budget`: the worker tool-call budget (budget-signal.ts budgetHooks), given
- * only by the hosts that count calls in their launcher (Claude Code, Codex),
- * so other hook bundles do not carry it.
+ * only by the host that counts calls in its launcher (Codex), so other hook
+ * bundles do not carry it.
  */
 export type HookDeps = {
   descriptor: HostDescriptor;
@@ -574,13 +574,8 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
     case "tool.pre":
       // Host permission policy owns other tools; a skill load is recorded.
       if (event.skill) recordSkillLoad(input, event.skill, "tool");
-      if (event.agentInput && input.host === "claude_code") {
-        const spawn = spawnDecision(descriptor, input.cwd, event.agentInput, input.permissionMode);
-        // A spawn the gate lets through queues its tool-call budget, or
-        // none; the launcher does so for one its fast path allows.
-        if (spawn.kind !== "deny") deps.budget?.spawn(input, event.agentInput);
-        return spawn;
-      }
+      if (event.agentInput && input.host === "claude_code")
+        return spawnDecision(descriptor, input.cwd, event.agentInput, input.permissionMode);
       return NONE;
     case "stop":
       return usable(descriptor.events.stop.support) ? stopDecision(input, descriptor) : NONE;

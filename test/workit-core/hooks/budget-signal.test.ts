@@ -2,7 +2,7 @@
 // tells it to checkpoint, report and stop, on the standing-order channel.
 import { afterEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync } from "node:fs";
+import { mkdtempSync, readdirSync, realpathSync, rmSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -15,7 +15,6 @@ import {
   tickBudget,
 } from "@/packages/workit-core/src/hooks/budget-signal";
 import { handleHook } from "@/packages/workit-core/src/hooks/handle";
-import { CLAUDE_CODE_DESCRIPTOR } from "@/packages/workit-core/src/hooks/hosts/claude-code";
 import { CODEX_DESCRIPTOR } from "@/packages/workit-core/src/hooks/hosts/codex";
 import type { HookDecision, HookInput } from "@/packages/workit-core/src/hooks/protocol";
 
@@ -54,10 +53,7 @@ const text = (decision: HookDecision): string | null =>
 
 const LINE = "Tool-call budget reached (3): commit your work, write your report, stop.";
 
-for (const [host, descriptor] of [
-  ["claude_code", CLAUDE_CODE_DESCRIPTOR],
-  ["codex_cli", CODEX_DESCRIPTOR],
-] as const)
+for (const [host, descriptor] of [["codex_cli", CODEX_DESCRIPTOR]] as const)
   test(`[${host}] Given a worker spawned with a budget of 3, When it makes its 3rd and 6th call, Then one line each, never a deny`, () => {
     const root = repo();
     const deps = { descriptor, addendum: null, budget: budgetHooks };
@@ -84,9 +80,9 @@ for (const [host, descriptor] of [
 
 test("Given no budget on the spawn, When the worker calls tools, Then nothing is counted or said", () => {
   const root = repo();
-  const deps = { descriptor: CLAUDE_CODE_DESCRIPTOR, addendum: null, budget: budgetHooks };
+  const deps = { descriptor: CODEX_DESCRIPTOR, addendum: null, budget: budgetHooks };
   noteSpawnBudget(root, LEAD, "workit:implementer", "GOAL: x\nTIMEBOX: 30 minutes\n");
-  handleHook(start(root, "claude_code", "agent-1", "workit:implementer"), deps);
+  handleHook(start(root, "codex_cli", "agent-1", "workit:implementer"), deps);
   for (let i = 0; i < 5; i++) expect(tickBudget(root, LEAD, "agent-1")).toBe(false);
   expect(budgetLine(root, LEAD, "agent-1")).toBeNull();
 });
@@ -104,24 +100,6 @@ test("Given TIMEBOX lines, Then only `N tool calls` on the TIMEBOX line is a bud
   expect(spawnBudget(brief(120))).toBe(120);
   expect(spawnBudget("TIMEBOX: 45 minutes\nnotes: 9 tool calls")).toBeNull();
   expect(spawnBudget("TIMEBOX: 0 tool calls")).toBeNull();
-});
-
-test("Given the Claude Code launcher's copy, Then it parses the same TIMEBOX budget as core", () => {
-  const launcher = readFileSync(
-    path.resolve(import.meta.dir, "../../../packages/workit-claude-code/bin/workit-hook.mjs"),
-    "utf8",
-  );
-  const core = readFileSync(
-    path.resolve(import.meta.dir, "../../../packages/workit-core/src/hooks/budget-signal.ts"),
-    "utf8",
-  );
-  const pattern = (source: string) => /\/\^TIMEBOX:[^\n]*?\/mu/u.exec(source)?.[0] ?? "(missing)";
-  expect(pattern(launcher)).toBe(pattern(core));
-  for (const source of [launcher, core]) {
-    expect(source).toContain('"budget"');
-    expect(source).toContain("`spawns-${");
-    expect(source).toContain("`${base}.calls`");
-  }
 });
 
 test("[codex] Given a lead tool call whose input carries a 2-call brief, When the subagent's PreToolUse payloads arrive, Then the 2nd is due", () => {
@@ -148,46 +126,6 @@ const budgetFiles = (root: string): string[] => {
   }
 };
 
-const queued = (root: string): string => {
-  const dir = path.join(root, ".git", "workit", "budget");
-  try {
-    return readdirSync(dir)
-      .filter((name) => name.startsWith("spawns-"))
-      .map((name) => readFileSync(path.join(dir, name), "utf8"))
-      .join("");
-  } catch {
-    return "";
-  }
-};
-
-const spawnCall = (cwd: string, agentInput: Record<string, unknown>): HookInput => ({
-  ...call(cwd, "claude_code", null),
-  event: { kind: "tool.pre", tool: "Agent", toolUseId: "t-spawn", agentInput },
-});
-
-test("[claude_code] Given an implementer spawn the gate denies, When the corrected spawn runs, Then only the allowed spawn is queued", () => {
-  const root = repo();
-  const deps = { descriptor: CLAUDE_CODE_DESCRIPTOR, addendum: null, budget: budgetHooks };
-  const denied = handleHook(
-    spawnCall(root, { subagent_type: "workit:implementer", model: "opus", prompt: brief(3) }),
-    deps,
-  );
-  expect(denied.kind).toBe("deny");
-  expect(queued(root)).toBe("");
-  const allowed = handleHook(
-    spawnCall(root, {
-      subagent_type: "workit:implementer",
-      model: "opus",
-      prompt: `WORKTREE: ${root}\n${brief(4)}`,
-    }),
-    deps,
-  );
-  expect(allowed.kind === "deny").toBe(false);
-  expect(queued(root)).toBe('{"type":"workit:implementer","n":4}\n');
-  expect(claimSpawnBudget(root, LEAD, "agent-1", "workit:implementer")).toBe(4);
-  expect(claimSpawnBudget(root, LEAD, "agent-2", "workit:implementer")).toBeNull();
-});
-
 test("Given an unbudgeted spawn queued before a budgeted one of the same type, When both start, Then the first gets none and the second keeps its N", () => {
   const root = repo();
   noteSpawnBudget(root, LEAD, "general-purpose", "look around");
@@ -198,10 +136,7 @@ test("Given an unbudgeted spawn queued before a budgeted one of the same type, W
   expect(budgetFiles(root)).toEqual(expect.arrayContaining([expect.stringMatching(/\.json$/u)]));
 });
 
-for (const [host, descriptor] of [
-  ["claude_code", CLAUDE_CODE_DESCRIPTOR],
-  ["codex_cli", CODEX_DESCRIPTOR],
-] as const)
+for (const [host, descriptor] of [["codex_cli", CODEX_DESCRIPTOR]] as const)
   test(`[${host}] Given a budgeted subagent, When it stops, Then its budget files are gone`, () => {
     const root = repo();
     const deps = { descriptor, addendum: null, budget: budgetHooks };
