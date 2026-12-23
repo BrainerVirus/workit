@@ -8,8 +8,7 @@
 //     calling thread, #994; the pre-check is in core hooks/stamp-hint.ts),
 //     a file edit (apply_patch, for the before-write gate),
 //     a shell command that names git, gh, glab, a state registry or the
-//     config file, runs a script (a shell, an interpreter, `.` or a path),
-//     writes with a task store (a writer verb or a file redirect, for the
+//     config file, writes with a task store (a writer verb or a file redirect, for the
 //     before-write gate), may reach a guarded path (core hooks/write-reach.ts,
 //     for the registry guard), may run ytrack or a user-only Workit call, or
 //     may be heavy (the heavy-command gate's cheap pre-check) can be denied or
@@ -183,10 +182,7 @@ const quietEvent = (): string | null => {
           " ",
         ),
       );
-    // A script run the registry guard reads at hook time: a shell, an interpreter, `.` or a path.
-    return /\b(?:git|gh|glab|node|tsx|ts-node|bash|sh|zsh|dash|ksh|ruby|perl|php|source)\b|(?:^|[;&|(\n])\s*(?:\w+=\S*\s+)*(?:(?:time|exec|sudo|nice|nohup|env|command|builtin|timeout|stdbuf|if|then|do|while|until|!)\s+(?:-\S+\s+|\d\S*\s+)*)*(?:\.\s+\S|\.{0,2}\/)/.test(
-      text,
-    ) ||
+    return /\b(?:git|gh|glab)\b/.test(text) ||
       guarded(text) ||
       // Text that may run ytrack (hooks/ytrack-word.ts: the gate's own first test).
       namesYtrack(text) ||

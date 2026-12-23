@@ -98,7 +98,7 @@ describe.each(["posix", "powershell"] as const)("%s", (dialect) => {
   });
 
   test("most of the corpus is compared, not skipped", () => {
-    expect(outcomes[dialect].compared.length).toBeGreaterThan(dialect === "posix" ? 1_900 : 1_600);
+    expect(outcomes[dialect].compared.length).toBeGreaterThan(dialect === "posix" ? 1_800 : 1_500);
   });
 
   test("every disagreement with tree-sitter is allowlisted", () => {

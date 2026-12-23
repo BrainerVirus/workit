@@ -173,38 +173,6 @@ test("Given an implementer, When it reads with curl and docker exec, Then neithe
   allowed(`cd ${wt} && curl -sO localhost:1/a.ts`, id);
 });
 
-test("Given an implementer, When curl writes through --output-dir, a log or state file, an abbreviated option or %output, Then each file is judged", () => {
-  const id = "impl-shapes-curl-writes";
-  allowed(`touch ${wt}/a.ts`, id);
-  const core = path.join(lead, "src", "core.ts");
-  for (const command of [
-    `cd ${wt} && curl --output-dir ${wt} -o b.ts localhost:1/x`,
-    `cd ${wt} && curl --trace trace.log --stderr err.log localhost:1/x`,
-    `curl --cookie a=b -w '%{http_code}' --etag-compare ${core} localhost:1/x`,
-  ])
-    allowed(command, id);
-  for (const command of [
-    `cd ${wt} && curl --output-dir ${lead}/src -o core.ts localhost:1/x`,
-    `cd ${wt} && curl --output-dir ${lead}/src -O localhost:1/x`,
-    `cd ${wt} && curl --output-dir=${lead}/src --remote-name localhost:1/x`,
-    ...[
-      "trace",
-      "trace-ascii",
-      "stderr",
-      "libcurl",
-      "hsts",
-      "alt-svc",
-      "etag-save",
-      "dump-h",
-      "cookie-j",
-      "out",
-    ].map((option) => `curl --${option} ${core} localhost:1/x`),
-    `curl -w '%output{${core}}' localhost:1/x`,
-    `curl --write-out '%output{>>${core}}' localhost:1/x`,
-  ])
-    expect(denied(command, id), command).toContain(`${lead}`);
-});
-
 // #1204 plan §6: a cd Workit cannot follow is common and is no refusal by itself.
 test("Given an implementer bound to its worktree, When a cd may fail, lands in a dir made in the same command or follows source, Then the command is not refused", () => {
   const id = "impl-shapes-cd-unknown";

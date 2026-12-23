@@ -176,7 +176,7 @@ usable `upstream`), the hook, which makes no forge API call, judges `origin`. On
 none resolves, while a workspace claims remotes, is the raw command denied in
 favour of `workit pr create`. `gh api`/`glab api` REST writes are judged like
 their verb (a PR merge, a PR create or edit, a release); reads never are. Env
-set for a nested shell (`GIT_DIR=… bash -c '…'`, an earlier `export`) counts. A
+set in front of a nested shell (`GIT_DIR=… bash -c '…'`) counts. A
 folder outside every workspace is judged only when its target is claimed by a
 workspace that does not grant the action, and a workspace that grants the action
 and claims nothing costs the hook no git call.
@@ -358,10 +358,11 @@ merge`, and `gh api`/`glab api` writes to a merge endpoint
 `projects/<id>/merge_requests/<iid>/merge`, with `-X`/`--method` or fields
 in any order) or a GraphQL merge mutation. The same hook applies the
 protected-branch and branch-name checks to raw `git push` and branch
-creation through git aliases, `push.default`, glob refspecs, `stash branch`,
-`update-ref`, `fetch <src>:<dst>`, `symbolic-ref`, and commands nested in
-`eval`, `xargs`, `if`/`for` bodies, `bash -c` or `pwsh -Command`. Names a
-shell computes at run time, scripts and other interpreters are host limits;
+creation through plain git aliases, `push.default`, glob refspecs, `stash branch`,
+`update-ref`, `fetch <src>:<dst>`, `symbolic-ref`, wrappers, `if`/`for` bodies
+and one `bash -c` script. It refuses a raw `git commit`, `cherry-pick`,
+`revert`, `am` or `merge` on a protected branch, naming the workit verb. It
+reads the command as written;
 server-side branch protection stays the backstop.
 
 Only under `merge: true` can you merge without a verdict, and only by

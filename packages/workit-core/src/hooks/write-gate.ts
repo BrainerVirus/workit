@@ -5,7 +5,6 @@
 // Reads only the task index, one task snapshot and the ledger; never
 // migrates, never captures a candidate, and fails open on any state error.
 import { existsSync, readlinkSync, realpathSync, statSync } from "node:fs";
-import { builtinModules } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileSignature, TaskReader } from "../core/task-read";
@@ -26,11 +25,8 @@ import { workspaceLiveSessionGuard } from "../core/workspaces";
 import { appendHookObserved, ledgerPath } from "../ledger";
 import type { HookDecision } from "./protocol";
 import {
-  cmdScript,
   inWorkitWorkspace,
-  powershellOpaque,
-  powershellScript,
-  rawInvocations,
+  gitRuns,
   workitCheckTail,
   skipWorkitGlobals,
   workitInvocations,
@@ -39,7 +35,6 @@ import {
 } from "./raw-git";
 import { MAX_SCRIPT_DEPTH, ScriptDepthError } from "./shell-wrappers";
 import { segmentsOf, type Segment, type ShellDialect } from "./shell-words";
-import { CMD_VAR } from "./windows-reads";
 
 const NONE: HookDecision = { kind: "none" };
 
@@ -305,354 +300,6 @@ const WRAPPERS: Record<string, string> = {
   bunx: "p",
 };
 
-/** An interpreter option that runs inline code: `-c`, `-e`, `-p`, `--eval[=<code>]`, `--print[=<code>]`. */
-const INLINE_CODE = /^-[a-zA-Z]*[cep]$|^--(?:eval|print)(?:=|$)/;
-
-/** Calls that change files (Python, Node, Ruby, PHP names), for a path value that may reach one. */
-const MUTATING_CALLS =
-  /^(?:renames?(?:Sync)?|move(?:_into)?|copy(?:2|file|tree|File|_into)?(?:Sync)?|cp(?:Sync)?|rm(?:tree|dir|Sync|dirSync)?|unlink(?:Sync)?|remove(?:dirs)?|mkdirs?(?:Sync)?|makedirs|mkdtemp(?:Sync)?|(?:sym|hard)?link(?:Sync|_to)?|write\w*|append\w*|f?truncate(?:Sync)?|ch(?:mod|own)(?:Sync)?|touch|open(?:Sync)?|dump|save|extractall|unpack_archive|put_contents|mv|FileUtils)$/;
-/**
- * Inline code that runs code by name, reaches a call by a computed name, deletes (a file's
- * `.delete()`), changes a file's mode or times through a member of a module Workit reads, or
- * sets a loader: a word anywhere in it, string literals included. The modules and globals that
- * run commands are refused by `unread`.
- */
-const SPAWNS =
-  /getattr|Reflect|getOwnPropertyDescriptor|FileIO|\.copy\s*\((?!\s*\))|utime|ch(?:mod|own)|\.delete\s*\(\s*\)|(?:PYTHON|NODE_)\w*\+?=|-r\b|--(?:require|import|env-file|[\w-]*loader)|\b(?:exec\w*|eval|(?:unlink|rename|remove)\w*)\b|\]\s*\(/;
-/**
- * Inline code's tokens, left to right: a whole-line comment (`#`, `//`, or a
- * block comment that starts a line), a read (`open(<literal path or name>[,
- * <read mode>][, encoding=…])`, printing to stdout or stderr), a
- * triple-quoted string, a template literal, an f-string, a string literal, or
- * a regex literal where one may start: not after a name, a number, `.`, `]`
- * or a quote (`len(a) / 2` divides) unless the name is `return`, `typeof`… A
- * block comment that starts mid-line is not read as one, so a quote in it is
- * left over.
- */
-const TOKENS =
-  /^[ \t]*(#.*|\/\/.*|\/\*[\s\S]*?\*\/)|\bopen\w*\s*\(\s*(?:(['"])(?![rbtUwax+]*\2)[^'"\\\n]*\2|[\w.]+)?\s*(?:,\s*(?:(['"])[rbt]*\3|encoding\s*=\s*(['"])[\w-]+\4)\s*)*\)|std(?:out|err)\.write|([rRbBuUfF]{0,2})('''|""")(?:\\[\s\S]|(?!\6)[\s\S])*?\6|`((?:\\[\s\S]|\$\{[^{}`]*\}|[^\\`$]|\$(?!\{))*)`|[rR]?[fF][rR]?(['"])((?:\\.|\{[^{}\n]*\}|(?!\8)[^\\\n{}])*)\8|(?<![fF][rR]?)(['"])(?:\\.|(?!\10)[^\\\n])*\10|(?<=(?:^|[^\w$.\]'"`\s]|\b(?:return|typeof|void|delete|case|in|yield|await|else|do))\s*)\/(?![*/])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n[])+\//gm;
-
-/**
- * Inline code as `writesIn` reads it: reads and string literals dropped, a
- * template literal or an f-string replaced by the code in its braces, a
- * comment's quotes dropped (a `#` line is a comment only in Python: in Node
- * it may be a private field), and a triple-quoted f-string and a regex
- * literal kept, so their quotes are left over.
- */
-const strip = (text: string, python: boolean, modules: string[] = []): string =>
-  text.replace(
-    TOKENS,
-    (
-      token: string,
-      comment: string | undefined,
-      _path: string | undefined,
-      _mode: string | undefined,
-      _encoding: string | undefined,
-      prefix: string | undefined,
-      triple: string | undefined,
-      template: string | undefined,
-      _quote: string | undefined,
-      fstring: string | undefined,
-      string: string | undefined,
-      at: number,
-    ) => {
-      const code = template ?? fstring;
-      if (comment) return python || comment[0] !== "#" ? token.replace(/['"`]/g, "") : token;
-      if (code !== undefined)
-        return `\n${strip(code.match(/\{[^{}]*\}/g)?.join("\n") ?? "", python, modules)}\n`;
-      // A module a `require(`, `import(`, `import` or `from` names stands as `«<index in modules>»`.
-      if (
-        string &&
-        /^[\w@.:/-]+$/.test(token.slice(1, -1)) &&
-        /(?:\b(?:require|import)\s*\(\s*|\b(?:from|import)\s*)$/.test(
-          text.slice(Math.max(0, at - 24), at),
-        )
-      )
-        return `«${modules.push(token.slice(1, -1)) - 1}»`;
-      // A string stands as `0`, so a call still shows how many arguments it takes.
-      if (string || (triple && !/f/i.test(prefix ?? ""))) return "0";
-      // A read is dropped; `stdout.write` stays `stdout`, a member of `sys` and `process`.
-      return token[0] === "o" ? "" : token[0] === "s" ? token.slice(0, 6) : token;
-    },
-  );
-
-/** Modules inline code may import whole: Python's, then Node's (bare or `node:`, and any `*.json`). */
-const PY_WHOLE = new Set(
-  "json re math collections itertools functools datetime time hashlib base64 glob fnmatch csv io string textwrap statistics difflib shlex pprint typing ast tomllib configparser pathlib urllib.parse xml.etree.ElementTree os.path".split(
-    " ",
-  ),
-);
-const NODE_WHOLE = new Set(
-  "path os url util crypto assert zlib querystring readline buffer".split(" "),
-);
-const FS_READS =
-  "readFileSync readFile readdirSync readdir statSync lstatSync stat lstat existsSync accessSync realpathSync readlinkSync createReadStream promises constants";
-/** Modules (and Node globals) inline code may use only through these members. */
-const MEMBERS: Record<string, string> = {
-  "py os": "path getcwd listdir scandir walk stat environ getenv sep linesep",
-  "py sys": "argv stdin stdout stderr exit version version_info platform path maxsize",
-  // `yaml.unsafe_load` and the full loaders build objects from tags: code.
-  "py yaml": "safe_load safe_load_all safe_dump safe_dump_all YAMLError",
-  fs: FS_READS,
-  "fs/promises": FS_READS,
-  process: "argv env cwd exit exitCode stdout stderr stdin platform version versions hrtime",
-  Bun: "file argv env version inspect",
-};
-/**
- * Names inline code may not use: a dunder, a private member (`._x`, Python and Node), a reflective builtin or global, code
- * evaluated from an annotation, a module reached through another; in Node, a computed object key
- * or (strings included) a `flag` option, which opens a file to write.
- */
-const AMBIENT = {
-  py: /__\w+__|\.\s*_|(?<![\w.])(?:compile|globals|locals|vars|setattr|delattr|breakpoint|help)(?!\w)|get_type_hints|ForwardRef|\.\s*(?:os|sys|subprocess|shutil|builtins|importlib|ctypes|posix|codecs)(?!\w)/,
-  js: /__\w+__|\.\s*_|(?<![\w$.])(?:globalThis|global|module|Function|WebAssembly|Worker|Deno)(?![\w$])|[{,]\s*\[[^\]]*\]\s*:/,
-  raw: /constructor|[gs]etPrototypeOf|getOwnPropertyNames|\bflags?\b/,
-};
-const OUTSIDE =
-  " is outside the modules Workit reads in inline code (json, re, pathlib, os.path, fs reads…)";
-
-/**
- * Why inline code (`bare`, as `strip` left it, with the `modules` it names) reaches past the
- * modules Workit reads: an import that is not literal or not in PY_WHOLE, NODE_WHOLE or MEMBERS,
- * a name it imports that is not an allowed member, a module it binds (or a Node global) used
- * other than as `name.member` (a member in MEMBERS where the module has a list), or an AMBIENT
- * name (in Node, `raw` is matched against the whole `text`, strings included). Null when none.
- */
-const unread = (
-  bare: string,
-  modules: readonly string[],
-  python: boolean,
-  text: string,
-): string | null => {
-  let why: string | null = null;
-  const refuse = (what: string) => {
-    why ??= `\`${what.trim().replace(/«(\d+)»/g, (_, at) => `'${modules[at]}'`)}\`${OUTSIDE}`;
-    return " ";
-  };
-  // Each name a module is bound to, with the members it may be used with ("" any).
-  const bound = new Map<string, string>();
-  /** The members `module` may be used with: "" any, undefined not allowed. */
-  const members = (module: string): string | undefined =>
-    python
-      ? PY_WHOLE.has(module)
-        ? ""
-        : MEMBERS[`py ${module}`]
-      : NODE_WHOLE.has(module) || module.endsWith(".json")
-        ? ""
-        : MEMBERS[module];
-  const allows = (list: string, member: string) => !list || list.split(" ").includes(member);
-  // A whole-line comment (`strip` keeps its words) imports nothing.
-  let rest = bare.replace(python ? /^[ \t]*#.*/gm : /^[ \t]*(?:\/\/.*|\/\*[\s\S]*?\*\/)/gm, " ");
-  if (python) {
-    rest = rest
-      .replace(
-        /(?<![\w.])from\s+([\w.]+)\s+import\s+(\*|\([\w\s,]*\)|\w+(?:\s+as\s+\w+)?(?:\s*,\s*\w+(?:\s+as\s+\w+)?)*)/g,
-        (statement, module: string, list: string) => {
-          for (const item of list.replace(/[()]/g, "").split(",")) {
-            const [name, alias = name] = item.trim().split(/\s+as\s+/);
-            const of = members(module);
-            // `from os import path` binds a module; `from json import *` binds names Workit cannot see.
-            if (members(`${module}.${name}`) !== undefined)
-              bound.set(alias, members(`${module}.${name}`)!);
-            else if (name === "*" || of === undefined || (name && !allows(of, name)))
-              return refuse(statement);
-          }
-          return " ";
-        },
-      )
-      .replace(
-        /(?<![\w.])import\s+([\w.]+(?:\s+as\s+\w+)?(?:\s*,\s*[\w.]+(?:\s+as\s+\w+)?)*)/g,
-        (statement, list: string) => {
-          for (const item of list.split(",")) {
-            const [module, alias] = item.trim().split(/\s+as\s+/);
-            const of = members(module);
-            if (of === undefined) return refuse(statement);
-            // `import urllib.parse` binds `urllib`, used only as `urllib.parse`.
-            const [top, next] = module.split(".");
-            if (alias) bound.set(alias, of);
-            else bound.set(top, members(top) ?? next);
-          }
-          return " ";
-        },
-      );
-  } else {
-    /** A module's import: each name bound to it, the members destructured, the member used. */
-    const use = (
-      statement: string,
-      at: string,
-      names: Array<string | undefined>,
-      list?: string,
-      member?: string,
-    ): string => {
-      const module = modules[Number(at)].replace(/^node:/, "");
-      const of = members(module);
-      if (of === undefined) return refuse(statement);
-      if (member !== undefined) return allows(of, member) ? " " : refuse(statement);
-      for (const name of names) if (name && !module.endsWith(".json")) bound.set(name, of);
-      for (const item of list?.split(",") ?? []) {
-        const key = item.trim().split(/\s*(?::|\bas\b|=)\s*/)[0];
-        if (key && (!/^[\w$]+$/.test(key) || !allows(of, key))) return refuse(statement);
-      }
-      // `require('fs')` passed whole (`Object.values(require('fs'))`) reaches every member.
-      return of && !names.some(Boolean) && list === undefined ? refuse(statement) : " ";
-    };
-    rest = rest
-      .replace(
-        /(?<![\w$.])import\s*(?:([\w$]+)\s*,?\s*)?(?:\*\s*as\s+([\w$]+)\s*|\{([^{}]*)\}\s*)?(?:from\s*)?«(\d+)»/g,
-        (statement, name?: string, all?: string, list?: string, at = "") =>
-          use(statement, at, [name, all], list),
-      )
-      .replace(
-        /(?:(?<![\w$.])(?:(?:const|let|var)\s+)?(?:([\w$]+)|\{([^{}]*)\})\s*=\s*(?:await\s+)?)?(?<![\w$.])(?:require|import)\s*\(\s*«(\d+)»\s*\)(?:\s*\.\s*([\w$]+))?/g,
-        (statement, name?: string, list?: string, at = "", member?: string) =>
-          use(statement, at, [name], list, member),
-      );
-  }
-  // An import or require left over is one Workit cannot read (`require(x)`, `__import__`, `import(\`…\`)`).
-  const left = /(?<![\w$.])(?:require|import|__import__)(?![\w$])[^;\n]{0,24}/.exec(rest);
-  if (left) refuse(left[0]);
-  const ambient = python
-    ? AMBIENT.py.exec(rest)
-    : (AMBIENT.js.exec(rest) ?? AMBIENT.raw.exec(text));
-  if (ambient) refuse(ambient[0]);
-  // Node's `-e` code has every builtin module as a global (`child_process.execSync(…)`), and
-  // `process` and `Bun`: each is used only through its members ("-": none).
-  if (!python)
-    for (const name of [...builtinModules, "Bun"])
-      if (
-        /^[A-Za-z_]\w*$/.test(name) &&
-        name !== "console" &&
-        !bound.has(name) &&
-        !NODE_WHOLE.has(name)
-      )
-        bound.set(name, MEMBERS[name] ?? "-");
-  for (const [name, of] of bound)
-    for (const use of rest.matchAll(
-      new RegExp(
-        `(?<![\\w$.])${name.replaceAll("$", "\\$")}(?![\\w$])(?:\\s*\\.\\s*([\\w$]+))?`,
-        "g",
-      ),
-    ))
-      if (use[1] === undefined || !allows(of, use[1])) refuse(use[0]);
-  return why;
-};
-
-/**
- * A `.replace(` that may rename a path: anything but a string's two or three
- * plain positional arguments (`old, new[, count]`; `count=` named), so
- * `Path(p).replace(q)`, `.replace(q,)`, `.replace(target=q)` and `.replace(*a, *b)` count.
- */
-const renames = (code: string): boolean =>
-  [...code.matchAll(/\.replace\s*\(/g)].some(({ index, 0: call }) => {
-    const given = [""];
-    for (let at = index + call.length, depth = 0; at < code.length; at++) {
-      const char = code[at];
-      if (!depth && char === ")") break;
-      if (!depth && char === ",") given.push("");
-      else {
-        depth += "([{".includes(char) ? 1 : ")]}".includes(char) ? -1 : 0;
-        given[given.length - 1] += char;
-      }
-    }
-    const used = given.map((text) => text.trim());
-    if (used.length > 1 && !used.at(-1)) used.pop();
-    return !(
-      used.length >= 2 &&
-      used.length <= 3 &&
-      used.every(
-        (text, at) =>
-          text &&
-          !text.startsWith("*") &&
-          (!/^\w+\s*=(?![=>])/.test(text) || (at === 2 && /^count\s*=/.test(text))),
-      )
-    );
-  });
-
-/**
- * A call on what an expression returns (`Object.values(fs).find(…)(…)`,
- * `(0, f)(…)`): a call reached by a computed name. A function literal called
- * at once (`(() => …)()`, `(async function () { … })()`, `(lambda: …)()`) is not.
- */
-const callsResult = (code: string): boolean =>
-  [...code.matchAll(/\)\s*\(/g)].some(({ index }) => {
-    let at = index;
-    for (let depth = 0; at >= 0; at--) {
-      depth += code[at] === ")" ? 1 : code[at] === "(" ? -1 : 0;
-      if (!depth) break;
-    }
-    // A call's own result (`f(…)(…)`), or a group other than a function literal.
-    return (
-      /[\w$\])]\s*$/.test(code.slice(0, Math.max(at, 0))) ||
-      !/^\(\s*(?:async\b|function\b|lambda\b|\(?[\w$,\s]*\)?\s*=>)/.test(code.slice(at))
-    );
-  });
-
-/**
- * Why inline Python or Node code (`code`; else an option, argument or assignment it is given)
- * may change files, or null: SPAWNS, strings or calls Workit cannot read, code that reaches past
- * the modules it reads (`unread`), a `.replace(` that may rename a path (`renames`), or a word
- * left by `strip` that names a call in MUTATING_CALLS (bar a list's `append` and `copy`).
- */
-const writesIn = (text: string, python = false, code = true): string | null => {
-  const modules: string[] = [];
-  const bare = strip(text, python, modules);
-  const spawns = SPAWNS.exec(text)?.[0];
-  const word = [...bare.matchAll(/[\w$]+/g)].find(
-    ([name]) => !/^(?:append|copy)$/.test(name) && MUTATING_CALLS.test(name),
-  )?.[0];
-  // Fail closed where the strings cannot be told apart: a quote or backtick left over (an
-  // f-string or template literal with nested braces, a regex literal holding one) or a `\u`
-  // or `\x` escape.
-  return spawns !== undefined
-    ? `\`${spawns}\` may run code or change files`
-    : /['"`]/.test(bare) || /\\[ux]/.test(text) || callsResult(bare)
-      ? "Workit cannot read its strings or a call on a returned value"
-      : ((code ? unread(bare, modules, python, text) : null) ??
-        (renames(bare)
-          ? "`.replace(` may rename a path"
-          : word === undefined
-            ? null
-            : `\`${word}\` may change files`));
-};
-
-/** Options that take a value, by interpreter (the shape of WRAPPERS). */
-const SCRIPT_OPTIONS: Array<[RegExp, RegExp]> = [
-  [/^(?:(?:ba|z|k|da)?sh|source|\.)$/, /^(?:[-+][oO]|--(?:rcfile|init-file))$/],
-  [/^python/, /^-[WXQ]$/],
-  [
-    /./,
-    /^(?:-[rCI]|--(?:require|import|(?:experimental-)?loader|preload|input-type|conditions|title|cwd|tsconfig|project|env-file|config))$/,
-  ],
-];
-/**
- * The script operand of a shell or interpreter, past options and their
- * values (none after `-m`, `-c`, `-e`, nor after `-`, or a shell's `-s`, which
- * read the script on stdin and pass the rest as arguments: #837).
- */
-const scriptArg = (verb: string, args: readonly string[]): string | undefined => {
-  const takes = SCRIPT_OPTIONS.find(([family]) => family.test(verb))?.[1] ?? /^$/;
-  const shell = SCRIPT_OPTIONS[0][0].test(verb);
-  for (let at = 0; at < args.length; at++) {
-    const option = args[at].split("=")[0];
-    if (/^-[mce]$|^--(?:eval|print)$|^-$/.test(option)) break;
-    if (shell && /^-[a-zA-Z]*s[a-zA-Z]*$/.test(option)) break;
-    if (takes.test(args[at])) at++;
-    else if (!/^[-+]/.test(option) && option !== "run") return args[at];
-  }
-  return undefined;
-};
-
-/** The command a wrapper runs, past its options, values, assignments and a leading number; null with no wrapper. */
-const unwrapped = (words: readonly string[]): string[] | null => {
-  let at = 0;
-  for (
-    let takes: string | undefined;
-    (takes = WRAPPERS[words[at]?.split(/[\\/]/).at(-1) ?? ""]) !== undefined;
-  )
-    at = pastOptions(words, at + 1, takes, true);
-  return at ? words.slice(at) : null;
-};
-
 /** A `bash -c '<script>'` (any SCRIPT_SHELLS) script, else null. */
 const shellScript = (words: readonly string[]): string | null => {
   if (!SCRIPT_SHELLS.has((words[0]?.split(/[\\/]/).at(-1) ?? "").toLowerCase())) return null;
@@ -666,333 +313,52 @@ const shellScript = (words: readonly string[]): string | null => {
   return null;
 };
 
-/** xargs options that take the next word as their value (`-J` and `-R` are BSD's). */
-const XARGS_VALUE = /^-[InLPdsEaJR]$/;
-
-/** The command `xargs` (or `find -exec`) runs with `{}` filled in by a path. */
-const runsWriter = (words: readonly string[]): boolean => {
-  // `{}` and the appended word may be a script: `eval`, which counts as one that writes.
-  const filled = [
-    ...words
-      .filter((word) => word !== ";" && word !== "+")
-      .map((word) => (word.includes("{}") ? "eval" : word)),
-    "eval",
-  ];
-  // A command `{}` or stdin names (`find -exec {} f`, `xargs env`): any writer.
-  if (pastLead(filled)[0] === "eval") return true;
-  const edits = editsOf(filled);
-  return edits === null || edits.length > 0 || opaqueWrites(filled) !== null;
-};
-
-/**
- * For an implementer's confinement: commands that may write where the edit
- * analysis cannot see (interpreters, chmod, rsync, `find -delete`, `xargs rm`,
- * `awk -i`, a `-c` shell script): the paths they may change, "." standing for
- * the directory they run in; null when the command is none of them.
- */
-const opaqueWrites = (
-  input: readonly string[],
-  scriptOf: (index: number) => string | undefined = (index) => input[index],
-  fed?: string | null,
-  loads = false,
-): string[] | null => {
-  const words = pastLead(input);
-  if (words[0] === "xargs") {
-    let at = 1;
-    let token = "{}";
-    for (; words[at]?.startsWith("-"); at += XARGS_VALUE.test(words[at]) ? 2 : 1)
-      token =
-        words[at] === "-I"
-          ? (words[at + 1] ?? token)
-          : (/^-[Ii](.+)|^--replace=(.+)/s.exec(words[at])?.slice(1).join("") ?? token);
-    // A command named by stdin (`echo touch | xargs -I{} {} f`, BSD's `xargs -J % % f`) may be any
-    // writer; with no command, xargs echoes.
-    const named = pastLead(words.slice(at))[0] ?? "";
-    if (at >= words.length) return null;
-    return named.includes(token) ||
-      named.includes("{}") ||
-      words.slice(1, at).some((word) => word.startsWith("-J")) ||
-      runsWriter(words.slice(at))
-      ? ["."]
-      : null;
-  }
-  const [verb, ...args] = words;
-  const name = (verb?.split(/[\\/]/).at(-1) ?? "").toLowerCase().replace(/\.exe$/, "");
-  // Wrappers whose command Workit does not follow (a lock file first, a remote host, a typescript),
-  // and PowerShell code that is not text here: a script file, an encoded command, `iex`.
-  if (
-    /^(?:flock|watch|ssh|parallel|script|su|runuser|strace|iex|invoke-expression)$/.test(name) ||
-    ((name === "pwsh" || name === "powershell") && powershellOpaque(words))
-  )
-    return ["."];
-  // `%COMSPEC% /c …`: a command named by a cmd variable.
-  if (CMD_VAR.test(verb ?? "")) return ["."];
-  // `set X=…&& mklink /J %X% …`: a link whose name or target is a cmd variable.
-  if (name === "mklink" && args.some((arg) => CMD_VAR.test(arg))) return ["."];
-  // `cmd` with no `/c` or `/k` runs the script on its stdin (`echo del x | cmd`).
-  if (name === "cmd" && cmdScript(words) === null && !args.includes("/?")) return ["."];
-  const files = operands(args);
-  const has = (pattern: RegExp) => args.some((arg) => pattern.test(arg));
-  const listed = (named: string[]) => (named.length ? named : ["."]);
-  if (name === "unlink" || name === "shred" || name === "mkfifo") return listed(files);
-  if (name === "wget") return wgetOutputs(args);
-  if (name === "tar") return tarOutputs(args);
-  if (name === "unzip")
-    return has(/^-[a-zA-Z]*[lptvzZ]/)
-      ? null
-      : listed(
-          args.flatMap((arg, at) =>
-            arg.startsWith("-d") ? [arg.slice(2) || args[at + 1] || "."] : [],
-          ),
-        );
-  if (name === "git") return gitOutputs(args);
-  // The mode or owner comes first, unless `--reference` names it.
-  if (/^(?:chmod|chown|chgrp|chattr)$/.test(name))
-    return listed(has(/^--reference/) ? files : files.slice(1));
-  if (name === "rsync") {
-    const dest = files.at(-1);
-    // `host:path` is remote; a drive letter (`C:/…`, `C:\…`) is a local path.
-    const remote = /^[\w.@-]*:/.test(dest ?? "") && !/^[A-Za-z]:[\\/]/.test(dest ?? "");
-    return dest === undefined ? ["."] : remote ? [] : [dest];
-  }
-  if (name === "find") {
-    const exec = args.findIndex((arg) => /^-(?:exec|execdir|ok|okdir)$/.test(arg));
-    const writes =
-      has(/^-(?:delete|fprint\w*|fls)$/) || (exec >= 0 && runsWriter(args.slice(exec + 1)));
-    const end = args.findIndex((arg) => /^[-(!]/.test(arg));
-    return writes ? listed(end < 0 ? args : args.slice(0, end)) : null;
-  }
-  if (/^[gmn]?awk$/.test(name)) {
-    const named: string[] = [];
-    const file = has(/^-f$|^--file/);
-    let program: string | undefined;
-    for (let index = 0; index < args.length; index++)
-      if (/^(?:-[ifvFe]|--(?:include|file|assign|field-separator|source))$/.test(args[index]))
-        program = /^-e$|^--source$/.test(args[index++]) ? args[index] : program;
-      else if (args[index].startsWith("-")) continue;
-      else if (program === undefined && !file) program = args[index];
-      else named.push(args[index]);
-    // In place it writes its files; a program file, `system`, a print to a file or a pipe, or a
-    // command's `| getline` may write anywhere.
-    if (has(/^-i|^--include/)) return listed(named);
-    return file || /system|printf?[^;}\n]*[>|]|\|&?\s*getline/.test(program ?? "")
-      ? [".", ...pathsIn(program ?? "")]
-      : null;
-  }
-  if (name === "sed") {
-    const scripts: string[] = [];
-    let first: string | undefined;
-    for (let index = 0; index < args.length; index++) {
-      const arg = args[index];
-      // A script file runs commands Workit does not read.
-      if (/^-[nErsuz]*f|^--file/.test(arg)) return ["."];
-      if (/^-[nErsuz]*e$|^--expression$/.test(arg)) scripts.push(args[++index] ?? "");
-      else if (arg.startsWith("--expression=")) scripts.push(arg.slice(13));
-      else if (/^-l$|^--line-length$/.test(arg)) index++;
-      else if (!arg.startsWith("-")) first ??= arg;
-    }
-    if (!scripts.length && first !== undefined) scripts.push(first);
-    // Past `s///` (its `w` or `e` flag kept), `y///` and `/regex/` addresses, a `w`, `W` or `e`
-    // command writes a file or runs one.
-    const writes = scripts.some((script) =>
-      /[wWe]/.test(
-        script
-          .replace(
-            /s(.)(?:\\.|(?!\1)[^\\\n])*\1(?:\\.|(?!\1)[^\\\n])*\1([^;}\n]*)/g,
-            (_, _at: string, flags: string) => (/[we]/.test(flags) ? "w" : ""),
-          )
-          .replace(/y(.)(?:\\.|(?!\1)[^\\\n])*\1(?:\\.|(?!\1)[^\\\n])*\1/g, "")
-          .replace(/\\(.)(?:\\.|(?!\1)[^\\\n])*\1|\/(?:\\.|[^/\\\n])*\//g, ""),
-      ),
-    );
-    if (writes) return [".", ...scripts.flatMap(pathsIn)];
-  }
-  const inline = (flag: RegExp): string[] | null => {
-    // Node runs the last `-e`/`-p` and reads its options anywhere (`-e <code> -r ./f.js`); Python
-    // runs the first `-c` and passes the rest as arguments. Every one counts.
-    const codes = args.flatMap((arg, at) => (flag.test(arg) ? [at] : []));
-    const at = codes[0] ?? -1;
-    // No inline flag: the script is a file, or the heredoc it reads on stdin (`python3 - <<'EOF'`).
-    if (at < 0 && (fed === undefined || !/^(?:-|\/dev\/stdin)?$/.test(scriptArg(name, args) ?? "")))
-      return null;
-    const runs = input.length - args.length - 1;
-    // The script, the interpreter's options and arguments, and the environment
-    // it is given (`X=/p node -e …`, `NODE_OPTIONS=--require …`).
-    const texts = input.map((word, index) =>
-      index === runs || (index < runs && !/^\w+\+?=/.test(word)) ? "" : scriptOf(index),
-    );
-    // `--eval=<code>` holds its code; `-e <code>` is followed by it.
-    const joined = (index: number) => args[index].includes("=");
-    const code = new Set(codes.map((index) => runs + index + (joined(index) ? 1 : 2)));
-    const python = name.startsWith("py");
-    let why: string | null = null;
-    // Python or Node code with no call that writes, deletes or runs a command changes nothing,
-    // unless the command sets a loader (`export NODE_OPTIONS=…` before it).
-    if (loads || !/^(?:python[\d.]*|node|bun)$/.test(name)) why = "";
-    // The code, then the environment and the options (before Python's code; anywhere for Node).
-    const given = [
-      ...(at < 0 ? [fed] : []),
-      ...codes.map((index) =>
-        joined(index) ? texts[runs + index + 1]?.replace(/^[^=]*=/, "") : texts[runs + index + 2],
-      ),
-    ];
-    for (const [index, text] of [
-      ...given,
-      ...texts
-        .slice(0, runs + 1 + (at < 0 || !python ? args.length : at))
-        .filter((_, place) => !code.has(place)),
-    ].entries())
-      why ??=
-        text === undefined || text === null
-          ? "Workit cannot read its code"
-          : writesIn(text, python, index < given.length);
-    return why === null
-      ? null
-      : [
-          ".",
-          ...pathsIn(fed ?? ""),
-          ...texts.flatMap((text, index) =>
-            text === undefined ? [unknownVarTarget(input[index])] : pathsIn(text),
-          ),
-        ];
-  };
-  if (name === "curl") return curlOutputs(args);
-  if (name === "perl") return inline(/^-[a-zA-Z]*[eE]$/);
-  // A module (`python3 -m pip install --target …`, `-mpip`, `-Im pip`) runs code Workit does not read.
-  if (
-    name.startsWith("python") &&
-    args.some(
-      (arg, at) =>
-        /^-[^-m]*m/.test(arg) &&
-        ((arg.replace(/^-[^-m]*m/, "") || args[at + 1]) !== "json.tool" ||
-          // `json.tool <in> <out>` writes <out>.
-          operands(args.slice(at + (arg.length > 2 ? 1 : 2))).filter((word) => !/^\d+$/.test(word))
-            .length > 1),
-    )
-  )
-    return [".", ...args.flatMap(pathsIn)];
-  // `deno eval`, `tsx -e` and `ts-node -e` run code like `ruby -e`: always a writer.
-  if (name === "deno" && operands(args)[0] === "eval") return ["."];
-  if (/^(?:python[\d.]*|node|bun|deno|ruby|php|tsx|ts-node)$/.test(name))
-    return inline(INLINE_CODE);
-  return shellScript(words) === null ? null : ["."];
-};
-
-// curl's long options that name a file it writes, matched by any prefix curl
-// accepts (`--dump-h`); `--output-dir` is where `-o` and `-O` save, `-K` and
-// `-w @file` read options Workit cannot see. `--cookie` itself only reads.
-const CURL_LONG = [
-  "output",
-  "output-dir",
-  "cookie-jar",
-  "dump-header",
-  "trace",
-  "trace-ascii",
-  "stderr",
-  "libcurl",
-  "hsts",
-  "alt-svc",
-  "etag-save",
-  "config",
-  "write-out",
-  "remote-name",
-  "remote-name-all",
-];
-const CURL_SHORT_LONG: Record<string, string> = {
-  o: "output",
-  c: "cookie-jar",
-  D: "dump-header",
-  K: "config",
-  w: "write-out",
-};
-// Short options that take a value (the rest of the word, else the next word).
-const CURL_SHORT = /^-([^-AbcCdDeEFHKmoPQrtTuUwxXyYz]*)(?:([AbcCdDeEFHKmoPQrtTuUwxXyYz])(.*))?$/s;
-
-/**
- * The files `curl` writes (`-o` under `--output-dir`, `-c`, `-D`, traces, state
- * files, `-w '%output{…}'`), the directory `-O` saves in ("." where it runs),
- * and an unresolvable target for options read from a file; null when it only prints.
- */
-const curlOutputs = (args: readonly string[]): string[] | null => {
-  const files: string[] = [];
-  const named: string[] = [];
-  const dirs: string[] = [];
-  let remote = false;
-  for (let index = 0; index < args.length; index++) {
-    const long = /^--([\w.-]+)(?:=(.*))?$/s.exec(args[index]);
-    const short = long ? null : CURL_SHORT.exec(args[index]);
-    if (short?.[1].includes("O")) remote = true;
-    const option = long
-      ? long[1] === "cookie"
-        ? undefined
-        : (CURL_LONG.find((name) => name === long[1]) ??
-          CURL_LONG.find((name) => name.startsWith(long[1])))
-      : CURL_SHORT_LONG[short?.[2] ?? ""];
-    if (option?.startsWith("remote-name")) remote = true;
-    if (option === undefined || option.startsWith("remote-name")) {
-      if (short?.[2] && !short[3]) index++;
-      continue;
-    }
-    const value = (long ? long[2] : short?.[3]) || args[++index];
-    if (option === "config" || (option === "write-out" && value?.startsWith("@")))
-      files.push(unknownVarTarget(`curl ${option === "config" ? "-K <config>" : "-w @<format>"}`));
-    else if (value === undefined || value === "-") continue;
-    else if (option === "output") named.push(value);
-    else if (option === "output-dir") dirs.push(value);
-    else if (option === "write-out")
-      for (const match of value.matchAll(/%output\{(?:>>)?([^}]*)\}/g)) files.push(match[1]);
-    else files.push(value);
-  }
-  for (const name of named) {
-    // A relative name saves under `--output-dir`; an absolute one may too.
-    if (dirs.length === 0 || /^[/~$]|^[A-Za-z]:[\\/]/.test(name)) files.push(name);
-    files.push(...dirs.map((dir) => `${dir}/${name}`));
-  }
-  if (remote) files.push(...(dirs.length ? dirs : ["."]));
-  return files.length > 0 ? files : null;
-};
-
 /** The value of the first option matching `option` (`-oX`, `-o X`, `--opt=X`, `--opt X`). */
 const valueOf = (args: readonly string[], option: RegExp): string | undefined => {
   const at = args.findIndex((arg) => option.test(arg));
   return at < 0 ? undefined : option.exec(args[at])?.[1] || args[at + 1];
 };
 
-/** `wget`'s `-O` (not `-`) and log files, else the directory it saves in (`-P`, "."). */
-const wgetOutputs = (args: readonly string[]): string[] => {
-  const named = valueOf(args, /^(?:-[a-zA-Z]*O|--output-document=?)(.*)$/s);
-  const logs = [/^-[a-zA-Z]*[oa](.*)$/s, /^--(?:output-file|append-output)=?(.*)$/s].flatMap(
-    (option) => valueOf(args, option) ?? [],
-  );
-  if (named === undefined)
-    return [...logs, valueOf(args, /^(?:-[a-zA-Z]*P|--directory-prefix=?)(.*)$/s) ?? "."];
-  return named === "-" ? logs : [...logs, named];
-};
-
-/** `tar`: where it extracts (`-C`, else "."), the archive it creates or changes (`-f`); null to list. */
-const tarOutputs = (args: readonly string[]): string[] | null => {
-  // Old-style letters (`tar xzf a.tgz`) or short options (`-xzf`); `-C` takes a directory.
-  const letters = args
-    .filter((arg, at) => (at === 0 && !arg.startsWith("-")) || /^-[a-zA-Z]+$/.test(arg))
-    .join("")
-    .replaceAll("C", "");
-  const long = (pattern: RegExp) => args.some((arg) => pattern.test(arg));
-  const extract = /x/.test(letters) || long(/^--(?:extract|get)$/);
-  const creates = /[cruA]/.test(letters) || long(/^--(?:create|append|update|concatenate|delete)$/);
-  if (!extract && !creates) return null;
-  const files: string[] = [];
-  if (extract) {
-    const dirs = args.flatMap((arg, at) =>
-      /^-C|^--directory(?:=|$)/.test(arg)
-        ? [arg.replace(/^-C|^--directory=?/, "") || args[at + 1] || "."]
-        : [],
-    );
-    files.push(...(dirs.length ? dirs : ["."]));
+/** The files a subagent's command names as its output, beyond the edits the before-write gate counts. */
+const namedOutputs = (input: readonly string[]): string[] => {
+  const [verb = "", ...args] = pastLead(input);
+  const files = operands(args);
+  switch (verb.split(/[\\/]/).at(-1)) {
+    case "unlink":
+    case "shred":
+    case "mkfifo":
+      return files;
+    case "chmod":
+    case "chown":
+      return files.slice(1);
+    case "curl":
+      return [valueOf(args, /^(?:-[a-zA-Z]*o|--output=?)(.*)$/s) ?? []].flat();
+    case "wget":
+      return [valueOf(args, /^(?:-[a-zA-Z]*O|--output-document=?)(.*)$/s) ?? []].flat();
+    case "git": {
+      // `git init <dir>`, `git clone <url> <dir>`, `git worktree add <dir>`, under a leading `-C`.
+      const [base, rest] = args[0] === "-C" ? [args[1] ?? ".", args.slice(2)] : [".", args];
+      const [sub, ...names] = operands(
+        rest.filter(
+          (_, at) =>
+            !/^(?:-[bBco]|--(?:branch|depth|origin|separate-git-dir))$/.test(rest[at - 1] ?? ""),
+        ),
+      );
+      const made = { init: names[0], clone: names[1], worktree: names[1] }[sub ?? ""];
+      return [
+        sub === "worktree" && names[0] !== "add" ? undefined : made,
+        valueOf(rest, /^--separate-git-dir=?(.*)$/s),
+      ].flatMap((file) =>
+        file === undefined
+          ? []
+          : path.isAbsolute(homeExpanded(file))
+            ? file
+            : path.join(base, file),
+      );
+    }
+    default:
+      return [];
   }
-  const old = args[0] !== undefined && !args[0].startsWith("-") && args[0].includes("f");
-  const archive = old ? args[1] : valueOf(args, /^(?:-[a-zA-Z]*f|--file=?)(.*)$/s);
-  if (creates && archive !== undefined && archive !== "-") files.push(archive);
-  return files;
 };
 
 const CONFIG_READ = /^(?:--get(?:-all|-regexp|-urlmatch)?|--list|-l|get|list)$/;
@@ -1009,152 +375,6 @@ export const configWrites = (rest: readonly string[]): boolean => {
     if (CONFIG_VALUE.test(rest[index])) index++;
     else if (!rest[index].startsWith("-")) named++;
   return named > 1;
-};
-
-/** `git fetch [-q|-v] [<remote name> [<branch>]]`'s `rest`: no URL or path, no `:` or `+` refspec, no other option. */
-const plainFetch = (rest: readonly string[]): boolean =>
-  /^(?:\w[\w.-]*(?: [^-+:\s][^:\s]*)?)?$/.test(
-    rest.filter((arg) => !/^-[qv]$|^--(?:quiet|verbose)$/.test(arg)).join(" "),
-  );
-
-/** git options before the subcommand, and `git clone|init` options, that take the next word. */
-const GIT_VALUE =
-  /^(?:-[Ccbouj]|--(?:git-dir|work-tree|namespace|config-env|branch|origin|config|depth|reference(?:-if-able)?|template|separate-git-dir|upload-pack|jobs|filter|initial-branch|object-format))$/;
-
-/**
- * What git writes outside the edit analysis (#790): `init` and `clone` their
- * directory and any `--separate-git-dir`, `worktree add|move|remove|repair`
- * the worktrees they name, `format-patch` its patches, `archive -o`, `bundle
- * create`, any `--output`, a `config` write its file, and `fetch`, `gc` and
- * `branch` writes the repository ("."); paths are under `-C`. Null for the rest.
- */
-const gitOutputs = (args: readonly string[]): string[] | null => {
-  let at = 0;
-  let base: string | undefined;
-  for (; args[at]?.startsWith("-"); at += GIT_VALUE.test(args[at]) ? 2 : 1)
-    if (args[at] === "-C") base = args[at + 1];
-  const [sub = "", ...rest] = args.slice(at);
-  if (rest.some((arg) => arg === "--help" || arg === "-h")) return null;
-  const names = rest.filter(
-    (arg, index) => !arg.startsWith("-") && !GIT_VALUE.test(rest[index - 1] ?? ""),
-  );
-  const has = (pattern: RegExp) => rest.some((arg) => pattern.test(arg));
-  const files: string[] = [];
-  const output = valueOf(
-    rest,
-    sub === "archive" ? /^(?:-o|--output=?)(.*)$/s : /^--output=?(.*)$/s,
-  );
-  if (output !== undefined) files.push(output);
-  // `init` makes its directory the repository: the directory itself, not git run in it.
-  if (sub === "init") files.push(names[0] ?? "./");
-  if (sub === "init" || sub === "clone") {
-    const separate = valueOf(rest, /^--separate-git-dir=?(.*)$/s);
-    if (separate !== undefined) files.push(separate);
-  }
-  // `worktree add|move|remove|repair` write the worktrees they name (repair: this one by default).
-  if (sub === "worktree") {
-    // Its operands, past `-b`/`-B`/`--reason` values; all after `--`.
-    const end = rest.includes("--") ? rest.indexOf("--") : rest.length;
-    const named = [
-      ...rest
-        .slice(1, end)
-        .filter(
-          (arg, index, words) =>
-            !arg.startsWith("-") && !/^(?:-[bB]|--reason)$/.test(words[index - 1] ?? ""),
-        ),
-      ...rest.slice(end + 1),
-    ];
-    const count = { add: 1, move: 2, remove: 1, repair: named.length || 1 }[rest[0] ?? ""] ?? 0;
-    files.push(...(named.length ? named : ["."]).slice(0, count));
-  }
-  if (sub === "clone")
-    files.push(
-      names[1] ??
-        names[0]
-          ?.replace(/(?:\.git)?[\\/]*$/, "")
-          .split(/[\\/:]/)
-          .at(-1) ??
-        ".",
-    );
-  if (sub === "format-patch" && !has(/^--stdout$/))
-    files.push(valueOf(rest, /^(?:-o|--output-directory=?)(.*)$/s) ?? ".");
-  if (sub === "bundle" && names[0] === "create" && names[1]) files.push(names[1]);
-  if (sub === "config" && configWrites(rest))
-    files.push(
-      has(/^--global$/)
-        ? "~/.gitconfig"
-        : has(/^--system$/)
-          ? "/etc/gitconfig"
-          : (valueOf(rest, /^(?:-f|--file=?)(.*)$/s) ?? "."),
-    );
-  const branchWrite =
-    has(/^-[a-zA-Z]*[dDfmMcCu]|^--(?:delete|force|move|copy|set-upstream|unset-upstream|edit)/) ||
-    (names.length > 0 &&
-      !has(
-        /^-[a-zA-Z]*[lavr]|^--(?:list|all|remotes|verbose|show|contains|no-contains|merged|no-merged|points-at|format|sort)/,
-      ));
-  if ((sub === "fetch" && !plainFetch(rest)) || sub === "gc" || (sub === "branch" && branchWrite))
-    files.push(".");
-  if (base === undefined) return files.length ? files : null;
-  const under = (file: string) =>
-    file === "."
-      ? `${base}/${OPAQUE_TARGET}git`
-      : /^[/~$]|^[A-Za-z]:[\\/]/.test(file)
-        ? file
-        : `${base}/${file}`;
-  return files.length ? files.map(under) : null;
-};
-
-/**
- * The paths an inline script or its arguments spell out: every absolute or
- * `~/` path, and every relative one that climbs with `..`. An interpreter's
- * inline script may write anywhere it names, so each counts as a change, with
- * the directory it runs in.
- */
-const PATHS = /(?<![\w.~:/$-])(?:~\/|\/|[A-Za-z]:\/|\.\.(?:\/|$))[^\s'"`$),;:*?<>|\\[\]{}]*/g;
-const pathsIn = (text: string): string[] => [...text.matchAll(PATHS)].map((match) => match[0]);
-
-/**
- * `ln`'s link sources, resolved as the link will: a relative symbolic source
- * against the directory the link lands in. Writes through such a link change
- * its source, so an implementer's links are judged by where they point.
- */
-const linkSources = (args: readonly string[], at: (file: string) => string | null): string[] => {
-  const names = operands([...args]);
-  const into = args.findIndex((arg) => /^-[a-zA-Z]*t$/.test(arg));
-  const dest = into >= 0 ? args[into + 1] : names.length > 1 ? names.at(-1) : ".";
-  const sources = names.filter((name, index) =>
-    into >= 0 ? name !== dest : index < names.length - 1 || names.length === 1,
-  );
-  const target = dest === undefined ? null : at(dest);
-  const symbolic = args.some((arg) => /^-[a-zA-Z]*s|^--symbolic$/.test(arg));
-  const base =
-    target === null
-      ? null
-      : into >= 0 || sources.length > 1 || existsSync(target) || /[\\/]$/.test(dest ?? "")
-        ? target
-        : path.dirname(target);
-  return sources.flatMap((source) => {
-    if (symbolic && base !== null && !path.isAbsolute(homeExpanded(source)))
-      return [path.resolve(base, source)];
-    const resolved = at(source);
-    return resolved ? [resolved] : [];
-  });
-};
-
-const commandName = (word: string) => (word.split(/[\\/]/).at(-1) ?? "").toLowerCase();
-
-/** The script `cmd /c "…"` or `pwsh -c "…"` runs (PowerShell's tokenizer splits its statements). */
-const windowsScript = (input: readonly string[], stdin: string | undefined): string | null => {
-  const words = input.slice(
-    Math.max(
-      0,
-      input.findIndex((word) => !PREFIXES.has(word)),
-    ),
-  );
-  const name = commandName(words[0] ?? "").replace(/\.exe$/, "");
-  if (name === "cmd") return cmdScript(words);
-  return name === "pwsh" || name === "powershell" ? powershellScript(words, stdin) : null;
 };
 
 /** A nested script, read one level deeper: past MAX_SCRIPT_DEPTH the command is unanalyzable. */
@@ -1181,6 +401,16 @@ export const shellWrites = (
   };
 };
 
+/** Git Bash is given `C:\x\y` unquoted: `/` names the same file. */
+export const gitBashPaths = (
+  command: string,
+  dialect: ShellDialect,
+  platform: NodeJS.Platform = process.platform,
+): string =>
+  platform === "win32" && dialect === "posix"
+    ? command.replace(/[^\s'"|;&<>()]*\\[^\s'"|;&<>()]+/g, (word) => word.replaceAll("\\", "/"))
+    : command;
+
 /**
  * The files `command` names as written, and whether it also edits ones it does not name.
  * `registry`: the registry guard's reading; else the before-write gate's (shellWrites).
@@ -1192,11 +422,7 @@ export const writesOf = (
   platform: NodeJS.Platform,
   registry: boolean,
 ): { known: string[]; unknown: boolean } => {
-  // Git Bash is given `C:\x\y` unquoted: `/` names the same file.
-  const text =
-    registry && platform === "win32" && dialect === "posix"
-      ? command.replace(/[^\s'"|;&<>()]*\\[^\s'"|;&<>()]+/g, (word) => word.replaceAll("\\", "/"))
-      : command;
+  const text = registry ? gitBashPaths(command, dialect, platform) : command;
   const known: string[] = [];
   let unknown = false;
   for (const segment of registry ? segmentsOf(text, dialect) : segmentsOf(command)) {
@@ -1300,7 +526,7 @@ const DRY_N = new Set(["add", "clean", "rm", "mv"]);
 const MUTATING_WORKIT_GIT = new Set(["commit", "branch", "stage", "unstage"]);
 
 /** A placeholder file name that stands for its directory (an unknown write, a git command). */
-const DIR_TARGET = ".workit-live-target";
+export const DIR_TARGET = ".workit-live-target";
 
 /**
  * The placeholders each target list holds, so a real file that carries a
@@ -1336,13 +562,6 @@ const recording = (make: () => string[]): string[] => {
 export const placeholdersOf = (targets: readonly string[]): ReadonlySet<string> =>
   PLACEHOLDERS.get(targets) ?? new Set();
 
-/**
- * For an implementer's confinement: a placeholder file name, then the command's
- * name (URI-encoded), standing for the directory a writer Workit cannot see
- * into (an interpreter's inline script, a `-c` shell, `curl -O`) runs in.
- */
-export const OPAQUE_TARGET = ".workit-runs-";
-
 /** A one-command override: `WORKIT_LIVE_SESSION=override <command>`. */
 const OVERRIDE = "WORKIT_LIVE_SESSION=override";
 
@@ -1356,16 +575,11 @@ const inert = (args: readonly string[], sub: string): boolean =>
       (DRY_N.has(sub) && /^-[a-zA-Z]*n[a-zA-Z]*$/.test(arg) && !arg.startsWith("--")),
   );
 
-/**
- * The directories mutating git commands in `command` run in (raw-git's
- * analysis: `cd`/`pushd`, groups, `-C`, env and wrapper prefixes, `bash -c`,
- * `$(…)`, `eval`, `xargs`, `find -exec`, PowerShell, `cmd /c`). A command
- * whose directory cannot be known is skipped, never denied.
- */
+/** The directories mutating git commands in `command`, run in `cwd`, change; one that cannot be known is skipped. */
 const gitMutationDirs = (cwd: string, command: string, dialect: ShellDialect): string[] => {
   let invocations: readonly RawInvocation[];
   try {
-    invocations = rawInvocations(command, dialect);
+    invocations = gitRuns(command, dialect);
   } catch {
     return [];
   }
@@ -1386,30 +600,19 @@ const PUSHD = new Set(["pushd", "push-location"]);
 const POPD = new Set(["popd", "pop-location"]);
 
 /**
- * Stands for a directory an implementer's command moved to but the analysis
- * cannot name (`cd -`, `cd "$X"`, a bare `popd`): a write that lands under it
- * is denied by `confineImplementer`, as the shell may be anywhere.
- */
-export const UNKNOWN_DIR = path.resolve(path.parse(process.cwd()).root, ".workit-unknown-dir");
-
-/**
- * A `cd` operand resolved against `dir`. A target that cannot be known is
- * undefined, or `UNKNOWN_DIR` when `strict`.
+ * A `cd` operand resolved against `dir`; undefined when it cannot be known.
  */
 const cdInto = (
   dir: string | undefined,
   words: string[],
-  strict = false,
-  vars: ReadonlyMap<string, string> = new Map(),
+  vars: ReadonlyMap<string, string>,
 ): string | undefined => {
-  const lost = strict ? UNKNOWN_DIR : undefined;
   const found = words.slice(1).find((word) => !word.startsWith("-") || word === "-");
   const named = found === undefined ? undefined : expandVars(found, vars);
   // Only a leading `~` or `$HOME` expands; a mid-path `~` is literal (Windows 8.3
   // short names like RUNNER~1).
   const target = named === undefined ? undefined : homeExpanded(named);
-  if (target === "-" || (target && /^~|[$`*?]/.test(target))) return lost;
-  if (dir === undefined) return lost;
+  if (dir === undefined || target === "-" || (target && /^~|[$`*?]/.test(target))) return undefined;
   return target === undefined ? os.homedir() : path.resolve(dir, target);
 };
 
@@ -1574,17 +777,10 @@ const untrustedVars = (
   return { all, names };
 };
 
-/**
- * Where a variable reference stands in a path Workit cannot resolve: a write
- * under it is denied by `confineImplementer`, naming the references
- * (each URI-encoded, joined by `+`, in one path segment).
- */
-export const UNKNOWN_VAR = path.resolve(path.parse(process.cwd()).root, ".workit-unknown-var");
-
 const REFERENCE = /\$\{(\w+)[^}]*\}|\$(\w+)|\$\([^)]*\)?|`[^`]*`?/g;
 
 /** The variable references and substitutions left in `text`, as written (`$T`, `$(cat f)`). */
-export const unresolvedRefs = (text: string): string[] => [
+const unresolvedRefs = (text: string): string[] => [
   ...new Set(
     [...text.matchAll(REFERENCE)].map((match) => {
       const name = match[1] ?? match[2];
@@ -1592,14 +788,6 @@ export const unresolvedRefs = (text: string): string[] => [
     }),
   ),
 ];
-
-const unknownVarTarget = (text: string): string => {
-  const refs = unresolvedRefs(text);
-  return path.join(
-    UNKNOWN_VAR,
-    (refs.length > 0 ? refs : [text]).map(encodeURIComponent).join("+"),
-  );
-};
 
 /** Literal-pattern parameter operators: `/`, `//`, `%`, `%%`, `#`, `##`; null for any other. */
 const applyOperator = (value: string, operator: string): string | null => {
@@ -1699,14 +887,16 @@ const homeExpanded = (file: string): string => {
  * Per top-level segment, the files it writes (redirects, `touch`, `rm`,
  * `sed -i`…) and `workit git commit|branch|stage|unstage`, resolved against the
  * directory that segment runs in (`cd`, `pushd`/`popd`, `( … )` groups). A
- * relative target in an unknown directory is skipped.
+ * relative target in an unknown directory is skipped. `confined` (a
+ * subagent's confinement) also reads one `sh -c '…'` script and the output
+ * files of a few more commands (`chmod`, `curl -o`).
  */
 const segmentTargets = (
   cwd: string,
   command: string,
   dialect: ShellDialect,
   depth = 0,
-  strict = false,
+  confined = false,
   inherited: ReadonlyMap<string, string> = new Map(),
 ): string[] => {
   const targets: string[] = [];
@@ -1728,21 +918,9 @@ const segmentTargets = (
   const atAll = (file: string, base: string | undefined = dir): string[] =>
     expansions(file, vars, loops).flatMap((text) => {
       const home = homeExpanded(text);
-      if (strict && unresolvedRefs(home).length > 0) return [unknownVarTarget(home)];
       if (path.isAbsolute(home)) return [home];
       return base === undefined ? [] : [resolvedUnder(base, home)];
     });
-  const at = (file: string): string | null => {
-    const all = atAll(file);
-    return all.length > 1 ? unknownVarTarget(file) : (all[0] ?? null);
-  };
-  /** A reference the command spells without a `\\` before its `$` somewhere: the shell expands it. */
-  const unescaped = (ref: string): boolean => {
-    const name = /^\$(\w+)$/.exec(ref)?.[1];
-    return (
-      name === undefined || new RegExp(`(?<!\\\\)\\$(?:${name}(?!\\w)|\\{${name}\\b)`).test(command)
-    );
-  };
   // A `for` word Workit can know: whitespace or a glob in it (even quoted) splits `$name`.
   const listWord = (word: string): string | null =>
     unresolvedRefs(word).length > 0 || /[\s*?[]/.test(word) ? null : word;
@@ -1768,14 +946,13 @@ const segmentTargets = (
       !redefined &&
       !untrusted.names.has("PWD") &&
       dir !== undefined &&
-      dir !== UNKNOWN_DIR &&
       statSync(dir, { throwIfNoEntry: false })?.isDirectory()
     )
       vars.set("PWD", dir);
     else vars.delete("PWD");
   };
   const lost = () => {
-    dir = strict ? UNKNOWN_DIR : undefined;
+    dir = undefined;
     stack = [];
     moved(false);
   };
@@ -1783,8 +960,7 @@ const segmentTargets = (
     const made = mktempPath(value, dir);
     if (made !== null) return made;
     // `$(pwd)` prints the directory it runs in, when Workit knows it.
-    if (/^(?:\$\(\s*pwd\s*\)|`pwd`)$/.test(value) && !redefined && dir !== UNKNOWN_DIR)
-      return dir ?? null;
+    if (/^(?:\$\(\s*pwd\s*\)|`pwd`)$/.test(value) && !redefined) return dir ?? null;
     const all = expansions(value, vars, loops).map(homeExpanded);
     return all.length === 1 && unresolvedRefs(all[0]).length === 0 ? all[0] : null;
   };
@@ -1844,9 +1020,8 @@ const segmentTargets = (
     const name = (words[0]?.split(/[\\/]/).at(-1) ?? "").toLowerCase();
     // A directory change inside a loop or conditional body may or may not run.
     const moves = moving(name);
-    if (moves && strict && nesting > 0) {
-      dir = UNKNOWN_DIR;
-      moved(false);
+    if (moves && confined && nesting > 0) {
+      lost();
       continue;
     }
     if (moves && keywords > 0) {
@@ -1861,7 +1036,7 @@ const segmentTargets = (
     }
     const plain = !segment.conditional;
     if (CD.has(name)) {
-      dir = cdInto(dir, words, strict, vars);
+      dir = cdInto(dir, words, vars);
       moved(plain);
       continue;
     }
@@ -1873,17 +1048,17 @@ const segmentTargets = (
     }
     if (PUSHD.has(name)) {
       stack.push(dir);
-      dir = cdInto(dir, words, strict, vars);
+      dir = cdInto(dir, words, vars);
       moved(plain);
       continue;
     }
     if (POPD.has(name)) {
-      dir = stack.length ? stack.pop() : strict ? UNKNOWN_DIR : undefined;
+      dir = stack.pop();
       moved(plain);
       continue;
     }
     const inner = deeper(
-      wrappedScript(words) ?? (strict ? shellScript(pastLead(words)) : null),
+      wrappedScript(words) ?? (confined && depth === 0 ? shellScript(pastLead(words)) : null),
       depth,
     );
     const unPwd = () => new Map([...vars].filter(([key]) => key !== "PWD"));
@@ -1896,124 +1071,19 @@ const segmentTargets = (
             inner,
             "posix",
             depth + 1,
-            strict,
+            confined,
             runIn === dir ? vars : unPwd(),
           ),
         );
-    // `cmd /c "cd x && mklink …"`, `pwsh -c "a; b"`: every statement of the script.
-    const windows = strict ? deeper(windowsScript(words, segment.stdin?.join("\n")), depth) : null;
-    // A cmd target spelled `%X%` or `!X!` (`set X=…&& mklink /J %X% …`) is a value Workit does not read.
-    const cmd = /^cmd(?:\.exe)?$/.test(commandName(pastLead(words)[0] ?? ""));
-    // `pwsh -c "$S"`: a script the shell expands first is text Workit does not read.
-    if (windows !== null && dir !== undefined && dialect === "posix" && segment.expands?.length)
-      targets.push(placeholderIn(dir, `${OPAQUE_TARGET}${commandName(pastLead(words)[0] ?? "")}`));
-    if (windows !== null && dir !== undefined)
-      for (const file of segmentTargets(dir, windows, "powershell", depth + 1, strict, vars))
-        targets.push(cmd && CMD_VAR.test(file) ? placeholderIn(dir, `${OPAQUE_TARGET}cmd`) : file);
-    // `sudo -u U cp …`, `timeout 5 bash -c …`, `! cp …`: the wrapped command, judged on its own.
-    const bare = strict ? deeper(unwrapped(words), depth) : null;
-    if (bare?.length && dir !== undefined)
-      targets.push(
-        ...segmentTargets(
-          dir,
-          bare
-            .flatMap((word) => expansions(word, vars, loops))
-            .map(quoteWord)
-            .join(" "),
-          "posix",
-          depth + 1,
-          strict,
-          vars,
-        ),
-      );
-    if (strict && dir !== undefined) {
-      const runIn = dir;
-      for (const sub of (segment.subs?.length && deeper(segment.subs, depth)) || [])
-        targets.push(...segmentTargets(runIn, sub, dialect, depth + 1, strict, vars));
-      const expanding = new Set(segment.expands ?? []);
-      const stdin = segment.stdin?.join("\n");
-      const scriptOf = (index: number): string | undefined => {
-        const word = body[index];
-        if (word === undefined || !expanding.has(keywords + index)) return word;
-        // A loop variable stands for each of its words: the paths in any of them count.
-        const all = expansions(word, vars, loops);
-        return all.some((text) => unresolvedRefs(text).some(unescaped))
-          ? undefined
-          : all.join("\n");
-      };
-      const opaque = segment.unanalyzable
-        ? ["."]
-        : inner === null
-          ? opaqueWrites(
-              body,
-              scriptOf,
-              // A heredoc's text, unless an unquoted one may expand a `$` or backtick in it;
-              // an unquoted one joins a backslash-newline (`os.sys\⏎tem`).
-              stdin &&
-                (/<<-?[ \t]*[^'"\\\s]/.test(command.replaceAll("\\\n", ""))
-                  ? /[$`]/.test(stdin)
-                    ? null
-                    : stdin.replaceAll("\\\n", "")
-                  : stdin),
-              /\b(?:NODE_OPTIONS|PYTHON[A-Z]+)\b/.test(command),
-            )
-          : null;
-      // Named by the command it runs, past wrappers such as `env` or `sudo`.
-      const ran = words.findIndex((word) => word === "xargs" || !PREFIXES.has(word));
-      const runner = words[ran];
-      // A command named by a variable (`c=curl; $c -o …`) may write anything.
-      if (
-        runner !== undefined &&
-        expanding.has(keywords + lead + ran) &&
-        unresolvedRefs(homeExpanded(runner)).length > 0
-      )
-        targets.push(unknownVarTarget(runner));
-      const here = segment.unanalyzable
-        ? DIR_TARGET
-        : `${OPAQUE_TARGET}${encodeURIComponent(runner?.split(/[\\/]/).at(-1) ?? "a command")}`;
-      for (const file of opaque ?? [])
-        for (const resolved of atAll(file))
-          targets.push(
-            file === "."
-              ? placeholderIn(resolved, here)
-              : path.basename(resolved).startsWith(OPAQUE_TARGET)
-                ? placeholderIn(path.dirname(resolved), path.basename(resolved))
-                : resolved,
-          );
-      // A shell or `source` reading its script on stdin (`bash <<'EOF'`, `sh -s`, `. /dev/stdin
-      // <<EOF`) runs the heredoc, and `eval` runs its words: each is read like the command itself,
-      // as a judge's is. A script from a process substitution (`bash <(…)`) is text Workit cannot see.
-      const [shell = "", ...shellArgs] = pastLead(words);
-      const verb = (shell.split(/[\\/]/).at(-1) ?? "").toLowerCase();
-      const named =
-        (SCRIPT_SHELLS.has(verb) || verb === "source" || verb === ".") &&
-        shellScript([verb, ...shellArgs]) === null
-          ? (scriptArg(verb, shellArgs) ?? "")
-          : null;
-      if (verb === "eval" && deeper(shellArgs.length ? shellArgs : null, depth))
-        targets.push(
-          ...segmentTargets(runIn, shellArgs.join(" "), dialect, depth + 1, strict, vars),
-        );
-      else if (named !== null && /^<\(|^\/dev\/fd\/[1-9]/.test(named))
-        targets.push(placeholderIn(runIn, `${OPAQUE_TARGET}${verb}`));
-      else if (
-        segment.stdin &&
-        named !== null &&
-        /^(?:-|\/dev\/stdin|\/dev\/fd\/0|\/proc\/self\/fd\/0)?$/.test(named) &&
-        deeper(segment.stdin, depth)
-      )
-        for (const script of segment.stdin)
-          targets.push(...segmentTargets(runIn, script, dialect, depth + 1, strict, vars));
-      const ln = words.findIndex((word) => /^ln$/i.test(word.split(/[\\/]/).at(-1) ?? ""));
-      const lnArgs = words.slice(ln + 1);
-      if (ln >= 0 && words.slice(0, ln).every((word) => PREFIXES.has(word)))
-        targets.push(...linkSources(lnArgs, at));
-    }
     const edits = editsOf(body);
     if (edits === null) {
       if (dir !== undefined) targets.push(placeholderIn(dir, DIR_TARGET));
     }
-    for (const file of [...segment.redirects, ...(edits ?? [])])
+    for (const file of [
+      ...segment.redirects,
+      ...(edits ?? []),
+      ...(confined ? namedOutputs(body) : []),
+    ])
       // PowerShell's `$null` and cmd's `nul` discard what is written to them.
       if (
         !/^\/dev\/(?:null|stdout|stderr|tty)$/.test(file) &&
@@ -2021,7 +1091,10 @@ const segmentTargets = (
       )
         targets.push(...atAll(file));
     if (dir !== undefined)
-      for (const invocation of workitInvocations(body.map(quoteWord).join(" "), "posix")) {
+      for (const invocation of workitInvocations(
+        (confined ? pastLead(body) : body).map(quoteWord).join(" "),
+        "posix",
+      )) {
         const { at: runsIn, args } = workitCwd(dir, invocation, atAll);
         if (
           args[0] === "git" &&
@@ -2060,9 +1133,7 @@ const workitCwd = (
  * Where one shell command changes files: the files it writes and, as
  * `<dir>/.workit-live-target`, each directory a mutating git or
  * `workit git commit|branch|stage|unstage` runs in or an unknown write happens in.
- * `strict` (an implementer's confinement) also reads `-c` shell scripts and
- * `$(…)`, counts writers the analysis cannot see in the directory they run
- * in, and judges `ln` sources. Absolute paths; [] when the command cannot be
+ * `confined`: see segmentTargets. Absolute paths; [] when the command cannot be
  * analysed (fail open), except a script nested past MAX_SCRIPT_DEPTH, which
  * throws ScriptDepthError (fail closed).
  */
@@ -2070,11 +1141,11 @@ export const shellMutationTargets = (
   cwd: string,
   command: string,
   dialect: ShellDialect = "posix",
-  strict = false,
+  confined = false,
 ): string[] => {
   try {
     return recording(() => [
-      ...segmentTargets(cwd, command, dialect, 0, strict),
+      ...segmentTargets(cwd, command, dialect, 0, confined),
       ...gitMutationDirs(cwd, command, dialect).map((dir) => placeholderIn(dir, DIR_TARGET)),
     ]);
   } catch (error) {

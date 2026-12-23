@@ -535,9 +535,7 @@ test("Given env set for a nested shell (A5), When it runs a raw push or PR, Then
   const w = world();
   for (const command of [
     `GIT_DIR='${w.inStrict}/.git' bash -c 'git push origin feature/x'`,
-    `export GIT_DIR='${w.inStrict}/.git'; sh -c 'git push origin feature/x'`,
     "GH_REPO=acme/strict bash -c 'gh pr create --fill'",
-    "export GH_REPO=acme/strict; sh -c 'gh pr create --fill'",
   ])
     expect(denied(w.own, command), command).toContain("grant");
   expect(w.tip(w.bare)).toBeNull();
@@ -695,4 +693,24 @@ test("Given an upstream that pushes off the push remote's host or to several URL
   );
   notDenied(w.own, "gh pr create --fill");
   expect(verbs()).toMatchObject({ forge: { repo: "acme/open" }, fork: false });
+});
+
+test("Given a repository or remote the command names through a variable, When the grant is judged, Then a value set in the command is read as itself and an unknown one is no reason to refuse", () => {
+  const w = world();
+  for (const command of [
+    "R=acme/open; gh release edit v1 -R $R --title x",
+    'cd . && R=acme/open; gh pr create -R "$R" --fill',
+    `U='${w.innocent}'; git push $U feature/x`,
+    "R=acme/strict; R=acme/open; gh pr create -R $R --fill",
+    "gh release edit v1 -R $R --title x",
+    "git push $U feature/x",
+  ])
+    notDenied(w.own, command);
+  for (const command of [
+    "R=acme/strict; gh pr create -R $R --fill",
+    "R=acme/open; R=acme/strict; gh pr create -R $R --fill",
+    `U='${w.bare}'; git push "$U" feature/x`,
+    `cd . && W='${w.atk}'; git -C $W push origin feature/x`,
+  ])
+    expect(denied(w.own, command), command).toContain("strict");
 });

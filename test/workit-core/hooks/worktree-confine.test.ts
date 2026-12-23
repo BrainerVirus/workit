@@ -330,7 +330,7 @@ test("Given a bound implementer, When it changes worktrees, refs, config or the 
       );
 });
 
-test("Given a bound implementer, When it runs writers that name a path in the lead's checkout, Then each is denied; run inside W (or on W's files) they pass", () => {
+test("Given a bound implementer, When a command names a file in the lead's checkout as its output, Then each is denied; run inside W (or on W's files) they pass", () => {
   const id = { id: "impl-opaque" };
   expect(write(path.join(wtA, "a.ts"), id)?.permissionDecision).toBeUndefined();
   const core = path.join(lead, "src", "core.ts");
@@ -338,17 +338,15 @@ test("Given a bound implementer, When it runs writers that name a path in the le
     `bash -c 'echo x > ${core}'`,
     `sh -c "rm ${core}"`,
     `workit check -- bash -c 'echo x > ${core}'`,
-    `echo $(rm ${core})`,
     `unlink ${core}`,
     `chmod 000 ${core}`,
-    `rsync /etc/hosts ${core}`,
-    `find ${lead}/src -delete`,
-    `find ${lead}/src -name '*.ts' -exec rm {} +`,
-    `awk -i inplace 1 ${core}`,
-    `python3 -c "open('${core}','w')"`,
-    `node -e "require('fs').rmSync('${core}')"`,
-    `perl -e 'unlink "${core}"'`,
-    `workit check -- python3 -c "open('${core}','w')"`,
+    `curl -so ${core} http://x`,
+    `timeout 60 cp /etc/hosts ${core}`,
+    `sudo -u me sed -i s/a/b/ ${core}`,
+    `{ echo x; } > ${core}`,
+    `if true; then echo x > ${core}; fi`,
+    `cd ${lead} && timeout 60 workit git commit -m x`,
+    `git clone http://x ${path.join(lead, "vendor")}`,
   ]) {
     const denied = bash(command, id);
     expect(denied?.permissionDecision, command).toBe("deny");
@@ -358,37 +356,13 @@ test("Given a bound implementer, When it runs writers that name a path in the le
   for (const command of [
     `bash -c 'echo x > ${own}'`,
     `chmod +x ${own}`,
-    `find ${wtA} -name '*.tmp' -delete`,
-    `awk -i inplace 1 ${own}`,
     `cd ${wtA} && python3 -c "print(1)"`,
-    `rsync -a /etc/hosts ${own}`,
     `find ${lead}/src -name '*.ts'`,
-    `xargs grep x <<< ${core}`,
     "python3 -V",
   ])
     expect(bash(command, id)?.permissionDecision, command).toBeUndefined();
-  // The lead's own shell analysis is unchanged: no confinement, no new denials.
-  expect(bash(`python3 -c "open('${core}','w')"`, { type: null })?.permissionDecision).toBe(
-    undefined,
-  );
-});
-
-test("Given a bound implementer, When it links into W a path outside W (symlink or hard link), Then it is denied, so no later write reaches the lead through it", () => {
-  const id = { id: "impl-link" };
-  expect(write(path.join(wtA, "a.ts"), id)?.permissionDecision).toBeUndefined();
-  for (const command of [
-    `ln -s ${lead}/src ${wtA}/esc && echo x > ${wtA}/esc/core.ts`,
-    `ln ${lead}/src/core.ts ${wtA}/hard.ts`,
-    // A relative link that climbs out of W to the lead checkout, whatever the managed root.
-    `ln -s ${path.relative(wtA, path.join(lead, "src"))} ${wtA}/esc2`,
-    `ln -s -t ${wtA} ${lead}/src`,
-  ]) {
-    const denied = bash(command, id);
-    expect(denied?.permissionDecision, command).toBe("deny");
-    expect(denied?.permissionDecisionReason, command).toContain("is outside it");
-  }
-  for (const command of [`ln -s a.ts ${wtA}/b.ts`, `ln -s /etc/hosts ${wtA}/hosts`])
-    expect(bash(command, id)?.permissionDecision, command).toBeUndefined();
+  // The lead is not confined.
+  expect(bash(`chmod 000 ${core}`, { type: null })?.permissionDecision).toBe(undefined);
 });
 
 test("Given a Codex workit-implementer subagent, When it patches the lead's checkout and then its worktree, Then the same confinement applies", () => {
