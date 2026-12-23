@@ -72,6 +72,37 @@ land the stack all or nothing: every PR is checked before any merges
 [delivery and stacks](delivery.md).
 
 
+## What waits for you
+
+An agent that works for hours asks things that later answers bury. Workit keeps
+them, per session, in the ledger:
+
+- the **Needs you** list at the end of an answer (the session contract asks the
+  agent for it), each line with the agent's recommendation;
+- the questions of the host's question tool (Claude Code, OpenCode);
+- in an answer without a list, the sentences that ask you something. They are
+  read from the text, so they carry a `?`.
+
+`workit catch-up` lists what is open, each item with a short id. An item goes when
+
+- you answer it in the question tool;
+- the merge or release it asks for, and nothing else, is done in this repository;
+- someone closes it: `workit catch-up --done <id>` (a position is refused, since
+  another answer may have moved it).
+
+No answer closes an item: not a newer list that leaves it out, and not one that
+says that nothing needs you. When you write, the agent gets the open items with
+their ids, so that it closes what is done: only when something was asked since it
+was last told, when a `?` item is about to expire, or after a compaction or a
+resume, and at most about 4,000 tokens in a session. A `?` item that no
+answer repeats during two of your messages expires at the next one: `workit
+catch-up` counts those, `--expired` lists them, and `--done` closes them. A listed
+item stays until it is closed.
+
+Workit keeps the agent's words, with secrets, e-mail addresses and codes in links
+masked. Your own are never kept: an answer in the question tool is stored only
+when it is one of the options the agent offered.
+
 ## Daily workflow
 
 <picture>

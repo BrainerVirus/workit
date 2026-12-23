@@ -351,7 +351,7 @@ export const VERBS: readonly VerbEntry[] = [
     usage:
       "workit gc [--dry-run | --apply] [--prune-recovery --yes] | --worktrees [--apply] | --trash [--purge-now] | --restore <name> | --branches [--apply] | --procs [--apply] | --unstaged [--apply] | --store [--apply]",
     summary:
-      "Compact long task event logs, drop unreferenced blobs and old check logs; report (or prune) 2.x recovery copies; --worktrees lists (--apply moves to a 14-day trash) clean worktrees whose work is on the trunk; --trash lists that trash (--purge-now empties it) and --restore puts one of it back; --branches lists (--apply deletes) local branches whose work is on the trunk; --procs lists (--apply stops) orphaned background processes; --unstaged lists (--apply restores) what a killed commit set aside; --store lists (--apply drops) store.db blobs no ledger row names, older than 30 days",
+      "Compact task logs; drop unreferenced blobs, old check logs and config backups; report (or prune) 2.x recoveries; --worktrees lists (--apply moves to a 14-day trash) clean worktrees whose work is on the trunk; --trash lists that trash (--purge-now empties it) and --restore puts one of it back; --branches lists (--apply deletes) local branches whose work is on the trunk; --procs lists (--apply stops) orphaned background processes; --unstaged lists (--apply restores) what a killed commit set aside; --store lists (--apply drops) store.db blobs no ledger row names, older than 30 days",
     load: () => import("./gc"),
   },
   {
@@ -1398,6 +1398,15 @@ export const VERBS: readonly VerbEntry[] = [
     summary:
       "Print a resume brief (branch, HEAD, dirty state, verdict, rulings, next command); --task exports v1 task state",
     load: () => import("./handoff"),
+  },
+  {
+    name: "catch-up",
+    group: "delivery",
+    usage: "workit catch-up [--expired] [--done <id>]",
+    summary:
+      "What waits for you: the questions and to-dos of this session, or of the repository in a terminal (`?`: read from an answer's text); --expired adds the expired guesses; --done <id> closes one",
+    examples: ["workit catch-up", "workit catch-up --done a1b2c3"],
+    load: () => import("./catch-up"),
   },
 ];
 

@@ -6,8 +6,9 @@ use std::io;
 use std::path::Path;
 
 use wk_core::{sqlite, store_dir::store_dir};
+use wk_store::filesystem;
 
-use crate::{Failure, filesystem};
+use crate::Failure;
 
 /// Prints the report; `false` when the store could not work here.
 pub fn run() -> Result<bool, Failure> {

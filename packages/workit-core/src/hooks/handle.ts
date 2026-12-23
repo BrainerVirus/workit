@@ -54,6 +54,13 @@ import {
   withContextLine,
 } from "./skill-nudge";
 import { recordPersonSeen } from "./person-seen";
+import {
+  forgetNote,
+  openAsksNote,
+  recordAnswerAsks,
+  recordAnswers,
+  recordQuestions,
+} from "./needs-you";
 import { spawnDecision } from "./spawn-gate";
 import { seedStanding, standingDelta } from "./standing";
 import { takeProcNotice } from "./server-gate";
@@ -300,6 +307,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       reapAtStart(input.cwd);
       // This checkout's issued sessions are read from the host's state dir (#980).
       pinIssuedRegistry(input.cwd);
+      if (event.source !== "startup") forgetNote(input);
       if (!usable(descriptor.context.sessionStart)) return NONE;
       // A session without an id cannot be told apart from another one, so it
       // is offered on every startup and never recorded.
@@ -327,6 +335,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
     case "context.turn": {
       recordPersonSeen(input, event.prompt);
       if (!usable(descriptor.context.perTurn)) return NONE;
+      const asks = openAsksNote(input, event.prompt);
       const current = turnContextText(input, descriptor);
       const turn = resendsOnChange(descriptor) ? changedTurnContext(input, current) : current;
       // A model switch (#435): the compact contract again, once.
@@ -337,8 +346,8 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
               .join("\n")
           : turn;
       return withContextLine(
-        text ? { kind: "context", text } : NONE,
-        promptNudge(input, event.prompt),
+        withContextLine(text ? { kind: "context", text } : NONE, promptNudge(input, event.prompt)),
+        asks,
       );
     }
     case "shell.pre": {
@@ -594,10 +603,15 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
     case "tool.pre":
       // Host permission policy owns other tools; a skill load is recorded.
       if (event.skill) recordSkillLoad(input, event.skill, "tool");
+      if (event.questions) recordQuestions(input, event.questions);
       if (event.agentInput && input.host === "claude_code")
         return spawnDecision(descriptor, input.cwd, event.agentInput, input.permissionMode);
       return NONE;
+    case "question.post":
+      recordAnswers(input, event.questions, event.answers);
+      return NONE;
     case "stop":
+      recordAnswerAsks(input, event.lastMessage);
       return usable(descriptor.events.stop.support) ? stopDecision(input, descriptor) : NONE;
     // A subagent's stop is never blocked; attestation and prompt control
     // arrive with the CLI-observed evidence model.

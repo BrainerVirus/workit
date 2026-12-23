@@ -2,8 +2,12 @@
 // recorded for the session, and a new user prompt naming a skill's trigger
 // gets one system line naming the skill (core hooks/skill-nudge.ts).
 import {
+  forgetNote,
+  openAsksNote,
   promptNudge,
+  recordAnswers,
   recordPersonSeen,
+  recordQuestions,
   recordSkillLoad,
   type HookInput,
 } from "@workit-dev/core/hooks";
@@ -38,6 +42,38 @@ export const observePerson = (
   session: { id: string; parentID?: string },
   text: string,
 ): void => recordPersonSeen(hookInput(root, session.id, session.parentID !== undefined), text);
+
+/** What is open for the person, for the agent that gets their message; null when nothing is. Never throws. */
+export const openForPerson = (
+  root: string,
+  session: { id: string; parentID?: string },
+  prompt: { text: string; messageID?: string },
+): string | null =>
+  openAsksNote(
+    hookInput(root, session.id, session.parentID !== undefined),
+    prompt.text,
+    prompt.messageID,
+  );
+
+/** That note did not arrive, or a compaction or an undo took it. Never throws. */
+export const notTold = (root: string, session: { id: string }): void =>
+  forgetNote(hookInput(root, session.id, false));
+
+type QuestionCall = { sessionID: unknown; input: unknown };
+
+/** The `question` tool is about to ask (never in a child session). Never throws. */
+export const observeQuestion = (root: string, event: QuestionCall, child: boolean): void =>
+  recordQuestions(hookInput(root, String(event.sessionID), child), event.input);
+
+/** The `question` tool returned; `metadata.answers` holds the chosen labels, one list per question. */
+export const observeAnswer = (
+  root: string,
+  event: QuestionCall & { result?: unknown },
+  child: boolean,
+): void => {
+  const { metadata } = (event.result ?? {}) as { metadata?: { answers?: unknown } };
+  recordAnswers(hookInput(root, String(event.sessionID), child), event.input, metadata?.answers);
+};
 
 type Part = { type?: unknown; text?: unknown };
 type ContextMessage = { role?: unknown; content?: unknown };

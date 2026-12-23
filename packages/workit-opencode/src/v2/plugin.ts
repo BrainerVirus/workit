@@ -44,7 +44,15 @@ import {
   settleShellCall,
   type PendingShells,
 } from "./shell-session";
-import { injectSkillNudge, observePerson, observeSkillLoad } from "./skills";
+import {
+  injectSkillNudge,
+  notTold,
+  observeAnswer,
+  observePerson,
+  observeQuestion,
+  observeSkillLoad,
+  openForPerson,
+} from "./skills";
 import { installRoleAgents } from "./agents";
 import {
   applySpawnModel,
@@ -324,20 +332,47 @@ const setup = async (ctx: Context): Promise<() => void> => {
     if (!delivery) return session.running === false ? "hold" : "tool";
     return delivery === "queue" || session.running || session.undoStaged ? "hold" : "prompt";
   };
+  /** One line on the screen, `text` for the model before the prompt it goes with; false when it did not arrive in time. */
+  const tell = async (sessionID: string, text: string): Promise<boolean> => {
+    const sent = ctx.session
+      .synthetic({
+        sessionID,
+        text,
+        description: "Workit: what is open for you",
+        delivery: "steer",
+        resume: false,
+      })
+      .then(
+        () => true,
+        () => false,
+      );
+    return Promise.race([sent, pause(2_000).then(() => false)]);
+  };
   /** At a user prompt or after a tool: note the person, then what a claude-agent session has not seen yet. */
   const updateClaude = async (
     sessionID: string,
-    prompt?: { text: string; delivery: "steer" | "queue" },
+    prompt?: { text: string; delivery: "steer" | "queue"; messageID?: string },
   ): Promise<void> => {
     try {
       const session = await sessionFacts(ctx, sessionID);
       if (session && prompt) observePerson(root, session, prompt.text);
-      if (!session || !claude.serves(sessionID, session.model?.providerID)) return;
-      const notes: SystemPart[] = [];
+      if (session?.undoStaged && prompt) notTold(root, session);
+      const asks =
+        session && prompt && sameWorkspace(root, session.directory)
+          ? openForPerson(root, session, prompt)
+          : null;
+      const point = session && updatePoint(session, prompt?.delivery);
+      if (!session || !point) return;
+      if (!claude.serves(sessionID, session.model?.providerID)) {
+        // A message of its own: a changed system prompt would cost the provider's prompt cache.
+        if (asks && !(point === "prompt" && (await tell(sessionID, asks)))) notTold(root, session);
+        return;
+      }
+      const notes: SystemPart[] = asks ? [{ type: "text", text: asks }] : [];
       injectNotes(session, modelKey(session.model), notes);
       if (prompt) injectSkillNudge(root, session, [{ role: "user", content: prompt.text }], notes);
       injectStaleWarning(notes);
-      await claude.update(session, notes, updatePoint(session, prompt?.delivery));
+      await claude.update(session, notes, point);
     } catch {
       // Fail open: a throw here would refuse the user's prompt or fail the tool.
     }
@@ -346,6 +381,13 @@ const setup = async (ctx: Context): Promise<() => void> => {
   const observeShellLine = async (sessionID: string): Promise<void> => {
     const session = await sessionFacts(ctx, sessionID);
     if (session && sameWorkspace(root, session.directory)) observePerson(root, session, "!");
+  };
+  /** Whether the session is a child; null when it is not this checkout's. */
+  const askedByChild = async (sessionID: string): Promise<boolean | null> => {
+    const session = await sessionFacts(ctx, sessionID);
+    return session && sameWorkspace(root, session.directory)
+      ? session.parentID !== undefined
+      : null;
   };
   await ctx.tool.hook("execute.before", async (event) => {
     // A write naming an approval ticket is refused before it runs (#864).
@@ -366,6 +408,11 @@ const setup = async (ctx: Context): Promise<() => void> => {
       });
     }
     if (event.tool === "skill") return observeSkillLoad(root, event);
+    if (event.tool === "question") {
+      const child = await askedByChild(String(event.sessionID));
+      if (child !== null) observeQuestion(root, event, child);
+      return;
+    }
     if (event.tool !== "subagent") return;
     refuseUnknownTier(root, event.input);
     await lifecycle.executeBefore({
@@ -402,6 +449,11 @@ const setup = async (ctx: Context): Promise<() => void> => {
       });
       return observeShellResult(root, event as never, failureMemo);
     }
+    if (event.tool === "question" && event.status === "completed") {
+      const child = await askedByChild(String(event.sessionID));
+      if (child !== null) observeAnswer(root, event, child);
+      return;
+    }
     if (event.tool !== "subagent") return;
     if (event.status !== "completed")
       observeSubagentLimit(
@@ -428,7 +480,11 @@ const setup = async (ctx: Context): Promise<() => void> => {
     evaluateShellPermission(root, event, shellWorkdirs, approvalAsks);
   });
   await ctx.session.hook("prompt", (event) =>
-    updateClaude(String(event.sessionID), { text: event.prompt.text, delivery: event.delivery }),
+    updateClaude(String(event.sessionID), {
+      text: event.prompt.text,
+      delivery: event.delivery,
+      messageID: String(event.messageID),
+    }),
   );
   await ctx.session.hook("context", async (event) => {
     const session = await sessionFacts(ctx, String(event.sessionID));
@@ -444,6 +500,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
     injectStaleWarning(event.system);
   });
   await ctx.session.hook("compaction", (event) => {
+    notTold(root, { id: String(event.sessionID) });
     if (claude.compaction(String(event.sessionID), event)) return;
     injectCompactionContext(root, String(event.sessionID), event.system);
   });

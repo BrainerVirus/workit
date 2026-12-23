@@ -8,7 +8,13 @@
 // that did not succeed (interrupted, failed) and every failure leave the
 // session idle. So does a lead whose own subagent still runs: it has not
 // stopped for good, and that subagent's result wakes it to be judged then.
-import { OPENCODE_DESCRIPTOR, stopDecision, type HookInput } from "@workit-dev/core/hooks";
+// What each finished run's answer asks of the person is kept first, held or not.
+import {
+  OPENCODE_DESCRIPTOR,
+  recordAnswerAsks,
+  stopDecision,
+  type HookInput,
+} from "@workit-dev/core/hooks";
 import {
   readSessionMarker,
   sessionMarkerFile,
@@ -111,6 +117,12 @@ export const createStopControl = (root: string, port: StopPort) => {
         const order = orderOf(event);
         const last = readSessionMarker(marker).runEnd;
         if (order <= last.order) return false;
+        const finished =
+          event.type === "session.execution.succeeded" &&
+          session.outcome === "succeeded" &&
+          !session.running;
+        const lastMessage = finished ? lastAssistantText(await port.messages(sessionID)) : null;
+        recordAnswerAsks(input(lastMessage), lastMessage);
         // The run a hold started: it ends freely, however it ended.
         if (last.free) {
           takeRunEnd(marker, order, false);
@@ -118,10 +130,8 @@ export const createStopControl = (root: string, port: StopPort) => {
         }
         // Only a run that finished on its own: an interrupted (Esc) or failed
         // one is never resumed.
-        if (event.type !== "session.execution.succeeded") return false;
-        if (session.outcome !== "succeeded" || session.running) return false;
+        if (!finished) return false;
         if (await port.childRuns(sessionID)) return false;
-        const lastMessage = lastAssistantText(await port.messages(sessionID));
         // A message sent meanwhile runs now: that run's own end is judged. Asked
         // last, since stopDecision counts the obligation as raised.
         const latest = await port.getSession(sessionID);

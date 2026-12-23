@@ -265,3 +265,24 @@ for (const kind of ["github", "gitlab"] as const)
       forgeDeps.runner = saved;
     }
   });
+
+test("Given a merged branch that gc deleted and a restore brought back, When gc --branches --apply runs again, Then it stays and the output says until when", async () => {
+  const env = setup();
+  gcDeps.forge = () => fakeForge(env.tip);
+  expect((await run(["gc", "--branches", "--apply"], env.main)).stdout).toContain(
+    "deleted branch feature/s",
+  );
+  expect((await run(["gc", "--restore", "feature/s"], env.main)).code).toBe(0);
+  const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+  const from = Date.now();
+  const again = await run(["gc", "--branches", "--apply"], env.main);
+  const lines = [from, Date.now()].map(
+    (at) =>
+      `kept branch feature/s: restored ${day(at)}, kept until ${day(at + 7 * 24 * 60 * 60 * 1000)}`,
+  );
+  expect(
+    lines.some((line) => again.stdout.includes(line)),
+    again.stdout,
+  ).toBe(true);
+  expect(git(env.main, "rev-parse", "feature/s")).toBe(env.tip);
+});

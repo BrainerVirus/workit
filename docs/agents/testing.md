@@ -98,6 +98,14 @@ what the user changed or keeps, or delete a branch that a restore brought back.
 A cleanup that checked a worktree earlier can still move it to the trash again
 right after its restore; the branch stays.
 
+Two models copy `packages/workit-opencode/src/v2/`. In both, two busy children
+never share a worktree, and a worktree is free once nothing works there.
+`opencode-launch.tla.ts` has two launches that name one worktree: a child also
+never gets another's worker, and a judge never becomes an implementer.
+`opencode-continue.tla.ts` has two messages to one child beside a rival launch,
+on a host that starts, ends and answers in its own time: the row also follows
+the host once the child's events and one look are handled.
+
 A model is a second copy of the logic, so a pass says nothing about code that
 moved on without it, nor about what its head comment lists as not modelled:
 
@@ -106,8 +114,14 @@ moved on without it, nor about what its head comment lists as not modelled:
   When you change what such a function does, change the model in the same PR.
 - A step is one git command or file write. A read is in the same step as its
   write only when both are under one claim; an earlier read is its own step.
+- Where the code awaits, a step begins at every `await` that asks someone. The
+  table in the model's head has each `await` of the functions its steps name,
+  and `test/models/models.test.ts` fails when the code has another.
 - A model says only what each step stands for, that rule, and a list of what is
-  not modelled. A known defect is no line of that list: fix the code first.
+  not modelled. Fix a defect in the code first. A limit that stays, or a defect
+  until its fix, is a constant that lets it in and an entry in `MODELS`, named
+  `known limit` with its PR or `not fixed yet`: the run fails once the model no
+  longer has it. The fix of a defect changes the model and drops both.
 - A model's constants are what the code does. `MODELS` in `scripts/models.ts`
   lists the bugs that setting one puts in, and the invariants that must then
   fail; a bug the model no longer finds fails the run. `--trace` prints each
@@ -290,7 +304,8 @@ bytes of a file outside those paths needs its own `.gitattributes` rule.
 `crates/` has its own gates, `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`
 and `cargo test`, and its own workflow (`.github/workflows/rust.yml`), which runs only when
 the Rust files change and is not a required check. `bun run check` and `ci.yml` need no Rust.
-How to build and what the workflow proves: [native.md](native.md).
+How to build and what the workflow proves: [native.md](native.md). The store's tests
+(`crates/wk-store/tests/`) make git repositories, so `cargo test` needs `git` on PATH.
 
 ## CI-only checks
 

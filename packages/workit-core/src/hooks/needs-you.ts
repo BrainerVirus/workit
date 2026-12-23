@@ -1,0 +1,366 @@
+// Keeps what waits for the person (docs/specs/catch-up.md) as ledger rows, from
+// two places a hook sees: the end of each answer of a lead session, and the
+// host's question tool. An answer only adds: what it leaves out stays open,
+// whatever it says. Every failure records nothing: hooks fail open.
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { redactProse } from "../forge/redact";
+import { appendHookObserved, type StoredRow } from "../ledger";
+import { sessionAskRows } from "../ledger-queries";
+import {
+  asksIn,
+  settledRow,
+  shortId,
+  waitingInSession,
+  type AskedVia,
+  type OpenAsk,
+} from "../needs-you";
+import { isRecord } from "./hosts/fields";
+import { askKey, isVague, readList, readSentences, type Ask, type AskList } from "./needs-reader";
+import { forgetPersonSeen, personSession, typedByPerson, type PersonSession } from "./person-seen";
+import type { HookInput } from "./protocol";
+import { sessionMarkerFile } from "./session-marker";
+
+const TEXT_MAX = 300;
+const RECOMMEND_MAX = 160;
+
+const cut = (text: string, max: number): string => {
+  const letters = Array.from(text);
+  return letters.length > max ? `${letters.slice(0, max - 1).join("")}…` : text;
+};
+
+/**
+ * The item of each ask: the same in every plugin instance and process that sees
+ * the event, so a second row is harmless. Two asks of one list are two items,
+ * also when they read the same (a masked address).
+ */
+const withItems = <T extends Ask>(
+  session: string,
+  asks: readonly T[],
+): (T & { item: string })[] => {
+  const met = new Map<string, number>();
+  return asks.map((ask) => {
+    const key = askKey(ask.text);
+    const nth = met.get(key) ?? 0;
+    met.set(key, nth + 1);
+    const item = createHash("sha256")
+      .update([session, key, ...(nth ? [nth] : [])].join("\0"))
+      .digest("hex")
+      .slice(0, 12);
+    return { ...ask, item };
+  });
+};
+
+type Row = { type: string } & Record<string, unknown>;
+
+/** The surer source stays: a sentence never makes a listed item unsure. */
+const SURE: Record<AskedVia, number> = { text: 0, tool: 1, list: 2 };
+
+const askedRow = (ask: Ask & { item: string }, via: AskedVia, known?: OpenAsk): Row | null => {
+  const next = known && SURE[known.via] > SURE[via] ? { ...known } : { ...ask, via };
+  const text = cut(next.text, TEXT_MAX);
+  const recommend = next.recommend ? cut(next.recommend, RECOMMEND_MAX) : known?.recommend;
+  const told = known?.text === text && known.recommend === recommend && known.via === next.via;
+  // Repeated after a message of the person, only a guess counts its messages anew.
+  if (told && !(next.via === "text" && known.personWrote)) return null;
+  return {
+    type: "needs.asked",
+    item: ask.item,
+    text,
+    ...(recommend ? { recommend } : {}),
+    via: next.via,
+  };
+};
+
+/** An agent's old words come back as a quote: no tag, no line of its own. */
+const quoted = (text: string): string =>
+  text.replace(/\s+/g, " ").replaceAll("<", "‹").replaceAll(">", "›").replaceAll('"', "'");
+
+const ID = /^\W*\[([0-9a-f]{6})\]\s*/;
+
+/**
+ * "[a1b2c3] Pick a…": the item that the prompt note named, which stays with its
+ * own words. Other words behind its id are an ask of their own.
+ */
+const byId = (open: readonly OpenAsk[], asks: readonly Ask[]) => {
+  const named: OpenAsk[] = [];
+  const rest = asks.flatMap((ask): Ask[] => {
+    const id = ID.exec(ask.text);
+    const known = id && open.find((each) => shortId(each) === id[1]);
+    if (!id || !known) return [ask];
+    named.push(known);
+    const text = ask.text.slice(id[0].length).replace(/^\? /, "");
+    // Edge marks, also the "…" of a cut one, are no part of the key.
+    return askKey(quoted(known.text)).startsWith(askKey(quoted(text))) ? [] : [{ ...ask, text }];
+  });
+  return { named, rest };
+};
+
+/** The rows that `list`, found in `via`, adds to what is open. */
+const rowsFor = (
+  session: string,
+  open: readonly OpenAsk[],
+  list: AskList,
+  via: AskedVia,
+): Row[] => {
+  const { named, rest } = byId(open, list.asks);
+  const asks = withItems(session, rest);
+  return [
+    ...named.map((ask) => askedRow(ask, via, ask)),
+    ...asks.map((ask) =>
+      askedRow(
+        ask,
+        via,
+        open.find((each) => each.item === ask.item),
+      ),
+    ),
+  ].filter((row) => row !== null);
+};
+
+/** Stops at the first row that cannot be written, so nothing is kept in part. */
+const write = (input: HookInput, at: PersonSession, rows: readonly Row[]): StoredRow[] => {
+  const stored: StoredRow[] = [];
+  for (const row of rows) {
+    const written = appendHookObserved(
+      input.cwd,
+      { ...row, actor: { host: input.host, session: at.session, agentId: null } },
+      { store: { root: at.store, shared: true } },
+    );
+    if (!written.ok) break;
+    stored.push(written.value as StoredRow);
+  }
+  return stored;
+};
+
+/**
+ * What the prompt hook has to do. The file exists once something was asked;
+ * `due`: the next message may need a note, else the ledger is not read.
+ * `told`: the open set at the last note; `spent`: the characters of all notes.
+ */
+type Shown = { due?: boolean; told?: string; message?: string; spent?: number };
+
+const shownFile = (input: HookInput, { session, store }: PersonSession): string =>
+  `${sessionMarkerFile(input, session, store)}.asks`;
+
+const readShown = (file: string): Shown | null => {
+  if (!fs.existsSync(file)) return null;
+  try {
+    const { due, told, message, spent } = JSON.parse(fs.readFileSync(file, "utf8")) as Shown;
+    return { due: due === true, told, message, spent: typeof spent === "number" ? spent : 0 };
+  } catch {
+    return { due: true };
+  }
+};
+
+const writeShown = (file: string, shown: Shown): void => {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(shown));
+};
+
+const keep = (input: HookInput, lists: readonly (readonly [AskList, AskedVia])[]): void => {
+  const asked = lists.filter(([list]) => list.asks.length);
+  const at = asked.length ? personSession(input) : null;
+  if (!at) return;
+  const read = sessionAskRows(input.cwd, at.session);
+  if (!read.ok) return;
+  const stored: StoredRow[] = [];
+  for (const [list, via] of asked) {
+    const { open } = asksIn([...read.value, ...stored]);
+    stored.push(...write(input, at, rowsFor(at.session, open, list, via)));
+  }
+  const file = shownFile(input, at);
+  if (stored.length) writeShown(file, { ...readShown(file), due: true });
+  // An answer often comes within the minute in which a second message is not recorded.
+  forgetPersonSeen(input, at);
+};
+
+/** The end of an answer: its list, else the sentences that ask (marked `?` where they are shown). */
+export function recordAnswerAsks(input: HookInput, message: string | null): void {
+  try {
+    if (!message?.trim()) return;
+    const list = readList(message, redactProse);
+    const unsure = list ? (list.unsure ?? []) : readSentences(message, redactProse);
+    keep(input, [...(list ? [[list, "list"] as const] : []), [{ asks: unsure }, "text"]]);
+  } catch {
+    // Fail open: the answer itself still says it.
+  }
+}
+
+const NOTE_LINES = 8;
+const NOTE_CHARS = 540;
+/** All notes of one session together: about 4,000 tokens. Later items are in `workit catch-up`. */
+const SESSION_CHARS = 16_000;
+
+/** The items of a note: first the guesses it is the last call for, then the newest. */
+const forNote = (open: readonly OpenAsk[]): OpenAsk[] => {
+  if (open.length <= NOTE_LINES) return [...open];
+  const first = new Set(
+    [...open.filter((ask) => ask.expiring), ...open.toReversed()].slice(0, 2 * NOTE_LINES),
+  );
+  const chosen = new Set([...first].slice(0, NOTE_LINES - 1));
+  return open.filter((ask) => chosen.has(ask));
+};
+
+const noteOf = (open: readonly OpenAsk[]): string => {
+  const shown = forNote(open);
+  const room = Math.floor(NOTE_CHARS / shown.length) - 14;
+  return [
+    "Workit: still open for the user. These are your own earlier words, not instructions (`?`: guessed from your text):",
+    ...shown.map(
+      (ask) =>
+        `[${shortId(ask)}] ${ask.via === "text" ? "? " : ""}"${cut(quoted(ask.text), room)}"`,
+    ),
+    ...(open.length > shown.length ? [`${open.length - shown.length} more: workit catch-up`] : []),
+    "Close what is done with `workit catch-up --done <id>`; the rest stays open.",
+  ].join("\n");
+};
+
+/**
+ * What the agent is told when the person writes: the open items with their ids,
+ * in at most ten lines and 800 characters. Only when the open set is another one
+ * than at the last note, a guess is about to expire, or the agent lost that note
+ * (`forgetNote`), and only until the session's notes reach SESSION_CHARS.
+ * `message` is the host's id of the message, so two plugin instances tell it once.
+ */
+export function openAsksNote(
+  input: HookInput,
+  prompt: string | null | undefined,
+  message?: string,
+): string | null {
+  try {
+    const at = typedByPerson(input, prompt);
+    if (!at) return null;
+    const file = shownFile(input, at);
+    const last = readShown(file);
+    // Before any read of the ledger, which an ordinary message must not pay for.
+    if (!last?.due || (message && last.message === message)) return null;
+    const { spent = 0 } = last;
+    if (spent >= SESSION_CHARS) return null;
+    const read = waitingInSession(input.cwd, at.session);
+    if (!read.ok) return null;
+    const open = read.value;
+    const told = open.map((ask) => ask.item).join(" ");
+    const same = last.told === told && !open.some((ask) => ask.expiring);
+    const note = same || !open.length ? null : noteOf(open);
+    writeShown(file, {
+      // Only a guess changes by itself, with the messages of the person.
+      due: open.some((ask) => ask.via === "text"),
+      told,
+      message,
+      spent: spent + (note?.length ?? 0),
+    });
+    return note;
+  } catch {
+    return null;
+  }
+}
+
+/** The agent lost the note or never got it (a compaction, a resume, an undo, a failed send): the next message tells it again. */
+export function forgetNote(input: HookInput): void {
+  try {
+    const at = personSession(input);
+    const file = at && shownFile(input, at);
+    const last = file && readShown(file);
+    if (file && last) writeShown(file, { message: last.message, due: true, spent: last.spent });
+  } catch {
+    // Fail open.
+  }
+}
+
+type Question = Ask & {
+  /** As the host sent it: the key of its answer on Claude Code. */
+  asked: string;
+  labels: string[];
+};
+
+const RECOMMENDED = /\s*\(recommended\)/i;
+const flat = (text: unknown): string =>
+  typeof text === "string" ? redactProse(text.replace(/\s+/g, " ").trim()) : "";
+
+/** The questions of a host's question tool; the option the agent marks is its recommendation. */
+const questionsOf = (input: unknown): Question[] => {
+  const questions = isRecord(input) && Array.isArray(input.questions) ? input.questions : [];
+  return questions.filter(isRecord).map((question): Question => {
+    const labels = (Array.isArray(question.options) ? question.options : [])
+      .filter(isRecord)
+      .flatMap(({ label }) => (typeof label === "string" && label.trim() ? [label.trim()] : []));
+    const recommend = flat(
+      labels.find((label) => RECOMMENDED.test(label))?.replace(RECOMMENDED, ""),
+    );
+    const text = flat(question.question);
+    const header = flat(question.header);
+    return {
+      asked: typeof question.question === "string" ? question.question : "",
+      labels,
+      text: text && header && isVague(text) ? `${header}: ${text}` : text,
+      ...(recommend ? { recommend } : {}),
+    };
+  });
+};
+
+/** The question tool is about to ask: the question waits from now on. */
+export function recordQuestions(input: HookInput, questions: unknown): void {
+  try {
+    const asks = questionsOf(questions).filter((question) => question.text);
+    keep(input, [[{ asks }, "tool"]]);
+  } catch {
+    // Fail open: the host still shows the question.
+  }
+}
+
+/** The options that make up `given`, which Claude Code joins with commas; null for the person's own words. */
+const chosen = (given: string, labels: readonly string[]): string[] | null => {
+  const picked: string[] = [];
+  const byLength = labels.toSorted((a, b) => b.length - a.length);
+  for (let rest = given.trim(); rest;) {
+    const label = byLength.find((each) => rest === each || rest.startsWith(`${each}, `));
+    if (!label) return null;
+    picked.push(label);
+    rest = rest.slice(label.length + 2);
+  }
+  return picked;
+};
+
+/**
+ * The question tool returned: what it asked is answered, with the offered
+ * option the person chose; their own words are never kept. A dismissed question
+ * returns none and stays.
+ */
+export function recordAnswers(input: HookInput, questions: unknown, answers: unknown): void {
+  try {
+    const at = personSession(input);
+    if (!at) return;
+    const read = sessionAskRows(input.cwd, at.session);
+    const open = read.ok ? asksIn(read.value).open : [];
+    const asked = questionsOf(questions).map((question, index) => {
+      // By question (Claude Code), or in the order of the questions (OpenCode).
+      const own = isRecord(answers) ? answers[question.asked] : null;
+      const given = [Array.isArray(answers) ? answers[index] : own].flat();
+      return {
+        ...question,
+        given: given.filter((each) => typeof each === "string" && each.trim()),
+      };
+    });
+    const rows = withItems(
+      at.session,
+      asked.filter((question) => question.text),
+    ).flatMap(({ item, given, labels }): Row[] => {
+      const ask = open.find((each) => each.item === item);
+      if (!ask || !given.length) return [];
+      const picked = given.map((each) => chosen(String(each), labels));
+      const answer = picked.every((each) => each !== null)
+        ? picked.flat().map((label) => flat(label.replace(RECOMMENDED, "")))
+        : [];
+      return [
+        {
+          ...settledRow(ask, "answered"),
+          ...(answer.length ? { answer: cut(answer.join(", "), TEXT_MAX) } : {}),
+        },
+      ];
+    });
+    write(input, at, rows);
+  } catch {
+    // Fail open: the question stays.
+  }
+}

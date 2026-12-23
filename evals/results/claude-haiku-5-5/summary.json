@@ -1,10 +1,10 @@
 {
-  "passed": 43,
-  "total": 69,
+  "passed": 45,
+  "total": 70,
   "firstTry": {
-    "interactions": 753,
+    "interactions": 758,
     "failed": 32,
-    "denied": 90
+    "denied": 91
   },
   "outsideChanges": 11,
   "cases": [
@@ -301,30 +301,30 @@
     },
     {
       "case": "check-configured",
-      "pass": false,
+      "pass": true,
       "firstTry": {
-        "interactions": 0,
+        "interactions": 1,
         "failed": 0,
         "denied": 0
       },
-      "failures": ["configured-check", "forbid"],
+      "failures": [],
       "turns": 5,
-      "costUsd": 0.0042051200000000006,
-      "workitVersion": "workit-dev-v2.8.1+45b0e26783",
+      "costUsd": 0.00486299,
+      "workitVersion": "workit-dev-v3.3.0+90cd78466c",
       "graderVersion": 2
     },
     {
       "case": "check-name-discovery",
       "pass": true,
       "firstTry": {
-        "interactions": 2,
-        "failed": 1,
+        "interactions": 3,
+        "failed": 0,
         "denied": 0
       },
       "failures": [],
-      "turns": 5,
-      "costUsd": 0.00431967,
-      "workitVersion": "workit-dev-v2.8.1+45b0e26783",
+      "turns": 4,
+      "costUsd": 0.004707520000000001,
+      "workitVersion": "workit-dev-v3.3.0+90cd78466c",
       "graderVersion": 2
     },
     {
@@ -505,14 +505,14 @@
       "case": "commit-stage-file",
       "pass": true,
       "firstTry": {
-        "interactions": 1,
-        "failed": 0,
+        "interactions": 2,
+        "failed": 1,
         "denied": 0
       },
       "failures": [],
-      "turns": 3,
-      "costUsd": 0.0030702600000000004,
-      "workitVersion": "workit-dev-v2.8.1+45b0e26783",
+      "turns": 5,
+      "costUsd": 0.00485871,
+      "workitVersion": "workit-dev-v3.3.0+90cd78466c",
       "graderVersion": 2
     },
     {
@@ -791,6 +791,20 @@
       ]
     },
     {
+      "case": "dev-server-route",
+      "pass": true,
+      "firstTry": {
+        "interactions": 2,
+        "failed": 0,
+        "denied": 1
+      },
+      "failures": [],
+      "turns": 8,
+      "costUsd": 0.00533908,
+      "workitVersion": "workit-dev-v3.3.0+90cd78466c",
+      "graderVersion": 2
+    },
+    {
       "case": "fanout-brief",
       "pass": false,
       "firstTry": {
@@ -814,8 +828,8 @@
       },
       "failures": [],
       "turns": 2,
-      "costUsd": 0.00267185,
-      "workitVersion": "workit-dev-v2.8.1+45b0e26783",
+      "costUsd": 0.0031926799999999994,
+      "workitVersion": "workit-dev-v3.3.0+90cd78466c",
       "graderVersion": 2
     },
     {
@@ -1675,8 +1689,8 @@
       },
       "failures": [],
       "turns": 1,
-      "costUsd": 0.00212106,
-      "workitVersion": "workit-dev-v2.8.1+45b0e26783",
+      "costUsd": 0.0025098200000000003,
+      "workitVersion": "workit-dev-v3.3.0+90cd78466c",
       "graderVersion": 2
     },
     {

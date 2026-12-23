@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { logTail, redactText, shortBody } from "@/packages/workit-core/src/forge/redact";
+import {
+  logTail,
+  redactProse,
+  redactText,
+  shortBody,
+} from "@/packages/workit-core/src/forge/redact";
 import {
   babysitAction,
   blockersOf,
@@ -492,5 +497,36 @@ describe("S10 redaction and verdicts", () => {
     expect([0, 1, 2, 3, 4, 5].map((poll) => pollDelay(30_000, poll))).toEqual([
       30_000, 45_000, 67_500, 101_250, 120_000, 120_000,
     ]);
+  });
+});
+
+describe("redactProse", () => {
+  test("Given an agent's sentence with an address, a code in a link or a secret word's value, Then it is masked", () => {
+    for (const [text, secret] of [
+      ["ask ana.b+c@mail.example.com first", "ana.b"],
+      ["https://x.test/cb?code=ab12&page=2", "ab12"],
+      ["https://x.test/cb#zx81zx81zx81zx81zz", "zx81"],
+      ["https://x.test/r/3f2504e0-4f89-11d3-9a0c-0305e82c3301", "3f2504e0"],
+      ["the password hunter works", "hunter"],
+      ["the password is hunter", "hunter"],
+      ["cambia la contraseña zebra ya", "zebra"],
+      ["use token abcdef here", "abcdef"],
+      ["log in with admin / Hunter2! there", "Hunter2"],
+    ])
+      expect(redactProse(text), text).not.toContain(secret);
+  });
+
+  test("Given a sentence that only speaks about one, or a plain link, Then it stays as it is", () => {
+    for (const text of [
+      "Change the lab password today?",
+      "Change the password for the lab, then restart",
+      "Reset the password on server2",
+      "Is the token expired?",
+      "Open https://x.test/docs/setup?page=2&tab=install#first-steps",
+      "Look at https://x.test/o/r/commit/3f2504e04f8911d39a0c0305e82c33013f2504e0",
+      "Merge https://x.test/o/r/pull/12?",
+      "Release 2.4.0 once docs/a1.md is in?",
+    ])
+      expect(redactProse(text)).toBe(text);
   });
 });

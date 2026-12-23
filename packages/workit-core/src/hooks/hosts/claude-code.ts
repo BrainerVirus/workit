@@ -64,6 +64,7 @@ export const CLAUDE_CODE_DESCRIPTOR: HostDescriptor = {
     "tool.pre": { support: "native", native: "PreToolUse" },
     "write.pre": { support: "native", native: "PreToolUse" },
     "shell.post": { support: "native", native: "PostToolUse" },
+    "question.post": { support: "native", native: "PostToolUse" },
     // SubagentStart output is additionalContext only: it cannot block or bind.
     "subagent.start": { support: "native", native: "SubagentStart" },
     "prompt.submit": { support: "native", native: "UserPromptSubmit" },
@@ -178,6 +179,8 @@ type Parsed = { ok: true; event: HookEvent } | { ok: false; error: string };
 
 /** Claude's shell tools: Bash everywhere, PowerShell on Windows. */
 const SHELL_TOOLS = new Set(["Bash", "PowerShell"]);
+/** Asks the person one to four questions; its result holds `answers`, by question. */
+const QUESTION_TOOL = "AskUserQuestion";
 const dialectOf = (value: Record<string, unknown>) =>
   value.tool_name === "PowerShell" ? ("powershell" as const) : ("posix" as const);
 const toolCommand = (value: Record<string, unknown>): string | null =>
@@ -240,7 +243,12 @@ const eventOf = (name: ClaudeHookEvent, value: Record<string, unknown>): Parsed 
       if (!SHELL_TOOLS.has(value.tool_name))
         return {
           ok: true,
-          event: { kind: "tool.pre", tool: value.tool_name, toolUseId },
+          event: {
+            kind: "tool.pre",
+            tool: value.tool_name,
+            toolUseId,
+            ...(value.tool_name === QUESTION_TOOL ? { questions: value.tool_input } : {}),
+          },
         };
       const command = toolCommand(value);
       return command
@@ -260,6 +268,15 @@ const eventOf = (name: ClaudeHookEvent, value: Record<string, unknown>): Parsed 
           };
     }
     case "PostToolUse": {
+      if (value.tool_name === QUESTION_TOOL)
+        return {
+          ok: true,
+          event: {
+            kind: "question.post",
+            questions: value.tool_input,
+            answers: isRecord(value.tool_response) ? value.tool_response.answers : null,
+          },
+        };
       const command = toolCommand(value);
       if (!SHELL_TOOLS.has(String(value.tool_name)) || !command)
         return { ok: false, error: "only shell PostToolUse is mapped" };

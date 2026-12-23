@@ -12,8 +12,9 @@ use std::time::{Duration, Instant};
 use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use wk_core::sqlite;
+use wk_store::filesystem;
 
-use crate::{Failure, filesystem};
+use crate::Failure;
 
 /// The hidden command that runs the second process.
 pub const WRITER: &str = "__store-writer";

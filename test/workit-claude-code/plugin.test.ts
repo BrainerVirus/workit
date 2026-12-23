@@ -121,12 +121,15 @@ test("hooks.json registers the designed events through the exec-form launcher, n
     // A subagent spawn that names no model gets its role's default (#420).
     ["Agent|Task", undefined],
     ["Skill", undefined],
+    // A question to the person waits from here until PostToolUse has its answer.
+    ["AskUserQuestion", undefined],
   ]);
   // No `if` filter: it misses `cd x && git commit`, `bash -c` and absolute git
   // paths. The launcher answers a PostToolUse without `commit` before the
   // runtime loads.
   expect(hooks.PostToolUse.map((group) => [group.matcher, group.hooks[0].if])).toEqual([
     ["Bash|PowerShell", undefined],
+    ["AskUserQuestion", undefined],
   ]);
 });
 

@@ -7,6 +7,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { appendHookObserved, appendObserved } from "@/packages/workit-core/src/ledger";
+import { waitingForPerson } from "@/packages/workit-core/src/needs-you";
 import definition from "@/packages/workit-opencode/src/v2/plugin";
 import { lastAssistantText } from "@/packages/workit-opencode/src/v2/stop";
 import { useConfigHome, type ConfigHome } from "@/test/shared/grant-home";
@@ -366,4 +367,37 @@ test("Given a repository Workit does not manage, When a run ends in it, Then not
   const plugin = await boot(root, { ses_main: { outcome: "succeeded" } });
   expect(await plugin.ended("ses_main")).toEqual([]);
   expect(existsSync(path.join(root, ".git", "workit", "hooks"))).toBe(false);
+});
+
+const waiting = (root: string) => {
+  const read = waitingForPerson(root, null);
+  if (!read.ok) throw new Error(read.error);
+  return read.value.map((ask) => [ask.session, ask.text, ask.recommend]);
+};
+
+test("Given an answer that ends with a Needs you list, When its run ends, Then the item waits, once with two plugin instances, for a held run too; a child's or an interrupted run's list is not read", async () => {
+  const root = repo();
+  const done: Facts = { outcome: "succeeded" };
+  const plugin = await boot(
+    root,
+    {
+      ses_main: done,
+      ses_child: { ...done, parentID: "ses_main" },
+      ses_interrupted: { outcome: "interrupted" },
+    },
+    2,
+  );
+  plugin.host.last = "Committed.\n\n**Needs you**\n1. Change the lab password (I recommend: today)";
+  await plugin.ended("ses_child");
+  await plugin.ended("ses_interrupted", "interrupted", { reason: "user" });
+  expect(waiting(root)).toEqual([]);
+  // Held for its unpushed commit; the run the hold starts asks one thing more.
+  expect(await plugin.ended("ses_main")).toEqual(["ses_main"]);
+  expect(waiting(root)).toEqual([["ses_main", "Change the lab password", "today"]]);
+  plugin.host.last = "Pushed.\n\n**Needs you**\n1. Change the lab password\n2. Pick a color";
+  await plugin.ended("ses_main");
+  expect(waiting(root)).toEqual([
+    ["ses_main", "Change the lab password", "today"],
+    ["ses_main", "Pick a color", undefined],
+  ]);
 });

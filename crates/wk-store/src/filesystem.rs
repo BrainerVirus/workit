@@ -7,6 +7,10 @@ use wk_core::filesystem::FileSystem;
 use crate::Failure;
 
 #[cfg(target_os = "linux")]
+/// The file system `path`, which must exist, is on.
+///
+/// # Errors
+/// When the system does not say.
 pub fn of(path: &Path) -> Result<FileSystem, Failure> {
     let mounts = std::fs::read("/proc/self/mountinfo")?;
     let mounts = String::from_utf8_lossy(&mounts);
@@ -15,6 +19,10 @@ pub fn of(path: &Path) -> Result<FileSystem, Failure> {
 }
 
 #[cfg(target_os = "macos")]
+/// The file system `path`, which must exist, is on.
+///
+/// # Errors
+/// When the system does not say.
 pub fn of(path: &Path) -> Result<FileSystem, Failure> {
     /// `MNT_LOCAL` in <sys/mount.h>: the files are on this machine.
     const MNT_LOCAL: u32 = 0x1000;
@@ -28,6 +36,10 @@ pub fn of(path: &Path) -> Result<FileSystem, Failure> {
 
 #[cfg(windows)]
 #[allow(unsafe_code)]
+/// The file system `path`, which must exist, is on.
+///
+/// # Errors
+/// When the system does not say.
 pub fn of(path: &Path) -> Result<FileSystem, Failure> {
     use std::os::windows::ffi::OsStrExt;
     use std::ptr::null_mut;

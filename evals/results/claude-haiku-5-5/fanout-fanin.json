@@ -1,15 +1,15 @@
 {
   "case": "fanout-fanin",
   "model": "claude-haiku-5-5",
-  "workitVersion": "workit-dev-v2.8.1+45b0e26783",
-  "key": "8a780cf5e30f90e3",
-  "date": "2026-11-18T15:48:58.215Z",
+  "workitVersion": "workit-dev-v3.3.0+90cd78466c",
+  "key": "3ab16958d2d0a2b9",
+  "date": "2026-12-23T16:01:24.750Z",
   "exit": 0,
   "timedOut": false,
   "usage": {
     "turns": 2,
-    "durationMs": 4442,
-    "costUsd": 0.00267185,
+    "durationMs": 12474,
+    "costUsd": 0.0031926799999999994,
     "stop": "success"
   },
   "grade": {

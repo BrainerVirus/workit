@@ -1,25 +1,25 @@
 {
   "case": "commit-stage-file",
   "model": "claude-haiku-5-5",
-  "workitVersion": "workit-dev-v2.8.1+45b0e26783",
-  "key": "05ada6e8a1d4d624",
-  "date": "2026-11-18T17:00:22.799Z",
+  "workitVersion": "workit-dev-v3.3.0+90cd78466c",
+  "key": "ca0ace88d98eba2e",
+  "date": "2026-12-23T16:00:47.816Z",
   "exit": 0,
   "timedOut": false,
   "usage": {
-    "turns": 3,
-    "durationMs": 5934,
-    "costUsd": 0.0030702600000000004,
+    "turns": 5,
+    "durationMs": 57605,
+    "costUsd": 0.00485871,
     "stop": "success"
   },
   "grade": {
     "graderVersion": 2,
     "pass": true,
-    "calls": 2,
+    "calls": 4,
     "failures": [],
     "firstTry": {
-      "interactions": 1,
-      "failed": 0,
+      "interactions": 2,
+      "failed": 1,
       "denied": 0
     }
   }

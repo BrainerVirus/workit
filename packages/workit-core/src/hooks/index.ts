@@ -31,6 +31,13 @@ export { liveOwner } from "../core/live-session";
 export { asksUser, stopDecision, stopObligation, type StopObligation } from "./stop";
 export { callKey, noteRawCommit, rawGitPost, rawGitPre } from "./raw-git";
 export { recordPersonSeen } from "./person-seen";
+export {
+  forgetNote,
+  openAsksNote,
+  recordAnswerAsks,
+  recordAnswers,
+  recordQuestions,
+} from "./needs-you";
 export { promptNudge, recordSkillLoad, shellNudge, skillFileIn } from "./skill-nudge";
 export { isWriteTool, writePaths } from "./hosts/fields";
 export { seedStanding, standingDelta, standingSinceStart } from "./standing";
