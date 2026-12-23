@@ -55,6 +55,9 @@ export type V2SessionInfo = {
   agent?: string;
   /** Whether a run is in progress; undefined when the host does not say. */
   running?: boolean;
+  /** The host's stamps of the last run's start and of the last run's end. */
+  busy?: number;
+  idle?: number;
 };
 
 export type V2LifecycleDeps = {
@@ -78,8 +81,6 @@ type V2ToolAfterEvent = V2ToolEvent &
 type V2Event = {
   id?: string;
   type?: string;
-  /** When the host published it (epoch ms). */
-  created?: number;
   data?: unknown;
   location?: { directory?: unknown };
 };
@@ -462,8 +463,12 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
   const followUps = new Set<string>();
   /** The last round's report by each continuing call this plugin let through, put back when it fails. */
   const lastReports = new Map<string, Worker["data"]["report"]>();
-  /** When each child was last continued: an event published before is of an older run. */
-  const continuedAt = new Map<string, number>();
+  /** Each continued child as the host showed it then, until a later run of it ends. */
+  const continuedFrom = new Map<string, V2SessionInfo>();
+  /** Whether a row may hold a continuing call from before this start; looked up at the first run or step. */
+  let mayBeForgotten = true;
+  /** Those calls whose child did not run at the last look: it may be only just starting. */
+  const doubted = new Set<string>();
   // Reservation is synchronous (no await between reading the free workers and
   // recording the launch), so two concurrent calls never reserve the same worker.
   const launches = new Set<PreparedDispatch>();
@@ -1125,22 +1130,45 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
   /**
    * Stops a worker whose continuing call ended while no plugin listened: its
    * child does not run, and its lead is past that call (a next step or run of
-   * the lead, or no run at all). Should the child start after all, it runs on.
+   * the lead, or no run at all), at two events in a row. Should the child
+   * start after all, it runs on.
    */
   const settleForgotten = async (sessionID: string, terminal: boolean): Promise<void> => {
+    if (!mayBeForgotten) return;
     const listed = new TaskStore(root).listTasks();
-    for (const { task, entry } of rowsOf(listed.ok ? listed.data : [])) {
+    if (!listed.ok) return;
+    let open = false;
+    for (const { task, entry } of rowsOf(listed.data)) {
       const [child, callID] = [handleOf(entry), openCallOf(entry)];
       const lead = workerCoordinatorFor(task, entry);
       if (entry.data.state !== "running" || !child || !callID || !lead) continue;
-      if (lastReports.has(callID) || child === sessionID) continue;
+      if (lastReports.has(callID)) continue;
+      open = true;
+      if (child === sessionID) continue;
       if (lead !== sessionID && !(terminal && (await readSession(lead))?.running === false))
         continue;
-      if ((await readSession(child))?.running !== false) continue;
+      const running = (await readSession(child))?.running;
+      const again = doubted.delete(callID);
+      if (running === false && !again) doubted.add(callID);
+      if (running !== false || !again) continue;
       lifecycleBindings.set(child, { parentID: lead, taskId: task.id, workerId: entry.id });
       followUps.add(child);
       undoContinuation(child, callID);
     }
+    mayBeForgotten = open;
+  };
+
+  /**
+   * Whether an event of a continued child waited behind a slow one and is of
+   * an older run: the host still shows the run stamps of when it was continued.
+   * They are compared for equality only, so a clock that jumps changes nothing.
+   */
+  const isOfOlderRun = async (child: string, starts: boolean): Promise<boolean> => {
+    const then = continuedFrom.get(child);
+    if (then?.idle === undefined) return false;
+    const shown = await readSession(child);
+    if (continuedFrom.get(child) !== then) return isOfOlderRun(child, starts);
+    return shown?.idle === then.idle && !(starts && shown.busy !== then.busy);
   };
 
   /** The child of a continuation runs: its call's failure no longer stops the worker. */
@@ -1498,7 +1526,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
       : adoptedWorker(coordinator, event, child, worktree);
     lifecycleBindings.set(child.id, { parentID: coordinator, ...continued });
     lastReports.set(event.id, last?.entry.data.report ?? null);
-    continuedAt.set(child.id, Date.now());
+    continuedFrom.set(child.id, child);
   };
 
   type Continued = { taskId: string; workerId: string };
@@ -1857,9 +1885,9 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
       await observeLifecycle(sessionID, binding?.parentID ?? "", "stopped", binding, true);
       return;
     }
-    // It waited behind a slow event while the lead continued the child.
-    if ((event.created ?? Infinity) < (continuedAt.get(sessionID) ?? 0)) return;
-    if (starts) continuationRuns(sessionID);
+    if (await isOfOlderRun(sessionID, starts)) return;
+    if (starts && (mayBeForgotten || continuedFrom.has(sessionID))) continuationRuns(sessionID);
+    if (terminal) continuedFrom.delete(sessionID);
     if (starts && binding) runFollowUp(sessionID, binding);
     const state = starts ? "running" : "stopped";
     await observeLifecycle(sessionID, binding?.parentID ?? "", state, binding);
