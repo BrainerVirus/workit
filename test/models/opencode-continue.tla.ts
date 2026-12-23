@@ -49,7 +49,7 @@
 // - a clock that is set back (#1326)
 // - a call with no result for ten minutes, a run that is silent for three hours (#1326)
 // - a run nobody sent a message for, also beside a rival (#1326)
-// - a dead run that the service starts again beside a rival that a cancel let in (#1326)
+// - a dead run that the service starts again after the lead sent, launched or cancelled something (#1326)
 // - a first look at a row about whose child the host is silent
 // - two messages with a mishap, or with a late answer but to the first one's result
 // - more than two messages, one to the rival, a call that fails after the host took its message
@@ -66,12 +66,14 @@ const MISHAP = "any" as
   | "a second message, only it fails"
   | "a second message at once, none fails"
   | "a second message, the first joins a run"
-  | "a second message, the first starts a run"
+  | "a second message before the first starts a run"
+  | "a second message after the first starts a run"
   | "a cancel"
   | "a reload"
   | "a silent host"
   | "a server killed in a run"
   | "a server killed in a run, after a message"
+  | "a server killed in a run, which goes on"
   | "a server killed between runs"
   | "a message before the first run";
 /** Who holds the worktree (#1270, #1326). */
@@ -115,9 +117,10 @@ const second = () =>
   MISHAP === "a second message, only it fails" ||
   noneFails();
 const noneFails = () => MISHAP === "a second message at once, none fails" || later();
-const later = () =>
-  MISHAP === "a second message, the first joins a run" ||
-  MISHAP === "a second message, the first starts a run";
+const later = () => MISHAP === "a second message, the first joins a run" || startsOne();
+const startsOne = () =>
+  MISHAP === "a second message before the first starts a run" ||
+  MISHAP === "a second message after the first starts a run";
 /** With two messages only the answer to the first result is late: the searches with one have the others. */
 const late = () => !second();
 const may = (what: Exclude<typeof MISHAP, "any">) => MISHAP === "any" || MISHAP === what;
@@ -273,7 +276,7 @@ const askedBefore = (message: boolean, launch: boolean) => {
 
 /** Code: `handleEvent` is told later that the run started. */
 export const childStarts = (message: boolean, launch: boolean) => {
-  if (dead ? rival === "there" : runs(emitted) || !inbox) return;
+  if (dead ? !may("a server killed in a run, which goes on") : runs(emitted) || !inbox) return;
   askedBefore(message, launch);
   // The background service runs a dead run again by itself, with no message.
   emitted += dead ? 2 : 1;
@@ -301,17 +304,25 @@ export const messageStays = () => {
 };
 
 /**
- * Code: `vetoLaunch` asks for the child, and `sendTo`, for a running worker or by `continueStopped`, lets the message
- * through with its lease, unless `keeperOf` finds another worker there.
+ * Code: `vetoLaunch` asks for the child, and `sendTo`, for a running worker or by
+ * `continueStopped`, lets the message through with its lease, unless `keeperOf`
+ * finds another worker there.
  */
 export const veto = (call: Call, how: Answer) => {
-  if (how === "none" || !comes(how, asked[call])) return;
+  if (how === "none" || !comes(how, asked[call]) || startsAgain()) return;
   if (how === "late" ? hook[call] !== "asked" : hook[call] !== "no" && hook[call] !== "asked")
     return;
   if (call === "b" && (hook.a === "no" || (MISHAP !== "any" && late()))) return;
   if (call === "b" && MISHAP === "a second message at once, none fails" && hook.a !== "let through")
     return;
   if (call === "b" && later() && hook.a === "let through") return;
+  if (call === "b" && startsOne())
+    if (
+      emitted === 2
+        ? MISHAP !== "a second message before the first starts a run"
+        : MISHAP !== "a second message after the first starts a run"
+    )
+      return;
   const at = answer(asked[call], how);
   asked[call] = 0;
   inTurn(at);
@@ -341,8 +352,7 @@ export const accept = (call: Call) => {
   if (lease[call] === 0 && emitted > 1 && EARLY === "joins that run") return;
   if (call === "a" && MISHAP === "a second message, the first joins a run" && !runs(emitted))
     return;
-  if (call === "a" && MISHAP === "a second message, the first starts a run" && runs(emitted))
-    return;
+  if (call === "a" && startsOne() && runs(emitted)) return;
   const older = !runs(emitted) && lease[call] > 0 && lease[call] !== busy(emitted);
   if (older && STAMP === "of the run before") return;
   hook[call] = "accepted";
@@ -509,7 +519,7 @@ export const settleEvent = (how: Answer) => {
 
 /** Code: `keeperOf` asks for the child, and `prepareDispatch` goes on unless it is held; a launch that is refused can come again. */
 export const rivalLaunches = (how: Answer) => {
-  if (rival === "there" || !comes(how, asked.rival)) return;
+  if (rival === "there" || !comes(how, asked.rival) || startsAgain()) return;
   const at = answer(asked.rival, how);
   inTurn(at);
   rival = "no";
@@ -557,7 +567,7 @@ export const secondPasses = (call: Call) => {
 
 /** Code: `heldByHost` and `heldWorktree` tell the lead to cancel the worker; its messages go with it, by `changeRows`. */
 export const cancel = () => {
-  if (cancelled || !(may("a cancel") || dead)) return;
+  if (cancelled || startsAgain() || !(may("a cancel") || dead)) return;
   if (row === "stopped" && !runs(emitted)) return;
   rowChanges();
   stop();
@@ -577,6 +587,8 @@ const starting = () => {
   due = "nothing";
   looked = false;
 };
+/** The service starts a dead run again before anybody does anything about it. */
+const startsAgain = () => dead && MISHAP === "a server killed in a run, which goes on";
 const waitsOnHost = () => onHost("a") || onHost("b") || event !== "idle" || rival === "asks";
 
 /** Code: `createV2Lifecycle` starts over; the results of calls that came meanwhile are unheard too. */
@@ -590,8 +602,9 @@ export const reload = (unheard: boolean) => {
 /** Code: `createV2Lifecycle` in a new server: the calls and runs of the old one died with it. */
 export const kill = () => {
   if (reloads > 0 || waitsOnHost() || emitted === 0) return;
-  const when =
-    hook.a === "no" ? "a server killed in a run" : "a server killed in a run, after a message";
+  const early =
+    MISHAP === "a server killed in a run, which goes on" ? MISHAP : "a server killed in a run";
+  const when = hook.a === "no" ? early : "a server killed in a run, after a message";
   if (!may(runs(emitted) ? when : "a server killed between runs")) return;
   dead = runs(emitted);
   inbox = false;
