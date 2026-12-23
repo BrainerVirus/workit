@@ -3,7 +3,14 @@
 // keeps that edit and the unstaged rest: merged, or both kept and named.
 import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { spawn } from "node:child_process";
-import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import { useConfigHome, type ConfigHome } from "../shared/grant-home";
@@ -45,7 +52,7 @@ const partly = (hook: string) => {
   repo.write("f.txt", STAGED);
   repo.git("add", "f.txt");
   repo.write("f.txt", ORIGINAL);
-  const store = path.join(repo.cwd, ".git", "workit");
+  const store = path.join(realpathSync.native(repo.cwd), ".git", "workit");
   return {
     ...repo,
     text: () => readFileSync(path.join(repo.cwd, "f.txt"), "utf8"),
@@ -135,33 +142,3 @@ test("Given a formatter hook that stages its output and an edit after it, Then t
   expect(result.code, result.said).toBe(0);
   expect(repo.text()).toBe("A\nb\nc\nd\nedited\nf\ng\nh\ni\nJ\n");
 });
-
-// Windows has no process group to kill.
-test.skipIf(process.platform === "win32")(
-  "Given a commit killed while its hook ran, When the next commit runs, Then the unstaged rest is back and that commit did not record it",
-  async () => {
-    const repo = partly("touch ../hook-runs\nwhile [ ! -e ../edited ]; do sleep 0.05; done");
-    const cli = path.resolve(import.meta.dir, "../../packages/workit-cli/src/main.ts");
-    const killed = spawn(process.execPath, [cli, "git", "commit", "-m", "feat: x", "--", "f.txt"], {
-      cwd: repo.cwd,
-      env: { ...process.env, PATH: process.env.PATH },
-      stdio: "ignore",
-      detached: true,
-    });
-    const ended = new Promise((resolve) => killed.once("exit", resolve));
-    const deadline = Date.now() + 30_000;
-    while (!existsSync(path.join(repo.root, "hook-runs")) && Date.now() < deadline)
-      await Bun.sleep(20);
-    // The whole group: workit, git and the hook.
-    process.kill(-killed.pid!, "SIGKILL");
-    await ended;
-    expect(repo.text()).toBe(STAGED);
-    writeFileSync(path.join(repo.root, "edited"), "");
-
-    const result = await commit(repo.cwd);
-    expect(result.code, result.said).toBe(0);
-    expect(repo.git("show", "HEAD:f.txt")).toBe(STAGED.trim());
-    expect(repo.text()).toBe(ORIGINAL);
-    expect(repo.stores()).toEqual([]);
-  },
-);

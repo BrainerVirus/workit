@@ -13,8 +13,8 @@
 //
 // The originals are copied to `<git dir>/workit/unstaged-<pid>-<ms>/` with a
 // manifest first and removed only once restored, so an interrupted commit
-// leaves them there; `workit doctor` reports such a folder, and
-// `workit gc --unstaged` or the next commit puts them back
+// leaves them there: the next commit names such a folder, `workit doctor`
+// reports it and `workit gc --unstaged` puts them back
 // (git/unstaged-backups.ts).
 //
 // Hooks can take minutes, and an agent, an editor or a formatter may write
@@ -77,6 +77,8 @@ export type BackupManifest = {
   /** The worktree's top directory. */
   top: string;
   files: SavedFile[];
+  /** The commit ended and told the user why the folder stays. */
+  settled?: true;
 };
 
 export const processAlive = (pid: number): boolean => {
@@ -113,20 +115,24 @@ const sameBytes = (a: Content, b: Content): boolean => {
 const same = (a: Content, b: Content): boolean =>
   sameBytes(a, b) && (a.kind !== "file" || b.kind !== "file" || a.mode === b.mode);
 
-const savedContent = (dir: string, entry: SavedFile): Content => {
+/** What a file set aside held; null when its copy is gone from the folder. */
+const savedContent = (dir: string, entry: SavedFile): Content | null => {
   if (entry.link !== undefined) return { kind: "link", link: entry.link };
   if (entry.copy === null) return { kind: "none" };
-  return {
-    kind: "file",
-    bytes: fs.readFileSync(path.join(dir, entry.copy)),
-    mode: entry.mode,
-  };
+  const copy = contentOf(path.join(dir, entry.copy));
+  return copy.kind === "file" ? { ...copy, mode: entry.mode } : null;
+};
+
+/** Remove a folder nothing needs: the manifest first, so a kill in between leaves one that names no file. */
+export const discard = (dir: string): void => {
+  fs.rmSync(path.join(dir, MANIFEST), { force: true });
+  fs.rmSync(dir, { recursive: true, force: true });
 };
 
 /**
  * The two names beside a file a step uses: `taken` holds the file moved
  * aside, `fresh` the bytes about to replace it. Beside it, so a rename never
- * crosses a filesystem; named after the backup folder, so `recoverKilled`
+ * crosses a filesystem; named after the backup folder, so `putBackMoved`
  * finds what a kill between the two calls left.
  */
 const besides = (dir: string, target: string, file: string) => {
@@ -242,6 +248,7 @@ function putOriginal(
 ): "restored" | "merged" | "kept" {
   const target = path.join(top, entry.file);
   const original = savedContent(dir, entry);
+  if (!original) throw new Error(`the copy of ${entry.file} is gone from ${dir}`);
   const staged = contentOf(path.join(dir, STAGED, entry.file));
   for (let tries = 0; tries < TRIES; tries += 1) {
     const now = contentOf(target);
@@ -275,10 +282,10 @@ export function restoreSaved(dir: string, top: string, entry: SavedFile): void {
 export type HiddenUnstaged = {
   /**
    * Put every file's working-tree bytes and mode back, keeping what was edited
-   * meanwhile. `index` is the index the commit used. Null when every file is
-   * as it was, else what to tell the user.
+   * meanwhile. `index` is the index the commit used, `refused` that nothing
+   * was committed. Null when every file is as it was, else what to tell the user.
    */
-  restore: (index?: string) => string | null;
+  restore: (index?: string, refused?: boolean) => string | null;
 };
 
 /** `path -> staged blob` from the real index (top-relative paths). */
@@ -318,10 +325,14 @@ const writeManifest = (dir: string, manifest: BackupManifest): void => {
   fs.renameSync(temp, path.join(dir, MANIFEST));
 };
 
-const readManifest = (dir: string): BackupManifest | null => {
+export const readManifest = (dir: string): BackupManifest | null => {
   try {
     const value = JSON.parse(fs.readFileSync(path.join(dir, MANIFEST), "utf8")) as BackupManifest;
-    return value.version === 1 && Array.isArray(value.files) ? value : null;
+    return value.version === 1 &&
+      typeof value.top === "string" &&
+      value.files.every((entry) => typeof entry.file === "string")
+      ? value
+      : null;
   } catch {
     return null;
   }
@@ -382,24 +393,38 @@ export function hideUnstaged(
     manifest.files[index] = entry;
     return now;
   };
-  const restore = (index?: string): string | null => {
+  const restore = (index?: string, refused = false): string | null => {
     // What a formatter hook staged is in the commit, not an edit to keep.
     if (index) checkoutInto(store, COMMITTED, top, files, index);
     const failed: string[] = [];
     const mergedFiles: string[] = [];
     const kept: SavedFile[] = [];
+    const rewritten: string[] = [];
     for (const entry of manifest.files) {
       try {
         const committed = contentOf(path.join(store, COMMITTED, entry.file));
         const outcome = putOriginal(store, top, entry, committed);
         if (outcome === "merged") mergedFiles.push(entry.file);
         if (outcome === "kept") kept.push(entry);
+        else if (
+          refused &&
+          committed.kind !== "none" &&
+          !sameBytes(committed, contentOf(path.join(store, STAGED, entry.file)))
+        )
+          rewritten.push(entry.file);
       } catch {
         failed.push(entry.file);
       }
     }
     const displaced = displacedIn(store).map((name) => path.join(store, name));
+    // Staged by a hook and committed nowhere: it may hold somebody's edit.
+    const copies = path.join(path.dirname(store), `refused-${process.pid}-${createdAt}`);
+    if (rewritten.length) fs.renameSync(path.join(store, COMMITTED), copies);
     const lines = [
+      ...rewritten.map(
+        (file) =>
+          `the hooks changed and staged ${file} before the commit was refused; that version is ${path.join(copies, file)}`,
+      ),
       ...(mergedFiles.length
         ? [
             `${mergedFiles.join(", ")} was edited while the commit ran: the working tree holds that edit and the unstaged changes, merged`,
@@ -426,8 +451,8 @@ export function hideUnstaged(
           ]
         : []),
     ];
-    if (!kept.length && !displaced.length && !failed.length)
-      fs.rmSync(store, { recursive: true, force: true });
+    if (!kept.length && !displaced.length && !failed.length) discard(store);
+    else if (!failed.length) writeManifest(store, { ...manifest, settled: true });
     return lines.length ? lines.join("\n") : null;
   };
   let contents: Content[];
@@ -469,43 +494,136 @@ export function hideUnstaged(
 }
 
 /**
- * After a commit killed between moving a file aside and putting the next one
- * in its place: put the file back, so the folder reads like any other killed
- * commit's. Returns whether this worktree has a killed commit's folder.
+ * Clear what a commit killed inside `swap` left beside its files: one moved
+ * aside goes back when nothing took its place. Only under `restoreTurn`.
  */
-export function recoverKilled(cwd: string): boolean {
-  const store = gitLine(cwd, ["rev-parse", "--path-format=absolute", "--git-path", "workit"]);
-  if (!store) return false;
-  let names: string[];
+export function putBackMoved(dir: string, manifest: BackupManifest): void {
+  for (const entry of manifest.files) {
+    const target = path.join(manifest.top, entry.file);
+    const { taken, fresh } = besides(dir, target, entry.file);
+    fs.rmSync(fresh, { force: true });
+    const left = contentOf(taken);
+    if (left.kind === "none") continue;
+    const original = savedContent(dir, entry);
+    const known =
+      (original !== null && same(left, original)) ||
+      same(left, contentOf(path.join(dir, STAGED, entry.file)));
+    // The kill came after the next file was in place: nothing to put back.
+    if (known && contentOf(target).kind !== "none") fs.rmSync(taken, { force: true });
+    else putBack(dir, taken, target);
+  }
+}
+
+/** Whether `entry`'s file is missing because its commit was killed inside `swap`. */
+export const isMoved = (dir: string, top: string, entry: SavedFile): boolean => {
+  const target = path.join(top, entry.file);
+  return (
+    contentOf(target).kind === "none" &&
+    contentOf(besides(dir, target, entry.file).taken).kind !== "none"
+  );
+};
+
+// ---------------------------------------------------------------------------
+// One at a time in a worktree: commits, or a restore of killed commits' files.
+//
+// Each writes its marker (`<git dir>/workit/<kind>-<pid>-<ms>`) first and
+// looks for the other's second, so of two that start at the same moment at
+// least one sees the other. The restore always gives way; a commit waits for
+// the restore it sees, which takes milliseconds.
+
+const COMMITTING = /^committing-(\d+)-(\d+)$/u;
+const RESTORING = /^restoring-(\d+)-(\d+)$/u;
+/** Past these a live pid is another process that got the number (hooks get 10 minutes). */
+const COMMIT_TTL_MS = 60 * 60_000;
+const RESTORE_TTL_MS = 60_000;
+const TURN_WAIT_MS = 10_000;
+
+const pause = (ms: number): void => {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+};
+
+const names = (dir: string): string[] => {
   try {
-    names = fs.readdirSync(store);
+    return fs.readdirSync(dir);
   } catch {
-    return false;
+    return [];
   }
-  let found = false;
-  for (const name of names) {
-    const match = BACKUP_DIR.exec(name);
-    if (!match || processAlive(Number(match[1]))) continue;
-    found = true;
-    const dir = path.join(store, name);
-    const manifest = readManifest(dir);
-    for (const entry of manifest?.files ?? []) {
-      const target = path.join(manifest!.top, entry.file);
-      const { taken, fresh } = besides(dir, target, entry.file);
-      try {
-        fs.rmSync(fresh, { force: true });
-        const left = contentOf(taken);
-        if (left.kind === "none") continue;
-        const known =
-          same(left, savedContent(dir, entry)) ||
-          same(left, contentOf(path.join(dir, STAGED, entry.file)));
-        // The kill came after the next file was in place: nothing to put back.
-        if (known && contentOf(target).kind !== "none") fs.rmSync(taken, { force: true });
-        else putBack(dir, taken, target);
-      } catch {
-        // Left as it is: the folder stays, and the next commit tries again.
-      }
+};
+
+/** The pid of a live process that `kind` names in `store`, `own` aside; dead markers are removed. */
+const liveIn = (store: string, kind: RegExp, ttlMs: number, own?: string): number | null => {
+  for (const name of names(store)) {
+    const match = kind.exec(name);
+    if (!match || name === own) continue;
+    const pid = Number(match[1]);
+    if (processAlive(pid) && Date.now() - Number(match[2]) < ttlMs) return pid;
+    if (kind !== BACKUP_DIR) fs.rmSync(path.join(store, name), { force: true });
+  }
+  return null;
+};
+
+const mark = (store: string, kind: string): string => {
+  const name = `${kind}-${process.pid}-${Date.now()}`;
+  fs.mkdirSync(store, { recursive: true });
+  fs.writeFileSync(path.join(store, name), "");
+  return name;
+};
+
+/** The pid of a commit that runs in the worktree of `store`; an older Workit's shows by its folder. */
+const committing = (store: string): number | null =>
+  liveIn(store, COMMITTING, COMMIT_TTL_MS) ?? liveIn(store, BACKUP_DIR, COMMIT_TTL_MS);
+
+export type Turn = { leave: () => void };
+
+/**
+ * A commit's turn in the worktree of `cwd`, with the folders killed commits
+ * left there (nothing of them is touched); an error when a restore holds on.
+ */
+export function commitTurn(cwd: string): (Turn & { killed: string[] }) | { error: string } {
+  const store = gitLine(cwd, ["rev-parse", "--path-format=absolute", "--git-path", "workit"]);
+  if (!store) return { killed: [], leave: () => {} };
+  let own: string;
+  try {
+    own = mark(store, "committing");
+  } catch {
+    // A git dir nothing can be written to: git itself says so.
+    return { killed: [], leave: () => {} };
+  }
+  const leave = () => fs.rmSync(path.join(store, own), { force: true });
+  const deadline = Date.now() + TURN_WAIT_MS;
+  for (;;) {
+    const pid = liveIn(store, RESTORING, RESTORE_TTL_MS);
+    if (pid === null) break;
+    if (Date.now() >= deadline) {
+      leave();
+      return { error: `workit gc --unstaged (pid ${pid}) is still putting files back` };
     }
+    pause(20);
   }
-  return found;
+  const killed = names(store).filter((name) => {
+    const match = BACKUP_DIR.exec(name);
+    if (!match || processAlive(Number(match[1]))) return false;
+    return !readManifest(path.join(store, name))?.settled;
+  });
+  return { killed: killed.map((name) => path.join(store, name)), leave };
+}
+
+/** A restore's turn in the worktree of `store`, or why it cannot have it now. */
+export function restoreTurn(store: string): Turn | { busy: string } {
+  const deadline = Date.now() + TURN_WAIT_MS;
+  for (;;) {
+    let own: string;
+    try {
+      own = mark(store, "restoring");
+    } catch (error) {
+      return { busy: `cannot write to ${store}: ${(error as Error).message}` };
+    }
+    const leave = () => fs.rmSync(path.join(store, own), { force: true });
+    const pid = committing(store);
+    if (pid === null && liveIn(store, RESTORING, RESTORE_TTL_MS, own) === null) return { leave };
+    leave();
+    if (pid !== null) return { busy: `commit in progress (pid ${pid})` };
+    if (Date.now() >= deadline) return { busy: "another workit gc --unstaged is at work" };
+    pause(10 + Math.random() * 60);
+  }
 }

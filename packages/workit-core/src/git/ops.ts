@@ -80,8 +80,7 @@ import {
   remoteRefTip,
   resolveRef,
 } from "./rev";
-import { hideUnstaged, processAlive, recoverKilled, type HiddenUnstaged } from "./hide-unstaged";
-import { sweepUnstagedBackups } from "./unstaged-backups";
+import { commitTurn, hideUnstaged, processAlive, type HiddenUnstaged } from "./hide-unstaged";
 
 /** Commits run the repository's hooks (lint, tests), so they get a long bound. */
 const COMMIT_TIMEOUT_MS = 10 * 60_000;
@@ -1000,26 +999,39 @@ function pathCommitIndex(
   return { file };
 }
 
-export function gitCommit(
+export function gitCommit(cwd: string, input: CommitInput): ForgeResult<CommitOutcome> {
+  const turn = commitTurn(cwd);
+  if ("error" in turn) return failure("blocked", turn.error, "run the same commit again");
+  try {
+    return commitInTurn(cwd, input, turn.killed);
+  } finally {
+    turn.leave();
+  }
+}
+
+type CommitInput = {
+  /** The new message; with `amend` and no message the amended commit's is kept. */
+  message?: string | null;
+  all?: boolean;
+  paths?: readonly string[];
+  /** With paths: commit each one's whole working tree even when staged in part. */
+  whole?: boolean;
+  /** Commit exactly the index; nothing is added. */
+  staged?: boolean;
+  /** Replace the branch's last commit (`git commit --amend`). */
+  amend?: boolean;
+  /** Record a commit even when it changes no file. */
+  allowEmpty?: boolean;
+  /** Extra `Key: value` trailers for this commit (`--trailer`, e.g. Co-Authored-By). */
+  trailers?: readonly string[];
+  actor: LedgerActor;
+  env?: NodeJS.ProcessEnv;
+};
+
+function commitInTurn(
   cwd: string,
-  input: {
-    /** The new message; with `amend` and no message the amended commit's is kept. */
-    message?: string | null;
-    all?: boolean;
-    paths?: readonly string[];
-    /** With paths: commit each one's whole working tree even when staged in part. */
-    whole?: boolean;
-    /** Commit exactly the index; nothing is added. */
-    staged?: boolean;
-    /** Replace the branch's last commit (`git commit --amend`). */
-    amend?: boolean;
-    /** Record a commit even when it changes no file. */
-    allowEmpty?: boolean;
-    /** Extra `Key: value` trailers for this commit (`--trailer`, e.g. Co-Authored-By). */
-    trailers?: readonly string[];
-    actor: LedgerActor;
-    env?: NodeJS.ProcessEnv;
-  },
+  input: CommitInput,
+  killed: readonly string[],
 ): ForgeResult<CommitOutcome> {
   const given = input.message?.trim() ?? "";
   if (!given && !input.amend)
@@ -1126,8 +1138,6 @@ export function gitCommit(
         "commit from the session this shell really is: never set WORKIT_SESSION_ID by hand for a commit (unset it, or use the id the host put in this shell)",
       );
   }
-  // Before anything is added: a file a killed commit had moved aside is back.
-  const killedCommit = recoverKilled(cwd);
   // A commit that only rewords (amend) or is empty on purpose needs no change.
   const changeRequired = !input.amend && !input.allowEmpty;
 
@@ -1246,7 +1256,7 @@ export function gitCommit(
     }
     hidden = hid;
   }
-  let committed: Run;
+  let committed: Run | null = null;
   let unrestored: string | null = null;
   try {
     committed = git(cwd, args, {
@@ -1260,7 +1270,7 @@ export function gitCommit(
     });
   } finally {
     try {
-      unrestored = hidden?.restore(partialIndex ?? undefined) ?? null;
+      unrestored = hidden?.restore(partialIndex ?? undefined, !committed?.ok) ?? null;
     } finally {
       if (partialIndex) rmSync(partialIndex, { force: true });
     }
@@ -1298,11 +1308,10 @@ export function gitCommit(
   );
   const notes: string[] = [];
   if (unrestored) notes.push(unrestored);
-  // After this commit, so it recorded only what its caller saw on disk.
-  if (killedCommit)
-    for (const backup of sweepUnstagedBackups(cwd, { apply: true }).backups)
-      if (!backup.live && backup.action !== "kept")
-        notes.push(`unstaged changes a killed commit left: ${backup.reason}`);
+  if (killed.length)
+    notes.push(
+      `a killed commit left unstaged changes in ${killed.join(", ")}: workit gc --unstaged --apply puts them back`,
+    );
   const leftDirty = dirtEntries(cwd).length;
   if (rewrote)
     notes.push(

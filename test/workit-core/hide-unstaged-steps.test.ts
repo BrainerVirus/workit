@@ -10,12 +10,12 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { recoverKilled } from "@/packages/workit-core/src/git/hide-unstaged";
 import { sweepUnstagedBackups } from "@/packages/workit-core/src/git/unstaged-backups";
 
 setDefaultTimeout(120_000);
@@ -46,7 +46,7 @@ const partly = () => {
   writeFileSync(file, STAGED);
   git(cwd, "add", "f.txt");
   writeFileSync(file, ORIGINAL);
-  return { root, cwd, file };
+  return { root, cwd: realpathSync.native(cwd), file };
 };
 
 /**
@@ -107,7 +107,7 @@ test("Given no interruption, Then the hooks see the staged content and the file 
   expect(strays(cwd)).toEqual([]);
 });
 
-test("Given a kill before any one of the steps, When the next commit recovers, Then the file is its original again", () => {
+test("Given a kill before any one of the steps, When gc --unstaged --apply runs, Then the file is its original again", () => {
   for (let at = 1; ; at += 1) {
     const { root, cwd, file } = partly();
     const run = child(root, cwd, at, "kill");
@@ -117,7 +117,6 @@ test("Given a kill before any one of the steps, When the next commit recovers, T
     }
     // Killed, not failed: it had nothing to say.
     expect(run.stderr).toBe("");
-    recoverKilled(cwd);
     sweepUnstagedBackups(cwd, { apply: true });
     expect(readFileSync(file, "utf8"), `killed before call ${at}`).toBe(ORIGINAL);
     expect(strays(cwd), `killed before call ${at}`).toEqual([]);
