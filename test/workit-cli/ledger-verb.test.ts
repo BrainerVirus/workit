@@ -771,3 +771,98 @@ test("G every configured check fresh on the head, T `verified` records without a
     },
   ]);
 });
+
+// ---------------------------------------------------------------------------
+// #1173: a misspelt value names the nearest one; #1184: --pr N asks the remote
+
+test("Given a misspelt verdict, kind or subcommand, Then the answer names the nearest valid one and nothing is recorded", async () => {
+  const root = featureRepo();
+  for (const [argv, near] of [
+    [["verdict", "verifed"], "did you mean verified?"],
+    [["verdict", "verifed", "--how", "x"], "did you mean verified?"],
+    [["verdict", "rejected", "--how", "x"], "did you mean failed?"],
+    [["verdict", "verified", "--how", "x", "--kind", "reveiw"], "did you mean review?"],
+    [["verdit", "verified", "--how", "x"], "did you mean verdict?"],
+  ] as const) {
+    const result = await run(root, ["ledger", ...argv, "--json"]);
+    expect(result.code, argv.join(" ")).toBe(2);
+    expect(result.json().error, argv.join(" ")).toContain(near);
+  }
+  expect(
+    (await run(root, ["ledger", "list", "--type", "verdict", "--json"])).json().data.rows,
+  ).toEqual([]);
+});
+
+test("Given a branch whose name is close to a result, When ledger verdict <branch> reads it, Then it is still read as that branch", async () => {
+  const root = featureRepo();
+  git(root, "branch", "verifed");
+  const read = await run(root, ["ledger", "verdict", "verifed", "--json"]);
+  expect(read.code, read.stdout).toBe(0);
+  expect(read.json().data.branch).toBe("verifed");
+});
+
+/** A clone's origin that holds `ref` at the feature tip, which the clone never fetched. */
+const withRemote = (root: string, ref: string): string => {
+  const bare = mkdtempSync(path.join(os.tmpdir(), "wk-ledger-remote-"));
+  dirs.push(bare);
+  git(bare, "init", "-q", "--bare", "-b", "main");
+  git(root, "remote", "add", "origin", bare);
+  const tip = git(root, "rev-parse", "feature/x");
+  git(root, "push", "-q", "origin", "main", "feature/x", `${tip}:${ref}`);
+  return tip;
+};
+
+for (const ref of ["refs/pull/7/head", "refs/merge-requests/7/head"])
+  test(`Given a PR head at ${ref} that was never fetched, When a verdict is recorded by number, Then it resolves to the branch and leaves no new ref`, async () => {
+    const root = featureRepo();
+    const tip = withRemote(root, ref);
+    const before = git(root, "for-each-ref");
+    const recorded = await run(root, [
+      "ledger",
+      "verdict",
+      "failed",
+      "--how",
+      "read it",
+      "--pr",
+      "7",
+      "--json",
+    ]);
+    expect(recorded.code, recorded.stdout).toBe(0);
+    expect(recorded.json().data).toMatchObject({ branch: "feature/x", head: tip, pr: 7 });
+    expect(git(root, "for-each-ref")).toBe(before);
+  });
+
+test("Given a detached checkout without the PR's branch, When a verdict is recorded by number, Then the branch is fetched and the verdict is keyed to its head", async () => {
+  const root = featureRepo();
+  const tip = withRemote(root, "refs/pull/7/head");
+  git(root, "checkout", "-q", "--detach", "main");
+  git(root, "branch", "-q", "-D", "feature/x");
+  git(root, "update-ref", "-d", "refs/remotes/origin/feature/x");
+  const recorded = await run(root, [
+    "ledger",
+    "verdict",
+    "failed",
+    "--how",
+    "read it",
+    "--pr",
+    "7",
+    "--json",
+  ]);
+  expect(recorded.code, recorded.stdout).toBe(0);
+  expect(recorded.json().data).toMatchObject({ branch: "feature/x", head: tip });
+});
+
+test("Given a local branch behind the PR head, or a number the remote lacks, When a verdict is recorded by number, Then it is refused saying which", async () => {
+  const root = featureRepo();
+  withRemote(root, "refs/pull/7/head");
+  git(root, "reset", "-q", "--hard", "HEAD~1");
+  git(root, "commit", "-q", "--allow-empty", "-m", "other");
+  const record = (pr: string) =>
+    run(root, ["ledger", "verdict", "failed", "--how", "x", "--pr", pr, "--json"]);
+  const behind = await record("7");
+  expect(behind.code).toBe(2);
+  expect(behind.json().error).toContain("but feature/x here is at");
+  const missing = await record("8");
+  expect(missing.code).toBe(2);
+  expect(missing.json().error).toContain("origin has no PR 8");
+});

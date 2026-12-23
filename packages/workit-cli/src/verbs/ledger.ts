@@ -57,15 +57,18 @@
 // WORKIT_SESSION_TOKEN) it gave that subagent; the row then carries
 // `sessionBound: true`. Every recorded verdict prints what the gates read
 // for its branch (accepted, or not and why). `--pr`
-// must resolve to a branch through the CLI's own PR rows or a fetched forge
-// ref; it is never guessed from other rows. A verdict names a branch this
+// must resolve to a branch through the CLI's own PR rows or the PR's head ref,
+// asked of the remote when it was never fetched (#1184); it is never guessed
+// from other rows. A verdict names a branch this
 // repo has (branch_not_in_repo otherwise, #759), and a `--pr` verdict without
 // `--branch` is refused while the checkout is on another branch.
 import { randomBytes } from "node:crypto";
 import { parseArgs } from "node:util";
 import { prStatusReport } from "@workit-dev/core/src/forge/report";
 import {
+  VERDICT_KINDS,
   VERDICT_RESULTS,
+  VERDICT_SURFACES,
   actorFromEnv,
   appendObserved,
   branchForPr,
@@ -132,6 +135,8 @@ import { keepDecisions } from "@workit-dev/core/src/core/cleanup";
 import { keepProc, openProcs, unkeepProc } from "@workit-dev/core/src/core/procs";
 import { readProc } from "@workit-dev/core/src/store/threads/procs";
 import { checkLedgerCopy, type LedgerParity } from "@workit-dev/core/src/store/clone-db/ledger";
+import { fetchPrBranch } from "@workit-dev/core/src/forge/pr-branch";
+import { closest } from "../help";
 import { connect } from "./forge-common";
 import { agentMarker } from "./grant";
 import { inlineAskSession } from "@workit-dev/core/src/approvals/ask-session";
@@ -342,6 +347,58 @@ const fromResult = <T>(io: Io, result: LedgerResult<T>, human: (value: T) => str
 const usage = (io: Io, error: string): number =>
   emit(io, fail("invalid_input", error, { unblock: USAGE }));
 
+const SUBCOMMANDS = [
+  "decision",
+  "ruling",
+  "verdict",
+  "standing",
+  "list",
+  "show",
+  "check",
+  "verify-integrity",
+  "void",
+];
+
+/** Words a judge uses for a result that no spelling distance reaches (#1173). */
+const RESULT_WORDS: Readonly<Record<string, string>> = {
+  rejected: "failed",
+  approved: "verified",
+  accepted: "verified",
+};
+
+const nearestResult = (word: string): string | null =>
+  (Object.hasOwn(RESULT_WORDS, word) ? RESULT_WORDS[word] : null) ??
+  closest(word.toLowerCase(), VERDICT_RESULTS);
+
+/**
+ * The error for a verdict value nothing takes, naming the nearest one that is
+ * (#1173), or null. `ledger verdict <word>` alone reads branch <word>, so a
+ * word is a misspelt result only with --how or when no such branch is known.
+ */
+function misspeltVerdict(
+  cwd: string,
+  values: Values,
+  word: string | undefined,
+  rows: readonly ReadRow[],
+): string | null {
+  const known = (branch: string): boolean =>
+    branchNotInRepo(cwd, branch) === null || rows.some((row) => row.branch === branch);
+  if (word !== undefined && !(VERDICT_RESULTS as readonly string[]).includes(word)) {
+    const near = nearestResult(word);
+    if (near && (values.how !== undefined || !known(word)))
+      return `unknown verdict "${word}"; did you mean ${near}? (one of ${VERDICT_RESULTS.join("|")})`;
+  }
+  for (const [flag, value, valid] of [
+    ["--kind", values.kind, VERDICT_KINDS],
+    ["--surface", values.surface, VERDICT_SURFACES],
+  ] as const) {
+    if (value === undefined || (valid as readonly string[]).includes(value)) continue;
+    const near = closest(value, valid);
+    if (near) return `${flag} must be ${valid.join("|")} (got "${value}"; did you mean ${near}?)`;
+  }
+  return null;
+}
+
 /** The CLI observed a passing `workit check test` on the verdict's branch and clean head. */
 const passedTestOn = (cwd: string, verdict: VerdictRow): boolean => {
   const ledger = readLedger(cwd);
@@ -474,8 +531,8 @@ const integrityLines = (data: {
 ];
 
 /**
- * The branch a command targets: --branch, else the branch --pr resolves to
- * (refused when unknown or when it disagrees with --branch), else HEAD's.
+ * The branch a command targets: --branch, else the branch --pr resolves to,
+ * asking the remote for the PR's head when nothing here records it (refused when unknown or when it disagrees with --branch), else HEAD's.
  */
 function targetBranch(
   io: Io,
@@ -484,16 +541,21 @@ function targetBranch(
   pr: number | undefined,
 ): LedgerResult<string | null> {
   if (pr !== undefined) {
-    const resolved = branchForPr(io.cwd, rows, pr);
+    const recorded = branchForPr(io.cwd, rows, pr);
+    if (!recorded.ok && recorded.reason === "ambiguous")
+      return {
+        ok: false,
+        code: "invalid_input",
+        error: `cannot resolve PR ${pr} to a branch: ambiguous (${recorded.candidates.join(", ")})`,
+        unblock: "pass --branch <branch> instead",
+      };
+    const resolved = recorded.ok ? recorded : fetchPrBranch(io.cwd, pr);
     if (!resolved.ok)
       return {
         ok: false,
         code: "invalid_input",
-        error:
-          resolved.reason === "ambiguous"
-            ? `cannot resolve PR ${pr} to a branch: ambiguous (${resolved.candidates.join(", ")})`
-            : `cannot resolve PR ${pr} to a branch: no workit pr row records it and no fetched forge ref (refs/pull/${pr}/head) points at a local branch tip`,
-        unblock: "pass --branch <branch> instead, or fetch the PR ref",
+        error: `cannot resolve PR ${pr} to a branch: ${resolved.error}`,
+        unblock: resolved.unblock,
       };
     if (branch !== undefined && branch !== resolved.branch)
       return {
@@ -536,20 +598,10 @@ export async function run(argv: string[], ioIn: Io): Promise<number> {
   if (last instanceof Error) return usage(io, last.message);
   const text = rest.join(" ");
   if (sub === undefined) return usage(io, "missing subcommand");
-  if (
-    ![
-      "decision",
-      "ruling",
-      "verdict",
-      "standing",
-      "list",
-      "show",
-      "check",
-      "verify-integrity",
-      "void",
-    ].includes(sub)
-  )
-    return usage(io, `unknown ledger subcommand "${sub}"`);
+  if (!SUBCOMMANDS.includes(sub)) {
+    const near = closest(sub, SUBCOMMANDS);
+    return usage(io, `unknown ledger subcommand "${sub}"${near ? `; did you mean ${near}?` : ""}`);
+  }
   if (sub === "standing") return standing(io, values, rest);
   if (
     sub === "verdict" &&
@@ -567,6 +619,8 @@ export async function run(argv: string[], ioIn: Io): Promise<number> {
   });
   if (!ledger.ok) return failed(io, ledger);
   const { rows } = ledger.value;
+  const misspelt = sub === "verdict" ? misspeltVerdict(io.cwd, values, rest[0], rows) : null;
+  if (misspelt) return usage(io, misspelt);
 
   // Reports, never refuses (D18): the chain catches a hand edit made by
   // mistake, it does not stop a forger.
