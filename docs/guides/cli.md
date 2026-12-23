@@ -74,7 +74,7 @@ text.
 | `workit youtrack note\|time\|meeting\|update\|show\|create` | Read and create YouTrack issues; comments, attachments, work time and state, one yes per write unless `writes: auto` covers the host ([YouTrack guide](youtrack.md)) |
 | `workit feedback "<title>" --body-file <f\|->` | Draft a redacted report of Workit friction for the Workit tracker, with version, host, verb and exit text; suggests a duplicate, saves the draft under `workit dir retros`, and posts only with `--post` after your yes ([reporting friction](feedback.md)) |
 | `workit changelog apply\|roll\|release\|merge\|driver` | Add entries under the changelog's Unreleased section; `roll` moves released ones into their version, `release <x.y.z>` cuts a version and writes its notes (local only, for release pipelines); `driver install` registers the merge driver (`merge`) that keeps both sides' entries |
-| `workit <family> <action>` | Low-level task families: `task`, `policy`, `evidence`, `finding`, `decision`, `worker`, `state` |
+| `workit <family> <action>` | Low-level task families: `task`, `finding`, `decision`, `worker` |
 
 `workit setup` and `workit upgrade` also install tab completion for the shell in
 `$SHELL` (verbs, subcommands, flags, check names, slice ids, workspaces); see

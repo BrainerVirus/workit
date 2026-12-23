@@ -6,13 +6,13 @@ import {
   parseAdvertisedOperation,
   normalizeOperationInput,
   OPERATION_FAMILIES,
-  TOOL_FAMILIES,
   operationSchemas,
 } from "@/packages/workit-core/src/core";
 import {
   actionKeys,
   exampleOperation,
   flatActionKeys,
+  inputNotes,
 } from "@/packages/workit-core/src/core/operation-input";
 import { OPERATION_ACTIONS } from "@/packages/workit-core/src/core/operations";
 
@@ -28,7 +28,7 @@ const propertyDepth = (node: unknown): number => {
 };
 
 test("given MCP tool schemas, then max depth is 1 with no projection or union", () => {
-  for (const family of TOOL_FAMILIES) {
+  for (const family of OPERATION_FAMILIES) {
     const schema = flatOperationJsonSchema(family)!;
     expect(propertyDepth(schema), family).toBe(1);
     expect(JSON.stringify(schema)).not.toMatch(/"(oneOf|anyOf|allOf)"/);
@@ -37,14 +37,14 @@ test("given MCP tool schemas, then max depth is 1 with no projection or union", 
 });
 
 test("read-only projections keep only read actions and drop families without one", () => {
-  const actions = (family: (typeof TOOL_FAMILIES)[number]) =>
+  const actions = (family: (typeof OPERATION_FAMILIES)[number]) =>
     (
       flatOperationJsonSchema(family, { readOnly: true }) as {
         properties: { action: { enum: string[] } };
       } | null
     )?.properties.action.enum ?? null;
   expect(actions("task")).toEqual(["list", "inspect"]);
-  expect(actions("evidence")).toBeNull();
+  expect(actions("finding")).toBeNull();
 });
 
 const id = "00000000-0000-4000-8000-000000000001";
@@ -53,11 +53,6 @@ test("flat inputs nest into the canonical contract on every family", () => {
     ["task", { action: "start", objective: "ship it", paths: ["src"] }],
     ["task", { action: "progress", taskId: id, summary: "half", blockers: ["waiting on CI"] }],
     ["task", { action: "close", taskId: id, outcome: "stopped", summary: "done" }],
-    ["policy", { action: "assess", taskId: id, riskTier: "low", behaviorChange: "yes" }],
-    [
-      "evidence",
-      { action: "record", taskId: id, kind: "investigation", claim: "c", result: "passed" },
-    ],
     ["finding", { action: "record", taskId: id, claim: "c", consequence: "x", refs: ["a.ts"] }],
     [
       "finding",
@@ -106,7 +101,7 @@ test("canonical nested payloads pass through normalization unchanged in meaning"
 });
 
 test("given an advertised key, then at least one action of its family accepts it", () => {
-  for (const family of TOOL_FAMILIES) {
+  for (const family of OPERATION_FAMILIES) {
     const properties = Object.keys(
       (flatOperationJsonSchema(family)!.properties ?? {}) as Record<string, unknown>,
     ).filter((key) => key !== "action");
@@ -151,11 +146,6 @@ test("given flat-field calls that parsed before per-action schemas, then they st
         report: { outcome: "failed", summary: "s", evidenceIds: [], findingIds: [] },
       },
     ],
-    [
-      "evidence",
-      { action: "record", kind: "review", claim: "c", result: "passed", reviewSession: "ses_1" },
-    ],
-    ["policy", { action: "assess", riskTier: "low", behaviorChange: "true", needsPlan: false }],
     ["task", { action: "list", status: "open", limit: "5" }],
   ];
   for (const [family, input] of calls) {
@@ -164,8 +154,28 @@ test("given flat-field calls that parsed before per-action schemas, then they st
   }
 });
 
+test("given the ids 3.x records linked to, when sent empty they ask for nothing; when they hold something, a tool host ignores them by name and the CLI refuses", () => {
+  const report = { action: "report", workerId: id, outcome: "completed", summary: "s" };
+  for (const host of ["opencode", "workit_cli"] as const) {
+    const nested = {
+      action: "report",
+      workerId: id,
+      report: { outcome: "completed", summary: "s", evidenceIds: [], findingIds: [] },
+    };
+    for (const input of [{ ...report, evidenceIds: [], candidateId: null }, nested])
+      expect(parseAdvertisedOperation("worker", input, host).ok, host).toBe(true);
+  }
+  const held = { ...report, evidenceIds: [id], candidateId: "0535e17" };
+  const ignored = parseAdvertisedOperation("worker", held, "opencode");
+  if (!ignored.ok) throw new Error(ignored.error);
+  expect(inputNotes(ignored.data)?.texts).toEqual([
+    "ignored candidateId, evidenceIds: gone since 4.0",
+  ]);
+  expect(parseAdvertisedOperation("worker", held, "workit_cli").ok).toBe(false);
+});
+
 test("given a family schema, then its properties are exactly its actions' flat keys", () => {
-  for (const family of TOOL_FAMILIES) {
+  for (const family of OPERATION_FAMILIES) {
     const properties = Object.keys(
       (flatOperationJsonSchema(family)!.properties ?? {}) as Record<string, unknown>,
     ).filter((key) => key !== "action");
@@ -182,7 +192,6 @@ test("given a minimal example per action, then it is accepted", () => {
       const example = exampleOperation(family, action);
       for (const key of ["findingId", "workerId", "decisionId"])
         if (key in example) example[key] = "01234567-89ab-4cde-8f01-23456789abcd";
-      if ("evidenceIds" in example) example.evidenceIds = ["01234567-89ab-4cde-8f01-23456789abcd"];
       const parsed = parseAdvertisedOperation(family, example, "opencode");
       expect(parsed.ok, `${family} ${action}: ${JSON.stringify(parsed)}`).toBe(true);
     }

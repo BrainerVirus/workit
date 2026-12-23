@@ -37,8 +37,8 @@ async function* bytes(value: Uint8Array, split = 1): AsyncIterable<Uint8Array> {
 }
 
 test("the CLI exposes exactly the task families and their actions", () => {
-  expect(TASK_FAMILIES).toEqual(["task", "policy", "evidence", "finding", "decision", "worker"]);
-  expect(Object.values(TASK_ACTIONS).flat()).toHaveLength(20);
+  expect(TASK_FAMILIES).toEqual(["task", "finding", "decision", "worker"]);
+  expect(Object.values(TASK_ACTIONS).flat()).toHaveLength(16);
 });
 
 test("context read returns Git context without confirmation or metadata writes", async () => {

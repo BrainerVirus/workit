@@ -41,20 +41,15 @@ terminal, accepts a change, and until then nothing above the last seal applies
 and never raises a grant
 ([configuration](configuration.md#config-files)).
 
-**Policy.** Judge tracked work on four answers (`workit policy assess --judge
-risk=trivial|normal|high behavior=yes|no product-choice=yes|no plan=yes|no`)
-and Workit derives what it needs:
-nothing for trivial work, an observed `workit check test` and the verdict the
-change's review lane asks for, an independent live verdict and a plan for high
-risk. Under the default `verification: "proportional"` the lane comes from the
-diff: `none` (docs, comments, formatting, generated copies) needs no verdict,
-`self` (a small change off risk paths) the author's own `--self` verdict,
-`focused` and `full` (risk paths such as hooks, auth, release, migrations or
-the repo's own `.workit/risk-paths`, a lockfile, or a large diff) a non-author
-verdict, at task close, the Stop hook and the merge gate alike; when unsure, a
-file counts as a behavior change. `workit pr status` and `workit policy
-assess` show it. An open product choice or a needed plan blocks code
-edits until recorded, on every host with a pre-write hook (advisory on Codex).
+**Review lanes.** Under the default `verification: "proportional"` the diff
+decides who must verify a change: `none` (docs, comments, formatting, generated
+copies) needs no verdict, `self` (a small change off risk paths) the author's
+own `--self` verdict, `focused` and `full` (risk paths such as hooks, auth,
+release, migrations or the repo's own `.workit/risk-paths`, a lockfile, or a
+large diff) a non-author verdict, at the Stop hook and the merge gate alike;
+when unsure, a file counts as a behavior change. `workit pr status` shows the
+lane. When a change carries a risk its diff does not show, `workit ledger risk
+high --why "<why>"` raises it to `full`.
 See [verification](verification.md). Host permissions
 (allow/ask/deny, sandbox) always stay authoritative; Workit adds no consent
 prompts of its own.

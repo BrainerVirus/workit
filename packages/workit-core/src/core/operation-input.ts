@@ -10,12 +10,11 @@ import {
   type OperationFamily,
   type Ref,
   type Result,
-  type ToolFamily,
 } from "./task-contract";
 import { OPERATION_ACTIONS, advertisedOperationSchemas } from "./operations";
 
 type Json = Record<string, unknown>;
-type Field = { type: "string" | "integer" | "boolean" | "array"; enum?: string[] };
+type Field = { type: "string" | "integer" | "array"; enum?: string[] };
 type FamilySpec = { fields: Record<string, Field & { d?: string }> };
 
 const str = (d?: string, values?: string[]): Field & { d?: string } => ({
@@ -24,7 +23,6 @@ const str = (d?: string, values?: string[]): Field & { d?: string } => ({
   ...(d ? { d } : {}),
 });
 const list = (d?: string): Field & { d?: string } => ({ type: "array", ...(d ? { d } : {}) });
-const bool = (): Field => ({ type: "boolean" });
 const int = (d?: string): Field & { d?: string } => ({ type: "integer", ...(d ? { d } : {}) });
 
 const scopeFields = {
@@ -53,41 +51,15 @@ const FLAT: Record<OperationFamily, FamilySpec> = {
       view: str(undefined, ["summary", "full"]),
     },
   },
-  policy: {
-    fields: {
-      riskTier: str(undefined, ["trivial", "normal", "high", "low", "medium"]),
-      behaviorChange: bool(),
-      productChoiceOpen: bool(),
-      needsPlan: bool(),
-      note: str(),
-      refs,
-    },
-  },
-  evidence: {
-    fields: {
-      kind: str(undefined, ["check", "review", "investigation", "artifact"]),
-      claim: str(),
-      result: str(undefined, ["passed", "failed", "missing", "skipped"]),
-      summary: str(),
-      exitCode: int(),
-      refs,
-      requirementIds: list(),
-      candidateId: str(),
-      beforeCandidateId: str(),
-      reviewSession: str("Reviewer session handle (review evidence)."),
-    },
-  },
   finding: {
     fields: {
       claim: str(),
       consequence: str(),
       ...scopeFields,
-      candidateId: str(),
       refs,
       findingId: str(),
       disposition: str(undefined, ["open", "fixed", "dismissed", "deferred"]),
       reason: str(),
-      evidenceIds: list(),
       decisionIds: list(),
     },
   },
@@ -99,7 +71,6 @@ const FLAT: Record<OperationFamily, FamilySpec> = {
       choice: str("The user's stated choice (response=stated)."),
       ...scopeFields,
       refs,
-      requirementIds: list(),
       decisionId: str(),
       reason: str(),
     },
@@ -110,13 +81,10 @@ const FLAT: Record<OperationFamily, FamilySpec> = {
       objective: str(),
       ...scopeFields,
       decisionIds: list(),
-      requirementIds: list(),
-      candidateId: str(),
       stoppingCondition: str(),
       workerId: str(),
       outcome: str(undefined, ["completed", "failed", "cancelled"]),
       summary: str(),
-      evidenceIds: list(),
       findingIds: list(),
       reason: str(),
     },
@@ -129,19 +97,18 @@ const COMMON: Record<string, Field & { d?: string }> = {
   expectedWorkspaceRevision: str(),
 };
 
-const DESCRIPTIONS: Record<ToolFamily, string> = {
+const DESCRIPTIONS: Record<OperationFamily, string> = {
   task: "Workit task lifecycle for this branch's task (optional continuity).",
-  evidence: "Record a note-level evidence entry; only `workit check` runs satisfy check gates.",
   finding: "Record or resolve a review finding.",
   decision: "Record or revoke a user decision (never an authorization).",
   worker: "Assign, report or cancel a bounded helper.",
 };
 /** One-line tool description shared by every host. */
-export const operationDescription = (family: ToolFamily): string =>
+export const operationDescription = (family: OperationFamily): string =>
   `${DESCRIPTIONS[family]} Flat fields; omit taskId and revisions.`;
 
 const READ_TASK_FIELDS = new Set(["status", "query", "limit", "view"]);
-const READ_ONLY_ACTIONS = new Set(["list", "inspect", "preview", "explain"]);
+const READ_ONLY_ACTIONS = new Set(["list", "inspect"]);
 
 const fieldsOf = (family: OperationFamily): Record<string, Field & { d?: string }> => ({
   ...COMMON,
@@ -152,19 +119,15 @@ export type FlatActionKeys = { accepted: string[]; required: string[] };
 
 /**
  * The flat fields one action takes: its contract keys that are advertised
- * fields (nested containers like `report` are not). Every policy field is a
- * judgment of assess and preview. The one table the per-action schema, the
+ * fields (nested containers like `report` are not). The one table the per-action schema, the
  * refusal text and the example are built from.
  */
 export function flatActionKeys(family: OperationFamily, action: string): FlatActionKeys | null {
   const keys = actionKeys(family, action);
   if (!keys) return null;
   const fields = fieldsOf(family);
-  const judged = family === "policy" && keys.accepted.has("judgment");
   return {
-    accepted: Object.keys(fields).filter(
-      (name) => keys.accepted.has(name) || (judged && name in FLAT.policy.fields),
-    ),
+    accepted: Object.keys(fields).filter((name) => keys.accepted.has(name)),
     required: keys.required.filter((name) => name in fields),
   };
 }
@@ -195,7 +158,7 @@ const actionLine = (family: OperationFamily, action: string): string | null => {
  * Which fields go with which action, when the flat property list cannot say:
  * two or more actions with fields.
  */
-const actionGuide = (family: ToolFamily, actions: string[]): string | null => {
+const actionGuide = (family: OperationFamily, actions: string[]): string | null => {
   const lines = actions.flatMap((action) => actionLine(family, action) ?? []);
   return lines.length < 2 ? null : `Per action (* required): ${lines.join("; ")}.`;
 };
@@ -207,7 +170,7 @@ const actionGuide = (family: ToolFamily, actions: string[]): string | null => {
  * Families with no read-only action return null under `readOnly`.
  */
 export function flatOperationJsonSchema(
-  family: ToolFamily,
+  family: OperationFamily,
   options: { readOnly?: boolean } = {},
 ): Record<string, unknown> | null {
   const actions = options.readOnly
@@ -228,7 +191,7 @@ export function flatOperationJsonSchema(
 
 /** One action's own flat JSON Schema: its fields only, its required ones required. */
 export function actionOperationJsonSchema(
-  family: ToolFamily,
+  family: OperationFamily,
   action: string,
 ): Record<string, unknown> | null {
   const keys = flatActionKeys(family, action);
@@ -246,7 +209,7 @@ export function actionOperationJsonSchema(
 }
 
 /** The advertised schema of a family (all actions). */
-export const operationJsonSchema = (family: ToolFamily): Record<string, unknown> =>
+export const operationJsonSchema = (family: OperationFamily): Record<string, unknown> =>
   flatOperationJsonSchema(family)!;
 
 // ---------------------------------------------------------------------------
@@ -326,24 +289,7 @@ const defaultScope = (description: unknown): Json => ({
   exclusions: [],
 });
 
-const LISTS = [
-  "decisionIds",
-  "evidenceIds",
-  "findingIds",
-  "requirementIds",
-  "refs",
-  "blockers",
-] as const;
-/** Request envelope keys; every other policy key is a judgment (mapped or ignored, D17). */
-const ENVELOPE = new Set([
-  "schemaVersion",
-  "action",
-  "taskId",
-  "expectedRevision",
-  "expectedWorkspaceRevision",
-  "judgment",
-]);
-
+const LISTS = ["decisionIds", "findingIds", "refs", "blockers"] as const;
 /**
  * Families whose tools ignore stray input instead of refusing it: `finding`
  * and `worker` calls fill in every advertised field, whatever the action.
@@ -389,43 +335,40 @@ const isBlank = (value: unknown): boolean => {
 const isOmitted = (key: string, value: unknown): boolean => {
   if (key === "paths" || key === "exclusions") return value === null || value === undefined;
   const plain = decoded(value);
-  if (key === "candidateId" && plain === null) return false;
   if (Array.isArray(plain) && !plain.length) return false;
   return isBlank(plain);
 };
 
-const CANDIDATE_FORM = "<64 lowercase hex characters>";
-/**
- * What a mistyped candidate id should read: itself trimmed and lowercase, or
- * the form when a character is wrong, missing or extra. Null for text that is
- * no attempt at one: a git SHA (at most 40 hex) or a label.
- */
-const candidateFix = (value: unknown): string | null => {
-  if (typeof value !== "string") return null;
-  const text = value.trim().toLowerCase();
-  if (/^[0-9a-f]{64}$/u.test(text)) return text;
-  const oneOff =
-    text.length >= 63 && text.length <= 65 && /^[0-9a-f]*[^0-9a-f]?[0-9a-f]*$/u.test(text);
-  return oneOff || /[0-9a-f]{41}/u.test(text) ? CANDIDATE_FORM : null;
-};
+/** Ids 3.x records linked to; agents still send them, or a commit in their place. */
+const RETIRED = ["candidateId", "evidenceIds", "requirementIds"] as const;
 
-/** Why `value` cannot be a candidate id, or null. A real or mistyped one is left to the contract. */
-const notCandidate = (value: unknown): string | null => {
-  if (typeof value !== "string" && typeof value !== "number") return null;
-  if (candidateFix(value)) return null;
-  const text = String(value).trim();
-  const what = /^[0-9a-f]{7,40}$/iu.test(text) ? "a git commit" : "not a candidate id";
-  return `ignored candidateId ${JSON.stringify(text.slice(0, 64))}: it is ${what}, and only a captured Workit candidate's SHA-256 id can be pinned; name the commit in the text if it matters`;
-};
+/**
+ * Take the retired ids off `request` and its nested assignment or report: an
+ * empty one asks for nothing, and a tool host's (`lenient`) is ignored whatever
+ * it holds. Returns the ones that held something.
+ */
+function dropRetired(request: Json, lenient: boolean): string[] {
+  const held = new Set<string>();
+  for (const name of ["assignment", "report"])
+    if (isObject(request[name])) request[name] = { ...request[name] };
+  for (const holder of [request, request.assignment, request.report])
+    for (const key of isObject(holder) ? RETIRED.filter((name) => name in holder) : []) {
+      const value = (holder as Json)[key];
+      if (!isBlank(value)) held.add(key);
+      if (lenient || isBlank(value)) delete (holder as Json)[key];
+    }
+  return [...held];
+}
 
 /** Take stray fields off `request`, noting each one on it. */
-function ignoreStray(family: OperationFamily, request: Json): void {
+function ignoreStray(family: OperationFamily, request: Json, retired: string[]): void {
   const action = String(request.action);
   const own = actionKeys(family, action);
   if (!own) return;
   const empty: string[] = [];
   const foreign = new Map<string, string[]>();
   const texts: string[] = [];
+  if (retired.length) texts.push(`ignored ${retired.join(", ")}: gone since 4.0`);
   const blankTaskId = "taskId" in request && isBlank(request.taskId);
   for (const key of Object.keys(request)) {
     if (NOT_FLAT.has(key)) continue;
@@ -442,15 +385,6 @@ function ignoreStray(family: OperationFamily, request: Json): void {
       foreign.set(home, [...(foreign.get(home) ?? []), key]);
     } else continue;
     delete request[key];
-  }
-  // The pin sits on the request, or in a canonical assignment.
-  const nested = isObject(request.assignment) ? { ...request.assignment } : null;
-  if (nested) request.assignment = nested;
-  for (const holder of [request, nested]) {
-    const reason = holder && "candidateId" in holder ? notCandidate(holder.candidateId) : null;
-    if (!holder || !reason) continue;
-    texts.push(reason);
-    delete holder.candidateId;
   }
   for (const [home, keys] of foreign)
     texts.push(
@@ -478,9 +412,10 @@ export function normalizeOperationInput(
   const request: Json = { ...input };
   if (!("schemaVersion" in request)) request.schemaVersion = 1;
   else request.schemaVersion = decoded(request.schemaVersion);
-  for (const key of ["limit", "exitCode"] as const)
-    if (key in request) request[key] = decoded(request[key]);
-  if (LENIENT.has(family) && host !== "workit_cli") ignoreStray(family, request);
+  if ("limit" in request) request.limit = decoded(request.limit);
+  const lenient = LENIENT.has(family) && host !== "workit_cli";
+  const retired = dropRetired(request, lenient);
+  if (lenient) ignoreStray(family, request, retired);
   const action = request.action;
   const flat = request;
   switch (family) {
@@ -527,50 +462,6 @@ export function normalizeOperationInput(
         flat.decisionIds = strings(flat.decisionIds);
       break;
     }
-    case "policy": {
-      if (action === "assess" || action === "preview") {
-        const judgment: Json = isObject(decoded(request.judgment))
-          ? { ...(decoded(request.judgment) as Json) }
-          : {};
-        for (const key of Object.keys(flat))
-          if (!ENVELOPE.has(key)) {
-            if (!(key in judgment)) judgment[key] = decoded(flat[key]);
-            delete flat[key];
-          }
-        request.judgment = judgment;
-      }
-      break;
-    }
-    case "evidence": {
-      if (action === "record") {
-        const review = "reviewSession" in flat ? decoded(flat.reviewSession) : undefined;
-        delete flat.reviewSession;
-        const fields = take(flat, [
-          "kind",
-          "claim",
-          "result",
-          "summary",
-          "exitCode",
-          "candidateId",
-          "beforeCandidateId",
-          "reviewContext",
-        ]);
-        if ("refs" in flat) fields.refs = refList(flat.refs);
-        if ("requirementIds" in flat) fields.requirementIds = strings(flat.requirementIds);
-        delete flat.refs;
-        delete flat.requirementIds;
-        if (typeof review === "string" && review)
-          fields.reviewContext = { kind: "host", host, handle: review };
-        nest(request, "evidence", fields, {
-          summary: "",
-          refs: [],
-          requirementIds: [],
-          exitCode: null,
-          reviewContext: null,
-        });
-      }
-      break;
-    }
     case "finding": {
       if (action === "record") {
         const scope = scopeOf(flat, flat.claim);
@@ -612,34 +503,31 @@ export function normalizeOperationInput(
       if (action === "assign") {
         const objective = flat.objective;
         const scope = scopeOf(flat, objective);
-        const fields = take(flat, ["role", "objective", "candidateId", "stoppingCondition"]);
-        for (const key of ["decisionIds", "requirementIds"])
-          if (key in flat) {
-            fields[key] = strings(flat[key]);
-            delete flat[key];
-          }
+        const fields = take(flat, ["role", "objective", "stoppingCondition"]);
+        if ("decisionIds" in flat) {
+          fields.decisionIds = strings(flat.decisionIds);
+          delete flat.decisionIds;
+        }
         nest(
           request,
           "assignment",
           { ...fields, ...(scope ? { scope } : {}) },
-          { scope: defaultScope(objective), decisionIds: [], requirementIds: [] },
+          { scope: defaultScope(objective), decisionIds: [] },
         );
       } else if (action === "report") {
         const fields = take(flat, ["outcome", "summary"]);
-        for (const key of ["evidenceIds", "findingIds"])
-          if (key in flat) {
-            fields[key] = strings(flat[key]);
-            delete flat[key];
-          }
-        nest(request, "report", fields, { evidenceIds: [], findingIds: [] });
+        if ("findingIds" in flat) {
+          fields.findingIds = strings(flat.findingIds);
+          delete flat.findingIds;
+        }
+        nest(request, "report", fields, { findingIds: [] });
       }
       break;
     }
   }
   // Lists the contract requires but agents routinely omit.
   const defaults: Record<string, Partial<Record<string, string[]>>> = {
-    finding: { resolve: ["evidenceIds", "decisionIds"] },
-    decision: { record: ["requirementIds"] },
+    finding: { resolve: ["decisionIds"] },
   };
   for (const key of defaults[family]?.[String(action)] ?? [])
     if (!(key in request)) request[key] = [];
@@ -666,7 +554,6 @@ const FLAT_NAME: Record<string, string> = {
   authorityRefs: "refs",
   contentRefs: "refs",
   statedChoice: "choice",
-  reviewContext: "reviewSession",
 };
 const NOT_FLAT = new Set(["schemaVersion", "action", "workspaceId"]);
 
@@ -713,7 +600,7 @@ export function actionKeys(family: OperationFamily, action: string): ActionKeys 
 
 /** Example fields that beat the enum's first value: the call agents actually make. */
 const EXAMPLE_FIELDS: Partial<Record<string, Record<string, unknown>>> = {
-  "finding.resolve": { disposition: "fixed", evidenceIds: ["<evidenceId>"] },
+  "finding.resolve": { disposition: "fixed" },
 };
 
 /** A minimal valid flat payload for one action: required scalars with placeholders. */
@@ -722,8 +609,6 @@ export function exampleOperation(family: OperationFamily, action: string): Recor
   const fields = fieldsOf(family);
   const example: Record<string, unknown> = { action };
   for (const name of keys?.required ?? []) example[name] = fields[name]?.enum?.[0] ?? `<${name}>`;
-  if (family === "policy" && !keys?.required.length && action !== "explain")
-    example.riskTier = "normal";
   return { ...example, ...EXAMPLE_FIELDS[`${family}.${action}`] };
 }
 
@@ -781,16 +666,7 @@ function invalidOperation(
     // A nested container (binding, intent, ...) is absent because its flat fields are.
     const absent = own.required.filter((key) => !(key in request));
     const needs = missing && issue.path.length === 1 && absent.length ? absent.join(", ") : name;
-    let reason = missing ? `${family} ${action} requires ${needs}` : `${name}: ${issue.message}`;
-    const sent = issue.path.reduce<unknown>(
-      (value, part) => (isObject(value) ? value[String(part)] : undefined),
-      request,
-    );
-    const fix = name === "candidateId" ? candidateFix(sent) : null;
-    if (fix) {
-      reason = `candidateId ${JSON.stringify(String(sent).slice(0, 80))} (${String(sent).length} characters) is not a candidate id, which is exactly 64 lowercase hex characters: copy it whole, or leave candidateId out`;
-      corrected.candidateId = fix;
-    }
+    const reason = missing ? `${family} ${action} requires ${needs}` : `${name}: ${issue.message}`;
     if (name === "paths" || name === "exclusions") corrected[name] = ["<path>"];
     fields.push({ path: issue.path.join("."), reason });
     sentence.push(reason);

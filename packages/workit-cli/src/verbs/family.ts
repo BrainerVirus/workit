@@ -1,4 +1,4 @@
-// Task families (`workit task|policy|evidence|… <action>`) keep routing to
+// Task families (`workit task|finding|… <action>`) keep routing to
 // task.ts until S17 (design §2.0). The implicit-task forms of `workit task`
 // (status, start "<objective>", note, close without --task, adopt) route to
 // verbs/task.ts.

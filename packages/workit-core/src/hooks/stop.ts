@@ -20,10 +20,8 @@
 //       (core/policy/lane.ts): none owes nothing, self the author's own
 //       `--self` verdict, focused and full an accepted non-author verdict.
 //       Under `self`: the author's own at normal risk; at high risk or under
-//       `independent`: a non-author one, and not raised when the branch's
-//       latest recorded judgment has no behavior change at normal risk
-//       (policy/derive.ts asks for none either). Never raised while a
-//       verifier or reviewer this lead started still runs.
+//       `independent`: a non-author one. Never raised while a verifier or
+//       reviewer this lead started still runs.
 // Each obligation blocks once per head and session (a marker keyed by kind
 // and head), not once per turn.
 // A branch that landed owes nothing: a recorded merge (`workit pr merge`, or
@@ -309,7 +307,6 @@ const unverified = (
   )
     return null;
   const judgment = currentJudgment(cwd);
-  const high = judgment?.riskTier === "high";
   let independent: boolean;
   if (verification === "proportional") {
     const lane = branchLane(cwd, {
@@ -321,10 +318,7 @@ const unverified = (
     if (need === "none") return null;
     independent = need === "non-author";
   } else {
-    // Like policy/derive.ts: a verdict is asked for a behavior change or high
-    // risk. A recorded judgment with neither (docs only) owes none.
-    if (judgment && !judgment.behaviorChange && !high) return null;
-    independent = verification === "independent" || high;
+    independent = verification === "independent" || judgment?.riskTier === "high";
   }
   if (!independent && check.review === "self-reviewed") return null;
   const has = check.review === "self-reviewed" ? "only a self verdict" : "no current verdict";

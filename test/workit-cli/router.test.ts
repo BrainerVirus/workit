@@ -259,7 +259,8 @@ test("a removed task family answers that it is gone and what to use, with the ex
   const unknown = workit("not-a-verb");
   for (const [args, use] of [
     [["state", "export"], "workit handoff --task"],
-    [["help", "state"], "workit handoff --task"],
+    [["help", "policy"], "workit ledger risk high"],
+    [["evidence", "record", "--json-ish"], "workit check"],
   ] as const) {
     const gone = workit(...args);
     expect(gone.status, args.join(" ")).toBe(unknown.status);
@@ -317,8 +318,6 @@ const JSON_ERROR_PATHS: Record<string, string[][]> = {
   install: [[]],
   uninstall: [[]],
   task: [[], ["bogus"]],
-  policy: [["bogus"]],
-  evidence: [["bogus"]],
   finding: [["bogus"]],
   decision: [["bogus"]],
   dir: [["bogus"]],

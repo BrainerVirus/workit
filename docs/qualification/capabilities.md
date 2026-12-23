@@ -20,7 +20,7 @@ Unknown or untested cells fail the applicable baseline rather than reading as su
 ### opencode
 
 - **direct_child_workers** (enforced): nested native task launches are denied and observed child sessions are parent-bound
-- **fresh-context-review** (agent_guided): independent review runs as a native direct-child session; evidence evaluation enforces creator and duplicate-reviewer exclusion
+- **fresh-context-review** (agent_guided): independent review runs as a native direct-child session; the ledger tells its verdicts from the author's
 - **known_product_writes** (unavailable): file writes are host-policy; OpenCode native permissions govern them, workit no longer gates write tools
 - **arbitrary_shell_write** (agent_guided): OpenCode does not expose a reliable interception boundary for every shell mutation
 

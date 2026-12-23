@@ -3149,9 +3149,8 @@ export function summarizeRow(row: ReadRow): RowSummary {
       summary = `voided verdict ${text("target")} (${text("targetResult") || "?"}; reason: ${text("reason")})`;
       break;
     case "policy.judged": {
-      const lifted = Array.isArray(row.lifted) ? row.lifted.map(String) : [];
-      const requirements = Array.isArray(row.requirements) ? row.requirements.map(String) : [];
-      summary = `judged by ${row.actor.session ?? "no session"}: ${requirements.length ? requirements.join(", ") : "no requirements"}${lifted.length ? `; lifted ${lifted.join(", ")} (why: ${text("why") || "none given"})` : ""}`;
+      const judgment = row.judgment as { riskTier?: unknown } | undefined;
+      summary = `risk ${typeof judgment?.riskTier === "string" ? judgment.riskTier : "?"} by ${row.actor.session ?? "no session"}${text("why") ? ` (why: ${text("why")})` : ""}`;
       break;
     }
     case "needs.asked":

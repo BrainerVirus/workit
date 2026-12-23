@@ -17,7 +17,7 @@ import {
 } from "@/packages/workit-core/src/core";
 import { exportTask } from "@/packages/workit-core/src/core/task-export";
 import { captureCandidate } from "@/packages/workit-core/src/core/task-evaluation";
-import { assessment, caller, scope, taskStartRequest } from "./task-fixtures";
+import { caller, scope, taskStartRequest } from "./task-fixtures";
 
 const makeRoot = () => mkdtempSync(join(tmpdir(), "workit-continuity-repair-"));
 const makeContext = (root: string, nativeWorker?: NativeWorkerVerifier): OperationContext => ({
@@ -44,7 +44,6 @@ const viewOf = (value: ReturnType<typeof active>): TaskView => ({
   task: value.task,
   workspace: value.workspace,
   capabilities: [],
-  requirements: [],
   evidence: [],
 });
 
@@ -103,7 +102,6 @@ test("compact context is bounded, redacts approved text, and reports stale evide
       ],
     },
     evidence: [{ evidenceId: "evidence-stale", status: "stale", reason: "changed" }],
-    requirements: [],
   } as unknown as TaskView;
   const compact = compactTaskContext(view);
   expect(compact.length).toBeLessThanOrEqual(4096);
@@ -355,13 +353,9 @@ test("export omits host and external refs throughout portable history", () => {
     id: evidenceId,
   };
   const refs = [...hostRefs, fileRef, recordRef];
-  const baseAssessment = assessment();
   const assessmentWithRefs = {
-    ...baseAssessment,
     facts: [{ statement: "fact", basis: "observed" as const, refs }],
-    signals: Object.fromEntries(
-      Object.entries(baseAssessment.signals).map(([name, signal]) => [name, { ...signal, refs }]),
-    ) as typeof baseAssessment.signals,
+    signals: { behaviorChange: { value: true, basis: "observed", reason: "x", refs } },
     consequences: [
       {
         area: "security" as const,

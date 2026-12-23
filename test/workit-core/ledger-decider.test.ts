@@ -1,7 +1,15 @@
 import { expect, test } from "bun:test";
-import { productDecision, type LedgerView } from "@/packages/workit-core/src/core/policy/derive";
-import { summarizeRow, rowLabels, type ReadRow } from "@/packages/workit-core/src/ledger";
-import type { TaskRecord } from "@/packages/workit-core/src/core/task-contract";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { writeBlockers } from "@/packages/workit-core/src/core/policy/derive";
+import {
+  recordDecision,
+  summarizeRow,
+  rowLabels,
+  type ReadRow,
+} from "@/packages/workit-core/src/ledger";
+import { legacyTask } from "./legacy-task";
 
 const row = (extra: Record<string, unknown>): ReadRow =>
   ({
@@ -19,23 +27,23 @@ const row = (extra: Record<string, unknown>): ReadRow =>
     ...extra,
   }) as unknown as ReadRow;
 
-const view = (rows: ReadRow[]): LedgerView => ({
-  branch: () => "feature/x",
-  decisions: () => rows,
-  verdicts: () => [],
-});
-const task = { createdAt: "2030-01-01T00:00:00.000Z", decisions: [] } as unknown as TaskRecord;
-
-test("given an open product choice, when only a decider decision exists, then the choice stays open", () => {
-  expect(productDecision(task, view([row({ by: "decider" })])).met).toBe(false);
-});
-
-test("given an open product choice, when the user's ledger decision exists beside a decider's, then the choice is met by it", () => {
-  const status = productDecision(
-    task,
-    view([row({ id: "user" }), row({ id: "d", by: "decider" })]),
-  );
-  expect(status.met).toBe(true);
+test("given a 3.3.0 task with an open product choice, when a decider decides, then it stays open; the user's decision closes it", () => {
+  const root = mkdtempSync(join(tmpdir(), "workit-decider-"));
+  try {
+    const { store, taskId } = legacyTask(root);
+    const context = { cwd: root, actor: { host: "h", session: "s", agentId: null } };
+    const open = () => {
+      const task = store.readTask(taskId);
+      if (!task.ok) throw new Error(task.error);
+      return writeBlockers(task.data, root).length > 0;
+    };
+    expect(recordDecision(context, { what: "B", why: "reversible", by: "decider" }).ok).toBe(true);
+    expect(open()).toBe(true);
+    expect(recordDecision(context, { what: "B", why: "the user said so" }).ok).toBe(true);
+    expect(open()).toBe(false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("given a decider decision with views, when summarized, then it is labelled and shows each view", () => {

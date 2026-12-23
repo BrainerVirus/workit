@@ -12,7 +12,7 @@ import {
   type WorkspaceRecord,
 } from "@/packages/workit-core/src/core";
 import * as coreApi from "@/packages/workit-core/src/core";
-import { assessment, caller, methodConstraint, scope, taskStartRequest } from "./task-fixtures";
+import { caller, scope, taskStartRequest } from "./task-fixtures";
 
 const now = "2026-01-01T00:00:00Z";
 
@@ -238,25 +238,16 @@ test("unobserved helpers cannot report metadata or escape assignment file scope"
   const task = lead.store.readTask(lead.task.id);
   const workspace = lead.store.readWorkspace();
   if (!task.ok || !workspace.ok || !workspace.data) throw new Error("state missing");
-  const evidence = helper.evidence({
+  const finding = helper.finding({
     schemaVersion: 1,
     action: "record",
     taskId: task.data.id,
     expectedRevision: task.data.revision,
-    evidence: {
-      kind: "investigation",
-      claim: "x",
-      requirementIds: [],
-      beforeCandidateId: null,
-      candidateId: null,
-      result: "passed",
-      summary: "x",
-      refs: [{ kind: "file", path: "outside.txt", digest: null }],
-      exitCode: null,
-      reviewContext: null,
-    },
+    claim: "x",
+    consequence: "x",
+    refs: ["outside.txt"],
   });
-  expect(evidence).toMatchObject({ ok: false, code: "permission_denied" });
+  expect(finding).toMatchObject({ ok: false, code: "permission_denied" });
   expect(
     helper.worker({
       schemaVersion: 1,
@@ -391,26 +382,6 @@ test("stopped helpers cannot mutate metadata after a task scope revision", () =>
     }),
   );
   expect(
-    staleHelper.evidence({
-      schemaVersion: 1,
-      action: "record",
-      taskId: task.data.id,
-      expectedRevision: task.data.revision,
-      evidence: {
-        kind: "investigation",
-        claim: "stale",
-        requirementIds: [],
-        beforeCandidateId: null,
-        candidateId: null,
-        result: "passed",
-        summary: "stale",
-        refs: [{ kind: "file", path: "src/old.ts", digest: null }],
-        exitCode: null,
-        reviewContext: null,
-      },
-    }),
-  ).toMatchObject({ ok: false, code: "permission_denied" });
-  expect(
     staleHelper.finding({
       schemaVersion: 1,
       action: "record",
@@ -439,257 +410,6 @@ test("stopped helpers cannot mutate metadata after a task scope revision", () =>
       },
     }),
   ).toMatchObject({ ok: false, code: "permission_denied" });
-});
-
-test("a reviewer assignment without requirement ids fails on an assessed task", () => {
-  const lead = active();
-  const assessed = lead.core.policy({
-    schemaVersion: 1,
-    action: "assess",
-    taskId: lead.task.id,
-    expectedRevision: lead.task.revision,
-    assessment: assessment({
-      signals: {
-        approachUnknown: {
-          value: false,
-          basis: "inferred",
-          reason: "known",
-          refs: [],
-        },
-        productChoiceOpen: {
-          value: false,
-          basis: "inferred",
-          reason: "known",
-          refs: [],
-        },
-        behaviorChange: {
-          value: true,
-          basis: "inferred",
-          reason: "review required",
-          refs: [],
-        },
-        mechanicalLowRisk: {
-          value: false,
-          basis: "inferred",
-          reason: "not mechanical",
-          refs: [],
-        },
-        durableAgreementNeeded: {
-          value: false,
-          basis: "inferred",
-          reason: "none",
-          refs: [],
-        },
-        coordinationPlanNeeded: {
-          value: false,
-          basis: "inferred",
-          reason: "none",
-          refs: [],
-        },
-        helperUseful: {
-          value: false,
-          basis: "inferred",
-          reason: "none",
-          refs: [],
-        },
-        testFirstPractical: {
-          value: true,
-          basis: "inferred",
-          reason: "yes",
-          refs: [],
-        },
-      },
-    }),
-  });
-  expect(assessed.ok).toBe(true);
-  if (!assessed.ok) throw new Error(assessed.error);
-  const reviewId = (
-    assessed.data as { requirements: Array<{ id: string; dimension: string }> }
-  ).requirements.find((requirement) => requirement.dimension === "review")?.id;
-  expect(reviewId).toBeDefined();
-  const state = current(lead);
-  const denied = lead.core.worker({
-    schemaVersion: 1,
-    action: "assign",
-    taskId: lead.task.id,
-    expectedRevision: state.task.revision,
-    expectedWorkspaceRevision: state.workspace.revision,
-    assignment: {
-      role: "reviewer",
-      objective: "verify the change",
-      scope: scope({ paths: ["src"] }),
-      decisionIds: [],
-      requirementIds: [],
-      candidateId: null,
-      stoppingCondition: "report the result",
-    },
-  });
-  expect(denied).toMatchObject({
-    ok: false,
-    code: "invalid_input",
-    details: { requirementIds: [reviewId] },
-  });
-  const fresh = current(lead);
-  const allowed = lead.core.worker({
-    schemaVersion: 1,
-    action: "assign",
-    taskId: lead.task.id,
-    expectedRevision: fresh.task.revision,
-    expectedWorkspaceRevision: fresh.workspace.revision,
-    assignment: {
-      role: "reviewer",
-      objective: "verify the change",
-      scope: scope({ paths: ["src"] }),
-      decisionIds: [],
-      requirementIds: [reviewId!],
-      candidateId: null,
-      stoppingCondition: "report the result",
-    },
-  });
-  expect(allowed.ok).toBe(true);
-});
-
-test("a completed worker report satisfies its delegation requirement", () => {
-  // Delegation requirements come from a project constraint (S17 derives none).
-  const lead = active({
-    nativeWorker: observationVerifier(),
-    constraints: [methodConstraint("delegation")],
-  });
-  const assessed = lead.core.policy({
-    schemaVersion: 1,
-    action: "assess",
-    taskId: lead.task.id,
-    expectedRevision: lead.task.revision,
-    assessment: assessment({
-      signals: {
-        approachUnknown: {
-          value: false,
-          basis: "inferred",
-          reason: "known",
-          refs: [],
-        },
-        productChoiceOpen: {
-          value: false,
-          basis: "inferred",
-          reason: "known",
-          refs: [],
-        },
-        behaviorChange: {
-          value: false,
-          basis: "inferred",
-          reason: "mechanical",
-          refs: [],
-        },
-        mechanicalLowRisk: {
-          value: true,
-          basis: "inferred",
-          reason: "fixture",
-          refs: [],
-        },
-        durableAgreementNeeded: {
-          value: false,
-          basis: "inferred",
-          reason: "none",
-          refs: [],
-        },
-        coordinationPlanNeeded: {
-          value: false,
-          basis: "inferred",
-          reason: "none",
-          refs: [],
-        },
-        helperUseful: {
-          value: true,
-          basis: "inferred",
-          reason: "probe",
-          refs: [],
-        },
-        testFirstPractical: {
-          value: false,
-          basis: "inferred",
-          reason: "none",
-          refs: [],
-        },
-      },
-    }),
-  });
-  expect(assessed.ok).toBe(true);
-  if (!assessed.ok) throw new Error(assessed.error);
-  const delegationId = (
-    assessed.data as { requirements: Array<{ id: string; ruleId: string }> }
-  ).requirements.find((requirement) =>
-    requirement.ruleId.startsWith("project-constraint:repo-delegation"),
-  )?.id;
-  expect(delegationId).toBeDefined();
-  const statusOf = (): string | undefined => {
-    const view = lead.core.task({
-      schemaVersion: 1,
-      action: "inspect",
-      taskId: lead.task.id,
-      view: "full",
-    });
-    if (!view.ok) throw new Error(view.error);
-    return (
-      view.data as {
-        requirements: Array<{ requirementId: string; status: string }>;
-      }
-    ).requirements.find((entry) => entry.requirementId === delegationId)?.status;
-  };
-  expect(statusOf()).toBe("unsatisfied");
-  const fresh = current(lead);
-  const assigned = lead.core.worker({
-    schemaVersion: 1,
-    action: "assign",
-    taskId: lead.task.id,
-    expectedRevision: fresh.task.revision,
-    expectedWorkspaceRevision: fresh.workspace.revision,
-    assignment: {
-      role: "implementer",
-      objective: "inspect the assigned area",
-      scope: scope({ paths: ["src"] }),
-      decisionIds: [],
-      requirementIds: [],
-      candidateId: null,
-      stoppingCondition: "report the result",
-    },
-  });
-  expect(assigned.ok).toBe(true);
-  if (!assigned.ok) throw new Error(assigned.error);
-  let state = current(lead);
-  expect(
-    observeRunning(
-      lead.core,
-      lead.task.id,
-      assigned.data.id,
-      state.task.revision,
-      state.workspace.revision,
-    ),
-  ).toMatchObject({ ok: true });
-  state = current(lead);
-  const helper = new WorkitCore(
-    lead.store,
-    context(lead.root, {
-      caller: caller({ actor: "worker-session" }),
-      workerId: assigned.data.id,
-    }),
-  );
-  expect(
-    helper.worker({
-      schemaVersion: 1,
-      action: "report",
-      taskId: lead.task.id,
-      expectedRevision: state.task.revision,
-      expectedWorkspaceRevision: state.workspace.revision,
-      workerId: assigned.data.id,
-      report: {
-        outcome: "completed",
-        summary: "probe done",
-        evidenceIds: [],
-        findingIds: [],
-      },
-    }),
-  ).toMatchObject({ ok: true });
-  expect(statusOf()).toBe("satisfied");
 });
 
 test("a repeat cancel confirms an ended worker when no observation arrives", () => {

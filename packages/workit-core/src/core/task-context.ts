@@ -1,5 +1,4 @@
 import { type Decision, type Ref, type TaskView, type Utc } from "./task-contract";
-import { selectMethods, type SelectedMethod } from "./methods";
 
 type CompactReference = { kind: Ref["kind"] } & Partial<
   Pick<Extract<Ref, { kind: "file" }>, "path">
@@ -15,7 +14,6 @@ type CompactDecision = {
   /** Where an inherited decision was recorded ("branch develop"); absent for the task's own. */
   origin?: string;
 };
-type CompactMethod = Pick<SelectedMethod, "id" | "assurance"> & { reason: string };
 /** Decisions of a task the current one inherits from (its base branch's task). */
 export type InheritedDecisions = {
   origin: string;
@@ -27,7 +25,6 @@ export type CompactTaskContext = {
   /** Null when the checkout has no task yet and only inherited decisions apply. */
   status: TaskView["task"]["status"] | null;
   decisions: CompactDecision[];
-  methods: CompactMethod[];
   gaps: string[];
   nextAction: string | null;
 };
@@ -122,22 +119,12 @@ export function compactTaskContext(
     view && { origin: null, taskId: view.task.id, decisions: view.task.decisions },
     inherited,
   ]);
-  const methods: CompactMethod[] = view?.task.policy
-    ? selectMethods(view.task.policy, view.capabilities).map((method) => ({
-        id: method.id,
-        assurance: method.assurance,
-        reason: compactText(method.reason, COMPACT_TEXT_BYTES) ?? "",
-      }))
-    : [];
   const stale = view?.evidence.filter((entry) => entry.status === "stale").length;
   const gaps = Array.from(
     new Set([
       ...(stale
         ? [`stale evidence: ${stale}; workit task inspect --task ${view.task.id} --view full`]
         : []),
-      ...(view?.requirements ?? [])
-        .filter((entry) => entry.status !== "satisfied")
-        .map((entry) => entry.reason),
       ...(view?.task.progress.blockers ?? []).map((entry) => entry.reason),
     ]),
   )
@@ -150,18 +137,16 @@ export function compactTaskContext(
       : "no task on this branch yet",
     status: view?.task.status ?? null,
     decisions,
-    methods,
     gaps,
     nextAction: compactText(view?.task.progress.nextAction ?? null, COMPACT_TEXT_BYTES),
   };
   let encoded = JSON.stringify(context);
   while (
     compactBytes(encoded) > COMPACT_MAX_BYTES &&
-    (context.decisions.length || context.methods.length || context.gaps.length)
+    (context.decisions.length || context.gaps.length)
   ) {
     if (context.gaps.length) context.gaps.pop();
-    else if (context.decisions.length) context.decisions.pop();
-    else context.methods.pop();
+    else context.decisions.pop();
     encoded = JSON.stringify(context);
   }
   if (compactBytes(encoded) > COMPACT_MAX_BYTES) {

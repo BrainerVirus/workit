@@ -1,106 +1,5 @@
 import { claudeSpawnTable } from "./role-models";
-import type { Assurance, Capability, Dimension, Policy } from "./task-contract";
 import { hostFamily, workspaceFeedbackOff } from "./workspaces";
-
-export type MethodId =
-  | "workit-shape"
-  | "workit-bdd"
-  | "workit-review"
-  | "workit-implement"
-  | "workit-fanout"
-  | "workit-debug"
-  | "workit-continue"
-  | "workit-deslop";
-
-type MethodDefinition = {
-  dimensions?: readonly Dimension[];
-  ruleIds?: readonly string[];
-};
-
-export const METHODS: Readonly<Record<MethodId, MethodDefinition>> = {
-  "workit-shape": {
-    dimensions: ["challenge", "decisions", "artifacts", "continuity"],
-  },
-  "workit-bdd": { dimensions: ["testing"] },
-  "workit-review": {
-    dimensions: ["review"],
-    ruleIds: ["fresh-context-review", "self-review"],
-  },
-  // Mechanical work needs only the existing checks, not a RED/GREEN ritual.
-  "workit-implement": { ruleIds: ["mechanical-existing-checks"] },
-  "workit-fanout": { dimensions: ["delegation"] },
-  // workit-debug and workit-continue stay trigger- and slash-invoked: no
-  // generated rule routes to them, so they never appear spuriously.
-  "workit-debug": {},
-  "workit-continue": {},
-  "workit-deslop": { ruleIds: ["pre-pr-cleanup"] },
-};
-
-export type SelectedMethod = {
-  id: MethodId;
-  reason: string;
-  assurance: Assurance;
-};
-
-const methodMatches = (
-  definition: MethodDefinition,
-  requirement: Policy["requirements"][number],
-): boolean =>
-  definition.dimensions?.includes(requirement.dimension) === true ||
-  definition.ruleIds?.includes(requirement.ruleId) === true;
-
-const assuranceFor = (
-  id: MethodId,
-  definition: MethodDefinition,
-  capabilities: Capability[],
-): { assurance: Assurance; reasons: string[] } => {
-  const keys = new Set<string>([
-    id,
-    ...(definition.dimensions ?? []),
-    ...(definition.ruleIds ?? []),
-  ]);
-  const matches = capabilities.filter(
-    (capability) => keys.has(capability.name) || keys.has(capability.surface),
-  );
-  if (id === "workit-review" && matches.length === 0)
-    return {
-      assurance: "unavailable",
-      reasons: ["independent review capability is unavailable"],
-    };
-  if (matches.some((capability) => capability.assurance === "unavailable"))
-    return {
-      assurance: "unavailable",
-      reasons: matches
-        .filter((capability) => capability.assurance === "unavailable")
-        .map((capability) => capability.reason),
-    };
-  if (matches.some((capability) => capability.assurance === "enforced"))
-    return {
-      assurance: "enforced",
-      reasons: matches.map((capability) => capability.reason),
-    };
-  return {
-    assurance: "agent_guided",
-    reasons: matches.map((capability) => capability.reason),
-  };
-};
-
-export function selectMethods(policy: Policy, capabilities: Capability[]): SelectedMethod[] {
-  return (Object.entries(METHODS) as [MethodId, MethodDefinition][]).flatMap(([id, definition]) => {
-    const requirements = policy.requirements.filter((requirement) =>
-      methodMatches(definition, requirement),
-    );
-    if (requirements.length === 0) return [];
-    const capability = assuranceFor(id, definition, capabilities);
-    const reasons = [
-      ...new Set(requirements.map((requirement) => requirement.reason)),
-      ...capability.reasons,
-    ];
-    if (capability.assurance === "unavailable")
-      reasons.unshift("required capability is unavailable");
-    return [{ id, reason: reasons.join("; "), assurance: capability.assurance }];
-  });
-}
 
 /** The upstream-report rule (#777); a session in a workspace with `feedback: off` drops it. */
 export const FEEDBACK_LINE =
@@ -155,10 +54,10 @@ verb per shell call, never \`cd <dir> && workit\`. zsh-safe: no \`echo =====\`
 (\`printf '%s\\n' ---\`), quote globs and URLs, no variable named \`status\` or \`path\`.
 Add Co-Authored-By via \`workit git commit --trailer "K: v" -- <paths>\`, never
 an amend.
-The task families (task, evidence, finding, decision, worker) are optional
+The task families (task, finding, decision, worker) are optional
 continuity for tracked work; a solo edit needs no task. A decision records
-a user choice; it never authorizes an effect. Judge work once with
-\`workit policy assess --judge risk= behavior= product-choice= plan=\`.
+a user choice; it never authorizes an effect. A risk the diff hides:
+\`workit ledger risk high --why "<why>"\`.
 Across repositories, bind items to checkout, branch and endpoint, resolve
 competing targets before a mutation, and reconcile an uncertain
 effect before a retry.

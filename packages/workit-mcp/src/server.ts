@@ -12,7 +12,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { fileURLToPath } from "node:url";
 import {
-  TOOL_FAMILIES,
+  OPERATION_FAMILIES,
   WorkitCore,
   TaskStore,
   flatOperationJsonSchema,
@@ -126,7 +126,7 @@ const requiresCallerIdentity = (input: unknown): boolean =>
 export const advertisedToolSchemas = (
   attested: boolean,
 ): { name: string; description: string; inputSchema: Record<string, unknown> }[] =>
-  TOOL_FAMILIES.flatMap((family) => {
+  OPERATION_FAMILIES.flatMap((family) => {
     const schema = flatOperationJsonSchema(family, { readOnly: !attested });
     if (!schema) return [];
     return [
@@ -340,7 +340,7 @@ export function createMcpServer(
           workspaceRoot,
         );
       }
-      const family = TOOL_FAMILIES.find((candidate) => toolName === `workit_${candidate}`);
+      const family = OPERATION_FAMILIES.find((candidate) => toolName === `workit_${candidate}`);
       if (!family) {
         const removed = toolName.replace(/^workit_/u, "");
         return resultForClient({

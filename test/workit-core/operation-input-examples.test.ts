@@ -5,7 +5,6 @@
 import { expect, test } from "bun:test";
 import {
   OPERATION_FAMILIES,
-  TOOL_FAMILIES,
   flatOperationJsonSchema,
   parseAdvertisedOperation,
   success,
@@ -30,7 +29,6 @@ const exampleOf = (error: string): Record<string, unknown> => {
 const filled = (example: Record<string, unknown>): Record<string, unknown> => {
   const out = { ...example };
   for (const key of ["findingId", "workerId", "decisionId"]) if (key in out) out[key] = ID;
-  if ("evidenceIds" in out) out.evidenceIds = [ID];
   return out;
 };
 
@@ -38,7 +36,6 @@ test("Given each OpenCode tool action, When an invalid payload is sent, Then the
   for (const family of OPERATION_FAMILIES)
     for (const action of OPERATION_ACTIONS[family]) {
       const label = `${family} ${action}`;
-      // Policy maps unknown keys to judgments, so a wrong-typed revision is the invalid part.
       const parsed = parseAdvertisedOperation(
         family,
         { action, notAField: "x", expectedRevision: 5 },
@@ -52,7 +49,7 @@ test("Given each OpenCode tool action, When an invalid payload is sent, Then the
     }
 });
 
-test("Given workit_worker report with assign's candidateId, When validated, Then the report is accepted and the note names the field and its action", () => {
+test("Given workit_worker report with a 3.x candidateId, When validated, Then the report is accepted and the note names the field", () => {
   const parsed = parseAdvertisedOperation(
     "worker",
     { action: "report", workerId: ID, outcome: "completed", summary: "s", candidateId: "1e8272b1" },
@@ -62,7 +59,7 @@ test("Given workit_worker report with assign's candidateId, When validated, Then
   expect(parsed.data).toMatchObject({ report: { outcome: "completed", summary: "s" } });
   expect(parsed.data).not.toHaveProperty("candidateId");
   expect(withInputNotes(parsed.data, success(null, null, "x"))).toMatchObject({
-    notes: ["ignored candidateId: it belongs to action: assign, not report"],
+    notes: ["ignored candidateId: gone since 4.0"],
   });
 });
 
@@ -74,10 +71,7 @@ test("Given {action: report, candidateId: x}, When normalized, Then it is still 
   );
   if (parsed.ok) throw new Error("a bare report was accepted");
   expect(parsed.error).toContain("worker report requires workerId, outcome, summary");
-  expect(parsed.error).toContain("ignored candidateId: it belongs to action: assign, not report");
-  expect(parsed.error).toContain(
-    `worker report takes ${flatActionKeys("worker", "report")!.accepted.join(", ")}.`,
-  );
+  expect(parsed.error).toContain("ignored candidateId: gone since 4.0");
   expect(exampleOf(parsed.error)).toEqual({
     action: "report",
     workerId: "<workerId>",
@@ -117,66 +111,10 @@ test("Given a key no action takes, or a stray field on a family outside finding 
   }
 });
 
-test("Given a 64-hex candidateId, When validated, Then it is kept: only what cannot be a candidate id is ignored", () => {
-  const candidateId = "a".repeat(64);
-  const parsed = parseAdvertisedOperation(
-    "finding",
-    { action: "record", claim: "c", consequence: "q", candidateId },
-    "opencode",
-  );
-  if (!parsed.ok) throw new Error(parsed.error);
-  expect(parsed.data).toMatchObject({ candidateId });
-  expect(withInputNotes(parsed.data, success(null, null, "x"))).not.toHaveProperty("notes");
-});
-
-const DIGEST = "0123456789abcdef".repeat(4);
 const CALLS = [
   ["finding", { action: "record", claim: "c", consequence: "q" }],
   ["worker", { action: "assign", role: "implementer", objective: "o", stoppingCondition: "s" }],
 ] as const;
-
-test("Given a candidateId one character off a real one, When a finding or an assign carries it, Then it is refused with the form it needs, never dropped", () => {
-  for (const [family, call] of CALLS)
-    for (const candidateId of [
-      DIGEST.slice(1),
-      `${DIGEST}0`,
-      `${DIGEST.slice(1)}g`,
-      `${DIGEST.slice(0, 30)}-${DIGEST.slice(31)}`,
-      `sha256:${DIGEST}`,
-    ]) {
-      const parsed = parseAdvertisedOperation(family, { ...call, candidateId }, "opencode");
-      const label = `${family} ${candidateId}`;
-      if (parsed.ok) throw new Error(`${label} was accepted`);
-      expect(parsed.error, label).toContain("exactly 64 lowercase hex characters");
-      expect(parsed.error, label).toContain("leave candidateId out");
-      expect(exampleOf(parsed.error), label).toHaveProperty("candidateId");
-    }
-  const upper = parseAdvertisedOperation(
-    "finding",
-    { ...CALLS[0][1], candidateId: DIGEST.toUpperCase() },
-    "opencode",
-  );
-  if (upper.ok) throw new Error("an uppercase digest was accepted");
-  expect(exampleOf(upper.error)).toMatchObject({ candidateId: DIGEST });
-});
-
-test("Given a git SHA or a label as candidateId, When a finding or an assign carries it, Then it is still ignored with a note", () => {
-  const sha = DIGEST.slice(0, 40);
-  for (const [family, call] of CALLS)
-    for (const candidateId of [
-      sha.slice(0, 7),
-      sha,
-      "e2e-0535e17",
-      `e2e-${sha}`,
-      "the last build",
-    ]) {
-      const parsed = parseAdvertisedOperation(family, { ...call, candidateId }, "opencode");
-      if (!parsed.ok) throw new Error(parsed.error);
-      expect(withInputNotes(parsed.data, success(null, null, "x"))).toMatchObject({
-        notes: [expect.stringContaining(candidateId)],
-      });
-    }
-});
 
 test('Given an empty paths or exclusions list, When a finding or an assign carries it, Then [] and "" stay no path, a blank entry is refused by name, and neither becomes the whole checkout', () => {
   const scopeOf = (data: unknown) => {
@@ -239,7 +177,7 @@ const violations = (schema: Schema, value: Record<string, unknown>): string[] =>
 };
 
 test("Given each action of each workit_* tool, When its example is generated, Then it validates against that action's advertised schema", () => {
-  for (const family of TOOL_FAMILIES)
+  for (const family of OPERATION_FAMILIES)
     for (const action of OPERATION_ACTIONS[family]) {
       const schema = actionOperationJsonSchema(family, action) as Schema;
       const example = exampleOperation(family, action);
@@ -265,8 +203,7 @@ test("Given the family schema, When advertised, Then its action description list
   const action = (
     flatOperationJsonSchema("worker") as { properties: { action: { description: string } } }
   ).properties.action.description;
-  expect(action).toContain("report: workerId*, outcome*, summary*, evidenceIds, findingIds");
+  expect(action).toContain("report: workerId*, outcome*, summary*, findingIds");
   expect(action).toContain("cancel: workerId*, reason*");
-  expect(action).toMatch(/assign: [^;]*candidateId/);
-  expect(action).not.toMatch(/report: [^;]*candidateId/);
+  expect(action).not.toMatch(/candidateId|evidenceIds|requirementIds/);
 });

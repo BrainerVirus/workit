@@ -1158,33 +1158,24 @@ refused). The payload is validated before anything is posted. The issue or
 comment URL is stored in the finding's refs as an `external` ref.
 
 `workit finding resolve` without `--task` goes to whichever task of the
-checkout holds the finding, so a lead can resolve a helper's finding. The
-engine matches evidence as follows:
+checkout holds the finding, so a lead can resolve a helper's finding. What
+each disposition needs:
 
-| Disposition | Accepted evidence                                                                                                                                   |
-| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `fixed`     | `check` or `review` evidence with result `passed`, recorded after the finding, still current on the tree (on a candidate when the finding has one) |
-| `dismissed` | any kind with result `passed` or `failed`, on the finding's candidate (or none for both), sharing a ref with the finding or making the same claim   |
-| `deferred`  | an approved `limitation` decision that covers the finding's scope and names an `acceptanceAllowed` requirement                                      |
+| Disposition | Needs                                                                                              |
+| ----------- | -------------------------------------------------------------------------------------------------- |
+| `fixed`     | a `workit check` that passed after the finding was recorded and is still current on the tree       |
+| `dismissed` | a reason                                                                                           |
+| `deferred`  | a reason; `decisionIds` may name the user's decision                                               |
 
-A `fixed` finding stays fixed when the branch moves on. It re-opens only on
-failed evidence that shares a ref with it. To close the task, any check or
-review that passes on the current tree and was recorded after the finding is
-enough, so re-running the check re-verifies every fix without resolving each
-one again ([review](review.md)).
+A `fixed` finding finds its check by itself, names it in the resolution and
+stays fixed when the branch moves on. `workit task close --outcome verified`
+is refused while a finding is open ([review](review.md)).
 
-When a resolve is refused, the error states the rule and lists the evidence
-ids in the task that fit it. If none fit, it gives the
-`workit evidence record` command to run. The CLI and every tool host return
-the same text.
-
-A helper (a worker launched by OpenCode) can resolve a finding it
-recorded itself while the finding is open, as `fixed` or `dismissed`, citing
-only evidence it recorded itself. So a reviewer that records a finding and then
-a passing check closes the finding in one call. A finding recorded by someone
-else, and any deferral or reopening, is left to the lead. Once the lead
-resolves or reopens a helper's finding, the lead owns it and the helper can no
-longer resolve it.
+A helper (a worker launched by OpenCode) can resolve a finding it recorded
+itself while the finding is open, as `fixed` or `dismissed`. A finding recorded
+by someone else, and any deferral or reopening, is left to the lead. Once the
+lead resolves or reopens a helper's finding, the lead owns it and the helper
+can no longer resolve it.
 
 A payload with wrong keys is refused with the fix for each key and one valid
 payload for that action (`Example: {"action":"resolve",…}`). A worker

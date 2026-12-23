@@ -24,7 +24,6 @@ import type { NativeWorkerVerifier } from "./workers";
 import {
   captureCandidate,
   evaluateEvidence,
-  evaluateRequirements,
   signalFreshness,
   treeFreshness,
   type CandidateEnvironment,
@@ -122,29 +121,17 @@ export function taskView(
       ? captureCandidate(store.root, task.intent.data.scope, environment())
       : success<Candidate | null>(null, null, task.candidates.at(-1) ?? null);
   if (!current.ok) return current;
-  const evaluationWorkspace = workspace.data;
-  const tree = freshness;
-  const requirements = evaluateRequirements(
-    task,
-    evaluationWorkspace,
-    context.capabilities,
-    current.data,
-    store.root,
-    context.caller,
-    tree,
-  );
   return success(task.revision, workspace.data.revision, {
     task,
-    workspace: evaluationWorkspace,
+    workspace: workspace.data,
     capabilities: context.capabilities,
-    requirements,
-    evidence: evaluateEvidence(task, current.data, tree),
+    evidence: evaluateEvidence(task, current.data, freshness),
   });
 }
 
 /**
  * Compact task context for per-turn host injection. Unlike `inspect`
- * view:"full", it never captures a candidate: evidence and requirements are
+ * view:"full", it never captures a candidate: evidence is
  * judged against the last recorded candidate, and live staleness is
  * detected by evidence, close, resume, and full inspection, which capture.
  */

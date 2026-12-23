@@ -92,13 +92,11 @@ PARSERS.finding = [...PARSERS.finding, "task.ts#runFindingList"];
 
 // Flags a parser names but does not accept for this verb.
 const NOT_ACCEPTED: Record<string, string[]> = {
-  // parseTaskArgs reads --judge/--ref/--why only when the family is policy,
-  // and --status only for `task list`.
+  // parseTaskArgs reads --status only for `task list`.
   ...Object.fromEntries(
     TASK_FAMILY_NAMES.map((name) => [
       name,
       [
-        ...(name === "policy" ? [] : ["--judge", "--ref", "--why"]),
         ...(name === "task" || name === "finding" ? [] : ["--status"]),
         // --queue only for `finding record` (#439).
         ...(name === "finding" ? [] : ["--queue"]),
@@ -618,7 +616,7 @@ test("given -- after any verb or subcommand, then it ends the options: no-positi
   // The split is the usage grammar's: spot-check both sides.
   const labels = (rows: string[][]) => rows.map((argv) => argv.slice(0, -2).join(" "));
   expect(labels(refused.map((row) => row.argv))).toEqual(
-    expect.arrayContaining(["gc", "init", "evidence record", "pr template", "git push", "handoff"]),
+    expect.arrayContaining(["gc", "init", "finding record", "pr template", "git push", "handoff"]),
   );
   expect(labels(positional)).toEqual(
     expect.arrayContaining(["task note", "git commit", "check", "launch", "grant"]),

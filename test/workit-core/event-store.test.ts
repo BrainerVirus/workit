@@ -117,22 +117,14 @@ const cli = async (cwd: string, argv: string[], env: Record<string, string> = {}
 // ---------------------------------------------------------------------------
 // implicit task
 
-test("Given a fresh branch, When the agent records evidence, Then a task exists for that branch without an explicit start call", () => {
+test("Given a fresh branch, When the agent records a finding, Then a task exists for that branch without an explicit start call", () => {
   const root = repo("feature/fresh");
   expect(implicit(root, false)).toBeNull();
-  const recorded = coreFor(root).evidence({
+  const recorded = coreFor(root).finding({
     schemaVersion: 1,
     action: "record",
-    evidence: {
-      kind: "investigation",
-      claim: "looked at the parser",
-      requirementIds: [],
-      result: "passed",
-      summary: "parser reads one line at a time",
-      refs: [],
-      exitCode: null,
-      reviewContext: null,
-    },
+    claim: "the parser drops a line",
+    consequence: "a lost record",
   });
   expect(recorded.ok).toBe(true);
   const found = implicit(root, false);
@@ -144,7 +136,7 @@ test("Given a fresh branch, When the agent records evidence, Then a task exists 
       intent: { data: { objective: "Work on branch feature/fresh" } },
     },
   });
-  expect(found!.task.evidence).toHaveLength(1);
+  expect(found!.task.findings).toHaveLength(1);
   // Reads never create it.
   const other = repo("feature/other");
   expect(coreFor(other).task({ schemaVersion: 1, action: "inspect" })).toMatchObject({

@@ -227,7 +227,7 @@ test("lineage: given a sibling-worktree bound worker, when it calls a task verb 
   }
 });
 
-test("lineage: given a judge binding (reviewer, synthetic worker id) on the lead's task, when it records review evidence and reports, then both resolve; a task lifecycle call is refused", () => {
+test("lineage: given a judge binding (reviewer, synthetic worker id) on the lead's task, when it records a finding and reports, then both resolve; a task lifecycle call is refused", () => {
   const { main, sibling } = repository();
   const { store, taskId } = leadTask(main);
   const judgeId = newId();
@@ -245,20 +245,12 @@ test("lineage: given a judge binding (reviewer, synthetic worker id) on the lead
     }),
   );
 
-  const evidenceId = idOf(
-    judge.evidence({
+  const findingId = idOf(
+    judge.finding({
       schemaVersion: 1,
       action: "record",
-      evidence: {
-        kind: "review",
-        claim: "the diff matches the spec",
-        requirementIds: [],
-        result: "passed",
-        summary: "reviewed",
-        refs: [],
-        exitCode: null,
-        reviewContext: { kind: "host", host: judgeCaller.host, handle: judgeCaller.actor },
-      },
+      claim: "the diff misses a case",
+      consequence: "a crash",
     }),
   );
   const reported = judge.worker(
@@ -266,8 +258,7 @@ test("lineage: given a judge binding (reviewer, synthetic worker id) on the lead
       report: {
         outcome: "completed",
         summary: "verified",
-        evidenceIds: [evidenceId],
-        findingIds: [],
+        findingIds: [findingId],
       },
     }),
   );
@@ -279,7 +270,7 @@ test("lineage: given a judge binding (reviewer, synthetic worker id) on the lead
         state: "stopped",
         assignment: { role: "reviewer" },
         session: { handle: "judge-session" },
-        report: { summary: "verified", evidenceIds: [evidenceId] },
+        report: { summary: "verified", findingIds: [findingId], evidenceIds: [] },
       },
     },
   });

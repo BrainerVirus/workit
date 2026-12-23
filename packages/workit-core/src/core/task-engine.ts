@@ -14,8 +14,6 @@ import {
   type Entry,
   type Evidence,
   type Finding,
-  type Judgment,
-  type Policy,
   provenanceSchema,
   type Ref,
   type Result,
@@ -35,29 +33,12 @@ import {
   scopeGap,
 } from "./task-contract";
 import { parseOperation } from "./operations";
-import { diffPolicy, resolvePolicy } from "./policy-resolver";
 import {
   explainInvalidOperation,
   inputNotes,
   normalizeOperationInput,
   withInputNotes,
 } from "./operation-input";
-import { acceptedEvidenceText, resolveExample, type ResolveDisposition } from "./finding-evidence";
-import { latestJudgment } from "./policy/derive";
-import {
-  givenReason,
-  judgeInputSummary,
-  liftedBlockers,
-  normalizeJudgment,
-  ownLiftedBlockers,
-} from "./policy/judgment";
-import { MAX_LINE_BYTES, appendObserved, observedRowBytes } from "../ledger";
-
-/** Refs kept in a `policy.judged` row (the task store keeps all of them). */
-const MAX_JUDGED_REFS = 5;
-import { currentBranch, headSha } from "../git/rev";
-import { resolveAutonomy, type VerificationMode } from "../autonomy";
-
 import { TaskStore, type TaskMutation } from "./task-store";
 import {
   compactContext,
@@ -88,25 +69,11 @@ import {
 import {
   boundTaskSummary,
   captureCandidate,
-  checkPin,
   treeFreshness,
   type Freshness,
-  evaluateClosure,
   evaluateEvidence,
-  evaluateRequirements,
-  findingVerificationPasses,
-  resolveBinding,
   verifyDecisionContentAtRoot,
 } from "./task-evaluation";
-
-/** The user-config verification mode for `root`; `self` when it cannot be read. */
-const workspaceVerification = (root: string): VerificationMode => {
-  try {
-    return resolveAutonomy(root).verification;
-  } catch {
-    return "self";
-  }
-};
 
 export type { OperationContext } from "./task-view";
 
@@ -133,6 +100,9 @@ const provenance = (
   session: { kind: "host" as const, host: context.caller.host, handle: context.caller.actor },
   workerId: context.workerId ?? null,
 });
+
+/** A worker's report as sent. */
+type ReportInput = Omit<WorkerReport, "evidenceIds">;
 
 type WorkerBinding = {
   owner: object;
@@ -371,10 +341,6 @@ const TASK_SCOPED_ACTIONS: ReadonlySet<string> = new Set([
   "task.pause",
   "task.resume",
   "task.close",
-  "policy.assess",
-  "policy.preview",
-  "policy.explain",
-  "evidence.record",
   "finding.record",
   "finding.resolve",
   "decision.record",
@@ -421,30 +387,23 @@ const fullIds = (
   return success(null, null, [...out]);
 };
 
-/** A report citing records its task does not hold: which ones, and the report without them. */
-const unknownReportRecords = (
-  input: { workerId: string; report: WorkerReport },
-  own: { evidence: readonly string[]; findings: readonly string[] },
-  known: { evidence: readonly string[]; findings: readonly string[] },
+/** A report citing findings its worker did not record: which ones, and the report without them. */
+const unknownReportFindings = (
+  input: { workerId: string; report: ReportInput },
+  unknown: readonly string[],
 ): Result<never> => {
-  const { report } = input;
-  const unknown = [
-    ...report.evidenceIds.filter((ref) => !known.evidence.includes(ref)),
-    ...report.findingIds.filter((ref) => !known.findings.includes(ref)),
-  ];
-  const evidenceIds = report.evidenceIds.filter((ref) => own.evidence.includes(ref));
-  const findingIds = report.findingIds.filter((ref) => own.findings.includes(ref));
+  const { outcome, findingIds } = input.report;
+  const known = findingIds.filter((ref) => !unknown.includes(ref));
   const example = JSON.stringify({
     action: "report",
     workerId: input.workerId,
-    outcome: report.outcome,
+    outcome,
     summary: "<summary as sent>",
-    ...(evidenceIds.length ? { evidenceIds } : {}),
-    ...(findingIds.length ? { findingIds } : {}),
+    ...(known.length ? { findingIds: known } : {}),
   });
   return failure(
     "invalid_input",
-    `worker report references an unknown record (not on this task: ${unknown.join(", ")}); cite only evidence and findings you recorded with workit_evidence or workit_finding, and name anything else in the summary. Example: ${example}`,
+    `worker report references a finding you did not record: ${unknown.join(", ")}; cite only findings you recorded with workit_finding, and name anything else in the summary. Example: ${example}`,
     { guidance: example },
   );
 };
@@ -453,8 +412,6 @@ const unknownReportRecords = (
 const CREATING_ACTIONS: ReadonlySet<string> = new Set([
   "task.revise",
   "task.progress",
-  "policy.assess",
-  "evidence.record",
   "finding.record",
   "decision.record",
   "worker.assign",
@@ -829,243 +786,10 @@ export class WorkitCore {
     }
   }
 
-  policy(request: unknown): Result<Policy | null> {
-    const resolved = this.implicitTask("policy", request);
-    if (!resolved.ok) return resolved;
-    const value = resolved.data;
-    return this.retryOmittedRevisions(value, () => this.policyOnce(value));
-  }
-
-  private policyOnce(request: unknown): Result<Policy | null> {
-    const root = this.contextRootError();
-    if (!root.ok) return root;
-    const parsed = parseRequest("policy", request);
-    if (!parsed.ok) return parsed;
-    const input = parsed.data;
-    const task = this.store.readTask(input.taskId);
-    if (!task.ok) return task;
-    if (input.action === "explain") return success(task.data.revision, null, task.data.policy);
-    if ((this.context.workerId ?? null) !== null)
-      return failure("permission_denied", "helpers cannot change task requirements");
-    this.fillRevisions(input, task.data);
-    const previous = latestJudgment(task.data);
-    const judged = normalizeJudgment(input.judgment, previous);
-    if (!judged.ok) return judged;
-    const judgment = judged.data.judgment;
-    const resolved = this.resolve(task.data, judgment);
-    if (!resolved.ok) return resolved;
-    if (input.action === "preview") return success(null, null, resolved.data);
-    if (input.action !== "assess")
-      return failure("invalid_transition", "unsupported policy action");
-    // M6: a session lifting a before-write blocker it judged itself gives a
-    // reason; every assess is recorded in the ledger below either way.
-    const lifted = liftedBlockers(previous, judgment);
-    const why = givenReason(input.judgment);
-    const own = ownLiftedBlockers(task.data.judgments ?? [], lifted, this.context.caller.actor);
-    if (own.length && !why)
-      return failure(
-        "invalid_input",
-        `this session judged ${own.join(" and ")} true on this task; lifting it needs a reason: re-run with --why "<reason>" (recorded in the ledger)`,
-      );
-    // The audit row is sized before anything changes, so a blocker is never
-    // lifted with a reason too long to record.
-    const audit = this.judgedRow(
-      task.data.id,
-      input.judgment,
-      judgment,
-      resolved.data,
-      lifted,
-      why,
-    );
-    const bytes = observedRowBytes(audit);
-    if (bytes > MAX_LINE_BYTES)
-      return failure(
-        "invalid_input",
-        `the judgment is too long to record in the ledger (${bytes} bytes; the limit is ${MAX_LINE_BYTES}): shorten --why and pass details by --ref <path>`,
-      );
-    const changed = this.store.mutateTask(
-      task.data.id,
-      input.expectedRevision,
-      (current, mutation) => {
-        if (current.status === "closed")
-          return failure("invalid_transition", "closed task cannot be assessed");
-        const nextChange = diffPolicy(
-          current.policy,
-          resolved.data,
-          "policy reassessed",
-          mutation.now,
-        );
-        const entry = {
-          id: newId(),
-          recordedAt: mutation.now,
-          provenance: provenance(this.context),
-          data: judgment,
-        };
-        const next = {
-          ...current,
-          constraints: this.context.constraints,
-          judgments: [...(current.judgments ?? []), entry],
-          // Older readers would drop judgments on rewrite: they fail closed instead.
-          critical: [...new Set([...(current.critical ?? []), "judgments"])],
-          policy: resolved.data,
-          policyChanges: nextChange
-            ? [...current.policyChanges, nextChange]
-            : current.policyChanges,
-        };
-        return success(mutation.revision, null, next);
-      },
-      trustedNow(this.context),
-    );
-    if (!changed.ok) return changed;
-    // Best effort: the assessment already stands in the task store.
-    appendObserved(this.store.root, audit);
-    return success(changed.data.revision, null, changed.data.policy);
-  }
-
-  /**
-   * The ledger row that makes a judge call auditable (M6): who judged, what
-   * was sent (the reason once, in `why`), what it resolved to, the
-   * requirements and the blockers it lifted. Refs are capped to keep the row
-   * within one ledger line.
-   */
-  private judgedRow(
-    taskId: string,
-    input: unknown,
-    judgment: Judgment,
-    policy: Policy | null,
-    lifted: readonly string[],
-    why: string | null,
-  ) {
-    const root = this.store.root;
-    const branch = currentBranch(root);
-    const { note: _note, refs, ...calls } = judgment;
-    return {
-      type: "policy.judged",
-      actor: {
-        host: this.context.caller.host,
-        session: this.context.caller.actor,
-        agentId: this.context.workerId ?? null,
-      },
-      branch,
-      head: branch ? headSha(root) : null,
-      taskId,
-      input: judgeInputSummary(input),
-      judgment: { ...calls, refs: refs.slice(0, MAX_JUDGED_REFS), refCount: refs.length },
-      requirements: (policy?.requirements ?? []).map((requirement) => requirement.ruleId),
-      lifted,
-      why,
-    };
-  }
-
-  evidence(request: unknown): Result<Entry<Evidence>> {
-    const resolved = this.implicitTask("evidence", request);
-    if (!resolved.ok) return resolved;
-    const value = resolved.data;
-    return this.retryOmittedRevisions(value, () => this.evidenceOnce(value));
-  }
-
-  private evidenceOnce(request: unknown): Result<Entry<Evidence>> {
-    const root = this.contextRootError();
-    if (!root.ok) return root;
-    const parsed = parseRequest("evidence", request);
-    if (!parsed.ok) return parsed;
-    const input = parsed.data;
-    const task = this.store.readTask(input.taskId);
-    if (!task.ok) return task;
-    if (task.data.status === "closed")
-      return failure("invalid_transition", "closed task cannot record evidence");
-    this.fillRevisions(input, task.data);
-    const helper =
-      (this.context.workerId ?? null) === null ? null : this.helperEntry(task.data, true, true);
-    if (helper && !helper.ok) return helper;
-    const evidence = input.evidence as Evidence;
-    if (
-      (evidence.result === "missing" || evidence.result === "skipped") &&
-      !evidence.summary.trim()
-    )
-      return failure("invalid_input", "missing or skipped evidence requires a reason");
-    if (evidence.kind === "review") {
-      if (!sameSession(evidence.reviewContext, this.context))
-        return failure("invalid_input", "review context must match the trusted caller session");
-    }
-    const currentCandidate = captureCandidate(
-      this.store.root,
-      task.data.intent.data.scope,
-      environment(),
-    );
-    if (!currentCandidate.ok) return currentCandidate;
-    // Resolve the binding first (explicit IDs, else the worker pin, else the
-    // current candidate), then validate and pin-check the resolved values —
-    // never the caller's possibly-empty fields. The input itself is untouched.
-    const pin = helper && helper.ok ? helper.data.data.assignment.candidateId : null;
-    const bound = resolveBinding(evidence, pin, currentCandidate.data.id);
-    if (helper?.ok) {
-      const assignment = helper.data.data.assignment;
-      if (
-        evidence.requirementIds.some((id: string) => !assignment.requirementIds.includes(id)) ||
-        !checkPin(assignment, bound.beforeCandidateId, bound.candidateId) ||
-        !refsWithinScope(evidence.refs, assignment.scope) ||
-        !refsWithinScope(evidence.refs, task.data.intent.data.scope)
-      )
-        return failure("permission_denied", "evidence is outside the worker assignment");
-    }
-    const knownCandidates = new Set(task.data.candidates.map((candidate) => candidate.id));
-    for (const candidateId of [bound.beforeCandidateId, bound.candidateId]) {
-      if (
-        candidateId &&
-        candidateId !== currentCandidate.data.id &&
-        !knownCandidates.has(candidateId)
-      )
-        return failure("invalid_input", "evidence candidate is not a captured candidate");
-    }
-    const boundEvidence = { ...evidence, ...bound };
-    const changed = this.store.mutateTask(
-      task.data.id,
-      input.expectedRevision,
-      (current, mutation) => {
-        const candidates = current.candidates.some((item) => item.id === currentCandidate.data.id)
-          ? current.candidates
-          : [...current.candidates, currentCandidate.data];
-        const entry = {
-          id: newId(),
-          recordedAt: mutation.now,
-          provenance: provenance(this.context, "agent_reported"),
-          data: boundEvidence,
-        };
-        return success(mutation.revision, null, {
-          ...current,
-          candidates,
-          evidence: [...current.evidence, entry],
-          findings: current.findings.map((finding) => {
-            if (finding.data.disposition === "open" || boundEvidence.result === "skipped")
-              return finding;
-            if (finding.data.disposition !== "fixed") return finding;
-            // A fix is a fact about the branch: it stands when the tree moves
-            // and reopens only on failed evidence that names its refs (#1005).
-            // Close still demands a current passing check or review.
-            const contradicted =
-              boundEvidence.result === "failed" &&
-              finding.data.refs.some((left: Ref) =>
-                boundEvidence.refs.some((right: Ref) => sameValue(left, right)),
-              );
-            return contradicted
-              ? { ...finding, data: { ...finding.data, disposition: "open", resolution: null } }
-              : finding;
-          }),
-        });
-      },
-      trustedNow(this.context),
-    );
-    if (!changed.ok) return changed;
-    return success(changed.data.revision, null, changed.data.evidence.at(-1)!);
-  }
-
   /**
    * Record a check the CLI itself ran and observed (`workit check`, design
    * §2.1 S9). Host-only, like observeDecision: the caller must be the workit
-   * CLI (never a helper), and agents reach evidence only through
-   * `evidence.record`, which stays agent_reported and cannot carry an
-   * observation. The entry is `host_observed` by `workit_cli`, keyed to the
+   * CLI, never a helper. The entry is `host_observed` by `workit_cli`, keyed to the
    * worktree tree in the observation, and the task lists the observation
    * path as critical so an older reader fails closed instead of dropping it.
    * Outside git (no tree key) it is bound to the current candidate instead.
@@ -1178,9 +902,8 @@ export class WorkitCore {
   }
 
   /**
-   * A decision is a durable, agent-asserted record (D2, D18). It satisfies
-   * `decisions` requirements and accepted limitations; it never authorizes an
-   * external effect, so no host attestation is minted or checked.
+   * A decision is a durable, agent-asserted record (D2, D18). It never authorizes
+   * an external effect, so no host attestation is minted or checked.
    */
   private recordDecision(request: unknown): Result<Entry<Decision>> {
     const root = this.contextRootError();
@@ -1213,16 +936,11 @@ export class WorkitCore {
         return failure("invalid_input", "decision task or workspace binding is invalid");
       const content = verifyDecisionContentAtRoot(this.store.root, binding);
       if (!content.ok) return content;
-      const knownRequirements = new Set(
-        task.data.policy?.requirements.map((item) => item.id) ?? [],
-      );
-      if (input.requirementIds.some((id: string) => !knownRequirements.has(id)))
-        return failure("invalid_input", "decision references an unknown requirement");
       const base = {
         purpose: input.purpose,
         binding,
         response: input.response,
-        requirementIds: input.requirementIds,
+        requirementIds: [],
         revoked: null,
       } satisfies Omit<Decision, "digest">;
       const data: Decision = { ...base, digest: decisionDigest(base) };
@@ -1237,9 +955,6 @@ export class WorkitCore {
         (current, mutation) => {
           if (current.status === "closed")
             return failure("invalid_transition", "closed task cannot record a decision");
-          const known = new Set(current.policy?.requirements.map((item) => item.id) ?? []);
-          if (input.requirementIds.some((id: string) => !known.has(id)))
-            return failure("invalid_input", "decision references an unknown requirement");
           const entry: Entry<Decision> = {
             id: newId(),
             recordedAt: mutation.now,
@@ -1316,12 +1031,9 @@ export class WorkitCore {
     if (input.action === "record") {
       if (helper?.ok) {
         const assignment = helper.data.data.assignment;
-        // A pinned helper's finding is about its pin unless it names another candidate.
-        input.candidateId ??= assignment.candidateId ?? null;
         if (
           !bindingCovers(assignment.scope, input.scope) ||
           !bindingCovers(task.data.intent.data.scope, input.scope) ||
-          !checkPin(assignment, null, input.candidateId ?? null) ||
           !refsWithinScope(input.refs, assignment.scope) ||
           !refsWithinScope(input.refs, task.data.intent.data.scope)
         )
@@ -1330,14 +1042,6 @@ export class WorkitCore {
             `finding is outside the worker assignment: its paths are ${assignment.scope.paths.join(", ")}`,
           );
       }
-      if (
-        input.candidateId &&
-        !task.data.candidates.some((candidate) => candidate.id === input.candidateId)
-      )
-        return failure(
-          "invalid_input",
-          "finding candidate is not a captured candidate; leave candidateId out",
-        );
       const changed = this.store.mutateTask(
         task.data.id,
         input.expectedRevision,
@@ -1350,7 +1054,7 @@ export class WorkitCore {
               claim: input.claim,
               consequence: input.consequence,
               scope: input.scope,
-              candidateId: input.candidateId ?? null,
+              candidateId: null,
               refs: input.refs,
               disposition: "open",
               resolution: null,
@@ -1392,8 +1096,8 @@ export class WorkitCore {
       return failure("invalid_input", "finding resolution requires a reason");
     const helperId = helper?.ok ? helper.data.id : null;
     if (helperId !== null) {
-      // #317/#319: a helper closes the finding it recorded with evidence it
-      // recorded; anyone else's finding, a deferral or a reopen is the lead's.
+      // #317/#319: a helper closes the finding it recorded; anyone else's
+      // finding, a deferral or a reopen is the lead's.
       if (finding.provenance.workerId !== helperId)
         return failure(
           "permission_denied",
@@ -1415,123 +1119,25 @@ export class WorkitCore {
           "helpers resolve their own findings as fixed or dismissed; deferring or reopening is the lead's",
         );
     }
-    // A refusal over evidence names what the disposition accepts and the ids
-    // that fit (#317). The CLI adds this itself across the checkout's tasks.
-    const refuse = (code: "invalid_input" | "permission_denied", message: string) => {
-      if (
-        input.disposition === "open" ||
-        (helperId === null && this.context.caller.host === "workit_cli")
-      )
-        return failure(code, message);
-      const pool =
-        helperId === null
-          ? task.data
-          : { evidence: task.data.evidence.filter((e) => e.provenance.workerId === helperId) };
-      const text = acceptedEvidenceText(pool, finding, input.disposition as ResolveDisposition);
-      const example = resolveExample(pool, finding, input.disposition as ResolveDisposition);
-      return failure(code, `${message}; ${text}. Example: ${example}`, { guidance: text });
-    };
-    const evidenceIds = fullIds(
-      "evidence",
-      input.evidenceIds,
-      task.data.evidence
-        .filter((entry) => helperId === null || entry.provenance.workerId === helperId)
-        .map((entry) => entry.id),
-    );
-    if (!evidenceIds.ok) return evidenceIds;
-    input.evidenceIds = evidenceIds.data;
     const decisionIds = fullIds(
       "decision",
       input.decisionIds,
       task.data.decisions.map((entry) => entry.id),
     );
     if (!decisionIds.ok) return decisionIds;
-    input.decisionIds = decisionIds.data;
-    const evidence = task.data.evidence.filter((entry) => input.evidenceIds.includes(entry.id));
-    const decisions = task.data.decisions.filter((entry) => input.decisionIds.includes(entry.id));
-    if (
-      evidence.length !== input.evidenceIds.length ||
-      decisions.length !== input.decisionIds.length
-    )
-      return refuse(
+    const unknown = decisionIds.data.filter(
+      (ref) => !task.data.decisions.some((entry) => entry.id === ref),
+    );
+    if (unknown.length)
+      return failure(
         "invalid_input",
-        `finding resolution references an unknown record: ${[
-          ...input.evidenceIds.filter((ref: string) => !evidence.some((entry) => entry.id === ref)),
-          ...input.decisionIds.filter(
-            (ref: string) => !decisions.some((entry) => entry.id === ref),
-          ),
-        ].join(", ")}`,
+        `finding resolution references an unknown decision: ${unknown.join(", ")}`,
       );
-    if (helperId !== null) {
-      if (evidence.length === 0)
-        return refuse("permission_denied", "a helper's resolution requires its own evidence");
-      if (evidence.some((entry) => entry.provenance.workerId !== helperId))
-        return refuse(
-          "permission_denied",
-          "a helper resolves with evidence it recorded, not another session's",
-        );
-    }
+    const evidenceIds: string[] = [];
     if (input.disposition === "fixed") {
-      const current = captureCandidate(this.store.root, task.data.intent.data.scope, environment());
-      if (!current.ok) return current;
-      const evaluations = evaluateEvidence(task.data, current.data, treeFreshness(this.store.root));
-      const verified = evidence.some((entry) => {
-        const evaluation = evaluations.find((item) => item.evidenceId === entry.id);
-        return (
-          entry.recordedAt >= finding.recordedAt &&
-          findingVerificationPasses(finding.data.candidateId, {
-            kind: entry.data.kind,
-            candidateId: entry.data.candidateId,
-            status: evaluation?.status ?? "missing",
-          })
-        );
-      });
-      if (!verified)
-        return refuse("permission_denied", "fixed findings require passing verification evidence");
-    }
-    if (input.disposition === "dismissed" && evidence.length === 0)
-      return refuse("permission_denied", "dismissal requires supporting evidence");
-    if (input.disposition === "dismissed") {
-      const relevant = evidence.every((entry) => {
-        if (entry.data.result === "missing" || entry.data.result === "skipped") return false;
-        const candidateMatches =
-          finding.data.candidateId === null
-            ? entry.data.candidateId === null
-            : entry.data.candidateId === finding.data.candidateId ||
-              entry.data.beforeCandidateId === finding.data.candidateId;
-        const referenceMatches = finding.data.refs.some((left) =>
-          entry.data.refs.some((right) => sameValue(left, right)),
-        );
-        return candidateMatches && (referenceMatches || entry.data.claim === finding.data.claim);
-      });
-      if (!relevant)
-        return refuse("permission_denied", "dismissal evidence is unrelated to the finding");
-    }
-    if (input.disposition === "deferred") {
-      const workspace = this.store.readWorkspace();
-      if (!workspace.ok) return workspace;
-      if (!workspace.data) return failure("not_found", "workspace not found");
-      const allowed = decisions.some(
-        (entry) =>
-          entry.provenance.kind !== "imported" &&
-          entry.data.purpose === "limitation" &&
-          entry.data.response === "approved" &&
-          entry.data.revoked === null &&
-          verifyDecisionContentAtRoot(this.store.root, entry.data.binding).ok &&
-          entry.data.binding.taskId === task.data.id &&
-          entry.data.binding.workspaceId === workspace.data!.id &&
-          bindingCovers(entry.data.binding.scope, finding.data.scope) &&
-          entry.data.requirementIds.some((id: string) =>
-            task.data.policy?.requirements.some(
-              (requirement) => requirement.id === id && requirement.acceptanceAllowed,
-            ),
-          ),
-      );
-      if (!allowed)
-        return refuse(
-          "permission_denied",
-          "deferred findings require an approved limitation decision",
-        );
+      const check = this.passingCheck(task.data, finding);
+      if (!check.ok) return check;
+      evidenceIds.push(check.data);
     }
     const changed = this.store.mutateTask(
       task.data.id,
@@ -1554,8 +1160,8 @@ export class WorkitCore {
                 disposition: input.disposition,
                 resolution: {
                   reason: input.reason,
-                  evidenceIds: input.evidenceIds,
-                  decisionIds: input.decisionIds,
+                  evidenceIds,
+                  decisionIds: decisionIds.data,
                 },
               };
         const updated = { ...existing, data };
@@ -1573,6 +1179,25 @@ export class WorkitCore {
     return entry
       ? success(changed.data.revision, null, entry)
       : failure("recovery_required", "finding disappeared");
+  }
+
+  /** The newest check that passed after `finding` was recorded and still holds on this tree. */
+  private passingCheck(task: TaskRecord, finding: Entry<Finding>): Result<string> {
+    const current = captureCandidate(this.store.root, task.intent.data.scope, environment());
+    if (!current.ok) return current;
+    const statuses = evaluateEvidence(task, current.data, treeFreshness(this.store.root));
+    const found = task.evidence.findLast(
+      (entry, index) =>
+        statuses[index].status === "passed" &&
+        (entry.data.kind === "check" || entry.data.kind === "review") &&
+        entry.recordedAt >= finding.recordedAt,
+    );
+    return found
+      ? success(null, null, found.id)
+      : failure(
+          "permission_denied",
+          "a fixed finding needs a check that passed after it was recorded and is current on this tree: run `workit check <name>`, then resolve it again",
+        );
   }
 
   worker(request: unknown): Result<Entry<Worker>> {
@@ -1647,49 +1272,7 @@ export class WorkitCore {
         )
       )
         return failure("invalid_input", "worker assignment references an unknown decision");
-      if (
-        input.assignment.requirementIds.some(
-          (id: string) =>
-            !task.data.policy?.requirements.some((requirement) => requirement.id === id),
-        )
-      )
-        return failure("invalid_input", "worker assignment references an unknown requirement");
-      const reviewRequirements = (task.data.policy?.requirements ?? []).filter(
-        (requirement) => requirement.dimension === "review",
-      );
-      if (
-        input.assignment.role === "reviewer" &&
-        input.assignment.requirementIds.length === 0 &&
-        reviewRequirements.length
-      )
-        return failure(
-          "invalid_input",
-          `reviewer assignment needs the review requirement ids it will evidence. Example: ${JSON.stringify(
-            {
-              action: "assign",
-              role: "reviewer",
-              objective: "<objective as sent>",
-              // Left out, the scope would be the whole checkout.
-              paths: input.assignment.scope.paths,
-              exclusions: input.assignment.scope.exclusions,
-              stoppingCondition: "<stoppingCondition as sent>",
-              ...(input.assignment.candidateId
-                ? { candidateId: input.assignment.candidateId }
-                : {}),
-              requirementIds: reviewRequirements.map((requirement) => requirement.id),
-            },
-          )}`,
-          { requirementIds: reviewRequirements.map((requirement) => requirement.id) },
-        );
-      if (
-        input.assignment.candidateId &&
-        !task.data.candidates.some((candidate) => candidate.id === input.assignment.candidateId)
-      )
-        return failure(
-          "invalid_input",
-          "worker assignment references an unknown candidate; leave candidateId out",
-        );
-      input.assignment.candidateId ??= null;
+      const assignment = { ...input.assignment, requirementIds: [], candidateId: null };
       const workerId = newId();
       const changed = this.store.mutateTaskAndWorkspace({
         taskId: task.data.id,
@@ -1702,7 +1285,7 @@ export class WorkitCore {
             id: workerId,
             recordedAt: mutation.now,
             provenance: provenance(this.context, "agent_reported"),
-            data: { assignment: input.assignment, state: "assigned", session: null, report: null },
+            data: { assignment, state: "assigned", session: null, report: null },
           };
           return success(mutation.revision, null, {
             ...current,
@@ -1745,39 +1328,12 @@ export class WorkitCore {
         .map((candidate) => candidate.id);
       const reported = fullIds("finding", input.report.findingIds, ownFindings);
       if (!reported.ok) return reported;
-      input.report.findingIds = reported.data;
-      const ownEvidence = task.data.evidence
-        .filter((candidate) => candidate.provenance.workerId === helperId)
-        .map((candidate) => candidate.id);
-      const cited = fullIds("evidence", input.report.evidenceIds, ownEvidence);
-      if (!cited.ok) return cited;
-      input.report.evidenceIds = cited.data;
-      const evidence = task.data.evidence.filter((candidate) =>
-        input.report.evidenceIds.includes(candidate.id),
-      );
+      const unknown = reported.data.filter((ref) => !ownFindings.includes(ref));
+      if (unknown.length) return unknownReportFindings(input, unknown);
       const findings = task.data.findings.filter((candidate) =>
-        input.report.findingIds.includes(candidate.id),
+        reported.data.includes(candidate.id),
       );
       if (
-        evidence.length !== input.report.evidenceIds.length ||
-        findings.length !== input.report.findingIds.length
-      )
-        return unknownReportRecords(
-          input,
-          { evidence: ownEvidence, findings: ownFindings },
-          {
-            evidence: evidence.map((candidate) => candidate.id),
-            findings: findings.map((candidate) => candidate.id),
-          },
-        );
-      if (
-        evidence.some((candidate) => candidate.provenance.workerId !== helperId) ||
-        findings.some((candidate) => candidate.provenance.workerId !== helperId) ||
-        evidence.some(
-          (candidate) =>
-            !refsWithinScope(candidate.data.refs, helper.data.data.assignment.scope) ||
-            !refsWithinScope(candidate.data.refs, task.data.intent.data.scope),
-        ) ||
         findings.some(
           (candidate) =>
             !refsWithinScope(candidate.data.refs, helper.data.data.assignment.scope) ||
@@ -1785,6 +1341,11 @@ export class WorkitCore {
         )
       )
         return failure("permission_denied", "worker report is outside the worker assignment");
+      const recorded: WorkerReport = {
+        ...input.report,
+        findingIds: reported.data,
+        evidenceIds: [],
+      };
       const report = (current: TaskRecord, mutation: { revision: string; now: Utc }) =>
         success(mutation.revision, null, {
           ...current,
@@ -1793,7 +1354,7 @@ export class WorkitCore {
               ? {
                   ...candidate,
                   recordedAt: mutation.now,
-                  data: { ...candidate.data, report: input.report },
+                  data: { ...candidate.data, report: recorded },
                 }
               : candidate,
           ),
@@ -1882,12 +1443,12 @@ export class WorkitCore {
 
   /**
    * A judge's report (lineage.ts): recorded on the lead's task under the
-   * judge's own worker id as a stopped reviewer, citing only the evidence and
-   * findings its own session recorded. A repeat report replaces the last.
+   * judge's own worker id as a stopped reviewer, citing only the findings its
+   * own session recorded. A repeat report replaces the last.
    */
   private judgeReport(
     task: TaskRecord,
-    input: { workerId: string; expectedRevision?: string; report: WorkerReport },
+    input: { workerId: string; expectedRevision?: string; report: ReportInput },
     lineage: Extract<Lineage, { kind: "judge" }>,
   ): Result<Entry<Worker>> {
     const refused = authorizeReport(lineage, { taskId: task.id, workerId: input.workerId });
@@ -1898,32 +1459,12 @@ export class WorkitCore {
     const existing = task.workers.find((entry) => entry.id === lineage.workerId);
     if (existing && !sameSession(existing.data.session, this.context))
       return failure("permission_denied", "worker session does not match the caller");
-    const ids = (entries: readonly Entry<unknown>[]) => entries.map((entry) => entry.id);
-    const ownIds = {
-      evidence: ids(task.evidence.filter(own)),
-      findings: ids(task.findings.filter(own)),
-    };
-    const evidenceIds = fullIds("evidence", input.report.evidenceIds, ownIds.evidence);
-    if (!evidenceIds.ok) return evidenceIds;
-    const findingIds = fullIds("finding", input.report.findingIds, ownIds.findings);
+    const ownIds = task.findings.filter(own).map((entry) => entry.id);
+    const findingIds = fullIds("finding", input.report.findingIds, ownIds);
     if (!findingIds.ok) return findingIds;
-    const report = {
-      ...input.report,
-      evidenceIds: evidenceIds.data,
-      findingIds: findingIds.data,
-    };
-    const evidence = task.evidence.filter((entry) => report.evidenceIds.includes(entry.id));
-    const findings = task.findings.filter((entry) => report.findingIds.includes(entry.id));
-    if (
-      evidence.length !== report.evidenceIds.length ||
-      findings.length !== report.findingIds.length
-    )
-      return unknownReportRecords({ workerId: input.workerId, report }, ownIds, {
-        evidence: ids(evidence),
-        findings: ids(findings),
-      });
-    if (!evidence.every(own) || !findings.every(own))
-      return failure("permission_denied", "worker report is outside the worker assignment");
+    const unknown = findingIds.data.filter((ref) => !ownIds.includes(ref));
+    if (unknown.length) return unknownReportFindings(input, unknown);
+    const report: WorkerReport = { ...input.report, findingIds: findingIds.data, evidenceIds: [] };
     const host = this.context.caller.host;
     const update: TaskMutation = (current, mutation) => {
       const entry: Entry<Worker> = {
@@ -1997,35 +1538,10 @@ export class WorkitCore {
     });
   }
 
-  private resolve(task: TaskRecord, judgment: Judgment): Result<Policy> {
-    return resolvePolicy({
-      intent: task.intent.data,
-      judgment,
-      constraints: this.context.constraints,
-      verification: workspaceVerification(this.context.root),
-    });
-  }
-
   private summary(task: TaskRecord, owner?: WorkspaceRecord): Result<TaskSummary> {
     const workspace = owner ? success(null, null, owner) : this.store.readWorkspace();
     if (!workspace.ok) return workspace;
     if (!workspace.data) return failure("not_found", "workspace not found");
-    const historical = task.status === "closed" ? task.candidates.at(-1) : undefined;
-    const current = historical
-      ? success(null, null, historical)
-      : captureCandidate(this.store.root, task.intent.data.scope, environment());
-    if (!current.ok) return current;
-    const evaluationWorkspace = workspace.data;
-    const tree = treeFreshness(this.store.root);
-    const requirements = evaluateRequirements(
-      task,
-      evaluationWorkspace,
-      this.context.capabilities,
-      current.data,
-      this.store.root,
-      this.context.caller,
-      tree,
-    );
     return success(task.revision, workspace.data.revision, {
       id: task.id,
       revision: task.revision,
@@ -2037,8 +1553,6 @@ export class WorkitCore {
       status: task.status,
       closure: task.closure,
       progress: task.progress,
-      policy: task.policy,
-      requirements,
     });
   }
 
@@ -2071,17 +1585,6 @@ export class WorkitCore {
     this.fillRevisions(input, task.data, workspace.data);
     const blocker = status === "paused" ? null : this.activeWorkerBlocker(task.data);
     if (blocker) return blocker;
-    let pauseCandidate: import("./task-contract").Candidate | null = null;
-    if (status === "paused") {
-      // Freezing records the tree state the task resumes from.
-      const captured = captureCandidate(
-        this.store.root,
-        task.data.intent.data.scope,
-        environment(),
-      );
-      if (!captured.ok) return captured;
-      pauseCandidate = captured.data;
-    }
     const changed = this.store.mutateTaskAndWorkspace({
       taskId: task.data.id,
       expectedRevision: input.expectedRevision,
@@ -2092,11 +1595,6 @@ export class WorkitCore {
         success(context.revision, null, {
           ...current,
           status,
-          candidates:
-            pauseCandidate &&
-            !current.candidates.some((candidate) => candidate.id === pauseCandidate.id)
-              ? [...current.candidates, pauseCandidate]
-              : current.candidates,
           progress: current.progress,
           pauseReason: status === "paused" ? (input.reason ?? null) : null,
         }),
@@ -2153,7 +1651,7 @@ export class WorkitCore {
             data: input.intent,
           },
           policy: null,
-          progress: { ...current.progress, summary: `Policy invalidated: ${input.reason}` },
+          progress: { ...current.progress, summary: `Revised: ${input.reason}` },
         }),
     });
     if (!changed.ok) return changed;
@@ -2173,32 +1671,12 @@ export class WorkitCore {
     const blocker = this.activeWorkerBlocker(task.data);
     if (blocker) return blocker;
     this.fillRevisions(input, task.data, workspace.data);
-    const current = captureCandidate(this.store.root, task.data.intent.data.scope, environment());
-    if (!current.ok) return current;
-    const withCandidate = current.data;
-    const taskForView =
-      withCandidate.id === task.data.candidates.at(-1)?.id
-        ? task.data
-        : { ...task.data, candidates: [...task.data.candidates, withCandidate] };
-    const tree = treeFreshness(this.store.root);
-    const requirements = evaluateRequirements(
-      taskForView,
-      workspace.data,
-      this.context.capabilities,
-      withCandidate,
-      this.store.root,
-      this.context.caller,
-      tree,
-    );
-    const view = {
-      task: taskForView,
-      workspace: workspace.data,
-      capabilities: this.context.capabilities,
-      requirements,
-      evidence: evaluateEvidence(taskForView, withCandidate, tree),
-    } satisfies TaskView;
-    const closure = evaluateClosure(input.outcome, view);
-    if (!closure.ok) return closure;
+    const { findings } = task.data;
+    if (input.outcome !== "stopped" && findings.some((item) => item.data.disposition === "open"))
+      return failure("requirements_unsatisfied", "open findings must be resolved before closure");
+    const cited = (key: "evidenceIds" | "decisionIds") => [
+      ...new Set(findings.flatMap((item) => item.data.resolution?.[key] ?? [])),
+    ];
     const changed = this.store.mutateTaskAndWorkspace({
       taskId: task.data.id,
       expectedRevision: input.expectedRevision,
@@ -2209,13 +1687,12 @@ export class WorkitCore {
         success(context.revision, null, {
           ...value,
           status: "closed",
-          candidates: taskForView.candidates,
           closure: {
-            outcome: closure.data.outcome,
+            outcome: input.outcome,
             at: context.now,
             summary: input.summary,
-            decisionIds: closure.data.decisionIds,
-            evidenceIds: closure.data.evidenceIds,
+            decisionIds: cited("decisionIds"),
+            evidenceIds: cited("evidenceIds"),
           },
         }),
     });

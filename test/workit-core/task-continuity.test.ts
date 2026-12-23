@@ -79,7 +79,11 @@ test("compact context contains decisions, gaps, and next action once without tra
   const view = {
     task: {
       ...value.task,
-      progress: { summary: "summary", nextAction: "run checks", blockers: [] },
+      progress: {
+        summary: "summary",
+        nextAction: "run checks",
+        blockers: [{ reason: "missing check", dependentAction: "close", refs: [] }],
+      },
       decisions: [
         {
           id: randomUUID(),
@@ -104,15 +108,6 @@ test("compact context contains decisions, gaps, and next action once without tra
     },
     workspace: value.workspace,
     capabilities: [],
-    requirements: [
-      {
-        requirementId: "b".repeat(64),
-        status: "unsatisfied",
-        evidenceIds: [],
-        decisionIds: [],
-        reason: "missing check",
-      },
-    ],
     evidence: [],
   } as unknown as TaskView;
   const compact = compactTaskContext(view);

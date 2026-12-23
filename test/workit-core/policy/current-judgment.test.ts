@@ -43,8 +43,9 @@ const record = (root: string, type: string, fields: Record<string, unknown> = {}
   });
   if (!written.ok) throw new Error(written.error);
 };
-const judged = (root: string, riskTier: string, behaviorChange = true): void =>
-  record(root, "policy.judged", { judgment: { riskTier, behaviorChange } });
+/** `behaviorChange` is what a row of 3.x also held. */
+const judged = (root: string, riskTier: string): void =>
+  record(root, "policy.judged", { judgment: { riskTier, behaviorChange: false } });
 
 const lane = (root: string): string =>
   prLaneGate(root, { accepted: { accepted: false, reasons: [] }, selfVerdict: null } as never, {
@@ -65,8 +66,8 @@ test("G a docs change judged high in the ledger and no task, W the merge gate re
 test("G two judgments, T the newest counts; after the branch merged, none does", () => {
   const root = repo();
   judged(root, "high");
-  judged(root, "normal", false);
-  expect(currentJudgment(root)).toEqual({ riskTier: "normal", behaviorChange: false });
+  judged(root, "normal");
+  expect(currentJudgment(root)).toEqual({ riskTier: "normal" });
   record(root, "pr.merged", { pr: 8 });
   expect(currentJudgment(root)).toBeNull();
 });

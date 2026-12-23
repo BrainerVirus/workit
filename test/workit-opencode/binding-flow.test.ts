@@ -205,23 +205,15 @@ const fixture = async (sessions: Sessions = {}) => {
   };
 };
 
-const report = (summary: string, evidenceIds: string[] = []) => ({
+const report = (summary: string, findingIds: string[] = []) => ({
   action: "report",
   outcome: "completed",
   summary,
-  evidenceIds,
-  findingIds: [],
+  findingIds,
 });
 
-/** A judge's review evidence: its review session is its `<lead>:<child>` identity. */
-const review = (claim: string, reviewSession = "ses_lead:ses_judge") => ({
-  action: "record",
-  kind: "review",
-  claim,
-  result: "passed",
-  summary: claim,
-  reviewSession,
-});
+/** What a judge records on the lead's task. */
+const review = (claim: string) => ({ action: "record", claim, consequence: "a crash" });
 
 test("Given 10 parallel launches whose prompts are generated briefs with BINDING: lines, When they launch, Then each binds its own worker with no recovery_required", async () => {
   const value = await fixture();
@@ -336,7 +328,7 @@ test("Given a launched child, When the shared Workit tools run with an empty dir
   }
 });
 
-test("Given a judge launched without an assignment, When it records review evidence and reports, Then both are recorded on the lead's task under its own worker; a lifecycle call is refused", async () => {
+test("Given a judge launched without an assignment, When it records a finding and reports, Then both are recorded on the lead's task under its own worker; a lifecycle call is refused", async () => {
   const value = await fixture();
   try {
     value.assign("docs");
@@ -362,24 +354,24 @@ test("Given a judge launched without an assignment, When it records review evide
     const restarted = await value.restart();
     try {
       expect(await restarted.launch("call_again", { ...input, sessionID: "ses_judge" })).toBeNull();
-      const evidence = await restarted.call(
-        "workit_evidence",
-        review("the docs match"),
+      const finding = await restarted.call(
+        "workit_finding",
+        review("the docs miss a case"),
         "ses_judge",
       );
-      expect(evidence).toMatchObject({
+      expect(finding).toMatchObject({
         ok: true,
         data: { provenance: { session: { handle: "ses_lead:ses_judge" }, workerId: null } },
       });
       const reported = await restarted.call(
         "workit_worker",
-        report("verified", [evidence.data.id]),
+        report("verified", [finding.data.id]),
         "ses_judge",
       );
       expect(reported).toMatchObject({ ok: true, data: { id: judgeRow!.id } });
       expect(value.worker(judgeRow!.id)?.data.report).toMatchObject({
         summary: "verified",
-        evidenceIds: [evidence.data.id],
+        findingIds: [finding.data.id],
       });
       const closed = await restarted.call(
         "workit_task",
@@ -522,7 +514,7 @@ test("Given a prompt with only a hand-written WORKER: <id> line, When it launche
   }
 });
 
-test("Given a launch, a worker report and a judge verdict, Then the ledger ties the worker's evidence and report to one worker id, and the verdict to the judge's", async () => {
+test("Given a launch, a worker report and a judge verdict, Then the ledger ties the worker's finding and report to one worker id, and the judge's to its own", async () => {
   const value = await fixture();
   try {
     const id = value.assign("docs");
@@ -545,7 +537,11 @@ test("Given a launch, a worker report and a judge verdict, Then the ledger ties 
     const judge = { description: "verify", prompt: "verify docs", agent: "workit-verifier" };
     expect(await value.host.launch("call_judge", judge)).toBeNull();
     await value.host.started("call_judge", judge, "ses_judge");
-    const verdict = await value.host.call("workit_evidence", review("docs verified"), "ses_judge");
+    const verdict = await value.host.call(
+      "workit_finding",
+      review("docs miss a case"),
+      "ses_judge",
+    );
     expect(verdict.ok).toBe(true);
     const judged = await value.host.call(
       "workit_worker",
@@ -564,9 +560,9 @@ test("Given a launch, a worker report and a judge verdict, Then the ledger ties 
       id,
     );
     const judgeRow = task.workers.find((entry) => entry.id === judged.data.id)!;
-    expect(judgeRow.data.report).toMatchObject({ evidenceIds: [verdict.data.id] });
+    expect(judgeRow.data.report).toMatchObject({ findingIds: [verdict.data.id] });
     expect(
-      task.evidence.find((entry) => entry.id === verdict.data.id)?.provenance.session,
+      task.findings.find((entry) => entry.id === verdict.data.id)?.provenance.session,
     ).toMatchObject({
       handle: "ses_lead:ses_judge",
     });

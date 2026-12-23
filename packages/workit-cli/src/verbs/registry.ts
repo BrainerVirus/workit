@@ -59,14 +59,7 @@ export type VerbEntry = {
 
 // Kept in sync with core OPERATION_FAMILIES by test (importing the contract
 // here would pull zod onto the cold path).
-export const TASK_FAMILY_NAMES = [
-  "task",
-  "policy",
-  "evidence",
-  "finding",
-  "decision",
-  "worker",
-] as const;
+export const TASK_FAMILY_NAMES = ["task", "finding", "decision", "worker"] as const;
 
 type Family = (typeof TASK_FAMILY_NAMES)[number];
 
@@ -85,12 +78,6 @@ export const FAMILY_ACTIONS: Record<Family, Record<string, string>> = {
     start: "Start a task from a full payload",
     close: "Close a task by id",
   },
-  policy: {
-    assess: "Judge the branch's work and record the derived checks, verdicts and gates",
-    preview: "Show what a judgment would derive, without recording it",
-    explain: "Explain the policy in force",
-  },
-  evidence: { record: "Record evidence against a task's requirements" },
   finding: {
     record: "Record a finding; --queue files it as a tracker issue (or a comment on <issue>)",
     resolve: "Resolve a finding",
@@ -106,9 +93,6 @@ export const FAMILY_ACTIONS: Record<Family, Record<string, string>> = {
     cancel: "Cancel a worker assignment",
   },
 };
-
-const POLICY_JUDGE =
-  "--judge risk=trivial|normal|high behavior=yes|no product-choice=yes|no plan=yes|no [--ref <path>]… [--why <reason>]";
 
 // The implicit-task forms of `workit task` (verbs/task.ts), ahead of the family grammar.
 const TASK_IMPLICIT: SubcommandEntry[] = [
@@ -162,11 +146,9 @@ const familySubcommands = (name: Family): SubcommandEntry[] => {
       const usage =
         name === "task" && action === "list"
           ? "workit task list [--status all]"
-          : name === "policy" && action !== "explain"
-            ? `workit policy ${action} ${POLICY_JUDGE}`
-            : name === "worker" && action !== "assign"
-              ? `workit worker ${action} [<workerId>]`
-              : `workit ${name} ${action}`;
+          : name === "worker" && action !== "assign"
+            ? `workit worker ${action} [<workerId>]`
+            : `workit ${name} ${action}`;
       return {
         name: action,
         usage,
@@ -203,9 +185,7 @@ const family = (name: Family): VerbEntry => {
     summary:
       name === "task"
         ? "The current branch's task (created by its first note, check or recording; no ids needed), or the task family"
-        : name === "policy"
-          ? "Judge the branch's work; Workit derives its checks, verdicts, decision and plan gates"
-          : `Inspect and control a Workit task (${name} family)`,
+        : `Inspect and control a Workit task (${name} family)`,
     subcommands,
     notes: engineNote(subcommands),
     ...(name === "task"
@@ -215,13 +195,7 @@ const family = (name: Family): VerbEntry => {
             "workit task close --outcome verified",
           ],
         }
-      : name === "policy"
-        ? {
-            examples: [
-              "workit policy assess --judge risk=normal behavior=yes product-choice=no plan=no",
-            ],
-          }
-        : {}),
+      : {}),
     load: async () => (await import("./family")).familyVerb(name),
   });
 };
@@ -1181,6 +1155,13 @@ export const VERBS: readonly VerbEntry[] = [
         },
         usage: `workit ledger ruling "<what>" --why "<why>" --cost-if-wrong "<cost>" [--ref <path|url>]… ${LEDGER_ACTOR}`,
         summary: "Record a ruling on an open choice, with the cost of being wrong",
+      },
+      {
+        name: "risk",
+        usage:
+          'workit ledger risk high|normal --why "<why>" [--session <id> [--token <t>] | --as <role>]',
+        summary:
+          "Raise the checked-out branch's review lane to full when the diff does not show the risk; normal takes it back, and the lane is never below what the diff asks",
       },
       {
         name: "verdict",

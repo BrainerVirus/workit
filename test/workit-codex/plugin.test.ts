@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { TOOL_FAMILIES } from "@/packages/workit-core/src/core";
+import { OPERATION_FAMILIES } from "@/packages/workit-core/src/core";
 import { codexCapabilities, detectCodexSurface } from "@/packages/workit-codex/hooks/workit-hook";
 
 const packageRoot = path.resolve(import.meta.dir, "../../packages/workit-codex");
@@ -71,5 +71,5 @@ test("Codex MCP capabilities are conservative and surface detection is diagnosti
 });
 
 test("shared MCP families remain the sole Codex tool surface", async () => {
-  expect(TOOL_FAMILIES).toEqual(["task", "evidence", "finding", "decision", "worker"]);
+  expect(OPERATION_FAMILIES).toEqual(["task", "finding", "decision", "worker"]);
 });

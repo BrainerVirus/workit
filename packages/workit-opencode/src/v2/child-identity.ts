@@ -1,15 +1,13 @@
 // An OpenCode child (subagent) session that its lead never bound to a Workit
 // worker still has a host-derived identity, `<lead>:<child>`: the same id its
 // shell carries as WORKIT_SESSION_ID (shell-session.ts). Under it the child
-// may record what a reviewer or verifier produces, evidence and findings, on
-// a task that already exists, so its records are told apart from the lead's.
-// Everything else (task lifecycle, workers, decisions, policy) stays with a
+// may record what a reviewer or verifier produces, findings, on a task that already exists, so its records are told apart from the lead's.
+// Everything else (task lifecycle, workers, decisions) stays with a
 // validated worker or the lead. A judge or worker with a persisted binding
 // never reaches this allow-list: core/lineage.ts decides what it may do.
 import type { OperationFamily, TaskStore } from "@workit-dev/core/src/core";
 
 const CHILD_RECORDS: Partial<Record<OperationFamily, ReadonlySet<string>>> = {
-  evidence: new Set(["record"]),
   finding: new Set(["record"]),
 };
 
@@ -36,4 +34,4 @@ export const childTaskMissing = (store: TaskStore, input: unknown): boolean => {
 };
 
 export const childDenial = (identity: string): string =>
-  `OpenCode child session has no validated Workit worker: as ${identity} it may only inspect the task summary (workit_task action "inspect") or record evidence or findings (workit_evidence/workit_finding action "record") on an existing task; to report a verdict too, the lead launches it as a workit-verifier, workit-reviewer or workit-decider subagent; for anything else the lead launches a workit-implementer with the prompt \`workit fanout worktree create <slice>\` prints, which assigns it a worker`;
+  `OpenCode child session has no validated Workit worker: as ${identity} it may only inspect the task summary (workit_task action "inspect") or record findings (workit_finding action "record") on an existing task; to report a verdict too, the lead launches it as a workit-verifier, workit-reviewer or workit-decider subagent; for anything else the lead launches a workit-implementer with the prompt \`workit fanout worktree create <slice>\` prints, which assigns it a worker`;
