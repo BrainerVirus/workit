@@ -161,8 +161,8 @@ test("given every verb, then each flag its parser accepts is named in its usage,
   expect([...parserFlags("ledger")]).toContain("--cost-if-wrong");
   expect([...parserFlags("upgrade")]).toContain("--hosts");
   expect([...parserFlags("test-audit")]).toContain("--max-mutants");
-  expect([...parserFlags("policy")]).toContain("--judge");
-  expect([...parserFlags("evidence")]).not.toContain("--judge");
+  expect([...parserFlags("finding")]).toContain("--queue");
+  expect([...parserFlags("decision")]).not.toContain("--queue");
 });
 
 test("given every verb, then no flag its parser accepts is rejected by the router's flag check", () => {
@@ -276,7 +276,7 @@ test("given every registered verb, when its help prints, then the first line is 
     );
 });
 
-test("given the engine flags, then the router still passes them to the task and policy actions", () => {
+test("given the engine flags, then the router still passes them to the task actions", () => {
   const task = VERBS.find((entry) => entry.name === "task")!;
   for (const args of [
     ["inspect", "--task", "t1"],
@@ -287,10 +287,6 @@ test("given the engine flags, then the router still passes them to the task and 
     ["list", "--status", "all", "--confirm"],
   ])
     expect(checkFlags(task, args), args.join(" ")).toEqual({ args });
-  const policy = VERBS.find((entry) => entry.name === "policy")!;
-  expect(checkFlags(policy, ["assess", "--judge", "risk=normal", "--payload", "-"])).toEqual({
-    args: ["assess", "--judge", "risk=normal", "--payload", "-"],
-  });
 });
 
 // ---------------------------------------------------------------------------
@@ -616,7 +612,7 @@ test("given -- after any verb or subcommand, then it ends the options: no-positi
   // The split is the usage grammar's: spot-check both sides.
   const labels = (rows: string[][]) => rows.map((argv) => argv.slice(0, -2).join(" "));
   expect(labels(refused.map((row) => row.argv))).toEqual(
-    expect.arrayContaining(["gc", "init", "finding record", "pr template", "git push", "handoff"]),
+    expect.arrayContaining(["gc", "init", "decision record", "pr template", "git push", "handoff"]),
   );
   expect(labels(positional)).toEqual(
     expect.arrayContaining(["task note", "git commit", "check", "launch", "grant"]),
