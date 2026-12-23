@@ -212,7 +212,8 @@ Code and Codex through `handleHook`, OpenCode through
 `v2/permissions.ts` and `v2/shell.ts`. `rawInvocations` reads the
 literal command: chains and groups, a literal `cd` or `git -C`, env prefixes,
 wrappers (`sudo`, `timeout 30`), `workit check -- …` and one `sh -c '…'`
-script. `commandLines` is the wider reader of the heavy gate, the ytrack guard
+script; a name a plain assignment in the same command set (`R=o/r; …`) reads as
+its value. `commandLines` is the wider reader of the heavy gate, the ytrack guard
 and the `pgrep -f` check. The git guard denies
 gate bypasses only inside a Workit workspace, refuses a raw commit,
 cherry-pick, revert, am or merge on a protected branch (#1176), nudges routine raw mutations
@@ -223,10 +224,13 @@ repository is denied with the `workit pr …` call that does the same as
 `Retry as:` (`prRetry`: only a faithful mapping, so a flag workit lacks or
 another `-R` repository keeps the earlier decision; `gh pr merge` stays denied
 either way). A chain or loop around it names the call to run on its own and
-gives no `Retry as:`. A retry word keeps a `$NAME`/`${NAME}` expandable only
+gives no `Retry as:`. A `workit pr` or `git push` call it prints holds the value
+the command set, or a placeholder (`--pr <number>`) for one it does not know, and
+then no `Retry as:`. The heavy gate's and the ytrack guard's printed words keep a
+`$NAME`/`${NAME}` expandable only
 when the agent wrote it unquoted or double-quoted (`wordsOf`); anything else,
 `$(…)` included, prints single-quoted, so a retry never runs what the original
-did not (the heavy gate's lease line and the ytrack guard's rerun too). A
+did not. A
 `gh api`/`glab api` call that writes a ref (`repos/O/R/` or `repositories/<id>/`
 `git/refs` and `contents`, GraphQL `createRef` or GitLab `createBranch`,
 `commitCreate`, `tagCreate`, `repository/branches|tags|files`, a commit,

@@ -285,6 +285,7 @@ for (const host of ["claude_code", "codex", "opencode"] as const)
         ["git merge -m '--abort' feature/y", "workit pr merge"],
         ["git merge origin/main", "`git merge --ff-only origin/main`"],
         ["W=.; git -C $W cherry-pick abc123", BRANCH_FIRST],
+        ["git merge $R/main", "run `workit git merge [<base>]` on that branch"],
         ["git revert --no-edit HEAD", BRANCH_FIRST],
         ["git am 0001.patch", BRANCH_FIRST],
         ["git merge feature/y", "workit pr merge"],
@@ -296,6 +297,7 @@ for (const host of ["claude_code", "codex", "opencode"] as const)
         const reason = decisionOn(host, root, command);
         expect(reason, command).toContain("commits there");
         expect(reason, command).toContain(verb);
+        expect(reason, command).not.toContain("$");
       }
       // These make no commit.
       for (const command of [

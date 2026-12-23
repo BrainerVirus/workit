@@ -464,6 +464,11 @@
       "right": "segmentsOf",
       "reason": "A number with member access ((2.1).0) is an expression: PowerShell runs no command. tree-sitter-powershell reads a command name.",
       "settledBy": "pwsh"
+    },
+    {
+      "command": "git push origin <ref>",
+      "right": "not-shell",
+      "reason": "a placeholder in a refusal's text, not a command"
     }
   ]
 }

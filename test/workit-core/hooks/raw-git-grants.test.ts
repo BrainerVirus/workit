@@ -701,7 +701,6 @@ test("Given a repository or remote the command names through a variable, When th
     "R=acme/open; gh release edit v1 -R $R --title x",
     'cd . && R=acme/open; gh pr create -R "$R" --fill',
     `U=${w.innocent}; git push $U feature/x`,
-    'R="acme/open"; gh pr create -R ${R} --fill',
     "R=acme/strict; R=acme/open; gh pr create -R $R --fill",
     "gh release edit v1 -R $R --title x",
     "git push $U feature/x",

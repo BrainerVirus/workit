@@ -548,7 +548,8 @@ const gitInvocation = (
  * chains and `( … )` groups, after a literal `cd`/`pushd`/`popd`, past env
  * assignments, shell keywords and wrappers (`sudo`, `env X=y`, `timeout 30`),
  * in the command `workit check -- …` runs and in one `sh -c '…'` script. Words
- * are read as written, a name a plain assignment set (`R=o/r; …`) as its value. One hook call asks several times for the same command:
+ * are read as written, a name a plain assignment set (`R=o/r; …`) as its value.
+ * One hook call asks several times for the same command:
  * the last answers are kept.
  */
 export function rawInvocations(
@@ -1608,7 +1609,7 @@ const subtreePush = (args: string[]): RawAction | null => {
   return remote && branch ? pushAction(["push", remote, `HEAD:refs/heads/${branch}`]) : null;
 };
 
-/** git verbs that commit onto the current branch, with the options under which each one makes no commit. */
+/** git verbs that commit onto the current branch, each with the options under which it makes no commit. */
 const COMMITTING: Record<string, RegExp> = {
   "cherry-pick": /^(?:--abort|--quit|-[esrx]*n[a-zA-Z]*|--no-commit)$/,
   revert: /^(?:--abort|--quit|-[esrx]*n[a-zA-Z]*|--no-commit)$/,
@@ -1990,7 +1991,10 @@ export const shellWord = (text: string, expands = false): string => {
   return `'${text.replaceAll("'", "'\\''")}'`;
 };
 
-/** The words `command` writes for the shell to expand (or, not `expanded`, as they stand), in nested scripts too (`bash -c '…'`). */
+/**
+ * The words `command` writes for the shell to expand, or with `expanded` false the
+ * ones it writes as they stand, in nested scripts too (`bash -c '…'`).
+ */
 const expandingWords = (
   command: string,
   dialect: ShellDialect,
@@ -2923,7 +2927,7 @@ const cdCommitCall = (input: HookInput, command: string, target: string, repo: R
 const historyRefusal = (verb: string, args: readonly string[], branch: string): string => {
   const branchFirst = `${quote("workit git branch --kind feature --slug <slug>")}, run it there, then ${quote("workit git push")} and ${quote("workit pr merge")}`;
   const land = `Land a branch with ${quote("workit pr merge")}; to bring ${branch} into your branch, run ${quote("workit git merge [<base>]")} on that branch.`;
-  const upstream = args.find((arg) => arg.endsWith(`/${branch}`));
+  const upstream = args.find((arg) => arg.endsWith(`/${branch}`) && !/[$`]/.test(arg));
   const way = args.some((arg) => /^(?:--continue|--skip|--resolved|-r)$/.test(arg))
     ? `Drop it with ${quote(`git ${verb} --abort`)}. ${verb === "merge" ? land : `Then branch: ${branchFirst}.`}`
     : verb !== "merge"
