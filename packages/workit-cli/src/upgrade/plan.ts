@@ -95,10 +95,9 @@ export const holdHosts = (
   const reached = (version: string | undefined) =>
     version !== undefined &&
     (versionAtLeast(version, release.version) || isPast(version, release.version));
+  const lacking = new Set<Part>(release.lacking);
   const stuck = [...installed].flatMap(([host, version]) =>
-    !reached(version) && (pastTarget(release, host) || release.lacking?.includes(host))
-      ? [host]
-      : [],
+    !reached(version) && (pastTarget(release, host) || lacking.has(host)) ? [host] : [],
   );
   if (stuck.length) plan.waits = stuck;
   return (host, version) => {
