@@ -258,7 +258,14 @@ test("Given every key the config.json schema knows, When a setting is written, T
     const file = path.join(home.configDir, "config.json");
     writeFileSync(
       file,
-      JSON.stringify({ $schema: "x", locale: "en", idleServers: "off", catchUp: "off" }),
+      JSON.stringify({
+        $schema: "x",
+        locale: "en",
+        idleServers: "off",
+        catchUp: "off",
+        requests: "silent",
+        requestsModels: { openai: "small" },
+      }),
     );
     writeConfig(mergeConfigValues({ locale: "es-CL" }, readConfig()));
     expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({
@@ -266,6 +273,8 @@ test("Given every key the config.json schema knows, When a setting is written, T
       locale: "es-CL",
       idleServers: "off",
       catchUp: "off",
+      requests: "silent",
+      requestsModels: { openai: "small" },
     });
   } finally {
     home.restore();

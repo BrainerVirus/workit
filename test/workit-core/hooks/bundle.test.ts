@@ -289,7 +289,10 @@ const HOOK_ENTRIES = [
 // languages (hooks/needs-likeness.ts) and an item's place in the next list take core run from
 // 760,014 B to 764,444 B (+4,430 B). The ceiling is that plus 2 KiB; a stricter likeness and the
 // merge gate's rule for what ends a failed review stayed under it.
-const BUDGET = 766_492;
+// What the person asks for is taken down (2026-12-24, Bun 1.4.5): only Claude Code's bundle has it
+// (hooks/requests.ts, for its mod), which takes that from 760,162 B to 769,198 B (+9,036 B). The ceiling is that
+// plus 2 KiB.
+const BUDGET = 771_246;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");
