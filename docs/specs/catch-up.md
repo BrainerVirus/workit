@@ -135,8 +135,17 @@ Running has only the checks and helpers there, not the background commands: thos
 Past 300 ms it shows nothing, and it does not come back for that absence. `workit catch-up --set off` turns it off. Measured on a ledger of 43 MB at load 11 to 15: 60 of 60 shown, about 120 ms more on Node;
 nothing to show costs 0 to 4 ms.
 
-**Desktop in full: tried, not built.** A `./gui-experimental` part of the plugin (a manifest and 25 lines of JavaScript) puts the whole text above the composer as soon as the message is sent.
-It is a new part of the package, and the app asks the person to enable it, again after each change of its files.
+**Desktop in full: a panel above the message box.** A `./gui-experimental` part of the plugin (a manifest and one JavaScript file) that the app asks the person to enable, and again after each change of its files.
+What the app's window API (contract 1.22, OpenCode Desktop 2.6.7) can do for it, tried in the real app:
+
+| Need | Can | How, and the limit |
+| --- | --- | --- |
+| A theme of its own | yes | a color is a token of the app's theme or a literal `ui.hex`. System takes the tokens, which follow the app live; Light and Dark take literal colors. The app's own buttons know only the app's theme, so the panel draws its controls itself. `Theme.SetScheme` would change the whole app and is not used |
+| Keep the choice | yes | `Store.Value`, saved in the app's database, shared by its windows, in memory before the part starts |
+| Data beside the text | yes | `metadata` of the synthetic message arrives in `session.inbox.enqueued`; the model does not get it |
+| Keyboard, screen reader | yes | `role`, `label`, `focusable` and `focusGroup` on what the panel draws; the app draws the focus ring |
+| Scroll inside, 40% of the window | yes | `maxH` takes points only and the composer's slot does not say how high the window is; the `window.overlay` slot does |
+| Take the line in the conversation away | no | a part cannot hide a notice, and the server cannot know whether the part is on: the line stays beside the panel |
 
 ## I am away
 
