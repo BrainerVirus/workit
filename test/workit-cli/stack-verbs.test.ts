@@ -2588,7 +2588,7 @@ test("stack sync: given the trunk changed other lines of a file the branch edits
 });
 
 for (const landing of ["merge commit", "rebase"] as const)
-  test(`stack sync: given the child holds a parent commit made after the plan and the parent landed by ${landing}, then sync stops naming it, its command leaves only the child's commits, and the gate decides on the old verdict`, async () => {
+  test(`stack sync: given the child holds a parent commit made after the plan and the parent landed by ${landing}, then sync stops naming it, --force leaves only the child's commits, and the gate decides on the old verdict`, async () => {
     // Code files: a docs-only change would carry a verdict by its lane.
     const forge = setup("github", undefined, ["feature/a", "feature/b"], "ts");
     await run(["stack", "plan", "feature/a", "feature/b", "--json"], forge.cwd);
@@ -2614,10 +2614,8 @@ for (const landing of ["merge commit", "rebase"] as const)
     expect(synced.json().error).toContain("(feat: a2) is also on a branch below it");
     const { unblock } = synced.json();
     expect(unblock).toContain("judge it again");
-    const [, reset, rebase] =
-      /: (git switch -C \S+ \S+) && (git rebase --onto \S+ \S+ \S+),/u.exec(unblock) ?? [];
-    for (const command of [reset, rebase])
-      forge.git(...command.split(" ").slice(1, 2), "-q", ...command.split(" ").slice(2));
+    expect(unblock).toContain("workit stack sync --force feature/b is enough");
+    expect(unblock).not.toMatch(/git (?:switch|reset|rebase|checkout)/u);
     const forced = await run(["stack", "sync", "--force", "feature/b", "--json"], forge.cwd);
     expect(forced.code, forced.stdout).toBe(0);
     expect(forge.git("log", "--format=%s", "origin/main..feature/b").split("\n")).toEqual([
@@ -2631,6 +2629,35 @@ for (const landing of ["merge commit", "rebase"] as const)
 
 const fileOn = (forge: StackForge, ref: string, file: string) =>
   forge.git("ls-tree", "--name-only", ref, file) === file;
+
+for (const moved of [false, true])
+  test(`stack sync --force: given a commit made on the child after sync stopped${moved ? " and a trunk that moved again" : ""}, then the commit is pushed with the child and the old verdict does not cover it`, async () => {
+    const forge = setup("github", undefined, ["feature/a", "feature/b"], "ts");
+    await run(["stack", "plan", "feature/a", "feature/b", "--json"], forge.cwd);
+    onBranch(forge, "feature/a", () => commitFile(forge, "a2.ts", "feat: a2"));
+    forge.git("rebase", "-q", "feature/a", "feature/b");
+    await verdict(forge, "feature/b");
+    forge.git("push", "-q", forge.bare, "feature/a", "feature/a:refs/heads/main");
+    // The trunk must not be the parent's own tip, or there is nothing to restack.
+    forge.commitElsewhere("main", "other.txt", "x\n");
+    const pr = forge.prs.get(11);
+    if (pr) pr.state = "merged";
+    const sync = (...more: string[]) => run(["stack", "sync", ...more, "--json"], forge.cwd);
+    expect((await sync()).json().data.reason).toBe("content_changed");
+    commitFile(forge, "w.ts", "feat: w");
+    expect((await sync()).json().data.reason).toBe("content_changed");
+    if (moved) forge.commitElsewhere("main", "later.txt", "x\n");
+    const forced = await sync("--force", "feature/b");
+    expect(forced.code, forced.stdout).toBe(0);
+    expect(forge.git("log", "--format=%s", "origin/main..feature/b").split("\n")).toEqual([
+      "feat: w",
+      "feat: b",
+      "feat: b draft",
+    ]);
+    expect(forge.tip("feature/b")).toBe(forge.git("rev-parse", "feature/b"));
+    const check = await run(["ledger", "check", "--branch", "feature/b", "--json"], forge.cwd);
+    expect(check.json().data).toMatchObject({ accepted: { accepted: false } });
+  });
 
 test("stack land: given the parent cherry-picked the child's first commit, reverted it and landed by squash, then sync drops nothing and the child lands with the file", async () => {
   const forge = setup("github", undefined, ["feature/a", "feature/b"]);

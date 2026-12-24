@@ -1269,8 +1269,9 @@ workit stack land [--name <n>] [--dry-run] [--max <n>] [--method squash|merge|re
   temporary one, never moving your checkout. A restacked branch must carry the
   same change, or it is `blocked` with `content_changed` and stays local
   unless you pass `--force <branch>`. When the child holds commits of a branch
-  below it, the refusal names them and the command that takes them out; `sync`
-  never leaves a commit out by itself, and the branch must be judged again
+  below it, the refusal names them: once they have landed, `--force` is enough;
+  if not, look at them first, for they go out with the child. A commit made on
+  the child meanwhile stays in it. The branch must be judged again
   unless `workit ledger check` still accepts the verdict on its old head. On a conflict, resolve,
   `git rebase --continue`, then `workit stack sync` again. Branches with merge
   commits are refused.
