@@ -10,7 +10,11 @@ import { INLINE_UNASKED_ENV } from "@workit-dev/core/src/approvals/store";
 import { UNSAFE_TEXT } from "@workit-dev/core/src/approvals/inline";
 import { git, moveReleaseTag } from "@workit-dev/core/src/git/ops";
 import { recordReleased, recordStep, unfinishedStep } from "@workit-dev/core/src/git/release";
-import { planRetag, repointForgeRelease } from "@workit-dev/core/src/git/release-retag";
+import {
+  planRetag,
+  repointForgeRelease,
+  retagNeverMoved,
+} from "@workit-dev/core/src/git/release-retag";
 import { parseRemoteUrl, redactRemote, resolveRef } from "@workit-dev/core/src/git/rev";
 import { actorFromEnv, appendObserved } from "@workit-dev/core/src/ledger";
 import { emit, fail, ok, type Io } from "../output";
@@ -117,7 +121,12 @@ export async function releaseRetag(flags: ParsedFlags, io: Io, deps: GrantDeps):
       }),
     (r) => (r.ok ? "done" : "failed"),
   );
-  if (!moved.ok) return forgeFail(io, moved, { tag });
+  if (!moved.ok) {
+    // Else the start above leaves the tag's commit unknown for good.
+    if (retagNeverMoved(io.cwd, { rawUrl, tag, previous }, moved.error))
+      recordStep(io.cwd, actor, "retag", "failed", { tag });
+    return forgeFail(io, moved, { tag });
+  }
   return finishRetag();
 
   /** The forge release follows the tag, then the move is recorded. */

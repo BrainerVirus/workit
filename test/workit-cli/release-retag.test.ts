@@ -1,11 +1,13 @@
 import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import type { Io } from "@/packages/workit-cli/src/output";
 import { forgeDeps } from "@/packages/workit-cli/src/verbs/forge-common";
 import { runRelease } from "@/packages/workit-cli/src/verbs/release";
-import { readLedger } from "@/packages/workit-core/src/ledger";
+import { appendObserved, readLedger } from "@/packages/workit-core/src/ledger";
+import { unfinishedStep } from "@/packages/workit-core/src/git/release";
+import { publishedTag } from "@/packages/workit-core/src/ledger-queries";
 import { fixture, replayRunner, type Call, type Reply } from "@/test/shared/helpers/forge-replay";
 import {
   makeRemoteRepo,
@@ -274,6 +276,7 @@ test.skipIf(process.platform === "win32")(
     expect(lost.code).not.toBe(0);
     writeFileSync(ssh, good);
     expect(remoteCommit(repo, "1.2.0")).toBe(right);
+    expect(unfinishedStep(repo.cwd, "retag", { tag: "1.2.0" })?.head).toBe(right);
     expect(replay.inputs).toEqual([]);
     const again = await asUser(["1.2.0", right], repo.cwd, "not asked");
     expect(again.code, JSON.stringify(again.json())).toBe(0);
@@ -306,3 +309,37 @@ test.skipIf(process.platform === "win32")(
     expect(repo.git("rev-parse", "1.2.0")).toBe(mine);
   },
 );
+
+for (const [why, args] of [
+  ["the remote refuses the push", null],
+  ["the local tag cannot be written", "lock"],
+] as const)
+  test.skipIf(process.platform === "win32")(
+    `Given an approved retag that fails because ${why}, When the tag is withdrawn later, Then its commit is still known, and the retag can run again`,
+    async () => {
+      const { repo, wrong, right } = wrongTag();
+      forge();
+      const url = "git@github.com:o/r.git";
+      appendObserved(repo.cwd, {
+        type: "release.pushed",
+        actor: { session: "user-1", host: null, source: "test" } as never,
+        remote: "origin",
+        url,
+        refs: [{ ref: "refs/tags/1.2.0", sha: wrong, previous: null, pushed: true }],
+      });
+      const lock = path.join(repo.cwd, ".git/refs/tags/1.2.0.lock");
+      const hook = path.join(repo.bare, "hooks", "pre-receive");
+      if (args === "lock") writeFileSync(lock, "");
+      else {
+        mkdirSync(path.dirname(hook), { recursive: true });
+        writeFileSync(hook, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+      }
+      expect((await asUser(["1.2.0", right], repo.cwd, "1.2.0")).code).not.toBe(0);
+      expect(remoteCommit(repo, "1.2.0")).toBe(wrong);
+      expect(publishedTag(repo.cwd, "1.2.0", url)).toEqual({ commit: wrong });
+      rmSync(args === "lock" ? lock : hook);
+      const again = await asUser(["1.2.0", right], repo.cwd, "1.2.0");
+      expect(again.code, JSON.stringify(again.json())).toBe(0);
+      expect(publishedTag(repo.cwd, "1.2.0", url)).toEqual({ commit: right });
+    },
+  );

@@ -109,6 +109,21 @@ export function planRetag(
   });
 }
 
+/**
+ * Whether a move that failed with `error` surely moved nothing: the push is
+ * over (no timeout, no lost answer) and the remote tag still has the value read
+ * before it. Anything else may have landed, or may still land.
+ */
+export const retagNeverMoved = (
+  cwd: string,
+  plan: Pick<RetagPlan, "rawUrl" | "tag" | "previous">,
+  error: string,
+): boolean => {
+  if (/timed out|push sent|push_unverified|failed to report status/u.test(error)) return false;
+  const now = remoteTagValue(cwd, plan.rawUrl, plan.tag);
+  return now.ok && now.data?.sha === plan.previous;
+};
+
 export type ForgeRepoint = {
   /** The forge release now names the new commit. */
   repointed: boolean;

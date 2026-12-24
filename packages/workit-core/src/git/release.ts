@@ -103,7 +103,7 @@ const record = (cwd: string, actor: LedgerActor, row: ReleaseRow): void => {
 
 /**
  * What a release verb was doing when it stopped: its newest `<step>_started`
- * row for `key` with no `<step>_done` row after it. Written before the act,
+ * row for `key` with no `<step>_done` or `<step>_failed` row after it. Written before the act,
  * so a verb run again tells its own unfinished branch, publish or retag from
  * somebody else's.
  */
@@ -116,7 +116,7 @@ export function unfinishedStep(
   const last = releaseRows(cwd).findLast(
     (row) =>
       row[field] === value &&
-      (row.type === `release.${step}_started` || row.type === `release.${step}_done`),
+      ["started", "done", "failed"].some((at) => row.type === `release.${step}_${at}`),
   );
   return last?.type === `release.${step}_started` ? last : null;
 }
@@ -132,7 +132,8 @@ export const recordStep = (
   cwd: string,
   actor: LedgerActor,
   step: ReleaseStep,
-  at: "started" | "done",
+  /** `failed`: it stopped and is known to have changed nothing. */
+  at: "started" | "done" | "failed",
   row: Record<string, unknown>,
 ): void => record(cwd, actor, { ...row, type: `release.${step}_${at}` });
 
