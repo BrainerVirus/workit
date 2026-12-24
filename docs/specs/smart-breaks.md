@@ -1,6 +1,6 @@
 # Breaks: a long session tidies up by itself
 
-Status: in work (#1365). OpenCode only; Claude Code and Codex come later ([what the hosts allow](#other-hosts)).
+Status: built for OpenCode (#1365), `ask` by default. Claude Code and Codex: [other hosts](#other-hosts).
 
 One session goes on for days. Its context grows, every request reads all of it again, and that is most of the cost.
 A **break** is a compaction at a good moment, in the same session: nothing to hand over, no new session, no "continue".
@@ -46,3 +46,51 @@ Two facts shaped the design:
 - **The context hook can put a message behind the checkpoint.** The checkpoint is a message with an id of its own. A
   block placed behind it, the same bytes in each request, reaches every provider, `claude-agent` too, with the
   first request after any compaction: no turn, no notice, no race with a message that was already waiting.
+
+## What is given back
+
+[After every compaction](catch-up.md#what-only-the-model-knows-the-compaction-asks), also the host's own and `/compact`, the recap stands behind the checkpoint: at most
+1,500 tokens, from the host and the ledger as of then, never from the summary. What anyone can read at any time (git, the
+forge, the host) is only pointed to, taken fresh; a rule, a decision or a question comes word for word from its row.
+Anthropic's work on memory points the same way: exact words kept 57 of 57 facts where summaries kept 41 (their finding).
+
+The compaction's request asks for one more kind, a dropped approach with its reason; a ban or an "always" of the person is a rule line.
+
+## The moment
+
+`nextMoment` in [`breaks.ts`](../../packages/workit-core/src/breaks.ts), numbers in and out:
+
+| | When | Over | Else |
+| --- | --- | --- | --- |
+| piece | a PR of the session merged or a release came out since the last compaction, and nothing runs | the smaller of 200,000 and half the window | 3 minutes after the last typed message |
+| large | any end of a turn, also with helpers at work | 300,000 | the same |
+| pause | 4 minutes after the last answer, and nothing runs | 200,000 | |
+
+- **Never in a small window.** The limit has to be 60,000 above the floor, so the window 275,000 or more.
+- **Never cold.** 4 min 50 s after the last answer the moment is over: later the break would pay for the whole context itself. A laptop that slept, or a session of yesterday, brings none; the next run has its own.
+- **Once.** The end of the run it belongs to is written down before the call, so neither a crash nor a restart nor a second event repeats it. Anthropic shipped a cleanup of idle sessions that by a bug ran again at every later turn: the model forgot and repeated itself, each
+  request missed the cache, and the tests did not see it, since they had no stale session ([postmortem](https://www.anthropic.com/research/april-23-postmortem)). So a test drives the 20 requests after a break, with a restart, a long idle time and a message in the middle.
+- **Quiet after a poor one.** When the first request after it still has more than 70% of the tokens, or it came within 50 requests of the one before, the next one waits for a landed piece.
+- **The person first.** One timer per idle session; a message, a queued one or any run ends it. The call is `delivery: "queue"`, so a message of the same instant goes before it. No hook waits for any of it. After a restart the timer is set again from what the host says of the session.
+- "Nothing runs" counts helpers, background commands and checks. A dev server that the session left running therefore leaves only the large moment.
+
+`ask` shows its line once per landed piece, and once between two compactions without one. `auto` shows two lines, both after the break: a line before it would cost a model turn, and OpenCode itself shows that it compacts.
+L: the line of `ask` waits in the session's inbox, so a `/compact` typed right after it is followed by one short model turn.
+
+## The setting
+
+`breaks` in `config.json`: a mode, or a `default` and one per workspace name. `workit breaks --set ask|auto|off [--workspace]`.
+
+## Before `auto` may be the default
+
+A replay on at least 20 real break points, all of it:
+
+- open questions and running work 100% there after it, lasting items 98%, reasons 90%, no invented rule;
+- three breaks in a row lose at most 2 points more than one;
+- cost at most 75% of today, and the request of the compaction warm in 90%.
+
+Not proven yet: the quality with real models, and the saving, are from a replay, not from use.
+
+## Other hosts
+
+Claude Code: a mod may compact between turns (`$.session.compact`, read in the documentation, not tried). Codex: only its app server can. Both get the recap at `SessionStart`, without helpers and commands, which no hook tells them.

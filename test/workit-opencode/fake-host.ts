@@ -31,7 +31,13 @@ export const checkpoint = (id: string, summary: string): Message =>
   );
 export const textOf = (message: Message | undefined): string => message?.content[0].text ?? "";
 
-export const fakeHost = async (root: string, lead: string, model: Record<string, unknown>) => {
+export const fakeHost = async (
+  root: string,
+  lead: string,
+  model: Record<string, unknown>,
+  /** What the server knows when the plugin starts. */
+  known: { stored?: Stored[]; time?: Child["time"] } = {},
+) => {
   const hooks = new Map<string, (event: any) => Promise<void> | void>();
   const on = (domain: string) => async (name: string, fn: (event: any) => void) => {
     hooks.set(`${domain}.${name}`, fn);
@@ -45,8 +51,10 @@ export const fakeHost = async (root: string, lead: string, model: Record<string,
     /** The stored messages since the last compaction. */
     stored: [] as Stored[],
     time: { created: 1, updated: 2, busy: 1, idle: 2 } as Child["time"],
+    outcome: "succeeded",
     sent: [] as Sent[],
     compacted: [] as { sessionID: string; delivery?: string }[],
+    ...known,
   };
   let deliver: (event: unknown) => void = () => {};
   const domain = {
@@ -57,6 +65,7 @@ export const fakeHost = async (root: string, lead: string, model: Record<string,
     id,
     model: state.model,
     time: state.time,
+    outcome: state.outcome,
     location: { directory: root },
     ...(id === lead ? {} : { parentID: lead }),
   });

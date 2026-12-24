@@ -1,0 +1,249 @@
+// When a long session tidies up (docs/specs/smart-breaks.md): the moment, the
+// setting and the words. A host adapter brings the facts and its own compaction.
+// Nothing here waits, asks a model or reads a clock of its own.
+import fs from "node:fs";
+import path from "node:path";
+import { readCatchUp } from "./catch-up";
+import { runningChecks } from "./catch-up-checks";
+import { clockOf } from "./catch-up-words";
+import { configDir, editConfigFile } from "./core/config";
+import { resolveWorkspace } from "./core/workspaces";
+import { personSession } from "./hooks/person-seen";
+import type { HookInput } from "./hooks/protocol";
+import { sessionMarkerFile } from "./hooks/session-marker";
+
+const MINUTE = 60_000;
+/** Tokens that a request still has right after a compaction: instructions, tools, the summary (measured). */
+const FLOOR = 77_500;
+/** With less room than this above the floor the next break would come too soon. */
+const ROOM = 60_000;
+/** A break is worth it above this, or above half the window. */
+const LIMIT = 200_000;
+/** From here on any end of a turn is a moment. */
+const LARGE = 300_000;
+/** The person writes again after a median of 99 seconds. */
+const TYPED_MS = 3 * MINUTE;
+/** So long after the last answer it is a pause. */
+const PAUSE_MS = 4 * MINUTE;
+/** The provider keeps the cached context for five minutes; later the break itself would pay for all of it. */
+const WARM_MS = 4 * MINUTE + 50_000;
+/** A break that leaves more than this part brought too little. */
+const LEFT = 0.7;
+/** Two breaks within so many requests: something fills the context again at once. */
+const SOON = 50;
+
+export type BreakFacts = {
+  /** Tokens of the session's last request with its answer. */
+  tokens: number;
+  /** The model's window. */
+  window: number;
+  /** When the session's last run ended (epoch ms). */
+  idle: number;
+  /** The person's last typed message; null when none is known. */
+  typed: number | null;
+  /** A helper, a background command or a check of the session is at work. */
+  runs: boolean;
+  /** The piece that landed since the last compaction. */
+  piece: string | null;
+  /** Requests since the last compaction, and the tokens of the first one; null when there was none. */
+  since: { requests: number; first: number } | null;
+};
+
+/** What the last break of a session was, so that it happens once. */
+export type BreakState = {
+  /** The `idle` of the moment it was taken at. */
+  idle?: number;
+  /** The tokens before it. */
+  before?: number;
+  /** It came soon after the one before. */
+  soon?: boolean;
+  /** The moment the person was told of. */
+  said?: string;
+};
+
+export type Moment = { at: number; why: "piece" | "large" | "pause" };
+
+/** Whether there is any model for which it could be: all that is known when a run ends. */
+export const breakPossible = (tokens: number): boolean => tokens > FLOOR + ROOM;
+
+/** Whether a break can be worth it at all, before anything else is read. */
+export const breakWorth = (tokens: number, window: number): boolean => {
+  const limit = Math.min(LIMIT, window / 2);
+  return limit >= FLOOR + ROOM && tokens > limit;
+};
+
+/**
+ * The next good moment (epoch ms) while nothing changes, or null. Asked again
+ * when it has come, with the facts of then; `now` past the warm cache is none.
+ */
+export const nextMoment = (facts: BreakFacts, state: BreakState, now: number): Moment | null => {
+  const { tokens, window, idle, typed, runs, piece, since } = facts;
+  if (!breakWorth(tokens, window) || state.idle === idle) return null;
+  const poor = state.before !== undefined && since !== null && since.first > state.before * LEFT;
+  if ((poor || state.soon) && piece === null) return null;
+  const settled = Math.max(idle, typed === null ? 0 : typed + TYPED_MS);
+  const moments: Moment[] = [
+    ...(piece !== null && !runs ? [{ at: settled, why: "piece" as const }] : []),
+    ...(tokens > LARGE ? [{ at: settled, why: "large" as const }] : []),
+    ...(tokens > LIMIT && !runs ? [{ at: idle + PAUSE_MS, why: "pause" as const }] : []),
+  ];
+  const next = moments.toSorted((a, b) => a.at - b.at)[0];
+  return next && Math.max(next.at, now) <= idle + WARM_MS ? next : null;
+};
+
+/** The state with the break that begins now: written first, so a crash in it takes it back by no second one. */
+export const breakBegins = (
+  { idle, tokens, since }: BreakFacts,
+  state: BreakState,
+): BreakState => ({
+  ...state,
+  idle,
+  before: tokens,
+  soon: state.before !== undefined && since !== null && since.requests < SOON,
+});
+
+/** What the ledger knows of the session: the last piece that landed after `after`, and a check at work. */
+export const landedSince = (
+  input: HookInput,
+  after: number,
+): { piece: string | null; checks: boolean } => {
+  const state = readCatchUp(input.cwd, {
+    session: input.session.id,
+    env: process.env,
+    running: runningChecks,
+    until: Date.now() + 2_000,
+  });
+  if (!state.ok) return { piece: null, checks: false };
+  const { merged, released } = state.value.done;
+  const landed = [
+    ...merged.map(({ pr, at }) => ({ name: `#${pr}`, at })),
+    ...released.map(({ tag, at }) => ({ name: tag, at })),
+  ]
+    .filter(({ at }) => Date.parse(at) > after)
+    .toSorted((a, b) => a.at.localeCompare(b.at));
+  return {
+    piece: landed.at(-1)?.name ?? null,
+    checks: state.value.running.some(({ kind }) => kind === "check"),
+  };
+};
+
+const stateFile = (input: HookInput): string | null => {
+  const at = personSession(input);
+  return at && `${sessionMarkerFile(input, at.session, at.store)}.break`;
+};
+
+export const readBreak = (input: HookInput): BreakState => {
+  try {
+    const state: unknown = JSON.parse(fs.readFileSync(stateFile(input) ?? "", "utf8"));
+    return typeof state === "object" && state !== null ? state : {};
+  } catch {
+    return {};
+  }
+};
+
+/** False when it cannot be kept: then there is no break, since nobody could tell that it was. */
+export const writeBreak = (input: HookInput, state: BreakState): boolean => {
+  try {
+    const file = stateFile(input);
+    if (!file) return false;
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(state));
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+export const BREAK_MODES = ["ask", "auto", "off"] as const;
+export type BreakMode = (typeof BREAK_MODES)[number];
+export const isBreakMode = (value: unknown): value is BreakMode =>
+  (BREAK_MODES as readonly unknown[]).includes(value);
+
+/** `breaks` in config.json: one mode, or a default and one per workspace. */
+type Setting = { default?: unknown; workspaces?: Record<string, unknown> };
+const settingOf = (value: unknown): Setting =>
+  typeof value === "object" && value !== null ? value : { default: value };
+
+/** The workspace of `cwd`; null without one. */
+export const breaksWorkspace = (cwd: string): string | null => {
+  try {
+    return resolveWorkspace(cwd)?.name ?? null;
+  } catch {
+    return null;
+  }
+};
+
+/** `ask` when it is missing or cannot be read. */
+export const breakMode = (cwd: string): BreakMode => {
+  try {
+    const file = path.join(configDir(), "config.json");
+    const { breaks } = JSON.parse(fs.readFileSync(file, "utf8")) as { breaks?: unknown };
+    const setting = settingOf(breaks);
+    const own = setting.workspaces?.[breaksWorkspace(cwd) ?? ""];
+    return [own, setting.default].find(isBreakMode) ?? "ask";
+  } catch {
+    return "ask";
+  }
+};
+
+/** Set it for every session, or for `workspace` alone; keeps every other key, and throws when it cannot. */
+export const writeBreakMode = (mode: BreakMode, workspace: string | null): void =>
+  editConfigFile(path.join(configDir(), "config.json"), ({ raw, write }) => {
+    const data = JSON.parse(raw ?? "{}") as Record<string, unknown>;
+    const setting = settingOf(data.breaks);
+    const workspaces = { ...setting.workspaces, ...(workspace ? { [workspace]: mode } : {}) };
+    const base = workspace ? setting.default : mode;
+    const breaks = Object.keys(workspaces).length
+      ? { ...(base === undefined ? {} : { default: base }), workspaces }
+      : base;
+    write(`${JSON.stringify({ ...data, breaks }, null, 2)}\n`);
+  });
+
+const EN = {
+  ask: (size: string) =>
+    `Workit: a good moment to tidy up this session (${size} tokens). Type /compact, or let Workit do it from now on: workit breaks --set auto`,
+  began: (clock: string, after: string | null) =>
+    `Workit: tidied up by itself at ${clock}${after ? `, after ${after}` : ""}. Nothing of the conversation above is gone.`,
+  ended: (before: string, summary: string) =>
+    `${before} tokens before, now a summary of ${summary}; what runs and what is open stays. Not by itself: workit breaks --set ask`,
+};
+const WORDS: Readonly<Record<string, typeof EN>> = {
+  en: EN,
+  es: {
+    ask: (size) =>
+      `Workit: buen momento para ordenar esta sesión (${size} tokens). Escribe /compact, o deja que Workit lo haga desde ahora: workit breaks --set auto`,
+    began: (clock, after) =>
+      `Workit: ordenó la sesión a las ${clock}${after ? `, después de ${after}` : ""}. La conversación de arriba sigue completa.`,
+    ended: (before, summary) =>
+      `Antes ${before} tokens, ahora un resumen de ${summary}; lo que corre y lo pendiente se mantiene. Para que no lo haga por su cuenta: workit breaks --set ask`,
+  },
+  pt: {
+    ask: (size) =>
+      `Workit: bom momento para organizar esta sessão (${size} tokens). Digite /compact, ou deixe o Workit fazer isso a partir de agora: workit breaks --set auto`,
+    began: (clock, after) =>
+      `Workit: organizou a sessão às ${clock}${after ? `, depois de ${after}` : ""}. A conversa acima continua completa.`,
+    ended: (before, summary) =>
+      `Antes ${before} tokens, agora um resumo de ${summary}; o que roda e o que está pendente continua. Para não fazer sozinho: workit breaks --set ask`,
+  },
+};
+const wordsIn = (locale: string): typeof EN => WORDS[locale.slice(0, 2)] ?? EN;
+
+export const askLine = (tokens: number, locale: string): string =>
+  wordsIn(locale).ask(tokens.toLocaleString(locale));
+
+/** Both lines come after it: a notice that waits beside a compaction would start a model turn. */
+export const breakLines = (
+  {
+    at,
+    before,
+    summary,
+    piece,
+  }: { at: number; before: number; summary: number; piece: string | null },
+  locale: string,
+): string => {
+  const words = wordsIn(locale);
+  return [
+    words.began(clockOf(new Date(at).toISOString()), piece),
+    words.ended(before.toLocaleString(locale), summary.toLocaleString(locale)),
+  ].join("\n");
+};

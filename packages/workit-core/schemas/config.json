@@ -74,6 +74,38 @@
       "type": "string",
       "enum": ["auto", "off"]
     },
+    "breaks": {
+      "description": "What happens in a long OpenCode session at a good moment to compact it: ask (default) shows one line, auto compacts it, off does nothing. Set with `workit breaks --set`.",
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": ["ask", "auto", "off"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "default": {
+              "description": "The mode of every other workspace.",
+              "type": "string",
+              "enum": ["ask", "auto", "off"]
+            },
+            "workspaces": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {
+                "type": "string",
+                "enum": ["ask", "auto", "off"]
+              },
+              "description": "The mode of a workspace, by its name in workspaces.json."
+            }
+          },
+          "required": ["workspaces"],
+          "additionalProperties": false
+        }
+      ]
+    },
     "idleServers": {
       "description": "What happens to a server or stack of an agent's session that nobody used for 2 hours, its session idle too: report (default) names it, on stops it, off does not look.",
       "type": "string",

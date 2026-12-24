@@ -1395,6 +1395,15 @@ export const VERBS: readonly VerbEntry[] = [
     load: () => import("./catch-up"),
   },
   {
+    name: "breaks",
+    group: "delivery",
+    usage: "workit breaks [--set ask|auto|off [--workspace]]",
+    summary:
+      "Whether a long OpenCode session tidies up by itself at a good moment: ask (default) shows one line, auto compacts it, off does nothing; --workspace sets it for this workspace alone",
+    examples: ["workit breaks", "workit breaks --set auto", "workit breaks --set off --workspace"],
+    load: () => import("./breaks"),
+  },
+  {
     name: "away",
     group: "delivery",
     usage:

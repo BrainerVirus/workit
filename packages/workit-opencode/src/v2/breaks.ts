@@ -1,0 +1,204 @@
+// A long session tidies up at a good moment (docs/specs/smart-breaks.md; the
+// moment itself: core/breaks.ts). One timer per idle session, which a new run or
+// a message ends; after a restart it is set again from what the host says of the
+// session. No hook waits for any of it, and every failure means no break.
+import type { Context } from "@opencode/plugin/promise/plugin";
+import {
+  askLine,
+  breakBegins,
+  breakLines,
+  breakMode,
+  breakPossible,
+  breakWorth,
+  landedSince,
+  nextMoment,
+  readBreak,
+  writeBreak,
+  type BreakFacts,
+} from "@workit-dev/core/src/breaks";
+import { configuredLocale } from "@workit-dev/core/src/catch-up-words";
+import type { HookInput, HostWork } from "@workit-dev/core/hooks";
+
+type Tokens = { input: number; output: number; cache: { read: number; write: number } };
+type Stored = {
+  id?: string;
+  type?: string;
+  /** Of a compaction; one that failed stays in the list. */
+  status?: string;
+  tokens?: Tokens;
+  time?: { created?: number };
+};
+type Session = {
+  id: string;
+  parentID?: string;
+  model?: { id: string; providerID: string };
+  running?: boolean;
+  outcome?: string;
+  idle?: number;
+  undoStaged?: boolean;
+};
+
+const sizeOf = ({ input, output, cache }: Tokens): number =>
+  input + output + cache.read + cache.write;
+
+/** Sessions looked at after a restart. */
+const RECENT = 20;
+/** What the model gets with a line that is for the person. It costs a turn only when a `/compact` finds it waiting. */
+const FOR_PERSON =
+  "Workit showed the user a line about the size of this session. It is not for you. If your turn starts with this, end it with one word.";
+
+export const createBreaks = (
+  ctx: Context,
+  root: string,
+  /** The session, when it is one of this checkout; else null. */
+  sessionOf: (sessionID: string) => Promise<Session | null>,
+  work: (sessionID: string) => Promise<HostWork>,
+) => {
+  const timers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** The last request of each session: most sessions are small, and need no look at all. */
+  const sizes = new Map<string, number>();
+  /** Counts what makes a look at a session old: a message, a run. */
+  const turns = new Map<string, number>();
+  const going = new Map<string, { at: number; before: number; piece: string | null }>();
+  /** Lines that wait until the session is idle: in a run they could cost a turn. */
+  const lines = new Map<string, string>();
+  const inputOf = (id: string): HookInput => ({
+    host: "opencode",
+    cwd: root,
+    session: { id, agentId: null, agentType: null, parentId: null },
+    permissionMode: null,
+    transcriptPath: null,
+    event: { kind: "context.turn" },
+  });
+  const show = (sessionID: string, description: string) =>
+    ctx.session.synthetic({
+      sessionID,
+      text: FOR_PERSON,
+      description,
+      delivery: "steer",
+      resume: false,
+    });
+  /** It is no longer idle, or the person writes: they go first. */
+  const drop = (sessionID: string): void => {
+    turns.set(sessionID, (turns.get(sessionID) ?? 0) + 1);
+    clearTimeout(timers.get(sessionID));
+    timers.delete(sessionID);
+  };
+
+  const factsOf = async (session: Session): Promise<{ facts: BreakFacts; last: string } | null> => {
+    const [{ data: models }, context] = await Promise.all([
+      ctx.model.list(),
+      ctx.session.context({ sessionID: session.id }),
+    ]);
+    const messages = context as readonly Stored[];
+    const { model, idle } = session;
+    const limit = models.find(
+      ({ id, providerID }) => id === model?.id && providerID === model.providerID,
+    )?.limit;
+    const from = messages.findLastIndex(
+      ({ type, status }) => type === "compaction" && (status ?? "completed") === "completed",
+    );
+    const answers = messages.slice(from + 1).filter(({ tokens }) => tokens !== undefined);
+    const tokens = answers.length ? sizeOf(answers.at(-1)!.tokens!) : 0;
+    if (!limit || idle === undefined || !breakWorth(tokens, limit.context)) return null;
+    const { piece, checks } = landedSince(
+      inputOf(session.id),
+      from < 0 ? 0 : (messages[from].time?.created ?? 0),
+    );
+    const { helpers, shells } = await work(session.id);
+    return {
+      last: messages[from]?.id ?? "",
+      facts: {
+        tokens,
+        window: limit.context,
+        idle,
+        typed: messages.findLast(({ type }) => type === "user")?.time?.created ?? null,
+        runs: checks || shells.length > 0 || helpers.some(({ state }) => state === "running"),
+        piece,
+        since: from < 0 ? null : { requests: answers.length, first: sizeOf(answers[0].tokens!) },
+      },
+    };
+  };
+
+  const look = async (sessionID: string): Promise<void> => {
+    const turn = turns.get(sessionID);
+    const mode = breakMode(root);
+    const session = mode === "off" ? null : await sessionOf(sessionID);
+    if (!session || session.parentID !== undefined || session.undoStaged) return;
+    // An interrupted or failed run is the person's to look at.
+    if (session.running !== false || session.outcome !== "succeeded") return;
+    const read = await factsOf(session);
+    if (!read || turns.get(sessionID) !== turn) return;
+    const { facts, last } = read;
+    const input = inputOf(sessionID);
+    const state = readBreak(input);
+    const now = Date.now();
+    const moment = nextMoment(facts, state, now);
+    if (!moment) return;
+    if (moment.at > now) return arm(sessionID, moment.at - now);
+    if (mode === "ask") {
+      // Once per piece that landed, and once between two compactions without one.
+      const said = `${last} ${facts.piece ?? ""}`;
+      if (state.said === said || !writeBreak(input, { ...state, said })) return;
+      await show(sessionID, askLine(facts.tokens, configuredLocale()));
+      return;
+    }
+    // Written first: a crash from here on brings no second break at this moment.
+    if (!writeBreak(input, breakBegins(facts, state))) return;
+    going.set(sessionID, { at: now, before: facts.tokens, piece: facts.piece });
+    // `queue`: a message that comes at this very moment still goes first.
+    await ctx.session.compact({ sessionID, delivery: "queue" });
+  };
+  const safely = (sessionID: string): void => {
+    look(sessionID).catch(() => going.delete(sessionID));
+  };
+  const arm = (sessionID: string, ms: number): void => {
+    clearTimeout(timers.get(sessionID));
+    const timer = setTimeout(() => {
+      timers.delete(sessionID);
+      safely(sessionID);
+    }, ms);
+    timer.unref();
+    timers.set(sessionID, timer);
+  };
+
+  return {
+    /** The person writes. */
+    typed: drop,
+    onEvent: ({ type, data }: { type: string; data?: unknown }): void => {
+      const { sessionID, tokens } = (data ?? {}) as { sessionID?: string; tokens?: Tokens };
+      if (typeof sessionID !== "string") return;
+      if (type === "session.step.ended" && tokens) sizes.set(sessionID, sizeOf(tokens));
+      else if (type === "session.execution.started") drop(sessionID);
+      else if (type === "session.compaction.failed") going.delete(sessionID);
+      else if (type === "session.compaction.ended") {
+        sizes.delete(sessionID);
+        const own = going.get(sessionID);
+        going.delete(sessionID);
+        if (own)
+          lines.set(
+            sessionID,
+            breakLines({ ...own, summary: tokens?.output ?? 0 }, configuredLocale()),
+          );
+      } else if (type === "session.execution.succeeded") {
+        const line = lines.get(sessionID);
+        lines.delete(sessionID);
+        if (line) show(sessionID, line).catch(() => {});
+        if (breakPossible(sizes.get(sessionID) ?? 0)) safely(sessionID);
+      }
+    },
+    /** After a restart: the sessions whose last run may still have a moment. */
+    resume: async (): Promise<void> => {
+      try {
+        const { data } = await ctx.session.list({ directory: root, limit: RECENT });
+        for (const { id, parentID } of data) if (parentID === undefined) safely(String(id));
+      } catch {
+        // No break until the next run ends.
+      }
+    },
+    stop: (): void => {
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+    },
+  };
+};

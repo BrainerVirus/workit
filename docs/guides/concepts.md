@@ -140,14 +140,29 @@ what you or a decision recorded, and says that it was noted at a compaction and 
 - It ends after 30 days, or earlier when its branch has landed. An open question is a note
   too: a compaction adds nothing to **Needs you**.
 
-After the compaction the agent gets a recap of at most 300 tokens: open questions, standing
-orders, noted rules and questions, what runs now, and what merged, came out or failed since the summary
-was asked for.
+After the compaction the agent gets a recap of at most 1,500 tokens, whatever the summary says: the helpers and
+background commands at work with their ids (OpenCode), the open questions, the next step, open PRs and worktrees, standing
+orders, decisions and notes word for word, helpers it can go on with, and what merged, came out or failed since the
+summary was asked for.
 
 On Claude Code and OpenCode; Codex gives a hook neither the request nor the summary, so
 there the agent only gets the recap. A subagent's session and a headless one keep nothing.
 On OpenCode nothing is asked when fewer than 6,000 tokens are left in the model's window, not
 counting the model's output reserve (at most 8,000 of it).
+
+### A long session
+
+A session that goes on for days reads its whole conversation again with every request. On OpenCode Workit finds a good
+moment to compact it: a PR of the session merged or a release came out and nothing runs, over 200,000 tokens; any end of a
+turn over 300,000; or a pause of four minutes. Never within three minutes after your last message, and only with a
+model whose window is 275,000 tokens or more.
+
+- `ask`, the default: one line says so, once per moment, and you type `/compact`.
+- `workit breaks --set auto`: Workit does it. Two lines tell you when and how much. What you type meanwhile waits
+  and is answered right after it; what you type before it began goes first, and there is no break.
+- `workit breaks --set off`: nothing. `--workspace` sets any of them for one workspace.
+
+The conversation above stays on your screen. The numbers and the limits: [smart-breaks.md](../specs/smart-breaks.md).
 
 ## Catch up
 

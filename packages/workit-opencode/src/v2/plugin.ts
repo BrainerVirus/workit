@@ -18,6 +18,7 @@ import { boundInput, nativeWorkerFor, toolCallerFor } from "../tools/workit";
 import type { WorkerBinding } from "@workit-dev/core/src/core/worker-binding";
 import { createContextTool } from "../tools/context";
 import { createV2Lifecycle } from "./lifecycle";
+import { createBreaks } from "./breaks";
 import { createAway } from "./catch-up-away";
 import { createCompactions, roomIn } from "./catch-up-compaction";
 import { createPanels, PANEL_RPC, panelData, type PanelData } from "./catch-up-panel";
@@ -200,6 +201,15 @@ const setup = async (ctx: Context): Promise<() => void> => {
   });
   const compactions = createCompactions(root);
   const hostWork = createHostWork(ctx);
+  const breaks = createBreaks(
+    ctx,
+    root,
+    async (sessionID) => {
+      const session = await sessionFacts(ctx, sessionID);
+      return session && sameWorkspace(root, session.directory) ? session : null;
+    },
+    hostWork.of,
+  );
   const away = createAway(root);
   const contextTool = createContextTool();
   const runFamily = (
@@ -604,13 +614,14 @@ const setup = async (ctx: Context): Promise<() => void> => {
   await ctx.permission.hook("evaluate", (event) => {
     evaluateShellPermission(root, event, shellWorkdirs, approvalAsks);
   });
-  await ctx.session.hook("prompt", (event) =>
-    updateClaude(String(event.sessionID), {
+  await ctx.session.hook("prompt", (event) => {
+    breaks.typed(String(event.sessionID));
+    return updateClaude(String(event.sessionID), {
       text: event.prompt.text,
       delivery: event.delivery,
       messageID: String(event.messageID),
-    }),
-  );
+    });
+  });
   await ctx.session.hook("context", async (event) => {
     const session = await sessionFacts(ctx, String(event.sessionID));
     const switched = modelSwitched(sessionModels, String(event.sessionID), modelKey(event.model));
@@ -706,6 +717,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
             void stampSession(data.sessionID, RUNS[event.type]);
           void stampShell(event);
           hostWork.onEvent(event);
+          breaks.onEvent(event);
           // First: the lead may launch the next worker as soon as it hears of the death.
           void observeChildLimit(root, event, sessionPort, spawnNotes);
           try {
@@ -731,8 +743,10 @@ const setup = async (ctx: Context): Promise<() => void> => {
       if (!signal.aborted) await pause(wait);
     }
   })();
+  void breaks.resume();
   return () => {
     subscription.abort();
+    breaks.stop();
     stopRoleAgents();
   };
 };
