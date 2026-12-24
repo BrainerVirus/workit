@@ -17,6 +17,7 @@
 //     anonymous volumes that lose their container are named.
 import fs from "node:fs";
 import path from "node:path";
+import type { StackMember } from "./procs-idle";
 
 /** Put on what a `docker run` starts, so its container is known by proof. */
 export const PROC_LABEL = "dev.workit.proc";
@@ -558,6 +559,54 @@ export function stillThere(
 ): string[] | null {
   const all = listContainers(run, start, env, 10_000);
   return all && all.map((entry) => entry.id).filter((id) => ids.includes(id));
+}
+
+const MEMBER = [
+  "{{.Id}}",
+  "{{.State.Running}}",
+  "{{.State.Pid}}",
+  "{{json .ExecIDs}}",
+  "{{json .NetworkSettings.Ports}}",
+  "{{json .NetworkSettings.Networks}}",
+].join("\t");
+
+/** The running containers of `ids` with their ports and addresses; null when docker cannot say. */
+export function runningMembers(
+  run: DockerRunner,
+  start: Pick<DockerStart, "engine" | "env">,
+  ids: readonly string[],
+  env: NodeJS.ProcessEnv,
+): StackMember[] | null {
+  if (!ids.length) return [];
+  const args = ["inspect", "--type", "container", "--format", MEMBER, ...ids];
+  const shown = call(run, start, args, env, 10_000);
+  // One that is gone fails the call, and the others are printed all the same.
+  if (shown.status !== 0 && !/no such (?:container|object)/iu.test(shown.stderr)) return null;
+  try {
+    return shown.stdout
+      .split(/\r?\n/u)
+      .filter((line) => line.trim())
+      .map((line) => line.split("\t"))
+      .filter(([, running]) => running !== "false")
+      .map(([id, , pid, execs, ports, networks]) => ({
+        id,
+        pid: Number(pid),
+        execs: ((JSON.parse(execs) ?? []) as unknown[]).length,
+        ports: Object.entries(
+          (JSON.parse(ports) ?? {}) as Record<string, Array<{ HostPort: string }> | null>,
+        ).flatMap(([name, bound]) =>
+          (bound ?? []).map(({ HostPort }) => ({
+            host: Number(HostPort),
+            protocol: name.split("/")[1] ?? "tcp",
+          })),
+        ),
+        addresses: Object.values(
+          (JSON.parse(networks) ?? {}) as Record<string, { IPAddress?: string }>,
+        ).flatMap(({ IPAddress }) => IPAddress || []),
+      }));
+  } catch {
+    return null;
+  }
 }
 
 export type DockerStop = {

@@ -4,7 +4,7 @@
 // ends as `session.execution.failed` long after its launch completed.
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -138,6 +138,18 @@ const boot = async (root: string, facts: Record<string, Facts> = {}) => {
       events.push({ id: `evt_${++eventCount}`, type, durable: { version: 1 }, data });
       await until(`${type} is read`, () => polls > before);
     },
+    /** The environment a shell of `sessionID` gets. */
+    shell: async (sessionID: string, command: string) => {
+      const env: Record<string, string> = {};
+      await hooks.get("tool.execute.before")!({
+        tool: "shell",
+        sessionID,
+        id: "toolu_3",
+        input: { command },
+      });
+      await hooks.get("shell.create.before")!({ command, env });
+      return env;
+    },
     before: async (tool: string, sessionID: string, input: Record<string, unknown>) => {
       await hooks.get("tool.execute.before")!({ tool, sessionID, id: "toolu_1", input });
       return input;
@@ -178,6 +190,53 @@ test("Given a skill call as the host sends it, When it runs, Then the load is re
   expect(await plugin.context(LEAD, ask)).not.toContain("looks like workit-shape work");
   // A session that did not load it is nudged.
   expect(await plugin.context("ses_other", ask)).toContain("looks like workit-shape work");
+});
+
+test("Given runs of a lead and its child, When the host says they start and end, Then each is stamped under the lead for the idle rule", async () => {
+  const { root } = standingRepo();
+  const plugin = await boot(root);
+  const dir = path.join(resolveStateDir(), "procs", "idle", "sessions", LEAD);
+  const stamp = (agent: string) => {
+    const file = path.join(dir, agent);
+    return existsSync(file) ? readFileSync(file, "utf8").split(" ").slice(0, 2) : [];
+  };
+  const child = `a-${CHILD}`;
+  await plugin.emit("session.execution.started", { sessionID: LEAD });
+  await plugin.emit("session.execution.started", { sessionID: CHILD });
+  await until("both run", () => stamp("lead")[0] === "busy" && stamp(child)[0] === "busy");
+  // The pid is the server's: after a restart the stamp of a run it cut off does not count.
+  expect(stamp(child)[1]).toBe(String(process.pid));
+  await plugin.emit("session.execution.succeeded", { sessionID: LEAD });
+  await until("the lead is idle", () => stamp("lead")[0] === "idle");
+  expect(stamp(child)[0]).toBe("busy");
+  await plugin.emit("session.execution.interrupted", { sessionID: CHILD });
+  await until("the child is idle", () => stamp(child)[0] === "idle");
+  await plugin.before("read", LEAD, { path: "a.txt" });
+  await until("a tool call is a run", () => stamp("lead")[0] === "busy");
+});
+
+test("Given a subagent of a subagent, When it runs, Then its stamp and the servers its shell starts are its lead's", async () => {
+  const { root } = standingRepo();
+  const plugin = await boot(root, { ses_grandchild: { parentID: CHILD } });
+  const dir = path.join(resolveStateDir(), "procs", "idle", "sessions");
+  await plugin.emit("session.execution.started", { sessionID: "ses_grandchild" });
+  const stamp = path.join(dir, LEAD, "a-ses_grandchild");
+  await until("it is stamped", () => existsSync(path.join(dir, CHILD)) || existsSync(stamp));
+  expect(existsSync(stamp)).toBe(true);
+  expect(existsSync(path.join(dir, CHILD))).toBe(false);
+  const env = await plugin.shell("ses_grandchild", "true");
+  expect(env.WORKIT_SESSION_ID).toBe(`${LEAD}:ses_grandchild`);
+});
+
+test("Given a background command of a session, When the turn is over, Then the session is at work until the command ends", async () => {
+  const { root } = standingRepo();
+  const plugin = await boot(root);
+  const file = path.join(resolveStateDir(), "procs", "idle", "sessions", LEAD, "a-sh_1");
+  await plugin.emit("shell.created", { info: { id: "sh_1", metadata: { sessionID: LEAD } } });
+  await until("it is stamped", () => existsSync(file));
+  expect(readFileSync(file, "utf8")).toStartWith(`busy ${process.pid} `);
+  await plugin.emit("shell.exited", { id: "sh_1", status: "exited" });
+  await until("it is over", () => !existsSync(file));
 });
 
 /** The error opencode recorded for a subagent that hit the weekly limit. */

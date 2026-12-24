@@ -22,6 +22,7 @@ import {
   beginDocker,
   labelled,
   PROC_LABEL,
+  runningMembers,
   sampleDocker,
   startMode,
   type DockerOptions,
@@ -802,4 +803,43 @@ test("Given a start cut off before its containers were written down, When its se
   const report = await stop(env);
   expect(left()).toEqual(["web:running"]);
   expect(report.stopped[0].notes[0]).toContain("label=com.docker.compose.project=shop");
+});
+
+test("Given what docker says of a stack, Then its running containers are read with their pid, ports and addresses, and an answer that is no answer is none", () => {
+  const engine = { engine: ["docker"], env: {} };
+  const lines = [
+    `c1\ttrue\t4711\tnull\t{"443/tcp":null,"80/tcp":[{"HostIp":"127.0.0.1","HostPort":"8080"}],"53/udp":[{"HostIp":"","HostPort":"53"}]}\t{"shop_default":{"IPAddress":"172.18.0.2"},"other":{"IPAddress":""}}`,
+    `c2\tfalse\t0\tnull\t{}\t{"shop_default":{"IPAddress":""}}`,
+  ];
+  const says = (stdout: string, status = 0, stderr = "") => {
+    let format = "";
+    const found = runningMembers(
+      (args) => {
+        format = args[args.indexOf("--format") + 1];
+        return { status, stdout, stderr };
+      },
+      engine,
+      ["c1", "c2"],
+      {},
+    );
+    // Docker copies what stands between the fields: a real tab, not a backslash.
+    expect(format.split("\t")).toHaveLength(6);
+    return found;
+  };
+  const member = {
+    id: "c1",
+    pid: 4711,
+    execs: 0,
+    ports: [
+      { host: 8080, protocol: "tcp" },
+      { host: 53, protocol: "udp" },
+    ],
+    addresses: ["172.18.0.2"],
+  };
+  expect(says(`${lines.join("\n")}\n`)).toEqual([member]);
+  const entered = lines[0].replace("\tnull\t", '\t["9f"]\t');
+  expect(says(`${entered}\n`)?.[0].execs).toBe(1);
+  expect(says(`${lines[0]}\n`, 1, "Error: No such container: c2")).toEqual([member]);
+  expect(says("", 1, "Cannot connect to the daemon")).toBeNull();
+  expect(says("c1 true 4711 {} {}\n")).toBeNull();
 });

@@ -78,6 +78,7 @@ const { maybeHeavy, stateDir } = await import("@workit-dev/core/src/core/heavy-w
 const { configDir } = await import("@workit-dev/core/src/core/workit-paths.mjs");
 const { standingPending } = await import("@workit-dev/core/src/hooks/standing-signal");
 const { procNoticeFile } = await import("@workit-dev/core/src/hooks/server-gate");
+const { stampedIdle } = await import("@workit-dev/core/src/core/procs-stamp");
 const { recordHookRun } = await import("@workit-dev/core/src/hooks/hook-runs");
 const { hasTaskStore, mayReach } = await import("@workit-dev/core/src/hooks/write-reach");
 const { dropPostToolStamps, mayRunWorkit } = await import("@workit-dev/core/src/hooks/stamp-hint");
@@ -151,6 +152,17 @@ const quietEvent = (): string | null => {
       typeof value.session_id === "string" &&
       value.session_id &&
       existsSync(procNoticeFile(process.env, value.session_id))
+    )
+      return null;
+    // A run nobody announced: the runtime stamps it, for the idle rule of its servers.
+    if (
+      event === "PreToolUse" &&
+      typeof value.session_id === "string" &&
+      stampedIdle(
+        process.env,
+        value.session_id,
+        typeof value.agent_id === "string" ? value.agent_id : null,
+      )
     )
       return null;
     const tool = value.tool_name.toLowerCase();
