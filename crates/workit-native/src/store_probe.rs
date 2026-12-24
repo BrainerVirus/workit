@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
+use wk_core::filesystem::FileSystem;
 use wk_core::sqlite;
 use wk_store::filesystem;
 
@@ -29,6 +30,19 @@ pub fn run(dir: &Path) -> Result<bool, Failure> {
     let on = filesystem::of(dir)?;
     let work = dir.join(format!("workit-store-probe-{}", std::process::id()));
     fs::create_dir(&work).map_err(|error| format!("{}: {error}", work.display()))?;
+    let result = probe(&work, &on);
+    if matches!(result, Ok(true)) {
+        // An antivirus may still hold a file; the result stands without this.
+        if let Err(error) = fs::remove_dir_all(&work) {
+            eprintln!("workit-native: {} is left: {error}", work.display());
+        }
+    } else {
+        eprintln!("workit-native: the database is kept in {}", work.display());
+    }
+    result
+}
+
+fn probe(work: &Path, on: &FileSystem) -> Result<bool, Failure> {
     let database = work.join("probe.db");
 
     let started = Instant::now();
@@ -109,14 +123,6 @@ pub fn run(dir: &Path) -> Result<bool, Failure> {
     });
     println!("{report:#}");
 
-    if problems.is_empty() {
-        // An antivirus may still hold a file; the result stands without this.
-        if let Err(error) = fs::remove_dir_all(&work) {
-            eprintln!("workit-native: {} is left: {error}", work.display());
-        }
-    } else {
-        eprintln!("workit-native: the database is kept in {}", work.display());
-    }
     Ok(problems.is_empty())
 }
 

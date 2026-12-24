@@ -2,6 +2,7 @@
 //! runs on every system Workit supports. No product path calls it.
 
 mod doctor;
+mod store_doctor;
 mod store_probe;
 
 use std::ffi::OsString;
@@ -12,6 +13,8 @@ type Failure = Box<dyn std::error::Error>;
 
 const USAGE: &str = "usage: workit-native --version
        workit-native doctor             this system, and where the store would be
+       workit-native store doctor [--json]
+                                        the user's store: 0 healthy, 1 a problem, 3 none yet
        workit-native store-probe <dir>  write a throwaway SQLite store in <dir>, print times as JSON";
 
 fn main() -> ExitCode {
@@ -20,27 +23,33 @@ fn main() -> ExitCode {
         .iter()
         .map(|arg| arg.to_str().unwrap_or_default())
         .collect();
-    let healthy = match (words.as_slice(), args.get(1)) {
+    let done = match (words.as_slice(), args.get(1)) {
         (["--version"], _) => {
             println!("workit-native {}", env!("CARGO_PKG_VERSION"));
-            Ok(true)
+            Ok(ExitCode::SUCCESS)
         }
-        (["doctor"], _) => doctor::run(),
-        (["store-probe", _], Some(dir)) => store_probe::run(Path::new(dir)),
+        (["doctor"], _) => doctor::run().map(code),
+        (["store", "doctor"], _) => store_doctor::run(false),
+        (["store", "doctor", "--json"], _) => store_doctor::run(true),
+        (["store-probe", _], Some(dir)) => store_probe::run(Path::new(dir)).map(code),
         ([store_probe::WRITER, _], Some(database)) => {
-            store_probe::write_until_killed(Path::new(database)).map(|()| true)
+            store_probe::write_until_killed(Path::new(database)).map(|()| ExitCode::SUCCESS)
         }
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
         }
     };
-    match healthy {
-        Ok(true) => ExitCode::SUCCESS,
-        Ok(false) => ExitCode::FAILURE,
-        Err(error) => {
-            eprintln!("workit-native: {error}");
-            ExitCode::FAILURE
-        }
+    done.unwrap_or_else(|error| {
+        eprintln!("workit-native: {error}");
+        ExitCode::FAILURE
+    })
+}
+
+fn code(healthy: bool) -> ExitCode {
+    if healthy {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
     }
 }

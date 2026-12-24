@@ -39,7 +39,14 @@ fn stdout(output: &Output) -> String {
 #[test]
 fn an_unknown_command_exits_2_with_the_usage() {
     let temp = Temp::new("usage");
-    for args in [&[][..], &["nope"], &["store-probe"], &["doctor", "extra"]] {
+    for args in [
+        &[][..],
+        &["nope"],
+        &["store-probe"],
+        &["doctor", "extra"],
+        &["store"],
+        &["store", "doctor", "extra"],
+    ] {
         let output = native(args, &temp.0);
         assert_eq!(output.status.code(), Some(2), "{args:?}");
         assert!(String::from_utf8_lossy(&output.stderr).starts_with("usage: workit-native"));
@@ -89,4 +96,43 @@ fn store_probe_names_a_missing_directory() {
     );
     assert_eq!(output.status.code(), Some(1));
     assert!(!output.stderr.is_empty());
+}
+
+/// SQLite takes no path this long on Unix, so the probe fails after it made
+/// its directory.
+#[cfg(unix)]
+#[test]
+fn store_probe_names_the_directory_it_leaves_after_an_error() {
+    let temp = Temp::new("probe-left");
+    let deep = temp.0.join("d".repeat(250)).join("d".repeat(250));
+    fs::create_dir_all(&deep).unwrap();
+    let output = native(&["store-probe", deep.to_str().unwrap()], &temp.0);
+    assert_eq!(output.status.code(), Some(1));
+    let left = fs::read_dir(&deep).unwrap().next().unwrap().unwrap().path();
+    let text = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(text.contains(left.to_str().unwrap()), "{text}");
+}
+
+/// An empty HOME must not make the store a directory below the current one.
+#[test]
+fn an_empty_home_is_the_home_of_the_account() {
+    let temp = Temp::new("empty-home");
+    let path = |set: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_workit-native"))
+            .args(["store", "doctor", "--json"])
+            .current_dir(&temp.0)
+            .env_remove("WORKIT_STORE_DIR")
+            .env_remove("XDG_DATA_HOME")
+            .env_remove("HOME")
+            .env_remove("USERPROFILE")
+            .env_remove("LOCALAPPDATA")
+            .envs((set == "empty").then_some(("HOME", "")))
+            .output()
+            .unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        report["path"].as_str().unwrap().to_owned()
+    };
+    let account = path("unset");
+    assert_eq!(path("empty"), account);
+    assert!(!Path::new(&account).starts_with(&temp.0), "{account}");
 }

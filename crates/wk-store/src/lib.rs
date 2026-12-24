@@ -6,6 +6,7 @@ mod error;
 pub mod filesystem;
 mod folder;
 pub mod identity;
+pub mod inspect;
 mod open;
 pub mod schema;
 
