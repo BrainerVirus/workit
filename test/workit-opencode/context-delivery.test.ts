@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import definition from "@/packages/workit-opencode/src/v2/plugin";
 import { readLedger } from "@/packages/workit-core/src/ledger";
+import { roomIn } from "@/packages/workit-opencode/src/v2/catch-up-compaction";
 import { waitingForPerson } from "@/packages/workit-core/src/needs-you";
 import { WORKER_ORDERS } from "@/packages/workit-core/src/worker-orders";
 import { LEAD, addOrder, cleanup, standingRepo } from "../workit-core/hooks/standing-fixture";
@@ -747,6 +748,7 @@ test("Given a summary with lines, When its event comes, and comes again, Then th
   expect(plugin.sent[0]).toMatchObject({ sessionID: LEAD, delivery: "steer", resume: false });
   expect(plugin.sent[0].text).toContain('"never merge on a Friday."');
   expect(plugin.sent[0].text).toContain("not a new message of the user");
+  expect(plugin.sent[0].text).toContain("not confirmed by the user");
 });
 
 test("Given a compaction in the middle of a run, Then the recap comes after the next tool", async () => {
@@ -758,4 +760,18 @@ test("Given a compaction in the middle of a run, Then the recap comes after the 
   await plugin.tool(LEAD);
   await plugin.tool(LEAD);
   expect(plugin.sent.map(({ text }) => text.includes("never merge"))).toEqual([true]);
+});
+
+test("Given the last answer's tokens and what came after it, Then the room left is known; without them it is not", () => {
+  const answered = {
+    type: "assistant",
+    tokens: { input: 1_000, output: 500, cache: { read: 20_000, write: 500 } },
+  };
+  const limits = { context: 32_000 };
+  expect(roomIn(limits, [{ type: "user" }, answered])).toBe(10_000);
+  expect(roomIn({ ...limits, input: 30_000 }, [answered])).toBe(8_000);
+  const after = roomIn(limits, [answered, { type: "user", text: "x".repeat(9_000) }]) ?? 0;
+  expect(Math.abs(after - 7_000)).toBeLessThan(20);
+  expect(roomIn(limits, [{ type: "user" }])).toBeUndefined();
+  expect(roomIn(undefined, [answered])).toBeUndefined();
 });

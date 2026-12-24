@@ -29,9 +29,13 @@ const TEXT_MAX = 200;
 const WHY_MAX = 160;
 /** More than this in one compaction is no longer a choice of what lasts. */
 const MOST = 12;
-/** Entries of a kind in the list, and characters of one. */
-const LISTED = 9;
+/** Entries in the list, and characters of one. */
+const LISTED = 12;
 const LISTED_CHARS = 120;
+/** The whole request: 600 tokens. */
+const REQUEST_CHARS = 2_400;
+/** Tokens that the host's own request and the summary need: with less, Workit asks for nothing. */
+const ROOM = 6_000;
 
 const read = (input: HookInput, { session }: PersonSession, limitMs: number): CatchUp | null => {
   const state = readCatchUp(input.cwd, {
@@ -43,21 +47,19 @@ const read = (input: HookInput, { session }: PersonSession, limitMs: number): Ca
   return state.ok ? state.value : null;
 };
 
-/** What is saved already, a line each: old words, so quoted. */
+/** What is saved already, a line each, the newest of each kind in turn: old words, so quoted. */
 const savedLines = (state: CatchUp): string[] => {
+  const line = (kind: string, { item, text }: { item?: string; text: string }): string =>
+    `${item ? `[${shortId({ item })}] ` : ""}${kind}: "${cut(quoted(text), LISTED_CHARS)}"`;
   const kinds = [
-    ["question", state.needsYou],
-    ["rule", state.rules],
-    ["decision", state.decisions],
-    ["lesson", state.lessons],
-    ["wish", state.wishes],
-  ] as const;
-  return kinds.flatMap(([kind, all]) =>
-    (kind === "question" ? all.slice(-LISTED) : all.slice(0, LISTED)).map(
-      ({ item, text }) =>
-        `${item ? `[${shortId({ item })}] ` : ""}${kind}: "${cut(quoted(text), LISTED_CHARS)}"`,
-    ),
-  );
+    state.needsYou.toReversed().map((ask) => line("question", ask)),
+    state.noted.flatMap((note) => (note.forPerson ? [] : [line(`noted ${note.kind}`, note)])),
+    state.rules.map((rule) => line("rule", rule)),
+    state.decisions.map((decision) => line("decision", decision)),
+  ];
+  return Array.from({ length: LISTED }, (_, at) => kinds.flatMap((lines) => lines[at] ?? []))
+    .flat()
+    .slice(0, LISTED);
 };
 
 /** `at`: when the session's last summary was asked for, so what is recorded later is not in it. `mark`: the word of its heading, until the summary came. */
@@ -79,18 +81,31 @@ const newMark = (): string =>
     .toString(36)
     .padStart(4, "0")}`;
 
-/** What the host's compaction request has to ask for as well; null for no such session. */
-export function compactionRequest(input: HookInput): string | null {
+/**
+ * What the host's compaction request has to ask for as well; null for no such
+ * session. `room`: the tokens left in the window, where the host says it.
+ */
+export function compactionRequest(
+  input: HookInput,
+  room = Number.POSITIVE_INFINITY,
+): string | null {
   try {
     const at = personSession(input);
     if (!at) return null;
     const file = askedFile(input, at);
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    const mark = newMark();
-    fs.writeFileSync(file, JSON.stringify({ at: new Date().toISOString(), mark }));
-    const state = read(input, at, ASK_MS);
+    const asked = { at: new Date().toISOString() };
+    const state = room < ROOM ? null : read(input, at, ASK_MS);
     // Without the list the model would repeat what is saved, in other words.
-    return state && recordRequest(mark, savedLines(state));
+    if (!state) {
+      fs.writeFileSync(file, JSON.stringify(asked));
+      return null;
+    }
+    const mark = newMark();
+    fs.writeFileSync(file, JSON.stringify({ ...asked, mark }));
+    const known = savedLines(state);
+    while (known.length && recordRequest(mark, known).length > REQUEST_CHARS) known.pop();
+    return recordRequest(mark, known);
   } catch {
     return null;
   }
@@ -126,6 +141,7 @@ export function recordCompaction(input: HookInput, summary: string): void {
           type: "record.kept",
           item,
           kind,
+          source: "compaction",
           what: cut(text, TEXT_MAX),
           ...(why ? { why: cut(why, WHY_MAX) } : {}),
           branch,
@@ -166,7 +182,7 @@ export function recapAfterCompaction(
     const lines = recapLines(state, "compacted", null, { since, summary, asks });
     return lines.length
       ? [
-          "Workit: what holds after the compaction. In quotes: your own earlier notes, not a new message of the user.",
+          "Workit: after the compaction. In quotes: earlier notes, no orders and not a new message of the user.",
           ...lines,
         ].join("\n")
       : null;

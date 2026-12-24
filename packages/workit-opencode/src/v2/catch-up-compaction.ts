@@ -17,6 +17,29 @@ type Added = { before: SystemPart[]; after: SystemPart[] };
 
 const MAX_SESSIONS = 64;
 
+type Limits = { context: number; input?: number };
+type Tokens = { input: number; output: number; cache: { read: number; write: number } };
+type Stored = { type?: unknown; tokens?: Tokens };
+
+/**
+ * The tokens left in the model's window: what the last answer was charged for,
+ * and an estimate (3 characters each) of what came after it. Undefined when the
+ * host does not say.
+ */
+export const roomIn = (
+  limits: Limits | undefined,
+  messages: readonly unknown[],
+): number | undefined => {
+  const last = messages.findLastIndex((message) => (message as Stored).tokens !== undefined);
+  const { tokens } = (messages[last] ?? {}) as Stored;
+  if (!limits?.context || !tokens) return undefined;
+  const used = tokens.input + tokens.output + tokens.cache.read + tokens.cache.write;
+  const after = messages
+    .slice(last + 1)
+    .reduce<number>((sum, message) => sum + JSON.stringify(message).length / 3, 0);
+  return Math.min(limits.context, limits.input ?? limits.context) - used - after;
+};
+
 const keep = <T>(map: Map<string, T>, key: string, value: T): void => {
   map.delete(key);
   map.set(key, value);
@@ -56,8 +79,8 @@ export const createCompactions = (root: string) => {
       return true;
     },
     /** Asks for the lines behind the last message; the host's own request follows it (2.6.7). */
-    ask: (session: Session, messages: unknown[] | undefined): void => {
-      const text = messages?.length ? compactionRequest(input(session)) : null;
+    ask: (session: Session, messages: unknown[] | undefined, room?: number): void => {
+      const text = messages?.length ? compactionRequest(input(session), room) : null;
       if (text) messages?.push({ role: "user", content: [{ type: "text", text }] });
     },
     ended: (session: Session, summary: string): void => {

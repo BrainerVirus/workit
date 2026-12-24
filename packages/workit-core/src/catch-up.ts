@@ -7,7 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import { pieceName, readTitle, type Merged } from "./catch-up-done";
 import type { RunningItem, RunningReader } from "./catch-up-checks";
-import { notesIn, type KeptNote, type NoteKind } from "./catch-up-notes";
+import { NOTE_MS, notesIn, type KeptNote } from "./catch-up-notes";
 import { leadOf } from "./core/live-session";
 import { GIT_TIMEOUTS } from "./git/rev";
 import {
@@ -35,8 +35,6 @@ const HOUR_MS = 60 * MINUTE;
 const DAY_MS = 24 * HOUR_MS;
 /** A question so soon after the person's last message was probably read. */
 const READ_MS = 10 * MINUTE;
-/** A lesson that old is known, or no longer true. */
-const LESSON_MS = 30 * DAY_MS;
 /** As far back as it looks for a sign of the person. */
 const UNSEEN_MS = 7 * DAY_MS;
 const TRUNK = /^(?:main|master|develop|trunk)$/u;
@@ -70,15 +68,7 @@ export type Trouble = {
   inHand: boolean;
 };
 
-type Note = {
-  id: string;
-  /** Of one that a compaction saved: what `--done` takes. */
-  item?: string;
-  at: string;
-  branch: string | null;
-  text: string;
-  why: string | null;
-};
+type Note = { id: string; at: string; branch: string | null; text: string; why: string | null };
 
 export type CatchUp = {
   view: "session" | "repository";
@@ -107,14 +97,12 @@ export type CatchUp = {
   next: Note | null;
   /** PRs whose recorded checks and independent review passed at the head they still have. */
   ready: { pr: number; branch: string; title: string }[];
-  /** What the person wants from now on, and orders to the helpers that are still at work. */
+  /** Orders to the helpers that are still at work. */
   rules: Note[];
   /** Decisions and rulings of pieces that have not landed, newest first. */
   decisions: Note[];
-  /** What failed and what works, newest first. */
-  lessons: Note[];
-  /** What the person wants later, newest first. */
-  wishes: Note[];
+  /** What a compaction noted and nobody confirmed, newest first; of the last 30 days and of pieces that have not landed. */
+  noted: (KeptNote & { isNew: boolean })[];
 };
 
 const ms = (at: string): number => Date.parse(at);
@@ -489,17 +477,6 @@ const build = (
       str(row.next) &&
       !over(row.branch, row.at),
   );
-  const notes = notesIn(read.notes).filter((note) => own(note.session));
-  /** The notes of a kind, newest first; two sessions may have the same. */
-  const kept = (kind: NoteKind, test: (note: KeptNote) => boolean = () => true): Note[] => {
-    const texts = new Map(
-      notes
-        .filter((note) => note.kind === kind && test(note))
-        .map(({ id, item, at, branch, text, why }) => [text, { id, item, at, branch, text, why }]),
-    );
-    return [...texts.values()].toReversed();
-  };
-  const open = ({ branch, at }: KeptNote): boolean => !over(branch, at);
   const replaced = new Set(rows.flatMap((row) => str(row.supersedes) ?? []));
   const checks = read.checked.flatMap(({ from, to, session: of }) =>
     own(of) ? [{ from, to }] : [],
@@ -564,9 +541,13 @@ const build = (
     ready: readyIn(read.rows, byBranch, voided, now)
       .filter(({ branch, head }) => !inHand(branch) && atTip(branch, head))
       .map(({ pr, branch }) => ({ pr, branch, title: nameOf(branch) })),
-    rules: [...kept("rule"), ...rulesIn(rows, ended)],
-    lessons: kept("lesson", (note) => open(note) && now - ms(note.at) <= LESSON_MS),
-    wishes: kept("wish"),
+    rules: rulesIn(rows, ended),
+    noted: notesIn(read.notes)
+      .filter(
+        ({ session: of, branch, at }) => own(of) && !over(branch, at) && now - ms(at) <= NOTE_MS,
+      )
+      .map((note) => ({ ...note, isNew: here === null ? counted(note.at) : isNew(note.at) }))
+      .toReversed(),
     decisions: rows
       .filter(
         (row) =>
@@ -575,10 +556,7 @@ const build = (
           !over(row.branch, row.at),
       )
       .toReversed()
-      .flatMap((row) => noteOf(row, row.what, row.why))
-      // As far back as the rulings.
-      .concat(kept("decision", (note) => open(note) && note.at >= (rows[0]?.at ?? "")))
-      .toSorted((a, b) => b.at.localeCompare(a.at)),
+      .flatMap((row) => noteOf(row, row.what, row.why)),
   };
 };
 

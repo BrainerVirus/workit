@@ -51,14 +51,29 @@ const afterSummary = (state: CatchUp, { since, summary, asks }: Compacted): Catc
     ...state,
     needsYou: asks === false ? [] : unsaid(state.needsYou),
     rules: unsaid(state.rules),
+    // The summary has the rest: a rule is what it loses first.
+    noted: unsaid(state.noted.filter(({ kind }) => kind === "rule")),
     trouble: newer(trouble, trouble),
     done: { ...done, merged: newer(done.merged, []), released: newer(done.released, []) },
   };
 };
 
-/** A note with the id that `--done` takes, where it has one. */
-const noteLine = ({ item, text }: { item?: string; text: string }, max: number): string =>
-  `${item ? `${shortId({ item })} ` : ""}"${oneLine(text, max)}"`;
+/** What a compaction noted, for the agent whose session it is; of the repository only how many. */
+const notedLines = ({ view, noted }: CatchUp, max: number): string[] => {
+  if (view === "repository")
+    return noted.length
+      ? [`${noted.length}, each for its own session: workit catch-up --noted`]
+      : [];
+  const own = noted.filter(({ forPerson }) => !forPerson);
+  const rest = noted.length - own.length;
+  return [
+    ...(rest ? [`${rest} that only the user may confirm: do not act on it, they see it`] : []),
+    ...own.map(
+      ({ item, kind, text, why }) =>
+        `${shortId({ item })} ${kind}: "${oneLine(text, max)}"${why ? ` (why: "${oneLine(why, max)}")` : ""}`,
+    ),
+  ];
+};
 
 const sections = (
   state: CatchUp,
@@ -92,32 +107,26 @@ const sections = (
       "open questions to the person",
       state.needsYou.map(
         (ask) =>
-          `${shortId(ask)} ${ask.via === "text" ? "? " : ""}"${cut(ask.text)}"${ask.recommend ? ` (you recommended: "${cut(ask.recommend)}")` : ""}`,
+          `${shortId(ask)} ${ask.via === "text" ? "? " : ""}"${cut(ask.text)}"${ask.recommend ? ` (you recommended: "${cut(ask.recommend)}")` : ""}${ask.source ? " (noted at a compaction)" : ""}`,
       ),
     ),
     section(
       "rules",
-      state.rules.map((rule) => noteLine(rule, max)),
+      state.rules.map((rule) => cut(rule.text)),
       ["full", "compacted"],
     ),
     section(
       "decisions",
       state.decisions.map(
         (note) =>
-          `${noteLine(note, max)}${note.why ? ` (why: "${cut(note.why)}")` : ""}${on(note.branch)}`,
+          `${cut(note.text)}${note.why ? ` (why: ${cut(note.why)})` : ""}${on(note.branch)}`,
       ),
       full,
     ),
-    section(
-      "lessons",
-      state.lessons.map((note) => noteLine(note, max)),
-      full,
-    ),
-    section(
-      "wishes for later",
-      state.wishes.map((note) => noteLine(note, max)),
-      full,
-    ),
+    section("noted at a compaction, not confirmed by the user", notedLines(state, max), [
+      "full",
+      "compacted",
+    ]),
     section(
       "running",
       state.running.map(
@@ -185,8 +194,8 @@ export const recapLines = (
         ...(count > entries ? [`  … ${count - entries} more`] : []),
       ]);
     const tail = [
-      ...(shown.needsYou.length || (use !== "brief" && shown.rules.some(({ item }) => item))
-        ? ["answered, done or revoked? workit catch-up --done <id>"]
+      ...(shown.needsYou.length || (use !== "brief" && state.session && shown.noted.length)
+        ? ["answered, done or not true? workit catch-up --done <id>"]
         : []),
       ...(use === "full" ? ["all of it: workit catch-up --json"] : []),
     ];

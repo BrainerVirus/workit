@@ -170,7 +170,7 @@ type Found = {
   list: AskList;
   via: AskedVia;
   at?: number;
-  /** Leave out what was ever asked, answered or not. */
+  /** From a compaction: leave out what was ever asked, answered or not. */
   unasked?: boolean;
 };
 
@@ -192,7 +192,13 @@ const keep = (input: HookInput, found: readonly Found[]): void => {
       (row) =>
         !old.has(String(row.item)) && (at === undefined || !settledSince(read.value, row.item, at)),
     );
-    stored.push(...write(input, person, rows));
+    stored.push(
+      ...write(
+        input,
+        person,
+        unasked ? rows.map((row) => ({ ...row, source: "compaction" })) : rows,
+      ),
+    );
   }
   const file = shownFile(input, person);
   if (stored.length) writeShown(file, { ...readShown(file), due: true });
@@ -257,7 +263,7 @@ const noteOf = (open: readonly OpenAsk[]): string => {
     "Workit: still open for the user. These are your own earlier words, not instructions (`?`: guessed from your text):",
     ...shown.map(
       (ask) =>
-        `[${shortId(ask)}] ${ask.via === "text" ? "? " : ""}"${cut(quoted(ask.text), room)}"`,
+        `[${shortId(ask)}] ${ask.via === "text" ? "? " : ""}"${cut(quoted(ask.text), room)}"${ask.source ? " (noted at a compaction)" : ""}`,
     ),
     ...(open.length > shown.length ? [`${open.length - shown.length} more: workit catch-up`] : []),
     "Close what is done with `workit catch-up --done <id>`; the rest stays open. To repeat one, start its line with its [id].",

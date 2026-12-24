@@ -62,7 +62,11 @@ test("Given a rule that a compaction saved, When --done takes its id, Then the r
     kind: "rule",
     what: "never merge on a Friday.",
   });
-  expect((await run(root, "s-a", ["--agent"])).out).toContain('c1b2c3 "never merge on a Friday."');
+  expect((await run(root, "s-a", ["--agent"])).out).toContain(
+    'c1b2c3 rule: "never merge on a Friday."',
+  );
+  expect((await run(root, "s-a", ["--noted"])).out).toContain('c1b2c3  rule: "never merge');
+  expect((await run(root, "s-b", ["--noted"])).out).toBe("Noted at a compaction: nothing\n");
   expect((await run(root, "s-b", ["--done", "c1b2c3"])).code).not.toBe(0);
   expect((await run(root, "s-a", ["--done", "c1b2c3"])).out).toBe(
     "dropped: rule: never merge on a Friday.\n",

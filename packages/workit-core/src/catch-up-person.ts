@@ -3,6 +3,7 @@
 // too long is shortened from Done on; what waits for the person goes last.
 import { WORKED_MS, type CatchUp, type Trouble } from "./catch-up";
 import { groupMerges, readTitle, type Group } from "./catch-up-done";
+import { shortId } from "./needs-you";
 import { timeOf, type Words } from "./catch-up-words";
 
 export const MAX_LINES = 25;
@@ -217,6 +218,23 @@ const nextLines = (state: CatchUp, room: Room, words: Words): string[] => {
     : lines;
 };
 
+const MAX_NOTED = 3;
+
+/** How many a compaction noted, and the new ones; a `?` is one that only the person may confirm. */
+const notedRows = ({ noted }: CatchUp, room: Room, words: Words): string[] => {
+  if (!noted.length) return [];
+  const fresh = noted.filter(({ isNew }) => isNew);
+  return [
+    words.noted(noted.length, fresh.length),
+    ...fresh
+      .slice(0, Math.min(MAX_NOTED, room.items))
+      .map(
+        ({ item, kind, text, forPerson }) =>
+          `  ${shortId({ item })} ${forPerson ? "? " : ""}${words.notes[kind]}: ${plain(text, Math.min(90, room.text))}`,
+      ),
+  ];
+};
+
 /** At most `max` lines and then a count; two that read the same are one. */
 const capped = (lines: readonly string[], max: number, words: Words): string[] => {
   const own = [...new Set(lines)];
@@ -266,7 +284,8 @@ const draw = (state: CatchUp, room: Room, words: Words, width: number): PersonLi
     const advice = ask.recommend
       ? `   ${words.recommend(plain(ask.recommend, room.text / 2))}`
       : "";
-    return `  ${at + 1}. ${ask.via === "text" ? "? " : ""}${plain(ask.text, room.text)}${advice}`;
+    const from = ask.source ? ` (${words.notedAt})` : "";
+    return `  ${at + 1}. ${ask.via === "text" ? "? " : ""}${plain(ask.text, room.text)}${from}${advice}`;
   });
   const rest = state.needsYou.length - asks.length;
   part(
@@ -293,6 +312,7 @@ const draw = (state: CatchUp, room: Room, words: Words, width: number): PersonLi
     );
   const next = nextLines(state, room, words);
   if (next.length) part(labels.next, next);
+  part(labels.noted, notedRows(state, room, words));
   return lines;
 };
 

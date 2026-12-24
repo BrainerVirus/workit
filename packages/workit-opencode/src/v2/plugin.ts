@@ -18,7 +18,7 @@ import { boundInput, nativeWorkerFor, toolCallerFor } from "../tools/workit";
 import type { WorkerBinding } from "@workit-dev/core/src/core/worker-binding";
 import { createContextTool } from "../tools/context";
 import { createV2Lifecycle } from "./lifecycle";
-import { createCompactions } from "./catch-up-compaction";
+import { createCompactions, roomIn } from "./catch-up-compaction";
 import type { ChildFacts } from "./worktree-holds";
 import {
   createClaudeDelivery,
@@ -589,6 +589,24 @@ const setup = async (ctx: Context): Promise<() => void> => {
       injectStaleWarning(event.system);
     });
   });
+  /** The tokens left for a compaction request; undefined when the host does not say. */
+  const windowRoom = async (
+    sessionID: string,
+    model: { id: string; providerID: string } | undefined,
+  ): Promise<number | undefined> => {
+    try {
+      const [{ data }, messages] = await Promise.all([
+        ctx.model.list(),
+        ctx.session.context({ sessionID }),
+      ]);
+      const info = data.find(
+        ({ id, providerID }) => id === model?.id && providerID === model.providerID,
+      );
+      return roomIn(info?.limit, messages);
+    } catch {
+      return undefined;
+    }
+  };
   await ctx.session.hook("compaction", async (event) => {
     const sessionID = String(event.sessionID);
     const session = await sessionFacts(ctx, sessionID);
@@ -599,7 +617,8 @@ const setup = async (ctx: Context): Promise<() => void> => {
       injectAgentContext(root, session, lifecycle.directChildren, event.system);
       injectCompactionContext(root, sessionID, event.system);
     }
-    if (session && sameWorkspace(root, session.directory)) compactions.ask(session, event.messages);
+    if (session && sameWorkspace(root, session.directory))
+      compactions.ask(session, event.messages, await windowRoom(sessionID, event.model));
   });
   const registeredSkills = await registerSkills(ctx as never);
   await registerCommands(ctx as never, registeredSkills);
