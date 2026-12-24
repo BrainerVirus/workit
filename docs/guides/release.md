@@ -165,22 +165,24 @@ on from where they stopped:
   your local production branch was reset: the tagged merge goes back in, and the
   tag stays on it. Outside git-flow it pushes the branch and opens the release PR
   once; when that PR has merged it is refused and names `workit release tag`.
-- `release tag` and `release package` go on from the tag they made when they
-  stopped before the push began, or after the remote took it. That needs the same
-  commit: when the trunk moved before the push, they are refused.
-- `release publish --draft` that published the draft but never got the answer,
-  or stopped in `--wait`, records it and goes on waiting.
+- `release tag` and `release package` finish when they stopped after the remote
+  took their tag.
 
-A version tag names one commit for ever, so two cases stay refusals. Each prints
-the command that goes on:
+A version tag names one commit for ever, so three cases stay refusals. The first
+two print a command that goes on, for this checkout, from any directory:
 
-- `tag_exists`: the tag is here, the remote does not have it, and Workit cannot
-  prove that the remote never had it (the run stopped during its push, or the tag
-  was made by hand). The command deletes the local tag and runs the same call
-  again, `--at` included.
-- `tag_withdrawn`: the remote had the tag and no longer does. No verb publishes it
-  again by itself. The command puts it back on the same commit; otherwise release
-  the next version.
+- `tag_exists`: the tag is here and the remote does not have it. The remote may
+  have had it (a push cut short, a plain `git push`), so `release tag` and
+  `release package` do not go on from it. The command deletes the local tag and
+  runs the same call again, `--at` included.
+- `tag_withdrawn`: the remote had the tag and no longer does, here or not. Workit
+  reads the commit it named from its ledger: no verb publishes it on another one,
+  or again by itself. The command puts it back on its own commit; otherwise
+  release the next version. `release start` refuses a version already published.
+- The remote cannot be read: nothing is merged, tagged or pushed. Run it again.
+
+What Workit cannot see: `release finish` goes on from its own local tag, also when
+that tag alone was pushed with plain `git push` and then withdrawn.
 
 ## `workit release tag <vX.Y.Z> --float-major`
 
