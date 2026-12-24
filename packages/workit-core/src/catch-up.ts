@@ -2,12 +2,13 @@
 // and from what runs now, for a session or for the repository. The person's
 // text (catch-up-person.ts) and the agent's (catch-up-agent.ts) both render
 // this one, so they cannot disagree on what is open, running or failed.
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import { pieceName, readTitle, type Merged } from "./catch-up-done";
 import { runningNow, type RunningItem } from "./catch-up-running";
 import { leadOf } from "./core/live-session";
-import { gitRun } from "./fanout";
+import { GIT_TIMEOUTS } from "./git/rev";
 import {
   STRONG_RESULTS,
   branchHold,
@@ -358,12 +359,16 @@ const rulesIn = (rows: readonly StoredRow[], ended: ReadonlyMap<string, string>)
 /** The commit each branch ends at, of one git call: the local one, else origin's. */
 const branchTips = (cwd: string, until: number): Map<string, string> => {
   const format = "--format=%(objectname) %(refname)";
-  const args = ["for-each-ref", format, "refs/remotes/origin", "refs/heads"];
-  const left = Math.max(1, until - Date.now());
-  const refs = gitRun(cwd, args, ...(Number.isFinite(left) ? [left] : []));
+  const refs = spawnSync("git", ["for-each-ref", format, "refs/remotes/origin", "refs/heads"], {
+    cwd,
+    encoding: "utf8",
+    timeout: Math.max(1, Math.min(GIT_TIMEOUTS.local, until - Date.now())),
+    windowsHide: true,
+    maxBuffer: 64 * 1024 * 1024,
+  });
   // refs/heads sorts first, and the last one set stays: so go from the end.
   return new Map(
-    refs.stdout
+    (refs.stdout ?? "")
       .split("\n")
       .toReversed()
       .flatMap((line) => {

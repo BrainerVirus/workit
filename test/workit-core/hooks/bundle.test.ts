@@ -263,7 +263,11 @@ const HOOK_ENTRIES = [
 // What waits for the person (#1323, 2026-12-23, Bun 1.4.5): the reader of lists and sentences, their
 // rows, the note at the prompt and the masking of prose take core run from 674,827 B to 693,963 B
 // (+19,136 B). The ceiling is core run plus 2 KiB.
-const BUDGET = 696_000;
+// The catch-up shows by itself (2026-12-24, Bun 1.4.5): its builder, both languages of its words and
+// the reader of what runs now (the process registry on SQLite) take core run from 690,823 B to
+// 734,512 B (+43,689 B); fanout.ts and the task store's write side stay out. A prompt with nothing to
+// show costs 0 to 4 ms of CPU more on Node 24. The ceiling is core run plus 2 KiB.
+const BUDGET = 736_600;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");
