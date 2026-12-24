@@ -22,7 +22,8 @@ const git = (cwd: string, ...args: string[]) =>
 const actor = { host: "claude_code", session: "s-a", agentId: null };
 /** The person typed in s-a `ago` minutes ago. */
 const repo = (ago: number | null = 1): string => {
-  const root = mkdtempSync(path.join(os.tmpdir(), "wk-away-"));
+  // Resolved: macOS's temp directory is a link.
+  const root = fs.realpathSync(mkdtempSync(path.join(os.tmpdir(), "wk-away-")));
   dirs.push(root);
   spawnSync("git", ["init", "-q", "-b", "main", root], { timeout: 30_000 });
   git(root, "commit", "-qm", "x", "--allow-empty");
