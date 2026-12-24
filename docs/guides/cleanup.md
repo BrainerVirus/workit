@@ -82,7 +82,9 @@ Some things are always kept, and the merge output says why:
   Nor do the type files Claude Code writes into `.claude-plugin/types/` when a
   session runs in a plugin's checkout: `.gitignore`, `tsconfig.json` and the
   `index.d.ts` of `claude-code`, `claude-code-mcp` and `claude-code-tools`. They
-  go to the trash with the worktree. Any other file there keeps it.
+  go to the trash with the worktree, also when you edited one: cleanup cannot
+  tell that, and a restore within 14 days has it. Any other file there keeps the
+  worktree.
   A repo adds its own generated directories in `.workit/checks.json`
   (see [Regenerable directories](#regenerable-directories)).
 - A worktree in use: a heavy check holds the machine lease from inside it, or
