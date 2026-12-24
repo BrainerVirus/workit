@@ -3,7 +3,7 @@
 // at: the lines the host's request asks for, the summary that answers them, and
 // after it what is open, in force, running, or newer than the summary. Every
 // failure asks, saves and tells nothing: hooks fail open.
-import { createHash } from "node:crypto";
+import { createHash, randomInt } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { readCatchUp, type CatchUp } from "../catch-up";
@@ -60,9 +60,24 @@ const savedLines = (state: CatchUp): string[] => {
   );
 };
 
-/** Holds when the session's last summary was asked for: what is recorded later is not in it. */
+/** `at`: when the session's last summary was asked for, so what is recorded later is not in it. `mark`: the word of its heading, until the summary came. */
+type Asked = { at?: string; mark?: string };
 const askedFile = (input: HookInput, { session, store }: PersonSession): string =>
   `${sessionMarkerFile(input, session, store)}.compact`;
+
+const readAsked = (file: string): Asked => {
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8")) as Asked;
+  } catch {
+    return {};
+  }
+};
+
+/** Five letters and digits, after a letter: a word that no text can guess. */
+const newMark = (): string =>
+  `k${randomInt(36 ** 4)
+    .toString(36)
+    .padStart(4, "0")}`;
 
 /** What the host's compaction request has to ask for as well; null for no such session. */
 export function compactionRequest(input: HookInput): string | null {
@@ -71,10 +86,11 @@ export function compactionRequest(input: HookInput): string | null {
     if (!at) return null;
     const file = askedFile(input, at);
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, new Date().toISOString());
+    const mark = newMark();
+    fs.writeFileSync(file, JSON.stringify({ at: new Date().toISOString(), mark }));
     const state = read(input, at, ASK_MS);
     // Without the list the model would repeat what is saved, in other words.
-    return state && recordRequest(savedLines(state));
+    return state && recordRequest(mark, savedLines(state));
   } catch {
     return null;
   }
@@ -84,8 +100,13 @@ export function compactionRequest(input: HookInput): string | null {
 export function recordCompaction(input: HookInput, summary: string): void {
   try {
     const at = personSession(input);
-    const lines = at ? readRecord(summary, redactProse).slice(0, MOST) : [];
-    if (!at || !lines.length) return;
+    const file = at && askedFile(input, at);
+    const { mark, ...asked } = file ? readAsked(file) : {};
+    if (!at || !file || !mark) return;
+    // One word, one summary.
+    fs.writeFileSync(file, JSON.stringify(asked));
+    const lines = readRecord(summary, mark, redactProse).slice(0, MOST);
+    if (!lines.length) return;
     const rows = noteRows(input.cwd, at.session);
     if (!rows.ok) return;
     // Also a dropped one: what the person revoked does not come back.
@@ -141,8 +162,7 @@ export function recapAfterCompaction(
     const at = personSession(input);
     const state = at && read(input, at, RECAP_MS);
     if (!at || !state) return null;
-    const file = askedFile(input, at);
-    const since = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : undefined;
+    const since = readAsked(askedFile(input, at)).at;
     const lines = recapLines(state, "compacted", null, { since, summary, asks });
     return lines.length
       ? [

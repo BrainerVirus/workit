@@ -685,13 +685,19 @@ test("Given a person whose first act is a `!` line, Then the overview comes with
   expect(overviews(host.sent)).toHaveLength(1);
 });
 
-const SUMMARY = `## Objective
+const LINES = `## Objective
 - Probe
 
-## For the record
+## For the record MARK
 - decision: keep the old store (why: the new one is slower).
 - rule: never merge on a Friday.
 `;
+/** The summary that answers the request in a compaction's last message. */
+const answer = ({ messages }: { messages: Message[] }): string =>
+  LINES.replace(
+    "MARK",
+    /`## For the record (\w+)`/u.exec(messages.at(-1)?.content[0].text ?? "")?.[1] ?? "?",
+  );
 const ended = (text: string) => ({
   type: "session.compaction.ended",
   data: { sessionID: LEAD, reason: "manual", text },
@@ -718,7 +724,7 @@ test.each([
     expect(JSON.stringify(last)).toContain("<workit-contract>");
     expect(compaction.messages.slice(0, -1)).toEqual(history);
     expect(compaction.messages.at(-1)).toMatchObject({ role: "user" });
-    expect(compaction.messages.at(-1)?.content[0].text).toContain("`## For the record`");
+    expect(compaction.messages.at(-1)?.content[0].text).toMatch(/`## For the record \w{5}`/u);
     // A child asks for nothing.
     expect((await plugin.compaction(CHILD, structuredClone(history))).messages).toEqual(history);
   },
@@ -727,9 +733,9 @@ test.each([
 test("Given a summary with lines, When its event comes, and comes again, Then they are saved once, and the next prompt brings what the summary does not say, once", async () => {
   const { root } = standingRepo();
   const plugin = await boot(root, OTHER);
-  await plugin.compaction(LEAD);
-  await plugin.emit(ended(SUMMARY));
-  await plugin.emit(ended(SUMMARY));
+  const summary = answer(await plugin.compaction(LEAD));
+  await plugin.emit(ended(summary));
+  await plugin.emit(ended(summary));
   expect(savedLines(root)).toEqual(["keep the old store", "never merge on a Friday."]);
   // The next summary no longer says the rule.
   await plugin.compaction(LEAD);
@@ -746,7 +752,7 @@ test("Given a summary with lines, When its event comes, and comes again, Then th
 test("Given a compaction in the middle of a run, Then the recap comes after the next tool", async () => {
   const { root } = standingRepo();
   const plugin = await boot(root, OTHER);
-  await plugin.emit(ended(SUMMARY));
+  await plugin.emit(ended(answer(await plugin.compaction(LEAD))));
   await plugin.emit(ended("## Objective\n- Probe\n"));
   plugin.current.time = RUNNING;
   await plugin.tool(LEAD);

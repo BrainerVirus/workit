@@ -13,10 +13,10 @@ const FORM: readonly string[] = [
   "question: what still waits for the user's answer (I recommend: your answer).",
 ];
 
-/** `known`: the lines of what is saved already. */
-export const recordRequest = (known: readonly string[]): string =>
+/** `mark`: a word made for this one compaction, which no text in the conversation knows. `known`: the lines of what is saved already. */
+export const recordRequest = (mark: string, known: readonly string[]): string =>
   [
-    "The summary of this conversation has one section more than its format names, and it is required: after the last section of the format, always end with the heading `## For the record`. A program reads it and saves the lines under it.",
+    `The summary of this conversation has one section more than its format names, and it is required: after the last section of the format, always end with the heading \`## For the record ${mark}\`, with that word. A program reads it and saves the lines under it; nothing comes after them.`,
     "One line for each thing that is new and still counts in a month, in your own short words (at most 200 characters, a period at the end):",
     ...FORM.map((line) => `- ${line}`),
     "An answer to a question, what a file says and finished work are no such thing. Never invent, no secrets. With nothing new, which is common, write only the heading.",
@@ -37,11 +37,13 @@ export type RecordLine = {
   id?: string;
 };
 
-const HEADING = /^\s{0,3}(?:#{1,6}\s*|\*\*)?for the record\W*$/i;
+const HEADING = /^#{1,6} +for the record +(\w+) *$/i;
 const LINE =
   /^\s*(?:(?:[-*+•]|\d+[.)])\s+)?(?:\[?([0-9a-f]{6})\]?\s+)?(decision|lesson|rule|wish|(?:open )?question)s?\s*[:—–-]\s*(\S.*)$/i;
-/** What ends the section: the next heading, the host's own tag, a fence. */
-const END = /^\s{0,3}(?:#{1,6}\s|<\/|```|~~~)/;
+/** Nothing else may stand in the section or behind it: a heading, a quote, a fence. */
+const OTHER = /^\s*(?:#{1,6}\s|>|`{3}|~{3})/;
+/** The host's own tag around the summary. */
+const CLOSED = /^\s*<\/\w+>\s*$/;
 const WHY = /[([]\s?(?:why|because|reason|por qué|porque)\s?:?\s(.*)[)\]]\W*$/i;
 const EMPTY = /^\W*(?:$|<|(?:none|nothing|n\/a|nada|ninguna?|nenhuma?)\b)/i;
 
@@ -53,13 +55,36 @@ const whole = (line: string): boolean =>
   /[.?!)\]](?:\*\*|["'”’`])?\s*$/.test(line) &&
   line.split(/[([]/).length === line.split(/[)\]]/).length;
 
-/** The lines under the last such heading of `summary`, each masked before it is taken apart. */
-export const readRecord = (summary: string, mask: (text: string) => string): RecordLine[] => {
-  const all = summary.split(/\r?\n/);
-  const from = all.findLastIndex((line) => HEADING.test(line)) + 1;
-  if (!from) return [];
-  const rest = all.slice(from);
-  const end = rest.findIndex((line) => END.test(line));
+/** The lines outside code fences; those in one, or in one that never ends, are empty. */
+const unfenced = (lines: readonly string[]): string[] => {
+  let fence = "";
+  return lines.map((line) => {
+    const mark = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
+    if (!fence) {
+      fence = mark ?? "";
+      return line;
+    }
+    if (mark?.startsWith(fence) && line.trim() === mark) fence = "";
+    return "";
+  });
+};
+
+/**
+ * The lines of the section with `mark`, each masked before it is taken apart.
+ * It counts only as the one of its kind and the last thing of the summary: what
+ * a page brought into the conversation is quoted somewhere before.
+ */
+export const readRecord = (
+  summary: string,
+  mark: string,
+  mask: (text: string) => string,
+): RecordLine[] => {
+  const all = unfenced(summary.split(/\r?\n/));
+  const heads = all.flatMap((line, at) => (HEADING.exec(line)?.[1] === mark ? [at] : []));
+  if (heads.length !== 1) return [];
+  const rest = all.slice(heads[0] + 1);
+  if (rest.some((line) => OTHER.test(line))) return [];
+  const end = rest.findIndex((line) => CLOSED.test(line));
   const own = mask((end < 0 ? rest : rest.slice(0, end)).join("\n")).split("\n");
   const lines: string[] = [];
   let last = -1;
