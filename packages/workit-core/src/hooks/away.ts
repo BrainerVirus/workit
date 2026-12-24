@@ -44,7 +44,9 @@ export const awayLine = ({ since, until }: Away, helper = false): string =>
 const BACK =
   "Workit: the user is back. Ask as usual again; what they answer makes its piece the next one.";
 
-/** What the session was told last: the start of the absence, or nothing. */
+/** For the start of the absence: told, but the line is gone, so whatever holds next is said. */
+const LOST = "lost";
+/** What the session was told last: the start of the absence, LOST, or nothing. */
 const toldFile = ({ host, cwd, session }: Pick<HookInput, "host" | "cwd" | "session">) => {
   const key = [session.id, session.agentId ?? ""].join("\0");
   const file = sessionMarkerFile({ host, cwd } as HookInput, key);
@@ -120,11 +122,14 @@ export const awayNoteWaits = (input: Pick<HookInput, "host" | "cwd" | "session">
   return told(file) !== since || (since !== "" && told(`${file}-shown`) !== since);
 };
 
-/** The line did not arrive, or a compaction took it. */
-export const forgetAwayNote = (input: Pick<HookInput, "host" | "cwd" | "session">): void => {
+/** A compaction took the line, or (`undelivered`) the last one did not arrive: also that they are back. */
+export const forgetAwayNote = (
+  input: Pick<HookInput, "host" | "cwd" | "session">,
+  undelivered = false,
+): void => {
   const file = toldFile(input);
   if (!file) return;
-  fs.rmSync(file, { force: true });
+  if (undelivered || told(file)) fs.writeFileSync(file, LOST);
   fs.rmSync(`${file}-shown`, { force: true });
 };
 

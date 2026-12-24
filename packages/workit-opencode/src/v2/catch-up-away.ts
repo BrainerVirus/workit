@@ -37,17 +37,21 @@ export const createAway = (root: string) => {
     waits: (sessionID: string): boolean =>
       leaving.has(sessionID) || awayNoteWaits(input(sessionID)),
     /** What the session has to hear now, once, and what the person sees of it. */
-    take: ({ id, parentID }: Session): { text: string; description: string } | null => {
+    take: ({
+      id,
+      parentID,
+    }: Session): { text: string; description: string; line: boolean } | null => {
       const hint = leaving.get(id);
       leaving.delete(id);
       const line = awayNote(input(id), { helper: parentID !== undefined });
       const shown = awayShown(input(id), parentID !== undefined);
       const told = shown && !line ? "Workit: the user sees on their screen that away is on." : null;
       const text = [line ?? told, hint].filter(Boolean).join("\n");
-      return text ? { text, description: shown ?? "Workit: away" } : null;
+      return text ? { text, description: shown ?? "Workit: away", line: line !== null } : null;
     },
-    /** It did not arrive, or a compaction took it. */
-    lost: (sessionID: string): void => forgetAwayNote(input(sessionID)),
+    /** A compaction took the line, or (`undelivered`) it did not arrive. */
+    lost: (sessionID: string, undelivered = false): void =>
+      forgetAwayNote(input(sessionID), undelivered),
     /** Refuses the question tool while nobody is there (throws): the question is parked. */
     question: (sessionID: string, questions: unknown, child: boolean): void => {
       const parked = parkQuestions(input(sessionID, child), questions);

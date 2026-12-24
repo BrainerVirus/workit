@@ -843,6 +843,32 @@ test("Given a line that was not delivered, or a compaction, Then the session hea
   expect(host.sent[1].text).toContain("is away since");
 });
 
+test.each([
+  ["another provider", OTHER],
+  ["claude-agent", CLAUDE],
+])(
+  "Given the user is away on %s, a compaction and the return, Then the session hears once that they are back, also when the first message did not arrive",
+  async (_name, model) => {
+    const { root } = standingRepo();
+    const host = await boot(root, model);
+    for (const session of [LEAD, CHILD]) await host.context(session);
+    host.current.time = RUNNING;
+    // Nothing to say after a compaction when nobody was away.
+    await host.emit(ended("## Objective\n- Probe\n"));
+    await host.tool(LEAD);
+    setAway(process.env, null);
+    await host.tool(LEAD);
+    await host.emit(ended("## Objective\n- Probe\n"));
+    endAway(process.env);
+    host.current.send = "reject";
+    await host.tool(LEAD);
+    host.current.send = "accept";
+    for (const session of [LEAD, LEAD, CHILD]) await host.tool(session);
+    const back = host.sent.filter(({ text }) => text.includes("the user is back"));
+    expect(back.map(({ sessionID }) => sessionID)).toEqual([LEAD]);
+  },
+);
+
 test("Given a message of somebody who leaves in the middle of a run, Then the hint how to set it comes after the next tool, once", async () => {
   const { root } = standingRepo();
   const host = await boot(root, OTHER);
