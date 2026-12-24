@@ -7,9 +7,10 @@
 // `<repo>-wt`/`workit-wt` dirs beside a project, the temp dir), stale
 // registrations, and local branches whose remote is gone once merged.
 // A worktree is not deleted but moved to the trash beside it (trashWorktree)
-// and a deleted branch keeps a backup ref, both for TRASH_DAYS (a trash over
-// TRASH_BYTES lets its oldest worktrees go sooner): git can hide
-// work from every check, so a miss costs a restore (`workit gc --restore`).
+// with its worker scratch dirs, and a deleted branch keeps a backup ref, both
+// for TRASH_DAYS (a trash over TRASH_BYTES lets its oldest worktrees go
+// sooner): git can hide work from every check, so a miss costs a restore
+// (`workit gc --restore`).
 // Ignored files under a regenerable dir (the built-in list, plus the repo's
 // `cleanup.regenerable` globs in .workit/checks.json) do not keep a worktree
 // and are deleted at once. What cannot be read is kept: a dirty, locked or
@@ -32,6 +33,7 @@ import {
   listWorktrees,
   registeredWorktrees,
   removeWorkerScratch,
+  trashedScratchOf,
   workerScratchesOf,
   type WorktreeEntry,
 } from "../fanout-worktree";
@@ -382,6 +384,38 @@ const isLeftover = (worktree: string, file: string): boolean => {
   }
 };
 
+/** Where Claude Code writes type files by itself when a session runs in a plugin's checkout, and all it writes there. */
+const HOST_TYPES = /(?:^|\/)\.claude-plugin\/types\/(.*)$/u;
+const HOST_TYPE_FILES = new Set([
+  ".gitignore",
+  "tsconfig.json",
+  "claude-code/index.d.ts",
+  "claude-code-mcp/index.d.ts",
+  "claude-code-tools/index.d.ts",
+]);
+
+/**
+ * An ignored path that holds only files a host made by itself (HOST_TYPE_FILES,
+ * exact): it keeps no worktree, and goes to the trash with it. Git names a
+ * whole ignored directory, so every file in one is looked at.
+ */
+const isHostMade = (worktree: string, file: string): boolean => {
+  const name = HOST_TYPES.exec(file)?.[1];
+  if (name === undefined) return false;
+  if (name !== "" && !name.endsWith("/")) return HOST_TYPE_FILES.has(name);
+  try {
+    return fs
+      .readdirSync(path.join(worktree, file), { withFileTypes: true })
+      .every((entry) =>
+        entry.isDirectory()
+          ? isHostMade(worktree, `${file}${entry.name}/`)
+          : entry.isFile() && HOST_TYPE_FILES.has(`${name}${entry.name}`),
+      );
+  } catch {
+    return false;
+  }
+};
+
 const IGNORED_REASON = "ignored files that are not regenerable";
 
 const listed = (paths: readonly string[]): string =>
@@ -433,7 +467,8 @@ function keepReason(worktree: string, regenerable: readonly string[]): Held | nu
       (entry) =>
         entry.code === "!!" &&
         !regenerablePath(entry.file, regenerable) &&
-        !isWorkitMarkerPath(worktree, entry.file),
+        !isWorkitMarkerPath(worktree, entry.file) &&
+        !isHostMade(worktree, entry.file),
     )
     .map((entry) => entry.file);
   if (valuable.length > 0)
@@ -620,24 +655,21 @@ const holdsKeep = (dir: string): boolean => {
   );
 };
 
-/** Remove a gone worktree's worker scratch dirs; one that holds a KEEP file or a process stays, with a note. */
-const dropScratches = (
-  dirs: readonly string[],
-  env: NodeJS.ProcessEnv,
-  notes: string[],
-): string[] =>
+/** Why a worker's scratch dir stays where it is, as the end of a line that names it; or null. */
+const scratchHold = (dir: string): string | null => {
+  // A symlink in its place is never followed (removeWorkerScratch refuses it).
+  if (!fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return null;
+  if (holdsKeep(dir)) return ` holds a ${KEEP_FILE} file`;
+  const busy = processHold(dir);
+  return busy && `: ${busy}`;
+};
+
+/** The worker scratch dirs of a gone worktree that may go too; one that holds a KEEP file or a process stays, with a note. */
+const freeScratches = (dirs: readonly string[], notes: string[]): string[] =>
   dirs.filter((dir) => {
-    // A symlink in its place is never followed (removeWorkerScratch refuses it).
-    if (fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() && holdsKeep(dir)) {
-      notes.push(`kept worker scratch ${dir}: it holds a ${KEEP_FILE} file`);
-      return false;
-    }
-    const busy = fs.existsSync(dir) ? processHold(dir) : null;
-    if (busy) {
-      notes.push(`kept worker scratch ${dir}: ${busy}`);
-      return false;
-    }
-    return removeWorkerScratch(dir, env);
+    const held = scratchHold(dir);
+    if (held) notes.push(`kept worker scratch ${dir}${held.replace(/^ /u, ": it ")}`);
+    return !held;
   });
 
 /** Bytes under a directory, symlinks not followed. */
@@ -1155,6 +1187,135 @@ const writeRecord = (admin: string, tree: string, bytes: number | null, purging:
   writeWhole(path.join(admin, TRASHED_FILE), JSON.stringify(record));
 };
 
+/** In the trashed worktree's git dir: its worker scratch dirs, each with its own place, its place in the trash and its mark. */
+const SCRATCH_FILE = "workit-scratch.json";
+/** In a scratch dir that is in the trash: the mark of the entry it belongs to. Its place alone proves nothing: a later slice of that name gets the same one. */
+const SCRATCH_MARK = ".workit-trashed";
+type TrashedScratch = { from: string; path: string; mark: string };
+const UNMARKED = "nothing in it says that it belongs to this entry";
+
+/**
+ * The scratch dirs recorded for the worktree of `admin` that are in the trash:
+ * `ours` has its mark; without one it is in doubt, so nothing touches it. One
+ * with another mark is another entry's, and not listed.
+ */
+const scratchesIn = (admin: string | undefined): (TrashedScratch & { ours: boolean })[] => {
+  try {
+    const list = JSON.parse(
+      (admin && textOf(path.join(admin, SCRATCH_FILE))) || "[]",
+    ) as TrashedScratch[];
+    return list.flatMap(({ from, path: at, mark }) => {
+      if (typeof from !== "string" || typeof at !== "string" || !fs.existsSync(at)) return [];
+      const found = textOf(path.join(at, SCRATCH_MARK));
+      return found === null || found === mark
+        ? [{ from, path: at, mark, ours: found !== null }]
+        : [];
+    });
+  } catch {
+    return [];
+  }
+};
+
+const recordScratches = (admin: string, list: readonly TrashedScratch[]): void =>
+  writeWhole(
+    path.join(admin, SCRATCH_FILE),
+    JSON.stringify(list.map(({ from, path: at, mark }) => ({ from, path: at, mark }))),
+  );
+
+const unmarkScratch = (dir: string): void =>
+  fs.rmSync(path.join(dir, SCRATCH_MARK), { force: true });
+
+/** What a trashed worktree's scratch dirs need: where they are, whose state dir, and where to say what stayed. */
+type ScratchMove = { dirs: readonly string[]; env: NodeJS.ProcessEnv; notes: string[] };
+
+/**
+ * Move the scratch dirs of a worktree to the trash with its entry `name`;
+ * those that went. Where each goes is recorded first, then it is marked, so a
+ * cleanup killed midway leaves none that a restore or a purge does not know.
+ */
+const trashScratches = (admin: string, name: string, move: ScratchMove): string[] => {
+  const places = freeScratches(move.dirs, move.notes).flatMap((from) => {
+    const at = trashedScratchOf(from, name, move.env);
+    if (at === null) return [];
+    const mark = randomUUID();
+    return [{ from, path: fs.existsSync(at) ? `${at}-${mark.slice(0, 8)}` : at, mark }];
+  });
+  if (!places.length) return [];
+  const failed = (from: string, error: unknown) => {
+    move.notes.push(`kept worker scratch ${from}: ${(error as Error).message}`);
+    return false;
+  };
+  try {
+    // One that a restore had to leave in the trash goes on with its worktree.
+    recordScratches(admin, [...scratchesIn(admin), ...places]);
+  } catch (error) {
+    for (const { from } of places) failed(from, error);
+    return [];
+  }
+  return places
+    .filter(({ from, path: at, mark }) => {
+      try {
+        fs.mkdirSync(path.dirname(at), { recursive: true, mode: 0o700 });
+        writeWhole(path.join(from, SCRATCH_MARK), mark);
+        fs.renameSync(from, at);
+        return true;
+      } catch (error) {
+        return failed(from, error);
+      }
+    })
+    .map(({ from }) => from);
+};
+
+/** Remove the dirs that held a trashed scratch, once empty: `.trash/<name>`, `.trash` and the repo's. */
+const tidyScratch = (at: string): void => {
+  const entry = path.dirname(at);
+  if (removeIfEmpty(entry) || !fs.existsSync(entry))
+    if (removeIfEmpty(path.dirname(entry))) removeIfEmpty(path.dirname(path.dirname(entry)));
+};
+
+/** Put the scratch dirs of a restored worktree back, never over what is there now; the record keeps only those that stay in the trash. */
+const restoreScratches = (admin: string, notes: string[]): void => {
+  for (const { from, path: at, ours } of scratchesIn(admin)) {
+    const stays = `its worker scratch stays in ${at}`;
+    if (!ours) {
+      notes.push(`${stays}: ${UNMARKED}`);
+      continue;
+    }
+    try {
+      if (fs.lstatSync(from, { throwIfNoEntry: false }) && !removeIfEmpty(from)) {
+        notes.push(`${stays}: ${from} is taken`);
+        continue;
+      }
+      fs.mkdirSync(path.dirname(from), { recursive: true, mode: 0o700 });
+      fs.renameSync(at, from);
+      unmarkScratch(from);
+      tidyScratch(at);
+      notes.push(`its worker scratch is back in ${from}`);
+    } catch (error) {
+      notes.push(
+        `${fs.existsSync(at) ? stays : `its worker scratch is back in ${from}`}: ${(error as Error).message}`,
+      );
+    }
+  }
+  try {
+    if (fs.existsSync(path.join(admin, SCRATCH_FILE))) recordScratches(admin, scratchesIn(admin));
+  } catch {
+    // What is back has no place in the trash any more, and the marks tell a later one apart.
+  }
+};
+
+/** Why a trashed scratch dir keeps its entry in the trash, or null. */
+const trashedScratchHold = (admin: string | undefined, env: NodeJS.ProcessEnv): string | null => {
+  for (const { path: at, ours } of scratchesIn(admin)) {
+    const held =
+      (ours ? null : `: ${UNMARKED}`) ??
+      scratchHold(at) ??
+      (trashedScratchOf(at, "-", env) ? null : " is not a scratch dir of this state dir");
+    if (held) return `its worker scratch ${at}${held}`;
+  }
+  return null;
+};
+
 /**
  * Why a trash entry whose tree is missing is not known to be deleted, or null:
  * its trash dir is missing or another one, as when the state dir was moved or
@@ -1338,7 +1499,8 @@ export function trashWorktree(
   worktree: string,
   branch: string | null,
   head: string,
-): { trashed: TrashEntry } | { kept: string } {
+  scratch: ScratchMove = { dirs: [], env: process.env, notes: [] },
+): { trashed: TrashEntry; scratch: string[] } | { kept: string } {
   const admin = gitDirOf(worktree);
   if (admin === null)
     return { kept: fs.existsSync(worktree) ? "its git dir cannot be read" : GONE };
@@ -1349,7 +1511,7 @@ export function trashWorktree(
   try {
     const kept = keepHold(cwd, [worktree], branch);
     if (kept) return { kept };
-    return moveToTrash(cwd, worktree, admin, branch, head);
+    return moveToTrash(cwd, worktree, admin, branch, head, scratch);
   } finally {
     claim();
   }
@@ -1362,7 +1524,8 @@ function moveToTrash(
   admin: string,
   branch: string | null,
   head: string,
-): { trashed: TrashEntry } | { kept: string } {
+  scratch: ScratchMove,
+): { trashed: TrashEntry; scratch: string[] } | { kept: string } {
   const slug = path.basename(worktree);
   const at = new Date().toISOString();
   const reason = [TRASH_REASON, at, branch ?? "-", head, encodeURIComponent(slug)].join(" ");
@@ -1399,8 +1562,15 @@ function moveToTrash(
     return { kept: failed };
   }
   dropRegenerable(target, repoRegenerable(cwd));
+  const moved = trashScratches(admin, name, scratch);
   try {
-    writeRecord(admin, target, directoryBytes(target), false);
+    const bytes = [target, ...scratchesIn(admin).map((entry) => entry.path)].map(directoryBytes);
+    writeRecord(
+      admin,
+      target,
+      bytes.reduce((sum, one) => sum + one, 0),
+      false,
+    );
   } catch {
     // Unrecorded, its size is measured when asked for.
   }
@@ -1414,6 +1584,7 @@ function moveToTrash(
       at,
       until: dayAfter(at, TRASH_DAYS),
     },
+    scratch: moved,
   };
 }
 
@@ -1476,11 +1647,18 @@ const purgeEntry = (
     // The keeps last: the other checks take time.
     const held =
       purgeHold(cwd, entry, record, env) ??
+      trashedScratchHold(admin, env) ??
       keepHold(cwd, [entry.path, entry.from], entry.branch, keeps);
     if (held) return held;
     if (fs.existsSync(entry.path)) {
       writeRecord(admin, entry.path, record?.bytes ?? null, true);
       removeTree(entry.path);
+    }
+    // Before git's record of the entry, which says where they are.
+    for (const { path: at, ours } of scratchesIn(admin)) {
+      if (!ours) continue;
+      removeWorkerScratch(at, env);
+      tidyScratch(at);
     }
     const failed = gitError(cwd, ["worktree", "remove", "--force", "--force", entry.path], SLOW);
     if (!failed || fs.existsSync(entry.path)) return failed;
@@ -1832,6 +2010,7 @@ function restoreEntry(
   noteMissing(entry.from, out);
   restoreBranchOf(cwd, entry, backup, out);
   unmarkLanded(entry.from);
+  restoreScratches(admin, out.notes);
   const head = gitRun(entry.from, ["rev-parse", "HEAD"]).stdout.trim();
   fs.writeFileSync(path.join(admin, RESTORED_FILE), `${head}\n`);
   const failed = gitError(cwd, ["worktree", "unlock", entry.from]);
@@ -1845,7 +2024,7 @@ export type MergeCleanup = {
   branchDeleted: boolean;
   /** The clean Workit worktree that was on the branch, moved to the trash. */
   worktreeRemoved: string | null;
-  /** Its out-of-tree worker scratch dirs, removed with it. */
+  /** Its out-of-tree worker scratch dirs, moved to the trash with it. */
   scratchRemoved: string[];
   /** A worktree or checkout kept for uncommitted changes, with the paths. */
   dirty: { path: string; paths: string[] } | null;
@@ -2535,14 +2714,18 @@ async function cleanMergedBranch(
       return done();
     }
     const scratches = workerScratchesOf(cwd, entry.path, env);
-    const trash = trashWorktree(cwd, entry.path, branch, head);
+    const trash = trashWorktree(cwd, entry.path, branch, head, {
+      dirs: scratches,
+      env,
+      notes: out.notes,
+    });
     if ("kept" in trash) {
       out.notes.push(`${keptLine(entry.path, trash.kept)}; local ${branch} stays too`);
       return done();
     }
     out.worktreeRemoved = entry.path;
     out.trashed.push(trash.trashed);
-    out.scratchRemoved = dropScratches(scratches, env, out.notes);
+    out.scratchRemoved = trash.scratch;
   }
   finishTrash(cwd);
   const left = nativeWorktrees(cwd);
@@ -2653,7 +2836,7 @@ export type WorktreeSweep = {
   removedDirs: string[];
   /** Empty legacy `<repo>-wt` dirs beside the project: removed with --apply, listed without. */
   emptyLegacyDirs: string[];
-  /** --apply only: the removed worktrees' out-of-tree worker scratch dirs that went with them. */
+  /** --apply only: the removed worktrees' out-of-tree worker scratch dirs that went with them, to the trash too. */
   removedScratch: string[];
   notes: string[];
   recorded: { id: string } | { error: string } | null;
@@ -2897,8 +3080,13 @@ export function sweepWorktrees(
   const scratches = new Map(
     out.removable.map((candidate) => [candidate.path, workerScratchesOf(cwd, candidate.path, env)]),
   );
+  /** For a worktree whose directory is gone: it has no trash entry to go with. */
   const dropScratch = (worktree: string) =>
-    out.removedScratch.push(...dropScratches(scratches.get(worktree) ?? [], env, out.notes));
+    out.removedScratch.push(
+      ...freeScratches(scratches.get(worktree) ?? [], out.notes).filter((dir) =>
+        removeWorkerScratch(dir, env),
+      ),
+    );
   for (const candidate of out.removable) {
     if (candidate.reason === "stale") {
       stale = true;
@@ -2916,14 +3104,18 @@ export function sweepWorktrees(
       out.kept.push({ path: candidate.path, branch: candidate.branch, reason: late });
       continue;
     }
-    const trash = trashWorktree(cwd, candidate.path, candidate.branch, at.head);
+    const trash = trashWorktree(cwd, candidate.path, candidate.branch, at.head, {
+      dirs: scratches.get(candidate.path) ?? [],
+      env,
+      notes: out.notes,
+    });
     if ("kept" in trash) {
       out.notes.push(keptLine(candidate.path, trash.kept));
       continue;
     }
     out.removed.push(candidate.path);
     out.trashed.push(trash.trashed);
-    dropScratch(candidate.path);
+    out.removedScratch.push(...trash.scratch);
     if (
       candidate.branch &&
       !isLongLived(candidate.branch) &&

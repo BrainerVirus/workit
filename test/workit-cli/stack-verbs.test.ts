@@ -1230,6 +1230,44 @@ test("stack sync: a commit dropped as already applied is content_changed: the re
   expect(rows(forge.cwd, "push.verified").map((row) => row.branch)).toEqual(["feature/a"]);
 });
 
+for (const where of ["checked out", "checked out nowhere"])
+  test.skipIf(process.platform === "win32")(
+    `stack sync: given a content_changed branch that is ${where}, then the printed undo takes it back to its old tip, and after one more commit it refuses and keeps that commit`,
+    async () => {
+      const forge = setup("github", undefined, ["feature/a", "feature/b"]);
+      await run(["stack", "plan", "feature/a", "feature/b", "--json"], forge.cwd);
+      const old = forge.git("rev-parse", "feature/b");
+      forge.git("switch", "-q", where === "checked out" ? "feature/b" : "main");
+      forge.commitElsewhere("main", "b.txt", "b draft\n");
+      const refused = await run(["stack", "sync", "--json"], forge.cwd);
+      expect(refused.json().data).toMatchObject({ reason: "content_changed" });
+      const undo = /^to undo: (.+)$/mu.exec(refused.json().unblock)?.[1] ?? "";
+      expect(undo).not.toBe("");
+      const paste = () =>
+        spawnSync("sh", ["-c", undo], { cwd: "/", encoding: "utf8", timeout: 30_000 });
+      const moved = forge.git("rev-parse", "feature/b");
+      forge.git("switch", "-q", "feature/b");
+      writeFileSync(path.join(forge.cwd, "later.txt"), "later\n");
+      forge.git("add", "-A");
+      forge.git("commit", "-q", "-m", "feat: later");
+      const later = forge.git("rev-parse", "feature/b");
+      if (where !== "checked out") forge.git("switch", "-q", "main");
+      expect(paste().status).not.toBe(0);
+      expect(forge.git("rev-parse", "feature/b")).toBe(later);
+      expect(forge.git("status", "--porcelain")).toBe("");
+
+      forge.git(
+        ...(where === "checked out"
+          ? ["reset", "-q", "--hard", moved]
+          : ["branch", "-f", "feature/b", moved]),
+      );
+      const undone = paste();
+      expect(undone.status, undone.stderr).toBe(0);
+      expect(forge.git("rev-parse", "feature/b")).toBe(old);
+      expect(forge.git("status", "--porcelain")).toBe("");
+    },
+  );
+
 test("stack sync: a dirty checkout that has a stack branch checked out is refused; branches nobody has checked out restack in temporary worktrees", async () => {
   const forge = setup("github");
   await plan(forge);
@@ -2710,3 +2748,32 @@ test("stack restack: given the merged parent goes, then its branch comes back wi
   expect(restored.code, restored.stderr + restored.stdout).toBe(0);
   expect(localBranch(forge, "feature/a")).toBe(oldA);
 });
+
+test.skipIf(process.platform === "win32")(
+  "stack sync: given an uncommitted edit in a file the printed undo changes, then the undo refuses and changes nothing, and pasted again without the edit it works",
+  async () => {
+    const forge = setup("github", undefined, ["feature/a", "feature/b"]);
+    await run(["stack", "plan", "feature/a", "feature/b", "--json"], forge.cwd);
+    forge.git("switch", "-q", "feature/b");
+    const old = forge.git("rev-parse", "feature/b");
+    forge.commitElsewhere("main", "extra.txt", "extra\n");
+    forge.commitElsewhere("main", "b.txt", "b draft\n");
+    const refused = await run(["stack", "sync", "--json"], forge.cwd);
+    expect(refused.json().data).toMatchObject({ reason: "content_changed" });
+    const undo = /^to undo: (.+)$/mu.exec(refused.json().unblock)?.[1] ?? "";
+    const paste = () =>
+      spawnSync("sh", ["-c", undo], { cwd: "/", encoding: "utf8", timeout: 30_000 });
+    const moved = forge.git("rev-parse", "feature/b");
+    const extra = path.join(forge.cwd, "extra.txt");
+    writeFileSync(extra, "my edit\n");
+    expect(paste().status).not.toBe(0);
+    expect(forge.git("rev-parse", "feature/b")).toBe(moved);
+    expect(forge.git("diff", "--name-only", "HEAD")).toBe("extra.txt");
+    expect(readFileSync(extra, "utf8")).toBe("my edit\n");
+    forge.git("checkout", "-q", "--", "extra.txt");
+    const undone = paste();
+    expect(undone.status, undone.stderr).toBe(0);
+    expect(forge.git("rev-parse", "feature/b")).toBe(old);
+    expect(forge.git("status", "--porcelain")).toBe("");
+  },
+);

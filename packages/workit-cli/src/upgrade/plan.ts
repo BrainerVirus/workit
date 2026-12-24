@@ -118,7 +118,7 @@ export const holdHosts = (
       };
     if (reached(version)) return undefined;
     if (newer && stuck.length) return { reason: waitsNote(newer, stuck), fix: RERUN };
-    if (cli && goal && !versionAtLeast(cli, goal))
+    if (cli && goal && !versionAtLeast(cli, goal) && !isPast(cli, goal))
       return {
         reason: `the CLI is ${cli}, and a plugin is never newer than the CLI: ${goal} waits for it`,
         fix: RERUN,

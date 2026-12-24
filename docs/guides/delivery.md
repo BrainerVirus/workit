@@ -1270,7 +1270,9 @@ workit stack land [--name <n>] [--dry-run] [--max <n>] [--method squash|merge|re
   same change, or it is `blocked` with `content_changed` and stays local
   unless you pass `--force <branch>`. When the child holds commits of a branch
   below it, the refusal names them: once they have landed, `--force` is enough;
-  if not, look at them first, for they go out with the child. A commit made on
+  if not, look at them first, for they go out with the child. The refusal's
+  `to undo:` line takes the child back to its old tip, and git refuses it once
+  the child has another commit. A commit made on
   the child meanwhile stays in it. The branch must be judged again
   unless `workit ledger check` still accepts the verdict on its old head. On a conflict, resolve,
   `git rebase --continue`, then `workit stack sync` again. Branches with merge

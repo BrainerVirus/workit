@@ -529,6 +529,19 @@ test("Given a prerelease CLI newer than anything on npm, Then it stays and nothi
   }
 });
 
+for (const [cli, taken] of [
+  ["4.1.0-beta.1", true],
+  ["4.0.0-beta.1", false],
+] as const)
+  test(`Given a CLI on ${cli} and a run for one host, Then its plugin ${taken ? "takes 4.0.0, which the CLI is past" : "waits for the CLI"}`, async () => {
+    const m = machine({ ...all("3.3.0"), cli });
+    m.publish("4.0.0", PARTS, 300);
+    const { code, text } = await m.upgrade(["--hosts=codex", "--yes"]);
+    expect(code, text).toBe(0);
+    expect(m.versions()).toEqual({ ...all("3.3.0"), cli, codex: taken ? "4.0.0" : "3.3.0" });
+    expect(text.includes("a plugin is never newer than the CLI")).toBe(!taken);
+  });
+
 test("Given a host whose plugin is newer than what npm serves, Then its own update does not run", async () => {
   const m = machine({ ...all("4.0.0"), "claude-code": "4.1.0-beta.1" });
   m.publish("4.0.0", PARTS, 300);

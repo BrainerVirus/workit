@@ -424,7 +424,8 @@ export type PublishedTag = { commit: string } | { commit: null; movedTo: string 
  * remote at `url`; null when it never did (or `url` is null). It answers after
  * the tag is gone here and there. Rows of another remote say nothing about
  * this one, nor does a push that names no URL. A newer retag that names none,
- * or that never got its `release.retagged` row, leaves the commit unknown.
+ * or that never got its `release.retagged` row, leaves the commit unknown; one
+ * that failed before it moved anything (`release.retag_failed`) does not count.
  */
 export const publishedTag = (cwd: string, tag: string, url: string | null): PublishedTag | null => {
   if (url === null) return null;
@@ -442,6 +443,8 @@ export const publishedTag = (cwd: string, tag: string, url: string | null): Publ
       const to = typeof row.to === "string" ? row.to : null;
       if (here && to) return known(to);
       if (here !== false) unsure ??= { movedTo: to };
+    } else if (retag === "release.retag_failed") {
+      ended = true;
     } else if (retag === "release.retag_started") {
       if (!ended && here !== false)
         unsure ??= { movedTo: typeof row.head === "string" ? row.head : null };

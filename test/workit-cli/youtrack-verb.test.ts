@@ -539,3 +539,13 @@ test("Given your entries cannot be read in auto mode, Then the write goes ahead 
   expect(out.json().data.steps[0].note).toContain("duplicates were not checked");
   expect(server.workItems).toHaveLength(1);
 });
+
+test("Given a note with --text, Then nothing is posted and the refusal names update, which takes it", async () => {
+  const server = fakeYouTrack(() => false);
+  const argv = ["note", "ABC-20", "--markdown", "Hi", "--minutes", "30", "--text", "review"];
+  const out = await call(argv);
+  expect(out.code).toBe(2);
+  expect(out.json().error).toContain("note takes no --text");
+  expect(out.json().error).toContain("workit youtrack update");
+  expect(server.posts).toEqual([]);
+});

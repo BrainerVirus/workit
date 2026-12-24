@@ -63,17 +63,33 @@ const codexHost = (): "codex_cli" | "codex_desktop" =>
 
 const tooOld = nodeFloor();
 if (tooOld) {
-  const { belowFloor } = await import("./fail-loud");
-  process.exit(
-    await belowFloor(codexHost(), { ...tooOld, found: foundNode }, fileURLToPath(import.meta.url)),
-  );
+  let code = 0;
+  try {
+    const { belowFloor } = await import("./fail-loud");
+    code = await belowFloor(
+      codexHost(),
+      { ...tooOld, found: foundNode },
+      fileURLToPath(import.meta.url),
+    );
+  } catch (error) {
+    // No home directory either: one line, and the hook fails open.
+    process.stderr.write(
+      `[workit] Codex hook unavailable: needs Node ${tooOld.range}, found ${foundNode} (${error instanceof Error ? error.message : String(error)})\n`,
+    );
+    process.stdout.write("{}\n");
+  }
+  process.exit(code);
 }
 
 // Loaded after the floor check: a static import would evaluate the runtime first.
 // The owned CLI first on this process's PATH, before anything probes for
 // `workit` (core/cli-locate: owned launcher, else owned current, else PATH).
 const { useOwnedWorkitCli } = await import("@workit-dev/core/src/core/cli-locate");
-useOwnedWorkitCli();
+try {
+  useOwnedWorkitCli();
+} catch {
+  // No home directory: the runtime below says so, and the hook fails open.
+}
 const { maybeHeavy, stateDir } = await import("@workit-dev/core/src/core/heavy-words");
 const { configDir } = await import("@workit-dev/core/src/core/workit-paths.mjs");
 const { standingPending } = await import("@workit-dev/core/src/hooks/standing-signal");

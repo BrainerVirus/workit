@@ -306,7 +306,7 @@ const sweepLines = (data: WorktreeSweep): string[] => {
         `${data.apply && !deleted.has(entry.name) ? "not deleted" : data.apply ? "deleted" : "would delete"} branch ${entry.name}: remote gone, ${entry.reason}`,
     ),
     ...(data.purge ? purgeLines(data.purge) : []),
-    ...data.removedScratch.map((dir) => `removed worker scratch ${dir}`),
+    ...data.removedScratch.map((dir) => `cleared worker scratch ${dir}`),
     ...data.removedDirs.map((dir) => `removed empty ${dir}`),
     ...data.kept.map(
       (entry) =>

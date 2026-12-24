@@ -109,6 +109,15 @@ export function planRetag(
   });
 }
 
+/**
+ * Whether a move that failed with `error` (ops.moveReleaseTag) surely moved
+ * nothing: the server answered that it refused the ref (its line in `git push
+ * --porcelain`, or a stale lease), or the push never started. A lost connection
+ * is not that, whatever the remote shows now: the server may still be at work.
+ */
+export const retagNeverMoved = (error: string): boolean =>
+  /^(?:could not write |tag_moved: )|^\s*!\s.*\[remote rejected\]/mu.test(error);
+
 export type ForgeRepoint = {
   /** The forge release now names the new commit. */
   repointed: boolean;
