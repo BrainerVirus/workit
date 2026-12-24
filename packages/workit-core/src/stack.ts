@@ -108,7 +108,16 @@ export type StackEntry = {
   /** patch-id of lastParentHead...lastHead. */
   patchId: string | null;
   /** Set once its PR merged (or its tip reached the trunk); skipped afterwards. */
-  merged: { pr: number | null; mergeSha: string | null; at: string } | null;
+  merged: {
+    pr: number | null;
+    mergeSha: string | null;
+    at: string;
+    /**
+     * The commit of this branch whose work landed. A tip still here has no new
+     * work, whatever head the forge merged; absent in older records (`lastHead`).
+     */
+    head?: string | null;
+  } | null;
   /**
    * A restack begun but not yet verified and pushed: the change as it was
    * (`from..tip`) and the base it is moving onto. Survives a conflict or a
@@ -437,6 +446,7 @@ function parseStack(raw: unknown): StackFile | null {
           pr: typeof item.merged.pr === "number" ? item.merged.pr : null,
           mergeSha: str(item.merged.mergeSha),
           at: str(item.merged.at) ?? "",
+          ...(str(item.merged.head) ? { head: str(item.merged.head) } : {}),
         }
       : null;
     branches.push({
@@ -1025,26 +1035,42 @@ function planStack(
   const checks: PlanOutcome["checks"] = [];
   let parent = input.trunk;
   let parentSha = trunkSha;
-  for (const branch of branches) {
+  for (const [index, branch] of branches.entries()) {
     const tip = branchTip(cwd, branch) as string;
-    const before = previous.get(branch);
-    // A recorded merge is re-checked, never trusted: the PR must read merged,
-    // or (no PR) the branch must have its own commits and be on the trunk.
+    let before = previous.get(branch);
+    const found = resolved ? findBranchPr(resolved, branch, tip) : null;
+    if (found && !found.ok) notes.push(`${branch}: PR lookup failed (${found.error})`);
+    const ref = found?.ok ? found.data : null;
+    const open = ref?.state === "open" ? ref : null;
     if (before?.merged) {
-      let still = false;
-      if (before.pr && resolved) {
-        const status = resolved.forge.prStatus(before.pr);
-        still = status.ok && status.data.state === "merged";
-      } else
-        still =
-          hasOwnCommits(cwd, tip, before.lastParentHead) &&
-          (isAncestor(cwd, tip, trunkSha) ||
-            squashedOnTrunk(cwd, before.lastParentHead as string, tip, trunkSha));
-      if (still) {
+      const kept = keepMerge(cwd, {
+        resolved,
+        remote,
+        entry: before,
+        tip,
+        trunkSha,
+        lookup: found,
+        above: branches.slice(index + 1),
+        leave: `workit stack plan --name ${shellWord(input.name ?? existing?.name ?? branches[0])}`,
+        rest: branches.filter((name) => name !== branch && !previous.get(name)?.merged),
+      });
+      if (!kept.ok) return kept;
+      if (kept.data.note) notes.push(kept.data.note);
+      if (kept.data.keep) {
         entries.push(before);
         continue;
       }
-      notes.push(`${branch} was recorded as merged but is not; it is back in the stack`);
+      if (kept.data.reused) before = kept.data.reused;
+    } else if (
+      ref?.state === "merged" &&
+      ref.number > (before?.formerPr ?? 0) &&
+      !(before?.pr === ref.number && before.lastHead === tip) &&
+      standing(cwd, { remote, tip, head: ref.headSha, trunkSha }) === "other"
+    ) {
+      notes.push(
+        `${branch} was used before (${resolved ? noun(resolved, ref.number) : ref.number} merged); its new work has no PR yet`,
+      );
+      before = reusedEntry(branch, parent, ref.number, null);
     }
     const onParent = isAncestor(cwd, parentSha, tip);
     let builtOn = parentSha;
@@ -1069,22 +1095,17 @@ function planStack(
         );
       }
     }
-    let pr = before?.pr ?? null;
+    const pr = open?.number ?? before?.pr ?? null;
     let prBase: string | null = null;
-    if (resolved) {
-      const found = resolved.forge.findPr(branch, {
-        owner: resolved.headRepo.split("/")[0] ?? null,
-        projectId: resolved.headProjectId,
-        sha: tip,
-      });
-      if (found.ok && found.data && found.data.state === "open") {
-        pr = found.data.number;
-        const status = resolved.forge.prStatus(pr);
-        if (status.ok) prBase = status.data.base;
-      } else if (!found.ok) notes.push(`${branch}: PR lookup failed (${found.error})`);
+    if (resolved && open) {
+      const status = resolved.forge.prStatus(open.number);
+      if (status.ok) prBase = status.data.base;
     }
+    // A restack in progress belongs to the PR it was begun for.
+    const pending = before?.pr === null || before?.pr === pr ? before?.pendingRestack : null;
     entries.push({
-      ...(before?.pendingRestack ? { pendingRestack: before.pendingRestack } : {}),
+      ...(pending ? { pendingRestack: pending } : {}),
+      ...(before?.formerPr ? { formerPr: before.formerPr } : {}),
       branch,
       parent,
       pr,
@@ -1130,13 +1151,182 @@ function planStack(
   };
 }
 
+/** A branch name used again after `formerPr` merged: nothing recorded for the old one holds. */
+const reusedEntry = (
+  branch: string,
+  parent: string,
+  formerPr: number | null,
+  builtOn: string | null,
+): StackEntry => ({
+  branch,
+  parent,
+  pr: null,
+  lastHead: null,
+  lastParentHead: builtOn,
+  patchId: null,
+  merged: null,
+  ...(formerPr ? { formerPr } : {}),
+});
+
+/** The commit of a merged entry whose work landed. */
+const landedHead = (entry: StackEntry): string | null => entry.merged?.head ?? entry.lastHead;
+
+/** What a landed branch still holds that its merge did not land, for people. */
+const leftoverText = (branch: string, tip: string, by: string, leave: string, rest: string[]) =>
+  `${branch} has commits ${by} did not land (${tip.slice(0, 12)}); they are not counted as merged. Open a PR for them, then ${leave}${rest.length ? `; or leave them out: ${leave} ${rest.map(shellWord).join(" ")}` : ""}`;
+
+/**
+ * Does a re-plan keep the merge record of `entry`? The record belongs to its
+ * PR and head commit: it is re-read, and dropped when that PR is not merged.
+ * A tip with other work is a new branch of the same name (`reused`) once it
+ * has a PR of its own or a branch above is built on it; until then the record
+ * stays and the note names the work. A lookup that fails never drops it.
+ */
+function keepMerge(
+  cwd: string,
+  input: {
+    resolved: ResolvedForge | null;
+    remote: string;
+    entry: StackEntry;
+    tip: string;
+    trunkSha: string;
+    lookup: ForgeResult<PrRef | null> | null;
+    above: readonly string[];
+    leave: string;
+    rest: string[];
+  },
+): StackResult<{ keep: boolean; reused?: StackEntry; note?: string }> {
+  const { resolved, remote, entry, tip, trunkSha, lookup } = input;
+  const { branch } = entry;
+  const pr = entry.merged?.pr ?? entry.pr;
+  const recorded = landedHead(entry);
+  let head = recorded;
+  let unread: string | null = null;
+  let merged: boolean;
+  if (pr && resolved) {
+    const status = resolved.forge.prStatus(pr);
+    if (!status.ok) unread = status.error;
+    else head = status.data.head.sha;
+    merged = !status.ok || status.data.state === "merged";
+  } else if (pr) merged = true;
+  else {
+    const at = recorded ?? tip;
+    merged =
+      hasOwnCommits(cwd, at, entry.lastParentHead) &&
+      (isAncestor(cwd, at, trunkSha) ||
+        squashedOnTrunk(cwd, entry.lastParentHead as string, at, trunkSha));
+  }
+  if (!merged)
+    return {
+      ok: true,
+      data: {
+        keep: false,
+        note: `${branch} was recorded as merged but is not; it is back in the stack`,
+      },
+    };
+  if (lookup && !lookup.ok) unread ??= lookup.error;
+  const by = pr ? (resolved ? noun(resolved, pr) : `PR ${pr}`) : "its merge";
+  const newer =
+    lookup?.ok && lookup.data?.state === "open" && lookup.data.number !== pr
+      ? lookup.data.number
+      : null;
+  const stands =
+    tip === recorded
+      ? "landed"
+      : standing(cwd, { remote, tip, head, trunkSha, base: entry.lastParentHead });
+  if (stands === "landed")
+    return {
+      ok: true,
+      data: {
+        keep: true,
+        ...(unread
+          ? { note: `${branch}: ${by} could not be read (${unread}); the merge record stays` }
+          : newer && resolved
+            ? {
+                note: `${branch}: ${noun(resolved, newer)} is open, but the branch has no work beyond what ${by} merged; it is not in the stack`,
+              }
+            : {}),
+      },
+    };
+  const child = input.above.find((name) => {
+    const top = branchTip(cwd, name);
+    return top !== null && isAncestor(cwd, tip, top);
+  });
+  if (unread) {
+    // Landing the child alone would carry this work into the trunk unseen.
+    if (child)
+      return stackFail(
+        "unavailable",
+        `${child} is built on commits of ${branch} that ${by} may not hold, and the forge could not be asked (${unread}); nothing was planned and the merge record stays`,
+        "run the same workit stack plan again when the forge answers",
+        { branch, child },
+      );
+    return {
+      ok: true,
+      data: {
+        keep: true,
+        note: `${branch}: the forge could not be asked (${unread}); the merge record stays. ${leftoverText(branch, tip, by, input.leave, input.rest)}`,
+      },
+    };
+  }
+  if (newer || (child && stands !== "unclear"))
+    return {
+      ok: true,
+      data: {
+        keep: false,
+        reused: reusedEntry(branch, entry.parent, pr, stands === "beyond" ? head : null),
+        note: `${branch} has new work since ${by} merged; it is planned as a new branch`,
+      },
+    };
+  return {
+    ok: true,
+    data: { keep: true, note: leftoverText(branch, tip, by, input.leave, input.rest) },
+  };
+}
+
+/** The landed branches of `stack` whose tip holds work their merge did not land (local reads; the forge names an open PR). */
+function leftovers(ctx: Ctx | null, cwd: string, stack: StackFile, trunkSha: string | null) {
+  const notes: string[] = [];
+  const rest = stack.branches.filter((entry) => !entry.merged).map((entry) => entry.branch);
+  const leave = `workit stack plan --name ${shellWord(stack.name)}`;
+  for (const entry of stack.branches) {
+    if (!entry.merged) continue;
+    const tip = branchTip(cwd, entry.branch);
+    const head = landedHead(entry);
+    if (!tip || !head || tip === head) continue;
+    if (
+      standing(cwd, { remote: null, tip, head, trunkSha, base: entry.lastParentHead }) === "landed"
+    )
+      continue;
+    const pr = entry.merged.pr;
+    const by = pr ? (ctx ? noun(ctx.resolved, pr) : `PR ${pr}`) : "its merge";
+    const found = ctx ? findBranchPr(ctx.resolved, entry.branch, tip) : null;
+    if (ctx && found?.ok && found.data?.state === "open" && found.data.number !== pr)
+      notes.push(
+        `${entry.branch} has new work since ${by} merged: ${noun(ctx.resolved, found.data.number)} is open and not in this stack yet; ${leave}`,
+      );
+    else
+      notes.push(
+        `${leftoverText(entry.branch, tip, by, leave, rest)}${found && !found.ok ? ` (its PR lookup failed: ${found.error})` : ""}`,
+      );
+  }
+  return notes;
+}
+
+/** The entries of a recorded stack with a restack in progress: a plan that starts over keeps those. */
+const restacking = (stack: StackFile | null): StackFile | null => {
+  const branches = stack?.branches.filter((entry) => entry.pendingRestack && !entry.merged) ?? [];
+  return stack && branches.length ? { ...stack, branches } : null;
+};
+
 /**
  * `workit stack plan`: plan the stack and store it. `seen` is the stack the
  * caller read to pick the name and the trunk. The forge is asked without the
  * lock, so a slow one never holds up `land` or `sync`; the plan is stored only
  * on the record it was made from. When that changed meanwhile it is made once
  * more on the new one, then refused as `busy`. A plan that only names branches
- * starts over: it replaces a record at rest, so a changed one refuses it at once.
+ * starts over: it replaces a record at rest, so a changed one refuses it at
+ * once, and keeps only a restack in progress from it.
  */
 export async function recordPlan(
   cwd: string,
@@ -1162,7 +1352,7 @@ export async function recordPlan(
       cwd,
       resolved,
       { name, trunk: input.trunk, branches: seen ? input.branches : about.data.branches },
-      startOver ? null : existing,
+      startOver ? restacking(existing) : existing,
     );
     if (!planned.ok) return planned;
     const stored = await withStackLock<boolean>(cwd, name, async () => {
@@ -1427,6 +1617,8 @@ export type StatusOutcome = {
   reason: string | null;
   next: string | null;
   branches: BranchStatus[];
+  /** Work on a landed branch that its merge did not land. */
+  notes: string[];
 };
 
 type Ctx = {
@@ -1471,20 +1663,84 @@ function prBinding(ctx: Pick<Ctx, "resolved">, entry: StackEntry, doc: PrStatusD
 /**
  * The PR of a branch the stack file has no number for (a stack recorded
  * without the forge, as `fanout worktree create` records it): its open PR,
- * else the one that merged. A closed PR is not adopted.
+ * else the one that merged. A closed PR, or one that merged an earlier branch
+ * of this name, is not adopted.
  */
-function lookupPr(ctx: Pick<Ctx, "resolved">, branch: string): ForgeResult<number | null> {
-  const found = ctx.resolved.forge.findPr(branch, {
-    owner: ctx.resolved.headRepo.split("/")[0] ?? null,
-    projectId: ctx.resolved.headProjectId,
-    sha: null,
-  });
+function lookupPr(ctx: Pick<Ctx, "resolved">, entry: StackEntry): ForgeResult<number | null> {
+  const found = findBranchPr(ctx.resolved, entry.branch);
   if (!found.ok) return found;
   const ref = found.data;
   return {
     ok: true,
-    data: ref && ref.headBranch === branch && ref.state !== "closed" ? ref.number : null,
+    data:
+      ref &&
+      ref.headBranch === entry.branch &&
+      (ref.state === "open" || (ref.state === "merged" && ref.number > (entry.formerPr ?? 0)))
+        ? ref.number
+        : null,
   };
+}
+
+type Judged = {
+  pr: number | null;
+  doc: PrStatusDoc | null;
+  merged: boolean;
+  /** With `merged`: the commit of the branch whose work landed. */
+  head: string | null;
+  /** The merged PR that belongs to an earlier branch of this name. */
+  formerPr: number | null;
+};
+
+/**
+ * Has an entry not recorded as merged landed? Its PR says so, for the head it
+ * merged: a tip with separate work, or with more work and a PR of its own, is
+ * a new branch of the same name, judged by that PR. Without a PR git says.
+ */
+function judgeEntry(ctx: Ctx, entry: StackEntry, trunkSha: string | null): ForgeResult<Judged> {
+  const { cwd } = ctx;
+  const tip = branchTip(cwd, entry.branch);
+  const looked = entry.pr ? { ok: true as const, data: entry.pr } : lookupPr(ctx, entry);
+  if (!looked.ok) return looked;
+  const pr = looked.data;
+  if (!pr)
+    return {
+      ok: true,
+      data: {
+        pr,
+        doc: null,
+        merged: landedByGit(cwd, entry, trunkSha),
+        head: tip,
+        formerPr: null,
+      },
+    };
+  const read = statusDoc(ctx, pr);
+  if (!read.ok) return read;
+  const doc = read.data;
+  const landed = { pr, doc, merged: doc.state === "merged", head: tip, formerPr: null };
+  if (!landed.merged || !tip || doc.head.branch !== entry.branch) return { ok: true, data: landed };
+  const stands = standing(cwd, {
+    remote: ctx.resolved.baseRemote,
+    tip,
+    head: doc.head.sha,
+    trunkSha,
+    base: entry.lastParentHead,
+  });
+  if (stands === "landed") return { ok: true, data: landed };
+  const newer = lookupPr(ctx, { ...entry, formerPr: pr });
+  if (!newer.ok) return newer;
+  if (newer.data) {
+    const next = statusDoc(ctx, newer.data);
+    return next.ok
+      ? {
+          ok: true,
+          data: { pr: newer.data, doc: next.data, merged: false, head: tip, formerPr: pr },
+        }
+      : next;
+  }
+  // The tip the stack planned with this very PR is its work, amended elsewhere.
+  if (stands === "other" && !(entry.pr && tip === entry.lastHead))
+    return { ok: true, data: { pr: null, doc: null, merged: false, head: tip, formerPr: pr } };
+  return { ok: true, data: { ...landed, head: stands === "beyond" ? doc.head.sha : tip } };
 }
 
 /**
@@ -1666,22 +1922,18 @@ export function stackStatus(ctx: Ctx, stack: StackFile): StackResult<StatusOutco
   const landed: string[] = [];
   let landedTip: string | null = null;
   for (const entry of stack.branches) {
-    let pr = entry.pr;
-    if (!pr && !entry.merged) {
-      const found = lookupPr(ctx, entry.branch);
-      if (!found.ok) return fromForge(found);
-      pr = found.data;
-    }
+    let { pr } = entry;
     let doc: PrStatusDoc | null = null;
-    if (pr) {
+    let merged = entry.merged !== null;
+    if (!merged) {
+      const judged = judgeEntry(ctx, entry, trunkSha);
+      if (!judged.ok) return fromForge(judged);
+      ({ pr, doc, merged } = judged.data);
+    } else if (pr) {
       const read = statusDoc(ctx, pr);
       if (!read.ok) return fromForge(read);
       doc = read.data;
     }
-    const merged =
-      entry.merged !== null ||
-      doc?.state === "merged" ||
-      (!pr && landedByGit(ctx.cwd, entry, trunkSha));
     const head = branchTip(ctx.cwd, entry.branch);
     const row: BranchStatus = {
       branch: entry.branch,
@@ -1740,7 +1992,7 @@ export function stackStatus(ctx: Ctx, stack: StackFile): StackResult<StatusOutco
           doc,
           row.verdict,
           grant,
-          doc ? prBinding(ctx, entry, doc) : null,
+          doc ? prBinding(ctx, { ...entry, pr }, doc) : null,
         );
         if (q.ok) {
           verdict = "READY";
@@ -1764,6 +2016,7 @@ export function stackStatus(ctx: Ctx, stack: StackFile): StackResult<StatusOutco
       reason,
       next,
       branches,
+      notes: leftovers(ctx, ctx.cwd, stack, trunkSha),
     },
   };
 }
@@ -1790,7 +2043,10 @@ export type SyncStep = {
     from: string;
     onto: string;
     head: string | null;
+    /** A verdict on the old head carries to the new one. */
     carried: boolean | null;
+    /** The same patch and diff, whether or not a verdict carries. */
+    samePatch?: boolean;
   } | null;
   push: { pushed: boolean; forced: boolean; sha: string } | null;
   retarget: { from: string; to: string } | null;
@@ -1801,6 +2057,8 @@ export type SyncOutcome = {
   dryRun: boolean;
   merged: Array<{ branch: string; pr: number | null }>;
   steps: SyncStep[];
+  /** Work on a landed branch that its merge did not land. */
+  notes: string[];
 };
 
 type SyncState = {
@@ -1817,35 +2075,42 @@ function detectMerged(
   state: SyncState,
 ): StackResult<Array<{ branch: string; pr: number | null }>> {
   const newly: Array<{ branch: string; pr: number | null }> = [];
+  let below = trunkSha;
   for (const entry of stack.branches) {
     if (entry.merged) continue;
+    const tip = branchTip(cwd, entry.branch);
     let merged = false;
-    if (!entry.pr && ctx) {
-      const found = lookupPr(ctx, entry.branch);
-      if (!found.ok) return fromForge(found);
-      entry.pr = found.data;
-    }
-    if (entry.pr && ctx) {
-      const read = statusDoc(ctx, entry.pr);
-      if (!read.ok) return fromForge(read);
-      if (read.data.head.branch !== entry.branch)
+    let head = tip;
+    if (ctx) {
+      const judged = judgeEntry(ctx, entry, trunkSha);
+      if (!judged.ok) return fromForge(judged);
+      const { pr, doc, formerPr } = judged.data;
+      if (doc && doc.head.branch !== entry.branch)
         return stackFail(
           "blocked",
-          `pr_mismatch: ${noun(ctx.resolved, entry.pr)} is for ${read.data.head.branch}, not ${entry.branch}`,
+          `pr_mismatch: ${noun(ctx.resolved, pr as number)} is for ${doc.head.branch}, not ${entry.branch}`,
           `workit stack plan --name ${stack.name}  # re-resolve the PRs`,
-          { branch: entry.branch, pr: entry.pr },
+          { branch: entry.branch, pr },
         );
-      state.docs.set(entry.pr, read.data);
-      merged = read.data.state === "merged";
+      if (formerPr)
+        Object.assign(entry, reusedEntry(entry.branch, entry.parent, formerPr, null), {
+          lastHead: tip,
+          lastParentHead: tip ? mergeBase(cwd, below, tip) : null,
+          pendingRestack: null,
+        });
+      entry.pr = pr;
+      if (pr && doc) state.docs.set(pr, doc);
+      ({ merged, head } = judged.data);
     } else merged = landedByGit(cwd, entry, trunkSha);
     if (merged) {
       entry.merged = {
         pr: entry.pr,
         mergeSha: null,
         at: new Date().toISOString(),
+        head,
       };
       newly.push({ branch: entry.branch, pr: entry.pr });
-    }
+    } else if (tip) below = tip;
   }
   return { ok: true, data: newly };
 }
@@ -1993,6 +2258,7 @@ export function syncStack(
     dryRun: options.dryRun,
     merged: merged.data,
     steps: [],
+    notes: leftovers(ctx, cwd, stack, trunkSha),
   };
   if (!options.dryRun) pruneScratch(cwd);
 
@@ -2032,12 +2298,17 @@ export function syncStack(
       newTip = null;
     } else if (!isAncestor(cwd, parentTip, tip)) {
       const pending = entry.pendingRestack ?? null;
-      const from =
+      const from = pastParents(
+        cwd,
         pending && isAncestor(cwd, pending.onto, tip)
           ? pending.onto
           : entry.lastParentHead && isAncestor(cwd, entry.lastParentHead, tip)
             ? entry.lastParentHead
-            : (mergeBase(cwd, entry.lastParentHead ?? parentTip, tip) ?? parentTip);
+            : (mergeBase(cwd, entry.lastParentHead ?? parentTip, tip) ?? parentTip),
+        tip,
+        parentTip,
+        parentHeads(cwd, stack, entry, state),
+      );
       if (options.dryRun) {
         step.restack = { from, onto: parentTip, head: null, carried: null };
         newTip = null;
@@ -2187,23 +2458,20 @@ export function syncStack(
         parentTip !== null &&
         parentTip !== entry.lastParentHead;
       if (moved && parentTip) {
-        const fromBase = entry.lastParentHead as string;
         const fromHead = entry.lastHead as string;
+        const fromBase = pastParents(
+          cwd,
+          entry.lastParentHead as string,
+          fromHead,
+          parentTip,
+          parentHeads(cwd, stack, entry, state),
+        );
         const keysBefore = rangeKeys(cwd, fromBase, fromHead);
         const keysAfter = rangeKeys(cwd, parentTip, newTip);
         const before = { p: keysBefore.patchId, d: keysBefore.diffHash };
         const after = { p: keysAfter.patchId, d: keysAfter.diffHash };
         const equal =
-          before.d !== null &&
-          before.d === after.d &&
-          before.p !== null &&
-          before.p === after.p &&
-          sameOwnChange(cwd, {
-            from: fromHead,
-            to: newTip,
-            fromBase,
-            toBase: parentTip,
-          });
+          before.d !== null && before.d === after.d && before.p !== null && before.p === after.p;
         appendObserved(cwd, {
           type: "stack.restacked",
           actor,
@@ -2218,14 +2486,17 @@ export function syncStack(
           patchEqual: equal,
           forced,
         });
-        if (step.restack) step.restack.carried = equal;
-        else
-          step.restack = {
-            from: fromBase,
-            onto: parentTip,
-            head: newTip,
-            carried: equal,
-          };
+        // The gates read a link of equal patches again, by exact files or a
+        // clean rebase (ledger.ts restackCarries): say what they will say.
+        const carried =
+          equal &&
+          (sameOwnChange(cwd, { from: fromHead, to: newTip, fromBase, toBase: parentTip }) ||
+            verdictCarries(cwd, entry.branch));
+        step.restack = {
+          ...(step.restack ?? { from: fromBase, onto: parentTip, head: newTip }),
+          carried,
+          samePatch: equal,
+        };
       }
       if (options.publish) {
         touchStackLock();
@@ -2284,6 +2555,70 @@ export function syncStack(
     if (!written.ok) return written;
   }
   return { ok: true, data: outcome };
+}
+
+/** The branch has an accepted verdict at its tip now, as the gates read it. */
+function verdictCarries(cwd: string, branch: string): boolean {
+  const ledger = verdictRows(cwd);
+  return ledger.ok && checkVerdictsCovered(cwd, branch, ledger.value).accepted.accepted;
+}
+
+/** The heads the branches below `entry` are known at: tips, recorded and merged heads; `landed`: of those that merged. */
+function parentHeads(
+  cwd: string,
+  stack: StackFile,
+  entry: StackEntry,
+  state: SyncState,
+): { all: string[]; landed: string[] } {
+  const below = stack.branches.slice(0, stack.branches.indexOf(entry));
+  const headsOf = (entries: readonly StackEntry[]): string[] => {
+    const heads = entries.flatMap((item) => [
+      branchTip(cwd, item.branch),
+      item.lastHead,
+      item.merged?.head ?? null,
+      item.merged && item.pr ? (state.docs.get(item.pr)?.head.sha ?? null) : null,
+    ]);
+    return [...new Set(heads)].filter(
+      (head): head is string => head !== null && hasCommit(cwd, head),
+    );
+  };
+  return { all: headsOf(below), landed: headsOf(below.filter((item) => item.merged)) };
+}
+
+/**
+ * Where a branch's own commits begin: `from`, moved past the commits that are
+ * its parents' (in the new base or a parent, or the same patch as one of a
+ * landed parent). A parent's commit made after the plan is not the child's
+ * change, and one that already landed would read as dropped from it. An open
+ * parent's patches do not count: restacked, it also holds the trunk's commits,
+ * and the child's own commit applied there must still read as dropped.
+ */
+function pastParents(
+  cwd: string,
+  from: string,
+  tip: string,
+  onto: string,
+  parents: { all: readonly string[]; landed: readonly string[] },
+): string {
+  let start = from;
+  for (const parent of [onto, ...parents.all]) {
+    const shared = mergeBase(cwd, parent, tip);
+    if (shared && shared !== start && shared !== tip && isAncestor(cwd, start, shared))
+      start = shared;
+  }
+  const patches = new Set<string>();
+  for (const parent of parents.landed) {
+    const shared = mergeBase(cwd, parent, tip);
+    if (shared && shared !== parent)
+      for (const commit of commitKeys(cwd, `${shared}..${parent}`))
+        if (commit.patch) patches.add(commit.patch);
+  }
+  if (patches.size === 0) return start;
+  for (const commit of commitKeys(cwd, `${start}..${tip}`)) {
+    if (!commit.patch || !patches.has(commit.patch) || commit.sha === tip) break;
+    start = commit.sha;
+  }
+  return start;
 }
 
 export type PruneOutcome = {
@@ -2490,7 +2825,9 @@ export type LandOutcome = {
   stoppedAt: LandStop | null;
   retargeted: number[];
   restacked: string[];
+  /** Every branch landed, and none holds work its merge did not land (`notes`). */
   complete: boolean;
+  notes: string[];
 };
 
 /** Poll the PR until its checks settle or the wait budget is spent (sleep-time based). */
@@ -2531,6 +2868,14 @@ export async function landStack(
     retargeted: [],
     restacked: [],
     complete: false,
+    notes: [],
+  };
+  const landTrunk = () =>
+    trunkTip(ctx.cwd, remoteFor(ctx.cwd, ctx.resolved, stack.trunk), stack.trunk);
+  const finish = (): StackResult<LandOutcome> => {
+    outcome.notes = leftovers(ctx, ctx.cwd, stack, landTrunk());
+    outcome.complete &&= outcome.notes.length === 0;
+    return { ok: true, data: outcome };
   };
   const absorb = (sync: SyncOutcome) => {
     for (const step of sync.steps) {
@@ -2604,7 +2949,7 @@ export async function landStack(
           { reason: "waiver_refused" },
         ),
       );
-    return { ok: true, data: outcome };
+    return finish();
   }
   if (options.dryRun) {
     outcome.wouldLand = outcome.preflight.map((entry) => ({
@@ -2613,7 +2958,7 @@ export async function landStack(
     }));
     outcome.stoppedAt = pre.data.cut;
     outcome.complete = pre.data.cut === null;
-    return { ok: true, data: outcome };
+    return finish();
   }
 
   // Merge bottom-up, re-judging each PR at its turn: what only the merge can
@@ -2701,6 +3046,7 @@ export async function landStack(
       pr,
       mergeSha: merged.data.mergeSha,
       at: new Date().toISOString(),
+      head: doc?.head.sha ?? branchTip(ctx.cwd, entry.branch),
     };
     const written = writeStack(ctx.cwd, stack);
     if (!written.ok) return failWith(written);
@@ -2720,7 +3066,7 @@ export async function landStack(
     justRestacked = new Set(outcome.restacked.filter((branch) => !before.has(branch)));
     for (const step of synced.data.steps) if (step.restack?.head) justRestacked.add(step.branch);
   }
-  return { ok: true, data: outcome };
+  return finish();
 }
 
 /**
@@ -2837,7 +3183,7 @@ function preflightLand(
   const entries: PreflightEntry[] = [];
   // A PR below this one lands first (or, in a dry run, merged elsewhere).
   let below = false;
-  for (const entry of stack.branches) {
+  for (let entry of stack.branches) {
     if (entry.merged) continue;
     touchStackLock();
     if (options.max !== null && entries.length >= options.max)
@@ -2866,9 +3212,16 @@ function preflightLand(
       if (!read.ok) return fromForge(read);
       doc = read.data;
       if (options.dryRun && doc.state === "merged") {
-        // Merged elsewhere; the real run would restack past it.
-        below = true;
-        continue;
+        const remote = remoteFor(ctx.cwd, ctx.resolved, stack.trunk);
+        const now = judgeEntry(gated, entry, trunkTip(ctx.cwd, remote, stack.trunk));
+        if (!now.ok) return fromForge(now);
+        if (now.data.merged) {
+          // Merged elsewhere; the real run would restack past it.
+          below = true;
+          continue;
+        }
+        entry = { ...entry, pr: now.data.pr };
+        ({ doc } = now.data);
       }
     }
     const q = qualify(
