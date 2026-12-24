@@ -145,22 +145,33 @@ test("Given commit ids, markup and control characters in what an agent wrote, Th
 type Node = { kind: string; props: Record<string, any>; children: Node[]; text?: string };
 type Listener = (event: any) => void;
 
+/** The app's memory, one for all its windows. */
+const sharedMemory = () => {
+  const values: Record<string, unknown> = {};
+  const changed: Array<() => void> = [];
+  return (name: string, initial: unknown) => ({
+    Get: () => values[name] ?? initial,
+    Set: (next: unknown) => {
+      values[name] = structuredClone(next);
+      for (const fn of changed) fn();
+    },
+    Version: () => JSON.stringify(values[name]),
+    Changed: { Connect: (fn: () => void) => changed.push(fn) },
+  });
+};
+
 /** The app: its services as far as the part uses them, and what it draws. */
-const app = () => {
+const app = (memory = sharedMemory()) => {
   const listeners: Record<string, Listener[]> = {};
   const slots: Record<string, (view: unknown, props: unknown) => Node | null> = {};
   const signal = (name: string) => ({
     Connect: (fn: Listener) => (listeners[name] ??= []).push(fn),
   });
-  const value = (values: Record<string, unknown>) => (name: string, initial: unknown) => ({
-    Get: () => values[name] ?? initial,
-    Set: (next: unknown) => void (values[name] = structuredClone(next)),
-    Version: () => JSON.stringify(values[name]),
-  });
+  let redraws = 0;
   const services: Record<string, unknown> = {
     Server: { OnEvent: signal },
     Composer: { Submitted: signal("submitted") },
-    Store: { Memory: value({}) },
+    Store: { Memory: memory },
   };
   const node =
     (kind: string) =>
@@ -193,7 +204,13 @@ const app = () => {
     GetService: (name: string) => services[name],
     CreateSignal: () => {
       let version = 0;
-      return { Fire: () => void version++, Version: () => version };
+      return {
+        Fire: () => {
+          version += 1;
+          redraws += 1;
+        },
+        Version: () => version,
+      };
     },
     AddSlot: ({ at, render }: { at: string; render: (typeof slots)[string] }) => {
       slots[at] = render;
@@ -212,6 +229,8 @@ const app = () => {
   let count = 0;
   return {
     draw,
+    /** How often the part asked its window to draw again. */
+    redraws: () => redraws,
     services,
     fire: (name: string, event: unknown) => listeners[name]?.forEach((fn) => fn(event)),
     /** The event of a message with `metadata`, as the 2.6.7 server sends it. */
@@ -335,6 +354,17 @@ test("Given an open panel, When the app's theme or its light and dark change, Th
   }
 });
 
+test("Given two windows on the session, When one closes the panel, Then the other is asked to draw again and has none", () => {
+  const memory = sharedMemory();
+  const [one, two] = [app(memory), app(memory)];
+  for (const host of [one, two]) host.message("ses_a", DATA, "msg_same");
+  expect(two.draw("ses_a")).not.toBeNull();
+  const before = two.redraws();
+  press(one.draw("ses_a"), "Close");
+  expect(two.redraws()).toBeGreaterThan(before);
+  expect(two.draw("ses_a")).toBeNull();
+});
+
 test("Given a prompt that carries the data, Then nothing shows: only a synthetic message brings a panel", () => {
   const host = app();
   for (const type of ["user", undefined]) {
@@ -370,7 +400,7 @@ test("Given markup, a link or a placeholder in an item, Then it is drawn as the 
 
 // OpenCode Desktop asks the person to enable the part again after each change of
 // these files. Change them, and this hash, only when that is worth the question.
-const HASH = "ecea6d7ed71b0e4fea788ddb120a54299af8f60b8dbfa9804ac7d8a2828cde04";
+const HASH = "feddd8c2c73590c2a2be763025c6a0a1ce1881c6e39b772bc5496ac5fffccb68";
 
 test("Given the shipped files of the part, Then they are the ones the person was asked about, and ask for no capability", () => {
   const files = readdirSync(PART).toSorted();
