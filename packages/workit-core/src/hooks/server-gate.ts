@@ -1,4 +1,5 @@
-// The RSS notice of a background process (#328) on the owner's next hook. The
+// The notices of a background process (#328) on the owner's next hook: past the
+// memory ceiling, or idle (core/procs.ts stopIdle, same file). The
 // supervisor `workit run --bg` starts writes `<state>/procs/notices/<session>.json`
 // once a process passes the memory ceiling (core/procs.ts writeRssNotice);
 // the next hook of that session takes the file and says it once. A plain file
@@ -22,7 +23,7 @@ export const procNoticeFile = (env: NodeJS.ProcessEnv, session: string): string 
 const mb = (bytes: unknown): string => `${Math.round(Number(bytes) / 1048576)} MB`;
 
 /**
- * The session's pending RSS notices as one model-visible block, or null. The
+ * The session's pending notices as one model-visible block, or null. The
  * file is renamed before it is read, so two hooks never both say it; a
  * process the supervisor already named is never named again (its row is
  * marked), so the taken file is simply removed. Never throws.
@@ -41,19 +42,26 @@ export function takeProcNotice(
   }
   try {
     const { notices } = JSON.parse(fs.readFileSync(taken, "utf8")) as { notices?: unknown };
+    const idleLines: string[] = [];
     const lines = (Array.isArray(notices) ? notices : []).flatMap((notice) => {
       if (!notice || typeof notice !== "object") return [];
-      const { id, cmd, cwd, rssBytes, ceilingBytes } = notice as Record<string, unknown>;
+      const { id, cmd, cwd, rssBytes, ceilingBytes, idle } = notice as Record<string, unknown>;
       if (typeof id !== "string") return [];
+      if (typeof idle === "string") {
+        idleLines.push(`- ${id} \`${String(cmd)}\` in ${String(cwd)}: ${idle}`);
+        return [];
+      }
       return [
         `- ${id} \`${String(cmd)}\` in ${String(cwd)}: ${mb(rssBytes)} (ceiling ${mb(ceilingBytes)}). Restart it: \`workit run --bg --restart ${id}\`, or \`workit stop ${id}\`.`,
       ];
     });
-    return lines.length
-      ? ["Workit: a background process you started is past the memory ceiling:", ...lines].join(
-          "\n",
-        )
-      : null;
+    const blocks = [
+      ...(lines.length
+        ? ["Workit: a background process you started is past the memory ceiling:", ...lines]
+        : []),
+      ...(idleLines.length ? ["Workit: a server you started was not used:", ...idleLines] : []),
+    ];
+    return blocks.length ? blocks.join("\n") : null;
   } catch {
     return null;
   } finally {

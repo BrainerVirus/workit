@@ -47,6 +47,7 @@ import {
   startMode,
 } from "@workit-dev/core/src/core/procs-docker";
 import { readProc, upsertProc } from "@workit-dev/core/src/store/threads/procs";
+import { unwatchRow } from "@workit-dev/core/src/core/procs-idle";
 import { groupRss, procTree, STOP_GRACE_MS, stopGroup } from "@workit-dev/core/src/core/proc-tree";
 
 /** The env var carrying the spec to a supervisor process. */
@@ -312,6 +313,7 @@ export async function supervise(spec: SupervisorSpec, env: NodeJS.ProcessEnv): P
       return 0;
     }
     const row = readProc(store, spec.id);
+    unwatchRow(env, spec.id);
     if (row && row.endedAt === null)
       endProc(store, spec.id, code !== null ? `exited ${code}` : `ended by ${signal}`);
     updateExtra(env, spec.id, { state: "exited", exitCode: code ?? 128 });

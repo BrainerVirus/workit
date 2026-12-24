@@ -39,6 +39,7 @@ import {
   supervisorAlive,
   stopProcesses,
   updateExtra,
+  watchIdle,
 } from "@workit-dev/core/src/core/procs";
 import { startMode } from "@workit-dev/core/src/core/procs-docker";
 import { readProc, upsertProc } from "@workit-dev/core/src/store/threads/procs";
@@ -48,6 +49,18 @@ import { workspaceResources } from "./check";
 
 const USAGE =
   'workit run --bg [--port <n>] [--name <n>] [--restart <id>] [--no-lease --reason "<why>"] -- <cmd…>';
+
+/** The server is up: the idle rule watches it from here on. */
+const watch = (env: NodeJS.ProcessEnv): void => {
+  const store = openProcs(env);
+  try {
+    watchIdle(store, env);
+  } catch {
+    // Not watched, so never stopped as idle.
+  } finally {
+    store.close();
+  }
+};
 
 /** What a server is charged before its first RSS sample. */
 const EXPECTED_RSS_BYTES = 512 * 1024 ** 2;
@@ -254,6 +267,7 @@ async function detachedStart(
           store.close();
         }
       }
+      if (registered) watch(io.env);
       if (io.json)
         io.stdout(
           `${JSON.stringify({ ok: code === 0, code: code === 0 ? "ok" : "failed", data: { id, name: start.name, log, exitCode: code, output, ports, refreshed: start.refreshed, registered } })}\n`,
@@ -553,6 +567,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
           port === null && seen !== null
             ? upsertProc(store, id, () => ({ port: seen }))
             : readProc(store, id);
+        watch(env);
         return emit(
           io,
           ok<Started>({
@@ -583,6 +598,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
   const store = openProcs(env);
   try {
     const row = readProc(store, id);
+    watch(env);
     return emit(
       io,
       ok<Started>({

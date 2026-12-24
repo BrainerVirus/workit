@@ -1,4 +1,4 @@
-// `workit stop <id>… | --session <s> | --within <dir> | --orphans [--reason "<why>"]` (#328):
+// `workit stop <id>… | --session <s> | --within <dir> | --orphans | --idle [--reason "<why>"]` (#328):
 // stop registered background processes. SIGTERM to the process group, 10 s,
 // then SIGKILL, each after checking the leader is still the recorded process;
 // a docker row takes its containers with it (`compose down` when the stack is all its own). Each stop writes a `proc.stopped`
@@ -7,31 +7,45 @@
 // Naming an id stops that row even when it is kept or was started from a
 // terminal; --session and --within skip those, saying why. An agent stops only
 // rows its own session family started. --orphans stops rows whose owner's
-// host process is gone (never by heartbeat age).
+// host process is gone (never by heartbeat age), a server only once it is idle too.
+//
+// --idle is what the idle watcher runs (core/procs-idle.ts): it reports, or
+// with `idleServers: on` stops, what nobody used while its session was idle.
 import path from "node:path";
 import { actorFromEnv } from "@workit-dev/core/src/ledger";
 import { hostSessionFromEnv, realHostSession } from "@workit-dev/core/src/host-session";
 import {
   reapOrphans,
+  stopIdle,
   stopProcesses,
+  type IdleReport,
   type OrphanReport,
   type StopReport,
 } from "@workit-dev/core/src/core/procs";
 import { emit, fail, ok, type Io } from "../output";
 
-const USAGE = 'workit stop <id>… | --session <s> | --within <dir> | --orphans [--reason "<why>"]';
+const USAGE =
+  'workit stop <id>… | --session <s> | --within <dir> | --orphans | --idle [--reason "<why>"]';
 
 type Parsed = {
   ids: string[];
   session: string | null;
   within: string | null;
   orphans: boolean;
+  idle: boolean;
   reason: string | null;
 };
 
 /** `--within` is resolved against `cwd`: it selects rows by their recorded cwd, nothing on disk is read. */
 function parse(argv: string[], cwd: string): Parsed | string {
-  const parsed: Parsed = { ids: [], session: null, within: null, orphans: false, reason: null };
+  const parsed: Parsed = {
+    ids: [],
+    session: null,
+    within: null,
+    orphans: false,
+    idle: false,
+    reason: null,
+  };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     const value = (): string | null => {
@@ -46,6 +60,7 @@ function parse(argv: string[], cwd: string): Parsed | string {
       break;
     }
     if (arg === "--orphans") parsed.orphans = true;
+    else if (arg === "--idle") parsed.idle = true;
     else if (arg === "--session") {
       parsed.session = value();
       if (!parsed.session) return "--session takes a session id";
@@ -64,13 +79,20 @@ function parse(argv: string[], cwd: string): Parsed | string {
     parsed.session !== null,
     parsed.within !== null,
     parsed.orphans,
+    parsed.idle,
   ].filter(Boolean).length;
   if (forms === 0) return "name what to stop";
-  if (forms > 1) return "pass ids, --session, --within or --orphans, one of them";
+  if (forms > 1) return "pass ids, --session, --within, --orphans or --idle, one of them";
   return parsed;
 }
 
-const stopLines = (data: StopReport & Partial<OrphanReport>): string[] => [
+type Report = StopReport & Partial<OrphanReport> & Partial<IdleReport>;
+
+const stopLines = (data: Report): string[] => [
+  ...(data.due ?? []).map(
+    (entry) =>
+      `${data.mode === "on" ? "idle" : "would stop"} ${entry.id}: ${entry.reason} -- ${entry.cmd}`,
+  ),
   ...(data.orphans ?? []).map((entry) => `orphan ${entry.id}: ${entry.reason} -- ${entry.cmd}`),
   ...data.stopped.map(
     (entry) =>
@@ -94,10 +116,11 @@ export async function run(argv: string[], io: Io): Promise<number> {
     actor: actorFromEnv(io.env),
     caller: real.kind === "none" ? null : hostSessionFromEnv(io.env).session,
   };
-  let report: StopReport & Partial<OrphanReport>;
+  let report: Report;
   try {
     if (parsed.orphans)
       report = await reapOrphans({ ...context, apply: true, reason: parsed.reason ?? "orphan" });
+    else if (parsed.idle) report = await stopIdle(context);
     else
       report = await stopProcesses(
         {

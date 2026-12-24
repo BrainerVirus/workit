@@ -1,0 +1,489 @@
+// The idle rule of the process registry (#1248): a server or stack that an
+// agent's session started goes when its session family was idle for 2 hours AND
+// nobody used it for 2 hours. Whatever cannot be read counts as in use.
+//
+//   - Time is counted, never compared: a small watcher (`sh`, with one `awk`
+//     per look) looks every 30 s and adds 30 s. Its `sleep` stands still while
+//     the machine does, so a laptop that slept or a clock that jumped adds none.
+//   - The session is idle while its stamps (procs-activity.ts) do not change
+//     and none says `busy` for a host process that lives.
+//   - A server is used by a connection on a port it listens on, open or closed
+//     less than a minute ago (TIME_WAIT lasts 60 s), and by a line in its log.
+//     A stack is used by a connection on a port it publishes, seen on the host
+//     or in the container; what its own containers say to each other is not.
+//   - Used while its session was idle, it is used by somebody else, a person
+//     with a page open perhaps: then it takes 8 hours.
+//   - The watcher only counts. Once a row is due it runs `workit stop --idle`,
+//     which reads everything again before it reports or stops (procs.ts).
+//
+// Linux only: macOS has no table a look every 30 s could rely on (lsof does not
+// show a connection that has closed), and Windows has no start time to check.
+import { spawn, spawnSync } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { activityDir, idleDir } from "./procs-activity";
+import { identity, procTree } from "./proc-tree";
+import { configDir } from "./workit-paths.mjs";
+
+const IDLE_MODES = ["on", "report", "off"] as const;
+export type IdleMode = (typeof IDLE_MODES)[number];
+const DEFAULT_MODE: IdleMode = "report";
+
+/** `idleServers` in config.json; a value or file that cannot be read stops nothing (`report`). */
+export function idleMode(env: NodeJS.ProcessEnv): IdleMode {
+  let text: string;
+  try {
+    text = fs.readFileSync(path.join(configDir(env), "config.json"), "utf8");
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? DEFAULT_MODE : "report";
+  }
+  try {
+    const { idleServers } = JSON.parse(text) as { idleServers?: unknown };
+    if (idleServers === undefined) return DEFAULT_MODE;
+    return IDLE_MODES.find((mode) => mode === idleServers) ?? "report";
+  } catch {
+    return "report";
+  }
+}
+
+const IDLE_SECONDS = 2 * 3_600;
+const PERSON_SECONDS = 8 * 3_600;
+const LOOK_SECONDS = 30;
+
+/** Seams for tests: the proc filesystem, and how the watcher starts. */
+export const idleDeps = {
+  proc: "/proc",
+  /** Start the watcher and return its pid; a test run (WORKIT_TEST_RUN) starts none. */
+  watch: (env: NodeJS.ProcessEnv): number | null =>
+    env.WORKIT_TEST_RUN === undefined ? startWatcher(env) : null,
+};
+
+/** How a row's use is seen. */
+export type IdlePlan = {
+  /** Ports it listens on itself, on this machine. */
+  listens: number[];
+  /** Host ports its containers publish. */
+  publishes: number[];
+  /** The containers behind them: the process whose network they are in, and the port there. */
+  nets: Array<{ pid: number; start: string; port: number }>;
+  /** IPv4 addresses of the stack's own containers. */
+  peers: string[];
+  /** Why its use cannot be seen; null when it can. */
+  blind: string | null;
+  /** Worth another look soon: it is starting, or it changed. */
+  retry: boolean;
+};
+export const blindPlan = (why: string, retry = false): IdlePlan => ({
+  listens: [],
+  publishes: [],
+  nets: [],
+  peers: [],
+  blind: why,
+  retry,
+});
+
+const hexPort = (port: number): string => port.toString(16).toUpperCase().padStart(4, "0");
+/** An IPv4 address as the socket tables write it. */
+const hexAddress = (address: string): string =>
+  address
+    .split(".")
+    .map((part) => Number(part).toString(16).toUpperCase().padStart(2, "0"))
+    .toReversed()
+    .join("");
+
+const planText = (plan: IdlePlan): string => {
+  const lines = [
+    ...plan.listens.map((port) => `listen ${hexPort(port)}`),
+    ...plan.publishes.map((port) => `port ${hexPort(port)}`),
+    ...plan.nets.map((net) => `net ${net.pid} ${net.start} ${hexPort(net.port)}`),
+    ...plan.peers.map((peer) => `peer ${hexAddress(peer)}`),
+    ...(plan.blind === null ? [] : [`blind ${plan.blind}`]),
+  ].toSorted();
+  const rev = createHash("sha256").update(lines.join("\n")).digest("hex").slice(0, 12);
+  return [`rev ${rev}`, ...lines, ...(plan.retry ? ["retry"] : []), ""].join("\n");
+};
+
+/** The ports the processes of group (and session) `pgid` listen on, by the sockets they hold. */
+export function serverPlan(pgid: number | null): IdlePlan {
+  const { proc } = idleDeps;
+  if (pgid === null) return blindPlan("its process group is not known");
+  const inodes = new Set<string>();
+  try {
+    for (const pid of fs.readdirSync(proc)) {
+      if (!/^\d+$/u.test(pid)) continue;
+      try {
+        const stat = fs.readFileSync(path.join(proc, pid, "stat"), "utf8");
+        const [, , group, session] = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+        if (Number(group) !== pgid && Number(session) !== pgid) continue;
+        const dir = path.join(proc, pid, "fd");
+        for (const fd of fs.readdirSync(dir)) {
+          let target = "";
+          try {
+            target = fs.readlinkSync(path.join(dir, fd));
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+          }
+          const inode = /^socket:\[(\d+)\]$/u.exec(target)?.[1];
+          if (inode) inodes.add(inode);
+        }
+      } catch (error) {
+        // Ended meanwhile; one that cannot be read may hold the port.
+        if (!["ENOENT", "ESRCH"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+      }
+    }
+    const listens = new Set<number>();
+    for (const table of ["tcp", "tcp6"]) {
+      const file = path.join(proc, "net", table);
+      if (table === "tcp6" && !fs.existsSync(file)) continue;
+      for (const line of fs.readFileSync(file, "utf8").split("\n").slice(1)) {
+        const field = line.trim().split(/\s+/u);
+        if (field[3] === "0A" && inodes.has(field[9]))
+          listens.add(Number.parseInt(field[1].split(":")[1], 16));
+      }
+    }
+    if (!listens.size) return blindPlan("it listens on no TCP port", true);
+    return { ...blindPlan(""), blind: null, listens: [...listens] };
+  } catch (error) {
+    return blindPlan(
+      `its sockets cannot be read: ${(error as NodeJS.ErrnoException).code ?? "error"}`,
+    );
+  }
+}
+
+/** A running container as docker describes it. */
+export type StackMember = {
+  id: string;
+  pid: number;
+  ports: Array<{ container: number; host: number; protocol: string }>;
+  addresses: string[];
+};
+
+/** The published ports of a stack, on the host and in the containers behind them. */
+export function stackPlan(members: readonly StackMember[]): IdlePlan {
+  const plan: IdlePlan = { ...blindPlan(""), blind: null };
+  for (const { id, pid, ports, addresses } of members) {
+    plan.peers.push(...addresses.filter((address) => /^\d+(?:\.\d+){3}$/u.test(address)));
+    if (!ports.length) continue;
+    if (ports.some(({ protocol }) => protocol !== "tcp"))
+      return blindPlan("it publishes a port that is not TCP");
+    let start: string | null = null;
+    try {
+      // A daemon elsewhere (a VM, another host) names pids that are somebody else's here.
+      if (fs.readFileSync(path.join(idleDeps.proc, String(pid), "cgroup"), "utf8").includes(id))
+        start = procTree.start(pid);
+    } catch {
+      // Gone, or not ours to read.
+    }
+    if (start === null) return blindPlan("its containers cannot be seen from this machine", true);
+    for (const port of ports) {
+      plan.publishes.push(port.host);
+      plan.nets.push({ pid, start, port: port.container });
+    }
+  }
+  return plan.publishes.length ? plan : blindPlan("it publishes no port");
+}
+
+// ---------------------------------------------------------------------------
+// the files the watcher reads, and what it writes
+
+const rowDir = (env: NodeJS.ProcessEnv, id: string): string => path.join(idleDir(env), "rows", id);
+const pidFile = (env: NodeJS.ProcessEnv): string => path.join(idleDir(env), "watch.pid");
+
+const replace = (file: string, text: string): void => {
+  const temp = `${file}.${process.pid}.${randomBytes(3).toString("hex")}`;
+  fs.writeFileSync(temp, text, { mode: 0o600 });
+  fs.renameSync(temp, file);
+};
+const readText = (file: string): string | null => {
+  try {
+    return fs.readFileSync(file, "utf8");
+  } catch {
+    return null;
+  }
+};
+const link = (target: string, file: string): void => {
+  try {
+    fs.symlinkSync(path.relative(path.dirname(file), target), file);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  }
+};
+
+/** Watch the row `id`; a plan that changed starts its count again. */
+export function watchRow(
+  env: NodeJS.ProcessEnv,
+  id: string,
+  row: { session: string; log: string | null; plan: IdlePlan },
+): void {
+  const dir = rowDir(env, id);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  link(activityDir(env, row.session), path.join(dir, "session"));
+  if (row.log) link(row.log, path.join(dir, "log"));
+  replace(path.join(dir, "plan"), planText(row.plan));
+}
+
+/** Stop watching the row `id`: it ended, or it is kept. */
+export const unwatchRow = (env: NodeJS.ProcessEnv, id: string): void =>
+  fs.rmSync(rowDir(env, id), { recursive: true, force: true });
+
+export const watchedRows = (env: NodeJS.ProcessEnv): string[] => {
+  try {
+    return fs.readdirSync(path.join(idleDir(env), "rows"));
+  } catch {
+    return [];
+  }
+};
+
+export type IdleState = {
+  id: string;
+  /** Seconds its session, and the row itself, were seen without use. */
+  idle: number;
+  unused: number;
+  /** Counts the times it was due and then used again: one report for each. */
+  episode: number;
+  due: boolean;
+  /** Why it cannot be told; null when it can. */
+  blind: string | null;
+};
+
+const parseState = (text: string): Map<string, IdleState> =>
+  new Map(
+    text.split("\n").flatMap((line) => {
+      const [id, , idle, unused, , , , episode, , status, ...why] = line.split(" ");
+      if (!status) return [];
+      return [
+        [
+          id,
+          {
+            id,
+            idle: Number(idle),
+            unused: Number(unused),
+            episode: Number(episode),
+            due: status === "due",
+            blind: status === "blind" ? why.join(" ") : null,
+          },
+        ] as const,
+      ];
+    }),
+  );
+
+const watcherAlive = (env: NodeJS.ProcessEnv): boolean => {
+  const [pid, start] = (readText(pidFile(env)) ?? "").trim().split(" ");
+  return Number(pid) > 0 && identity(Number(pid), start ?? null) === "same";
+};
+
+/** What the watcher last saw; null when none runs. */
+export const idleStates = (env: NodeJS.ProcessEnv): Map<string, IdleState> | null =>
+  watcherAlive(env) ? parseState(readText(path.join(idleDir(env), "state")) ?? "") : null;
+
+/** Was this episode of `state` reported before? Marks it so. */
+export function firstReport(env: NodeJS.ProcessEnv, state: IdleState): boolean {
+  const file = path.join(rowDir(env, state.id), "told");
+  if (readText(file) === String(state.episode)) return false;
+  replace(file, String(state.episode));
+  return true;
+}
+
+// One look. Reads rows/<id>/plan and the stamps behind rows/<id>/session, and
+// prints a state line per row: id, plan rev, idle s, unused s, stamp sum, log
+// size, used by somebody else, episode, s to the next call, status, why.
+// Exit 10: a row is due or changed, so the CLI is to look.
+const LOOK = String.raw`
+function short(x) { return substr(x, 1, 24) == "0000000000000000FFFF0000" ? substr(x, 25) : x }
+function loop(x) { return x == "00000000000000000000000001000000" || (length(x) == 8 && x ~ /7F$/) }
+function lives(pid, start,  file, s, f) {
+  file = proc "/" pid "/stat"; s = ""
+  if ((getline s < file) <= 0) s = ""
+  close(file); sub(/^.*\) /, "", s); split(s, f, " ")
+  return s != "" && f[20] == start
+}
+function sockets(dir, row, port,  t, file, s, f, a, b, lines) {
+  for (t = 1; t <= 2; t++) {
+    file = dir "/tcp" (t == 2 ? "6" : ""); lines = 0
+    while ((getline s < file) > 0) {
+      if (!lines++) continue
+      split(s, f, " "); split(f[2], a, ":"); split(f[3], b, ":")
+      if (row == "" && f[4] == "0A") listening[a[2]] = 1
+      if (f[4] == "0A" || f[4] == "07") continue
+      a[1] = short(a[1]); b[1] = short(b[1])
+      if (row == "") {
+        open[a[2]] = 1
+        if (loop(b[1]) || a[1] == b[1]) open[b[2]] = 1
+      } else if (a[2] == port && !loop(b[1]) && !((row, b[1]) in peer)) used[row] = 1
+    }
+    close(file)
+    if (t == 1 && !lines) return 0
+  }
+  return 1
+}
+BEGIN {
+  while ((getline s < "state") > 0) { split(s, f, " "); old[f[1]] = s }
+  close("state")
+  cmd = "ls -lnL rows/*/log 2>/dev/null"
+  while ((cmd | getline s) > 0) { split(s, f, " "); if (match(s, /rows\/[^\/]*\/log$/)) { split(substr(s, RSTART), a, "/"); size[a[2]] = f[5] } }
+  close(cmd)
+  readable = sockets(proc "/net", "", "")
+  for (i = 1; i < ARGC; i++) {
+    split(ARGV[i], a, "/"); id = a[2]
+    if (a[3] != "plan") {
+      s = ""; if ((getline s < ARGV[i]) <= 0) s = ""
+      close(ARGV[i]); k = split(s, f, " "); stamps[id]++
+      if (k != 4 || (f[1] != "busy" && f[1] != "idle")) { torn[id] = 1; continue }
+      sum[id] += f[4]
+      if (f[1] == "busy" && (f[2] == "-" || lives(f[2], f[3]))) busy[id] = 1
+      continue
+    }
+    while ((getline s < ARGV[i]) > 0) {
+      split(s, f, " "); if (!(id in rev)) ids[++n] = id
+      if (f[1] == "rev") rev[id] = f[2]
+      else if (f[1] == "listen" || f[1] == "port") { ports[id] = ports[id] " " f[2]; if (f[1] == "listen") serves[id] = 1 }
+      else if (f[1] == "net") nets[id] = nets[id] " " f[2] ":" f[3] ":" f[4]
+      else if (f[1] == "peer") peer[id, f[2]] = 1
+      else if (f[1] == "blind") why[id] = substr(s, 7)
+      else if (f[1] == "retry") retry[id] = 1
+    }
+    close(ARGV[i])
+  }
+  for (i = 1; i <= n; i++) {
+    id = ids[i]
+    if (why[id] == "" && !stamps[id]) why[id] = "its session has left no sign of its activity"
+    if (why[id] == "" && torn[id]) why[id] = "the activity of its session cannot be read"
+    if (why[id] == "" && !readable) why[id] = "the sockets of this machine cannot be read"
+    k = split(ports[id], p, " ")
+    for (j = 1; j <= k; j++) {
+      if (p[j] in open) used[id] = 1
+      if (serves[id] && readable && !(p[j] in listening)) { retry[id] = 1; if (why[id] == "") why[id] = "its port is closed" }
+    }
+    k = split(nets[id], p, " ")
+    for (j = 1; j <= k; j++) {
+      split(p[j], a, ":")
+      if (!lives(a[1], a[2])) { retry[id] = 1; if (why[id] == "") why[id] = "its containers changed" }
+      else if (!sockets(proc "/" a[1] "/net", id, a[3]) && why[id] == "") why[id] = "the sockets of its containers cannot be read"
+    }
+    known = split(old[id], o, " ") >= 10 && o[2] == rev[id]
+    if (!known) { o[3] = 0; o[4] = 0; o[7] = 0; o[9] = 0; if (o[8] == "") o[8] = 0 }
+    if (known && size[id] != "" && size[id] != o[6]) used[id] = 1
+    quiet = known && !busy[id] && sprintf("%.0f", sum[id]) == o[5]
+    idle = quiet && why[id] == "" ? o[3] + step : 0
+    unused = known && !used[id] && why[id] == "" ? o[4] + step : 0
+    person = o[7] || (used[id] && idle >= 120) ? 1 : 0
+    due = why[id] == "" && known && idle >= ${IDLE_SECONDS} && unused >= (person ? ${PERSON_SECONDS} : ${IDLE_SECONDS})
+    if (known && o[10] == "due" && !due) o[8]++
+    wait = due || retry[id] ? o[9] - step : 0
+    if ((due || retry[id]) && wait <= 0) { call = 1; wait = due ? 3600 : 600 }
+    printf "%s %s %.0f %.0f %.0f %s %d %d %.0f %s %s\n", id, rev[id], idle, unused, sum[id], size[id] == "" ? "-" : size[id], person, o[8], wait, due ? "due" : (why[id] == "" ? "ok" : "blind"), why[id]
+    split("", o)
+  }
+  exit call ? 10 : 0
+}`;
+
+// Two watchers can be started at once: the one whose pid is not in watch.pid goes.
+const WATCH = String.raw`
+cd "$1" || exit 1
+proc=$2 step=$3 pause=$4 look=$5
+shift 5
+while sleep "$pause"; do
+  read -r pid rest <watch.pid && [ "$pid" = "$$" ] || exit 0
+  for plan in rows/*/plan; do break; done
+  [ -e "$plan" ] || { rm -f watch.pid state; exit 0; }
+  LC_ALL=C awk -v proc="$proc" -v step="$step" "$look" rows/*/plan rows/*/session/* >state.new
+  code=$?
+  [ $code = 0 ] || [ $code = 10 ] || { rm -f watch.pid; exit 1; }
+  mv -f state.new state
+  [ $code = 10 ] && "$@" </dev/null >watch.log 2>&1
+done`;
+
+/** The argv of a watcher that takes one look every `pause` s and counts it as `step` s. */
+export const watcherArgv = (
+  env: NodeJS.ProcessEnv,
+  call: readonly string[],
+  { step = LOOK_SECONDS, pause = LOOK_SECONDS } = {},
+): string[] => [
+  "sh",
+  "-c",
+  WATCH,
+  "workit-idle-watch",
+  idleDir(env),
+  idleDeps.proc,
+  String(step),
+  String(pause),
+  LOOK,
+  ...call,
+];
+
+/** One more look, now, that counts no time and changes nothing the watcher keeps. */
+export function lookAgain(env: NodeJS.ProcessEnv): Map<string, IdleState> {
+  const script = `cd "$1" && LC_ALL=C exec awk -v proc="$2" -v step=0 "$3" rows/*/plan rows/*/session/*`;
+  const run = spawnSync("sh", ["-c", script, "sh", idleDir(env), idleDeps.proc, LOOK], {
+    encoding: "utf8",
+    timeout: 10_000,
+  });
+  return run.status === 0 || run.status === 10 ? parseState(run.stdout) : new Map();
+}
+
+/** The CLI this process runs, as the watcher calls it. */
+const ownCall = (): string[] => [process.execPath, process.argv[1] ?? "", "stop", "--idle"];
+
+function startWatcher(env: NodeJS.ProcessEnv): number | null {
+  // It outlives the session that started it, and acts for none.
+  const own: NodeJS.ProcessEnv = { ...env };
+  for (const key of Object.keys(own))
+    if (/^(?:WORKIT_(?:SESSION_ID|HOST|AGENT_ID)|OPENCODE_SESSION_ID|CODEX_THREAD_ID)$/u.test(key))
+      delete own[key];
+  const [command, ...args] = watcherArgv(env, ownCall());
+  const child = spawn(command, args, {
+    cwd: idleDir(env),
+    env: own,
+    detached: true,
+    stdio: "ignore",
+  });
+  child.on("error", () => {});
+  child.unref();
+  return child.pid ?? null;
+}
+
+/** One watcher runs while there is a row to watch, on the CLI that asks: an upgrade replaces it. */
+export function ensureWatcher(env: NodeJS.ProcessEnv): void {
+  const entry = createHash("sha256")
+    .update([...ownCall(), WATCH, LOOK].join("\0"))
+    .digest("hex")
+    .slice(0, 12);
+  const mine = (readText(pidFile(env)) ?? "").trim().split(" ")[2] === entry;
+  if (!watchedRows(env).length || (mine && watcherAlive(env))) return;
+  const pid = idleDeps.watch(env);
+  if (pid !== null) replace(pidFile(env), `${pid} ${procTree.start(pid)} ${entry}\n`);
+}
+
+/** End the watcher and forget what it counted: the rule is off. */
+export function endWatch(env: NodeJS.ProcessEnv): void {
+  for (const name of ["watch.pid", "state", "rows"])
+    fs.rmSync(path.join(idleDir(env), name), { recursive: true, force: true });
+}
+
+const STAMPS_KEPT_MS = 7 * 24 * 3_600_000;
+
+/** Drop the stamps of sessions that did nothing for a week and have no row left. */
+export function pruneActivity(env: NodeJS.ProcessEnv, sessions: readonly string[]): void {
+  const kept = new Set(sessions.map((session) => activityDir(env, session)));
+  const root = path.join(idleDir(env), "sessions");
+  let names: string[] = [];
+  try {
+    names = fs.readdirSync(root);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    const dir = path.join(root, name);
+    try {
+      if (kept.has(dir)) continue;
+      const last = fs
+        .readdirSync(dir)
+        .map((file) => fs.statSync(path.join(dir, file)).mtimeMs)
+        .reduce((a, b) => Math.max(a, b), fs.statSync(dir).mtimeMs);
+      if (Date.now() - last > STAMPS_KEPT_MS) fs.rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // Another sweep took it.
+    }
+  }
+}

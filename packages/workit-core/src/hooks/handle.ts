@@ -71,7 +71,8 @@ import { firstSighting } from "../core/model-fallback";
 import { invariantBootstrap } from "../core/methods";
 import { workitAt } from "../core/person-command";
 import { stopDecision } from "./stop";
-import { liveOwner } from "../core/live-session";
+import { hostPid, liveOwner } from "../core/live-session";
+import { forgetActivity, stampActivity } from "../core/procs-activity";
 import { liveTargets, shellGate, writeGate } from "./write-gate";
 import { ytrackGate } from "./ytrack-guard";
 import { spoolDenial } from "./deny-spool";
@@ -283,6 +284,7 @@ const PRE_TOOL = new Set<HookEventKind>(["shell.pre", "write.pre", "tool.pre"]);
  */
 export function handleHook(input: HookInput, deps: HookDeps): HookDecision {
   const decision = decide(input, deps);
+  if (deps.descriptor.transport === "hook-process") noteActivity(input, decision);
   if (
     deps.descriptor.transport !== "hook-process" ||
     !PRE_TOOL.has(input.event.kind) ||
@@ -297,6 +299,34 @@ export function handleHook(input: HookInput, deps: HookDeps): HookDecision {
     ? { ...decision, text: [decision.text, delta].filter(Boolean).join("\n") }
     : withContextLine(decision, delta);
 }
+
+/** Events after which a run is over; every other one but a compaction belongs to a run. */
+const RUN_OVER: ReadonlySet<HookEventKind> = new Set<HookEventKind>([
+  "session.start",
+  "session.end",
+  "subagent.stop",
+  "stop",
+]);
+
+/**
+ * Stamp what the session does, so the idle rule leaves its servers alone while
+ * it works (core/procs-activity.ts). OpenCode's plugin stamps from its own events.
+ */
+const noteActivity = ({ event, session }: HookInput, decision: HookDecision): void => {
+  if (!session.id || event.kind === "compact.pre") return;
+  if (event.kind === "session.start") {
+    if (event.source === "compact") return;
+    forgetActivity(process.env, session.id);
+  }
+  const busy = !RUN_OVER.has(event.kind) || decision.kind === "continue";
+  stampActivity(process.env, {
+    session: session.id,
+    agent: "agentId" in event ? event.agentId : session.agentId,
+    busy,
+    // Elsewhere the host's pid costs a `ps`: without it a busy session stays busy until it says otherwise.
+    pid: busy && process.platform === "linux" ? hostPid("hook-process") : null,
+  });
+};
 
 function decide(input: HookInput, deps: HookDeps): HookDecision {
   const { descriptor } = deps;

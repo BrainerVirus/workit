@@ -362,6 +362,55 @@ test("Given a notice file for an OpenCode session, When its next shell result co
   expect(result("a.txt")).toBe("a.txt");
 });
 
+test("Given an idle notice beside one past the memory ceiling, When they are taken, Then each is said under its own line", () => {
+  const file = writeNotice("session-1");
+  const value = JSON.parse(readFileSync(file, "utf8"));
+  value.notices.push({ id: "p9idle", cmd: "vite", cwd: "/w/web", idle: "nobody used it for 2 h" });
+  writeFileSync(file, JSON.stringify(value));
+  expect(takeProcNotice("session-1")?.split("\n")).toEqual([
+    "Workit: a background process you started is past the memory ceiling:",
+    expect.stringContaining("- p1abc "),
+    "Workit: a server you started was not used:",
+    "- p9idle `vite` in /w/web: nobody used it for 2 h",
+  ]);
+});
+
+// --- what a session does, for the idle rule ----------------------------------
+
+const stampOf = (session: string, agent = "lead") => {
+  const file = path.join(state, "procs", "idle", "sessions", session, agent);
+  return existsSync(file) ? readFileSync(file, "utf8").split(" ")[0] : null;
+};
+const event = (root: string, name: string, more: Record<string, unknown> = {}) =>
+  dispatchHook(claudeCodeAdapter, {
+    hook_event_name: name,
+    session_id: "session-1",
+    cwd: root,
+    transcript_path: "/tmp/transcript.jsonl",
+    ...more,
+  });
+
+test("Given a session's hooks, Then a prompt and a tool call stamp it busy, its end of turn idle, and a subagent keeps its own stamp", () => {
+  const root = repo();
+  event(root, "UserPromptSubmit", { prompt: "go" });
+  expect(stampOf("session-1")).toBe("busy");
+  event(root, "Stop", { stop_hook_active: false });
+  expect(stampOf("session-1")).toBe("idle");
+  event(root, "SubagentStart", { agent_id: "a1", agent_type: "general-purpose" });
+  expect([stampOf("session-1"), stampOf("session-1", "a-a1")]).toEqual(["idle", "busy"]);
+  event(root, "SubagentStop", { agent_id: "a1", agent_type: "general-purpose" });
+  expect(stampOf("session-1", "a-a1")).toBe("idle");
+  claude(root, "ls");
+  expect(stampOf("session-1")).toBe("busy");
+  // A compaction belongs to the run; a start does not, and forgets agents nobody ended.
+  event(root, "SessionStart", { source: "compact" });
+  expect(stampOf("session-1")).toBe("busy");
+  event(root, "SessionStart", { source: "resume" });
+  expect([stampOf("session-1"), stampOf("session-1", "a-a1")]).toEqual(["idle", null]);
+  codex(root, "ls", "thread-1");
+  expect(stampOf("thread-1")).toBe("busy");
+});
+
 // --- the gates see through `workit run --bg -- <cmd>` (procs-registry verifier) ---
 
 test("Given `workit run --bg [flags] -- <cmd>`, When the shell reader unwraps Workit wrappers, Then it yields the inner command and its --cwd", () => {

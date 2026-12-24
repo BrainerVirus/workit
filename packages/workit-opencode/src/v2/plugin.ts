@@ -35,6 +35,7 @@ import {
   settleShellApproval,
   type ApprovalAsks,
 } from "./approvals";
+import { stampActivity } from "@workit-dev/core/src/core/procs-activity";
 import { childSessionId } from "@workit-dev/core/src/host-session";
 import { childDenial, childMayInspect, childMayRecord, childTaskMissing } from "./child-identity";
 import { observeShellBefore, observeShellResult, type ShellWorkdirs } from "./shell";
@@ -383,6 +384,35 @@ const setup = async (ctx: Context): Promise<() => void> => {
     const session = await sessionFacts(ctx, sessionID);
     if (session && sameWorkspace(root, session.directory)) observePerson(root, session, "!");
   };
+  /**
+   * Stamp what a session does, for the idle rule of its servers. A child's stamp
+   * is its lead's; calls for one session wait for the same lookup, so they stay in order.
+   */
+  const families = new Map<string, Promise<{ session: string; agent: string | null } | null>>();
+  const stampSession = async (sessionID: string, busy: boolean, by?: string): Promise<void> => {
+    let family = families.get(sessionID);
+    if (!family) {
+      family = sessionFacts(ctx, sessionID).then((session) => {
+        if (!session) families.delete(sessionID);
+        return (
+          session && {
+            session: session.parentID ?? sessionID,
+            agent: session.parentID ? sessionID : null,
+          }
+        );
+      });
+      families.set(sessionID, family);
+    }
+    const at = await family;
+    if (at) stampActivity(process.env, { ...at, agent: by ?? at.agent, busy, pid: process.pid });
+  };
+  const RUNS: Readonly<Record<string, boolean>> = {
+    "session.execution.started": true,
+    "session.step.started": true,
+    "session.execution.succeeded": false,
+    "session.execution.failed": false,
+    "session.execution.interrupted": false,
+  };
   /** Whether the session is a child; null when it is not this checkout's. */
   const askedByChild = async (sessionID: string): Promise<boolean | null> => {
     const session = await sessionFacts(ctx, sessionID);
@@ -391,6 +421,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
       : null;
   };
   await ctx.tool.hook("execute.before", async (event) => {
+    void stampSession(String(event.sessionID), true);
     // A write naming an approval ticket is refused before it runs (#864).
     checkWriteArgs(event.tool, event.input);
     if (event.tool === "shell") {
@@ -530,6 +561,9 @@ const setup = async (ctx: Context): Promise<() => void> => {
       try {
         for await (const event of ctx.event.subscribe({ signal })) {
           wait = RECONNECT_MS;
+          const data = event.data as { sessionID?: unknown } | undefined;
+          if (event.type in RUNS && typeof data?.sessionID === "string")
+            void stampSession(data.sessionID, RUNS[event.type]);
           // First: the lead may launch the next worker as soon as it hears of the death.
           void observeChildLimit(root, event, sessionPort, spawnNotes);
           try {
@@ -538,7 +572,10 @@ const setup = async (ctx: Context): Promise<() => void> => {
             // One event that cannot be handled must not cost the later ones.
           }
           void stopControl.onEvent(event);
-          if (event.type === "session.shell.started") void observeShellLine(event.data.sessionID);
+          if (event.type === "session.shell.started") {
+            void observeShellLine(event.data.sessionID);
+            void stampSession(event.data.sessionID, false, "person");
+          }
         }
       } catch {
         // Event delivery must never break hook delivery.

@@ -4,7 +4,7 @@
 // ends as `session.execution.failed` long after its launch completed.
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -178,6 +178,29 @@ test("Given a skill call as the host sends it, When it runs, Then the load is re
   expect(await plugin.context(LEAD, ask)).not.toContain("looks like workit-shape work");
   // A session that did not load it is nudged.
   expect(await plugin.context("ses_other", ask)).toContain("looks like workit-shape work");
+});
+
+test("Given runs of a lead and its child, When the host says they start and end, Then each is stamped under the lead for the idle rule", async () => {
+  const { root } = standingRepo();
+  const plugin = await boot(root);
+  const dir = path.join(resolveStateDir(), "procs", "idle", "sessions", LEAD);
+  const stamp = (agent: string) => {
+    const file = path.join(dir, agent);
+    return existsSync(file) ? readFileSync(file, "utf8").split(" ").slice(0, 2) : [];
+  };
+  const child = `a-${CHILD}`;
+  await plugin.emit("session.execution.started", { sessionID: LEAD });
+  await plugin.emit("session.execution.started", { sessionID: CHILD });
+  await until("both run", () => stamp("lead")[0] === "busy" && stamp(child)[0] === "busy");
+  // The pid is the server's: after a restart the stamp of a run it cut off does not count.
+  expect(stamp(child)[1]).toBe(String(process.pid));
+  await plugin.emit("session.execution.succeeded", { sessionID: LEAD });
+  await until("the lead is idle", () => stamp("lead")[0] === "idle");
+  expect(stamp(child)[0]).toBe("busy");
+  await plugin.emit("session.execution.interrupted", { sessionID: CHILD });
+  await until("the child is idle", () => stamp(child)[0] === "idle");
+  await plugin.before("read", LEAD, { path: "a.txt" });
+  await until("a tool call is a run", () => stamp("lead")[0] === "busy");
 });
 
 /** The error opencode recorded for a subagent that hit the weekly limit. */
