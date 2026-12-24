@@ -1,6 +1,6 @@
 // `workit catch-up`: the session's view inside a host and the repository's in a
 // terminal, both outputs, their flags, and `--done <id>`.
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, setSystemTime, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -243,6 +243,59 @@ test("Given an item that an agent's answer settled, When --expired runs, Then it
   expect((await run(root, "s-a", ["--reopen", "ffffff"])).err).toContain("--reopen takes the id");
   expect((await run(root, null, ["--reopen", "a1b2c3"])).out).toBe("open again: Blue or green?\n");
   expect((await run(root, "s-a", [])).out).toContain("Blue or green?");
+});
+
+test("Given items that an agent's answers settled, When catch-up runs, Then it counts those of its own time and an older one whose words say that it is open, and --expired has all", async () => {
+  const actor = { host: "claude_code", session: "s-a", agentId: null };
+  const at = (days: number) => setSystemTime(new Date(Date.now() - days * 86_400_000));
+  const root = (() => {
+    at(8);
+    const made = repo();
+    for (const [item, text] of [
+      ["c1b2c3d4e5f6", "Which license?"],
+      ["d1b2c3d4e5f6", "Which name?"],
+    ])
+      ask(made, "s-a", item, { text });
+    return made;
+  })();
+  const settle = (item: string, answer: string) =>
+    appendHookObserved(root, {
+      type: "needs.settled",
+      actor,
+      session: "s-a",
+      item,
+      how: "said",
+      answer,
+    });
+  const seen = () => appendHookObserved(root, { type: "person.seen", actor });
+  const count = async () => /(\d+) probably answered/.exec((await run(root, "s-a", [])).out)?.[1];
+  try {
+    seen();
+    settle("a1b2c3d4e5f6", "it is blue, in an open source font");
+    setSystemTime();
+    at(1);
+    seen();
+    setSystemTime();
+    seen();
+    expect(await count()).toBeUndefined();
+    settle("c1b2c3d4e5f6", "license is MIT");
+    expect(await count()).toBe("1");
+    at(8);
+    settle("d1b2c3d4e5f6", "none, all open");
+    setSystemTime();
+    expect(await count()).toBe("2");
+    const { out } = await run(root, "s-a", ["--expired"]);
+    for (const text of ["Blue or green?", "Which license?", "Which name?"])
+      expect(out).toContain(text);
+    await run(root, "s-a", ["--done", "d1b2c3"]);
+    expect(await count()).toBe("1");
+    await run(root, "s-a", ["--reopen", "c1b2c3"]);
+    expect(await count()).toBeUndefined();
+    // Neither is anything else hidden by it, also not an item of an earlier version.
+    expect((await run(root, "s-a", [])).out).toContain("Change the lab password");
+  } finally {
+    setSystemTime();
+  }
 });
 
 test("Given items that changed their words, When --expired lists them, Then each has its earlier words under it, an open one too", async () => {

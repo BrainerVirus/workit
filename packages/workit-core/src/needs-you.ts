@@ -35,6 +35,8 @@ export type OpenAsk = {
   passed?: number;
   /** The words with which the agent closed it, in an answer's `Settled:` line. */
   settled?: string;
+  /** When that was. */
+  settledAt?: string;
   /** From an earlier version: more messages of the person alone may hide it. */
   aging?: true;
 };
@@ -250,7 +252,12 @@ const track = (rows: readonly StoredRow[]) => {
       const closed = ask ?? expired.get(item);
       settled.delete(item);
       if (row.how === "said" && closed)
-        settled.set(item, { ...closed, expiring: false, settled: text(row.answer) ?? "" });
+        settled.set(item, {
+          ...closed,
+          expiring: false,
+          settled: text(row.answer) ?? "",
+          settledAt: row.at,
+        });
       open.delete(item);
       expired.delete(item);
     } else if (row.type === "needs.asked") {
@@ -300,6 +307,18 @@ const track = (rows: readonly StoredRow[]) => {
   }
   return { open, expired, settled };
 };
+
+/** "none, all open": words that speak against the line that they stand in. "Open source" is an answer. */
+const DOUBT =
+  /(?<!\p{L})(?:(?:still |un)?open(?![- ]source)|not|\p{L}+n['’]t|none|nothing|undecided|unanswered|pending|wait(?:s|ing)?|abiert[oa]s?|pendientes?|ningun[oa]?|ningún|nada|todavía|aún|sigue[n]?|faltan?|no est[áa]n?|abert[oa]s?|pendentes?|nenhuma?|não|ainda|faltam)(?!\p{L})/iu;
+
+/**
+ * Whether a closed ask is one to look at: closed since `since` (epoch ms), or by
+ * words that say themselves that it is not. The form alone closes; these words
+ * only help to find a wrong one, so a language they lack loses nothing else.
+ */
+export const worthALook = ({ settled = "", settledAt = "" }: OpenAsk, since: number): boolean =>
+  Date.parse(settledAt) >= since || DOUBT.test(settled);
 
 /** What is open after `rows` (oldest first), in the order it was first asked, and what is no longer shown. */
 export const asksIn = (rows: readonly StoredRow[]): Asks => {
@@ -415,7 +434,8 @@ export const reopenedRow = (ask: OpenAsk) => ({
   ...(ask.recommend ? { recommend: ask.recommend } : {}),
   ...(ask.piece ? { piece: ask.piece } : {}),
   via: ask.via,
-  by: ask.via,
+  // One item and no whole list, which would hide what it lacks.
+  by: "other",
   ...(ask.passed === undefined ? {} : { once: true }),
 });
 
