@@ -55,6 +55,7 @@ import {
 } from "./skill-nudge";
 import { compactionRequest, recapAfterCompaction, recordCompaction } from "./compaction";
 import { overviewOnReturn } from "./catch-up-show";
+import { awayNote, awayShown, leavingNote, parkQuestions } from "./away";
 import { recordPersonSeen } from "./person-seen";
 import {
   forgetNote,
@@ -295,7 +296,9 @@ export function handleHook(input: HookInput, deps: HookDeps): HookDecision {
   )
     return decision;
   const delta =
-    [standingDelta(input), takeProcNotice(input.session.id)].filter(Boolean).join("\n") || null;
+    [standingDelta(input), takeProcNotice(input.session.id), awayNote(input)]
+      .filter(Boolean)
+      .join("\n") || null;
   if (!delta) return decision;
   return decision.kind === "rewrite" || decision.kind === "update-input"
     ? { ...decision, text: [decision.text, delta].filter(Boolean).join("\n") }
@@ -333,6 +336,16 @@ const noteActivity = ({ event, session }: HookInput, decision: HookDecision): vo
   });
 };
 
+/** The session in which the person said it hears no prompt after: its answer's end shows the line. */
+const withAwayShown = (input: HookInput, decision: HookDecision): HookDecision => {
+  if (decision.kind !== "none" && decision.kind !== "continue") return decision;
+  const shown = awayShown(input);
+  if (!shown) return decision;
+  return decision.kind === "continue"
+    ? { ...decision, userMessage: shown }
+    : { kind: "notice", userMessage: shown };
+};
+
 function decide(input: HookInput, deps: HookDeps): HookDecision {
   const { descriptor } = deps;
   const event = input.event;
@@ -357,7 +370,10 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       const text = [
         sessionContextText(input, descriptor, { offer, addendum }),
         ...(recap ? [`<workit-recap>\n${recap}\n</workit-recap>`] : []),
-      ].join("\n");
+        awayNote(input, { again: true }),
+      ]
+        .filter(Boolean)
+        .join("\n");
       if (resendsOnChange(descriptor)) seedTurnContext(input, descriptor);
       return { kind: "context", text };
     }
@@ -386,13 +402,18 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
               .filter(Boolean)
               .join("\n")
           : turn;
-      const decision = [promptNudge(input, event.prompt), asks, overview?.note ?? null].reduce(
-        withContextLine,
-        text ? { kind: "context", text } : NONE,
-      );
-      return overview && decision.kind === "context"
-        ? { ...decision, userMessage: overview.text }
-        : decision;
+      const decision = [
+        promptNudge(input, event.prompt),
+        asks,
+        overview?.note ?? null,
+        awayNote(input),
+        leavingNote(input, typed),
+      ].reduce(withContextLine, text ? { kind: "context", text } : NONE);
+      const shown = overview?.text ?? (typed ? awayShown(input) : null);
+      if (!shown) return decision;
+      return decision.kind === "context"
+        ? { ...decision, userMessage: shown }
+        : { kind: "notice", userMessage: shown };
     }
     case "shell.pre": {
       // Claude Code's auto mode refuses a call whose input a hook changed after
@@ -623,7 +644,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
         role === "judge" ? null : liveOwner(input, descriptor.transport),
       );
     }
-    case "subagent.start":
+    case "subagent.start": {
       if (workitRole(descriptor, event.agentType) === "judge")
         trackJudge(input, event.agentId, true);
       seedStanding({
@@ -634,10 +655,11 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
           agentType: event.agentType,
         },
       });
-      return {
-        kind: "context",
-        text: subagentStartText(input, descriptor, event),
-      };
+      const session = { ...input.session, agentId: event.agentId };
+      const away = awayNote({ ...input, session }, { again: true });
+      const text = subagentStartText(input, descriptor, event);
+      return { kind: "context", text: away ? `${text}\n${away}` : text };
+    }
     case "compact.pre": {
       const text = compactionRequest(input);
       return text ? { kind: "instructions", text } : NONE;
@@ -648,7 +670,11 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
     case "tool.pre":
       // Host permission policy owns other tools; a skill load is recorded.
       if (event.skill) recordSkillLoad(input, event.skill, "tool");
-      if (event.questions) recordQuestions(input, event.questions);
+      if (event.questions) {
+        const parked = parkQuestions(input, event.questions);
+        if (parked) return { kind: "deny", reason: parked, unblock: null };
+        recordQuestions(input, event.questions);
+      }
       if (event.agentInput && input.host === "claude_code")
         return spawnDecision(descriptor, input.cwd, event.agentInput, input.permissionMode);
       return NONE;
@@ -657,7 +683,9 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       return NONE;
     case "stop":
       recordAnswerAsks(input, event.lastMessage);
-      return usable(descriptor.events.stop.support) ? stopDecision(input, descriptor) : NONE;
+      return usable(descriptor.events.stop.support)
+        ? withAwayShown(input, stopDecision(input, descriptor))
+        : NONE;
     // A subagent's stop is never blocked; attestation and prompt control
     // arrive with the CLI-observed evidence model.
     case "subagent.stop":

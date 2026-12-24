@@ -101,6 +101,8 @@ export type CatchUp = {
   rules: Note[];
   /** Decisions and rulings of pieces that have not landed, newest first. */
   decisions: Note[];
+  /** What the agent chose while the person was away, newest first. */
+  decided: (Note & { undo: string; isNew: boolean })[];
   /** What a compaction noted and nobody confirmed, newest first; of the last 30 days and of pieces that have not landed. */
   noted: (KeptNote & { isNew: boolean })[];
 };
@@ -124,6 +126,9 @@ export const lastAbsence = (
 };
 
 type Span = { from: number; to: number };
+
+const absenceOf = (seen: readonly number[], now: number, left?: number): Span | null =>
+  left === undefined ? lastAbsence(seen, now) : { from: left, to: now };
 
 /**
  * How much of an absence was work: from step to step where no more than
@@ -403,6 +408,8 @@ const branchTips = (cwd: string, until: number): Map<string, string> => {
 type Scope = {
   session: string | null;
   since: number | null;
+  /** The absence that ends now, where the person announced it. */
+  left?: number;
   now: number;
   /** When nobody waits for the answer any more (epoch ms). */
   until: number;
@@ -414,7 +421,7 @@ const build = (
   cwd: string,
   read: RecentWork,
   processes: readonly RunningItem[],
-  { session, since, now, until, stops }: Scope,
+  { session, since, left: announced, now, until, stops }: Scope,
 ): CatchUp => {
   const lead = session && leadOf(session);
   const known = new Map<string, boolean>();
@@ -427,13 +434,19 @@ const build = (
   };
   const rows = lead === null ? read.rows : read.rows.filter((row) => own(row.actor.session));
   // Here is here, whichever session of the repository the person typed in.
-  const absence = since === null ? lastAbsence(read.seen, now) : null;
+  const absence = since === null ? absenceOf(read.seen, now, announced) : null;
   const here = absence?.from ?? null;
   // From the day the person was last here.
   const wanted = since ?? dayOf(here ?? now);
   const start = Math.max(wanted, read.from ?? 0);
   const counted = (at: string): boolean => ms(at) >= start;
   const isNew = (at: string): boolean => here !== null && ms(at) > here;
+
+  // An announced absence starts when they said so: a message in the middle of it is no return.
+  const said = read.rows.findLast((row) => row.type === "away.set" || row.type === "away.ended");
+  const left =
+    said && (said.type === "away.set" || now - ms(said.at) <= AWAY_MS) ? str(said.since) : null;
+  const sinceLeft = (at: string): boolean => left !== null && at >= left;
 
   // Whoever merged it: another session's merge ends this one's piece too.
   const ended = endings(read.rows);
@@ -542,6 +555,17 @@ const build = (
       .filter(({ branch, head }) => !inHand(branch) && atTip(branch, head))
       .map(({ pr, branch }) => ({ pr, branch, title: nameOf(branch) })),
     rules: rulesIn(rows, ended),
+    decided: rows
+      .filter((row) => row.type === "decided" && (counted(row.at) || sinceLeft(row.at)))
+      .toReversed()
+      .flatMap((row) =>
+        noteOf(row, row.what, row.why).map((note) => ({
+          ...note,
+          undo: str(row.undo) ?? "",
+          isNew:
+            here === null ? left === null || sinceLeft(row.at) : isNew(row.at) || sinceLeft(row.at),
+        })),
+      ),
     noted: notesIn(read.notes)
       .filter(
         ({ session: of, branch, at }) => own(of) && !over(branch, at) && now - ms(at) <= NOTE_MS,
@@ -579,6 +603,8 @@ export type CatchUpOptions = {
   now?: number;
   /** Another ledger file than the repository's own. */
   ledger?: string;
+  /** The person said at this time (epoch ms) that they leave, and is back now, whatever they typed meanwhile. */
+  left?: number;
   /** Give up at this time (epoch ms). */
   until?: number;
   /** When all work of the agents ended at once (epoch ms); the start of the machine when left out. */
@@ -598,7 +624,7 @@ const readWork = (cwd: string, options: CatchUpOptions): LedgerResult<Read> => {
   // One more day than what is counted finds the pieces that began before it.
   const wanted = (seen: readonly number[]): number => {
     if (since !== null) return since - DAY_MS;
-    const absence = lastAbsence(seen, now);
+    const absence = absenceOf(seen, now, options.left);
     if (absence) return dayOf(absence.from) - DAY_MS;
     const here = seen.length > 0 && now - seen[0] > 2 * AWAY_MS;
     return here ? dayOf(now) - DAY_MS : now - UNSEEN_MS;
@@ -609,7 +635,8 @@ const readWork = (cwd: string, options: CatchUpOptions): LedgerResult<Read> => {
   return {
     ok: true,
     value: {
-      build: (session) => build(cwd, read.value, running, { session, since, now, until, stops }),
+      build: (session) =>
+        build(cwd, read.value, running, { session, since, left: options.left, now, until, stops }),
     },
   };
 };
@@ -621,16 +648,16 @@ export const readCatchUp = (cwd: string, options: CatchUpOptions): LedgerResult<
 };
 
 /** Whether something the person has to know came while they were away; a guess, or a question they probably read, does not count alone. */
-const hasNews = ({ away, done, needsYou }: CatchUp): boolean =>
+const hasNews = ({ away, decided, done, needsYou }: CatchUp): boolean =>
   away !== null &&
   (away.workedMs >= WORKED_MS ||
-    [...done.merged, ...done.released].some(({ isNew }) => isNew) ||
+    [...decided, ...done.merged, ...done.released].some(({ isNew }) => isNew) ||
     needsYou.some(({ via, at }) => via !== "text" && ms(at) - ms(away.from) >= READ_MS));
 
 /**
  * What to show the person who just came back to `session`: null when they were
- * not away, or nothing they have to know came meanwhile. The session's own view, or the
- * repository's when only others have news.
+ * not away, or nothing they have to know came meanwhile (after an announced absence also then). The
+ * session's own view, or the repository's when only others have news.
  */
 export const readReturn = (
   cwd: string,
@@ -638,11 +665,13 @@ export const readReturn = (
 ): LedgerResult<CatchUp | null> => {
   const read = readWork(cwd, options);
   if (!read.ok) return read;
+  let own: CatchUp | null = null;
   for (const session of [options.session, null]) {
     const state = read.value.build(session);
     // A return some messages ago is over.
     if (!state.away || ms(state.now) - ms(state.away.to) > MINUTE) break;
     if (hasNews(state)) return { ok: true, value: state };
+    own ??= state;
   }
-  return { ok: true, value: null };
+  return { ok: true, value: options.left === undefined ? null : own };
 };

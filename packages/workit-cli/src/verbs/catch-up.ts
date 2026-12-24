@@ -32,7 +32,7 @@ const lineOf = (ask: OpenAsk): string =>
 const notedList = ({ noted }: CatchUp): string[] =>
   noted.length
     ? [
-        "Noted at a compaction, not confirmed. Not true or done: --done <id>. True: workit ledger decision, with its id.",
+        'Noted at a compaction, not confirmed. Not true or done: --done <id>. True: workit ledger decision "[user] …", with its id.',
         ...noted.map(
           (note) =>
             `  ${shortId(note)}  ${note.forPerson ? "? " : ""}${note.kind}: "${quoted(note.text)}"${note.why ? `  (why: "${quoted(note.why)}")` : ""}  ${note.at.slice(0, 10)}`,

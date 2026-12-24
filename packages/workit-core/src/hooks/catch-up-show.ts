@@ -75,6 +75,7 @@ export function overviewOnReturn(
       env: process.env,
       running: runningChecks,
       until,
+      left: at.left === undefined ? undefined : Date.parse(at.left),
       stops: [bootedAt(), ...(hostStart === undefined ? [] : [hostStart])],
     });
     if (!read.ok || !read.value?.away) return null;

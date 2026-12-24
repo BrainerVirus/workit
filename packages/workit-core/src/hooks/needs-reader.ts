@@ -7,6 +7,8 @@ export type Ask = {
   text: string;
   /** The agent's own answer to it, when it gave one. */
   recommend?: string;
+  /** What waits for the answer: "(blocks: api)". */
+  piece?: string;
 };
 
 /** `unsure`: what a paragraph between the items asks. */
@@ -115,9 +117,17 @@ const closing = (text: string, from: number): number => {
   return text.length;
 };
 
-/** An item's words and the recommendation in or behind them. */
+const BLOCKS = /\s*[([]\s?blocks\s?:\s?[`'"]?([\w./#-]{1,80})[`'"]?\s?[)\]]/i;
+
+/** An item's words, the recommendation in or behind them, and the piece it blocks. */
 export const askOf = (raw: string): Ask => {
-  const text = plain(raw);
+  const said = plain(raw);
+  const piece = BLOCKS.exec(said)?.[1];
+  const ask = advised(piece ? said.replace(BLOCKS, "").trim() : said);
+  return piece && ask.text ? { ...ask, piece } : ask;
+};
+
+const advised = (text: string): Ask => {
   const inside = IN_BRACKETS.exec(text);
   const found = inside ?? AT_THE_END.exec(text);
   if (!found) return { text };

@@ -16,6 +16,7 @@ import {
   type Answer,
   type HookInput,
 } from "@workit-dev/core/hooks";
+import { readAway } from "@workit-dev/core/src/catch-up-away";
 import {
   readSessionMarker,
   sessionMarkerFile,
@@ -123,13 +124,13 @@ export const createStopControl = (root: string, port: StopPort) => {
         const session = await port.getSession(sessionID);
         if (!session || session.parentID !== undefined) return false;
         if (!sameWorkspace(root, session.directory)) return false;
-        const input = (lastMessage: string | null): HookInput => ({
+        const input = (lastMessage: string | null, stopHookActive = false): HookInput => ({
           host: "opencode",
           cwd: root,
           session: { id: sessionID, agentId: null, agentType: null, parentId: null },
           permissionMode: null,
           transcriptPath: null,
-          event: { kind: "stop", lastMessage, stopHookActive: false },
+          event: { kind: "stop", lastMessage, stopHookActive },
         });
         const marker = sessionMarkerFile(input(null), sessionID);
         if (!marker) return false;
@@ -143,8 +144,9 @@ export const createStopControl = (root: string, port: StopPort) => {
         const messages = finished ? await port.messages(sessionID) : [];
         const lastMessage = lastAssistantText(messages);
         recordRunAsks(input(lastMessage), answersOf(messages, session.busy));
-        // The run a hold started: it ends freely, however it ended.
-        if (last.free) {
+        // The run a hold started: it ends freely, however it ended. While the user
+        // is away it may still go on, within the bounds of `awayStop`.
+        if (last.free && !(finished && readAway())) {
           takeRunEnd(marker, order, false);
           return false;
         }
@@ -156,8 +158,12 @@ export const createStopControl = (root: string, port: StopPort) => {
         // last, since stopDecision counts the obligation as raised.
         const latest = await port.getSession(sessionID);
         if (!latest || latest.running) return false;
-        const decision = stopDecision(input(lastMessage), OPENCODE_DESCRIPTOR);
-        if (decision.kind !== "continue" || !takeRunEnd(marker, order, true)) return false;
+        const decision = stopDecision(input(lastMessage, last.free), OPENCODE_DESCRIPTOR);
+        if (decision.kind !== "continue") {
+          if (last.free) takeRunEnd(marker, order, false);
+          return false;
+        }
+        if (!takeRunEnd(marker, order, true)) return false;
         await port.resume(sessionID, decision.reason);
         return true;
       } catch {

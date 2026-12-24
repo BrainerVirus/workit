@@ -64,7 +64,12 @@ const askedRow = (ask: Ask & { item: string }, via: AskedVia, known?: OpenAsk): 
   const next = known && SURE[known.via] > SURE[via] ? { ...known } : { ...ask, via };
   const text = cut(next.text, TEXT_MAX);
   const recommend = next.recommend ? cut(next.recommend, RECOMMEND_MAX) : known?.recommend;
-  const told = known?.text === text && known.recommend === recommend && known.via === next.via;
+  const piece = ask.piece ?? known?.piece;
+  const told =
+    known?.text === text &&
+    known.recommend === recommend &&
+    known.piece === piece &&
+    known.via === next.via;
   // Repeated after a message of the person, only a guess counts its messages anew.
   if (told && !(next.via === "text" && known.personWrote)) return null;
   return {
@@ -72,6 +77,7 @@ const askedRow = (ask: Ask & { item: string }, via: AskedVia, known?: OpenAsk): 
     item: ask.item,
     text,
     ...(recommend ? { recommend } : {}),
+    ...(piece ? { piece } : {}),
     via: next.via,
   };
 };
@@ -335,14 +341,64 @@ const questionsOf = (input: unknown): Question[] => {
   });
 };
 
-/** The question tool is about to ask: the question waits from now on. */
-export function recordQuestions(input: HookInput, questions: unknown): void {
+/**
+ * The question tool is about to ask: the question waits from now on, and with
+ * it `piece`, where that is known. The items of the questions.
+ */
+export function keepQuestions(
+  input: HookInput,
+  questions: unknown,
+  piece: string | null = null,
+): string[] {
   try {
-    const asks = questionsOf(questions).filter((question) => question.text);
+    const asks = questionsOf(questions)
+      .filter((question) => question.text)
+      .map((question) => (piece ? { ...question, piece } : question));
     keep(input, [{ list: { asks }, via: "tool" }]);
+    return withItems(input.session.id, asks).map(({ item }) => item);
   } catch {
     // Fail open: the host still shows the question.
+    return [];
   }
+}
+
+/** The question tool asks the person, who is here. */
+export const recordQuestions = (input: HookInput, questions: unknown): void => {
+  keepQuestions(input, questions);
+};
+
+/** `workit away --park`: an open item by its id, or a new one in the agent's words. */
+export function parkAsk(
+  input: HookInput,
+  what: string,
+  { recommend, piece }: { recommend?: string; piece?: string },
+): OpenAsk | null {
+  const at = personSession(input);
+  const read = at && sessionAskRows(input.cwd, at.session);
+  if (!at || !read?.ok) return null;
+  const { open } = asksIn(read.value);
+  const clean = (text: string | undefined, max: number) =>
+    text?.trim() ? cut(redactProse(quoted(text).trim()), max) : undefined;
+  const known = what.length >= 6 ? open.find(({ item }) => item.startsWith(what)) : undefined;
+  const words = known?.text ?? clean(what, TEXT_MAX);
+  if (!words) return null;
+  const [{ item }] = known ? [known] : withItems(at.session, [{ text: words }]);
+  const advice = clean(recommend, RECOMMEND_MAX) ?? known?.recommend;
+  const blocks = clean(piece, 80) ?? known?.piece;
+  const stored = write(input, at, [
+    {
+      type: "needs.asked",
+      item,
+      text: words,
+      ...(advice ? { recommend: advice } : {}),
+      ...(blocks ? { piece: blocks } : {}),
+      via: "list",
+    },
+  ]);
+  if (!stored.length) return null;
+  const file = shownFile(input, at);
+  writeShown(file, { ...readShown(file), due: true });
+  return asksIn([...read.value, ...stored]).open.find((ask) => ask.item === item) ?? null;
 }
 
 /** The options that make up `given`, which Claude Code joins with commas; null for the person's own words. */

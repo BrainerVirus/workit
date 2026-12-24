@@ -149,6 +149,9 @@ the characters of all notes, never a text. `skills-<session>.json.compact` holds
 at which the session's last summary was asked for and, until it came, the word of its heading. `person.seen` is empty: its mtime is the
 person's last message in any session of the repository. `catch-up-<epoch ms>.shown` is empty:
 the catch-up for the absence that began then was shown; the next one replaces it.
+`skills-<session>.json…` files ending in `.away` hold the start of the absence that the session was told
+of, `.away-shown` the one whose line the person saw, and `.goes` how often a stop went on in it. The
+absence itself is per user: `<state>/away.json` (`since`, `until`; no words), removed when it ends.
 
 The store also holds the task store (`tasks/`, `checkouts/`, `store.json`) and
 `legacy/<checkout>/v2/`, the backup of what older runtimes left in a checkout's

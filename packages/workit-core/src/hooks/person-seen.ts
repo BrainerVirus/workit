@@ -5,6 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { AWAY_MS } from "../catch-up";
+import { typedWhileAway, type Away } from "../catch-up-away";
 import { appendHookObserved } from "../ledger";
 import type { HookInput } from "./protocol";
 import { sessionMarkerFile } from "./session-marker";
@@ -57,15 +58,35 @@ const touch = (stamp: string): void => {
 };
 
 /** A lead session a person sits at, and the store its rows go to. */
-export type PersonSession = { session: string; store: string };
+export type PersonSession = {
+  session: string;
+  store: string;
+  /** When the absence began that the person had announced and this message ended. */
+  left?: string;
+};
+
+/** A lead session that a person sits at. */
+const atLead = (input: HookInput): boolean =>
+  Boolean(input.session.id) && !input.session.agentId && !headless(input);
+
+/** The absence that this message ended, also in a folder where Workit keeps nothing. */
+const endedBy = (input: HookInput, prompt: string | null | undefined): Away | null => {
+  try {
+    return prompt && atLead(input) && typed(input.host, prompt)
+      ? typedWhileAway(process.env)
+      : null;
+  } catch {
+    // It cannot be ended: `workit away --end` says why.
+    return null;
+  }
+};
 
 /** Null for a subagent, a program's session, and where Workit keeps no store yet: a hook never creates one. */
 export const personSession = (input: HookInput): PersonSession | null => {
-  const { id: session, agentId } = input.session;
-  if (!session || agentId || headless(input)) return null;
+  if (!atLead(input)) return null;
   const store = resolveStore(input.cwd);
   if (store instanceof Error || !store.shared || !fs.existsSync(store.dir)) return null;
-  return { session, store: store.dir };
+  return { session: input.session.id, store: store.dir };
 };
 
 /** The session, when the person typed `prompt` in it. */
@@ -90,6 +111,7 @@ export function recordPersonSeen(
   prompt: string | null | undefined,
 ): PersonSession | null {
   let back: PersonSession | null = null;
+  const ended = endedBy(input, prompt);
   try {
     const at = typedByPerson(input, prompt);
     if (!at) return null;
@@ -97,7 +119,18 @@ export function recordPersonSeen(
     const here = path.join(at.store, "hooks", "person.seen");
     const silent = ageOf(here);
     touch(here);
-    if (silent === null || silent >= AWAY_MS) back = at;
+    if (ended || silent === null || silent >= AWAY_MS)
+      back = ended ? { ...at, left: ended.since } : at;
+    if (ended)
+      appendHookObserved(
+        input.cwd,
+        {
+          type: "away.ended",
+          since: ended.since,
+          actor: { host: input.host, session: at.session, agentId: null },
+        },
+        { store: { root: at.store, shared: true } },
+      );
     const stamp = stampOf(input, at);
     if ((ageOf(stamp) ?? EVERY_MS) < EVERY_MS) return back;
     touch(stamp);

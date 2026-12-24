@@ -425,7 +425,11 @@ const renderDecision = (decision: HookDecision, native: string | null): Rendered
     return { json: { systemMessage: decision.userMessage }, exitCode: 0 };
   if (decision.kind === "continue" && (native === "Stop" || native === "SubagentStop"))
     return {
-      json: { decision: "block", reason: decision.reason },
+      json: {
+        decision: "block",
+        reason: decision.reason,
+        ...(decision.userMessage ? { systemMessage: decision.userMessage } : {}),
+      },
       exitCode: 0,
     };
   return { json: {}, exitCode: 0 };

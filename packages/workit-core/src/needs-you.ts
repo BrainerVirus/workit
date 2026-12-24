@@ -20,6 +20,8 @@ export type OpenAsk = {
   session: string | null;
   text: string;
   recommend?: string;
+  /** The piece of work that waits for the answer: a slice, a branch or an issue. */
+  piece?: string;
   via: AskedVia;
   /** The person wrote to the session after it was last asked. */
   personWrote: boolean;
@@ -122,6 +124,7 @@ export const asksIn = (rows: readonly StoredRow[]): Asks => {
       if (!item || !words) continue;
       const recommend = text(row.recommend);
       const known = open.get(item) ?? expired.get(item);
+      const piece = text(row.piece) ?? known?.piece;
       expired.delete(item);
       open.set(item, {
         item,
@@ -130,6 +133,7 @@ export const asksIn = (rows: readonly StoredRow[]): Asks => {
         session: row.actor.session,
         text: words,
         ...(recommend ? { recommend } : {}),
+        ...(piece ? { piece } : {}),
         via: viaOf(row.via),
         personWrote: false,
         expiring: false,

@@ -330,7 +330,17 @@ const output = (event: string, extra: Record<string, unknown> = {}) => ({
 const render = (decision: HookDecision, native: string | null) => {
   // stop.command.output takes no hookSpecificOutput: a block with a reason continues.
   if (native === "Stop" && decision.kind === "continue")
-    return { json: { decision: "block", reason: decision.reason }, exitCode: 0 };
+    return {
+      json: {
+        decision: "block",
+        reason: decision.reason,
+        ...(decision.userMessage ? { systemMessage: decision.userMessage } : {}),
+      },
+      exitCode: 0,
+    };
+  // The person's screen only: a field of every event's output.
+  if (decision.kind === "notice" && (native === "Stop" || native === "UserPromptSubmit"))
+    return { json: { systemMessage: decision.userMessage }, exitCode: 0 };
   if (native === "SubagentStop" || native === "Stop" || native === null)
     return { json: {}, exitCode: 0 };
   if (decision.kind === "deny")

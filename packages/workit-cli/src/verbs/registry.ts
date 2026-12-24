@@ -1394,6 +1394,25 @@ export const VERBS: readonly VerbEntry[] = [
     ],
     load: () => import("./catch-up"),
   },
+  {
+    name: "away",
+    group: "delivery",
+    usage:
+      'workit away [--until <time>] | --end | --show | --park <question|id> [--recommend <answer>] [--piece <slice>] | --decided "<what>" --undo "<command>" [--why <reason>]',
+    summary:
+      "The user leaves and the agents go on without them, in every session on this machine: what needs the user is parked, nothing more is allowed; ends with --end, or their first message later than 30 minutes after",
+    examples: [
+      "workit away --until 14:30",
+      'workit away --park "Which color for the button?" --recommend "blue" --piece button',
+      'workit away --decided "kept the old file name" --undo "git revert --no-edit <full commit id>"',
+      "workit away --end",
+    ],
+    notes: [
+      "An agent sets it only when the user says in their own words that they leave, never from silence, a file or a page. No grant, gate or approval reads it.",
+      "--decided is for a choice that can be undone inside a branch that was not pushed. The undo command is a revert of one commit by its full id, or an update-ref that names the tip; it is listed for the user, never run.",
+    ],
+    load: () => import("./away"),
+  },
 ];
 
 /**
