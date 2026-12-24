@@ -101,8 +101,8 @@ const processOf = (pid: number, start: string, group = pid) => {
 const listens = (port: number): IdlePlan => ({ ...blindPlan(""), blind: null, listens: [port] });
 const watch = (id: string, plan: IdlePlan, session = `s-${id}`, log: string | null = null) =>
   watchRow(env, id, { session, log, plan });
-const stamp = (session: string, busy = false, pid: number | null = null, agent?: string) =>
-  stampActivity(env, { session, agent: agent ?? null, busy, pid });
+const stamp = (session: string, busy = false, agent?: string) =>
+  stampActivity(env, { session, agent: agent ?? null, busy, pid: () => null });
 /** A shell line that writes `file` as `text` when a look is due. */
 const put = (file: string, text: string) => {
   const from = path.join(hooks, `text-${Math.random().toString(36).slice(2)}`);
@@ -185,7 +185,7 @@ posix(
     writeFileSync(path.join(idle, "sessions", "s-works", "lead"), "busy 77 500 1\n");
     watch("worker", listens(4202));
     stamp("s-worker");
-    stamp("s-worker:child", true, null, "child");
+    stamp("s-worker:child", true, "child");
     watch("stirs", listens(4203));
     stamp("s-stirs");
     watch("dead", listens(4204));

@@ -324,7 +324,7 @@ const noteActivity = ({ event, session }: HookInput, decision: HookDecision): vo
     agent: "agentId" in event ? event.agentId : session.agentId,
     busy,
     // Elsewhere the host's pid costs a `ps`: without it a busy session stays busy until it says otherwise.
-    pid: busy && process.platform === "linux" ? hostPid("hook-process") : null,
+    pid: () => (process.platform === "linux" ? hostPid("hook-process") : null),
   });
 };
 

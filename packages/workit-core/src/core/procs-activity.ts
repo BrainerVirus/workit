@@ -1,7 +1,7 @@
 // What a session does, for the idle rule (core/procs-idle.ts): one small file
 // per agent of a session family, `<state>/procs/idle/sessions/<lead>/<agent>`,
 // that says `busy` while a run is in progress and `idle` after it. A file per
-// agent needs no lock and no read: a stamp is one short write. Only a change is
+// agent needs no lock: a stamp is one short read or write. Only a change is
 // ever read from the time in it, so a clock that jumps means nothing.
 //
 // A hook writes it on every event, so this module stays free of SQLite.
@@ -28,8 +28,12 @@ export type Activity = {
   agent: string | null;
   /** A run is in progress. */
   busy: boolean;
-  /** The host process that runs it; null when it cannot be told. A busy stamp of a dead one does not count. */
-  pid: number | null;
+  /**
+   * The host process that runs it (null: it cannot be told); a busy stamp of a
+   * dead one does not count. A function when it takes a look at the process
+   * table: then a busy stamp under a minute old stands as it is.
+   */
+  pid: number | (() => number | null);
 };
 
 const starts = new Map<number, string | null>();
@@ -38,13 +42,27 @@ const startOf = (pid: number): string | null => {
   return starts.get(pid) ?? null;
 };
 
+/** A run's hooks, each a new process, then cost one small read. */
+const FRESH_MS = 60_000;
+const freshlyBusy = (file: string): boolean => {
+  try {
+    const [state, , , at] = fs.readFileSync(file, "utf8").split(" ");
+    const age = Date.now() - Number(at);
+    return state === "busy" && age >= 0 && age < FRESH_MS;
+  } catch {
+    return false;
+  }
+};
+
 /** Write one stamp. Never throws: a session that cannot be stamped keeps its servers. */
 export function stampActivity(env: NodeJS.ProcessEnv, at: Activity): void {
   try {
     const dir = activityDir(env, at.session);
     const file = path.join(dir, at.agent ? `a-${safeName(at.agent)}` : "lead");
-    const start = at.busy && at.pid !== null ? startOf(at.pid) : null;
-    const host = start === null ? "- -" : `${at.pid} ${start}`;
+    if (at.busy && typeof at.pid === "function" && freshlyBusy(file)) return;
+    const pid = !at.busy ? null : typeof at.pid === "function" ? at.pid() : at.pid;
+    const start = pid === null ? null : startOf(pid);
+    const host = start === null ? "- -" : `${pid} ${start}`;
     const line = `${at.busy ? "busy" : "idle"} ${host} ${Date.now()}\n`;
     try {
       fs.writeFileSync(file, line, { mode: 0o600 });

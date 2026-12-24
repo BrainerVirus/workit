@@ -71,7 +71,7 @@ const world = (idleServers: string) => {
     WORKIT_CONFIG_DIR: config,
     WORKIT_LEASE: "",
   };
-  stampActivity(env, { session: "s-idle", agent: null, busy: false, pid: null });
+  stampActivity(env, { session: "s-idle", agent: null, busy: false, pid: () => null });
   return { root, env, idle: path.join(env.WORKIT_STATE_DIR!, "procs", "idle") };
 };
 
@@ -212,7 +212,7 @@ linux(
     let swept = "";
     await watch(env, idle, DUE, async () => {
       // The session came back meanwhile: the count in the file is old.
-      stampActivity(env, { session: "s-idle", agent: null, busy: false, pid: null });
+      stampActivity(env, { session: "s-idle", agent: null, busy: false, pid: () => null });
       expect((await sweep()).stdout).toContain("its session can come back");
       expect(alive(pid)).toBe(true);
     });
