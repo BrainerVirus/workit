@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The catch-up panel in OpenCode Desktop can be made a small chip in the row above the message box: its items roll by, it stops under the pointer or by a button, the arrow keys step through them, and the choice is kept
+- Quote an item of the panel with a comment, as in the conversation
+- `/workit-catch-up`, also in the command palette, opens the panel again with what is so now. After your next message it stays as a chip while questions wait for you, and answered questions leave it
+
 ### Fixed
 
 - A question you answered in the chat no longer stays under **Needs you**: once the agent's next list leaves it out it counts as probably answered, `workit catch-up` counts those and `--expired` lists them. Older questions from 4.0 and 4.1 are sorted the same way
