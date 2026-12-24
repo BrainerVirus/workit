@@ -426,13 +426,25 @@ moves an entry from the deprecated `plugin` key, and doctor warns until it does.
 
 OpenCode Desktop asks "Enable plugin "Workit"?" when it starts, and once more after an update that changed the
 panel's files, because Workit brings a part that draws in the app's window: it shows the
-[catch-up](concepts.md#catch-up) above the message box and asks for no special capability. "Not now" keeps the one
+[catch-up](concepts.md#catch-up) above the message box. It asks for one capability, `server-rpc`: with it the panel asks
+Workit's own part in the server what is open now. "Not now" keeps the one
 line in the conversation and the app asks again at its next start; to switch the panel off, use its switch in
 **Settings > Extensions > Plugins**, which leaves the rest of Workit on.
 
-The panel goes when you close it (the button, or Escape inside it) or send your next message. It has the
-colors of the app and follows them. It was tried with OpenCode Desktop 2.6.7 (plugin contract 1.22); an app
-that does not know the part shows the one line.
+- **Close and reopen.** The x, or Escape inside the panel, closes it. `/workit-catch-up`, or "Workit: show the
+  catch-up" in the command palette, shows it again at any time as of now, without a message to the model.
+- **Make it small.** The button beside the x turns it into a chip at the right end of the row where the app shows
+  its subagents: one item after the other rolls through it, and a click opens the panel at that item. It stands still
+  under the pointer, with the keyboard on it, after its pause button and, but for the change of the text, with reduced
+  motion. The app remembers your choice.
+- **Quote.** Point at an item, or go to it with the Tab and arrow keys, and press the sign at its right: a box opens
+  for a comment, and Enter puts the item with it into your next message. Without a comment it goes as a plain quote, and
+  a click on its card opens the app's own comment field. Text can still be selected and copied.
+- **Your next message** closes the panel; while questions wait for you it becomes the chip instead, and goes once they
+  are answered.
+
+The panel has the colors of the app and follows them. It was tried with OpenCode Desktop 2.6.7 (plugin contract
+1.22); an app that does not know the part shows the one line.
 
 ## Codex CLI / desktop
 

@@ -1,5 +1,5 @@
 // The npm package of the OpenCode plugin brings the panel that OpenCode Desktop
-// draws (docs/specs/catch-up.md): the app finds it through the export
+// draws (docs/specs/catch-up-panel.md): the app finds it through the export
 // `./gui-experimental`, which must name a file called plugin.toml.
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
