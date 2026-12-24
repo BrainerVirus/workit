@@ -257,7 +257,9 @@ missing fails `test/scripts/timings.test.ts`.
 A test never opens the store of the checkout it runs from, `<git common dir>/workit`
 (a linked worktree has its clone's), in process or through a child: a fixture task left
 there becomes the active task of a real branch (#1336). Give every call a temp repo as
-its `cwd` or root; a shell fixture uses `set -e` or `git -C <repo>`, since after a
+its `cwd` or root, and never point `TMPDIR` inside the checkout: a temp dir there that
+is no repo of its own resolves to the checkout's store, which is how that task got in.
+A shell fixture uses `set -e` or `git -C <repo>`, since after a
 failed `cd` a script goes on in the checkout.
 
 - `test/shared/store-guard.cjs`, the first preload, makes each call that opens, lists,

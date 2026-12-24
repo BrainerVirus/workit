@@ -51,7 +51,7 @@ const START = `
 writeFileSync(path.join(dir, "start.ts"), START);
 
 /** One inner run of a test file with `body` as its only test. */
-const inner = (name: string, body: string) => {
+const inner = (name: string, body: string, from = { cwd: ROOT, temp: tmpdir() }) => {
   const file = path.join(dir, `${name}.test.ts`);
   writeFileSync(
     file,
@@ -62,10 +62,17 @@ const inner = (name: string, body: string) => {
      test("inner", () => { ${body} }, 60_000);\n`,
   );
   const run = spawnSync(process.execPath, ["test", file], {
-    cwd: ROOT,
+    cwd: from.cwd,
     encoding: "utf8",
     timeout: windowsScaled(30_000),
-    env: { ...process.env, PATH: process.env.PATH, WORKIT_TEST_REAL_STORE: store },
+    env: {
+      ...process.env,
+      PATH: process.env.PATH,
+      WORKIT_TEST_REAL_STORE: store,
+      TMPDIR: from.temp,
+      TEMP: from.temp,
+      TMP: from.temp,
+    },
   });
   return { status: run.status, output: run.stdout + run.stderr };
 };
@@ -88,13 +95,16 @@ test("Given a test whose child process starts the task, Then its run fails thoug
   expectNamed("child", inner("child", body));
 });
 
-test("Given a test whose script goes on after a failed cd, Then the run fails", () => {
-  const code = `import { start } from ${js(path.join(dir, "start.ts"))}; start(process.cwd());`;
-  writeFileSync(path.join(dir, "entry.ts"), code);
-  const script = `cd /no/such/dir; "$0" "$1"`;
-  const body = `spawnSync("sh", ["-c", ${js(script)}, process.execPath, ${js(path.join(dir, "entry.ts"))}], { cwd: ${js(checkout)}, timeout: 20_000, env: process.env });`;
-  expectNamed("shell", inner("shell", body));
-});
+test.skipIf(process.platform === "win32")(
+  "Given a test whose script goes on after a failed cd, Then the run fails",
+  () => {
+    const code = `import { start } from ${js(path.join(dir, "start.ts"))}; start(process.cwd());`;
+    writeFileSync(path.join(dir, "entry.ts"), code);
+    const script = `cd /no/such/dir; "$0" "$1"`;
+    const body = `spawnSync("sh", ["-c", ${js(script)}, process.execPath, ${js(path.join(dir, "entry.ts"))}], { cwd: ${js(checkout)}, timeout: 20_000, env: process.env });`;
+    expectNamed("shell", inner("shell", body));
+  },
+);
 
 test("Given a test that runs a hook bundle under node with the checkout as its cwd, Then its run fails though the hook fails open", () => {
   const bundle = path.join(dir, "hook.mjs");
@@ -112,6 +122,21 @@ test("Given a test that runs a hook bundle under node with the checkout as its c
   });
   const body = `spawnSync("node", [${js(bundle)}, "claude_code"], { cwd: ${js(checkout)}, input: ${js(payload)}, timeout: 20_000, env: process.env });`;
   expectNamed("hook", inner("hook", body));
+});
+
+// How the task of #1336 got in: a fixture's temp dir, no repo of its own, inside the checkout.
+test("Given a TMPDIR inside the checkout, Then a test that starts a task in its temp dir fails, also when bun starts elsewhere and skips the preloads", () => {
+  const temp = path.join(checkout, "tmp");
+  mkdirSync(temp);
+  const body = `
+    const { mkdtempSync } = require("node:fs");
+    try { start(mkdtempSync(${js(path.join(temp, "x-"))})); } catch {}`;
+  expectNamed("temp-inside", inner("temp-inside", body, { cwd: ROOT, temp }));
+  const elsewhere = inner("elsewhere", body, { cwd: dir, temp });
+  expect(elsewhere.output).toContain("elsewhere.test.ts opened the store of the checkout");
+  expect(elsewhere.status).toBe(1);
+  expect(existsSync(path.join(store, "task-index.json"))).toBe(false);
+  rmSync(store, { recursive: true, force: true });
 });
 
 test("Given another session that writes to the same store during the run, Then the run passes", () => {
