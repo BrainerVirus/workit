@@ -380,7 +380,7 @@ export const readList = (text: string, mask = same): AskList | null => {
 /** The sentences that ask the person something: an open question near the end, or "needs your OK". */
 export const readSentences = (text: string, mask = same): Ask[] => {
   const lines = [...spoken(text)].filter((line) => typeof line === "string");
-  const quiet = NOTHING_WAITS.test(lines.join("\n"));
+  const quiet = NOTHING_WAITS.test(lines.join("\n").replace(QUOTED, "…"));
   const paragraphs = lines
     // "**Needs you**: nothing" is no ask; with asks under it, readList has them.
     .filter((line) => !HEADING.test(line) && !BARE_NEEDS_YOU.test(line))

@@ -257,3 +257,9 @@ test("Given a line of sixty thousand dashes, When the sentences are read, Then i
   // Quadratic, it took forty seconds.
   expect(readSentences(`${"—".repeat(60_000)} done`)).toEqual([]);
 });
+
+test("Given an answer that only quotes that nothing needs the person, When it is read, Then its approval request is kept", () => {
+  const ask = "I need your approval to merge.";
+  for (const quote of ['"Nothing needs you"', "“Nothing needs you”", "`Needs you: nothing`"])
+    expect(guessed(`The panel no longer says ${quote} too early.\n\n${ask}`), quote).toEqual([ask]);
+});
