@@ -14,7 +14,7 @@ test("Given a Needs you list, When it is read, Then each numbered line is one as
     "   only you have it",
     "4. **Delete the old logs?** I recommend: yes, they are copies",
   ].join("\n");
-  expect(readList(answer)).toEqual({
+  expect(readList(answer)).toMatchObject({
     asks: [
       { text: "Release 2.4.0 once the installer fix is in?", recommend: "yes" },
       { text: "¿Botón azul o verde?", recommend: "azul (el de la marca)" },
@@ -35,7 +35,7 @@ test("Given the heading's other spellings, When the list is read, Then it is fou
     expect(
       readList(`${heading}\n\n- Pick a color\n- Approve the text\n\nI go on with the tests.`),
       heading,
-    ).toEqual({ asks: [{ text: "Pick a color" }, { text: "Approve the text" }] });
+    ).toMatchObject({ asks: [{ text: "Pick a color" }, { text: "Approve the text" }] });
   expect(readList("**Needs you**\n1. Pick a color\n\n**Next**\n1. The tests")?.asks).toEqual([
     { text: "Pick a color" },
   ]);
@@ -197,10 +197,12 @@ test("Given a table, a code block that never ends or bare subheadings, When the 
   };
   for (const [name, lines] of Object.entries(lists))
     expect(read("**Needs you**", ...lines), name).toEqual(BOTH);
-  expect(readList("**Needs you**\n1. Pick a color\n\nShould I delete the logs too?")).toEqual({
-    asks: [{ text: "Pick a color" }],
-    unsure: [{ text: "Should I delete the logs too?" }],
-  });
+  expect(readList("**Needs you**\n1. Pick a color\n\nShould I delete the logs too?")).toMatchObject(
+    {
+      asks: [{ text: "Pick a color" }],
+      unsure: [{ text: "Should I delete the logs too?" }],
+    },
+  );
 });
 
 test("Given text in a list that is no item, When it is read, Then every item after it is kept", () => {

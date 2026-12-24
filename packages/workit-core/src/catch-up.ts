@@ -77,7 +77,7 @@ export type CatchUp = {
   /** The person's last absence, when they are just back or not back yet. */
   away: Away | null;
   needsYou: OpenAsk[];
-  /** Guesses no answer repeated; counted, listed only when asked for. */
+  /** The probably answered, and guesses no answer repeated; counted, listed only when asked for. */
   expired: OpenAsk[];
   done: {
     /** Where the count starts. */

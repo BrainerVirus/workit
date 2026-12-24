@@ -53,8 +53,11 @@ const en = {
   nothing: "nothing",
   nothingNew: "nothing new",
   recommend: (text: string) => `I recommend: ${text}`,
-  hidden: (count: number) =>
-    `${count} older ${count === 1 ? "guess" : "guesses"} hidden: workit catch-up --expired`,
+  hidden: (answered: number, guesses: number) =>
+    `${[
+      ...(answered ? [`${answered} probably answered`] : []),
+      ...(guesses ? [`${guesses} older ${guesses === 1 ? "guess" : "guesses"}`] : []),
+    ].join(" and ")} hidden: workit catch-up --expired`,
   more: (count: number) => `${count} more`,
   allNew: "all new (+)",
   someNew: (count: number) => `${count} new (+)`,
@@ -126,8 +129,13 @@ const es: Words = {
   nothing: "nada",
   nothingNew: "nada nuevo",
   recommend: (text) => `Recomiendo: ${text}`,
-  hidden: (count) =>
-    `${count} ${count === 1 ? "duda anterior oculta" : "dudas anteriores ocultas"}: workit catch-up --expired`,
+  hidden: (answered, guesses) =>
+    `Sin mostrar: ${[
+      ...(answered
+        ? [`${answered} ya ${answered === 1 ? "respondida" : "respondidas"}, al parecer`]
+        : []),
+      ...(guesses ? [`${guesses} ${guesses === 1 ? "duda anterior" : "dudas anteriores"}`] : []),
+    ].join("; ")}: workit catch-up --expired`,
   more: (count) => `${count} más`,
   allNew: "todo nuevo (+)",
   someNew: (count) => `${count} ${count === 1 ? "nuevo" : "nuevos"} (+)`,
@@ -201,8 +209,15 @@ const pt: Words = {
   nothing: "nada",
   nothingNew: "nada novo",
   recommend: (text) => `Recomendo: ${text}`,
-  hidden: (count) =>
-    `${count} ${count === 1 ? "dúvida anterior oculta" : "dúvidas anteriores ocultas"}: workit catch-up --expired`,
+  hidden: (answered, guesses) =>
+    `Sem mostrar: ${[
+      ...(answered
+        ? [`${answered} já ${answered === 1 ? "respondida" : "respondidas"}, ao que parece`]
+        : []),
+      ...(guesses
+        ? [`${guesses} ${guesses === 1 ? "dúvida anterior" : "dúvidas anteriores"}`]
+        : []),
+    ].join("; ")}: workit catch-up --expired`,
   more: (count) => `mais ${count}`,
   allNew: "tudo novo (+)",
   someNew: (count) => `${count} ${count === 1 ? "novo" : "novos"} (+)`,

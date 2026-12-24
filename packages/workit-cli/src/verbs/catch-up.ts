@@ -3,8 +3,8 @@
 // Inside a host it is about the session, in a terminal about the repository.
 // `--done <id>` closes the question with that id, or drops what a compaction
 // noted; `--noted` lists all of that. A position is no id: another
-// answer may have moved it, so a refused one names the ids. Guesses from the
-// text that expired are counted, and listed with `--expired`. `--set auto|off`:
+// answer may have moved it, so a refused one names the ids. What was probably
+// answered and guesses that expired are counted, and listed with `--expired`. `--set auto|off`:
 // whether it shows by itself when the person is back (hooks/catch-up-show.ts).
 import { parseArgs } from "node:util";
 import { readCatchUp, type CatchUp } from "@workit-dev/core/src/catch-up";
@@ -17,7 +17,14 @@ import { configuredLocale, wordsFor } from "@workit-dev/core/src/catch-up-words"
 import { isCatchUpMode, writeCatchUpMode } from "@workit-dev/core/src/core/config";
 import { parseDuration } from "@workit-dev/core/src/duration";
 import { actorFromEnv, type LedgerActor } from "@workit-dev/core/src/ledger";
-import { quoted, readAsks, settleAsk, shortId, type OpenAsk } from "@workit-dev/core/src/needs-you";
+import {
+  quoted,
+  readable,
+  readAsks,
+  settleAsk,
+  shortId,
+  type OpenAsk,
+} from "@workit-dev/core/src/needs-you";
 import { emit, fail, ok, type Io } from "../output";
 import { createStyle } from "../style";
 
@@ -26,7 +33,7 @@ const USAGE =
 
 const withId = (ask: OpenAsk) => ({ id: shortId(ask), ...ask });
 const lineOf = (ask: OpenAsk): string =>
-  `  ${shortId(ask)}  ${ask.via === "text" ? "? " : ""}${ask.text}${ask.recommend ? `  (recommended: ${ask.recommend})` : ""}`;
+  `  ${shortId(ask)}  ${ask.via === "text" ? "? " : ""}${readable(ask.text)}${ask.recommend ? `  (recommended: ${readable(ask.recommend)})` : ""}`;
 
 /** Every note a compaction made, a `?` before one that only the person may confirm. */
 const notedList = ({ noted }: CatchUp): string[] =>
@@ -68,7 +75,7 @@ const closeAsk = (io: Io, actor: LedgerActor, session: string | null, done: stri
   const [ask] = named;
   const row = settleAsk(io.cwd, actor, ask);
   if (!row.ok) return emit(io, fail(row.code, row.error));
-  return emit(io, ok({ closed: ask }), () => `closed: ${ask.text}`);
+  return emit(io, ok({ closed: ask }), () => `closed: ${readable(ask.text)}`);
 };
 
 /** Whether it shows by itself when the person is back. */
@@ -148,7 +155,12 @@ export async function run(argv: string[], io: Io): Promise<number> {
   return emit(io, ok(data), () => {
     if (values.noted) return notedList(state);
     const listed = hidden?.length
-      ? ["Expired guesses", ...hidden.map((ask) => `${lineOf(ask)}  (expired)`)]
+      ? [
+          "Hidden: a line in the agent's next list opens one again, --done <id> closes it",
+          ...hidden.map(
+            (ask) => `${lineOf(ask)}  (${ask.answered ? "probably answered" : "expired guess"})`,
+          ),
+        ]
       : [];
     if (values.agent) return [...recapLines(state, "full", readCheckout(io.cwd)), ...listed];
     const stdout = io.terminals?.stdout;

@@ -4,6 +4,8 @@
 // on 180 answers read by hand (7 lists, 0 false; with the sentences 35 of 41 asks,
 // 2 false), then narrowed on 6,110 answers without a list (the same document).
 
+import { unemphasized } from "../needs-you";
+
 export type Ask = {
   text: string;
   /** The agent's own answer to it, when it gave one. */
@@ -12,11 +14,13 @@ export type Ask = {
   piece?: string;
 };
 
-/** `unsure`: what a paragraph between the items asks. */
-export type AskList = { asks: Ask[]; unsure?: Ask[] };
+/** `own`: some of it stands under "Needs you" itself; `unsure`: what a paragraph between the items asks. */
+export type AskList = { asks: Ask[]; own?: true; unsure?: Ask[] };
 
 const HEADING =
   /^\s*(?:#{1,6}\s*|\*\*)\W{0,20}((?:still |also )?(?:needs? (?:you|your \w+)|(?:what )?i need (?:from )?you|waiting (?:on|for) you|(?:\w+ )?(?:decisions?|questions?|steps?|to-?dos?) for you|(?:still )?pending (?:for|on) you|for you|your (?:call|decision|turn)|yours to decide|still yours|for you to (?:do|decide)|preguntas para ti|necesito de ti|pendiente tuyo|te necesita|precisa de você)[^*\n]{0,40})\W{0,20}?(?:\*\*)?:?/i;
+/** Of these only the list that the contract asks for, which has all that is open. */
+const OWN_HEADING = /(?<!\p{L})(?:needs? you|te necesita|precisa de você)(?!\p{L})/iu;
 /** The contract's own heading, which a weak model may leave without its marks. */
 const BARE_NEEDS_YOU = /^\W{0,20}needs you\W{0,20}(?:\d+\W{0,20})?$/i;
 const BULLET =
@@ -131,6 +135,14 @@ const plain = (text: string): string =>
     .replace(/\s+/g, " ")
     .trim();
 
+/** One line without emphasis, nor a `**` whose partner went with a bullet; code as the agent wrote it. */
+const tidy = (text: string): string =>
+  unemphasized(
+    text.replace(/\s+/g, " ").trim(),
+    (inner, ticks) => ticks + inner + ticks,
+    (rest) => rest.replace(/(?<=[\p{L}\p{N}.?!:)\]"'\uE000])\*\*(?=[\s.,:;!?]|$)/gu, ""),
+  ).trim();
+
 /** Where the bracket open before `from` closes; the end of the text when it never does. */
 const closing = (text: string, from: number): number => {
   let depth = 1;
@@ -146,7 +158,7 @@ const BLOCKS = /\s*[([]\s?blocks\s?:\s?[`'"]?([\w./#-]{1,80})[`'"]?\s?[)\]]/i;
 
 /** An item's words, the recommendation in or behind them, and the piece it blocks. */
 export const askOf = (raw: string): Ask => {
-  const said = plain(raw);
+  const said = tidy(raw);
   const piece = BLOCKS.exec(said)?.[1];
   const ask = advised(piece ? said.replace(BLOCKS, "").trim() : said);
   return piece && ask.text ? { ...ask, piece } : ask;
@@ -158,10 +170,19 @@ const advised = (text: string): Ask => {
   if (!found) return { text };
   const from = found.index + found[0].length;
   const to = inside ? closing(text, from) : text.length;
-  const recommend = text.slice(from, to).trim();
+  const mark = /[*_](?=\p{L})/u.exec(found[0])?.[0];
+  const advice = text.slice(from, to).trim();
+  // "*I recommend: A*" gave its first mark away.
+  const recommend = mark && advice.endsWith(mark) ? advice.slice(0, -1) : advice;
   // The mark that ends the question belongs to it, not to the recommendation.
   const before = text.slice(0, found.index + (/^[.?!]/.test(found[0]) ? 1 : 0));
-  const kept = plain(`${before} ${text.slice(to + 1)}`);
+  const after = text.slice(to + 1).trimStart();
+  // "A or B? (I recommend: A)." has one mark too many without its brackets.
+  const kept = tidy(
+    /^[.,;:!?]/.test(after)
+      ? before.trimEnd() + (/[.,;:!?]\s*$/.test(before) ? after.slice(1) : after)
+      : `${before} ${after}`,
+  );
   return recommend && kept ? { text: kept, recommend } : { text };
 };
 
@@ -352,6 +373,14 @@ const same: Mask = (text) => text;
 export const readList = (text: string, mask = same): AskList | null => {
   let listed: Listed | null = null;
   let level: Level | null = null;
+  let own = false;
+  /** Where the items under "Needs you" start; null under another heading. */
+  let from: number | null = null;
+  const real = (item: string): boolean => /\p{L}/u.test(item) && !NOTHING.test(item);
+  const close = (all: Listed): void => {
+    all.end();
+    own ||= from !== null && all.items.slice(from).some(real);
+  };
   for (const line of spoken(text)) {
     if (typeof line !== "string") {
       if (level) listed?.block(line, mask);
@@ -359,20 +388,21 @@ export const readList = (text: string, mask = same): AskList | null => {
     }
     const bare = BARE_NEEDS_YOU.test(line);
     const heading = bare ? null : HEADING.exec(line);
-    const own = levelOf(line);
-    if (level && listed && own && !ends(level, own)) listed.line(line);
+    const next = levelOf(line);
+    if (level && listed && next && !ends(level, next)) listed.line(line);
     else if (bare || heading) {
-      listed?.end();
+      if (listed) close(listed);
       listed = new Listed(listed);
-      level = own ?? { bold: true };
+      from = bare || OWN_HEADING.test(heading?.[1] ?? "") ? listed.items.length : null;
+      level = next ?? { bold: true };
       const rest = heading ? behind(line, heading) : "";
       if (/\p{L}/u.test(rest)) listed.line(rest);
-    } else if (level && own) level = null;
+    } else if (level && next) level = null;
     else if (level) listed?.line(line);
   }
   if (!listed) return null;
-  listed.end();
-  const items = listed.items.filter((item) => /\p{L}/u.test(item) && !NOTHING.test(item));
+  close(listed);
+  const items = listed.items.filter(real);
   const unsure = listed.prose.flatMap((paragraph) =>
     sentences(paragraph).filter((sentence) => asking(sentence, true)),
   );
@@ -383,9 +413,19 @@ export const readList = (text: string, mask = same): AskList | null => {
       ...items.slice(0, MOST).map((item) => askOf(mask(item))),
       ...(more > 0 ? [{ text: `${more} more in the list of this answer` }] : []),
     ],
+    ...(own ? { own } : {}),
     ...(unsure.length ? { unsure: unsure.map((sentence) => askOf(mask(sentence))) } : {}),
   };
 };
+
+/** Whether the answer says of the whole that nothing waits for the person. */
+export const saysNothing = (text: string): boolean =>
+  NOTHING_WAITS.test(
+    [...spoken(text)]
+      .filter((line) => typeof line === "string")
+      .join("\n")
+      .replace(QUOTED, "…"),
+  );
 
 /** The sentences that ask the person something: an open question near the end, or "needs your OK". */
 export const readSentences = (text: string, mask = same): Ask[] => {

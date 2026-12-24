@@ -95,21 +95,37 @@ export const lastAssistantText = (messages: readonly unknown[]): string | null =
   return textsOf(last).join("\n") || null;
 };
 
+/** How a message ends that is whole; the host may also say nothing. */
+const WHOLE: ReadonlySet<unknown> = new Set([undefined, null, "stop", "tool-calls"]);
+
 /**
  * What the agent wrote in the run that began at `busy`, oldest first, and when
  * it was done with each. A run goes on after an answer when a background result
  * or a message comes in, so its last answer is not its only one. Only the last
- * message when the host does not say when the run began.
+ * message when the host does not say when the run began. One that the token limit
+ * cut goes on in the next message, unless somebody else wrote in between.
  */
 const answersOf = (messages: readonly unknown[], busy = Number.POSITIVE_INFINITY): Answer[] => {
-  const own = messages.filter((message) => record(message).type === "assistant");
-  return own.flatMap((message, at) => {
-    const { created, completed } = record(record(message).time);
+  const spoken = messages.filter((message) =>
+    ["assistant", "user", "synthetic"].includes(String(record(message).type)),
+  );
+  const last = spoken.findLastIndex((message) => record(message).type === "assistant");
+  return spoken.flatMap((message, at) => {
+    const { type, time, finish, error } = record(message);
+    if (type !== "assistant") return [];
+    const { created, completed } = record(time);
     const written = typeof created === "number" ? created : 0;
-    if (at < own.length - 1 && written < busy) return [];
+    if (at < last && written < busy) return [];
     const done = typeof completed === "number" ? completed : written;
     // Each text by itself: what follows a list after a tool call is not part of it.
-    return textsOf(message).map((text) => ({ text, at: done || Date.now() }));
+    const texts = textsOf(message);
+    const cut = !WHOLE.has(finish) || Boolean(error);
+    const goesOn = finish === "length" && !error && record(spoken[at + 1]).type === "assistant";
+    return texts.map((text, nth) => ({
+      text,
+      at: done || Date.now(),
+      ...(cut && nth === texts.length - 1 ? { cut, goesOn } : {}),
+    }));
   });
 };
 

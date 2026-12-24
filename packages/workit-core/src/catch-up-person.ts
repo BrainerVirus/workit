@@ -3,7 +3,7 @@
 // too long is shortened from Done on; what waits for the person goes last.
 import { WORKED_MS, type CatchUp, type Trouble } from "./catch-up";
 import { groupMerges, readTitle, type Group } from "./catch-up-done";
-import { shortId } from "./needs-you";
+import { readable, shortId, type OpenAsk } from "./needs-you";
 import { clockOf, timeOf, type Words } from "./catch-up-words";
 
 export const MAX_LINES = 25;
@@ -48,14 +48,16 @@ const cut = (text: string, max: number): string => {
     : text;
 };
 
-/** An agent's words in one line, without commit ids, tags or control characters. */
+/** An agent's words in one line, without commit ids, tags, Markdown marks or control characters. */
 const plain = (text: string, max: number): string =>
   cut(
-    text
-      .replaceAll(
+    // A commit id alone in backticks is one too.
+    readable(text.replace(/`([0-9a-f]{7,40})`/g, "$1"), (rest) =>
+      rest.replaceAll(
         /(?:\s*\b(?:at|head|commit|en|em))?\s*[(@`]*\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b[`)]*/giu,
         "",
-      )
+      ),
+    )
       .replaceAll(/[\s\p{Cc}]+/gu, " ")
       .replaceAll("<", "‹")
       .replaceAll(">", "›")
@@ -99,6 +101,12 @@ export const returnLine = (state: CatchUp, words: Words): string => {
   const start = `${words.away(time)} ${words.labels.needs}: `;
   const room = Math.max(20, MAX_LINE - start.length - rest.length - done.length);
   return `${start}${ask ? plain(ask.text, room) : words.nothing}${rest}${done}`;
+};
+
+/** How many asks are not shown, and how to see them. */
+const hiddenLine = (expired: readonly OpenAsk[], words: Words): string[] => {
+  const answered = expired.filter((ask) => ask.answered).length;
+  return expired.length ? [words.hidden(answered, expired.length - answered)] : [];
 };
 
 /** What a check looks at, never its name. */
@@ -335,7 +343,7 @@ const draw = (state: CatchUp, room: Room, words: Words, width: number): PersonLi
       asks.length ? "" : words.nothing,
       ...asks,
       ...(rest ? [`     ${words.more(rest)}`] : []),
-      ...(state.expired.length ? [`  ${words.hidden(state.expired.length)}`] : []),
+      ...hiddenLine(state.expired, words).map((line) => `  ${line}`),
     ],
     3,
   );
@@ -409,7 +417,7 @@ const panelSections = (
     text: `${via === "text" ? "? " : ""}${plain(text, letters)}${piece ? ` · ${words.blocks(plain(piece, letters))}` : ""}`,
     ...(recommend ? { note: words.recommend(plain(recommend, letters)) } : {}),
   }));
-  const hidden = state.expired.length ? [{ text: words.hidden(state.expired.length) }] : [];
+  const hidden = hiddenLine(state.expired, words).map((text) => ({ text }));
   const done = doneRows(state, { areas: 3, done: "all" }, words, { title: letters, name: letters });
   const running = state.running.map((item) => runningLine(item, state.now, words, letters));
   const decided = state.decided.filter(({ isNew }) => isNew);
