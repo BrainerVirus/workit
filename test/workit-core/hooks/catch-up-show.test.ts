@@ -3,6 +3,7 @@
 import { afterAll, afterEach, beforeEach, expect, setSystemTime, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import fs, { mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import {
   claudeCodeAdapter,
@@ -23,13 +24,17 @@ afterAll(() => {
 // The suite may itself run in an agent's shell (`sdk-ts`), which would silence the hook.
 const entry = process.env.CLAUDE_CODE_ENTRYPOINT;
 let home: ConfigHome;
+let uptime: { mockRestore: () => void };
 beforeEach(() => {
   process.env.CLAUDE_CODE_ENTRYPOINT = "cli";
   home = useConfigHome("workit-show-home-");
   // The clock stands: a slow runner must not reach the time limit.
   setSystemTime(new Date());
+  // A machine that is up for a month: a runner has often just booted.
+  uptime = spyOn(os, "uptime").mockReturnValue(30 * 86_400);
 });
 afterEach(() => {
+  uptime.mockRestore();
   setSystemTime();
   home.restore();
   if (entry === undefined) delete process.env.CLAUDE_CODE_ENTRYPOINT;
@@ -131,6 +136,8 @@ test("Given ten minutes away, silence without work, or 15 minutes of work, When 
     [seen(100)],
     [seen(100), ...work(100, 95)],
     [seen(100), ...work(200, 100)],
+    // Two steps nine hours apart.
+    [seen(600), ...work(590, 585), ...work(45, 40)],
   ])
     expect(types(repo(rows)).screen).toBeUndefined();
 });
@@ -146,6 +153,13 @@ test("Given work of its own and of another session, Then a session shows its own
   const rows = [...AWAY, ...work(100, 0, "s-b"), ask(40, "Not of this session", "s-b")];
   expect(types(repo(rows), "s-a").screen).not.toContain("Not of this session");
   expect(types(repo(rows.slice(0, -1)), "s-c").screen).toContain("Pick a color");
+});
+
+test("Given a prompt that Claude Code's scheduler sends, Then nothing shows, and the person still gets it after", () => {
+  const cwd = repo(AWAY);
+  for (const source of ["loop_wakeup", "schedule_wakeup"])
+    expect(types(cwd, "s-a", { source, prompt: "check the build" }).screen, source).toBeUndefined();
+  expect(types(cwd).screen).toContain("You were away 1 h 40 min.");
 });
 
 test("Given a program's prompt, a background result, a relayed message or a subagent, Then nothing shows, and the person still gets it after", () => {
