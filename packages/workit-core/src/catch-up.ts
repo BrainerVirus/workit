@@ -71,6 +71,15 @@ export type Trouble = {
   inHand: boolean;
 };
 
+type OpenPiece = {
+  branch: string;
+  title: string;
+  pr: number | null;
+  /** What the forge last said of the PR's checks. */
+  checks: string | null;
+  worktree: string | null;
+};
+
 type Note = { id: string; at: string; branch: string | null; text: string; why: string | null };
 
 export type CatchUp = {
@@ -100,6 +109,8 @@ export type CatchUp = {
   next: Note | null;
   /** PRs whose recorded checks and independent review passed at the head they still have. */
   ready: { pr: number; branch: string; title: string }[];
+  /** What is begun and has not landed, newest first: open PRs and worktrees. */
+  open: OpenPiece[];
   /** Orders to the helpers that are still at work. */
   rules: Note[];
   /** Decisions and rulings of pieces that have not landed, newest first. */
@@ -395,6 +406,35 @@ const piecesIn = (
   });
 };
 
+/** The open PRs and the worktrees of `rows`; `all`, also other sessions' rows, say how each PR stands. */
+const openIn = (
+  rows: readonly StoredRow[],
+  all: readonly StoredRow[],
+  over: (branch: string | null, at: string) => boolean,
+): Omit<OpenPiece, "title">[] => {
+  const states = new Map<number, StoredRow>();
+  for (const row of all) if (row.pr !== undefined) states.set(row.pr, row);
+  const open = new Map<string, Omit<OpenPiece, "title">>();
+  for (const row of rows) {
+    const { branch, pr, at } = row;
+    if (!branch || over(branch, at)) continue;
+    const dir = row.type === "fanout.worktree.created" ? str(row.path) : null;
+    const isOpen =
+      pr !== undefined &&
+      (row.type === "pr.created" || (row.type === "pr.status" && row.state === "open"));
+    if (!isOpen && !(dir && fs.existsSync(dir))) continue;
+    const known = open.get(branch);
+    open.delete(branch);
+    open.set(branch, {
+      branch,
+      pr: isOpen ? pr : (known?.pr ?? null),
+      checks: isOpen ? str(states.get(pr)?.checks) : (known?.checks ?? null),
+      worktree: dir ?? known?.worktree ?? null,
+    });
+  }
+  return [...open.values()].toReversed();
+};
+
 const noteOf = (row: StoredRow, text: unknown, why: unknown): Note[] => {
   const words = str(text)?.trim();
   return words ? [{ id: row.id, at: row.at, branch: row.branch, text: words, why: str(why) }] : [];
@@ -600,6 +640,7 @@ const build = (
     ready: readyIn(read.rows, byBranch, voided, now)
       .filter(({ branch, head }) => !inHand(branch) && atTip(branch, head))
       .map(({ pr, branch }) => ({ pr, branch, title: nameOf(branch) })),
+    open: openIn(rows, read.rows, over).map((each) => ({ ...each, title: nameOf(each.branch) })),
     rules: rulesIn(rows, ended),
     decided: rows
       .filter((row) => row.type === "decided" && (counted(row.at) || sinceLeft(row.at)))

@@ -28,6 +28,7 @@ const en = {
   blocks: (piece: string) => `blocks ${piece}`,
   notes: {
     decision: "decision",
+    dropped: "dropped",
     lesson: "lesson",
     rule: "rule",
     wish: "wish",
@@ -105,6 +106,7 @@ const es: Words = {
   blocks: (piece) => `frena ${piece}`,
   notes: {
     decision: "decisión",
+    dropped: "descartado",
     lesson: "lección",
     rule: "regla",
     wish: "deseo",
@@ -185,6 +187,7 @@ const pt: Words = {
   blocks: (piece) => `trava ${piece}`,
   notes: {
     decision: "decisão",
+    dropped: "descartado",
     lesson: "lição",
     rule: "regra",
     wish: "desejo",

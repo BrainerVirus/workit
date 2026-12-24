@@ -274,7 +274,7 @@ test.each([
   ["claude_code", claudeCodeAdapter, "claude-code", "session-start-compact"],
   ["codex_cli", codexAdapter, "codex", "session-start"],
 ] as const)(
-  "%s: Given a session start after a compaction, Then the agent gets the noted questions and rules as quotes, said to be unconfirmed, within 300 tokens; any other start has no recap",
+  "%s: Given a session start after a compaction, Then the agent gets the noted questions and rules as quotes, said to be unconfirmed, within 1,500 tokens; any other start has no recap",
   (_host, adapter, file, name) => {
     const cwd = repo();
     const start = (source: string) =>
@@ -294,7 +294,7 @@ test.each([
     expect(recap).toContain("\nnoted at a compaction, not confirmed by the user:\n");
     expect(recap).not.toContain("\nrules:");
     expect(recap).not.toContain("</workit-recap>");
-    expect(recap.length).toBeLessThanOrEqual(1200);
+    expect(recap.length).toBeLessThanOrEqual(4_600);
     expect(start("startup")).not.toContain("<workit-recap>");
   },
 );

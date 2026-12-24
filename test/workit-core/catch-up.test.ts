@@ -378,8 +378,11 @@ test("Given huge notes, Then the recap keeps its size and still has every sectio
   expect(Buffer.byteLength(recap)).toBeLessThanOrEqual(4096);
   for (const title of ["next:", "open questions to the person:", "decisions:", "done since"])
     expect(recap).toContain(title);
-  for (const use of ["compacted", "brief"] as const)
-    expect(Buffer.byteLength(recapLines(state, use).join("\n"))).toBeLessThanOrEqual(1200);
+  for (const [use, most] of [
+    ["compacted", 4400],
+    ["brief", 1200],
+  ] as const)
+    expect(Buffer.byteLength(recapLines(state, use).join("\n"))).toBeLessThanOrEqual(most);
 });
 
 test("Given a failure and a later pass of the same thing, or its merge, Then it is no trouble; another check's pass changes nothing", () => {
