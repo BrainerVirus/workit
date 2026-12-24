@@ -252,6 +252,23 @@ runs into `test/timings/<leg>.json`. A file missing from the timings lands on a
 shard unweighted, which is how the Windows shards drifted twice; more than 15%
 missing fails `test/scripts/timings.test.ts`.
 
+### The checkout's own store
+
+A test never opens the store of the checkout it runs from, `<git common dir>/workit`
+(a linked worktree has its clone's), in process or through a child: a fixture task left
+there becomes the active task of a real branch (#1336). Give every call a temp repo as
+its `cwd` or root; a shell fixture uses `set -e` or `git -C <repo>`, since after a
+failed `cd` a script goes on in the checkout.
+
+- `test/shared/store-guard.cjs`, the first preload, makes each call that opens, lists,
+  creates or removes something there throw. `NODE_OPTIONS` and `BUN_OPTIONS` load it into
+  every node and bun child too. `store-guard.ts` then fails the test, naming its file, the
+  call and the path, even when a hook failed open. Another live session does not load it,
+  so what that writes at the same time never fails a run.
+- A child whose env has neither variable escapes it: spread `process.env` into a
+  child's env. In GitHub Actions `scripts/test.ts` also compares the whole store
+  before and after each tier or shard, and fails with the entries that changed.
+
 ### Timeouts
 
 `bun scripts/test.ts` (both tiers and every CI shard) passes a 15 s per-test
