@@ -1,0 +1,210 @@
+// `workit away` (docs/specs/catch-up.md): the person says that they leave, and
+// the agent sets it for every session on this machine. `--end` when they say
+// they are back; else their first message after half an hour of silence ends it
+// (hooks/person-seen.ts). `--park` keeps a question or a step for them with the
+// piece it blocks, `--decided` lists a choice that can be undone. It allows
+// nothing: no grant, gate or approval reads it. Never from silence: inside a
+// host only the session that the person typed in within half an hour sets it.
+import { parseArgs } from "node:util";
+import { AWAY_MS } from "@workit-dev/core/src/catch-up";
+import { endAway, readAway, setAway } from "@workit-dev/core/src/catch-up-away";
+import { parseDuration } from "@workit-dev/core/src/duration";
+import { redactProse } from "@workit-dev/core/src/forge/redact";
+import { git } from "@workit-dev/core/src/git/ops";
+import { currentBranch } from "@workit-dev/core/src/git/rev";
+import { awayLine, awayNote, wayOn } from "@workit-dev/core/src/hooks/away";
+import { cut, parkAsk } from "@workit-dev/core/src/hooks/needs-you";
+import type { HookInput } from "@workit-dev/core/src/hooks/protocol";
+import { guardedBranch } from "@workit-dev/core/src/hooks/raw-git";
+import { actorFromEnv, appendObserved, type LedgerActor } from "@workit-dev/core/src/ledger";
+import { lastTyped, pushedRow } from "@workit-dev/core/src/ledger-queries";
+import { quoted, shortId } from "@workit-dev/core/src/needs-you";
+import { emit, fail, ok, type Io } from "../output";
+
+const USAGE =
+  'workit away [--until <time>] | --end | --show | --park <question|id> [--recommend <answer>] [--piece <slice>] | --decided "<what>" --undo "<command>" [--why <reason>] [--json]';
+
+const DAY_MS = 86_400_000;
+const WHAT_MAX = 200;
+/** An undo command is listed whole or not at all. */
+const UNDO_MAX = 160;
+
+/** `2h`, `18:30` (the next one) or an ISO time, as ISO; null for anything else and for the past. */
+const untilOf = (value: string, now: number): string | null => {
+  const clock = /^([01]?\d|2[0-3]):([0-5]\d)$/u.exec(value);
+  let at = Number.NaN;
+  if (clock) {
+    at = new Date(now).setHours(Number(clock[1]), Number(clock[2]), 0, 0);
+    if (at <= now) at += DAY_MS;
+  } else if (/^\d{4}-\d{2}-\d{2}T/u.test(value)) at = Date.parse(value);
+  else if (/[a-z]/iu.test(value)) at = now + (parseDuration(value) ?? Number.NaN);
+  return at > now ? new Date(at).toISOString() : null;
+};
+
+const hookInput = (io: Io, actor: LedgerActor): HookInput => ({
+  host: actor.host as HookInput["host"],
+  cwd: io.cwd,
+  session: { id: actor.session ?? "", agentId: null, agentType: null, parentId: null },
+  permissionMode: null,
+  transcriptPath: null,
+  event: { kind: "context.turn" },
+});
+
+const set = (io: Io, actor: LedgerActor, until: string | undefined): number => {
+  const now = Date.now();
+  const back = until === undefined ? null : untilOf(until.trim(), now);
+  if (until !== undefined && !back)
+    return emit(
+      io,
+      fail("invalid_input", `--until takes a time to come such as 2h or 18:30, not "${until}"`),
+    );
+  if (actor.session) {
+    const typed = lastTyped(io.cwd, actor.session);
+    if (!typed.ok) return emit(io, fail(typed.code, typed.error));
+    if (!typed.value || now - Date.parse(typed.value.at) >= AWAY_MS)
+      return emit(
+        io,
+        fail(
+          "blocked",
+          "the user typed nothing in this session in the last half hour: only their own words set it, never silence or a text you read",
+          { unblock: "the user runs workit away in a terminal" },
+        ),
+      );
+  }
+  const away = setAway(io.env, back);
+  // The state is what counts: a repository without a ledger only has no row of it.
+  appendObserved(io.cwd, { type: "away.set", ...away, actor });
+  if (!actor.session)
+    return emit(io, ok({ away }), () => "you are away: the agents go on and ask nothing");
+  // Said here, so the next hook of this session need not.
+  awayNote(hookInput(io, actor));
+  const next = wayOn(io.cwd, actor.session);
+  return emit(io, ok({ away, next }), () => [awayLine(away), next]);
+};
+
+const end = (io: Io, actor: LedgerActor): number => {
+  const away = endAway(io.env);
+  if (away) appendObserved(io.cwd, { type: "away.ended", since: away.since, actor });
+  return emit(io, ok({ ended: away }), () =>
+    away ? "the user is back; what waits for them: workit catch-up" : "nobody was away",
+  );
+};
+
+const park = (
+  io: Io,
+  actor: LedgerActor,
+  what: string,
+  details: { recommend?: string; piece?: string },
+): number => {
+  if (!what.trim())
+    return emit(io, fail("invalid_input", "--park takes a question, or the id of one"));
+  const ask = actor.session ? parkAsk(hookInput(io, actor), what.trim(), details) : null;
+  if (!ask || !actor.session)
+    return emit(
+      io,
+      fail("unavailable", "nothing was parked: that needs a lead session in a host", {
+        unblock: "put it in the **Needs you** list of your answer",
+      }),
+    );
+  const next = wayOn(io.cwd, actor.session);
+  return emit(io, ok({ parked: { id: shortId(ask), ...ask }, next }), () => [
+    `parked [${shortId(ask)}] ${ask.text}${ask.piece ? ` (blocks: ${ask.piece})` : ""}`,
+    next,
+  ]);
+};
+
+/** Why a choice on `branch` is not one to take alone; null when it can be undone here. */
+const published = (cwd: string, branch: string | null): string | null => {
+  if (!branch) return "no branch is checked out";
+  if (guardedBranch(cwd, branch)) return `${branch} is no branch of your own`;
+  const refs = git(cwd, ["for-each-ref", "--format=%(refname:lstrip=3)", "refs/remotes"]);
+  const pushed = pushedRow(cwd, branch);
+  if (!refs.ok || !pushed.ok) return `nobody can tell whether ${branch} was pushed`;
+  return pushed.value || refs.stdout.split("\n").includes(branch) ? `${branch} was pushed` : null;
+};
+
+const decide = (
+  io: Io,
+  actor: LedgerActor,
+  { what, undo = "", why }: { what: string; undo?: string; why?: string },
+): number => {
+  const command = undo.trim();
+  if (!what.trim() || !command)
+    return emit(io, fail("invalid_input", "--decided needs the choice and its --undo command"));
+  if (/\p{Cc}/u.test(command) || command.length > UNDO_MAX || redactProse(command) !== command)
+    return emit(
+      io,
+      fail("invalid_input", `--undo takes one line of at most ${UNDO_MAX} characters, no secret`),
+    );
+  const parked = { unblock: 'park it: workit away --park "<question>" --recommend "<answer>"' };
+  if (!readAway(io.env))
+    return emit(io, fail("blocked", "the user is here: ask, or go on as usual"));
+  const branch = currentBranch(io.cwd);
+  const refused = published(io.cwd, branch);
+  if (refused) return emit(io, fail("blocked", `${refused}: only the user takes that`, parked));
+  const clean = (text: string) => cut(redactProse(quoted(text).trim()), WHAT_MAX);
+  const row = appendObserved(io.cwd, {
+    type: "decided",
+    what: clean(what),
+    ...(why?.trim() ? { why: clean(why) } : {}),
+    undo: command,
+    branch,
+    actor,
+  });
+  if (!row.ok) return emit(io, fail(row.code, row.error));
+  return emit(io, ok({ decided: row.value }), () => `listed for the user, with: ${command}`);
+};
+
+export async function run(argv: string[], io: Io): Promise<number> {
+  const invalid = (error: string) => emit(io, fail("invalid_input", error, { unblock: USAGE }));
+  let values;
+  try {
+    ({ values } = parseArgs({
+      args: argv,
+      options: {
+        until: { type: "string" },
+        end: { type: "boolean" },
+        show: { type: "boolean" },
+        park: { type: "string" },
+        recommend: { type: "string" },
+        piece: { type: "string" },
+        decided: { type: "string" },
+        undo: { type: "string" },
+        why: { type: "string" },
+        json: { type: "boolean" },
+      },
+      allowPositionals: false,
+    }));
+  } catch (error) {
+    return invalid((error as Error).message);
+  }
+  const { until, park: parked, recommend, piece, decided, undo, why } = values;
+  const asked = [until, values.end, values.show, parked, decided].filter(
+    (each) => each !== undefined,
+  );
+  if (asked.length > 1) return invalid("one of --until, --end, --show, --park and --decided");
+  if (parked === undefined && (recommend ?? piece) !== undefined)
+    return invalid("--recommend and --piece go with --park");
+  if (decided === undefined && (undo ?? why) !== undefined)
+    return invalid("--undo and --why go with --decided");
+  if (values.show) {
+    const away = readAway(io.env);
+    return emit(io, ok({ away }), () =>
+      away ? `away since ${away.since}${away.until ? `, until ${away.until}` : ""}` : "not away",
+    );
+  }
+  const actor = actorFromEnv(io.env);
+  if (decided !== undefined) return decide(io, actor, { what: decided, undo, why });
+  // A helper hears from its lead, not from the person.
+  if (actor.agentId || actor.session?.includes(":"))
+    return emit(
+      io,
+      fail("blocked", "only the session the user talks to does this", {
+        unblock: "put it in your report to your lead",
+      }),
+    );
+  if (values.end) return end(io, actor);
+  return parked === undefined
+    ? set(io, actor, until)
+    : park(io, actor, parked, { recommend, piece });
+}

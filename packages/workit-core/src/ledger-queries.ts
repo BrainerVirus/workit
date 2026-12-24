@@ -471,6 +471,56 @@ export const sessionAskRows = (cwd: string, session: string): LedgerResult<Store
   return read.ok ? { ok: true, value: read.value.toReversed() } : read;
 };
 
+/** What says that a piece was begun, reviewed or landed. */
+const PIECE_TYPES = [
+  "commit.recorded",
+  "fanout.worktree.created",
+  "pr.created",
+  "pr.merged",
+  "pr.status",
+  "delivery.verified",
+  "verdict",
+] as const;
+
+/** The rows of `branches` that say how far each is, oldest first. */
+export const pieceRows = (
+  cwd: string,
+  branches: ReadonlySet<string>,
+): LedgerResult<StoredRow[]> => {
+  if (!branches.size) return { ok: true, value: [] };
+  const read = scan(
+    cwd,
+    { types: PIECE_TYPES },
+    (row) => row.branch !== null && branches.has(row.branch),
+  );
+  return read.ok ? { ok: true, value: read.value.toReversed() } : read;
+};
+
+/** The newest next step that `session` recorded, unless its branch landed since. */
+export const lastStep = (cwd: string, session: string): LedgerResult<StoredRow | null> => {
+  const step = newest(
+    cwd,
+    { types: ["handoff"], text: session },
+    (row) => row.actor.session === session && row.nextGiven === true && Boolean(row.next),
+  );
+  if (!step.ok || !step.value?.branch) return step;
+  const { branch, at } = step.value;
+  const landed = newest(
+    cwd,
+    { types: ["pr.merged"] },
+    (row) => row.branch === branch && row.at > at,
+  );
+  return landed.ok && landed.value ? { ok: true, value: null } : step;
+};
+
+/** When the person last typed something in `session` (a message a minute has a row). */
+export const lastTyped = (cwd: string, session: string): LedgerResult<StoredRow | null> =>
+  newest(cwd, { types: ["person.seen"], text: session }, (row) => row.actor.session === session);
+
+/** Whether `branch` was pushed from here, whatever the remote has now. */
+export const pushedRow = (cwd: string, branch: string): LedgerResult<StoredRow | null> =>
+  newest(cwd, { types: ["push.verified", "pr.created"] }, (row) => row.branch === branch);
+
 /** What a compaction or `--done` recorded of the decisions, lessons, rules and wishes. */
 const NOTE_TYPES = ["record.kept", "record.dropped"] as const;
 
@@ -519,6 +569,7 @@ const WORK_TYPES: ReadonlySet<string> = new Set([
   "fanout.worktree.created",
   "fanout.worktree.released",
   "cleanup.removed",
+  "decided",
 ]);
 const ASKED: ReadonlySet<string> = new Set([...ASK_TYPES, ...FACT_TYPES]);
 const NOTED: ReadonlySet<string> = new Set(NOTE_TYPES);

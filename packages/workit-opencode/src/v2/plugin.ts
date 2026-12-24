@@ -18,6 +18,7 @@ import { boundInput, nativeWorkerFor, toolCallerFor } from "../tools/workit";
 import type { WorkerBinding } from "@workit-dev/core/src/core/worker-binding";
 import { createContextTool } from "../tools/context";
 import { createV2Lifecycle } from "./lifecycle";
+import { createAway } from "./catch-up-away";
 import { createCompactions, roomIn } from "./catch-up-compaction";
 import type { ChildFacts } from "./worktree-holds";
 import {
@@ -191,6 +192,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
     ctx.session.synthetic(message),
   );
   const compactions = createCompactions(root);
+  const away = createAway(root);
   const contextTool = createContextTool();
   const runFamily = (
     family: OperationFamily,
@@ -370,6 +372,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
       const back = session && prompt ? observePerson(root, session, prompt.text) : null;
       if (back) overviews.set(sessionID, { ...back, at: Date.now() });
       if (session?.undoStaged && prompt) notTold(root, session);
+      if (session && prompt) away.typed(session, prompt.text);
       const asks =
         session && prompt && sameWorkspace(root, session.directory)
           ? openForPerson(root, session, prompt)
@@ -378,17 +381,25 @@ const setup = async (ctx: Context): Promise<() => void> => {
       if (!session || !point) return;
       const overview = point === "hold" ? undefined : takeOverview(sessionID);
       const recap = point === "hold" ? null : compactions.recap(session, asks === null);
+      const absent =
+        point === "hold" || !sameWorkspace(root, session.directory) ? null : away.take(session);
       if (!claude.serves(sessionID, session.model?.providerID)) {
         // A message of its own: a changed system prompt would cost the provider's prompt cache.
-        const text = [point === "prompt" ? asks : null, recap, overview?.note]
+        const text = [point === "prompt" ? asks : null, recap, overview?.note, absent]
           .filter(Boolean)
           .join("\n");
         const told =
-          text !== "" && (await tell(sessionID, text, overview?.folded ?? "Workit: what is open"));
+          text !== "" &&
+          (await tell(
+            sessionID,
+            text,
+            overview?.folded ?? (absent ? "Workit: away" : "Workit: what is open"),
+          ));
+        if (absent && !told) away.lost(sessionID);
         if (asks && !(told && point === "prompt")) notTold(root, session);
         return;
       }
-      const notes: SystemPart[] = [asks, recap, overview?.note].flatMap((text) =>
+      const notes: SystemPart[] = [asks, recap, overview?.note, absent].flatMap((text) =>
         text ? [{ type: "text", text }] : [],
       );
       injectNotes(session, modelKey(session.model), notes);
@@ -409,7 +420,9 @@ const setup = async (ctx: Context): Promise<() => void> => {
   /** A summary is written: its new lines are saved, and the session gets the recap at its next step. */
   const observeSummary = async (sessionID: string, summary: string): Promise<void> => {
     const session = await sessionFacts(ctx, sessionID);
-    if (session && sameWorkspace(root, session.directory)) compactions.ended(session, summary);
+    if (!session || !sameWorkspace(root, session.directory)) return;
+    compactions.ended(session, summary);
+    away.lost(sessionID);
   };
   /** The session at the top of the family of `sessionID`: a subagent may have its own subagents. */
   const rootOf = async (sessionID: string): Promise<{ id: string; found: boolean }> => {
@@ -494,7 +507,9 @@ const setup = async (ctx: Context): Promise<() => void> => {
     if (event.tool === "skill") return observeSkillLoad(root, event);
     if (event.tool === "question") {
       const child = await askedByChild(String(event.sessionID));
-      if (child !== null) observeQuestion(root, event, child);
+      if (child === null) return;
+      away.question(String(event.sessionID), event.input, child);
+      observeQuestion(root, event, child);
       return;
     }
     if (event.tool !== "subagent") return;
@@ -561,7 +576,12 @@ const setup = async (ctx: Context): Promise<() => void> => {
     // A model call follows every tool: what changed reaches a claude-agent session
     // there, and an overview or a recap that had to wait any session.
     const sessionID = String(event.sessionID);
-    if (claude.has(sessionID) || overviews.has(sessionID) || compactions.waits(sessionID))
+    if (
+      claude.has(sessionID) ||
+      overviews.has(sessionID) ||
+      compactions.waits(sessionID) ||
+      away.waits(sessionID)
+    )
       await updateClaude(sessionID);
   });
   await ctx.permission.hook("evaluate", (event) => {

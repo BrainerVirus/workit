@@ -41,6 +41,7 @@ import { prLaneGate } from "../core/policy/pr-lane";
 import { gateStands } from "../core/verdict-set";
 import { currentBranch, pushRemoteName } from "../git/rev";
 import { branchHold, checkVerdicts, type ReadRow } from "../ledger";
+import { awayStop } from "./away";
 import type { HostDescriptor } from "./descriptor";
 import type { HookDecision, HookInput } from "./protocol";
 import { guardedBranch, inWorkitWorkspace } from "./raw-git";
@@ -380,7 +381,11 @@ export function stopObligation(
  */
 export function stopDecision(input: HookInput, descriptor: HostDescriptor): HookDecision {
   const event = input.event;
-  if (event.kind !== "stop" || event.stopHookActive) return NONE;
+  if (event.kind !== "stop") return NONE;
+  // Before the loop guard and the question: each parked item goes on once by itself.
+  const away = awayStop(input);
+  if (away) return away;
+  if (event.stopHookActive) return NONE;
   if (!event.lastMessage?.trim() || asksUser(event.lastMessage)) return NONE;
   const left = stopObligation(input, descriptor);
   if (!left) return NONE;

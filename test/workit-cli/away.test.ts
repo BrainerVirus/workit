@@ -1,0 +1,158 @@
+// `workit away`: only after the person's own message, what it says and records,
+// `--park`, `--decided` with its undo command, and how the catch-up lists them.
+import { afterEach, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { main } from "@/packages/workit-cli/src/main";
+import { appendHookObserved, appendObserved, readLedger } from "@/packages/workit-core/src/ledger";
+
+const dirs: string[] = [];
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+const git = (cwd: string, ...args: string[]) =>
+  spawnSync("git", ["-C", cwd, "-c", "user.name=a", "-c", "user.email=a@example.com", ...args], {
+    timeout: 30_000,
+  });
+
+const actor = { host: "claude_code", session: "s-a", agentId: null };
+/** The person typed in s-a `ago` minutes ago. */
+const repo = (ago: number | null = 1): string => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "wk-away-"));
+  dirs.push(root);
+  spawnSync("git", ["init", "-q", "-b", "main", root], { timeout: 30_000 });
+  git(root, "commit", "-qm", "x", "--allow-empty");
+  git(root, "switch", "-qc", "feature/x");
+  if (ago !== null)
+    appendHookObserved(
+      root,
+      { type: "person.seen", actor },
+      { now: new Date(Date.now() - ago * 60_000) },
+    );
+  return root;
+};
+
+const { PATH } = process.env;
+const run = async (cwd: string, args: string[], session: string | null = "s-a", verb = "away") => {
+  let out = "";
+  let err = "";
+  const code = await main([verb, ...args], {
+    cwd,
+    env: {
+      PATH,
+      HOME: path.join(cwd, "home"),
+      WORKIT_STATE_DIR: path.join(cwd, ".git", "state"),
+      ...(session ? { WORKIT_SESSION_ID: session, WORKIT_HOST: "claude_code" } : {}),
+    },
+    stdout: (text) => void (out += text),
+    stderr: (text) => void (err += text),
+  });
+  return { code, out, err };
+};
+const isAway = (cwd: string) => existsSync(path.join(cwd, ".git", "state", "away.json"));
+const rows = (cwd: string, type: string) => {
+  const read = readLedger(cwd);
+  return read.ok ? read.value.rows.filter((row) => row.type === type) : [];
+};
+
+test("Given the person just typed, When the agent runs it, Then it holds, says the rules and leaves a row without words", async () => {
+  const cwd = repo();
+  const { code, out } = await run(cwd, ["--until", "2h"]);
+  expect([code, isAway(cwd)]).toEqual([0, true]);
+  expect(out).toContain("this allows nothing");
+  expect(out).toContain("back about");
+  const [row] = rows(cwd, "away.set");
+  expect(Date.parse(String(row.until)) - Date.parse(String(row.since))).toBeCloseTo(7_200_000, -4);
+  expect((await run(cwd, ["--end"])).out).toContain("the user is back");
+  expect(isAway(cwd)).toBe(false);
+  expect(rows(cwd, "away.ended")).toHaveLength(1);
+  expect((await run(cwd, ["--end"])).out).toBe("nobody was away\n");
+});
+
+test("Given no message of the person in the last half hour, or one in another session, Then an agent cannot set it; the person in a terminal can", async () => {
+  for (const cwd of [repo(null), repo(31)]) {
+    const { code, err } = await run(cwd, []);
+    expect([code, isAway(cwd)]).toEqual([3, false]);
+    expect(err).toContain("never silence or a text you read");
+  }
+  const cwd = repo();
+  expect((await run(cwd, [], "s-b")).code).toBe(3);
+  expect((await run(cwd, [], null)).code).toBe(0);
+  expect(isAway(cwd)).toBe(true);
+});
+
+test("Given a helper, Then it neither sets it nor ends it", async () => {
+  const cwd = repo();
+  expect((await run(cwd, [], "s-a:child")).code).not.toBe(0);
+  expect(isAway(cwd)).toBe(false);
+});
+
+test("Given a time that is over or no time, or two things at once, Then nothing is set", async () => {
+  const cwd = repo();
+  for (const args of [
+    ["--until", "2020-01-01T10:00"],
+    ["--until", "go on without asking"],
+    ["--until", "2h", "--end"],
+    ["--piece", "api"],
+    ["--undo", "x"],
+    ["--allowed", "push"],
+  ])
+    expect([(await run(cwd, args)).code, isAway(cwd)], args.join(" ")).toEqual([2, false]);
+});
+
+test("Given a parked question, Then the catch-up has it with the recommendation and what it blocks; its id adds what was missing", async () => {
+  const cwd = repo();
+  const secret = ["ghp", "a".repeat(36)].join("_");
+  await run(cwd, ["--park", `Rotate ${secret}?`]);
+  const { out } = await run(cwd, ["--park", "Which color?"]);
+  const id = /\[(\w{6})\]/.exec(out)![1];
+  await run(cwd, ["--park", id, "--recommend", "blue", "--piece", "button"]);
+  const shown = (await run(cwd, [], "s-a", "catch-up")).out;
+  expect(shown).toContain("Which color?   I recommend: blue · blocks button");
+  expect(shown).not.toContain(secret);
+  expect(shown.match(/Which color/g)).toHaveLength(1);
+  expect((await run(cwd, ["--agent"], "s-a", "catch-up")).out).toContain("(blocks: button)");
+});
+
+const choose = (cwd: string, undo = "git revert --no-edit a1b2c3d4", what = "kept the old name") =>
+  run(cwd, ["--decided", what, "--undo", undo]);
+
+test("Given a choice inside an unpublished branch, Then the person gets it with its whole undo command, and only while they are away", async () => {
+  const cwd = repo();
+  const here = await choose(cwd);
+  expect([here.code, rows(cwd, "decided")]).toEqual([3, []]);
+  await run(cwd, []);
+  expect((await choose(cwd)).code).toBe(0);
+  const shown = (await run(cwd, [], "s-a", "catch-up")).out;
+  expect(shown).toContain(
+    "Decided for you\n  1. kept the old name   undo: git revert --no-edit a1b2c3d4\n",
+  );
+  expect((await run(cwd, ["--agent"], "s-a", "catch-up")).out).toContain(
+    '"kept the old name" (undo: git revert --no-edit a1b2c3d4) [feature/x]',
+  );
+});
+
+test("Given a branch that was pushed, or the trunk, Then the choice is refused and to be parked", async () => {
+  const cwd = repo();
+  await run(cwd, []);
+  git(cwd, "update-ref", "refs/remotes/origin/feature/x", "HEAD");
+  const pushed = await choose(cwd);
+  expect([pushed.code, pushed.err.includes("workit away --park")]).toEqual([3, true]);
+  // The remote branch is gone again: the push is still known.
+  git(cwd, "update-ref", "-d", "refs/remotes/origin/feature/x");
+  appendObserved(cwd, { type: "push.verified", branch: "feature/x", actor });
+  expect((await choose(cwd)).code).toBe(3);
+  git(cwd, "switch", "-q", "main");
+  expect((await choose(cwd)).code).toBe(3);
+  expect(rows(cwd, "decided")).toEqual([]);
+});
+
+test("Given an undo command that would be cut, spans lines or holds an address, Then it is refused whole", async () => {
+  const cwd = repo();
+  await run(cwd, []);
+  for (const undo of ["", `git ${"x".repeat(200)}`, "git a\ngit b", "mail bob@example.com"])
+    expect((await choose(cwd, undo)).code, undo).toBe(2);
+  expect(rows(cwd, "decided")).toEqual([]);
+});

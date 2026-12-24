@@ -101,6 +101,8 @@ export type CatchUp = {
   rules: Note[];
   /** Decisions and rulings of pieces that have not landed, newest first. */
   decisions: Note[];
+  /** What the agent chose while the person was away, newest first. */
+  decided: (Note & { undo: string; isNew: boolean })[];
   /** What a compaction noted and nobody confirmed, newest first; of the last 30 days and of pieces that have not landed. */
   noted: (KeptNote & { isNew: boolean })[];
 };
@@ -542,6 +544,16 @@ const build = (
       .filter(({ branch, head }) => !inHand(branch) && atTip(branch, head))
       .map(({ pr, branch }) => ({ pr, branch, title: nameOf(branch) })),
     rules: rulesIn(rows, ended),
+    decided: rows
+      .filter((row) => row.type === "decided" && counted(row.at))
+      .toReversed()
+      .flatMap((row) =>
+        noteOf(row, row.what, row.why).map((note) => ({
+          ...note,
+          undo: str(row.undo) ?? "",
+          isNew: here === null || isNew(row.at),
+        })),
+      ),
     noted: notesIn(read.notes)
       .filter(
         ({ session: of, branch, at }) => own(of) && !over(branch, at) && now - ms(at) <= NOTE_MS,
@@ -621,28 +633,30 @@ export const readCatchUp = (cwd: string, options: CatchUpOptions): LedgerResult<
 };
 
 /** Whether something the person has to know came while they were away; a guess, or a question they probably read, does not count alone. */
-const hasNews = ({ away, done, needsYou }: CatchUp): boolean =>
+const hasNews = ({ away, decided, done, needsYou }: CatchUp): boolean =>
   away !== null &&
   (away.workedMs >= WORKED_MS ||
-    [...done.merged, ...done.released].some(({ isNew }) => isNew) ||
+    [...decided, ...done.merged, ...done.released].some(({ isNew }) => isNew) ||
     needsYou.some(({ via, at }) => via !== "text" && ms(at) - ms(away.from) >= READ_MS));
 
 /**
  * What to show the person who just came back to `session`: null when they were
- * not away, or nothing they have to know came meanwhile. The session's own view, or the
- * repository's when only others have news.
+ * not away, or nothing they have to know came meanwhile (`always`: also then). The
+ * session's own view, or the repository's when only others have news.
  */
 export const readReturn = (
   cwd: string,
-  options: CatchUpOptions & { session: string },
+  options: CatchUpOptions & { session: string; always?: boolean },
 ): LedgerResult<CatchUp | null> => {
   const read = readWork(cwd, options);
   if (!read.ok) return read;
+  let own: CatchUp | null = null;
   for (const session of [options.session, null]) {
     const state = read.value.build(session);
     // A return some messages ago is over.
     if (!state.away || ms(state.now) - ms(state.away.to) > MINUTE) break;
     if (hasNews(state)) return { ok: true, value: state };
+    own ??= state;
   }
-  return { ok: true, value: null };
+  return { ok: true, value: options.always ? own : null };
 };

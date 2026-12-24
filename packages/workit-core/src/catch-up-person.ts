@@ -235,6 +235,23 @@ const notedRows = ({ noted }: CatchUp, room: Room, words: Words): string[] => {
   ];
 };
 
+/** What the agent chose, each with its undo command as it was written: a cut one would do something else. */
+const decidedRows = ({ decided }: CatchUp, room: Room, words: Words): string[] => {
+  const fresh = decided.filter(({ isNew }) => isNew);
+  if (!fresh.length) return [];
+  const shown = fresh.slice(0, room.items);
+  return [
+    "",
+    ...shown.map(
+      ({ text, undo }, at) =>
+        `  ${at + 1}. ${plain(text, Math.min(110, room.text))}   ${words.undo(undo)}`,
+    ),
+    ...(fresh.length > shown.length
+      ? [`     ${words.more(fresh.length - shown.length)}: workit catch-up --agent`]
+      : []),
+  ];
+};
+
 /** At most `max` lines and then a count; two that read the same are one. */
 const capped = (lines: readonly string[], max: number, words: Words): string[] => {
   const own = [...new Set(lines)];
@@ -284,7 +301,8 @@ const draw = (state: CatchUp, room: Room, words: Words, width: number): PersonLi
     const advice = ask.recommend
       ? `   ${words.recommend(plain(ask.recommend, room.text / 2))}`
       : "";
-    return `  ${at + 1}. ${ask.via === "text" ? "? " : ""}${plain(ask.text, room.text)}${advice}`;
+    const piece = ask.piece ? ` · ${words.blocks(plain(ask.piece, 40))}` : "";
+    return `  ${at + 1}. ${ask.via === "text" ? "? " : ""}${plain(ask.text, room.text)}${advice}${piece}`;
   });
   const rest = state.needsYou.length - asks.length;
   part(
@@ -311,6 +329,7 @@ const draw = (state: CatchUp, room: Room, words: Words, width: number): PersonLi
     );
   const next = nextLines(state, room, words);
   if (next.length) part(labels.next, next);
+  part(words.decided, decidedRows(state, room, words), 3);
   part(labels.noted, notedRows(state, room, words));
   return lines;
 };

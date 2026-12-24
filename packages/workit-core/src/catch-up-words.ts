@@ -23,6 +23,9 @@ const en = {
     next: "Next",
     noted: "Noted",
   },
+  decided: "Decided for you",
+  undo: (command: string) => `undo: ${command}`,
+  blocks: (piece: string) => `blocks ${piece}`,
   notes: {
     decision: "decision",
     lesson: "lesson",
@@ -92,6 +95,9 @@ const es: Words = {
     next: "Sigue",
     noted: "Anotado",
   },
+  decided: "Resuelto en tu ausencia",
+  undo: (command) => `deshacer: ${command}`,
+  blocks: (piece) => `frena ${piece}`,
   notes: {
     decision: "decisión",
     lesson: "lección",
@@ -162,6 +168,9 @@ const pt: Words = {
     next: "A seguir",
     noted: "Anotado",
   },
+  decided: "Resolvido na sua ausência",
+  undo: (command) => `desfazer: ${command}`,
+  blocks: (piece) => `trava ${piece}`,
   notes: {
     decision: "decisão",
     lesson: "lição",

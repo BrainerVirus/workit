@@ -5,6 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { AWAY_MS } from "../catch-up";
+import { typedWhileAway } from "../catch-up-away";
 import { appendHookObserved } from "../ledger";
 import type { HookInput } from "./protocol";
 import { sessionMarkerFile } from "./session-marker";
@@ -57,7 +58,12 @@ const touch = (stamp: string): void => {
 };
 
 /** A lead session a person sits at, and the store its rows go to. */
-export type PersonSession = { session: string; store: string };
+export type PersonSession = {
+  session: string;
+  store: string;
+  /** This message ended an absence that the person had announced. */
+  ended?: boolean;
+};
 
 /** Null for a subagent, a program's session, and where Workit keeps no store yet: a hook never creates one. */
 export const personSession = (input: HookInput): PersonSession | null => {
@@ -97,7 +103,18 @@ export function recordPersonSeen(
     const here = path.join(at.store, "hooks", "person.seen");
     const silent = ageOf(here);
     touch(here);
-    if (silent === null || silent >= AWAY_MS) back = at;
+    const ended = typedWhileAway(process.env);
+    if (ended || silent === null || silent >= AWAY_MS) back = ended ? { ...at, ended: true } : at;
+    if (ended)
+      appendHookObserved(
+        input.cwd,
+        {
+          type: "away.ended",
+          since: ended.since,
+          actor: { host: input.host, session: at.session, agentId: null },
+        },
+        { store: { root: at.store, shared: true } },
+      );
     const stamp = stampOf(input, at);
     if ((ageOf(stamp) ?? EVERY_MS) < EVERY_MS) return back;
     touch(stamp);

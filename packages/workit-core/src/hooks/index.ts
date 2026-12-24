@@ -60,3 +60,4 @@ export {
 export { OPENCODE_DESCRIPTOR } from "./hosts/opencode";
 export { compactionRequest, recapAfterCompaction, recordCompaction } from "./compaction";
 export { overviewOnReturn, type Overview } from "./catch-up-show";
+export { awayNote, awayNoteWaits, forgetAwayNote, leavingNote, parkQuestions } from "./away";
