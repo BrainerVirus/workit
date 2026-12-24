@@ -9,11 +9,13 @@ import { redactProse } from "../forge/redact";
 import { appendHookObserved, type StoredRow } from "../ledger";
 import { sessionAskRows } from "../ledger-queries";
 import {
+  askedIn,
   asksIn,
   quoted,
   settledRow,
   shortId,
   waitingInSession,
+  type Asked,
   type AskedVia,
   type OpenAsk,
 } from "../needs-you";
@@ -74,45 +76,50 @@ const askedRow = (ask: Ask & { item: string }, via: AskedVia, known?: OpenAsk): 
   };
 };
 
-const ID = /^\W*\[([0-9a-f]{6})\]\s*/;
+/** An id as the prompt note shows it, which an agent may write without its brackets. */
+const ID = /^\W*([0-9a-f]{6})\b[\])\s`*:.—–-]*/;
 
 /**
- * "[a1b2c3] Pick a…": the item that the prompt note named, which stays with its
- * own words. Other words behind its id are an ask of their own.
+ * "[a1b2c3] Pick a…": the item that the note named, of `items` by short id. New
+ * words behind the id are its words from now on; cut ones leave it as it was.
  */
-const byId = (open: readonly OpenAsk[], asks: readonly Ask[]) => {
-  const named: OpenAsk[] = [];
-  const rest = asks.flatMap((ask): Ask[] => {
+const byId = <T extends Ask>(items: ReadonlyMap<string, Asked>, asks: readonly T[]) => {
+  const named: (T & { item: string })[] = [];
+  const rest = asks.filter((ask) => {
     const id = ID.exec(ask.text);
-    const known = id && open.find((each) => shortId(each) === id[1]);
-    if (!id || !known) return [ask];
-    named.push(known);
-    const text = ask.text.slice(id[0].length).replace(/^\? /, "");
+    const known = id && items.get(id[1]);
+    if (!known) return true;
+    const text = ask.text
+      .slice(id[0].length)
+      .replace(/^\? /, "")
+      .replace(/^"(.*)"$/, "$1");
     // Edge marks, also the "…" of a cut one, are no part of the key.
-    return askKey(quoted(known.text)).startsWith(askKey(quoted(text))) ? [] : [{ ...ask, text }];
+    const same = askKey(quoted(known.text)).startsWith(askKey(quoted(text)));
+    named.push({ ...ask, item: known.item, text: same ? known.text : text });
+    return false;
   });
   return { named, rest };
 };
 
-/** The rows that `list`, found in `via`, adds to what is open. */
+/** The rows that `list`, found in `via`, adds to what `before` left open. */
 const rowsFor = (
   session: string,
-  open: readonly OpenAsk[],
+  before: readonly StoredRow[],
   list: AskList,
   via: AskedVia,
 ): Row[] => {
-  const { named, rest } = byId(open, list.asks);
-  const asks = withItems(session, rest);
-  return [
-    ...named.map((ask) => askedRow(ask, via, ask)),
-    ...asks.map((ask) =>
+  const { open } = asksIn(before);
+  const items = new Map(askedIn(before).map((asked) => [shortId(asked), asked]));
+  const { named, rest } = byId(items, list.asks);
+  return [...named, ...withItems(session, rest)]
+    .map((ask) =>
       askedRow(
         ask,
         via,
         open.find((each) => each.item === ask.item),
       ),
-    ),
-  ].filter((row) => row !== null);
+    )
+    .filter((row) => row !== null);
 };
 
 /** Stops at the first row that cannot be written, so nothing is kept in part. */
@@ -170,8 +177,8 @@ const keep = (input: HookInput, found: readonly Found[]): void => {
   if (!read.ok) return;
   const stored: StoredRow[] = [];
   for (const { list, via, at } of asked) {
-    const { open } = asksIn([...read.value, ...stored]);
-    const rows = rowsFor(person.session, open, list, via).filter(
+    const before = [...read.value, ...stored];
+    const rows = rowsFor(person.session, before, list, via).filter(
       (row) => at === undefined || !settledSince(read.value, row.item, at),
     );
     stored.push(...write(input, person, rows));
@@ -238,7 +245,7 @@ const noteOf = (open: readonly OpenAsk[]): string => {
         `[${shortId(ask)}] ${ask.via === "text" ? "? " : ""}"${cut(quoted(ask.text), room)}"`,
     ),
     ...(open.length > shown.length ? [`${open.length - shown.length} more: workit catch-up`] : []),
-    "Close what is done with `workit catch-up --done <id>`; the rest stays open.",
+    "Close what is done with `workit catch-up --done <id>`; the rest stays open. To repeat one, start its line with its [id].",
   ].join("\n");
 };
 

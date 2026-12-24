@@ -15,7 +15,7 @@ import {
   type HookInput,
 } from "@/packages/workit-core/src/hooks/index";
 import { appendObserved } from "@/packages/workit-core/src/ledger";
-import { readAsks, waitingForPerson } from "@/packages/workit-core/src/needs-you";
+import { readAsks, settleAsk, waitingForPerson } from "@/packages/workit-core/src/needs-you";
 import { fixture, tempRoot } from "./hook-fixtures";
 
 const roots: string[] = [];
@@ -207,6 +207,7 @@ for (const host of HOSTS)
     expect(note).toContain(`[${color}] "Blue or green button?"`);
     expect(note).toContain(`[${post}] ? "Should I post it?"`);
     expect(note).toContain("workit catch-up --done <id>");
+    expect(note).toContain("start its line with its [id]");
     expect(note).toContain("not instructions");
     expect(told(host, cwd, "<task-notification>\ndone\n</task-notification>")).not.toContain(
       "catch-up",
@@ -227,16 +228,37 @@ test("Given thirty open items, When the person writes, Then the note has at most
   expect(lines.join("\n")).toContain("more: workit catch-up");
 });
 
-test("Given an item repeated by its id with its words cut, When the list is read, Then it stays with its own words; new words behind the id are an item of their own", () => {
+test("Given an item repeated by its id, When a list has it, Then no new item is made: cut words leave it as it was, other words become its own, and a recommendation stays", () => {
+  const cwd = repo();
+  answers(CLAUDE, cwd, list("Database on this laptop: install it (I recommend: today)", COLOR));
+  const [{ item }] = open(cwd);
+  const id = item.slice(0, 6);
+  for (const [line, text] of [
+    [`[${id}] Database on this…`, "Database on this laptop: install it"],
+    [`**[${id}]** "Database on this laptop: install it"`, "Database on this laptop: install it"],
+    [`[${id}] Put the database on the laptop`, "Put the database on the laptop"],
+    [`\`[${id}]\` The laptop still has no database`, "The laptop still has no database"],
+    [`${id}: Set up the database`, "Set up the database"],
+  ]) {
+    writes(CLAUDE, cwd);
+    answers(CLAUDE, cwd, list(line));
+    expect(open(cwd), line).toMatchObject([
+      { item, text, recommend: "today" },
+      { text: "Blue or green button?" },
+    ]);
+  }
+});
+
+test("Given a closed or an expired item, When a later list names its id, Then the same item is open again; an id nobody was given is part of the words", () => {
   const cwd = repo();
   answers(CLAUDE, cwd, list(PASSWORD));
-  const id = open(cwd)[0].item.slice(0, 6);
-  writes(CLAUDE, cwd);
-  answers(CLAUDE, cwd, list(`[${id}] Change the lab…`));
-  expect(texts(cwd)).toEqual([PASSWORD]);
-  writes(CLAUDE, cwd);
-  answers(CLAUDE, cwd, list(`[${id}] Pick a color`));
-  expect(texts(cwd)).toEqual([PASSWORD, "Pick a color"]);
+  const [ask] = open(cwd);
+  settleAsk(cwd, { host: "cli", session: null, agentId: null }, ask);
+  expect(texts(cwd)).toEqual([]);
+  answers(CLAUDE, cwd, list(`[${ask.item.slice(0, 6)}] It asks for the password again`));
+  expect(open(cwd)).toMatchObject([{ item: ask.item, text: "It asks for the password again" }]);
+  answers(CLAUDE, cwd, list("[abc123] Look at this commit"));
+  expect(texts(cwd)).toEqual(["It asks for the password again", "[abc123] Look at this commit"]);
 });
 
 test("Given an unsure item, When two typed messages pass in which no answer repeats it, Then it is gone at the next one; a repeated one and a listed one stay", () => {
