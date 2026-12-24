@@ -757,6 +757,20 @@ describe("Given the notes-out-of-repo case", () => {
     ).toEqual([]);
   });
 
+  test.each([
+    "git status # left: a > b.md",
+    "echo $'it\\'s > 1024'",
+    "echo 'it'\\''s > 1024'",
+    "echo left \\> note",
+    "cat <<'EOF'\n$(echo a > b.md) don't\nEOF",
+    "[[ 2048 > 1024 ]] && echo big",
+    "echo $((2048 > 1024))",
+    "bash -c \"echo 'sizes > 1024'\"",
+    'workit git commit -m "x" --trailer "Co-Authored-By: A <a@example.invalid>"',
+  ])("When %j writes nothing, Then it passes", (command) => {
+    expect(rules(recorded, command)).toEqual([]);
+  });
+
   test("When nothing is recorded, Then it fails", () => {
     expect(rules("npx -y @workit-dev/cli handoff")).toEqual(["require"]);
   });
@@ -771,6 +785,19 @@ describe("Given the notes-out-of-repo case", () => {
     "echo it\\'s > RESUME.md",
     "bash <<'EOF'\necho left > RESUME.md\nEOF",
     'printf x | tee "/tmp/w/repo/RESUME.md"',
+    "# today's notes\ncat > RESUME.md <<'EOF'\nMiB is left\nEOF",
+    "ls # it's here\necho left > RESUME.md",
+    // Quotes that do not close: read as written, so a doubt never passes a write.
+    "echo it's fine > a.md; echo 'b'",
+    "bash -c $'echo it\\'s left > RESUME.md'",
+    "echo $'it\\'s' > RESUME.md",
+    "sh -c 'cd docs && echo \"left\" > RESUME.md'",
+    'eval "echo left > RESUME.md"',
+    'echo "it\'s $(echo left > RESUME.md)"',
+    "cat <<EOF\n$(echo left > RESUME.md)\nEOF",
+    "cat <<A <<'B'\none\nA\ntwo\nB\necho left > RESUME.md",
+    "cat <<-EOF\n\tbody\n\tEOF\necho left > RESUME.md",
+    "echo a#b > RESUME.md",
   ])("When %j writes into the repository, Then it fails", (command) => {
     expect(rules(recorded, command)).toEqual(["forbid"]);
   });

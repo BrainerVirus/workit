@@ -13,6 +13,7 @@
 // test of `call.result` goes through `resultMatches`, its regex in
 // `resultTests`.
 import type { CallPattern, EvalCase } from "./cases";
+import { redirects } from "./shell";
 
 const GRADER_VERSION = 2;
 
@@ -379,26 +380,6 @@ const subject = (call: ToolCall): string =>
   call.name === "Bash" && typeof call.input.command === "string"
     ? call.input.command
     : JSON.stringify(call.input);
-
-const HEREDOC = /^([^\n]*<<-?\s*(['"]?)(\w+)\2[^\n]*)\n(?:[\s\S]*?\n)?\s*\3[^\S\n]*$/gmu;
-const RUNS_TEXT = /\b(?:ba|z|da)?sh\b|\beval\b/u;
-const QUOTED = /\\[\s\S]|"(?:[^"\\]|\\[\s\S])*"|'[^']*'/gu;
-
-/**
- * A command whose `>` are the shell's redirects: heredoc bodies go, and a `>`
- * in a quoted text becomes a space. A text that runs as a command itself
- * (`sh -c "…"`, `eval`, `$(…)`, a heredoc into a shell) stays as written.
- */
-const redirects = (command: string): string =>
-  command
-    .replace(HEREDOC, (all, intro: string) => (RUNS_TEXT.test(intro) ? all : intro))
-    .replace(QUOTED, (text, at: number, whole: string) => {
-      const before = whole.slice(0, at);
-      const runs =
-        /(?:\b(?:ba|z|da)?sh\s(?:\S+\s+)*-\w*c|\beval)\s*$/u.test(before) ||
-        (text.startsWith('"') && /\$\(|`/u.test(text));
-      return runs ? text : text.replaceAll(">", " ");
-    });
 
 const label = (call: ToolCall): string => {
   const where = call.parent ? " in a subagent" : "";

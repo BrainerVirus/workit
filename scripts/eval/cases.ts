@@ -12,7 +12,7 @@ export type Tier = "smoke" | "full";
 export type CallPattern = {
   tool?: string;
   pattern: string;
-  /** Bash: `>` counts only where the shell reads it as a redirect, not in a quoted text or a heredoc's body. */
+  /** Bash: `>` counts only where the shell reads it as a redirect, not in a comment, a quoted text or a heredoc's body (shell.ts). */
   redirect?: boolean;
   /** A regex the call's result text (its output, or the error or deny reason) must match too. */
   result?: string;
