@@ -162,6 +162,7 @@ function mergeSections(
   }
 
   const added: Record<string, number> = {};
+  const opened = new Set<Rendered>();
   if (!normalizeOnly) {
     for (const [rawCategory, bullets] of Object.entries(entries)) {
       const category = CATEGORIES.find((c) => c.toLowerCase() === rawCategory.toLowerCase());
@@ -171,12 +172,8 @@ function mergeSections(
       let section = first[category];
       if (section === undefined) {
         section = { heading: `### ${category}\n`, category, body: ["\n"] };
-        // A blank line before the heading, whatever the text above it ends with.
-        const above = rendered.at(-1)?.body ?? preamble;
-        const last = above.at(-1);
-        if (last && !last.endsWith("\n")) above[above.length - 1] = `${last}\n`;
-        if (above.at(-1)?.trim() !== "") above.push("\n");
         rendered.push(section);
+        opened.add(section);
         first[category] = section;
       }
 
@@ -201,6 +198,7 @@ function mergeSections(
         fresh.push(formatBullet(bullet) + "\n");
       }
       if (fresh.length) {
+        if (!kept.length) kept.push("\n");
         let insertAt = 0;
         while (insertAt < kept.length && !kept[insertAt].trim()) insertAt++;
         section.body = [...kept.slice(0, insertAt), ...fresh, ...kept.slice(insertAt)];
@@ -213,6 +211,11 @@ function mergeSections(
 
   let output = preamble.join("");
   for (const section of rendered) {
+    // A blank line before a new heading, whatever the text above it ends with by now.
+    if (opened.has(section)) {
+      if (output && !output.endsWith("\n")) output += "\n";
+      if (!/(?:^|\n)[ \t]*\r?\n$/.test(output)) output += "\n";
+    }
     output += section.heading + section.body.join("");
   }
   const counts: Record<string, number> = {};
