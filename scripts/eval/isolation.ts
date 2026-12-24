@@ -103,8 +103,10 @@ const OPENCODE_ROWS = ["__drizzle_migrations", "migration", "kv", "credential"];
  * A world opencode.db with the real one's schema and only its credential,
  * kv and migration rows: no session, message or project from the real home,
  * and no write ever reaches the real db. Static API keys, so a copy holds.
+ * With `integrations`, only their credentials. That is not what keeps a run
+ * free: the same key can also buy the provider's paid models (guard.ts does).
  */
-const seedOpencodeDb = (home: string, realHome: string): boolean => {
+const seedOpencodeDb = (home: string, realHome: string, integrations: string[] | null): boolean => {
   const real = path.join(realHome, ".local", "share", "opencode", "opencode.db");
   if (!existsSync(real)) return false;
   const into = path.join(home, ".local", "share", "opencode", "opencode.db");
@@ -122,7 +124,13 @@ const seedOpencodeDb = (home: string, realHome: string): boolean => {
       if (!schema.some((each) => each.type === "table" && each.name === table)) continue;
       const rows = from
         .query<Record<string, SQLQueryBindings>, []>(`SELECT * FROM "${table}"`)
-        .all();
+        .all()
+        .filter(
+          (row) =>
+            table !== "credential" ||
+            integrations === null ||
+            integrations.includes(String(row.integration_id)),
+        );
       const [first] = rows;
       if (!first) continue;
       const columns = Object.keys(first);
@@ -148,7 +156,12 @@ export const loginFiles = (host: Host, realHome: string): string[] =>
     .filter((file) => lstatSync(file, { throwIfNoEntry: false })?.isFile() === true);
 
 /** Link (and copy) the host's login files that exist in `realHome` into the world's `home`. */
-export const linkLogin = (home: string, host: Host, realHome: string): string[] => {
+export const linkLogin = (
+  home: string,
+  host: Host,
+  realHome: string,
+  integrations: string[] | null = null,
+): string[] => {
   const done: string[] = [];
   const { link, copy } = HOST_LOGIN[host];
   for (const rel of [...link, ...copy]) {
@@ -161,7 +174,7 @@ export const linkLogin = (home: string, host: Host, realHome: string): string[] 
     else copyFileSync(real, into);
     done.push(rel);
   }
-  if (host === "opencode" && seedOpencodeDb(home, realHome))
+  if (host === "opencode" && seedOpencodeDb(home, realHome, integrations))
     done.push(".local/share/opencode/opencode.db (credentials only)");
   return done;
 };
@@ -186,6 +199,18 @@ export const carryBack = (home: string, host: Host, realHome: string): string[] 
   }
   return written;
 };
+
+/** What of the shell's environment a host needs to run; `FAKE_…` is how the tests steer their fake hosts. */
+const PASSED =
+  /^(?:PATH|HOME|PWD|USER|LOGNAME|SHELL|LANG|LANGUAGE|TZ|TERM|COLORTERM|NO_COLOR|TMPDIR|TMP|TEMP|LC_\w+|XDG_\w+|WORKIT_\w+|YTRACK_\w+|NODE_PATH|NODE_PRESERVE_SYMLINKS|NODE_EXTRA_CA_CERTS|SSL_CERT_FILE|SSL_CERT_DIR|FAKE_\w+|(?:https?|all|no)_proxy)$/iu;
+
+/**
+ * Whether a host gets this variable. Everything else stays out, by name and
+ * not by looking for secrets: a host takes a key, another endpoint or another
+ * way to pay (`CLAUDE_CODE_USE_BEDROCK`, `ANTHROPIC_BASE_URL`, `AWS_PROFILE`)
+ * from dozens of them, and then the run is not billed as the bench says.
+ */
+export const passed = (name: string): boolean => PASSED.test(name);
 
 /** The world HOME and XDG bases for a child env: no Workit path falls back to the real home. */
 export const isolateHome = (env: Record<string, string>, home: string): void => {

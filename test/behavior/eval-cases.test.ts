@@ -96,7 +96,8 @@ test("Given each leg, Then {{model}} is a model the leg runs and {{roleModel}} a
   const [free, go] = providersFor("deepseek-v4.1-flash");
   expect(legModels("opencode", "deepseek-v4.1-flash", free)).toEqual({
     model: "opencode/deepseek-v4.1-flash-free",
-    roleModel: "opencode-go/deepseek-v4.1-flash",
+    // Never a paid model: a spawn that takes the role default runs it.
+    roleModel: "opencode/muse-ember-1.1-free",
   });
   expect(legModels("opencode", "deepseek-v4.1-flash", go)).toEqual({
     model: "opencode-go/deepseek-v4.1-flash",
