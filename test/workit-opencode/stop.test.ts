@@ -438,7 +438,8 @@ test("Given a run that goes on after an answer with a list, When it ends, Then t
   expect(words()).toEqual(["Pick a color"]);
 });
 
-test("Given the user is away and a piece of the plan is free, When runs end, Then the lead goes on once per parked item, also in the run a hold started, and then ends", async () => {
+/** A lead with a plan of two pieces that nobody began. */
+const planned = (): string => {
   const root = repo("commit");
   const fanouts = path.join(root, ".git", "workit", "fanouts");
   mkdirSync(fanouts);
@@ -447,22 +448,49 @@ test("Given the user is away and a piece of the plan is free, When runs end, The
     path.join(fanouts, "shop.json"),
     JSON.stringify({ name: "shop", trunk: "main", leadSession: "ses_main", slices }),
   );
+  return root;
+};
+const words = (n: number, piece = "guide") =>
+  `**Needs you**\n1. Which part ${n}? (blocks: ${piece})`;
+
+test("Given the user is away and a piece of the plan is free, When runs end, Then the lead goes on, also in the run a hold started once it made a step, and ends when all is parked", async () => {
+  const root = planned();
   const plugin = await boot(root, { ses_main: { outcome: "succeeded" } });
-  plugin.host.last = "**Needs you**\n1. Which color? (blocks: api)";
+  plugin.host.last = words(1, "api");
   expect(await plugin.ended("ses_main")).toEqual([]);
   setAway(process.env, null);
   try {
     expect(await plugin.ended("ses_main")).toEqual(["ses_main"]);
     expect(plugin.resumed[0].text).toContain("Go on with slice docs.");
     expect(await plugin.ended("ses_main")).toEqual([]);
-    plugin.host.last = "**Needs you**\n1. Which words? (blocks: guide)";
+    commit(root, "b.txt", ["ses_main"]);
+    plugin.host.last = words(2);
     expect(await plugin.ended("ses_main")).toEqual(["ses_main"]);
-    plugin.host.last = "**Needs you**\n1. Which size? (blocks: guide)";
-    expect(await plugin.ended("ses_main")).toEqual(["ses_main"]);
-    // All parked: it ends at once.
-    plugin.host.last = "**Needs you**\n1. Which font? (blocks: docs)";
+    commit(root, "c.txt", ["ses_main"]);
+    plugin.host.last = words(3, "docs");
     expect(await plugin.ended("ses_main")).toEqual([]);
   } finally {
     endAway(process.env);
+  }
+});
+
+test("Given a provider that words its item anew each time, Then the lead goes on once without a step, and five times in all with one each time", async () => {
+  for (const [steps, most] of [
+    [false, 1],
+    [true, 5],
+  ] as const) {
+    const root = planned();
+    const plugin = await boot(root, { ses_main: { outcome: "succeeded" } });
+    setAway(process.env, null);
+    try {
+      for (let n = 0; n < 9; n++) {
+        plugin.host.last = words(n);
+        await plugin.ended("ses_main");
+        if (steps) commit(root, `s${n}.txt`, ["ses_main"]);
+      }
+      expect(plugin.resumed).toHaveLength(most);
+    } finally {
+      endAway(process.env);
+    }
   }
 });

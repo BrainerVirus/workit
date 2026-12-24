@@ -496,6 +496,16 @@ export const pieceRows = (
   return read.ok ? { ok: true, value: read.value.toReversed() } : read;
 };
 
+/** How many commits `session` and its helpers made, and pieces they began. */
+export const stepCount = (cwd: string, session: string): LedgerResult<number> => {
+  const read = scan(
+    cwd,
+    { types: ["commit.recorded", "fanout.worktree.created"], text: session },
+    ({ actor }) => actor.session === session || actor.session?.startsWith(`${session}:`) === true,
+  );
+  return read.ok ? { ok: true, value: read.value.length } : read;
+};
+
 /** The newest next step that `session` recorded, unless its branch landed since. */
 export const lastStep = (cwd: string, session: string): LedgerResult<StoredRow | null> => {
   const step = newest(

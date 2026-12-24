@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { readAway, type Away } from "../catch-up-away";
 import { currentBranch } from "../git/rev";
-import { lastStep, pieceRows } from "../ledger-queries";
+import { lastStep, pieceRows, stepCount } from "../ledger-queries";
 import { passes, str, type StoredRow } from "../ledger";
 import { quoted, shortId, waitingInSession, type OpenAsk } from "../needs-you";
 import { resolveStore } from "../store/paths";
@@ -15,7 +15,7 @@ import { cut, keepQuestions } from "./needs-you";
 import { personSession, typedByPerson } from "./person-seen";
 import type { HookDecision, HookInput } from "./protocol";
 import { guardedBranch } from "./raw-git";
-import { readSessionMarker, sessionMarkerFile, updateSessionMarker } from "./session-marker";
+import { sessionMarkerFile } from "./session-marker";
 import { readPlans } from "./standing";
 
 const minute = (at: string): string => `${at.slice(0, 16).replace("T", " ")} UTC`;
@@ -225,25 +225,48 @@ export function parkQuestions(input: HookInput, questions: unknown): string | nu
   }
 }
 
+/** So often in one absence a session goes on, whatever its items say. */
+const MOST_GOES = 5;
+
+/** `items`: those it went on for; `steps`: how many steps were recorded then. */
+type Goes = { since: string; items: string[]; steps: number };
+
+/** What a session went on for in this absence; null when nobody can tell. */
+const goesIn = (file: string, since: string): Goes | null => {
+  const none = { since, items: [], steps: -1 };
+  try {
+    const goes = JSON.parse(fs.readFileSync(file, "utf8")) as Goes;
+    if (goes.since !== since) return none;
+    return Array.isArray(goes.items) && typeof goes.steps === "number" ? goes : null;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? none : null;
+  }
+};
+
 /**
- * A stop while the person is away and a free piece is left: the agent goes on,
- * once per parked item, so it always ends. Null leaves the stop as it is.
+ * A stop while the person is away and a free piece is left: the agent goes on.
+ * Three bounds, since an item's words are the agent's and change: once per
+ * item, only after a commit or a begun piece since the last time, and at most
+ * MOST_GOES times in one absence. A guess from the text never counts, nor does
+ * a count that cannot be kept. Null leaves the stop as it is.
  */
-export function awayStop(input: HookInput): HookDecision | null {
+export function awayStop(input: HookInput): Extract<HookDecision, { kind: "continue" }> | null {
   try {
     const away = readAway();
     const at = away && personSession(input);
-    const file = at && sessionMarkerFile(input, at.session, at.store);
-    const read = at && waitingInSession(input.cwd, at.session);
-    if (!away || !at || !file || !read?.ok) return null;
-    const before = readSessionMarker(file).stops;
-    const key = ({ item }: OpenAsk) => `away:${away.since}:${item}`;
-    const next = read.value.find((ask) => !before.includes(key(ask)));
+    const marker = at && sessionMarkerFile(input, at.session, at.store);
+    const goes = marker ? goesIn(`${marker}.goes`, away.since) : null;
+    if (!at || !goes || goes.items.length >= MOST_GOES) return null;
+    const read = waitingInSession(input.cwd, at.session);
+    if (!read.ok) return null;
+    const next = read.value.find(({ via, item }) => via !== "text" && !goes.items.includes(item));
     const pieces = next ? freePieces(input.cwd, at.session, read.value) : [];
     if (!next || !pieces.length) return null;
-    // Not written, it would hold for ever.
-    if (!updateSessionMarker(file, (fresh) => ({ ...fresh, stops: [...fresh.stops, key(next)] })))
-      return null;
+    const steps = stepCount(input.cwd, at.session);
+    if (!steps.ok || steps.value <= goes.steps) return null;
+    const kept: Goes = { ...goes, items: [...goes.items, next.item], steps: steps.value };
+    fs.mkdirSync(path.dirname(`${marker}`), { recursive: true });
+    fs.writeFileSync(`${marker}.goes`, JSON.stringify(kept));
     return {
       kind: "continue",
       reason: `Workit: the user is away. [${shortId(next)}] "${cut(quoted(next.text), 120)}" is parked for them${next.piece ? ` and blocks ${cut(quoted(next.piece), 60)}` : ""}; do not wait for it. ${goOn(pieces)} This allows nothing new. If you cannot go on with that, say so once and end.`,

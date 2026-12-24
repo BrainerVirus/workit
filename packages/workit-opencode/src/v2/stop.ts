@@ -145,7 +145,7 @@ export const createStopControl = (root: string, port: StopPort) => {
         const lastMessage = lastAssistantText(messages);
         recordRunAsks(input(lastMessage), answersOf(messages, session.busy));
         // The run a hold started: it ends freely, however it ended. While the user
-        // is away it may still go on, once for each item that waits for them.
+        // is away it may still go on, within the bounds of `awayStop`.
         if (last.free && !(finished && readAway())) {
           takeRunEnd(marker, order, false);
           return false;

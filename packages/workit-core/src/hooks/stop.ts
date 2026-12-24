@@ -382,7 +382,7 @@ export function stopObligation(
 export function stopDecision(input: HookInput, descriptor: HostDescriptor): HookDecision {
   const event = input.event;
   if (event.kind !== "stop") return NONE;
-  // Before the loop guard and the question: each parked item goes on once by itself.
+  // Before the loop guard and the question: while the user is away it has bounds of its own.
   const away = awayStop(input);
   if (away) return away;
   if (event.stopHookActive) return NONE;
