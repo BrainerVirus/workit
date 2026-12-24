@@ -14,10 +14,11 @@ import { git } from "@workit-dev/core/src/git/ops";
 import { currentBranch } from "@workit-dev/core/src/git/rev";
 import { awayLine, awayNote, wayOn } from "@workit-dev/core/src/hooks/away";
 import { cut, parkAsk } from "@workit-dev/core/src/hooks/needs-you";
+import { forgetPersonSeen, personSession } from "@workit-dev/core/src/hooks/person-seen";
 import type { HookInput } from "@workit-dev/core/src/hooks/protocol";
 import { guardedBranch } from "@workit-dev/core/src/hooks/raw-git";
 import { actorFromEnv, appendObserved, type LedgerActor } from "@workit-dev/core/src/ledger";
-import { lastTyped, pushedRow } from "@workit-dev/core/src/ledger-queries";
+import { lastEndedByAgent, lastTyped, pushedRow } from "@workit-dev/core/src/ledger-queries";
 import { quoted, shortId } from "@workit-dev/core/src/needs-you";
 import { emit, fail, ok, type Io } from "../output";
 
@@ -67,6 +68,16 @@ const set = (io: Io, actor: LedgerActor, until: string | undefined): number => {
           { unblock: "the user runs workit away in a terminal" },
         ),
       );
+    // Else an agent that ends it and sets it again would count its stops anew.
+    const ended = lastEndedByAgent(io.cwd);
+    if (!ended.ok) return emit(io, fail(ended.code, ended.error));
+    if (ended.value && typed.value.at <= ended.value.at)
+      return emit(
+        io,
+        fail("blocked", "it ended after the user's last message: only a new one sets it again", {
+          unblock: "the user says again that they leave, or runs workit away in a terminal",
+        }),
+      );
   }
   let away: Away;
   try {
@@ -102,6 +113,9 @@ const end = (io: Io, actor: LedgerActor): number => {
     );
   }
   if (away) appendObserved(io.cwd, { type: "away.ended", since: away.since, actor });
+  // Their next message has its row even within the minute: it may set it again.
+  const at = away && personSession(hookInput(io, actor));
+  if (at) forgetPersonSeen(hookInput(io, actor), at);
   return emit(io, ok({ ended: away }), () =>
     away ? "the user is back; what waits for them: workit catch-up" : "nobody was away",
   );
