@@ -6,7 +6,11 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { liveApprovalRequest } from "@/packages/workit-core/src/approvals/store";
+import {
+  consumeApproval,
+  createApprovalRequest,
+  recordApprovalGrant,
+} from "@/packages/workit-core/src/approvals/store";
 import { resolveAutonomy } from "@/packages/workit-core/src/autonomy";
 import { endAway, readAway, setAway } from "@/packages/workit-core/src/catch-up-away";
 import { prLaneGate } from "@/packages/workit-core/src/core/policy/pr-lane";
@@ -125,6 +129,31 @@ const verdict = (json: Record<string, unknown>) => {
   ];
 };
 
+/** A real request, its real yes and what uses it up, all in the throwaway store. */
+const approvals = () => {
+  round += 1;
+  const fields = {
+    kind: "discard-work" as const,
+    action: "workit gc",
+    // Another target each time: a yes for this one with another subject would read as stale.
+    target: { repo: `${cwd}-${round}` },
+    effect: "deletes a worktree",
+    subject: {},
+  };
+  const use = () => {
+    const used = consumeApproval(fields, { session: "s-a", verb: "gc" });
+    return used.ok ? "ok" : used.code;
+  };
+  const without = use();
+  const { id } = createApprovalRequest(fields, { session: "s-a" });
+  const yes = { id, session: null, toolUseId: null };
+  // A host's yes without the ask that showed it is none.
+  const forged = recordApprovalGrant({ ...yes, host: "claude_code", via: "host" }).ok;
+  const granted = recordApprovalGrant({ ...yes, host: "terminal", via: "terminal" }).ok;
+  return { without, forged, granted, used: [use(), use()] };
+};
+let round = 0;
+
 const answers = (): Record<string, unknown> => {
   const out: Record<string, unknown> = {};
   for (const [host, adapter] of [
@@ -174,7 +203,7 @@ const answers = (): Record<string, unknown> => {
   out.grants = resolveAutonomy(cwd);
   const judging = verdictRows(cwd);
   if (!judging.ok) throw new Error(judging.error);
-  out.approval = liveApprovalRequest("ap_aaaaaaaa");
+  out.approvals = approvals();
   const check = checkVerdicts(cwd, "feature/x", judging.value);
   out.merge = prLaneGate(cwd, check, { branch: "feature/x", base: "main", head: check.head! });
   return out;
@@ -187,6 +216,12 @@ test("Given every gate, grant and approval, When the user is away, Then each ans
   );
   // The list reaches refusals, asks and calls that run.
   expect([...kinds].toSorted()).toEqual(["ask", "deny", "undefined"]);
+  expect(here.approvals).toEqual({
+    without: "approval_needed",
+    forged: false,
+    granted: true,
+    used: ["ok", "approval_consumed"],
+  });
   setAway(process.env, null);
   const away = answers();
   expect(readAway()).not.toBeNull();
