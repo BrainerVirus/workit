@@ -14,11 +14,13 @@ export type Ask = {
   piece?: string;
 };
 
-/** `unsure`: what a paragraph between the items asks. */
-export type AskList = { asks: Ask[]; unsure?: Ask[] };
+/** `own`: some of it stands under "Needs you" itself; `unsure`: what a paragraph between the items asks. */
+export type AskList = { asks: Ask[]; own?: true; unsure?: Ask[] };
 
 const HEADING =
   /^\s*(?:#{1,6}\s*|\*\*)\W{0,20}((?:still |also )?(?:needs? (?:you|your \w+)|(?:what )?i need (?:from )?you|waiting (?:on|for) you|(?:\w+ )?(?:decisions?|questions?|steps?|to-?dos?) for you|(?:still )?pending (?:for|on) you|for you|your (?:call|decision|turn)|yours to decide|still yours|for you to (?:do|decide)|preguntas para ti|necesito de ti|pendiente tuyo|te necesita|precisa de você)[^*\n]{0,40})\W{0,20}?(?:\*\*)?:?/i;
+/** Of these only the list that the contract asks for, which has all that is open. */
+const OWN_HEADING = /(?<!\p{L})(?:needs? you|te necesita|precisa de você)(?!\p{L})/iu;
 /** The contract's own heading, which a weak model may leave without its marks. */
 const BARE_NEEDS_YOU = /^\W{0,20}needs you\W{0,20}(?:\d+\W{0,20})?$/i;
 const BULLET =
@@ -371,6 +373,14 @@ const same: Mask = (text) => text;
 export const readList = (text: string, mask = same): AskList | null => {
   let listed: Listed | null = null;
   let level: Level | null = null;
+  let own = false;
+  /** Where the items under "Needs you" start; null under another heading. */
+  let from: number | null = null;
+  const real = (item: string): boolean => /\p{L}/u.test(item) && !NOTHING.test(item);
+  const close = (all: Listed): void => {
+    all.end();
+    own ||= from !== null && all.items.slice(from).some(real);
+  };
   for (const line of spoken(text)) {
     if (typeof line !== "string") {
       if (level) listed?.block(line, mask);
@@ -378,20 +388,21 @@ export const readList = (text: string, mask = same): AskList | null => {
     }
     const bare = BARE_NEEDS_YOU.test(line);
     const heading = bare ? null : HEADING.exec(line);
-    const own = levelOf(line);
-    if (level && listed && own && !ends(level, own)) listed.line(line);
+    const next = levelOf(line);
+    if (level && listed && next && !ends(level, next)) listed.line(line);
     else if (bare || heading) {
-      listed?.end();
+      if (listed) close(listed);
       listed = new Listed(listed);
-      level = own ?? { bold: true };
+      from = bare || OWN_HEADING.test(heading?.[1] ?? "") ? listed.items.length : null;
+      level = next ?? { bold: true };
       const rest = heading ? behind(line, heading) : "";
       if (/\p{L}/u.test(rest)) listed.line(rest);
-    } else if (level && own) level = null;
+    } else if (level && next) level = null;
     else if (level) listed?.line(line);
   }
   if (!listed) return null;
-  listed.end();
-  const items = listed.items.filter((item) => /\p{L}/u.test(item) && !NOTHING.test(item));
+  close(listed);
+  const items = listed.items.filter(real);
   const unsure = listed.prose.flatMap((paragraph) =>
     sentences(paragraph).filter((sentence) => asking(sentence, true)),
   );
@@ -402,6 +413,7 @@ export const readList = (text: string, mask = same): AskList | null => {
       ...items.slice(0, MOST).map((item) => askOf(mask(item))),
       ...(more > 0 ? [{ text: `${more} more in the list of this answer` }] : []),
     ],
+    ...(own ? { own } : {}),
     ...(unsure.length ? { unsure: unsure.map((sentence) => askOf(mask(sentence))) } : {}),
   };
 };

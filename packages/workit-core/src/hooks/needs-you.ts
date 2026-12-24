@@ -145,10 +145,9 @@ const rowsFor = (
   // What the person wrote after this answer is no answer to what it left out.
   const until = at === undefined ? before : before.filter((row) => Date.parse(row.at) <= at);
   const said = new Set(asks.map(({ item }) => item));
+  const says = nothing ? "nothing" : by === "list" ? "list" : null;
   const { kept, left } =
-    by === "list" || nothing
-      ? listedItems(until, session, said, { list: !nothing, pasted })
-      : { kept: [], left: [] };
+    via === "list" ? listedItems(until, session, said, { says, pasted }) : { kept: [], left: [] };
   const asked = asks.map((ask) =>
     askedRow(
       ask,
@@ -296,15 +295,31 @@ const keep = (input: HookInput, found: readonly Found[]): void => {
       // A list that only repeats items is no news.
       due: last?.due || news,
       turns: turnsOpen(known, session),
-      pasted: 0,
+      pasted: asked.some(({ via, by = via }) => by === "list") ? 0 : last?.pasted,
       said: Object.fromEntries([...said].filter(([item]) => open.has(item))),
     });
   // An answer often comes within the minute in which a second message is not recorded.
   forgetPersonSeen(input, person);
 };
 
-/** One text of the agent, and when it was done with it (epoch ms). */
-export type Answer = { text: string; at?: number };
+/**
+ * One text of the agent, and when it was done with it (epoch ms). `cut`: the host
+ * says that it is not whole (the token limit, an error, an abort); `goesOn`: the
+ * next one continues it.
+ */
+export type Answer = { text: string; at?: number; cut?: boolean; goesOn?: boolean };
+
+/** `answers` with each cut one and its continuation as one, unless that starts a list of its own. */
+const whole = (answers: readonly Answer[]): Answer[] => {
+  const joined: Answer[] = [];
+  for (const answer of answers) {
+    const before = joined.at(-1);
+    if (before?.goesOn && !readList(answer.text))
+      joined.splice(-1, 1, { ...answer, text: before.text + answer.text });
+    else joined.push(answer);
+  }
+  return joined;
+};
 
 /**
  * The answers of one run, oldest first: the list of each, and of the last also
@@ -314,14 +329,16 @@ export function recordRunAsks(input: HookInput, answers: readonly Answer[]): voi
   try {
     keep(
       input,
-      answers.flatMap(({ text, at }, nth): Found[] => {
+      whole(answers).flatMap(({ text, at, cut: part }, nth, { length }): Found[] => {
         if (!text.trim()) return [];
         const list = readList(text, redactProse);
-        const last = nth === answers.length - 1;
+        const last = nth === length - 1;
         const unsure = list ? (list.unsure ?? []) : last ? readSentences(text, redactProse) : [];
-        const nothing = !list && saysNothing(text);
+        const nothing = !list && !part && saysNothing(text);
+        // What is not the agent's whole list says nothing about what it lacks.
+        const by = list?.own && !part ? {} : { by: "other" as const };
         return [
-          ...(list ? [{ list, via: "list" as const, at }] : []),
+          ...(list ? [{ list, via: "list" as const, at, ...by }] : []),
           ...(nothing ? [{ list: { asks: [] }, via: "list" as const, at, nothing }] : []),
           { list: { asks: unsure }, via: "text", at },
         ];

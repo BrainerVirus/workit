@@ -438,6 +438,70 @@ test("Given a run that goes on after an answer with a list, When it ends, Then t
   expect(words()).toEqual(["Pick a color"]);
 });
 
+test("Given an answer that OpenCode reports as cut or failed, When its list lacks an answered item, Then the item stays; the message that goes on completes the list", async () => {
+  const cases: [string, object, unknown[], string[]][] = [
+    [
+      "failed",
+      { finish: "error", error: { type: "aborted" } },
+      [],
+      ["Pick a color", "Change the lab password"],
+    ],
+    ["aborted", { error: { type: "aborted" } }, [], ["Pick a color", "Change the lab password"]],
+    ["whole", { finish: "stop" }, [], ["Change the lab password"]],
+    [
+      "a message between",
+      { finish: "length" },
+      [{ type: "user", text: "wait" }],
+      ["Pick a color", "Change the lab password"],
+    ],
+  ];
+  for (const [name, end, between, left] of cases) {
+    const root = repo();
+    const busy = Date.now() - HOUR;
+    const plugin = await boot(root, {
+      ses_main: { outcome: "succeeded", time: { busy, idle: busy + 9 } },
+    });
+    const actor = { host: "opencode", session: "ses_main", agentId: null };
+    const ask = (item: string, text: string) =>
+      appendObserved(root, { type: "needs.asked", actor, item, text, via: "list", by: "list" });
+    ask("a1a1a1a1a1a1", "Pick a color");
+    appendObserved(root, { type: "person.seen", actor });
+    const at = Date.now() + 1000;
+    const wrote = (text: string, extra = {}) => ({
+      type: "assistant",
+      time: { created: at, completed: at },
+      content: [{ type: "text", text }],
+      ...extra,
+    });
+    plugin.host.earlier = [wrote("**Needs you**\n1. Change the lab password", end), ...between];
+    plugin.host.last = "All is pushed.";
+    await plugin.ended("ses_main");
+    expect(
+      waiting(root).map(([, text]) => text),
+      name,
+    ).toEqual(left);
+  }
+  const root = repo();
+  const busy = Date.now() - HOUR;
+  const plugin = await boot(root, {
+    ses_main: { outcome: "succeeded", time: { busy, idle: busy + 9 } },
+  });
+  plugin.host.earlier = [
+    {
+      type: "assistant",
+      finish: "length",
+      time: { created: busy + 1, completed: busy + 2 },
+      content: [{ type: "text", text: "**Needs you**\n1. Change the la" }],
+    },
+  ];
+  plugin.host.last = "b password\n2. Pick a color";
+  await plugin.ended("ses_main");
+  expect(waiting(root).map(([, text]) => text)).toEqual([
+    "Change the lab password",
+    "Pick a color",
+  ]);
+});
+
 /** A lead with a plan of two pieces that nobody began. */
 const planned = (): string => {
   const root = repo("commit");

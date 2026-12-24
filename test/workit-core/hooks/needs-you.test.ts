@@ -129,6 +129,71 @@ for (const host of HOSTS) {
   });
 }
 
+test("Given an answered item, When a list leaves it out, Then only one under the agent's own heading hides it, in each language it is read in", () => {
+  const under = (heading: string) => {
+    const cwd = repo();
+    answers(CLAUDE, cwd, list(COLOR));
+    writes(CLAUDE, cwd);
+    answers(CLAUDE, cwd, `Done.\n\n${heading}\n1. ${PASSWORD}`);
+    return texts(cwd);
+  };
+  for (const own of [
+    "**Needs you**",
+    "## Needs you (2)",
+    "Needs you:",
+    "**Te necesita**",
+    "### Precisa de você",
+  ])
+    expect(under(own), own).toEqual([PASSWORD]);
+  for (const other of [
+    "**Decisions for you**",
+    "## Questions for you",
+    "**Your call**",
+    "**Needs your review**",
+    "**Needs you**: nothing\n\n**Decisions for you**",
+  ])
+    expect(under(other), other).toEqual([BLUE, PASSWORD]);
+  expect(under("**Decisions for you**\n1. Tabs?\n\n**Needs you**")).toEqual(["Tabs?", PASSWORD]);
+});
+
+test("Given an item of an earlier version, When a list under another heading comes after a message, Then that says nothing about it", () => {
+  const input = { ...inputOf(repo()), host: "claude_code" as const };
+  oldLedger(input.cwd, ["Alpha?", null, null]);
+  recordAnswerAsks(input, `**Decisions for you**\n1. ${PASSWORD}`);
+  expect(texts(input.cwd)).toEqual(["Alpha?", PASSWORD]);
+});
+
+test("Given an answer that was cut off, When its list lacks an item, Then it adds and hides nothing; with its continuation it is one list", () => {
+  const start = () => {
+    const input = inputOf(repo());
+    recordAnswerAsks(input, list(COLOR, PASSWORD));
+    recordPersonSeen(input, "blue");
+    return input;
+  };
+  const at = Date.now() + 1000;
+  const [first, second] = [list("Pick a layout", "Change the la"), "b password"];
+  const alone = start();
+  recordRunAsks(alone, [{ text: first, at, cut: true }]);
+  expect(texts(alone.cwd).slice(0, 3)).toEqual([BLUE, PASSWORD, "Pick a layout"]);
+  const silent = start();
+  recordPersonSeen(silent, "go on");
+  recordRunAsks(silent, [{ text: "Nothing needs you.", at, cut: true }]);
+  expect(texts(silent.cwd)).toEqual([BLUE, PASSWORD]);
+  const joined = start();
+  recordRunAsks(joined, [
+    { text: first, at, cut: true, goesOn: true },
+    { text: second, at: at + 1 },
+  ]);
+  expect(texts(joined.cwd)).toEqual([PASSWORD, "Pick a layout"]);
+  // One that starts over is a list of its own.
+  const again = start();
+  recordRunAsks(again, [
+    { text: list("Pick a layout"), at, cut: true, goesOn: true },
+    { text: list("Pick a layout", PASSWORD), at: at + 1 },
+  ]);
+  expect(texts(again.cwd)).toEqual([PASSWORD, "Pick a layout"]);
+});
+
 test("Given an open item, When the answer says that nothing waits, Then it is believed only after two messages of the person; an answer that says nothing about it changes nothing", () => {
   const cwd = repo();
   answers(CLAUDE, cwd, list(COLOR));
@@ -590,7 +655,7 @@ test("Given an unsure item, When two typed messages pass in which no answer repe
   expect(texts(cwd)).toEqual([PASSWORD]);
 });
 
-test("Given a question in the text or under another heading, When the stop hook runs, Then it is added, the first unsure; only the list takes one out that it does not have", () => {
+test("Given a question in the text or under another heading, When the stop hook runs, Then it is added, the first unsure, and takes no listed item out", () => {
   const cwd = repo();
   answers(CLAUDE, cwd, list(PASSWORD));
   writes(CLAUDE, cwd);
@@ -598,6 +663,7 @@ test("Given a question in the text or under another heading, When the stop hook 
   expect(texts(cwd)).toEqual([PASSWORD, "Should I post it?"]);
   answers(CLAUDE, cwd, "**Decisions for you**\n- Tabs or one page?");
   expect(open(cwd).map((ask) => [ask.text, ask.via])).toEqual([
+    [PASSWORD, "list"],
     ["Should I post it?", "text"],
     ["Tabs or one page?", "list"],
   ]);

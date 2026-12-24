@@ -167,8 +167,12 @@ export const askedIn = (rows: readonly StoredRow[]): Asked[] => {
   return [...items.values()];
 };
 
-/** Where an ask came from: `park` is one that the person had not read when they next wrote. */
-export type AskSource = AskedVia | "park";
+/**
+ * Where an ask came from. `list`: a whole "Needs you" list, which has all that is
+ * open; `other`: a list under another heading, or one that was cut off. `park`:
+ * the person had not read it when they next wrote.
+ */
+export type AskSource = AskedVia | "other" | "park";
 
 /**
  * `turns`: the messages of the person since it was last asked. `later`: a list
@@ -280,22 +284,25 @@ export const turnsOpen = (rows: readonly StoredRow[], session: string): number |
  * What an answer of `session` says of the items that were open before it, when
  * the person wrote since they were last asked: `kept` are asked again (`said`),
  * `left` are left out, so probably answered. `pasted`: how many of the person's
- * messages were only a pasted text, which answers nothing.
+ * messages were only a pasted text, which answers nothing. `says`: a whole list,
+ * that nothing waits, or neither, which leaves nothing out.
  */
 export const listedItems = (
   rows: readonly StoredRow[],
   session: string,
   said: ReadonlySet<string>,
-  { list, pasted }: { list: boolean; pasted: number },
+  { says, pasted }: { says: "list" | "nothing" | null; pasted: number },
 ): { kept: (OpenAsk & { old: boolean })[]; left: OpenAsk[] } => {
   const wrote = [...track(rows).open.values()].filter(
     (ask) => ask.session === session && ask.turns > 0,
   );
-  const left = wrote.filter(
-    ({ item, turns }) => !said.has(item) && turns - pasted >= (list ? 1 : NOTHING_TURNS),
-  );
+  const enough = says === "list" ? 1 : NOTHING_TURNS;
+  const left = says
+    ? wrote.filter(({ item, turns }) => !said.has(item) && turns - pasted >= enough)
+    : [];
   // A pasted text is counted once: what it leaves open starts anew.
-  const kept = wrote.filter((ask) => said.has(ask.item) || (pasted > 0 && !left.includes(ask)));
+  const anew = says !== null && pasted > 0;
+  const kept = wrote.filter((ask) => said.has(ask.item) || (anew && !left.includes(ask)));
   return { kept, left };
 };
 
