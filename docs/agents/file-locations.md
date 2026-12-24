@@ -134,6 +134,7 @@ the per-clone kinds.
 | `<git-common-dir>/workit/blobs`      | per clone                 | stored candidates, the file copy of `workit check` logs (`blobs/logs`, pruned by `workit gc`), verdict captures (`blobs/captures`) | the task store, `workit check`, `workit ledger verdict` |
 | `<git-common-dir>/workit/plans`      | per clone                 | plan files (shape, fanout plan JSON, the one-slice plan an ad-hoc `fanout worktree create <slice>` writes): `workit dir plans` | agents, `workit fanout worktree create` |
 | `<git-common-dir>/workit/retros`     | per clone                 | retro reports and unposted `workit feedback` drafts (mode 0600): `workit dir retros` | agents (workit-retro), `workit feedback` |
+| `<git-common-dir>/workit/requests`   | per clone                 | the messages the user typed while `requests` is on, masked, one `<message>.txt` each, and `<host>.unread`, why a host's last session was not read (dir 0700, files 0600). A message ends after 14 days, when `requests` is off and with `workit requests --forget` ([requests.md](../specs/requests.md)) | the hooks of Claude Code's mod and the OpenCode plugin |
 | `<git-common-dir>/workit/handoffs`   | per clone                 | handoff notes too long for `--note`: `workit dir handoffs`                                           | agents (workit-continue)                              |
 | `<git-common-dir>/workit/notes`      | per clone                 | an agent's or user's notes, never in `.workit/`: `workit dir notes`                                 | agents, the user; `workit doctor --fix` moves untracked `.workit/` files here |
 | `<worktree>/.workit-scratch`         | per worktree              | a verifier's or reviewer's probes in the candidate worktree (hidden through `info/exclude`); a worker's scratch is `<state>/scratch/<repo>/<slice>` | the judge agents                                      |
@@ -147,7 +148,8 @@ the next message may need a note (`due`; else the prompt hook does not read the
 ledger), the ids of the open items and the host's message id at the last note, and
 the characters of all notes, never a text. `skills-<session>.json.compact` holds the time
 at which the session's last summary was asked for and, until it came, the word of its heading; `.recap` beside it is empty and there while an OpenCode session
-still has to get the recap, also after a restart. `person.seen` is empty: its mtime is the
+still has to get the recap, also after a restart. `.requests` beside it is empty and there while one of the
+session's messages is read by the small model; a minute old it no longer counts. `person.seen` is empty: its mtime is the
 person's last message in any session of the repository. `catch-up-<epoch ms>.shown` is empty:
 the catch-up for the absence that began then was shown; the next one replaces it.
 `skills-<session>.json…` files ending in `.away` hold the start of the absence that the session was told

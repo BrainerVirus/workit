@@ -206,7 +206,7 @@ setup wizard offers), `catchUp` (`auto`, the default, shows the
 `workit catch-up --set <mode>`), `requests` (`off`, the default, or `silent`: a small model of
 the session's own provider reads each message you type, masked, and takes down what you ask
 for; only `workit requests` shows it), `requestsModels` (that small model by provider id, for
-a provider other than Anthropic: [requests](../specs/requests.md#model)) and the global `branchPolicy`/`commitPolicy`. `vcs.json`
+a provider other than Anthropic: [what you asked for](concepts.md#what-you-asked-for)) and the global `branchPolicy`/`commitPolicy`. `vcs.json`
 holds the fallback `provider` (`github` or `gitlab`) and
 `defaultTargetBranch`, `github`/`gitlab` blocks whose `host` names a
 self-hosted forge (the editor schema also lists `apiUrl` and `tokenFile`

@@ -18,12 +18,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The catch-up panel in OpenCode Desktop can be made a small chip in the row above the message box: its items roll by, it stops under the pointer or by a button, the arrow keys step through them, and the choice is kept
 - `workit requests` lists what you asked for, in your own words. A small model of your session's own provider reads each message you type beside the session, on Claude Code and OpenCode; nothing shows in the chat. Off until you set `"requests": "silent"` in `config.json`; Anthropic has a default model, `requestsModels` names one for another provider
-- `workit requests --review` lists last week's messages beside what was taken down from each, and `--drop <id>` closes one
+- `workit requests --review` lists last week's messages beside what was taken down from each, `--drop <id>` closes one, and `--forget` erases those messages, which otherwise go after 14 days. A message that talks of a password or a key is neither sent nor kept, and undoing a message takes its requests back
+- `workit requests` and `workit doctor` say why nothing is taken down: off, no small model for your provider, or a limit
 - Quote an item of the panel with a comment, as in the conversation
 - `/workit-catch-up`, also in the command palette, opens the panel again with what is so now. For that the app asks once more to enable the panel, now with "Call server plugin RPC methods": the panel asks Workit's own part for the open points. After your next message it stays as a chip while questions wait for you, and answered questions leave it
 
 ### Fixed
 
+- What Workit keeps of an agent's words also masks a password after "is:" ("the password is: …"), after "pass:" and "pw:", and a passcode
 - Catch-up: a question asked again in nearly the same words stays one item, with its earlier words under `--expired`
 - Catch-up: Running shows one line per branch, and Trouble ends when any session passes the check at the last commit, or the branch is merged, closed or deleted
 - Catch-up: on OpenCode a list cut by the token limit is one with its rest, paths keep their underscores, and the list's heading is also read as `__Needs you__`, `Te necesita:` and `Precisa de você:`

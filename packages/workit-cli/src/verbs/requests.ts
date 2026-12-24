@@ -48,11 +48,11 @@ const review = (io: Io): number => {
   const read = reviewRequests(io.cwd);
   if (!read.ok) return emit(io, fail(read.code, read.error));
   const messages = read.value;
-  const count = (...kinds: string[]): number =>
-    messages.flatMap((each) => each.taken).filter(({ what }) => kinds.includes(what)).length;
+  const taken = messages.flatMap((each) => each.taken);
+  const count = (kind: string): number => taken.filter(({ what }) => what === kind).length;
   const counts = {
     messages: messages.length,
-    taken: count("asked", "again"),
+    taken: count("asked") + count("again"),
     changed: count("changed"),
     dropped: count("dropped"),
     unread: messages.filter(({ how }) => how !== "read").length,

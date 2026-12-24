@@ -104,7 +104,7 @@ a session. A `?` item that no answer repeats during two of your messages expires
 the next one, and is counted and listed with the others.
 
 Workit keeps the agent's words, with secrets, e-mail addresses and codes in links
-masked. Your own are never kept: an answer in the question tool is stored only
+masked. Your own are not kept for this: an answer in the question tool is stored only
 when it is one of the options the agent offered.
 
 ## What a compaction keeps
@@ -244,6 +244,26 @@ question that waits, never a permission. On Codex, which has no question tool th
 agent gets the line and the stop goes on; nothing is refused. In a folder without git, or a
 repository where Workit keeps nothing yet, a question cannot be kept for you, so it is asked as
 usual; only a new session there hears that you are away.
+
+## What you asked for
+
+Off by default. With `"requests": "silent"` in [`config.json`](configuration.md#config-files) a small model reads each message you
+type to a main session in Claude Code or OpenCode and takes down what you ask for, in your own words. Nothing shows in the chat, and your
+agent does not hear of it. `workit requests` lists it, `--drop <id>` closes one, and `--review` puts the last 7 days' messages beside what
+was taken down, so that you can count what is missing or too much. When nothing is read, `workit requests` and `workit doctor` say why.
+Undoing a message in OpenCode, or `/rewind` in Claude Code, takes its requests back. Codex has no way to do this yet.
+
+- **What is sent, and to whom.** Your message without pasted text, code blocks and lines that start with `>`, the open requests of the repository, and the last
+  600 characters of the agent's answer before it. Only to the provider your session runs on, with the same login: Haiku for Anthropic,
+  for another one the model you name in `requestsModels`. Tokens, keys and e-mail addresses are masked first, and a message that talks of a password, a
+  key or a pin is not sent at all. OpenCode does not mark pasted text, so there a paste without `>` is sent.
+- **What each message costs.** About 700 tokens: some $0.0001 with Haiku 5.5, on your plan or your key. A paid model never reads for a free session.
+- **What is kept, and how long.** On this machine, in the repository's `.git/workit`: the short words of each request in the ledger, for good, and the messages
+  in `requests/`, readable only by you, for 14 days.
+- **How to erase it.** `workit requests --forget` removes the messages at once; setting `requests` to `off` does so at your next message. The ledger's short words stay,
+  since a ledger has no erase; `--drop` closes a request.
+
+The rules and the numbers: [requests](../specs/requests.md).
 
 ## Daily workflow
 

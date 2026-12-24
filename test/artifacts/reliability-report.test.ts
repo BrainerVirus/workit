@@ -69,13 +69,13 @@ test(
     // passes (the PATH node meets the floor); legacy_dirs passes (no pre-XDG dir);
     // legacy_scope passes (no pre-1.0.0 install); grant_seal passes (no
     // workspace entries: nothing to seal, #819); stray_workit passes (no
-    // .workit state outside a repo, #892).
+    // .workit state outside a repo, #892); requests is info (off, #1367).
     expect(report.doctor).toEqual({
       ok: false,
-      passed: 44,
+      passed: 45,
       warned: 1,
       failed: 1,
-      total: 46,
+      total: 47,
       fixes: 1,
     });
     expect(report.logs).toEqual({ files: 0, events: 0 });
@@ -118,13 +118,13 @@ test(
       // check's setting, local files only); legacy_dirs passes (no pre-XDG dir);
       // legacy_scope passes (no pre-1.0.0 install); grant_seal passes (no
       // workspace entries: nothing to seal, #819); stray_workit passes (no
-      // .workit state outside a repo, #892).
+      // .workit state outside a repo, #892); requests is info (off, #1367).
       expect(report.doctor).toEqual({
         ok: false,
-        passed: 44,
+        passed: 45,
         warned: 1,
         failed: 1,
-        total: 46,
+        total: 47,
         fixes: 1,
       });
     } finally {
