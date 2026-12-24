@@ -15,11 +15,11 @@ import {
   type Part,
   type ReleaseTarget,
 } from "./release";
+import { cliInstalled, cliIsPackaged, cliNow } from "./cli-version";
+import { withScratchSync } from "./scratch";
 import { sources } from "./sources";
 import { OPENCODE_NOT_READY } from "./opencode";
 import path from "node:path";
-import { mkdtempSync, rmSync } from "../admin/guarded-fs";
-import os from "node:os";
 import { readSetupState } from "../admin/setup-state";
 import { type HostId } from "../admin/detect-hosts";
 import {
@@ -31,7 +31,6 @@ import {
 import { planHostOnlyInstall } from "../admin/setup";
 import { OPENCODE_V1_FIX } from "../admin/doctor";
 import { SUPPORT_MATRIX } from "@workit-dev/core/src/core/support-matrix";
-import cliPackage from "../../package.json" with { type: "json" };
 import { describeInstall, isOwnedWrapper } from "../install/discover";
 import { migrationCopies } from "../install/migrate";
 import { isOwnedLauncher } from "../install/owned";
@@ -49,6 +48,7 @@ import {
   errorText,
   fixFor,
   object,
+  isPast,
   registryVersion,
   runner,
   upgradePaths,
@@ -66,41 +66,12 @@ import {
 const opencodeProbe = (deps: UpgradeDeps, args: string[], probes?: ProbeCache): CommandResult => {
   const cached = probes?.get(probeKey("opencode", args));
   if (cached) return cached;
-  const scratch = mkdtempSync(path.join(os.tmpdir(), "workit-upgrade-opencode-"));
-  try {
-    return runner({ ...deps, env: opencodeScratchEnv(deps, scratch) })("opencode", args);
-  } finally {
-    rmSync(scratch, { recursive: true, force: true });
-  }
+  return withScratchSync("workit-upgrade-opencode-", (scratch) =>
+    runner({ ...deps, env: opencodeScratchEnv(deps, scratch) })("opencode", args),
+  );
 };
 
 export { probedRunner } from "./probes";
-
-/** The version `workit` runs now: the owned install, else the newest other copy; null for a local checkout. */
-const cliNow = (deps: UpgradeDeps): string | null => {
-  const { env } = upgradePaths(deps);
-  const owned = ownedVersion(env);
-  if (owned) return owned;
-  const copies = migrationCopies(env);
-  if (!copies.length) return cliIsPackaged(deps) ? cliPackage.version : null;
-  return newestCopy(copies) ?? cliPackage.version;
-};
-
-const newestCopy = (copies: ReturnType<typeof migrationCopies>): string | undefined =>
-  copies
-    .map((copy) => copy.version)
-    .filter((version): version is string => Boolean(version))
-    .reduce<string | undefined>(
-      (best, version) => (best && versionAtLeast(best, version) ? best : version),
-      undefined,
-    );
-
-const cliIsPackaged = (deps: UpgradeDeps): boolean => {
-  const script = deps.cliEntry ?? process.argv[1];
-  return Boolean(
-    script && /[\\/]node_modules[\\/]@workit-dev[\\/]cli[\\/]/.test(realpathOr(script)),
-  );
-};
 
 /** Why a host is not touched by this plan, or undefined when it is planned as usual. */
 type Held = (host: HostId, installed?: string) => { reason: string; fix: string } | undefined;
@@ -111,20 +82,23 @@ const RERUN = "workit upgrade";
  * The hosts one upgrade may touch so that every part ends on one version. A
  * host's own update command always installs its package's `latest`, so a host
  * whose latest is past the target is left as it is. When such a host is still
- * below the target, the target cannot be reached by all: then no part moves
- * (`plan.waits`). A plugin is never taken past the CLI either.
+ * below the target, or npm lacks the target for it, not all can reach it: then
+ * no part moves (`plan.waits`). Nothing is taken back. A plugin is never taken past the CLI either.
  */
-const holdHosts = (
-  plan: UpgradePlan,
+export const holdHosts = (
+  plan: Pick<UpgradePlan, "release" | "waits">,
   installed: Map<HostId, string | undefined>,
   cli: string | null,
 ): Held => {
   const release = plan.release;
   if (!release) return () => undefined;
   const reached = (version: string | undefined) =>
-    version !== undefined && versionAtLeast(version, release.version);
+    version !== undefined &&
+    (versionAtLeast(version, release.version) || isPast(version, release.version));
   const stuck = [...installed].flatMap(([host, version]) =>
-    pastTarget(release, host) && !reached(version) ? [host] : [],
+    !reached(version) && (pastTarget(release, host) || release.lacking?.includes(host))
+      ? [host]
+      : [],
   );
   if (stuck.length) plan.waits = stuck;
   return (host, version) => {
@@ -137,9 +111,14 @@ const holdHosts = (
           : `already on ${version}, ahead of the other parts, and not taken back`;
       return { reason: `${newerNote(newer)}; ${state}; ${newerAdvice(newer)}`, fix: RERUN };
     }
+    const goal = release.latest[host];
+    if (version && goal && isPast(version, goal))
+      return {
+        reason: `stays on ${version}: npm's newest is ${goal}, and nothing is taken back`,
+        fix: RERUN,
+      };
     if (reached(version)) return undefined;
     if (newer && stuck.length) return { reason: waitsNote(newer, stuck), fix: RERUN };
-    const goal = release.latest[host];
     if (cli && goal && !versionAtLeast(cli, goal))
       return {
         reason: `the CLI is ${cli}, and a plugin is never newer than the CLI: ${goal} waits for it`,
@@ -234,9 +213,16 @@ export function previewUpgrade(
       [...(withCli || cli ? (["cli"] as const) : []), ...versions.keys()],
       run,
       (deps.now ?? Date.now)(),
+      cliInstalled(deps) ?? undefined,
     );
+  const cliNext = plan.release?.latest.cli;
   const cliAfter =
-    cli && withCli && plan.release?.latest.cli && !versionAtLeast(cli, plan.release.version)
+    cli &&
+    withCli &&
+    plan.release &&
+    cliNext &&
+    versionAtLeast(cliNext, plan.release.version) &&
+    !versionAtLeast(cli, plan.release.version)
       ? plan.release.version
       : cli;
   const held = holdHosts(plan, versions, cliAfter);
@@ -523,14 +509,25 @@ export const planCli = (
   }
   const release = plan.release;
   // npm installs any CLI version, so the CLI takes the target itself.
-  const latest =
-    release && !versionAtLeast(release.version, published) ? release.version : published;
-  const installed = owned ?? newestCopy(copies) ?? cliPackage.version;
+  const latest = release?.version ?? published;
+  const installed = cliInstalled(deps) ?? published;
+  const reached =
+    owned !== null &&
+    !isPast(installed, owned) &&
+    (versionAtLeast(owned, latest) || isPast(owned, latest));
+  // Never back: nothing older goes over the newest CLI installed here, whoever installed it.
+  if (!reached && (isPast(installed, latest) || !versionAtLeast(published, latest))) {
+    plan.skipped.push({
+      host: "cli",
+      reason: `stays on ${installed}: npm's newest CLI is ${published}, and nothing older is installed over it`,
+    });
+    return;
+  }
   if (release?.newer && plan.waits && !versionAtLeast(installed, latest)) {
     plan.skipped.push({ host: "cli", reason: waitsNote(release.newer, plan.waits), fix: RERUN });
     return;
   }
-  const install = !owned || !versionAtLeast(owned, latest);
+  const install = !reached;
   // A hand-written wrapper at the launcher's place that execs the launcher is ready too.
   const launcherReady =
     isOwnedLauncher(paths.launcher) &&

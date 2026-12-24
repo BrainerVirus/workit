@@ -80,6 +80,13 @@ CLI, the plugin waits, and `workit upgrade` takes both. A release publishes only
 changed, so an hour after a version came out, a plugin that does not have it counts as current
 at its own newest version. A run that was killed half way is finished by the next one.
 
+Nothing is taken back. The target is never below the newest CLI installed here, whether Workit,
+npm or a package run by path put it there; when npm has nothing as new, the CLI stays. A
+registry mirror without publish times counts every version as fully published. When npm's time
+for a version is ahead of your clock, the plan says so, because its age cannot be read.
+`workit upgrade --check` uses the same target: it offers only what `workit upgrade` would take
+and prints the same line about a release that is still arriving.
+
 An exact pin or a local checkout is your choice: it is kept and holds nothing back.
 
 ## Installing or repairing a host

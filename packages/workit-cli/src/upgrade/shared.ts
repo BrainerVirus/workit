@@ -390,6 +390,15 @@ export const versionAtLeast = (installed: string, latest: string): boolean => {
   return true;
 };
 
+/** The x.y.z of a version, a prerelease's included. */
+export const baseVersion = (version: string): string => /^\d+\.\d+\.\d+/.exec(version)?.[0] ?? "";
+
+/** Whether going from `installed` to `other` would go back (4.1.0-beta.1 is past 4.0.0, not past 4.1.0). */
+export const isPast = (installed: string, other: string): boolean => {
+  const [from, to] = [baseVersion(installed), baseVersion(other)];
+  return from !== "" && to !== "" && from !== to && versionAtLeast(from, to);
+};
+
 export const registryVersion = (
   run: ReturnType<typeof runner>,
   name: string,

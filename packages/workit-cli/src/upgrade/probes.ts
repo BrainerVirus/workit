@@ -1,7 +1,5 @@
 import { existsSync } from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { mkdtempSync, rmSync } from "../admin/guarded-fs";
 import { type HostId } from "../admin/detect-hosts";
 import { CLI_PACKAGE } from "../update-check";
 import {
@@ -11,6 +9,7 @@ import {
   codexInventorySync,
 } from "./codex-inventory";
 import { OPENCODE_NOT_READY, waitForOpencodePlugin, type OpencodePlugin } from "./opencode";
+import { cliInstalled } from "./cli-version";
 import {
   latestsDiffer,
   newerNote,
@@ -20,6 +19,7 @@ import {
   releaseTarget,
   type Part,
 } from "./release";
+import { withScratch } from "./scratch";
 import { sources } from "./sources";
 import {
   CLAUDE_CODE_PACKAGE,
@@ -150,8 +150,8 @@ const waitForRelease = async (
   ]);
   const deadline = now() + timeoutMs;
   for (let told = false; ; told = true) {
-    const newer = releaseTarget(parts, read, now())?.newer;
-    if (!newer?.publishing || now() >= deadline) return;
+    const newer = releaseTarget(parts, read, now(), cliInstalled(deps) ?? undefined)?.newer;
+    if (!newer || newer.age === "settled" || now() >= deadline) return;
     if (!told)
       notice(
         `${newerNote(newer)}; waiting for it, at most ${Math.round(timeoutMs / 60_000)} minutes\n`,
@@ -193,8 +193,7 @@ export const runProbes = async (
   const probes: [string, string[], ReturnType<typeof asyncRunner>][] = [];
   const add = (command: string, args: string[], runWith = run) =>
     probes.push([command, args, runWith]);
-  const scratch = mkdtempSync(path.join(os.tmpdir(), "workit-upgrade-opencode-"));
-  try {
+  const probed = await withScratch("workit-upgrade-opencode-", async (scratch) => {
     if (hosts.includes("opencode") && existsSync(paths.opencodeConfig)) {
       if (!options.check) {
         const opencode = asyncRunner(
@@ -234,40 +233,41 @@ export const runProbes = async (
               : { status: 1, stdout: "", stderr: OPENCODE_NOT_READY },
           ])
         : undefined;
-    const results = await Promise.all(
-      probes.map(async ([command, args, runWith]) => {
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const timedOut = new Promise<CommandResult>((resolve) => {
-          timer = setTimeout(
-            () =>
-              resolve({
-                status: null,
-                stdout: "",
-                stderr: `\`${probeKey(command, args)}\` timed out after ${Math.round(timeoutMs / 1000)} s`,
-                timedOut: true,
-              }),
-            timeoutMs,
-          );
-        });
-        try {
-          const result = await Promise.race([settled(runWith, command, args), timedOut]);
-          return [probeKey(command, args), result] as const;
-        } finally {
-          clearTimeout(timer);
-        }
-      }),
+    const looks = probes.map(async ([command, args, runWith]) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timedOut = new Promise<CommandResult>((resolve) => {
+        timer = setTimeout(
+          () =>
+            resolve({
+              status: null,
+              stdout: "",
+              stderr: `\`${probeKey(command, args)}\` timed out after ${Math.round(timeoutMs / 1000)} s`,
+              timedOut: true,
+            }),
+          timeoutMs,
+        );
+      });
+      try {
+        const result = await Promise.race([settled(runWith, command, args), timedOut]);
+        return [probeKey(command, args), result] as const;
+      } finally {
+        clearTimeout(timer);
+      }
+    });
+    // The histories follow npm's answers only, beside the hosts' slower ones.
+    const histories = Promise.all(looks.filter((_look, at) => probes[at][0] === "npm")).then(
+      async (results) => {
+        const read: ProbeCache = new Map(results);
+        await probeHistories(read, run);
+        return read;
+      },
     );
-    const probed: ProbeCache = new Map([
-      ...results,
-      ...(ready ? [await ready] : []),
-      ...(cli ? [[CLI_PLANNED_KEY, { status: 0, stdout: "" }] as const] : []),
-    ]);
-    // `--check` compares each part with its own latest: no histories, no wait.
-    if (options.check) return probed;
-    await probeHistories(probed, run);
-    if (deps.wait) await waitForRelease(hosts, cli, deps, probed, run);
-    return probed;
-  } finally {
-    rmSync(scratch, { recursive: true, force: true });
-  }
+    const [results, npm, reading] = await Promise.all([Promise.all(looks), histories, ready]);
+    const read: ProbeCache = new Map([...results, ...npm]);
+    if (reading) read.set(...reading);
+    if (cli) read.set(CLI_PLANNED_KEY, { status: 0, stdout: "" });
+    return read;
+  });
+  if (deps.wait && !options.check) await waitForRelease(hosts, cli, deps, probed, run);
+  return probed;
 };

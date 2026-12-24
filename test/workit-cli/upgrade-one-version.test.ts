@@ -2,7 +2,16 @@
 // other, and an upgrade in that window must not leave plugins of one version
 // beside the CLI of another. Fake registry and hosts, a temp HOME, no network.
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { runUpgradeCommand, type UpgradeDeps } from "@/packages/workit-cli/src/upgrade";
@@ -21,6 +30,14 @@ const all = (version: string): Versions => ({
 });
 const MINUTE = 60_000;
 
+/** Every way a CLI is installed; `older` and `newer` hold a second version beside the first. */
+type CliInstall =
+  | "owned"
+  | "npm-global"
+  | "owned older, npm-global newer"
+  | "owned newer, npm-global older"
+  | "package run by path";
+
 const homes: string[] = [];
 afterEach(() => {
   for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
@@ -37,7 +54,16 @@ const write = (file: string, value: unknown) => {
  * Every host's own update command installs its package's latest, as the real
  * ones do.
  */
-const machine = (installed: Versions, options: { opencodePin?: string } = {}) => {
+const machine = (
+  installed: Versions,
+  options: {
+    opencodePin?: string;
+    /** How the CLI got here (default: the owned install). */
+    cliInstall?: CliInstall;
+    /** npm's own answer for the publish times: none (a mirror), or that many minutes ahead. */
+    time?: "none" | { ahead: number };
+  } = {},
+) => {
   const home = mkdtempSync(path.join(os.tmpdir(), "wk-upgrade-one-"));
   homes.push(home);
   const now = Date.now();
@@ -60,8 +86,40 @@ const machine = (installed: Versions, options: { opencodePin?: string } = {}) =>
       name: "@workit-dev/cli",
       version,
     });
-  cliAt(path.join(root, "versions", installed.cli), installed.cli);
-  symlinkSync(path.join("versions", installed.cli), path.join(root, "current"));
+  const kind = options.cliInstall ?? "owned";
+  const own = (version: string) => {
+    cliAt(path.join(root, "versions", version), version);
+    symlinkSync(path.join("versions", version), path.join(root, "current"));
+  };
+  const npmGlobal = (version: string) => {
+    const prefix = path.join(home, ".local/share/fnm/node-versions/v24.0.0/installation");
+    write(path.join(prefix, "bin/node"), "");
+    cliAt(path.join(prefix, "lib"), version);
+  };
+  const byPath = path.join(home, "opt");
+  if (kind === "owned") own(installed.cli);
+  if (kind === "npm-global") npmGlobal(installed.cli);
+  if (kind === "owned older, npm-global newer") {
+    own("3.3.0");
+    npmGlobal(installed.cli);
+  }
+  if (kind === "owned newer, npm-global older") {
+    own(installed.cli);
+    npmGlobal("3.3.0");
+  }
+  if (kind === "package run by path") {
+    cliAt(byPath, installed.cli);
+    write(path.join(byPath, "node_modules/@workit-dev/cli/dist/index.js"), "");
+  }
+  const owned = (): string | undefined => {
+    try {
+      return JSON.parse(
+        readFileSync(path.join(root, "current/node_modules/@workit-dev/cli/package.json"), "utf8"),
+      ).version;
+    } catch {
+      return undefined;
+    }
+  };
   const plugin = path.join(home, ".claude/plugins/cache/workit/workit/1");
   write(path.join(plugin, ".claude-plugin/plugin.json"), {
     name: "workit",
@@ -81,9 +139,7 @@ const machine = (installed: Versions, options: { opencodePin?: string } = {}) =>
   mkdirSync(path.join(home, "bin"));
 
   const versions = (): Versions => ({
-    cli: JSON.parse(
-      readFileSync(path.join(root, "current/node_modules/@workit-dev/cli/package.json"), "utf8"),
-    ).version,
+    cli: owned() ?? installed.cli,
     "claude-code": JSON.parse(readFileSync(claudeFile, "utf8")).plugins["workit@workit"][0].version,
     opencode: state.opencode,
     codex: state.codex,
@@ -100,12 +156,20 @@ const machine = (installed: Versions, options: { opencodePin?: string } = {}) =>
         status: 0,
         stdout: JSON.stringify({
           versions: Object.keys(registry[part]),
-          time: Object.fromEntries(
-            Object.entries(registry[part]).map(([version, minutes]) => [
-              version,
-              new Date(now - minutes * MINUTE).toISOString(),
-            ]),
-          ),
+          ...(options.time === "none"
+            ? {}
+            : {
+                time: Object.fromEntries(
+                  Object.entries(registry[part]).map(([version, minutes]) => [
+                    version,
+                    new Date(
+                      now +
+                        ((typeof options.time === "object" ? options.time.ahead : 0) - minutes) *
+                          MINUTE,
+                    ).toISOString(),
+                  ]),
+                ),
+              }),
         }),
       };
     }
@@ -152,6 +216,12 @@ const machine = (installed: Versions, options: { opencodePin?: string } = {}) =>
     removeCopies: async () => false,
     opencodeReady: { timeoutMs: 0, intervalMs: 0, sleep: async () => {} },
     sleep: async () => {},
+    ...(kind === "package run by path"
+      ? {
+          cliEntry: path.join(byPath, "node_modules/@workit-dev/cli/dist/index.js"),
+          reexec: () => undefined,
+        }
+      : {}),
   };
   const upgrade = async (argv = ["--yes"], extra: UpgradeDeps = {}) => {
     out.length = 0;
@@ -397,3 +467,174 @@ test("Given the command line, Then `workit upgrade` takes --wait", async () => {
   });
   expect(code, err).toBe(0);
 });
+
+/** Every non-empty choice of the parts that have the new version on npm already. */
+const ARRIVED = Array.from({ length: 2 ** PARTS.length }, (_, bits) =>
+  PARTS.filter((_part, at) => bits & (1 << at)),
+);
+const number = (version: string) =>
+  version.split(".").reduce((sum, field) => sum * 1_000 + Number(field), 0);
+
+for (const cliInstall of [
+  "owned",
+  "npm-global",
+  "owned older, npm-global newer",
+  "owned newer, npm-global older",
+  "package run by path",
+] as const)
+  for (const time of [undefined, "none"] as const)
+    test(`Given a CLI on 4.1.0 (${cliInstall}${time ? ", a mirror without times" : ""}), whichever packages have 4.1.0 already, Then no part goes below what is installed, no plugin past the CLI, and the complete release makes all one`, async () => {
+      for (const arrived of ARRIVED)
+        for (const plugins of ["3.3.0", "4.0.0"]) {
+          const m = machine({ ...all(plugins), cli: "4.1.0" }, { cliInstall, time });
+          m.publish("4.0.0", PARTS, 300);
+          m.publish("4.1.0", arrived);
+          const said = `4.1.0 on npm for ${arrived.join(", ") || "none"}, plugins on ${plugins}`;
+          const early = await m.upgrade();
+          expect(early.code, `${said}: ${early.text}`).toBe(0);
+          for (const line of m.changes)
+            if (line.startsWith("node24") && line.includes(" install "))
+              expect(line, said).toEndWith("@workit-dev/cli@4.1.0");
+          const after = m.versions();
+          for (const part of ["claude-code", "opencode", "codex"] as const) {
+            expect(number(after[part]), `${said}: ${part}`).toBeGreaterThanOrEqual(number(plugins));
+            expect(number(after[part]), `${said}: ${part}`).toBeLessThanOrEqual(number("4.1.0"));
+          }
+          m.publish("4.1.0", PARTS);
+          const whole = await m.upgrade();
+          expect(whole.code, `${said}: ${whole.text}`).toBe(0);
+          expect(m.versions(), said).toEqual(all("4.1.0"));
+        }
+    });
+
+test("Given an npm-global CLI past the version all plugins have, Then the plan names the CLI's version and who lacks it, and nothing changes", async () => {
+  const m = machine({ ...all("4.0.0"), cli: "4.1.0" }, { cliInstall: "npm-global" });
+  m.publish("4.0.0", PARTS, 300);
+  m.publish("4.1.0", ["cli", "opencode", "codex"]);
+  const { text } = await m.upgrade();
+  expect(text).toContain("4.1.0 is still being published (not on npm yet: claude-code)");
+  expect(text).not.toMatch(/4\.1\.0 -> 4\.0\.0/);
+  expect(m.changes.filter((line) => !line.startsWith("node24"))).toEqual([]);
+  expect(m.versions()).toEqual({ ...all("4.0.0"), cli: "4.1.0" });
+});
+
+test("Given a prerelease CLI newer than anything on npm, Then it stays and nothing older is installed over it", async () => {
+  for (const cliInstall of ["owned", "npm-global"] as const) {
+    const m = machine({ ...all("3.3.0"), cli: "4.1.0-beta.1" }, { cliInstall });
+    m.publish("4.0.0", PARTS, 300);
+    const { code, text } = await m.upgrade();
+    expect(code, text).toBe(0);
+    expect(m.versions()).toEqual({ ...all("4.0.0"), cli: "4.1.0-beta.1" });
+    expect(m.changes.some((line) => line.includes("@workit-dev/cli@"))).toBe(false);
+  }
+});
+
+test("Given a host whose plugin is newer than what npm serves, Then its own update does not run", async () => {
+  const m = machine({ ...all("4.0.0"), "claude-code": "4.1.0-beta.1" });
+  m.publish("4.0.0", PARTS, 300);
+  await m.upgrade();
+  expect(m.versions()["claude-code"]).toBe("4.1.0-beta.1");
+  expect(m.changes).toEqual([]);
+});
+
+test("Given a mirror without publish times and a release that skipped Codex, Then the others take it", async () => {
+  const m = machine(all("3.3.0"), { time: "none" });
+  m.publish("3.3.1", ["cli", "claude-code", "opencode"], 9_000);
+  const { code, text } = await m.upgrade();
+  expect(code, text).toBe(0);
+  expect(m.versions()).toEqual({ ...all("3.3.1"), codex: "3.3.0" });
+  expect(text).not.toContain("some minutes");
+});
+
+test("Given a clock behind npm's, Then the plan says that, not that the release is minutes away", async () => {
+  const m = machine(all("3.3.0"), { time: { ahead: 3 * 24 * 60 } });
+  m.publish("3.3.1", ["cli", "claude-code", "opencode"], 600);
+  const { code, text } = await m.upgrade();
+  expect(code, text).toBe(0);
+  expect(text).toContain("npm's time for 3.3.1 is ahead of this machine's clock");
+  expect(text).not.toContain("some minutes");
+  expect(m.changes).toEqual([]);
+});
+
+test("Given a release that is still arriving, When --check runs, Then it offers only what upgrade would take and says the same line", async () => {
+  const m = machine({ ...all("3.3.0"), codex: "4.0.0" });
+  m.publish("4.0.0", ["opencode", "codex"]);
+  const line =
+    "4.0.0 is still being published (not on npm yet: cli, claude-code); run this again in some minutes";
+  const check = await m.upgrade(["--check"]);
+  expect(check.text).toContain(line);
+  expect((await m.upgrade(["--preview"])).text).toContain(line);
+  expect(check.text).toMatch(/ opencode +3\.3\.0 -> 3\.3\.0 +current\n/);
+  expect(check.text).toMatch(/ codex +4\.0\.0 -> 3\.3\.0 +ahead, not taken back\n/);
+  expect(check.text).not.toContain("update available");
+  expect(check.text).not.toContain("Everything is current");
+  const json = JSON.parse((await m.upgrade(["--check", "--json"])).text);
+  expect(json.apply).toBeNull();
+  expect(json.arriving).toBe(line);
+
+  const low = machine(all("3.2.0"));
+  low.publish("4.0.0", ["opencode"]);
+  const waits = await low.upgrade(["--check"]);
+  expect(waits.text).toMatch(/ claude-code +3\.2\.0 -> 3\.3\.0 +waits\n/);
+  expect(waits.text).not.toContain("Apply with");
+});
+
+test("Given an exact pin behind npm, When --check runs, Then it is not offered", async () => {
+  const m = machine(all("4.0.0"), { opencodePin: "@workit-dev/opencode@3.3.0" });
+  m.state.opencode = "3.3.0";
+  m.publish("4.0.0", PARTS, 300);
+  const { text } = await m.upgrade(["--check"]);
+  expect(text).toMatch(/ opencode +3\.3\.0 -> 4\.0\.0 +pinned, kept\n/);
+  expect(text).not.toContain("Apply with");
+});
+
+// Ctrl-C at a terminal reaches the whole process group; both of an upgrade's
+// temp folders go, and the process still ends by the signal.
+for (const phase of ["the probes", "the hand-off to the new CLI"] as const)
+  test.skipIf(process.platform === "win32")(
+    `Given SIGINT during ${phase}, Then no workit-upgrade-* folder is left and the process ends by SIGINT`,
+    async () => {
+      const m = machine(all("3.3.0"));
+      const tmp = path.join(m.home, "tmp");
+      mkdirSync(tmp);
+      const bin = path.join(m.home, "bin");
+      for (const tool of ["npm", "opencode", "codex", "claude"])
+        writeFileSync(
+          path.join(bin, tool),
+          phase === "the probes" ? "#!/bin/sh\nexec /bin/sleep 30\n" : "#!/bin/sh\nexit 1\n",
+          { mode: 0o755 },
+        );
+      const script = path.join(m.home, "run.ts");
+      writeFileSync(
+        script,
+        `import { spawnSync } from "node:child_process";
+import { runUpgradeCommand } from ${JSON.stringify(path.resolve(import.meta.dir, "../../packages/workit-cli/src/upgrade.ts"))};
+import { withScratch } from ${JSON.stringify(path.resolve(import.meta.dir, "../../packages/workit-cli/src/upgrade/scratch.ts"))};
+const env = { HOME: ${JSON.stringify(m.home)}, PATH: ${JSON.stringify(bin)} };
+const code = ${JSON.stringify(phase)} === "the probes"
+  ? await runUpgradeCommand(["--preview"], { home: env.HOME, env })
+  // The new CLI runs in a spawnSync, which holds this process until the child ends.
+  : await withScratch("workit-upgrade-", async () => spawnSync("/bin/sleep", ["30"], { stdio: "ignore", timeout: 60_000 }).status ?? 1);
+process.exitCode = code;
+`,
+      );
+      const child = spawn(process.execPath, [script], {
+        env: { ...process.env, PATH: process.env.PATH, TMPDIR: tmp },
+        stdio: "ignore",
+        detached: true,
+      });
+      const ended = new Promise<NodeJS.Signals | null>((resolve) =>
+        child.on("close", (_code, signal) => resolve(signal)),
+      );
+      const left = () => readdirSync(tmp).filter((name) => name.startsWith("workit-upgrade-"));
+      for (let look = 0; !left().length; look += 1) {
+        if (look > 1_000) throw new Error("no scratch folder appeared");
+        await Bun.sleep(20);
+      }
+      await Bun.sleep(300);
+      process.kill(-child.pid!, "SIGINT");
+      expect(await ended).toBe("SIGINT");
+      expect(left()).toEqual([]);
+    },
+    60_000,
+  );

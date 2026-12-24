@@ -29,6 +29,7 @@ import { realpathOr } from "../install/paths";
 import { pathResolvedWorkit } from "../install/verify";
 import { createProgress, type StepStatus } from "../progress";
 import { CODEX_INVENTORY_ARGS, codexInventory } from "./codex-inventory";
+import { cliInstalled } from "./cli-version";
 import { classifyProcess, describe, listProcesses } from "./processes";
 import {
   OPENCODE_NOT_READY,
@@ -45,6 +46,7 @@ import {
   errorText,
   object,
   failureReason,
+  isPast,
   asyncRunner,
   upgradePaths,
   versionAtLeast,
@@ -750,6 +752,10 @@ const applyCli = async (
     fix,
     ...(details?.length ? { details } : {}),
   });
+  // Another upgrade may have finished since the plan: its newer CLI is not replaced.
+  const installedNow = cli.install ? cliInstalled(deps) : null;
+  if (installedNow && isPast(installedNow, cli.latest))
+    return { host: "cli", status: "current", reason: `already on ${installedNow}` };
   const node = (deps.installNode ?? (() => resolveInstallNode(env)))();
   if (!node)
     return fail(
