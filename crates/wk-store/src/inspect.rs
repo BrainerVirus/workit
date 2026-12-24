@@ -4,6 +4,8 @@
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags};
 use wk_core::filesystem::FileSystem;
@@ -17,6 +19,8 @@ use crate::{Store, Why, filesystem};
 const MAGIC: &[u8] = b"SQLite format 3\0";
 /// How many lines of `integrity_check` are kept.
 const FINDINGS: usize = 5;
+/// Between two looks at what seems damaged.
+const PAUSE: Duration = Duration::from_millis(250);
 
 /// One of the store's files, or its directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,23 +149,46 @@ fn read_header(path: &Path) -> Result<Option<JournalMode>, Why> {
     }
 }
 
+/// Says "damaged" only when a second look says so too: it sends a person to
+/// their backup, and a file can be read just as somebody else changes it.
 fn read_database(seen: &mut Inspection, path: &Path, mode: JournalMode) -> Result<(), Why> {
+    match read_once(seen, path, mode) {
+        Err(Why::Damaged(_)) => {
+            thread::sleep(PAUSE);
+            read_once(seen, path, mode)
+        }
+        read => read,
+    }
+}
+
+fn read_once(seen: &mut Inspection, path: &Path, mode: JournalMode) -> Result<(), Why> {
     let [wal, shm] = beside(path);
-    let has_changes = || fs::metadata(&wal).is_ok_and(|wal| wal.len() > 0);
-    let how = match mode {
-        JournalMode::Rollback => "",
-        // SQLite would make a -shm file, or write its marks into this one.
-        JournalMode::Wal if has_changes() && !shm.exists() => return Err(Why::Unread),
-        JournalMode::Wal if has_changes() => "&readonly_shm=1",
-        // All of it is in the database itself.
-        JournalMode::Wal => "&immutable=1",
+    let there = (wal.exists(), shm.exists());
+    let has_changes = fs::metadata(&wal).is_ok_and(|wal| wal.len() > 0);
+    let how = match (mode, there) {
+        (JournalMode::Rollback, _) => "",
+        // With SQLite's locks, and without its marks in the -shm file.
+        (JournalMode::Wal, (true, true)) => "&readonly_shm=1",
+        // SQLite would make the missing file.
+        (JournalMode::Wal, _) if has_changes => return Err(Why::Unread),
+        // All of it is in the database itself, and nobody has it open.
+        (JournalMode::Wal, _) => "&immutable=1",
     };
     let read = check(seen, &format!("{}?mode=ro{how}", uri(path)));
-    if how == "&immutable=1" && read.is_err() && has_changes() {
-        // A writer came meanwhile, for which that way of reading is blind.
+    if mode == JournalMode::Wal && (wal.exists(), shm.exists()) != there {
+        // Somebody opened it meanwhile, and that way of reading takes no lock.
+        seen.versions = None;
+        seen.checked = false;
         return Err(Why::Busy);
     }
-    read
+    match (read, mode) {
+        // It is about reading here. The journal of a dead process: the next
+        // open undoes its change.
+        (Err(Why::ReadOnly), JournalMode::Rollback) => Err(Why::Unread),
+        // Another process makes the -shm file's content just now.
+        (Err(Why::ReadOnly), JournalMode::Wal) => Err(Why::Busy),
+        (read, _) => read,
+    }
 }
 
 fn check(seen: &mut Inspection, uri: &str) -> Result<(), Why> {

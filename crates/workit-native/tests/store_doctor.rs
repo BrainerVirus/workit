@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::time::SystemTime;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, SystemTime};
 
 use rusqlite::Connection;
 use rusqlite::config::DbConfig;
@@ -180,6 +181,73 @@ fn a_store_in_use_is_read_and_its_writer_goes_on() {
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["state"], "healthy", "{report:#}");
     add("after");
+}
+
+/// Big enough that a command of somebody else ends while the doctor reads.
+fn filled(dir: &Path) {
+    let store = Store::open(dir).unwrap();
+    let rows = "WITH RECURSIVE n (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM n WHERE n < 60000)
+                INSERT INTO repo SELECT hex(randomblob(16)), hex(randomblob(150)), 'work', n, NULL FROM n;
+                PRAGMA wal_checkpoint(TRUNCATE);";
+    store.connection().execute_batch(rows).unwrap();
+}
+
+/// One short command: opens, changes pages everywhere, commits and closes.
+fn short_command(dir: &Path) {
+    let store = Store::open(dir).unwrap();
+    let change = "DELETE FROM repo WHERE rowid IN (SELECT abs(random()) % 60000 FROM repo LIMIT 300);
+                  INSERT INTO repo SELECT hex(randomblob(16)), hex(randomblob(150)), 'work', created_at, NULL
+                    FROM repo LIMIT 300;
+                  PRAGMA wal_checkpoint(TRUNCATE);";
+    store.connection().execute_batch(change).unwrap();
+}
+
+#[test]
+fn short_commands_of_others_never_make_a_healthy_store_look_damaged() {
+    let temp = Temp::new("others");
+    let dir = temp.store();
+    filled(&dir);
+    let done = AtomicBool::new(false);
+    let states: Vec<String> = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !done.load(Ordering::Relaxed) {
+                short_command(&dir);
+            }
+        });
+        let states = (0..25).map(|_| state(&run(&dir, &["--json"]))).collect();
+        done.store(true, Ordering::Relaxed);
+        states
+    });
+    assert!(states.iter().all(|state| state == "healthy"), "{states:?}");
+}
+
+#[test]
+fn a_command_that_starts_during_the_check_is_busy_and_not_damage() {
+    let temp = Temp::new("starts");
+    let dir = temp.store();
+    filled(&dir);
+    let mut states = Vec::new();
+    // Later and later, until one starts in the middle of a check.
+    for round in 0..20 {
+        for name in ["workit.db-wal", "workit.db-shm"] {
+            fs::remove_file(dir.join(name)).unwrap();
+        }
+        states.push(std::thread::scope(|scope| {
+            let doctor = scope.spawn(|| state(&run(&dir, &["--json"])));
+            std::thread::sleep(Duration::from_millis(8 * round));
+            short_command(&dir);
+            doctor.join().unwrap()
+        }));
+        if states.last().unwrap() != "healthy" {
+            break;
+        }
+    }
+    assert_eq!(states.last().unwrap(), "busy", "{states:?}");
+}
+
+fn state(output: &Output) -> String {
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    report["state"].as_str().unwrap().to_owned()
 }
 
 #[test]

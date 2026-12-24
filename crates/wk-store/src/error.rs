@@ -27,8 +27,8 @@ pub enum Why {
     NotADatabase,
     /// A SQLite file with wrong content: what SQLite found, the first few.
     Damaged(Vec<String>),
-    /// Its last changes are in the -wal file, and without -shm they cannot be
-    /// read by a process that writes nothing.
+    /// Its last changes are in a file beside it, and only a process that
+    /// writes can bring them in or undo them.
     Unread,
     /// A SQLite file with somebody else's tables.
     NotWorkit,
@@ -113,9 +113,9 @@ impl fmt::Display for StoreError {
             ),
             Why::Unread => write!(
                 f,
-                "{store} was not checked: its -shm file is missing and its -wal has changes, \
-                 which cannot be read without writing. The next command that opens the store \
-                 makes the file again"
+                "{store} was not checked: a process ended in the middle of a change, or its -shm \
+                 file is missing, and that cannot be settled without writing. The next command \
+                 that opens the store does it"
             ),
             Why::NotWorkit => write!(
                 f,
