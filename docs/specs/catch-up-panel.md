@@ -19,26 +19,48 @@ Its data and how it comes: [catch-up.md](catch-up.md#the-panel-in-opencode-deskt
 - **No close.** Escape in the big panel makes it small and does nothing in the small one. `/workit-catch-up`, or the command palette, opens it big with
   what is open now, without a message and without a turn. Small or big stays as the person left it, also after a restart; news never opens it.
   With no item in any tab there is no bar, except when the person asked.
-- **Back after a start.** The first time a session is opened, the part asks the server part, without a turn and without a message, and the bar comes back small or big as it was left,
-  of the same absence while the server part still runs, else of now. No answer yet: four tries, 5 s apart. A session of its own with nothing to show gets none.
+- **Back after a start.** Each time a session without a bar is opened, and when a turn in the one on the screen ends, the part asks the server part, without a turn and without a message. The bar comes
+  small or big as it was left, of the same absence while the server part still runs, else of now. No answer yet: four tries, 5 s apart. There is no bar only as long as there is nothing to show.
 - **Always the newest.** When a turn in its session ends, and when the person opens it or a tab 30 s or more after the last answer, the part asks the server part:
   what was answered goes, what is new comes, counted since the same absence.
 - **Agree** puts the question into the message, and under it "Agreed with the recommendation: …", on a card named "Agreed · Workit". The app makes the card's first line from the start of the
   text and its second from the title, both cut; a plugin sets no more, so the question goes first. **Reply** opens the quote with an empty comment; Enter adds both, the comment as "My reply: …", Escape does not.
   Undo, Keep as rule and Drop do as Agree does, with their own words and the command as it was written. Nothing is sent by a button.
   An agreed question is filled and struck through and stays, with "Take back", until the message is sent; the count and the rolling texts leave it out at once, and have it again when it is taken back.
-  It comes back at the end of the turn if it is still open.
+  The part looks every 2 s, only while a card waits, whether the person took it out by hand; then the question is open again. One that is answered elsewhere meanwhile says so and keeps "Take back" as long as its card is there.
+  A count that is no plain number ("1/3") is never changed by the part.
+- **No secrets.** Every text loses tokens, passwords and addresses with codes where the state is built (`catch-up.ts`), so also those of old rows, in the panel, the terminal, the notices, the recap and `--json`.
+  Titles and names lose only what is a token by its form: the rule for sentences would also mask "token refresh" (14 of 1186 commit titles here).
+- **Long words** get places to break at every 8 letters, on the screen only. Names, states and links are cut at 160 points.
 - **Links.** A point shows its pull request (`#214`) or, once a release has its merge commit, the version (`2.3.0`); its state is in the tooltip, a press opens the browser.
   Only from the ledger: the address as the forge gave it when the PR was opened, or that of another PR of the same repository with the recorded number.
-  Never from an agent's words. The server part drops an address on another host than the origin's; the window part opens only `http(s)` that starts with that host.
+  Never from an agent's words. An origin by a name of `~/.ssh/config` counts as the host it stands for. The server part drops an address on another host than the origin's; the window part opens only `http(s)` that starts with that host.
 - **Narrow windows** (under 560 points): the tabs are closer, their row scrolls, the time away is left out and nothing rolls.
-- **Colors** are names of the app's theme, all of them; a test reads the files. **Reduced motion**: nothing glides, rolls or fades; a long text goes on in steps.
+- **Colors** are names of the app's theme, all of them; a test reads the files. Times and counts have `text-muted`: 6.1:1 or more in OpenCode's own theme (`text-faint` had 2.7 to 3.9), 4.2:1 or more in Catppuccin. **Reduced motion**: nothing glides, rolls or fades; a long text goes on in steps.
+
+## The data it accepts
+
+`metadata.workitCatchUp`, and the answer of the RPC `workit.catchUp`. Something needed that is missing or of another kind: nothing shows. What it does not know, it ignores. So a new tab, "Your requests" too, needs no change of the
+part's files.
+
+| Field | What |
+| --- | --- |
+| `version` | 2 |
+| `title`, `away` | the sentence on the absence, and the same in a few letters |
+| `words` | the labels that `WORDS` in `init.js` names, all needed |
+| `forge` | what each link must start with, `https://<host>/`; null: no links |
+| `tabs[]` | `id`, `name`, `none` (what stands there without items), `items`, `roll`; if wanted `count` (any text), and `first` with `more`: so many items at first, the others behind a button that says `more` |
+| `tabs[].items[]` | `id` (stays the same for the same thing, and is in one tab only), `text`; if wanted `sign` (`open`, `work`, `done`, `bad`, `run`, `none`), `note` (a line under it), `meta` (a state or a time beside it), `struck`, `link` (`label`, `url`, `help`), `acts`, `quote` |
+| `acts[]` | `label`, `say` (goes under the item's text into the message); if wanted `card` (the name on its card) and `main`: it answers the item, which is then struck through and gone once it is sent, and its buttons show without the pointer |
+| `tabs[].roll[]` | `text`; if wanted `item`, the id of the item it is about |
+
+The server part makes the tab of the requests from `PersonRequest[]` (`catch-up-tabs.ts`): `id`, `words`, `state`, and if wanted `note`, `link`, `acts`. An empty list shows the tab with its `none`; no list, no tab.
 
 ## Where it differs from the prototype
 
 | Prototype | Panel | Why |
 | --- | --- | --- |
-| An agreed question folds away after 0.6 s | it stays, struck through, until the message is sent | the app does not tell when its card is taken out of the message again; a folded one would hide an open question |
+| An agreed question folds away after 0.6 s | it stays, struck through, until the message is sent | it is open until then, and "Take back" needs a place |
 | The strike runs through the words | it fades in | the app moves no width by itself; own frames for it would cost more than they show |
 | The ring's disc sweeps, the height glides | the same, in own frames of the part (0.24 s) | tried: `layout: true` and `matchedCrop` jump. Only while something changes |
 | The sign of what runs moves all the time | it moves for 5 s when its tab opens, then it rests | any endless motion, also the app's own loader, kept a core at 140% on the test display; at rest 0% |
@@ -71,7 +93,8 @@ Contract 1.22, tried in OpenCode Desktop 2.6.7 with a part that only tries thing
 | A height that glides | **no** | `layout: true` and `matched` with `matchedCrop` jump. Own frames: `task.wait()` and `h`, with the content pinned to the bottom. How high it will be tells a scroll box of no width over all of it, by its `maxY`. Found: nothing comes from a box of which no part is drawn, nor from one with the same key and size as before |
 | What goes while something else comes | yes | `exit`; it is kept where it was, so its box needs `clip` |
 | Open a page | yes | `System.OpenExternal(url)`, without a capability |
-| A card is taken out of the message | **no** | `AttachNote` gives an id and `DetachAttachment` takes it out, but no event tells that the person did |
+| A card is taken out of the message | in part | no event tells that the person did. Found: `UpdateAttachment(id, {})` changes nothing on a card that is there and answers false for one that is gone; it knows only those of the session on the screen |
+| A word longer than its row | in part | text breaks only between words, and there is no setting. U+200B in it is a place to break, and is not seen |
 | A chip in the row of the app's own chips ("2 subagents") | in part | `AddComposerPill`: the app places it right of its own pill, or at the left when alone, and draws it: one label, cut with "…" at 280 points, an icon, a click or a menu. No own drawing in it, so no rolling text; no event for the pointer or the keyboard |
 | An own chip floated into that row | in part | from `composer.before`, with height 0 and `pin: { bottom: 10 }`: this was built first. The app keeps the strip free (32 points, 10 above the message box) whether it has chips or not, so nothing jumps and nothing lies under it. Nothing tells how wide the app's chips are, so it cannot stand right beside them |
 | Messages that wait in the queue | yes | they stand between the strip and `composer.before`, where the chip would cover them. `Server.Resource` reads the session's inbox; `composer.before` itself stands under them |
@@ -103,6 +126,7 @@ hardware.
 ## Limits
 
 - A card stays in the message box over a restart of the app; its question then shows as open again.
+- The window part and the server part come in one package. Between an update and the restart of the server the new part may show nothing.
 - After a restart of the server too, What's new counts from the start of the day, not from the absence.
 - A question answered in another session goes when the next turn in the panel's own session ends, or when the person opens the panel.
 - A pull request that was opened by hand has a link only when another one of the same repository was opened by Workit in the time that is read.

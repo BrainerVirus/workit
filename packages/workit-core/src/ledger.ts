@@ -70,6 +70,7 @@ import { isCheckName } from "./check-config";
 // Not ./checks: it reaches SQLite, which no hook loads (this module is on the hooks' path).
 import { CAPTURE_MAX_BYTES, storeCapture, type StoredCapture } from "./core/blob-file";
 import { defaultBase } from "./git/default-base";
+import { redactProse, redactText } from "./forge/redact";
 import { gitDirs, originUrl, withinCall } from "./git/facts";
 import { readBranchCommit } from "./git/refs-read";
 import {
@@ -3114,8 +3115,8 @@ export function recordHandoff(
     {
       ...common(context, noteKey(context)),
       type: "handoff",
-      note: input.note,
-      next: input.next,
+      note: input.note === null ? null : redactProse(input.note),
+      next: input.nextGiven ? redactProse(input.next) : input.next,
       nextGiven: input.nextGiven,
     },
     { now: context.now },
@@ -3262,7 +3263,8 @@ export function summarizeRow(row: ReadRow): RowSummary {
     at: row.at,
     type: row.type,
     branch: row.branch,
-    summary,
+    // The rows stay as they were written; what is shown of them has no token.
+    summary: redactText(summary),
     labels: rowLabels(row),
   };
 }
@@ -3571,8 +3573,8 @@ export function buildHandoff(
   const recordedNextOf = (row: ReadRow): RecordedNext => ({
     id: row.id,
     at: row.at,
-    text: (str(row.next) ?? "").trim(),
-    note: str(row.note),
+    text: redactProse(str(row.next) ?? "").trim(),
+    note: redactProse(str(row.note) ?? "") || null,
     session: row.actor.session,
     outdated: outdated(row),
   });
@@ -3618,8 +3620,8 @@ export function buildHandoff(
     lastHandoff: lastHandoffRow
       ? {
           at: lastHandoffRow.at,
-          note: str(lastHandoffRow.note),
-          next: str(lastHandoffRow.next) ?? "",
+          note: redactProse(str(lastHandoffRow.note) ?? "") || null,
+          next: redactProse(str(lastHandoffRow.next) ?? ""),
         }
       : null,
     recordedNext: steps[0] ? recordedNextOf(steps[0]) : null,

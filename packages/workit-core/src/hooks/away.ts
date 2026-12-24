@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { awayGoesDir, readAway, type Away } from "../catch-up-away";
+import { redactProse } from "../forge/redact";
 import { currentBranch } from "../git/rev";
 import { lastStep, pieceRows, stepCount } from "../ledger-queries";
 import { passes, str, type StoredRow } from "../ledger";
@@ -198,7 +199,7 @@ export const freePieces = (cwd: string, session: string, parked: readonly OpenAs
   const step = lastStep(cwd, session);
   const next = step.ok ? step.value : null;
   return next && !blocks(next.branch ?? "")
-    ? [`the recorded next step "${cut(quoted(str(next.next) ?? ""), 120)}"`]
+    ? [`the recorded next step "${cut(quoted(redactProse(str(next.next) ?? "")), 120)}"`]
     : [];
 };
 

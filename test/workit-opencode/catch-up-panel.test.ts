@@ -10,6 +10,7 @@ import path from "node:path";
 import { compileFunction } from "node:vm";
 import type { CatchUp } from "@/packages/workit-core/src/catch-up";
 import { personTabs, type PersonRequest } from "@/packages/workit-core/src/catch-up-tabs";
+import { sshSeam } from "@/packages/workit-core/src/core/remotes";
 import { createPanels, panelData } from "@/packages/workit-opencode/src/v2/catch-up-panel";
 
 const PART = path.join(import.meta.dir, "../../packages/workit-opencode/gui-experimental");
@@ -249,6 +250,20 @@ test("Given a recorded address of another forge, or one that is no web page, The
   }
 });
 
+test("Given an origin by a name of the ssh configuration, Then the links are those of the host it stands for", () => {
+  const saved = sshSeam.read;
+  sshSeam.read = () => ({ text: "Host work\n  HostName github.com\n", home: os.tmpdir() });
+  git("remote", "set-url", "origin", "git@work:example/made-up.git");
+  try {
+    expect(itemsOf("news").flatMap(({ link }) => link?.label ?? [])).toEqual(["2.3.0", "#5"]);
+    sshSeam.read = () => ({ text: "", home: os.tmpdir() });
+    expect(itemsOf("news").flatMap(({ link }) => link?.label ?? [])).toEqual([]);
+  } finally {
+    sshSeam.read = saved;
+    git("remote", "set-url", "origin", "git@github.com:example/made-up.git");
+  }
+});
+
 test("Given a merged pull request that a release has, Then the point shows the version, the first that has it", () => {
   const commit = (text: string): string => {
     git("commit", "-q", "--allow-empty", "-m", text);
@@ -349,7 +364,7 @@ const app = (saved: Saved = {}) => {
     reduced: false,
     quotable: true,
     composer: true,
-    inbox: [] as { delivery: string }[],
+    gone: [] as string[],
   };
   /** What the server part answers; undefined: it is not there. */
   const server = { answer: undefined as unknown, asked: [] as unknown[] };
@@ -371,7 +386,6 @@ const app = (saved: Saved = {}) => {
   const services: Record<string, unknown> = {
     Server: {
       OnEvent: signal,
-      Resource: () => ({ json: { data: is.inbox } }),
       RpcAsync: async (...args: unknown[]) => {
         server.asked.push(args);
         return server.answer === undefined
@@ -390,6 +404,8 @@ const app = (saved: Saved = {}) => {
         return is.composer ? `card-${++cards}` : null;
       },
       DetachAttachment: note("take out"),
+      /** It changes nothing on a card that the person took out. */
+      UpdateAttachment: (id: string) => !is.gone.includes(id),
     },
     Store: { Memory: value({}), Value: value(saved) },
     App: {
@@ -839,6 +855,138 @@ test("Given a question with a recommendation, When the person agrees, Then both 
   // The server part knows better: what is still open comes back.
   await turn(host, dataOf());
   expect(shown(host)).toStartWith("Release 2.4.0? | yes, today | Agree");
+});
+
+test("Given an agreed question, When the person takes its card out of the message by hand, Then it is open again a moment later, and no timer waits any more", async () => {
+  const host = big();
+  press(host.draw("ses_a"), "Agree");
+  await settle();
+  host.pass(10);
+  expect(shown(host)).toContain("Needs you | 1 |");
+  host.is.gone.push("card-1");
+  host.pass(3);
+  expect(shown(host)).toStartWith("Release 2.4.0? | yes, today | Agree");
+  expect(shown(host)).toContain("Needs you | 2 |");
+  expect(host.waits()).toBe(0);
+});
+
+test("Given a question that is answered elsewhere while its card waits, Then its row says so and keeps Take back until the card is sent or gone", async () => {
+  const answered = async () => {
+    const host = big();
+    press(host.draw("ses_a"), "Agree");
+    await turn(host, dataOf({ needsYou: FULL.needsYou.slice(1) }));
+    await settle();
+    expect(shown(host)).toStartWith(
+      "Release 2.4.0? | Already answered elsewhere | Take back | Change",
+    );
+    expect(shown(host)).toContain("Needs you | 1 |");
+    return host;
+  };
+  const ends: Record<string, (host: Host) => void> = {
+    "taken back": (host) => press(host.draw("ses_a"), "Take back"),
+    sent: (host) => void host.fire("submitted", { sessionId: "ses_a" }),
+    "taken out": (host) => {
+      host.is.gone.push("card-1");
+      host.pass(3);
+    },
+  };
+  for (const [name, end] of Object.entries(ends)) {
+    const host = await answered();
+    end(host);
+    expect(shown(host), name).toStartWith("Change the lab password");
+    expect(shown(host), name).toContain("Needs you | 1 |");
+  }
+});
+
+test("Given a session that had nothing when it was opened, When something comes, Then it gets its bar at the end of its turn or when it is opened again", async () => {
+  for (const by of ["turn", "opened"]) {
+    const host = app({ small: true });
+    host.server.answer = dataOf(NONE);
+    host.draw("ses_a");
+    await settle();
+    await turn(host, dataOf(NONE));
+    expect(host.draw("ses_a")).toBeNull();
+    if (by === "turn") await turn(host, dataOf());
+    else {
+      host.server.answer = dataOf();
+      host.draw("ses_b");
+      host.draw("ses_a");
+      await settle();
+    }
+    expect(shown(host), by).toContain("Needs you | 2 |");
+  }
+  // A turn of a session that is not on the screen asks nothing.
+  const other = app();
+  other.server.answer = dataOf(NONE);
+  other.draw("ses_b");
+  await settle();
+  const before = other.server.asked.length;
+  await turn(other, dataOf());
+  expect(other.server.asked).toHaveLength(before);
+});
+
+test("Given a list of requests with buttons, a line under the words, no link or nothing at all, Then this part draws it, and its count stays the data's own", async () => {
+  const requests: PersonRequest[] = [
+    {
+      id: "q1",
+      words: "A table",
+      state: "review",
+      note: "waits for your word",
+      acts: [{ label: "Agree", say: "Agreed with the plan", card: "Agreed", main: true }],
+    },
+    {
+      id: "q2",
+      words: "A list",
+      state: "planned",
+      acts: [{ label: "Drop it", say: "Drop this." }],
+    },
+    ...["One", "Two", "Three", "Four"].map((words, at): PersonRequest => ({
+      id: `d${at}`,
+      words,
+      state: "main",
+    })),
+  ];
+  const host = big(dataOf({}, requests));
+  go(host, "tab-requests");
+  expect(shown(host)).toStartWith(
+    "A table | waits for your word | Agree | Reply | In review | A list | Drop it | Planned | One | Merged | Two | Merged | Show 2 more",
+  );
+  // What waits for the person is there without the pointer.
+  const hidden = (label: string): boolean =>
+    all(host.draw("ses_a")).some(
+      ({ props, children }) =>
+        props.revealOnHover && children.some((child) => child.props.text === label),
+    );
+  expect([hidden("Agree"), hidden("Drop it")]).toEqual([false, true]);
+  press(host.draw("ses_a"), "Agree");
+  await settle();
+  expect(shown(host)).toContain("Your requests | 4/6 |");
+  press(host.draw("ses_a"), "Drop it");
+  expect((host.did.at(-2) as [string, { text: string }])[1].text).toBe("A list\nDrop this.");
+  press(host.draw("ses_a"), "Show 2 more");
+  expect(shown(host)).toContain("Four | Merged");
+  void host.fire("submitted", { sessionId: "ses_a" });
+  expect(shown(host)).toContain("Your requests | 4/6 |");
+  const none = big(dataOf({}, []));
+  go(none, "tab-requests");
+  expect(shown(none)).toStartWith(
+    "Nothing you asked for is open. | Needs you | 2 | Your requests | Now",
+  );
+});
+
+test("Given a word longer than the row, an address say, Then it has places to break at, and what goes to the message has none", () => {
+  const address = `https://example.com/${"abcdefgh".repeat(20)}`;
+  const host = big(
+    dataOf({ needsYou: [{ item: "a", text: address, recommend: address, via: "list" }] }),
+  );
+  const [text, note] = texts(host.draw("ses_a"));
+  for (const part of [text, note]) {
+    expect(part.replaceAll("\u200B", "")).toBe(address);
+    expect(Math.max(...part.split("\u200B").map((piece) => piece.length))).toBeLessThanOrEqual(8);
+  }
+  press(host.draw("ses_a"), "Agree");
+  expect(JSON.stringify(host.did)).not.toContain("\u200B");
+  expect(shown(big())).not.toContain("\u200B");
 });
 
 test("Given no message box that takes a card, When the person agrees, Then the question stays as it was", () => {
@@ -1304,7 +1452,7 @@ test("Given a repository, When the window part asks, Then it gets what is open n
 
 // OpenCode Desktop asks the person to enable the part again after each change of
 // these files. Change them, and this hash, only when that is worth the question.
-const HASH = "6ba6c51050e0065db405846d3ee84c8e88dcb48d56ab8216446e1e52f7a07a42";
+const HASH = "f3cb59eadb60a5911a4b574d9dbb0c2344964c5535d943d0c1b2af60da98d67c";
 
 test("Given the shipped files of the part, Then they are the ones the person was asked about, and ask for no capability but the one to ask Workit's server part", () => {
   const files = readdirSync(PART, { recursive: true }).map(String).toSorted();

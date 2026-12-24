@@ -15,6 +15,7 @@ import { wordsFor } from "@/packages/workit-core/src/catch-up-words";
 import { openProcs } from "@/packages/workit-core/src/core/procs";
 import { leaseDir, processStart } from "@/packages/workit-core/src/core/resources";
 import { upsertProc } from "@/packages/workit-core/src/store/threads/procs";
+import { SLOW_TEST_TIMEOUT_MS } from "@/test/shared/helpers/packages";
 
 const dirs: string[] = [];
 const children: ChildProcess[] = [];
@@ -652,29 +653,33 @@ const month = (count: number): Row[] =>
         };
   });
 
-test("Given 40,000 rows, Then an open question and an absence of any age are found, no merge is missed, and it takes under 200 ms of CPU", () => {
-  const place = repo([
-    ask(80 * 24 * HOUR, "e5e5e5e5e5e5", "Renew the certificate"),
-    ask(80 * 24 * HOUR, "f6f6f6f6f6f6", "Already done"),
-    ask(80 * 24 * HOUR, "a7a7a7a7a7a7", "Merge #3?"),
-    { type: "needs.settled", ago: 79 * 24 * HOUR, item: "f6f6f6f6f6f6", how: "done" },
-    { ...merge(70 * 24 * HOUR, 3, "fix: long ago") },
-    ...month(40_000),
-    seen(72 * HOUR),
-    ...Array.from({ length: 63 }, (_, at) => merge(70 * HOUR - at * HOUR, 10 + at, "fix(a): b")),
-  ]);
-  let least = Number.POSITIVE_INFINITY;
-  for (let run = 0; run < 5; run += 1) {
-    const before = process.cpuUsage();
-    const state = stateOf(place);
-    const { user, system } = process.cpuUsage(before);
-    least = Math.min(least, (user + system) / 1000);
-    expect(state.needsYou.map(({ text }) => text)).toEqual(["Renew the certificate"]);
-    expect(state.done.merged).toHaveLength(63);
-    expect(state.away?.from).toBe(new Date(NOW - 72 * HOUR).toISOString());
-  }
-  expect(least).toBeLessThan(200);
-});
+test(
+  "Given 40,000 rows, Then an open question and an absence of any age are found, no merge is missed, and it takes under 200 ms of CPU",
+  () => {
+    const place = repo([
+      ask(80 * 24 * HOUR, "e5e5e5e5e5e5", "Renew the certificate"),
+      ask(80 * 24 * HOUR, "f6f6f6f6f6f6", "Already done"),
+      ask(80 * 24 * HOUR, "a7a7a7a7a7a7", "Merge #3?"),
+      { type: "needs.settled", ago: 79 * 24 * HOUR, item: "f6f6f6f6f6f6", how: "done" },
+      { ...merge(70 * 24 * HOUR, 3, "fix: long ago") },
+      ...month(40_000),
+      seen(72 * HOUR),
+      ...Array.from({ length: 63 }, (_, at) => merge(70 * HOUR - at * HOUR, 10 + at, "fix(a): b")),
+    ]);
+    let least = Number.POSITIVE_INFINITY;
+    for (let run = 0; run < 5; run += 1) {
+      const before = process.cpuUsage();
+      const state = stateOf(place);
+      const { user, system } = process.cpuUsage(before);
+      least = Math.min(least, (user + system) / 1000);
+      expect(state.needsYou.map(({ text }) => text)).toEqual(["Renew the certificate"]);
+      expect(state.done.merged).toHaveLength(63);
+      expect(state.away?.from).toBe(new Date(NOW - 72 * HOUR).toISOString());
+    }
+    expect(least).toBeLessThan(200);
+  },
+  SLOW_TEST_TIMEOUT_MS,
+);
 
 test("Given nobody seen for more than a week, Then the text says how long, and the count since when it knows", () => {
   const place = repo([
@@ -1012,4 +1017,88 @@ test("Given an answered item that a list left out, When the state is shown, Then
     expect(JSON.stringify(personTabs(place.root, state, { locale })), locale).toContain(
       "--expired",
     );
+});
+
+test("Given a token in each kind of row, also an old one, When the catch-up is made, Then no text of it has the token: not the state, the terminal, the panel or the recap", () => {
+  const token = `ghp_${"Ab1".repeat(12)}`;
+  const say = (what: string): string => `${what} with ${token}`;
+  const place = repo([
+    seen(5 * HOUR),
+    { ...ask(4 * HOUR, "a1a1a1a1a1a1", say("Deploy"), say("yes")), piece: say("piece") },
+    { ...ask(4 * HOUR, "b1b1b1b1b1b1", say("Old guess")), via: "text", by: "text" },
+    { type: "needs.settled", ago: 3 * HOUR, item: "b1b1b1b1b1b1", how: "left" },
+    { type: "handoff", ago: HOUR, next: say("Next"), note: say("note"), nextGiven: true },
+    { type: "ruling", ago: HOUR, what: say("ruled"), why: say("why") },
+    { type: "decision", ago: HOUR, what: say("decision"), why: say("why") },
+    { type: "decided", ago: HOUR, what: say("chosen"), why: say("why"), undo: say("git revert") },
+    {
+      type: "record.kept",
+      ago: HOUR,
+      item: "c1c1c1c1c1c1",
+      kind: "rule",
+      text: say("rule"),
+      why: say("why"),
+    },
+    merge(3 * HOUR, 5, say("fix: title")),
+    { ...merge(3 * HOUR, 6, null), branch: `fix/${token}` },
+    {
+      type: "commit.recorded",
+      ago: 3 * HOUR,
+      branch: "feat/piece-7",
+      subject: say("fix: subject"),
+    },
+    merge(2 * HOUR, 7, null),
+    { type: "released", ago: HOUR, tag: `v1.2.3-${token}` },
+    {
+      type: "check",
+      ago: HOUR,
+      name: `test ${token}`,
+      result: "failed",
+      branch: "fix/b",
+      configured: true,
+    },
+    { type: "pr.created", ago: 2 * HOUR, pr: 8, branch: "fix/b", title: say("fix: check") },
+    {
+      type: "fanout.worktree.created",
+      ago: 10 * MINUTE,
+      slice: say("slice"),
+      path: os.tmpdir(),
+      branch: "fix/c",
+      fanout: "f",
+    },
+    { type: "standing", ago: HOUR, what: say("order"), fanout: "f" },
+  ]);
+  const state = stateOf(place);
+  // Each of them is there, without its token.
+  const words = JSON.stringify({ ...state, prs: [] });
+  for (const kind of [
+    "Deploy",
+    "Old guess",
+    "piece",
+    "Next",
+    "ruled",
+    "decision",
+    "chosen",
+    "rule",
+    "title",
+    "subject",
+    "v1.2.3",
+    "slice",
+    "order",
+    "fix: check".slice(5),
+  ])
+    expect(words, kind).toContain(kind);
+  const panel = JSON.stringify(
+    personTabs(place.root, state, {
+      locale: "en",
+      requests: [{ id: "q", words: say("A wish"), note: say("line"), state: "asked" }],
+    }),
+  );
+  expect(panel).toContain("A wish");
+  const shown = { words, panel, text: person(state), recap: recapLines(state).join("\n") };
+  for (const [name, text] of Object.entries(shown)) expect(text, name).not.toMatch(/ghp|Ab1Ab1/u);
+  // A title says "token" without having one.
+  expect(person(stateOf(repo([merge(HOUR, 1, "fix(auth): token refresh")])))).toContain(
+    "token refresh",
+  );
 });

@@ -15,6 +15,7 @@ import {
   versionOf,
 } from "./catch-up-person";
 import { clockOf, timeOf, wordsFor, type Words } from "./catch-up-words";
+import { redactProse } from "./forge/redact";
 import { shortId } from "./needs-you";
 
 type PanelLink = { label: string; url: string; help: string };
@@ -64,7 +65,10 @@ export type PersonRequest = {
   id: string;
   words: string;
   state: "asked" | "planned" | "work" | "review" | "main" | "released";
+  /** A line under the words. */
+  note?: string;
   link?: PanelLink;
+  acts?: PanelAct[];
 };
 
 const EN = {
@@ -419,11 +423,13 @@ const requestsTab = (
   const items = sorted.map((each): PanelItem => ({
     id: each.id,
     sign: SIGNS[each.state],
-    text: plain(each.words, letters),
+    text: plain(redactProse(each.words), letters),
+    ...(each.note ? { note: plain(redactProse(each.note), letters) } : {}),
     ...(isOver(each) ? { struck: true } : {}),
     // Of what is over the link says it all.
     ...(isOver(each) && each.link ? {} : { meta: own.state[each.state] }),
     ...(each.link ? { link: each.link } : {}),
+    ...(each.acts?.length ? { acts: each.acts } : {}),
   }));
   const shown = upTo(items, max, words);
   const first = open.length + OVER_AT_FIRST;
