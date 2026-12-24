@@ -336,6 +336,17 @@ test("given dev servers across frameworks and wrappers, when classified, then ea
     "docker compose -f dev.yml up web",
     "docker-compose up",
     "podman compose up",
+    "docker compose up -d",
+    "docker compose -f dev.yml --profile dev up --detach web",
+    "docker compose up --wait",
+    "docker-compose up -d",
+    "podman compose up -d",
+    "docker run -d nginx",
+    "docker run --name web -p 80:80 -d nginx",
+    "docker run --rm -itd nginx",
+    "docker run -dp 80:80 nginx",
+    "docker container run --detach=true nginx",
+    "timeout 60 docker compose up -d",
     "make dev",
     "nx serve app",
     "nx run app:serve",
@@ -354,7 +365,7 @@ test("given dev servers across frameworks and wrappers, when classified, then ea
     expect(heavy(command), command).toBe(false);
 });
 
-test("given builds, tests, detached compose, watch-only scripts and help, when classified, then none is a server", () => {
+test("given builds, tests, containers that end by themselves or run elsewhere, watch-only scripts and help, when classified, then none is a server", () => {
   for (const command of [
     "ng build",
     "ng test",
@@ -365,9 +376,26 @@ test("given builds, tests, detached compose, watch-only scripts and help, when c
     "npm test",
     "npm run test:watch",
     "tsc --watch",
-    "docker compose up -d",
-    "docker compose up --detach web",
     "docker compose build",
+    "docker run nginx",
+    "docker run --rm -v .:/w node:24 npm test",
+    "docker run --rm alpine sh -d",
+    "docker run --name -d alpine true",
+    "docker run -d=false nginx",
+    "docker compose up --abort-on-container-exit",
+    "docker compose up --exit-code-from tests",
+    "docker compose run -d web",
+    "docker compose exec web sh",
+    "docker compose pull",
+    "docker compose ps",
+    "docker compose logs -f",
+    "docker exec -d web sh",
+    "docker --context lab compose up -d",
+    "docker -H tcp://10.0.0.1 run -d nginx",
+    "ssh host docker compose up -d",
+    "ssh host 'docker compose up -d'",
+    "make containers",
+    "./start-stack.sh",
     "ng serve --help",
     "npm run",
     "make test",
@@ -382,7 +410,8 @@ test("given builds, tests, detached compose, watch-only scripts and help, when c
 });
 
 const route = (command: string, rules: Parameters<typeof serverPlan>[1]["rules"] = null) =>
-  serverPlan(command, { cwd: root, env, rules });
+  // A CI runner of these tests is not the subject: CI has its own test.
+  serverPlan(command, { cwd: root, env: { ...env, PATH: env.PATH, CI: "" }, rules });
 
 test("given one dev server, when planned, then it is rewritten to workit run --bg verbatim after --, env prefixes and output shaping kept", () => {
   expect(route("ng serve --port 4200")).toEqual({
@@ -414,6 +443,101 @@ test("given a chain that starts a dev server, when planned, then it is split nam
     expect(result.reason).toContain(`Start it alone, now: \`${start}\``);
     expect(result.reason).not.toContain("bash -c");
   }
+});
+
+test("given a docker start, when planned, then it goes to the registry as typed, a wrapper that only bounds it dropped", () => {
+  const command = (text: string) => {
+    const planned = route(text);
+    return planned.kind === "rewrite" ? planned.command : planned.kind;
+  };
+  expect(command("docker compose up -d")).toBe("workit run --bg -- docker compose up -d");
+  expect(command("TAG=1 docker compose up -d 2>&1 | tail -5")).toBe(
+    "TAG=1 workit run --bg -- docker compose up -d 2>&1 | tail -5",
+  );
+  expect(command("timeout -k 5 60 docker run -d nginx")).toBe(
+    "workit run --bg -- docker run -d nginx",
+  );
+});
+
+test("given a chain with a docker start, when planned, then the call it names keeps the directory and the variables", () => {
+  const RUN = "workit run --bg --";
+  for (const [command, start] of [
+    ["cd infra && docker compose up -d && docker ps", `cd infra && ${RUN} docker compose up -d`],
+    ["cd 'my app'; docker compose up -d", `cd 'my app' && ${RUN} docker compose up -d`],
+    ["cd a && cd b && docker compose up -d", `cd a && cd b && ${RUN} docker compose up -d`],
+    ["mkdir -p x && cd x && docker compose up -d", `cd x && ${RUN} docker compose up -d`],
+    ["pushd a; docker compose up -d; popd", `cd a && ${RUN} docker compose up -d`],
+    ["(cd a && make); docker compose up -d", `${RUN} docker compose up -d`],
+    ["(cd a && docker compose up -d) && curl x", `cd a && ${RUN} docker compose up -d`],
+    [
+      "docker rm -f db; docker run -d --name db postgres",
+      `${RUN} docker run -d --name db postgres`,
+    ],
+    [
+      "COMPOSE_PROJECT_NAME=x docker compose up -d && curl y",
+      `COMPOSE_PROJECT_NAME=x ${RUN} docker compose up -d`,
+    ],
+    [
+      "env COMPOSE_PROJECT_NAME='x y' timeout 60 docker compose up -d; docker ps",
+      `COMPOSE_PROJECT_NAME='x y' ${RUN} docker compose up -d`,
+    ],
+    [
+      "set -e; export COMPOSE_PROJECT_NAME=x TAG=2; cd a; docker compose up -d",
+      `cd a && COMPOSE_PROJECT_NAME=x TAG=2 ${RUN} docker compose up -d`,
+    ],
+    ["bash -c 'cd a && docker compose up -d'", `cd a && ${RUN} docker compose up -d`],
+    ["id=$(docker run -d nginx) && docker logs $id", `${RUN} docker run -d nginx`],
+    ['docker run -d -v "$PWD:/w" nginx && curl y', `${RUN} docker run -d -v "$PWD:/w" nginx`],
+  ])
+    expect(route(command), command).toMatchObject({ kind: "split", unblock: start });
+});
+
+test("given a chain whose directory, variables or compose file cannot be told, when planned, then no call is printed and it says what to do", () => {
+  for (const command of [
+    'cd "$DIR" && docker compose up -d',
+    "cd a || cd b; docker compose up -d",
+    "cd - && docker compose up -d",
+    "pushd a; popd; docker compose up -d; ls",
+    "source .env.local && docker compose up -d",
+    ". ./env.sh; docker compose up -d",
+    "P=x; docker compose -p $P up -d",
+    "for p in a b; do docker compose -p $p up -d; done",
+    "for d in a b; do cd $d; docker compose up -d; done",
+    "export COMPOSE_PROJECT_NAME=t$(date +%s); docker compose up -d",
+    "COMPOSE_PROJECT_NAME=x; docker compose up -d",
+    'bash -c "cd $DIR && docker compose up -d"',
+    "env -i docker compose up -d; ls",
+    "docker compose -f - up -d <<'EOF'\nservices: {}\nEOF",
+    "cat c.yml | docker compose -f - up -d",
+    "docker compose -f - up -d < c.yml",
+    "docker compose -f <(cat c.yml) up -d",
+  ]) {
+    const planned = route(command);
+    expect(planned, command).toMatchObject({ kind: "split", unblock: null });
+    if (planned.kind !== "split") continue;
+    expect(planned.reason, command).toContain("workit run --bg --");
+    expect(planned.reason, command).not.toMatch(/workit run --bg -- docker/u);
+  }
+  const stdin = route("cat c.yml | docker compose -f - up -d");
+  expect(stdin.kind === "split" && stdin.reason).toContain("Write it to a file");
+});
+
+test("given another daemon, sudo or CI, when a detached start is planned, then nothing changes", () => {
+  const kind = (command: string, more: NodeJS.ProcessEnv = {}) =>
+    serverPlan(command, {
+      cwd: root,
+      env: { ...env, PATH: env.PATH, CI: "", ...more },
+      rules: null,
+    }).kind;
+  const up = "docker compose up -d";
+  expect(kind(`DOCKER_HOST=ssh://lab ${up}`)).toBe("none");
+  expect(kind(`export DOCKER_CONTEXT=lab; ${up}`)).toBe("none");
+  expect(kind(`sudo ${up}`)).toBe("none");
+  expect(kind(up, { DOCKER_HOST: "tcp://10.0.0.1:2375" })).toBe("none");
+  expect(kind(up, { DOCKER_CONTEXT: "lab" })).toBe("none");
+  expect(kind(up, { CI: "true" })).toBe("none");
+  // A rootless daemon of this machine is not another host.
+  expect(kind(up, { DOCKER_HOST: "unix:///run/user/1000/docker.sock" })).toBe("rewrite");
 });
 
 test("given host rules, when a dev server is planned, then a rule naming it or an allow covering only workit leaves it as typed (#429)", () => {

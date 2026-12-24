@@ -243,12 +243,12 @@ test("Given a row whose leader pid now belongs to another process, When it is st
   expect(row(env, reused.id)?.endReason).toBe("found gone (pid reused)");
 });
 
-test("Given a docker row, When it is stopped, Then exactly its recorded containers get `docker stop` and nothing is removed", async () => {
+test("Given a docker row from before #1248, When it is stopped, Then exactly its recorded containers get `docker stop` and nothing is removed", async () => {
   const { repo, env } = world();
   const calls: string[][] = [];
   procsDeps.docker = (args) => {
-    calls.push(args);
-    return { status: 0, stdout: "", stderr: "" };
+    if (args[0] !== "ps") calls.push(args);
+    return { status: 0, stdout: "c0ffee01\trunning\nc0ffee02\trunning\n", stderr: "" };
   };
   const docker = register(env, {
     cwd: repo,
@@ -269,8 +269,8 @@ test("Given a docker row on Windows, When it is stopped, Then `docker stop` ends
   const { repo, env } = world();
   const calls: string[][] = [];
   procsDeps.docker = (args) => {
-    calls.push(args);
-    return { status: 0, stdout: "", stderr: "" };
+    if (args[0] !== "ps") calls.push(args);
+    return { status: 0, stdout: "c0ffee03\trunning\n", stderr: "" };
   };
   const docker = register(env, {
     cwd: repo,

@@ -1,7 +1,7 @@
 // `workit stop <id>… | --session <s> | --within <dir> | --orphans [--reason "<why>"]` (#328):
 // stop registered background processes. SIGTERM to the process group, 10 s,
 // then SIGKILL, each after checking the leader is still the recorded process;
-// docker rows stop exactly their containers. Each stop writes a `proc.stopped`
+// a docker row takes its containers with it (`compose down` when the stack is all its own). Each stop writes a `proc.stopped`
 // ledger row with the reason.
 //
 // Naming an id stops that row even when it is kept or was started from a
@@ -76,6 +76,7 @@ const stopLines = (data: StopReport & Partial<OrphanReport>): string[] => [
     (entry) =>
       `${entry.outcome === "stopped" ? `stopped (${entry.signal})` : entry.outcome === "cancelled" ? "cancelled the start of" : entry.outcome === "reused" ? "ended; its pid now belongs to another process, nothing signalled" : "already gone; ended"} ${entry.id} -- ${entry.cmd}${entry.containers.length ? ` [containers ${entry.containers.map((id) => id.slice(0, 12)).join(", ")}]` : ""}${"error" in entry.recorded ? ` (ledger: not recorded: ${entry.recorded.error})` : ""}`,
   ),
+  ...data.stopped.flatMap((entry) => entry.notes.map((note) => `${entry.id}: ${note}`)),
   ...data.skipped.map((entry) => `skipped ${entry.id}: ${entry.reason}`),
   ...(data.unknown ?? []).map((entry) => `listed ${entry.id}: ${entry.reason}`),
   ...data.failed.map((entry) => `not stopped ${entry.id}: ${entry.reason}`),

@@ -26,6 +26,8 @@
 // Hook-safe: node built-ins and the shell reader only, no spawn.
 import fs from "node:fs";
 import path from "node:path";
+import { chainCall } from "./heavy-chain";
+import { dockerStart } from "./procs-docker";
 import { stateDir as workitStateDir } from "./workit-paths.mjs";
 import {
   commandLines,
@@ -203,6 +205,7 @@ const baseName = (word: string | undefined): string =>
   (word?.split(/[\\/]/u).at(-1) ?? "").toLowerCase().replace(/\.(?:exe|cmd|bat|ps1)$/u, "");
 
 const WORKIT = /^(?:workit|@workit-dev\/cli(?:@.*)?)$/u;
+const DOCKER = /^(?:docker|podman|nerdctl|docker-compose)$/u;
 const PYTHONS = /^(?:python[\d.]*|py)$/u;
 
 const NPM_INSTALL = new Set([
@@ -356,17 +359,6 @@ const SERVER_TOOLS: Record<string, Rule> = {
   rails: sub("server", "s"),
   mix: sub("phx.server"),
 };
-const COMPOSE_VALUES = new Set([
-  "-f",
-  "--file",
-  "-p",
-  "-H",
-  "--host",
-  "--context",
-  "-c",
-  "--config",
-]);
-
 /**
  * Why `words` (one command line, prefixes stripped) starts a dev server, or
  * null: the same wrappers as `builtIn`, and only names on the launchers'
@@ -380,13 +372,11 @@ function serverBuiltIn(words: string[], depth = 0): string | null {
     words.some((word) => /^(?:-h|--help|--version)$/u.test(word))
   )
     return null;
-  const compose = /^(?:docker|podman|nerdctl|docker-compose)$/u.test(name);
-  const at = positional(words, 1, compose ? COMPOSE_VALUES : PM_VALUES);
+  if (DOCKER.test(name)) return dockerStart(words) ? words.slice(0, 3).join(" ") : null;
+  const at = positional(words, 1);
   const command = words[at];
   const yes = words.slice(0, 3).join(" ");
   const inner = (from: number) => serverBuiltIn(words.slice(from), depth + 1);
-  const up = (from: number) =>
-    words[from] === "up" && !words.some((word) => /^(?:-d|--detach|--wait)$/u.test(word));
   if (name === "npx" || name === "bunx" || name === "pnpx") return inner(at);
   if (name === "corepack") return inner(1);
   if (command === undefined) return name === "vite" ? yes : null;
@@ -415,9 +405,6 @@ function serverBuiltIn(words: string[], depth = 0): string | null {
     return words.slice(1).some((word) => !/^-|=/u.test(word) && serverScript(word)) ? yes : null;
   if (name === "nx")
     return serverScript(command === "run" ? words[at + 1]?.split(":")[1] : command) ? yes : null;
-  if (name === "docker-compose") return up(at) ? yes : null;
-  if (compose)
-    return command === "compose" && up(positional(words, at + 1, COMPOSE_VALUES)) ? yes : null;
   if (name === "vite") return command === "build" || command === "optimize" ? null : yes;
   const rule = SERVER_TOOLS[name];
   return rule && rule !== "any" && rule.has(command) ? yes : null;
@@ -813,6 +800,21 @@ export function heavyPlan(command: string, options: PlanOptions): HeavyPlan {
   };
 }
 
+/** Leading wrappers with nothing to keep around a start that returns by itself. */
+const BARE_WRAPPER =
+  /^(\s*(?:[A-Za-z_]\w*=\S*\s+)*)(?:(?:nohup|setsid|time|nice(?:\s+-n\s*-?\d+)?|timeout(?:\s+-[ks]\s+\S+|\s+-\S+)*\s+\d\S*)\s+)+/u;
+const ASSIGNMENTS_THEN_WORD = /^\s*(?:[A-Za-z_]\w*=\S*\s+)*(\S+)/u;
+const LOCAL_SOCKET = /^(?:unix|npipe):/u;
+
+/** Does a docker command talk to another host or context, by its variables or `sudo` (another user's daemon)? */
+const elsewhere = (command: string, env: NodeJS.ProcessEnv): boolean =>
+  /\b(?:DOCKER_HOST|DOCKER_CONTEXT|CONTAINER_HOST|CONTAINER_CONNECTION)=|\b(?:sudo|doas|ssh)\s/u.test(
+    command,
+  ) ||
+  !!env.DOCKER_CONTEXT ||
+  !!env.CONTAINER_CONNECTION ||
+  [env.DOCKER_HOST, env.CONTAINER_HOST].some((host) => !!host && !LOCAL_SOCKET.test(host));
+
 /**
  * What the shell hook does with a dev server (#328), after every Workit gate
  * passed on it: rewrite one to `workit run --bg -- <cmd>`, tell a chain that
@@ -825,8 +827,19 @@ export function serverPlan(command: string, options: PlanOptions): HeavyPlan {
   if (dialect !== "posix" || !gitTop(options.cwd)) return { kind: "none" };
   const found = serverCommand(command, dialect);
   if (!found) return { kind: "none" };
-  const simple = simpleCommand(command, dialect, 0, true);
-  const single = simple && serverBuiltIn(simple);
+  const docker = DOCKER.test(baseName(found.line[0]));
+  const env = options.env ?? process.env;
+  if (docker && (elsewhere(command, env) || (env.CI && dockerStart(found.line) === "detached")))
+    return { kind: "none" };
+  // `timeout 60 docker compose up -d`: the registry reads the docker words, so they come first.
+  const text = docker ? command.replace(BARE_WRAPPER, "$1") : command;
+  const literal = !docker || DOCKER.test(baseName(ASSIGNMENTS_THEN_WORD.exec(text)?.[1]));
+  const simple = literal ? simpleCommand(command, dialect, 0, true) : null;
+  const placed = docker
+    ? chainCall(command, (words) => DOCKER.test(baseName(words[0])) && !!dockerStart(words))
+    : null;
+  const stdin = !!placed && "stdin" in placed;
+  const single = simple && !stdin && serverBuiltIn(simple);
   // As for heavy commands (#429): a deny/ask rule naming it, or an allow
   // covering `workit` but not the command, leaves it as typed.
   if (
@@ -840,12 +853,19 @@ export function serverPlan(command: string, options: PlanOptions): HeavyPlan {
   )
     return { kind: "passthrough", note: "" };
   if (single) {
-    const rewrite = leaseRewrite(command)?.replace("workit check --heavy --", "workit run --bg --");
+    const rewrite = leaseRewrite(text)?.replace("workit check --heavy --", "workit run --bg --");
     return rewrite
       ? { kind: "rewrite", command: rewrite, reason: single, server: true }
       : { kind: "none" };
   }
-  const start = `workit run --bg -- ${found.line.map(wordsOf(command, dialect)).join(" ")}`;
+  if (placed && "unknown" in placed)
+    return {
+      kind: "split",
+      reason: `dev_server: \`${command.trim()}\` starts containers (${found.reason}) and ${placed.unknown}, so no exact call can be named: one from another directory or project could replace another stack. ${stdin ? "Write it to a file in its directory, then start it" : "Start it alone, from its directory and with its values written out,"} with \`workit run --bg --\` before the docker command${stdin ? " and `-f <file>` in it" : ""}; then run the other parts as their own commands.`,
+      unblock: null,
+    };
+  const start =
+    placed?.call ?? `workit run --bg -- ${found.line.map(wordsOf(command, dialect)).join(" ")}`;
   return {
     kind: "split",
     reason: `dev_server: \`${command.trim()}\` chains a dev server (${found.reason}) with other commands. Start it alone, now: \`${start}\`; then run the other parts as their own commands.`,

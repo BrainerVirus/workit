@@ -23,7 +23,7 @@ way a user would.
    - **Launch:** one command, its ready signal (log line, port, exit 0), a timeout.
      Builds, installs and e2e suites run under the heavy-check lease
      (`workit check --heavy -- <cmd>`). A dev server starts in the background
-     through `workit run --bg -- <cmd>`, which prints its id, port and log.
+     (`docker compose up -d` too) through `workit run --bg -- <cmd>`, which prints its id, port and log.
    - **Doctor:** each precondition and its fix (deps, env vars, ports, services).
    - **Drive:** how to exercise it: CLI invocations, `curl` against routes, a
      browser tool for UI, with fixture data.
@@ -33,7 +33,7 @@ way a user would.
      verdict stores each file: `--kind live --capture <file>` (at most 5 MB), or
      cites a passing run, `--evidence <evidence id>`; else `capture_missing`.
      App not runnable? Say so plainly, never claim success.
-   - **Cleanup:** `workit stop <id>` for each server it started, remove temp data.
+   - **Cleanup:** `workit stop <id>` for each server or stack it started, remove temp data.
    - **Feature map:** feature, how to drive it, expected observation.
 3. **Prove it end-to-end once:** launch, drive one feature, capture evidence,
    clean up. Fix the skill until that run is clean. A generated skill that was

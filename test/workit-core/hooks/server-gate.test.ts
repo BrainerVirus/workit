@@ -40,6 +40,10 @@ const KEYS = [
   "XDG_CONFIG_HOME",
   "OPENCODE_CONFIG",
   "OPENCODE_CONFIG_CONTENT",
+  // A CI runner sets these; a detached docker start is not routed there.
+  "CI",
+  "DOCKER_HOST",
+  "DOCKER_CONTEXT",
 ] as const;
 const saved = Object.fromEntries(KEYS.map((key) => [key, process.env[key]]));
 const dirs: string[] = [];
@@ -65,6 +69,9 @@ beforeAll(() => {
     "OPENCODE_CONFIG",
     "OPENCODE_CONFIG_CONTENT",
     "WORKIT_CONFIG",
+    "CI",
+    "DOCKER_HOST",
+    "DOCKER_CONTEXT",
   ])
     delete process.env[key];
   Object.assign(process.env, {
@@ -211,6 +218,37 @@ test("Given `docker compose up --build`, When the gate plans it, Then the server
   expect(claude(repo(), "docker compose up --build")?.updatedInput?.command).toBe(
     "workit run --bg -- docker compose up --build",
   );
+});
+
+test.each([
+  ["docker compose up -d"],
+  ["docker-compose up -d"],
+  ["podman compose up -d"],
+  ["docker run -d nginx"],
+])(
+  "Given `%s`, When each host's hook runs, Then it is routed as `docker compose up` is",
+  (command) => {
+    const root = repo();
+    const routed = `workit run --bg -- ${command}`;
+    const output = claude(root, command);
+    expect(output?.updatedInput?.command).toBe(routed);
+    expect(output?.permissionDecision).toBeUndefined();
+    expect(codex(root, command).permissionDecisionReason).toContain(`run exactly: ${routed}`);
+    expect(opencode(root, command)).toMatchObject({ command: routed, effect: "allow" });
+    // The call each host is given passes, from another directory too.
+    const moved = `cd . && ${routed}`;
+    expect(claude(root, moved)?.permissionDecision).toBeUndefined();
+    expect(codex(root, moved).permissionDecision).toBeUndefined();
+    expect(opencode(root, moved).effect).toBe("allow");
+  },
+);
+
+test("Given `docker run --rm` of a tool, When each host's hook runs, Then it is left as typed", () => {
+  const root = repo();
+  const command = "docker run --rm alpine true";
+  expect(claude(root, command)?.updatedInput).toBeUndefined();
+  expect(codex(root, command).permissionDecision).toBeUndefined();
+  expect(opencode(root, command)).toMatchObject({ command, effect: "allow" });
 });
 
 test("Given the routed command, When any host's hook sees it, Then it passes unchanged (no double wrap)", () => {

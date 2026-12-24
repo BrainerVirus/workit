@@ -71,7 +71,7 @@ export const segmentsReading = (command: string, dialect: ShellDialect): Reading
         }
       if (dialect === "powershell") {
         // `$x = git push` runs `git push`; a statement led by a value (`$x`, `'s'`, `@(…)`, a number) is an expression.
-        if (words[0].startsWith("$") && /^[-+*/%?]?=$/.test(words[1] ?? "")) {
+        if (words[0]?.startsWith("$") && /^[-+*/%?]?=$/.test(words[1] ?? "")) {
           words.splice(0, 2);
           spans.splice(0, 2);
         }
