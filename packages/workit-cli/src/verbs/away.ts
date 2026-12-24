@@ -168,27 +168,39 @@ const MOVE_BACK =
 
 /**
  * Whether `command` can undo a choice on `branch` and never drop what came
- * after it: the revert of one commit of the branch (git takes no merge without
- * more words), or a move of the branch that names its tip of now, which git
- * refuses once the branch moved on, back over commits made since `since` alone.
+ * after it: the revert of one commit made since `since` (git takes no merge
+ * without more words), or a move of the branch that names its tip of now, which
+ * git refuses once the branch moved on, back over such commits alone. An amend
+ * or a rebase gives an old commit a new commit date: its author date stays, and
+ * where that is new too, the branch no longer holds the tip it had at `since`.
  */
 const undoes = (cwd: string, branch: string, command: string, since: string): boolean => {
   const has = (commit: string) =>
     git(cwd, ["merge-base", "--is-ancestor", commit, `refs/heads/${branch}`]).ok;
+  // Git keeps whole seconds.
+  const from = Math.floor(Date.parse(since) / 1000);
+  const made = (...range: string[]): boolean => {
+    const dates = git(cwd, ["log", "--format=%at %ct", ...range]);
+    const all = dates.ok ? dates.stdout.split(/\s/u).filter(Boolean) : [];
+    return all.length > 0 && all.every((at) => Number(at) >= from);
+  };
   const reverted = REVERT.exec(command)?.[1];
   if (reverted) {
     const line = git(cwd, ["rev-list", "--parents", "-n1", reverted]);
-    return has(reverted) && line.ok && line.stdout.trim().split(" ").length <= 2;
+    const single = line.ok && line.stdout.trim().split(" ").length <= 2;
+    return single && has(reverted) && made("-1", reverted);
   }
   const [, ref, to, tip] = MOVE_BACK.exec(command) ?? [];
   const now = git(cwd, ["rev-parse", "--verify", `refs/heads/${branch}`]);
   if (ref !== `refs/heads/${branch}` || !now.ok || now.stdout.trim() !== tip || !has(to))
     return false;
-  const dates = git(cwd, ["log", "--format=%ct", `${to}..${tip}`]);
-  // Git keeps whole seconds.
-  const from = Math.floor(Date.parse(since) / 1000);
-  const made = dates.ok ? dates.stdout.split("\n").filter(Boolean) : [];
-  return made.length > 0 && made.every((at) => Number(at) >= from);
+  // The first tip of a branch begun later; without a reflog nobody can tell.
+  const left = git(cwd, ["rev-parse", "--verify", `refs/heads/${branch}@{${from}}`]);
+  return (
+    left.ok &&
+    git(cwd, ["merge-base", "--is-ancestor", left.stdout.trim(), to]).ok &&
+    made(`${to}..${tip}`)
+  );
 };
 
 const decide = (
@@ -211,7 +223,7 @@ const decide = (
       io,
       fail(
         "invalid_input",
-        "--undo takes only what cannot drop later work, with full commit ids of this branch",
+        "--undo takes only what cannot drop later work or work of the user, with full ids of commits made on this branch since they left",
         {
           unblock: `commit the choice by itself, then --undo "git revert --no-edit <its full id>", or "git update-ref refs/heads/${branch} <the commit before> <the tip now>"`,
         },

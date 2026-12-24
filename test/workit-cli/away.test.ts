@@ -303,9 +303,17 @@ test("Given a branch that was pushed, or the trunk, Then the choice is refused a
   expect(rows(cwd, "decided")).toEqual([]);
 });
 
+/** The user left two seconds ago: git keeps whole seconds, and doubts within one are refused. */
+const leave = async (cwd: string) => {
+  await run(cwd, []);
+  const file = path.join(cwd, ".git", "state", "away.json");
+  const since = new Date(Date.now() - 2_000).toISOString();
+  fs.writeFileSync(file, JSON.stringify({ since, until: null }));
+};
+
 test("Given an undo that could drop later work, Then it is refused; one that names the exact tip is taken, and git refuses it once the branch moved", async () => {
   const cwd = repo();
-  await run(cwd, []);
+  await leave(cwd);
   const before = git(cwd, "rev-parse", "HEAD").stdout.toString().trim();
   const tip = commit(cwd);
   const elsewhere = "a1".repeat(20);
@@ -358,7 +366,7 @@ test("Given a merge commit, or a move back over commits from before the user lef
     { timeout: 30_000, env: { ...process.env, PATH, GIT_COMMITTER_DATE: date } },
   );
   const old = git(cwd, "rev-parse", "HEAD").stdout.toString().trim();
-  await run(cwd, []);
+  await leave(cwd);
   const own = commit(cwd);
   const ref = "git update-ref refs/heads/feature/x";
   expect((await choose(cwd, `${ref} ${root} ${own}`)).code).toBe(2);
@@ -373,6 +381,69 @@ test("Given a merge commit, or a move back over commits from before the user lef
     3,
   );
   expect((await choose(cwd, `git revert --no-edit ${merge}`)).code).toBe(2);
+});
+
+const revParse = (cwd: string, name: string) =>
+  git(cwd, "rev-parse", name).stdout.toString().trim();
+/** A commit of the person from an hour before they left, dated so in the reflog too. */
+const before = (cwd: string, message: string) => {
+  const date = new Date(Date.now() - 3_600_000).toISOString();
+  fs.writeFileSync(path.join(cwd, "a.txt"), message);
+  git(cwd, "add", "a.txt");
+  const dated = { ...process.env, PATH, GIT_COMMITTER_DATE: date, GIT_AUTHOR_DATE: date };
+  spawnSync(
+    "git",
+    ["-C", cwd, "-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "-qm", message],
+    { timeout: 30_000, env: dated },
+  );
+  return revParse(cwd, "HEAD");
+};
+
+test.each([
+  ["amended", ["commit", "-q", "--amend", "--allow-empty", "-m", "better words"]],
+  [
+    "amended with a new author date",
+    ["commit", "-q", "--amend", "--allow-empty", "--reset-author", "-m", "better words"],
+  ],
+  ["rebased", ["rebase", "-q", "--force-rebase", "HEAD~1"]],
+])(
+  "Given a person's commit that was %s while they are away, Then no move of the branch takes it back",
+  async (_how, change) => {
+    const cwd = repo();
+    const base = before(cwd, "base");
+    const old = before(cwd, "work of the person");
+    await leave(cwd);
+    expect(git(cwd, ...change).status).toBe(0);
+    const theirs = revParse(cwd, "HEAD");
+    expect(theirs).not.toBe(old);
+    const own = commit(cwd);
+    const ref = "git update-ref refs/heads/feature/x";
+    const refused = await choose(cwd, `${ref} ${base} ${own}`);
+    expect(refused.code).toBe(2);
+    expect(refused.err).toContain("git revert --no-edit");
+    expect((await choose(cwd, `git revert --no-edit ${own}`)).code).toBe(0);
+  },
+);
+
+test("Given a person's commit amended while away, Then its revert is no undo of the agent's either", async () => {
+  const cwd = repo();
+  before(cwd, "work of the person");
+  await leave(cwd);
+  git(cwd, "commit", "-q", "--amend", "-m", "better words");
+  expect((await choose(cwd, `git revert --no-edit ${revParse(cwd, "HEAD")}`)).code).toBe(2);
+});
+
+test("Given a branch without a reflog, or one begun while away, Then a move back is refused on the first and taken on the second", async () => {
+  const cwd = repo();
+  const base = before(cwd, "base");
+  await leave(cwd);
+  const own = commit(cwd);
+  const move = (branch: string) => `git update-ref refs/heads/${branch} ${base} ${own}`;
+  fs.rmSync(path.join(cwd, ".git", "logs", "refs", "heads", "feature", "x"));
+  expect((await choose(cwd, move("feature/x"))).code).toBe(2);
+  git(cwd, "switch", "-qc", "feature/y", base);
+  git(cwd, "merge", "-q", "--ff-only", own);
+  expect((await choose(cwd, move("feature/y"))).code).toBe(0);
 });
 
 test("Given a state directory that cannot be written, Then --end says so and fails, and it still holds", async () => {
