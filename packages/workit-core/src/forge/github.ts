@@ -236,6 +236,28 @@ function threadFrom(node: GqlThread): ForgeThread {
   };
 }
 
+/**
+ * The fields a 422 names by code alone (`{field: "base", code: "invalid"}`),
+ * which carry no message: `base "x" is invalid`. Empty when there are none.
+ */
+function refusedFields(stdout: string, sent: Record<string, string>): string {
+  try {
+    const { errors } = JSON.parse(stdout) as { errors?: unknown };
+    if (!Array.isArray(errors)) return "";
+    const named = (errors as Array<Record<string, unknown> | null>).flatMap((item) => {
+      if (typeof item?.field !== "string" || typeof item.code !== "string" || item.message)
+        return [];
+      const value = sent[item.field];
+      return [
+        `${item.field}${value ? ` "${value}"` : ""} is ${item.code.replace("missing_field", "missing").replaceAll("_", " ")}`,
+      ];
+    });
+    return redactText(named.join("; ")).slice(0, 300);
+  } catch {
+    return "";
+  }
+}
+
 const encodeRef = (ref: string): string => ref.split("/").map(encodeURIComponent).join("/");
 
 export function createGitHubForge(options: {
@@ -593,6 +615,7 @@ export function createGitHubForge(options: {
       // Cross-repository PRs name the head as owner:branch.
       const headOwner = input.headRepo.split("/")[0];
       const head = input.headRepo === repo ? input.head : `${headOwner}:${input.head}`;
+      let answer = "";
       const created = apiWrite<{
         number?: number;
         html_url?: string;
@@ -600,7 +623,11 @@ export function createGitHubForge(options: {
         merged?: boolean;
         head?: { ref?: string; sha?: string };
       }>(
-        runner,
+        (bin, args, limits) => {
+          const run = runner(bin, args, limits);
+          answer = run.stdout;
+          return run;
+        },
         "gh",
         apiHost,
         [
@@ -621,7 +648,11 @@ export function createGitHubForge(options: {
         ],
         `pull request for ${input.head}`,
       );
-      if (!created.ok) return created;
+      if (!created.ok) {
+        const fields =
+          created.code === "blocked" ? refusedFields(answer, { head, base: input.base }) : "";
+        return fields ? { ...created, error: `${created.error}: ${fields}` } : created;
+      }
       const value = created.data;
       if (typeof value.number !== "number" || typeof value.html_url !== "string")
         return failure("failed", "gh api pulls returned no pull request number", undefined, {
