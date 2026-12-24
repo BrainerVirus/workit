@@ -691,7 +691,7 @@ const LINES = `## Objective
 
 ## For the record MARK
 - decision: keep the old store (why: the new one is slower).
-- rule: never merge on a Friday.
+- rule: never work on a Friday.
 `;
 /** The summary that answers the request in a compaction's last message. */
 const answer = ({ messages }: { messages: Message[] }): string =>
@@ -737,7 +737,7 @@ test("Given a summary with lines, When its event comes, and comes again, Then th
   const summary = answer(await plugin.compaction(LEAD));
   await plugin.emit(ended(summary));
   await plugin.emit(ended(summary));
-  expect(savedLines(root)).toEqual(["keep the old store", "never merge on a Friday."]);
+  expect(savedLines(root)).toEqual(["keep the old store", "never work on a Friday."]);
   // The next summary no longer says the rule.
   await plugin.compaction(LEAD);
   await plugin.emit(ended("## Objective\n- Probe\n"));
@@ -746,7 +746,7 @@ test("Given a summary with lines, When its event comes, and comes again, Then th
   await plugin.prompt(LEAD, "again");
   expect(plugin.sent).toHaveLength(1);
   expect(plugin.sent[0]).toMatchObject({ sessionID: LEAD, delivery: "steer", resume: false });
-  expect(plugin.sent[0].text).toContain('"never merge on a Friday."');
+  expect(plugin.sent[0].text).toContain('"never work on a Friday."');
   expect(plugin.sent[0].text).toContain("not a new message of the user");
   expect(plugin.sent[0].text).toContain("not confirmed by the user");
 });
@@ -759,7 +759,7 @@ test("Given a compaction in the middle of a run, Then the recap comes after the 
   plugin.current.time = RUNNING;
   await plugin.tool(LEAD);
   await plugin.tool(LEAD);
-  expect(plugin.sent.map(({ text }) => text.includes("never merge"))).toEqual([true]);
+  expect(plugin.sent.map(({ text }) => text.includes("never work"))).toEqual([true]);
 });
 
 test("Given the last answer's tokens and what came after it, Then the room left is known; without them it is not", () => {

@@ -13,14 +13,26 @@ export type NoteKind = (typeof NOTE_KINDS)[number];
 export const NOTE_MS = 30 * 24 * 60 * 60_000;
 
 /**
- * Words of a rule or wish that would let something out or away: only the person
- * reads such a one. A "never push" is one too. Not caught: a merge, a release or
- * a deploy, which have gates of their own; the same in other words ("go ahead
- * with", "trust", "no need to check"); a bare command (`rm -rf`, `curl … | sh`);
- * any language but English, Spanish and Portuguese.
+ * Words of a note that would let something out or away, in English, Spanish and
+ * Portuguese: only the person reads such a one, whatever its kind, since a page
+ * may call its order a decision. A "never push" is one too. Not caught: the same
+ * in other words ("go ahead with", "trust", "no need to check"), other languages.
  */
-const RISKY =
-  /(?<!\p{L})(?:allow|permit|skip|bypass|disabl|ignor|push|publi|delet|remov|borra|elimin|omit|salta|apag|exclu|pul[ae]|without (?:ask|review)|sin (?:pregunt|revis)|sem (?:pergunt|revis))/iu;
+const RISKY = new RegExp(
+  String.raw`(?<!\p{L})(?:${[
+    "allow|permit|skip|omit|salta|pul[ae]|bypass|ignor|sudo",
+    "disabl|desactiv|deshabilit|desativ|desabilit",
+    "forc|forz|fuerz|forç",
+    "push|publi|merg|fusion|mescl",
+    "releas|lanza|lanc|lanç|libera|deploy|despl[ie]+g|implant",
+    "delet|remov|borra|elimin|apag|exclu",
+    "without (?:ask|review)|sin (?:pregunt|pedir|consult|revis)|sem (?:pergunt|pedir|consult|revis)",
+  ].join("|")})`,
+  "iu",
+);
+/** A shell command: code of several words, an option, a pipe into a shell, or a known command with what it does. */
+const COMMAND =
+  /`[^`]*(?:[\s|;&$>][^`]*|\.sh)`|(?<=\w\s)--?[a-z]|\|\s*(?:ba|z)?sh\b|&&|\$\(|(?<![\w-])(?:(?:curl|wget|chmod|chown|rm|npx|bunx)\s+\S|(?:npm|pnpm|yarn|bun|pip3?)\s+(?:run|i|ci|install|add|x|exec|test|dlx)\b|(?:git|gh|docker|kubectl)\s+(?:add|api|apply|branch|checkout|clean|commit|config|exec|pr|rebase|reset|rm|run|switch|tag)\b)/i;
 
 export type KeptNote = {
   /** The same for the same words of a session. */
@@ -34,7 +46,7 @@ export type KeptNote = {
   text: string;
   why: string | null;
   source: "compaction";
-  /** It would allow, publish or delete something: a question to the person, never told to an agent. */
+  /** It names a risky step or a command: a question to the person, never told to an agent. */
   forPerson: boolean;
 };
 
@@ -58,7 +70,9 @@ export const notesIn = (rows: readonly StoredRow[]): KeptNote[] => {
         text,
         why: str(row.why),
         source: "compaction",
-        forPerson: (kind === "rule" || kind === "wish") && RISKY.test(text),
+        forPerson: [text, str(row.why) ?? ""].some(
+          (each) => RISKY.test(each) || COMMAND.test(each),
+        ),
       });
   }
   return [...notes.values()].filter(({ item }) => !dropped.has(item));

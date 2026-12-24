@@ -116,8 +116,9 @@ what you or a decision recorded, and says that it was noted at a compaction and 
 - `workit catch-up --done <id>` drops one, and the same words do not come back.
 - A note becomes a real one when a decision or a standing order names its id:
   `workit ledger decision "<what>" --why "<why>" --ref <id>`.
-- A `?` stands before a rule or wish that would allow, skip, push, publish or delete
-  something. Only you are shown it, the agent is not. This goes by a short list of words in
+- A `?` stands before a note of any kind that names a risky step (allow, skip, ignore,
+  disable, force, push, publish, merge, release, deploy, delete, without asking, `sudo`) or a
+  shell command. Only you are shown it, the agent is not. This goes by a list of words in
   English, Spanish and Portuguese: the same said in other words is not caught.
 - It ends after 30 days, or earlier when its branch has landed. An open question is a guess
   (`?`) under **Needs you** and expires like any other.
