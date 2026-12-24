@@ -53,6 +53,7 @@ import {
   skillReadIn,
   withContextLine,
 } from "./skill-nudge";
+import { overviewOnReturn } from "./catch-up-show";
 import { recordPersonSeen } from "./person-seen";
 import {
   forgetNote,
@@ -333,8 +334,9 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       });
       return NONE;
     case "context.turn": {
-      recordPersonSeen(input, event.prompt);
+      const back = recordPersonSeen(input, event.prompt);
       if (!usable(descriptor.context.perTurn)) return NONE;
+      const overview = overviewOnReturn(input, back);
       const asks = openAsksNote(input, event.prompt);
       const current = turnContextText(input, descriptor);
       const turn = resendsOnChange(descriptor) ? changedTurnContext(input, current) : current;
@@ -345,10 +347,13 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
               .filter(Boolean)
               .join("\n")
           : turn;
-      return withContextLine(
-        withContextLine(text ? { kind: "context", text } : NONE, promptNudge(input, event.prompt)),
-        asks,
+      const decision = [promptNudge(input, event.prompt), asks, overview?.note ?? null].reduce(
+        withContextLine,
+        text ? { kind: "context", text } : NONE,
       );
+      return overview && decision.kind === "context"
+        ? { ...decision, userMessage: overview.text }
+        : decision;
     }
     case "shell.pre": {
       // Claude Code's auto mode refuses a call whose input a hook changed after

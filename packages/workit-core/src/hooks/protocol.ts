@@ -107,8 +107,8 @@ export type HookInput = {
 
 export type HookDecision =
   | { kind: "none" }
-  /** Model-visible additional context. */
-  | { kind: "context"; text: string }
+  /** Model-visible additional context; `userMessage` goes to the person's screen only. */
+  | { kind: "context"; text: string; userMessage?: string }
   /** The reason text always carries its own correction (principle 3). */
   | { kind: "deny"; reason: string; unblock: string | null }
   /** shell.pre: let the user decide, whatever the host's rules allow. Never an allow. */

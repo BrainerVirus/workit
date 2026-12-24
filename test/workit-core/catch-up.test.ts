@@ -81,9 +81,9 @@ const repo = (rows: readonly Row[]) => {
 
 const stateOf = (
   { root, env }: { root: string; env: NodeJS.ProcessEnv },
-  options: { session?: string; since?: number } = {},
+  options: { session?: string; since?: number; stops?: number[] } = {},
 ): CatchUp => {
-  const read = readCatchUp(root, { session: null, env, now: NOW, ...options });
+  const read = readCatchUp(root, { session: null, env, now: NOW, stops: [], ...options });
   if (!read.ok) throw new Error(read.error);
   return read.value;
 };
@@ -783,4 +783,48 @@ test("Given an agent that worked a part of the absence and still does, Then the 
   expect(line("pt")).toBe(
     "Você ficou fora 5 h. O agente trabalhou 59 min desse tempo e continua trabalhando.",
   );
+});
+
+test("Given a machine or a host that started again during the absence, Then work ends there, a helper from before it does not run, and later steps count again", () => {
+  const rows = (worktree: string): Row[] => [
+    seen(5 * HOUR),
+    {
+      type: "fanout.worktree.created",
+      ago: 5 * HOUR - MINUTE,
+      fanout: "f",
+      slice: "installer",
+      branch: "fix/installer",
+      path: worktree,
+    },
+    ...Array.from({ length: 8 }, (_, at): Row => ({
+      type: "commit.recorded",
+      ago: 5 * HOUR - at * 5 * MINUTE - MINUTE,
+      branch: "fix/installer",
+      subject: "wip",
+    })),
+    { type: "ruling", ago: 6 * MINUTE, what: "x", branch: "fix/installer" },
+  ];
+  const place = repo(rows(repo([]).root));
+  const minutes = (state: CatchUp) => Math.round((state.away?.workedMs ?? 0) / MINUTE);
+  const on = stateOf(place);
+  expect([minutes(on), on.away?.working, on.running.length]).toEqual([51, true, 1]);
+  // Four minutes after the last early step, and again just before the return.
+  const off = stateOf(place, {
+    stops: [NOW - 5 * HOUR + 40 * MINUTE, NOW - 5 * MINUTE],
+  });
+  expect([minutes(off), off.away?.working, off.running.length]).toEqual([40, false, 0]);
+  expect(person(off)).toStartWith("You were away 5 h. The agent stopped at 07:39.\n");
+});
+
+test("Given checks of another session during the absence, Then they are no work of this one", () => {
+  const checks = Array.from({ length: 6 }, (_, at): Row => ({
+    type: "check",
+    ago: HOUR + at * 10 * MINUTE,
+    session: "s-other",
+    name: "x",
+    result: "passed",
+  }));
+  const place = repo([seen(3 * HOUR), ...checks]);
+  expect(stateOf(place, { session: LEAD }).away?.workedMs).toBe(0);
+  expect(stateOf(place).away?.workedMs).toBe(HOUR);
 });

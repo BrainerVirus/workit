@@ -58,3 +58,4 @@ export {
   type CodexHost,
 } from "./hosts/codex";
 export { OPENCODE_DESCRIPTOR } from "./hosts/opencode";
+export { overviewOnReturn, type Overview } from "./catch-up-show";

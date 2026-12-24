@@ -90,6 +90,21 @@ const headLine = (state: CatchUp, words: Words): string | null => {
   return `${words.away(timeOf(length, words))} ${agent}`;
 };
 
+const MAX_LINE = 110;
+
+/** The absence, the first thing that waits and how much is new, in the one line a host shows that folds the rest. */
+export const returnLine = (state: CatchUp, words: Words): string => {
+  if (!state.away) return "";
+  const time = timeOf(Date.parse(state.away.to) - Date.parse(state.away.from), words);
+  const fresh = state.done.merged.filter(({ isNew }) => isNew).length;
+  const [ask, ...more] = state.needsYou;
+  const done = fresh ? ` · ${words.labels.done}: ${fresh}` : "";
+  const rest = more.length ? ` (+${more.length})` : "";
+  const start = `${words.away(time)} ${words.labels.needs}: `;
+  const room = Math.max(20, MAX_LINE - start.length - rest.length - done.length);
+  return `${start}${ask ? plain(ask.text, room) : words.nothing}${rest}${done}`;
+};
+
 /** What a check looks at, never its name. */
 const checkWord = (name: string, words: Words): string =>
   /test|spec|e2e/iu.test(name)

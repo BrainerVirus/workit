@@ -393,6 +393,7 @@ const renderDecision = (decision: HookDecision, native: string | null) => {
   if (decision.kind === "context" && native !== null && CONTEXT_EVENTS.has(native))
     return {
       json: {
+        ...(decision.userMessage ? { systemMessage: decision.userMessage } : {}),
         hookSpecificOutput: {
           hookEventName: native,
           additionalContext: decision.text,

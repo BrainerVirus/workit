@@ -68,6 +68,11 @@
       "description": "How an interactive launch handles a newer release: prompt (default), auto or off. Set with `workit upgrade --set-updates`.",
       "type": "string",
       "enum": ["prompt", "auto", "off"]
+    },
+    "catchUp": {
+      "description": "Whether the overview of `workit catch-up` shows by itself: auto (default) at your first message after 30 minutes away in which the agent worked 20 or more, off never. Set with `workit catch-up --set`.",
+      "type": "string",
+      "enum": ["auto", "off"]
     }
   },
   "additionalProperties": false

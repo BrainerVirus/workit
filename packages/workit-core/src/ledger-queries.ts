@@ -475,8 +475,8 @@ export type RecentWork = {
   rows: StoredRow[];
   /** Input of `asksIn`, of any age. */
   asks: StoredRow[];
-  /** When a check run ended (epoch ms); most are in no row above. */
-  checkedAt: number[];
+  /** When a check run ended (epoch ms), and whose it was; most are in no row above. */
+  checked: { at: number; session: string | null }[];
   /** When the person typed something (epoch ms, oldest first), of any age and session. */
   seen: number[];
   /** When the rows start, where that is later than the wanted time. */
@@ -495,6 +495,11 @@ const linesWith = (block: Buffer, part: string): LinePlace[] => {
     hit = next < 0 ? -1 : block.indexOf(part, end);
   }
   return found;
+};
+
+/** Nobody waits for the answer any more. */
+const tooLate = (until: number): void => {
+  if (Date.now() > until) throw new Error("it took too long");
 };
 
 /** A line as a row; null for a damaged one, and for one without an actor, as only very old rows are. */
@@ -521,12 +526,13 @@ const stepsBack = (
   size: number,
   now: number,
   wanted: (seen: readonly number[]) => number,
+  until: number,
 ) => {
   const BLOCK = 1024 * 1024;
   const rows: StoredRow[] = [];
   const times: number[] = [];
   const starts: number[] = [];
-  const checkedAt: number[] = [];
+  const checked: RecentWork["checked"] = [];
   const seen: number[] = [];
   let floor = wanted(seen);
   let older = 0;
@@ -551,6 +557,7 @@ const stepsBack = (
   let to = size;
   const lowest = Math.max(0, size - MAX_WORK_BYTES);
   while (to > lowest && older < WRONG_CLOCKS) {
+    tooLate(until);
     const at = Math.max(0, to - BLOCK);
     const block = buffer.subarray(0, fs.readSync(fd, buffer, 0, to - at, at));
     // The first line may have started before the block: it is read with the one before.
@@ -562,10 +569,10 @@ const stepsBack = (
       const named = line.indexOf(TYPE) + TYPE.length;
       const type = line.toString("latin1", named, line.indexOf(0x22, named));
       if (type === "check") {
-        const stamp = /"at":"([^"]+)"/u.exec(line.toString("latin1", 0, 120))?.[1];
-        const ended = Date.parse(stamp ?? "");
+        const head = line.toString("latin1", 0, 400);
+        const ended = Date.parse(/"at":"([^"]+)"/u.exec(head)?.[1] ?? "");
         if (!(ended >= floor) || ended > now) continue;
-        checkedAt.push(ended);
+        checked.push({ at: ended, session: /"session":"([^"]+)"/u.exec(head)?.[1] ?? null });
         if (now - ended > CHECK_DAYS_MS || !line.includes('"configured":true')) continue;
       } else if (!WORK_TYPES.has(type)) continue;
       const row = rowIn(line.toString("utf8"));
@@ -588,7 +595,7 @@ const stepsBack = (
         Date.parse(row.at) === times[at] ? row : { ...row, at: new Date(times[at]).toISOString() },
       )
       .toReversed(),
-    checkedAt: checkedAt.toReversed(),
+    checked,
     seen,
     floor,
     /** Where the kept ones start in the file; the rest of it is not a step. */
@@ -610,12 +617,14 @@ const olderRows = (
   end: number,
   byFact: (ask: StoredRow) => boolean,
   person: boolean,
+  until: number,
 ): StoredRow[] => {
   const BLOCK = 1024 * 1024;
   const rows: StoredRow[] = [];
   let buffer = Buffer.allocUnsafe(BLOCK);
   let facts = false;
   for (let at = Math.max(0, end - MAX_WORK_BYTES); at < end;) {
+    tooLate(until);
     const size = Math.min(buffer.length, end - at);
     const read = buffer.subarray(0, fs.readSync(fd, buffer, 0, size, at));
     const last = read.lastIndexOf(0x0a) + 1;
@@ -644,27 +653,29 @@ const olderRows = (
 /**
  * What the catch-up is built from, each part of the ledger `file` read once:
  * the steps back to the time `wanted` names (see `stepsBack`), and of what is
- * before them only the questions that may still be open.
+ * before them only the questions that may still be open. Past `until` (epoch
+ * ms) it gives up.
  */
 export const recentWork = (
   file: string,
   now: number,
   wanted: (seen: readonly number[]) => number,
   byFact: (ask: StoredRow) => boolean,
+  until = Number.POSITIVE_INFINITY,
 ): LedgerResult<RecentWork> => {
   let fd: number;
   try {
     fd = fs.openSync(file, "r");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT")
-      return { ok: true, value: { rows: [], asks: [], checkedAt: [], seen: [], from: null } };
+      return { ok: true, value: { rows: [], asks: [], checked: [], seen: [], from: null } };
     return err("unavailable", `cannot read ${file}: ${(error as Error).message}`);
   }
   try {
-    const steps = stepsBack(fd, fs.fstatSync(fd).size, now, wanted);
-    const { rows, checkedAt, begin, floor, reached } = steps;
+    const steps = stepsBack(fd, fs.fstatSync(fd).size, now, wanted, until);
+    const { rows, checked, begin, floor, reached } = steps;
     // The wanted time is a guess until the person's last absence is known.
-    const old = olderRows(fd, begin, byFact, wanted([]) === floor);
+    const old = olderRows(fd, begin, byFact, wanted([]) === floor, until);
     const past = old.flatMap((row) => (row.type === "person.seen" ? [Date.parse(row.at)] : []));
     const seen = [...past, ...steps.seen];
     const late = !steps.whole || wanted(seen) < floor;
@@ -673,7 +684,7 @@ export const recentWork = (
       value: {
         rows,
         asks: [...old, ...rows.filter((row) => ASKED.has(row.type))],
-        checkedAt,
+        checked,
         seen,
         from: late ? reached : null,
       },

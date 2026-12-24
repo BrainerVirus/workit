@@ -29,7 +29,15 @@ export type ToolkitConfig = {
   commitPolicy: { preset: CommitFlavorPreset; pattern?: string };
   /** How an interactive launch handles a newer release (default `prompt`). */
   updates?: UpdatesMode;
+  /** Whether the catch-up shows by itself when the person is back (default `auto`). */
+  catchUp?: CatchUpMode;
 };
+
+/** `auto`: at the first message after 30 minutes away in which the agent worked 20; `off`: never. */
+export type CatchUpMode = "auto" | "off";
+export const CATCH_UP_MODES = ["auto", "off"] as const satisfies readonly CatchUpMode[];
+export const isCatchUpMode = (value: unknown): value is CatchUpMode =>
+  CATCH_UP_MODES.includes(value as CatchUpMode);
 
 /** `prompt` asks on an interactive launch, `auto` upgrades without asking, `off` never checks. */
 export type UpdatesMode = "prompt" | "auto" | "off";
@@ -185,6 +193,7 @@ const parseConfigResult = (raw: string | null, file: string): ReaderResult<Toolk
         : {}),
     },
     ...(isUpdatesMode(input.updates) ? { updates: input.updates } : {}),
+    ...(isCatchUpMode(input.catchUp) ? { catchUp: input.catchUp } : {}),
   };
   if (!Object.hasOwn(PRESETS, input.branchPolicy?.preset as string))
     unchosenBranchPolicy.add(config);
@@ -230,6 +239,8 @@ export const mergeConfigValues = (input: ConfigInput, current: ToolkitConfig): T
     commitPolicy: input.commitPolicy ?? current.commitPolicy,
     // Set only by `workit upgrade --set-updates`; every other write keeps it.
     ...(current.updates ? { updates: current.updates } : {}),
+    // Set only by `workit catch-up --set`.
+    ...(current.catchUp ? { catchUp: current.catchUp } : {}),
   };
   mergedFrom.set(merged, input);
   return merged;
@@ -400,6 +411,20 @@ export const writeConfig = (config: ToolkitConfig): void => {
     }
     const document = schema === undefined ? next : { $schema: schema, ...next };
     write(JSON.stringify(document, null, 2) + "\n");
+  });
+};
+
+/** The `catchUp` setting; `auto` when it is missing or cannot be read. */
+export const catchUpMode = (): CatchUpMode => readConfigTyped().config?.catchUp ?? "auto";
+
+/** Set `catchUp` in config.json, keeping every other key; throws when it cannot. */
+export const writeCatchUpMode = (mode: CatchUpMode): void => {
+  const file = path.join(configDir(), "config.json");
+  editConfigFile(file, ({ raw, write }) => {
+    const { status, error } = parseConfigResult(raw, file);
+    if (status === "malformed") throw new Error(error);
+    const data = JSON.parse(raw ?? "{}") as Record<string, unknown>;
+    write(JSON.stringify({ ...data, catchUp: mode }, null, 2) + "\n");
   });
 };
 

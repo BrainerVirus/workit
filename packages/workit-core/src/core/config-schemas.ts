@@ -9,7 +9,7 @@
 // when a committed schema is stale.
 import { z } from "zod";
 import { DEFAULT_ENDPOINTS } from "../autonomy";
-import { COMMIT_PRESETS, LOCALE_RE, PRESETS, UPDATES_MODES } from "./config";
+import { CATCH_UP_MODES, COMMIT_PRESETS, LOCALE_RE, PRESETS, UPDATES_MODES } from "./config";
 import { MODEL_ROLES, MODEL_TIERS } from "./role-models";
 import {
   CHANGELOG_MODES,
@@ -331,6 +331,12 @@ const configFileSchema = z
       .optional()
       .describe(
         "How an interactive launch handles a newer release: prompt (default), auto or off. Set with `workit upgrade --set-updates`.",
+      ),
+    catchUp: z
+      .enum(CATCH_UP_MODES)
+      .optional()
+      .describe(
+        "Whether the overview of `workit catch-up` shows by itself: auto (default) at your first message after 30 minutes away in which the agent worked 20 or more, off never. Set with `workit catch-up --set`.",
       ),
   })
   .strict();
