@@ -208,7 +208,8 @@ Say in your own words that you leave ("I'm going to lunch, go on"), and the agen
   plan is free. When all are parked it says so once and ends.
 - **Decided for you**: a choice that can be undone inside a branch that was not pushed is
   taken, and listed with the command that undoes it. The command is the revert of one
-  commit, or puts the branch back only while nothing came after. The agent wrote it: read it
+  commit, or puts the branch back over commits made since you left, by their
+  dates, and only while nothing came after. The agent wrote it: read it
   before you run it. Everything else is parked.
 
 **It allows nothing.** No grant, gate, approval or permission reads it: what asked you before

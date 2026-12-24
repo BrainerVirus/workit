@@ -6,6 +6,7 @@ import fs, { existsSync, mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
+import { recordPersonSeen } from "@/packages/workit-core/src/hooks/person-seen";
 import { appendHookObserved, appendObserved, readLedger } from "@/packages/workit-core/src/ledger";
 
 const dirs: string[] = [];
@@ -81,6 +82,25 @@ test("Given no message of the person in the last half hour, or one in another se
   expect((await run(cwd, [], "s-b")).code).toBe(3);
   expect((await run(cwd, [], null)).code).toBe(0);
   expect(isAway(cwd)).toBe(true);
+});
+
+test("Given an agent that ends it and sets it again, Then the second time needs a new message of the person, also one within the same minute", async () => {
+  const cwd = repo();
+  const input = {
+    host: "claude_code" as const,
+    cwd,
+    session: { id: "s-a", agentId: null, agentType: null, parentId: null },
+    permissionMode: null,
+    transcriptPath: null,
+    event: { kind: "context.turn" as const },
+  };
+  recordPersonSeen(input, "bye");
+  expect((await run(cwd, [])).code).toBe(0);
+  expect((await run(cwd, ["--end"])).code).toBe(0);
+  const again = await run(cwd, []);
+  expect([again.code, isAway(cwd)]).toEqual([3, false]);
+  recordPersonSeen(input, "I leave again");
+  expect((await run(cwd, [])).code).toBe(0);
 });
 
 test("Given a helper, Then it neither sets it nor ends it", async () => {
@@ -185,6 +205,43 @@ test("Given an undo that could drop later work, Then it is refused; one that nam
   const later = commit(cwd);
   expect(git(cwd, ...undo.split(" ")).status).not.toBe(0);
   expect(git(cwd, "rev-parse", "HEAD").stdout.toString().trim()).toBe(later);
+});
+
+test("Given a merge commit, or a move back over commits from before the user left, Then the undo is refused", async () => {
+  const cwd = repo();
+  const root = git(cwd, "rev-parse", "HEAD").stdout.toString().trim();
+  const date = "2026-01-01T00:00:00Z";
+  spawnSync(
+    "git",
+    [
+      "-C",
+      cwd,
+      "-c",
+      "user.name=a",
+      "-c",
+      "user.email=a@example.com",
+      "commit",
+      "-qm",
+      "old",
+      "--allow-empty",
+    ],
+    { timeout: 30_000, env: { ...process.env, PATH, GIT_COMMITTER_DATE: date } },
+  );
+  const old = git(cwd, "rev-parse", "HEAD").stdout.toString().trim();
+  await run(cwd, []);
+  const own = commit(cwd);
+  const ref = "git update-ref refs/heads/feature/x";
+  expect((await choose(cwd, `${ref} ${root} ${own}`)).code).toBe(2);
+  expect((await choose(cwd, `${ref} ${old} ${own}`)).code).toBe(0);
+  git(cwd, "switch", "-qc", "side", old);
+  commit(cwd);
+  git(cwd, "switch", "-q", "feature/x");
+  git(cwd, "merge", "-q", "--no-ff", "-m", "m", "side");
+  const merge = git(cwd, "rev-parse", "HEAD").stdout.toString().trim();
+  expect(git(cwd, "rev-list", "--parents", "-n1", merge).stdout.toString().split(" ")).toHaveLength(
+    3,
+  );
+  expect((await choose(cwd, `git revert --no-edit ${merge}`)).code).toBe(2);
 });
 
 test("Given a state directory that cannot be written, Then --end says so and fails, and it still holds", async () => {

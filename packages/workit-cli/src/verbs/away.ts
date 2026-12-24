@@ -160,19 +160,27 @@ const MOVE_BACK =
 
 /**
  * Whether `command` can undo a choice on `branch` and never drop what came
- * after it: the revert of one commit of the branch, or a move of the branch
- * that names its tip of now, which git refuses once the branch moved on.
+ * after it: the revert of one commit of the branch (git takes no merge without
+ * more words), or a move of the branch that names its tip of now, which git
+ * refuses once the branch moved on, back over commits made since `since` alone.
  */
-const undoes = (cwd: string, branch: string, command: string): boolean => {
+const undoes = (cwd: string, branch: string, command: string, since: string): boolean => {
   const has = (commit: string) =>
     git(cwd, ["merge-base", "--is-ancestor", commit, `refs/heads/${branch}`]).ok;
   const reverted = REVERT.exec(command)?.[1];
-  if (reverted) return has(reverted);
+  if (reverted) {
+    const line = git(cwd, ["rev-list", "--parents", "-n1", reverted]);
+    return has(reverted) && line.ok && line.stdout.trim().split(" ").length <= 2;
+  }
   const [, ref, to, tip] = MOVE_BACK.exec(command) ?? [];
   const now = git(cwd, ["rev-parse", "--verify", `refs/heads/${branch}`]);
-  return (
-    ref === `refs/heads/${branch}` && now.ok && now.stdout.trim() === tip && to !== tip && has(to)
-  );
+  if (ref !== `refs/heads/${branch}` || !now.ok || now.stdout.trim() !== tip || !has(to))
+    return false;
+  const dates = git(cwd, ["log", "--format=%ct", `${to}..${tip}`]);
+  // Git keeps whole seconds.
+  const from = Math.floor(Date.parse(since) / 1000);
+  const made = dates.ok ? dates.stdout.split("\n").filter(Boolean) : [];
+  return made.length > 0 && made.every((at) => Number(at) >= from);
 };
 
 const decide = (
@@ -184,13 +192,13 @@ const decide = (
   if (!what.trim() || !command)
     return emit(io, fail("invalid_input", "--decided needs the choice and its --undo command"));
   const parked = { unblock: 'park it: workit away --park "<question>" --recommend "<answer>"' };
-  if (!readAway(io.env))
-    return emit(io, fail("blocked", "the user is here: ask, or go on as usual"));
+  const away = readAway(io.env);
+  if (!away) return emit(io, fail("blocked", "the user is here: ask, or go on as usual"));
   const branch = currentBranch(io.cwd);
   const refused = published(io.cwd, branch);
   if (refused || !branch)
     return emit(io, fail("blocked", `${refused}: only the user takes that`, parked));
-  if (!undoes(io.cwd, branch, command))
+  if (!undoes(io.cwd, branch, command, away.since))
     return emit(
       io,
       fail(
