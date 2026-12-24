@@ -110,6 +110,12 @@ package. So before it publishes `workit-cli`, the job polls
 in this run, for at most 15 minutes. When the bound runs out it publishes the
 CLI anyway, with a `::warning::` that names the packages still missing.
 
+The plugins are on npm some minutes before the CLI, so `workit upgrade` does not
+trust each package's own `latest`: its target is the newest version all installed
+parts have (`packages/workit-cli/src/upgrade/release.ts`). A version that some
+plugin lacks counts as whole one hour after its last publish, because a release
+publishes only changed packages; a CLI that lacks it always holds the plugins back.
+
 Releases that went out header-only or without a GitHub release can be repaired
 with `bun scripts/backfill-release-notes.ts <from-tag>..<to-tag>`. It
 regenerates the notes with the release config and prints what it would change.

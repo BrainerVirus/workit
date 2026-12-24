@@ -51,13 +51,43 @@ ln -sfn versions/<previous> ~/.local/share/workit/current
 
 After the swap, the upgrade runs `workit --version` the way a new login shell finds it: in
 PATH order, without the npx cache directory `npx … upgrade` put first on PATH and without a
-host plugin's own launcher. If that prints anything other than the new version, the CLI row
-fails, the upgrade exits non-zero and never prints `Verified`, and the row's fix is the one
-command that makes PATH's `workit` the launcher: the removal of the copy PATH runs, a move of
+host plugin's own launcher. If that prints anything other than the new version, the new CLI is
+installed and the hosts are upgraded with it, so the upgrade exits 0; it never prints
+`Verified`, and the CLI row's fix is the one command that is left. (With `--hosts=none` the CLI
+is all you asked for, so there the row fails and the upgrade exits 1.) That command makes
+PATH's `workit` the launcher: the removal of the copy PATH runs, a move of
 a foreign file at `~/.local/bin/workit` into the backup with the launcher link in its place,
 or the launcher's directory first on PATH. The row lists every `workit` install in `which -a`
 order, then the ones PATH does not reach. The npx cache copy that runs the upgrade is never
 listed or removed.
+
+### One version for all parts
+
+A release publishes its npm packages one after the other, the CLI last, over some minutes.
+The plan names one `target`: the newest version that the CLI and every installed host plugin
+have on npm. While a newer one is still being published, the plan says so and which parts lack
+it, and:
+
+- a part that is already on the newer version is named and not taken back;
+- a host whose own update command would install the newer version is left as it is, because
+  `claude`, `codex` and `opencode` always install the newest;
+- if such a host is still below the target, no part changes, the CLI included.
+
+Run `workit upgrade` again some minutes later and every part takes the new version, or use
+`workit upgrade --wait`, which waits up to 20 minutes for it. A plugin is
+never taken past the CLI: when the CLI install fails, or `--hosts=codex` runs beside an older
+CLI, the plugin waits, and `workit upgrade` takes both. A release publishes only the packages it
+changed, so an hour after a version came out, a plugin that does not have it counts as current
+at its own newest version. A run that was killed half way is finished by the next one.
+
+Nothing is taken back. The target is never below the newest CLI installed here, whether Workit,
+npm or a package run by path put it there; when npm has nothing as new, the CLI stays. A
+registry mirror without publish times counts every version as fully published. When npm's time
+for a version is ahead of your clock, the plan says so, because its age cannot be read.
+`workit upgrade --check` uses the same target: it offers only what `workit upgrade` would take
+and prints the same line about a release that is still arriving.
+
+An exact pin or a local checkout is your choice: it is kept and holds nothing back.
 
 ## Installing or repairing a host
 

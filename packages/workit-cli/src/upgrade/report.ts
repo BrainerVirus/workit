@@ -1,4 +1,5 @@
 import { createStyle, type Style } from "../style";
+import { newerAdvice, newerNote } from "./release";
 import { type HostOutcome, type UpgradePlan } from "./shared";
 
 const pad = (text: string) => text.padEnd(12);
@@ -13,6 +14,12 @@ export const summary = (
   const run = (fix: string | undefined) => (fix ? ` (run: ${style.command(fix)})` : "");
   const version = (from: string, to: string) => `update ${style.dim(from)} -> ${style.ok(to)}`;
   const lines = [style.bold("Workit upgrade plan:")];
+  const { release } = plan;
+  if (release?.newer)
+    lines.push(
+      `${host("target")}${plan.waits ? "no part changes yet" : release.version}: ${style.warn(newerNote(release.newer))}; ${newerAdvice(release.newer)}`,
+    );
+  else if (release) lines.push(`${host("target")}${style.ok(release.version)}`);
   if (plan.cli) {
     lines.push(
       `${host("cli")}${plan.cli.install ? version(plan.cli.installed, plan.cli.latest) : `owned install ${plan.cli.latest}`} under ${style.path(plan.cli.root)}`,
@@ -100,7 +107,7 @@ export const table = (hosts: HostOutcome[], style: Style = PLAIN): string =>
       return `  ${style.bold(pad(entry.host))}${paint(LABEL[entry.status])}${" ".repeat(16 - LABEL[entry.status].length)}${
         entry.status === "current" ? style.dim(reason) : reason
       }${
-        entry.fix && entry.status !== "updated" && entry.status !== "current"
+        entry.fix && entry.status !== "current"
           ? `\n  ${pad("")}${"".padEnd(16)}fix: ${style.command(entry.fix)}`
           : ""
       }${(entry.details ?? []).map((line) => `\n  ${pad("")}${"".padEnd(16)}${line}`).join("")}`;

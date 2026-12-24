@@ -102,16 +102,17 @@ const readOpencodePlugin = async (run: AsyncRun, home: string): Promise<Opencode
   parsePluginList(await run("opencode", PLUGIN_LIST, { cwd: home }));
 
 /**
- * The `@workit-dev/opencode` version the registry serves now, read again after
- * the update: a release can reach the registry minutes after the CLI it ships
- * with (#792 item 57), so the version planning read can already be behind.
+ * The version of a Workit package the registry serves now, read again around
+ * a host's update: a release can reach the registry minutes after the plan
+ * read it (#792 item 57).
  */
-export const publishedOpencodeVersion = async (
+export const publishedVersion = async (
   run: AsyncRun,
   home: string,
+  name: string = OPENCODE_PACKAGE,
 ): Promise<string | undefined> => {
   try {
-    const result = await run("npm", ["view", OPENCODE_PACKAGE, "version"], { cwd: home });
+    const result = await run("npm", ["view", name, "version"], { cwd: home });
     const version = result.stdout.trim();
     return result.status === 0 && /^\d+\.\d+\.\d+$/.test(version) ? version : undefined;
   } catch {

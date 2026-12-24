@@ -14,6 +14,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { changelogApply } from "@/packages/workit-core/src/core/changelog";
+import { withOwnedLock } from "@/packages/workit-core/src/core/owned-lock";
 import { runChangelogRoll } from "@/packages/workit-core/src/core/changelog-roll";
 
 // Two `changelog apply` processes on one file. The first is held between its
@@ -168,6 +169,27 @@ test("Given a changelog writer that was killed, When the next one starts, Then i
   // In process the wait is 250 ms, far below any age limit.
   expect(applyTo(held.work).error).toBeUndefined();
   expect(readdirSync(path.join(held.work, ".git", "workit", "locks"))).toEqual([]);
+});
+
+// The macOS flake of the test above: the one look that removed the killed writer's
+// lock took longer than the 250 ms wait, so the lock was free and still "in progress".
+test("Given a killed writer's lock and no time left to wait, When the next one starts, Then removing that lock is followed by taking it", async () => {
+  const held = await heldRelease();
+  held.child.kill("SIGKILL");
+  await held.done;
+  const locks = path.join(held.work, ".git", "workit", "locks");
+  const [name] = readdirSync(locks);
+  expect(withOwnedLock(path.join(locks, name), 0, () => "ran")).toBe("ran");
+  expect(readdirSync(locks)).toEqual([]);
+});
+
+test("Given a live writer's lock and no time left to wait, Then it is not taken", async () => {
+  const held = await heldRelease();
+  const locks = path.join(held.work, ".git", "workit", "locks");
+  const [name] = readdirSync(locks);
+  expect(withOwnedLock(path.join(locks, name), 0, () => "ran")).toBeNull();
+  held.go();
+  expect(await held.done).toBe(0);
 });
 
 // Root and Windows ignore the directory mode.
