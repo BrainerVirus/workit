@@ -191,19 +191,28 @@ const app = () => {
   );
   (module.exports as (ctx: unknown) => void)({
     GetService: (name: string) => services[name],
-    CreateSignal: () => ({ Fire() {}, Version: () => 0 }),
+    CreateSignal: () => {
+      let version = 0;
+      return { Fire: () => void version++, Version: () => version };
+    },
     AddSlot: ({ at, render }: { at: string; render: (typeof slots)[string] }) => {
       slots[at] = render;
     },
   });
+  const memo = new Map<string, { version: string; node: Node | null }>();
   const view = {
-    Memo: (_key: string, _version: string, build: () => Node | null) => build(),
+    /** As the app does: it builds again only for another version. */
+    Memo: (key: string, version: string, build: () => Node | null) => {
+      if (memo.get(key)?.version !== version) memo.set(key, { version, node: build() });
+      return memo.get(key)!.node;
+    },
     Handler: (fn: unknown) => fn,
   };
   const draw = (sessionId?: string): Node | null => slots["composer.before"](view, { sessionId });
   let count = 0;
   return {
     draw,
+    services,
     fire: (name: string, event: unknown) => listeners[name]?.forEach((fn) => fn(event)),
     /** The event of a message with `metadata`, as the 2.6.7 server sends it. */
     message(sessionID: string, metadata: unknown, id = `msg_${++count}`) {
@@ -305,6 +314,36 @@ test("Given an open panel, Then all its colors are the app's own, which follow i
   ]);
 });
 
+test("Given an open panel, When the app's theme or its light and dark change, Then it is drawn again; without a theme service it still shows", () => {
+  const host = app();
+  let theme = { id: "oc-2", dark: false };
+  host.services.Theme = { Current: () => ({ id: theme.id }), IsDark: () => theme.dark };
+  host.message("ses_a", DATA);
+  const first = host.draw("ses_a");
+  expect(host.draw("ses_a")).toBe(first);
+  theme = { id: "catppuccin", dark: false };
+  const second = host.draw("ses_a");
+  expect(second).not.toBe(first);
+  theme = { id: "catppuccin", dark: true };
+  expect(host.draw("ses_a")).not.toBe(second);
+  const broken = () => {
+    throw new Error("not in this app");
+  };
+  for (const service of [undefined, {}, { Current: broken, IsDark: broken }]) {
+    host.services.Theme = service;
+    expect(host.draw("ses_a")).not.toBeNull();
+  }
+});
+
+test("Given a prompt that carries the data, Then nothing shows: only a synthetic message brings a panel", () => {
+  const host = app();
+  for (const type of ["user", undefined]) {
+    const item = { id: `msg_${type}`, type, payload: { text: "t", metadata: DATA } };
+    host.fire("session.inbox.enqueued", { data: { sessionID: "ses_a", item } });
+    expect(host.draw("ses_a")).toBeNull();
+  }
+});
+
 test("Given a window of any height, Then the panel takes at most 40% of it and its body scrolls and takes the keyboard", () => {
   const host = app();
   host.message("ses_a", DATA);
@@ -331,7 +370,7 @@ test("Given markup, a link or a placeholder in an item, Then it is drawn as the 
 
 // OpenCode Desktop asks the person to enable the part again after each change of
 // these files. Change them, and this hash, only when that is worth the question.
-const HASH = "fb5a9e4b68352195cee46cd457b76b2fa78bea96019506dac1e3372b138ba65e";
+const HASH = "ecea6d7ed71b0e4fea788ddb120a54299af8f60b8dbfa9804ac7d8a2828cde04";
 
 test("Given the shipped files of the part, Then they are the ones the person was asked about, and ask for no capability", () => {
   const files = readdirSync(PART).toSorted();

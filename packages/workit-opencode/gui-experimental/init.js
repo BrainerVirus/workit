@@ -19,10 +19,11 @@ const isItem = (item) => isText(item?.text) && isMaybeText(item.mark) && isMaybe
 const isSection = (section) =>
   isText(section?.name) && Array.isArray(section.items) && section.items.every(isItem);
 
-/** The catch-up that a message carries, or null: damaged or unknown data shows nothing. */
+/** The catch-up that a message carries, or null: damaged or unknown data, or a prompt's, shows nothing. */
 const readPanel = (item) => {
   const data = item?.payload?.metadata?.workitCatchUp;
   const known =
+    item?.type === "synthetic" &&
     data?.version === VERSION &&
     isText(data.title) &&
     isText(data.words?.close) &&
@@ -68,6 +69,16 @@ module.exports = plugin.defineWindow((ctx) => {
       return null;
     },
   });
+
+  /** The theme in use: what is drawn keeps its colors until the memo's version changes. */
+  const themeKey = () => {
+    try {
+      const Theme = ctx.GetService("Theme");
+      return `${Theme.Current().id}:${Theme.IsDark()}`;
+    } catch {
+      return "";
+    }
+  };
 
   const itemRow = (item) =>
     ui.row({ role: "listitem", w: "full" }, [
@@ -170,7 +181,7 @@ module.exports = plugin.defineWindow((ctx) => {
     at: "composer.before",
     render: (view, props) => {
       const data = open.Get()[props.sessionId];
-      const version = `${props.sessionId}:${open.Version()}:${resized.Version()}`;
+      const version = `${props.sessionId}:${themeKey()}:${open.Version()}:${resized.Version()}`;
       return view.Memo("catch-up", version, () =>
         data ? panel(view, data, () => close(props.sessionId)) : null,
       );

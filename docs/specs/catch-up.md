@@ -142,7 +142,7 @@ What the app's window API (contract 1.22, OpenCode Desktop 2.6.7) can do for it,
 
 | Need | Can | How, and the limit |
 | --- | --- | --- |
-| The app's colors | yes | a color is a token of the app's theme, which follows it live, also while the panel is open. |
+| The app's colors | yes | a color is a token of the app's theme, which follows light and dark live; for another theme the panel is drawn again, since the theme is in the version of its `view.Memo`. |
 | Data beside the text | yes | `metadata` of the synthetic message arrives in `session.inbox.enqueued`; the model does not get it |
 | Keyboard, screen reader | yes | `role`, `label`, `focusable` and `keys` on what the panel draws; the app draws the focus ring |
 | Scroll inside, 40% of the window | yes | `maxH` takes points only and the composer's slot does not say how high the window is; the `window.overlay` slot does |
@@ -153,6 +153,7 @@ The rules of the panel:
 - **Data, no words.** The message carries `metadata.workitCatchUp`: `version`, `title`, `words` (its close button) and `sections` with `items` (`text`, `mark`, `note`). They are built from the state of the text, by the same functions (`personPanel`), but not shortened to 25 lines: at most 30 lines a section and 16 KB, the rest counted.
   The part draws them as text only. New content needs no new file; a test holds the hash of the files, so a change that asks everybody again is a decision.
 - **What it does not know shows nothing.** Another version, damaged data, an app without the part, a part that is off: the line alone, as before.
+- **Who can send one.** Only a synthetic message brings a panel, not a prompt with the same field. Whoever can call the server's own signed-in API, a plugin too, can send it: the same reach as the one line.
 - **Once.** Only in its session; closed (button or Escape) or answered with the next message it does not come back, nor after a restart of the app.
 - **Colors.** Always the app's own; no choice of its own (decided by the user, 2026-12-24). All text has the app's strong text color: 9.6:1 or more in OpenCode's own theme, light and dark, measured; another theme has its own.
 - **The next wishes, and what they need.** No change of the files: a new section or another order, any mark or sign, longer notes, other words or languages, a PR by its number, a field that the part does not read (no new version).
