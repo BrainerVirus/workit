@@ -77,7 +77,7 @@ Only when the open set changed since the last note, a `?` item is about to expir
 - Hidden means: not under Needs you in the panel, the terminal, the notes and recaps to the agent and away's list. One line counts it, `--expired` lists it, `--done` closes it. The agent hears of it once; a line with its words or its id opens it again.
 - One question in new words is a new item; the old words go by this rule. Nothing is guessed by likeness.
 - A list that only repeats writes no ledger row: the session's small file beside its marker has when that was. A stop on a ledger of 43 MB takes 2 to 7% longer.
-- **Items of 4.0 and 4.1.** A repeated item left no trace there, so the proof is weaker: hidden when a later list of the session and two messages came after it, or four messages. An item asked in the last answer stays.
+- **Items of 4.0 and 4.1.** A repeated item left no trace there, so the proof is weaker: hidden when a later list of the session and two messages came after it, or four messages. What is first asked in the last answer stays; one that the last answers only repeated may be hidden by mistake (20 of 1,598 in the replay below were in the last list at most). The agent hears of these once too, at its next message, so it can list them again.
 
 Measured on past sessions of one machine (read by the author of the change). Of all hidden items a random 60 were read in full, then in the sessions whose agents know the rule each hidden one that was neither reworded nor quoted by the person (106 of 228).
 5 of the 228 were still open when hidden and 2 are unclear (2 to 3%); 4 of the 5 were listed again an answer or two later. With "nothing needs you" believed after one message there were 3 more.

@@ -29,6 +29,8 @@ export type OpenAsk = {
   expiring: boolean;
   /** Left out of the agent's list after the person wrote: probably answered. */
   answered?: true;
+  /** From an earlier version: more messages of the person alone may hide it. */
+  aging?: true;
 };
 
 export type Asks = {
@@ -265,7 +267,8 @@ export const asksIn = (rows: readonly StoredRow[]): Asks => {
   const { open, expired } = track(rows);
   const plain = (asks: typeof open): OpenAsk[] =>
     [...asks.values()].map(
-      ({ facts: _facts, turns: _turns, later: _later, old: _old, ...ask }) => ask,
+      ({ facts: _facts, turns: _turns, later: _later, old, ...ask }): OpenAsk =>
+        old && !ask.answered && ask.via !== "text" ? { ...ask, aging: true } : ask,
     );
   return {
     open: plain(open),

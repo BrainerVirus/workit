@@ -428,7 +428,8 @@ export function openAsksNote(
       writeShown(file, { ...last, message });
     }
     // Before any read of the ledger, which an ordinary message must not pay for.
-    if (!last?.due || again) return null;
+    // An earlier version left no `left`: what the rule for its rows hides is news.
+    if (!last || again || (!last.due && last.left !== undefined)) return null;
     const { spent = 0 } = last;
     if (spent >= SESSION_CHARS) return null;
     const read = asksInSession(input.cwd, at.session);
@@ -442,8 +443,8 @@ export function openAsksNote(
     const note = left.length || (!same && open.length) ? noteOf(same ? [] : open, left) : null;
     writeShown(file, {
       ...last,
-      // Only a guess changes by itself, with the messages of the person.
-      due: open.some((ask) => ask.via === "text"),
+      // Only a guess and an old item change by themselves, with the messages of the person.
+      due: open.some((ask) => ask.via === "text" || ask.aging),
       told,
       left: answered.map(shortId).join(" "),
       message,
