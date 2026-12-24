@@ -6,6 +6,7 @@ import fs, { existsSync, mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
+import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
 import { recordPersonSeen } from "@/packages/workit-core/src/hooks/person-seen";
 import { appendHookObserved, appendObserved, readLedger } from "@/packages/workit-core/src/ledger";
 
@@ -36,7 +37,13 @@ const repo = (ago: number | null = 1): string => {
 };
 
 const { PATH } = process.env;
-const run = async (cwd: string, args: string[], session: string | null = "s-a", verb = "away") => {
+const run = async (
+  cwd: string,
+  args: string[],
+  session: string | null = "s-a",
+  verb = "away",
+  env = {},
+) => {
   let out = "";
   let err = "";
   const code = await main([verb, ...args], {
@@ -46,11 +53,23 @@ const run = async (cwd: string, args: string[], session: string | null = "s-a", 
       HOME: path.join(cwd, "home"),
       WORKIT_STATE_DIR: path.join(cwd, ".git", "state"),
       ...(session ? { WORKIT_SESSION_ID: session, WORKIT_HOST: "claude_code" } : {}),
+      ...env,
     },
     stdout: (text) => void (out += text),
     stderr: (text) => void (err += text),
   });
   return { code, out, err };
+};
+/** The person's own terminal: both streams are one, and no agent's name is in the environment. */
+const inTerminal = async (cwd: string, args: string[]) => {
+  const streams = [process.stdin, process.stdout];
+  const known = streams.map((stream) => stream.isTTY);
+  for (const stream of streams) stream.isTTY = true;
+  try {
+    return await run(cwd, args, null);
+  } finally {
+    for (const [at, stream] of streams.entries()) stream.isTTY = known[at];
+  }
 };
 const isAway = (cwd: string) => existsSync(path.join(cwd, ".git", "state", "away.json"));
 const rows = (cwd: string, type: string) => {
@@ -80,7 +99,10 @@ test("Given no message of the person in the last half hour, or one in another se
   }
   const cwd = repo();
   expect((await run(cwd, [], "s-b")).code).toBe(3);
-  expect((await run(cwd, [], null)).code).toBe(0);
+  // Without a session id it is an agent's call all the same.
+  expect((await run(cwd, [], null)).code).toBe(3);
+  expect(isAway(cwd)).toBe(false);
+  expect((await inTerminal(cwd, [])).code).toBe(0);
   expect(isAway(cwd)).toBe(true);
 });
 
@@ -101,6 +123,81 @@ test("Given an agent that ends it and sets it again, Then the second time needs 
   expect([again.code, isAway(cwd)]).toEqual([3, false]);
   recordPersonSeen(input, "I leave again");
   expect((await run(cwd, [])).code).toBe(0);
+});
+
+/** Runs `body` with the hooks on the state directory that `run` gives the CLI in `cwd`. */
+const withHooks = async (cwd: string, body: () => Promise<void>) => {
+  const known = { ...process.env };
+  process.env.WORKIT_STATE_DIR = path.join(cwd, ".git", "state");
+  process.env.CLAUDE_CODE_ENTRYPOINT = "cli";
+  try {
+    await body();
+  } finally {
+    for (const key of ["WORKIT_STATE_DIR", "CLAUDE_CODE_ENTRYPOINT"])
+      if (known[key] === undefined) delete process.env[key];
+      else process.env[key] = known[key];
+  }
+};
+
+test.each([
+  ["with its session id", "s-a"],
+  ["without one", null],
+])(
+  "Given an agent that ends it in another folder without a session id and sets it again %s, Then of 60 stops at most 5 go on",
+  async (_how, again) => {
+    const cwd = repo();
+    const other = path.join(cwd, "elsewhere");
+    fs.mkdirSync(other);
+    appendObserved(cwd, { type: "handoff", nextGiven: true, next: "write the guide", actor });
+    await withHooks(cwd, async () => {
+      const env = { WORKIT_STATE_DIR: process.env.WORKIT_STATE_DIR! };
+      await run(cwd, []);
+      let goes = 0;
+      for (let n = 0; n < 60; n += 1) {
+        const { json } = dispatchHook(
+          claudeCodeAdapter,
+          {
+            session_id: "s-a",
+            transcript_path: "/t",
+            cwd,
+            permission_mode: "default",
+            hook_event_name: "Stop",
+            stop_hook_active: true,
+            last_assistant_message: `**Needs you**\n1. Which color for part ${n}? (blocks: other-${n})`,
+          },
+          {},
+        );
+        goes += Number(json.decision === "block");
+        appendObserved(cwd, { type: "commit.recorded", branch: "x", actor });
+        expect((await run(other, ["--end"], null, "away", env)).code).toBe(0);
+        await run(cwd, [], again);
+      }
+      expect(goes).toBeGreaterThan(0);
+      expect(goes).toBeLessThanOrEqual(5);
+    });
+  },
+  60_000,
+);
+
+test("Given a person who ends it in their terminal, Then their agent needs no new message to set it, and they are free to", async () => {
+  const cwd = repo();
+  for (const set of [() => run(cwd, []), () => inTerminal(cwd, [])]) {
+    expect((await set()).code).toBe(0);
+    expect((await inTerminal(cwd, ["--end"])).code).toBe(0);
+  }
+  // Also after an agent ended it.
+  await run(cwd, []);
+  await run(cwd, ["--end"]);
+  expect((await run(cwd, [])).code).toBe(3);
+  expect((await inTerminal(cwd, [])).code).toBe(0);
+});
+
+test("Given a record of the last end that nobody can read, Then an agent does not set it", async () => {
+  const cwd = repo();
+  await run(cwd, []);
+  await run(cwd, ["--end"]);
+  fs.writeFileSync(path.join(cwd, ".git", "state", "away-ended.json"), "{");
+  expect((await run(cwd, [])).code).toBe(3);
 });
 
 test("Given a helper, Then it neither sets it nor ends it", async () => {

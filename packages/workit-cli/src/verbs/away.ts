@@ -4,10 +4,17 @@
 // (hooks/person-seen.ts). `--park` keeps a question or a step for them with the
 // piece it blocks, `--decided` lists a choice that can be undone. It allows
 // nothing: no grant, gate or approval reads it. Never from silence: inside a
-// host only the session that the person typed in within half an hour sets it.
+// host only the session that the person typed in within half an hour sets it. A
+// call without a session id is an agent's too, but for the person's own terminal.
 import { parseArgs } from "node:util";
 import { AWAY_MS } from "@workit-dev/core/src/catch-up";
-import { endAway, readAway, setAway, type Away } from "@workit-dev/core/src/catch-up-away";
+import {
+  endAway,
+  lastAgentEnd,
+  readAway,
+  setAway,
+  type Away,
+} from "@workit-dev/core/src/catch-up-away";
 import { parseDuration } from "@workit-dev/core/src/duration";
 import { redactProse } from "@workit-dev/core/src/forge/redact";
 import { git } from "@workit-dev/core/src/git/ops";
@@ -18,9 +25,10 @@ import { forgetPersonSeen, personSession } from "@workit-dev/core/src/hooks/pers
 import type { HookInput } from "@workit-dev/core/src/hooks/protocol";
 import { guardedBranch } from "@workit-dev/core/src/hooks/raw-git";
 import { actorFromEnv, appendObserved, type LedgerActor } from "@workit-dev/core/src/ledger";
-import { lastEndedByAgent, lastTyped, pushedRow } from "@workit-dev/core/src/ledger-queries";
+import { lastTyped, pushedRow } from "@workit-dev/core/src/ledger-queries";
 import { quoted, shortId } from "@workit-dev/core/src/needs-you";
 import { emit, fail, ok, type Io } from "../output";
+import { atTerminal, terminalDeps } from "./grant";
 
 const USAGE =
   'workit away [--until <time>] | --end | --show | --park <question|id> [--recommend <answer>] [--piece <slice>] | --decided "<what>" --undo "<command>" [--why <reason>] [--json]';
@@ -48,6 +56,10 @@ const hookInput = (io: Io, actor: LedgerActor): HookInput => ({
   event: { kind: "context.turn" },
 });
 
+/** The person's own terminal, not a shell of an agent that has lost its session id. */
+const byPerson = (io: Io, actor: LedgerActor): boolean =>
+  !actor.session && atTerminal(io, terminalDeps);
+
 const set = (io: Io, actor: LedgerActor, until: string | undefined): number => {
   const now = Date.now();
   const back = until === undefined ? null : untilOf(until.trim(), now);
@@ -56,8 +68,10 @@ const set = (io: Io, actor: LedgerActor, until: string | undefined): number => {
       io,
       fail("invalid_input", `--until takes a time to come such as 2h or 18:30, not "${until}"`),
     );
-  if (actor.session) {
-    const typed = lastTyped(io.cwd, actor.session);
+  if (!byPerson(io, actor)) {
+    const typed = actor.session
+      ? lastTyped(io.cwd, actor.session)
+      : ({ ok: true, value: null } as const);
     if (!typed.ok) return emit(io, fail(typed.code, typed.error));
     if (!typed.value || now - Date.parse(typed.value.at) >= AWAY_MS)
       return emit(
@@ -69,9 +83,7 @@ const set = (io: Io, actor: LedgerActor, until: string | undefined): number => {
         ),
       );
     // Else an agent that ends it and sets it again would count its stops anew.
-    const ended = lastEndedByAgent(io.cwd);
-    if (!ended.ok) return emit(io, fail(ended.code, ended.error));
-    if (ended.value && typed.value.at <= ended.value.at)
+    if (Date.parse(typed.value.at) <= lastAgentEnd(io.env))
       return emit(
         io,
         fail("blocked", "it ended after the user's last message: only a new one sets it again", {
@@ -102,7 +114,7 @@ const set = (io: Io, actor: LedgerActor, until: string | undefined): number => {
 const end = (io: Io, actor: LedgerActor): number => {
   let away: Away | null;
   try {
-    away = endAway(io.env);
+    away = endAway(io.env, !byPerson(io, actor));
   } catch (error) {
     return emit(
       io,

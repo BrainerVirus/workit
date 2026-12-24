@@ -52,9 +52,9 @@ test("Given the sources, Then no file but those that talk to the agent or the pe
   const text = (file: string) => readFileSync(path.join(ROOT, file), "utf8");
   // By its module, or by a name that a barrel hands on.
   const knows =
-    /(?:from|import\()\s*["'][^"']*(?:catch-up-away|\/away)["']|\b(?:awayNote\w*|awayStop|forgetAwayNote|leavingNote|parkQuestions|(?:read|set|end)Away|typedWhileAway)\b/;
+    /(?:from|import\()\s*["'][^"']*(?:catch-up-away|\/away)["']|\b(?:awayNote\w*|awayStop|forgetAwayNote|leavingNote|parkQuestions|(?:read|set|end)Away|awayGoesDir|lastAgentEnd|typedWhileAway)\b/;
   expect(sources.filter((file) => knows.test(text(file))).toSorted()).toEqual(READERS);
-  expect(sources.filter((file) => /away\.json/.test(text(file)))).toEqual([
+  expect(sources.filter((file) => /away(?:-ended)?\.json|away-goes/.test(text(file)))).toEqual([
     "packages/workit-core/src/catch-up-away.ts",
   ]);
 });

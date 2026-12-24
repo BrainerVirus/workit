@@ -5,13 +5,14 @@
 // a command or a write. Every failure reads as "not away": hooks fail open.
 import fs from "node:fs";
 import path from "node:path";
-import { readAway, type Away } from "../catch-up-away";
+import { awayGoesDir, readAway, type Away } from "../catch-up-away";
 import { currentBranch } from "../git/rev";
 import { lastStep, pieceRows, stepCount } from "../ledger-queries";
 import { passes, str, type StoredRow } from "../ledger";
 import { clockOf, configuredLocale, wordsFor } from "../catch-up-words";
 import { quoted, shortId, waitingInSession, type OpenAsk } from "../needs-you";
 import { resolveStore } from "../store/paths";
+import { isRecord } from "./hosts/fields";
 import { cut, keepQuestions } from "./needs-you";
 import { personSession, typedByPerson } from "./person-seen";
 import type { HookDecision, HookInput } from "./protocol";
@@ -261,16 +262,16 @@ export function parkQuestions(input: HookInput, questions: unknown): string | nu
 /** So often in one absence a session goes on, whatever its items say. */
 const MOST_GOES = 5;
 
-/** `items`: those it went on for; `steps`: how many steps were recorded then. */
-type Goes = { since: string; items: string[]; steps: number };
+/** `items`: those it went on for; `steps`: how many steps each store had recorded then. */
+type Goes = { since: string; items: string[]; steps: Record<string, number> };
 
 /** What a session went on for in this absence; null when nobody can tell. */
 const goesIn = (file: string, since: string): Goes | null => {
-  const none = { since, items: [], steps: -1 };
+  const none = { since, items: [], steps: {} };
   try {
     const goes = JSON.parse(fs.readFileSync(file, "utf8")) as Goes;
     if (goes.since !== since) return none;
-    return Array.isArray(goes.items) && typeof goes.steps === "number" ? goes : null;
+    return Array.isArray(goes.items) && isRecord(goes.steps) ? goes : null;
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "ENOENT" ? none : null;
   }
@@ -288,18 +289,24 @@ export function awayStop(input: HookInput): Extract<HookDecision, { kind: "conti
     const away = readAway();
     const at = away && personSession(input);
     const marker = at && sessionMarkerFile(input, at.session, at.store);
-    const goes = marker ? goesIn(`${marker}.goes`, away.since) : null;
-    if (!at || !goes || goes.items.length >= MOST_GOES) return null;
+    // For the machine: a session that works in two repositories has one count.
+    const file = marker && path.join(awayGoesDir(), path.basename(marker));
+    const goes = file ? goesIn(file, away.since) : null;
+    if (!at || !file || !goes || goes.items.length >= MOST_GOES) return null;
     const read = waitingInSession(input.cwd, at.session);
     if (!read.ok) return null;
     const next = read.value.find(({ via, item }) => via !== "text" && !goes.items.includes(item));
     const pieces = next ? freePieces(input.cwd, at.session, read.value) : [];
     if (!next || !pieces.length) return null;
     const steps = stepCount(input.cwd, at.session);
-    if (!steps.ok || steps.value <= goes.steps) return null;
-    const kept: Goes = { ...goes, items: [...goes.items, next.item], steps: steps.value };
-    fs.mkdirSync(path.dirname(`${marker}`), { recursive: true });
-    fs.writeFileSync(`${marker}.goes`, JSON.stringify(kept));
+    if (!steps.ok || steps.value <= (goes.steps[at.store] ?? -1)) return null;
+    const kept: Goes = {
+      ...goes,
+      items: [...goes.items, next.item],
+      steps: { ...goes.steps, [at.store]: steps.value },
+    };
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(kept));
     return {
       kind: "continue",
       reason: `Workit: the user is away. [${shortId(next)}] "${cut(quoted(next.text), 120)}" is parked for them${next.piece ? ` and blocks ${cut(quoted(next.piece), 60)}` : ""}; do not wait for it. ${goOn(pieces)} This allows nothing new. If you cannot go on with that, say so once and end.`,
