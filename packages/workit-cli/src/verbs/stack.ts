@@ -161,6 +161,7 @@ async function status(argv: string[], io: Io): Promise<number> {
             : `${row.next ?? "?"} · checks ${row.checks ?? "?"} · verdict ${row.verdict.accepted ? `accepted (${row.verdict.basis})` : `missing (${row.verdict.reasons.join(", ") || row.verdict.basis})`} · ${row.onParent === false ? `not on ${row.parent}` : `on ${row.parent}`}${row.baseMatches === false ? ` · PR base ${row.prBase}` : ""}`
         }`,
     ),
+    ...data.notes.map((note) => `note: ${note}`),
     ...(data.next ? [`next: ${data.next}`] : []),
   ]);
 }
@@ -171,7 +172,7 @@ const renderSync = (data: SyncOutcome, forge: string | null): string[] => [
     [
       `  ${step.branch} on ${step.parent}:`,
       step.restack
-        ? `restacked ${short(step.restack.from)} -> ${short(step.restack.onto)}${step.restack.head ? ` = ${short(step.restack.head)}` : ""}${step.restack.carried === true ? " (same change; verdict carries)" : step.restack.carried === false ? " (change differs; verdict stale)" : ""}`
+        ? `restacked ${short(step.restack.from)} -> ${short(step.restack.onto)}${step.restack.head ? ` = ${short(step.restack.head)}` : ""}${step.restack.carried === true ? " (same change; verdict carries)" : step.restack.carried === false ? (step.restack.samePatch ? ` (same patch, but ${step.parent} changed the same files; no verdict carries)` : " (change differs; verdict stale)") : ""}`
         : "up to date",
       step.push
         ? step.push.pushed
@@ -187,6 +188,7 @@ const renderSync = (data: SyncOutcome, forge: string | null): string[] => [
       .filter(Boolean)
       .join(" "),
   ),
+  ...data.notes.map((note) => `note: ${note}`),
 ];
 
 type RestackData = SyncOutcome & { pruned: PruneOutcome };
@@ -418,6 +420,7 @@ async function land(argv: string[], io: Io): Promise<number> {
           : data.complete
             ? "stack complete"
             : "",
+      ...data.notes.map((note) => `note: ${note}`),
     ].filter(Boolean);
   });
 }
