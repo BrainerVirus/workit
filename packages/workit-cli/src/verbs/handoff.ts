@@ -21,6 +21,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { readCatchUp } from "@workit-dev/core/src/catch-up";
+import { runningNow } from "@workit-dev/core/src/catch-up-running";
 import { recapLines } from "@workit-dev/core/src/catch-up-agent";
 import {
   actorFromEnv,
@@ -220,7 +221,7 @@ async function resumeBrief(argv: string[], io: Io): Promise<number> {
   if (!built.ok)
     return emit(io, fail(built.code, built.error, built.unblock ? { unblock: built.unblock } : {}));
   const data = built.value;
-  const state = readCatchUp(io.cwd, { session: null, env: io.env });
+  const state = readCatchUp(io.cwd, { session: null, env: io.env, running: runningNow });
   const recap = state.ok ? recapLines(state.value, "brief") : [];
   let recorded: string | null = null;
   if (values.record) {

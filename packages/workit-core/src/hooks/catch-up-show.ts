@@ -5,6 +5,7 @@
 // it, so it has a time limit after which it shows nothing: hooks fail open.
 import fs from "node:fs";
 import path from "node:path";
+import { runningChecks } from "../catch-up-checks";
 import { bootedAt, readReturn, type CatchUp } from "../catch-up";
 import { personLines, returnLine } from "../catch-up-person";
 import { configuredLocale, timeOf, wordsFor } from "../catch-up-words";
@@ -72,6 +73,7 @@ export function overviewOnReturn(
     const read = readReturn(input.cwd, {
       session: at.session,
       env: process.env,
+      running: runningChecks,
       until,
       stops: [bootedAt(), ...(hostStart === undefined ? [] : [hostStart])],
     });

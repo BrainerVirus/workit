@@ -9,6 +9,7 @@ import { parseArgs } from "node:util";
 import { readCatchUp } from "@workit-dev/core/src/catch-up";
 import { readCheckout, recapLines } from "@workit-dev/core/src/catch-up-agent";
 import { personLines } from "@workit-dev/core/src/catch-up-person";
+import { runningNow } from "@workit-dev/core/src/catch-up-running";
 import { configuredLocale, wordsFor } from "@workit-dev/core/src/catch-up-words";
 import { isCatchUpMode, writeCatchUpMode } from "@workit-dev/core/src/core/config";
 import { parseDuration } from "@workit-dev/core/src/duration";
@@ -101,7 +102,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
   if (values.since !== undefined && since === null)
     return invalid(`--since takes a past time such as 8h or 2026-01-31, not "${values.since}"`);
 
-  const read = readCatchUp(io.cwd, { session, env: io.env, since, now });
+  const read = readCatchUp(io.cwd, { session, env: io.env, running: runningNow, since, now });
   if (!read.ok) return emit(io, fail(read.code, read.error));
   const state = read.value;
   // Every one there is, also those from before the part of the ledger the view reads.

@@ -146,7 +146,8 @@ By itself it costs no model turn: the agent only gets one line that says it was 
 Claude Code, Codex and the OpenCode terminal you see all of it. OpenCode Desktop shows its
 first line, with the first thing that waits for you: click it and point at it for the
 rest. While the agent works, it comes after the agent's next tool call. When it cannot be
-ready in 0.3 seconds it does not show. `workit catch-up --set off` turns it off
+ready in 0.3 seconds it does not show. Its Running part has no background commands; those
+are in `workit catch-up`. `workit catch-up --set off` turns it off
 ([configuration](configuration.md#config-files)).
 
 It reads the ledger back to the day before you were last here, or a week when it finds no

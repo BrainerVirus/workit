@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import { pieceName, readTitle, type Merged } from "./catch-up-done";
-import { runningNow, type RunningItem } from "./catch-up-running";
+import type { RunningItem, RunningReader } from "./catch-up-checks";
 import { leadOf } from "./core/live-session";
 import { GIT_TIMEOUTS } from "./git/rev";
 import {
@@ -363,6 +363,7 @@ const branchTips = (cwd: string, until: number): Map<string, string> => {
     cwd,
     encoding: "utf8",
     timeout: Math.max(1, Math.min(GIT_TIMEOUTS.local, until - Date.now())),
+    killSignal: "SIGKILL",
     windowsHide: true,
     maxBuffer: 64 * 1024 * 1024,
   });
@@ -537,6 +538,8 @@ export type CatchUpOptions = {
   /** Null: every session of the repository. */
   session: string | null;
   env: NodeJS.ProcessEnv;
+  /** What runs now: `runningNow`, or for a hook `runningChecks`, which waits for nothing. */
+  running: RunningReader;
   /** Count from here (epoch ms) instead of the day the person was last here. */
   since?: number | null;
   now?: number;
@@ -568,7 +571,7 @@ const readWork = (cwd: string, options: CatchUpOptions): LedgerResult<Read> => {
   };
   const read = recentWork(file.value, now, wanted, byFact, until);
   if (!read.ok) return read;
-  const running = runningNow(cwd, env);
+  const running = options.running(cwd, env);
   return {
     ok: true,
     value: {
