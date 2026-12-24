@@ -37,7 +37,7 @@ import {
   parseWindow,
   promptKey,
   providerOf,
-  shortTime,
+  untilText,
   type Mark,
 } from "./model-fallback";
 import { hostFamily, modelSources } from "./workspaces";
@@ -76,6 +76,7 @@ export type AvailableRoleModel = RoleModel & {
     until: string;
     since: string;
     reason: string;
+    lasting?: boolean;
   }>;
   /** Every candidate is exhausted: the primary runs anyway. */
   allExhausted: boolean;
@@ -251,12 +252,13 @@ export const resolveAvailableRoleModel = (
 /** Why a role runs on a fallback (or on an exhausted primary), for notes; null when it does not. */
 export const fallbackText = (chosen: AvailableRoleModel): string | null => {
   if (!chosen.skipped.length) return null;
+  const clear = `Is a limit over already? \`workit models clear ${chosen.skipped[0].provider}\``;
   const passed = chosen.skipped
-    .map((one) => `${one.model} (${one.provider} exhausted until ${shortTime(one.until)})`)
+    .map((one) => `${one.model} (${one.provider} ${untilText(one)})`)
     .join(", ");
   return chosen.allExhausted
-    ? `every model configured for it is exhausted: ${passed}; it runs on ${chosen.model} anyway. Add a model of another provider to the list in workspaces.json, then run \`workit models show\`.`
-    : `fell back past ${passed}.`;
+    ? `every model configured for it is exhausted: ${passed}; it runs on ${chosen.model} anyway. Add a model of another provider to the list in workspaces.json, then run \`workit models show\`. ${clear}`
+    : `fell back past ${passed}. ${clear}`;
 };
 
 /** `models.lead` for a host (nearest workspace, then the global default), or null. */
@@ -307,8 +309,8 @@ export const leadSwitchNotice = (
   const next = leads.find((one) => !exhaustionFor(one.model, host, now));
   const how = SWITCH_HOW[hostFamily(host) ?? ""] ?? "the host's model switch";
   return next
-    ? `Workit cannot switch this session's model: ${blocked.provider} is exhausted until ${shortTime(blocked.until)}. Switch the lead to ${next.model} with ${how}${hostFamily(host) === "claude_code" && providerOf(next.model, host) !== "anthropic" ? " (another host: Claude Code runs only Anthropic models)" : ""}.`
-    : `Workit cannot switch this session's model: ${blocked.provider} is exhausted until ${shortTime(blocked.until)}, and models.lead names no model of another provider. Add one to models.lead in workspaces.json, then run \`workit models show\`.`;
+    ? `Workit cannot switch this session's model: ${blocked.provider} is ${untilText(blocked)}. Switch the lead to ${next.model} with ${how}${hostFamily(host) === "claude_code" && providerOf(next.model, host) !== "anthropic" ? " (another host: Claude Code runs only Anthropic models)" : ""}.`
+    : `Workit cannot switch this session's model: ${blocked.provider} is ${untilText(blocked)}, and models.lead names no model of another provider. Add one to models.lead in workspaces.json, then run \`workit models show\`.`;
 };
 
 /** A `models.<key>` value from the nearest source that sets it. */
@@ -424,6 +426,25 @@ export const rememberSessionModel = (session: string, model: string): void => {
   if (sessionModels.size > MAX_SESSIONS) sessionModels.delete(sessionModels.keys().next().value!);
 };
 
+type Accept = (model: string) => string | null;
+/** A list for every host may name models this host cannot take: those are passed over. */
+const takenBy = (all: RoleModel[], accept: Accept): RoleModel[] => {
+  const takes = all.filter((one) => accept(one.model));
+  return takes.length ? takes : all;
+};
+
+/** The model a spawn for `selector` would get now, as the host takes it; null when none has room. */
+export const nextSpawnModel = (
+  cwd: string,
+  selector: RoleSelector,
+  host: string,
+  accept: Accept,
+  now: Date = new Date(),
+): string | null => {
+  const next = firstAvailable(takenBy(resolveRoleModels(cwd, selector, host), accept), host, now);
+  return next && !next.allExhausted ? accept(next.model) : null;
+};
+
 export type SpawnContext = {
   dir?: string;
   /** The lead's session: each hears once why a role is past its models. */
@@ -475,13 +496,11 @@ export const chooseSpawnModel = (
     const standard = resolveRoleModels(cwd, { role: selector.role, tier: "standard" }, host, dir);
     if (standard.some((one) => one.source !== "built-in")) all = standard;
   }
-  // A list for every host may name models this host cannot take: those are passed over.
-  const takes = all.filter((one) => accept(one.model));
   // A lead on that provider shows by its own answers whether the limit is over.
   const lead = providerOf(sessionModels.get(session ?? "") ?? "", host);
   const mayTry = (mark: Mark, model: string): boolean =>
     !quiet && !givenModel && !!lead && providerOf(model, host) !== lead && claimTry(mark);
-  const resolved = firstAvailable(takes.length ? takes : all, host, new Date(), mayTry);
+  const resolved = firstAvailable(takenBy(all, accept), host, new Date(), mayTry);
   if (!resolved) return none;
   const label = roleLabel(selector);
   const configured = resolved.source !== "built-in";

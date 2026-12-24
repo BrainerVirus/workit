@@ -292,7 +292,10 @@ const HOOK_ENTRIES = [
 // A usage limit ends when it is over (2026-12-24, Bun 1.4.5): what a limit covers, read from its text,
 // the answers that end a mark, read from the transcripts, and the spawn that tries a marked model take
 // core run from 763,830 B to 768,104 B (+4,274 B). The ceiling is that plus 2 KiB.
-const BUDGET = 770_152;
+// More plans' limits are read (2026-12-24, Bun 1.4.5): Claude Code past its plan, ChatGPT's plan, resets
+// by day and by ISO time, the free or paid models of a provider and the next model of a failed try take
+// core run to 770,687 B (+2,583 B). The ceiling is that plus 2 KiB.
+const BUDGET = 772_735;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");

@@ -4,8 +4,18 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { exhaustedProviders, markExhausted } from "@/packages/workit-core/src/core/model-fallback";
+import {
+  exhaustedProviders,
+  exhaustionFor,
+  markExhausted,
+  claimTry,
+} from "@/packages/workit-core/src/core/model-fallback";
 import { chooseSpawnModel } from "@/packages/workit-core/src/core/role-models";
+import {
+  observeChildLimit,
+  observeSubagentLimit,
+  type SpawnNotes,
+} from "@/packages/workit-opencode/src/v2/spawn-model";
 import { createV2Lifecycle } from "@/packages/workit-opencode/src/v2/lifecycle";
 import { useConfigHome } from "@/test/shared/grant-home";
 
@@ -98,4 +108,191 @@ test("Given Anthropic marked 13 hours ago, When a lead whose steps run on anothe
   } finally {
     home.restore();
   }
+});
+
+const json = (value: unknown) => ({ body: JSON.stringify(value) });
+/** Errors as opencode 2.6.7 keeps them on a failed run; ids are changed. */
+const ERRORS = {
+  goActive: {
+    type: "provider.go-active",
+    message: "OpenCode Go is active. Switch to an OpenCode Go model to keep going.",
+    status: 429,
+    response: json({
+      type: "error",
+      error: {
+        type: "FreeLimitGoActiveError",
+        message:
+          "Free usage limit reached. This workspace has OpenCode Go: switch to an OpenCode Go model to keep going",
+      },
+      metadata: { workspace: "wrk_01TEST", reason: "go_active" },
+    }),
+    retryAfterMs: 4_314_000,
+  },
+  free: {
+    type: "provider.free-limit",
+    message:
+      "Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models.",
+    status: 429,
+    response: json({
+      type: "error",
+      error: { type: "FreeUsageLimitError", message: "Free usage limit reached." },
+    }),
+    retryAfterMs: 8_550_000,
+  },
+  oldFree: {
+    type: "provider.quota",
+    message: "Rate limit exceeded. Please try again later.",
+    status: 429,
+    response: json({
+      type: "error",
+      error: { type: "FreeUsageLimitError", message: "Rate limit exceeded." },
+    }),
+  },
+  go: {
+    type: "provider.go-limit",
+    message:
+      "OpenCode Go weekly usage limit reached. Switch to a free model, or turn on Extra Usage on the Go page in OpenCode Console to keep going.",
+    status: 429,
+    response: json({
+      type: "error",
+      error: { type: "GoUsageLimitError" },
+      metadata: { workspace: "wrk_01TEST", limitName: "weekly" },
+    }),
+    retryAfterMs: 200_000_000,
+  },
+  chatgpt: {
+    type: "provider.chatgpt-limit",
+    message: "ChatGPT usage limit reached. Check ChatGPT Settings → Usage for details.",
+    status: 429,
+    response: json({ error: { code: "subscription_sharing_usage_limit_exceeded" } }),
+  },
+  codex: {
+    type: "provider.quota",
+    message: "The usage limit has been reached",
+    response: json({
+      type: "error",
+      error: {
+        type: "usage_limit_reached",
+        plan_type: "plus",
+        resets_at: 4_102_444_800,
+        limit_window_minutes: 300,
+      },
+      status_code: 429,
+      headers: { "X-Codex-Active-Limit": "premium" },
+    }),
+  },
+  budget: {
+    type: "provider.budget-limit",
+    message: "Workspace usage limit reached. Model use is paused until the limit resets.",
+    response: json({ error: { type: "BudgetLimitError" }, metadata: { coverage: "all" } }),
+  },
+  modelBudget: {
+    type: "provider.model-budget-limit",
+    message: "You've reached the spend limit for this model. Switch models to keep going.",
+    response: json({ error: { type: "BudgetLimitError" }, metadata: { coverage: "models" } }),
+  },
+  opusWeek: {
+    type: "provider.quota",
+    message: "Claude Code subscription limit reached (seven day opus).",
+    response: json({
+      status: "rejected",
+      resetsAt: 4_102_444_800,
+      rateLimitType: "seven_day_opus",
+    }),
+    retryAfterMs: 25_920_829,
+  },
+};
+
+/** The run of a session on `model` fails; what its lead is told. */
+const fails = async (error: object, model: string, parentID?: string) => {
+  const [providerID, id] = model.split("/");
+  const notes: SpawnNotes = new Map();
+  const session = { directory: dir, agent: "general", model: { id, providerID }, parentID };
+  await observeChildLimit(
+    dir,
+    { type: "session.execution.failed", data: { sessionID: "ses_x", error } },
+    { getSession: async () => session, messages: async () => [{ type: "user", text: "do x" }] },
+    notes,
+  );
+  return JSON.stringify(notes.get("ses_lead") ?? "");
+};
+const outOf = (...models: string[]) => models.filter((model) => exhaustionFor(model, "opencode"));
+
+test("Given each limit that OpenCode reports with a type of its own, When a worker dies of it, Then its mark covers the right models until the reset the host names", async () => {
+  const minutes = (count: number) => count * MINUTE;
+  const free = ["opencode/muse-ember-free", "opencode/nova-free"];
+  const cases: Array<[object, string, string, string[], string[], number | null]> = [
+    [ERRORS.free, free[0], "opencode/free", free, ["opencode/gpt-5.5"], minutes(142.5)],
+    [ERRORS.oldFree, free[0], "opencode/free", free, ["opencode/gpt-5.5"], null],
+    [ERRORS.go, "opencode-go/kimi-k2", "opencode-go", ["opencode-go/glm-5"], free, 200_000_000],
+    [
+      ERRORS.chatgpt,
+      "openai/gpt-6-sol",
+      "openai",
+      ["openai/gpt-6-luna"],
+      ["opencode/gpt-5.5"],
+      null,
+    ],
+    [
+      ERRORS.budget,
+      "opencode/gpt-5.5",
+      "opencode/paid",
+      ["opencode/gpt-5.5", "opencode/claude-opus-5"],
+      free,
+      null,
+    ],
+    [
+      ERRORS.modelBudget,
+      "opencode/gpt-5.5",
+      "opencode/gpt-5.5",
+      ["opencode/gpt-5.5"],
+      ["opencode/gpt-5", ...free],
+      null,
+    ],
+  ];
+  for (const [error, model, key, out, runs, wait] of cases) {
+    rmSync(path.join(dir, "state"), { recursive: true, force: true });
+    const from = Date.now();
+    expect(await fails(error, model, "ses_lead"), key).toContain("died on a usage limit");
+    const [mark, ...more] = exhaustedProviders();
+    expect([mark?.provider, more.length], key).toEqual([key, 0]);
+    expect(outOf(...out, ...runs), key).toEqual(out);
+    expect(mark.resetKnown, key).toBe(wait !== null);
+    if (wait !== null) expect(Math.abs(Date.parse(mark.until) - from - wait)).toBeLessThan(5000);
+  }
+});
+
+test("Given a quota whose answer names its window, When a worker dies of it, Then the mark has the exact reset, the window and what it covers", async () => {
+  await fails(ERRORS.codex, "openai/gpt-5.5", "ses_lead");
+  await fails(ERRORS.opusWeek, "claude-agent/opus", "ses_lead");
+  const reset = new Date(4_102_444_800_000).toISOString();
+  expect(exhaustedProviders()).toMatchObject([
+    { provider: "openai", covers: "account", window: "5h", until: reset },
+    { provider: "claude-agent/opus", covers: "family", window: "week", until: reset },
+  ]);
+});
+
+test("Given OpenCode Go is active, When a free model is refused, Then the free models are out with a reason for people and no daily try, until one answers or Go's end shows as an ordinary limit", async () => {
+  const note = await fails(ERRORS.goActive, "opencode/muse-ember-free", "ses_lead");
+  expect(note).toContain("use an OpenCode Go model");
+  expect(note).not.toContain("exhausted until");
+  expect(outOf("opencode/nova-free", "opencode/gpt-5.5", "opencode-go/glm-5")).toEqual([
+    "opencode/nova-free",
+  ]);
+  const [mark] = exhaustedProviders();
+  expect(claimTry(mark, new Date(Date.now() + 5 * 24 * 60 * MINUTE))).toBe(false);
+  await fails(ERRORS.free, "opencode/muse-ember-free", "ses_lead");
+  expect(exhaustedProviders().map((one) => one.lasting)).toEqual([false]);
+});
+
+test("Given a lead whose own run dies of a limit, When the failure arrives, Then its provider is marked and nobody is told to send a worker again", async () => {
+  expect(await fails(ERRORS.go, "opencode-go/kimi-k2")).toBe('""');
+  expect(keys()).toEqual(["opencode-go"]);
+});
+
+test("Given a failed call that brings only the message, When it is read, Then the words of the host still say which limit it is", () => {
+  const notes: SpawnNotes = new Map();
+  const input = { agent: "general", model: "opencode/muse-ember-free" };
+  observeSubagentLimit(dir, { sessionID: "ses_lead", input, error: ERRORS.free.message }, notes);
+  expect(keys()).toEqual(["opencode/free"]);
 });

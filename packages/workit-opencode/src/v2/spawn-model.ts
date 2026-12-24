@@ -28,6 +28,7 @@ import {
   type LimitSeen,
 } from "@workit-dev/core/src/hooks/model-limit";
 import { sameWorkspace } from "../shared/session";
+import { hostLimit } from "./model-limit";
 
 /** What the subagent tool's `model` takes: `providerID/modelID`, optionally `#variant`. */
 const opencodeSubagentModel = (value: string): string | null => {
@@ -120,7 +121,11 @@ const noteDeath = (
       ? recent.filter((death) => death !== twin)
       : [...recent, { from, prompt: worker.prompt, at }],
   );
-  if (!twin) notes.set(lead, [...(notes.get(lead) ?? []), redispatchNote(seen, worker)]);
+  if (!twin)
+    notes.set(lead, [
+      ...(notes.get(lead) ?? []),
+      redispatchNote(seen, { ...worker, accept: opencodeSubagentModel }),
+    ]);
 };
 
 const textOf = (value: unknown): string => {
@@ -164,7 +169,12 @@ export const observeSubagentLimit = (
       : selector
         ? (resolveRoleModel(root, selector, "opencode")?.model ?? null)
         : null;
-  const seen = recordUsageLimit(text, { cwd: root, host: "opencode", model });
+  const seen = recordUsageLimit(text, {
+    cwd: root,
+    host: "opencode",
+    model,
+    said: hostLimit({ ...recordOf(event.error), message: text }),
+  });
   if (!seen) return;
   noteDeath(notes, event.sessionID, "call", seen, {
     label: `subagent ${typeof fields.agent === "string" ? fields.agent : "general"}`,
@@ -200,7 +210,8 @@ const launchPrompt = async (port: ChildPort, sessionID: string): Promise<string 
  * A background subagent's launch completes at once, so its death arrives as
  * its own `session.execution.failed` event: when that error is a usage limit,
  * mark the child's provider exhausted and queue the re-dispatch note for its
- * lead. Never throws.
+ * lead. The lead's own run ends the same way: its limit is marked too, and its
+ * next turn hears of it (injectLeadSwitch). Never throws.
  */
 export const observeChildLimit = async (
   root: string,
@@ -211,18 +222,18 @@ export const observeChildLimit = async (
   if (event.type !== "session.execution.failed") return;
   try {
     const { sessionID, error } = recordOf(event.data);
-    const { type, message, retryAfterMs } = recordOf(error);
+    const { type, message, response, retryAfterMs } = recordOf(error);
     if (typeof sessionID !== "string" || typeof message !== "string") return;
     const child = await port.getSession(sessionID);
-    if (!child?.parentID || !sameWorkspace(root, child.directory)) return;
+    if (!child || !sameWorkspace(root, child.directory)) return;
     const seen = recordUsageLimit(message, {
       cwd: root,
       host: "opencode",
       model: modelKey(child.model),
-      quota: type === "provider.quota",
+      said: hostLimit({ type, message, response }),
       retryAfterMs: typeof retryAfterMs === "number" ? retryAfterMs : undefined,
     });
-    if (!seen) return;
+    if (!seen || !child.parentID) return;
     // Another plugin instance on this checkout may have told the lead already.
     if (typeof event.id === "string" && !firstSighting(`opencode:${event.id}`)) return;
     const prompt = await launchPrompt(port, sessionID);

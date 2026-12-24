@@ -793,7 +793,10 @@ after the mark and its model is one that the limit covers:
 - a limit of one Claude family ("Opus weekly limit reached"): that family;
 - a limit of one model, or one whose text does not say what it covers: the
   model that hit it. The second kind blocks the whole provider until another
-  of its models answers; from then on it blocks only the model that hit it.
+  of its models answers; from then on it blocks only the model that hit it;
+- a limit of OpenCode's free models: any of them (those whose name ends in
+  `free`, and the one that hit it). A workspace budget blocks all others: the
+  model that hit it ends that.
 
 A marked model that nobody uses comes back before its reset too: now and then
 one spawn tries it, 12 hours after the limit was hit and then once a day, and
@@ -804,7 +807,9 @@ the spawn to send again on the next model with room.
 
 To end marks by hand, run `workit models clear <provider>` (all of the provider,
 those of its models too) or `workit models clear <provider/model>` (those that
-block that model). It names what it ended and what is left.
+block that model). It names what it ended and what is left. `workit models show`
+prints the command under each mark, and `workit doctor` has a line
+(`model_limits`) when a mark holds for more than a day.
 
 ```json
 {
@@ -833,8 +838,13 @@ Per host:
   note on that spawn tells the lead to re-dispatch the dead worker once. The
   same look at the transcripts, and the end of each answer of the main session,
   show an answer that ends a mark.
-- OpenCode: when a background subagent's run fails, or its launch does, the
-  plugin reads the error for a usage limit, marks the provider of the model it ran on and
+- OpenCode: when the run of a session or of its background subagent fails, or a
+  launch does, the plugin reads the error's type and fields: a spent plan
+  (Claude, ChatGPT, OpenCode Go), the limit of the free models, a workspace or
+  model budget. It marks what the limit covers until the reset that the host
+  names. "OpenCode Go is active" is no limit that resets: the free models do not
+  run on an account while it has Go, so they are left out without a daily try,
+  for 30 days or until you clear the mark. For a subagent the plugin also
   tells the lead to re-dispatch that worker; the next spawn of that role gets
   the next model in the list. This is where a list across providers pays off,
   e.g. Anthropic, then OpenAI, then OpenCode Go. An answered step of any

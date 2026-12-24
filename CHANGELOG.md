@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The catch-up panel in OpenCode Desktop can be made a small chip in the row above the message box: its items roll by, it stops under the pointer or by a button, the arrow keys step through them, and the choice is kept
 - Quote an item of the panel with a comment, as in the conversation
 - `/workit-catch-up`, also in the command palette, opens the panel again with what is so now. For that the app asks once more to enable the panel, now with "Call server plugin RPC methods": the panel asks Workit's own part for the open points. After your next message it stays as a chip while questions wait for you, and answered questions leave it
-- `workit models clear <provider[/model]>` ends a usage-limit mark by hand
+- `workit models clear <provider[/model]>` ends a usage-limit mark by hand; `workit models show` prints it under each mark, and `workit doctor` tells you when a mark holds for more than a day
 
 ### Fixed
 
@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A question you answered in the chat no longer stays under **Needs you**: once the agent's next list leaves it out it counts as probably answered, `workit catch-up` counts those and `--expired` lists them. Older questions from 4.0 and 4.1 are sorted the same way
 - Items in the catch-up show no Markdown marks and no space before the closing mark
 - A usage limit that was lifted early no longer sends work to another model until its old reset: a later answer of a model that the limit covers ends the mark for all sessions (OpenCode, Claude Code), and at most once a day (once more after 3 hours without a known reset) a spawn tries a marked model. A limit of one model or Claude family no longer counts for the whole provider when its text says so ("Opus weekly limit"). The note about a limit is said once, not with each spawn
+- More limits are noticed, also when your own session hits them: on OpenCode the limits of OpenCode Go, of the free models, of ChatGPT and of a workspace or model budget, in Claude Code "out of extra usage" and "out of usage credits". The next worker then goes to a model that has room. While OpenCode Go is active on your account its free models do not run, so Workit leaves them out and says why
 - `workit pr create` writes every `--changelog` entry instead of only the last one, also when the branch already has another entry, and says when it writes none; an unknown section stops it before anything is written, and after a refused commit the same command goes on
 
 ## [4.1.0] - 2026-12-24

@@ -175,7 +175,7 @@ type Marks = ReturnType<typeof exhaustedProviders>;
 const markLines = (marks: Marks): string[] =>
   marks.map(
     (one) =>
-      `  ${one.provider}: until ${shortTime(one.until)}  [${one.reason}]${one.covers === "unknown" && one.model ? `; hit by ${one.model}` : ""}`,
+      `  ${one.provider}: ${one.lasting ? "no reset" : `until ${shortTime(one.until)}`}  [${one.reason}]${one.covers === "unknown" && one.model ? `; hit by ${one.model}` : ""}`,
   );
 
 /** `models clear`: the limit is over, whatever its reset said. */
@@ -294,7 +294,13 @@ export async function run(argv: string[], io: Io): Promise<number> {
           ),
     ),
     ...(shown.exhausted.length
-      ? ["exhausted providers (usage limit):", ...markLines(shown.exhausted)]
+      ? [
+          "exhausted providers (usage limit):",
+          ...shown.exhausted.flatMap((one) => [
+            ...markLines([one]),
+            `    over already? workit models clear ${one.provider}`,
+          ]),
+        ]
       : ["exhausted providers: none"]),
     ...(shown.leadSwitch ? [`note: ${shown.leadSwitch}`] : []),
     ...(shown.issues ?? []).map((issue) => `note: ${issue}`),
