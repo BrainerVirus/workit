@@ -89,9 +89,9 @@ const cli = async (cwd: string, argv: string[], env: NodeJS.ProcessEnv) => {
 };
 
 const SERVER = `require("node:http").createServer((q, r) => r.end("hi")).listen(0, "127.0.0.1", function () { console.log("http://localhost:" + this.address().port) })`;
-const start = async (root: string, env: NodeJS.ProcessEnv, name: string) => {
+const start = async (root: string, env: NodeJS.ProcessEnv, name: string, code = SERVER) => {
   const flags = ["--no-lease", "--reason", "test", "--name", name, "--json"];
-  const out = await cli(root, ["run", "--bg", ...flags, "--", "node", "-e", SERVER], env);
+  const out = await cli(root, ["run", "--bg", ...flags, "--", "node", "-e", code], env);
   expect(out.code, out.stdout + out.stderr).toBe(0);
   const { data } = JSON.parse(out.stdout) as { data: { id: string; pid: number } };
   groups.push(data.pid);
@@ -201,6 +201,71 @@ linux(
     groups.push(JSON.parse(restarted.stdout).data.pid);
   },
   120_000,
+);
+
+linux(
+  "Given a server that `run --bg` hands to a second session, Then it is due only when both are idle, and both hear of it",
+  async () => {
+    const { root, env, idle } = world("on");
+    const { id, pid } = await start(root, env, "web");
+    const second = { ...env, WORKIT_SESSION_ID: "s-second:child" };
+    const at = { session: "s-second", agent: null, pid: () => null };
+    stampActivity(env, { ...at, busy: true });
+    expect((await start(root, second, "web")).id).toBe(id);
+    await watch(env, idle, DUE);
+    expect(alive(pid)).toBe(true);
+    stampActivity(env, { ...at, busy: false });
+    await watch(env, idle, DUE);
+    expect(alive(pid)).toBe(false);
+    for (const session of ["s-idle", "s-second"])
+      expect(takeProcNotice(session, env)).toContain(`--restart ${id}`);
+  },
+  120_000,
+);
+
+linux(
+  "Given a server that a person at a terminal was handed, Then it is never due",
+  async () => {
+    const { root, env, idle } = world("on");
+    const { id, pid } = await start(root, env, "web");
+    const person = { ...env, WORKIT_SESSION_ID: "", WORKIT_HOST: "" };
+    expect((await start(root, person, "web")).id).toBe(id);
+    await watch(env, idle, DUE);
+    expect(alive(pid)).toBe(true);
+  },
+  120_000,
+);
+
+linux(
+  "Given a watcher that died, When the next one starts, Then it counts from zero",
+  async () => {
+    const { root, env, idle } = world("on");
+    const { pid } = await start(root, env, "web");
+    await watch(env, idle, DUE - 1);
+    idleDeps.watch = () => null;
+    ensureWatcher(env);
+    await watch(env, idle, 4);
+    expect(alive(pid)).toBe(true);
+  },
+  120_000,
+);
+
+linux(
+  "Given a server with a unix socket or a UDP port beside its TCP port, Then its use cannot be told",
+  async () => {
+    const { root, env, idle } = world("on");
+    const file = path.join(root, "side.sock");
+    const more = {
+      unix: `require("node:net").createServer().listen(${JSON.stringify(file)})`,
+      udp: `require("node:dgram").createSocket("udp4").bind(0)`,
+    };
+    const ids: string[] = [];
+    for (const [name, code] of Object.entries(more))
+      ids.push((await start(root, env, name, `${code};${SERVER}`)).id);
+    for (const id of ids)
+      expect(readFileSync(path.join(idle, "rows", id, "plan"), "utf8")).toContain("blind ");
+  },
+  60_000,
 );
 
 linux(

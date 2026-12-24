@@ -138,6 +138,18 @@ const boot = async (root: string, facts: Record<string, Facts> = {}) => {
       events.push({ id: `evt_${++eventCount}`, type, durable: { version: 1 }, data });
       await until(`${type} is read`, () => polls > before);
     },
+    /** The environment a shell of `sessionID` gets. */
+    shell: async (sessionID: string, command: string) => {
+      const env: Record<string, string> = {};
+      await hooks.get("tool.execute.before")!({
+        tool: "shell",
+        sessionID,
+        id: "toolu_3",
+        input: { command },
+      });
+      await hooks.get("shell.create.before")!({ command, env });
+      return env;
+    },
     before: async (tool: string, sessionID: string, input: Record<string, unknown>) => {
       await hooks.get("tool.execute.before")!({ tool, sessionID, id: "toolu_1", input });
       return input;
@@ -201,6 +213,30 @@ test("Given runs of a lead and its child, When the host says they start and end,
   await until("the child is idle", () => stamp(child)[0] === "idle");
   await plugin.before("read", LEAD, { path: "a.txt" });
   await until("a tool call is a run", () => stamp("lead")[0] === "busy");
+});
+
+test("Given a subagent of a subagent, When it runs, Then its stamp and the servers its shell starts are its lead's", async () => {
+  const { root } = standingRepo();
+  const plugin = await boot(root, { ses_grandchild: { parentID: CHILD } });
+  const dir = path.join(resolveStateDir(), "procs", "idle", "sessions");
+  await plugin.emit("session.execution.started", { sessionID: "ses_grandchild" });
+  const stamp = path.join(dir, LEAD, "a-ses_grandchild");
+  await until("it is stamped", () => existsSync(path.join(dir, CHILD)) || existsSync(stamp));
+  expect(existsSync(stamp)).toBe(true);
+  expect(existsSync(path.join(dir, CHILD))).toBe(false);
+  const env = await plugin.shell("ses_grandchild", "true");
+  expect(env.WORKIT_SESSION_ID).toBe(`${LEAD}:ses_grandchild`);
+});
+
+test("Given a background command of a session, When the turn is over, Then the session is at work until the command ends", async () => {
+  const { root } = standingRepo();
+  const plugin = await boot(root);
+  const file = path.join(resolveStateDir(), "procs", "idle", "sessions", LEAD, "a-sh_1");
+  await plugin.emit("shell.created", { info: { id: "sh_1", metadata: { sessionID: LEAD } } });
+  await until("it is stamped", () => existsSync(file));
+  expect(readFileSync(file, "utf8")).toStartWith(`busy ${process.pid} `);
+  await plugin.emit("shell.exited", { id: "sh_1", status: "exited" });
+  await until("it is over", () => !existsSync(file));
 });
 
 /** The error opencode recorded for a subagent that hit the weekly limit. */

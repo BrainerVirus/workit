@@ -130,7 +130,7 @@ const container = (pid: number, rows: Socket[]) => {
 
 const listens = (port: number): IdlePlan => ({ ...blindPlan(""), blind: null, listens: [port] });
 const watch = (id: string, plan: IdlePlan, session = `s-${id}`, log: string | null = null) =>
-  watchRow(env, id, { session, log, plan });
+  watchRow(env, id, { sessions: [session], log, plan });
 const stamp = (session: string, busy = false, agent?: string) =>
   stampActivity(env, { session, agent: agent ?? null, busy, pid: () => null });
 /** A shell line that writes `file` as `text` when a look is due. */
@@ -158,10 +158,11 @@ const run = async (looks: number, at: (look: number) => string | null = () => nu
       `[ $n -gt 1 ] || echo "$PPID" >watch.pid\n[ ! -e '${hooks}'/$n.sh ] || . '${hooks}'/$n.sh\nexit 0\n`,
   );
   const calls = path.join(hooks, "calls");
-  writeFileSync(path.join(bin, "cli"), `#!/bin/sh\ncat '${count}' >>'${calls}'\n`);
-  for (const file of ["sleep", "cli"]) chmodSync(path.join(bin, file), 0o755);
+  const cli = path.join(hooks, "cli");
+  writeFileSync(cli, `#!/bin/sh\ncat '${count}' >>'${calls}'\n`);
+  for (const file of [path.join(bin, "sleep"), cli]) chmodSync(file, 0o755);
   rmSync(calls, { force: true });
-  const [command, ...args] = watcherArgv(env, [path.join(bin, "cli")], { step: STEP });
+  const [command, ...args] = watcherArgv(env, [cli], { step: STEP });
   const child = spawn(command, args, {
     env: { ...env, PATH: `${bin}${path.delimiter}${process.env.PATH ?? ""}` },
     stdio: "inherit",
@@ -261,7 +262,9 @@ posix(
     watch("closed", listens(4999));
     stamp("s-closed");
     const seen = await run(2 * HOUR + 5);
-    expect(seen.state.silent.status).toBe("blind its session has left no sign of its activity");
+    expect(seen.state.silent.status).toBe(
+      "blind a session that uses it has left no sign of its activity",
+    );
     expect(seen.state.torn.status).toBe("blind the activity of its session cannot be read");
     expect(seen.state.closed.status).toBe("blind its port is closed");
     rmSync(path.join(proc, "net"), { recursive: true });
@@ -388,6 +391,14 @@ posix("Given the last server goes, Then the watcher ends and leaves no pid file"
   watch("alone", listens(4201));
   stamp("s-alone");
   await run(100, (look) => (look === 5 ? "rm -r rows/alone\n" : null));
+  expect(readFileSync(path.join(hooks, "count"), "utf8")).toBe("5\n");
+  expect(existsSync(path.join(idle, "watch.pid"))).toBe(false);
+});
+
+posix("Given the CLI it calls is gone, Then the watcher ends", async () => {
+  watch("alone", listens(4201));
+  stamp("s-alone");
+  await run(100, (look) => (look === 5 ? `rm '${path.join(hooks, "cli")}'\n` : null));
   expect(readFileSync(path.join(hooks, "count"), "utf8")).toBe("5\n");
   expect(existsSync(path.join(idle, "watch.pid"))).toBe(false);
 });

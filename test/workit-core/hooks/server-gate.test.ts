@@ -402,6 +402,12 @@ test("Given a session's hooks, Then a prompt and a tool call stamp it busy, its 
   expect(stampOf("session-1", "a-a1")).toBe("idle");
   claude(root, "ls");
   expect(stampOf("session-1")).toBe("busy");
+  // Claude Code names what still runs in the background: the turn is over, the work is not.
+  event(root, "Stop", { stop_hook_active: false, background_tasks: [{ id: "b1" }] });
+  expect(stampOf("session-1")).toBe("busy");
+  event(root, "Stop", { stop_hook_active: false, background_tasks: [] });
+  expect(stampOf("session-1")).toBe("idle");
+  claude(root, "ls");
   // A compaction belongs to the run; a start does not, and forgets agents nobody ended.
   event(root, "SessionStart", { source: "compact" });
   expect(stampOf("session-1")).toBe("busy");
