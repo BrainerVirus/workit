@@ -8,8 +8,12 @@ import os from "node:os";
 import path from "node:path";
 import {
   consumeApproval,
+  consumeInlineAsk,
   createApprovalRequest,
+  GRANT_TTL_MS,
+  INLINE_ASK_TTL_MS,
   recordApprovalGrant,
+  recordInlineAsk,
 } from "@/packages/workit-core/src/approvals/store";
 import { resolveAutonomy } from "@/packages/workit-core/src/autonomy";
 import { endAway, readAway, setAway } from "@/packages/workit-core/src/catch-up-away";
@@ -141,8 +145,8 @@ const approvals = () => {
     effect: "deletes a worktree",
     subject: {},
   };
-  const use = () => {
-    const used = consumeApproval(fields, { session: "s-a", verb: "gc" });
+  const use = (now = new Date()) => {
+    const used = consumeApproval(fields, { session: "s-a", verb: "gc" }, now);
     return used.ok ? "ok" : used.code;
   };
   const without = use();
@@ -151,7 +155,31 @@ const approvals = () => {
   // A host's yes without the ask that showed it is none.
   const forged = recordApprovalGrant({ ...yes, host: "claude_code", via: "host" }).ok;
   const granted = recordApprovalGrant({ ...yes, host: "terminal", via: "terminal" }).ok;
-  return { without, forged, granted, used: [use(), use()] };
+  // Not used up yet, but too old.
+  const expired = use(new Date(Date.now() + GRANT_TTL_MS));
+  const call = {
+    kind: fields.kind,
+    argvHash: `argv-${round}`,
+    contentHash: "content",
+    session: "s-a",
+  };
+  const { ticket, asked } = recordInlineAsk({
+    ...call,
+    host: "claude_code",
+    agent: null,
+    toolUseId: "u",
+  });
+  const inline = (now: number) =>
+    consumeInlineAsk({ ...call, ticket, verb: "gc" }, new Date(now)).ok;
+  const shown = Date.parse(asked.at);
+  return {
+    without,
+    forged,
+    granted,
+    expired,
+    used: [use(), use()],
+    inline: [inline(shown + INLINE_ASK_TTL_MS), inline(shown), inline(shown)],
+  };
 };
 let round = 0;
 
@@ -221,7 +249,9 @@ test("Given every gate, grant and approval, When the user is away, Then each ans
     without: "approval_needed",
     forged: false,
     granted: true,
+    expired: "approval_needed",
     used: ["ok", "approval_consumed"],
+    inline: [false, true, false],
   });
   setAway(process.env, null);
   const away = answers();
