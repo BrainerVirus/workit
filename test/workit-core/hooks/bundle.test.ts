@@ -263,7 +263,11 @@ const HOOK_ENTRIES = [
 // What waits for the person (#1323, 2026-12-23, Bun 1.4.5): the reader of lists and sentences, their
 // rows, the note at the prompt and the masking of prose take core run from 674,827 B to 693,963 B
 // (+19,136 B). The ceiling is core run plus 2 KiB.
-const BUDGET = 696_000;
+// The catch-up shows by itself (2026-12-24, Bun 1.4.5): its builder, the words of three languages and
+// the reader of the check leases take core run from 692,706 B to 723,265 B (+30,559 B). The process
+// registry stays out: it is SQLite, and a busy one held a prompt for 5 s. The ceiling is core run
+// plus 2 KiB.
+const BUDGET = 725_300;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");

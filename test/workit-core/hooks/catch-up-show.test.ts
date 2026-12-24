@@ -1,0 +1,269 @@
+// The catch-up shows by itself, once, at the first message the person types
+// after 30 minutes in which the agent worked 20 or more (docs/specs/catch-up.md).
+import { afterAll, afterEach, beforeEach, expect, setSystemTime, spyOn, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import fs, { mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {
+  claudeCodeAdapter,
+  codexAdapter,
+  dispatchHook,
+  overviewOnReturn,
+  recordPersonSeen,
+  type HookInput,
+} from "@/packages/workit-core/src/hooks/index";
+import { useConfigHome, type ConfigHome } from "@/test/shared/grant-home";
+import { fixture, tempRoot } from "./hook-fixtures";
+
+const roots: string[] = [];
+afterAll(() => {
+  for (const dir of roots) rmSync(dir, { recursive: true, force: true });
+});
+
+// The suite may itself run in an agent's shell (`sdk-ts`), which would silence the hook.
+const entry = process.env.CLAUDE_CODE_ENTRYPOINT;
+let home: ConfigHome;
+let uptime: { mockRestore: () => void };
+beforeEach(() => {
+  process.env.CLAUDE_CODE_ENTRYPOINT = "cli";
+  home = useConfigHome("workit-show-home-");
+  // The clock stands: a slow runner must not reach the time limit.
+  setSystemTime(new Date());
+  // A machine that is up for a month: a runner has often just booted.
+  uptime = spyOn(os, "uptime").mockReturnValue(30 * 86_400);
+});
+afterEach(() => {
+  uptime.mockRestore();
+  setSystemTime();
+  home.restore();
+  if (entry === undefined) delete process.env.CLAUDE_CODE_ENTRYPOINT;
+  else process.env.CLAUDE_CODE_ENTRYPOINT = entry;
+});
+
+const MINUTE = 60_000;
+type Row = { type: string; ago: number; session?: string } & Record<string, unknown>;
+const seen = (ago: number, session = "s-a"): Row => ({ type: "person.seen", ago, session });
+/** A commit every five minutes, `from` to `to` minutes ago. */
+const work = (from: number, to: number, session = "s-a"): Row[] =>
+  Array.from({ length: Math.ceil((from - to) / 5) }, (_, at) => ({
+    type: "commit.recorded",
+    ago: from - at * 5 - 1,
+    session,
+    branch: "feat/x",
+    subject: "feat: x",
+  }));
+const ask = (ago: number, text: string, session = "s-a"): Row => ({
+  type: "needs.asked",
+  ago,
+  session,
+  item: "a1b2c3d4e5f6",
+  text,
+  via: "list",
+});
+
+/** `ago` in minutes. The person's last message is also the stamp the hook keeps. */
+const repo = (rows: readonly Row[]): string => {
+  const root = tempRoot("workit-show-");
+  roots.push(root);
+  spawnSync("git", ["init", "-q", "-b", "main"], { cwd: root, timeout: 30_000 });
+  const store = path.join(root, ".git", "workit");
+  mkdirSync(path.join(store, "ledger"), { recursive: true });
+  mkdirSync(path.join(store, "hooks"));
+  const now = Date.now();
+  const lines = rows
+    .toSorted((a, b) => b.ago - a.ago)
+    .map(({ ago, session, ...row }, at) =>
+      JSON.stringify({
+        v: 1,
+        id: `row-${at}`,
+        at: new Date(now - ago * MINUTE).toISOString(),
+        actor: { host: "claude_code", session, agentId: null },
+        branch: null,
+        head: null,
+        observer: "workit_cli",
+        ...row,
+      }),
+    );
+  writeFileSync(path.join(store, "ledger", "ledger.jsonl"), lines.map((l) => `${l}\n`).join(""));
+  const last = Math.min(...rows.flatMap((row) => (row.type === "person.seen" ? [row.ago] : [])));
+  if (Number.isFinite(last)) {
+    const stamp = path.join(store, "hooks", "person.seen");
+    writeFileSync(stamp, "");
+    utimesSync(stamp, new Date(now - last * MINUTE), new Date(now - last * MINUTE));
+  }
+  return root;
+};
+
+const HOSTS = [
+  { host: "claude_code", adapter: claudeCodeAdapter, file: "claude-code" },
+  { host: "codex_cli", adapter: codexAdapter, file: "codex" },
+] as const;
+
+type Shown = { screen?: string; model: string };
+const types = (cwd: string, session = "s-a", extra = {}, { adapter, file } = HOSTS[0] as Host) => {
+  const payload = fixture(file, "user-prompt-submit", cwd, {
+    prompt: "I am back",
+    session_id: session,
+    ...extra,
+  });
+  const { json, error } = dispatchHook(adapter, payload, {});
+  expect(error).toBeNull();
+  const { additionalContext = "" } = (json.hookSpecificOutput ?? {}) as Record<string, string>;
+  return { screen: json.systemMessage, model: additionalContext } as Shown;
+};
+type Host = (typeof HOSTS)[number];
+
+const AWAY = [seen(100), ...work(100, 0), ask(50, "Pick a color")];
+
+for (const host of HOSTS)
+  test(`${host.host}: Given 100 minutes away with work, When the person types, Then the screen has the overview, the model one line without it, and the next message nothing`, () => {
+    const cwd = repo(AWAY);
+    const { screen, model } = types(cwd, "s-a", {}, host);
+    expect(screen).toStartWith(
+      "You were away 1 h 40 min. The agent worked the whole time.\n\nNeeds you\n  1. Pick a color\n",
+    );
+    const told = model.split("\n").filter((line) => line.includes("away"));
+    expect(told).toEqual([expect.stringContaining("the user was away 1 h 40 min.")]);
+    expect(told[0].length).toBeLessThanOrEqual(160);
+    expect(model).not.toContain("Needs you\n");
+    expect(types(cwd, "s-a", {}, host).screen).toBeUndefined();
+  });
+
+test("Given ten minutes away, silence without work, or 15 minutes of work, When the person types, Then nothing shows", () => {
+  for (const rows of [
+    [seen(10), ...work(10, 0)],
+    [seen(100)],
+    [seen(100), ...work(100, 95)],
+    [seen(100), ...work(200, 100)],
+    // Two steps nine hours apart.
+    [seen(600), ...work(590, 585), ...work(45, 40)],
+  ])
+    expect(types(repo(rows)).screen).toBeUndefined();
+});
+
+const merged = (ago: number, session = "s-a"): Row => ({
+  type: "pr.merged",
+  ago,
+  session,
+  pr: 7,
+  title: "fix(report): the last day counts",
+});
+
+test("Given little work and a merge, a release or a listed question during the absence, When the person types, Then it shows; a guess, an older one or ten minutes away show nothing", () => {
+  const release = { ...merged(50), type: "released", tag: "v2.4.0" };
+  const guess = { ...ask(50, "Pick a color?"), via: "text" };
+  for (const [name, rows, shown] of [
+    ["merge", [seen(100), merged(50)], true],
+    ["release", [seen(100), release], true],
+    ["question", [seen(100), ask(50, "Pick a color")], true],
+    ["another session's merge", [seen(100), merged(50, "s-b")], true],
+    ["guess", [seen(100), guess], false],
+    ["older", [merged(150), ask(140, "Pick a color"), seen(100)], false],
+    ["ten minutes", [seen(10), merged(5), ask(5, "Pick a color")], false],
+  ] as const)
+    expect(types(repo(rows)).screen !== undefined, name).toBe(shown);
+});
+
+test("Given a night of short steps forty minutes apart with merges, Then it shows, and its first line claims no more work than that", () => {
+  const night = Array.from({ length: 12 }, (_, at) => ({ ...merged(5 + at * 40), pr: at + 1 }));
+  const { screen = "" } = types(repo([seen(480), ...night]));
+  expect(screen).toStartWith("You were away 8 h. The agent worked for short times.\n");
+  expect(screen).toContain("12 ");
+});
+
+test("Given two sessions, When the person comes back to one, Then only that one shows it; to type in the other one was to be here", () => {
+  const cwd = repo(AWAY);
+  expect(types(cwd, "s-b").screen).toContain("You were away 1 h 40 min.");
+  expect(types(cwd, "s-a").screen).toBeUndefined();
+  expect(types(repo([...AWAY, seen(5, "s-b")]), "s-a").screen).toBeUndefined();
+});
+
+test("Given work of its own and of another session, Then a session shows its own; one that did nothing shows the repository's", () => {
+  const rows = [...AWAY, ...work(100, 0, "s-b"), ask(40, "Not of this session", "s-b")];
+  expect(types(repo(rows), "s-a").screen).not.toContain("Not of this session");
+  expect(types(repo(rows.slice(0, -1)), "s-c").screen).toContain("Pick a color");
+});
+
+test("Given a prompt that Claude Code's scheduler sends, Then nothing shows, and the person still gets it after", () => {
+  const cwd = repo(AWAY);
+  for (const source of ["loop_wakeup", "schedule_wakeup"])
+    expect(types(cwd, "s-a", { source, prompt: "check the build" }).screen, source).toBeUndefined();
+  expect(types(cwd).screen).toContain("You were away 1 h 40 min.");
+});
+
+test("Given a program's prompt, a background result, a relayed message or a subagent, Then nothing shows, and the person still gets it after", () => {
+  const cwd = repo(AWAY);
+  process.env.CLAUDE_CODE_ENTRYPOINT = "sdk-ts";
+  expect(types(cwd).screen).toBeUndefined();
+  process.env.CLAUDE_CODE_ENTRYPOINT = "cli";
+  const result = "<task-notification>\ndone\n</task-notification>";
+  expect(types(cwd, "s-a", { prompt: result }).screen).toBeUndefined();
+  expect(types(cwd, "s-a", { agent_id: "a1", agent_type: "Explore" }).screen).toBeUndefined();
+  expect(types(cwd).screen).toContain("You were away");
+});
+
+const input = (cwd: string): HookInput => ({
+  host: "opencode",
+  cwd,
+  session: { id: "s-a", agentId: null, agentType: null, parentId: null },
+  permissionMode: null,
+  transcriptPath: null,
+  event: { kind: "context.turn" },
+});
+/** How often `run` opens the ledger to read it. */
+const reads = (run: () => unknown): number => {
+  const opened = spyOn(fs, "openSync");
+  try {
+    run();
+    return opened.mock.calls.filter(
+      ([file, flags]) => String(file).endsWith("ledger.jsonl") && flags === "r",
+    ).length;
+  } finally {
+    opened.mockRestore();
+  }
+};
+
+test("Given the setting off, or a person who was here a minute ago, Then nothing shows and the ledger is not read", () => {
+  const show = (cwd: string) => overviewOnReturn(input(cwd), recordPersonSeen(input(cwd), "hi"));
+  const cwd = repo(AWAY);
+  const config = path.join(home.configDir, "config.json");
+  writeFileSync(config, JSON.stringify({ catchUp: "off" }));
+  expect(reads(() => expect(show(cwd)).toBeNull())).toBe(0);
+  writeFileSync(config, JSON.stringify({ catchUp: "auto" }));
+  expect(reads(() => expect(show(repo([seen(1)]))).toBeNull())).toBe(0);
+  expect(reads(() => expect(show(repo(AWAY))).not.toBeNull())).toBe(1);
+});
+
+test("Given a time limit that is over, Then nothing shows and the prompt goes on", () => {
+  const cwd = repo(AWAY);
+  const at = recordPersonSeen(input(cwd), "hi");
+  expect(overviewOnReturn(input(cwd), at, { limitMs: -1 })).toBeNull();
+  expect(overviewOnReturn(input(cwd), at)).not.toBeNull();
+});
+
+test("Given two plugin instances, or a host that was started again, When both handle the return, Then one shows it", () => {
+  const cwd = repo(AWAY);
+  const at = recordPersonSeen(input(cwd), "hi");
+  const shown = [0, 1, 2].map(() => overviewOnReturn(input(cwd), at));
+  expect(shown.map((each) => each !== null)).toEqual([true, false, false]);
+});
+
+test("Given a host that folds all but one line, Then that line has the absence and the first question, and the rest follows once", () => {
+  const cwd = repo([...AWAY, { ...ask(40, "Second"), item: "b1b2c3d4e5f6" }]);
+  const { folded = "" } =
+    overviewOnReturn(input(cwd), recordPersonSeen(input(cwd), "hi"), { hostStart: 0 }) ?? {};
+  const [first, second] = folded.split("\n");
+  expect(first).toBe("You were away 1 h 40 min. Needs you: Pick a color (+1)");
+  expect(second).toBe("The agent worked the whole time.");
+  expect(folded.match(/You were away/gu)).toHaveLength(1);
+  expect(folded).toContain("\n  2. Second\n");
+});
+
+test("Given a host that started again during the absence, Then the agent did not work after its last step before that", () => {
+  const cwd = repo([seen(300), ...work(300, 250), ask(249, "Pick a color")]);
+  const at = recordPersonSeen(input(cwd), "hi");
+  const { text = "" } =
+    overviewOnReturn(input(cwd), at, { hostStart: Date.now() - 248 * MINUTE }) ?? {};
+  expect(text).toMatch(/^You were away 5 h\. The agent stopped .* and waits for you\./u);
+});

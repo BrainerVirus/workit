@@ -145,7 +145,9 @@ question hook that keeps an ask removes it, so the person's next message always
 gets its row. `skills-<session>.json.asks` exists once a session asked something: whether
 the next message may need a note (`due`; else the prompt hook does not read the
 ledger), the ids of the open items and the host's message id at the last note, and
-the characters of all notes, never a text.
+the characters of all notes, never a text. `person.seen` is empty: its mtime is the
+person's last message in any session of the repository. `catch-up-<epoch ms>.shown` is empty:
+the catch-up for the absence that began then was shown; the next one replaces it.
 
 The store also holds the task store (`tasks/`, `checkouts/`, `store.json`) and
 `legacy/<checkout>/v2/`, the backup of what older runtimes left in a checkout's

@@ -4,6 +4,7 @@
 // (hooks/needs-you.ts). Every failure records nothing: hooks fail open.
 import fs from "node:fs";
 import path from "node:path";
+import { AWAY_MS } from "../catch-up";
 import { appendHookObserved } from "../ledger";
 import type { HookInput } from "./protocol";
 import { sessionMarkerFile } from "./session-marker";
@@ -44,10 +45,15 @@ const typed = (host: HookInput["host"], prompt: string): boolean =>
 const headless = (input: HookInput): boolean =>
   input.host === "claude_code" && process.env.CLAUDE_CODE_ENTRYPOINT?.startsWith("sdk") === true;
 
-/** The file's mtime is the session's last row. */
-const recentlySeen = (stamp: string): boolean => {
+/** How long ago `stamp` was written; null when it never was. */
+const ageOf = (stamp: string): number | null => {
   const last = fs.statSync(stamp, { throwIfNoEntry: false })?.mtimeMs;
-  return last !== undefined && Math.abs(Date.now() - last) < EVERY_MS;
+  return last === undefined ? null : Math.abs(Date.now() - last);
+};
+
+const touch = (stamp: string): void => {
+  fs.mkdirSync(path.dirname(stamp), { recursive: true });
+  fs.writeFileSync(stamp, "");
 };
 
 /** A lead session a person sits at, and the store its rows go to. */
@@ -75,14 +81,26 @@ const stampOf = (input: HookInput, { session, store }: PersonSession): string =>
 export const forgetPersonSeen = (input: HookInput, at: PersonSession): void =>
   fs.rmSync(stampOf(input, at), { force: true });
 
-export function recordPersonSeen(input: HookInput, prompt: string | null | undefined): void {
+/**
+ * The session, when the person was silent for half an hour before this message,
+ * or nobody knows: only then may the catch-up have something to show.
+ */
+export function recordPersonSeen(
+  input: HookInput,
+  prompt: string | null | undefined,
+): PersonSession | null {
+  let back: PersonSession | null = null;
   try {
     const at = typedByPerson(input, prompt);
-    if (!at) return;
+    if (!at) return null;
+    // One stamp for all sessions: to type in another one is to be here.
+    const here = path.join(at.store, "hooks", "person.seen");
+    const silent = ageOf(here);
+    touch(here);
+    if (silent === null || silent >= AWAY_MS) back = at;
     const stamp = stampOf(input, at);
-    if (recentlySeen(stamp)) return;
-    fs.mkdirSync(path.dirname(stamp), { recursive: true });
-    fs.writeFileSync(stamp, "");
+    if ((ageOf(stamp) ?? EVERY_MS) < EVERY_MS) return back;
+    touch(stamp);
     appendHookObserved(
       input.cwd,
       { type: "person.seen", actor: { host: input.host, session: at.session, agentId: null } },
@@ -91,4 +109,5 @@ export function recordPersonSeen(input: HookInput, prompt: string | null | undef
   } catch {
     // Fail open: a lost row only makes an absence look longer.
   }
+  return back;
 }

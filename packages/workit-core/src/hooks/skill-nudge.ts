@@ -274,7 +274,7 @@ export function shipNudge(input: HookInput, command: string): string | null {
 export const withContextLine = (decision: HookDecision, line: string | null): HookDecision => {
   if (!line) return decision;
   if (decision.kind === "none") return { kind: "context", text: line };
-  if (decision.kind === "context") return { kind: "context", text: `${decision.text}\n${line}` };
+  if (decision.kind === "context") return { ...decision, text: `${decision.text}\n${line}` };
   return decision;
 };
 

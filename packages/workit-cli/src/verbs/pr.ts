@@ -125,7 +125,7 @@ import {
   type ReadRow,
 } from "@workit-dev/core/src/ledger";
 import { checkVerdictsCovered, type StackCover } from "@workit-dev/core/src/verdict-cover";
-import { stackParentsOf } from "@workit-dev/core/src/stack";
+import { openParentsOf, stackParentsOf } from "@workit-dev/core/src/stack";
 import { gateStands, setCoverLabel, type SetCover } from "@workit-dev/core/src/core/verdict-set";
 import {
   DEPENDENCY_BUMP_EVIDENCE,
@@ -1063,14 +1063,42 @@ async function create(argv: string[], io: Io, internal: CreateInternal = {}): Pr
   let route: FlowRoute | null = null;
   // A recorded stack's parent comes first, so a stacked child never opens on
   // the trunk; an explicit --base elsewhere is refused (#1049).
-  const parents = branch && flags.values.track === undefined ? stackParentsOf(io.cwd, branch) : [];
+  let parents = branch && flags.values.track === undefined ? stackParentsOf(io.cwd, branch) : [];
+  let connection: ReturnType<typeof connect> | null = null;
+  const reach = () => (connection ??= connect(io, branch, { deadline }));
+  // The record may be behind the forge: a parent whose PR merged is no base.
+  let unread: string | null = null;
+  if (branch && parents.length > 0) {
+    const reached = reach();
+    if (reached.ok) {
+      const open = openParentsOf(io.cwd, reached.data, branch);
+      unread = open.unread;
+      if (open.merged.length > 0) {
+        parents = open.parents;
+        if (open.lost && parents.length === 0 && base === null)
+          return emit(
+            io,
+            fail(
+              "blocked",
+              `parent_base_gone: ${open.lost.branch}, below ${branch}, merged into ${open.lost.base} (${reached.data.forge.kind === "github" ? "PR #" : "MR !"}${open.lost.pr}), and that branch is gone, so the base of this PR cannot be told`,
+              { unblock: "workit pr create --base <the branch that holds its work now> …" },
+            ),
+          );
+        if (parents.length === 0) base ??= open.trunk;
+        const noun = reached.data.forge.kind === "github" ? "PR #" : "MR !";
+        io.stderr(
+          `note: ${open.merged.map((item) => `${item.branch} merged as ${noun}${item.pr}`).join(", ")}; the base is ${base ?? parents.join(" or ")} (workit stack sync moves the branch onto it)\n`,
+        );
+      }
+    } else unread = reached.error;
+  }
   const stacked = parents.length > 0 && (base === null || parents.includes(base));
   if (parents.length > 0 && !stacked)
     return emit(
       io,
       fail(
         "blocked",
-        `not_stack_parent: a recorded stack places ${branch} on ${parents.join(" and ")}, not ${base}; its PR targets that parent (if ${parents.join(" or ")} has merged, \`workit stack sync\` records it and the base falls back)`,
+        `not_stack_parent: a recorded stack places ${branch} on ${parents.join(" and ")}, not ${base}; its PR targets that parent (if ${parents.join(" or ")} has merged, \`workit stack sync\` records it and the base falls back)${unread ? `; whether it merged could not be looked up (${unread})` : ""}`,
         {
           unblock: parents
             .map((parent) => `Retry as: ${withValue("create", argv, "--base", parent)}`)
@@ -1126,12 +1154,12 @@ async function create(argv: string[], io: Io, internal: CreateInternal = {}): Pr
   const prTemplate = internal.releasePr ? null : prTemplateFor(io);
   if (typeof prTemplate === "number") return prTemplate;
 
-  // A given title is checked before any forge call; a --fill title once it is derived.
+  // A given title is checked before any forge call but a stack parent's lookup; a --fill title once it is derived.
   const given = flags.values.title
     ? refuseTitle(io, flags.values.title, CREATE_USAGE, (short) => withTitle("create", argv, short))
     : null;
   if (given !== null) return given;
-  const connected = connect(io, branch, { deadline });
+  const connected = reach();
   if (!connected.ok) return forgeFail(io, connected);
   // A configured target this repo does not have (git-flow's develop in a
   // trunk-only repo) gives way to the trunk, as `workit git branch` does; an

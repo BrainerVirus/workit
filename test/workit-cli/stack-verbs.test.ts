@@ -15,6 +15,7 @@ import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import type { Io } from "@/packages/workit-cli/src/output";
 import { forgeDeps } from "@/packages/workit-cli/src/verbs/forge-common";
+import type { ForgeRunner } from "@/packages/workit-core/src/forge/exec";
 import { mergeGateDeps } from "@/packages/workit-core/src/forge/report";
 import { success } from "@/packages/workit-core/src/forge/types";
 import { pushPreflight } from "@/packages/workit-core/src/git/ops";
@@ -2342,3 +2343,370 @@ for (const verb of ["land", "sync"] as const)
     );
     expect(forge.prs.get(12)?.base).toBe("main");
   });
+
+// ---------------------------------------------------------------------------
+// #1294: a merge record belongs to a PR and a head commit, not to a branch name
+
+/** As a real forge: a merged PR keeps the head it merged at, whatever its branch does later. */
+const freezeMerged = (forge: StackForge) => {
+  const heads = new Map<number, string>();
+  const inner = forge.runner;
+  const freeze = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(freeze);
+    if (typeof value !== "object" || value === null) return value;
+    const out = Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, freeze(item)]),
+    ) as Record<string, unknown>;
+    const head = heads.get(Number(out.number ?? out.iid));
+    if (head && "headRefOid" in out) out.headRefOid = head;
+    if (head && "source_branch" in out) out.sha = head;
+    return out;
+  };
+  forgeDeps.runner = (bin, args, options) => {
+    for (const pr of forge.prs.values())
+      if (pr.state === "open") heads.set(pr.number, forge.tip(pr.branch) as string);
+    const result = inner(bin, args, options);
+    const open = [...forge.prs.values()].filter((pr) => pr.state !== "merged");
+    for (const pr of open) heads.delete(pr.number);
+    // Heads are read before the call, so a merge in it is kept as merged.
+    try {
+      return { ...result, stdout: JSON.stringify(freeze(JSON.parse(result.stdout))) };
+    } catch {
+      return result;
+    } finally {
+      for (const pr of open) heads.set(pr.number, forge.tip(pr.branch) as string);
+    }
+  };
+  return heads;
+};
+
+const commitFile = (forge: StackForge, file: string, subject: string) => {
+  writeFileSync(path.join(forge.cwd, file), `${file}\n`);
+  forge.git("add", "-A");
+  forge.git("commit", "-q", "-m", subject);
+};
+
+const openPr = (forge: StackForge, number: number, branch: string, base: string) => {
+  forge.git("push", "-q", "-f", forge.bare, `${branch}:refs/heads/${branch}`);
+  forge.prs.set(number, { number, branch, base, state: "open" });
+};
+
+/** feature/a landed as PR 11, then made again from the new main with one new commit. */
+const reuse = async (kind: "github" | "gitlab" = "github") => {
+  const forge = setup(kind, mergeTrue, ["feature/a"]);
+  freezeMerged(forge);
+  await run(["stack", "plan", "feature/a", "--json"], forge.cwd);
+  const first = await run(["stack", "land", ...LAND_ANYWAY], forge.cwd);
+  expect(first.json().data.complete, first.stdout).toBe(true);
+  forge.git("switch", "-q", "--detach", "origin/main");
+  forge.git("branch", "-D", "feature/a");
+  forge.git("switch", "-q", "-c", "feature/a");
+  commitFile(forge, "again.txt", "feat: again");
+  return forge;
+};
+
+const mergesOf = (forge: StackForge) => forge.writes.filter((write) => write.startsWith("merge"));
+const landedOf = (out: Awaited<ReturnType<typeof run>>) =>
+  (out.json().data.landed ?? []).map((item: { pr: number }) => item.pr);
+
+for (const kind of ["github", "gitlab"] as const)
+  test(`stack plan --name (#1294, ${kind}): given a landed branch made again with a new PR and a branch on top, then both new PRs land, bottom first`, async () => {
+    const forge = await reuse(kind);
+    openPr(forge, 21, "feature/a", "main");
+    forge.git("switch", "-q", "-c", "feature/n");
+    commitFile(forge, "n.txt", "feat: n");
+    openPr(forge, 22, "feature/n", "feature/a");
+    const planned = await run(
+      ["stack", "plan", "--name", "feature/a", "feature/a", "feature/n", "--json"],
+      forge.cwd,
+    );
+    expect(planned.code, planned.stdout).toBe(0);
+    expect(entryOf(forge, "feature/a")).toMatchObject({ merged: null, pr: 21 });
+    const landed = await run(["stack", "land", ...LAND_ANYWAY], forge.cwd);
+    expect(landedOf(landed), landed.stdout).toEqual([21, 22]);
+    expect(mergesOf(forge)).toEqual(["merge 11", "merge 21", "merge 22"]);
+  });
+
+test("stack land (#1294): given a landed branch made again and no new plan, then it names the open PR and is not complete", async () => {
+  const forge = await reuse();
+  openPr(forge, 21, "feature/a", "main");
+  const landed = await run(["stack", "land", ...LAND_ANYWAY], forge.cwd);
+  expect(landed.json().data, landed.stdout).toMatchObject({ landed: [], complete: false });
+  expect(landed.json().data.notes.join("\n")).toContain("PR #21");
+  const status = await run(["stack", "status"], forge.cwd);
+  expect(status.stdout).toContain("PR #21");
+  expect(status.stdout).toContain("workit stack plan --name feature/a");
+});
+
+test("stack plan without a name (#1294): given a landed branch made again without a PR yet, then sync and status read it as open and its PR lands once opened", async () => {
+  const forge = await reuse();
+  // The forge deleted the merged branch.
+  forge.git("push", "-q", forge.bare, ":refs/heads/feature/a");
+  await run(["stack", "plan", "feature/a", "--json"], forge.cwd);
+  const status = await run(["stack", "status", "--json"], forge.cwd);
+  expect(status.json().data.branches[0], status.stdout).toMatchObject({ merged: false, pr: null });
+  const synced = await run(["stack", "sync", "--json"], forge.cwd);
+  expect(synced.json().data.merged, synced.stdout).toEqual([]);
+  openPr(forge, 21, "feature/a", "main");
+  const landed = await run(["stack", "land", ...LAND_ANYWAY], forge.cwd);
+  expect(landedOf(landed), landed.stdout).toEqual([21]);
+});
+
+test("stack plan --name (#1294): given the PR lookups fail, then the merge record stays, the output says so, and land is not complete", async () => {
+  const forge = await reuse();
+  openPr(forge, 21, "feature/a", "main");
+  const record = entryOf(forge, "feature/a").merged;
+  const working = forgeDeps.runner as ForgeRunner;
+  forgeDeps.runner = (bin, args, options) =>
+    args.includes("graphql")
+      ? {
+          status: 1,
+          stdout: "",
+          stderr: "gh: HTTP 403: Forbidden",
+          timedOut: false,
+          missing: false,
+        }
+      : working(bin, args, options);
+  const planned = await run(["stack", "plan", "--name", "feature/a"], forge.cwd);
+  expect(planned.code, planned.stderr + planned.stdout).toBe(0);
+  expect(planned.stdout).toContain("the merge record stays");
+  expect(entryOf(forge, "feature/a").merged).toEqual(record);
+  forgeDeps.runner = working;
+  const landed = await run(["stack", "land", ...LAND_ANYWAY], forge.cwd);
+  expect(landed.json().data.complete).toBe(false);
+});
+
+test("stack plan --name (#1294): given the lookups fail and another branch is built on the new work, then the plan is refused and the record stays", async () => {
+  const forge = await reuse();
+  forge.git("switch", "-q", "-c", "feature/n");
+  commitFile(forge, "n.txt", "feat: n");
+  const working = forgeDeps.runner as ForgeRunner;
+  forgeDeps.runner = (bin, args, options) =>
+    args.includes("graphql")
+      ? {
+          status: 1,
+          stdout: "",
+          stderr: "gh: HTTP 403: Forbidden",
+          timedOut: false,
+          missing: false,
+        }
+      : working(bin, args, options);
+  const planned = await run(
+    ["stack", "plan", "--name", "feature/a", "feature/a", "feature/n", "--json"],
+    forge.cwd,
+  );
+  expect(planned.code).not.toBe(0);
+  expect(planned.json().error).toContain("feature/n is built on");
+  expect(entryOf(forge, "feature/a").merged).toMatchObject({ pr: 11 });
+});
+
+for (const how of ["amended", "rebased"] as const)
+  test(`stack plan --name (#1294): given the forge merged a head ${how} elsewhere and the local branch is untouched, then its record stays and the next PR lands`, async () => {
+    const forge = setup("github", mergeTrue, ["feature/a", "feature/b"]);
+    freezeMerged(forge);
+    await run(["stack", "plan", "feature/a", "feature/b", "--json"], forge.cwd);
+    if (how === "rebased") forge.commitElsewhere("main", "other.txt", "x\n");
+    const other = path.join(forge.root, "elsewhere");
+    const at = (...args: string[]) => {
+      const out = spawnSync("git", ["-c", "user.name=u", "-c", "user.email=u@u", ...args], {
+        cwd: existsSync(other) ? other : forge.root,
+        encoding: "utf8",
+        timeout: 30_000,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      if (out.status !== 0) throw new Error(out.stderr);
+    };
+    at("clone", "-q", "-b", "feature/a", forge.bare, other);
+    if (how === "amended")
+      at("commit", "-q", "--amend", "--allow-empty", "-m", "feat: a, reworded");
+    else at("rebase", "-q", "origin/main");
+    at("push", "-q", "-f", "origin", "HEAD:refs/heads/feature/a");
+    (forgeDeps.runner as ForgeRunner)("gh", ["api", "user"], { timeoutMs: 1000 });
+    forge.mergeExternally(11);
+    const synced = await run(["stack", "sync", "--json"], forge.cwd);
+    expect(synced.code, synced.stdout).toBe(0);
+    const record = entryOf(forge, "feature/a").merged;
+    expect(record).toMatchObject({ pr: 11 });
+    const planned = await run(["stack", "plan", "--name", "feature/a", "--json"], forge.cwd);
+    expect(planned.code, planned.stdout).toBe(0);
+    expect(entryOf(forge, "feature/a").merged).toEqual(record);
+    const landed = await run(["stack", "land", ...LAND_ANYWAY], forge.cwd);
+    expect(landedOf(landed), landed.stdout).toEqual([12]);
+    expect(landed.json().data.complete).toBe(true);
+  });
+
+test("stack plan --name (#1294): given a forgotten local commit on a landed branch, then the rest of the stack still lands and the output names the plan without it", async () => {
+  const forge = setup("github", mergeTrue, ["feature/a", "feature/b"]);
+  freezeMerged(forge);
+  await run(["stack", "plan", "feature/a", "feature/b", "--json"], forge.cwd);
+  await run(["stack", "land", "--max", "1", ...LAND_ANYWAY], forge.cwd);
+  onBranch(forge, "feature/a", () => commitFile(forge, "late.txt", "chore: late"));
+  const planned = await run(["stack", "plan", "--name", "feature/a"], forge.cwd);
+  expect(planned.code, planned.stdout).toBe(0);
+  expect(planned.stdout).toContain("workit stack plan --name feature/a feature/b");
+  expect(entryOf(forge, "feature/a").merged).toMatchObject({ pr: 11 });
+  const landed = await run(["stack", "land", ...LAND_ANYWAY], forge.cwd);
+  expect(landedOf(landed), landed.stdout).toEqual([12]);
+  expect(landed.json().data.complete).toBe(false);
+});
+
+test("stack plan without a name (#1294): given a restack in progress, then it stays recorded", async () => {
+  const forge = setup("github", undefined, ["feature/a", "feature/b"]);
+  await run(["stack", "plan", "feature/a", "feature/b", "--json"], forge.cwd);
+  forge.commitElsewhere("main", "b.txt", "conflicting\n");
+  const synced = await run(["stack", "sync", "--json"], forge.cwd);
+  expect(synced.json().data.conflict, synced.stdout).toBe("feature/b");
+  const pending = entryOf(forge, "feature/b").pendingRestack;
+  expect(pending).toBeTruthy();
+  const planned = await run(["stack", "plan", "feature/a", "feature/b", "--json"], forge.cwd);
+  expect(planned.code, planned.stdout).toBe(0);
+  expect(entryOf(forge, "feature/b").pendingRestack).toEqual(pending);
+});
+
+// ---------------------------------------------------------------------------
+// sync says what is true of the change it moved
+
+test("stack sync: given the trunk changed other lines of a file the branch edits, then the same patch keeps its verdict and the output says so", async () => {
+  const forge = setup("github", undefined, ["feature/a"], "ts");
+  const lines = Array.from({ length: 40 }, (_, index) => `export const v${index} = ${index};`);
+  const text = (edit: Record<number, string>) =>
+    `${lines.map((line, index) => edit[index] ?? line).join("\n")}\n`;
+  forge.commitElsewhere("main", "shared.ts", text({}));
+  forge.git("fetch", "-q", "origin");
+  forge.git("rebase", "-q", "origin/main");
+  writeFileSync(path.join(forge.cwd, "shared.ts"), text({ 35: "export const v35 = 0;" }));
+  forge.git("commit", "-qam", "feat: v35");
+  forge.git("push", "-q", "-f", forge.bare, "feature/a");
+  await run(["stack", "plan", "feature/a", "--json"], forge.cwd);
+  await verdict(forge, "feature/a");
+  forge.commitElsewhere("main", "shared.ts", text({ 2: "export const v2 = 0;" }));
+  const synced = await run(["stack", "sync"], forge.cwd);
+  expect(synced.code, synced.stderr + synced.stdout).toBe(0);
+  expect(synced.stdout).toContain("same change; verdict carries");
+  const check = await run(["ledger", "check", "--branch", "feature/a", "--json"], forge.cwd);
+  expect(check.json().data).toMatchObject({ accepted: { accepted: true } });
+});
+
+for (const landing of ["merge commit", "rebase"] as const)
+  test(`stack sync: given the child holds a parent commit made after the plan and the parent landed by ${landing}, then sync stops naming it, --force leaves only the child's commits, and the gate decides on the old verdict`, async () => {
+    // Code files: a docs-only change would carry a verdict by its lane.
+    const forge = setup("github", undefined, ["feature/a", "feature/b"], "ts");
+    await run(["stack", "plan", "feature/a", "feature/b", "--json"], forge.cwd);
+    onBranch(forge, "feature/a", () => commitFile(forge, "a2.ts", "feat: a2"));
+    forge.git("rebase", "-q", "feature/a", "feature/b");
+    await verdict(forge, "feature/b");
+    forge.git("push", "-q", forge.bare, "feature/a");
+    forge.commitElsewhere("main", "other.txt", "x\n");
+    forge.git("fetch", "-q", "origin");
+    forge.git("switch", "-q", "--detach", landing === "rebase" ? "feature/a" : "origin/main");
+    if (landing === "rebase") forge.git("rebase", "-q", "origin/main");
+    else forge.git("merge", "-q", "--no-ff", "-m", "merge a", "feature/a");
+    forge.git("push", "-q", forge.bare, "HEAD:refs/heads/main");
+    forge.git("switch", "-q", "feature/b");
+    const pr = forge.prs.get(11);
+    if (pr) pr.state = "merged";
+    const synced = await run(["stack", "sync", "--json"], forge.cwd);
+    expect(synced.code, synced.stdout).toBe(3);
+    expect(synced.json().data).toMatchObject({
+      reason: "content_changed",
+      parentCommits: [forge.git("rev-parse", "feature/a")],
+    });
+    expect(synced.json().error).toContain("(feat: a2) is also on a branch below it");
+    const { unblock } = synced.json();
+    expect(unblock).toContain("judge it again");
+    expect(unblock).toContain("workit stack sync --force feature/b is enough");
+    expect(unblock).not.toMatch(/git (?:switch|reset|rebase|checkout)/u);
+    const forced = await run(["stack", "sync", "--force", "feature/b", "--json"], forge.cwd);
+    expect(forced.code, forced.stdout).toBe(0);
+    expect(forge.git("log", "--format=%s", "origin/main..feature/b").split("\n")).toEqual([
+      "feat: b",
+      "feat: b draft",
+    ]);
+    const check = await run(["ledger", "check", "--branch", "feature/b", "--json"], forge.cwd);
+    // The trunk holds the parent's commit, so the judged head replayed on it is this very tree.
+    expect(check.json().data).toMatchObject({ accepted: { accepted: true } });
+  });
+
+const fileOn = (forge: StackForge, ref: string, file: string) =>
+  forge.git("ls-tree", "--name-only", ref, file) === file;
+
+for (const moved of [false, true])
+  test(`stack sync --force: given a commit made on the child after sync stopped${moved ? " and a trunk that moved again" : ""}, then the commit is pushed with the child and the old verdict does not cover it`, async () => {
+    const forge = setup("github", undefined, ["feature/a", "feature/b"], "ts");
+    await run(["stack", "plan", "feature/a", "feature/b", "--json"], forge.cwd);
+    onBranch(forge, "feature/a", () => commitFile(forge, "a2.ts", "feat: a2"));
+    forge.git("rebase", "-q", "feature/a", "feature/b");
+    await verdict(forge, "feature/b");
+    forge.git("push", "-q", forge.bare, "feature/a", "feature/a:refs/heads/main");
+    // The trunk must not be the parent's own tip, or there is nothing to restack.
+    forge.commitElsewhere("main", "other.txt", "x\n");
+    const pr = forge.prs.get(11);
+    if (pr) pr.state = "merged";
+    const sync = (...more: string[]) => run(["stack", "sync", ...more, "--json"], forge.cwd);
+    expect((await sync()).json().data.reason).toBe("content_changed");
+    commitFile(forge, "w.ts", "feat: w");
+    expect((await sync()).json().data.reason).toBe("content_changed");
+    if (moved) forge.commitElsewhere("main", "later.txt", "x\n");
+    const forced = await sync("--force", "feature/b");
+    expect(forced.code, forced.stdout).toBe(0);
+    expect(forge.git("log", "--format=%s", "origin/main..feature/b").split("\n")).toEqual([
+      "feat: w",
+      "feat: b",
+      "feat: b draft",
+    ]);
+    expect(forge.tip("feature/b")).toBe(forge.git("rev-parse", "feature/b"));
+    const check = await run(["ledger", "check", "--branch", "feature/b", "--json"], forge.cwd);
+    expect(check.json().data).toMatchObject({ accepted: { accepted: false } });
+  });
+
+test("stack land: given the parent cherry-picked the child's first commit, reverted it and landed by squash, then sync drops nothing and the child lands with the file", async () => {
+  const forge = setup("github", undefined, ["feature/a", "feature/b"]);
+  freezeMerged(forge);
+  forge.git("reset", "-q", "--hard", "feature/a");
+  commitFile(forge, "y.txt", "feat: y");
+  const y = forge.git("rev-parse", "HEAD");
+  commitFile(forge, "b.txt", "feat: b");
+  forge.git("push", "-q", "-f", forge.bare, "feature/b");
+  await run(["stack", "plan", "feature/a", "feature/b", "--json"], forge.cwd);
+  await verdict(forge, "feature/b");
+  onBranch(forge, "feature/a", () => {
+    forge.git("cherry-pick", "-x", y);
+    forge.git("revert", "--no-edit", "HEAD");
+  });
+  forge.git("push", "-q", forge.bare, "feature/a");
+  (forgeDeps.runner as ForgeRunner)("gh", ["api", "user"], { timeoutMs: 1000 });
+  forge.mergeExternally(11);
+  const synced = await run(["stack", "sync", "--json"], forge.cwd);
+  expect(synced.code, synced.stdout).toBe(0);
+  expect(fileOn(forge, "feature/b", "y.txt")).toBe(true);
+  const landed = await run(["stack", "land", "--interval", "1s", "--json"], forge.cwd);
+  expect(landedOf(landed), landed.stdout).toEqual([12]);
+  forge.git("fetch", "-q", "origin");
+  expect(fileOn(forge, "origin/main", "y.txt")).toBe(true);
+});
+
+test("stack land: given the child holds a parent commit nobody pushed and the parent landed without it, then the child keeps it and lands it", async () => {
+  const forge = setup("github", mergeTrue, ["feature/a", "feature/b"]);
+  freezeMerged(forge);
+  await run(["stack", "plan", "feature/a", "feature/b", "--json"], forge.cwd);
+  onBranch(forge, "feature/a", () => commitFile(forge, "x.txt", "feat: x"));
+  forge.git("rebase", "-q", "feature/a", "feature/b");
+  (forgeDeps.runner as ForgeRunner)("gh", ["api", "user"], { timeoutMs: 1000 });
+  forge.mergeExternally(11);
+  const landed = await run(["stack", "land", ...LAND_ANYWAY], forge.cwd);
+  expect(landedOf(landed), landed.stdout).toEqual([12]);
+  forge.git("fetch", "-q", "origin");
+  expect(fileOn(forge, "origin/main", "x.txt")).toBe(true);
+});
+
+test("stack restack: given the merged parent goes, then its branch comes back with workit gc --restore", async () => {
+  const forge = setup("github");
+  await plan(forge);
+  const oldA = localBranch(forge, "feature/a") as string;
+  forge.mergeExternally(11);
+  await run(["stack", "restack", "--json"], forge.cwd);
+  expect(localBranch(forge, "feature/a")).toBeNull();
+  const restored = await run(["gc", "--restore", "feature/a"], forge.cwd);
+  expect(restored.code, restored.stderr + restored.stdout).toBe(0);
+  expect(localBranch(forge, "feature/a")).toBe(oldA);
+});

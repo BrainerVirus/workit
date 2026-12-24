@@ -355,11 +355,16 @@ export const createClaudeDelivery = (
       thaw(sessionID);
       return forward(event.options, context ? block("workit-task-context", context) : "");
     },
-    /** One message with the waiting notes, `notes` and every changed state block; none sends nothing. */
+    /**
+     * One message with the waiting notes, `notes` and every changed state block;
+     * none sends nothing. The person sees its `description`: a second message
+     * beside it would make OpenCode Desktop fold both.
+     */
     update: async (
       session: InjectionSession,
       notes: SystemPart[],
       point: UpdatePoint,
+      description = "Workit context",
     ): Promise<void> => {
       if (!sameWorkspace(root, session.directory)) return;
       const record = recordOf(session.id);
@@ -380,7 +385,7 @@ export const createClaudeDelivery = (
           await send({
             sessionID: session.id,
             text: [UPDATE_NOTE, ...update.notes, ...blocks.values()].join("\n"),
-            description: "Workit context",
+            description,
             metadata: {
               source: MESSAGE_SOURCE,
               update: update.key,

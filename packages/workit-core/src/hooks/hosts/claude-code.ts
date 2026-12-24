@@ -175,6 +175,9 @@ const EVENTS: Record<ClaudeHookEvent, HookEventKind> = {
 };
 const SOURCES = new Set<SessionSource>(["startup", "resume", "clear", "compact", "fork"]);
 
+/** The `source` of a prompt that `/loop` or another scheduled task sends (claude 2.1.357); older ones name none. */
+const SCHEDULED = new Set(["loop_wakeup", "schedule_wakeup"]);
+
 type Parsed = { ok: true; event: HookEvent } | { ok: false; error: string };
 
 /** Claude's shell tools: Bash everywhere, PowerShell on Windows. */
@@ -204,7 +207,11 @@ const eventOf = (name: ClaudeHookEvent, value: Record<string, unknown>): Parsed 
     case "UserPromptSubmit":
       return {
         ok: true,
-        event: { kind: "context.turn", prompt: optionalText(value.prompt) },
+        event: {
+          kind: "context.turn",
+          prompt: optionalText(value.prompt),
+          scheduled: SCHEDULED.has(String(value.source)),
+        },
       };
     case "PreToolUse": {
       if (!nonEmpty(value.tool_name)) return { ok: false, error: "tool_name is required" };
@@ -394,6 +401,7 @@ const renderDecision = (decision: HookDecision, native: string | null) => {
   if (decision.kind === "context" && native !== null && CONTEXT_EVENTS.has(native))
     return {
       json: {
+        ...(decision.userMessage ? { systemMessage: decision.userMessage } : {}),
         hookSpecificOutput: {
           hookEventName: native,
           additionalContext: decision.text,

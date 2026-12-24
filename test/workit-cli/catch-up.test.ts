@@ -2,7 +2,7 @@
 // terminal, both outputs, their flags, and `--done <id>`.
 import { afterEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
@@ -183,4 +183,28 @@ test("Given a ledger with only such rows, When `ledger list` runs, Then it says 
   expect(out).toContain("3 rows are hidden");
   expect(out).toContain("workit ledger list --type needs.asked");
   expect(out).not.toContain("empty");
+});
+
+test("Given --set, Then config.json has it beside what was there, and a word it does not know changes nothing", async () => {
+  const root = repo();
+  const config = path.join(root, "config");
+  const file = path.join(config, "config.json");
+  mkdirSync(config);
+  writeFileSync(file, JSON.stringify({ locale: "es-CL", somethingNew: 1 }));
+  const before = process.env.WORKIT_CONFIG_DIR;
+  process.env.WORKIT_CONFIG_DIR = config;
+  const read = () => JSON.parse(readFileSync(file, "utf8"));
+  try {
+    expect((await run(root, null, ["--set", "off"])).out).toBe(
+      "catch-up: shows only when you run it\n",
+    );
+    expect(read()).toEqual({ locale: "es-CL", somethingNew: 1, catchUp: "off" });
+    expect((await run(root, null, ["--set", "maybe"])).code).toBe(2);
+    expect(read().catchUp).toBe("off");
+    expect((await run(root, null, ["--set", "auto"])).code).toBe(0);
+    expect(read().catchUp).toBe("auto");
+  } finally {
+    if (before === undefined) delete process.env.WORKIT_CONFIG_DIR;
+    else process.env.WORKIT_CONFIG_DIR = before;
+  }
 });

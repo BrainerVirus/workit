@@ -29,7 +29,15 @@ export type ToolkitConfig = {
   commitPolicy: { preset: CommitFlavorPreset; pattern?: string };
   /** How an interactive launch handles a newer release (default `prompt`). */
   updates?: UpdatesMode;
+  /** Whether the catch-up shows by itself when the person is back (default `auto`). */
+  catchUp?: CatchUpMode;
 };
+
+/** `auto`: at the first message after 30 minutes away with 20 of work, a result or a question; `off`: never. */
+export type CatchUpMode = "auto" | "off";
+export const CATCH_UP_MODES = ["auto", "off"] as const satisfies readonly CatchUpMode[];
+export const isCatchUpMode = (value: unknown): value is CatchUpMode =>
+  CATCH_UP_MODES.includes(value as CatchUpMode);
 
 /** `prompt` asks on an interactive launch, `auto` upgrades without asking, `off` never checks. */
 export type UpdatesMode = "prompt" | "auto" | "off";
@@ -185,6 +193,7 @@ const parseConfigResult = (raw: string | null, file: string): ReaderResult<Toolk
         : {}),
     },
     ...(isUpdatesMode(input.updates) ? { updates: input.updates } : {}),
+    ...(isCatchUpMode(input.catchUp) ? { catchUp: input.catchUp } : {}),
   };
   if (!Object.hasOwn(PRESETS, input.branchPolicy?.preset as string))
     unchosenBranchPolicy.add(config);
@@ -230,6 +239,8 @@ export const mergeConfigValues = (input: ConfigInput, current: ToolkitConfig): T
     commitPolicy: input.commitPolicy ?? current.commitPolicy,
     // Set only by `workit upgrade --set-updates`; every other write keeps it.
     ...(current.updates ? { updates: current.updates } : {}),
+    // Set only by `workit catch-up --set`.
+    ...(current.catchUp ? { catchUp: current.catchUp } : {}),
   };
   mergedFrom.set(merged, input);
   return merged;
@@ -381,6 +392,34 @@ export const editConfigFile = <T>(file: string, edit: (open: OpenConfigFile) => 
   }
 };
 
+/**
+ * Every key config.json may have, as its schema says (core/config-schemas.ts; a
+ * test holds both equal): a rewrite keeps each one it does not set.
+ */
+export const CONFIG_KEYS = [
+  "$schema",
+  "locale",
+  "localeOptions",
+  "branchPolicy",
+  "commitPolicy",
+  "updates",
+  "catchUp",
+  "idleServers",
+] as const;
+
+/** What `raw` has of CONFIG_KEYS, in that order; nothing of a file that cannot be read. */
+const knownKeys = (raw: string | null): Record<string, unknown> => {
+  let data: unknown;
+  try {
+    data = JSON.parse(raw ?? "{}");
+  } catch {
+    return {};
+  }
+  if (!isConfigObject(data)) return {};
+  const file = data as Record<string, unknown>;
+  return Object.fromEntries(CONFIG_KEYS.flatMap((key) => (key in file ? [[key, file[key]]] : [])));
+};
+
 /** A rewrite keeps the file's `"$schema"` first (setup writes it; core/config-schemas.ts). */
 export const writeConfig = (config: ToolkitConfig): void => {
   const file = path.join(configDir(), "config.json");
@@ -392,14 +431,22 @@ export const writeConfig = (config: ToolkitConfig): void => {
       if (current.status === "malformed") throw new Error(current.error);
       next = mergeConfigValues(input, current.config ?? DEFAULTS);
     }
-    let schema: unknown;
-    try {
-      schema = (JSON.parse(raw ?? "{}") as { $schema?: unknown }).$schema;
-    } catch {
-      schema = undefined;
-    }
-    const document = schema === undefined ? next : { $schema: schema, ...next };
+    const document = { ...knownKeys(raw), ...next };
     write(JSON.stringify(document, null, 2) + "\n");
+  });
+};
+
+/** The `catchUp` setting; `auto` when it is missing or cannot be read. */
+export const catchUpMode = (): CatchUpMode => readConfigTyped().config?.catchUp ?? "auto";
+
+/** Set `catchUp` in config.json, keeping every other key; throws when it cannot. */
+export const writeCatchUpMode = (mode: CatchUpMode): void => {
+  const file = path.join(configDir(), "config.json");
+  editConfigFile(file, ({ raw, write }) => {
+    const { status, error } = parseConfigResult(raw, file);
+    if (status === "malformed") throw new Error(error);
+    const data = JSON.parse(raw ?? "{}") as Record<string, unknown>;
+    write(JSON.stringify({ ...data, catchUp: mode }, null, 2) + "\n");
   });
 };
 

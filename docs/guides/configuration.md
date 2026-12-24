@@ -201,7 +201,9 @@ work item's day comes from `youtrack.json`'s `timezone`, else `TZ`).
 Besides `updates`, `config.json` holds `idleServers` (`report`, `on` or `off`:
 [idle servers](processes.md#idle-servers-and-stacks)), `locale` (the language of Workit's
 prompts and drafts, e.g. `en` or `es-419`), `localeOptions` (the locales the
-setup wizard offers) and the global `branchPolicy`/`commitPolicy`. `vcs.json`
+setup wizard offers), `catchUp` (`auto`, the default, shows the
+[catch-up](concepts.md#catch-up) by itself when you are back, `off` never; set it with
+`workit catch-up --set <mode>`) and the global `branchPolicy`/`commitPolicy`. `vcs.json`
 holds the fallback `provider` (`github` or `gitlab`) and
 `defaultTargetBranch`, `github`/`gitlab` blocks whose `host` names a
 self-hosted forge (the editor schema also lists `apiUrl` and `tokenFile`

@@ -11,7 +11,7 @@ import {
   type OperationFamily,
 } from "@workit-dev/core/src/core";
 import { changedSourcesSinceLoad, markSourcesLoaded } from "@workit-dev/core/src/core/boundary";
-import { capabilitiesFor, OPENCODE_DESCRIPTOR } from "@workit-dev/core/hooks";
+import { capabilitiesFor, OPENCODE_DESCRIPTOR, type Overview } from "@workit-dev/core/hooks";
 import { sameWorkspace } from "../shared/session";
 import { WORKIT_TOOL_CATALOG, workitFamilyOf } from "../shared/tools";
 import { boundInput, nativeWorkerFor, toolCallerFor } from "../tools/workit";
@@ -334,13 +334,21 @@ const setup = async (ctx: Context): Promise<() => void> => {
     if (!delivery) return session.running === false ? "hold" : "tool";
     return delivery === "queue" || session.running || session.undoStaged ? "hold" : "prompt";
   };
-  /** One line on the screen, `text` for the model before the prompt it goes with; false when it did not arrive in time. */
-  const tell = async (sessionID: string, text: string): Promise<boolean> => {
+  /** What to show the person who is back, until a message can carry it without a model call of its own. */
+  const overviews = new Map<string, Overview & { at: number }>();
+  /** The overview that waits for the session, once; after ten minutes its times are no longer right. */
+  const takeOverview = (sessionID: string): Overview | undefined => {
+    const waiting = overviews.get(sessionID);
+    overviews.delete(sessionID);
+    return waiting && Date.now() - waiting.at <= 10 * 60_000 ? waiting : undefined;
+  };
+  /** `description` on the screen, `text` for the model before the prompt it goes with; false when it did not arrive in time. */
+  const tell = async (sessionID: string, text: string, description: string): Promise<boolean> => {
     const sent = ctx.session
       .synthetic({
         sessionID,
         text,
-        description: "Workit: what is open for you",
+        description,
         delivery: "steer",
         resume: false,
       })
@@ -357,7 +365,8 @@ const setup = async (ctx: Context): Promise<() => void> => {
   ): Promise<void> => {
     try {
       const session = await sessionFacts(ctx, sessionID);
-      if (session && prompt) observePerson(root, session, prompt.text);
+      const back = session && prompt ? observePerson(root, session, prompt.text) : null;
+      if (back) overviews.set(sessionID, { ...back, at: Date.now() });
       if (session?.undoStaged && prompt) notTold(root, session);
       const asks =
         session && prompt && sameWorkspace(root, session.directory)
@@ -365,16 +374,23 @@ const setup = async (ctx: Context): Promise<() => void> => {
           : null;
       const point = session && updatePoint(session, prompt?.delivery);
       if (!session || !point) return;
+      const overview = point === "hold" ? undefined : takeOverview(sessionID);
       if (!claude.serves(sessionID, session.model?.providerID)) {
         // A message of its own: a changed system prompt would cost the provider's prompt cache.
-        if (asks && !(point === "prompt" && (await tell(sessionID, asks)))) notTold(root, session);
+        const text = [point === "prompt" ? asks : null, overview?.note].filter(Boolean).join("\n");
+        const told =
+          text !== "" &&
+          (await tell(sessionID, text, overview?.folded ?? "Workit: what is open for you"));
+        if (asks && !(told && point === "prompt")) notTold(root, session);
         return;
       }
-      const notes: SystemPart[] = asks ? [{ type: "text", text: asks }] : [];
+      const notes: SystemPart[] = [asks, overview?.note].flatMap((text) =>
+        text ? [{ type: "text", text }] : [],
+      );
       injectNotes(session, modelKey(session.model), notes);
       if (prompt) injectSkillNudge(root, session, [{ role: "user", content: prompt.text }], notes);
       injectStaleWarning(notes);
-      await claude.update(session, notes, point);
+      await claude.update(session, notes, point, overview?.folded);
     } catch {
       // Fail open: a throw here would refuse the user's prompt or fail the tool.
     }
@@ -382,7 +398,9 @@ const setup = async (ctx: Context): Promise<() => void> => {
   /** A `!` line has no prompt hook, only this event; an agent's shell is a tool call. */
   const observeShellLine = async (sessionID: string): Promise<void> => {
     const session = await sessionFacts(ctx, sessionID);
-    if (session && sameWorkspace(root, session.directory)) observePerson(root, session, "!");
+    if (!session || !sameWorkspace(root, session.directory)) return;
+    const back = observePerson(root, session, "!");
+    if (back) overviews.set(sessionID, { ...back, at: Date.now() });
   };
   /** The session at the top of the family of `sessionID`: a subagent may have its own subagents. */
   const rootOf = async (sessionID: string): Promise<{ id: string; found: boolean }> => {
@@ -531,8 +549,10 @@ const setup = async (ctx: Context): Promise<() => void> => {
   };
   await ctx.tool.hook("execute.after", async (event) => {
     await observeAfter(event);
-    // A model call follows every tool: what changed reaches a claude-agent session there.
-    if (claude.has(String(event.sessionID))) await updateClaude(String(event.sessionID));
+    // A model call follows every tool: what changed reaches a claude-agent session
+    // there, and an overview that had to wait any session.
+    if (claude.has(String(event.sessionID)) || overviews.has(String(event.sessionID)))
+      await updateClaude(String(event.sessionID));
   });
   await ctx.permission.hook("evaluate", (event) => {
     evaluateShellPermission(root, event, shellWorkdirs, approvalAsks);

@@ -2,7 +2,10 @@
 // `event.system`; it forwards `event.options.claudeCodeInstructions` and the
 // conversation. These suites drive the registered plugin's own hooks with the
 // payload shape opencode 2.6.6 sent (captured from an isolated instance).
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, setSystemTime, spyOn, test } from "bun:test";
+import { appendFileSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import definition from "@/packages/workit-opencode/src/v2/plugin";
 import { readLedger } from "@/packages/workit-core/src/ledger";
 import { waitingForPerson } from "@/packages/workit-core/src/needs-you";
@@ -10,7 +13,12 @@ import { WORKER_ORDERS } from "@/packages/workit-core/src/worker-orders";
 import { LEAD, addOrder, cleanup, standingRepo } from "../workit-core/hooks/standing-fixture";
 
 const teardowns: Array<() => void> = [];
+let uptime: { mockRestore: () => void } | undefined;
 afterEach(() => {
+  setSystemTime();
+  Reflect.deleteProperty(performance, "timeOrigin");
+  uptime?.mockRestore();
+  uptime = undefined;
   for (const stop of teardowns.splice(0)) stop();
   cleanup();
 });
@@ -25,6 +33,7 @@ type Message = { role: string; content: Part[]; metadata?: Record<string, unknow
 type Sent = {
   sessionID: string;
   text: string;
+  description: string;
   metadata: Record<string, unknown>;
   delivery: string;
   resume: boolean;
@@ -559,4 +568,119 @@ test("Given an open question, When the person writes, Then every provider's mode
     await host.prompt(LEAD, "and this?", "steer", "msg_5");
     expect(told()).toHaveLength(2);
   }
+});
+
+/** The person left 100 minutes ago; since then the agent committed every five minutes and asked one thing. */
+const leftAlone = (root: string): void => {
+  // The clock stands: a slow runner must not reach the time limit of the overview.
+  setSystemTime(new Date());
+  // The machine is up for a month, and this process, the host, for one minute.
+  uptime ??= spyOn(os, "uptime").mockReturnValue(30 * 86_400);
+  Object.defineProperty(performance, "timeOrigin", {
+    value: Date.now() - 60_000,
+    configurable: true,
+  });
+  const store = path.join(root, ".git", "workit");
+  const at = (ago: number) => new Date(Date.now() - ago * 60_000);
+  const row = (ago: number, type: string, rest = {}) =>
+    `${JSON.stringify({
+      v: 1,
+      id: `${type}-${ago}`,
+      at: at(ago).toISOString(),
+      type,
+      actor: { host: "opencode", session: LEAD, agentId: null },
+      branch: null,
+      head: null,
+      observer: "workit_cli",
+      ...rest,
+    })}\n`;
+  const commits = Array.from({ length: 20 }, (_, nth) => row(99 - nth * 5, "commit.recorded"));
+  const ask = { item: "a1b2c3d4e5f6", text: "Pick a color", via: "list" };
+  mkdirSync(path.join(store, "ledger"), { recursive: true });
+  mkdirSync(path.join(store, "hooks"), { recursive: true });
+  appendFileSync(
+    path.join(store, "ledger", "ledger.jsonl"),
+    [row(100, "person.seen"), ...commits, row(2, "needs.asked", ask)].join(""),
+  );
+  const stamp = path.join(store, "hooks", "person.seen");
+  writeFileSync(stamp, "");
+  utimesSync(stamp, at(100), at(100));
+};
+const overviews = (sent: Sent[]) => sent.filter(({ description }) => description.includes("away"));
+
+test("Given a person who is back, When they type, Then one message before the prompt shows the overview and tells any model one line; a child's prompt and the next one show nothing", async () => {
+  for (const model of [CLAUDE, OTHER]) {
+    const { root } = standingRepo();
+    leftAlone(root);
+    const host = await boot(root, model);
+    host.current.time = IDLE;
+    await host.prompt(CHILD, "build the zebra slice");
+    expect(overviews(host.sent)).toEqual([]);
+    await host.prompt(LEAD, REVIEW);
+    await host.prompt(LEAD, "and now?", "steer", "msg_2");
+    // With a second message beside it, OpenCode Desktop shows neither.
+    expect(host.sent.filter(({ sessionID }) => sessionID === LEAD)).toHaveLength(1);
+    const [message] = overviews(host.sent);
+    expect(message).toMatchObject({ sessionID: LEAD, delivery: "steer", resume: false });
+    // The host started after the work.
+    expect(message.description).toMatch(
+      /^You were away 1 h 40 min\. Needs you: Pick a color\nThe agent stopped .* and waits for you\.\n\nNeeds you\n {2}1\. Pick a color\n/u,
+    );
+    expect(message.text).toContain("the user was away 1 h 40 min.");
+    expect(message.text).not.toContain("Needs you");
+  }
+});
+
+test.each([
+  ["a queued prompt", "queue", RUNNING],
+  ["a prompt during a run", "steer", RUNNING],
+  ["a prompt over a staged undo", "steer", IDLE],
+])(
+  "Given %s of a person who is back, Then the overview waits for the next tool, so it costs no model call",
+  async (_name, delivery, time) => {
+    for (const model of [CLAUDE, OTHER]) {
+      const { root } = standingRepo();
+      leftAlone(root);
+      const host = await boot(root, model);
+      host.current.time = time;
+      if (time === IDLE) host.current.revert = { messageID: "msg_0" };
+      await host.prompt(LEAD, "hello", delivery);
+      expect(host.sent).toEqual([]);
+      host.current.revert = undefined;
+      host.current.time = RUNNING;
+      await host.tool(LEAD);
+      await host.tool(LEAD);
+      expect(overviews(host.sent)).toHaveLength(1);
+    }
+  },
+);
+
+test("Given an overview that waits for a tool longer than ten minutes, Then it is dropped", async () => {
+  for (const [minutes, shown] of [
+    [9, 1],
+    [11, 0],
+  ]) {
+    const { root } = standingRepo();
+    leftAlone(root);
+    const host = await boot(root, OTHER);
+    host.current.time = RUNNING;
+    await host.prompt(LEAD, "hello");
+    setSystemTime(new Date(Date.now() + minutes * 60_000));
+    await host.tool(LEAD);
+    expect(overviews(host.sent), String(minutes)).toHaveLength(shown);
+  }
+});
+
+test("Given a person whose first act is a `!` line, Then the overview comes with their next message", async () => {
+  const { root } = standingRepo();
+  leftAlone(root);
+  const host = await boot(root, OTHER);
+  await host.emit({
+    type: "session.shell.started",
+    data: { sessionID: LEAD, shell: { command: "ls", metadata: { background: true } } },
+  });
+  expect(host.sent).toEqual([]);
+  host.current.time = IDLE;
+  await host.prompt(LEAD, "go on");
+  expect(overviews(host.sent)).toHaveLength(1);
 });

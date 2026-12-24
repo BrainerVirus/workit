@@ -195,3 +195,18 @@ for (const forge of FORGES)
       expect(result.doc.unblock).toContain("so none is opened twice");
     });
   }
+
+test("Given a create GitHub refuses with a 422 whose errors name only a field and a code, Then the message says which field and value it refused", async () => {
+  const refused: CliRun = {
+    ...replyError("gh: Validation Failed (HTTP 422)"),
+    stdout: JSON.stringify({
+      message: "Validation Failed",
+      errors: [{ resource: "PullRequest", field: "base", code: "invalid" }],
+    }),
+  };
+  const result = await create(FORGES[0], [refused], () => false);
+  expect(result.code).toBe(3);
+  expect(result.sent()).toBe(1);
+  expect(result.doc.error).toContain("Validation Failed");
+  expect(result.doc.error).toContain('base "main" is invalid');
+});

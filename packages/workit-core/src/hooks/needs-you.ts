@@ -9,11 +9,13 @@ import { redactProse } from "../forge/redact";
 import { appendHookObserved, type StoredRow } from "../ledger";
 import { sessionAskRows } from "../ledger-queries";
 import {
+  askedIn,
   asksIn,
   quoted,
   settledRow,
   shortId,
   waitingInSession,
+  type Asked,
   type AskedVia,
   type OpenAsk,
 } from "../needs-you";
@@ -74,45 +76,53 @@ const askedRow = (ask: Ask & { item: string }, via: AskedVia, known?: OpenAsk): 
   };
 };
 
-const ID = /^\W*\[([0-9a-f]{6})\]\s*/;
+/** An id as the prompt note shows it, which an agent may write without its brackets. */
+const ID = /^\W*([0-9a-f]{6})\b[\])\s`*:.—–-]*/;
 
 /**
- * "[a1b2c3] Pick a…": the item that the prompt note named, which stays with its
- * own words. Other words behind its id are an ask of their own.
+ * "[a1b2c3] Pick a…": the item that the note named, of `items` by short id. New
+ * words behind the id are its words from now on; cut ones leave it as it was. A
+ * second line with the same id is an ask of its own, unless it says the same.
  */
-const byId = (open: readonly OpenAsk[], asks: readonly Ask[]) => {
-  const named: OpenAsk[] = [];
-  const rest = asks.flatMap((ask): Ask[] => {
+const byId = <T extends Ask>(items: ReadonlyMap<string, Asked>, asks: readonly T[]) => {
+  const named = new Map<string, T & { item: string }>();
+  const rest = asks.flatMap((ask): T[] => {
     const id = ID.exec(ask.text);
-    const known = id && open.find((each) => shortId(each) === id[1]);
-    if (!id || !known) return [ask];
-    named.push(known);
-    const text = ask.text.slice(id[0].length).replace(/^\? /, "");
+    const known = id && items.get(id[1]);
+    if (!known) return [ask];
+    const text = ask.text
+      .slice(id[0].length)
+      .replace(/^\? /, "")
+      .replace(/^"(.*)"$/, "$1");
     // Edge marks, also the "…" of a cut one, are no part of the key.
-    return askKey(quoted(known.text)).startsWith(askKey(quoted(text))) ? [] : [{ ...ask, text }];
+    const says = (words: string) => askKey(quoted(words)).startsWith(askKey(quoted(text)));
+    const first = named.get(known.item);
+    if (first) return says(first.text) || says(known.text) ? [] : [{ ...ask, text }];
+    named.set(known.item, { ...ask, item: known.item, text: says(known.text) ? known.text : text });
+    return [];
   });
-  return { named, rest };
+  return { named: [...named.values()], rest };
 };
 
-/** The rows that `list`, found in `via`, adds to what is open. */
+/** The rows that `list`, found in `via`, adds to what `before` left open. */
 const rowsFor = (
   session: string,
-  open: readonly OpenAsk[],
+  before: readonly StoredRow[],
   list: AskList,
   via: AskedVia,
 ): Row[] => {
-  const { named, rest } = byId(open, list.asks);
-  const asks = withItems(session, rest);
-  return [
-    ...named.map((ask) => askedRow(ask, via, ask)),
-    ...asks.map((ask) =>
+  const { open } = asksIn(before);
+  const items = new Map(askedIn(before).map((asked) => [shortId(asked), asked]));
+  const { named, rest } = byId(items, list.asks);
+  return [...named, ...withItems(session, rest)]
+    .map((ask) =>
       askedRow(
         ask,
         via,
         open.find((each) => each.item === ask.item),
       ),
-    ),
-  ].filter((row) => row !== null);
+    )
+    .filter((row) => row !== null);
 };
 
 /** Stops at the first row that cannot be written, so nothing is kept in part. */
@@ -155,34 +165,63 @@ const writeShown = (file: string, shown: Shown): void => {
   fs.writeFileSync(file, JSON.stringify(shown));
 };
 
-const keep = (input: HookInput, lists: readonly (readonly [AskList, AskedVia])[]): void => {
-  const asked = lists.filter(([list]) => list.asks.length);
-  const at = asked.length ? personSession(input) : null;
-  if (!at) return;
-  const read = sessionAskRows(input.cwd, at.session);
+/** `at`: when the agent wrote it (epoch ms), where that may be before something was settled. */
+type Found = { list: AskList; via: AskedVia; at?: number };
+
+/** Whether `item` was settled after `at`: what was written before that says nothing against it. */
+const settledSince = (rows: readonly StoredRow[], item: unknown, at: number): boolean =>
+  rows.some((row) => row.type === "needs.settled" && row.item === item && Date.parse(row.at) >= at);
+
+const keep = (input: HookInput, found: readonly Found[]): void => {
+  const asked = found.filter(({ list }) => list.asks.length);
+  const person = asked.length ? personSession(input) : null;
+  if (!person) return;
+  const read = sessionAskRows(input.cwd, person.session);
   if (!read.ok) return;
   const stored: StoredRow[] = [];
-  for (const [list, via] of asked) {
-    const { open } = asksIn([...read.value, ...stored]);
-    stored.push(...write(input, at, rowsFor(at.session, open, list, via)));
+  for (const { list, via, at } of asked) {
+    const before = [...read.value, ...stored];
+    const rows = rowsFor(person.session, before, list, via).filter(
+      (row) => at === undefined || !settledSince(read.value, row.item, at),
+    );
+    stored.push(...write(input, person, rows));
   }
-  const file = shownFile(input, at);
+  const file = shownFile(input, person);
   if (stored.length) writeShown(file, { ...readShown(file), due: true });
   // An answer often comes within the minute in which a second message is not recorded.
-  forgetPersonSeen(input, at);
+  forgetPersonSeen(input, person);
 };
 
-/** The end of an answer: its list, else the sentences that ask (marked `?` where they are shown). */
-export function recordAnswerAsks(input: HookInput, message: string | null): void {
+/** One text of the agent, and when it was done with it (epoch ms). */
+export type Answer = { text: string; at?: number };
+
+/**
+ * The answers of one run, oldest first: the list of each, and of the last also
+ * the sentences that ask (marked `?` where they are shown).
+ */
+export function recordRunAsks(input: HookInput, answers: readonly Answer[]): void {
   try {
-    if (!message?.trim()) return;
-    const list = readList(message, redactProse);
-    const unsure = list ? (list.unsure ?? []) : readSentences(message, redactProse);
-    keep(input, [...(list ? [[list, "list"] as const] : []), [{ asks: unsure }, "text"]]);
+    keep(
+      input,
+      answers.flatMap(({ text, at }, nth): Found[] => {
+        if (!text.trim()) return [];
+        const list = readList(text, redactProse);
+        const last = nth === answers.length - 1;
+        const unsure = list ? (list.unsure ?? []) : last ? readSentences(text, redactProse) : [];
+        return [
+          ...(list ? [{ list, via: "list" as const, at }] : []),
+          { list: { asks: unsure }, via: "text", at },
+        ];
+      }),
+    );
   } catch {
     // Fail open: the answer itself still says it.
   }
 }
+
+/** The end of an answer, on a host that hands over its last message. */
+export const recordAnswerAsks = (input: HookInput, message: string | null): void =>
+  recordRunAsks(input, message ? [{ text: message }] : []);
 
 const NOTE_LINES = 8;
 const NOTE_CHARS = 540;
@@ -209,7 +248,7 @@ const noteOf = (open: readonly OpenAsk[]): string => {
         `[${shortId(ask)}] ${ask.via === "text" ? "? " : ""}"${cut(quoted(ask.text), room)}"`,
     ),
     ...(open.length > shown.length ? [`${open.length - shown.length} more: workit catch-up`] : []),
-    "Close what is done with `workit catch-up --done <id>`; the rest stays open.",
+    "Close what is done with `workit catch-up --done <id>`; the rest stays open. To repeat one, start its line with its [id].",
   ].join("\n");
 };
 
@@ -300,7 +339,7 @@ const questionsOf = (input: unknown): Question[] => {
 export function recordQuestions(input: HookInput, questions: unknown): void {
   try {
     const asks = questionsOf(questions).filter((question) => question.text);
-    keep(input, [[{ asks }, "tool"]]);
+    keep(input, [{ list: { asks }, via: "tool" }]);
   } catch {
     // Fail open: the host still shows the question.
   }

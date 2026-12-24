@@ -14,15 +14,17 @@
 // Settings: built-in defaults (derived from total RAM and CPUs), then
 // `resources` in the matching workspaces.json entry (the machine owner's
 // word), then `resources` in .workit/checks.json, which can only tighten them.
-// Only the CLI imports this module; hooks never do.
+// The CLI runs checks through this module; a hook only reads who holds a lease
+// (catch-up-checks.ts), and never takes, waits for or reaps one.
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { tailLines, type CheckRun } from "../checks";
+import type { CheckRun } from "../checks";
 import { stateDir } from "./heavy";
 import { describePressure, readPressure, type PressureReading } from "./pressure";
 import { processStartOf, type ProcessStartDeps } from "./store-lock";
+import { tailLines } from "./tail-lines";
 
 export { stateDir };
 export {
