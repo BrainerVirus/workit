@@ -40,7 +40,6 @@ const QUOTE_WIDTH = 320;
 // The app's own colors: the panel follows its theme, also while it is open.
 const FILL = "surface-1";
 const INK = "text-strong";
-const CHIP = "bg-base";
 
 const isText = (value) => typeof value === "string" && value !== "";
 const isMaybeText = (value) => value === undefined || typeof value === "string";
@@ -316,6 +315,9 @@ module.exports = plugin.defineWindow((ctx) => {
     }
   };
 
+  /** The ground of the app's own chips, which stand out from the dark. */
+  const ground = () => (themeKey().endsWith(":true") ? "surface-1" : "bg-base");
+
   const icon = (name) => ui.icon(name, { size: 14, color: INK });
   /** The app has no icon for these two. */
   const glyph = (...shapes) =>
@@ -426,7 +428,7 @@ module.exports = plugin.defineWindow((ctx) => {
           pt: 12,
           pb: 8,
           gap: 8,
-          fill: CHIP,
+          fill: ground(),
           radius: 8,
           shadow: "floating",
         },
@@ -573,13 +575,13 @@ module.exports = plugin.defineWindow((ctx) => {
   /** A text that goes on beyond the chip fades there; without the color it is cut. */
   const fade = (side, angle) => {
     try {
-      const ground = ctx.GetService("Theme").Resolve(CHIP).slice(0, 7);
+      const color = ctx.GetService("Theme").Resolve(ground()).slice(0, 7);
       return ui.box({
         key: side,
         w: FADE,
         h: ROW - 6,
         pin: { [side]: 0, top: 0 },
-        gradient: [ui.hex(ground), ui.hex(`${ground}00`)],
+        gradient: [ui.hex(color), ui.hex(`${color}00`)],
         angle,
       });
     } catch {
@@ -626,7 +628,7 @@ module.exports = plugin.defineWindow((ctx) => {
         label: data.title,
         w: "full",
         h: ROW,
-        fill: CHIP,
+        fill: ground(),
         shadow: "raised",
         radius: 8,
         keys: ["Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"],
