@@ -1144,7 +1144,7 @@ test("Given a home whose path holds parentheses, When setup writes Claude Code's
   );
 });
 
-test("Given `workit setup` in a fixture home, Then every host's allow rules cover `workit ps` and `workit stop` but never `workit run --bg -- <cmd>` (decider ruling A)", async () => {
+test("Given `workit setup` in a fixture home, Then every host's allow rules cover `workit ps`, `workit stop` and `workit away` but never `workit run --bg -- <cmd>` (decider ruling A)", async () => {
   const { env, home, settings } = sandbox();
   writeFileSync(settings, "{}\n");
   mkdirSync(path.join(home, ".codex"), { recursive: true });
@@ -1163,7 +1163,14 @@ test("Given `workit setup` in a fixture home, Then every host's allow rules cove
       isAllowedWorkitCall(words),
     ];
   };
-  for (const command of ["workit ps", "workit ps --json", "workit stop p1abc2def3"])
+  for (const command of [
+    "workit ps",
+    "workit ps --json",
+    "workit stop p1abc2def3",
+    "workit away",
+    "workit away --until 14:30",
+    "workit away --end",
+  ])
     expect(allowed(command), command).toEqual([true, true, true]);
   for (const command of ["workit run --bg -- x", "workit run --bg --restart p1abc2def3"])
     expect(allowed(command), command).toEqual([false, false, false]);
@@ -1181,6 +1188,8 @@ test("Given `workit setup` in a fixture home, Then every host's allow rules cove
   };
   expect(opencode("workit ps")).toBe("allow");
   expect(opencode("workit stop p1abc2def3")).toBe("allow");
+  expect(opencode("workit away --until 14:30")).toBe("allow");
+  expect(opencode("workit away && rm -rf x")).toBe("ask");
   expect(opencode("workit run --bg -- x")).toBe("ask");
 });
 

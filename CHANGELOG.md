@@ -17,10 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - The catch-up shows by itself, once, at your first message after 30 minutes away in which the agent worked 20 or more, something merged or was released, or a question came up; `workit catch-up --set off` turns it off. OpenCode keeps a **Needs you** list from the middle of a run, and an item repeated by its id stays one item (#1322)
-- `workit away`: say that you leave and the agents go on without you, in every session; questions wait with a recommendation, and nothing more is allowed (#1323)
 - The catch-up lists what an agent decided while you were away, each with a command that undoes it without dropping later work (#1323)
 - A compaction keeps new decisions, lessons, rules, wishes and questions as unconfirmed notes: `workit catch-up` shows them, `--done <id>` drops one, and the agent gets a short recap (Claude Code, OpenCode; Codex: recap only). OpenCode's compaction request keeps the prompt cache (#1203)
 - Servers and stacks that nobody used for 2 hours, while their session did nothing, are named by `workit ps` and the session's next hook; `idleServers: on` stops them (Linux). A server no longer stops because OpenCode restarted (#1248)
+- `workit away`: say that you leave and the agents go on without you, in every session, without a permission prompt for it where `workit setup` or an upgrade wrote the rules; questions wait with a recommendation, and nothing more is allowed (#1323)
 
 ### Changed
 
