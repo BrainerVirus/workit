@@ -31,6 +31,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A message with pasted text in Claude Code counts as yours: it ends away and brings the catch-up. Words inside the paste are not read as you leaving
+- On OpenCode, the agent hears that you are back also after a compaction, and a restart right after a compaction no longer loses the recap
+- `workit changelog apply` puts a blank line before every heading it adds
 - OpenCode: a plain subagent is never held up by another worker's unclear stop, a finished worker's row says completed with its last message, and launch refusals are under 600 characters (#1335)
 - A stopped release goes on or is refused with a command that works from any directory, and a version tag is never published on a second commit (#1297)
 - `workit stack` no longer counts a reused branch name as merged, and `pr create` skips a merged stack parent and shows why GitHub refused (#1294)
