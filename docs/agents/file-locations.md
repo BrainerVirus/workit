@@ -146,11 +146,12 @@ not count, so the person's next message always gets its row. `skills-<session>.j
 the next message may need a note (`due`; else the prompt hook does not read the
 ledger), the ids of the open items and the host's message id at the last note, and
 the characters of all notes, never a text. `skills-<session>.json.compact` holds the time
-at which the session's last summary was asked for and, until it came, the word of its heading. `person.seen` is empty: its mtime is the
+at which the session's last summary was asked for and, until it came, the word of its heading; `.recap` beside it is empty and there while an OpenCode session
+still has to get the recap, also after a restart. `person.seen` is empty: its mtime is the
 person's last message in any session of the repository. `catch-up-<epoch ms>.shown` is empty:
 the catch-up for the absence that began then was shown; the next one replaces it.
 `skills-<session>.json…` files ending in `.away` hold the start of the absence that the session was told
-of, and `.away-shown` the one whose line the person saw. The absence itself is per user, without words:
+of (`lost` once a compaction took that line or it did not arrive), and `.away-shown` the one whose line the person saw. The absence itself is per user, without words:
 `<state>/away.json` (`since`, `until`), and `<state>/away-goes/`, one file per session that says how often
 its stops went on; both are removed when it ends. `<state>/away-ended.json` (`at`) stays: when an agent
 last ended one.

@@ -165,6 +165,30 @@ export function recordCompaction(input: HookInput, summary: string): void {
   }
 }
 
+/** Beside the session's marker until it has the recap, on a host that may restart before the next prompt. */
+const dueFile = (input: HookInput): string | null => {
+  const at = personSession(input);
+  return at && `${sessionMarkerFile(input, at.session, at.store)}.recap`;
+};
+
+export const recapDue = (input: HookInput): boolean => {
+  const file = dueFile(input);
+  return file !== null && fs.existsSync(file);
+};
+
+/** The recap waits from now on, or no longer. */
+export function setRecapDue(input: HookInput, due: boolean): void {
+  try {
+    const file = dueFile(input);
+    if (!file) return;
+    if (!due) return fs.rmSync(file, { force: true });
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, "");
+  } catch {
+    // Fail open: this process still knows it.
+  }
+}
+
 /**
  * What the agent is told after a compaction, in at most 300 tokens; null when
  * there is nothing. `summary`: where the host gives it, what it says is left

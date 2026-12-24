@@ -869,6 +869,23 @@ test.each([
   },
 );
 
+test("Given a compaction and a restart of OpenCode right after it, Then the next prompt brings the recap, once", async () => {
+  const { root } = standingRepo();
+  const first = await boot(root, OTHER);
+  await first.emit(ended(answer(await first.compaction(LEAD))));
+  for (const stop of teardowns.splice(0)) stop();
+  const next = await boot(root, OTHER);
+  next.current.time = IDLE;
+  await next.prompt(LEAD);
+  await next.prompt(LEAD, "again");
+  expect(next.sent.map(({ text }) => text.includes('"never work on a Friday."'))).toEqual([true]);
+  // Nor does another restart bring it again.
+  const last = await boot(root, OTHER);
+  last.current.time = IDLE;
+  await last.prompt(LEAD);
+  expect(last.sent).toEqual([]);
+});
+
 test("Given a message of somebody who leaves in the middle of a run, Then the hint how to set it comes after the next tool, once", async () => {
   const { root } = standingRepo();
   const host = await boot(root, OTHER);
