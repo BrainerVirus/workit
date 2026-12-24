@@ -3,7 +3,7 @@
 // agent or the person can read it at all.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -61,7 +61,8 @@ test("Given the sources, Then no file but those that talk to the agent or the pe
 
 const temps: string[] = [];
 const temp = (name: string): string => {
-  const dir = mkdtempSync(path.join(os.tmpdir(), name));
+  // The approvals refuse a path through a link, as macOS's /var is.
+  const dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), name)));
   temps.push(dir);
   return dir;
 };
