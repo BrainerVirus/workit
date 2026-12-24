@@ -2748,3 +2748,32 @@ test("stack restack: given the merged parent goes, then its branch comes back wi
   expect(restored.code, restored.stderr + restored.stdout).toBe(0);
   expect(localBranch(forge, "feature/a")).toBe(oldA);
 });
+
+test.skipIf(process.platform === "win32")(
+  "stack sync: given an uncommitted edit in a file the printed undo changes, then the undo refuses and changes nothing, and pasted again without the edit it works",
+  async () => {
+    const forge = setup("github", undefined, ["feature/a", "feature/b"]);
+    await run(["stack", "plan", "feature/a", "feature/b", "--json"], forge.cwd);
+    forge.git("switch", "-q", "feature/b");
+    const old = forge.git("rev-parse", "feature/b");
+    forge.commitElsewhere("main", "extra.txt", "extra\n");
+    forge.commitElsewhere("main", "b.txt", "b draft\n");
+    const refused = await run(["stack", "sync", "--json"], forge.cwd);
+    expect(refused.json().data).toMatchObject({ reason: "content_changed" });
+    const undo = /^to undo: (.+)$/mu.exec(refused.json().unblock)?.[1] ?? "";
+    const paste = () =>
+      spawnSync("sh", ["-c", undo], { cwd: "/", encoding: "utf8", timeout: 30_000 });
+    const moved = forge.git("rev-parse", "feature/b");
+    const extra = path.join(forge.cwd, "extra.txt");
+    writeFileSync(extra, "my edit\n");
+    expect(paste().status).not.toBe(0);
+    expect(forge.git("rev-parse", "feature/b")).toBe(moved);
+    expect(forge.git("diff", "--name-only", "HEAD")).toBe("extra.txt");
+    expect(readFileSync(extra, "utf8")).toBe("my edit\n");
+    forge.git("checkout", "-q", "--", "extra.txt");
+    const undone = paste();
+    expect(undone.status, undone.stderr).toBe(0);
+    expect(forge.git("rev-parse", "feature/b")).toBe(old);
+    expect(forge.git("status", "--porcelain")).toBe("");
+  },
+);

@@ -2580,15 +2580,22 @@ function verdictCarries(cwd: string, branch: string): boolean {
 /**
  * The command that takes a restacked branch from `now` back to `old`. Git
  * refuses it once the branch is no longer at `now`, so pasted later it drops
- * no commit. A checkout that is on the branch follows, and keeps its edits.
+ * no commit. A checkout that is on the branch follows and keeps its edits; one
+ * in a file that would change refuses it before the branch moves.
  */
 const undoRestack = (cwd: string, branch: string, now: string, old: string): string => {
   const owner = worktreeOf(cwd, branch);
   const at = ["git", "-C", path.resolve(owner ?? cwd)];
-  return personSteps([
-    [...at, "update-ref", `refs/heads/${branch}`, old, now],
-    ...(owner ? [[...at, "read-tree", "-m", "-u", now, old]] : []),
-  ]);
+  const move = [...at, "update-ref", `refs/heads/${branch}`, old, now];
+  return personSteps(
+    owner
+      ? [
+          [...at, "read-tree", "-n", "-m", "-u", now, old],
+          move,
+          [...at, "read-tree", "-m", "-u", now, old],
+        ]
+      : [move],
+  );
 };
 
 /**
