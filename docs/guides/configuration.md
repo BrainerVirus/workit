@@ -795,10 +795,12 @@ after the mark and its model is one that the limit covers:
   model that hit it. The second kind blocks the whole provider until another
   of its models answers; from then on it blocks only the model that hit it.
 
-So that a marked model that nobody uses comes back too, one spawn tries it 1, 3,
-7, 15 and 31 hours after the limit was hit, then once a day. When the limit
-still stands, that worker dies at its start and is dispatched again on the next
-model.
+A marked model that nobody uses comes back before its reset too: now and then
+one spawn tries it, 12 hours after the limit was hit and then once a day, and
+also after 3 hours when the provider named no reset. There is no try when the
+lead's own model is of that provider, so none on Claude Code, or not known yet.
+When the limit still stands, that worker dies at its start, and the lead gets
+the spawn to send again on the next model with room.
 
 To end marks by hand, run `workit models clear <provider>` (all of the provider,
 those of its models too) or `workit models clear <provider/model>` (those that
@@ -820,8 +822,7 @@ block that model). It names what it ended and what is left.
 session's own model, so a lead whose provider is exhausted gets a one-line
 notice naming the next `models.lead` model to switch to. `workit models show`
 lists the exhausted providers and their resets. The note on a spawn names the
-limit once per lead session and role, not with each spawn (on OpenCode once per
-checkout and role).
+limit once per lead session and role, not with each spawn.
 
 Per host:
 

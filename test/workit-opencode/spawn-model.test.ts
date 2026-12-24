@@ -9,6 +9,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import definition from "@/packages/workit-opencode/src/v2/plugin";
 import { applySpawnModel } from "@/packages/workit-opencode/src/v2/spawn-model";
+import { markExhausted } from "@/packages/workit-core/src/core/model-fallback";
 import { useConfigHome, type ConfigHome } from "../shared/grant-home";
 
 let configHome: ConfigHome;
@@ -207,5 +208,25 @@ test("G implementer.standard configured under enforce strict, W the lead spawns 
       expect(await spawn(line), line).toMatchObject({ model: "openai/mid" });
   } finally {
     host.close();
+  }
+});
+
+test("G a usage limit and two leads in one checkout, W each spawns the role twice, T each hears of the limit once", () => {
+  const state = mkdtempSync(path.join(os.tmpdir(), "wk-oc-spawn-model-state-"));
+  const saved = process.env.WORKIT_STATE_DIR;
+  process.env.WORKIT_STATE_DIR = state;
+  try {
+    config({ roles: { verifier: { opencode: ["anthropic/claude-sonnet-5", "openai/gpt-5.5"] } } });
+    markExhausted("anthropic", new Date(Date.now() + 3_600_000), "limit");
+    const hears = ["ses_1", "ses_2", "ses_1", "ses_2"].map((sessionID) => {
+      const notes = new Map();
+      applySpawnModel(root, { sessionID, input: { agent: "workit-verifier", prompt: "x" } }, notes);
+      return JSON.stringify(notes.get(sessionID)).includes("fell back past");
+    });
+    expect(hears).toEqual([true, true, false, false]);
+  } finally {
+    if (saved === undefined) delete process.env.WORKIT_STATE_DIR;
+    else process.env.WORKIT_STATE_DIR = saved;
+    rmSync(state, { recursive: true, force: true });
   }
 });

@@ -4,6 +4,7 @@
 // with `session.step.ended` that the answer came; a step that fails, is
 // interrupted or began before this plugin listened proves nothing.
 import { liftExhausted } from "@workit-dev/core/src/core/model-fallback";
+import { rememberSessionModel } from "@workit-dev/core/src/core/role-models";
 import { modelKey } from "@workit-dev/core/src/hooks/model-switch";
 
 type Step = { message: unknown; model: string; began: number };
@@ -23,6 +24,7 @@ export const createTurnWatch = () => {
     const { sessionID, assistantMessageID, model, started, finish, tokens } = recordOf(data);
     if (type === "session.step.started") {
       const name = modelKey(model);
+      if (name) rememberSessionModel(String(sessionID), name);
       if (name && typeof started === "number")
         steps.set(sessionID, { message: assistantMessageID, model: name, began: started });
       else steps.delete(sessionID);

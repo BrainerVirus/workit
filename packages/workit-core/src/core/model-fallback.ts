@@ -43,6 +43,8 @@ type Scope = {
   covers?: Covers;
   /** The window that is spent: `5h`, `day`, `week` or `month`. */
   window?: string | null;
+  /** The provider named the reset; else `until` is a guess. */
+  resetKnown?: boolean;
 };
 export type Exhaustion = { until: string; since: string; reason: string } & Scope;
 /**
@@ -256,8 +258,9 @@ const heldOf = (row: Extract<Line, { kind: "exhausted" }>): Held => {
   const { id, until, since, reason, model = null } = row;
   const said = limitScope(String(reason ?? ""), ownerOf(id));
   const { covers = id.includes("/") ? "family" : said.covers, window = said.window } = row;
+  const resetKnown = row.resetKnown ?? /\b(?:resets?|try again|retry)\b/iu.test(String(reason));
   const provider = covers === "family" && !id.includes("/") ? `${id}/${said.family}` : id;
-  return { provider, until, since, reason, model, window, covers, answered: [] };
+  return { provider, until, since, reason, model, window, covers, resetKnown, answered: [] };
 };
 
 /** Whether an answer of `model`, of the mark's provider, shows that the limit is over. */
@@ -410,15 +413,25 @@ const HOUR_MS = 3_600_000;
 
 /**
  * Whether one spawn may try a marked model now: nobody else would see that its
- * limit was lifted. A try costs a worker that dies at its start, so they grow
- * apart: 1, 3, 7, 15 and 31 hours after the limit was hit, then once a day.
- * That is 2 tries in a 5-hour window and about 10 in a week. One among all sessions.
+ * limit was lifted. A failed try costs a worker that dies at its start, so they
+ * are few: 12 hours after the limit was hit, then once a day, and 3 hours after
+ * it as well when the provider named no reset. One among all sessions.
  */
 export const claimTry = (mark: Mark, now: Date = new Date(), stateDir?: string): boolean => {
   const hours = (now.getTime() - timeOf(mark.since)) / HOUR_MS;
-  if (hours < 1) return false;
-  const turn = hours < 31 ? Math.floor(Math.log2(hours + 1)) : 5 + Math.floor((hours - 31) / 24);
+  if (hours < (mark.resetKnown ? 12 : 3)) return false;
+  const turn = hours < 12 ? 0 : 1 + Math.floor((hours - 12) / 24);
   return claim("seen", `try:${mark.provider}:${mark.model}:${mark.since}:${turn}`, now, stateDir);
+};
+
+/** Whether a try of a marked model of `provider` runs: none of its limits was hit since. */
+export const tryRuns = (provider: string, stateDir?: string): boolean => {
+  const last = readLines(stateDir).findLast(({ kind, id }) =>
+    kind === "exhausted"
+      ? ownerOf(id) === provider
+      : kind === "seen" && ownerOf(id).split(":")[1] === provider && id.startsWith("try:"),
+  );
+  return last?.kind === "seen";
 };
 
 /** Record a piece of limit evidence once; false when it was already counted. */

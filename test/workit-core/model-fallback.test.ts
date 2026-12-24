@@ -30,6 +30,7 @@ import {
 import {
   chooseSpawnModel,
   leadSwitchNotice,
+  rememberSessionModel,
   resolveAvailableRoleModel,
   resolveRoleModel,
   roleModelIssues,
@@ -667,38 +668,74 @@ test("G rows of an older Workit, W the store is read, T a text that says the acc
   expect(marked(at(2))).toEqual(["anthropic/opus", "openai"]);
 });
 
-test("G a mark nobody ends, W spawns come in the days after, T one of them tries the first model after 1, 3, 7 and 15 hours, then once a day", () => {
-  hit(QUOTA, "openai/gpt-5.5", 0);
-  const tries: number[] = [];
-  for (let hour = 0; hour < 120; hour++) {
-    const [mark] = exhaustedProviders(at(hour));
-    // Two sessions spawn in the same hour, and a refused try marks the model again.
-    if (!mark || ![claimTry(mark, at(hour)), claimTry(mark, at(hour))].includes(true)) continue;
-    expect(claimTry(mark, at(hour))).toBe(false);
-    tries.push(hour);
-    hit(QUOTA, "openai/gpt-5.5", hour);
-  }
-  expect(tries).toEqual([1, 3, 7, 15, 31, 55, 79, 103]);
+test("G a mark nobody ends, W spawns come each hour for days, T one tries the model after 12 hours, then daily, and after 3 hours too when no reset is known", () => {
+  const triesOf = (text: string): number[] => {
+    freshState();
+    const tries: number[] = [];
+    hit(text, "openai/gpt-5.5", 0);
+    for (let hour = 0; hour < 90; hour++) {
+      const [mark] = exhaustedProviders(at(hour));
+      // Two sessions spawn in the same hour, and a refused try marks the model again.
+      const got = [claimTry(mark, at(hour)), claimTry(mark, at(hour))];
+      expect(got[1]).toBe(false);
+      if (!got[0]) continue;
+      tries.push(hour);
+      hit(text, "openai/gpt-5.5", hour);
+    }
+    return tries;
+  };
+  config({ models: { limitWindow: "10d" } });
+  expect(triesOf(QUOTA)).toEqual([12, 36, 60, 84]);
+  expect(triesOf("You exceeded your current quota.")).toEqual([3, 12, 36, 60, 84]);
 });
 
-test("G the primary marked 2 hours ago, W three spawns come and the tried one is refused again, T one tries it and the limit is named once", () => {
+/** A verifier spawn of `session` on OpenCode, and the primary's limit hit `ago` ms before now. */
+const tryBench = () => {
   config(VERIFIER_LIST);
   const cwd = temp("wk-model-fallback-cwd-");
-  const mark = (ago: number) =>
-    recordUsageLimit("You exceeded your current quota. Try again in 3 days.", {
-      cwd,
-      host: "opencode",
-      model: "anthropic/claude-sonnet-5",
-      now: new Date(Date.now() - ago),
-    });
-  const choose = () =>
-    chooseSpawnModel(cwd, { role: "verifier" }, "opencode", {}, opencodeSubagentModel);
-  mark(2 * HOUR);
-  expect(choose().model).toBe("anthropic/claude-sonnet-5");
-  mark(0);
-  const next = [choose(), choose()];
-  expect(next.map((one) => one.model)).toEqual(["openai/gpt-5.5", "openai/gpt-5.5"]);
-  expect(next.map((one) => one.note?.includes("fell back past"))).toEqual([true, false]);
+  return {
+    limit: (ago: number) =>
+      recordUsageLimit("You exceeded your current quota. Try again in 3 days.", {
+        cwd,
+        host: "opencode",
+        model: "anthropic/claude-sonnet-5",
+        now: new Date(Date.now() - ago),
+      })!,
+    choose: (session: string) =>
+      chooseSpawnModel(cwd, { role: "verifier" }, "opencode", {}, opencodeSubagentModel, {
+        session,
+      }),
+  };
+};
+
+test("G the primary marked 13 hours ago, W leads on that provider, on an unknown and on another one spawn, T only the last one's spawn tries it", () => {
+  const { limit, choose } = tryBench();
+  limit(13 * HOUR);
+  rememberSessionModel("same", "anthropic/claude-opus-5");
+  rememberSessionModel("other", "openai/gpt-5.5");
+  const models = ["same", "unheard", "other", "other"].map((session) => choose(session).model);
+  const next = "openai/gpt-5.5";
+  expect(models).toEqual([next, next, "anthropic/claude-sonnet-5", next]);
+});
+
+test("G a try that hits the limit again, W its worker died, T the lead gets the spawn to send on the next model, though that prompt was sent again before; with no room left it hears when", () => {
+  const { limit, choose } = tryBench();
+  rememberSessionModel("lead", "mistral/large");
+  const worker = { label: "subagent workit-verifier", prompt: "Verify PR 12.\nMore." };
+  expect(redispatchNote(limit(13 * HOUR), worker)).toContain("Re-dispatch it once");
+  expect(choose("lead").model).toBe("anthropic/claude-sonnet-5");
+  const note = redispatchNote(limit(0), worker);
+  expect(note).toContain(
+    'Send it again now: subagent with agent: "workit-verifier", model: "openai/gpt-5.5" and the same description and prompt (it begins "Verify PR 12.")',
+  );
+  // The next death is no try.
+  expect(redispatchNote(limit(0), worker)).toContain("do not re-dispatch it again");
+  // The limit is named once, not again after the failed try.
+  expect(choose("lead").note).toContain("fell back past");
+  expect(choose("lead").note).not.toContain("fell back past");
+  const lost = { ...limit(0), tried: true };
+  markExhausted("openai", new Date(Date.now() + HOUR), "limit");
+  expect(redispatchNote(lost, worker)).toContain("Send it again after the reset");
 });
 
 test("G two leads in one checkout and a limit, W each spawns the role twice, T each hears of the limit once", () => {

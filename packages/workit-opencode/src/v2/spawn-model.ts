@@ -78,6 +78,7 @@ export const applySpawnModel = (
     "opencode",
     { model: fields.model },
     opencodeSubagentModel,
+    { session: event.sessionID },
   );
   // A role agent already runs on its primary model: nothing to fill or say.
   const agentModel =

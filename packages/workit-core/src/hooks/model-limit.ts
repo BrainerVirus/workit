@@ -25,7 +25,9 @@ import {
   promptKey,
   providerOf,
   shortTime,
+  tryRuns,
 } from "../core/model-fallback";
+import { resolveAvailableRoleModel, roleForAgentType } from "../core/role-models";
 import { redactProse } from "../forge/redact";
 
 export type UsageLimit = {
@@ -205,6 +207,10 @@ export type LimitSeen = {
   key: string;
   until: string;
   reason: string;
+  /** Where it was hit, and whether by the one spawn that tried a marked model. */
+  cwd: string;
+  host: string;
+  tried: boolean;
 };
 
 /**
@@ -242,18 +248,40 @@ export const recordUsageLimit = (
   const alone =
     scope.covers === "model" ? context.model?.toLowerCase().replace(/^[^/]*\//u, "") : family;
   const key = alone ? `${provider}/${alone}` : provider;
-  const until =
-    resetAt && resetAt.getTime() > now.getTime()
-      ? resetAt
-      : new Date(now.getTime() + limitWindowMs(context.cwd));
+  const resetKnown = !!resetAt && resetAt.getTime() > now.getTime();
+  const until = resetKnown ? resetAt : new Date(now.getTime() + limitWindowMs(context.cwd));
+  const tried = tryRuns(provider);
   const reason = quoted(text);
-  const entry = markExhausted(key, until, reason, now, undefined, scope);
-  return { provider, key, until: entry.until, reason };
+  const entry = markExhausted(key, until, reason, now, undefined, {
+    ...scope,
+    resetKnown,
+  });
+  const { cwd, host } = context;
+  return { provider, key, until: entry.until, reason, cwd, host, tried };
 };
 
 /** Whether the limit still stands: no later turn has ended its mark. */
 const stillHeld = (seen: LimitSeen, now: Date): boolean =>
   exhaustedProviders(now).some((one) => one.provider === seen.key);
+
+/**
+ * After a try that hit the limit again: the spawn to send now, on the next
+ * model of the role with room. Such a worker was sent only to look, so it is
+ * sent again even when its prompt was once before.
+ */
+const resendNote = (
+  seen: LimitSeen,
+  worker: { label: string; prompt: string | null },
+  now: Date,
+): string => {
+  const agent = /^subagent (\S+)$/u.exec(worker.label)?.[1] ?? "general";
+  const role = roleForAgentType(agent, worker.prompt);
+  const next = role && resolveAvailableRoleModel(seen.cwd, role, seen.host, now);
+  const which = worker.prompt ? ` (it begins "${quoted(worker.prompt).slice(0, 120)}")` : "";
+  return next && !next.allExhausted
+    ? `It was the one try whether that limit is over. Send it again now: subagent with agent: "${agent}", model: "${next.model}" and the same description and prompt${which}.`
+    : `It was the one try whether that limit is over, and no other model of its role has room. Send it again after the reset with the same prompt${which}, or name a model of another provider on the spawn.`;
+};
 
 /**
  * The note for the lead when a worker died on a usage limit: re-dispatch it
@@ -267,6 +295,7 @@ export const redispatchNote = (
 ): string => {
   const held = stillHeld(seen, now);
   const opening = `Workit: ${worker.label} died on a usage limit (${seen.reason || seen.provider}); ${held ? `${seen.key} is marked exhausted until ${shortTime(seen.until)}` : `the limit of ${seen.key} is over by now`}.`;
+  if (held && seen.tried) return `${opening} ${resendNote(seen, worker, now)}`;
   if (worker.prompt && !claimRedispatch(promptKey(worker.prompt), now))
     return `${opening} It was already re-dispatched once after a limit: do not re-dispatch it again; check \`workit models show\` and wait for the reset or add a model of another provider to its role.`;
   if (!held) return `${opening} Re-dispatch it once with the same prompt.`;

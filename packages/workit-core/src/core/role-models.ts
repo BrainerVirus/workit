@@ -415,6 +415,15 @@ const roleLabel = (selector: RoleSelector): string => {
 const unknownTierText = (word: string): string =>
   `workit spawn gate: TIER: ${word.slice(0, 40)} is not a tier; the tiers are ${MODEL_TIERS.join(", ")}.\nRetry as: \`TIER: standard\` (or another of them) in place of that line, then spawn again.`;
 
+/** The model each session answers with, where the host's events say it (OpenCode). */
+const sessionModels = new Map<string, string>();
+const MAX_SESSIONS = 256;
+export const rememberSessionModel = (session: string, model: string): void => {
+  sessionModels.delete(session);
+  sessionModels.set(session, model);
+  if (sessionModels.size > MAX_SESSIONS) sessionModels.delete(sessionModels.keys().next().value!);
+};
+
 export type SpawnContext = {
   dir?: string;
   /** The lead's session: each hears once why a role is past its models. */
@@ -468,9 +477,10 @@ export const chooseSpawnModel = (
   }
   // A list for every host may name models this host cannot take: those are passed over.
   const takes = all.filter((one) => accept(one.model));
-  // A spawn that names the marked model is one that was told to try it.
+  // A lead on that provider shows by its own answers whether the limit is over.
+  const lead = providerOf(sessionModels.get(session ?? "") ?? "", host);
   const mayTry = (mark: Mark, model: string): boolean =>
-    !quiet && (givenModel ? accept(givenModel) === accept(model) : claimTry(mark));
+    !quiet && !givenModel && !!lead && providerOf(model, host) !== lead && claimTry(mark);
   const resolved = firstAvailable(takes.length ? takes : all, host, new Date(), mayTry);
   if (!resolved) return none;
   const label = roleLabel(selector);
