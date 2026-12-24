@@ -367,10 +367,11 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       });
       return NONE;
     case "context.turn": {
-      const back = recordPersonSeen(input, event.prompt);
+      const typed = event.scheduled ? null : event.prompt;
+      const back = recordPersonSeen(input, typed);
       if (!usable(descriptor.context.perTurn)) return NONE;
       const overview = overviewOnReturn(input, back);
-      const asks = openAsksNote(input, event.prompt);
+      const asks = openAsksNote(input, typed);
       const current = turnContextText(input, descriptor);
       const turn = resendsOnChange(descriptor) ? changedTurnContext(input, current) : current;
       // A model switch (#435): the compact contract again, once.

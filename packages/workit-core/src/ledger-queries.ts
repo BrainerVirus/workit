@@ -521,8 +521,8 @@ export type RecentWork = {
   rows: StoredRow[];
   /** Input of `asksIn`, of any age. */
   asks: StoredRow[];
-  /** When a check run ended (epoch ms), and whose it was; most are in no row above. */
-  checked: { at: number; session: string | null }[];
+  /** When a check ran (epoch ms), and whose it was; most are in no row above. */
+  checked: { from: number; to: number; session: string | null }[];
   /** When the person typed something (epoch ms, oldest first), of any age and session. */
   seen: number[];
   /** When the rows start, where that is later than the wanted time. */
@@ -618,7 +618,14 @@ const stepsBack = (
         const head = line.toString("latin1", 0, 400);
         const ended = Date.parse(/"at":"([^"]+)"/u.exec(head)?.[1] ?? "");
         if (!(ended >= floor) || ended > now) continue;
-        checked.push({ at: ended, session: /"session":"([^"]+)"/u.exec(head)?.[1] ?? null });
+        const took = line.indexOf('"durationMs":');
+        const ran =
+          took < 0 ? 0 : Number.parseInt(line.toString("latin1", took + 13, took + 25), 10);
+        checked.push({
+          from: ended - (ran > 0 ? ran : 0),
+          to: ended,
+          session: /"session":"([^"]+)"/u.exec(head)?.[1] ?? null,
+        });
         if (now - ended > CHECK_DAYS_MS || !line.includes('"configured":true')) continue;
       } else if (!WORK_TYPES.has(type)) continue;
       const row = rowIn(line.toString("utf8"));

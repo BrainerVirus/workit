@@ -26,9 +26,9 @@ const MINUTE = 60_000;
 export const AWAY_MS = 30 * MINUTE;
 /** Less work than this while the person was away is nothing to catch up on. */
 export const WORKED_MS = 20 * MINUTE;
-/** One recorded step stands for work until the next, at most this long. */
+/** The last recorded step stands for work this long. */
 const STEP_MS = 10 * MINUTE;
-/** A helper without a step for this long is not shown as running. */
+/** Nothing recorded for this long: no work, and a helper is not shown as running. */
 const QUIET_MS = 30 * MINUTE;
 const HOUR_MS = 60 * MINUTE;
 const DAY_MS = 24 * HOUR_MS;
@@ -118,21 +118,37 @@ export const lastAbsence = (
   return null;
 };
 
-/** How much of an absence the steps that ended at `ends` cover; at each of `stops` all work ended. */
+type Span = { from: number; to: number };
+
+/**
+ * How much of an absence was work: from step to step where no more than
+ * QUIET_MS lie between, and while something ran (`busy`). A longer gap is none,
+ * and none goes through one of `stops`, where all work ended.
+ */
 const workIn = (
   ends: readonly number[],
-  from: number,
-  to: number,
-  stops: readonly number[] = [],
+  { from, to }: Span,
+  busy: readonly Span[],
+  stops: readonly number[],
 ) => {
+  const steps = ends.filter((each) => each > from && each <= to).toSorted((a, b) => a - b);
+  const spans = [...busy];
+  let near = false;
+  steps.forEach((end, at) => {
+    const before = steps[at - 1] ?? from;
+    near = end - before <= QUIET_MS && !stops.some((stop) => stop > before && stop <= end);
+    if (near) spans.push({ from: before, to: end });
+  });
+  const last = steps.at(-1) ?? null;
+  // The last step stands for a little more, when it was not a lone one.
+  if (last !== null && near)
+    spans.push({ from: last, to: Math.min(last + STEP_MS, ...stops.filter((at) => at > last)) });
   let worked = 0;
-  let last: number | null = null;
   let until = from;
-  for (const end of ends.filter((each) => each > from && each <= to).toSorted((a, b) => a - b)) {
-    const stop = Math.min(to, end + STEP_MS, ...stops.filter((each) => each > end));
-    worked += Math.max(0, stop - Math.max(end, until));
-    until = Math.max(until, stop);
-    last = end;
+  for (const span of spans.toSorted((a, b) => a.from - b.from)) {
+    const end = Math.min(to, span.to);
+    worked += Math.max(0, end - Math.max(until, span.from));
+    until = Math.max(until, end);
   }
   return { worked, last };
 };
@@ -457,13 +473,20 @@ const build = (
       !over(row.branch, row.at),
   );
   const replaced = new Set(rows.flatMap((row) => str(row.supersedes) ?? []));
+  const checks = read.checked.flatMap(({ from, to, session: of }) =>
+    own(of) ? [{ from, to }] : [],
+  );
   const ends = [
     ...rows.flatMap((row) =>
       row.type === "person.seen" || row.type === "check" ? [] : [ms(row.at)],
     ),
-    ...read.checked.flatMap(({ at, session: of }) => (own(of) ? [at] : [])),
+    ...checks.map(({ to }) => to),
   ];
-  const work = absence && workIn(ends, absence.from, absence.to, stops);
+  const busy = [
+    ...checks,
+    ...live.flatMap((each) => (each.kind === "check" ? [{ from: ms(each.since), to: now }] : [])),
+  ];
+  const work = absence && workIn(ends, absence, busy, stops);
   return {
     view: session ? "session" : "repository",
     session,

@@ -126,7 +126,7 @@ are left out too (Claude Code gives the context back before a hook can read the 
 
 **When it shows (slice 4).** At the first typed message after 30 min without one in any session of the repository, when the agent worked 20 min of them: the session's own view, or the
 repository's when only others worked. The model gets one line that says so. One file per absence makes it show once, whichever session, plugin instance or restarted host comes first.
-Work ends where the machine or, on OpenCode, the server started again. A message that waits behind a run, or arrives during one, gets it after the next tool: sent at once it could cost a model call.
+Work is the time from step to step with at most 30 min between, and the time a check ran; a longer gap is none. It ends where the machine or, on OpenCode, the server started again. A message that waits behind a run, or arrives during one, gets it after the next tool: sent at once it could cost a model call; after ten minutes of waiting it is dropped.
 Running has only the checks and helpers there, not the background commands: those are in SQLite, and a prompt waits for no database.
 Past 300 ms it shows nothing, and it does not come back for that absence. `workit catch-up --set off` turns it off. Measured on a ledger of 43 MB at load 11 to 15: 60 of 60 shown, about 120 ms more on Node;
 nothing to show costs 0 to 4 ms.

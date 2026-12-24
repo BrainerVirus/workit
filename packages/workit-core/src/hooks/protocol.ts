@@ -22,6 +22,8 @@ export type HookEvent =
       kind: "context.turn";
       /** The submitted prompt, on hosts whose per-turn event carries it. */
       prompt?: string | null;
+      /** The host says that its scheduler sent the prompt, not the person. */
+      scheduled?: boolean;
     }
   | {
       kind: "shell.pre";

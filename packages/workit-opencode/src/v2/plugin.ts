@@ -335,7 +335,13 @@ const setup = async (ctx: Context): Promise<() => void> => {
     return delivery === "queue" || session.running || session.undoStaged ? "hold" : "prompt";
   };
   /** What to show the person who is back, until a message can carry it without a model call of its own. */
-  const overviews = new Map<string, Overview>();
+  const overviews = new Map<string, Overview & { at: number }>();
+  /** The overview that waits for the session, once; after ten minutes its times are no longer right. */
+  const takeOverview = (sessionID: string): Overview | undefined => {
+    const waiting = overviews.get(sessionID);
+    overviews.delete(sessionID);
+    return waiting && Date.now() - waiting.at <= 10 * 60_000 ? waiting : undefined;
+  };
   /** `description` on the screen, `text` for the model before the prompt it goes with; false when it did not arrive in time. */
   const tell = async (sessionID: string, text: string, description: string): Promise<boolean> => {
     const sent = ctx.session
@@ -360,7 +366,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
     try {
       const session = await sessionFacts(ctx, sessionID);
       const back = session && prompt ? observePerson(root, session, prompt.text) : null;
-      if (back) overviews.set(sessionID, back);
+      if (back) overviews.set(sessionID, { ...back, at: Date.now() });
       if (session?.undoStaged && prompt) notTold(root, session);
       const asks =
         session && prompt && sameWorkspace(root, session.directory)
@@ -368,8 +374,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
           : null;
       const point = session && updatePoint(session, prompt?.delivery);
       if (!session || !point) return;
-      const overview = point === "hold" ? undefined : overviews.get(sessionID);
-      if (overview) overviews.delete(sessionID);
+      const overview = point === "hold" ? undefined : takeOverview(sessionID);
       if (!claude.serves(sessionID, session.model?.providerID)) {
         // A message of its own: a changed system prompt would cost the provider's prompt cache.
         const text = [point === "prompt" ? asks : null, overview?.note].filter(Boolean).join("\n");
@@ -395,7 +400,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
     const session = await sessionFacts(ctx, sessionID);
     if (!session || !sameWorkspace(root, session.directory)) return;
     const back = observePerson(root, session, "!");
-    if (back) overviews.set(sessionID, back);
+    if (back) overviews.set(sessionID, { ...back, at: Date.now() });
   };
   /** The session at the top of the family of `sessionID`: a subagent may have its own subagents. */
   const rootOf = async (sessionID: string): Promise<{ id: string; found: boolean }> => {

@@ -644,6 +644,22 @@ test.each([
   },
 );
 
+test("Given an overview that waits for a tool longer than ten minutes, Then it is dropped", async () => {
+  for (const [minutes, shown] of [
+    [9, 1],
+    [11, 0],
+  ]) {
+    const { root } = standingRepo();
+    leftAlone(root);
+    const host = await boot(root, OTHER);
+    host.current.time = RUNNING;
+    await host.prompt(LEAD, "hello");
+    setSystemTime(new Date(Date.now() + minutes * 60_000));
+    await host.tool(LEAD);
+    expect(overviews(host.sent), String(minutes)).toHaveLength(shown);
+  }
+});
+
 test("Given a person whose first act is a `!` line, Then the overview comes with their next message", async () => {
   const { root } = standingRepo();
   leftAlone(root);

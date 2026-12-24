@@ -9,6 +9,7 @@ import { lastAbsence, readCatchUp, type CatchUp } from "@/packages/workit-core/s
 import { recapLines } from "@/packages/workit-core/src/catch-up-agent";
 import { groupMerges, type Merged } from "@/packages/workit-core/src/catch-up-done";
 import { personLines } from "@/packages/workit-core/src/catch-up-person";
+import { runningNow } from "@/packages/workit-core/src/catch-up-running";
 import { wordsFor } from "@/packages/workit-core/src/catch-up-words";
 import { openProcs } from "@/packages/workit-core/src/core/procs";
 import { leaseDir, processStart } from "@/packages/workit-core/src/core/resources";
@@ -83,7 +84,14 @@ const stateOf = (
   { root, env }: { root: string; env: NodeJS.ProcessEnv },
   options: { session?: string; since?: number; stops?: number[] } = {},
 ): CatchUp => {
-  const read = readCatchUp(root, { session: null, env, now: NOW, stops: [], ...options });
+  const read = readCatchUp(root, {
+    session: null,
+    env,
+    running: runningNow,
+    now: NOW,
+    stops: [],
+    ...options,
+  });
   if (!read.ok) throw new Error(read.error);
   return read.value;
 };
@@ -807,12 +815,13 @@ test("Given a machine or a host that started again during the absence, Then work
   const place = repo(rows(repo([]).root));
   const minutes = (state: CatchUp) => Math.round((state.away?.workedMs ?? 0) / MINUTE);
   const on = stateOf(place);
-  expect([minutes(on), on.away?.working, on.running.length]).toEqual([51, true, 1]);
+  expect([minutes(on), on.away?.working, on.running.length]).toEqual([36, true, 1]);
+  // The early steps, the way to them, and nothing for the hours without one.
   // Four minutes after the last early step, and again just before the return.
   const off = stateOf(place, {
     stops: [NOW - 5 * HOUR + 40 * MINUTE, NOW - 5 * MINUTE],
   });
-  expect([minutes(off), off.away?.working, off.running.length]).toEqual([40, false, 0]);
+  expect([minutes(off), off.away?.working, off.running.length]).toEqual([36, false, 0]);
   expect(person(off)).toStartWith("You were away 5 h. The agent stopped at 07:39.\n");
 });
 
@@ -827,4 +836,20 @@ test("Given checks of another session during the absence, Then they are no work 
   const place = repo([seen(3 * HOUR), ...checks]);
   expect(stateOf(place, { session: LEAD }).away?.workedMs).toBe(0);
   expect(stateOf(place).away?.workedMs).toBe(HOUR);
+});
+
+test("Given a gap over thirty minutes between two steps, Then it counts as work only as long as a check ran in it", () => {
+  const step = (ago: number): Row => ({ type: "ruling", ago, what: "x" });
+  const rows = [seen(10 * HOUR), step(10 * HOUR - 5 * MINUTE), step(HOUR)];
+  const worked = (...more: Row[]) =>
+    (stateOf(repo([...rows, ...more])).away?.workedMs ?? 0) / MINUTE;
+  expect(worked()).toBe(5);
+  const suite: Row = {
+    type: "check",
+    ago: 5 * HOUR,
+    name: "x",
+    result: "passed",
+    durationMs: 45 * MINUTE,
+  };
+  expect(worked(suite)).toBe(50);
 });
