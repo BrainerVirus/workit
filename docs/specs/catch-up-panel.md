@@ -9,8 +9,9 @@ how it comes. Here is what it got after the first days of use. Where the two dif
   the message box, at its right end: 45% of the width, so that the left half stays for the app's chips and the middle for its button
   to the newest message. It shows the section, the place (`Needs you 2/5`) and the item, one after the other in the panel's order, 4 s
   or more by length, then from the start. A longer item goes by once. A click opens the panel at that item.
-- **It stands** under the pointer, with the keyboard on it, after its pause button and in a hidden window; then no timer waits. With
-  reduced motion the texts change without rolling, a long one in steps. One item alone stands (a long one after it went by once).
+- **It stands** under the pointer, after its pause button (Tab reaches it; it holds until it is pressed again), after an arrow key on
+  the chip, which goes to the next item or the one before, and in a hidden window; then no timer waits. The keyboard on it alone does
+  not stop it. With reduced motion the texts change without rolling, a long one in steps. One item alone stands (a long one after it went by once).
 - **Remembered.** The choice holds for every later panel, also after a restart; the first is whole.
 - **Narrow windows.** At 420 points the chip has the section and the place only.
 - **Quote.** Each item has a sign, on hover and by keyboard (one stop of the Tab key, then the arrows). It opens a box like the app's
@@ -39,25 +40,33 @@ Contract 1.22, tried in OpenCode Desktop 2.6.7 with a part that only tries thing
 | Reduced motion | yes | `App.ReducedMotion()` (the system's or the app's setting) and `ReducedMotionChanged`; the app stops `loop` itself |
 | The window is hidden | yes | `App.VisibilityChanged` |
 | The pointer is on it | yes | `onHover` |
-| The keyboard is on it | **no event** | `Composer.FocusChanged` tells only about the message box. Found: the app scrolls a scroll box to what gets the keyboard. So the chip stands one point too low in such a box, and the scroll is the sign; that it left is known when the message box has it again |
+| The keyboard is on it | **no** | no event. The app sometimes scrolls a scroll box to what gets the keyboard, which is no sign to build on: on a fresh start it did not. Keys that are pressed there arrive (`keys`, `onKey`) |
 | A value over restarts | yes | `Store.Value`, named under `[[stores]]`; asks for no capability |
 | A chip in the row of the app's own chips ("2 subagents") | in part | `AddComposerPill`: the app places it right of its own pill, or at the left when alone, and draws it: one label, cut with "…" at 280 points, an icon, a click or a menu. No own drawing in it, so no rolling text; no event for the pointer or the keyboard |
 | An own chip floated into that row | in part | from `composer.before`, with height 0 and `pin: { bottom: 10 }`: this is what is built. The app keeps the strip free (32 points, 10 above the message box) whether it has chips or not, so nothing jumps and nothing lies under it. Nothing tells how wide the app's chips are, so it cannot stand right beside them |
 | Messages that wait in the queue | yes | they stand between the strip and `composer.before`, where the chip would cover them. `Server.Resource` reads the session's inbox; while something is queued the chip has a row of its own |
-| A command, also as `/name` | yes | `AddCommand` with `slash`; the app runs it without a message |
+| A command, also as `/name` | yes | `AddCommand` with `slash`; the app runs it without a message. It is offered only where there is a message box (`Composer.Active`), so not in a subagent's session |
 | Ask the server part | yes, with the capability `server-rpc` | `ctx.rpc.register` there, `Server.RpcAsync` here. The app names the capability when it asks to enable the part |
 | What is selected in a text | **no** | `selectable` lets the person copy; no event and no reading, for one text or for several |
-| A quote for the message | yes | `Composer.AttachQuote({ text, label, source })` puts the app's own card into the message box; a click on the card opens the app's field for a comment. It takes no comment and gives no id, so `UpdateAttachment` cannot add one. `Composer.AttachNote({ title, text })` can carry both: with a comment the quote stands under it on such a card |
-| A box with a text field beside an item | yes | `AddPopover` at the item's `key`, with `ui.field` over `CreateEditor`: the app's own field, with its input methods, paste and undo. The app gives it the keyboard and closes it. No event for a double click |
+| A quote for the message | yes | `Composer.AttachQuote({ text, label, source })` puts the app's own card into the message box; a click on the card opens the app's field for a comment. It takes no comment and gives no id, so `UpdateAttachment` cannot add one. `Composer.AttachNote({ title, text })` can carry both: with a comment the quote stands under it on such a card. `Composer.Quotable()` is false while the message box takes a shell command; then no item has the sign |
+| A box with a text field beside an item | yes | `AddPopover` at the item's `key`, with `ui.field` over `CreateEditor`: the app's own field, with its input methods, paste and undo. The app gives it the keyboard. Of its own the field takes the first Escape and only gives up the keyboard, so it hands Escape over (`keys`) and one press closes the box. No event for a double click |
 
 CPU of the whole app on one core, 12 s each, drawn by software in a virtual display: nothing moves 0.5 to 1.5%; `slide` 8%
 (52 frames a second); own frames 29% at 57, 19% at 28, 11% at 19. So the app moves the text, and the part only starts and ends it.
 
-The finished chip, 5 minutes each, the same way: closed 0.15% of a core; small and going, with a long item among nine, 1.8%; small
-with one item 0%. The app had 206 MB in all three.
+The finished chip on one core, by how the frames reach the display, which costs more than the drawing:
+
+| | Drawn by software | A display without direct rendering |
+| --- | --- | --- |
+| A text goes by (57 frames a second) | 2.5 to 8% | 17% |
+| Nine items, one of them long, on average | 2 to 3.5% | 8% |
+| It stands, or one item, or closed | 0 to 0.2% | 0 to 0.5% |
+
+The app takes no rate for `slide`. Own frames cost more each, so only a jerky text would be cheaper. Memory: 206 MB with it and without.
 
 Tried live with a scripted provider, from an isolated profile: light and dark, 1280 and 420 points, a subagent that starts and ends, queued
-messages, three windows on one session, another session and back, `--reduced-motion`, restarts, a real absence. Not tried: a hidden
+messages, three windows on one session, another session and back, `--reduced-motion`, restarts, a real absence, a subagent's session, a shell command and an open question in the message box, paste and undo in
+the comment. Not tried: a hidden
 window (the display had no window manager; a test covers it), a screen reader, input methods, macOS and Windows.
 
 ## Limits
