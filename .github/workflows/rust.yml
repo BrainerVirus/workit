@@ -62,12 +62,13 @@ jobs:
           set -euo pipefail
           rust=true
           if [[ "$EVENT" == pull_request ]]; then
-            # --no-renames lists both sides of a move.
-            files=$(git diff --no-renames --name-only HEAD^1 HEAD)
+            # --no-renames lists both sides of a move; -z leaves a name that is
+            # not ASCII as it is, without quotes before `crates/`.
+            files=$(git diff -z --no-renames --name-only HEAD^1 HEAD | tr '\0' '\n')
             printf '%s\n' "$files"
             # 1 is "no line matches"; anything above is an error of grep.
             found=0
-            grep -qE "$RUST" <<<"$files" || found=$?
+            grep -qaE "$RUST" <<<"$files" || found=$?
             if [[ -n "$files" && "$found" == 1 ]]; then rust=false; fi
           fi
           echo "rust=$rust" | tee -a "$GITHUB_OUTPUT"
