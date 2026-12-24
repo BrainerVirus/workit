@@ -1,6 +1,6 @@
 # The working record: save, recap, catch-up, away
 
-Status: accepted 2026-12-23 (#1203, #1252, #1322, #1323). Slices 1 to 3 are built; `--all` comes with slice 7.
+Status: accepted 2026-12-23 (#1203, #1252, #1322, #1323). Slices 1 to 4 are built; `--all` comes with slice 7.
 
 One record, four uses. Work is **saved** as it goes on and at a compaction; the agent gets a **recap**; the person gets
 a **catch-up**; **away** lets the agent go on without the person. No model turn of its own, no daemon, no second store.
@@ -56,6 +56,8 @@ The rule (about 60 tokens of standing text): when something waits for the person
 
 Out: the question tool returned an answer; a fact settles it (merged, released); or `--done <id>`.
 An answer only adds: what a newer list leaves out stays open, since a missed line would close a real question. An id, not a position: another answer may have moved it.
+A line that starts with an item's id is that item, in whatever words: reworded without it, one to-do became two (five in one evening). The note asks for the id; nothing is guessed by likeness.
+On OpenCode every answer of the run is read, not only the last. An item with a command in a code block below it keeps the first line of that block.
 
 **The note.** When the person writes, the agent gets the open items with their ids, quoted as its own earlier words (at most 10 lines and 200 tokens, 4,000 tokens in a session): close what is done, the rest stays open.
 Only when the open set changed since the last note, a `?` item is about to expire, or the agent lost the note (a compaction, a resume, an undo).
@@ -118,8 +120,18 @@ are left out too (Claude Code gives the context back before a hook can read the 
 | Host | To the person, no model turn |
 | --- | --- |
 | Claude Code | `systemMessage` of `UserPromptSubmit` and `SessionStart`: tried, shown at once |
-| OpenCode | `session.synthetic` with `resume: false`: tried in the TUI, all lines of the `description` show at once, the model gets one short line. Desktop: **not tried**, first proof of slice 4 |
+| OpenCode TUI | `session.synthetic` with `resume: false`: tried, all lines of the `description` show at once |
+| OpenCode Desktop (2.6.7) | the same message: tried, **one line shows**; a click and then pointing at it shows the rest. So the first line has the absence, the first thing that waits and the number of new results. Two notices side by side, such as OpenCode's own "Instructions updated" after a restart, fold into "2 Notices" |
 | Codex | `systemMessage`: documented, not tried |
+
+**When it shows (slice 4).** At the first typed message after 30 min without one in any session of the repository, when the agent worked 20 min of them: the session's own view, or the
+repository's when only others worked. The model gets one line that says so. One file per absence makes it show once, whichever session, plugin instance or restarted host comes first.
+Work ends where the machine or, on OpenCode, the server started again. A message that waits behind a run, or arrives during one, gets it after the next tool: sent at once it could cost a model call.
+Past 300 ms it shows nothing, and it does not come back for that absence. `workit catch-up --set off` turns it off. Measured on a ledger of 43 MB at load 11 to 15: 60 of 60 shown, about 120 ms more on Node;
+nothing to show costs 0 to 4 ms.
+
+**Desktop in full: tried, not built.** A `./gui-experimental` part of the plugin (a manifest and 25 lines of JavaScript) puts the whole text above the composer as soon as the message is sent.
+It is a new part of the package, and the app asks the person to enable it, again after each change of its files.
 
 ## I am away
 
