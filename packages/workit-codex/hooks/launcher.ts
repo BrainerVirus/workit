@@ -73,7 +73,11 @@ if (tooOld) {
 // The owned CLI first on this process's PATH, before anything probes for
 // `workit` (core/cli-locate: owned launcher, else owned current, else PATH).
 const { useOwnedWorkitCli } = await import("@workit-dev/core/src/core/cli-locate");
-useOwnedWorkitCli();
+try {
+  useOwnedWorkitCli();
+} catch {
+  // No home directory: the runtime below says so, and the hook fails open.
+}
 const { maybeHeavy, stateDir } = await import("@workit-dev/core/src/core/heavy-words");
 const { configDir } = await import("@workit-dev/core/src/core/workit-paths.mjs");
 const { standingPending } = await import("@workit-dev/core/src/hooks/standing-signal");

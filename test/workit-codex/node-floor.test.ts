@@ -5,6 +5,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { bareNodeEnv, fakeNode } from "../shared/helpers/hook-node";
 
 // Never the shared /tmp itself: a hook resolving the store there would move a
@@ -99,3 +100,42 @@ test("Given no Node 24, When Codex fires SessionStart, Then the hook output tell
   expect(out.hookSpecificOutput.hookEventName).toBe("SessionStart");
   expect(out.hookSpecificOutput.additionalContext).toContain("Workit hooks are off");
 });
+
+// An account without a record and no HOME: every event answers, none with a stack.
+const NO_HOME = path.join(HOOK_CWD, "no-home.mjs");
+writeFileSync(
+  NO_HOME,
+  `import os from "node:os";
+const none = () => { throw new Error("uv_os_homedir returned ENOENT"); };
+os.homedir = none; os.userInfo = none;`,
+);
+test("Given no home directory, When Codex hooks fire, Then each fails open with one line that says to set HOME", () => {
+  const dist = builtDist();
+  for (const event of ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"]) {
+    const input = JSON.stringify({
+      hook_event_name: event,
+      session_id: "s1",
+      cwd: HOOK_CWD,
+      ...(event.endsWith("ToolUse")
+        ? { tool_name: "bash", tool_input: { command: "git commit -m x" } }
+        : {}),
+    });
+    const child = spawnSync("node", ["--import", pathToFileURL(NO_HOME).href, dist], {
+      input,
+      encoding: "utf8",
+      timeout: 30_000,
+      env: {
+        ...bareNodeEnv({}),
+        HOME: "",
+        USERPROFILE: "",
+        WORKIT_STATE_DIR: "",
+        XDG_STATE_HOME: "",
+      },
+    });
+    expect(child.status, `${event}: ${child.stderr}`).toBe(0);
+    expect(child.stderr.trim(), event).toMatch(
+      /^\[workit\] Codex hook unavailable: [^\n]*no home directory: [^\n]*set HOME [^\n]*$/u,
+    );
+    expect(() => JSON.parse(child.stdout), event).not.toThrow();
+  }
+}, 60_000);

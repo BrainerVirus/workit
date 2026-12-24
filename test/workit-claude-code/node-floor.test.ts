@@ -4,9 +4,10 @@
 // the agent once.
 import { expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { bareNodeEnv, fakeNode } from "../shared/helpers/hook-node";
 import { PLUGIN_DIR } from "./plugin-helpers";
 
@@ -68,3 +69,41 @@ test("Given Node 20 and no Node 24, When SessionStart fires, Then additionalCont
   expect(out.hookSpecificOutput.additionalContext).toContain("22.19.0");
   expect(out.hookSpecificOutput.additionalContext).toContain("workit setup");
 });
+
+// An account without a record and no HOME: every event answers, none with a stack.
+const NO_HOME = path.join(HOOK_CWD, "no-home.mjs");
+writeFileSync(
+  NO_HOME,
+  `import os from "node:os";
+const none = () => { throw new Error("uv_os_homedir returned ENOENT"); };
+os.homedir = none; os.userInfo = none;`,
+);
+for (const event of ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"])
+  test(`Given no home directory, When ${event} fires, Then the launcher fails open with one line that says to set HOME`, () => {
+    const input = JSON.stringify({
+      hook_event_name: event,
+      session_id: "s1",
+      cwd: HOOK_CWD,
+      ...(event.endsWith("ToolUse")
+        ? { tool_name: "Bash", tool_input: { command: "git commit -m x" } }
+        : {}),
+    });
+    const child = spawnSync("node", ["--import", pathToFileURL(NO_HOME).href, LAUNCHER], {
+      input,
+      encoding: "utf8",
+      timeout: 30_000,
+      env: {
+        ...bareNodeEnv({}),
+        HOME: "",
+        USERPROFILE: "",
+        WORKIT_STATE_DIR: "",
+        XDG_STATE_HOME: "",
+      },
+    });
+    expect(child.status, child.stderr).toBe(0);
+    expect(child.stderr.trim()).toMatch(
+      /^\[workit\] Claude Code hook unavailable: no home directory: [^\n]*set HOME [^\n]*$/u,
+    );
+    const loud = event === "SessionStart" || event === "UserPromptSubmit";
+    expect(JSON.parse(child.stdout).systemMessage?.includes("set HOME") ?? false).toBe(loud);
+  });

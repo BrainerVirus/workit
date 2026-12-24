@@ -112,8 +112,14 @@ const failOpen = (reason) => {
 };
 
 // One-time move of a pre-XDG state or config dir (macOS ~/Library/Application
-// Support/workit), before anything reads or writes the new one.
-migrateLegacyDirs();
+// Support/workit), before anything reads or writes the new one. It throws
+// without a home directory: then no runtime loads, and the hook fails open.
+let noHome = null;
+try {
+  migrateLegacyDirs();
+} catch (error) {
+  noHome = error instanceof Error ? error.message : String(error);
+}
 
 // A Node below this package's own engines minimum cannot load dist. The launcher
 // then looks for a Node that can (bin/node-resolve.mjs: $WORKIT_NODE, the node
@@ -137,7 +143,7 @@ const foundNode = process.env.WORKIT_HOOK_NODE_VERSION || process.versions.node;
 const tooOld = hookNode ? floorMessage(foundNode, hookNode.floor, hookNode.range) : null;
 // isStart runs only when no Node >= the floor was found: it records the failure row.
 let floorEvent;
-if (tooOld && hookNode)
+if (tooOld && hookNode && !noHome)
   process.exit(
     await handleBelowFloor({
       host: "Claude Code",
@@ -917,6 +923,8 @@ if (lateDeny) {
   );
 } else if (quietStop || fastAllow) {
   process.stdout.write("{}\n");
+} else if (noHome) {
+  failOpen(noHome);
 } else if (fromSource) {
   const run = spawnSync(process.env.WORKIT_BUN ?? "bun", [source], {
     input: payload,
