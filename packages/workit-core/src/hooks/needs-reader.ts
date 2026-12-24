@@ -33,7 +33,7 @@ const MOST = 100;
 const ASIDE =
   /(?<![\p{L}\d'’-])(?:(?:only )?if|when(?:ever)?|once|until|unless|after(?! that)|before|while|because|since|as soon as|(?<=[\p{L}\d] )(?<!\b(?:and|but|so) )that(?= (?:still |really )?(?:needs?|waits?|is)\b)|(?<!\bafter )that(?![^,;:.?!]* (?:needs|waits|waiting|your)\b)|which|who|whose|what|how|why|si|cuando|hasta|porque|que|quando|até|se)(?![\p{L}\d'’-])[^,;:.?!()—–]*/giu;
 /** What somebody else said, or a name. */
-const QUOTED = /"[^"]*"|“[^”]*”|«[^»]*»|`[^`]*`/g;
+const QUOTED = /"[^"]*"|“[^“”]*”|«[^«»]*»|`[^`]*`/g;
 /** "What I need from you: …", "the only thing that needs you is …": the clause is the ask. */
 const CLEFT =
   /\bwhat you(?: still)? need to do\b|\b(?:(?:what|things?|one|step|part) (?:that )?(?:i )?(?:still )?needs? (?:from )?you(?: is\b| are\b|r?\s*:)|(?:one|two|three|only)\b[^,;:.?!]{0,40} that (?:still )?needs? you)/i;
@@ -217,8 +217,12 @@ const states = (said: string): boolean => {
   return ASKS.test(main) && !NOT_ASKED.test(main);
 };
 
+/** Longer than this no sentence is one that a person is asked. */
+const SENTENCE_MAX = 2_000;
+
 /** `open`: where a question is still one; `quiet`: the answer says that nothing waits. */
 const asking = (sentence: string, open: boolean, quiet = false): boolean => {
+  if (sentence.length > SENTENCE_MAX) return false;
   const said = plain(sentence.replace(BULLET, "$2").replace(QUOTED, "…"));
   return (
     said.length > 5 &&

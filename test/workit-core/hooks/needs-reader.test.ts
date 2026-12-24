@@ -263,3 +263,32 @@ test("Given an answer that only quotes that nothing needs the person, When it is
   for (const quote of ['"Nothing needs you"', "“Nothing needs you”", "`Needs you: nothing`"])
     expect(guessed(`The panel no longer says ${quote} too early.\n\n${ask}`), quote).toEqual([ask]);
 });
+
+test("Given 100 KB of one mark, space or word, When the answer is read, Then no pattern is quadratic", () => {
+  const marks = Array.from("\"“”«»`'’*_#-–—+•()[]{}|<>~?!.,;:¿¡ \t\r1aé");
+  const words = [
+    "\n",
+    "- ",
+    "1. ",
+    "> ",
+    "a ",
+    "that ",
+    "if ",
+    "once you ",
+    "nothing ",
+    "needs you ",
+    "your ",
+  ];
+  const slow = ["", "**Needs you**\n1. ", "**Needs you**\n", "# ", "**"].flatMap((start) =>
+    [...marks, ...words].flatMap((unit) => {
+      const answer = `${start}${unit.repeat(100_000 / unit.length)} x`;
+      const from = performance.now();
+      readList(answer);
+      readSentences(answer);
+      const took = Math.round(performance.now() - from);
+      // Under 100 ms on a quiet machine; a quadratic one takes seconds.
+      return took > 1500 ? [`${JSON.stringify(start + unit)}: ${took} ms`] : [];
+    }),
+  );
+  expect(slow).toEqual([]);
+}, 120_000);
