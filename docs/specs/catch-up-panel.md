@@ -8,9 +8,10 @@ how it comes. Here is what it got after the first days of use. Where the two dif
 - **Small.** A button beside the x makes it a chip of the size and ground of the app's own ("2 subagents"), in the same strip above
   the message box, at its right end: 45% of the width, so that the left half stays for the app's chips and the middle for its button
   to the newest message. It shows the section, the place (`Needs you 2/5`) and the item, one after the other in the panel's order, 4 s
-  or more by length, then from the start. A longer item goes by once. A click opens the panel at that item.
+  or more by length, then from the start. A longer item goes by once in each of the first two rounds; from the third on it stands, cut with "…", since
+  a moving text costs the battery. New data, the end of a pause, an arrow key or a new panel start two rounds anew. A click opens the panel at that item.
 - **It stands** under the pointer, after its pause button (Tab reaches it; it holds until it is pressed again), after an arrow key on
-  the chip, which goes to the next item or the one before, and in a hidden window; then no timer waits. The keyboard on it alone does
+  the chip, which goes to the next item or the one before, in a hidden window and in one that is not the active one; then no timer waits. The keyboard on it alone does
   not stop it. With reduced motion the texts change without rolling, a long one in steps. One item alone stands (a long one after it went by once).
 - **Remembered.** The choice holds for every later panel, also after a restart; the first is whole.
 - **Narrow windows.** At 420 points the chip has the section and the place only.
@@ -54,13 +55,17 @@ Contract 1.22, tried in OpenCode Desktop 2.6.7 with a part that only tries thing
 CPU of the whole app on one core, 12 s each, drawn by software in a virtual display: nothing moves 0.5 to 1.5%; `slide` 8%
 (52 frames a second); own frames 29% at 57, 19% at 28, 11% at 19. So the app moves the text, and the part only starts and ends it.
 
-The finished chip on one core, by how the frames reach the display, which costs more than the drawing:
+The finished chip, nine items, one of them long, on a display without direct rendering, in percent of one core. The renderer is the
+software one of the test display; idle, it takes 1 to 5% by itself.
 
-| | Drawn by software | A display without direct rendering |
+| | The app | The renderer |
 | --- | --- | --- |
-| A text goes by (57 frames a second) | 2.5 to 8% | 17% |
-| Nine items, one of them long, on average | 2 to 3.5% | 8% |
-| It stands, or one item, or closed | 0 to 0.2% | 0 to 0.5% |
+| Closed | 0.3 to 0.8 | 0.2 to 4 |
+| The first two rounds | 10 | 6 |
+| From the third round on | 0.5 | 4 |
+
+So from the third round on the chip costs no more than a closed panel. While a text moves (57 frames a second) app and renderer took 17%
+together; with the drawing sent to the display by software Vulkan 2.5 to 8%.
 
 The app takes no rate for `slide`. Own frames cost more each, so only a jerky text would be cheaper. Memory: 206 MB with it and without.
 

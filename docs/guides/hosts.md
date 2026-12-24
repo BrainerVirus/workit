@@ -434,7 +434,8 @@ line in the conversation and the app asks again at its next start; to switch the
 - **Close and reopen.** The x, or Escape inside the panel, closes it. `/workit-catch-up`, or "Workit: show the
   catch-up" in the command palette, shows it again at any time as of now, without a message to the model.
 - **Make it small.** The button beside the x turns it into a chip at the right end of the row where the app shows
-  its subagents: one item after the other rolls through it, and a click opens the panel at that item. It stands still
+  its subagents: one item after the other rolls through it, and a click opens the panel at that item. After two rounds long
+  items no longer run through but are cut, to save the battery. It stands still
   under the pointer and after its pause button, which the Tab key reaches; the arrow keys on it go from item to item
   and pause it too. With reduced motion the texts change without rolling. The app remembers your choice.
 - **Quote.** Point at an item, or go to it with the Tab and arrow keys, and press the sign at its right: a box opens

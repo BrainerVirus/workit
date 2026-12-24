@@ -275,6 +275,7 @@ const app = (saved: Saved = {}) => {
       Text: () => editor.text,
       SetText: (text: string) => void (editor.text = text),
     }),
+    FocusChanged: signal("window-active"),
     AddSlot: ({ at, render }: { at: string; render: (typeof slots)[string] }) => {
       slots[at] = render;
     },
@@ -560,7 +561,7 @@ test("Given an item longer than the chip, Then it stands, goes by once to its en
   expect(shown(host)).toBe("Needs you 2/2 short");
 });
 
-test("Given the pointer, a pause or a hidden window, Then the chip stands where it is and no timer waits, and goes on afterwards", () => {
+test("Given the pointer, a pause, a hidden window or one that is not the active one, Then the chip stands where it is and no timer waits, and goes on afterwards", () => {
   const chip = (host: ReturnType<typeof app>) => keyed(host.draw("ses_a"), "chip").props;
   const halts: Record<string, [(host: ReturnType<typeof app>) => void, typeof chip]> = {
     pointer: [
@@ -570,6 +571,10 @@ test("Given the pointer, a pause or a hidden window, Then the chip stands where 
     pause: [
       (host) => press(host.draw("ses_a"), "Stop here"),
       (host) => press(host.draw("ses_a"), "Go on") as never,
+    ],
+    inactive: [
+      (host) => void host.fire("window-active", false),
+      (host) => host.fire("window-active", true) as never,
     ],
     hidden: [
       (host) => void host.fire("visible", false),
@@ -633,6 +638,53 @@ test("Given reduced motion, Then a long item goes on by what is in view, and not
   }
   // Each step leaves something of the last one in view.
   expect([...new Set(at)]).toEqual([0, 160, 300]);
+});
+
+test("Given two rounds, Then a long text goes by no more but stands, cut, while the items go on; a pause that ends, an arrow key, less in the panel and a new one start two rounds anew", async () => {
+  const later = () => {
+    const host = small(LONG_FIRST);
+    for (const round of [1, 2]) {
+      measure(host, 80);
+      host.pass(1.5);
+      expect(looped(host), `round ${round}`).toBeDefined();
+      host.pass(1 + 1.5 + 4);
+    }
+    return host;
+  };
+  const cut = (host: ReturnType<typeof app>) => keyed(host.draw("ses_a"), "cut");
+  const host = later();
+  for (let round = 3; round < 6; round += 1) {
+    expect(cut(host).props.truncate).toBe(true);
+    expect(looped(host)).toBeUndefined();
+    host.pass(4);
+    expect(shown(host)).toBe("Needs you 2/2 short");
+    host.pass(4);
+  }
+  const anew: Record<string, (host: ReturnType<typeof app>) => unknown> = {
+    pause: (each) => {
+      press(each.draw("ses_a"), "Stop here");
+      press(each.draw("ses_a"), "Go on");
+    },
+    arrow: (each) => {
+      for (const keyName of ["ArrowRight", "ArrowLeft"])
+        keyed(each.draw("ses_a"), "chip").props.onKey({ keyName });
+      press(each.draw("ses_a"), "Go on");
+    },
+    "less in it": async (each) => {
+      each.server.answer = panelOf([{ name: "Needs you", items: [{ text: LONG }] }]);
+      await each.fire("session-changed", { id: "ses_a", busy: true });
+      await each.fire("session-changed", { id: "ses_a", busy: false });
+    },
+    "a new one": (each) => each.message("ses_a", LONG_FIRST),
+  };
+  for (const [name, act] of Object.entries(anew)) {
+    const each = later();
+    expect(cut(each), name).toBeDefined();
+    await act(each);
+    measure(each, 80);
+    each.pass(1.5);
+    expect(looped(each), name).toBeDefined();
+  }
 });
 
 test("Given one item alone, Then no timer waits; a long one goes by once", () => {
@@ -874,7 +926,7 @@ test("Given a question that may be none, Then its sign stands with the marks, wh
 
 // OpenCode Desktop asks the person to enable the part again after each change of
 // these files. Change them, and this hash, only when that is worth the question.
-const HASH = "87823813bf1962d0c32f8652ccdddf6bcd78965a237114c84eceef83c4b57416";
+const HASH = "c1a3f8ad12a473a9ef9c05db0b1f657c0c23b7b51bd58757c8d8f685c5563448";
 
 test("Given the shipped files of the part, Then they are the ones the person was asked about, and ask for no capability but the one to ask Workit's server part", () => {
   const files = readdirSync(PART).toSorted();

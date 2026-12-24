@@ -25,6 +25,8 @@ const LETTERS = 15;
 /** A text longer than the chip: how fast it goes by, and how long its start and its end stand. */
 const SPEED = 80;
 const REST = 1.5;
+/** So often each long text goes by; a moving text costs the battery, so later it stands, cut. */
+const ROUNDS = 2;
 /** The app's `slide` starts again when it is over; it is taken off at this part of it, 0.4% before the end. */
 const CUT = 0.96;
 /** `slide` counts in widths of what it moves. */
@@ -201,6 +203,7 @@ module.exports = plugin.defineWindow((ctx) => {
     panel,
     at: 0,
     turn: 0,
+    rounds: 0,
     over: 0,
     gone: 0,
     run: null,
@@ -209,7 +212,7 @@ module.exports = plugin.defineWindow((ctx) => {
   let width = 0;
   let timer = null;
   let drawn = false;
-  const halts = { pointer: false, person: false, hidden: false };
+  const halts = { pointer: false, person: false, hidden: false, inactive: false };
 
   const cancel = () => {
     if (timer) task.cancel(timer);
@@ -227,14 +230,15 @@ module.exports = plugin.defineWindow((ctx) => {
     };
   };
   const tight = () => width > 0 && width < LEGIBLE;
+  const calm = () => line.rounds >= ROUNDS && !App.ReducedMotion();
   /** Seconds until the next step; null when there is none. */
   const wait = () => {
-    const { rows, at, turn, over, run } = line;
+    const { rows, at, rounds, over, run } = line;
     if (!rows.length || Object.values(halts).some(Boolean)) return null;
     if (run) return run.seconds;
-    if (tight()) return rows.length < 2 ? null : LEAST;
+    if (tight() || calm()) return rows.length < 2 ? null : LEAST;
     // One item alone goes by once if it is long, and then stands.
-    if (rows.length < 2 && (over === 0 || turn > 0)) return null;
+    if (rows.length < 2 && (over === 0 || rounds > 0)) return null;
     if (over > 0 && !App.ReducedMotion()) return REST;
     const letters = rows[at].text.length;
     const shown = over > 0 && width > 0 ? width / (width + over) : 1;
@@ -252,7 +256,11 @@ module.exports = plugin.defineWindow((ctx) => {
     drawn = false;
     const { at, over, gone, run } = line;
     if (run) line = { ...line, gone: over, run: null };
-    else if (gone >= over || tight()) go(at + 1);
+    else if (gone >= over || tight() || calm()) {
+      const rounds = line.rounds + (at + 1 === line.rows.length ? 1 : 0);
+      go(at + 1);
+      line = { ...line, rounds };
+    }
     else if (App.ReducedMotion())
       line = { ...line, gone: Math.min(over, gone + Math.max(OVERLAP, width - OVERLAP)) };
     else
@@ -282,6 +290,7 @@ module.exports = plugin.defineWindow((ctx) => {
     changed.Fire();
   };
   App.VisibilityChanged.Connect((visible) => halt("hidden", !visible));
+  ctx.FocusChanged.Connect((active) => halt("inactive", !active));
   App.ReducedMotionChanged.Connect(() => {
     line = { ...line, gone: 0, run: null };
     plan();
@@ -561,6 +570,15 @@ module.exports = plugin.defineWindow((ctx) => {
   /** The text in the chip: it stands, goes by, or stands where it was stopped. */
   const moving = ({ rows, at, over, gone, run, turn }) => {
     const text = ui.text(rows[at].text, { key: "text", size: 13, color: INK, noWrap: true });
+    if (calm())
+      return ui.text(rows[at].text, {
+        key: "cut",
+        w: "full",
+        size: 13,
+        color: INK,
+        noWrap: true,
+        truncate: true,
+      });
     if (gone === 0 && !run) return text;
     const slide = run && {
       loop: `slide:${run.seconds / CUT}:${(gone - over) / MOVER}:0`,
@@ -629,6 +647,7 @@ module.exports = plugin.defineWindow((ctx) => {
           go(at + (keyName === "ArrowUp" || keyName === "ArrowLeft" ? -1 : 1));
           // Whoever goes by hand reads on; the pause button lets it go on.
           halts.person = true;
+          line = { ...line, rounds: 0 };
           plan();
           changed.Fire();
         }),
@@ -676,8 +695,12 @@ module.exports = plugin.defineWindow((ctx) => {
                         w: "full",
                         h: ROW - 6,
                         align: "center",
-                        scrollX: true,
-                        onScroll: view.Handler(({ maxX }) => measured(turn, maxX)),
+                        ...(calm()
+                          ? {}
+                          : {
+                              scrollX: true,
+                              onScroll: view.Handler(({ maxX }) => measured(turn, maxX)),
+                            }),
                       },
                       [tight() ? null : moving(line)],
                     ),
@@ -694,7 +717,10 @@ module.exports = plugin.defineWindow((ctx) => {
               "pause",
               glyph(...(halts.person ? RESUME : PAUSE)),
               halts.person ? data.words.resume : data.words.pause,
-              view.Handler(() => halt("person", !halts.person)),
+              view.Handler(() => {
+                line = { ...line, rounds: 0 };
+                halt("person", !halts.person);
+              }),
             ),
           ),
           tall(closer(data.words, view.Handler(dismiss))),
@@ -730,7 +756,7 @@ module.exports = plugin.defineWindow((ctx) => {
             // The same panel with less in it: the person reads on where they are.
             const text = line.rows[line.at]?.text;
             const at = rows.findIndex((each) => each.text === text);
-            line = { ...line, id, rows };
+            line = { ...line, id, rows, rounds: 0 };
             if (at < 0) go(0);
             else line = { ...line, at };
           } else {
