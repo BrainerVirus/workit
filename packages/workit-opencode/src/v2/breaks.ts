@@ -6,13 +6,18 @@ import type { Context } from "@opencode/plugin/promise/plugin";
 import {
   askLine,
   breakBegins,
+  breakDone,
   breakLines,
   breakMode,
   breakPossible,
   breakWorth,
+  forSettings,
+  gaveUp,
   landedSince,
   nextMoment,
   readBreak,
+  startedLately,
+  stoppedLine,
   WARM_MS,
   writeBreak,
   type BreakFacts,
@@ -30,7 +35,8 @@ type Stored = {
   tokens?: Tokens;
   /** Of an answer: the one it came from. */
   model?: Model;
-  time?: { created?: number };
+  time?: { created?: number; completed?: number };
+  content?: unknown;
 };
 type Session = {
   id: string;
@@ -48,9 +54,50 @@ const sizeOf = ({ input, output, cache }: Tokens): number =>
 
 /** Sessions looked at after a restart. */
 const RECENT = 20;
-/** What the model gets with a line that is for the person. It costs a turn only when a `/compact` finds it waiting. */
-const FOR_PERSON =
-  "Workit showed the user a line about the size of this session. It is not for you. If your turn starts with this, end it with one word.";
+const isAnswer = ({ type, tokens }: Stored): boolean =>
+  // A compaction that failed has tokens too.
+  type === "assistant" && tokens !== undefined;
+
+/** When a stored message shows that the person was there (epoch ms), else 0. */
+const byPerson = ({ type, time, content }: Stored): number => {
+  if (type === "user" || type === "shell") return time?.created ?? 0;
+  const answered =
+    Array.isArray(content) &&
+    (content as { name?: unknown; state?: { status?: unknown } }[]).some(
+      ({ name, state }) => name === "question" && state?.status === "completed",
+    );
+  return answered ? (time?.completed ?? time?.created ?? 0) : 0;
+};
+
+/** Marks a line that is for the person alone. */
+const LINE = "workitLine";
+/** The host stores a line only with a text, and hands it to the model; `withoutLines` takes it out. */
+const LINE_TEXT = "(a line of Workit on the screen of the user, not a message)";
+/** Only when no message of anybody came with it: a `/compact` that finds the line waiting starts a turn. */
+const ALONE =
+  "Workit: the user wrote nothing. A line on their screen started this turn. There is nothing to do: call no tool and answer with one word.";
+
+type RequestMessage = { role?: unknown; content?: unknown; metadata?: Record<string, unknown> };
+
+/**
+ * Takes the lines for the person out of a request, so the model never reads
+ * them beside a message. `alone`: a turn that such a line alone started; it is
+ * returned with words of its own, to stand last.
+ */
+export const withoutLines = (messages: unknown[] | undefined): RequestMessage | null => {
+  if (!messages) return null;
+  const all = messages as RequestMessage[];
+  const own = (message: RequestMessage) => message.metadata?.[LINE] === true;
+  const turn = all.slice(all.findLastIndex(({ role }) => role !== "user") + 1);
+  const alone =
+    turn.some(own) &&
+    turn.every(
+      (message) =>
+        own(message) || JSON.stringify(message.content).includes("<conversation-checkpoint>"),
+    );
+  for (let at = all.length - 1; at >= 0; at -= 1) if (own(all[at])) all.splice(at, 1);
+  return alone ? { role: "user", content: [{ type: "text", text: ALONE }] } : null;
+};
 
 export const createBreaks = (
   ctx: Context,
@@ -62,6 +109,8 @@ export const createBreaks = (
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
   /** The last request of each session: most sessions are small, and need no look at all. */
   const sizes = new Map<string, number>();
+  /** When the person answered a question or ran a `!` line here; the messages say the rest. */
+  const here = new Map<string, number>();
   /** Counts what makes a look at a session old: a message, a run. */
   const turns = new Map<string, number>();
   const going = new Map<string, { at: number; before: number; piece: string | null }>();
@@ -78,7 +127,8 @@ export const createBreaks = (
   const show = (sessionID: string, description: string) =>
     ctx.session.synthetic({
       sessionID,
-      text: FOR_PERSON,
+      text: LINE_TEXT,
+      metadata: { [LINE]: true },
       description,
       delivery: "steer",
       resume: false,
@@ -97,14 +147,14 @@ export const createBreaks = (
     ]);
     const messages = context as readonly Stored[];
     const { idle } = session;
-    const model = session.model ?? messages.findLast((each) => each.tokens)?.model;
+    const model = session.model ?? messages.findLast(isAnswer)?.model;
     const limit = models.find(
       ({ id, providerID }) => id === model?.id && providerID === model.providerID,
     )?.limit;
     const from = messages.findLastIndex(
       ({ type, status }) => type === "compaction" && (status ?? "completed") === "completed",
     );
-    const answers = messages.slice(from + 1).filter(({ tokens }) => tokens !== undefined);
+    const answers = messages.slice(from + 1).filter(isAnswer);
     const tokens = answers.length ? sizeOf(answers.at(-1)!.tokens!) : 0;
     if (!limit || idle === undefined || !breakWorth(tokens, limit.context)) return null;
     const { piece, checks } = landedSince(
@@ -118,7 +168,8 @@ export const createBreaks = (
         tokens,
         window: limit.context,
         idle,
-        typed: messages.findLast(({ type }) => type === "user")?.time?.created ?? null,
+        answered: answers.at(-1)!.time?.created ?? 0,
+        typed: Math.max(here.get(session.id) ?? 0, ...messages.map(byPerson)) || null,
         runs: checks || shells.length > 0 || helpers.some(({ state }) => state === "running"),
         piece,
         since: from < 0 ? null : { requests: answers.length, first: sizeOf(answers[0].tokens!) },
@@ -137,8 +188,13 @@ export const createBreaks = (
     if (!read || turns.get(sessionID) !== turn) return;
     const { facts, last } = read;
     const input = inputOf(sessionID);
-    const state = readBreak(input);
+    const state = forSettings(readBreak(input));
     const now = Date.now();
+    if (mode === "auto" && gaveUp(state)) {
+      if (!state.told && writeBreak(input, { ...state, told: true }))
+        await show(sessionID, stoppedLine(configuredLocale()));
+      return;
+    }
     const moment = nextMoment(facts, state, now);
     if (!moment) return;
     if (moment.at > now) return arm(sessionID, moment.at - now);
@@ -151,8 +207,9 @@ export const createBreaks = (
     }
     // Written first: a crash from here on brings no second break at this moment.
     // Read again: another instance of this plugin may have looked at the same time.
-    if (readBreak(input).idle === facts.idle || !writeBreak(input, breakBegins(facts, state)))
-      return;
+    const latest = readBreak(input);
+    if (latest.idle === facts.idle || startedLately(latest, now)) return;
+    if (!writeBreak(input, breakBegins(facts, state, now))) return;
     going.set(sessionID, { at: now, before: facts.tokens, piece: facts.piece });
     // `queue`: a message that comes at this very moment still goes first.
     await ctx.session.compact({ sessionID, delivery: "queue" });
@@ -173,6 +230,11 @@ export const createBreaks = (
   return {
     /** The person writes. */
     typed: drop,
+    /** The person answered a question or ran a `!` line: no message says so. */
+    present: (sessionID: string): void => {
+      here.set(sessionID, Date.now());
+      drop(sessionID);
+    },
     onEvent: ({ type, data }: { type: string; data?: unknown }): void => {
       const { sessionID, tokens } = (data ?? {}) as { sessionID?: string; tokens?: Tokens };
       if (typeof sessionID !== "string") return;
@@ -181,6 +243,8 @@ export const createBreaks = (
       else if (type === "session.compaction.failed") going.delete(sessionID);
       else if (type === "session.compaction.ended") {
         sizes.delete(sessionID);
+        const state = readBreak(inputOf(sessionID));
+        if (state.fails) writeBreak(inputOf(sessionID), breakDone(state));
         const own = going.get(sessionID);
         going.delete(sessionID);
         if (own)

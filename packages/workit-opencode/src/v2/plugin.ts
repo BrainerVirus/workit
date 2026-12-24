@@ -18,7 +18,7 @@ import { boundInput, nativeWorkerFor, toolCallerFor } from "../tools/workit";
 import type { WorkerBinding } from "@workit-dev/core/src/core/worker-binding";
 import { createContextTool } from "../tools/context";
 import { createV2Lifecycle } from "./lifecycle";
-import { createBreaks } from "./breaks";
+import { createBreaks, withoutLines } from "./breaks";
 import { createAway } from "./catch-up-away";
 import { createCompactions, roomIn } from "./catch-up-compaction";
 import { createPanels, PANEL_RPC, panelData, type PanelData } from "./catch-up-panel";
@@ -582,6 +582,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
       return observeShellResult(root, event as never, failureMemo);
     }
     if (event.tool === "question" && event.status === "completed") {
+      breaks.present(String(event.sessionID));
       const child = await askedByChild(String(event.sessionID));
       if (child !== null) observeAnswer(root, event, child);
       return;
@@ -625,10 +626,12 @@ const setup = async (ctx: Context): Promise<() => void> => {
   await ctx.session.hook("context", async (event) => {
     const session = await sessionFacts(ctx, String(event.sessionID));
     const switched = modelSwitched(sessionModels, String(event.sessionID), modelKey(event.model));
+    const alone = withoutLines(event.messages);
     if (session && sameWorkspace(root, session.directory)) {
       const told = await compactions.recap(session, event.messages, () => hostWork.of(session.id));
       if (!told) notTold(root, session);
     }
+    if (alone) (event.messages as unknown[]).push(alone);
     // A new model starts on a fresh copy, so it needs no switch block.
     if (switched) claude.drop(String(event.sessionID));
     if (claude.context(session, event)) return;
@@ -662,6 +665,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
   await ctx.session.hook("compaction", async (event) => {
     const sessionID = String(event.sessionID);
     const session = await sessionFacts(ctx, sessionID);
+    withoutLines(event.messages);
     // The copy it has, then a fresh one: the history shrinks.
     if (claude.context(session, event)) claude.drop(sessionID);
     else if (!compactions.repeat(sessionID, event.system)) {
@@ -733,6 +737,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
               event.data.native !== undefined,
             );
           if (event.type === "session.shell.started") {
+            breaks.present(event.data.sessionID);
             void observeShellLine(event.data.sessionID);
             void stampSession(event.data.sessionID, false, "person");
           }

@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   breakBegins,
+  breakDone,
   breakLines,
   breakMode,
   nextMoment,
@@ -20,6 +21,7 @@ const facts = (rest: Partial<BreakFacts> = {}): BreakFacts => ({
   tokens: 250_000,
   window: 1_000_000,
   idle: NOW,
+  answered: NOW,
   typed: NOW - 600 * SECOND,
   runs: false,
   piece: null,
@@ -62,10 +64,14 @@ test("Given a clock that comes back after the prompt cache went cold, Then there
 
 test("Given a break at a moment, Then the same moment has no second one, and the next run may have its own", () => {
   const large = facts({ tokens: 400_000 });
-  const state = breakBegins(large, {});
+  const state = breakBegins(large, {}, NOW);
   expect(nextMoment(large, state, NOW + SECOND)).toBeNull();
-  // The break did not happen (a crash): the session is as large after its next run.
-  expect(nextMoment({ ...large, idle: NOW + 60_000 }, state, NOW + 60_000)?.why).toBe("large");
+  // The break did not happen (a crash): the session is as large after its next run, but not at once.
+  const later = (minutes: number) => {
+    const at = NOW + minutes * 60_000;
+    return nextMoment({ ...large, idle: at, answered: at }, state, at)?.why;
+  };
+  expect([later(1), later(29), later(31)]).toEqual([undefined, undefined, "large"]);
 });
 
 test("Given a break that left more than 70 percent, or a second one within 50 requests, Then it is quiet until the next piece landed", () => {
@@ -75,11 +81,11 @@ test("Given a break that left more than 70 percent, or a second one within 50 re
   expect(moment(poor, state)).toBeNull();
   expect(moment({ ...poor, piece: "#13" }, state)).toEqual([0, "piece"]);
   expect(moment(good, state)).toEqual([0, "large"]);
-  const second = breakBegins(facts(good), state);
+  const second = breakDone(breakBegins(facts(good), state, 1));
   expect(moment({ ...good, idle: NOW + SECOND }, second)).toBeNull();
   expect(moment({ ...good, idle: NOW + SECOND, piece: "#13" }, second)).toEqual([1, "piece"]);
   const small = { tokens: 350_000, since: { requests: 50, first: 90_000 } };
-  const late = breakBegins(facts(small), state);
+  const late = breakDone(breakBegins(facts(small), state, 1));
   expect(moment({ ...small, idle: NOW + SECOND }, late)).toEqual([1, "large"]);
 });
 

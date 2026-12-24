@@ -162,6 +162,9 @@ model whose window is 275,000 tokens or more.
   and is answered right after it; what you type before it began goes first, and there is no break.
 - `workit breaks --set off`: nothing. `--workspace` sets any of them for one workspace.
 
+When a compaction fails, Workit tries once more after half an hour of work, then stops and tells you once. It never starts more than one in
+ten minutes in a session, and it cannot see a draft you have not sent.
+
 The conversation above stays on your screen. The numbers and the limits: [smart-breaks.md](../specs/smart-breaks.md).
 
 ## Catch up

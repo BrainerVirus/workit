@@ -1,7 +1,7 @@
 // A long session on OpenCode tidies up once per moment, never in the person's
 // way (docs/specs/smart-breaks.md). The events are the ones 2.6.7 sends.
-import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from "bun:test";
+import { mkdtempSync, utimesSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { writeBreakMode, type BreakMode } from "@/packages/workit-core/src/breaks";
@@ -12,11 +12,44 @@ import { checkpoint, fakeHost, textOf, user } from "./fake-host";
 const MODEL = { id: "opus", providerID: "claude-agent" };
 const stops: (() => void)[] = [];
 const before = { config: process.env.WORKIT_CONFIG_DIR, legacy: process.env.WORKIT_CONFIG };
+/** No test waits: a long timer is held here until the clock is moved past it. */
+type Held = { at: number; run: () => void };
+let held: Held[] = [];
+let spies: { mockRestore: () => void }[] = [];
+const settle = async (): Promise<void> => {
+  for (let turn = 0; turn < 40; turn += 1) await new Promise((done) => setImmediate(done));
+};
+const pass = async (ms: number): Promise<void> => {
+  setSystemTime(new Date(Date.now() + ms));
+  const due = held.filter(({ at }) => at <= Date.now());
+  held = held.filter(({ at }) => at > Date.now());
+  for (const { run } of due) run();
+  await settle();
+};
+const MINUTE = 60_000;
 beforeEach(() => {
+  setSystemTime(new Date());
+  held = [];
+  const [real, clear] = [globalThis.setTimeout, globalThis.clearTimeout];
+  const fake = (run: () => void, ms = 0, ...rest: unknown[]) => {
+    if (ms < 1_000) return real(run, ms, ...rest);
+    const timer = { at: Date.now() + ms, run, unref() {}, ref() {} };
+    held.push(timer);
+    return timer;
+  };
+  spies = [
+    spyOn(globalThis, "setTimeout").mockImplementation(fake as never),
+    spyOn(globalThis, "clearTimeout").mockImplementation((timer?: unknown) => {
+      held = held.filter((each) => each !== timer);
+      if (typeof (timer as Held | undefined)?.run !== "function") clear(timer as never);
+    }),
+  ];
   delete process.env.WORKIT_CONFIG;
   process.env.WORKIT_CONFIG_DIR = mkdtempSync(path.join(os.tmpdir(), "workit-breaks-"));
 });
 afterEach(() => {
+  for (const spy of spies.splice(0)) spy.mockRestore();
+  setSystemTime();
   for (const stop of stops.splice(0)) stop();
   cleanup();
   if (before.config === undefined) delete process.env.WORKIT_CONFIG_DIR;
@@ -56,7 +89,23 @@ const run = async (host: Host, tokens: number, typed?: number): Promise<void> =>
   host.state.time = { created: 1, updated: now, busy: now - 5, idle: now };
   await host.emit("session.step.ended", { sessionID: LEAD, tokens: used(tokens) });
   await host.emit("session.execution.succeeded", { sessionID: LEAD });
-  await Bun.sleep(60);
+  await settle();
+};
+/** The host refuses it, as 2.6.7 does: the failed one stays in the list, with tokens, and the run ends well. */
+const refused = async (host: Host): Promise<void> => {
+  const now = Date.now();
+  host.state.stored.push({
+    type: "compaction",
+    id: `msg_f${now}`,
+    status: "failed",
+    tokens: used(410_000),
+    time: { created: now },
+  });
+  await host.emit("session.execution.started", { sessionID: LEAD });
+  await host.emit("session.compaction.failed", { sessionID: LEAD });
+  host.state.time = { created: 1, updated: now, busy: now, idle: now + 1 };
+  await host.emit("session.execution.succeeded", { sessionID: LEAD });
+  await settle();
 };
 /** The host carries out the compaction that was asked for. */
 const compacted = async (host: Host, id = "msg_c"): Promise<void> => {
@@ -70,7 +119,7 @@ const compacted = async (host: Host, id = "msg_c"): Promise<void> => {
     tokens: { ...used(410_000), output: 9_000 },
   });
   await host.emit("session.execution.succeeded", { sessionID: LEAD });
-  await Bun.sleep(60);
+  await settle();
 };
 
 test("Given `auto` and a large session, Then it is compacted once, the person sees two lines after it, and in the next 20 requests nothing further is taken away: also over a restart, a long idle time and a message in the middle of a run", async () => {
@@ -99,6 +148,8 @@ test("Given `auto` and a large session, Then it is compacted once, the person se
     // The session was idle for three hours: its cache is cold, and stays the person's to use.
     if (nth === 10) host.state.time.idle = Date.now() - 3 * 3_600_000;
     if (nth === 12) await host.prompt("and this too", "msg_typed");
+    // Longer than any limit on how often: the size alone must keep it quiet.
+    await pass(20 * MINUTE);
     history.push(user(`step ${nth}`, `msg_${nth}`));
     const { messages } = await host.request(history);
     expect(messages.slice(0, last.length)).toEqual(last);
@@ -116,13 +167,13 @@ test("Given a large session that was idle for hours when OpenCode started again,
     stored: [answer(410_000, 1)],
     time: { created: 1, updated: 1, busy: now - 9_000_000, idle: now - 8_000_000 },
   });
-  await Bun.sleep(60);
+  await settle();
   expect(host.state.compacted).toEqual([]);
   await run(host, 411_000, 600_000);
   expect(host.state.compacted).toHaveLength(1);
   // The same end of a run, heard again.
   await host.emit("session.execution.succeeded", { sessionID: LEAD });
-  await Bun.sleep(60);
+  await settle();
   expect(host.state.compacted).toHaveLength(1);
 });
 
@@ -140,42 +191,43 @@ test("Given two instances of the plugin on one checkout, Then only one of them c
       await host.emit("session.execution.succeeded", { sessionID: LEAD });
     }),
   );
-  await Bun.sleep(100);
+  await settle();
   expect(hosts.flatMap(({ state }) => state.compacted)).toHaveLength(1);
 });
 
 test("Given a message of the person, typed or queued, before the break began, Then it goes first and the break is dropped", async () => {
   const { root } = standingRepo();
   const host = await boot(root);
-  // Typed 3 minutes ago less 300 ms: the moment comes in 300 ms.
-  await run(host, 410_000, 179_700);
+  await run(host, 410_000, 100_000);
   await host.prompt("one more thing", "msg_2", "queue");
-  await Bun.sleep(500);
+  await pass(80_000);
   expect(host.state.compacted).toEqual([]);
   // Without it the timer does it.
-  await run(host, 410_000, 179_700);
+  await run(host, 410_000, 100_000);
+  await pass(79_000);
   expect(host.state.compacted).toEqual([]);
-  await Bun.sleep(500);
+  await pass(1_000);
   expect(host.state.compacted).toHaveLength(1);
 });
 
 test("Given a run that begins before the moment (a helper's result), Then the break is dropped", async () => {
   const { root } = standingRepo();
   const host = await boot(root);
-  await run(host, 410_000, 179_700);
+  await run(host, 410_000, 100_000);
   await host.emit("session.execution.started", { sessionID: LEAD });
-  await Bun.sleep(500);
+  await pass(80_000);
   expect(host.state.compacted).toEqual([]);
 });
 
 test("Given OpenCode starts again before the moment, Then the timer is set again", async () => {
   const { root } = standingRepo();
   const first = await boot(root);
-  await run(first, 410_000, 179_700);
+  await run(first, 410_000, 100_000);
   const { stored, time } = first.state;
   await first.stop();
   const host = await boot(root, null, { stored, time });
-  await Bun.sleep(600);
+  await settle();
+  await pass(80_000);
   expect(first.state.compacted).toEqual([]);
   expect(host.state.compacted).toHaveLength(1);
 });
@@ -226,21 +278,159 @@ test("Given a landed piece, Then helpers, background commands, a small window, a
   host.state.outcome = "succeeded";
   await host.emit("session.step.ended", { sessionID: "ses_child", tokens: used(400_000) });
   await host.emit("session.execution.succeeded", { sessionID: "ses_child" });
-  await Bun.sleep(60);
+  await settle();
   expect(host.state.compacted).toEqual([]);
   await run(host, 250_000, 600_000);
   expect(host.state.compacted).toHaveLength(1);
 });
 
-test("Given a compaction that failed, Then nobody is told of a break, and the next run may have its own", async () => {
+test("Given a provider that refuses every compaction, Then the end of the refused run starts none, one more is tried after work and half an hour, and then no more: the person is told once", async () => {
+  const { root } = standingRepo();
+  let host = await boot(root);
+  const { compacted: calls, sent } = host.state;
+  await run(host, 410_000, 10 * MINUTE);
+  expect(calls).toHaveLength(1);
+  for (let end = 0; end < 5; end += 1) await refused(host);
+  expect(calls).toHaveLength(1);
+  // Hours without work change nothing, nor does work within half an hour.
+  await pass(3 * 60 * MINUTE);
+  await refused(host);
+  expect(calls).toHaveLength(1);
+  expect(sent).toEqual([]);
+
+  await run(host, 412_000, 10 * MINUTE);
+  expect(calls).toHaveLength(2);
+  await refused(host);
+  await refused(host);
+  expect(sent.map(({ description }) => description)).toEqual([
+    "Workit: this session could not be tidied up, twice in a row, so Workit no longer tries here. Type /compact to see why; when that works, or after workit breaks --set auto, it tries again.",
+  ]);
+  for (let day = 0; day < 3; day += 1) {
+    await pass(24 * 60 * MINUTE);
+    const { stored, time } = host.state;
+    stops.splice(0).forEach((stop) => stop());
+    host = await boot(root, null, { stored, time });
+    Object.assign(host.state, { compacted: calls, sent });
+    await run(host, 420_000, 10 * MINUTE);
+  }
+  expect([calls.length, sent.length]).toEqual([2, 1]);
+
+  // One that succeeds, whoever started it, lets it try again.
+  await compacted(host);
+  await run(host, 90_000, 10 * MINUTE);
+  await pass(MINUTE);
+  await run(host, 410_000, 10 * MINUTE);
+  expect(calls).toHaveLength(3);
+});
+
+test("Given it gave up, When the person writes the setting, Then it tries again", async () => {
   const { root } = standingRepo();
   const host = await boot(root);
-  await run(host, 410_000, 600_000);
-  host.state.stored.push({ type: "compaction", id: "msg_x", status: "failed", time: {} });
-  await host.emit("session.compaction.failed", { sessionID: LEAD });
-  await run(host, 412_000, 600_000);
-  expect(host.state.sent).toEqual([]);
+  for (let nth = 0; nth < 3; nth += 1) {
+    await run(host, 410_000, 10 * MINUTE);
+    await refused(host);
+    await pass(31 * MINUTE);
+  }
   expect(host.state.compacted).toHaveLength(2);
+  const file = path.join(process.env.WORKIT_CONFIG_DIR!, "config.json");
+  writeBreakMode("auto", null);
+  utimesSync(file, new Date(), new Date(Date.now() + 5_000));
+  await run(host, 410_000, 10 * MINUTE);
+  expect(host.state.compacted).toHaveLength(3);
+});
+
+test("Given breaks that all succeed at once and leave the session as large, Then the ceiling of one in ten minutes holds, also over a restart", async () => {
+  const { root } = standingRepo();
+  const actor = { host: "opencode" as const, session: LEAD, agentId: null };
+  let host = await boot(root);
+  const calls = host.state.compacted;
+  const starts: number[] = [];
+  for (let nth = 0; nth < 60; nth += 1) {
+    appendObserved(root, { type: "pr.merged", pr: nth + 1, title: "fix: a", branch: "b", actor });
+    const count = calls.length;
+    await run(host, 410_000, 10 * MINUTE);
+    if (calls.length > count) {
+      starts.push(Date.now());
+      await compacted(host, `msg_c${nth}`);
+    }
+    if (nth % 7 === 3) {
+      const { stored, time } = host.state;
+      stops.splice(0).forEach((stop) => stop());
+      host = await boot(root, null, { stored, time });
+      host.state.compacted = calls;
+    }
+    await pass(MINUTE);
+  }
+  expect(starts.length).toBeGreaterThan(2);
+  const gaps = starts.slice(1).map((at, nth) => at - starts[nth]);
+  expect(Math.min(...gaps)).toBeGreaterThanOrEqual(10 * MINUTE);
+});
+
+test("Given the person answered a question or ran a `!` line a minute ago, Then there is no break for three minutes, also after a restart", async () => {
+  const { root } = standingRepo();
+  const host = await boot(root);
+  await host.emit("session.shell.started", { sessionID: LEAD });
+  await run(host, 410_000, 10 * MINUTE);
+  expect(host.state.compacted).toEqual([]);
+  await pass(3 * MINUTE);
+  expect(host.state.compacted).toHaveLength(1);
+
+  for (const seen of [
+    { type: "shell", time: { created: Date.now() } },
+    {
+      type: "assistant",
+      time: { created: Date.now() - MINUTE, completed: Date.now() },
+      content: [{ type: "tool", name: "question", state: { status: "completed" } }],
+    },
+  ]) {
+    const now = Date.now();
+    const known = {
+      stored: [seen, answer(410_000, now)],
+      time: { created: 1, updated: now, busy: now - 5, idle: now },
+    };
+    const next = await boot(standingRepo().root, "auto", known);
+    await settle();
+    expect(next.state.compacted).toEqual([]);
+  }
+});
+
+const person = "do it in the other file please";
+test.each([
+  ["a message", [user(person, "msg_2")]],
+  ["a helper's result", [user("<background-result>done</background-result>", "msg_2")]],
+])(
+  "Given a line on the screen and then %s, Then the model reads nothing of the line",
+  async (_name, after) => {
+    const { root } = standingRepo();
+    const host = await boot(root, null);
+    await run(host, 410_000, 10 * MINUTE);
+    const { text, metadata } = host.state.sent[0];
+    expect(text).not.toMatch(/turn|word|answer|nothing to do/iu);
+    const line = { ...user(text, "msg_line"), metadata };
+    const start = [user("before", "msg_1"), { ...user("ok", "msg_a"), role: "assistant" }];
+    for (const messages of [
+      [...start, line, ...after],
+      [...start, ...after, line],
+    ]) {
+      expect((await host.request(messages)).messages).toEqual([...start, ...after]);
+      const { messages: asked } = await host.compaction(messages);
+      expect(asked.slice(0, start.length + 1)).toEqual([...start, ...after]);
+    }
+  },
+);
+
+test("Given a `/compact` that finds the line waiting, Then the turn it starts is told to end; the next message is not", async () => {
+  const { root } = standingRepo();
+  const host = await boot(root, null);
+  await run(host, 410_000, 10 * MINUTE);
+  const { text, metadata } = host.state.sent[0];
+  const history = [checkpoint("msg_c", "x"), { ...user(text, "msg_line"), metadata }];
+  const alone = (await host.request(history)).messages;
+  expect(textOf(alone.at(-1))).toContain("the user wrote nothing");
+  const next = [...history, { ...user("ok", "msg_a"), role: "assistant" }, user(person, "msg_2")];
+  expect(JSON.stringify((await host.request(next)).messages)).not.toContain(
+    "the user wrote nothing",
+  );
 });
 
 test("Given a session of this checkout after its break, Then the recap of Workit stands behind the checkpoint", async () => {

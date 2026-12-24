@@ -264,7 +264,7 @@ test("Given a subagent's or a program's session, Then nothing is asked, saved or
   process.env.CLAUDE_CODE_ENTRYPOINT = "sdk-ts";
   compact(cwd, RULE);
   expect(ledger(cwd)).toBe("");
-  expect(recapAfterCompaction(child)).toBeNull();
+  expect(recapAfterCompaction(child)).toEqual({ text: "", whole: true });
 });
 
 const contextOf = (json: Record<string, unknown>): string =>
@@ -315,7 +315,9 @@ test("Given a merge before and one after the summary was asked for, Then the rec
   writeFileSync(path.join(hooks, file), JSON.stringify({ at: new Date(now - 1).toISOString() }));
   merged(7, "fix: the old one", now - 2);
   merged(8, "fix: the new one", now);
-  const recap = recapAfterCompaction(input(cwd), { summary: "Rules: Never work on a  Friday." });
+  const recap = recapAfterCompaction(input(cwd), {
+    summary: "Rules: Never work on a  Friday.",
+  }).text;
   expect(recap).toContain("#8 fix: the new one");
   expect(recap).not.toContain("#7");
   expect(recap).toContain('"ask before a rename."');
@@ -400,7 +402,7 @@ test.each([
     noted(cwd, [{ text, kind }, { text: "answer in short words" }]);
     const state = stateOf(cwd);
     for (const told of [
-      recapAfterCompaction(input(cwd)) ?? "",
+      recapAfterCompaction(input(cwd)).text,
       recapLines(state).join("\n"),
       compactionRequest(input(cwd)) ?? "",
     ]) {

@@ -1,6 +1,8 @@
 // After any compaction the agent has what the host and the ledger say, whatever
 // the summary says (docs/specs/smart-breaks.md).
 import { afterEach, expect, test } from "bun:test";
+import { mkdirSync, renameSync, rmSync } from "node:fs";
+import path from "node:path";
 import { appendHookObserved, appendObserved, readLedger } from "@/packages/workit-core/src/ledger";
 import { LEAD, cleanup, standingRepo } from "../workit-core/hooks/standing-fixture";
 import { checkpoint, fakeHost, textOf, user, type Child } from "./fake-host";
@@ -18,6 +20,11 @@ const boot = async (root: string, model = OTHER) => {
   return host;
 };
 
+const settle = async (): Promise<void> => {
+  for (let turn = 0; turn < 40; turn += 1) await new Promise((done) => setImmediate(done));
+};
+const actor = { host: "opencode" as const, session: LEAD, agentId: null };
+const DAY = 24 * 3_600_000;
 const now = Date.now();
 const child = (id: string, title: string, time: Partial<Child["time"]>, outcome?: string) => ({
   id,
@@ -117,7 +124,7 @@ test("Given a provider that keeps its own window, Then the recap stands behind t
   const host = await boot(root);
   await host.question("Tabs or one page?");
   await host.emit("session.compaction.ended", { sessionID: LEAD, text: "", native: {} });
-  await Bun.sleep(50);
+  await settle();
   const window = [user("replayed"), user("go on", "msg_2")];
   const { messages } = await host.request(window);
   expect(textOf(messages[2])).toContain("Tabs or one page?");
@@ -148,7 +155,7 @@ test("Given lines of the summary, Then they are saved once, and what the next su
   const text = `${FORGETFUL}\n\n## For the record ${mark}\n- dropped: a cache per tenant (why: it doubled the memory).\n- rule: never work on a Friday.\n`;
   for (let twice = 0; twice < 2; twice += 1) {
     await host.emit("session.compaction.ended", { sessionID: LEAD, text });
-    await Bun.sleep(50);
+    await settle();
   }
   const rows = readLedger(root);
   if (!rows.ok) throw new Error(rows.error);
@@ -166,7 +173,6 @@ test("Given lines of the summary, Then they are saved once, and what the next su
 test("Given a next step, an open PR and more than fits, Then the recap is at most 4,500 bytes, and every running helper and question is still in it", async () => {
   const { root } = standingRepo();
   const host = await boot(root);
-  const actor = { host: "opencode" as const, session: LEAD, agentId: null };
   const long = "words and more words ".repeat(30);
   appendObserved(root, { type: "pr.created", pr: 12, branch: "fix/a", title: "fix: a", actor });
   appendObserved(root, { type: "handoff", next: "land fix/a", nextGiven: true, actor });
@@ -190,4 +196,108 @@ test("Given a next step, an open PR and more than fits, Then the recap is at mos
   for (let nth = 0; nth < 12; nth += 1) expect(recap).toContain(`"${nth}: words`);
   expect(recap).toContain("land fix/a");
   expect(recap).toContain('fix/a "a" #12');
+});
+
+test("Given open work of the last nine days, Then its PRs, rulings and questions are in the recap, newest first, and what does not fit is counted with the command that lists it", async () => {
+  const { root } = standingRepo();
+  const host = await boot(root);
+  const days = [40, 9, 5, 3, 1];
+  for (const day of days) {
+    const at = { now: new Date(now - day * DAY) };
+    appendObserved(root, { type: "person.seen", actor }, at);
+    appendObserved(
+      root,
+      { type: "pr.created", pr: 100 + day, branch: `fix/d${day}`, title: `fix: d${day}`, actor },
+      at,
+    );
+    appendObserved(
+      root,
+      { type: "ruling", what: `ruling ${day}`, branch: `fix/d${day}`, actor },
+      at,
+    );
+    appendObserved(
+      root,
+      {
+        type: "needs.asked",
+        item: `${day}`.repeat(12).slice(0, 12),
+        text: `Question ${day}?`,
+        via: "tool",
+        by: "tool",
+        actor,
+      },
+      at,
+    );
+  }
+  appendObserved(root, { type: "person.seen", actor });
+  const recap = textOf((await host.request([checkpoint("msg_c", FORGETFUL)])).messages[1]);
+  for (const each of [
+    (day: number) => `#${100 + day}`,
+    (day: number) => `ruling ${day} `,
+    (day: number) => `Question ${day}?`,
+  ]) {
+    const places = days.toReversed().map((day) => recap.indexOf(each(day)));
+    expect(Math.min(...places)).toBeGreaterThan(0);
+    expect(places).toEqual(places.toSorted((a, b) => a - b));
+  }
+  expect(recap).not.toContain("not shown");
+
+  const long = "words and more words ".repeat(20);
+  for (let nth = 0; nth < 40; nth += 1)
+    appendObserved(root, { type: "ruling", what: `${nth} ${long}`, branch: "fix/d1", actor });
+  const full = textOf((await host.request([checkpoint("msg_d", FORGETFUL)])).messages[1]);
+  const shown = full.split("\n").filter((line) => /^ {2}(?:\d+ words|ruling)/u.test(line)).length;
+  expect(full).toContain(
+    `not shown: ${45 - shown} decisions: workit catch-up --json --since 2020-01-01`,
+  );
+});
+
+test("Given a ledger that cannot be read at first, Then the host's part is there at once, the next request adds the rest at its end, and no text already sent changes; two instances make one recap", async () => {
+  const { root } = standingRepo();
+  const [host, other] = [await boot(root), await boot(root)];
+  await host.question("Tabs or one page?");
+  host.state.children = other.state.children = [child("ses_aaa", "parser fix", RUNS)];
+  /** Both instances see each request, one after the other. */
+  const both = async (messages: ReturnType<typeof user>[]) =>
+    (await other.request((await host.request(messages)).messages)).messages;
+  const ledger = path.join(root, ".git", "workit", "ledger", "ledger.jsonl");
+  const history = [checkpoint("msg_c", FORGETFUL), user("go on", "msg_2")];
+  renameSync(ledger, `${ledger}.away`);
+  mkdirSync(ledger);
+  const first = await both(history);
+  expect(first).toHaveLength(3);
+  expect(textOf(first[1])).toContain("ses_aaa");
+  expect(textOf(first[1])).toContain("could not be read in time: workit catch-up --agent");
+  rmSync(ledger, { recursive: true });
+  renameSync(`${ledger}.away`, ledger);
+
+  const call = { ...user("a call", "msg_3"), role: "assistant" };
+  const result = { ...user("its result"), role: "tool" };
+  history.push(call, result);
+  const second = await both(history);
+  expect(second.slice(0, 5)).toEqual([...first, call, result]);
+  expect(second).toHaveLength(6);
+  expect(textOf(second[5])).toContain("Tabs or one page?");
+  expect(textOf(second[5])).not.toContain("ses_aaa");
+  history.push(user("next", "msg_4"));
+  expect(await both(history)).toEqual([...second, user("next", "msg_4")]);
+});
+
+test("Given a slice that an open question blocks, Then it is not named as the next step", async () => {
+  const { root } = standingRepo();
+  const recap = async (id: string) => {
+    const host = await boot(root);
+    return textOf((await host.request([checkpoint(id, FORGETFUL)])).messages[1]);
+  };
+  expect(await recap("msg_c")).toContain("slice a");
+  appendObserved(root, {
+    type: "needs.asked",
+    item: "abcdef123456",
+    text: "Which store?",
+    via: "tool",
+    piece: "a",
+    actor,
+  });
+  const blocked = await recap("msg_d");
+  expect(blocked).toContain("Which store?");
+  expect(blocked).not.toContain("slice a");
 });

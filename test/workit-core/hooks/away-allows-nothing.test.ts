@@ -37,8 +37,6 @@ const READERS = [
   "packages/workit-cli/src/verbs/registry.ts",
   "packages/workit-core/src/catch-up-away.ts",
   "packages/workit-core/src/hooks/away.ts",
-  // The recap names the pieces that nobody began; it reads nothing of the state.
-  "packages/workit-core/src/hooks/compaction.ts",
   "packages/workit-core/src/hooks/handle.ts",
   "packages/workit-core/src/hooks/index.ts",
   "packages/workit-core/src/hooks/person-seen.ts",

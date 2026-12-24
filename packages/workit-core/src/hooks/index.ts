@@ -62,6 +62,7 @@ export {
   compactionRequest,
   keepRecap,
   keptRecap,
+  RECAP_HEAD,
   recapAfterCompaction,
   recordCompaction,
   type KeptRecap,

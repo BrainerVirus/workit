@@ -29,6 +29,12 @@ const PAUSE_MS = 4 * MINUTE;
 export const WARM_MS = 4 * MINUTE + 50_000;
 /** A break that leaves more than this part brought too little. */
 const LEFT = 0.7;
+/** Whatever the rest here says: a session starts no second break by itself within this. */
+const EVERY_MS = 10 * MINUTE;
+/** After a break that failed, times how many did in a row. */
+const RETRY_MS = 30 * MINUTE;
+/** So many failures in a row, and it stops. */
+const MOST_FAILS = 2;
 /** Two breaks within so many requests: something fills the context again at once. */
 const SOON = 50;
 
@@ -39,7 +45,9 @@ export type BreakFacts = {
   window: number;
   /** When the session's last run ended (epoch ms). */
   idle: number;
-  /** The person's last typed message; null when none is known. */
+  /** When the model last answered in this session. */
+  answered: number;
+  /** The person's last message, `!` line or answer to a question; null when none is known. */
   typed: number | null;
   /** A helper, a background command or a check of the session is at work. */
   runs: boolean;
@@ -53,7 +61,17 @@ export type BreakFacts = {
 export type BreakState = {
   /** The `idle` of the moment it was taken at. */
   idle?: number;
-  /** The tokens before it. */
+  /** When it was started. */
+  at?: number;
+  /** Failures in a row. A break counts as one until its summary is there: so does a crash. */
+  fails?: number;
+  /** When the settings were last written, as of that failure. */
+  settings?: number;
+  /** The person was told that it stopped. */
+  told?: boolean;
+  /** What `before` and `soon` are once it succeeds. */
+  pending?: { before: number; soon: boolean };
+  /** The tokens before the last one that succeeded. */
   before?: number;
   /** It came soon after the one before. */
   soon?: boolean;
@@ -77,8 +95,9 @@ export const breakWorth = (tokens: number, window: number): boolean => {
  * when it has come, with the facts of then; `now` past the warm cache is none.
  */
 export const nextMoment = (facts: BreakFacts, state: BreakState, now: number): Moment | null => {
-  const { tokens, window, idle, typed, runs, piece, since } = facts;
+  const { tokens, window, idle, typed, runs, piece, since, answered } = facts;
   if (!breakWorth(tokens, window) || state.idle === idle) return null;
+  if (startedLately(state, now) || !mayRetry(state, answered, now)) return null;
   const poor = state.before !== undefined && since !== null && since.first > state.before * LEFT;
   if ((poor || state.soon) && piece === null) return null;
   const settled = Math.max(idle, typed === null ? 0 : typed + TYPED_MS);
@@ -91,16 +110,53 @@ export const nextMoment = (facts: BreakFacts, state: BreakState, now: number): M
   return next && Math.max(next.at, now) <= idle + WARM_MS ? next : null;
 };
 
-/** The state with the break that begins now: written first, so a crash in it takes it back by no second one. */
+/**
+ * The hard ceiling, apart from every other rule and asked right before a start:
+ * at most one in ten minutes, whatever failed, ended or was read wrongly.
+ */
+export const startedLately = ({ at }: BreakState, now: number): boolean =>
+  at !== undefined && Math.abs(now - at) < EVERY_MS;
+
+/** Whether it gave up: only a compaction that succeeds or a new setting ends that. */
+export const gaveUp = ({ fails = 0 }: BreakState): boolean => fails >= MOST_FAILS;
+
+/** After a failure: a run of real work since, and a wait. */
+const mayRetry = ({ at = 0, fails = 0 }: BreakState, answered: number, now: number): boolean =>
+  fails === 0 || (fails < MOST_FAILS && answered > at && now - at >= RETRY_MS * fails);
+
+/** The state with the break that begins now, as a failure until `breakDone`: written first, so a crash in it counts too. */
 export const breakBegins = (
   { idle, tokens, since }: BreakFacts,
   state: BreakState,
+  now: number,
 ): BreakState => ({
   ...state,
   idle,
-  before: tokens,
-  soon: state.before !== undefined && since !== null && since.requests < SOON,
+  at: now,
+  fails: (state.fails ?? 0) + 1,
+  settings: settingsAt(),
+  pending: {
+    before: tokens,
+    soon: state.before !== undefined && since !== null && since.requests < SOON,
+  },
 });
+
+/** Any compaction that succeeded, also the person's own. */
+export const breakDone = ({
+  pending,
+  fails: _fails,
+  told: _told,
+  ...state
+}: BreakState): BreakState => ({
+  ...state,
+  ...pending,
+});
+
+/** The state as it counts now: the person who writes the settings lets it try again. */
+export const forSettings = (state: BreakState): BreakState =>
+  state.fails && state.settings !== settingsAt()
+    ? { ...state, fails: 0, told: undefined, pending: undefined }
+    : state;
 
 /** What the ledger knows of the session: the last piece that landed after `after`, and a check at work. */
 export const landedSince = (
@@ -159,6 +215,10 @@ export type BreakMode = (typeof BREAK_MODES)[number];
 export const isBreakMode = (value: unknown): value is BreakMode =>
   (BREAK_MODES as readonly unknown[]).includes(value);
 
+/** When config.json was last written; 0 without one. */
+const settingsAt = (): number =>
+  fs.statSync(path.join(configDir(), "config.json"), { throwIfNoEntry: false })?.mtimeMs ?? 0;
+
 /** `breaks` in config.json: one mode, or a default and one per workspace. */
 type Setting = { default?: unknown; workspaces?: Record<string, unknown> };
 const settingOf = (value: unknown): Setting =>
@@ -206,6 +266,8 @@ const EN = {
     `Workit: tidied up by itself at ${clock}${after ? `, after ${after}` : ""}. Nothing of the conversation above is gone.`,
   ended: (before: string, summary: string) =>
     `${before} tokens before, now a summary of ${summary}; what runs and what is open stays. Not by itself: workit breaks --set ask`,
+  stopped: () =>
+    "Workit: this session could not be tidied up, twice in a row, so Workit no longer tries here. Type /compact to see why; when that works, or after workit breaks --set auto, it tries again.",
 };
 const WORDS: Readonly<Record<string, typeof EN>> = {
   en: EN,
@@ -216,6 +278,8 @@ const WORDS: Readonly<Record<string, typeof EN>> = {
       `Workit: ordenó la sesión a las ${clock}${after ? `, después de ${after}` : ""}. La conversación de arriba sigue completa.`,
     ended: (before, summary) =>
       `Antes ${before} tokens, ahora un resumen de ${summary}; lo que corre y lo pendiente se mantiene. Para que no lo haga por su cuenta: workit breaks --set ask`,
+    stopped: () =>
+      "Workit: no se pudo ordenar esta sesión, dos veces seguidas, así que Workit ya no lo intenta aquí. Escribe /compact para ver por qué; cuando funcione, o después de workit breaks --set auto, lo intenta de nuevo.",
   },
   pt: {
     ask: (size) =>
@@ -224,12 +288,16 @@ const WORDS: Readonly<Record<string, typeof EN>> = {
       `Workit: organizou a sessão às ${clock}${after ? `, depois de ${after}` : ""}. A conversa acima continua completa.`,
     ended: (before, summary) =>
       `Antes ${before} tokens, agora um resumo de ${summary}; o que roda e o que está pendente continua. Para não fazer sozinho: workit breaks --set ask`,
+    stopped: () =>
+      "Workit: não foi possível organizar esta sessão, duas vezes seguidas, então o Workit não tenta mais aqui. Digite /compact para ver o motivo; quando funcionar, ou depois de workit breaks --set auto, ele tenta de novo.",
   },
 };
 const wordsIn = (locale: string): typeof EN => WORDS[locale.slice(0, 2)] ?? EN;
 
 export const askLine = (tokens: number, locale: string): string =>
   wordsIn(locale).ask(tokens.toLocaleString(locale));
+
+export const stoppedLine = (locale: string): string => wordsIn(locale).stopped();
 
 /** Both lines come after it: a notice that waits beside a compaction would start a model turn. */
 export const breakLines = (

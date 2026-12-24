@@ -50,9 +50,11 @@ Two facts shaped the design:
 ## What is given back
 
 [After every compaction](catch-up.md#what-only-the-model-knows-the-compaction-asks), also the host's own and `/compact`, the recap stands behind the checkpoint: at most
-1,500 tokens, from the host and the ledger as of then, never from the summary. What anyone can read at any time (git, the
+1,500 tokens, from the host and the ledger as of then, never from the summary. Open PRs, worktrees, questions and rulings in force count whatever their age, newest first; what does not fit is counted in one line with the command that lists it. What anyone can read at any time (git, the
 forge, the host) is only pointed to, taken fresh; a rule, a decision or a question comes word for word from its row.
 Anthropic's work on memory points the same way: exact words kept 57 of 57 facts where summaries kept 41 (their finding).
+
+When the ledger cannot be read within two seconds, the first request has the host's part and says how to ask for the rest. The next ones, five in all, try again, and what they find stands at the end of that request, from then on in the same place: the text already sent never changes, so the cache holds. Two instances of the plugin share one recap through its file.
 
 The compaction's request asks for one more kind, a dropped approach with its reason; a ban or an "always" of the person is a rule line.
 
@@ -70,12 +72,16 @@ The compaction's request asks for one more kind, a dropped approach with its rea
 - **Never cold.** 4 min 50 s after the last answer the moment is over: later the break would pay for the whole context itself. A laptop that slept, or a session of yesterday, brings none; the next run has its own.
 - **Once.** The end of the run it belongs to is written down before the call, so neither a crash nor a restart nor a second event repeats it. Anthropic shipped a cleanup of idle sessions that by a bug ran again at every later turn: the model forgot and repeated itself, each
   request missed the cache, and the tests did not see it, since they had no stale session ([postmortem](https://www.anthropic.com/research/april-23-postmortem)). So a test drives the 20 requests after a break, with a restart, a long idle time and a message in the middle.
+- **A break that fails is not tried at once.** OpenCode ends a refused compaction like a good run, which once made a loop of 466 requests in 23 s. A start counts as a failure until its summary is there, so a crash counts too. The next one needs an answer of the model since, and half an hour;
+  after two failures in a row there is none in this session, and one line says so. A compaction that succeeds, also the person's own, or any new write of `config.json` lets it try again.
+- **At most one start in ten minutes** per session, whatever the rules above say; kept in the session's `.break` file, so also over a restart. OpenCode itself asks a provider that answers 500 several times within one compaction: that is its own retry.
 - **Quiet after a poor one.** When the first request after it still has more than 70% of the tokens, or it came within 50 requests of the one before, the next one waits for a landed piece.
-- **The person first.** One timer per idle session; a message, a queued one or any run ends it. The call is `delivery: "queue"`, so a message of the same instant goes before it. No hook waits for any of it. After a restart the timer is set again from what the host says of the session.
+- **The person first.** One timer per idle session; a message, a queued one or any run ends it. A `!` line and an answer to the question tool count as a message. L: a draft in the message box cannot be seen, so a break may begin while somebody writes; what they send then waits and is answered right after it. The call is `delivery: "queue"`, so a message of the same instant goes before it. No hook waits for any of it. After a restart the timer is set again from what the host says of the session.
 - "Nothing runs" counts helpers, background commands and checks. A dev server that the session left running therefore leaves only the large moment.
 
 `ask` shows its line once per landed piece, and once between two compactions without one. `auto` shows two lines, both after the break: a line before it would cost a model turn, and OpenCode itself shows that it compacts.
-L: the line of `ask` waits in the session's inbox, so a `/compact` typed right after it is followed by one short model turn.
+OpenCode stores a line only with a text for the model, and an empty one reaches the provider as an empty message. So the line is marked, and Workit takes it out of every request: beside a message of the person, or a result, the model reads nothing of it.
+L: the line waits in the session's inbox, so a `/compact` typed right after it is followed by one short model turn. Only that turn, in which nobody wrote anything, is told to end.
 
 ## Proof
 

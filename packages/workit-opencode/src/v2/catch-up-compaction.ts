@@ -7,6 +7,7 @@
 // and with no model call of its own (docs/specs/smart-breaks.md).
 import {
   compactionRequest,
+  RECAP_HEAD,
   keepRecap,
   keptRecap,
   recapAfterCompaction,
@@ -22,6 +23,8 @@ type Session = { id: string; parentID?: string };
 type Added = { before: SystemPart[]; after: SystemPart[] };
 
 const MAX_SESSIONS = 64;
+/** So many requests try to read the ledger; the first text says how the agent can. */
+const MOST_TRIES = 5;
 
 type Limits = { context: number; input?: number; output?: number };
 /**
@@ -121,7 +124,9 @@ export const createCompactions = (root: string) => {
     /**
      * Puts the recap behind the checkpoint of `messages`, made once per
      * compaction with what `work` says then; without `work` (the request of the
-     * next compaction) only the one it had. False when it just made none.
+     * next compaction) only what it had. While the ledger could not be read the
+     * next requests try again, and what they find is added at the end of theirs.
+     * False when it was made now and the open questions are not in it.
      */
     recap: async (
       session: Session,
@@ -130,27 +135,50 @@ export const createCompactions = (root: string) => {
     ): Promise<boolean> => {
       if (!messages || session.parentID !== undefined) return true;
       const all = messages as Message[];
+      // Another instance of this plugin may have put it there already.
+      for (let at = all.length - 1; at >= 0; at -= 1)
+        if (all[at].id === undefined && textOf(all[at]).startsWith(RECAP_HEAD)) all.splice(at, 1);
       const own = input(session);
       const checkpoint =
         all.findLast(isCheckpoint) ??
         (native.has(session.id) ? all.findLast(({ id }) => typeof id === "string") : undefined);
-      let recap = recaps.get(session.id) ?? keptRecap(own);
-      let made = true;
+      // The file first: the other instance may have made it just now.
+      let recap = keptRecap(own) ?? recaps.get(session.id);
+      const placeOf = (id: string): number => all.findLastIndex((message) => message.id === id);
+      let told = true;
       if (work && checkpoint && recap?.at !== checkpoint.id) {
         native.delete(session.id);
         const summary = textOf(checkpoint);
-        const text = recapAfterCompaction(own, { summary, host: await work() }) ?? "";
-        recap = { at: String(checkpoint.id), text };
+        const made = recapAfterCompaction(own, { summary, host: await work() });
+        recap = { at: String(checkpoint.id), ...made, tries: 1 };
+        told = made.whole && made.text !== "";
         keepRecap(own, recap);
-        made = text !== "";
+      } else if (work && recap && !recap.whole && placeOf(recap.at) >= 0) {
+        const at = placeOf(recap.at);
+        const { text, whole } = recapAfterCompaction(own, {
+          summary: checkpoint && textOf(checkpoint),
+          later: true,
+        });
+        const tries = recap.tries + 1;
+        recap = { ...recap, tries, whole: whole || tries >= MOST_TRIES };
+        if (whole && text) recap.rest = { after: all.length - at - 1, text };
+        keepRecap(own, recap);
       }
-      if (!recap) return true;
+      if (!recap) return told;
       keep(recaps, session.id, recap);
-      const at = all.findIndex(({ id }) => id === recap.at);
-      // Another instance of this plugin may have put it there.
-      if (at >= 0 && recap.text && textOf(all[at + 1] ?? {}) !== recap.text)
-        all.splice(at + 1, 0, { role: "user", content: [{ type: "text", text: recap.text }] });
-      return made;
+      const at = placeOf(recap.at);
+      if (at < 0) return told;
+      const put = (place: number, text: string): void => {
+        all.splice(place, 0, { role: "user", content: [{ type: "text", text }] });
+      };
+      if (recap.rest) {
+        let place = Math.min(all.length, at + 1 + recap.rest.after);
+        // Never between a tool call and its result.
+        while (all[place]?.role === "tool") place += 1;
+        put(place, recap.rest.text);
+      }
+      if (recap.text) put(at + 1, recap.text);
+      return told;
     },
   };
 };

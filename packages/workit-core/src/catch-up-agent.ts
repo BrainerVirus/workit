@@ -74,6 +74,7 @@ const afterSummary = (state: CatchUp, { since, summary }: Compacted): CatchUp =>
   const { done, trouble } = state;
   return {
     ...state,
+    needsYou: state.needsYou.toReversed(),
     rules: unsaid(state.rules),
     decisions: unsaid(state.decisions),
     noted: unsaid(state.noted),
@@ -135,22 +136,72 @@ const hostSections = ({ helpers, shells }: HostWork, max: number, now: string): 
   ];
 };
 
-/** After a compaction: what is lost first, first. What does not fit falls off the end. */
+/** After a compaction, what is lost first, first: how each title begins, and its name in the count of what is not shown. */
 const AFTER = [
-  "helpers at work",
-  "commands in",
-  "open questions",
-  "next",
-  "not landed",
-  "rules",
-  "decisions",
-  "noted",
-  "helpers that",
-  "running",
-  "failed",
-  "done",
+  ["helpers at work", "helpers at work"],
+  ["commands in", "background commands"],
+  ["open questions", "questions"],
+  ["next", "next steps"],
+  ["not landed", "not landed"],
+  ["rules", "rules"],
+  ["decisions", "decisions"],
+  ["noted", "notes"],
+  ["helpers that", "helpers that are done"],
+  ["running", "running checks"],
+  ["failed", "failures"],
+  ["done", "done"],
 ] as const;
-const rank = ({ title }: Section): number => AFTER.findIndex((each) => title.startsWith(each));
+const rank = ({ title }: Section): number => AFTER.findIndex(([each]) => title.startsWith(each));
+/** Lists all of it, whatever its age. */
+const ALL_OPEN = "workit catch-up --json --since 2020-01-01";
+
+const bytes = (lines: readonly string[]): number => Buffer.byteLength(`${lines.join("\n")}\n`);
+
+type Shown = Section & { shown: number };
+
+const notShown = (all: readonly Shown[], cut: boolean): string[] => {
+  const counts = all.flatMap((each) =>
+    each.count > each.shown ? [`${each.count - each.shown} ${AFTER[rank(each)][1]}`] : [],
+  );
+  return counts.length || cut
+    ? [
+        `not shown: ${[...counts, ...(cut ? ["the oldest records, not read"] : [])].join(", ")}: ${ALL_OPEN}`,
+      ]
+    : [];
+};
+
+/** `all` within the size: shorter entries first, then the last ones go, and are counted. */
+const fitted = (at: (letters: number) => Section[], tail: readonly string[], cut: boolean) => {
+  const render = (all: readonly Shown[]): string[] => [
+    ...all.flatMap(({ title, lines, shown }) =>
+      shown ? [`${title}:`, ...lines.slice(0, shown).map((line) => `  ${line}`)] : [],
+    ),
+    ...notShown(all, cut),
+    ...tail,
+  ];
+  let all: Shown[] = [];
+  for (const [entries, letters] of ROOMS) {
+    all = at(letters)
+      .filter((each) => each.count > 0 && each.in.includes("compacted"))
+      .toSorted((a, b) => rank(a) - rank(b))
+      .map((each) => ({
+        ...each,
+        shown: Math.min(each.count, Math.max(entries, each.least ?? 0)),
+      }));
+    if (!all.length) return cut ? notShown(all, cut) : [];
+    if (bytes(render(all)) <= MAX_BYTES.compacted) return render(all);
+  }
+  while (bytes(render(all)) > MAX_BYTES.compacted) {
+    const last = all.findLast(({ shown }) => shown > 0);
+    if (!last) break;
+    last.shown -= 1;
+  }
+  return render(all);
+};
+
+/** The host's part alone, when the ledger cannot be read. */
+export const hostLines = (host: HostWork, now: string): string[] =>
+  fitted((letters) => hostSections(host, letters, now), [], false);
 
 const sections = (
   state: CatchUp,
@@ -279,9 +330,6 @@ const sections = (
   );
 };
 
-const bytes = (lines: readonly string[]): number => Buffer.byteLength(`${lines.join("\n")}\n`);
-const REST = "… the rest: workit catch-up --agent";
-
 /** The recap as lines, within its size. A section with nothing to say is left out. */
 export const recapLines = (
   state: CatchUp,
@@ -296,35 +344,33 @@ export const recapLines = (
           `recap of ${state.session ? `session ${state.session}` : "the repository"}${checkout ? `, on ${checkout.branch ?? "(detached)"}${sha(checkout.head)}` : ""}`,
         ]
       : [];
+  const done = "answered, done or not true? workit catch-up --done <id>";
+  if (use === "compacted")
+    return fitted(
+      (letters) => [
+        ...sections(shown, letters, checkout, use, compacted.slices),
+        ...(compacted.host ? hostSections(compacted.host, letters, state.now) : []),
+      ],
+      shown.needsYou.length || (state.session && shown.noted.length) ? [done] : [],
+      state.done.cut,
+    );
   let lines: string[] = [];
   for (const [entries, letters] of ROOMS) {
-    const all = sections(shown, letters, checkout, use, compacted.slices);
-    if (use === "compacted") {
-      if (compacted.host) all.push(...hostSections(compacted.host, letters, state.now));
-      all.sort((a, b) => rank(a) - rank(b));
-    }
-    const body = all
+    const body = sections(shown, letters, checkout, use)
       .filter((each) => each.count > 0 && each.in.includes(use))
-      .flatMap(({ title, lines: own, count, least = 0 }) => {
-        const most = Math.max(entries, least);
-        return [
-          `${title}:`,
-          ...own.slice(0, most).map((line) => `  ${line}`),
-          ...(count > most ? [`  … ${count - most} more`] : []),
-        ];
-      });
+      .flatMap(({ title, lines: own, count }) => [
+        `${title}:`,
+        ...own.slice(0, entries).map((line) => `  ${line}`),
+        ...(count > entries ? [`  … ${count - entries} more`] : []),
+      ]);
     const tail = [
       ...(shown.needsYou.length || (use !== "brief" && state.session && shown.noted.length)
-        ? ["answered, done or not true? workit catch-up --done <id>"]
+        ? [done]
         : []),
       ...(use === "full" ? ["all of it: workit catch-up --json"] : []),
     ];
     lines = body.length || use === "full" ? [...head, ...body, ...tail] : [];
     if (bytes(lines) <= MAX_BYTES[use]) break;
-  }
-  if (use === "compacted" && bytes(lines) > MAX_BYTES.compacted) {
-    while (bytes([...lines, REST]) > MAX_BYTES.compacted) lines.pop();
-    lines.push(REST);
   }
   return lines;
 };

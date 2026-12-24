@@ -7,6 +7,7 @@ export type Message = {
   id?: string;
   role: string;
   content: { type: string; text: string }[];
+  metadata?: Record<string, unknown>;
 };
 export type Child = {
   id: string;
@@ -15,7 +16,13 @@ export type Child = {
   outcome?: string;
   time: { created: number; updated: number; busy?: number; idle?: number };
 };
-type Sent = { sessionID: string; text: string; description: string; resume?: boolean };
+type Sent = {
+  sessionID: string;
+  text: string;
+  description: string;
+  metadata?: Record<string, unknown>;
+  resume?: boolean;
+};
 type Stored = { type: string; [key: string]: unknown };
 
 export const user = (text: string, id?: string): Message => ({
