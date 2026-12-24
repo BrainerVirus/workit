@@ -217,6 +217,23 @@ test("Given an item that a list left out after the person wrote, When catch-up r
   expect((await run(root, "s-a", [])).out).not.toContain("hidden");
 });
 
+test("Given items that changed their words, When --expired lists them, Then each has its earlier words under it, an open one too", async () => {
+  const root = repo();
+  const actor = { host: "claude_code", session: "s-a", agentId: null };
+  ask(root, "s-a", "a1b2c3d4e5f6", { text: "Blue, or dark green?" });
+  ask(root, "s-a", "a2b2c3d4e5f6", { text: "Set a new lab password" });
+  appendHookObserved(root, { type: "person.seen", actor });
+  appendHookObserved(root, { type: "needs.settled", actor, item: "a2b2c3d4e5f6", how: "left" });
+  const { out } = await run(root, "s-a", ["--expired"]);
+  expect(out).toContain(
+    "  a2b2c3  Set a new lab password  (probably answered)\n          before: Change the lab password\n",
+  );
+  expect(out).toContain(
+    "Open, in new words:\n  a1b2c3  Blue, or dark green?\n          before: Blue or green?\n",
+  );
+  expect((await run(root, "s-a", [])).out).not.toContain("before:");
+});
+
 test("Given a ledger with only such rows, When `ledger list` runs, Then it says that rows are hidden and how to see them", async () => {
   const root = repo();
   let out = "";

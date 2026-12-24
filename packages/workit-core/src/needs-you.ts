@@ -19,6 +19,8 @@ export type OpenAsk = {
   host: string;
   session: string | null;
   text: string;
+  /** What it said before, the first words first. */
+  before?: string[];
   recommend?: string;
   /** The piece of work that waits for the answer: a slice, a branch or an issue. */
   piece?: string;
@@ -64,12 +66,22 @@ const withCode = (text: string): { code: boolean; text: string; ticks: string }[
 /** Stands for a piece of code or an address while the words around it change. */
 const HELD = "\uE000";
 const ADDRESS = /\uE000|https?:\/\/[^\s)<>"]*[^\s)<>"*.,;:!?]/g;
-/** A mark at a word's edge and its partner; what is between them has none of its kind. */
+/**
+ * A mark at a word's edge and its partner; what is between them has none of its
+ * kind. What stands around them is looked at once a pair is found: at every
+ * mark it made a long run of them slow.
+ */
 const EMPHASIS =
-  /(?<![^\s*_~([{"'“‘¿¡—–:,;/])(\*{1,3}|_{1,2}|~~)(?!\1)(?=[\p{L}\p{N}"'“‘([¿¡#*_~\uE000])((?:(?!\1)[^*\n]){0,300})(?<![\s*/])(?<!\1)\1(?!\1)(?![^\s*_~.,;:!?)\]}"'”’…—–/])(?!\.[\p{L}\d])/gu;
-/** One word with such marks is a name (`__init__`), and one with a slash or a dot a path. */
+  /(?<![^\s*_~([{"'“‘¿¡—–:,;])(\*{1,3}|_{1,2}|~~)(?!\1)(?=[\p{L}\p{N}"'“‘([¿¡#*_~\uE000])((?:(?!\1)[^*\n]){0,300})(?<![\s*/])(?<!\1)\1(?!\1)(?![^\s*_~.,;:!?)\]}"'”’…—–])(?!\.[\p{L}\d])/gu;
+/** One word between `__` is a name (`__init__`), and between `_` or `*` a path when it has a slash or a dot. */
 const isName = (mark: string, inner: string): boolean =>
-  !/\s/.test(inner) && (mark === "__" || /[/\\.]\S/.test(inner));
+  !/\s/.test(inner) && (mark === "__" || (mark.length === 1 && /[/\\.]\S/.test(inner)));
+/** The letters around a pair that are looked at. */
+const NEAR = 99;
+/** The word goes on with a slash before or after the pair: a path (`/tmp/_work_/x`). */
+const inPath = (text: string, from: number, to: number): boolean =>
+  /\/\S*$/.test(text.slice(Math.max(0, from - NEAR), from)) ||
+  /^[^\s/]*\//.test(text.slice(to, to + NEAR));
 
 /**
  * `text` without its emphasis. Code, addresses, globs, paths and names stay as
@@ -93,8 +105,8 @@ export const unemphasized = (
     .join("");
   // The second pass has what stood inside another one.
   for (let pass = 0; pass < 2; pass++)
-    rest = rest.replace(EMPHASIS, (all, mark: string, inner: string) =>
-      isName(mark, inner) ? all : inner,
+    rest = rest.replace(EMPHASIS, (all, mark: string, inner: string, at: number, whole: string) =>
+      isName(mark, inner) || inPath(whole, at, at + all.length) ? all : inner,
     );
   let nth = 0;
   return words(rest).replaceAll(HELD, () => held[nth++] ?? "");
@@ -165,7 +177,7 @@ export const askedIn = (rows: readonly StoredRow[]): Asked[] => {
   for (const row of rows) {
     const [item, words] = [text(row.item), text(row.text)];
     if (row.type !== "needs.asked" || !item || !words) continue;
-    const recommend = text(row.recommend) ?? items.get(item)?.recommend;
+    const recommend = text(row.recommend) ?? (row.anew ? undefined : items.get(item)?.recommend);
     items.set(item, { item, text: words, ...(recommend ? { recommend } : {}) });
   }
   return [...items.values()];
@@ -226,6 +238,9 @@ const track = (rows: readonly StoredRow[]) => {
       const recommend = text(row.recommend);
       const known = open.get(item) ?? expired.get(item);
       const piece = text(row.piece) ?? known?.piece;
+      const before = [known?.before ?? [], known ? known.text : []]
+        .flat()
+        .filter((old, at, all) => old !== words && all.indexOf(old) === at);
       expired.delete(item);
       if (row.via === "list" && (row.by ?? "list") === "list")
         for (const ask of open.values())
@@ -239,6 +254,7 @@ const track = (rows: readonly StoredRow[]) => {
         host: row.actor.host,
         session: row.actor.session,
         text: words,
+        ...(before.length ? { before } : {}),
         ...(recommend ? { recommend } : {}),
         ...(piece ? { piece } : {}),
         via: viaOf(row.via),

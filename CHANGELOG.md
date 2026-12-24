@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Catch-up: a question asked again in nearly the same words stays one item, with its earlier words under `--expired`
+- Catch-up: Running shows one line per branch, and Trouble ends when any session passes the check at the last commit, or the branch is merged, closed or deleted
+- Catch-up: on OpenCode a list cut by the token limit is one with its rest, paths keep their underscores, and the list's heading is also read as `__Needs you__`, `Te necesita:` and `Precisa de você:`
 - A question you answered in the chat no longer stays under **Needs you**: once the agent's next list leaves it out it counts as probably answered, `workit catch-up` counts those and `--expired` lists them. Older questions from 4.0 and 4.1 are sorted the same way
 - Items in the catch-up show no Markdown marks and no space before the closing mark
 

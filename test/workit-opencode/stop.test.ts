@@ -502,6 +502,52 @@ test("Given an answer that OpenCode reports as cut or failed, When its list lack
   ]);
 });
 
+/** What OpenCode 2.6.7 puts between a cut answer and the next one: it has no field but these. */
+const LIMIT_NOTICE = {
+  type: "synthetic",
+  time: { created: 1 },
+  text: "Your last response hit the output token limit (stop reason: length). Do not apologize, recap, or repeat yourself. Break the remaining work into smaller pieces.",
+};
+
+test("Given a list cut by the token limit, When only OpenCode's own message stands before the rest, Then it is one list; any other message between them keeps them two", async () => {
+  const one = ["Change the lab password", "Merge the docs PR?"];
+  const two = ["Pick a color", "Change the lab"];
+  const cases: [string, unknown[], string[]][] = [
+    ["the host's own", [LIMIT_NOTICE], one],
+    ["the same words of a plugin", [{ ...LIMIT_NOTICE, description: "a note" }], two],
+    ["the same words with data", [{ ...LIMIT_NOTICE, metadata: { from: "a plugin" } }], two],
+    ["the same words of the person", [{ ...LIMIT_NOTICE, type: "user" }], two],
+    ["another one without marks", [{ ...LIMIT_NOTICE, text: "a helper is done" }], two],
+    ["the host's and one more", [LIMIT_NOTICE, { type: "user", text: "wait" }], two],
+  ];
+  for (const [name, between, left] of cases) {
+    const root = repo();
+    const busy = Date.now() - HOUR;
+    const plugin = await boot(root, {
+      ses_main: { outcome: "succeeded", time: { busy, idle: busy + 9 } },
+    });
+    const actor = { host: "opencode", session: "ses_main", agentId: null };
+    const ask = { item: "a1a1a1a1a1a1", text: "Pick a color", via: "list", by: "list" };
+    appendObserved(root, { type: "needs.asked", actor, ...ask });
+    appendObserved(root, { type: "person.seen", actor });
+    const at = Date.now() + 1000;
+    plugin.host.earlier = [
+      {
+        type: "assistant",
+        finish: "length",
+        time: { created: at, completed: at },
+        content: [{ type: "text", text: "Status.\n\n**Needs you**\n1. Change the lab" }],
+      },
+      ...between,
+    ];
+    plugin.host.last = " password\n2. Merge the docs PR?";
+    await plugin.ended("ses_main");
+    const texts = waiting(root).map(([, text]) => text);
+    // Alone, the rest is only text; its question may be a guess.
+    expect(left === one ? texts : texts.slice(0, 2), name).toEqual(left);
+  }
+});
+
 /** A lead with a plan of two pieces that nobody began. */
 const planned = (): string => {
   const root = repo("commit");

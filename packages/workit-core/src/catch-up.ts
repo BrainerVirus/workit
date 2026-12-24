@@ -13,9 +13,12 @@ import { GIT_TIMEOUTS } from "./git/rev";
 import {
   STRONG_RESULTS,
   branchHold,
+  effectiveOf,
+  independenceReasons,
   ledgerPath,
   passes,
   str,
+  supersedeAllowed,
   type LedgerResult,
   type StoredRow,
 } from "./ledger";
@@ -233,28 +236,71 @@ const endings = (rows: readonly StoredRow[]): Map<string, string> => {
 
 type Failure = Omit<Trouble, "inHand" | "title">;
 
-/** The newest result of each check, review and PR, where it is a failure. */
-const failuresIn = (rows: readonly StoredRow[], voided: ReadonlySet<unknown>): Failure[] => {
-  const last = new Map<string, Failure | null>();
-  const settle = (row: StoredRow, kind: Trouble["kind"], name: string, failed: boolean): void => {
+/**
+ * The newest result of each check, review and PR, where it is a failure that
+ * `own` accepts; a pass counts whoever ran it. Once something failed at the end
+ * of its branch (`atTip`), a result for another commit says nothing about it.
+ * What a review ends is decided as the merge gate does it (`effectiveOf`): only
+ * its own kind, and not by who failed it on that commit or wrote it.
+ */
+const failuresIn = (
+  rows: readonly StoredRow[],
+  voided: ReadonlySet<unknown>,
+  own: (session: string | null) => boolean,
+  atTip: (branch: string, head: string | null) => boolean,
+): Failure[] => {
+  type Found = Failure & { mine: boolean; nth: number };
+  const last = new Map<string, Found>();
+  const reviews = new Map<string, StoredRow[]>();
+  const authors = new Map<string | null, Set<string>>();
+  /** Who had written a commit of its branch when it was judged. */
+  const reasons = new Map<StoredRow, ReturnType<typeof independenceReasons>>();
+  const settle = (
+    row: StoredRow,
+    kind: Trouble["kind"],
+    name: string,
+    failed: boolean,
+    nth: number,
+  ): void => {
     if (!row.branch || !row.head) return;
     const { branch, head, at, id, pr = null } = row;
     const key = [kind, name, kind === "ci" ? pr : branch].join("\0");
-    const since = last.get(key)?.since ?? at;
-    last.delete(key);
-    last.set(key, failed ? { kind, name, branch, pr, head, at, since, id } : null);
+    const before = last.get(key);
+    if (kind !== "ci" && before && before.head !== head && atTip(branch, before.head)) return;
+    if (!failed) return void last.delete(key);
+    const mine = before?.mine || own(row.actor.session);
+    last.set(key, { kind, name, branch, pr, head, at, since: before?.since ?? at, id, mine, nth });
   };
-  for (const row of rows) {
+  rows.forEach((row, nth) => {
     // A name given for one run may never come again: only a configured check has a later pass.
     if (row.type === "check" && byCli(row) && row.configured === true && str(row.name)) {
       if (row.result !== "interrupted")
-        settle(row, "check", String(row.name), row.result !== "passed");
-    } else if (row.type === "verdict" && !voided.has(row.id))
-      settle(row, "review", str(row.kind) ?? "review", !passes(String(row.result)));
-    else if (row.type === "pr.status" && byCli(row) && row.pr !== undefined)
-      settle(row, "ci", "ci", row.state === "open" && row.checks === "failing");
-  }
-  return [...last.values()].flatMap((each) => each ?? []).toReversed();
+        settle(row, "check", String(row.name), row.result !== "passed", nth);
+    } else if (row.type === "commit.recorded" && row.actor.session) {
+      authors.set(row.branch, new Set(authors.get(row.branch)).add(row.actor.session));
+    } else if (row.type === "verdict" && !voided.has(row.id) && row.head) {
+      const name = str(row.kind) ?? "review";
+      const key = [name, row.branch, row.head].join("\0");
+      const list = (reviews.get(key) ?? []).filter(
+        (each) => each.id !== row.supersedes || supersedeAllowed(row, each) !== null,
+      );
+      list.push(row);
+      reviews.set(key, list);
+      reasons.set(row, independenceReasons(row, authors.get(row.branch) ?? new Set()));
+      // All of one commit: the same code, and as current as each other.
+      const judged = effectiveOf(
+        list,
+        (each) => reasons.get(each) ?? [],
+        () => true,
+        () => true,
+      );
+      if (judged) settle(judged, "review", name, !passes(String(judged.result)), nth);
+    } else if (row.type === "pr.status" && byCli(row) && row.pr !== undefined)
+      settle(row, "ci", "ci", row.state === "open" && row.checks === "failing", nth);
+  });
+  return [...last.values()]
+    .toSorted((a, b) => b.nth - a.nth)
+    .flatMap(({ mine, nth: _nth, ...each }) => (mine ? [each] : []));
 };
 
 /** On the trunk a failure is over with the next commit, release or passing review. */
@@ -536,7 +582,7 @@ const build = (
       commits: rows.filter((row) => row.type === "commit.recorded" && counted(row.at)).length,
     },
     running,
-    trouble: failuresIn(rows, voided)
+    trouble: failuresIn(read.rows, voided, own, atTip)
       .filter(
         (each) =>
           !over(each.branch, each.at) &&

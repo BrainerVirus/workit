@@ -17,7 +17,7 @@ import {
   type HookInput,
 } from "@/packages/workit-core/src/hooks/index";
 import { askOf, saysNothing } from "@/packages/workit-core/src/hooks/needs-reader";
-import { keepQuestions, parkAsk } from "@/packages/workit-core/src/hooks/needs-you";
+import { keepQuestions, parkAsk, recordAnswers } from "@/packages/workit-core/src/hooks/needs-you";
 import { appendObserved } from "@/packages/workit-core/src/ledger";
 import {
   readable,
@@ -143,6 +143,9 @@ test("Given an answered item, When a list leaves it out, Then only one under the
     "Needs you:",
     "**Te necesita**",
     "### Precisa de você",
+    "__Needs you__",
+    "Te necesita:",
+    "Precisa de você:",
   ])
     expect(under(own), own).toEqual([PASSWORD]);
   for (const other of [
@@ -192,6 +195,79 @@ test("Given an answer that was cut off, When its list lacks an item, Then it add
     { text: list("Pick a layout", PASSWORD), at: at + 1 },
   ]);
   expect(texts(again.cwd)).toEqual([PASSWORD, "Pick a layout"]);
+});
+
+test("Given an answer that was cut in an item, When the next one writes that item anew, Then its first part is no item", () => {
+  const half = list(BLUE, "Change the la");
+  const cuts: [string, string, string, string[]][] = [
+    ["the whole list", list(BLUE, "Change the la"), list(PASSWORD), [BLUE, PASSWORD]],
+    [
+      "the item",
+      list(BLUE, "Change the la"),
+      `2. ${PASSWORD}\n3. Tabs?`,
+      [BLUE, PASSWORD, "Tabs?"],
+    ],
+    ["the next item", list(BLUE), `2. ${PASSWORD}`, [BLUE, PASSWORD]],
+    [
+      "another list after the rest",
+      list(BLUE, "Change the la"),
+      "b password\n\n**Decisions for you**\n1. Tabs?",
+      [BLUE, PASSWORD, "Tabs?"],
+    ],
+    [
+      "another list at once",
+      list(BLUE, `${PASSWORD}.`),
+      "**Decisions for you**\n1. Tabs?",
+      [BLUE, `${PASSWORD}.`, "Tabs?"],
+    ],
+    [
+      "an item of two lines",
+      `${list(BLUE, "Change the lab,")}\n   only you ha`,
+      list("Change the lab, only you have it"),
+      [BLUE, "Change the lab, only you have it"],
+    ],
+    ["the item after a line break", half, `\n\n2. ${PASSWORD}`, [BLUE, PASSWORD]],
+    ["the item after a word", half, `Continuing:\n\n2. ${PASSWORD}`, [BLUE, PASSWORD]],
+    ["the rest in capitals", list("Read the "), "README\n2. Tabs?", ["Read the README", "Tabs?"]],
+    ["the rest in bold", list("Change the "), "**lab** password", [PASSWORD]],
+    ["a whole item, then a line break", list(BLUE), "\n2. Tabs?", [BLUE, "Tabs?"]],
+    ["a whole item, then a word", list(BLUE), "Continuing:\n2. Tabs?", [BLUE, "Tabs?"]],
+    ["a whole line", `${list(PASSWORD)}\n`, "2. Tabs?", [PASSWORD, "Tabs?"]],
+    // A line break ends it, whatever it says.
+    [
+      "a whole item without a mark",
+      list(BLUE, "Rename the page"),
+      "\n3. Tabs?",
+      [BLUE, "Rename the page", "Tabs?"],
+    ],
+    [
+      "a line that ends in a colon",
+      list(BLUE, "Then r"),
+      "un these:\n   a, b\n3. Tabs?",
+      [BLUE, "Then run these: a, b", "Tabs?"],
+    ],
+    ["prose after a line break", list(PASSWORD), "\n\nAll is pushed.", [PASSWORD]],
+    // Nothing says it whole: half a sentence is not kept.
+    ["a word", half, "Continuing:\n3. Tabs?", [BLUE, "Tabs?"]],
+    ["a word after a space", list(BLUE, "Change the "), "Continuing.\n\n3. Tabs?", [BLUE, "Tabs?"]],
+    ["only prose", list("Change the la"), "Continuing. All is pushed.", []],
+    ["other items", half, list("Tabs?"), [BLUE, "Tabs?"]],
+  ];
+  for (const [name, first, rest, items] of cuts) {
+    const input = inputOf(repo());
+    recordRunAsks(input, [{ text: first, cut: true, goesOn: true }, { text: rest }]);
+    expect(texts(input.cwd), name).toEqual(items);
+  }
+  // What was dropped may be an item that is open: it is not taken for answered.
+  const input = inputOf(repo());
+  recordAnswerAsks(input, list(PASSWORD));
+  recordPersonSeen(input, "go on");
+  const at = Date.now() + 1000;
+  recordRunAsks(input, [
+    { text: half, at, cut: true, goesOn: true },
+    { text: "Continuing:\n3. Tabs?", at: at + 1 },
+  ]);
+  expect(texts(input.cwd)).toEqual([PASSWORD, BLUE, "Tabs?"]);
 });
 
 test("Given an open item, When the answer says that nothing waits, Then it is believed only after two messages of the person; an answer that says nothing about it changes nothing", () => {
@@ -467,6 +543,15 @@ test("Given Markdown in an item, When the person reads it, Then only emphasis wi
     ["**See https://x.test/a_b_/c**", "See https://x.test/a_b_/c"],
     ["Approve [the run](https://x.test/_r_/1).", "Approve the run (https://x.test/_r_/1)."],
     ["Fix __init__.py, __init__ and _lib/x_", "Fix __init__.py, __init__ and _lib/x_"],
+    [
+      "Read /tmp/_work_/x, _a_/b, x/(_y_) and a/**b**.",
+      "Read /tmp/_work_/x, _a_/b, x/(_y_) and a/**b**.",
+    ],
+    ["**Read /tmp/_work_/x** or *a/b now*, _then_ go", "Read /tmp/_work_/x or a/b now, then go"],
+    [
+      "Fix **src/a.ts** now, or **.env** and __src/a.ts__",
+      "Fix src/a.ts now, or **.env** and __src/a.ts__",
+    ],
     ["Keep snake_case, 2 * 3 * 4 and .env ?", "Keep snake_case, 2 * 3 * 4 and .env ?"],
     ["A lone ` or * or yes* stays", "A lone ` or * or yes* stays"],
   ])
@@ -485,6 +570,16 @@ test("Given an item with a command, When it is kept, Then what stands in backtic
     { text: "2. Pick it" },
   ]);
   expect(askOf("Tabs or spaces? *I recommend: tabs*").recommend).toBe("tabs");
+  for (const [line, text] of [
+    ["Fix **src/a.ts** now", "Fix src/a.ts now"],
+    ["Fix a/**b** now, then **.env** and **push**.", "Fix a/**b** now, then **.env** and push."],
+    // Its first mark went with the bullet.
+    ["Delete** the **old** logs", "Delete the old logs"],
+    ["Merge**", "Merge"],
+    ["2 ** 3 and a**b** stay", "2 ** 3 and a**b** stay"],
+  ])
+    expect(askOf(line).text, line).toBe(text);
+  expect(askOf("**Delete** /tmp/_work_/x?").text).toBe("Delete /tmp/_work_/x?");
 });
 
 test("Given 100 KB of any mark, When it is read, Then each pattern takes well under a second in all", () => {
@@ -503,6 +598,9 @@ test("Given 100 KB of any mark, When it is read, Then each pattern takes well un
     "(",
     "needs you ",
     "\n",
+    "_a_,",
+    "/_a",
+    "x",
   ]) {
     const text = mark.repeat(Math.ceil(100_000 / mark.length));
     readable(text);
@@ -511,6 +609,134 @@ test("Given 100 KB of any mark, When it is read, Then each pattern takes well un
   }
   const { user, system } = process.cpuUsage(from);
   expect((user + system) / 1000).toBeLessThan(1500);
+});
+
+const DOOR = [
+  "Repaint the front door as soon as it passes inspection, without waiting for spring? The door is shared by the shop and the flat, so this changes the shop.",
+  "Repaint the front door now, ahead of spring? It's shared, so this changes the shop.",
+  "Repaint the front door now, ahead of spring? This changes the shop.",
+];
+
+test("Given an open question, When the next whole list has it in new words instead, Then it is one item in the new words, with or without a message in between", () => {
+  for (const wrote of [false, true]) {
+    const cwd = repo();
+    answers(CLAUDE, cwd, list(`${DOOR[0]} (I recommend: yes)`, PASSWORD));
+    const [first] = open(cwd);
+    for (const door of DOOR.slice(1)) {
+      if (wrote) {
+        forget(cwd);
+        writes(CLAUDE, cwd);
+      }
+      answers(CLAUDE, cwd, list(PASSWORD, door));
+      expect(open(cwd)).toMatchObject([{ item: first.item, text: door }, { text: PASSWORD }]);
+      // What the agent recommended was for the other words.
+      expect(open(cwd)[0].recommend).toBeUndefined();
+      expect(hidden(cwd)).toEqual([]);
+    }
+    // The same words again are the same item, and so are the first ones.
+    const rows = ledger(cwd).split("\n").length;
+    if (!wrote) {
+      answers(CLAUDE, cwd, list(PASSWORD, DOOR[2]));
+      expect(ledger(cwd).split("\n")).toHaveLength(rows);
+    }
+    answers(CLAUDE, cwd, list(DOOR[0], PASSWORD));
+    expect(open(cwd).map(({ item, text }) => [item, text])).toEqual([
+      [first.item, DOOR[0]],
+      [expect.any(String), PASSWORD],
+    ]);
+  }
+});
+
+test("Given an open question, When a list has another one with nearly its words, Then both stay: a number, a version, a name, an act or one word tells them apart", () => {
+  for (const [one, other] of [
+    [
+      "Merge pull request #12 with the installer fix today?",
+      "Merge pull request #13 with the installer fix today?",
+    ],
+    [
+      "Release version 2.4.0 with the installer fix?",
+      "Release version 2.5.0 with the installer fix?",
+    ],
+    ["Keep the old build logs of the installer?", "Delete the old build logs of the installer?"],
+    [
+      "Conservar los registros viejos del instalador?",
+      "Borrar los registros viejos del instalador?",
+    ],
+    [
+      "Release the installer fix with the new menu?",
+      "Release the installer fix without the new menu?",
+    ],
+    [
+      "Should the team in Lima get the new installer first?",
+      "Should the team in Quito get the new installer first?",
+    ],
+    ["Publish the docs page of the new installer?", "Publish the help page of the new installer?"],
+    ["Pick a color", "Pick a layout"],
+  ]) {
+    const cwd = repo();
+    answers(CLAUDE, cwd, list(one));
+    answers(CLAUDE, cwd, list(other));
+    expect(texts(cwd), other).toEqual([one, other]);
+  }
+});
+
+test("Given an item in new words, When it is said again, Then it has the recommendation given with these words, and its earlier words stay to be seen", () => {
+  const cwd = repo();
+  answers(CLAUDE, cwd, list(`${DOOR[1]} (I recommend: yes)`));
+  answers(CLAUDE, cwd, list(DOOR[2]));
+  answers(CLAUDE, cwd, list(DOOR[2]));
+  expect(open(cwd)).toMatchObject([{ text: DOOR[2], before: [DOOR[1]] }]);
+  expect(open(cwd)[0].recommend).toBeUndefined();
+  answers(CLAUDE, cwd, list(`${DOOR[2]} (I recommend: no)`));
+  const [{ item }] = open(cwd);
+  answers(CLAUDE, cwd, list(`[${item.slice(0, 6)}] Paint it red?`));
+  expect(open(cwd)).toMatchObject([{ item, text: "Paint it red?", before: [DOOR[1], DOOR[2]] }]);
+  // Also by its id: the advice was for the other words. The same words keep theirs.
+  expect(open(cwd)[0].recommend).toBeUndefined();
+  answers(CLAUDE, cwd, list(`[${item.slice(0, 6)}] Paint it blue? (I recommend: yes)`));
+  answers(CLAUDE, cwd, list(`[${item.slice(0, 6)}] **Paint** it blue`));
+  expect(open(cwd)).toMatchObject([{ item, recommend: "yes" }]);
+});
+
+test("Given an item whose words changed by its id, When a list has nearly the last ones, Then it is a new item: they are not nearly the first ones too", () => {
+  const cwd = repo();
+  answers(CLAUDE, cwd, list("Restart the mail server?"));
+  const [{ item }] = open(cwd);
+  answers(CLAUDE, cwd, list(`[${item.slice(0, 6)}] ${DOOR[1]}`));
+  answers(CLAUDE, cwd, list(DOOR[2]));
+  expect(texts(cwd)).toEqual([DOOR[1], DOOR[2]]);
+});
+
+test("Given two wordings side by side, a list under another heading or one that was cut, When it is kept, Then no item takes another's place", () => {
+  const cwd = repo();
+  answers(CLAUDE, cwd, list(DOOR[0]));
+  answers(CLAUDE, cwd, list(DOOR[0], DOOR[1]));
+  expect(texts(cwd)).toEqual([DOOR[0], DOOR[1]]);
+  // Each new one takes one old one at most.
+  answers(CLAUDE, cwd, list(DOOR[2]));
+  expect(open(cwd)).toHaveLength(2);
+  const other = repo();
+  answers(CLAUDE, other, list(DOOR[1]));
+  answers(CLAUDE, other, `Done.\n\n**Decisions for you**\n1. ${DOOR[2]}`);
+  expect(texts(other)).toEqual([DOOR[1], DOOR[2]]);
+  const part = inputOf(repo());
+  recordAnswerAsks(part, list(DOOR[1]));
+  recordRunAsks(part, [{ text: list(DOOR[2]), cut: true }]);
+  expect(texts(part.cwd)).toEqual([DOOR[1], DOOR[2]]);
+  // Reworded, and then both side by side again.
+  const again = repo();
+  answers(CLAUDE, again, list(DOOR[1]));
+  answers(CLAUDE, again, list(DOOR[2]));
+  answers(CLAUDE, again, list(DOOR[1], DOOR[2]));
+  expect(texts(again).toSorted()).toEqual([DOOR[1], DOOR[2]].toSorted());
+  // The tool asks it in the new words: its answer settles that item too.
+  const asked = inputOf(repo());
+  recordAnswerAsks(asked, list(DOOR[1]));
+  recordAnswerAsks(asked, list(DOOR[2]));
+  const questions = { questions: [{ question: DOOR[2], options: [{ label: "Yes" }] }] };
+  keepQuestions(asked, questions);
+  recordAnswers(asked, questions, [["Yes"]]);
+  expect(texts(asked.cwd)).toEqual([]);
 });
 
 test("Given an item repeated with another case, markdown, number, small words or no recommendation, When a list has it, Then it is the same item", () => {
@@ -618,25 +844,27 @@ test("Given thirty open items, When the person writes, Then the note has at most
   expect(lines.join("\n")).toContain("more: workit catch-up");
 });
 
-test("Given an item repeated by its id, When a list has it, Then no new item is made: cut words leave it as it was, other words become its own, and a recommendation stays", () => {
+test("Given an item repeated by its id, When a list has it, Then no new item is made: cut words leave it as it was, other words become its own, and a recommendation stays with the words it was given for", () => {
   const cwd = repo();
   answers(CLAUDE, cwd, list("Database on this laptop: install it (I recommend: today)", COLOR));
   const [{ item }] = open(cwd);
   const id = item.slice(0, 6);
   const other = "Blue or green button?";
-  for (const [line, text] of [
-    [`[${id}] Database on this…`, "Database on this laptop: install it"],
-    [`**[${id}]** "Database on this laptop: install it"`, "Database on this laptop: install it"],
+  for (const [line, text, recommend] of [
+    [`[${id}] Database on this…`, "Database on this laptop: install it", "today"],
+    [
+      `**[${id}]** "Database on this laptop: install it"`,
+      "Database on this laptop: install it",
+      "today",
+    ],
     [`[${id}] Put the database on the laptop`, "Put the database on the laptop"],
     [`\`[${id}]\` The laptop still has no database`, "The laptop still has no database"],
     [`${id}: Set up the database`, "Set up the database"],
   ]) {
     writes(CLAUDE, cwd);
     answers(CLAUDE, cwd, list(line, other));
-    expect(open(cwd), line).toMatchObject([
-      { item, text, recommend: "today" },
-      { text: "Blue or green button?" },
-    ]);
+    expect(open(cwd), line).toMatchObject([{ item, text }, { text: "Blue or green button?" }]);
+    expect(open(cwd)[0].recommend, line).toBe(recommend);
   }
 });
 

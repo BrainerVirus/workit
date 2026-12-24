@@ -18,11 +18,14 @@ export type Ask = {
 export type AskList = { asks: Ask[]; own?: true; unsure?: Ask[] };
 
 const HEADING =
-  /^\s*(?:#{1,6}\s*|\*\*)\W{0,20}((?:still |also )?(?:needs? (?:you|your \w+)|(?:what )?i need (?:from )?you|waiting (?:on|for) you|(?:\w+ )?(?:decisions?|questions?|steps?|to-?dos?) for you|(?:still )?pending (?:for|on) you|for you|your (?:call|decision|turn)|yours to decide|still yours|for you to (?:do|decide)|preguntas para ti|necesito de ti|pendiente tuyo|te necesita|precisa de você)[^*\n]{0,40})\W{0,20}?(?:\*\*)?:?/i;
+  /^\s*(?:#{1,6}\s*|\*\*|__)\W{0,20}((?:still |also )?(?:needs? (?:you|your \w+)|(?:what )?i need (?:from )?you|waiting (?:on|for) you|(?:\w+ )?(?:decisions?|questions?|steps?|to-?dos?) for you|(?:still )?pending (?:for|on) you|for you|your (?:call|decision|turn)|yours to decide|still yours|for you to (?:do|decide)|preguntas para ti|necesito de ti|pendiente tuyo|te necesita|precisa de você)[^*_\n]{0,40})\W{0,20}?(?:\*\*|__)?:?/i;
 /** Of these only the list that the contract asks for, which has all that is open. */
 const OWN_HEADING = /(?<!\p{L})(?:needs? you|te necesita|precisa de você)(?!\p{L})/iu;
 /** The contract's own heading, which a weak model may leave without its marks. */
-const BARE_NEEDS_YOU = /^\W{0,20}needs you\W{0,20}(?:\d+\W{0,20})?$/i;
+const BARE_NEEDS_YOU = /^[\W_]{0,20}needs you[\W_]{0,20}(?:\d+[\W_]{0,20})?$/i;
+/** The same in Spanish and Portuguese, where it is also a sentence: a heading only right above its items. */
+const BARE_OTHER =
+  /^[^\p{L}\p{N}?¿*+•-]{0,20}(?:te necesita|precisa de você)[^\p{L}\p{N}?]{0,20}(?:\d+[^\p{L}\p{N}?]{0,20})?$/iu;
 const BULLET =
   /^(\s*)(?:#{1,6}\s+)?(?:[-*+•]\s+(?:\*\*)?(?:\d+[.)](?:\*\*)?\s+)?|(?:\*\*)?\d+[.)](?:\*\*)?\s+)(.*)$/;
 const CHECKBOX = /^\[ \]\s+/;
@@ -62,7 +65,7 @@ const ORDER =
   /\bi (?:still |also )?need your?\b|(?:^|[,;:.—–-] ?|\b(?:please|just|then|and|so|or|also) )tell me\b|(?<!\p{L})(?:dime|me diga|diga-me|necesito (?:que|tu)|preciso (?:que|d[ae] sua))(?!\p{L})/iu;
 /** The answer says of the whole that nothing waits; "nothing else", "nothing in the docs" and "nothing except" do not. */
 const NOTHING_WAITS =
-  /(?:^|[.!?,;:)\n—–-]|\b(?:and|so|y|e) )[\s*_]{0,4}(?:nothing (?:needs you|waits for you|is waiting (?:for|on) you|is needed from you|for you)|no necesito nada(?: de ti)?|não preciso de nada(?: de você)?|nada (?:te necesita|precisa de você))(?: (?:right now|now|yet|today|for now|at the moment|until (?!you\b)[^.?!,;\n]{1,60}|por ahora|ahora|de momento|agora|por enquanto))?[*_]{0,2}(?=\s{0,2}(?:[.!;:)\n—–-]|$)|,(?! (?:but|except|besides|unless|salvo|excepto|exceto|menos)\b))|needs you\W{0,12}(?:nothing|none|nada)\b(?! (?:else|more|but|except))/iu;
+  /(?:^|[.!?,;:)\n—–-]|\b(?:and|so|y|e) )[\s*_]{0,4}(?:nothing (?:needs you|waits for you|is waiting (?:for|on) you|is needed from you|for you)|no necesito nada(?: de ti)?|não preciso de nada(?: de você)?|nada (?:te necesita|precisa de você))(?: (?:right now|now|yet|today|for now|at the moment|until (?!you\b)[^.?!,;\n]{1,60}|por ahora|ahora|de momento|agora|por enquanto))?[*_]{0,2}(?=\s{0,2}(?:[.!;:)\n—–-]|$)|,(?! (?:but|except|besides|unless|salvo|excepto|exceto|menos)\b))|(?:needs you|te necesita|precisa de você)[\W_]{0,12}(?:nothing|none|nada)\b(?! (?:else|more|but|except))/iu;
 
 /** Languages of a code block that is typed into a shell. */
 const SHELL =
@@ -135,12 +138,22 @@ const plain = (text: string): string =>
     .replace(/\s+/g, " ")
     .trim();
 
-/** One line without emphasis, nor a `**` whose partner went with a bullet; code as the agent wrote it. */
+/** Without a first `**` that closes: its partner went with a bullet. One pattern for it all is slow on a long text. */
+const unpaired = (text: string): string => {
+  const at = text.indexOf("**");
+  return at > 0 &&
+    /[\p{L}\p{N}.?!:)\]"'\uE000]$/u.test(text.slice(Math.max(0, at - 2), at)) &&
+    /^(?:[\s.,:;!?]|$)/.test(text.slice(at + 2, at + 3))
+    ? text.slice(0, at) + text.slice(at + 2)
+    : text;
+};
+
+/** One line without emphasis; code as the agent wrote it. */
 const tidy = (text: string): string =>
   unemphasized(
     text.replace(/\s+/g, " ").trim(),
     (inner, ticks) => ticks + inner + ticks,
-    (rest) => rest.replace(/(?<=[\p{L}\p{N}.?!:)\]"'\uE000])\*\*(?=[\s.,:;!?]|$)/gu, ""),
+    unpaired,
   ).trim();
 
 /** Where the bracket open before `from` closes; the end of the text when it never does. */
@@ -223,8 +236,10 @@ type Level = { hash: number } | { bold: true };
 const levelOf = (line: string): Level | null => {
   const hash = /^\s{0,3}(#{1,6})\s*\S/.exec(line);
   if (hash) return { hash: hash[1].length };
-  // "**1. Pick a color**" is an item.
-  return /^\s{0,3}\*\*(?!\d+[.)])[^*]{2,70}\*\*:?\s*$/.test(line) ? { bold: true } : null;
+  // "**1. Pick a color**" is an item, and "__init__" a name.
+  return /^\s{0,3}(\*\*|__(?![a-z\d_]+__))(?!\d+[.)])[^*]{2,70}\1:?\s*$/.test(line)
+    ? { bold: true }
+    : null;
 };
 
 /** Does `next` end the list under `own`? A bold line ranks below every #, and above ### under a bold one. */
@@ -362,7 +377,7 @@ class Listed {
 const behind = (line: string, heading: RegExpExecArray): string => {
   if (line.trimStart().startsWith("#") && !heading[1].includes(":")) return "";
   const [title] = heading[1].split(":");
-  return line.slice(line.indexOf(title) + title.length).replace(/^[\s*:]+/, "");
+  return line.slice(line.indexOf(title) + title.length).replace(/^(?:[\s*:]|__)+/, "");
 };
 
 /** Masks secrets in one ask, before it is taken apart. */
@@ -381,12 +396,19 @@ export const readList = (text: string, mask = same): AskList | null => {
     all.end();
     own ||= from !== null && all.items.slice(from).some(real);
   };
-  for (const line of spoken(text)) {
+  const lines = [...spoken(text)];
+  const aboveItems = (at: number): boolean => {
+    const next = lines
+      .slice(at + 1, at + 4)
+      .find((line) => typeof line !== "string" || line.trim());
+    return typeof next === "string" && (BULLET.test(next) || TABLE_ROW.test(next));
+  };
+  for (const [at, line] of lines.entries()) {
     if (typeof line !== "string") {
       if (level) listed?.block(line, mask);
       continue;
     }
-    const bare = BARE_NEEDS_YOU.test(line);
+    const bare = BARE_NEEDS_YOU.test(line) || (BARE_OTHER.test(line) && aboveItems(at));
     const heading = bare ? null : HEADING.exec(line);
     const next = levelOf(line);
     if (level && listed && next && !ends(level, next)) listed.line(line);
@@ -416,6 +438,59 @@ export const readList = (text: string, mask = same): AskList | null => {
     ...(own ? { own } : {}),
     ...(unsure.length ? { unsure: unsure.map((sentence) => askOf(mask(sentence))) } : {}),
   };
+};
+
+/** `text` with a line break before each item, and none elsewhere. */
+const itemLines = (text: string): string =>
+  text
+    .split("\n")
+    .map((line) => {
+      const bullet = BULLET.exec(line);
+      return bullet ? `\n${bullet[2]}` : ` ${line}`;
+    })
+    .join("")
+    .replace(/[^\S\n]+/g, " ");
+
+/** A text that ends so has its last item whole, as far as anybody can tell; so it has when the rest starts with a line break. */
+const ENDED = /(?:\n[ \t]*|[.?!…)\]][*_`"'”’]*[ \t]*)$/;
+
+/** Whether `rest` goes on in the middle of the line at which `text` was cut. */
+const completes = (text: string, rest: string): boolean => {
+  const [line] = rest.split("\n", 1);
+  if (!line.trim() || /^\s*Continu/.test(line)) return false;
+  if (levelOf(line) || HEADING.test(line) || (/^\S/.test(line) && BULLET.test(line))) return false;
+  // A capital right behind a letter begins something else.
+  return !/^\p{Lu}/u.test(line) || !/[\p{L}\p{N}]$/u.test(text);
+};
+
+/**
+ * An answer that the token limit cut and the one that goes on, as one text; as
+ * two when the second starts a list anew. The item at the cut is kept when it
+ * ended there or the second completes it. Else it is left out: the second says
+ * it from its start, or nobody knows how it goes on (`lost`).
+ */
+export const continued = (text: string, rest: string): { texts: string[]; lost: boolean } => {
+  const [list, before] = [readList(rest), readList(text)];
+  const anew = list !== null && (list.own || !before?.own);
+  const lines = text.split("\n");
+  const last = lines.findLastIndex((line) => BULLET.test(line));
+  const tail = lines.slice(Math.max(last, 0));
+  const inItem = before !== null && last >= 0 && tail.every((line) => line.trim());
+  const goesOn = !anew && completes(text, rest);
+  if (goesOn || (!inItem && !anew)) {
+    const apart = !goesOn && !text.endsWith("\n");
+    return { texts: [text + (apart ? "\n" : "") + rest], lost: false };
+  }
+  const part = itemLines(tail.join("\n")).trim();
+  const items = itemLines(rest).replace(/^[^\n]*/, "");
+  const said =
+    inItem && part && (anew ? items.includes(`\n${part}`) : items.startsWith(`\n${part}`));
+  const lost = inItem && !said && !ENDED.test(text) && !/^[ \t]*\n/.test(rest);
+  const start = said || lost ? lines.slice(0, last).join("\n") : text;
+  // Without an item of its own the rest is no list, only what follows one.
+  return anew || (lost && !items)
+    ? { texts: [start, rest], lost }
+    : { texts: [`${start}\n\n${rest}`], lost };
 };
 
 /** Whether the answer says of the whole that nothing waits for the person. */
