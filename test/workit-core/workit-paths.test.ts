@@ -2,7 +2,7 @@
 // macOS, APPDATA/LOCALAPPDATA on Windows, the WORKIT_* overrides, the hook
 // copies (byte-equal .mjs, verbatim shell functions that answer the same), the
 // one-time macOS legacy state move and the doctor row that reports it.
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
@@ -16,6 +16,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import {
   CONFIG_DIR_SH,
@@ -32,6 +33,7 @@ import {
   migrateLegacyDirs,
   runtimeDir,
   stateDir,
+  userHome,
   workitDir,
   worktreesDir,
 } from "@/packages/workit-core/src/core/workit-paths.mjs";
@@ -100,6 +102,22 @@ test("Given Windows (simulated), Then config is under APPDATA and state, data an
   // Without the variables, the profile's AppData folders.
   expect(configDir({ HOME: H }, "win32")).toBe(path.join(H, "AppData", "Roaming", "workit"));
   expect(stateDir({ HOME: H }, "win32")).toBe(path.join(H, "AppData", "Local", "workit"));
+});
+
+test("Given an account without a record and no HOME, Then the error says to set HOME, and a dir that needs no home still resolves", () => {
+  const none = () => {
+    throw new Error("A system error occurred: uv_os_homedir returned ENOENT");
+  };
+  const spies = [spyOn(os, "homedir"), spyOn(os, "userInfo")];
+  for (const spy of spies) spy.mockImplementation(none);
+  try {
+    expect(() => userHome({})).toThrow(/^no home directory: HOME is not set .*; set HOME to /u);
+    expect(() => stateDir({}, "linux")).toThrow("set HOME to a directory");
+    expect(stateDir({ XDG_STATE_HOME: "/x/s" }, "linux")).toBe(path.join("/x/s", "workit"));
+    expect(userHome({ HOME: H })).toBe(H);
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+  }
 });
 
 test("the hook launcher copies of workit-paths.mjs equal the core file", () => {

@@ -53,11 +53,22 @@ const recordedHome = () => {
   }
 };
 
+/** `os.homedir()`, which throws a bare system error without $HOME for an account without a record. */
+const systemHome = () => {
+  try {
+    return os.homedir();
+  } catch {
+    throw new Error(
+      "no home directory: HOME is not set and this account has no record on this system; set HOME to a directory, then run this again",
+    );
+  }
+};
+
 /**
  * The user's home: $HOME, else %USERPROFILE%, else the OS record.
  * @param {NodeJS.ProcessEnv} env
  */
-export const userHome = (env) => env.HOME || env.USERPROFILE || os.homedir() || recordedHome();
+export const userHome = (env) => env.HOME || env.USERPROFILE || systemHome() || recordedHome();
 
 /**
  * The kind's XDG base when set to an absolute path (the spec ignores a relative one).
