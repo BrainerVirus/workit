@@ -148,11 +148,6 @@ const ALLOW: Allow[] = [
     why: "the systemd user manager's runtime dir",
   },
   {
-    file: "packages/workit-core/src/core/logger.ts",
-    match: "escapeRegExp(os.homedir())",
-    why: "redacting the home from log lines",
-  },
-  {
     file: "packages/workit-core/src/forge/resolve.ts",
     match: "env.XDG_CONFIG_HOME",
     why: "gh and glab config identity in a cache key",

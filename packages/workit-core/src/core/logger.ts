@@ -1,7 +1,6 @@
 import { appendFileSync, mkdirSync, readdirSync, unlinkSync } from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { stateDir as workitStateDir } from "./workit-paths.mjs";
+import { stateDir as workitStateDir, userHome } from "./workit-paths.mjs";
 
 // Secret-safe structured logger (DG-01-DG-03, DG-05, DG-10). Host-neutral:
 // node: builtins only. Never logs prompts, messages, content, raw tool
@@ -127,18 +126,19 @@ type RedactOptions = {
 };
 
 // The separator lookahead accepts both / and \ so home-relative Windows paths
-// (C:\Users\x\repo) redact too — os.homedir() uses backslashes there.
-// Without a home (an account without a record, or an empty $HOME) only the
-// literal $HOME is left: an empty alternative would match everywhere.
-const homeOnRecord = (): string => {
+// (C:\Users\x\repo) redact too: the system's home has backslashes there.
+// Without a home (an account without a record) only the literal $HOME is left:
+// an empty alternative would match everywhere.
+const systemHome = (): string => {
   try {
-    return os.homedir();
+    // No variables: the system's answer, not an env's.
+    return userHome({});
   } catch {
     return "";
   }
 };
 const homePattern = new RegExp(
-  `(?:${[homeOnRecord(), "$HOME"].filter(Boolean).map(escapeRegExp).join("|")})(?=[/\\\\]|$)`,
+  `(?:${[systemHome(), "$HOME"].filter(Boolean).map(escapeRegExp).join("|")})(?=[/\\\\]|$)`,
   "g",
 );
 

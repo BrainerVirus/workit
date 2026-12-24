@@ -125,7 +125,8 @@ test("Given no home at all, Then the CLI says so in one line without a stack, an
   const dir = mkdtempSync(path.join(os.tmpdir(), "workit-no-home-"));
   const preload = path.join(dir, "no-home.ts");
   const logger = path.resolve("packages/workit-core/src/core/logger.ts");
-  const { HOME: _home, USERPROFILE: _profile, ...bare } = process.env;
+  // Empty, not left out: Windows gives a child without USERPROFILE the account's own.
+  const bare = { ...process.env, HOME: "", USERPROFILE: "" };
   const run = (args: string[], env: Record<string, string>) =>
     spawnSync(process.execPath, ["--preload", preload, ...args], {
       encoding: "utf8",
