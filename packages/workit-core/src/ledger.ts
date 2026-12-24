@@ -3183,6 +3183,12 @@ export function summarizeRow(row: ReadRow): RowSummary {
     case "needs.asked":
       summary = `${text("via") === "text" ? "? " : ""}${text("text")}${text("recommend") ? ` (recommended: ${text("recommend")})` : ""}`;
       break;
+    case "record.kept":
+      summary = `noted at a compaction, not confirmed: ${text("kind")} "${text("what")}"`;
+      break;
+    case "record.dropped":
+      summary = `no longer noted (${text("how")}): "${text("what")}"`;
+      break;
     case "needs.settled":
       summary = `${text("item")} ${text("how")}${text("answer") ? `: ${text("answer")}` : ""}`;
       break;

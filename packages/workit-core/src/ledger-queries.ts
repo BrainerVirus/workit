@@ -471,6 +471,20 @@ export const sessionAskRows = (cwd: string, session: string): LedgerResult<Store
   return read.ok ? { ok: true, value: read.value.toReversed() } : read;
 };
 
+/** What a compaction or `--done` recorded of the decisions, lessons, rules and wishes. */
+const NOTE_TYPES = ["record.kept", "record.dropped"] as const;
+
+/** What was kept and dropped in `session`, or with null in every one, oldest first. */
+export const noteRows = (cwd: string, session: string | null): LedgerResult<StoredRow[]> => {
+  if (session === null) return every(cwd, { types: NOTE_TYPES });
+  const read = scan(
+    cwd,
+    { types: NOTE_TYPES, text: session },
+    (row) => row.actor.session === session || row.session === session,
+  );
+  return read.ok ? { ok: true, value: read.value.toReversed() } : read;
+};
+
 /** How many rows `ledger list` leaves out unless it is asked for their type. */
 export const hiddenRowCount = (cwd: string): number => {
   let count = 0;
@@ -489,6 +503,7 @@ export const askRows = (cwd: string): LedgerResult<StoredRow[]> =>
 const WORK_TYPES: ReadonlySet<string> = new Set([
   ...ASK_TYPES,
   ...FACT_TYPES,
+  ...NOTE_TYPES,
   "commit.recorded",
   "push.verified",
   "pr.created",
@@ -506,6 +521,7 @@ const WORK_TYPES: ReadonlySet<string> = new Set([
   "cleanup.removed",
 ]);
 const ASKED: ReadonlySet<string> = new Set([...ASK_TYPES, ...FACT_TYPES]);
+const NOTED: ReadonlySet<string> = new Set(NOTE_TYPES);
 
 const DAY_MS = 24 * 60 * 60_000;
 /** No catch-up reads further back than this, however large the ledger. */
@@ -521,6 +537,8 @@ export type RecentWork = {
   rows: StoredRow[];
   /** Input of `asksIn`, of any age. */
   asks: StoredRow[];
+  /** Input of `notesIn`, of any age. */
+  notes: StoredRow[];
   /** When a check ran (epoch ms), and whose it was; most are in no row above. */
   checked: { from: number; to: number; session: string | null }[];
   /** When the person typed something (epoch ms, oldest first), of any age and session. */
@@ -662,7 +680,7 @@ const stepsBack = (
 /**
  * What the part of the file before `end` still says about now, oldest first:
  * the questions and to-dos, from the first that a merge or a release may settle
- * on also these, and, when `person` asks for it, when the person was here. Only
+ * on also these, what was kept for the record, and, when `person` asks for it, when the person was here. Only
  * those rows are parsed. A guess from an answer's text that old is left out.
  */
 const olderRows = (
@@ -691,11 +709,14 @@ const olderRows = (
     const take = (part: string): (LinePlace & { row: StoredRow })[] =>
       linesWith(block, `${TYPE}${part}`).flatMap(({ start, end: stop }) => {
         const row = rowIn(block.toString("utf8", start, stop));
-        return row && ASKED.has(row.type) && row.via !== "text" ? [{ start, end: stop, row }] : [];
+        return row && (ASKED.has(row.type) || NOTED.has(row.type)) && row.via !== "text"
+          ? [{ start, end: stop, row }]
+          : [];
       });
     const found = take("needs.");
     facts ||= found.some(({ row }) => row.type === "needs.asked" && byFact(row));
     if (facts) found.push(...FACT_TYPES.flatMap((type) => take(`${type}"`)));
+    found.push(...take("record."));
     if (person) found.push(...take('person.seen"'));
     rows.push(...found.toSorted((a, b) => a.start - b.start).map(({ row }) => row));
     at += last;
@@ -721,7 +742,10 @@ export const recentWork = (
     fd = fs.openSync(file, "r");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT")
-      return { ok: true, value: { rows: [], asks: [], checked: [], seen: [], from: null } };
+      return {
+        ok: true,
+        value: { rows: [], asks: [], notes: [], checked: [], seen: [], from: null },
+      };
     return err("unavailable", `cannot read ${file}: ${(error as Error).message}`);
   }
   try {
@@ -736,7 +760,8 @@ export const recentWork = (
       ok: true,
       value: {
         rows,
-        asks: [...old, ...rows.filter((row) => ASKED.has(row.type))],
+        asks: [...old, ...rows].filter((row) => ASKED.has(row.type)),
+        notes: [...old, ...rows].filter((row) => NOTED.has(row.type)),
         checked,
         seen,
         from: late ? reached : null,

@@ -1,5 +1,5 @@
 // The shared host-hook protocol: every host adapter parses its native payload
-// into a HookInput and renders a HookDecision back. Types only, no I/O.
+// into a HookInput and renders a HookDecision back. No I/O.
 import type { HostDescriptor } from "./descriptor";
 
 export type HostId = "claude_code" | "opencode" | "codex_cli" | "codex_desktop";
@@ -76,6 +76,8 @@ export type HookEvent =
     }
   | { kind: "prompt.submit"; prompt: string; source: string | null }
   | { kind: "compact.pre"; trigger: "manual" | "auto" }
+  /** The compaction is done; `summary` is what the model wrote. */
+  | { kind: "compact.post"; summary: string }
   | {
       kind: "stop";
       lastMessage: string | null;
@@ -99,6 +101,7 @@ export const HOOK_EVENT_KINDS = [
   "subagent.stop",
   "prompt.submit",
   "compact.pre",
+  "compact.post",
   "stop",
 ] as const satisfies readonly HookEventKind[];
 
@@ -135,14 +138,25 @@ export type HookDecision =
   | { kind: "update-input"; input: Record<string, unknown>; text: string | null }
   /** Stop/SubagentStop: keep working. */
   | { kind: "continue"; reason: string }
-  | { kind: "notice"; userMessage: string };
+  | { kind: "notice"; userMessage: string }
+  /** compact.pre: what the host's compaction request has to ask for as well. */
+  | { kind: "instructions"; text: string };
 
 /** A hook-process parse: the native event name is kept for rendering. */
 export type ParsedHook =
   | { ok: true; input: HookInput; native: string }
   | { ok: false; error: string; native: string | null; event: HookEventKind | null };
 
-export type RenderedHook = { json: Record<string, unknown>; exitCode: number };
+export type RenderedHook = {
+  json: Record<string, unknown>;
+  exitCode: number;
+  /** Written instead of `json`, for an event whose output the host reads as plain words. */
+  text?: string;
+};
+
+/** What the hook process writes to its stdout. */
+export const hookOutput = ({ json, text }: Pick<RenderedHook, "json" | "text">): string =>
+  text ?? `${JSON.stringify(json)}\n`;
 
 export type HostAdapter = {
   descriptor: HostDescriptor;

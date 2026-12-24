@@ -7,6 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import { pieceName, readTitle, type Merged } from "./catch-up-done";
 import type { RunningItem, RunningReader } from "./catch-up-checks";
+import { NOTE_MS, notesIn, type KeptNote } from "./catch-up-notes";
 import { leadOf } from "./core/live-session";
 import { GIT_TIMEOUTS } from "./git/rev";
 import {
@@ -32,6 +33,8 @@ const STEP_MS = 10 * MINUTE;
 const QUIET_MS = 30 * MINUTE;
 const HOUR_MS = 60 * MINUTE;
 const DAY_MS = 24 * HOUR_MS;
+/** A question so soon after the person's last message was probably read. */
+const READ_MS = 10 * MINUTE;
 /** As far back as it looks for a sign of the person. */
 const UNSEEN_MS = 7 * DAY_MS;
 const TRUNK = /^(?:main|master|develop|trunk)$/u;
@@ -98,6 +101,8 @@ export type CatchUp = {
   rules: Note[];
   /** Decisions and rulings of pieces that have not landed, newest first. */
   decisions: Note[];
+  /** What a compaction noted and nobody confirmed, newest first; of the last 30 days and of pieces that have not landed. */
+  noted: (KeptNote & { isNew: boolean })[];
 };
 
 const ms = (at: string): number => Date.parse(at);
@@ -537,6 +542,12 @@ const build = (
       .filter(({ branch, head }) => !inHand(branch) && atTip(branch, head))
       .map(({ pr, branch }) => ({ pr, branch, title: nameOf(branch) })),
     rules: rulesIn(rows, ended),
+    noted: notesIn(read.notes)
+      .filter(
+        ({ session: of, branch, at }) => own(of) && !over(branch, at) && now - ms(at) <= NOTE_MS,
+      )
+      .map((note) => ({ ...note, isNew: here === null ? counted(note.at) : isNew(note.at) }))
+      .toReversed(),
     decisions: rows
       .filter(
         (row) =>
@@ -609,12 +620,12 @@ export const readCatchUp = (cwd: string, options: CatchUpOptions): LedgerResult<
   return read.ok ? { ok: true, value: read.value.build(options.session) } : read;
 };
 
-/** Whether something the person has to know came while they were away; a guess alone does not count. */
+/** Whether something the person has to know came while they were away; a guess, or a question they probably read, does not count alone. */
 const hasNews = ({ away, done, needsYou }: CatchUp): boolean =>
   away !== null &&
   (away.workedMs >= WORKED_MS ||
     [...done.merged, ...done.released].some(({ isNew }) => isNew) ||
-    needsYou.some(({ via, at }) => via !== "text" && at > away.from));
+    needsYou.some(({ via, at }) => via !== "text" && ms(at) - ms(away.from) >= READ_MS));
 
 /**
  * What to show the person who just came back to `session`: null when they were

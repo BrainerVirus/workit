@@ -203,6 +203,12 @@ test("Given a program's prompt, a background result, a relayed message or a suba
   expect(types(cwd).screen).toContain("You were away");
 });
 
+test("Given a question asked within ten minutes of the person's last message, Then it was probably read and shows nothing by itself; a later one does", () => {
+  const show = (minutes: number) => types(repo([seen(100), ask(100 - minutes, "Pick a color")]));
+  expect(show(9).screen).toBeUndefined();
+  expect(show(11).screen).toContain("Pick a color");
+});
+
 const input = (cwd: string): HookInput => ({
   host: "opencode",
   cwd,

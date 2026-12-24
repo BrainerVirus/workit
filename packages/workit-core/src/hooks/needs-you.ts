@@ -28,7 +28,7 @@ import { sessionMarkerFile } from "./session-marker";
 const TEXT_MAX = 300;
 const RECOMMEND_MAX = 160;
 
-const cut = (text: string, max: number): string => {
+export const cut = (text: string, max: number): string => {
   const letters = Array.from(text);
   return letters.length > max ? `${letters.slice(0, max - 1).join("")}…` : text;
 };

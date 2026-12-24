@@ -272,13 +272,25 @@ const SECRET_SAID = new RegExp(
   String.raw`(?<![\p{L}\w-])(${SECRET_WORD}[^\S\n]+(?:(?:is|es|é|to|a|now|=)[^\S\n]+)?["'\x60]?)(?!${ABOUT}(?![\p{L}\w!@$%^&*]))(?!\[REDACTED)([\p{L}\w!@$%^&*+/=-][^\s"'\x60,;)]*)`,
   "giu",
 );
+const PASSPHRASE = "(?:passwords?|passwd|passphrase|contraseñas?|clave|senhas?)";
+/** "password: four plain words": where it ends nobody knows, so the line goes. */
+const PASSPHRASE_LINE = new RegExp(
+  String.raw`(?<![\p{L}\w-])(${PASSPHRASE}["'\x60]?[^\S\n]*[:=][^\S\n]*)[^\s][^\n]*`,
+  "giu",
+);
+/** "the password for the lab is ana/secret": one slash and no file's ending. */
+const USER_SECRET = new RegExp(
+  String.raw`(?<![\p{L}\w-])(${PASSPHRASE}[^\n/]{0,40}?[\s"'\x60(])(?![\p{L}\w.@+-]+\/[^\s"'\x60,;)]*\.[a-z]{1,4}(?![\p{L}\w]))[\p{L}\w.@+-]+\/[^\s"'\x60,;)/]+(?![\p{L}\w/])`,
+  "giu",
+);
 /** Letters, a digit and a sign in one word: how passwords look. */
 const PASSWORD_LIKE =
   /(?<![^\s"'(])(?=[^\s]{0,40}[a-z])(?=[^\s]{0,40}\d)(?=[^\s]{0,40}[!$%^&])[\w!$%^&@*#.-]{6,40}(?![^\s"'),.;])/giu;
 
 /** redactText for an agent's sentences: also addresses, codes in links and the word after "password". */
 export const redactProse = (value: string): string =>
-  redactText(value)
+  redactText(value.replace(PASSPHRASE_LINE, `$1${R}`))
+    .replace(USER_SECRET, `$1${R}`)
     .replace(EMAIL, "[e-mail]")
     .replace(LINK, maskLink)
     .replace(SECRET_SAID, (_all, lead: string) => `${lead}${R}`)

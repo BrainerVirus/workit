@@ -100,12 +100,46 @@ Workit keeps the agent's words, with secrets, e-mail addresses and codes in link
 masked. Your own are never kept: an answer in the question tool is stored only
 when it is one of the options the agent offered.
 
+## What a compaction keeps
+
+When the host compacts a session, Workit adds one request to the summary that is written
+anyway: end with `## For the record`, a random word made for this compaction, and one line
+for each new decision (with its reason), lesson, rule, wish for later and open question. A
+hook saves the new lines, secrets masked. Only a section with that word counts, as the last
+thing of the summary, so a web page the agent read cannot bring one of its own.
+
+**These are notes, never orders.** A summary can still be wrong. So a note stands apart from
+what you or a decision recorded, and says that it was noted at a compaction and not confirmed:
+
+- `workit catch-up` shows under **Noted** how many there are, and the newest ones since you
+  were last here with their ids. `workit catch-up --noted` lists all of them.
+- `workit catch-up --done <id>` drops one, and the same words do not come back.
+- A note becomes a real one when a decision or a standing order names its id:
+  `workit ledger decision "<what>" --why "<why>" --ref <id>`.
+- A `?` stands before a note of any kind that names a risky step (allow, skip, ignore,
+  disable, force, push, publish, merge, release, deploy, delete, without asking, `sudo`) or a
+  shell command. Only you are shown it, the agent is not. This goes by a list of words in
+  English, Spanish and Portuguese: the same said in other words is not caught.
+  Two kinds still reach the agent: a line that only holds it back ("never touch X without
+  asking"), and one script of the project by its name (`npm run lint`).
+- It ends after 30 days, or earlier when its branch has landed. An open question is a note
+  too: a compaction adds nothing to **Needs you**.
+
+After the compaction the agent gets a recap of at most 300 tokens: open questions, standing
+orders, noted rules and questions, what runs now, and what merged, came out or failed since the summary
+was asked for.
+
+On Claude Code and OpenCode; Codex gives a hook neither the request nor the summary, so
+there the agent only gets the recap. A subagent's session and a headless one keep nothing.
+On OpenCode nothing is asked when fewer than 6,000 tokens are left in the model's window.
+
 ## Catch up
 
 The catch-up says in plain words what you have to know when you are back. It shows by
 itself, once, at your first message after 30 minutes in which you typed in no session
 of the repository and the agent worked 20 or more, a PR merged, a release came out or it
-asked you something (a `?` item alone does not count); `workit catch-up` prints it any time:
+asked you something (not a `?` item alone, nor a question within ten minutes of your last
+message, which you probably read); `workit catch-up` prints it any time:
 
 ```text
 You were away 8 h 54 min. The agent worked the whole time.

@@ -119,6 +119,7 @@ import {
   setSessionError,
 } from "@workit-dev/core/src/core/verdict-set";
 import { planLeads, readFanout, selectFanout, type FanoutFile } from "@workit-dev/core/src/fanout";
+import { confirmNotes } from "@workit-dev/core/src/catch-up-notes";
 import { isCheckName, loadCheckConfig } from "@workit-dev/core/src/check-config";
 import {
   currentBranch,
@@ -1030,6 +1031,7 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
     );
     const lifted: string[] = [];
     if (decision.ok) {
+      confirmNotes(io.cwd, context.actor, [text, values.why, ...(values.ref ?? [])]);
       markKept(io, procs, decision.value.id);
       lifted.push(...liftSuperseded(io, decision.value.supersedes, procs));
     }
@@ -1748,20 +1750,20 @@ async function standing(io: Io, values: Values, args: string[]): Promise<number>
         `lifted the stop line for fanout ${fanout} (cleared ${rows.map((row) => row.target).join(", ")}); running workers are told on their next tool call`,
     );
   }
-  if (action === "add")
-    return fromResult(
-      io,
-      recordStanding(context, {
-        fanout,
-        lead,
-        what: rest.join(" "),
-        stop: values.stop === true,
-      }),
-      (row) =>
-        row.stop
-          ? `recorded stop line ${row.id} for fanout ${fanout}; running workers stop and report on their next tool call`
-          : `recorded standing order ${row.id} for fanout ${fanout}; running workers get it on their next tool call`,
+  if (action === "add") {
+    const order = recordStanding(context, {
+      fanout,
+      lead,
+      what: rest.join(" "),
+      stop: values.stop === true,
+    });
+    if (order.ok) confirmNotes(io.cwd, context.actor, rest);
+    return fromResult(io, order, (row) =>
+      row.stop
+        ? `recorded stop line ${row.id} for fanout ${fanout}; running workers stop and report on their next tool call`
+        : `recorded standing order ${row.id} for fanout ${fanout}; running workers get it on their next tool call`,
     );
+  }
   if (rest.length > 1) return usage(io, `unexpected argument: ${rest[1]}`);
   return fromResult(
     io,

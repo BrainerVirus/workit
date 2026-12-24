@@ -73,7 +73,7 @@ const run = async (
     process.env,
     { ...deadline, record: (skip) => skips.push(skip) },
   );
-  return { json: JSON.parse(stdout), exitCode, stderr, skips };
+  return { json: stdout ? JSON.parse(stdout) : null, exitCode, stderr, skips };
 };
 
 const slow = { deadlineMs: 20, startedAt: Date.now(), dispatch: NEVER };

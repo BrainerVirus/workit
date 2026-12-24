@@ -24,6 +24,7 @@ import type {
   HookEvent,
   HookEventKind,
   HostAdapter,
+  RenderedHook,
   SessionSource,
 } from "../protocol";
 import {
@@ -45,6 +46,7 @@ type ClaudeHookEvent =
   | "SubagentStart"
   | "SubagentStop"
   | "PreCompact"
+  | "PostCompact"
   | "Stop";
 
 export const CLAUDE_CODE_DESCRIPTOR: HostDescriptor = {
@@ -69,11 +71,11 @@ export const CLAUDE_CODE_DESCRIPTOR: HostDescriptor = {
     "subagent.start": { support: "native", native: "SubagentStart" },
     "prompt.submit": { support: "native", native: "UserPromptSubmit" },
     // SubagentStop is never blocked: the launcher answers it itself.
-    // Claude Code has PreCompact, but the plugin does not register it: events
-    // list what workit registers (docs/agents/hosts.md, Host parity);
-    // compaction restore runs on SessionStart source=compact.
     "subagent.stop": { support: "native", native: "SubagentStop" },
-    "compact.pre": { support: "none", native: null },
+    // Its stdout goes into the compaction request as it is, JSON included;
+    // SessionStart source=compact runs before PostCompact (claude 2.1.357).
+    "compact.pre": { support: "native", native: "PreCompact" },
+    "compact.post": { support: "native", native: "PostCompact" },
     // `{"decision":"block","reason"}` continues the turn; the input carries
     // `stop_hook_active` and `last_assistant_message` (claude 2.1.295).
     stop: { support: "native", native: "Stop" },
@@ -171,6 +173,7 @@ const EVENTS: Record<ClaudeHookEvent, HookEventKind> = {
   SubagentStart: "subagent.start",
   SubagentStop: "subagent.stop",
   PreCompact: "compact.pre",
+  PostCompact: "compact.post",
   Stop: "stop",
 };
 const SOURCES = new Set<SessionSource>(["startup", "resume", "clear", "compact", "fork"]);
@@ -331,6 +334,11 @@ const eventOf = (name: ClaudeHookEvent, value: Record<string, unknown>): Parsed 
           trigger: value.trigger === "manual" ? "manual" : "auto",
         },
       };
+    case "PostCompact":
+      return {
+        ok: true,
+        event: { kind: "compact.post", summary: optionalText(value.compact_summary) ?? "" },
+      };
     case "Stop":
       return {
         ok: true,
@@ -360,7 +368,10 @@ const CONTEXT_EVENTS = new Set([
  * 2.1.306: a hook result with updatedInput and no permissionBehavior is
  * yielded as the input to run).
  */
-const renderDecision = (decision: HookDecision, native: string | null) => {
+const renderDecision = (decision: HookDecision, native: string | null): RenderedHook => {
+  // Whatever it prints becomes an instruction, an empty JSON object too.
+  if (native === "PreCompact")
+    return { json: {}, text: decision.kind === "instructions" ? decision.text : "", exitCode: 0 };
   if (
     (decision.kind === "rewrite" || decision.kind === "update-input") &&
     native === "PreToolUse" &&
@@ -409,8 +420,7 @@ const renderDecision = (decision: HookDecision, native: string | null) => {
       },
       exitCode: 0,
     };
-  // PreCompact has no hookSpecificOutput; the common systemMessage field
-  // shows the notice to the user.
+  // The common systemMessage field shows the notice to the user.
   if (decision.kind === "notice")
     return { json: { systemMessage: decision.userMessage }, exitCode: 0 };
   if (decision.kind === "continue" && (native === "Stop" || native === "SubagentStop"))

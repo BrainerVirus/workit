@@ -53,6 +53,7 @@ import {
   skillReadIn,
   withContextLine,
 } from "./skill-nudge";
+import { compactionRequest, recapAfterCompaction, recordCompaction } from "./compaction";
 import { overviewOnReturn } from "./catch-up-show";
 import { recordPersonSeen } from "./person-seen";
 import {
@@ -314,7 +315,7 @@ const RUN_OVER: ReadonlySet<HookEventKind> = new Set<HookEventKind>([
  * it works (core/procs-activity.ts). OpenCode's plugin stamps from its own events.
  */
 const noteActivity = ({ event, session }: HookInput, decision: HookDecision): void => {
-  if (!session.id || event.kind === "compact.pre") return;
+  if (!session.id || event.kind === "compact.pre" || event.kind === "compact.post") return;
   if (event.kind === "session.start") {
     if (event.source === "compact") return;
     forgetActivity(process.env, session.id);
@@ -352,7 +353,11 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
         ? null
         : `Workit cannot gate file writes on ${descriptor.label} (no pre-write hook): before-write requirements (an open product choice, a missing plan) are advisory here, so settle them before editing.`;
       const addendum = [deps.addendum, advisory].filter(Boolean).join("\n") || null;
-      const text = sessionContextText(input, descriptor, { offer, addendum });
+      const recap = event.source === "compact" ? recapAfterCompaction(input) : null;
+      const text = [
+        sessionContextText(input, descriptor, { offer, addendum }),
+        ...(recap ? [`<workit-recap>\n${recap}\n</workit-recap>`] : []),
+      ].join("\n");
       if (resendsOnChange(descriptor)) seedTurnContext(input, descriptor);
       return { kind: "context", text };
     }
@@ -633,12 +638,13 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
         kind: "context",
         text: subagentStartText(input, descriptor, event),
       };
-    case "compact.pre":
-      return {
-        kind: "notice",
-        userMessage:
-          "Workit context may be stale after compaction; re-run inspection or resume before acting.",
-      };
+    case "compact.pre": {
+      const text = compactionRequest(input);
+      return text ? { kind: "instructions", text } : NONE;
+    }
+    case "compact.post":
+      recordCompaction(input, event.summary);
+      return NONE;
     case "tool.pre":
       // Host permission policy owns other tools; a skill load is recorded.
       if (event.skill) recordSkillLoad(input, event.skill, "tool");
