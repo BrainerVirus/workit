@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- The catch-up panel in OpenCode Desktop can be made a small chip in the row above the message box: its items roll by, it stops under the pointer, and the choice is kept
+- The catch-up panel in OpenCode Desktop can be made a small chip in the row above the message box: its items roll by, it stops under the pointer or by a button, the arrow keys step through them, and the choice is kept
 - Quote an item of the panel with a comment, as in the conversation
 - `/workit-catch-up`, also in the command palette, opens the panel again with what is so now. After your next message it stays as a chip while questions wait for you, and answered questions leave it
 
