@@ -16,6 +16,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The catch-up shows by itself, once, at your first message after 30 minutes away in which the agent worked 20 or more, something merged or was released, or a question came up; `workit catch-up --set off` turns it off. OpenCode keeps a **Needs you** list from the middle of a run, and an item repeated by its id stays one item (#1322)
+- `workit away`: say that you leave and the agents go on without you, in every session; questions wait with a recommendation, and nothing more is allowed (#1323)
+- The catch-up lists what an agent decided while you were away, each with a command that undoes it without dropping later work (#1323)
+- A compaction keeps new decisions, lessons, rules, wishes and questions as unconfirmed notes: `workit catch-up` shows them, `--done <id>` drops one, and the agent gets a short recap (Claude Code, OpenCode; Codex: recap only). OpenCode's compaction request keeps the prompt cache (#1203)
+- Servers and stacks that nobody used for 2 hours, while their session did nothing, are named by `workit ps` and the session's next hook; `idleServers: on` stops them (Linux). A server no longer stops because OpenCode restarted (#1248)
+
+### Changed
+
+- An agent's `docker compose up -d` or `docker run -d` belongs to its session: what it created goes down with it; what was there before, and all volumes and images, stay (#1248)
+- `workit upgrade` takes every part to one version, the newest that all of them have on npm, and says when a release is still being published (`--wait` waits for it); `workit doctor` warns about parts on different versions; rules of removed verbs leave Claude Code's settings
+- `youtrack note`: `--text` is refused and `update` is named, instead of being ignored
+- Internal: the store gets a health check (`store doctor`) and its native tests run on every pull request; nothing ships yet
+
+### Fixed
+
+- OpenCode: a plain subagent is never held up by another worker's unclear stop, a finished worker's row says completed with its last message, and launch refusals are under 600 characters (#1335)
+- A stopped release goes on or is refused with a command that works from any directory, and a version tag is never published on a second commit (#1297)
+- `workit stack` no longer counts a reused branch name as merged, and `pr create` skips a merged stack parent and shows why GitHub refused (#1294)
+- Cleanup: type files that Claude Code writes into `.claude-plugin/types/` no longer keep a merged worktree, and a slice's scratch directory goes to the trash with its worktree (`workit gc --restore` brings it back)
+- `stack sync`: git refuses the printed undo command once the branch has another commit
+- `release retag`: a retag that moved nothing no longer leaves the tag's commit unknown
+- Without a home directory the CLI says to set HOME in one line instead of a stack
+
+## [4.0.0] - 2026-12-23
+
+### Added
+
 - `workit catch-up` says what happened while you were away: what needs you, what is done, what runs, what is in trouble and what comes next. `--agent` prints the same facts as a recap with ids, and `workit handoff` includes the open questions, running work and failures (#1322)
 - Workit keeps the questions and to-dos an agent leaves for you until they are answered, done or closed with `workit catch-up --done <id>`; `--expired` shows older guesses
 - `workit ledger risk high --why "<why>"` asks for a stricter review of a branch
@@ -2457,7 +2484,8 @@ acquire --actor <id>` binds a writer to a Codex session the hook matches,
 
 - Hardened workflow boundaries, repository mutations, changelog roots, branch contracts, handoff selection, runtime safety, and time-log validation.
 
-[Unreleased]: https://github.com/BrainerVirus/workit/compare/workit-dev-v3.3.0...HEAD
+[Unreleased]: https://github.com/BrainerVirus/workit/compare/workit-dev-v4.0.0...HEAD
+[4.0.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v3.3.0...workit-dev-v4.0.0
 [3.3.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v3.2.1...workit-dev-v3.3.0
 [3.2.1]: https://github.com/BrainerVirus/workit/compare/workit-dev-v3.2.0...workit-dev-v3.2.1
 [3.2.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v3.1.0...workit-dev-v3.2.0
