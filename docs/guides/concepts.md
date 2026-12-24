@@ -120,11 +120,13 @@ what you or a decision recorded, and says that it was noted at a compaction and 
   disable, force, push, publish, merge, release, deploy, delete, without asking, `sudo`) or a
   shell command. Only you are shown it, the agent is not. This goes by a list of words in
   English, Spanish and Portuguese: the same said in other words is not caught.
-- It ends after 30 days, or earlier when its branch has landed. An open question is a guess
-  (`?`) under **Needs you** and expires like any other.
+  Two kinds still reach the agent: a line that only holds it back ("never touch X without
+  asking"), and one script of the project by its name (`npm run lint`).
+- It ends after 30 days, or earlier when its branch has landed. An open question is a note
+  too: a compaction adds nothing to **Needs you**.
 
 After the compaction the agent gets a recap of at most 300 tokens: open questions, standing
-orders, noted rules, what runs now, and what merged, came out or failed since the summary
+orders, noted rules and questions, what runs now, and what merged, came out or failed since the summary
 was asked for.
 
 On Claude Code and OpenCode; Codex gives a hook neither the request nor the summary, so

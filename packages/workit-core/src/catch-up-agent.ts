@@ -51,8 +51,8 @@ const afterSummary = (state: CatchUp, { since, summary, asks }: Compacted): Catc
     ...state,
     needsYou: asks === false ? [] : unsaid(state.needsYou),
     rules: unsaid(state.rules),
-    // The summary has the rest: a rule is what it loses first.
-    noted: unsaid(state.noted.filter(({ kind }) => kind === "rule")),
+    // The summary has the rest: a rule is what it loses first, and a question waits.
+    noted: unsaid(state.noted.filter(({ kind }) => kind === "rule" || kind === "question")),
     trouble: newer(trouble, trouble),
     done: { ...done, merged: newer(done.merged, []), released: newer(done.released, []) },
   };
@@ -107,7 +107,7 @@ const sections = (
       "open questions to the person",
       state.needsYou.map(
         (ask) =>
-          `${shortId(ask)} ${ask.via === "text" ? "? " : ""}"${cut(ask.text)}"${ask.recommend ? ` (you recommended: "${cut(ask.recommend)}")` : ""}${ask.source ? " (noted at a compaction)" : ""}`,
+          `${shortId(ask)} ${ask.via === "text" ? "? " : ""}"${cut(ask.text)}"${ask.recommend ? ` (you recommended: "${cut(ask.recommend)}")` : ""}`,
       ),
     ),
     section(

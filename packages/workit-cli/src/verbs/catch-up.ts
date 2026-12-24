@@ -26,7 +26,7 @@ const USAGE =
 
 const withId = (ask: OpenAsk) => ({ id: shortId(ask), ...ask });
 const lineOf = (ask: OpenAsk): string =>
-  `  ${shortId(ask)}  ${ask.via === "text" ? "? " : ""}${ask.text}${ask.recommend ? `  (recommended: ${ask.recommend})` : ""}${ask.source ? "  (noted at a compaction)" : ""}`;
+  `  ${shortId(ask)}  ${ask.via === "text" ? "? " : ""}${ask.text}${ask.recommend ? `  (recommended: ${ask.recommend})` : ""}`;
 
 /** Every note a compaction made, a `?` before one that only the person may confirm. */
 const notedList = ({ noted }: CatchUp): string[] =>

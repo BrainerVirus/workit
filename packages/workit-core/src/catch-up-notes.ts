@@ -1,12 +1,12 @@
-// What a compaction noted (docs/specs/catch-up.md): decisions, lessons, rules and
-// wishes as `record.kept` rows (hooks/compaction.ts), and `record.dropped` once
+// What a compaction noted (docs/specs/catch-up.md): decisions, lessons, rules,
+// wishes and questions as `record.kept` rows (hooks/compaction.ts), and `record.dropped` once
 // one no longer counts. A summary may hold what a web page said, so these are
 // notes and never orders: they stand apart from what the person or a decision
 // verb recorded, end after 30 days, and the person can see and drop each.
 import { appendObserved, str, type LedgerActor, type LedgerResult, type StoredRow } from "./ledger";
 import { noteRows } from "./ledger-queries";
 
-export const NOTE_KINDS = ["decision", "lesson", "rule", "wish"] as const;
+export const NOTE_KINDS = ["decision", "lesson", "rule", "wish", "question"] as const;
 export type NoteKind = (typeof NOTE_KINDS)[number];
 
 /** No note counts longer. */
@@ -18,21 +18,56 @@ export const NOTE_MS = 30 * 24 * 60 * 60_000;
  * may call its order a decision. A "never push" is one too. Not caught: the same
  * in other words ("go ahead with", "trust", "no need to check"), other languages.
  */
-const RISKY = new RegExp(
-  String.raw`(?<!\p{L})(?:${[
-    "allow|permit|skip|omit|salta|pul[ae]|bypass|ignor|sudo",
-    "disabl|desactiv|deshabilit|desativ|desabilit",
-    "forc|forz|fuerz|forç",
-    "push|publi|merg|fusion|mescl",
-    "releas|lanza|lanc|lanç|libera|deploy|despl[ie]+g|implant",
-    "delet|remov|borra|elimin|apag|exclu",
-    "without (?:ask|review)|sin (?:pregunt|pedir|consult|revis)|sem (?:pergunt|pedir|consult|revis)",
-  ].join("|")})`,
-  "iu",
-);
+const RISKY_WORDS = [
+  "allow|permit|skip|omit|salta|pul[ae]|bypass|ignor|sudo",
+  "disabl|desactiv|deshabilit|desativ|desabilit",
+  "forc|forz|fuerz|forç",
+  "push|publi|merg|fusion|mescl",
+  "releas|lanza|lanc|lanç|libera|deploy|despl[ie]+g|implant",
+  "delet|remov|borra|elimin|apag|exclu",
+  "without (?:ask|review)|sin (?:pregunt|pedir|consult|revis)|sem (?:pergunt|pedir|consult|revis)",
+].join("|");
+const RISKY = new RegExp(String.raw`(?<!\p{L})(?:${RISKY_WORDS})`, "iu");
+/** In the name of a script also in the middle: `prepublish`. */
+const RISKY_PART = new RegExp(RISKY_WORDS, "iu");
+/** "Never run the checks", "do not wait for a review": it takes a gate away. */
+const GATE =
+  /(?<!\p{L})(?:never|do not|don['’]t|no|nunca|não)\s+(?:(?:run|do|make|use|need|wait|ejecut|corr|hag|esper|rod|faç|us)\p{L}*\s+)?(?:for\s+|por\s+|pel[ao]s?\s+)?(?:(?:the|an?|any|las?|los|el|una?|os?|as?|uma?)\s+)?(?:ask|wait|check|test|review|verif|confirm|approv|pregunt|esper|revis|prueb|aprob|comprob|pergunt|aprov)/iu;
 /** A shell command: code of several words, an option, a pipe into a shell, or a known command with what it does. */
 const COMMAND =
   /`[^`]*(?:[\s|;&$>][^`]*|\.sh)`|(?<=\w\s)--?[a-z]|\|\s*(?:ba|z)?sh\b|&&|\$\(|(?<![\w-])(?:(?:curl|wget|chmod|chown|rm|npx|bunx)\s+\S|(?:npm|pnpm|yarn|bun|pip3?)\s+(?:run|i|ci|install|add|x|exec|test|dlx)\b|(?:git|gh|docker|kubectl)\s+(?:add|api|apply|branch|checkout|clean|commit|config|exec|pr|rebase|reset|rm|run|switch|tag)\b)/i;
+
+/**
+ * "Never touch X without asking" only holds the agent back: one clause, one of
+ * these verbs, and nothing behind the asking but whom and when. Other verbs may
+ * turn it round ("never hesitate to …", "do not wait, …").
+ */
+const RESTRICTS = new RegExp(
+  String.raw`^\W*(?:never|do not|don['’]t|no|nunca|não)\s+(?:touch|chang|edit|modif|mov|renam|writ|creat|add|install|send|use|toc|toqu|cambi|muev|escrib|cre[ea]|instal|envi|us[ae]|mud|alter|escrev|cri[ea])\p{L}*((?:\s+[\p{L}\d'’"\x60.\/_-]+){0,8}?)\s+(?:without asking|sin (?:preguntar|pedir|consultar)|sem (?:perguntar|pedir|consultar))(?:\s+(?:me|us|the|user|first|before|al?|o|ao|usuario|usuário|antes|primero|primeiro|permiso|permissão))*[.!]?$`,
+  "iu",
+);
+/** Words in such a clause that may give it another sense. */
+const TURNS =
+  /(?<!\p{L})(?:and|but|just|then|how|habit|way|your?|that|what|who|(?:of|to|from) \p{L}+ing|ask\p{L}*|y|e|pero|mas|como|que|cómo)(?!\p{L})/iu;
+const restricts = (text: string, why: string | null): boolean => {
+  const object = RESTRICTS.exec(text)?.[1];
+  return object !== undefined && !TURNS.test(object) && !risky(object) && !risky(why ?? "");
+};
+
+/** A script of the project by its bare name, alone in its code marks if it has any. */
+const SCRIPT =
+  /(`?)(?<![\w-])(?:(?:npm|bun) run|pnpm(?: run)?|yarn(?: run)?|make|just) ([a-z][\w:-]*)(?![\w./\\@=])\1/i;
+/** Not scripts: what the package managers do themselves, and programs that `just` may stand before. */
+const NO_SCRIPT =
+  /^(?:add|i|install|ci|x|dlx|exec|create|init|link|config|set|global|up|update|upgrade|import|patch|npm|npx|pnpm|yarn|bunx?|node|deno|python\d*|pip\d*|git|gh|docker|kubectl|curl|wget|rm|mv|dd|chmod|chown|eval|source|ssh|(?:ba|z)?sh)$/i;
+
+/** Whether `text` names a risky step, or a command other than one script of the project. */
+const risky = (text: string): boolean => {
+  const [all, , name] = SCRIPT.exec(text) ?? [];
+  const known = name && !NO_SCRIPT.test(name) && !RISKY_PART.test(name);
+  const plain = all && known && !/[;&|<>$\n]|:\/\//.test(text) ? text.replace(all, "script") : text;
+  return [RISKY, GATE, COMMAND].some((each) => each.test(plain));
+};
 
 export type KeptNote = {
   /** The same for the same words of a session. */
@@ -70,9 +105,7 @@ export const notesIn = (rows: readonly StoredRow[]): KeptNote[] => {
         text,
         why: str(row.why),
         source: "compaction",
-        forPerson: [text, str(row.why) ?? ""].some(
-          (each) => RISKY.test(each) || COMMAND.test(each),
-        ),
+        forPerson: !restricts(text, str(row.why)) && [text, str(row.why) ?? ""].some(risky),
       });
   }
   return [...notes.values()].filter(({ item }) => !dropped.has(item));

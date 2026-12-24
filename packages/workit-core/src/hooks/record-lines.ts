@@ -29,10 +29,9 @@ export const recordRequest = (mark: string, known: readonly string[]): string =>
   ].join("\n");
 
 export type RecordLine = {
-  kind: NoteKind | "question";
+  kind: NoteKind;
   text: string;
   why?: string;
-  recommend?: string;
   /** The id of a saved one that the line repeats. */
   id?: string;
 };
@@ -107,7 +106,13 @@ export const readRecord = (
         words.replace(/([.?!]) i recommend (?!:)/i, "$1 I recommend: ").replace(/([)\]])\.$/, "$1"),
       );
       const recommend = ask.recommend?.replace(/\.$/, "");
-      return [{ kind, text: ask.text, ...(recommend ? { recommend } : {}), ...(id ? { id } : {}) }];
+      return [
+        {
+          kind,
+          text: recommend ? `${ask.text} (I recommend: ${recommend})` : ask.text,
+          ...(id ? { id } : {}),
+        },
+      ];
     }
     const why = WHY.exec(words);
     const text = (why ? words.slice(0, why.index) : words).trim();

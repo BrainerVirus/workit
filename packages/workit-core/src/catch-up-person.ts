@@ -284,8 +284,7 @@ const draw = (state: CatchUp, room: Room, words: Words, width: number): PersonLi
     const advice = ask.recommend
       ? `   ${words.recommend(plain(ask.recommend, room.text / 2))}`
       : "";
-    const from = ask.source ? ` (${words.notedAt})` : "";
-    return `  ${at + 1}. ${ask.via === "text" ? "? " : ""}${plain(ask.text, room.text)}${from}${advice}`;
+    return `  ${at + 1}. ${ask.via === "text" ? "? " : ""}${plain(ask.text, room.text)}${advice}`;
   });
   const rest = state.needsYou.length - asks.length;
   part(

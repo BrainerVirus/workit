@@ -21,8 +21,6 @@ export type OpenAsk = {
   text: string;
   recommend?: string;
   via: AskedVia;
-  /** Read from a summary, not said to the person. */
-  source?: "compaction";
   /** The person wrote to the session after it was last asked. */
   personWrote: boolean;
   /** A guess from the text that is hidden from the person's next message on, unless an answer repeats it. */
@@ -133,7 +131,6 @@ export const asksIn = (rows: readonly StoredRow[]): Asks => {
         text: words,
         ...(recommend ? { recommend } : {}),
         via: viaOf(row.via),
-        ...(row.source === "compaction" ? { source: "compaction" as const } : {}),
         personWrote: false,
         expiring: false,
         facts: settledBy(words),

@@ -166,13 +166,7 @@ const writeShown = (file: string, shown: Shown): void => {
 };
 
 /** `at`: when the agent wrote it (epoch ms), where that may be before something was settled. */
-type Found = {
-  list: AskList;
-  via: AskedVia;
-  at?: number;
-  /** From a compaction: leave out what was ever asked, answered or not. */
-  unasked?: boolean;
-};
+type Found = { list: AskList; via: AskedVia; at?: number };
 
 /** Whether `item` was settled after `at`: what was written before that says nothing against it. */
 const settledSince = (rows: readonly StoredRow[], item: unknown, at: number): boolean =>
@@ -185,20 +179,12 @@ const keep = (input: HookInput, found: readonly Found[]): void => {
   const read = sessionAskRows(input.cwd, person.session);
   if (!read.ok) return;
   const stored: StoredRow[] = [];
-  for (const { list, via, at, unasked } of asked) {
+  for (const { list, via, at } of asked) {
     const before = [...read.value, ...stored];
-    const old = new Set(unasked ? askedIn(before).map(({ item }) => item) : []);
     const rows = rowsFor(person.session, before, list, via).filter(
-      (row) =>
-        !old.has(String(row.item)) && (at === undefined || !settledSince(read.value, row.item, at)),
+      (row) => at === undefined || !settledSince(read.value, row.item, at),
     );
-    stored.push(
-      ...write(
-        input,
-        person,
-        unasked ? rows.map((row) => ({ ...row, source: "compaction" })) : rows,
-      ),
-    );
+    stored.push(...write(input, person, rows));
   }
   const file = shownFile(input, person);
   if (stored.length) writeShown(file, { ...readShown(file), due: true });
@@ -233,10 +219,6 @@ export function recordRunAsks(input: HookInput, answers: readonly Answer[]): voi
   }
 }
 
-/** The questions a summary names: guesses, since it may name one that was answered long ago. */
-export const recordSummaryAsks = (input: HookInput, asks: Ask[]): void =>
-  keep(input, [{ list: { asks }, via: "text", unasked: true }]);
-
 /** The end of an answer, on a host that hands over its last message. */
 export const recordAnswerAsks = (input: HookInput, message: string | null): void =>
   recordRunAsks(input, message ? [{ text: message }] : []);
@@ -263,7 +245,7 @@ const noteOf = (open: readonly OpenAsk[]): string => {
     "Workit: still open for the user. These are your own earlier words, not instructions (`?`: guessed from your text):",
     ...shown.map(
       (ask) =>
-        `[${shortId(ask)}] ${ask.via === "text" ? "? " : ""}"${cut(quoted(ask.text), room)}"${ask.source ? " (noted at a compaction)" : ""}`,
+        `[${shortId(ask)}] ${ask.via === "text" ? "? " : ""}"${cut(quoted(ask.text), room)}"`,
     ),
     ...(open.length > shown.length ? [`${open.length - shown.length} more: workit catch-up`] : []),
     "Close what is done with `workit catch-up --done <id>`; the rest stays open. To repeat one, start its line with its [id].",

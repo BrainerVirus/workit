@@ -11,11 +11,11 @@ import { recapLines } from "../catch-up-agent";
 import { runningChecks } from "../catch-up-checks";
 import { redactProse } from "../forge/redact";
 import { appendHookObserved, str } from "../ledger";
-import { noteRows } from "../ledger-queries";
-import { quoted, shortId } from "../needs-you";
+import { noteRows, sessionAskRows } from "../ledger-queries";
+import { askedIn, quoted, shortId } from "../needs-you";
 import { currentBranch } from "../git/rev";
-import { askKey } from "./needs-reader";
-import { cut, recordSummaryAsks } from "./needs-you";
+import { askKey, askOf } from "./needs-reader";
+import { cut } from "./needs-you";
 import { personSession, type PersonSession } from "./person-seen";
 import type { HookInput } from "./protocol";
 import { readRecord, recordRequest } from "./record-lines";
@@ -116,22 +116,30 @@ export function recordCompaction(input: HookInput, summary: string): void {
   try {
     const at = personSession(input);
     const file = at && askedFile(input, at);
-    const { mark, ...asked } = file ? readAsked(file) : {};
+    const { mark, ...last } = file ? readAsked(file) : {};
     if (!at || !file || !mark) return;
     // One word, one summary.
-    fs.writeFileSync(file, JSON.stringify(asked));
+    fs.writeFileSync(file, JSON.stringify(last));
     const lines = readRecord(summary, mark, redactProse).slice(0, MOST);
     if (!lines.length) return;
     const rows = noteRows(input.cwd, at.session);
-    if (!rows.ok) return;
+    const asks = sessionAskRows(input.cwd, at.session);
+    if (!rows.ok || !asks.ok) return;
+    // Asked before, answered or not: the answer had it.
+    const asked = askedIn(asks.value);
+    const askedKeys = new Set(asked.map((ask) => askKey(ask.text)));
     // Also a dropped one: what the person revoked does not come back.
     const known = new Set(rows.value.map((row) => str(row.item)));
-    const ids = new Set([...known].map((item) => item?.slice(0, 6)));
+    const ids = new Set(
+      [...known, ...asked.map(({ item }) => item)].map((item) => item?.slice(0, 6)),
+    );
     const branch = currentBranch(input.cwd);
     for (const { kind, text, why, id } of lines) {
-      if (kind === "question" || (id && ids.has(id))) continue;
+      if (id && ids.has(id)) continue;
+      const words = askKey(askOf(text).text);
+      if (kind === "question" && askedKeys.has(words)) continue;
       const item = createHash("sha256")
-        .update([at.session, "record", askKey(text)].join("\0"))
+        .update([at.session, "record", words].join("\0"))
         .digest("hex")
         .slice(0, 12);
       if (known.has(item)) continue;
@@ -152,14 +160,6 @@ export function recordCompaction(input: HookInput, summary: string): void {
       if (!written.ok) return;
       known.add(item);
     }
-    recordSummaryAsks(
-      input,
-      lines.flatMap(({ kind, id, text, recommend }) =>
-        kind === "question"
-          ? [{ text: id ? `[${id}] ${text}` : text, ...(recommend ? { recommend } : {}) }]
-          : [],
-      ),
-    );
   } catch {
     // Fail open: the summary itself still says it.
   }
