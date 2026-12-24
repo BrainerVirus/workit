@@ -3,7 +3,9 @@
 Dev servers and containers an agent starts tend to outlive the work. Workit
 runs them through a process registry instead, so it knows who started each
 one, how much memory it holds, and who may stop it. The session that started
-a process stops it when its work ends, unless you say to keep it. The one
+a process stops it when its work ends, unless you say to keep it. When a
+session never ends, Workit tells you which of its servers nobody uses
+([idle servers](#idle-servers-and-stacks)). The one
 kind of process Workit stops without having started it is an automation
 browser that a session's browser tool launched
 ([automation browsers](#automation-browsers)). It never touches any other
@@ -149,7 +151,7 @@ workit ps --all           # with the recently ended ones
 workit stop p1abc2def3
 workit stop --within .    # everything started in this checkout
 workit stop --session <id>
-workit stop --orphans     # processes whose owner's host process is gone (containers are only listed)
+workit stop --orphans     # processes whose owner's host process is gone (containers, and servers in use, are only listed)
 workit run --bg --restart p1abc2def3
 ```
 
@@ -177,15 +179,20 @@ another process. Age is never proof. When the owner's host pid can't be told
 (Windows, a host that hides it), the process is listed and never stopped
 automatically.
 
+A server needs more than that, because OpenCode restarts and its sessions go on.
+An orphaned server is listed until it is also [idle](#idle-servers-and-stacks):
+nobody used it for 2 hours, and its session did nothing for 2 hours. That holds
+in `report` mode too. Where Workit can't tell (macOS, Windows, `idleServers:
+off`), the server stays listed with its `workit stop <id>`.
+
 ```sh
 workit gc --procs          # list the orphans
 workit gc --procs --apply  # stop them, with a proc.stopped ledger row each
 ```
 
-Containers are different: a host that is gone doesn't prove that the session is
-over, because OpenCode restarts and its sessions go on. No sweep takes
-containers down. Only the end of their session, the delivery of its work or
-slice, and `workit stop <id>` do. A stop left undone and a stack whose host is
+No orphan sweep takes containers down. Only the end of their session, the
+delivery of its work or slice, `workit stop <id>` and the idle rule with
+`idleServers: on` do. A stop left undone and a stack whose host is
 gone stay, and these name them with their `workit stop <id>`:
 
 - `workit ps`, at the end of the row
@@ -223,6 +230,52 @@ days, so finishing the work in a session stops nothing by itself: run
 `workit stop --within .` then. After a restart its sessions' containers are
 still there. The [host parity
 table](../agents/hosts.md#host-parity) has the details per host.
+
+## Idle servers and stacks
+
+An OpenCode session is rarely deleted, so what it started could stay up for days.
+Workit watches the servers and stacks that agents' sessions started, on Linux.
+One is idle when both are true:
+
+- Its session, with all its subagents, did nothing for 2 hours.
+- Nobody used it for 2 hours. If somebody used it while its session was
+  already idle, a person probably has it open, and it takes 8 hours.
+
+Choose what happens then with `idleServers` in `~/.config/workit/config.json`:
+
+| `idleServers` | An idle server or stack |
+| --- | --- |
+| `report` (default) | runs on. `workit ps` and the session's next hook name it with its `workit stop <id>` |
+| `on` | is stopped as `workit stop <id>` does it. The session's next hook names the `workit run --bg --restart <id>` that starts it again |
+| `off` | is not looked for: nothing is watched |
+
+Kept rows, rows in a workspace with `cleanup: keep` and rows started from a plain
+terminal are never watched.
+
+What counts as use:
+
+- A connection on a port the server listens on, or on a port the stack publishes.
+  It counts while it is open and for a minute after it closed. An open page of
+  a dev server holds one for live reload.
+- The same from a container, such as a proxy.
+- A new line in a server's log.
+
+A stack's own traffic doesn't count: neither its containers talking to each
+other nor their health checks.
+
+What can't be read counts as use. Workit then never stops the row as idle, and
+`workit ps` says that it cannot tell, and why:
+
+- the session left no sign of its activity (a host without Workit's hooks)
+- the stack publishes no port, or one that isn't TCP
+- docker doesn't answer, or its daemon runs in a VM or on another machine
+- the sockets can't be read, or the system isn't Linux
+
+A small watcher does the counting. `workit run --bg` starts one per user, and it
+ends with the last server. It looks every 30 s and counts the looks, not the
+clock, so the hours a laptop sleeps don't count. When something is due it runs
+`workit stop --idle`, which reads everything again first. The watcher takes
+about 4 MB and 0.05% of one CPU.
 
 ## Automation browsers
 
@@ -284,6 +337,14 @@ processes it takes about 16 ms.
 
 ## Limits
 
+- One kind of use leaves no trace on this machine: a client on another machine
+  that closes each connection itself, within seconds, on a server that logs
+  nothing. A server used only like that for hours looks idle.
+- An open page that holds no connection, such as a static site, looks idle too,
+  after 8 hours when somebody loaded it while the session was idle, else after 2.
+- On macOS and Windows no server is stopped as idle, and an orphaned server is
+  only listed: macOS shows no closed connections, and Windows has no start times
+  to check.
 - A container that somebody else creates in the same project, directory and
   files while the agent's `up` still runs, for a service that had none before,
   counts as the session's and goes with it. Named volumes stay; an anonymous one
@@ -325,7 +386,8 @@ processes it takes about 16 ms.
 | --- | --- |
 | `<state>/threads.db` | the registry rows (`procs` table, [threads spec](../specs/threads.md)) |
 | `<state>/procs/logs/<id>.log` | the process's stdout and stderr |
-| `<state>/procs/notices/<session>.json` | RSS ceiling notices for one owner session |
+| `<state>/procs/notices/<session>.json` | RSS ceiling and idle notices for one owner session |
+| `<state>/procs/idle/` | the idle rule: `sessions/<session>/` a stamp per agent that says whether it works (dropped after a week), `rows/<id>/` how each row's use is seen, and the watcher's `state`, `spaces`, `watch.pid` and `watch.log` |
 | `<state>/procs/rows/<id>.json` | per-row facts the table has no column for (name, command, host pid start, containers and how they were started, start state; [sidecar](../specs/threads.md#the-per-row-sidecar)) |
 | `<state>/procs/rows/<id>.stop` | a pending stop request for the row's supervisor (the Windows stop path) |
 | `<state>/procs/teardown.log` | what each session-end stop and session-start reap did, including why a row was kept (restarted past 1 MB) |
