@@ -25,6 +25,11 @@ pub enum Why {
     Exposed(PathBuf, u32),
     /// No SQLite file, or one too damaged to read.
     NotADatabase,
+    /// A SQLite file with wrong content: what SQLite found, the first few.
+    Damaged(Vec<String>),
+    /// Its last changes are in the -wal file, and without -shm they cannot be
+    /// read by a process that writes nothing.
+    Unread,
     /// A SQLite file with somebody else's tables.
     NotWorkit,
     /// The database is empty or missing, but a file beside it shows there was
@@ -41,6 +46,29 @@ pub enum Why {
     Busy,
     Sqlite(rusqlite::Error),
     Io(std::io::Error),
+}
+
+impl Why {
+    /// One word for a script; the message is for a person.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::OldSqlite => "old-sqlite",
+            Self::Network(_) => "network",
+            Self::ReadOnly => "read-only",
+            Self::NotAFile(_) => "not-a-file",
+            Self::Exposed(..) => "exposed",
+            Self::NotADatabase => "not-a-database",
+            Self::Damaged(_) => "damaged",
+            Self::Unread => "unread",
+            Self::NotWorkit => "foreign",
+            Self::Lost => "lost",
+            Self::Newer { .. } => "newer",
+            Self::Dangling(_) => "dangling",
+            Self::Busy => "busy",
+            Self::Sqlite(_) | Self::Io(_) => "error",
+        }
+    }
 }
 
 impl fmt::Display for StoreError {
@@ -76,6 +104,18 @@ impl fmt::Display for StoreError {
                 f,
                 "{store} is no SQLite database, or it is damaged; it was left as it is: \
                  move it aside and restore a backup"
+            ),
+            Why::Damaged(findings) => write!(
+                f,
+                "{store} is damaged ({}); it was left as it is: \
+                 move it aside, with its -wal and -shm, and restore a backup",
+                findings.join("; ")
+            ),
+            Why::Unread => write!(
+                f,
+                "{store} was not checked: its -shm file is missing and its -wal has changes, \
+                 which cannot be read without writing. The next command that opens the store \
+                 makes the file again"
             ),
             Why::NotWorkit => write!(
                 f,
