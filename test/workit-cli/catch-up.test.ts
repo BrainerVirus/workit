@@ -185,11 +185,36 @@ test("Given a guess that expired, When catch-up runs, Then one line counts it, -
     "Needs you  nothing\n  1 older guess hidden: workit catch-up --expired\nDone       nothing\nRunning    nothing\n",
   );
   expect((await run(root, "s-b", ["--expired"])).out).toBe(
-    "Needs you  nothing\nDone       nothing\nRunning    nothing\nExpired guesses\n  b1b2c3  ? Post it?  (expired)\n",
+    "Needs you  nothing\nDone       nothing\nRunning    nothing\nHidden: a line in the agent's next list opens one again, --done <id> closes it\n  b1b2c3  ? Post it?  (expired guess)\n",
   );
   expect(JSON.parse((await run(root, null, ["--json"])).out).data).toMatchObject({ expired: 1 });
   expect((await run(root, null, ["--done", "b1b2c3"])).out).toBe("closed: Post it?\n");
   expect((await run(root, "s-b", [])).out).toStartWith("Needs you  nothing\nDone");
+});
+
+test("Given an item that a list left out after the person wrote, When catch-up runs, Then it waits nowhere, one line counts it, --expired lists it and --done closes it", async () => {
+  const root = repo();
+  const actor = { host: "claude_code", session: "s-a", agentId: null };
+  appendHookObserved(root, { type: "person.seen", actor });
+  appendHookObserved(root, {
+    type: "needs.settled",
+    actor,
+    item: "a1b2c3d4e5f6",
+    how: "left",
+  });
+  const line = "1 probably answered hidden: workit catch-up --expired";
+  const { out } = await run(root, "s-a", []);
+  expect(out).toContain("1. Change the lab password");
+  expect(out).toContain(line);
+  expect(out).not.toContain("Blue or green");
+  expect((await run(root, "s-a", ["--agent"])).out).not.toContain("Blue or green");
+  expect((await run(root, "s-a", ["--expired"])).out).toContain(
+    "  a1b2c3  Blue or green?  (recommended: blue)  (probably answered)\n",
+  );
+  const { data } = JSON.parse((await run(root, "s-a", ["--json", "--expired"])).out);
+  expect(data).toMatchObject({ expired: 1, expiredGuesses: [{ id: "a1b2c3", answered: true }] });
+  expect((await run(root, null, ["--done", "a1b2c3"])).out).toBe("closed: Blue or green?\n");
+  expect((await run(root, "s-a", [])).out).not.toContain("hidden");
 });
 
 test("Given a ledger with only such rows, When `ledger list` runs, Then it says that rows are hidden and how to see them", async () => {

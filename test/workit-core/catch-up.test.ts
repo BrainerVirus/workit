@@ -8,7 +8,7 @@ import path from "node:path";
 import { lastAbsence, readCatchUp, type CatchUp } from "@/packages/workit-core/src/catch-up";
 import { recapLines } from "@/packages/workit-core/src/catch-up-agent";
 import { groupMerges, type Merged } from "@/packages/workit-core/src/catch-up-done";
-import { personLines } from "@/packages/workit-core/src/catch-up-person";
+import { personLines, personPanel } from "@/packages/workit-core/src/catch-up-person";
 import { runningNow } from "@/packages/workit-core/src/catch-up-running";
 import { wordsFor } from "@/packages/workit-core/src/catch-up-words";
 import { openProcs } from "@/packages/workit-core/src/core/procs";
@@ -852,4 +852,37 @@ test("Given a gap over thirty minutes between two steps, Then it counts as work 
     durationMs: 45 * MINUTE,
   };
   expect(worked(suite)).toBe(50);
+});
+
+test("Given an answered item that a list left out, When the state is shown, Then the panel, the terminal and the recap have it nowhere under what waits, one line counts it, and Markdown marks are gone", () => {
+  const state = stateOf(
+    repo([
+      { ...ask(5 * HOUR, "a1a1a1a1a1a1", "Blue or green?"), by: "list" },
+      {
+        ...ask(
+          5 * HOUR,
+          "b1b1b1b1b1b1",
+          "Run `git add .` at `abc1234` and **approve** `git show abc1234`",
+        ),
+        by: "list",
+      },
+      { ...ask(5 * HOUR, "c1c1c1c1c1c1", "Post it?"), via: "text", by: "text" },
+      ...[4, 3, 2].map((ago) => seen(ago * HOUR)),
+      { type: "needs.settled", ago: HOUR, item: "a1a1a1a1a1a1", how: "left" },
+    ]),
+    { session: LEAD },
+  );
+  const words = wordsFor("en");
+  const line = "1 probably answered and 1 older guess hidden: workit catch-up --expired";
+  expect(personPanel(state, words)?.sections[0].items).toEqual([
+    { mark: "1.", text: "Run git add . and approve git show abc1234" },
+    { text: line },
+  ]);
+  const text = person(state);
+  expect(text).toContain("  1. Run git add . and approve git show abc1234\n");
+  expect(text).toContain(line);
+  for (const use of ["full", "compacted", "brief"] as const)
+    expect(recapLines(state, use).join("\n"), use).not.toContain("Blue or green");
+  for (const locale of ["es", "pt-BR"])
+    expect(JSON.stringify(personPanel(state, wordsFor(locale))), locale).toContain("--expired");
 });

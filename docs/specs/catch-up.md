@@ -59,8 +59,8 @@ or a wait in other words ("when you say so, it goes up"); 156 came, nearly all r
 The rule (about 60 tokens of standing text): when something waits for the person, end with **Needs you**, one numbered line each with
 `(I recommend: …)`, and repeat all that is still open. The heading stays English, the items do not.
 
-Out: the question tool returned an answer; a fact settles it (merged, released); or `--done <id>`.
-An answer only adds: what a newer list leaves out stays open, since a missed line would close a real question. An id, not a position: another answer may have moved it.
+Out: the question tool returned an answer; a fact settles it (merged, released); or `--done <id>`. An id, not a position: another answer may have moved it.
+In between: **probably answered**, below. Without a message of the person since it was last asked, what a newer list leaves out stays open, since a missed line would close a real question.
 A line that starts with an item's id is that item, in whatever words: reworded without it, one to-do became two (five in one evening). The note asks for the id; nothing is guessed by likeness.
 On OpenCode every answer of the run is read, not only the last. An item with a command in a code block below it keeps the first line of that block.
 
@@ -68,9 +68,22 @@ On OpenCode every answer of the run is read, not only the last. An item with a c
 Only when the open set changed since the last note, a `?` item is about to expire, or the agent lost the note (a compaction, a resume, an undo).
 
 **Expiry.** A `?` item that no answer repeats during two messages of the person is hidden at the next one, never lost: `workit catch-up` counts those,
-`--expired` lists them, `--done` takes their ids. A listed item never expires.
+`--expired` lists them, `--done` takes their ids.
 
-An answer without a list closes nothing either, whatever it says (in real lists 4 of 6 items vanished with no typed message in between, at least one still open).
+**Probably answered.** Agents rarely close what was answered in the chat: in one real panel 8 of 9 items were. The rule asks them to repeat all that is open, so what a list leaves out **after the person wrote** is hidden too (`needs.settled`, `how: "left"`):
+
+- One message, then a list without the item: hidden. "Nothing needs you" is weaker proof and needs two messages: it often came while the person only said "I am busy". An answer with neither changes nothing.
+- Without a message in between nothing changes (in real lists 4 of 6 items vanished so, at least one still open). A background result, a relayed message and a pasted text alone are none; the first message after `workit away` parked an item is none either: it was not read yet.
+- Hidden means: not under Needs you in the panel, the terminal, the notes and recaps to the agent and away's list. One line counts it, `--expired` lists it, `--done` closes it. The agent hears of it once, also when the session's 4,000 tokens of notes are used up (then one line with the ids); a line with its words or its id opens it again, with its old recommendation.
+- Only a whole list under the agent's own heading hides: "Needs you", also in Spanish or Portuguese. One under "Decisions for you" or "Questions" adds and hides nothing.
+- An answer that was cut off (OpenCode: `finish: "length"`, an error, an abort) adds and hides nothing; with the message that goes on it is one list. Claude Code sends no `Stop` for a turn that an API error or the output limit ended (`StopFailure`, not read), and its `Stop` does not say whether an earlier message of the turn was cut. Codex's `Stop` has the last message and no word on how it ended: a cut list there counts as whole.
+- One question in new words is a new item; the old words go by this rule. Nothing is guessed by likeness.
+- A list that only repeats writes no ledger row: the session's small file beside its marker has when that was. A stop on a ledger of 43 MB takes 2 to 7% longer.
+- **Items of 4.0 and 4.1.** A repeated item left no trace there, so the proof is weaker: hidden when a later list of the session and two messages came after it, or four messages. What is first asked in the last answer stays; one that the last answers only repeated may be hidden by mistake (7 of 1,598 in the replay below). The agent hears of these once too, at its next message, so it can list them again.
+
+Measured on past sessions of one machine (read by the author of the change), before other headings and cut answers stopped hiding, which can only hide less. Of all hidden items a random 60 were read in full, then in the sessions whose agents know the rule each hidden one that was neither reworded nor quoted by the person (106 of 228).
+5 of the 228 were still open when hidden and 2 are unclear (2 to 3%); 4 of the 5 were listed again an answer or two later. With "nothing needs you" believed after one message there were 3 more.
+For old rows, in 188 moments of those sessions: 0.7% hidden by mistake, 90% of the stale ones gone. In three real ledgers, without what was closed by hand: 83 open before, 9 after, and all 74 hidden ones had later been closed by hand.
 
 ### What only the model knows: the compaction asks
 
