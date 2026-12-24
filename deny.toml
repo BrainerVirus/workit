@@ -1,0 +1,36 @@
+# What a crate must be to get into the native binary (docs/agents/native.md):
+# `cargo deny check`, which rust.yml runs.
+
+[graph]
+# The six systems of rust.yml. SQLite for WebAssembly, say, never gets built.
+targets = [
+  "x86_64-unknown-linux-musl",
+  "aarch64-unknown-linux-musl",
+  "aarch64-apple-darwin",
+  "x86_64-apple-darwin",
+  "x86_64-pc-windows-msvc",
+  "aarch64-pc-windows-msvc",
+]
+
+# A known hole, or a crate nobody maintains, fails. An exception goes into
+# `ignore` with its reason.
+[advisories]
+ignore = []
+
+# Only what the crates of today need; a new one is a decision.
+[licenses]
+allow = ["MIT", "Zlib"]
+
+[bans]
+multiple-versions = "deny"
+wildcards = "deny"
+# Our own crates name each other by path.
+allow-wildcard-paths = true
+skip = [
+  { crate = "windows-sys@0.61.2", reason = "errno's, for a system where rustix, which brings errno, is not used" },
+  { crate = "windows-link@0.2.1", reason = "of that windows-sys" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
