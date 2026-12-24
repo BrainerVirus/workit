@@ -23,8 +23,6 @@ import { readPlans } from "./standing";
 
 const minute = (at: string): string => `${at.slice(0, 16).replace("T", " ")} UTC`;
 
-const NOTHING_FREE =
-  "Nothing free left: say so once and end your turn. No polling, no invented work.";
 const HOW_BACK = "When they say they are back, run `workit away --end` first.";
 
 /** What a session is told once; only its times change. */
@@ -38,7 +36,7 @@ export const awayLine = ({ since, until }: Away, helper = false): string =>
       : [
           "A question, or a step only they can do, is parked: put it in your **Needs you** list as `<what> (I recommend: <answer>) (blocks: <piece>)`. Leave that piece and what depends on it, and go on with the next free one: a slice of your plan whose dependencies are done, the recorded next step, an issue the user named.",
           'A choice you can undo inside your unpublished branch: commit it by itself and list it with `workit away --decided "<what>" --undo "git revert --no-edit <full commit id>"`.',
-          NOTHING_FREE,
+          "Nothing free left: say so once and end your turn. No polling, no invented work.",
           HOW_BACK,
         ]),
   ].join(" ");
@@ -202,7 +200,7 @@ export const freePieces = (cwd: string, session: string, parked: readonly OpenAs
 const goOn = (pieces: readonly string[]): string =>
   pieces.length
     ? `Go on with ${pieces.join(", then ")}.`
-    : `No slice or recorded step is free: go on with an issue the user named, if there is one. ${NOTHING_FREE}`;
+    : "No slice or recorded step is free: go on with an issue the user named, if there is one, else end your turn.";
 
 /** What is parked in `session`, and what goes on without the person. */
 export const wayOn = (cwd: string, session: string): string => {

@@ -266,9 +266,10 @@ test("Given all pieces are parked, begun or wait for a parked one, Then the stop
   leave();
   begun(cwd, "tests");
   expect(stops(cwd, "**Needs you**\n1. Which color? (blocks: api)").decision).toBeUndefined();
-  expect(asks(cwd, "Which color?").permissionDecisionReason).toContain(
-    "Nothing free left: say so once and end your turn. No polling, no invented work.",
-  );
+  const why = asks(cwd, "Which color?").permissionDecisionReason;
+  expect(why).toContain("No slice or recorded step is free");
+  expect(why).toContain("else end your turn");
+  expect(why).not.toContain("Nothing free left");
 });
 
 test("Given a dependency, Then its piece is free once it merged, or stacked on it once another session passed it", () => {
