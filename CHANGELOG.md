@@ -28,6 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A question you answered in the chat no longer stays under **Needs you**: once the agent's next list leaves it out it counts as probably answered, `workit catch-up` counts those and `--expired` lists them. Older questions from 4.0 and 4.1 are sorted the same way
 - Items in the catch-up show no Markdown marks and no space before the closing mark
 
+### Changed
+
+- On OpenCode, the note about the model set on a spawn is no longer repeated
+
 ## [4.1.0] - 2026-12-24
 
 ### Added
