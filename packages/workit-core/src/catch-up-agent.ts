@@ -8,7 +8,9 @@ import { quoted, shortId } from "./needs-you";
 /** `full`: a new session or host. `compacted`: the summary is there, so only what it loses or has old. `brief`: inside `workit handoff`, which has the rest. */
 export type RecapFor = "full" | "compacted" | "brief";
 
-const MAX_BYTES: Readonly<Record<RecapFor, number>> = { full: 4096, compacted: 1200, brief: 1200 };
+const MAX_BYTES: Readonly<Record<RecapFor, number>> = { full: 4096, compacted: 1080, brief: 1200 };
+/** After a compaction. `since`: when the summary was asked for; `summary`: its text; `asks`: whether the open questions belong here. */
+export type Compacted = { since?: string; summary?: string; asks?: boolean };
 /** Entries of a section, and characters of an entry; each step gives up more. */
 const ROOMS = [
   [9, 300],
@@ -49,7 +51,36 @@ const on = (branch: string | null): string => (branch ? ` [${branch}]` : "");
 
 type Section = { title: string; lines: string[]; count: number; in: readonly RecapFor[] };
 
-const sections = (state: CatchUp, max: number, checkout: Checkout | null): Section[] => {
+const flat = (text: string): string => quoted(text).toLowerCase();
+
+/** What the summary does not have: facts since it was asked for, and entries it does not say. */
+const afterSummary = (state: CatchUp, { since, summary, asks }: Compacted): CatchUp => {
+  const told = summary === undefined ? null : flat(summary);
+  const unsaid = <T extends { text: string }>(all: T[]): T[] =>
+    told === null ? all : all.filter(({ text }) => !told.includes(flat(text)));
+  // No time, no way to tell: the merges are most likely in it, a failure may still hold.
+  const newer = <T extends { at: string }>(all: T[], unknown: T[]): T[] =>
+    since === undefined ? unknown : all.filter(({ at }) => at >= since);
+  const { done, trouble } = state;
+  return {
+    ...state,
+    needsYou: asks === false ? [] : unsaid(state.needsYou),
+    rules: unsaid(state.rules),
+    trouble: newer(trouble, trouble),
+    done: { ...done, merged: newer(done.merged, []), released: newer(done.released, []) },
+  };
+};
+
+/** A note with the id that `--done` takes, where it has one. */
+const noteLine = ({ item, text }: { item?: string; text: string }, max: number): string =>
+  `${item ? `${shortId({ item })} ` : ""}"${oneLine(text, max)}"`;
+
+const sections = (
+  state: CatchUp,
+  max: number,
+  checkout: Checkout | null,
+  use: RecapFor,
+): Section[] => {
   const { now, done, next } = state;
   const cut = (text: string): string => oneLine(text, max);
   const all: readonly RecapFor[] = ["full", "compacted", "brief"];
@@ -81,15 +112,25 @@ const sections = (state: CatchUp, max: number, checkout: Checkout | null): Secti
     ),
     section(
       "rules",
-      state.rules.map((rule) => cut(rule.text)),
+      state.rules.map((rule) => noteLine(rule, max)),
       ["full", "compacted"],
     ),
     section(
       "decisions",
       state.decisions.map(
         (note) =>
-          `${cut(note.text)}${note.why ? ` (why: ${cut(note.why)})` : ""}${on(note.branch)}`,
+          `${noteLine(note, max)}${note.why ? ` (why: "${cut(note.why)}")` : ""}${on(note.branch)}`,
       ),
+      full,
+    ),
+    section(
+      "lessons",
+      state.lessons.map((note) => noteLine(note, max)),
+      full,
+    ),
+    section(
+      "wishes for later",
+      state.wishes.map((note) => noteLine(note, max)),
       full,
     ),
     section(
@@ -123,10 +164,10 @@ const sections = (state: CatchUp, max: number, checkout: Checkout | null): Secti
             ({ pr, title, branch, sha: at }) => `#${pr} ${cut(title ?? branch ?? "")}${sha(at)}`,
           ),
       ],
-      full,
+      ["full", "compacted"],
     ),
   ].map((each) =>
-    each.title === "done" && done.merged.length
+    use === "full" && each.title === "done" && done.merged.length
       ? {
           ...each,
           title: `done since ${done.since}${done.cut ? " (older rows not read)" : ""}: ${done.merged.length} merged${state.away ? `, ${fresh} new` : ""}`,
@@ -140,7 +181,9 @@ export const recapLines = (
   state: CatchUp,
   use: RecapFor = "full",
   checkout: Checkout | null = null,
+  compacted: Compacted = {},
 ): string[] => {
+  const shown = use === "compacted" ? afterSummary(state, compacted) : state;
   const head =
     use === "full"
       ? [
@@ -149,7 +192,7 @@ export const recapLines = (
       : [];
   let lines: string[] = [];
   for (const [entries, letters] of ROOMS) {
-    const body = sections(state, letters, checkout)
+    const body = sections(shown, letters, checkout, use)
       .filter((each) => each.count > 0 && each.in.includes(use))
       .flatMap(({ title, lines: own, count }) => [
         `${title}:`,
@@ -157,7 +200,9 @@ export const recapLines = (
         ...(count > entries ? [`  … ${count - entries} more`] : []),
       ]);
     const tail = [
-      ...(state.needsYou.length ? ["answered or done? workit catch-up --done <id>"] : []),
+      ...(shown.needsYou.length || (use !== "brief" && shown.rules.some(({ item }) => item))
+        ? ["answered, done or revoked? workit catch-up --done <id>"]
+        : []),
       ...(use === "full" ? ["all of it: workit catch-up --json"] : []),
     ];
     lines = body.length || use === "full" ? [...head, ...body, ...tail] : [];

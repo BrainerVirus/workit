@@ -1,13 +1,15 @@
 // `workit catch-up` (docs/specs/catch-up.md): what the person has to know when
 // they are back, or with `--agent` the recap for an agent, both from one state.
 // Inside a host it is about the session, in a terminal about the repository.
-// `--done <id>` closes the question with that id. A position is no id: another
+// `--done <id>` closes the question with that id, or drops the rule, decision,
+// lesson or wish that a compaction saved. A position is no id: another
 // answer may have moved it, so a refused one names the ids. Guesses from the
 // text that expired are counted, and listed with `--expired`. `--set auto|off`:
 // whether it shows by itself when the person is back (hooks/catch-up-show.ts).
 import { parseArgs } from "node:util";
 import { readCatchUp } from "@workit-dev/core/src/catch-up";
 import { readCheckout, recapLines } from "@workit-dev/core/src/catch-up-agent";
+import { dropNote, readNotes } from "@workit-dev/core/src/catch-up-notes";
 import { personLines } from "@workit-dev/core/src/catch-up-person";
 import { runningNow } from "@workit-dev/core/src/catch-up-running";
 import { configuredLocale, wordsFor } from "@workit-dev/core/src/catch-up-words";
@@ -32,6 +34,15 @@ const closeAsk = (io: Io, actor: LedgerActor, session: string | null, done: stri
   // Six characters as shown; more of them when two items share those.
   const named =
     done.length < 6 ? [] : [...open, ...expired].filter((ask) => ask.item.startsWith(done));
+  const kept = readNotes(io.cwd, session);
+  if (!kept.ok) return emit(io, fail(kept.code, kept.error));
+  const notes = done.length < 6 ? [] : kept.value.filter(({ item }) => item.startsWith(done));
+  if (!named.length && notes.length === 1) {
+    const [note] = notes;
+    const row = dropNote(io.cwd, actor, note);
+    if (!row.ok) return emit(io, fail(row.code, row.error));
+    return emit(io, ok({ dropped: note }), () => `dropped: ${note.kind}: ${note.text}`);
+  }
   if (named.length !== 1)
     return emit(
       io,

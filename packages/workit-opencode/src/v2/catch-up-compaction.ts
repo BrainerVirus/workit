@@ -1,0 +1,75 @@
+// A compaction on OpenCode V2 (docs/specs/catch-up.md): the request starts with
+// the bytes of the session's last one, so the provider's prompt cache holds, and
+// ends with the lines Workit asks for; `session.compaction.ended` brings the
+// summary, whose new lines are saved; and the agent gets the recap with the next
+// prompt or after the next tool, never by a model call of its own.
+import {
+  compactionRequest,
+  recapAfterCompaction,
+  recordCompaction,
+  type HookInput,
+} from "@workit-dev/core/hooks";
+import type { SystemPart } from "./injection";
+
+type Session = { id: string; parentID?: string };
+/** What the context hook put before and after the host's own system parts. */
+type Added = { before: SystemPart[]; after: SystemPart[] };
+
+const MAX_SESSIONS = 64;
+
+const keep = <T>(map: Map<string, T>, key: string, value: T): void => {
+  map.delete(key);
+  map.set(key, value);
+  if (map.size > MAX_SESSIONS) map.delete(map.keys().next().value!);
+};
+
+export const createCompactions = (root: string) => {
+  const added = new Map<string, Added>();
+  /** Summaries whose session still has to get the recap. */
+  const summaries = new Map<string, string>();
+  const input = ({ id, parentID }: Session): HookInput => ({
+    host: "opencode",
+    cwd: root,
+    session: { id, agentId: parentID === undefined ? null : id, agentType: null, parentId: null },
+    permissionMode: null,
+    transcriptPath: null,
+    event: { kind: "context.turn" },
+  });
+  return {
+    /** Runs `inject` on the system parts of a request and remembers what it added. */
+    remember: (sessionID: string, system: SystemPart[], inject: () => void): void => {
+      const host = new Set(system);
+      inject();
+      const first = system.findIndex((part) => host.has(part));
+      const last = system.findLastIndex((part) => host.has(part));
+      keep(added, sessionID, {
+        before: system.slice(0, Math.max(0, first)),
+        after: system.slice(last + 1),
+      });
+    },
+    /** Adds the same to the compaction's; false when this process saw no request of the session. */
+    repeat: (sessionID: string, system: SystemPart[]): boolean => {
+      const own = added.get(sessionID);
+      if (!own) return false;
+      system.unshift(...own.before);
+      system.push(...own.after);
+      return true;
+    },
+    /** Asks for the lines behind the last message; the host's own request follows it (2.6.7). */
+    ask: (session: Session, messages: unknown[] | undefined): void => {
+      const text = messages?.length ? compactionRequest(input(session)) : null;
+      if (text) messages?.push({ role: "user", content: [{ type: "text", text }] });
+    },
+    ended: (session: Session, summary: string): void => {
+      recordCompaction(input(session), summary);
+      if (session.parentID === undefined) keep(summaries, session.id, summary);
+    },
+    waits: (sessionID: string): boolean => summaries.has(sessionID),
+    /** The recap, once; `asks: false` when another note has the open questions. */
+    recap: (session: Session, asks: boolean): string | null => {
+      const summary = summaries.get(session.id);
+      summaries.delete(session.id);
+      return summary === undefined ? null : recapAfterCompaction(input(session), { summary, asks });
+    },
+  };
+};

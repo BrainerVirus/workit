@@ -28,7 +28,7 @@ import { sessionMarkerFile } from "./session-marker";
 const TEXT_MAX = 300;
 const RECOMMEND_MAX = 160;
 
-const cut = (text: string, max: number): string => {
+export const cut = (text: string, max: number): string => {
   const letters = Array.from(text);
   return letters.length > max ? `${letters.slice(0, max - 1).join("")}…` : text;
 };
@@ -166,7 +166,13 @@ const writeShown = (file: string, shown: Shown): void => {
 };
 
 /** `at`: when the agent wrote it (epoch ms), where that may be before something was settled. */
-type Found = { list: AskList; via: AskedVia; at?: number };
+type Found = {
+  list: AskList;
+  via: AskedVia;
+  at?: number;
+  /** Leave out what was ever asked, answered or not. */
+  unasked?: boolean;
+};
 
 /** Whether `item` was settled after `at`: what was written before that says nothing against it. */
 const settledSince = (rows: readonly StoredRow[], item: unknown, at: number): boolean =>
@@ -179,10 +185,12 @@ const keep = (input: HookInput, found: readonly Found[]): void => {
   const read = sessionAskRows(input.cwd, person.session);
   if (!read.ok) return;
   const stored: StoredRow[] = [];
-  for (const { list, via, at } of asked) {
+  for (const { list, via, at, unasked } of asked) {
     const before = [...read.value, ...stored];
+    const old = new Set(unasked ? askedIn(before).map(({ item }) => item) : []);
     const rows = rowsFor(person.session, before, list, via).filter(
-      (row) => at === undefined || !settledSince(read.value, row.item, at),
+      (row) =>
+        !old.has(String(row.item)) && (at === undefined || !settledSince(read.value, row.item, at)),
     );
     stored.push(...write(input, person, rows));
   }
@@ -218,6 +226,10 @@ export function recordRunAsks(input: HookInput, answers: readonly Answer[]): voi
     // Fail open: the answer itself still says it.
   }
 }
+
+/** The questions a summary names: guesses, since it may name one that was answered long ago. */
+export const recordSummaryAsks = (input: HookInput, asks: Ask[]): void =>
+  keep(input, [{ list: { asks }, via: "text", unasked: true }]);
 
 /** The end of an answer, on a host that hands over its last message. */
 export const recordAnswerAsks = (input: HookInput, message: string | null): void =>

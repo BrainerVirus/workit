@@ -18,6 +18,7 @@ import { boundInput, nativeWorkerFor, toolCallerFor } from "../tools/workit";
 import type { WorkerBinding } from "@workit-dev/core/src/core/worker-binding";
 import { createContextTool } from "../tools/context";
 import { createV2Lifecycle } from "./lifecycle";
+import { createCompactions } from "./catch-up-compaction";
 import type { ChildFacts } from "./worktree-holds";
 import {
   createClaudeDelivery,
@@ -189,6 +190,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
   const claude = createClaudeDelivery(root, lifecycle.directChildren, (message) =>
     ctx.session.synthetic(message),
   );
+  const compactions = createCompactions(root);
   const contextTool = createContextTool();
   const runFamily = (
     family: OperationFamily,
@@ -375,16 +377,18 @@ const setup = async (ctx: Context): Promise<() => void> => {
       const point = session && updatePoint(session, prompt?.delivery);
       if (!session || !point) return;
       const overview = point === "hold" ? undefined : takeOverview(sessionID);
+      const recap = point === "hold" ? null : compactions.recap(session, asks === null);
       if (!claude.serves(sessionID, session.model?.providerID)) {
         // A message of its own: a changed system prompt would cost the provider's prompt cache.
-        const text = [point === "prompt" ? asks : null, overview?.note].filter(Boolean).join("\n");
+        const text = [point === "prompt" ? asks : null, recap, overview?.note]
+          .filter(Boolean)
+          .join("\n");
         const told =
-          text !== "" &&
-          (await tell(sessionID, text, overview?.folded ?? "Workit: what is open for you"));
+          text !== "" && (await tell(sessionID, text, overview?.folded ?? "Workit: what is open"));
         if (asks && !(told && point === "prompt")) notTold(root, session);
         return;
       }
-      const notes: SystemPart[] = [asks, overview?.note].flatMap((text) =>
+      const notes: SystemPart[] = [asks, recap, overview?.note].flatMap((text) =>
         text ? [{ type: "text", text }] : [],
       );
       injectNotes(session, modelKey(session.model), notes);
@@ -401,6 +405,11 @@ const setup = async (ctx: Context): Promise<() => void> => {
     if (!session || !sameWorkspace(root, session.directory)) return;
     const back = observePerson(root, session, "!");
     if (back) overviews.set(sessionID, { ...back, at: Date.now() });
+  };
+  /** A summary is written: its new lines are saved, and the session gets the recap at its next step. */
+  const observeSummary = async (sessionID: string, summary: string): Promise<void> => {
+    const session = await sessionFacts(ctx, sessionID);
+    if (session && sameWorkspace(root, session.directory)) compactions.ended(session, summary);
   };
   /** The session at the top of the family of `sessionID`: a subagent may have its own subagents. */
   const rootOf = async (sessionID: string): Promise<{ id: string; found: boolean }> => {
@@ -550,9 +559,10 @@ const setup = async (ctx: Context): Promise<() => void> => {
   await ctx.tool.hook("execute.after", async (event) => {
     await observeAfter(event);
     // A model call follows every tool: what changed reaches a claude-agent session
-    // there, and an overview that had to wait any session.
-    if (claude.has(String(event.sessionID)) || overviews.has(String(event.sessionID)))
-      await updateClaude(String(event.sessionID));
+    // there, and an overview or a recap that had to wait any session.
+    const sessionID = String(event.sessionID);
+    if (claude.has(sessionID) || overviews.has(sessionID) || compactions.waits(sessionID))
+      await updateClaude(sessionID);
   });
   await ctx.permission.hook("evaluate", (event) => {
     evaluateShellPermission(root, event, shellWorkdirs, approvalAsks);
@@ -570,17 +580,26 @@ const setup = async (ctx: Context): Promise<() => void> => {
     // A new model starts on a fresh copy, so it needs no switch block.
     if (switched) claude.drop(String(event.sessionID));
     if (claude.context(session, event)) return;
-    injectAgentContext(root, session, lifecycle.directChildren, event.system);
-    injectNotes(session, modelKey(event.model), event.system);
-    event.system.push(...(claude.takeHeld(String(event.sessionID)) as typeof event.system));
-    if (session) injectSkillNudge(root, session, event.messages, event.system);
-    if (switched) injectModelSwitch(root, session, lifecycle.directChildren, event.system);
-    injectStaleWarning(event.system);
+    compactions.remember(String(event.sessionID), event.system, () => {
+      injectAgentContext(root, session, lifecycle.directChildren, event.system);
+      injectNotes(session, modelKey(event.model), event.system);
+      event.system.push(...(claude.takeHeld(String(event.sessionID)) as typeof event.system));
+      if (session) injectSkillNudge(root, session, event.messages, event.system);
+      if (switched) injectModelSwitch(root, session, lifecycle.directChildren, event.system);
+      injectStaleWarning(event.system);
+    });
   });
-  await ctx.session.hook("compaction", (event) => {
-    notTold(root, { id: String(event.sessionID) });
-    if (claude.compaction(String(event.sessionID), event)) return;
-    injectCompactionContext(root, String(event.sessionID), event.system);
+  await ctx.session.hook("compaction", async (event) => {
+    const sessionID = String(event.sessionID);
+    const session = await sessionFacts(ctx, sessionID);
+    notTold(root, { id: sessionID });
+    // The copy it has, then a fresh one: the history shrinks.
+    if (claude.context(session, event)) claude.drop(sessionID);
+    else if (!compactions.repeat(sessionID, event.system)) {
+      injectAgentContext(root, session, lifecycle.directChildren, event.system);
+      injectCompactionContext(root, sessionID, event.system);
+    }
+    if (session && sameWorkspace(root, session.directory)) compactions.ask(session, event.messages);
   });
   const registeredSkills = await registerSkills(ctx as never);
   await registerCommands(ctx as never, registeredSkills);
@@ -619,6 +638,8 @@ const setup = async (ctx: Context): Promise<() => void> => {
             // One event that cannot be handled must not cost the later ones.
           }
           void stopControl.onEvent(event);
+          if (event.type === "session.compaction.ended")
+            void observeSummary(event.data.sessionID, event.data.text);
           if (event.type === "session.shell.started") {
             void observeShellLine(event.data.sessionID);
             void stampSession(event.data.sessionID, false, "person");

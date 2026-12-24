@@ -88,12 +88,14 @@ test("hooks.json registers the designed events through the exec-form launcher, n
   >;
   expect(Object.keys(hooks).toSorted()).toEqual(
     // Only events whose hook changes Claude's behavior are registered:
-    // PreCompact cannot inject context (SessionStart compact restores it).
+    // PreCompact asks the summary for the lines worth keeping, PostCompact saves them.
     // PostToolUse records raw git commits for the session; Stop continues a
     // turn once on an unmet obligation; SubagentStop is never blocked.
     // SessionEnd stops the ended session's background processes (#328).
     [
+      "PostCompact",
       "PostToolUse",
+      "PreCompact",
       "PreToolUse",
       "SessionEnd",
       "SessionStart",

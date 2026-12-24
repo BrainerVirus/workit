@@ -42,7 +42,8 @@ const PARITY: Record<
     "shell.post": "PostToolUse",
     "subagent.start": "SubagentStart",
     "subagent.stop": "SubagentStop",
-    "compact.pre": null,
+    "compact.pre": "PreCompact",
+    "compact.post": "PostCompact",
     stop: "Stop",
   },
   codex: {
@@ -56,6 +57,7 @@ const PARITY: Record<
     "subagent.start": "SubagentStart",
     "subagent.stop": "SubagentStop",
     "compact.pre": null,
+    "compact.post": null,
     stop: "Stop",
   },
   opencode: {
@@ -67,6 +69,7 @@ const PARITY: Record<
     "subagent.start": 'tool.hook("execute.before") subagent',
     "subagent.stop": 'tool.hook("execute.after") subagent',
     "compact.pre": 'session.hook("compaction")',
+    "compact.post": 'event("session.compaction.ended")',
     stop: 'event("session.execution.succeeded")',
   },
 };
@@ -87,6 +90,7 @@ const FIXTURE_EVENTS: Array<[HostAdapter, "claude-code" | "codex", string, HookE
   [claudeCodeAdapter, "claude-code", "subagent-start", "subagent.start"],
   [claudeCodeAdapter, "claude-code", "subagent-stop", "subagent.stop"],
   [claudeCodeAdapter, "claude-code", "pre-compact", "compact.pre"],
+  [claudeCodeAdapter, "claude-code", "post-compact", "compact.post"],
   [claudeCodeAdapter, "claude-code", "stop", "stop"],
   [codexAdapter, "codex", "session-start", "session.start"],
   [codexAdapter, "codex", "user-prompt-submit", "context.turn"],

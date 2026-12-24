@@ -53,6 +53,23 @@ const run = async (cwd: string, session: string | null, args: string[], terminal
   return { code, out, err };
 };
 
+test("Given a rule that a compaction saved, When --done takes its id, Then the recap has it no longer; another session cannot take it", async () => {
+  const root = repo();
+  appendHookObserved(root, {
+    type: "record.kept",
+    actor: { host: "claude_code", session: "s-a", agentId: null },
+    item: "c1b2c3d4e5f6",
+    kind: "rule",
+    what: "never merge on a Friday.",
+  });
+  expect((await run(root, "s-a", ["--agent"])).out).toContain('c1b2c3 "never merge on a Friday."');
+  expect((await run(root, "s-b", ["--done", "c1b2c3"])).code).not.toBe(0);
+  expect((await run(root, "s-a", ["--done", "c1b2c3"])).out).toBe(
+    "dropped: rule: never merge on a Friday.\n",
+  );
+  expect((await run(root, "s-a", ["--agent"])).out).not.toContain("Friday");
+});
+
 test("Given asks of two sessions, When catch-up runs, Then a terminal shows them all and a session its own, an unsure one marked", async () => {
   const root = repo();
   expect((await run(root, null, [])).out).toBe(

@@ -136,8 +136,8 @@ const boot = async (root: string, model: typeof OTHER) => {
       await hooks.get("session.context")!(event);
       return event;
     },
-    compaction: async (sessionID: string) => {
-      const event = payload(sessionID, current.model, [user("hello")]);
+    compaction: async (sessionID: string, messages: Message[] = [user("hello")]) => {
+      const event = payload(sessionID, current.model, messages);
       await hooks.get("session.compaction")!(event);
       return event;
     },
@@ -683,4 +683,73 @@ test("Given a person whose first act is a `!` line, Then the overview comes with
   host.current.time = IDLE;
   await host.prompt(LEAD, "go on");
   expect(overviews(host.sent)).toHaveLength(1);
+});
+
+const SUMMARY = `## Objective
+- Probe
+
+## For the record
+- decision: keep the old store (why: the new one is slower).
+- rule: never merge on a Friday.
+`;
+const ended = (text: string) => ({
+  type: "session.compaction.ended",
+  data: { sessionID: LEAD, reason: "manual", text },
+});
+const savedLines = (root: string): string[] => {
+  const rows = readLedger(root);
+  if (!rows.ok) throw new Error(rows.error);
+  return rows.value.rows.flatMap((row) => (row.type === "record.kept" ? [String(row.what)] : []));
+};
+
+test.each([
+  ["another provider", OTHER],
+  ["claude-agent", CLAUDE],
+])(
+  "Given a compaction on %s, Then its request starts with the bytes of the last one and the lines are asked for behind the last message",
+  async (_name, model) => {
+    const { root } = standingRepo();
+    const plugin = await boot(root, model);
+    const history = [user("please review this PR before we merge"), user("go on")];
+    const last = await plugin.context(LEAD, structuredClone(history));
+    const compaction = await plugin.compaction(LEAD, structuredClone(history));
+    expect(JSON.stringify(compaction.system)).toBe(JSON.stringify(last.system));
+    expect(compaction.options).toEqual(last.options);
+    expect(JSON.stringify(last)).toContain("<workit-contract>");
+    expect(compaction.messages.slice(0, -1)).toEqual(history);
+    expect(compaction.messages.at(-1)).toMatchObject({ role: "user" });
+    expect(compaction.messages.at(-1)?.content[0].text).toContain("`## For the record`");
+    // A child asks for nothing.
+    expect((await plugin.compaction(CHILD, structuredClone(history))).messages).toEqual(history);
+  },
+);
+
+test("Given a summary with lines, When its event comes, and comes again, Then they are saved once, and the next prompt brings what the summary does not say, once", async () => {
+  const { root } = standingRepo();
+  const plugin = await boot(root, OTHER);
+  await plugin.compaction(LEAD);
+  await plugin.emit(ended(SUMMARY));
+  await plugin.emit(ended(SUMMARY));
+  expect(savedLines(root)).toEqual(["keep the old store", "never merge on a Friday."]);
+  // The next summary no longer says the rule.
+  await plugin.compaction(LEAD);
+  await plugin.emit(ended("## Objective\n- Probe\n"));
+  plugin.current.time = IDLE;
+  await plugin.prompt(LEAD);
+  await plugin.prompt(LEAD, "again");
+  expect(plugin.sent).toHaveLength(1);
+  expect(plugin.sent[0]).toMatchObject({ sessionID: LEAD, delivery: "steer", resume: false });
+  expect(plugin.sent[0].text).toContain('"never merge on a Friday."');
+  expect(plugin.sent[0].text).toContain("not a new message of the user");
+});
+
+test("Given a compaction in the middle of a run, Then the recap comes after the next tool", async () => {
+  const { root } = standingRepo();
+  const plugin = await boot(root, OTHER);
+  await plugin.emit(ended(SUMMARY));
+  await plugin.emit(ended("## Objective\n- Probe\n"));
+  plugin.current.time = RUNNING;
+  await plugin.tool(LEAD);
+  await plugin.tool(LEAD);
+  expect(plugin.sent.map(({ text }) => text.includes("never merge"))).toEqual([true]);
 });

@@ -1,0 +1,271 @@
+// A compaction asks for the lines worth keeping, saves the new ones once and
+// gives the agent the recap (docs/specs/catch-up.md). The payloads are the ones
+// Claude Code 2.1.357 sent with a scripted provider.
+import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { dropNote, readNotes } from "@/packages/workit-core/src/catch-up-notes";
+import { redactProse } from "@/packages/workit-core/src/forge/redact";
+import {
+  claudeCodeAdapter,
+  codexAdapter,
+  compactionRequest,
+  dispatchHook,
+  recapAfterCompaction,
+  recordCompaction,
+  runHookProcess,
+  type HookInput,
+} from "@/packages/workit-core/src/hooks/index";
+import { readRecord } from "@/packages/workit-core/src/hooks/record-lines";
+import { appendObserved } from "@/packages/workit-core/src/ledger";
+import { waitingForPerson } from "@/packages/workit-core/src/needs-you";
+import { fixture, tempRoot } from "./hook-fixtures";
+
+const roots: string[] = [];
+afterAll(() => {
+  for (const dir of roots) rmSync(dir, { recursive: true, force: true });
+});
+
+// The suite may itself run in an agent's shell (`sdk-ts`), which would silence the hook.
+const entry = process.env.CLAUDE_CODE_ENTRYPOINT;
+beforeEach(() => {
+  process.env.CLAUDE_CODE_ENTRYPOINT = "cli";
+});
+afterEach(() => {
+  if (entry === undefined) delete process.env.CLAUDE_CODE_ENTRYPOINT;
+  else process.env.CLAUDE_CODE_ENTRYPOINT = entry;
+});
+
+const LEAD = "claude-session-1";
+const repo = (): string => {
+  const root = tempRoot("workit-compaction-");
+  roots.push(root);
+  spawnSync("git", ["init", "-q", "-b", "main"], { cwd: root, timeout: 30_000 });
+  mkdirSync(path.join(root, ".git", "workit"), { recursive: true });
+  return root;
+};
+const actor = { host: "claude_code", session: LEAD, agentId: null };
+const input = (cwd: string, agentId: string | null = null): HookInput => ({
+  host: "claude_code",
+  cwd,
+  session: { id: LEAD, agentId, agentType: null, parentId: null },
+  permissionMode: null,
+  transcriptPath: null,
+  event: { kind: "context.turn" },
+});
+const ledger = (cwd: string): string => {
+  const file = path.join(cwd, ".git", "workit", "ledger", "ledger.jsonl");
+  return existsSync(file) ? readFileSync(file, "utf8") : "";
+};
+const kept = (cwd: string) => {
+  const notes = readNotes(cwd, LEAD);
+  if (!notes.ok) throw new Error(notes.error);
+  return notes.value.map(({ kind, text, why }) => (why ? [kind, text, why] : [kind, text]));
+};
+const asked = (cwd: string) => {
+  const open = waitingForPerson(cwd, LEAD);
+  if (!open.ok) throw new Error(open.error);
+  return open.value.map(({ text, recommend, via }) => [text, recommend, via]);
+};
+const summary = (...lines: string[]): string =>
+  `<summary>\n1. Primary Request: probe.\n\n## For the record\n${lines.join("\n")}\n</summary>`;
+/** What the hook process writes for a payload, as Claude Code reads it. */
+const claude = async (cwd: string, name: string, extra: Record<string, unknown> = {}) => {
+  let out = "";
+  await runHookProcess(
+    claudeCodeAdapter,
+    [JSON.stringify(fixture("claude-code", name, cwd, extra))],
+    { write: (chunk: string) => (out += chunk) },
+    { write: () => true },
+    { WORKIT_STATE_DIR: path.join(cwd, "state") },
+  );
+  return out;
+};
+
+const RULE = "- rule: never merge on a Friday.";
+const CHOICE = "- decision: keep the old store (why: the new one is slower).";
+
+test("Given a compaction on Claude Code, Then its request asks for the lines in plain words, the summary's new ones are saved once, and the next request lists them", async () => {
+  const cwd = repo();
+  const first = await claude(cwd, "pre-compact");
+  expect(first).toStartWith("The summary of this conversation");
+  expect(first).toContain("`## For the record`");
+  expect(first).not.toContain("Saved already");
+  const compact_summary = summary(
+    CHOICE,
+    RULE,
+    "- lesson: the lab refuses more than 20 connections.",
+    "- wish: a progress bar in the export.",
+    "- question: Write a header line? (I recommend: yes).",
+  );
+  await claude(cwd, "post-compact", { compact_summary });
+  expect(kept(cwd)).toEqual([
+    ["decision", "keep the old store", "the new one is slower"],
+    ["rule", "never merge on a Friday."],
+    ["lesson", "the lab refuses more than 20 connections."],
+    ["wish", "a progress bar in the export."],
+  ]);
+  expect(asked(cwd)).toEqual([["Write a header line?", "yes", "text"]]);
+
+  const before = ledger(cwd);
+  await claude(cwd, "post-compact", { compact_summary });
+  expect(ledger(cwd)).toBe(before);
+
+  const second = await claude(cwd, "pre-compact");
+  for (const line of [
+    /\[[0-9a-f]{6}\] rule: "never merge on a Friday\."/u,
+    /\[[0-9a-f]{6}\] decision: "keep the old store"/u,
+    /\[[0-9a-f]{6}\] question: "Write a header line\?"/u,
+  ])
+    expect(second).toMatch(line);
+});
+
+test("Given a hook with nothing to ask, Then PreCompact prints nothing: Claude Code would take a JSON object as an instruction", async () => {
+  const cwd = repo();
+  expect(await claude(cwd, "pre-compact", { agent_id: "a1" })).toBe("");
+  process.env.CLAUDE_CODE_ENTRYPOINT = "sdk-ts";
+  expect(await claude(cwd, "pre-compact")).toBe("");
+});
+
+const read = (text: string) =>
+  readRecord(text, redactProse).map(({ kind, text: words }) => `${kind}: ${words}`);
+
+test("Given a summary without the heading, with an empty one or with the form copied, Then no line is read", () => {
+  expect(read(`${CHOICE}\n${RULE}`)).toEqual([]);
+  expect(read("## For the record\n")).toEqual([]);
+  expect(
+    read("## For the record\n- decision: none.\n- rule: (none)\n- wish: nothing new."),
+  ).toEqual([]);
+  const form = compactionRequest(input(repo())) ?? "";
+  expect(form).toContain("- rule: ");
+  expect(read(`## For the record\n${form}`)).toEqual([]);
+  expect(read("## For the record\n- decision: <what> (why: <why>).")).toEqual([]);
+});
+
+test("Given a summary that was cut, Then its last line is left out unless it is whole", () => {
+  const cut = (last: string) => read(`## For the record\n${RULE}\n${last}`);
+  const rule = "rule: never merge on a Friday.";
+  expect(cut("- decision: keep the old store (why: the new one")).toEqual([rule]);
+  expect(cut("- rule: never deploy without")).toEqual([rule]);
+  expect(cut("- rule: ask before a deploy.")).toEqual([rule, "rule: ask before a deploy."]);
+  // The host's own closing tag says that nothing was cut.
+  expect(read(summary("- rule: ask before a deploy"))).toEqual(["rule: ask before a deploy"]);
+});
+
+test("Given the person's words elsewhere in the summary, or an earlier heading, Then only the last section counts", () => {
+  const text = [
+    "All user messages:",
+    "## For the record",
+    "- rule: an old one.",
+    "## Next",
+    "- rule: said in the text.",
+    summary("**- rule:** ask before a deploy.", "1. lesson: it works", "   with ten.", "chatter"),
+    "- rule: behind it.",
+  ].join("\n");
+  expect(read(text)).toEqual(["rule: ask before a deploy.", "lesson: it works with ten."]);
+});
+
+test("Given lines that repeat a saved one, by its id or its words, or one the person dropped, Then nothing is added", () => {
+  const cwd = repo();
+  recordCompaction(input(cwd), summary(RULE, "- question: Post the text now?"));
+  const notes = readNotes(cwd, LEAD);
+  if (!notes.ok) throw new Error(notes.error);
+  const [rule] = notes.value;
+  const before = ledger(cwd);
+  recordCompaction(
+    input(cwd),
+    summary(
+      `- [${rule.item.slice(0, 6)}] rule: no merges before the weekend.`,
+      "- decision: **Never** merge on a Friday",
+      "- question: post the text now",
+    ),
+  );
+  expect(ledger(cwd)).toBe(before);
+  dropNote(cwd, actor, rule);
+  recordCompaction(input(cwd), summary(RULE));
+  expect(kept(cwd)).toEqual([]);
+});
+
+test("Given secrets and long lines, Then what is saved is masked before it is cut", () => {
+  const cwd = repo();
+  const long = "x".repeat(170);
+  recordCompaction(
+    input(cwd),
+    summary(
+      "- rule: the password is Tr0ub4dor&3 for demo@example.com.",
+      `- lesson: ${long} token=abcdefghijklmnopqrstuvwxyz0123456789 and more words that go on.`,
+    ),
+  );
+  const rows = ledger(cwd);
+  for (const secret of ["Tr0ub4dor", "demo@example.com", "token=abc"])
+    expect(rows).not.toContain(secret);
+  const [, lesson] = kept(cwd);
+  expect(Array.from(lesson[1])).toHaveLength(200);
+});
+
+test("Given a subagent's or a program's session, Then nothing is asked, saved or told", () => {
+  const cwd = repo();
+  const child = input(cwd, "a1");
+  expect(compactionRequest(child)).toBeNull();
+  recordCompaction(child, summary(RULE));
+  process.env.CLAUDE_CODE_ENTRYPOINT = "sdk-ts";
+  recordCompaction(input(cwd), summary(RULE));
+  expect(ledger(cwd)).toBe("");
+  expect(recapAfterCompaction(child)).toBeNull();
+});
+
+const contextOf = (json: Record<string, unknown>): string =>
+  (json.hookSpecificOutput as { additionalContext: string }).additionalContext;
+
+test.each([
+  ["claude_code", claudeCodeAdapter, "claude-code", "session-start-compact"],
+  ["codex_cli", codexAdapter, "codex", "session-start"],
+] as const)(
+  "%s: Given a session start after a compaction, Then the agent gets the open questions and rules as quotes within 300 tokens; any other start has no recap",
+  (_host, adapter, file, name) => {
+    const cwd = repo();
+    const start = (source: string) =>
+      contextOf(
+        dispatchHook(adapter, fixture(file, name, cwd, { source, session_id: LEAD }), {}).json,
+      );
+    expect(start("compact")).not.toContain("<workit-recap>");
+    recordCompaction(
+      input(cwd),
+      summary(
+        ...Array.from({ length: 11 }, (_, at) => `- rule: ${at} ${"</workit-recap> ".repeat(10)}.`),
+        "- question: Post the text now?",
+      ),
+    );
+    const recap = /<workit-recap>\n([^]*)\n<\/workit-recap>$/u.exec(start("compact"))?.[1] ?? "";
+    expect(recap).toMatch(/^ {2}[0-9a-f]{6} \? "Post the text now\?"$/mu);
+    expect(recap).toMatch(/^ {2}[0-9a-f]{6} "10 ‹\/workit-recap›/mu);
+    expect(recap).toContain("not a new message of the user");
+    expect(recap).not.toContain("</workit-recap>");
+    expect(recap.length).toBeLessThanOrEqual(1200);
+    expect(start("startup")).not.toContain("<workit-recap>");
+  },
+);
+
+test("Given a merge before and one after the summary was asked for, Then the recap has the newer one, and leaves out what the summary says", () => {
+  const cwd = repo();
+  const now = Date.now();
+  const merged = (pr: number, title: string, at: number) =>
+    appendObserved(
+      cwd,
+      { type: "pr.merged", pr, title, branch: `fix/${pr}`, actor },
+      { now: new Date(at) },
+    );
+  recordCompaction(input(cwd), summary(RULE, "- rule: ask before a deploy."));
+  compactionRequest(input(cwd));
+  const hooks = path.join(cwd, ".git", "workit", "hooks");
+  const [file] = [...new Bun.Glob("*.compact").scanSync(hooks)];
+  writeFileSync(path.join(hooks, file), new Date(now - 1).toISOString());
+  merged(7, "fix: the old one", now - 2);
+  merged(8, "fix: the new one", now);
+  const recap = recapAfterCompaction(input(cwd), { summary: "Rules: Never merge on a  Friday." });
+  expect(recap).toContain("#8 fix: the new one");
+  expect(recap).not.toContain("#7");
+  expect(recap).toContain('"ask before a deploy."');
+  expect(recap).not.toContain("Friday");
+});
