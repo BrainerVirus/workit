@@ -570,6 +570,8 @@ const WORK_TYPES: ReadonlySet<string> = new Set([
   "fanout.worktree.released",
   "cleanup.removed",
   "decided",
+  "away.set",
+  "away.ended",
 ]);
 const ASKED: ReadonlySet<string> = new Set([...ASK_TYPES, ...FACT_TYPES]);
 const NOTED: ReadonlySet<string> = new Set(NOTE_TYPES);

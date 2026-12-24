@@ -194,6 +194,36 @@ It reads the ledger back to the day before you were last here, or a week when it
 sign of you; when that is not far enough, Done says from when it counts. An older open
 question still shows, except a `?` one: `--expired` lists those.
 
+## I am away
+
+Say in your own words that you leave ("I'm going to lunch, go on"), and the agent runs
+`workit away`. You can run it in a terminal too. It holds for every session on this machine:
+
+- **A question waits, the work does not.** The host's question tool is refused, and the
+  question goes to **Needs you** with the agent's recommendation and the piece it blocks.
+  That piece and what depends on it wait; the agent goes on with the next free one: a slice
+  of its plan, the recorded next step, an issue you named.
+- **An agent that stops too early goes on**, once for each parked item, while a piece of its
+  plan is free. When all are parked it says so once and ends.
+- **Decided for you**: a choice that can be undone inside a branch that was not pushed is
+  taken, and listed with the command that undoes it. The agent wrote that command: read it
+  before you run it. Everything else is parked.
+
+**It allows nothing.** No grant, gate, approval or permission reads it: what asked you before
+still asks, and what was refused still is. So a command your host asks about waits for you
+too, `workit away` itself included when no rule of yours allows it. Workit keeps only when you
+left and when you said you would be back, not what you said.
+
+It ends with your first message after 30 minutes without one, or when you say you are back
+(`workit away --end`). A message earlier than that does not end it, and neither does the time you
+named. Then the [catch-up](#catch-up) comes first.
+
+An agent can set it only in a session in which you typed in the last half hour. Workit does not
+know what you typed, so whether you said it is the model's judgment: a wrong one costs you a
+question that waits, never a permission. On Codex, which has no question tool that a hook sees, the
+agent gets the line and the stop goes on; nothing is refused. In a repository without a Workit
+store only a new session hears of it, and a message there does not end it.
+
 ## Daily workflow
 
 <picture>

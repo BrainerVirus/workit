@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { endAway, setAway } from "@/packages/workit-core/src/catch-up-away";
 import { appendHookObserved, appendObserved } from "@/packages/workit-core/src/ledger";
 import { settleAsk, waitingForPerson } from "@/packages/workit-core/src/needs-you";
 import definition from "@/packages/workit-opencode/src/v2/plugin";
@@ -435,4 +436,33 @@ test("Given a run that goes on after an answer with a list, When it ends, Then t
   settleAsk(root, { host: "cli", session: null, agentId: null }, read.value[0]);
   await plugin.ended("ses_main");
   expect(words()).toEqual(["Pick a color"]);
+});
+
+test("Given the user is away and a piece of the plan is free, When runs end, Then the lead goes on once per parked item, also in the run a hold started, and then ends", async () => {
+  const root = repo("commit");
+  const fanouts = path.join(root, ".git", "workit", "fanouts");
+  mkdirSync(fanouts);
+  const slices = ["api", "docs"].map((id) => ({ id, branch: `feature/${id}`, base: "main" }));
+  writeFileSync(
+    path.join(fanouts, "shop.json"),
+    JSON.stringify({ name: "shop", trunk: "main", leadSession: "ses_main", slices }),
+  );
+  const plugin = await boot(root, { ses_main: { outcome: "succeeded" } });
+  plugin.host.last = "**Needs you**\n1. Which color? (blocks: api)";
+  expect(await plugin.ended("ses_main")).toEqual([]);
+  setAway(process.env, null);
+  try {
+    expect(await plugin.ended("ses_main")).toEqual(["ses_main"]);
+    expect(plugin.resumed[0].text).toContain("Go on with slice docs.");
+    expect(await plugin.ended("ses_main")).toEqual([]);
+    plugin.host.last = "**Needs you**\n1. Which words? (blocks: guide)";
+    expect(await plugin.ended("ses_main")).toEqual(["ses_main"]);
+    plugin.host.last = "**Needs you**\n1. Which size? (blocks: guide)";
+    expect(await plugin.ended("ses_main")).toEqual(["ses_main"]);
+    // All parked: it ends at once.
+    plugin.host.last = "**Needs you**\n1. Which font? (blocks: docs)";
+    expect(await plugin.ended("ses_main")).toEqual([]);
+  } finally {
+    endAway(process.env);
+  }
 });

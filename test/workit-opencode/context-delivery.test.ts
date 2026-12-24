@@ -7,6 +7,7 @@ import { appendFileSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import definition from "@/packages/workit-opencode/src/v2/plugin";
+import { endAway, readAway, setAway } from "@/packages/workit-core/src/catch-up-away";
 import { readLedger } from "@/packages/workit-core/src/ledger";
 import { roomIn } from "@/packages/workit-opencode/src/v2/catch-up-compaction";
 import { waitingForPerson } from "@/packages/workit-core/src/needs-you";
@@ -21,6 +22,7 @@ afterEach(() => {
   uptime?.mockRestore();
   uptime = undefined;
   for (const stop of teardowns.splice(0)) stop();
+  endAway(process.env);
   cleanup();
 });
 
@@ -780,4 +782,72 @@ test("Given the last answer's tokens and what came after it, Then the room left 
   expect(Math.abs(after - 7_000)).toBeLessThan(20);
   expect(roomIn(limits, [{ type: "user" }])).toBeUndefined();
   expect(roomIn(undefined, [answered])).toBeUndefined();
+});
+
+const COLOR = {
+  questions: [
+    { question: "Which color for the button?", options: [{ label: "Blue (Recommended)" }] },
+  ],
+};
+
+test.each([
+  ["another provider", OTHER],
+  ["claude-agent", CLAUDE],
+])(
+  "Given the user is away on %s, Then the question tool is refused and the question parked; each session hears it once after a tool, and once that they are back",
+  async (_name, model) => {
+    const { root } = standingRepo();
+    const host = await boot(root, model);
+    for (const session of [LEAD, CHILD]) await host.context(session);
+    host.current.time = RUNNING;
+    setAway(process.env, null);
+    await expect(host.question("before", LEAD, { input: COLOR })).rejects.toThrow(
+      "Go on with one it does not block: slice a.",
+    );
+    await expect(host.question("before", CHILD, { input: COLOR })).rejects.toThrow("to your lead");
+    const read = waitingForPerson(root, null);
+    expect(read.ok && read.value.map((ask) => [ask.session, ask.text, ask.recommend])).toEqual([
+      [LEAD, "Which color for the button?", "Blue"],
+    ]);
+    const told = (session: string, words: string) =>
+      host.sent.filter((each) => each.sessionID === session && each.text.includes(words)).length;
+    for (const session of [LEAD, CHILD, LEAD, CHILD]) await host.tool(session);
+    expect([told(LEAD, "is away since"), told(CHILD, "is away since")]).toEqual([1, 1]);
+    expect(host.sent.every(({ delivery, resume }) => delivery === "steer" && !resume)).toBe(true);
+    // The system prompt stays, so the provider's prompt cache does.
+    expect(systemText(await host.context(LEAD))).not.toContain("is away since");
+    endAway(process.env);
+    for (const session of [LEAD, LEAD]) await host.tool(session);
+    expect(told(LEAD, "the user is back")).toBe(1);
+    await host.question("before", LEAD, { input: COLOR });
+  },
+);
+
+test("Given a line that was not delivered, or a compaction, Then the session hears again that the user is away", async () => {
+  const { root } = standingRepo();
+  const host = await boot(root, OTHER);
+  host.current.time = RUNNING;
+  setAway(process.env, null);
+  host.current.send = "reject";
+  await host.tool(LEAD);
+  host.current.send = "accept";
+  await host.tool(LEAD);
+  await host.tool(LEAD);
+  expect(host.sent).toHaveLength(1);
+  await host.emit(ended("## Objective\n- Probe\n"));
+  await host.tool(LEAD);
+  expect(host.sent).toHaveLength(2);
+  expect(host.sent[1].text).toContain("is away since");
+});
+
+test("Given a message of somebody who leaves in the middle of a run, Then the hint how to set it comes after the next tool, once", async () => {
+  const { root } = standingRepo();
+  const host = await boot(root, OTHER);
+  host.current.time = RUNNING;
+  await host.prompt(LEAD, "I'm going to lunch, go on");
+  expect(host.sent).toEqual([]);
+  await host.tool(LEAD);
+  await host.tool(LEAD);
+  expect(host.sent.map(({ text }) => text.includes("run `workit away` first"))).toEqual([true]);
+  expect(readAway()).toBeNull();
 });

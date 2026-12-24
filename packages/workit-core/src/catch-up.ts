@@ -437,6 +437,12 @@ const build = (
   const counted = (at: string): boolean => ms(at) >= start;
   const isNew = (at: string): boolean => here !== null && ms(at) > here;
 
+  // An announced absence starts when they said so: a message in the middle of it is no return.
+  const said = read.rows.findLast((row) => row.type === "away.set" || row.type === "away.ended");
+  const left =
+    said && (said.type === "away.set" || now - ms(said.at) <= AWAY_MS) ? str(said.since) : null;
+  const sinceLeft = (at: string): boolean => left !== null && at >= left;
+
   // Whoever merged it: another session's merge ends this one's piece too.
   const ended = endings(read.rows);
   const over = (branch: string | null, at: string): boolean =>
@@ -545,13 +551,14 @@ const build = (
       .map(({ pr, branch }) => ({ pr, branch, title: nameOf(branch) })),
     rules: rulesIn(rows, ended),
     decided: rows
-      .filter((row) => row.type === "decided" && counted(row.at))
+      .filter((row) => row.type === "decided" && (counted(row.at) || sinceLeft(row.at)))
       .toReversed()
       .flatMap((row) =>
         noteOf(row, row.what, row.why).map((note) => ({
           ...note,
           undo: str(row.undo) ?? "",
-          isNew: here === null || isNew(row.at),
+          isNew:
+            here === null ? left === null || sinceLeft(row.at) : isNew(row.at) || sinceLeft(row.at),
         })),
       ),
     noted: notesIn(read.notes)

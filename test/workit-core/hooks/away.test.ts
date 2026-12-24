@@ -150,7 +150,13 @@ test("Given a question without a recommendation on the trunk, Then the refusal n
   const cwd = repo(PLAN);
   leave();
   const { permissionDecisionReason: why } = asks(cwd, "Which color?", ["Blue", "Green"]);
-  expect(why).toContain(`workit away --park ${open(cwd)[0].item.slice(0, 6)} --recommend`);
+  const command = `workit away --park ${open(cwd)[0].item.slice(0, 6)}`;
+  expect(why).toContain(`${command} --recommend "<answer>" --piece <what it blocks>`);
+  // Nobody knows yet which of them it is about.
+  expect(why).toContain("Go on with one it does not block: slice api, slice docs, slice tests.");
+  expect(asks(cwd, "Which size?").permissionDecisionReason).toMatch(
+    /away --park \w{6} --piece <what it blocks>`/,
+  );
 });
 
 test("Given a helper asks while the user is away, Then it is refused and told to report to its lead, and nothing is parked in its name", () => {
@@ -202,12 +208,12 @@ test("Given a dependency, Then its piece is free once it merged, or stacked on i
     expect(way(at)).not.toContain("slice docs");
   }
   merge(cwd, "api");
-  expect(way(cwd)).toContain("Go on with slice docs.");
+  expect(way(cwd)).toMatch(/Go on with .*slice docs\./);
   const verdict = { type: "verdict", branch: "feat/api", result: "verified" };
   appendObserved(stacked, { ...verdict, self: true, actor });
   expect(way(stacked)).not.toContain("slice docs");
   appendObserved(stacked, { ...verdict, actor: { ...actor, session: "s-b" } });
-  expect(way(stacked)).toContain("Go on with slice docs.");
+  expect(way(stacked)).toMatch(/Go on with .*slice docs\./);
 });
 
 test("Given no plan, Then the recorded next step is the free piece, quoted, unless its branch is the parked one", () => {
@@ -281,6 +287,16 @@ test("Given a message of a program, a background result or a scheduler, Then it 
   expect(readAway()).toBeNull();
 });
 
+test("Given a session that is resumed after the user came back, Then it hears that the old line no longer holds", () => {
+  const cwd = repo();
+  leave();
+  types(cwd);
+  endAway(process.env);
+  const start = (source: string) => claude("SessionStart", cwd, { source }).context;
+  expect(start("resume")).toContain("the user is back");
+  expect(start("resume")).not.toContain("the user is back");
+});
+
 test("Given the return in another repository, Then it ends there for all sessions", () => {
   const here = repo();
   const there = repo();
@@ -352,4 +368,24 @@ test("Given words of somebody who leaves, Then the model gets the hint how to se
   expect(leavingNote(helper, "I'm going to lunch")).toBeNull();
   leave();
   expect(leavingNote(input, "I'm going to lunch")).toBeNull();
+});
+
+test("Given a choice taken before a message in the middle of the absence, Then the return still lists it, and the next one does not", () => {
+  const cwd = repo();
+  types(cwd, "I am off");
+  const { since } = leave();
+  appendObserved(cwd, { type: "away.set", since, until: null, actor });
+  later(5);
+  const undo = "git reset --keep HEAD~1";
+  appendObserved(cwd, { type: "decided", what: "kept the old name", undo, actor });
+  later(5);
+  types(cwd, "use tabs");
+  later(40);
+  const listed = `Decided for you\n  1. kept the old name   undo: ${undo}`;
+  expect(String(types(cwd, "hello").json.systemMessage)).toContain(listed);
+  later(60);
+  appendObserved(cwd, { type: "pr.merged", pr: 9, title: "fix: x", branch: "fix/x", actor });
+  const next = String(types(cwd, "hello").json.systemMessage);
+  expect(next).toContain("  + x\n");
+  expect(next).not.toContain("kept the old name");
 });

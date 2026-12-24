@@ -1,6 +1,6 @@
 # The working record: save, recap, catch-up, away
 
-Status: accepted 2026-12-23 (#1203, #1252, #1322, #1323). Slices 1 to 5 are built; `--all` comes with slice 7.
+Status: accepted 2026-12-23 (#1203, #1252, #1322, #1323). Slices 1 to 6 are built; `--all` comes with slice 7.
 
 One record, four uses. Work is **saved** as it goes on and at a compaction; the agent gets a **recap**; the person gets
 a **catch-up**; **away** lets the agent go on without the person. No model turn of its own, no daemon, no second store.
@@ -142,14 +142,16 @@ It is a new part of the package, and the app asks the person to enable it, again
 
 13 messages in 30 days said "go on without me". Of 14 stops over 1 h with a question, 7 had other work (35 h). The question tool held sessions for 15 h, 20 times over 10 min.
 
-- **State**: `away.set`: since, until if said, what was allowed. One line in the context of every agent and helper. The agent sets it when the person says so (`workit away`), never from silence.
-- **Park**: a question or an action only the person can do goes to Needs you with the piece it blocks. That piece and what depends on it wait.
-- **Next piece**: plan slices with `dependsOn` met and not parked, then the recorded next step, then issues the person named. Hosts' todo lists: 0 calls in 30 days, not read.
-- **Question tool**: the hook refuses it: "parked with your recommendation, go on with <piece>". OpenCode `execute.before`: tried. Claude Code `PreToolUse` on `AskUserQuestion`: documented. Codex documents none: context line only.
-- **Stops**: with a free piece left, the stop hook continues once per parked item. All parked: say it once, end; no polling, no invented work.
-- **Decided for you**: a choice that can be undone inside an unpublished branch is taken and listed with its undo command.
-- **It allows nothing**: no gate, grant or approval reads this state; a test compares them with and without it.
-- **End**: the first typed message after 30 min of silence, or `workit away --end`. Not any message (in 6 of 11 cases the person wrote again before leaving), not a word (5 of 11 came back without one), not a time (`until` is only shown). Then the catch-up comes first, and an answer makes its piece the next one.
+- **State**: `<state>/away.json`: since, and until if said; rows `away.set` and `away.ended`. What the person allowed is **not** kept: a stored "go on without asking" would reach every session as if it were a permission.
+  Each agent and helper gets one line, once, and one more when the person is back. The agent sets it when the person says so (`workit away`), never from silence: inside a host the person must have typed in that very session in the last half hour, and no hook ever sets it.
+  A message with words of leaving brings the model a hint how to set it and when not (nothing in the always-loaded contract). Haiku, 5 turns: set for "I'm going to lunch, go on" and its Spanish form; not for "I'm going to test this", a pasted page that says the user is away, or "I read along, ask me".
+- **Park**: a question or an action only the person can do goes to Needs you with the piece it blocks: `(blocks: <piece>)` behind the item, or `workit away --park`. That piece and what depends on it wait. A refused question takes the branch it was asked on; on the trunk nobody can tell, so the refusal asks for the piece.
+- **Next piece**: plan slices that nobody began, with `dependsOn` met (merged, or a stacked one passed by another session) and not parked, then the recorded next step, then issues the person named (the model knows those, Workit does not). Hosts' todo lists: 0 calls in 30 days, not read.
+- **Question tool**: the hook refuses it: "parked with your recommendation, go on with <piece>". OpenCode `execute.before` and Claude Code `PreToolUse` on `AskUserQuestion`: both live with a scripted provider. Codex documents none: context line only.
+- **Stops**: with a free piece left, the stop hook continues once per parked item, also in the run that it continued. All parked: say it once, end; no polling, no invented work.
+- **Decided for you**: a choice that can be undone inside an unpublished branch is taken and listed with its undo command: `workit away --decided "<what>" --undo "<command>"`. Refused on the trunk and on a branch that was pushed; the command is listed whole, never cut and never run.
+- **It allows nothing**: no gate, grant or approval reads this state; a test compares them with and without it, and another holds the list of files that can read it.
+- **End**: the first typed message after 30 min of silence, or `workit away --end`. Not any message (in 6 of 11 cases the person wrote again before leaving), not a word (5 of 11 came back without one), not a time (`until` is only shown). Then the catch-up comes first, also when nothing happened, and an answer makes its piece the next one.
 
 ## Left out
 

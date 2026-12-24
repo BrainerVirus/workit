@@ -79,7 +79,8 @@ export function awayNote(
         fs.writeFileSync(file, now);
       }
     }
-    return line ?? (before && !again ? BACK : null);
+    // Also at a resume: the old line is still in its context.
+    return line ?? (before ? BACK : null);
   } catch {
     return null;
   }
@@ -202,16 +203,22 @@ export function parkQuestions(input: HookInput, questions: unknown): string | nu
     const parked = read.value.filter(({ item }) => items.includes(item));
     if (!parked.length) return fallback;
     const ids = parked.map((ask) => `[${shortId(ask)}]`).join(" ");
-    const bare = parked.filter(({ recommend, piece }) => !recommend || !piece);
+    // On the trunk nobody can tell which piece it is about.
+    const open = parked.find(({ recommend, piece }) => !recommend || !piece);
+    const missing = open && [
+      ...(open.recommend ? [] : ['--recommend "<answer>"']),
+      ...(open.piece ? [] : ["--piece <what it blocks>"]),
+    ];
+    const pieces = freePieces(input.cwd, at.session, read.value);
     return [
       `${since} Parked for them as ${ids}${parked.every(({ recommend }) => recommend) ? " with your recommendation" : ""}.`,
-      ...(bare.length
-        ? [
-            `Say what is missing: \`workit away --park ${shortId(bare[0])} --recommend "<answer>" --piece <what it blocks>\`.`,
-          ]
+      ...(open && missing
+        ? [`Say what is missing: \`workit away --park ${shortId(open)} ${missing.join(" ")}\`.`]
         : []),
       "Leave what it blocks and what depends on that.",
-      goOn(freePieces(input.cwd, at.session, read.value)),
+      pieces.length && parked.some(({ piece }) => !piece)
+        ? `Go on with one it does not block: ${pieces.join(", ")}.`
+        : goOn(pieces),
     ].join(" ");
   } catch {
     return fallback;
