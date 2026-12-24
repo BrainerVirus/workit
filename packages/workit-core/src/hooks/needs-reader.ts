@@ -451,13 +451,13 @@ const itemLines = (text: string): string =>
     .join("")
     .replace(/[^\S\n]+/g, " ");
 
-/** A text that ends here has its last item whole, as far as anybody can tell. */
+/** A text that ends so has its last item whole, as far as anybody can tell; so it has when the rest starts with a line break. */
 const ENDED = /(?:\n[ \t]*|[.?!…)\]][*_`"'”’]*[ \t]*)$/;
 
 /** Whether `rest` goes on in the middle of the line at which `text` was cut. */
 const completes = (text: string, rest: string): boolean => {
   const [line] = rest.split("\n", 1);
-  if (!line.trim() || /:\s*$/.test(line) || /^\s*Continu/.test(line)) return false;
+  if (!line.trim() || /^\s*Continu/.test(line)) return false;
   if (levelOf(line) || HEADING.test(line) || (/^\S/.test(line) && BULLET.test(line))) return false;
   // A capital right behind a letter begins something else.
   return !/^\p{Lu}/u.test(line) || !/[\p{L}\p{N}]$/u.test(text);
@@ -485,7 +485,7 @@ export const continued = (text: string, rest: string): { texts: string[]; lost: 
   const items = itemLines(rest).replace(/^[^\n]*/, "");
   const said =
     inItem && part && (anew ? items.includes(`\n${part}`) : items.startsWith(`\n${part}`));
-  const lost = inItem && !said && !ENDED.test(text);
+  const lost = inItem && !said && !ENDED.test(text) && !/^[ \t]*\n/.test(rest);
   const start = said || lost ? lines.slice(0, last).join("\n") : text;
   // Without an item of its own the rest is no list, only what follows one.
   return anew || (lost && !items)

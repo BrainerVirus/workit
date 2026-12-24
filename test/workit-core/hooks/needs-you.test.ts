@@ -233,11 +233,24 @@ test("Given an answer that was cut in an item, When the next one writes that ite
     ["a whole item, then a line break", list(BLUE), "\n2. Tabs?", [BLUE, "Tabs?"]],
     ["a whole item, then a word", list(BLUE), "Continuing:\n2. Tabs?", [BLUE, "Tabs?"]],
     ["a whole line", `${list(PASSWORD)}\n`, "2. Tabs?", [PASSWORD, "Tabs?"]],
+    // A line break ends it, whatever it says.
+    [
+      "a whole item without a mark",
+      list(BLUE, "Rename the page"),
+      "\n3. Tabs?",
+      [BLUE, "Rename the page", "Tabs?"],
+    ],
+    [
+      "a line that ends in a colon",
+      list(BLUE, "Then r"),
+      "un these:\n   a, b\n3. Tabs?",
+      [BLUE, "Then run these: a, b", "Tabs?"],
+    ],
+    ["prose after a line break", list(PASSWORD), "\n\nAll is pushed.", [PASSWORD]],
     // Nothing says it whole: half a sentence is not kept.
-    ["a line break", half, "\n3. Tabs?", [BLUE, "Tabs?"]],
     ["a word", half, "Continuing:\n3. Tabs?", [BLUE, "Tabs?"]],
     ["a word after a space", list(BLUE, "Change the "), "Continuing.\n\n3. Tabs?", [BLUE, "Tabs?"]],
-    ["only prose", list("Change the la"), "\n\nAll is pushed.", []],
+    ["only prose", list("Change the la"), "Continuing. All is pushed.", []],
     ["other items", half, list("Tabs?"), [BLUE, "Tabs?"]],
   ];
   for (const [name, first, rest, items] of cuts) {
@@ -252,7 +265,7 @@ test("Given an answer that was cut in an item, When the next one writes that ite
   const at = Date.now() + 1000;
   recordRunAsks(input, [
     { text: half, at, cut: true, goesOn: true },
-    { text: "\n3. Tabs?", at: at + 1 },
+    { text: "Continuing:\n3. Tabs?", at: at + 1 },
   ]);
   expect(texts(input.cwd)).toEqual([PASSWORD, BLUE, "Tabs?"]);
 });
@@ -562,6 +575,8 @@ test("Given an item with a command, When it is kept, Then what stands in backtic
     ["Fix a/**b** now, then **.env** and **push**.", "Fix a/**b** now, then **.env** and push."],
     // Its first mark went with the bullet.
     ["Delete** the **old** logs", "Delete the old logs"],
+    ["Merge**", "Merge"],
+    ["2 ** 3 and a**b** stay", "2 ** 3 and a**b** stay"],
   ])
     expect(askOf(line).text, line).toBe(text);
   expect(askOf("**Delete** /tmp/_work_/x?").text).toBe("Delete /tmp/_work_/x?");
@@ -585,6 +600,7 @@ test("Given 100 KB of any mark, When it is read, Then each pattern takes well un
     "\n",
     "_a_,",
     "/_a",
+    "x",
   ]) {
     const text = mark.repeat(Math.ceil(100_000 / mark.length));
     readable(text);
