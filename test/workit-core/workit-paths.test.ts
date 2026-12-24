@@ -9,6 +9,7 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
   renameSync,
@@ -117,6 +118,35 @@ test("Given an account without a record and no HOME, Then the error says to set 
     expect(userHome({ HOME: H })).toBe(H);
   } finally {
     for (const spy of spies) spy.mockRestore();
+  }
+});
+
+test("Given no home at all, Then the CLI says so in one line without a stack, and with an empty HOME redaction leaves text alone", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "workit-no-home-"));
+  const preload = path.join(dir, "no-home.ts");
+  const logger = path.resolve("packages/workit-core/src/core/logger.ts");
+  const { HOME: _home, USERPROFILE: _profile, ...bare } = process.env;
+  const run = (args: string[], env: Record<string, string>) =>
+    spawnSync(process.execPath, ["--preload", preload, ...args], {
+      encoding: "utf8",
+      env: { ...bare, ...env },
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 30_000,
+    });
+  try {
+    writeFileSync(
+      preload,
+      `import os from "node:os";
+const none = () => { throw new Error("uv_os_homedir returned ENOENT"); };
+os.homedir = none; os.userInfo = none;`,
+    );
+    const cli = run([path.resolve("packages/workit-cli/src/main.ts"), "--version"], {});
+    expect(cli.status).toBe(1);
+    expect(cli.stderr.trim()).toMatch(/^workit: error: no home directory: [^\n]*set HOME [^\n]*$/u);
+    const code = `const { redactSecrets } = await import(${JSON.stringify(logger)}); console.log(redactSecrets("a/b $HOME/c"));`;
+    expect(run(["-e", code], {}).stdout.trim()).toBe("a/b ~/c");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

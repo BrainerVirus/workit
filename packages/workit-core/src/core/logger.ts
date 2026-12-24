@@ -128,8 +128,17 @@ type RedactOptions = {
 
 // The separator lookahead accepts both / and \ so home-relative Windows paths
 // (C:\Users\x\repo) redact too — os.homedir() uses backslashes there.
+// Without a home (an account without a record, or an empty $HOME) only the
+// literal $HOME is left: an empty alternative would match everywhere.
+const homeOnRecord = (): string => {
+  try {
+    return os.homedir();
+  } catch {
+    return "";
+  }
+};
 const homePattern = new RegExp(
-  `${escapeRegExp(os.homedir())}(?=[/\\\\]|$)|\\$HOME(?=[/\\\\]|$)`,
+  `(?:${[homeOnRecord(), "$HOME"].filter(Boolean).map(escapeRegExp).join("|")})(?=[/\\\\]|$)`,
   "g",
 );
 

@@ -9,6 +9,7 @@ import { createLogger } from "@workit-dev/core/src/core/logger";
 import {
   migrateLegacyDirs,
   stateDir as workitStateDir,
+  userHome,
 } from "@workit-dev/core/src/core/workit-paths.mjs";
 import { REMOVED_FAMILIES } from "@workit-dev/core/src/core/task-removed";
 import { sessionClaimRefusal } from "@workit-dev/core/src/host-session";
@@ -705,6 +706,16 @@ if (import.meta.main) {
   const startedCwd = process.cwd();
   trackWrites();
   ignoreBrokenPipes();
+  // Every verb needs the home directory: without one, say so instead of a stack.
+  try {
+    userHome(process.env);
+  } catch (error) {
+    process.stderr.write(
+      `workit: error: ${error instanceof Error ? error.message : String(error)}\n`,
+    );
+    await flushStreams();
+    process.exit(1);
+  }
   // The detached child update-check.ts starts: refresh the version cache, print nothing.
   if (process.env.WORKIT_UPDATE_REFRESH === "1") {
     (await import("./update-check")).refreshUpdateCache(process.env);

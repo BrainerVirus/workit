@@ -59,7 +59,7 @@ const systemHome = () => {
     return os.homedir();
   } catch {
     throw new Error(
-      "no home directory: HOME is not set and this account has no record on this system; set HOME to a directory, then run this again",
+      "no home directory: HOME is not set and this account has no record; set HOME to a directory",
     );
   }
 };
