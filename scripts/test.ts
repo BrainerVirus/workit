@@ -11,6 +11,8 @@
 // `ci <leg> <i>/<n>` runs one shard of a CI leg (.github/workflows/ci.yml).
 import { spawnSync } from "node:child_process";
 import os from "node:os";
+import path from "node:path";
+import { changedStoreFiles, storeFiles, storeOf } from "../test/shared/store-dir";
 import { LOADED_TIMEOUT_MS } from "../test/shared/timeouts";
 
 export const PACKAGING = [
@@ -68,8 +70,32 @@ const LEGS = {
   windows: { select: ["./test/workit-core", "./test/artifacts"], parallel: false },
 } as const;
 
-export const bunTest = (args: string[]): number =>
-  spawnSync("bun", ["test", ...args], { stdio: "inherit" }).status ?? 1;
+/**
+ * Runs `run` and fails it when an entry of `store` changed meanwhile: in CI
+ * nothing but the tests can write there. This sees what the preload
+ * (test/shared/store-guard.ts) cannot, a child whose env dropped it.
+ */
+export const comparingStore = (store: string, run: () => number): number => {
+  const before = storeFiles(store);
+  const status = run();
+  const changed = changedStoreFiles(before, storeFiles(store));
+  if (changed.length === 0) return status;
+  console.error(
+    [
+      `The tests changed ${changed.length} entries of this checkout's store ${store}:`,
+      ...changed.slice(0, 20).map((file) => `  ${file}`),
+      "A child process got this checkout as its cwd and an env without NODE_OPTIONS or BUN_OPTIONS (docs/agents/testing.md#the-checkouts-own-store).",
+    ].join("\n"),
+  );
+  return status || 1;
+};
+
+export const bunTest = (args: string[]): number => {
+  const run = () => spawnSync("bun", ["test", ...args], { stdio: "inherit" }).status ?? 1;
+  // Not `CI`, which `workit check` also sets on a machine with live sessions.
+  if (process.env.GITHUB_ACTIONS !== "true") return run();
+  return comparingStore(storeOf(path.resolve(import.meta.dir, "..")), run);
+};
 
 // bun picks this shard's files, balanced by the per-file durations in
 // test/timings/<leg>.json, then rewrites that file with what this shard

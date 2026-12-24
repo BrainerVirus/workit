@@ -8,10 +8,14 @@ minimumReleaseAge = 0
 
 [test]
 # Fail fast with one clear message when the PATH node is older than Node 24,
-# remove run-scoped temp dirs (packed tarballs) once all files ran, and give
+# remove run-scoped temp dirs (packed tarballs) once all files ran, refuse the
+# store of this checkout to every test process and its children, and give
 # the run its own Workit state dir so spawned processes never write the real one.
 preload = [
+  # First: an `import * as fs` keeps the functions node:fs had when it was first imported.
+  "./test/shared/store-guard.cjs",
   "./test/shared/node-guard.ts",
   "./test/shared/temp-cleanup.ts",
+  "./test/shared/store-guard.ts",
   "./test/shared/state-isolation.ts",
 ]
