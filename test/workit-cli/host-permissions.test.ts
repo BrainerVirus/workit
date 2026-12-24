@@ -1183,3 +1183,58 @@ test("Given `workit setup` in a fixture home, Then every host's allow rules cove
   expect(opencode("workit stop p1abc2def3")).toBe("allow");
   expect(opencode("workit run --bg -- x")).toBe("ask");
 });
+
+// 4.0 removed `workit policy` and `workit evidence`: their allow rules are dead.
+const DEAD_RULES = ["Bash(workit policy *)", "Bash(workit evidence *)"];
+
+/** A 3.x block: the dead rules are in the file, and `ours` of them are recorded as Workit's. */
+const threeX = async (ours: string[]) => {
+  const box = sandbox();
+  await cli(["setup", "--hosts=claude-code", "--no-shell", "--yes"], box.env);
+  const value = JSON.parse(readFileSync(box.settings, "utf8"));
+  value.permissions.allow.unshift("Bash(npm test)", ...DEAD_RULES);
+  writeFileSync(box.settings, JSON.stringify(value, null, 2) + "\n");
+  editRecord(box.env, (record) => {
+    record.hosts["claude-code"].owned.lists["permissions.allow"].push(...ours);
+    record.hosts["claude-code"].offered["permissions.allow"].push(...DEAD_RULES);
+  });
+  const allow = (): string[] =>
+    JSON.parse(readFileSync(box.settings, "utf8")).permissions?.allow ?? [];
+  return { ...box, allow };
+};
+
+test("Given allow rules of removed verbs that Workit wrote, When upgrade refreshes the block, Then they go, a second refresh plans nothing, and the user's rule stays", async () => {
+  const { env, home, allow } = await threeX(DEAD_RULES);
+  const refresh = () =>
+    planHostPermissions({ hosts: ["claude-code"], refreshOnly: true, shell: false, env, home });
+  expect(applyHostPermissions(refresh(), { env, home }).map((e) => e.status)).toEqual(["written"]);
+  expect(allow().filter((rule) => DEAD_RULES.includes(rule))).toEqual([]);
+  expect(allow()).toContain("Bash(npm test)");
+  expect(allow()).toContain("Bash(workit pr *)");
+  expect(refresh().changes).toEqual([]);
+});
+
+test("Given one removed verb's rule is the user's own, When upgrade refreshes and uninstall runs, Then that rule stays through both", async () => {
+  const { env, home, settings, allow } = await threeX(["Bash(workit policy *)"]);
+  const plan = planHostPermissions({
+    hosts: ["claude-code"],
+    refreshOnly: true,
+    shell: false,
+    env,
+    home,
+  });
+  applyHostPermissions(plan, { env, home });
+  expect(allow().filter((rule) => DEAD_RULES.includes(rule))).toEqual(["Bash(workit evidence *)"]);
+  // The user adds the other one back by hand: it is theirs now.
+  const value = JSON.parse(readFileSync(settings, "utf8"));
+  value.permissions.allow.push("Bash(workit policy *)");
+  writeFileSync(settings, JSON.stringify(value, null, 2) + "\n");
+  applyUninstall(planUninstall({ home, env }), { home, env });
+  expect(allow()).toEqual(["Bash(npm test)", "Bash(workit evidence *)", "Bash(workit policy *)"]);
+});
+
+test("Given a 3.x block never refreshed, When uninstall runs, Then the removed verbs' rules Workit wrote go too", async () => {
+  const { env, home, allow } = await threeX(DEAD_RULES);
+  applyUninstall(planUninstall({ home, env }), { home, env });
+  expect(allow()).toEqual(["Bash(npm test)"]);
+});

@@ -49,7 +49,7 @@ const PARSERS: Record<string, string[]> = {
   feedback: ["verbs/feedback.ts"],
   completion: ["verbs/completion.ts"],
   setup: ["verbs/setup.ts"],
-  upgrade: ["upgrade.ts#upgradeOnce"],
+  upgrade: ["upgrade.ts#upgradeOnce", "verbs/upgrade.ts#waitOption"],
   launch: ["upgrade.ts#runLaunchCommand"],
   doctor: ["verbs/doctor.ts"],
   gc: ["verbs/gc.ts"],

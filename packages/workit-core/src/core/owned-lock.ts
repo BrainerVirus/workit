@@ -40,19 +40,21 @@ const isStale = (lockPath: string, ageMs: number): boolean => {
   return classifyLockOwner(owner, ageMs, localLockHost(), TASK_STORE_LOCK).state === "stale";
 };
 
-/** Create the lock; false while it is held. One whose owner is gone is removed for the next try. */
-const tryTake = (lockPath: string, raw: string): boolean => {
+/** Create the lock: "held" by a live owner, or "freed" when one whose owner is gone was removed. */
+const tryTake = (lockPath: string, raw: string): "taken" | "held" | "freed" => {
   try {
     fs.writeFileSync(lockPath, raw, { flag: "wx", mode: 0o600 });
-    return true;
+    return "taken";
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST" && !isTransientWindowsError(error))
       throw error;
   }
   const held = fs.statSync(lockPath, { throwIfNoEntry: false });
-  if (held && isStale(lockPath, Date.now() - held.mtimeMs))
-    reclaim(lockPath, (_, ageMs) => isStale(lockPath, ageMs));
-  return false;
+  return held &&
+    isStale(lockPath, Date.now() - held.mtimeMs) &&
+    reclaim(lockPath, (_, ageMs) => isStale(lockPath, ageMs))
+    ? "freed"
+    : "held";
 };
 
 /**
@@ -65,7 +67,11 @@ const tryTake = (lockPath: string, raw: string): boolean => {
 export function withOwnedLock<T>(lockPath: string, waitMs: number, fn: () => T): T | null {
   fs.mkdirSync(path.dirname(lockPath), { recursive: true });
   const raw = JSON.stringify(ownerRecord());
-  for (const deadline = Date.now() + waitMs; !tryTake(lockPath, raw);) {
+  const deadline = Date.now() + waitMs;
+  for (let look = tryTake(lockPath, raw); look !== "taken"; look = tryTake(lockPath, raw)) {
+    // The wait is for a live holder. A lock just freed is taken whatever time it
+    // took to free it: a stalled machine otherwise read as "in progress".
+    if (look === "freed") continue;
     if (Date.now() >= deadline) return null;
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, POLL_MS);
   }

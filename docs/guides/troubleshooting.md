@@ -16,6 +16,7 @@ maps common symptoms to those ids.
 | `fanout worktree create` or `release` was killed, or failed part way | none | Run the same command again; see [A slice worktree was left half made or half removed](#a-slice-worktree-was-left-half-made-or-half-removed) |
 | Store grows large | none | `workit gc --dry-run`, then `workit gc` |
 | `recovery` copies from 2.x reported | none | `workit gc --prune-recovery --yes` |
+| The CLI and the host plugins are on different versions | `version_mix` | `workit upgrade`; see [Parts on different versions](#parts-on-different-versions) |
 | A hook prints `[workit] <host> hook unavailable` | `hook_node`, `hook_runs` | The hook failed open: see [Workit hooks are off](#workit-hooks-are-off) (a Node 24+ for the hooks, or `workit upgrade` and a host restart) |
 | Claude Code plugin missing or not loaded | `claude_plugin`, `claude_session_plugin` | `workit upgrade` and restart Claude Code; a local pin needs Bun |
 | Codex hooks do not run | `codex_hooks` | Trust them with `/hooks` in Codex |
@@ -104,15 +105,25 @@ These copies can hold secrets. `workit gc` removes old ones past
 [a limit](cleanup.md#config-backups-of-upgrade-and-uninstall) and always keeps
 the newest; delete a folder by hand to have its copies gone sooner.
 
+## Parts on different versions
+
+`workit doctor` warns with `version_mix` and names each part when the CLI and the host plugins
+are not on one version. Run `workit upgrade`: it takes every part to the newest version that
+all of them have on npm. If it says that a version is still being published, nothing changes;
+run it again some minutes later ([one version for all parts](install.md#one-version-for-all-parts)).
+
+When the new CLI is installed and PATH still runs an older copy, the finding's fix is the
+command that removes that copy: another upgrade would not change it. A plugin that is older
+because its package has no newer version is no mix.
+
 ## OpenCode stays one Workit version behind
 
 `workit doctor` reports `stale_install` when OpenCode's Workit plugin is older
 than the version on npm. Run `workit upgrade`: it waits for OpenCode to load
 its plugins, then updates the plugin.
 
-A release can reach npm a few minutes after the CLI it ships with. An upgrade
-that runs in that window installs the previous OpenCode plugin. Its result row
-then says that the newer version appeared after the run read the registry. Run
+A version can reach npm while an upgrade runs. The OpenCode row then says that it
+appeared after the run chose its version, or read the registry. Run
 `workit upgrade` again.
 
 To update by hand, run `opencode plugin update @workit-dev/opencode` from your

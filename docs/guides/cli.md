@@ -29,7 +29,7 @@ text.
 | `workit init` | Interactive setup wizard (hosts, config, optional project files) |
 | `workit setup [--hosts=…] [--dry-run \| --yes]` | Write Workit's host permission block after showing the diff |
 | `workit doctor [--json] [--fix] [--fix-lock]` | Offline installation health; repair what it can; clear a stale store lock |
-| `workit upgrade [--preview \| --yes] [--hosts=…] [--cli]` | Upgrade the CLI and every host after one confirmation, then verify with doctor |
+| `workit upgrade [--preview \| --yes] [--hosts=…] [--cli] [--wait]` | Upgrade the CLI and every host to one version after one confirmation, then verify with doctor; `--wait` waits up to 20 minutes for a release that is still being published |
 | `workit upgrade --check` / `--set-updates=prompt\|auto\|off` | Compare installed and latest versions; choose how a launch handles a new release |
 | `workit launch <host> --auto-upgrade` | Upgrade, then start a host |
 | `workit completion zsh\|bash\|fish\|powershell` | Print the shell completion script (setup and upgrade install it for `$SHELL`) |
