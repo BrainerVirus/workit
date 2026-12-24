@@ -18,7 +18,7 @@ import { askKey, askOf } from "./needs-reader";
 import { cut } from "./needs-you";
 import { personSession, type PersonSession } from "./person-seen";
 import type { HookInput } from "./protocol";
-import { readRecord, recordRequest } from "./record-lines";
+import { readRecord, recordRequest, shownRequest } from "./record-lines";
 import { sessionMarkerFile } from "./session-marker";
 
 /** A summary takes many seconds: the list may take this long to read. */
@@ -34,6 +34,8 @@ const LISTED = 12;
 const LISTED_CHARS = 120;
 /** The whole request: 600 tokens. */
 const REQUEST_CHARS = 2_400;
+/** And where the host shows it to the person. */
+const SHOWN_CHARS = 1_200;
 /** Tokens that the host's own request and the summary need: with less, Workit asks for nothing. */
 const ROOM = 6_000;
 
@@ -104,8 +106,10 @@ export function compactionRequest(
     const mark = newMark();
     fs.writeFileSync(file, JSON.stringify({ ...asked, mark }));
     const known = savedLines(state);
-    while (known.length && recordRequest(mark, known).length > REQUEST_CHARS) known.pop();
-    return recordRequest(mark, known);
+    const shown = input.host === "claude_code";
+    const [request, most] = shown ? [shownRequest, SHOWN_CHARS] : [recordRequest, REQUEST_CHARS];
+    while (known.length && request(mark, known).length > most) known.pop();
+    return request(mark, known);
   } catch {
     return null;
   }
@@ -162,6 +166,30 @@ export function recordCompaction(input: HookInput, summary: string): void {
     }
   } catch {
     // Fail open: the summary itself still says it.
+  }
+}
+
+/** Beside the session's marker until it has the recap, on a host that may restart before the next prompt. */
+const dueFile = (input: HookInput): string | null => {
+  const at = personSession(input);
+  return at && `${sessionMarkerFile(input, at.session, at.store)}.recap`;
+};
+
+export const recapDue = (input: HookInput): boolean => {
+  const file = dueFile(input);
+  return file !== null && fs.existsSync(file);
+};
+
+/** The recap waits from now on, or no longer. */
+export function setRecapDue(input: HookInput, due: boolean): void {
+  try {
+    const file = dueFile(input);
+    if (!file) return;
+    if (!due) return fs.rmSync(file, { force: true });
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, "");
+  } catch {
+    // Fail open: this process still knows it.
   }
 }
 

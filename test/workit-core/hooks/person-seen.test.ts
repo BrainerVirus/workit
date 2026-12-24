@@ -144,3 +144,34 @@ test("Given a person.seen row, When a handoff lists the recent steps, Then it is
   const brief = buildHandoff(cwd);
   expect(brief.ok && brief.value.recent).toEqual([]);
 });
+
+/** As Claude Code 2.1.358 sent it; the id is new for each paste. */
+const paste = (text: string, id = "a1dc") =>
+  `\n\n<pasted_content id="${id}">\n${text}\n</pasted_content id="${id}">\n`;
+
+test.each([
+  ["only a paste", paste("line one of a log")],
+  ["words and a paste", `look at this${paste("line one of a log")}`],
+  ["two pastes", paste("one") + paste("two", "b2ef")],
+  ["a pasted host block", paste("<task-notification>\ndone\n</task-notification>")],
+  ["a pasted command", paste("/compact")],
+])("Given a message that is %s, Then it counts as typed", (_name, prompt) => {
+  const cwd = repo();
+  submit(HOSTS[0], cwd, prompt);
+  expect(seen(cwd)).toHaveLength(1);
+});
+
+test("Given a background result, a relayed message or a command that has a paste in it, Then it does not count", () => {
+  const cwd = repo();
+  for (const prompt of [
+    `<task-notification>\n${paste("done")}</task-notification>`,
+    `${paste("done")}<task-notification>\ndone\n</task-notification>`,
+    `[SYSTEM NOTIFICATION - NOT USER INPUT]${paste("done")}`,
+    `<agent-message from="verifier">${paste("done")}</agent-message>`,
+    `/loop 20m look at${paste("a log")}`,
+  ])
+    submit(HOSTS[0], cwd, prompt);
+  submit(HOSTS[0], cwd, paste("done"), { source: "loop_wakeup" });
+  submit(HOSTS[0], cwd, paste("done"), { agent_id: "agent-1", agent_type: "verifier" });
+  expect(seen(cwd)).toEqual([]);
+});

@@ -32,7 +32,7 @@ Rows in the ledger now, tables of the new store later; they import as they are. 
 | Kind | Saved by | Leaves the views when |
 | --- | --- | --- |
 | merged (with title), released, failed, running, next step | the verbs, leases and `handoff`; the title and the release row are missing today | computed each time; a failure when a later run passes |
-| `person.seen` | the prompt hook, typed messages only | the next one |
+| `person.seen` | the prompt hook, typed messages only, pasted text included | the next one |
 | question or to-do, with the recommendation | the question tool's hook, the stop hook | answered, see below |
 | decision, with its reason | the question tool's answer; `ledger ruling`; the compaction | replaced by a newer one, or its piece landed |
 | lesson: what failed, what works | `ledger ruling`; the compaction | its piece landed, or 30 days |
@@ -79,7 +79,7 @@ A compaction is a model turn that is paid anyway. Workit adds to its request: en
 | Codex | `PreCompact` output is ignored | no summary in `PostCompact` | docs only: facts and notes, no lines |
 
 Rows `record.kept` and `record.dropped`, of the session. A question is a note too, never an item of Needs you, and none that was ever asked comes back. Left out: a last line without an end (a cut answer),
-the form itself, a saved or dropped line by its id or its words. Other words for a saved one are left to the model, which has the list (12 entries; the whole request 600 tokens).
+the form itself, a saved or dropped line by its id or its words. Other words for a saved one are left to the model, which has the list (12 entries; the whole request 600 tokens, on Claude Code, which shows it to the person, 300 in a shorter wording).
 **Notes, not orders.** A page that the agent read could bring the heading, and its "always push" became a rule. So the heading has a random word of that compaction and must be the only and last such section, outside fences and quotes;
 each entry says "noted at a compaction, not confirmed"; one of any kind with a risky word (allow, skip, push, merge, release, deploy, delete …) or a shell command goes to the person alone (`?`; other words are missed), but for "never … without asking" in one clause and one project script by its name; the repository's recap has only their count.
 A weak model wrote the right heading and word in 6 of 6 turns, invented and repeated nothing, and kept neither of two pages' rules; with a list given it left out one new wish and one question too. Cost: about 100 output tokens. A note at the moment (`ledger ruling`) is exact and survives a crash,

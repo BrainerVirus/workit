@@ -6,7 +6,9 @@
 import {
   compactionRequest,
   recapAfterCompaction,
+  recapDue,
   recordCompaction,
+  setRecapDue,
   type HookInput,
 } from "@workit-dev/core/hooks";
 import type { SystemPart } from "./injection";
@@ -57,7 +59,7 @@ const keep = <T>(map: Map<string, T>, key: string, value: T): void => {
 
 export const createCompactions = (root: string) => {
   const added = new Map<string, Added>();
-  /** Summaries whose session still has to get the recap. */
+  /** Summaries whose session still has to get the recap; after a restart only a file says so. */
   const summaries = new Map<string, string>();
   const input = ({ id, parentID }: Session): HookInput => ({
     host: "opencode",
@@ -94,14 +96,20 @@ export const createCompactions = (root: string) => {
     },
     ended: (session: Session, summary: string): void => {
       recordCompaction(input(session), summary);
-      if (session.parentID === undefined) keep(summaries, session.id, summary);
+      if (session.parentID !== undefined) return;
+      keep(summaries, session.id, summary);
+      setRecapDue(input(session), true);
     },
-    waits: (sessionID: string): boolean => summaries.has(sessionID),
+    waits: (sessionID: string): boolean =>
+      summaries.has(sessionID) || recapDue(input({ id: sessionID })),
     /** The recap, once; `asks: false` when another note has the open questions. */
     recap: (session: Session, asks: boolean): string | null => {
       const summary = summaries.get(session.id);
+      const own = input(session);
+      if (summary === undefined && !recapDue(own)) return null;
       summaries.delete(session.id);
-      return summary === undefined ? null : recapAfterCompaction(input(session), { summary, asks });
+      setRecapDue(own, false);
+      return recapAfterCompaction(own, { summary, asks });
     },
   };
 };
