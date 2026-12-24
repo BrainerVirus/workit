@@ -127,6 +127,9 @@ export const lastAbsence = (
 
 type Span = { from: number; to: number };
 
+const absenceOf = (seen: readonly number[], now: number, left?: number): Span | null =>
+  left === undefined ? lastAbsence(seen, now) : { from: left, to: now };
+
 /**
  * How much of an absence was work: from step to step where no more than
  * QUIET_MS lie between, and while something ran (`busy`). A longer gap is none,
@@ -405,6 +408,8 @@ const branchTips = (cwd: string, until: number): Map<string, string> => {
 type Scope = {
   session: string | null;
   since: number | null;
+  /** The absence that ends now, where the person announced it. */
+  left?: number;
   now: number;
   /** When nobody waits for the answer any more (epoch ms). */
   until: number;
@@ -416,7 +421,7 @@ const build = (
   cwd: string,
   read: RecentWork,
   processes: readonly RunningItem[],
-  { session, since, now, until, stops }: Scope,
+  { session, since, left: announced, now, until, stops }: Scope,
 ): CatchUp => {
   const lead = session && leadOf(session);
   const known = new Map<string, boolean>();
@@ -429,7 +434,7 @@ const build = (
   };
   const rows = lead === null ? read.rows : read.rows.filter((row) => own(row.actor.session));
   // Here is here, whichever session of the repository the person typed in.
-  const absence = since === null ? lastAbsence(read.seen, now) : null;
+  const absence = since === null ? absenceOf(read.seen, now, announced) : null;
   const here = absence?.from ?? null;
   // From the day the person was last here.
   const wanted = since ?? dayOf(here ?? now);
@@ -598,6 +603,8 @@ export type CatchUpOptions = {
   now?: number;
   /** Another ledger file than the repository's own. */
   ledger?: string;
+  /** The person said at this time (epoch ms) that they leave, and is back now, whatever they typed meanwhile. */
+  left?: number;
   /** Give up at this time (epoch ms). */
   until?: number;
   /** When all work of the agents ended at once (epoch ms); the start of the machine when left out. */
@@ -617,7 +624,7 @@ const readWork = (cwd: string, options: CatchUpOptions): LedgerResult<Read> => {
   // One more day than what is counted finds the pieces that began before it.
   const wanted = (seen: readonly number[]): number => {
     if (since !== null) return since - DAY_MS;
-    const absence = lastAbsence(seen, now);
+    const absence = absenceOf(seen, now, options.left);
     if (absence) return dayOf(absence.from) - DAY_MS;
     const here = seen.length > 0 && now - seen[0] > 2 * AWAY_MS;
     return here ? dayOf(now) - DAY_MS : now - UNSEEN_MS;
@@ -628,7 +635,8 @@ const readWork = (cwd: string, options: CatchUpOptions): LedgerResult<Read> => {
   return {
     ok: true,
     value: {
-      build: (session) => build(cwd, read.value, running, { session, since, now, until, stops }),
+      build: (session) =>
+        build(cwd, read.value, running, { session, since, left: options.left, now, until, stops }),
     },
   };
 };
@@ -648,12 +656,12 @@ const hasNews = ({ away, decided, done, needsYou }: CatchUp): boolean =>
 
 /**
  * What to show the person who just came back to `session`: null when they were
- * not away, or nothing they have to know came meanwhile (`always`: also then). The
+ * not away, or nothing they have to know came meanwhile (after an announced absence also then). The
  * session's own view, or the repository's when only others have news.
  */
 export const readReturn = (
   cwd: string,
-  options: CatchUpOptions & { session: string; always?: boolean },
+  options: CatchUpOptions & { session: string },
 ): LedgerResult<CatchUp | null> => {
   const read = readWork(cwd, options);
   if (!read.ok) return read;
@@ -665,5 +673,5 @@ export const readReturn = (
     if (hasNews(state)) return { ok: true, value: state };
     own ??= state;
   }
-  return { ok: true, value: options.always ? own : null };
+  return { ok: true, value: options.left === undefined ? null : own };
 };
