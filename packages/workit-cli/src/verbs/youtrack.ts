@@ -387,6 +387,8 @@ function legacyPlan(
   const day = new Date(dateMs).toISOString().slice(0, 10);
   const action = `workit youtrack ${sub} ${issueId}${minutes ? ` --minutes ${minutes}` : ""}`;
   if (sub === "note") {
+    if (flags.values.text !== undefined)
+      return `note takes no --text: its time entry has a fixed text. To give it one, use workit youtrack update ${issueId} --markdown <t> --minutes <n> --text <t>`;
     const markdown = commentText(io, flags, true);
     if (markdown === null || typeof markdown === "object") return markdown?.error ?? "";
     const steps: Step[] = [
