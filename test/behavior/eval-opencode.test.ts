@@ -3,7 +3,7 @@
 // models in order, skipped (limit), the contract the model got, the A/B run,
 // the result layout and replay. No model is called here; docs/agents/eval.md.
 import { Database } from "bun:sqlite";
-import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import {
   chmodSync,
   existsSync,
@@ -21,6 +21,10 @@ import { pairStats } from "@/scripts/eval/against";
 import { FREE_MODELS, opencodeEnv, providersOf } from "@/scripts/eval/opencode";
 import { main as bench } from "@/scripts/eval/run";
 import { getWorkitBootstrap } from "@/packages/workit-opencode/src/bootstrap";
+import { spawnHeavyTimeout } from "@/test/shared/timeouts";
+
+// Each run spawns a repo, a contract render, a canary and a host.
+setDefaultTimeout(spawnHeavyTimeout());
 
 const roots: string[] = [];
 afterAll(() => {
