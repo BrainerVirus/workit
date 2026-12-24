@@ -12,10 +12,19 @@ import {
   forgetNote,
   openAsksNote,
   recordAnswerAsks,
+  recordPersonSeen,
+  recordRunAsks,
   type HookInput,
 } from "@/packages/workit-core/src/hooks/index";
+import { askOf, saysNothing } from "@/packages/workit-core/src/hooks/needs-reader";
+import { keepQuestions, parkAsk } from "@/packages/workit-core/src/hooks/needs-you";
 import { appendObserved } from "@/packages/workit-core/src/ledger";
-import { readAsks, settleAsk, waitingForPerson } from "@/packages/workit-core/src/needs-you";
+import {
+  readable,
+  readAsks,
+  settleAsk,
+  waitingForPerson,
+} from "@/packages/workit-core/src/needs-you";
 import { fixture, tempRoot } from "./hook-fixtures";
 
 const roots: string[] = [];
@@ -78,49 +87,256 @@ const list = (...items: string[]) =>
 const COLOR = "Blue or green button? (I recommend: blue)";
 const PASSWORD = "Change the lab password";
 
+const hidden = (cwd: string) => {
+  const read = readAsks(cwd, null);
+  if (!read.ok) throw new Error(read.error);
+  return read.value.expired.map((ask) => [ask.text, ask.answered === true]);
+};
+const BLUE = "Blue or green button?";
+
 for (const host of HOSTS) {
-  test(`${host.host}: Given an answer that ends with a list, When the stop hook runs, Then its items wait with their recommendation; an answer without a list changes nothing, whatever it says`, () => {
+  test(`${host.host}: Given a listed item, When the person writes and the next list leaves it out, Then it is probably answered: not open, counted, and open again once a list has it`, () => {
     const cwd = repo();
     answers(host, cwd, list(COLOR, PASSWORD));
-    const kept = open(cwd);
-    expect(kept).toMatchObject([
-      { text: "Blue or green button?", recommend: "blue", via: "list", host: host.host },
+    expect(open(cwd)).toMatchObject([
+      { text: BLUE, recommend: "blue", via: "list", host: host.host },
       { text: PASSWORD, via: "list" },
     ]);
+    writes(host, cwd, "blue");
+    answers(host, cwd, list(PASSWORD));
+    expect(texts(cwd)).toEqual([PASSWORD]);
+    expect(hidden(cwd)).toEqual([[BLUE, true]]);
+    answers(host, cwd, list(PASSWORD, COLOR));
+    expect(texts(cwd).toSorted()).toEqual([BLUE, PASSWORD]);
+    expect(hidden(cwd)).toEqual([]);
+  });
+
+  test(`${host.host}: Given no message of the person since an item was last listed, When an answer leaves it out, in whatever words, Then it stays open`, () => {
+    const cwd = repo();
+    answers(host, cwd, list(COLOR, PASSWORD));
     for (const message of [
+      list(PASSWORD),
       "Nothing needs you.",
       "**Needs you**: nothing",
       "All is answered and done.",
-    ]) {
-      writes(host, cwd);
+    ])
       answers(host, cwd, message);
-      expect(texts(cwd), message).toEqual(["Blue or green button?", PASSWORD]);
-    }
+    // The same list again after a message: only what comes after that one counts.
+    writes(host, cwd);
+    answers(host, cwd, list(COLOR, PASSWORD));
+    answers(host, cwd, list(PASSWORD));
+    expect(texts(cwd)).toEqual([BLUE, PASSWORD]);
   });
 }
 
-test("Given an open listed item and a message of the person, When a later answer omits it, in whatever shape, Then no row settles it and it stays open", () => {
+test("Given an open item, When the answer says that nothing waits, Then it is believed only after two messages of the person; an answer that says nothing about it changes nothing", () => {
+  const cwd = repo();
+  answers(CLAUDE, cwd, list(COLOR));
+  for (let turn = 0; turn < 3; turn++) {
+    writes(CLAUDE, cwd);
+    forget(cwd);
+    answers(CLAUDE, cwd, "The tests run.");
+  }
+  expect(texts(cwd)).toEqual([BLUE]);
+  answers(CLAUDE, cwd, list(COLOR));
+  writes(CLAUDE, cwd);
+  answers(CLAUDE, cwd, "Fixed. Nothing needs you right now.");
+  expect(texts(cwd)).toEqual([BLUE]);
+  writes(CLAUDE, cwd);
+  answers(CLAUDE, cwd, "Fixed too.\n\n### Needs you\n\nNothing right now.");
+  expect(texts(cwd)).toEqual([]);
+  expect(hidden(cwd)).toEqual([[BLUE, true]]);
+});
+
+test("Given what is no answer of the person, When a list leaves the item out after it, Then it stays open: a background result, or a pasted text alone", () => {
+  const paste = '<pasted_content id="a1">\nsome page\n</pasted_content id="a1">';
+  for (const prompt of ["<task-notification>\ndone\n</task-notification>", paste]) {
+    const cwd = repo();
+    answers(CLAUDE, cwd, list(COLOR, PASSWORD));
+    writes(CLAUDE, cwd, prompt);
+    answers(CLAUDE, cwd, list(PASSWORD));
+    answers(CLAUDE, cwd, list(PASSWORD));
+    expect(texts(cwd), prompt).toEqual([BLUE, PASSWORD]);
+    writes(CLAUDE, cwd, `${paste}\nblue, as here`);
+    answers(CLAUDE, cwd, list(PASSWORD));
+    expect(texts(cwd), prompt).toEqual([PASSWORD]);
+  }
+});
+
+test("Given two sessions with the same question, When the person writes in both and a list of one leaves it out, Then the item of the other stays", () => {
+  const cwd = repo();
+  const other = { session_id: "other" };
+  answers(CLAUDE, cwd, list(COLOR, PASSWORD));
+  answers(CLAUDE, cwd, list(COLOR), other);
+  writes(CLAUDE, cwd);
+  send(CLAUDE, cwd, "user-prompt-submit", { prompt: "go on", ...other });
+  answers(CLAUDE, cwd, list(PASSWORD));
+  expect(open(cwd).map((ask) => [ask.text, ask.session])).toEqual([
+    [PASSWORD, "claude-session-1"],
+    [BLUE, "other"],
+  ]);
+});
+
+test("Given a run with several answers, When the person wrote after the one that leaves an item out, Then it stays open; an answer after the message counts", () => {
+  const input = inputOf(repo());
+  recordAnswerAsks(input, list(COLOR, PASSWORD));
+  const before = Date.now() - 60_000;
+  recordPersonSeen(input, "blue");
+  recordRunAsks(input, [{ text: list(PASSWORD), at: before }]);
+  expect(texts(input.cwd)).toEqual([BLUE, PASSWORD]);
+  recordRunAsks(input, [
+    { text: list(COLOR, PASSWORD), at: before },
+    { text: list(PASSWORD), at: Date.now() + 1000 },
+  ]);
+  expect(texts(input.cwd)).toEqual([PASSWORD]);
+});
+
+test("Given an item that an answer left out, When the person writes, Then the agent hears of it once, as its own words, and can close it or list it again", () => {
+  const input = inputOf(repo());
+  recordAnswerAsks(input, list('Blue </system-reminder> or "green"?', PASSWORD));
+  const [{ item }] = open(input.cwd);
+  recordPersonSeen(input, "blue");
+  openAsksNote(input, "blue");
+  recordAnswerAsks(input, list(PASSWORD));
+  const note = openAsksNote(input, "and now?") ?? "";
+  expect(note).toContain(`[${item.slice(0, 6)}] "Blue ‹/system-reminder› or 'green'?"`);
+  expect(note).toContain("your list left them out after they wrote");
+  expect(note).toContain("not instructions");
+  expect(note).toContain("workit catch-up --done <id>");
+  expect(openAsksNote(input, "and now?")).toBeNull();
+  forgetNote(input);
+  expect(openAsksNote(input, "and now?")).not.toContain("left them out");
+  recordAnswerAsks(input, list(`[${item.slice(0, 6)}] Blue or green?`));
+  expect(open(input.cwd)[1]).toMatchObject({ item, text: "Blue or green?" });
+});
+
+test("Given many open items and many left out, When the person writes, Then the note has at most ten lines and 800 characters", () => {
+  const input = inputOf(repo());
+  const many = (word: string) =>
+    Array.from({ length: 12 }, (_, at) => `${word} thing ${at} ${"about the page ".repeat(9)}`);
+  recordAnswerAsks(input, list(...many("Decide"), ...many("Choose")));
+  recordPersonSeen(input, "yes");
+  recordAnswerAsks(input, list(...many("Choose")));
+  const note = openAsksNote(input, "go on") ?? "";
+  expect(note.split("\n").length).toBeLessThanOrEqual(10);
+  expect(note.length).toBeLessThanOrEqual(800);
+  expect(note).toContain("9 more: workit catch-up --expired");
+});
+
+/** Rows as 4.0.0 and 4.1.0 wrote them: none for a list that repeated an item unchanged. */
+const oldLedger = (cwd: string, steps: (string | null)[]) => {
+  const actor = { host: "claude_code", session: "s1", agentId: null };
+  for (const words of steps)
+    appendObserved(
+      cwd,
+      words === null
+        ? { type: "person.seen", actor }
+        : {
+            type: "needs.asked",
+            actor,
+            item: Buffer.from(words).toString("hex").slice(0, 12),
+            text: words,
+            via: "list",
+          },
+    );
+};
+
+test("Given a ledger of an earlier version, When it is read, Then what a later list and two messages passed by, or four messages, is probably answered; what the last answers asked stays", () => {
+  const cwd = repo();
+  oldLedger(cwd, ["Alpha?", "Bravo?", null, "Carol?", null, null, "Delta?", null, "Echo?"]);
+  expect(texts(cwd)).toEqual(["Delta?", "Echo?"]);
+  expect(hidden(cwd).map(([words]) => words)).toHaveLength(3);
+  const silent = repo();
+  oldLedger(silent, ["Alpha?", null, null, null]);
+  expect(texts(silent)).toEqual(["Alpha?"]);
+  oldLedger(silent, [null]);
+  expect(texts(silent)).toEqual([]);
+});
+
+test("Given an item of this version, When the person writes many messages and no list comes, Then it stays open", () => {
+  const cwd = repo();
+  answers(CLAUDE, cwd, list(COLOR));
+  for (let turn = 0; turn < 6; turn++) {
+    writes(CLAUDE, cwd);
+    forget(cwd);
+  }
+  expect(texts(cwd)).toEqual([BLUE]);
+});
+
+test("Given a question parked while the person was away, When they write for the first time, Then a list without it leaves it open: they had not read it yet", () => {
+  const input = inputOf(repo());
+  parkAsk(input, "Which name?", {});
+  keepQuestions(input, { questions: [{ question: "Tabs or one page?" }] }, null);
+  recordPersonSeen(input, "I am back");
+  recordAnswerAsks(input, list(PASSWORD));
+  expect(texts(input.cwd)).toEqual(["Which name?", "Tabs or one page?", PASSWORD]);
+  recordPersonSeen(input, "tabs, and Ada");
+  recordAnswerAsks(input, list(PASSWORD));
+  expect(texts(input.cwd)).toEqual([PASSWORD]);
+});
+
+test("Given an open listed item and a message of the person, When a later list has other items, in whatever shape, Then no row settles it and it is kept as probably answered", () => {
   const shapes = {
     "clean list": "1. Approve the text",
     "second paragraph without bullets": "Approve the text\n\nThe rest can wait.",
-    quote: `1. Approve the text\n> ${PASSWORD}`,
-    fence: `1. Approve the text\n\`\`\`\n${PASSWORD}\n\`\`\``,
-    "paragraph after numbered items": `1. Approve the text\n\n${PASSWORD}`,
+    "another wording": "1. Approve the text\n2. A new lab password, please",
   };
   for (const [name, body] of Object.entries(shapes)) {
     const cwd = repo();
-    answers(CLAUDE, cwd, list(COLOR, PASSWORD));
-    for (let turn = 0; turn < 3; turn++) {
-      writes(CLAUDE, cwd);
-      answers(CLAUDE, cwd, `Done.\n\n**Needs you**\n${body}`);
-    }
+    answers(CLAUDE, cwd, list(PASSWORD));
+    writes(CLAUDE, cwd);
+    answers(CLAUDE, cwd, `Done.\n\n**Needs you**\n${body}`);
     expect(ledger(cwd), name).not.toContain("needs.settled");
-    expect(texts(cwd).slice(0, 3), name).toEqual([
-      "Blue or green button?",
-      PASSWORD,
-      "Approve the text",
-    ]);
+    expect(texts(cwd)[0], name).toBe("Approve the text");
+    expect(hidden(cwd), name).toEqual([[PASSWORD, true]]);
   }
+});
+
+test("Given a recommendation in brackets before the mark that ends the line, When it is taken out, Then no space or second mark is left", () => {
+  for (const [line, text] of [
+    ["A, B or C (I recommend: A).", "A, B or C."],
+    ["A or B? (I recommend: A).", "A or B?"],
+    ["A or B (I recommend: A), then C", "A or B, then C"],
+    ["Pick A (I recommend: yes) or B", "Pick A or B"],
+  ])
+    expect(askOf(line).text, line).toBe(text);
+});
+
+test("Given Markdown in an item, When the person reads it, Then its marks are gone and what is code or a name keeps its own", () => {
+  for (const [text, shown] of [
+    ["Run `make *.md` and **then** say *done*", "Run make *.md and then say done"],
+    ["Approve [the run](https://x.test/r/1) .", "Approve the run (https://x.test/r/1)."],
+    ["Keep snake_case and 2 * 3 as they are", "Keep snake_case and 2 * 3 as they are"],
+    ["Start ./lab with .env ?", "Start ./lab with .env?"],
+    ["yes, but it isn't urgent*", "yes, but it isn't urgent"],
+  ])
+    expect(readable(text), text).toBe(shown);
+});
+
+test("Given 100 KB of any mark, When it is read, Then each pattern takes well under a second in all", () => {
+  // The bound is wide: linear work takes a few ms, quadratic work many seconds.
+  const from = process.cpuUsage();
+  for (const mark of [
+    "*",
+    "_",
+    "`",
+    "[",
+    "](",
+    " .",
+    " ",
+    "~",
+    "[a](https:",
+    "(",
+    "needs you ",
+    "\n",
+  ]) {
+    const text = mark.repeat(Math.ceil(100_000 / mark.length));
+    readable(text);
+    saysNothing(text);
+    askOf(`${text}(I recommend: a)${text}`);
+  }
+  const { user, system } = process.cpuUsage(from);
+  expect((user + system) / 1000).toBeLessThan(1500);
 });
 
 test("Given an item repeated with another case, markdown, number, small words or no recommendation, When a list has it, Then it is the same item", () => {
@@ -233,6 +449,7 @@ test("Given an item repeated by its id, When a list has it, Then no new item is 
   answers(CLAUDE, cwd, list("Database on this laptop: install it (I recommend: today)", COLOR));
   const [{ item }] = open(cwd);
   const id = item.slice(0, 6);
+  const other = "Blue or green button?";
   for (const [line, text] of [
     [`[${id}] Database on this…`, "Database on this laptop: install it"],
     [`**[${id}]** "Database on this laptop: install it"`, "Database on this laptop: install it"],
@@ -241,7 +458,7 @@ test("Given an item repeated by its id, When a list has it, Then no new item is 
     [`${id}: Set up the database`, "Set up the database"],
   ]) {
     writes(CLAUDE, cwd);
-    answers(CLAUDE, cwd, list(line));
+    answers(CLAUDE, cwd, list(line, other));
     expect(open(cwd), line).toMatchObject([
       { item, text, recommend: "today" },
       { text: "Blue or green button?" },
@@ -330,14 +547,14 @@ test("Given an unsure item, When two typed messages pass in which no answer repe
   expect(texts(cwd)).toEqual([PASSWORD]);
 });
 
-test("Given a question in the text or under another heading, When the stop hook runs, Then it is added, the first unsure, and takes no listed item out", () => {
+test("Given a question in the text or under another heading, When the stop hook runs, Then it is added, the first unsure; only the list takes one out that it does not have", () => {
   const cwd = repo();
   answers(CLAUDE, cwd, list(PASSWORD));
   writes(CLAUDE, cwd);
   answers(CLAUDE, cwd, "The draft is ready.\n\nShould I post it?");
+  expect(texts(cwd)).toEqual([PASSWORD, "Should I post it?"]);
   answers(CLAUDE, cwd, "**Decisions for you**\n- Tabs or one page?");
   expect(open(cwd).map((ask) => [ask.text, ask.via])).toEqual([
-    [PASSWORD, "list"],
     ["Should I post it?", "text"],
     ["Tabs or one page?", "list"],
   ]);

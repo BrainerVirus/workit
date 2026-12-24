@@ -1,5 +1,5 @@
 // What waits for the person (docs/specs/catch-up.md): questions and to-dos as
-// `needs.asked` and `needs.settled` ledger rows, and what is still open, worked
+// `needs.asked`, `needs.listed` and `needs.settled` ledger rows, and what is still open, worked
 // out from them at each read. The hooks write the rows (hooks/needs-you.ts);
 // `workit catch-up` shows what is open and closes one with `--done`.
 import { appendObserved, type LedgerActor, type LedgerResult, type StoredRow } from "./ledger";
@@ -27,11 +27,14 @@ export type OpenAsk = {
   personWrote: boolean;
   /** A guess from the text that is hidden from the person's next message on, unless an answer repeats it. */
   expiring: boolean;
+  /** Left out of the agent's list after the person wrote: probably answered. */
+  answered?: true;
 };
 
 export type Asks = {
   open: OpenAsk[];
-  /** Guesses no answer repeated, newest first. */ expired: OpenAsk[];
+  /** Not shown, only counted: the probably answered ones, and guesses that no answer repeated. Newest first. */
+  expired: OpenAsk[];
 };
 
 /** What shows an ask and what `--done` takes: the start of its item. */
@@ -40,6 +43,25 @@ export const shortId = (ask: Pick<OpenAsk, "item">): string => ask.item.slice(0,
 /** An agent's old words come back as a quote: no tag, no line of its own. */
 export const quoted = (text: string): string =>
   text.replace(/\s+/g, " ").replaceAll("<", "‹").replaceAll(">", "›").replaceAll('"', "'");
+
+/** Words for the person's eyes: no Markdown marks, no space before the mark that ends a sentence. Code keeps its own stars. */
+export const readable = (text: string): string => {
+  const parts = text.split(/`+/);
+  return parts
+    .map((part, at) =>
+      at % 2 && at < parts.length - 1
+        ? part
+        : part
+            .replace(/\*\*|__|~~/g, "")
+            .replace(
+              /(?<![^\s(["'])[*_](?=[^\s*_])|(?<=[\p{L}\d.?!,;:)\]"'…])[*_](?![\p{L}\d*_])/gu,
+              "",
+            )
+            .replace(/\[([^\][]{1,200})\]\((https?:[^\s()]{1,500})\)/g, "$1 ($2)"),
+    )
+    .join("")
+    .replace(/(?<=\S) ([.,;!?])(?=\s|$)/g, "$1");
+};
 
 /** After this many messages of the person that no answer met with it again, a guess from the text is hidden at the next one. */
 const UNSURE_TURNS = 2;
@@ -85,6 +107,9 @@ const factOf = (row: StoredRow): string | null => {
 const text = (value: unknown): string | undefined =>
   typeof value === "string" ? value : undefined;
 
+const strings = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((each) => typeof each === "string") : [];
+
 const viaOf = (value: unknown): AskedVia => (value === "list" || value === "tool" ? value : "text");
 
 export type Asked = Pick<OpenAsk, "item" | "text">;
@@ -99,21 +124,51 @@ export const askedIn = (rows: readonly StoredRow[]): Asked[] => {
   return [...items.values()];
 };
 
-/** What is open after `rows` (oldest first), in the order it was first asked, and the guesses that expired. */
-export const asksIn = (rows: readonly StoredRow[]): Asks => {
-  const expired = new Map<string, OpenAsk & { facts: string[] | null; turns: number }>();
-  const open = new Map<string, OpenAsk & { facts: string[] | null; turns: number }>();
+/** Where an ask came from: `park` is one that the person had not read when they next wrote. */
+export type AskSource = AskedVia | "park";
+
+/**
+ * `turns`: the messages of the person since it was last asked. `later`: a list
+ * came after one of them. `old`: written by a version that kept no row of a
+ * list that repeated it unchanged.
+ */
+type Tracked = OpenAsk & { facts: string[] | null; turns: number; later: boolean; old: boolean };
+
+/** An old ask that is silent for so long is taken as answered, with a later list and without one. */
+const OLD_TURNS = { list: 2, none: 4 };
+const stale = ({ old, via, turns, later }: Tracked): boolean =>
+  old && via !== "text" && turns >= (later ? OLD_TURNS.list : OLD_TURNS.none);
+
+const track = (rows: readonly StoredRow[]) => {
+  const expired = new Map<string, Tracked>();
+  const open = new Map<string, Tracked>();
+  const fold = (ask: Tracked): void => {
+    open.delete(ask.item);
+    expired.set(ask.item, { ...ask, expiring: false, answered: true });
+  };
   for (const row of rows) {
     const item = text(row.item);
+    const own = (ask: Tracked): boolean => ask.session === row.actor.session;
     if (row.type === "person.seen") {
       for (const ask of open.values()) {
         if (ask.session !== row.actor.session) continue;
-        ask.personWrote = true;
         ask.turns += 1;
+        ask.personWrote = ask.turns > 0;
+        if (stale(ask)) fold(ask);
         ask.expiring = ask.via === "text" && ask.turns === UNSURE_TURNS;
         if (ask.via !== "text" || ask.turns <= UNSURE_TURNS) continue;
         open.delete(ask.item);
         expired.set(ask.item, ask);
+      }
+    } else if (row.type === "needs.listed") {
+      for (const each of strings(row.kept)) {
+        const ask = open.get(each);
+        if (ask && own(ask))
+          open.set(each, { ...ask, turns: 0, personWrote: false, expiring: false, old: false });
+      }
+      for (const each of strings(row.left)) {
+        const ask = open.get(each);
+        if (ask && own(ask)) fold(ask);
       }
     } else if (row.type === "needs.settled") {
       if (!item) continue;
@@ -126,6 +181,12 @@ export const asksIn = (rows: readonly StoredRow[]): Asks => {
       const known = open.get(item) ?? expired.get(item);
       const piece = text(row.piece) ?? known?.piece;
       expired.delete(item);
+      if (row.via === "list" && (row.by ?? "list") === "list")
+        for (const ask of open.values())
+          if (ask.turns > 0 && ask.item !== item && own(ask)) {
+            ask.later = true;
+            if (stale(ask)) fold(ask);
+          }
       open.set(item, {
         item,
         at: known?.at ?? row.at,
@@ -138,7 +199,9 @@ export const asksIn = (rows: readonly StoredRow[]): Asks => {
         personWrote: false,
         expiring: false,
         facts: settledBy(words),
-        turns: 0,
+        turns: row.by === "park" ? -1 : 0,
+        later: false,
+        old: row.by === undefined,
       });
     } else {
       const fact = factOf(row);
@@ -150,15 +213,52 @@ export const asksIn = (rows: readonly StoredRow[]): Asks => {
       }
     }
   }
+  return { open, expired };
+};
+
+/** What is open after `rows` (oldest first), in the order it was first asked, and what is no longer shown. */
+export const asksIn = (rows: readonly StoredRow[]): Asks => {
+  const { open, expired } = track(rows);
   const plain = (asks: typeof open): OpenAsk[] =>
-    [...asks.values()].map(({ facts: _facts, turns: _turns, ...ask }) => ask);
+    [...asks.values()].map(
+      ({ facts: _facts, turns: _turns, later: _later, old: _old, ...ask }) => ask,
+    );
   return {
     open: plain(open),
     expired: plain(expired).toSorted((a, b) => b.at.localeCompare(a.at)),
   };
 };
 
-/** What waits for the person, and the expired guesses: of `session`, or with null of every session of this repository. */
+/** After so many messages of the person "nothing needs you" is believed; a list that leaves an item out, after one. */
+const NOTHING_TURNS = 2;
+
+/**
+ * What an answer of `session` says of the items that were open before it, when
+ * the person wrote since they were last asked: `kept` are asked again (`said`),
+ * `left` are left out, so probably answered. `pasted`: how many of the person's
+ * messages were only a pasted text, which answers nothing.
+ */
+export const listedRow = (
+  rows: readonly StoredRow[],
+  session: string,
+  said: ReadonlySet<string>,
+  { list, pasted }: { list: boolean; pasted: number },
+): { type: "needs.listed"; kept: string[]; left: string[] } | null => {
+  const wrote = [...track(rows).open.values()].filter(
+    (ask) => ask.session === session && ask.turns > 0,
+  );
+  const left = wrote.filter(
+    ({ item, turns }) => !said.has(item) && turns - pasted >= (list ? 1 : NOTHING_TURNS),
+  );
+  // A pasted text is counted once: what it leaves open starts anew.
+  const kept = wrote.filter((ask) => said.has(ask.item) || (pasted > 0 && !left.includes(ask)));
+  const ids = (asks: Tracked[]) => asks.map(({ item }) => item);
+  return kept.length || left.length
+    ? { type: "needs.listed", kept: ids(kept), left: ids(left) }
+    : null;
+};
+
+/** What waits for the person, and what is no longer shown: of `session`, or with null of every session of this repository. */
 export const readAsks = (cwd: string, session: string | null): LedgerResult<Asks> => {
   const rows = askRows(cwd);
   if (!rows.ok) return rows;
@@ -174,14 +274,20 @@ export const waitingForPerson = (cwd: string, session: string | null): LedgerRes
   return read.ok ? { ok: true, value: read.value.open } : read;
 };
 
-/** What waits in `session`, for a hook: merges and releases are read only when one could settle an open ask. */
-export const waitingInSession = (cwd: string, session: string): LedgerResult<OpenAsk[]> => {
+/** `readAsks` of one session, for a hook: merges and releases are read only when one could settle an open ask. */
+export const asksInSession = (cwd: string, session: string): LedgerResult<Asks> => {
   const rows = sessionAskRows(cwd, session);
   if (!rows.ok) return rows;
-  const { open } = asksIn(rows.value);
-  return open.some((ask) => settledBy(ask.text))
-    ? waitingForPerson(cwd, session)
-    : { ok: true, value: open };
+  const asks = asksIn(rows.value);
+  return asks.open.some((ask) => settledBy(ask.text))
+    ? readAsks(cwd, session)
+    : { ok: true, value: asks };
+};
+
+/** What waits in `session`, for a hook. */
+export const waitingInSession = (cwd: string, session: string): LedgerResult<OpenAsk[]> => {
+  const read = asksInSession(cwd, session);
+  return read.ok ? { ok: true, value: read.value.open } : read;
 };
 
 /** The row that closes `ask`: `session` is the one that asked, whoever closes it. */

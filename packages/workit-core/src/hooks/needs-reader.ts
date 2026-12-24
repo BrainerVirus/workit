@@ -161,7 +161,13 @@ const advised = (text: string): Ask => {
   const recommend = text.slice(from, to).trim();
   // The mark that ends the question belongs to it, not to the recommendation.
   const before = text.slice(0, found.index + (/^[.?!]/.test(found[0]) ? 1 : 0));
-  const kept = plain(`${before} ${text.slice(to + 1)}`);
+  const after = text.slice(to + 1).trimStart();
+  // "A or B? (I recommend: A)." has one mark too many without its brackets.
+  const kept = plain(
+    /^[.,;:!?]/.test(after)
+      ? before.trimEnd() + (/[.,;:!?]\s*$/.test(before) ? after.slice(1) : after)
+      : `${before} ${after}`,
+  );
   return recommend && kept ? { text: kept, recommend } : { text };
 };
 
@@ -386,6 +392,15 @@ export const readList = (text: string, mask = same): AskList | null => {
     ...(unsure.length ? { unsure: unsure.map((sentence) => askOf(mask(sentence))) } : {}),
   };
 };
+
+/** Whether the answer says of the whole that nothing waits for the person. */
+export const saysNothing = (text: string): boolean =>
+  NOTHING_WAITS.test(
+    [...spoken(text)]
+      .filter((line) => typeof line === "string")
+      .join("\n")
+      .replace(QUOTED, "…"),
+  );
 
 /** The sentences that ask the person something: an open question near the end, or "needs your OK". */
 export const readSentences = (text: string, mask = same): Ask[] => {

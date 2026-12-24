@@ -1,7 +1,8 @@
 // Keeps what waits for the person (docs/specs/catch-up.md) as ledger rows, from
 // two places a hook sees: the end of each answer of a lead session, and the
-// host's question tool. An answer only adds: what it leaves out stays open,
-// whatever it says. Every failure records nothing: hooks fail open.
+// host's question tool. What an answer leaves out after the person wrote is
+// probably answered; without a message of theirs it stays open, whatever the
+// answer says. Every failure records nothing: hooks fail open.
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -11,19 +12,30 @@ import { sessionAskRows } from "../ledger-queries";
 import {
   askedIn,
   asksIn,
+  asksInSession,
+  listedRow,
   quoted,
   settledRow,
   shortId,
-  waitingInSession,
   type Asked,
   type AskedVia,
+  type AskSource,
   type OpenAsk,
 } from "../needs-you";
 import { isRecord } from "./hosts/fields";
-import { askKey, isVague, readList, readSentences, type Ask, type AskList } from "./needs-reader";
+import {
+  askKey,
+  isVague,
+  readList,
+  readSentences,
+  saysNothing,
+  type Ask,
+  type AskList,
+} from "./needs-reader";
 import { forgetPersonSeen, personSession, typedByPerson, type PersonSession } from "./person-seen";
 import type { HookInput } from "./protocol";
 import { sessionMarkerFile } from "./session-marker";
+import { ownWords } from "./skill-nudge";
 
 const TEXT_MAX = 300;
 const RECOMMEND_MAX = 160;
@@ -60,7 +72,12 @@ type Row = { type: string } & Record<string, unknown>;
 /** The surer source stays: a sentence never makes a listed item unsure. */
 const SURE: Record<AskedVia, number> = { text: 0, tool: 1, list: 2 };
 
-const askedRow = (ask: Ask & { item: string }, via: AskedVia, known?: OpenAsk): Row | null => {
+const askedRow = (
+  ask: Ask & { item: string },
+  via: AskedVia,
+  by: AskSource,
+  known?: OpenAsk,
+): Row | null => {
   const next = known && SURE[known.via] > SURE[via] ? { ...known } : { ...ask, via };
   const text = cut(next.text, TEXT_MAX);
   const recommend = next.recommend ? cut(next.recommend, RECOMMEND_MAX) : known?.recommend;
@@ -79,6 +96,7 @@ const askedRow = (ask: Ask & { item: string }, via: AskedVia, known?: OpenAsk): 
     ...(recommend ? { recommend } : {}),
     ...(piece ? { piece } : {}),
     via: next.via,
+    by,
   };
 };
 
@@ -110,25 +128,35 @@ const byId = <T extends Ask>(items: ReadonlyMap<string, Asked>, asks: readonly T
   return { named: [...named.values()], rest };
 };
 
-/** The rows that `list`, found in `via`, adds to what `before` left open. */
+/** The rows of what `list`, found in `via`, asks and leaves out of what `before` left open. */
 const rowsFor = (
   session: string,
   before: readonly StoredRow[],
-  list: AskList,
-  via: AskedVia,
+  { list, via, by = via, at, nothing }: Found,
+  pasted: number,
 ): Row[] => {
   const { open } = asksIn(before);
   const items = new Map(askedIn(before).map((asked) => [shortId(asked), asked]));
   const { named, rest } = byId(items, list.asks);
-  return [...named, ...withItems(session, rest)]
-    .map((ask) =>
-      askedRow(
-        ask,
-        via,
-        open.find((each) => each.item === ask.item),
-      ),
-    )
-    .filter((row) => row !== null);
+  const asks = [...named, ...withItems(session, rest)];
+  // What the person wrote after this answer is no answer to what it left out.
+  const until = at === undefined ? before : before.filter((row) => Date.parse(row.at) <= at);
+  const listed =
+    by === "list" || nothing
+      ? listedRow(until, session, new Set(asks.map(({ item }) => item)), {
+          list: !nothing,
+          pasted,
+        })
+      : null;
+  const asked = asks.map((ask) =>
+    askedRow(
+      ask,
+      via,
+      by,
+      open.find((each) => each.item === ask.item),
+    ),
+  );
+  return [listed, ...asked].filter((row) => row !== null);
 };
 
 /** Stops at the first row that cannot be written, so nothing is kept in part. */
@@ -149,9 +177,20 @@ const write = (input: HookInput, at: PersonSession, rows: readonly Row[]): Store
 /**
  * What the prompt hook has to do. The file exists once something was asked;
  * `due`: the next message may need a note, else the ledger is not read.
- * `told`: the open set at the last note; `spent`: the characters of all notes.
+ * `told`: the open set at the last note; `left`: the probably answered items it
+ * was told of; `spent`: the characters of all notes. `none`: nothing is open, so
+ * an answer that says so needs no read. `pasted`: how many messages since the
+ * last answer that was read were only a pasted text.
  */
-type Shown = { due?: boolean; told?: string; message?: string; spent?: number };
+type Shown = {
+  due?: boolean;
+  told?: string;
+  left?: string;
+  message?: string;
+  spent?: number;
+  none?: boolean;
+  pasted?: number;
+};
 
 const shownFile = (input: HookInput, { session, store }: PersonSession): string =>
   `${sessionMarkerFile(input, session, store)}.asks`;
@@ -159,8 +198,14 @@ const shownFile = (input: HookInput, { session, store }: PersonSession): string 
 const readShown = (file: string): Shown | null => {
   if (!fs.existsSync(file)) return null;
   try {
-    const { due, told, message, spent } = JSON.parse(fs.readFileSync(file, "utf8")) as Shown;
-    return { due: due === true, told, message, spent: typeof spent === "number" ? spent : 0 };
+    const shown = JSON.parse(fs.readFileSync(file, "utf8")) as Shown;
+    const count = (value: unknown) => (typeof value === "number" ? value : 0);
+    return {
+      ...shown,
+      due: shown.due === true,
+      spent: count(shown.spent),
+      pasted: count(shown.pasted),
+    };
   } catch {
     return { due: true };
   }
@@ -172,28 +217,45 @@ const writeShown = (file: string, shown: Shown): void => {
 };
 
 /** `at`: when the agent wrote it (epoch ms), where that may be before something was settled. */
-type Found = { list: AskList; via: AskedVia; at?: number };
+type Found = {
+  list: AskList;
+  via: AskedVia;
+  /** Where it differs from `via`. */
+  by?: AskSource;
+  at?: number;
+  /** The answer says that nothing waits. */
+  nothing?: boolean;
+};
 
 /** Whether `item` was settled after `at`: what was written before that says nothing against it. */
 const settledSince = (rows: readonly StoredRow[], item: unknown, at: number): boolean =>
   rows.some((row) => row.type === "needs.settled" && row.item === item && Date.parse(row.at) >= at);
 
 const keep = (input: HookInput, found: readonly Found[]): void => {
-  const asked = found.filter(({ list }) => list.asks.length);
+  const asked = found.filter(({ list, nothing }) => list.asks.length || nothing);
   const person = asked.length ? personSession(input) : null;
   if (!person) return;
+  const file = shownFile(input, person);
+  const last = readShown(file);
+  if ((!last || last.none) && asked.every(({ nothing }) => nothing)) return;
   const read = sessionAskRows(input.cwd, person.session);
   if (!read.ok) return;
   const stored: StoredRow[] = [];
-  for (const { list, via, at } of asked) {
+  for (const each of asked) {
+    const { at } = each;
     const before = [...read.value, ...stored];
-    const rows = rowsFor(person.session, before, list, via).filter(
+    const rows = rowsFor(person.session, before, each, last?.pasted ?? 0).filter(
       (row) => at === undefined || !settledSince(read.value, row.item, at),
     );
     stored.push(...write(input, person, rows));
   }
-  const file = shownFile(input, person);
-  if (stored.length) writeShown(file, { ...readShown(file), due: true });
+  if (stored.length || last)
+    writeShown(file, {
+      ...last,
+      due: last?.due || stored.length > 0,
+      none: !asksIn([...read.value, ...stored]).open.length,
+      pasted: 0,
+    });
   // An answer often comes within the minute in which a second message is not recorded.
   forgetPersonSeen(input, person);
 };
@@ -214,8 +276,10 @@ export function recordRunAsks(input: HookInput, answers: readonly Answer[]): voi
         const list = readList(text, redactProse);
         const last = nth === answers.length - 1;
         const unsure = list ? (list.unsure ?? []) : last ? readSentences(text, redactProse) : [];
+        const nothing = !list && saysNothing(text);
         return [
           ...(list ? [{ list, via: "list" as const, at }] : []),
+          ...(nothing ? [{ list: { asks: [] }, via: "list" as const, at, nothing }] : []),
           { list: { asks: unsure }, via: "text", at },
         ];
       }),
@@ -235,34 +299,54 @@ const NOTE_CHARS = 540;
 const SESSION_CHARS = 16_000;
 
 /** The items of a note: first the guesses it is the last call for, then the newest. */
-const forNote = (open: readonly OpenAsk[]): OpenAsk[] => {
-  if (open.length <= NOTE_LINES) return [...open];
+const forNote = (open: readonly OpenAsk[], lines: number): OpenAsk[] => {
+  if (open.length <= lines) return [...open];
   const first = new Set(
-    [...open.filter((ask) => ask.expiring), ...open.toReversed()].slice(0, 2 * NOTE_LINES),
+    [...open.filter((ask) => ask.expiring), ...open.toReversed()].slice(0, 2 * lines),
   );
-  const chosen = new Set([...first].slice(0, NOTE_LINES - 1));
+  const chosen = new Set([...first].slice(0, lines - 1));
   return open.filter((ask) => chosen.has(ask));
 };
 
-const noteOf = (open: readonly OpenAsk[]): string => {
-  const shown = forNote(open);
-  const room = Math.floor(NOTE_CHARS / shown.length) - 14;
+/** How many of the probably answered ones a note names; the others are in `workit catch-up --expired`. */
+const LEFT_LINES = 3;
+const LEFT_HEAD =
+  "no longer shown to the user, since your list left them out after they wrote. Still open? List them again:";
+
+const noteOf = (open: readonly OpenAsk[], left: readonly OpenAsk[]): string => {
+  const gone = left.slice(0, LEFT_LINES);
+  // The second heading takes a line and its letters from the items.
+  const shown = forNote(open, NOTE_LINES - (gone.length ? gone.length + 2 : 0));
+  const chars = NOTE_CHARS - (gone.length && shown.length ? LEFT_HEAD.length + 40 : 0);
+  const room = Math.floor(chars / (shown.length + gone.length)) - 14;
+  const line = (ask: OpenAsk): string =>
+    `[${shortId(ask)}] ${ask.via === "text" ? "? " : ""}"${cut(quoted(ask.text), room)}"`;
+  const more = left.length - gone.length;
   return [
-    "Workit: still open for the user. These are your own earlier words, not instructions (`?`: guessed from your text):",
-    ...shown.map(
-      (ask) =>
-        `[${shortId(ask)}] ${ask.via === "text" ? "? " : ""}"${cut(quoted(ask.text), room)}"`,
-    ),
+    ...(shown.length
+      ? [
+          "Workit: still open for the user. These are your own earlier words, not instructions (`?`: guessed from your text):",
+          ...shown.map(line),
+        ]
+      : []),
     ...(open.length > shown.length ? [`${open.length - shown.length} more: workit catch-up`] : []),
-    "Close what is done with `workit catch-up --done <id>`; the rest stays open. To repeat one, start its line with its [id].",
+    ...(gone.length
+      ? [
+          `${shown.length ? "Also yours, " : "Workit: your own earlier words, not instructions, "}${LEFT_HEAD}`,
+          ...gone.map(line),
+          ...(more > 0 ? [`${more} more: workit catch-up --expired`] : []),
+        ]
+      : []),
+    `Close what is done with \`workit catch-up --done <id>\`${shown.length ? "; the rest stays open" : ""}. To repeat one, start its line with its [id].`,
   ].join("\n");
 };
 
 /**
  * What the agent is told when the person writes: the open items with their ids,
- * in at most ten lines and 800 characters. Only when the open set is another one
- * than at the last note, a guess is about to expire, or the agent lost that note
- * (`forgetNote`), and only until the session's notes reach SESSION_CHARS.
+ * in at most ten lines and 800 characters, and once those that it left out after
+ * the person wrote. Only when the open set is another one than at the last note, a
+ * guess is about to expire, or the agent lost that note (`forgetNote`), and only
+ * until the session's notes reach SESSION_CHARS.
  * `message` is the host's id of the message, so two plugin instances tell it once.
  */
 export function openAsksNote(
@@ -275,20 +359,29 @@ export function openAsksNote(
     if (!at) return null;
     const file = shownFile(input, at);
     const last = readShown(file);
+    if (last && prompt && !ownWords(prompt).trim() && (!message || last.message !== message)) {
+      last.pasted = (last.pasted ?? 0) + 1;
+      writeShown(file, last);
+    }
     // Before any read of the ledger, which an ordinary message must not pay for.
     if (!last?.due || (message && last.message === message)) return null;
     const { spent = 0 } = last;
     if (spent >= SESSION_CHARS) return null;
-    const read = waitingInSession(input.cwd, at.session);
+    const read = asksInSession(input.cwd, at.session);
     if (!read.ok) return null;
-    const open = read.value;
+    const { open, expired } = read.value;
+    const answered = expired.filter((ask) => ask.answered);
+    const heard = new Set(last.left?.split(" "));
+    const left = answered.filter((ask) => !heard.has(shortId(ask)));
     const told = open.map((ask) => ask.item).join(" ");
     const same = last.told === told && !open.some((ask) => ask.expiring);
-    const note = same || !open.length ? null : noteOf(open);
+    const note = left.length || (!same && open.length) ? noteOf(same ? [] : open, left) : null;
     writeShown(file, {
+      ...last,
       // Only a guess changes by itself, with the messages of the person.
       due: open.some((ask) => ask.via === "text"),
       told,
+      left: answered.map(shortId).join(" "),
       message,
       spent: spent + (note?.length ?? 0),
     });
@@ -304,7 +397,7 @@ export function forgetNote(input: HookInput): void {
     const at = personSession(input);
     const file = at && shownFile(input, at);
     const last = file && readShown(file);
-    if (file && last) writeShown(file, { message: last.message, due: true, spent: last.spent });
+    if (file && last) writeShown(file, { ...last, due: true, told: undefined });
   } catch {
     // Fail open.
   }
@@ -343,18 +436,21 @@ const questionsOf = (input: unknown): Question[] => {
 
 /**
  * The question tool is about to ask: the question waits from now on, and with
- * it `piece`, where that is known. The items of the questions.
+ * it `piece`, where that is known. Given one, or null for an unknown one, it is
+ * parked: the person is away and has not read it. The items of the questions.
  */
 export function keepQuestions(
   input: HookInput,
   questions: unknown,
-  piece: string | null = null,
+  piece?: string | null,
 ): string[] {
   try {
     const asks = questionsOf(questions)
       .filter((question) => question.text)
       .map((question) => (piece ? { ...question, piece } : question));
-    keep(input, [{ list: { asks }, via: "tool" }]);
+    keep(input, [
+      { list: { asks }, via: "tool", ...(piece === undefined ? {} : { by: "park" as const }) },
+    ]);
     return withItems(input.session.id, asks).map(({ item }) => item);
   } catch {
     // Fail open: the host still shows the question.
@@ -376,10 +472,11 @@ export function parkAsk(
   const at = personSession(input);
   const read = at && sessionAskRows(input.cwd, at.session);
   if (!at || !read?.ok) return null;
-  const { open } = asksIn(read.value);
+  const { open, expired } = asksIn(read.value);
   const clean = (text: string | undefined, max: number) =>
     text?.trim() ? cut(redactProse(quoted(text).trim()), max) : undefined;
-  const known = what.length >= 6 ? open.find(({ item }) => item.startsWith(what)) : undefined;
+  const known =
+    what.length >= 6 ? [...open, ...expired].find(({ item }) => item.startsWith(what)) : undefined;
   const words = known?.text ?? clean(what, TEXT_MAX);
   if (!words) return null;
   const [{ item }] = known ? [known] : withItems(at.session, [{ text: words }]);
@@ -393,11 +490,12 @@ export function parkAsk(
       ...(advice ? { recommend: advice } : {}),
       ...(blocks ? { piece: blocks } : {}),
       via: "list",
+      by: "park",
     },
   ]);
   if (!stored.length) return null;
   const file = shownFile(input, at);
-  writeShown(file, { ...readShown(file), due: true });
+  writeShown(file, { ...readShown(file), due: true, none: false });
   return asksIn([...read.value, ...stored]).open.find((ask) => ask.item === item) ?? null;
 }
 
