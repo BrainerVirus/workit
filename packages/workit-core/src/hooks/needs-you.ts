@@ -81,24 +81,27 @@ const ID = /^\W*([0-9a-f]{6})\b[\])\s`*:.—–-]*/;
 
 /**
  * "[a1b2c3] Pick a…": the item that the note named, of `items` by short id. New
- * words behind the id are its words from now on; cut ones leave it as it was.
+ * words behind the id are its words from now on; cut ones leave it as it was. A
+ * second line with the same id is an ask of its own, unless it says the same.
  */
 const byId = <T extends Ask>(items: ReadonlyMap<string, Asked>, asks: readonly T[]) => {
-  const named: (T & { item: string })[] = [];
-  const rest = asks.filter((ask) => {
+  const named = new Map<string, T & { item: string }>();
+  const rest = asks.flatMap((ask): T[] => {
     const id = ID.exec(ask.text);
     const known = id && items.get(id[1]);
-    if (!known) return true;
+    if (!known) return [ask];
     const text = ask.text
       .slice(id[0].length)
       .replace(/^\? /, "")
       .replace(/^"(.*)"$/, "$1");
     // Edge marks, also the "…" of a cut one, are no part of the key.
-    const same = askKey(quoted(known.text)).startsWith(askKey(quoted(text)));
-    named.push({ ...ask, item: known.item, text: same ? known.text : text });
-    return false;
+    const says = (words: string) => askKey(quoted(words)).startsWith(askKey(quoted(text)));
+    const first = named.get(known.item);
+    if (first) return says(first.text) || says(known.text) ? [] : [{ ...ask, text }];
+    named.set(known.item, { ...ask, item: known.item, text: says(known.text) ? known.text : text });
+    return [];
   });
-  return { named, rest };
+  return { named: [...named.values()], rest };
 };
 
 /** The rows that `list`, found in `via`, adds to what `before` left open. */

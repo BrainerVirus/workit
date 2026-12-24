@@ -38,22 +38,31 @@ const SHELL =
   /^\s*[`~]{3,}\s*(?:sh|bash|zsh|fish|shell|console|terminal|powershell|pwsh|ps1|cmd|bat)\b/i;
 const COMMAND_MAX = 100;
 
-/** A code block that is not said to the person: whether its lines are for a shell, and the first of them. */
+/** A code block that is not said to the person: whether its lines are for a shell, and its first command, whole. */
 type Block = { shell: boolean; first: string };
 
 const blockOf = (lines: readonly string[]): Block => {
   const [fence, ...rest] = lines;
-  const first = rest
-    .map((line) => line.trim())
-    .find((line) => line && !/^(?:#|\/\/|::)/.test(line));
-  const letters = Array.from((first ?? "").replace(/^(?:[$%>]|PS>) /, ""));
+  const own = rest.map((line) => line.trim());
+  const from = own.findIndex((line) => line && !/^(?:#|\/\/|::)/.test(line));
+  const command: string[] = [];
+  // A line that ends with a backslash goes on in the next one.
+  for (const line of from < 0 ? [] : own.slice(from)) {
+    command.push(line.replace(/\s*\\$/, ""));
+    if (!line.endsWith("\\")) break;
+  }
   return {
     shell: SHELL.test(fence),
-    first:
-      letters.length > COMMAND_MAX
-        ? `${letters.slice(0, COMMAND_MAX).join("")}…`
-        : letters.join(""),
+    first: command.join(" ").replace(/^(?:[$%>]|PS>) /, ""),
   };
+};
+
+/** Cut only what is masked: the start of a secret alone would not be known as one. */
+const shortCommand = (command: string, mask: Mask): string => {
+  const letters = Array.from(mask(command));
+  return letters.length > COMMAND_MAX
+    ? `${letters.slice(0, COMMAND_MAX).join("")}…`
+    : letters.join("");
 };
 
 /**
@@ -259,10 +268,10 @@ class Listed {
   }
 
   /** "Then run:" says nothing without the command below it; more of the block would be too long. */
-  block({ shell, first }: Block): void {
+  block({ shell, first }: Block, mask: Mask): void {
     const item = this.open ? this.items[this.items.length - 1] : undefined;
     if (item && first && (shell || /:\W*$/.test(item)) && this.told < this.items.length)
-      this.told = this.items.push(`${this.items.pop()} \`${first}\``);
+      this.told = this.items.push(`${this.items.pop()} \`${shortCommand(first, mask)}\``);
   }
 
   end(): void {
@@ -291,7 +300,7 @@ export const readList = (text: string, mask = same): AskList | null => {
   let level: Level | null = null;
   for (const line of spoken(text)) {
     if (typeof line !== "string") {
-      if (level) listed?.block(line);
+      if (level) listed?.block(line, mask);
       continue;
     }
     const bare = BARE_NEEDS_YOU.test(line);

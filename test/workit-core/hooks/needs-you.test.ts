@@ -249,6 +249,18 @@ test("Given an item repeated by its id, When a list has it, Then no new item is 
   }
 });
 
+test("Given two lines with one id, When a list has them, Then the first is that item and the second one of its own; the same line twice is one", () => {
+  const cwd = repo();
+  answers(CLAUDE, cwd, list(PASSWORD));
+  const [{ item }] = open(cwd);
+  const id = `[${item.slice(0, 6)}]`;
+  answers(CLAUDE, cwd, list(`${id} The lab still has the old one`, `${id} Pick a color`));
+  expect(texts(cwd)).toEqual(["The lab still has the old one", "Pick a color"]);
+  expect(open(cwd)[0].item).toBe(item);
+  answers(CLAUDE, cwd, list(`${id} The lab still has the old one`, `${id} The lab still has…`));
+  expect(texts(cwd)).toEqual(["The lab still has the old one", "Pick a color"]);
+});
+
 test("Given a closed or an expired item, When a later list names its id, Then the same item is open again; an id nobody was given is part of the words", () => {
   const cwd = repo();
   answers(CLAUDE, cwd, list(PASSWORD));
@@ -273,6 +285,10 @@ test("Given an item with a code block below it, When the list is kept, Then its 
       "Start the lab `./lab up`",
     ],
     [`1. Send it:\n~~~\n${long}\n~~~`, `Send it: \`${long.slice(0, 100)}…\``],
+    [
+      "1. Start it:\n```sh\ndocker run \\\n  --name lab \\\n  lab:1\ndocker ps\n```",
+      "Start it: `docker run --name lab lab:1`",
+    ],
     ["1. Approve the text\n```\nDear all\n```", "Approve the text"],
     ["1. Read this:\n```\n```", "Read this:"],
   ];
@@ -284,6 +300,15 @@ test("Given an item with a code block below it, When the list is kept, Then its 
   const cwd = repo();
   answers(CLAUDE, cwd, "**Needs you**\n1. Log in:\n```sh\nlogin --password hunter2secret\n```");
   expect(ledger(cwd)).not.toContain("hunter2secret");
+  // Cut inside a token, its start would no longer look like one.
+  const token = `ghp_${"a1B2".repeat(9)}`;
+  answers(
+    CLAUDE,
+    cwd,
+    `**Needs you**\n1. Send it:\n\`\`\`sh\ncurl ${"x".repeat(70)} ${token}\n\`\`\``,
+  );
+  expect(texts(cwd)).toHaveLength(2);
+  expect(ledger(cwd)).not.toContain(token.slice(0, 12));
 });
 
 test("Given an unsure item, When two typed messages pass in which no answer repeats it, Then it is gone at the next one; a repeated one and a listed one stay", () => {
