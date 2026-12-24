@@ -7,13 +7,11 @@
 /** "Should I merge", "ok to merge" and "merge" ask the same. */
 const LEAD =
   /^(?:(?:please|por favor|ok to|okay to|is it ok(?:ay)? to|do you want me to|would you like me to|(?:should|shall|can|could|may) (?:i|we)|puedo|podemos|debo|debemos|posso|devo|devemos)\s+)+/u;
-/** As soon as the thing itself is ready, and not later than something else: now. */
+/** As soon as the thing itself is ready, and not later than something else: now. What passes review is a fix, said or not. */
 const AT_ONCE =
-  /\bas soon as (?:it|this|that|they)(?:'s| is| are| has| have| was)? (?:pass(?:es|ed)?(?: the)? \p{L}+|ready|done|green|merged|approved|reviewed)(?![\p{L}\p{N}])/gu;
+  /(?:\bfix )?\bas soon as (?:it|this|that|they)(?:'s| is| are| has| have| was)? (?:pass(?:es|ed)?(?: the)? \p{L}+|ready|done|green|merged|approved|reviewed)(?![\p{L}\p{N}])/gu;
 const AHEAD = /\bwithout waiting for\b/gu;
-const QUIET = new Set(
-  "a the an now fix el la los las lo un una os as um uma ahora agora".split(" "),
-);
+const QUIET = new Set("a the an now el la los las lo un una os as um uma ahora agora".split(" "));
 /** What begins so only explains: "It's shared, …". Any other sentence is a part of the question. */
 const EXPLAINS =
   /^(?:it(?:'s)?|this|that|these|those|they|there|the|i|you|es|está|esto|eso|el|la|los|las|isso|isto|é|está) /u;
@@ -29,7 +27,7 @@ const POINTS = new Set(
 
 const stemOf = (word: string): string => {
   if (POINTS.has(word) || !/^\p{L}{4,}$/u.test(word)) return word;
-  return word.replace(word.length > 4 ? /(?:ing|ed|es|s|e)$/u : /s$/u, "");
+  return word.replace(/(?<!s)s$/u, "");
 };
 
 const wordsOf = (sentence: string): string[] =>
@@ -72,10 +70,10 @@ const LEAST = 3;
 const within = (some: ReadonlySet<string>, all: ReadonlySet<string>): boolean =>
   [...some].every((word) => all.has(word));
 
-export const sameQuestion = (one: string, other: string): boolean => {
-  const [a, b] = [partsOf(one), partsOf(other)];
-  if (a.asks.join(" ") !== b.asks.join(" ")) return false;
-  const [more, less] = [within(b.said, a.said), within(a.said, b.said)];
+/** Whether `now` asks what `before` asked. An explanation that is new may say another place or thing. */
+export const sameQuestion = (before: string, now: string): boolean => {
+  const [a, b] = [partsOf(before), partsOf(now)];
+  if (a.asks.join(" ") !== b.asks.join(" ") || !within(b.said, a.said)) return false;
   const alone = a.asks.length > LEAST && !a.asks.some((word) => POINTS.has(word));
-  return alone ? more || less : more && less;
+  return alone || within(a.said, b.said);
 };

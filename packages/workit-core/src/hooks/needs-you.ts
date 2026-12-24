@@ -206,12 +206,10 @@ const rowsFor = (
   const said = new Set(asks.map(({ item }) => item));
   const { kept, left } =
     via === "list" ? listedItems(until, session, said, { says, pasted }) : { kept: [], left: [] };
-  const byName = new Set(named.map(({ item }) => item));
   const asked = asks.map((ask) => {
     const old = ever.find(({ item }) => item === ask.item);
     // A recommendation is for the words it came with.
-    const anew =
-      old !== undefined && !byName.has(ask.item) && askKey(old.text) !== askKey(short(ask.text));
+    const anew = old !== undefined && askKey(old.text) !== askKey(short(ask.text));
     return askedRow(
       // Said again without its recommendation, also when it was hidden or closed.
       { ...ask, recommend: ask.recommend ?? (anew ? undefined : old?.recommend) },

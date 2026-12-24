@@ -8,7 +8,7 @@ const both = (one: string, other: string): boolean[] => [
   sameQuestion(other, one),
 ];
 
-test("Given a question worded anew, When only how it begins, an article, now, a form of a word or its explanation differs, Then it is one", () => {
+test("Given a question worded anew, When only how it begins, an article, now, a plural or less explanation differs, Then it is one", () => {
   for (const [one, other] of [
     [
       "Deploy the gateway fix as soon as it passes review, without waiting for the release? The gateway is shared by nightly and prod, so this changes prod.",
@@ -26,11 +26,11 @@ test("Given a question worded anew, When only how it begins, an article, now, a 
     ["Can I delete the old build logs?", "Should I delete the old build log?"],
     ["¿Puedo borrar los registros viejos?", "¿Borrar los registros viejos ahora?"],
     [
-      "Is there a support address for the readme?",
       "Is there a support address for the readme? The old one is gone.",
+      "Is there a support address for the readme?",
     ],
   ])
-    expect(both(one, other), other).toEqual([true, true]);
+    expect(sameQuestion(one, other), other).toBe(true);
 });
 
 test("Given two questions with nearly the same words, When one word turns, narrows or widens it, Then they are two", () => {
@@ -70,6 +70,22 @@ test("Given two questions with nearly the same words, When one word turns, narro
     ["The lab copy is old. Delete it now?", "The office copy is old. Delete it now?"],
     ["Delete the copy as soon as it is ready?", "Delete the copy as soon as the backup is ready?"],
     ["Buy the big printer for the lab?", "Rent the big printer for the lab?"],
+    ["Send the signed contract to the lab?", "Send the signing contract to the lab?"],
+    ["Print the closed accounts of the lab?", "Print the closing accounts of the lab?"],
+    ["Merge the installer of the lab?", "Merge the installer fix of the lab?"],
+    ["Show the plane on the page?", "Show the plan on the page?"],
   ])
     expect(both(one, other), `${one} | ${other}`).toEqual([false, false]);
+});
+
+test("Given a question that comes back with an explanation it did not have, Then it is another one: it may say where or what", () => {
+  for (const more of [
+    "It is the production server.",
+    "It is the one in Lima.",
+    "The server has 3 disks.",
+    "This is the server of the lab.",
+  ])
+    expect(sameQuestion("Restart the mail server?", `Restart the mail server? ${more}`), more).toBe(
+      false,
+    );
 });

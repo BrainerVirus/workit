@@ -690,9 +690,12 @@ test("Given an item in new words, When it is said again, Then it has the recomme
   answers(CLAUDE, cwd, list(`${DOOR[2]} (I recommend: no)`));
   const [{ item }] = open(cwd);
   answers(CLAUDE, cwd, list(`[${item.slice(0, 6)}] Paint it red?`));
-  expect(open(cwd)).toMatchObject([
-    { item, text: "Paint it red?", recommend: "no", before: [DOOR[1], DOOR[2]] },
-  ]);
+  expect(open(cwd)).toMatchObject([{ item, text: "Paint it red?", before: [DOOR[1], DOOR[2]] }]);
+  // Also by its id: the advice was for the other words. The same words keep theirs.
+  expect(open(cwd)[0].recommend).toBeUndefined();
+  answers(CLAUDE, cwd, list(`[${item.slice(0, 6)}] Paint it blue? (I recommend: yes)`));
+  answers(CLAUDE, cwd, list(`[${item.slice(0, 6)}] **Paint** it blue`));
+  expect(open(cwd)).toMatchObject([{ item, recommend: "yes" }]);
 });
 
 test("Given an item whose words changed by its id, When a list has nearly the last ones, Then it is a new item: they are not nearly the first ones too", () => {
@@ -706,11 +709,11 @@ test("Given an item whose words changed by its id, When a list has nearly the la
 
 test("Given two wordings side by side, a list under another heading or one that was cut, When it is kept, Then no item takes another's place", () => {
   const cwd = repo();
-  answers(CLAUDE, cwd, list(DOOR[1]));
-  answers(CLAUDE, cwd, list(DOOR[1], DOOR[2]));
-  expect(texts(cwd)).toEqual([DOOR[1], DOOR[2]]);
-  // Each new one takes one old one at most.
   answers(CLAUDE, cwd, list(DOOR[0]));
+  answers(CLAUDE, cwd, list(DOOR[0], DOOR[1]));
+  expect(texts(cwd)).toEqual([DOOR[0], DOOR[1]]);
+  // Each new one takes one old one at most.
+  answers(CLAUDE, cwd, list(DOOR[2]));
   expect(open(cwd)).toHaveLength(2);
   const other = repo();
   answers(CLAUDE, other, list(DOOR[1]));
@@ -841,25 +844,27 @@ test("Given thirty open items, When the person writes, Then the note has at most
   expect(lines.join("\n")).toContain("more: workit catch-up");
 });
 
-test("Given an item repeated by its id, When a list has it, Then no new item is made: cut words leave it as it was, other words become its own, and a recommendation stays", () => {
+test("Given an item repeated by its id, When a list has it, Then no new item is made: cut words leave it as it was, other words become its own, and a recommendation stays with the words it was given for", () => {
   const cwd = repo();
   answers(CLAUDE, cwd, list("Database on this laptop: install it (I recommend: today)", COLOR));
   const [{ item }] = open(cwd);
   const id = item.slice(0, 6);
   const other = "Blue or green button?";
-  for (const [line, text] of [
-    [`[${id}] Database on this…`, "Database on this laptop: install it"],
-    [`**[${id}]** "Database on this laptop: install it"`, "Database on this laptop: install it"],
+  for (const [line, text, recommend] of [
+    [`[${id}] Database on this…`, "Database on this laptop: install it", "today"],
+    [
+      `**[${id}]** "Database on this laptop: install it"`,
+      "Database on this laptop: install it",
+      "today",
+    ],
     [`[${id}] Put the database on the laptop`, "Put the database on the laptop"],
     [`\`[${id}]\` The laptop still has no database`, "The laptop still has no database"],
     [`${id}: Set up the database`, "Set up the database"],
   ]) {
     writes(CLAUDE, cwd);
     answers(CLAUDE, cwd, list(line, other));
-    expect(open(cwd), line).toMatchObject([
-      { item, text, recommend: "today" },
-      { text: "Blue or green button?" },
-    ]);
+    expect(open(cwd), line).toMatchObject([{ item, text }, { text: "Blue or green button?" }]);
+    expect(open(cwd)[0].recommend, line).toBe(recommend);
   }
 });
 
