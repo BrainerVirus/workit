@@ -51,6 +51,8 @@ type Session = {
   outcome?: string;
   agent?: string;
   time?: { busy?: number; idle?: number; updated?: number };
+  /** The session's last answer. */
+  says?: string;
 };
 type Input = Record<string, unknown>;
 
@@ -103,7 +105,10 @@ const plugin = async (root: string, sessions: Record<string, Session>) => {
         return { data: data.map(([id, { time }]) => ({ id, time: { created: 0, ...time } })) };
       },
       hook: noop,
-      context: async () => [],
+      context: async ({ sessionID }: { sessionID: string }) => {
+        const text = sessions[sessionID]?.says;
+        return text ? [{ type: "assistant", content: [{ type: "text", text }] }] : [];
+      },
       synthetic: async () => {},
     },
     skill: {
@@ -150,7 +155,10 @@ const plugin = async (root: string, sessions: Record<string, Session>) => {
       await hooks.get("execute.before")!({ tool: "subagent", sessionID, id, input });
       return null;
     } catch (error) {
-      return (error as Error).message;
+      const { message } = error as Error;
+      // Whatever the case, a lead reads a refusal in its context.
+      expect(message.length, message).toBeLessThan(600);
+      return message;
     }
   };
   /** The host's `session.created`: a subagent session carries its call's description as title. */
@@ -209,9 +217,9 @@ const plugin = async (root: string, sessions: Record<string, Session>) => {
       error: { type: "unknown", message: "model not found" },
     });
   /** The call's result where the host runs the child in the foreground. */
-  const finished = (id: string, input: Input, child: string) => {
+  const finished = (id: string, input: Input, child: string, said = "done") => {
     sessions[child] = { parentID: LEAD, agent: String(input.agent), outcome: "succeeded" };
-    const text = `<subagent id="${child}" state="completed">done</subagent>`;
+    const text = `<subagent id="${child}" state="completed">${said}</subagent>`;
     return hooks.get("execute.after")!({
       tool: "subagent",
       sessionID: LEAD,
@@ -1123,6 +1131,179 @@ test("Given eight running workers, When the lead launches a general agent, Then 
   expect(value.workers()).toEqual(before);
 });
 
+test("Given an active task, When nine general agents and an implementer launch in one step, Then all start, none is refused and the implementer gets the assigned worker", async () => {
+  const value = await fixture();
+  const id = value.assign("rewrite the parser");
+  const readers = Array.from({ length: 9 }, (_, index) => [`call_${index}`, `ses_${index}`]);
+  const work = implementer("Parser", "rewrite the parser");
+  const answers = await Promise.all([
+    ...readers.map(([call]) => value.host.launch(call, audit("general"))),
+    value.host.launch("call_w", work),
+  ]);
+  expect(answers.filter((refused) => refused !== null)).toEqual([]);
+  for (const [call, child] of readers) await value.host.started(call, audit("general"), child);
+  await value.host.started("call_w", work, "ses_w");
+  expect(value.workers()).toHaveLength(1);
+  expect(value.by("ses_w")).toMatchObject({ id, data: { state: "running" } });
+});
+
+for (const state of ["cancelling", "unknown"] as const)
+  test(`Given a worker whose stop is ${state}, When the lead launches, Then a general agent runs, and an implementer is refused with a call that frees it`, async () => {
+    const value = await fixture();
+    // Its launch was never seen to start, so the row is still the lead's own.
+    const id = value.assign("rewrite the parser");
+    rewrite(value, (row) => void (row.data.state = state), id);
+    await value.host.run("call_2", audit("general"), "ses_b");
+    const spare = await value.create("spare", "--branch", "fix/spare");
+    const refused = await value.host.launch("call_3", implementer("Spare", spare.prompt));
+    expect(refused).toContain("a cancelled worker remains uncertain");
+    const call = JSON.parse(/workit_worker (\{.*?\})/u.exec(refused!)![1]);
+    expect(await value.host.call("workit_worker", call, LEAD)).toMatchObject({ ok: true });
+    expect(await value.host.launch("call_4", implementer("Spare", spare.prompt))).toBeNull();
+  });
+
+/** An implementer at work, on a host that says when a session runs. */
+const working = async () => {
+  const value = await fixture();
+  const { prompt } = await value.create("hotfix", "--branch", "fix/hotfix");
+  value.sessions.ses_a = { parentID: LEAD, agent: "workit-implementer", time: {} };
+  await value.host.run("call_1", implementer("Hotfix", prompt), "ses_a");
+  const row = () => value.by("ses_a")?.data;
+  const says = (text: string) => void (value.sessions.ses_a.says = text);
+  return { value, row, says, host: value.host };
+};
+const result = (text: string) => ({
+  state: "stopped",
+  report: { outcome: "completed", summary: `Its last message: ${text}` },
+});
+
+test("Given a worker whose child ends without a report, Then its row says completed with the child's last answer, and a later run's answer replaces it", async () => {
+  const { row, says, host } = await working();
+  says("Waiting for the tests.");
+  await host.ended("ses_a");
+  expect(row()).toMatchObject(result("Waiting for the tests."));
+  // The child wakes by itself.
+  await host.began("ses_a");
+  expect(row()?.state).toBe("running");
+  says("Fixed in abc123.");
+  await host.ended("ses_a");
+  expect(row()).toMatchObject(result("Fixed in abc123."));
+});
+
+test("Given a worker that reported itself, When its child ends, Then its own report stays", async () => {
+  const { row, says, host } = await working();
+  expect(await host.call("workit_worker", report("mine"), "ses_a")).toMatchObject({ ok: true });
+  says("Bye.");
+  await host.ended("ses_a");
+  expect(row()).toMatchObject({ state: "stopped", report: { summary: "mine" } });
+});
+
+test("Given a child that ended while no plugin listened, When the lead goes on after a reload, Then the row has its answer", async () => {
+  const { value, row, says } = await working();
+  const reloaded = await value.restart();
+  says("Done.");
+  Object.assign(value.sessions.ses_a, { outcome: "succeeded", time: { busy: 1, idle: 2 } });
+  await reloaded.emit("session.step.started", LEAD);
+  await reloaded.emit("session.step.started", LEAD);
+  expect(row()).toMatchObject(result("Done."));
+});
+
+test("Given an end first seen by a launch on the same worktree, Then the ended worker's row still gets its answer", async () => {
+  const { value, row, says, host } = await working();
+  says("Done.");
+  Object.assign(value.sessions.ses_a, { outcome: "succeeded", time: { busy: 1, idle: 2 } });
+  const { prompt } = await value.create("hotfix", "--branch", "fix/hotfix");
+  expect(await host.launch("call_2", implementer("Next", prompt))).toBeNull();
+  await host.emit("session.step.started", LEAD);
+  expect(row()).toMatchObject(result("Done."));
+});
+
+test("Given a worker the lead cancelled, When its child's run then succeeds, Then its row says no result", async () => {
+  const { value, row, says, host } = await working();
+  const cancel = { action: "cancel", workerId: value.by("ses_a")!.id, reason: "not needed" };
+  expect(await host.call("workit_worker", cancel, LEAD)).toMatchObject({ ok: true });
+  says("Done all the same.");
+  await host.ended("ses_a");
+  expect(row()).toMatchObject({ state: "stopped", report: null });
+});
+
+for (const outcome of ["failed", "interrupted"])
+  test(`Given a child whose run ${outcome}, Then its worker stops and is not completed`, async () => {
+    const { value, row, says, host } = await working();
+    says("Half way.");
+    Object.assign(value.sessions.ses_a, { outcome, time: { busy: 1, idle: 2 } });
+    await host.emit(`session.execution.${outcome}`, "ses_a");
+    expect(row()).toMatchObject({ state: "stopped", report: null });
+  });
+
+/** How a run that the child began by itself ends without a success. */
+const badEnds = ["failed", "interrupted", "cancelled"] as const;
+for (const end of badEnds)
+  test(`Given a completed worker whose child wakes by itself, When that run is ${end}, Then the row no longer says completed, and a worker's own report stays`, async () => {
+    for (const own of [false, true]) {
+      const { value, row, says, host } = await working();
+      if (own) await host.call("workit_worker", report("mine"), "ses_a");
+      says("All done.");
+      await host.ended("ses_a");
+      expect(row()?.report?.summary).toBe(own ? "mine" : "Its last message: All done.");
+      await host.began("ses_a");
+      says("Half way.");
+      const cancel = { action: "cancel", workerId: value.by("ses_a")!.id, reason: "not needed" };
+      if (end === "cancelled") await host.call("workit_worker", cancel, LEAD);
+      const outcome = end === "cancelled" ? "interrupted" : end;
+      const { time } = value.sessions.ses_a;
+      Object.assign(value.sessions.ses_a, { outcome, time: { ...time, idle: time!.busy! + 1 } });
+      await host.emit(`session.execution.${outcome}`, "ses_a");
+      expect(row()?.state).toBe("stopped");
+      expect(row()?.report?.summary).toBe(own ? "mine" : undefined);
+    }
+  });
+
+test("Given a completed worker whose child woke and failed before its start was handled, Then the row no longer says completed", async () => {
+  const { value, row, says, host } = await working();
+  says("All done.");
+  await host.ended("ses_a");
+  const idle = value.sessions.ses_a.time!.idle!;
+  const time = { busy: idle + 1, idle: idle + 2 };
+  Object.assign(value.sessions.ses_a, { outcome: "failed", time });
+  await host.emit("session.execution.started", "ses_a");
+  await host.emit("session.execution.failed", "ses_a");
+  expect(row()).toMatchObject({ state: "stopped", report: null });
+});
+
+/** Made up, and in two parts so that no scanner takes it for a real one. */
+const TOKEN = `ghp_${"a1B2c3D4e5F6".repeat(3)}`;
+
+test("Given a last message with a token, also one across the cut, Then the row keeps none of it", async () => {
+  for (const before of ["", `${"word ".repeat(396)}`]) {
+    const { row, says, host } = await working();
+    says(`${before}Used ${TOKEN} to push.`);
+    await host.ended("ses_a");
+    const { summary } = row()!.report!;
+    expect(summary).toContain("Used ");
+    expect(summary).not.toContain("ghp_");
+  }
+});
+
+test("Given a token in a launch's description or in the result of a child in the foreground, Then the row keeps none of it", async () => {
+  const value = await fixture();
+  const { prompt } = await value.create("hotfix", "--branch", "fix/hotfix");
+  const input = implementer(`Push with ${TOKEN}`, prompt);
+  expect(await value.host.launch("call_1", input)).toBeNull();
+  await value.host.finished("call_1", input, "ses_a", `Pushed with ${TOKEN}.`);
+  expect(value.by("ses_a")?.data.report?.summary).toContain("Pushed with");
+  expect(JSON.stringify(value.workers())).not.toContain("ghp_");
+});
+
+test("Given an answer of any length cut inside a character, Then the row keeps its start", async () => {
+  const { row, says, host } = await working();
+  says(`${"a".repeat(1998)}${"😀".repeat(2000)}`);
+  await host.ended("ses_a");
+  const { summary } = row()!.report!;
+  expect(summary).toStartWith("Its last message: aaa");
+  expect(summary.length).toBeLessThan(2100);
+});
+
 test("Given one waiting assignment, When a general agent does not name it, Then it runs without a worker and the assignment waits; When it names it by id, Then it binds and holds its worktree", async () => {
   const value = await fixture();
   const { prompt, worktree } = await value.create("hotfix", "--branch", "fix/hotfix");
@@ -1152,7 +1333,7 @@ test("Given a general agent with a worker and one without, launched together wit
   expect(value.by("ses_a")).toBeUndefined();
 });
 
-test("Given ten running workers, When a launch or continuation is refused, Then the refusal has at most 900 characters, three workers by id and no objective", async () => {
+test("Given ten running workers, When a launch or continuation is refused, Then the refusal has under 600 characters, three workers by id and no objective", async () => {
   const value = await fixture();
   const made = await crowd(value, 10);
   const free = await value.create("spare", "--branch", "fix/spare");
@@ -1182,7 +1363,7 @@ test("Given ten running workers, When a launch or continuation is refused, Then 
   refusals.unsettled = await value.host.launch("c9", implementer("Go", "Go on."));
   for (const [name, refused] of Object.entries(refusals)) {
     expect(refused, name).toMatch(/^(?:recovery_required|delegation_lineage_denied): /u);
-    expect(refused!.length, `${name}: ${refused}`).toBeLessThanOrEqual(900);
+    expect(refused!.length, `${name}: ${refused}`).toBeLessThan(600);
     expect(refused, name).not.toContain("a long objective");
     const named = [...value.workers()].filter((entry) => refused!.includes(entry.id));
     expect(named.length, name).toBeLessThanOrEqual(3);
@@ -2225,7 +2406,7 @@ test("Given two messages sent after a run whose end is still queued, When the fi
   await go();
   const waits = await rivalOf(host, prompt);
   expect(waits).toContain("has not started a run yet");
-  expect(waits!.length).toBeLessThan(900);
+  expect(waits!.length).toBeLessThan(600);
   await host.accepted("call_2", more, "ses_a");
   expect(await rivalOf(host, prompt)).toContain("has not started a run yet");
   at(value, host, "starts", 2);
@@ -2302,7 +2483,7 @@ test("Given a cancelled worker, When the host still shows its child busy, Then a
   // This server runs it: a cancel would not free the worktree.
   expect(refused).not.toContain('"action":"cancel"');
   expect(printedCalls(refused)).toMatchObject([{ sessionID: "ses_a" }]);
-  expect(refused!.length).toBeLessThan(900);
+  expect(refused!.length).toBeLessThan(600);
   value.sessions.ses_a.time = { busy: 1, idle: 2 };
   expect(await rivalOf(host, prompt)).toBeNull();
 });
@@ -2402,14 +2583,24 @@ test("Given a message whose run is slow to start, When the refused launch is sen
 
 test("Given a child whose server was killed, When the lead cancels it after the restart, Then its worktree is free though the host shows it busy; a later step of its run holds it until it is silent for 10 minutes and the cancel is repeated", async () => {
   const { value, prompt } = await pair();
-  const busy = Date.now() - 60_000;
-  value.sessions.ses_a.time = { busy, updated: busy + 1000 };
+  const busy = Date.now() - 12 * 60_000;
+  value.sessions.ses_a.time = { busy, updated: Date.now() - 60_000 };
   const uptime = spyOn(process, "uptime").mockReturnValue(30);
   cleanups.push(() => uptime.mockRestore());
   const host = await value.restart();
-  const died = await rivalOf(host, prompt);
-  expect(died).toContain("no step since this server started");
-  expect(died).toContain('"action":"cancel"');
+  // A step a minute ago can be another server's, which still runs it.
+  expect(await rivalOf(host, prompt)).not.toContain('"action":"cancel"');
+  value.sessions.ses_a.time = { busy, updated: busy + 1000 };
+  const died = (await rivalOf(host, prompt))!;
+  expect(died).toContain("no step for 11 minutes");
+  const order = [
+    "workit fanout worktree create",
+    "launch again unchanged once it is over",
+    "only if no other OpenCode server is open",
+    '"action":"cancel"',
+  ].map((part) => died.indexOf(part));
+  expect(order).toEqual(order.toSorted((a, b) => a - b));
+  expect(order[0]).toBeGreaterThan(0);
   await cancelled(value, host);
   expect(await rivalOf(host, prompt)).toBeNull();
   await host.failed("call_rival", implementer("Rival", prompt));
@@ -2421,7 +2612,7 @@ test("Given a child whose server was killed, When the lead cancels it after the 
   pastStart();
   const refused = await rivalOf(host, prompt, "call_2");
   expect(refused).toContain("no step for 11 minutes");
-  expect(refused!.length).toBeLessThan(900);
+  expect(refused!.length).toBeLessThan(600);
   const printed = /workit_worker (\{.*?\})/u.exec(refused!)![1];
   expect(await host.call("workit_worker", JSON.parse(printed), LEAD)).toMatchObject({ ok: true });
   expect(await rivalOf(host, prompt, "call_3")).toBeNull();
@@ -2468,16 +2659,22 @@ test("Given a second message the lead steps past without a result, When its chil
   for (const type of ["step.started", "execution.succeeded", "execution.started"])
     await host.emit(`session.${type}`, LEAD);
   expect(value.by("ses_a")?.data.state).toBe("stopped");
+  // The host may have had it as the lead went on: its second counts from then.
+  later();
   expect(await rivalOf(host, prompt)).toBeNull();
 });
 
 /** Changes the row of `ses_a` as another plugin or an older version would. */
-const rewrite = (value: Fixture, change: (row: TaskRecord["workers"][number]) => void) => {
+const rewrite = (
+  value: Fixture,
+  change: (row: TaskRecord["workers"][number]) => void,
+  id = value.by("ses_a")!.id,
+) => {
   const store = new TaskStore(value.root);
   const { data } = store.listTasks() as { data: TaskRecord[] };
   const written = store.mutateTask(data[0].id, data[0].revision, (task, { revision }) => {
     const workers = structuredClone(task.workers);
-    change(workers.find(({ id }) => id === value.by("ses_a")!.id)!);
+    change(workers.find((entry) => entry.id === id)!);
     return success(revision, null, { ...task, workers });
   });
   expect(written.ok).toBe(true);
@@ -2635,7 +2832,7 @@ for (const state of ["stopped", "running"])
     const refused = await rivalOf(host, prompt);
     expect(refused).toContain("no step for 11 minutes");
     expect(refused).not.toContain('"action":"cancel"');
-    expect(refused!.length).toBeLessThan(900);
+    expect(refused!.length).toBeLessThan(600);
     const [first] = printedCalls(refused);
     expect(first).toMatchObject({ sessionID: "ses_a", agent: "workit-implementer" });
     expect(await host.launch("call_more", first)).toBeNull();
@@ -2673,3 +2870,188 @@ for (const reload of [false, true])
     await host.emit("session.execution.started", "ses_a", {}, next);
     expect(value.by("ses_a")?.data.state).toBe("running");
   });
+
+/** The host's stamps of `ses_a` alone, with no event. */
+const says = (value: Fixture, what: "starts" | "ends") => {
+  stamp = Math.max(stamp, Date.now()) + 1;
+  const time = { ...value.sessions.ses_a.time, [what === "starts" ? "busy" : "idle"]: stamp };
+  Object.assign(value.sessions.ses_a, { time, ...(what === "ends" && { outcome: "succeeded" }) });
+};
+const wait = (ms: number) => setSystemTime(new Date(Date.now() + ms));
+
+/** `ses_a` after its first run, its worker stopped. */
+const idleA = async () => {
+  const made = await atWork();
+  says(made.value, "ends");
+  await made.host.emit("session.execution.succeeded", "ses_a");
+  expect(made.value.by("ses_a")?.data.state).toBe("stopped");
+  return made;
+};
+
+/** What a rival's launch is told when the message's run starts 100 ms after it asks. */
+const rivalBeforeStart = async (value: Fixture, prompt: string, id = "call_rival") => {
+  const rival = rivalOf(value.host, prompt, id);
+  await Bun.sleep(100);
+  says(value, "starts");
+  return rival;
+};
+
+for (const pause of [0, 5000])
+  test(`Given a message the host takes ${pause} ms after it was let through, When a refused launch comes again before its run starts, Then it is refused again`, async () => {
+    const { value, host, prompt } = await idleA();
+    expect(await host.launch("call_1", more)).toBeNull();
+    if (pause) wait(pause);
+    await host.accepted("call_1", more, "ses_a");
+    expect(await rivalOf(host, prompt)).toContain("has not started a run yet");
+    expect(await rivalBeforeStart(value, prompt, "call_r2")).toContain("is held by worker");
+  });
+
+test("Given a message the host takes 5000 ms after it was let through, When two launches come before the host answers about it, Then both are refused", async () => {
+  const { value, host, prompt } = await idleA();
+  expect(await host.launch("call_1", more)).toBeNull();
+  wait(5000);
+  const answer = await slowAnswer(host, () => host.accepted("call_1", more, "ses_a"));
+  expect(await rivalOf(host, prompt)).toContain("has not started a run yet");
+  expect(await rivalOf(host, prompt, "call_r2")).toContain("has not started a run yet");
+  await answer();
+  expect(await rivalBeforeStart(value, prompt, "call_r3")).toContain("is held by worker");
+});
+
+for (const pause of [0, 5000])
+  test(`Given a message let through ${pause} ms before its lead's run is cut off, When a launch comes before the message's run starts, Then it is refused`, async () => {
+    const { value, host, prompt } = await idleA();
+    expect(await host.launch("call_1", more)).toBeNull();
+    if (pause) wait(pause);
+    await host.emit("session.execution.interrupted", LEAD);
+    expect(await rivalBeforeStart(value, prompt)).toContain("is held by worker");
+  });
+
+for (const slow of [0, 1_100])
+  test(`Given a launch whose answer about the child comes ${slow} ms late, When a message's run started meanwhile, Then it is refused`, async () => {
+    const { value, host, prompt } = await idleA();
+    expect(await host.launch("call_1", more)).toBeNull();
+    await host.emit("session.execution.interrupted", LEAD);
+    const go = await stuck(host);
+    const answer = await slowAnswer(host, () => rivalOf(host, prompt));
+    says(value, "starts");
+    void host.emit("session.execution.started", "ses_a");
+    if (slow) await Bun.sleep(slow);
+    const rival = await answer();
+    await go();
+    expect(rival).toContain("is held by worker");
+  });
+
+for (const late of [false, true])
+  test(`Given a message a running child takes, When the host's answer to its result comes ${late ? "after" : "before"} the end of that run, Then the row is stopped`, async () => {
+    const { value, host } = await atWork();
+    expect(await host.launch("call_1", more)).toBeNull();
+    const answer = await slowAnswer(host, () => host.accepted("call_1", more, "ses_a"));
+    if (!late) await answer();
+    says(value, "ends");
+    await host.emit("session.execution.succeeded", "ses_a");
+    await answer();
+    for (const type of ["step.started", "execution.succeeded", "execution.started"]) {
+      wait(2000);
+      await host.emit(`session.${type}`, LEAD);
+    }
+    expect(value.by("ses_a")?.data.state).toBe("stopped");
+  });
+
+test("Given a message sent before the child's first run and taken after it, When a launch comes before the message's run, Then it is refused", async () => {
+  const value = await fixture();
+  const { host } = value;
+  const { prompt } = await value.create("aa", "--branch", "fix/aa");
+  const input = implementer("A", prompt);
+  expect(await host.launch("call_a", input)).toBeNull();
+  value.sessions.ses_a = { parentID: LEAD, agent: "workit-implementer", time: {} };
+  await host.accepted("call_a", input, "ses_a");
+  // The plugin's first look at its rows is over.
+  await host.emit("session.step.started", LEAD);
+  expect(await host.launch("call_1", more)).toBeNull();
+  says(value, "starts");
+  const began = await slowAnswer(host, () => host.emit("session.execution.started", "ses_a"));
+  says(value, "ends");
+  await host.accepted("call_1", more, "ses_a");
+  await began();
+  await host.emit("session.execution.succeeded", "ses_a");
+  expect(await rivalOf(host, prompt)).toContain("is held by worker");
+});
+
+for (const between of [false, true])
+  test(`Given a second message sent ${between ? "before" : "after"} the first one's run, When the host takes it after that run, Then a launch before its own run is refused`, async () => {
+    const { value, host, prompt } = await idleA();
+    expect(await host.launch("call_1", more)).toBeNull();
+    if (between) expect(await host.launch("call_2", more)).toBeNull();
+    await host.accepted("call_1", more, "ses_a");
+    says(value, "starts");
+    await host.emit("session.execution.started", "ses_a");
+    says(value, "ends");
+    await host.emit("session.execution.succeeded", "ses_a");
+    if (!between) expect(await host.launch("call_2", more)).toBeNull();
+    await host.accepted("call_2", more, "ses_a");
+    expect(await rivalBeforeStart(value, prompt)).toContain("is held by worker");
+  });
+
+for (const late of [false, true])
+  test(`Given two messages to a running child, When the answer to the first result comes ${late ? "after" : "before"} the second is taken, Then the second still holds the worktree`, async () => {
+    const { value, host, prompt } = await atWork();
+    for (const id of ["call_1", "call_2"]) expect(await host.launch(id, more)).toBeNull();
+    const answer = await slowAnswer(host, () => host.accepted("call_1", more, "ses_a"));
+    if (!late) await answer();
+    says(value, "ends");
+    await host.accepted("call_2", more, "ses_a");
+    await answer();
+    expect(await rivalBeforeStart(value, prompt)).toContain("is held by worker");
+  });
+
+test("Given a child that wakes by itself while the host's idle answer is on its way, When that answer comes a second later, Then its worker runs and its report is taken", async () => {
+  const { value, host } = await atWork();
+  says(value, "ends");
+  const answer = await slowAnswer(host, () => host.emit("session.execution.succeeded", "ses_a"));
+  says(value, "starts");
+  const began = host.emit("session.execution.started", "ses_a");
+  await Bun.sleep(1_100);
+  void answer();
+  await began;
+  expect(value.by("ses_a")?.data.state).toBe("running");
+  expect(await host.call("workit_worker", report("done"), "ses_a")).toMatchObject({ ok: true });
+});
+
+test("Given two messages the host has while their results are lost, When the first one's run is over, Then a launch before the second one's run is refused", async () => {
+  const { value, host, prompt } = await idleA();
+  for (const id of ["call_1", "call_2"]) expect(await host.launch(id, more)).toBeNull();
+  says(value, "starts");
+  const began = Date.now();
+  says(value, "ends");
+  await Bun.sleep(5);
+  await host.emit("session.execution.interrupted", LEAD);
+  // The first run's start is handled only now.
+  await host.emit("session.execution.started", "ses_a", {}, began);
+  expect(await rivalBeforeStart(value, prompt)).toContain("is held by worker");
+});
+
+test("Given a message whose run starts and ends while the host answers about its result, When both are handled first, Then the row is stopped", async () => {
+  const { value, host } = await idleA();
+  expect(await host.launch("call_1", more)).toBeNull();
+  says(value, "starts");
+  const answer = await slowAnswer(host, () => host.accepted("call_1", more, "ses_a"));
+  await host.emit("session.execution.started", "ses_a");
+  says(value, "ends");
+  await host.emit("session.execution.succeeded", "ses_a");
+  await answer();
+  expect(value.by("ses_a")?.data.state).toBe("stopped");
+});
+
+test("Given a message cut off with its lead's run, When another one's run starts and ends within its second, Then the row is stopped", async () => {
+  const { value, host } = await idleA();
+  expect(await host.launch("call_1", more)).toBeNull();
+  await host.emit("session.execution.interrupted", LEAD);
+  expect(await host.launch("call_2", more)).toBeNull();
+  await host.accepted("call_2", more, "ses_a");
+  says(value, "starts");
+  const began = Date.now();
+  says(value, "ends");
+  await host.emit("session.execution.started", "ses_a", {}, began);
+  await host.emit("session.execution.succeeded", "ses_a");
+  expect(value.by("ses_a")?.data.state).toBe("stopped");
+});

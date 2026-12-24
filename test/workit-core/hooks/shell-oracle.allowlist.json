@@ -103,6 +103,16 @@
       "command": "{ workit check test; }",
       "right": "tree-sitter",
       "reason": "`{` and `}` are reserved words that group commands; segmentsOf reads them as words (S5)"
+    },
+    {
+      "command": "for p in a b; do docker compose -p $p up -d; done",
+      "right": "tree-sitter",
+      "reason": "`for`, `while`, `do` and `done` are reserved words; segmentsOf reads them as command words"
+    },
+    {
+      "command": "for d in a b; do cd $d; docker compose up -d; done",
+      "right": "tree-sitter",
+      "reason": "`for`, `while`, `do` and `done` are reserved words; segmentsOf reads them as command words"
     }
   ],
   "powershell": [
@@ -464,6 +474,31 @@
       "command": "git push origin <ref>",
       "right": "not-shell",
       "reason": "a placeholder in a refusal's text, not a command"
+    },
+    {
+      "command": "env COMPOSE_PROJECT_NAME='x y' timeout 60 docker compose up -d; docker ps",
+      "right": "segmentsOf",
+      "reason": "a quoted part of a bare word is unquoted (`a\"b\"` is `ab`); tree-sitter-powershell keeps the quotes"
+    },
+    {
+      "command": "id=$(docker run -d nginx) && docker logs $id",
+      "right": "by-design",
+      "reason": "segmentsOf reads a PowerShell `$( )` as a group of its own commands, not as part of the argument word"
+    },
+    {
+      "command": ". ./env.sh; docker compose up -d",
+      "right": "neither",
+      "reason": "`.` is the dot-source operator and `./env.sh` the command; segmentsOf reads `.` as the command, tree-sitter-powershell reads none"
+    },
+    {
+      "command": "docker compose -f - up -d < c.yml",
+      "right": "neither",
+      "reason": "a posix input redirect: PowerShell reserves `<` (a parse error)"
+    },
+    {
+      "command": "docker compose -f <(cat c.yml) up -d",
+      "right": "neither",
+      "reason": "a posix process substitution: PowerShell reserves `<` (a parse error)"
     }
   ]
 }

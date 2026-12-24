@@ -10,8 +10,9 @@
 //     its start time changed; a row with no host pid is listed, never stopped;
 //   - a row started outside any agent session, or marked keep, is stopped only
 //     by naming its id (`workit stop <id>`);
-//   - docker rows stop exactly the containers their start created
-//     (`docker stop <id>`), never down, rm or -v;
+//   - a docker row's containers go with it (core/procs-docker.ts): `compose
+//     down` when the start created the whole stack, else only its own ones;
+//     never -v;
 //   - an agent acts only on rows its own session family owns;
 //   - unregistered processes are never touched.
 //
@@ -38,6 +39,16 @@ import {
 } from "../store/threads/procs";
 import { scanBrowsers, type FoundBrowser } from "./browsers";
 import { leadOf } from "./live-session";
+import {
+  parseDocker,
+  describeDocker,
+  sampleDocker,
+  stackKey,
+  stillThere,
+  stopDocker,
+  type DockerRunner,
+  type DockerStart,
+} from "./procs-docker";
 import {
   groupAlive,
   identity,
@@ -94,8 +105,14 @@ export type ProcExtra = {
   supervisorStart: string | null;
   /** The signal the supervisor's own stop ended its child with (the stop channel). */
   stopSignal: "SIGTERM" | "SIGKILL" | null;
-  /** Containers this start created or started (a `docker ps -q` diff); null when the diff could not be read. */
+  /** Containers this start created; null when docker could not be asked before it. */
   containers: string[] | null;
+  /** How the containers were started, and what it found there; null in a row from before #1248. */
+  docker: DockerStart | null;
+  /** Why the last stop left the containers there. */
+  retry: string | null;
+  /** The process taking the stack down now: a start of the same stack waits for it. */
+  stopping: { pid: number; start: string | null } | null;
   /** The command's exit code once it ended on its own. */
   exitCode: number | null;
   /** A refusal or failure line, and its unblock. */
@@ -117,6 +134,9 @@ const blankExtra = (name: string): ProcExtra => ({
   supervisorStart: null,
   stopSignal: null,
   containers: [],
+  docker: null,
+  retry: null,
+  stopping: null,
   exitCode: null,
   message: null,
   unblock: null,
@@ -220,8 +240,15 @@ function starting(env: NodeJS.ProcessEnv, row: ProcRow): boolean {
  * pid now belongs to another process is not.
  */
 export function rowRunning(env: NodeJS.ProcessEnv, row: ProcRow): "running" | "gone" | "reused" {
-  if (row.kind === "docker" && (readExtra(env, row.id)?.containers ?? [null]).length)
-    return "running";
+  if (row.kind === "docker") {
+    const extra = readExtra(env, row.id);
+    // Its record is open: containers may be there that nobody has written down yet.
+    const open =
+      extra?.docker?.settled === false &&
+      (extra.docker.before !== null || supervisorAlive(env, row.id));
+    if (open || (extra?.containers ?? [null]).length || extra?.docker?.uses.length)
+      return "running";
+  }
   if (row.pid === null)
     return (row.pgid !== null && groupAlive(row.pgid)) || starting(env, row) ? "running" : "gone";
   const who = identity(row.pid, row.pidStart);
@@ -311,6 +338,108 @@ export function reserveServer(
 }
 
 /**
+ * The live row of the stack that `argv` starts again (`up -d` after a changed
+ * file) in the same place by the same session family, its earlier command
+ * ended; that row is refreshed instead of a second one. Null: a new row.
+ */
+export function stackRow(
+  store: ThreadsStore,
+  env: NodeJS.ProcessEnv,
+  argv: string[],
+  cwd: string,
+  session: string | null,
+): ProcRow | null {
+  const start = describeDocker(argv, env);
+  const key = start && stackKey(start, cwd);
+  if (!key) return null;
+  return (
+    liveProcs(store).find((row) => {
+      if (row.kind !== "docker" || !(session ? ownsRow(session, row) : isTerminalRow(row)))
+        return false;
+      const extra = readExtra(env, row.id);
+      return (
+        !!extra?.docker &&
+        (extra.exitCode !== null || !supervisorAlive(env, row.id)) &&
+        stackKey(extra.docker, row.cwd) === key
+      );
+    }) ?? null
+  );
+}
+
+/** Another live docker row of `project`: `match` says which. */
+const otherStart = (
+  store: ThreadsStore,
+  env: NodeJS.ProcessEnv,
+  id: string,
+  match: (row: ProcRow, extra: ProcExtra) => boolean,
+): ProcRow | undefined =>
+  liveProcs(store).find((row) => {
+    if (row.kind !== "docker" || row.id === id) return false;
+    const extra = readExtra(env, row.id);
+    return !!extra && match(row, extra);
+  });
+
+/**
+ * Wait until no other row's stop is taking `project` down (its process gone
+ * counts as done), so a start never loses containers to a `down` that began
+ * before it. The start has written its own record by then, and a stop looks
+ * for one after it wrote `stopping`: one of the two always sees the other.
+ */
+export async function awaitStackStop(
+  store: ThreadsStore,
+  env: NodeJS.ProcessEnv,
+  id: string,
+  project: string | null,
+): Promise<void> {
+  if (project === null) return;
+  const deadline = procTree.now() + procsDeps.dockerMs;
+  while (
+    procTree.now() < deadline &&
+    otherStart(
+      store,
+      env,
+      id,
+      (_, extra) =>
+        extra.docker?.project === project &&
+        extra.stopping !== null &&
+        ["same", "unknown"].includes(identity(extra.stopping.pid, extra.stopping.start)),
+    )
+  )
+    await procTree.sleep(200);
+}
+
+/**
+ * Look at the containers of the open row `id` and write them down. One that
+ * took the place of another row's container (this start recreated it) goes to
+ * that row: starting a stack again does not take it from whoever made it.
+ * False when docker could not be asked.
+ */
+export function recordContainers(
+  store: ThreadsStore,
+  env: NodeJS.ProcessEnv,
+  at: { id: string; cwd: string; last?: boolean; timeoutMs?: number },
+): boolean {
+  const extra = readExtra(env, at.id);
+  if (!extra?.docker) return true;
+  const seen = sampleDocker(procsDeps.docker, extra.docker, extra.containers ?? [], { ...at, env });
+  if (!seen) return false;
+  store.write(() => {
+    updateExtra(env, at.id, { containers: seen.containers, docker: seen.start });
+    for (const { from, to } of seen.replaced) {
+      const maker = otherStart(
+        store,
+        env,
+        at.id,
+        (_, other) => !!other.docker && from.every((id) => other.containers?.includes(id)),
+      );
+      const known = maker && readExtra(env, maker.id)?.containers;
+      if (known) updateExtra(env, maker.id, { containers: [...new Set([...known, ...to])] });
+    }
+  });
+  return true;
+}
+
+/**
  * The supervisor takes over the start `id`, in one transaction with the look
  * of any other start: false when its reservation was ended meanwhile (stopped,
  * or its starter died and another start took the name).
@@ -336,13 +465,9 @@ export const dropStart = (store: ThreadsStore, id: string, reason: string): void
   );
 };
 
-/** `docker compose … up`, `docker-compose up` and `docker run` start containers. */
-export function procKind(argv: readonly string[]): ProcKind {
-  const words = argv.map((word) => path.basename(word));
-  if (words[0] === "docker-compose" && words.includes("up")) return "docker";
-  if (words[0] === "docker" && (words.includes("run") || words.includes("up"))) return "docker";
-  return "server";
-}
+/** A compose `up` and a `run` of docker, podman or nerdctl start containers. */
+export const procKind = (argv: readonly string[]): ProcKind =>
+  parseDocker(argv) ? "docker" : "server";
 
 // ---------------------------------------------------------------------------
 // ownership
@@ -366,6 +491,29 @@ export function orphanReason(env: NodeJS.ProcessEnv, row: ProcRow): string | nul
     return `its owner's host pid ${row.hostPid} now belongs to another process`;
   return null;
 }
+
+/**
+ * Why a sweep names a docker row, or null. It never takes containers down: a
+ * host that is gone, or a stop left undone, does not prove that the session
+ * will not come back.
+ */
+function dockerOrphan(env: NodeJS.ProcessEnv, row: ProcRow): string | null {
+  const retry = readExtra(env, row.id)?.retry;
+  if (retry) return `its stop was not done (${retry}): \`workit stop ${row.id}\` tries again`;
+  const gone = orphanReason(env, row);
+  if (gone === null) return null;
+  const host = gone === UNKNOWN_OWNER ? "its owner's host pid is unknown" : gone;
+  return `${host}, but its session can come back, so its containers stay: \`workit stop ${row.id}\` stops them`;
+}
+
+/** What `workit ps` adds to a docker row that nothing will stop by itself, or null. */
+export const dockerNote = (env: NodeJS.ProcessEnv, row: ProcRow): string | null =>
+  row.kind !== "docker" ||
+  row.endedAt !== null ||
+  isTerminalRow(row) ||
+  (orphanReason(env, row) === UNKNOWN_OWNER && !readExtra(env, row.id)?.retry)
+    ? null
+    : dockerOrphan(env, row);
 
 /** A row started with no agent session (a plain terminal): only `workit stop <id>` stops it. */
 export const isTerminalRow = (row: ProcRow): boolean => row.host === null;
@@ -458,6 +606,8 @@ export type StopContext = {
   graceMs?: number;
   store?: ThreadsStore;
   now?: () => number;
+  /** Rows the same call stops too: they do not keep each other's containers. */
+  together?: ReadonlySet<string>;
 };
 
 export type StoppedProc = {
@@ -468,11 +618,19 @@ export type StoppedProc = {
   outcome: "stopped" | "cancelled" | "gone" | "reused";
   signal: "SIGTERM" | "SIGKILL" | null;
   containers: string[];
+  /** Docker rows: why the stack was not taken down, or what stays. */
+  notes: string[];
   /** The ledger row, or why it was not written. */
   recorded: { id: string } | { error: string };
 };
 
-export type SkippedProc = { id: string; cmd: string; reason: string };
+export type SkippedProc = {
+  id: string;
+  cmd: string;
+  reason: string;
+  /** Left on purpose (another session uses it): no failure. */
+  left?: true;
+};
 
 export type StopReport = {
   stopped: StoppedProc[];
@@ -482,22 +640,25 @@ export type StopReport = {
 
 /** How the registry runs docker; tests swap it for a fake. */
 export const procsDeps = {
-  docker: (
-    args: string[],
-    cwd?: string,
-  ): { status: number | null; stdout: string; stderr: string } => {
-    const run = spawnSync("docker", args, {
+  docker: ((args, { command = "docker", cwd, env, timeoutMs } = {}) => {
+    const run = spawnSync(command, args, {
       cwd,
+      env,
       encoding: "utf8",
-      timeout: 60_000,
+      timeout: timeoutMs ?? 60_000,
+      // A client that hangs may ignore SIGTERM too, and spawnSync waits for its exit.
+      killSignal: "SIGKILL",
       windowsHide: true,
     });
     return {
       status: run.error ? null : run.status,
       stdout: run.stdout ?? "",
-      stderr: run.stderr ?? "",
+      stderr: run.stderr || (run.error?.message ?? ""),
+      timedOut: !!run.error && "code" in run.error && run.error.code === "ETIMEDOUT",
     };
-  },
+  }) as DockerRunner,
+  /** How long all docker calls of one stop may take together. */
+  dockerMs: 60_000,
   graceMs: STOP_GRACE_MS,
   /**
    * How a stop reaches the process: `auto` signals the group itself on POSIX
@@ -567,13 +728,6 @@ export async function stopViaSupervisor(
   };
 }
 
-/** Running container ids (`docker ps -q --no-trunc`), or null when docker cannot be asked. */
-export function dockerIds(cwd?: string): string[] | null {
-  const run = procsDeps.docker(["ps", "-q", "--no-trunc"], cwd);
-  if (run.status !== 0) return null;
-  return run.stdout.split(/\s+/u).filter(Boolean);
-}
-
 /** Run `fn` on the context's store, or on one opened (and closed once `fn` settles) for it. */
 const withStore = async <T>(
   context: Pick<StopContext, "store" | "env">,
@@ -599,6 +753,116 @@ async function startEnded(env: NodeJS.ProcessEnv, id: string, graceMs: number): 
     await procTree.sleep(50);
 }
 
+/**
+ * End the client of a docker row at once. No SIGTERM: on one, an attached
+ * `compose up` stops the whole project, also what ran before it. Its
+ * containers are stopped by the registry afterwards.
+ */
+function killClient(row: ProcRow): GroupStop {
+  const who = row.pid === null ? "gone" : identity(row.pid, row.pidStart);
+  if (who === "reused") return { outcome: "reused" };
+  if (row.pgid === null || (who === "gone" && !groupAlive(row.pgid))) return { outcome: "gone" };
+  try {
+    procTree.kill(-row.pgid, "SIGKILL");
+    return { outcome: "stopped", signal: "SIGKILL" };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ESRCH") return { outcome: "gone" };
+    return { outcome: "refused", detail: (error as Error).message };
+  }
+}
+
+/** The other live start that uses what `row` made, or is starting the same stack now; null when none does. */
+function usedBy(
+  store: ThreadsStore,
+  env: NodeJS.ProcessEnv,
+  row: ProcRow,
+  made: readonly string[],
+  project: string | null,
+  together: ReadonlySet<string> | undefined,
+): string | null {
+  let how = "";
+  const other = otherStart(store, env, row.id, (candidate, extra) => {
+    if (together?.has(candidate.id)) return false;
+    const { docker } = extra;
+    if ([...(extra.containers ?? []), ...(docker?.uses ?? [])].some((id) => made.includes(id)))
+      how = "uses its containers";
+    else if (
+      project !== null &&
+      docker?.project === project &&
+      !docker.settled &&
+      supervisorAlive(env, candidate.id)
+    )
+      how = "is starting the same stack";
+    else return false;
+    return true;
+  });
+  return other
+    ? `${other.id} of ${other.session ? `session ${other.session}` : "a terminal"} ${how}, so they stay`
+    : null;
+}
+
+/** Take away the containers of a docker row whose client has ended. */
+function stopContainers(
+  store: ThreadsStore,
+  row: ProcRow,
+  env: NodeJS.ProcessEnv,
+  together: ReadonlySet<string> | undefined,
+): { failed: string | null; left?: true; notes: string[]; containers: string[] } {
+  const deadline = Date.now() + procsDeps.dockerMs;
+  const unasked = "docker could not be asked for its containers";
+  const notes: string[] = [];
+  let extra = readExtra(env, row.id);
+  if (extra?.docker && !extra.docker.settled && extra.docker.before) {
+    // Only while its supervisor runs: what appeared since is somebody else's.
+    if (supervisorAlive(env, row.id)) {
+      const at = { id: row.id, cwd: row.cwd, last: true, timeoutMs: procsDeps.dockerMs };
+      if (!recordContainers(store, env, at)) return { failed: unasked, notes, containers: [] };
+      extra = readExtra(env, row.id);
+    } else
+      notes.push(
+        `its start was cut off before its containers were written down: look for others with \`docker ps -a${extra.docker.project ? ` --filter label=com.docker.compose.project=${extra.docker.project}` : ""}\``,
+      );
+  }
+  const containers = extra?.containers ?? null;
+  if (containers === null) {
+    const why =
+      "docker could not be asked at its start: its containers are not known, none touched";
+    return { failed: null, notes: [why], containers: [] };
+  }
+  // A row from before #1248 has only ids that ran after its start: stopped, never removed.
+  const start = extra?.docker ?? {
+    engine: ["docker"],
+    compose: null,
+    env: {},
+    project: null,
+    before: null,
+    uses: [],
+    networks: [],
+    volumes: [],
+    settled: true,
+    ports: [],
+  };
+  if (!containers.length && !start.uses.length && !start.networks.length)
+    return { failed: null, notes, containers };
+  updateExtra(env, row.id, {
+    stopping: { pid: process.pid, start: procTree.start(process.pid) },
+  });
+  try {
+    const user = usedBy(store, env, row, containers, start.project, together);
+    if (user && containers.length) return { failed: user, left: true, notes, containers };
+    const done = stopDocker(procsDeps.docker, start, containers, {
+      cwd: row.cwd,
+      env,
+      timeoutMs: Math.max(1, deadline - Date.now()),
+      remove: !!extra?.docker,
+    });
+    if (extra?.docker) updateExtra(env, row.id, { docker: { ...start, volumes: done.volumes } });
+    return { failed: done.failed, notes: [...notes, ...done.notes], containers };
+  } finally {
+    updateExtra(env, row.id, { stopping: null });
+  }
+}
+
 /** Stop one row (no ownership or keep check: the caller made it) and record proc.stopped. */
 export async function stopProc(
   store: ThreadsStore,
@@ -620,35 +884,48 @@ export async function stopProc(
     if (cancelled) await startEnded(context.env, row.id, context.graceMs ?? procsDeps.graceMs);
   }
   const extra = readExtra(context.env, row.id);
-  const containers = row.kind === "docker" ? (extra?.containers ?? null) : [];
-  if (containers?.length) {
-    // Stop only what this start created: never down, rm, -v or prune (ruling 4).
-    const stopped = procsDeps.docker(["stop", ...containers], row.cwd);
-    if (stopped.status !== 0)
-      return {
-        id: row.id,
-        cmd: row.cmd,
-        reason: `docker stop failed: ${(stopped.stderr || stopped.stdout).trim().split("\n")[0] || `exit ${stopped.status}`}`,
-      };
-  }
-  const graceMs = context.graceMs ?? procsDeps.graceMs;
+  const docker = row.kind === "docker";
+  // `docker run` passes SIGTERM on to its own container only; compose to the whole project.
+  const atOnce = docker && (extra?.containers !== null || !!extra.docker?.compose);
+  const graceMs = atOnce ? 0 : (context.graceMs ?? procsDeps.graceMs);
   // A browser has no supervisor: it is signalled itself (its group only when it leads one).
   const viaSupervisor =
     (procsDeps.stopVia === "supervisor" || procTree.platform === "win32") &&
     row.kind !== "browser" &&
+    // A detached start (`up -d`): its command ended on its own, and its supervisor with it.
+    !(docker && extra?.exitCode != null) &&
     (row.pid !== null || row.pgid !== null);
   const result = viaSupervisor
     ? await stopViaSupervisor(context.env, row, reason, graceMs)
-    : await stopGroup(
-        {
-          pid: row.pid,
-          pgid: row.pgid,
-          pidStart: row.pidStart,
-          group: row.kind !== "browser" || row.pgid !== null,
-        },
-        graceMs,
-      );
-  if (result.outcome === "refused") return { id: row.id, cmd: row.cmd, reason: result.detail };
+    : atOnce
+      ? killClient(row)
+      : await stopGroup(
+          {
+            pid: row.pid,
+            pgid: row.pgid,
+            pidStart: row.pidStart,
+            group: row.kind !== "browser" || row.pgid !== null,
+          },
+          graceMs,
+        );
+  const { failed, left, notes, containers } = docker
+    ? stopContainers(store, row, context.env, context.together)
+    : { failed: null, left: undefined, notes: [], containers: [] };
+  if (failed !== null) {
+    // The row stays, listed with its `workit stop <id>`.
+    if (reason !== "restart") updateExtra(context.env, row.id, { retry: failed });
+    return {
+      id: row.id,
+      cmd: row.cmd,
+      reason: [failed, ...notes].join("; "),
+      ...(left ? { left } : {}),
+    };
+  }
+  if (result.outcome === "refused") {
+    // Its containers are gone: from here only its client keeps the row.
+    if (docker) updateExtra(context.env, row.id, { containers: [], docker: null });
+    return { id: row.id, cmd: row.cmd, reason: result.detail };
+  }
   const signal = result.outcome === "stopped" ? result.signal : null;
   const outcome = cancelled ? "cancelled" : result.outcome;
   const endReason =
@@ -665,7 +942,8 @@ export async function stopProc(
     reason,
     outcome,
     signal,
-    containers: containers ?? [],
+    containers,
+    ...(notes.length ? { notes } : {}),
   });
   return {
     id: row.id,
@@ -673,7 +951,8 @@ export async function stopProc(
     cwd: row.cwd,
     outcome,
     signal,
-    containers: containers ?? [],
+    containers,
+    notes,
     recorded: row2.ok ? { id: String(row2.value.id) } : { error: row2.error },
   };
 }
@@ -819,10 +1098,11 @@ export async function stopProcesses(
       rows = selected.rows;
       report.skipped.push(...selected.skipped);
     }
+    const together = new Set(rows.map((row) => row.id));
     for (const row of rows) {
-      const outcome = await stopProc(store, row, reason, context);
+      const outcome = await stopProc(store, row, reason, { ...context, together });
       if (isStopped(outcome)) report.stopped.push(outcome);
-      else report.failed.push(outcome);
+      else report[outcome.left ? "skipped" : "failed"].push(outcome);
     }
     return report;
   });
@@ -836,9 +1116,19 @@ export type OrphanReport = StopReport & {
   apply: boolean;
 };
 
+/** Docker answers, and nothing the row made or used is there any more: only the row is left. */
+function containersGone(env: NodeJS.ProcessEnv, row: ProcRow): boolean {
+  const { docker, containers, retry } = readExtra(env, row.id) ?? {};
+  // A stop left undone may still have a network to remove and volumes to name.
+  if (!docker?.settled || !containers || retry) return false;
+  const ids = [...containers, ...docker.uses];
+  return stillThere(procsDeps.docker, docker, ids, env)?.length === 0;
+}
+
 /**
  * Find registered processes whose owner is gone (ruling B) and, with
- * `apply`, stop them with reason `orphan`. Kept rows (by a decision or by
+ * `apply`, stop them with reason `orphan`; containers are only listed
+ * (`dockerOrphan`). Kept rows (by a decision or by
  * workspace `cleanup: keep`) and rows started outside an agent session are
  * reported and left running.
  */
@@ -864,6 +1154,14 @@ export async function reapOrphans(
           cmd: row.cmd,
           reason: `started outside an agent session: only \`workit stop ${row.id}\` stops it`,
         });
+        continue;
+      }
+      if (row.kind === "docker") {
+        const listed = dockerOrphan(context.env, row);
+        if (listed === null) continue;
+        if (apply && containersGone(context.env, row))
+          endProc(store, row.id, "found gone: its containers were removed");
+        else report.unknown.push({ id: row.id, cmd: row.cmd, reason: listed });
         continue;
       }
       const why = orphanReason(context.env, row);

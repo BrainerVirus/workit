@@ -14,7 +14,9 @@
 //     left alone, since `workit check` would run it without the lease anyway.
 // A dev server (`ng serve`, `npm run dev`, `docker compose up`; core/heavy.ts
 // serverCommand) is routed the same way to `workit run --bg -- <cmd>` (#328):
-// the process registry starts it detached, owned by this session.
+// the process registry starts it detached, owned by this session. So is a
+// start that leaves containers running (`up -d`, `docker run -d`, #1248), on
+// this machine's daemon only.
 import { claudeRules, codexRules, opencodeRules, type RuleRead } from "../core/heavy-rules";
 import { lightCommand } from "../check-config";
 import { heavyPlan, serverPlan, workitOnPath, type HeavyPlan } from "../core/heavy";

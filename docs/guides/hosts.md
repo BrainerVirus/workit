@@ -370,6 +370,11 @@ that names such a call prints it whole.
 Any agent Workit does not ship (`general`, `explore`, your own) just runs: it
 needs no assignment, holds no worktree and is no Workit worker, unless its
 prompt names a waiting worker (`WORKER: <id>` or a brief's `BINDING:` line).
+Launch as many in one step as you like.
+
+When a worker's subagent finishes, its row says `completed` with the subagent's
+last message, unless the worker reported itself: you close nothing by hand.
+`workit_worker` `cancel` is for work you give up.
 
 Other launches bind the assigned worker their prompt names. Paste the
 brief `workit fanout brief` renders: its `BINDING:` line names the slice, the

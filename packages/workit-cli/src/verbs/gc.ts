@@ -241,6 +241,7 @@ const procLines = (data: OrphanReport): string[] => [
     const verb = !data.apply ? "would stop" : stopped ? "stopped" : "not stopped";
     return `${verb} ${entry.id}: ${entry.reason} -- ${entry.cmd}`;
   }),
+  ...data.stopped.flatMap((entry) => entry.notes.map((note) => `${entry.id}: ${note}`)),
   ...data.failed.map((entry) => `not stopped ${entry.id}: ${entry.reason}`),
   ...data.unknown.map((entry) => `listed ${entry.id}: ${entry.reason} -- ${entry.cmd}`),
   ...data.skipped.map((entry) => `kept ${entry.id}: ${entry.reason} -- ${entry.cmd}`),

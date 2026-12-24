@@ -598,22 +598,43 @@ test("G an index in memory, W the file is appended to, edited in place or replac
   expect(whats()).toEqual([]);
 });
 
+/** Rename at `at` (epoch ms), whatever the clock says: the reflog keeps whole seconds. */
+const renameAt = (root: string, at: number, from: string, to: string): void => {
+  const run = spawnSync("git", ["branch", "-m", from, to], {
+    cwd: root,
+    encoding: "utf8",
+    timeout: 30_000,
+    env: {
+      ...process.env,
+      PATH: process.env.PATH,
+      GIT_COMMITTER_NAME: "t",
+      GIT_COMMITTER_EMAIL: "t@example.invalid",
+      GIT_COMMITTER_DATE: `@${Math.floor(at / 1000)} +0000`,
+    },
+  });
+  if (run.status !== 0) throw new Error(run.stderr);
+};
+
 test("G a supersede link across a rename and an index in memory, W the branch is renamed away and back with no ledger write, T each read follows the name it has now", () => {
   const { root, file } = repo();
   const actor = { host: "opencode", session: "lead:judge", agentId: null };
-  const verdict = (id: string, branch: string, ago: number, more: object = {}) =>
+  // After the branch was made, in steps of its own: no wait between them counts.
+  const start = Date.now() + 60_000;
+  const minute = (nth: number): number => start + nth * 60_000;
+  const verdict = (id: string, branch: string, at: number, more: object = {}) =>
     sealed(
       { type: "verdict", observer: "agent_asserted", kind: "review", actor, branch, ...more },
       id,
-      new Date(Date.now() - ago).toISOString(),
+      new Date(at).toISOString(),
       null,
     ).line;
-  git(root, "branch", "-m", "feature/x", "feature/old");
-  git(root, "branch", "-m", "feature/old", "feature/new");
+  renameAt(root, minute(0), "feature/x", "feature/old");
+  renameAt(root, minute(2), "feature/old", "feature/new");
   // Judged as feature/old, renamed, then superseded as feature/new.
   writeFileSync(
     file,
-    verdict("bad", "feature/old", 0) + verdict("good", "feature/new", 0, { supersedes: "bad" }),
+    verdict("bad", "feature/old", minute(1)) +
+      verdict("good", "feature/new", minute(3), { supersedes: "bad" }),
   );
   settle(file);
   const marks = () => {
@@ -632,12 +653,12 @@ test("G a supersede link across a rename and an index in memory, W the branch is
     [false, true],
   ];
   expect(marks()).toEqual(linked);
-  git(root, "branch", "-m", "feature/new", "feature/other");
+  renameAt(root, minute(4), "feature/new", "feature/other");
   expect(marks()).toEqual(loose);
   // The other way: what is in memory was read under the other name.
   settle(file);
   expect(marks()).toEqual(loose);
-  git(root, "branch", "-m", "feature/other", "feature/new");
+  renameAt(root, minute(5), "feature/other", "feature/new");
   expect(marks()).toEqual(linked);
 });
 

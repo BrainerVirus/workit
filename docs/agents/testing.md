@@ -116,7 +116,8 @@ moved on without it, nor about what its head comment lists as not modelled:
   write only when both are under one claim; an earlier read is its own step.
 - Where the code awaits, a step begins at every `await` that asks someone. The
   table in the model's head has each `await` of the functions its steps name,
-  and `test/models/models.test.ts` fails when the code has another.
+  and `test/models/models.test.ts` fails when the code has another. It counts
+  every `await`, and does not check their order.
 - A model says only what each step stands for, that rule, and a list of what is
   not modelled. Fix a defect in the code first. A limit that stays, or a defect
   until its fix, is a constant that lets it in and an entry in `MODELS`, named

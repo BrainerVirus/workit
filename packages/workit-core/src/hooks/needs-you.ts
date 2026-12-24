@@ -10,6 +10,7 @@ import { appendHookObserved, type StoredRow } from "../ledger";
 import { sessionAskRows } from "../ledger-queries";
 import {
   asksIn,
+  quoted,
   settledRow,
   shortId,
   waitingInSession,
@@ -72,10 +73,6 @@ const askedRow = (ask: Ask & { item: string }, via: AskedVia, known?: OpenAsk): 
     via: next.via,
   };
 };
-
-/** An agent's old words come back as a quote: no tag, no line of its own. */
-const quoted = (text: string): string =>
-  text.replace(/\s+/g, " ").replaceAll("<", "‹").replaceAll(">", "›").replaceAll('"', "'");
 
 const ID = /^\W*\[([0-9a-f]{6})\]\s*/;
 

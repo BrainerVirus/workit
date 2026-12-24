@@ -39,11 +39,88 @@ stop it: workit stop p1abc2def3
   the same moment one runs; the other waits until that one is up and names it.
   A start that fails or dies frees the name. `workit stop` on a process that
   is still starting cancels the start: its command does not run on.
-- `docker compose up`, `docker-compose up` and `docker run` are docker rows,
-  outside that one-per-name rule: each start runs. Workit records the containers the start created (the difference in
-  `docker ps -q` before and after) and a stop runs `docker stop` on exactly
-  those. It never runs `down`, `rm`, `-v` or `prune`. When docker can't be
-  asked, the row is report-only.
+- `docker compose up`, `docker-compose up` and `docker run` are docker rows, and
+  so are the same commands of podman and nerdctl. They are outside that
+  one-per-name rule: each start runs. A stop takes their containers away
+  ([containers](#containers)).
+- A start that detaches (`docker compose up -d`, `docker run -d`) behaves as it
+  does in a shell: `run` prints the command's output on stdout, waits for it to
+  end and returns its exit code. On stderr it adds the id, the published ports
+  and the `workit stop` call. If your shell gives up first, the start goes on.
+- `docker compose up -d` again for the same stack in the same checkout refreshes
+  its row. The containers the second `up` makes belong to that row too.
+
+## What the shell hook sends here
+
+On an agent's shell call, the hook sends a dev server and a docker start that
+leaves containers running to `workit run --bg`. Claude Code and OpenCode rewrite
+the single command. Codex refuses it and names the exact call, and so does every
+host for a chain such as `docker compose up -d && curl …`.
+
+| Sent to `workit run --bg` | Left as typed |
+| --- | --- |
+| `docker compose up`, with or without `-d` | `up --abort-on-container-exit`, `--exit-code-from`, `--no-start` |
+| `docker run -d` | `docker run` without `-d` |
+| the same for `docker-compose`, podman and nerdctl | `docker compose run`, `exec`, `build`, `pull`, `ps`, `logs` |
+| | another daemon: `--context`, `-H`, `DOCKER_HOST`, `DOCKER_CONTEXT`, `ssh`, `sudo` |
+| | a script or `make` target that starts containers inside |
+| | a detached start when `CI` is set |
+
+The call a refusal names carries every literal `cd`, `pushd` and variable that
+reaches the docker command. When one can't be told (a variable set in the chain,
+`source`, `popd`) or the compose file comes on stdin (`-f -`), the refusal names
+no call and says what to do, because a guess could hit another stack.
+
+Your own terminal is never touched.
+
+## Containers
+
+A stopped container keeps its name, so a stack that is only stopped gets in the
+way of the next start. Stopping a stack therefore takes it down:
+
+```sh
+docker compose <the flags of the start> -p <project> down --remove-orphans
+```
+
+It runs in the directory of the start, with the start's files, profiles and
+`COMPOSE_*` and `DOCKER_*` variables. It never gets `-v` or `--rmi`, so volumes
+and images stay.
+
+What existed before the start is never the start's. `down` runs only when the
+start created every container of the project. Otherwise Workit stops and removes
+only the ones it created, and prints why:
+
+```text
+p1abc2def3: not taken down: 1 container of project shop not created by this start; only its own were stopped and removed
+```
+
+A container counts as created by the start when all of these are true:
+
+- For compose, its labels have the project, directory and files of the start.
+  For `docker run`, it has the label `dev.workit.proc=<id>`, which Workit adds.
+- It was not there before, and it appeared before the stack was up. A container
+  you add later is not counted.
+- Its service (or its name, for `docker run`) had no container before the start,
+  running or stopped. When `up -d` recreates a changed service, the new
+  container still belongs to whoever had the old one.
+
+| The container | On a stop |
+| --- | --- |
+| created by this start | stopped and removed |
+| there before the start, also when this start woke or recreated it | left alone |
+| added by hand, or recreated by you | left alone |
+| created by this start, and another session ran `up` on the stack since | left while that session's row lives; `workit ps` names both |
+
+Removing a container leaves its anonymous volumes attached to nothing. Workit
+keeps them and prints each one's id and where it was mounted.
+
+If `down` fails, for example because the compose file can't be read, Workit
+removes the start's own containers and networks one by one. All docker calls of
+one stop share 60 s. If they don't finish, or docker doesn't answer, the row
+stays, listed with the `workit stop <id>` that tries again ([orphans](#orphans)).
+
+If docker couldn't be asked at the start, Workit doesn't know the containers. It
+touches none of them and says so.
 
 ## Memory
 
@@ -72,11 +149,13 @@ workit ps --all           # with the recently ended ones
 workit stop p1abc2def3
 workit stop --within .    # everything started in this checkout
 workit stop --session <id>
-workit stop --orphans     # processes whose owner's host process is gone
+workit stop --orphans     # processes whose owner's host process is gone (containers are only listed)
 workit run --bg --restart p1abc2def3
 ```
 
-A stop sends SIGTERM to the process group, waits 10 s, then sends SIGKILL.
+A stop sends SIGTERM to the process group, waits 10 s, then sends SIGKILL. The
+client of a docker row gets SIGKILL at once: on SIGTERM, an attached
+`compose up` stops the whole project, including what ran before it.
 Before each signal it checks the leader is still the process it recorded (its
 start time): a pid that another process took is never signalled, and the row
 ends saying so. Every stop writes a `proc.stopped` ledger row with the reason.
@@ -103,6 +182,15 @@ workit gc --procs          # list the orphans
 workit gc --procs --apply  # stop them, with a proc.stopped ledger row each
 ```
 
+Containers are different: a host that is gone doesn't prove that the session is
+over, because OpenCode restarts and its sessions go on. No sweep takes
+containers down. Only the end of their session, the delivery of its work or
+slice, and `workit stop <id>` do. A stop left undone and a stack whose host is
+gone stay, and these name them with their `workit stop <id>`:
+
+- `workit ps`, at the end of the row
+- `workit gc --procs` and `workit stop --orphans`, as `listed`
+
 ## When a session ends
 
 When the host session ends, Workit stops the processes it registered, and its
@@ -126,10 +214,14 @@ every 10 minutes per user.
 Each host has its own end event. Claude Code's SessionEnd ends a session on
 logout, exit or `other`. Codex has one, but it can't tell a
 subagent's end from the session's, so Workit doesn't use it: a Codex
-session's processes stop at the next session start after Codex exits.
+session's processes stop at the next session start after Codex exits, and its
+containers stay until you stop them.
 OpenCode has neither a start nor an exit event. A deleted OpenCode session's processes stop. The reap runs on the first
 event the plugin sees after OpenCode starts. A server that exits leaves its
-processes to the next reap, from any host. The [host parity
+processes to the next reap, from any host. An OpenCode server often runs for
+days, so finishing the work in a session stops nothing by itself: run
+`workit stop --within .` then. After a restart its sessions' containers are
+still there. The [host parity
 table](../agents/hosts.md#host-parity) has the details per host.
 
 ## Automation browsers
@@ -192,6 +284,18 @@ processes it takes about 16 ms.
 
 ## Limits
 
+- A container that somebody else creates in the same project, directory and
+  files while the agent's `up` still runs, for a service that had none before,
+  counts as the session's and goes with it. Named volumes stay; an anonymous one
+  stays detached and is named.
+- Only what goes through `workit run --bg` is registered. Containers that a
+  script or a `make` target starts are not: start those with
+  `workit run --bg -- docker compose up -d` yourself.
+- A person's own `up` on a stack an agent created is not known to Workit: a
+  service it recreates stays, one it leaves unchanged goes down with the agent's
+  session.
+- A container that `compose up --watch` rebuilds after the stack is up counts as
+  not created by the start, so that stack is not taken down.
 - Automation browsers on Windows are found and classified the same way, but
   they are never stopped. Workit can't prove who owns one: Windows records no
   host process for a session, and Workit can't read another process's
@@ -222,7 +326,7 @@ processes it takes about 16 ms.
 | `<state>/threads.db` | the registry rows (`procs` table, [threads spec](../specs/threads.md)) |
 | `<state>/procs/logs/<id>.log` | the process's stdout and stderr |
 | `<state>/procs/notices/<session>.json` | RSS ceiling notices for one owner session |
-| `<state>/procs/rows/<id>.json` | per-row facts the table has no column for (name, command, host pid start, containers, start state; [sidecar](../specs/threads.md#the-per-row-sidecar)) |
+| `<state>/procs/rows/<id>.json` | per-row facts the table has no column for (name, command, host pid start, containers and how they were started, start state; [sidecar](../specs/threads.md#the-per-row-sidecar)) |
 | `<state>/procs/rows/<id>.stop` | a pending stop request for the row's supervisor (the Windows stop path) |
 | `<state>/procs/teardown.log` | what each session-end stop and session-start reap did, including why a row was kept (restarted past 1 MB) |
 | `<state>/procs/reap-at-start.stamp` | when the last session-start reap ran |
