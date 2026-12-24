@@ -2511,6 +2511,8 @@ for (const how of ["amended", "rebased"] as const)
       const out = spawnSync("git", ["-c", "user.name=u", "-c", "user.email=u@u", ...args], {
         cwd: existsSync(other) ? other : forge.root,
         encoding: "utf8",
+        timeout: 30_000,
+        stdio: ["ignore", "pipe", "pipe"],
       });
       if (out.status !== 0) throw new Error(out.stderr);
     };
