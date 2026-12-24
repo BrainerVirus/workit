@@ -307,3 +307,29 @@ test("Given an ask behind a clause without a comma, When the answer is read, The
   ])
     expect(guessed(answer), answer).toEqual([]);
 });
+
+test("Given an order in Spanish or Portuguese with que, or a choice named by its question word, When the answer is read, Then it is kept", () => {
+  for (const ask of [
+    "Necesito que apruebes el texto.",
+    "Preciso que você aprove o texto.",
+    "How we ship is your call.",
+    "Which one goes first is up to you.",
+  ])
+    expect(guessed(ask), ask).toEqual([ask]);
+  expect(guessed("No necesito que apruebes nada.")).toEqual([]);
+});
+
+test("Given a sentence that nothing needs the person, When it is about a part, Then it silences nothing; about the whole, an order still stays", () => {
+  const waits = "The upload is waiting for your OK.";
+  for (const part of ["Nothing in the docs needs you.", "Nothing needs you in the docs."])
+    expect(guessed(`${part}\n\n${waits}`), part).toEqual([waits]);
+  for (const whole of [
+    "Nothing needs you.",
+    "The tests run, and nothing needs you right now.",
+    "Nothing needs you until the release is out.",
+  ]) {
+    expect(guessed(`${whole}\n\n${waits}`), whole).toEqual([]);
+    for (const order of ["I need your approval to merge.", "Tell me which color to use."])
+      expect(guessed(`${whole}\n\n${order}`), whole).toEqual([order]);
+  }
+});
