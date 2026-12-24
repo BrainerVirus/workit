@@ -65,7 +65,7 @@ import {
   type PrStatusDoc,
 } from "./forge/report";
 import type { ResolvedForge } from "./forge/resolve";
-import type { ForgeResult, MergeMethod, PrState } from "./forge/types";
+import type { ForgeResult, MergeMethod, PrRef, PrState } from "./forge/types";
 import { executePush, pushPreflight, recordedRemoteTip, type PushPlan } from "./git/ops";
 import {
   currentBranch,
@@ -115,6 +115,8 @@ export type StackEntry = {
    * content_changed stop, so the next sync compares against the original.
    */
   pendingRestack?: { from: string; tip: string; onto: string } | null;
+  /** The PR that merged an earlier branch of this name: never this branch's PR. */
+  formerPr?: number;
 };
 
 export type StackFile = {
@@ -457,6 +459,7 @@ function parseStack(raw: unknown): StackFile | null {
             },
           }
         : {}),
+      ...(typeof item.formerPr === "number" ? { formerPr: item.formerPr } : {}),
     });
   }
   return {
@@ -562,6 +565,75 @@ export function stackParentsOf(cwd: string, branch: string): string[] {
   }
   return [...parents];
 }
+
+export type OpenParents = {
+  /** The branches still open below `branch`: the bases its PR may have. */
+  parents: string[];
+  /** The trunk of the stack whose branches below `branch` all merged, else null. */
+  trunk: string | null;
+  /** The parents passed over because their PR merged. */
+  merged: Array<{ branch: string; pr: number }>;
+  /** A parent whose PR could not be looked up: it is kept as a parent. */
+  unread: string | null;
+};
+
+/**
+ * `stackParentsOf`, with the forge asked about each parent: one whose PR
+ * merged is no base, whether or not `stack sync` recorded that, so the next
+ * open branch below it is, else the trunk. A parent made again since its PR
+ * merged is open.
+ */
+export function openParentsOf(cwd: string, resolved: ResolvedForge, branch: string): OpenParents {
+  const out: OpenParents = { parents: [], trunk: null, merged: [], unread: null };
+  const stacks = listStacks(cwd);
+  if (!stacks.ok) return out;
+  const parents = new Set<string>();
+  for (const stack of stacks.data) {
+    const entry = stack.branches.find((item) => item.branch === branch && !item.merged);
+    if (!entry) continue;
+    const trunkSha = trunkTip(cwd, remoteFor(cwd, resolved, stack.trunk), stack.trunk);
+    const seen = new Set([branch]);
+    let name = entry.parent;
+    while (name !== stack.trunk && !seen.has(name)) {
+      seen.add(name);
+      const parent = stack.branches.find((item) => item.branch === name);
+      if (!parent) break;
+      if (!parent.merged) {
+        const found = findBranchPr(resolved, name);
+        if (!found.ok) out.unread = `${name}: ${found.error}`;
+        const ref = found.ok ? found.data : null;
+        const tip = branchTip(cwd, name);
+        const landed =
+          ref?.state === "merged" &&
+          ref.number > (parent.formerPr ?? 0) &&
+          (!tip ||
+            standing(cwd, { remote: resolved.baseRemote, tip, head: ref.headSha, trunkSha }) !==
+              "other");
+        if (!landed) {
+          if (branchKnown(cwd, name)) parents.add(name);
+          break;
+        }
+        out.merged.push({ branch: name, pr: ref.number });
+      }
+      name = parent.parent;
+    }
+    if (name === stack.trunk) out.trunk ??= stack.trunk;
+  }
+  out.parents = [...parents];
+  return out;
+}
+
+/** The newest PR of `branch` from our head repository, the open one first. */
+const findBranchPr = (
+  resolved: ResolvedForge,
+  branch: string,
+  sha: string | null = null,
+): ForgeResult<PrRef | null> =>
+  resolved.forge.findPr(branch, {
+    owner: resolved.headRepo.split("/")[0] ?? null,
+    projectId: resolved.headProjectId,
+    sha,
+  });
 
 /** `branch` exists locally or as origin's remote-tracking branch (a deleted parent is no base). */
 const branchKnown = (cwd: string, branch: string): boolean =>
@@ -1178,6 +1250,61 @@ function oldParentVersion(
     if (isAncestor(cwd, sha, child) && !isAncestor(cwd, sha, parentSha)) return sha;
   }
   return null;
+}
+
+/**
+ * How a branch's tip stands to the head its PR merged at:
+ * - `landed`: nothing on it is missing from that head or the trunk, also when
+ *   the forge rebased the head;
+ * - `beyond`: the merged head with commits on top;
+ * - `other`: separate work, as when a merged branch's name is used again;
+ * - `unclear`: git cannot tell (the head amended elsewhere, or not to be had).
+ */
+type Standing = "landed" | "beyond" | "other" | "unclear";
+
+function standing(
+  cwd: string,
+  input: {
+    /** Where a head missing here is fetched from; null reads only what is here. */
+    remote: string | null;
+    tip: string;
+    head: string | null;
+    trunkSha: string | null;
+    /** What the branch was built on: lets a squash on the trunk prove it landed. */
+    base?: string | null;
+  },
+): Standing {
+  const { remote, tip, head, trunkSha, base = null } = input;
+  if (tip === head || (trunkSha && isAncestor(cwd, tip, trunkSha))) return "landed";
+  if (
+    base &&
+    trunkSha &&
+    hasOwnCommits(cwd, tip, base) &&
+    isAncestor(cwd, base, tip) &&
+    squashedOnTrunk(cwd, base, tip, trunkSha)
+  )
+    return "landed";
+  if (!head) return "unclear";
+  if (remote && !hasCommit(cwd, head)) fetchRefs(cwd, remote, [head]);
+  if (!hasCommit(cwd, head)) return "unclear";
+  if (isAncestor(cwd, tip, head)) return "landed";
+  const fork = trunkSha ? mergeBase(cwd, trunkSha, tip) : null;
+  // A head merged as it was is in every later branch: only one that forks
+  // right at it goes on from it.
+  if (isAncestor(cwd, head, tip))
+    return fork !== null && fork !== head && isAncestor(cwd, head, fork) ? "other" : "beyond";
+  const shared = mergeBase(cwd, tip, head);
+  const own = fork ? commitKeys(cwd, `${fork}..${tip}`) : [];
+  const theirs = shared ? commitKeys(cwd, `${shared}..${head}`) : [];
+  if (own.length === 0 || theirs.length === 0) return "unclear";
+  const patches = new Set(theirs.map((commit) => commit.patch).filter(Boolean));
+  const subjects = new Set(theirs.map((commit) => commit.subject).filter(Boolean));
+  if (own.every((commit) => commit.patch && patches.has(commit.patch))) return "landed";
+  return own.some(
+    (commit) => (commit.patch && patches.has(commit.patch)) || subjects.has(commit.subject),
+  )
+    ? "unclear"
+    : "other";
 }
 
 type CommitKey = { sha: string; subject: string; patch: string | null };
