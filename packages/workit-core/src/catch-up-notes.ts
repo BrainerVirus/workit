@@ -122,18 +122,23 @@ export const dropNote = (
   cwd: string,
   actor: LedgerActor,
   { item, session, text }: KeptNote,
-  how: "done" | "confirmed" = "done",
+  how: "done" | "confirmed" | "replaced" = "done",
 ): LedgerResult<Record<string, unknown>> =>
   appendObserved(cwd, { type: "record.dropped", item, session, how, what: text, actor });
 
-/** A decision or a standing order that names a note by its id takes its place. */
+/**
+ * A decision or a standing order that names a note by its id takes its place.
+ * `by`: whose words it says they are; Workit cannot check that.
+ */
 export const confirmNotes = (
   cwd: string,
   actor: LedgerActor,
   texts: readonly (string | undefined)[],
+  by: "user" | "agent",
 ): void => {
   const ids = new Set(texts.flatMap((text) => text?.match(/\b[0-9a-f]{6}\b/g) ?? []));
   const notes = ids.size ? readNotes(cwd, null) : null;
   for (const note of notes?.ok ? notes.value : [])
-    if (ids.has(note.item.slice(0, 6))) dropNote(cwd, actor, note, "confirmed");
+    if (ids.has(note.item.slice(0, 6)))
+      dropNote(cwd, actor, note, by === "user" ? "confirmed" : "replaced");
 };

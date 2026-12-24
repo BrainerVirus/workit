@@ -107,7 +107,7 @@ const sections = (
       "open questions to the person",
       state.needsYou.map(
         (ask) =>
-          `${shortId(ask)} ${ask.via === "text" ? "? " : ""}"${cut(ask.text)}"${ask.recommend ? ` (you recommended: "${cut(ask.recommend)}")` : ""}`,
+          `${shortId(ask)} ${ask.via === "text" ? "? " : ""}"${cut(ask.text)}"${ask.recommend ? ` (you recommended: "${cut(ask.recommend)}")` : ""}${ask.piece ? ` (blocks: ${cut(ask.piece)})` : ""}`,
       ),
     ),
     section(
@@ -120,6 +120,13 @@ const sections = (
       state.decisions.map(
         (note) =>
           `${cut(note.text)}${note.why ? ` (why: ${cut(note.why)})` : ""}${on(note.branch)}`,
+      ),
+      full,
+    ),
+    section(
+      "decided by an agent while the user was away",
+      state.decided.map(
+        ({ text, undo, branch }) => `"${cut(text)}" (undo: ${quoted(undo)})${on(branch)}`,
       ),
       full,
     ),

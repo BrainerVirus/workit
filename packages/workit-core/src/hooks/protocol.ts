@@ -137,7 +137,7 @@ export type HookDecision =
    */
   | { kind: "update-input"; input: Record<string, unknown>; text: string | null }
   /** Stop/SubagentStop: keep working. */
-  | { kind: "continue"; reason: string }
+  | { kind: "continue"; reason: string; userMessage?: string }
   | { kind: "notice"; userMessage: string }
   /** compact.pre: what the host's compaction request has to ask for as well. */
   | { kind: "instructions"; text: string };

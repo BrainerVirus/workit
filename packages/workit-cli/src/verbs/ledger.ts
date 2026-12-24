@@ -1031,7 +1031,12 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
     );
     const lifted: string[] = [];
     if (decision.ok) {
-      confirmNotes(io.cwd, context.actor, [text, values.why, ...(values.ref ?? [])]);
+      confirmNotes(
+        io.cwd,
+        context.actor,
+        [text, values.why, ...(values.ref ?? [])],
+        /^\s*\[user\]/i.test(text) ? "user" : "agent",
+      );
       markKept(io, procs, decision.value.id);
       lifted.push(...liftSuperseded(io, decision.value.supersedes, procs));
     }
@@ -1757,7 +1762,7 @@ async function standing(io: Io, values: Values, args: string[]): Promise<number>
       what: rest.join(" "),
       stop: values.stop === true,
     });
-    if (order.ok) confirmNotes(io.cwd, context.actor, rest);
+    if (order.ok) confirmNotes(io.cwd, context.actor, rest, "user");
     return fromResult(io, order, (row) =>
       row.stop
         ? `recorded stop line ${row.id} for fanout ${fanout}; running workers stop and report on their next tool call`

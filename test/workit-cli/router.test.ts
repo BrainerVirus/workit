@@ -347,6 +347,7 @@ const JSON_ERROR_PATHS: Record<string, string[][]> = {
   fanout: [["plan"], ["check"]],
   ledger: [["list"]],
   "catch-up": [[], ["--done", "x"]],
+  away: [["--show"], ["--park", ""]],
   handoff: [[], ["--task"]],
   "test-audit": [["--bogus"], ["--diff", "no-such-base"]],
   deslop: [[], ["scan", "--bogus"], ["scan", "--diff", "no-such-base"], ["result"]],

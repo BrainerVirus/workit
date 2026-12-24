@@ -27,9 +27,18 @@ import type { HookInput, HostId } from "./protocol";
 import { workitRole } from "./steering";
 import { boundWorktree, standingRows } from "../ledger-queries";
 
-type Plan = { name: string; leads: string[]; branches: string[] };
+type PlanSlice = {
+  id: string;
+  branch: string;
+  base: string;
+  dependsOn: string[];
+  /** When this run of it was planned. */
+  since: string;
+};
+type Plan = { name: string; leads: string[]; branches: string[]; slices: PlanSlice[] };
 
-const readPlans = (store: string): Plan[] => {
+/** The fanout plans of a store, as far as a hook needs them. */
+export const readPlans = (store: string): Plan[] => {
   const dir = path.join(store, "fanouts");
   let names: string[];
   try {
@@ -49,14 +58,19 @@ const readPlans = (store: string): Plan[] => {
         Array.isArray(value)
           ? value.filter((item): item is string => typeof item === "string" && item !== "")
           : [];
+      const text = (value: unknown): string => (typeof value === "string" ? value : "");
+      const slices = (raw.slices as (Record<string, unknown> | null)[]).map((slice) => ({
+        id: text(slice?.id),
+        branch: text(slice?.branch),
+        base: text(slice?.base),
+        dependsOn: texts(slice?.dependsOn),
+        since: text(slice?.hashSince) || text(raw.createdAt),
+      }));
       plans.push({
         name: raw.name,
         leads: texts([raw.leadSession, ...texts(raw.formerLeads)]),
-        branches: texts(
-          raw.slices.map((slice) =>
-            slice && typeof slice === "object" ? (slice as { branch?: unknown }).branch : null,
-          ),
-        ),
+        branches: texts(slices.map(({ branch }) => branch)),
+        slices: slices.filter(({ id, branch }) => id && branch),
       });
     } catch {
       // An unreadable plan has no workers to tell.

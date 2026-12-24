@@ -114,11 +114,15 @@ what you or a decision recorded, and says that it was noted at a compaction and 
 - `workit catch-up` shows under **Noted** how many there are, and the newest ones since you
   were last here with their ids. `workit catch-up --noted` lists all of them.
 - `workit catch-up --done <id>` drops one, and the same words do not come back.
-- A note becomes a real one when a decision or a standing order names its id:
-  `workit ledger decision "<what>" --why "<why>" --ref <id>`.
+- A decision or a standing order that names its id takes its place:
+  `workit ledger decision "<what>" --why "<why>" --ref <id>`. Only one that says it is yours,
+  `workit ledger decision "[user] <what>" …`, or a standing order counts as confirmed by you;
+  any other decision with the id is the agent's own. Workit cannot tell who wrote the words:
+  an agent runs the same command and can write `[user]` too, so read a decision you do not remember.
 - A `?` stands before a note of any kind that names a risky step (allow, skip, ignore,
   disable, force, push, publish, merge, release, deploy, delete, without asking, `sudo`) or a
-  shell command. Only you are shown it, the agent is not. This goes by a list of words in
+  shell command. Workit shows it to you and does not give it to the agent; the host's own
+  summary, which the agent does get, keeps the line. This goes by a list of words in
   English, Spanish and Portuguese: the same said in other words is not caught.
   Two kinds still reach the agent: a line that only holds it back ("never touch X without
   asking"), and one script of the project by its name (`npm run lint`).
@@ -131,7 +135,8 @@ was asked for.
 
 On Claude Code and OpenCode; Codex gives a hook neither the request nor the summary, so
 there the agent only gets the recap. A subagent's session and a headless one keep nothing.
-On OpenCode nothing is asked when fewer than 6,000 tokens are left in the model's window.
+On OpenCode nothing is asked when fewer than 6,000 tokens are left in the model's window, not
+counting the model's output reserve (at most 8,000 of it).
 
 ## Catch up
 
@@ -188,6 +193,43 @@ are in `workit catch-up`. `workit catch-up --set off` turns it off
 It reads the ledger back to the day before you were last here, or a week when it finds no
 sign of you; when that is not far enough, Done says from when it counts. An older open
 question still shows, except a `?` one: `--expired` lists those.
+
+## I am away
+
+Say in your own words that you leave ("I'm going to lunch, go on"), and the agent runs
+`workit away`. You can run it in a terminal too. It holds for every session on this machine:
+
+- **A question waits, the work does not.** The host's question tool is refused, and the
+  question goes to **Needs you** with the agent's recommendation and the piece it blocks.
+  That piece and what depends on it wait; the agent goes on with the next free one: a slice
+  of its plan, the recorded next step, an issue you named.
+- **An agent that stops too early goes on**, once for each parked item, only if it made a commit or
+  began a piece since the last time, and at most five times in one absence, while a piece of its
+  plan is free. When all are parked it says so once and ends.
+- **Decided for you**: a choice that can be undone inside a branch that was not pushed is
+  taken, and listed with the command that undoes it. The command is the revert of one
+  commit, or puts the branch back over commits made since you left, by their
+  dates, and only while nothing came after. The agent wrote it: read it
+  before you run it. Everything else is parked.
+
+**It allows nothing.** No grant, gate, approval or permission reads it: what asked you before
+still asks, and what was refused still is. So a command your host asks about waits for you
+too, `workit away` itself included when no rule of yours allows it. Workit keeps only when you
+left and when you said you would be back, not what you said.
+
+It ends with your first message later than 30 minutes after you left, or when you say you are
+back: the agent then runs `workit away --end`, and you can too. An earlier message does not end
+it, and neither does the time you named. One line on your screen says that it is on: in Claude
+Code at the end of the answer or at your next message, in OpenCode after the next tool call or
+message. A headless run and a folder without git show none. Then the [catch-up](#catch-up) comes first.
+
+An agent can set it only in a session in which you typed in the last half hour, and once it ended it,
+only after another message of yours. Workit does not
+know what you typed, so whether you said it is the model's judgment: a wrong one costs you a
+question that waits, never a permission. On Codex, which has no question tool that a hook sees, the
+agent gets the line and the stop goes on; nothing is refused. In a folder without git, or a
+repository where Workit keeps nothing yet, a question cannot be kept for you, so it is asked as
+usual; only a new session there hears that you are away.
 
 ## Daily workflow
 
