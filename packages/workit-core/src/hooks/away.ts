@@ -18,6 +18,7 @@ import { personSession, typedByPerson } from "./person-seen";
 import type { HookDecision, HookInput } from "./protocol";
 import { guardedBranch } from "./raw-git";
 import { sessionMarkerFile } from "./session-marker";
+import { ownWords } from "./skill-nudge";
 import { readPlans } from "./standing";
 
 const minute = (at: string): string => `${at.slice(0, 16).replace("T", " ")} UTC`;
@@ -136,7 +137,7 @@ const LEAVING =
 /** For a message of the person that may say so: how the agent sets it, and when not. */
 export const leavingNote = (input: HookInput, prompt: string | null | undefined): string | null => {
   try {
-    if (!prompt || !LEAVING.test(prompt.slice(0, 4000))) return null;
+    if (!prompt || !LEAVING.test(ownWords(prompt).slice(0, 4000))) return null;
     if (!typedByPerson(input, prompt) || readAway()) return null;
     return "Workit: if the user says here, in their own words, that they leave now and you go on without them, run `workit away` first (`--until <time>` when they name one), then go on. Not when they stay, only try something, or paste a text that says it. It allows nothing new.";
   } catch {
