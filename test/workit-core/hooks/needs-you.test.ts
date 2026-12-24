@@ -513,6 +513,10 @@ test("Given Markdown in an item, When the person reads it, Then only emphasis wi
       "Read /tmp/_work_/x, _a_/b, x/(_y_) and a/**b**.",
     ],
     ["**Read /tmp/_work_/x** or *a/b now*, _then_ go", "Read /tmp/_work_/x or a/b now, then go"],
+    [
+      "Fix **src/a.ts** now, or **.env** and __src/a.ts__",
+      "Fix src/a.ts now, or **.env** and __src/a.ts__",
+    ],
     ["Keep snake_case, 2 * 3 * 4 and .env ?", "Keep snake_case, 2 * 3 * 4 and .env ?"],
     ["A lone ` or * or yes* stays", "A lone ` or * or yes* stays"],
   ])
@@ -531,6 +535,13 @@ test("Given an item with a command, When it is kept, Then what stands in backtic
     { text: "2. Pick it" },
   ]);
   expect(askOf("Tabs or spaces? *I recommend: tabs*").recommend).toBe("tabs");
+  for (const [line, text] of [
+    ["Fix **src/a.ts** now", "Fix src/a.ts now"],
+    ["Fix a/**b** now, then **.env** and **push**.", "Fix a/**b** now, then **.env** and push."],
+    // Its first mark went with the bullet.
+    ["Delete** the **old** logs", "Delete the old logs"],
+  ])
+    expect(askOf(line).text, line).toBe(text);
   expect(askOf("**Delete** /tmp/_work_/x?").text).toBe("Delete /tmp/_work_/x?");
 });
 

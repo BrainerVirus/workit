@@ -136,12 +136,13 @@ const plain = (text: string): string =>
     .replace(/\s+/g, " ")
     .trim();
 
-/** One line without emphasis, nor a `**` whose partner went with a bullet; code as the agent wrote it. */
+/** One line without emphasis, nor a first `**` that closes: its partner went with a bullet. Code as the agent wrote it. */
 const tidy = (text: string): string =>
   unemphasized(
     text.replace(/\s+/g, " ").trim(),
     (inner, ticks) => ticks + inner + ticks,
-    (rest) => rest.replace(/(?<=[\p{L}\p{N}.?!:)\]"'\uE000])\*\*(?=[\s.,:;!?]|$)/gu, ""),
+    (rest) =>
+      rest.replace(/^((?:(?!\*\*)[^])*[\p{L}\p{N}.?!:)\]"'\uE000])\*\*(?=[\s.,:;!?]|$)/u, "$1"),
   ).trim();
 
 /** Where the bracket open before `from` closes; the end of the text when it never does. */

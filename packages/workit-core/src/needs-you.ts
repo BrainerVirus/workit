@@ -71,9 +71,9 @@ const ADDRESS = /\uE000|https?:\/\/[^\s)<>"]*[^\s)<>"*.,;:!?]/g;
  */
 const EMPHASIS =
   /(?<![^\s*_~([{"'“‘¿¡—–:,;])(\*{1,3}|_{1,2}|~~)(?!\1)(?=[\p{L}\p{N}"'“‘([¿¡#*_~\uE000])((?:(?!\1)[^*\n]){0,300})(?<![\s*/])(?<!\1)\1(?!\1)(?![^\s*_~.,;:!?)\]}"'”’…—–])(?!\.[\p{L}\d])/gu;
-/** One word with such marks is a name (`__init__`), and one with a slash or a dot a path. */
+/** One word between `__` is a name (`__init__`), and between `_` or `*` a path when it has a slash or a dot. */
 const isName = (mark: string, inner: string): boolean =>
-  !/\s/.test(inner) && (mark === "__" || /[/\\.]\S/.test(inner));
+  !/\s/.test(inner) && (mark === "__" || (mark.length === 1 && /[/\\.]\S/.test(inner)));
 /** The letters around a pair that are looked at. */
 const NEAR = 99;
 /** The word goes on with a slash before or after the pair: a path (`/tmp/_work_/x`). */
