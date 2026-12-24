@@ -1075,6 +1075,15 @@ async function create(argv: string[], io: Io, internal: CreateInternal = {}): Pr
       unread = open.unread;
       if (open.merged.length > 0) {
         parents = open.parents;
+        if (open.lost && parents.length === 0 && base === null)
+          return emit(
+            io,
+            fail(
+              "blocked",
+              `parent_base_gone: ${open.lost.branch}, below ${branch}, merged into ${open.lost.base} (${reached.data.forge.kind === "github" ? "PR #" : "MR !"}${open.lost.pr}), and that branch is gone, so the base of this PR cannot be told`,
+              { unblock: "workit pr create --base <the branch that holds its work now> …" },
+            ),
+          );
         if (parents.length === 0) base ??= open.trunk;
         const noun = reached.data.forge.kind === "github" ? "PR #" : "MR !";
         io.stderr(

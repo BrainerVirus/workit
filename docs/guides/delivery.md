@@ -1251,8 +1251,10 @@ workit stack land [--name <n>] [--dry-run] [--max <n>] [--method squash|merge|re
   with `not_stack_parent` and a `Retry as:` naming the parent. The stack's
   bottom branch, and a branch in no stack, choose their base as before. A
   parent whose PR merged is no base, also before `stack sync` records it: the
-  PR opens on the next open branch below, else on the trunk, with a note. When
-  that lookup fails the parent stays the base and the output says so.
+  PR opens on the branch that PR merged into (the trunk, a branch below, or
+  another branch such as `develop`), with a note; when that branch is gone it
+  is refused with `parent_base_gone`. When a lookup fails the parent stays the
+  base and the output says so.
 - A merge record belongs to a PR and a head commit, not to a branch name. When
   a landed branch is made again, `stack plan --name <stack>` plans it as a new
   branch once it has its own PR or another branch is built on it. Until then,
@@ -1266,8 +1268,10 @@ workit stack land [--name <n>] [--dry-run] [--max <n>] [--method squash|merge|re
   merges always need this), in the worktree that has it checked out or a
   temporary one, never moving your checkout. A restacked branch must carry the
   same change, or it is `blocked` with `content_changed` and stays local
-  unless you pass `--force <branch>`. A parent's commits the child holds are
-  not part of its change, also when they are already on the trunk. On a conflict, resolve,
+  unless you pass `--force <branch>`. When the child holds commits of a branch
+  below it, the refusal names them and the command that takes them out; `sync`
+  never leaves a commit out by itself, and the branch must be judged again
+  unless `workit ledger check` still accepts the verdict on its old head. On a conflict, resolve,
   `git rebase --continue`, then `workit stack sync` again. Branches with merge
   commits are refused.
 - `sync` also notices a parent landed by squash on its own (its change has

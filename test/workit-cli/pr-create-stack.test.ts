@@ -73,7 +73,9 @@ const entry = (branch: string, parent: string) => ({
 });
 
 /** feature/a on main, feature/x on feature/a, recorded as stack `s`. */
-const setup = (options: { stacked?: boolean; parentPr?: "merged" | "unreadable" } = {}) => {
+const setup = (
+  options: { stacked?: boolean; parentPr?: "merged" | "unreadable"; into?: string } = {},
+) => {
   const repo = makeForgeRepo("github");
   repos.push(repo);
   repo.git("branch", "feature/a", "main");
@@ -110,6 +112,13 @@ const setup = (options: { stacked?: boolean; parentPr?: "merged" | "unreadable" 
         head: { ref: head, sha: "{{HEAD}}" },
       });
     },
+    "GET repos/o/r/pulls/11": () =>
+      JSON.stringify({
+        number: 11,
+        state: "closed",
+        merged: true,
+        base: { ref: options.into ?? "main" },
+      }),
     "GET repos/o/r/pulls/12": () => pull("{{HEAD}}", head, base),
     "PATCH repos/o/r/pulls/12": () => pull("{{HEAD}}", head, base),
   };
@@ -235,5 +244,28 @@ test("Given the parent's PR cannot be looked up, When pr create --base main runs
   expect(result.code).toBe(3);
   expect(result.stdout + result.stderr).toContain("not_stack_parent");
   expect(result.stdout + result.stderr).toContain("could not be looked up");
+  expect(posted(runner.calls)).toEqual([]);
+});
+
+test("Given the parent merged into develop, not the trunk, When pr create runs on x, Then the PR opens on develop and --base main is refused", async () => {
+  const { repo, runner } = setup({ parentPr: "merged", into: "develop" });
+  repo.git("push", "-q", path.join(repo.root, "remote.git"), "main:refs/heads/develop");
+  repo.git("fetch", "-q", "origin");
+  const words = ["--title", "feat: x", "--body", "Why: y"];
+  const refused = await run(["pr", "create", "--base", "main", ...words], repo.cwd);
+  expect(refused.code).toBe(3);
+  expect(refused.stderr).toContain("--base develop");
+  expect(posted(runner.calls)).toEqual([]);
+  const result = await run(["pr", "create", ...words], repo.cwd);
+  expect(result.code, result.stderr).toBe(0);
+  expect(posted(runner.calls).map((call) => call.vars.base)).toEqual(["develop"]);
+});
+
+test("Given the parent merged into a branch that is gone, When pr create runs on x, Then it is refused naming that branch and opens nothing", async () => {
+  const { repo, runner } = setup({ parentPr: "merged", into: "develop" });
+  const result = await run(["pr", "create", "--title", "feat: x", "--body", "Why: y"], repo.cwd);
+  expect(result.code).toBe(3);
+  expect(result.stderr).toContain("parent_base_gone");
+  expect(result.stderr).toContain("merged into develop");
   expect(posted(runner.calls)).toEqual([]);
 });

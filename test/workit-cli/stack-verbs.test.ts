@@ -2588,11 +2588,13 @@ test("stack sync: given the trunk changed other lines of a file the branch edits
 });
 
 for (const landing of ["merge commit", "rebase"] as const)
-  test(`stack sync: given the child holds a parent commit made after the plan and the parent landed by ${landing}, then only the child's commits move and nothing reads as changed`, async () => {
-    const forge = setup("github", undefined, ["feature/a", "feature/b"]);
+  test(`stack sync: given the child holds a parent commit made after the plan and the parent landed by ${landing}, then sync stops naming it, its command leaves only the child's commits, and the gate decides on the old verdict`, async () => {
+    // Code files: a docs-only change would carry a verdict by its lane.
+    const forge = setup("github", undefined, ["feature/a", "feature/b"], "ts");
     await run(["stack", "plan", "feature/a", "feature/b", "--json"], forge.cwd);
-    onBranch(forge, "feature/a", () => commitFile(forge, "a2.txt", "feat: a2"));
+    onBranch(forge, "feature/a", () => commitFile(forge, "a2.ts", "feat: a2"));
     forge.git("rebase", "-q", "feature/a", "feature/b");
+    await verdict(forge, "feature/b");
     forge.git("push", "-q", forge.bare, "feature/a");
     forge.commitElsewhere("main", "other.txt", "x\n");
     forge.git("fetch", "-q", "origin");
@@ -2604,12 +2606,73 @@ for (const landing of ["merge commit", "rebase"] as const)
     const pr = forge.prs.get(11);
     if (pr) pr.state = "merged";
     const synced = await run(["stack", "sync", "--json"], forge.cwd);
-    expect(synced.code, synced.stdout).toBe(0);
+    expect(synced.code, synced.stdout).toBe(3);
+    expect(synced.json().data).toMatchObject({
+      reason: "content_changed",
+      parentCommits: [forge.git("rev-parse", "feature/a")],
+    });
+    expect(synced.json().error).toContain("(feat: a2) is also on a branch below it");
+    const { unblock } = synced.json();
+    expect(unblock).toContain("judge it again");
+    const [, reset, rebase] =
+      /: (git switch -C \S+ \S+) && (git rebase --onto \S+ \S+ \S+),/u.exec(unblock) ?? [];
+    for (const command of [reset, rebase])
+      forge.git(...command.split(" ").slice(1, 2), "-q", ...command.split(" ").slice(2));
+    const forced = await run(["stack", "sync", "--force", "feature/b", "--json"], forge.cwd);
+    expect(forced.code, forced.stdout).toBe(0);
     expect(forge.git("log", "--format=%s", "origin/main..feature/b").split("\n")).toEqual([
       "feat: b",
       "feat: b draft",
     ]);
+    const check = await run(["ledger", "check", "--branch", "feature/b", "--json"], forge.cwd);
+    // Merged as it was, the parent leaves the judged tree as it stood; rebased, it does not.
+    expect(check.json().data).toMatchObject({
+      accepted: { accepted: landing === "merge commit" },
+    });
   });
+
+const fileOn = (forge: StackForge, ref: string, file: string) =>
+  forge.git("ls-tree", "--name-only", ref, file) === file;
+
+test("stack land: given the parent cherry-picked the child's first commit, reverted it and landed by squash, then sync drops nothing and the child lands with the file", async () => {
+  const forge = setup("github", undefined, ["feature/a", "feature/b"]);
+  freezeMerged(forge);
+  forge.git("reset", "-q", "--hard", "feature/a");
+  commitFile(forge, "y.txt", "feat: y");
+  const y = forge.git("rev-parse", "HEAD");
+  commitFile(forge, "b.txt", "feat: b");
+  forge.git("push", "-q", "-f", forge.bare, "feature/b");
+  await run(["stack", "plan", "feature/a", "feature/b", "--json"], forge.cwd);
+  await verdict(forge, "feature/b");
+  onBranch(forge, "feature/a", () => {
+    forge.git("cherry-pick", "-x", y);
+    forge.git("revert", "--no-edit", "HEAD");
+  });
+  forge.git("push", "-q", forge.bare, "feature/a");
+  (forgeDeps.runner as ForgeRunner)("gh", ["api", "user"], { timeoutMs: 1000 });
+  forge.mergeExternally(11);
+  const synced = await run(["stack", "sync", "--json"], forge.cwd);
+  expect(synced.code, synced.stdout).toBe(0);
+  expect(fileOn(forge, "feature/b", "y.txt")).toBe(true);
+  const landed = await run(["stack", "land", "--interval", "1s", "--json"], forge.cwd);
+  expect(landedOf(landed), landed.stdout).toEqual([12]);
+  forge.git("fetch", "-q", "origin");
+  expect(fileOn(forge, "origin/main", "y.txt")).toBe(true);
+});
+
+test("stack land: given the child holds a parent commit nobody pushed and the parent landed without it, then the child keeps it and lands it", async () => {
+  const forge = setup("github", mergeTrue, ["feature/a", "feature/b"]);
+  freezeMerged(forge);
+  await run(["stack", "plan", "feature/a", "feature/b", "--json"], forge.cwd);
+  onBranch(forge, "feature/a", () => commitFile(forge, "x.txt", "feat: x"));
+  forge.git("rebase", "-q", "feature/a", "feature/b");
+  (forgeDeps.runner as ForgeRunner)("gh", ["api", "user"], { timeoutMs: 1000 });
+  forge.mergeExternally(11);
+  const landed = await run(["stack", "land", ...LAND_ANYWAY], forge.cwd);
+  expect(landedOf(landed), landed.stdout).toEqual([12]);
+  forge.git("fetch", "-q", "origin");
+  expect(fileOn(forge, "origin/main", "x.txt")).toBe(true);
+});
 
 test("stack restack: given the merged parent goes, then its branch comes back with workit gc --restore", async () => {
   const forge = setup("github");

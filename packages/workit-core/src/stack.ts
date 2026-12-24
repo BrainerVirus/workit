@@ -585,16 +585,19 @@ export type OpenParents = {
   merged: Array<{ branch: string; pr: number }>;
   /** A parent whose PR could not be looked up: it is kept as a parent. */
   unread: string | null;
+  /** A parent whose PR merged into a branch that is gone: no base can be told. */
+  lost: { branch: string; pr: number; base: string } | null;
 };
 
 /**
  * `stackParentsOf`, with the forge asked about each parent: one whose PR
- * merged is no base, whether or not `stack sync` recorded that, so the next
- * open branch below it is, else the trunk. A parent made again since its PR
- * merged is open.
+ * merged is no base, whether or not `stack sync` recorded that. The branch
+ * that PR merged into is: the trunk, a branch below (or, when that merged too,
+ * where it went), or another branch the remote still has. A parent made again
+ * since its PR merged is open.
  */
 export function openParentsOf(cwd: string, resolved: ResolvedForge, branch: string): OpenParents {
-  const out: OpenParents = { parents: [], trunk: null, merged: [], unread: null };
+  const out: OpenParents = { parents: [], trunk: null, merged: [], unread: null, lost: null };
   const stacks = listStacks(cwd);
   if (!stacks.ok) return out;
   const parents = new Set<string>();
@@ -608,6 +611,7 @@ export function openParentsOf(cwd: string, resolved: ResolvedForge, branch: stri
       seen.add(name);
       const parent = stack.branches.find((item) => item.branch === name);
       if (!parent) break;
+      let pr = parent.merged?.pr ?? null;
       if (!parent.merged) {
         const found = findBranchPr(resolved, name);
         if (!found.ok) out.unread = `${name}: ${found.error}`;
@@ -623,9 +627,27 @@ export function openParentsOf(cwd: string, resolved: ResolvedForge, branch: stri
           if (branchKnown(cwd, name)) parents.add(name);
           break;
         }
-        out.merged.push({ branch: name, pr: ref.number });
+        pr = ref.number;
       }
-      name = parent.parent;
+      let into = parent.parent;
+      if (pr) {
+        const meta = resolved.forge.prMeta(pr);
+        if (!meta.ok || !meta.data.base) {
+          out.unread = `${name}: ${meta.ok ? "the forge names no base for its PR" : meta.error}`;
+          parents.add(name);
+          break;
+        }
+        into = meta.data.base;
+        out.merged.push({ branch: name, pr });
+        if (into !== stack.trunk && !stack.branches.some((item) => item.branch === into)) {
+          const there = remoteRefTip(cwd, resolved.baseRemote, `refs/heads/${into}`);
+          if (!there.ok) out.unread = `${into}: ${there.error}`;
+          if (there.ok && !there.sha) out.lost = { branch: name, pr, base: into };
+          else parents.add(into);
+          break;
+        }
+      }
+      name = into;
     }
     if (name === stack.trunk) out.trunk ??= stack.trunk;
   }
@@ -2298,17 +2320,12 @@ export function syncStack(
       newTip = null;
     } else if (!isAncestor(cwd, parentTip, tip)) {
       const pending = entry.pendingRestack ?? null;
-      const from = pastParents(
-        cwd,
+      const from =
         pending && isAncestor(cwd, pending.onto, tip)
           ? pending.onto
           : entry.lastParentHead && isAncestor(cwd, entry.lastParentHead, tip)
             ? entry.lastParentHead
-            : (mergeBase(cwd, entry.lastParentHead ?? parentTip, tip) ?? parentTip),
-        tip,
-        parentTip,
-        parentHeads(cwd, stack, entry, state),
-      );
+            : (mergeBase(cwd, entry.lastParentHead ?? parentTip, tip) ?? parentTip);
       if (options.dryRun) {
         step.restack = { from, onto: parentTip, head: null, carried: null };
         newTip = null;
@@ -2421,10 +2438,12 @@ export function syncStack(
             outcome.steps.push(step);
             const written = writeStack(cwd, stack);
             if (!written.ok) return written;
+            const theirs = heldFromBelow(cwd, stack, entry, check);
+            const last = theirs.at(-1);
             return stackFail(
               "blocked",
-              `content_changed: ${entry.branch} on ${parent.name} is not the same change it was on ${check.from.slice(0, 12)}${dropped ? ` (${dropped} commit${dropped === 1 ? "" : "s"} dropped as empty or already applied)` : ""}; nothing was pushed`,
-              `inspect: git range-diff ${check.from}..${check.tip} ${parentTip}..${newTip}  # if intended: workit stack sync --force ${entry.branch}; to undo: git branch -f ${entry.branch} ${check.tip}`,
+              `content_changed: ${entry.branch} on ${parent.name} is not the same change it was on ${check.from.slice(0, 12)}${dropped ? ` (${dropped} commit${dropped === 1 ? "" : "s"} dropped as empty or already applied)` : ""}${last ? `; of its commits, ${theirs.map((commit) => `${commit.sha.slice(0, 12)} (${commit.subject})`).join(", ")} ${theirs.length === 1 ? "is" : "are"} also on a branch below it` : ""}; nothing was pushed`,
+              `inspect: git range-diff ${check.from}..${check.tip} ${parentTip}..${newTip}  # if intended: workit stack sync --force ${entry.branch}; to undo: git branch -f ${entry.branch} ${check.tip}${last ? `\nto take out the commits of the branch below, once ${parent.name} holds what they change: git switch -C ${entry.branch} ${check.tip} && git rebase --onto ${parentTip} ${last.sha} ${entry.branch}, then workit stack sync --force ${entry.branch}` : ""}\neither way ${entry.branch} is another change than at ${check.tip.slice(0, 12)}: judge it again, unless workit ledger check --branch ${entry.branch} still accepts the verdict given there`,
               {
                 reason: "content_changed",
                 branch: entry.branch,
@@ -2441,6 +2460,7 @@ export function syncStack(
                   stat: shortStat(cwd, parentTip, newTip),
                 },
                 dropped,
+                parentCommits: theirs.map((commit) => commit.sha),
                 progress: outcome,
               },
             );
@@ -2459,13 +2479,7 @@ export function syncStack(
         parentTip !== entry.lastParentHead;
       if (moved && parentTip) {
         const fromHead = entry.lastHead as string;
-        const fromBase = pastParents(
-          cwd,
-          entry.lastParentHead as string,
-          fromHead,
-          parentTip,
-          parentHeads(cwd, stack, entry, state),
-        );
+        const fromBase = entry.lastParentHead as string;
         const keysBefore = rangeKeys(cwd, fromBase, fromHead);
         const keysAfter = rangeKeys(cwd, parentTip, newTip);
         const before = { p: keysBefore.patchId, d: keysBefore.diffHash };
@@ -2563,62 +2577,26 @@ function verdictCarries(cwd: string, branch: string): boolean {
   return ledger.ok && checkVerdictsCovered(cwd, branch, ledger.value).accepted.accepted;
 }
 
-/** The heads the branches below `entry` are known at: tips, recorded and merged heads; `landed`: of those that merged. */
-function parentHeads(
+/**
+ * The commits at the bottom of `from..tip` that a branch below `entry` also
+ * holds, oldest first. Only named in a refusal: sync never leaves one out by
+ * itself, for a parent may have landed without it.
+ */
+function heldFromBelow(
   cwd: string,
   stack: StackFile,
   entry: StackEntry,
-  state: SyncState,
-): { all: string[]; landed: string[] } {
-  const below = stack.branches.slice(0, stack.branches.indexOf(entry));
-  const headsOf = (entries: readonly StackEntry[]): string[] => {
-    const heads = entries.flatMap((item) => [
-      branchTip(cwd, item.branch),
-      item.lastHead,
-      item.merged?.head ?? null,
-      item.merged && item.pr ? (state.docs.get(item.pr)?.head.sha ?? null) : null,
-    ]);
-    return [...new Set(heads)].filter(
-      (head): head is string => head !== null && hasCommit(cwd, head),
-    );
-  };
-  return { all: headsOf(below), landed: headsOf(below.filter((item) => item.merged)) };
-}
-
-/**
- * Where a branch's own commits begin: `from`, moved past the commits that are
- * its parents' (in the new base or a parent, or the same patch as one of a
- * landed parent). A parent's commit made after the plan is not the child's
- * change, and one that already landed would read as dropped from it. An open
- * parent's patches do not count: restacked, it also holds the trunk's commits,
- * and the child's own commit applied there must still read as dropped.
- */
-function pastParents(
-  cwd: string,
-  from: string,
-  tip: string,
-  onto: string,
-  parents: { all: readonly string[]; landed: readonly string[] },
-): string {
-  let start = from;
-  for (const parent of [onto, ...parents.all]) {
-    const shared = mergeBase(cwd, parent, tip);
-    if (shared && shared !== start && shared !== tip && isAncestor(cwd, start, shared))
-      start = shared;
-  }
-  const patches = new Set<string>();
-  for (const parent of parents.landed) {
-    const shared = mergeBase(cwd, parent, tip);
-    if (shared && shared !== parent)
-      for (const commit of commitKeys(cwd, `${shared}..${parent}`))
-        if (commit.patch) patches.add(commit.patch);
-  }
-  if (patches.size === 0) return start;
-  for (const commit of commitKeys(cwd, `${start}..${tip}`)) {
-    if (!commit.patch || !patches.has(commit.patch) || commit.sha === tip) break;
-    start = commit.sha;
-  }
-  return start;
+  range: { from: string; tip: string },
+): CommitKey[] {
+  const heads = stack.branches
+    .slice(0, stack.branches.indexOf(entry))
+    .flatMap((below) => [branchTip(cwd, below.branch), below.lastHead, below.merged?.head ?? null])
+    .filter((head): head is string => head !== null && hasCommit(cwd, head));
+  const commits = commitKeys(cwd, `${range.from}..${range.tip}`);
+  const own = commits.findIndex(
+    (commit) => !heads.some((head) => isAncestor(cwd, commit.sha, head)),
+  );
+  return own < 0 ? [] : commits.slice(0, own);
 }
 
 export type PruneOutcome = {
