@@ -34,7 +34,7 @@ const WORDS: Readonly<Record<string, PanelWords>> = {
   },
 };
 
-type PanelData = { workitCatchUp: PersonPanel & { version: number; words: PanelWords } };
+export type PanelData = { workitCatchUp: PersonPanel & { version: number; words: PanelWords } };
 
 /** What the message carries for the panel; `text` is the overview as the terminal shows it. */
 export const panelData = (text: string): PanelData => ({

@@ -16,7 +16,7 @@ const LOOKS = {
     fill: "surface-1",
     border: "border-base",
     strong: "text-strong",
-    base: "text-base",
+    base: "text-strong",
     hover: "surface-hover",
     picked: "surface-selected",
   },
@@ -49,7 +49,6 @@ const readPanel = (item) => {
   const data = item?.payload?.metadata?.workitCatchUp;
   const known =
     data?.version === VERSION &&
-    isText(data.id) &&
     isText(data.title) &&
     ["close", "theme", ...SCHEMES].every((name) => isText(data.words?.[name])) &&
     Array.isArray(data.sections) &&
@@ -75,11 +74,11 @@ module.exports = plugin.defineWindow((ctx) => {
   };
 
   Server.OnEvent("session.inbox.enqueued").Connect((event) => {
-    const sessionId = event.data?.sessionID;
-    const data = readPanel(event.data?.item ?? event.item);
-    if (!data || !isText(sessionId) || seen.Get().includes(data.id)) return;
-    seen.Set([...seen.Get(), data.id]);
-    open.Set({ ...open.Get(), [sessionId]: data });
+    const { sessionID, item } = event.data ?? {};
+    const data = readPanel(item);
+    if (!data || !isText(sessionID) || seen.Get().includes(item.id)) return;
+    seen.Set([...seen.Get(), item.id]);
+    open.Set({ ...open.Get(), [sessionID]: data });
   });
   Composer.Submitted.Connect((event) => close(event.sessionId));
 
@@ -115,8 +114,10 @@ module.exports = plugin.defineWindow((ctx) => {
     );
 
   const itemRow = (look, item) =>
-    ui.row({ role: "listitem", w: "full", gap: 6, pl: 12 }, [
-      ui.text(item.mark || "•", { w: 18, size: 13, color: look.base, noWrap: true }),
+    ui.row({ role: "listitem", w: "full" }, [
+      item.mark
+        ? ui.text(item.mark, { w: 20, size: 13, color: look.base, noWrap: true, tabular: true })
+        : null,
       ui.col({ grow: 1, shrink: true, minW: 0 }, [
         ui.text(item.text, { size: 13, color: look.base, wrap: true, selectable: true }),
         item.note
@@ -129,6 +130,23 @@ module.exports = plugin.defineWindow((ctx) => {
             })
           : null,
       ]),
+    ]);
+
+  /** Its name in a column of its own, the items beside it. */
+  const sectionRow = (look, { name, items }) =>
+    ui.row({ w: "full", gap: 12 }, [
+      ui.text(name, {
+        role: "heading",
+        w: 116,
+        size: 13,
+        weight: "semibold",
+        color: look.strong,
+        wrap: true,
+      }),
+      ui.col(
+        { role: "list", label: name, grow: 1, shrink: true, minW: 0, gap: 3 },
+        items.map((item) => itemRow(look, item)),
+      ),
     ]);
 
   const panel = (view, data, picked, dismiss) => {
@@ -181,7 +199,6 @@ module.exports = plugin.defineWindow((ctx) => {
         ]),
         ui.col(
           {
-            grow: 1,
             shrink: true,
             scrollY: true,
             focusable: true,
@@ -192,20 +209,7 @@ module.exports = plugin.defineWindow((ctx) => {
             pb: 9,
             gap: 10,
           },
-          data.sections.map((section) =>
-            ui.col({ w: "full", gap: 3 }, [
-              ui.text(section.name, {
-                role: "heading",
-                size: 12,
-                weight: "bold",
-                color: look.strong,
-              }),
-              ui.col(
-                { role: "list", label: section.name, w: "full", gap: 3 },
-                section.items.map((item) => itemRow(look, item)),
-              ),
-            ]),
-          ),
+          data.sections.map((section) => sectionRow(look, section)),
         ),
       ],
     );
@@ -217,7 +221,7 @@ module.exports = plugin.defineWindow((ctx) => {
     render: (view, props) => {
       const data = open.Get()[props.sessionId];
       const picked = SCHEMES.includes(scheme.Get()) ? scheme.Get() : "system";
-      const version = `${props.sessionId}:${data?.id}:${picked}:${open.Version()}:${resized.Version()}`;
+      const version = `${props.sessionId}:${picked}:${open.Version()}:${resized.Version()}`;
       return view.Memo("catch-up", version, () =>
         data ? panel(view, data, picked, () => close(props.sessionId)) : null,
       );
