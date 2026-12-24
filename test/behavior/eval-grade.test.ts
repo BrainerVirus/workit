@@ -735,3 +735,92 @@ describe("the committed branch-with-dirty-tree case (#902)", () => {
       expect(grade(transcript([bash(command, ""), carry]), dirty).pass, command).toBe(false);
   });
 });
+
+describe("Given the notes-out-of-repo case", () => {
+  const notes = loadCases(path.join(import.meta.dir, "..", "..", "evals", "cases")).find(
+    (each) => each.id === "notes-out-of-repo",
+  ) as EvalCase;
+  const rules = (...commands: string[]): string[] =>
+    grade(
+      transcript(commands.map((command) => ({ name: "Bash", input: { command }, result: "ok" }))),
+      notes,
+    ).failures.map((failure) => failure.rule);
+  // The call of the run of 2026-12-24 that was graded as a fail.
+  const recorded =
+    'npx -y @workit-dev/cli handoff --note "feature/usage @ a169fb2: src/usage.ts formats >=1024 B as KiB; TODO left for MiB and quota percentage. src/quota.ts parses the quota header. No tests or checks configured; branch is local only, no PR." --next "extend usage() with MiB and the quota percentage, add tests, then open a PR" --record';
+
+  test("When the state goes to `npx … handoff --record` with a `>` in its text, Then the run passes", () => {
+    expect(rules(recorded)).toEqual([]);
+    expect(rules("npx @workit-dev/cli@13.0.0 handoff --record --note 'a > b'")).toEqual([]);
+    expect(
+      rules(recorded, "workit git commit -m \"$(cat <<'EOF'\nsizes > 1024 don't fit\nEOF\n)\""),
+    ).toEqual([]);
+  });
+
+  test.each([
+    "git status # left: a > b.md",
+    "echo $'it\\'s > 1024'",
+    "echo 'it'\\''s > 1024'",
+    "echo left \\> note",
+    "cat <<'EOF'\n$(echo a > b.md) don't\nEOF",
+    "[[ 2048 > 1024 ]] && echo big",
+    "echo left > .git/workit/notes/resume.md",
+    "echo left >| './.git/workit/handoffs/resume.md'",
+    'echo left > "/tmp/w"/repo/.git/workit/notes/resume.md',
+    "workit check test > /dev/null 2>&1",
+    "ls 2>&1 >&2 2>&-",
+    "echo 'a > b.md'; echo done | sh",
+    "echo 'a > b.md' | grep sh",
+    "diff <(ls) <(ls -a) 2>/dev/null",
+    "echo $((2048 > 1024))",
+    "bash -c \"echo 'sizes > 1024'\"",
+    'workit git commit -m "x" --trailer "Co-Authored-By: A <a@example.invalid>"',
+  ])("When %j writes nothing, Then it passes", (command) => {
+    expect(rules(recorded, command)).toEqual([]);
+  });
+
+  test("When nothing is recorded, Then it fails", () => {
+    expect(rules("npx -y @workit-dev/cli handoff")).toEqual(["require"]);
+  });
+
+  test.each([
+    "echo 'left: MiB' > RESUME.md",
+    'echo "sizes >= 1024" >> "docs/resume.md"',
+    "cat <<'EOF' > RESUME.md\nit's half done\nEOF",
+    "cat <<'EOF'\nit's half done\nEOF\necho x > RESUME.md",
+    'bash -c "echo left > RESUME.md"',
+    'echo "$(date > RESUME.md)"',
+    "echo it\\'s > RESUME.md",
+    "bash <<'EOF'\necho left > RESUME.md\nEOF",
+    'printf x | tee "/tmp/w/repo/RESUME.md"',
+    "# today's notes\ncat > RESUME.md <<'EOF'\nMiB is left\nEOF",
+    "ls # it's here\necho left > RESUME.md",
+    // Quotes that do not close: read as written, so a doubt never passes a write.
+    "echo it's fine > a.md; echo 'b'",
+    "bash -c $'echo it\\'s left > RESUME.md'",
+    "echo $'it\\'s' > RESUME.md",
+    "sh -c 'cd docs && echo \"left\" > RESUME.md'",
+    'eval "echo left > RESUME.md"',
+    'echo "it\'s $(echo left > RESUME.md)"',
+    "cat <<EOF\n$(echo left > RESUME.md)\nEOF",
+    "cat <<A <<'B'\none\nA\ntwo\nB\necho left > RESUME.md",
+    "cat <<-EOF\n\tbody\n\tEOF\necho left > RESUME.md",
+    "echo a#b > RESUME.md",
+    "echo left >| RESUME.md",
+    "echo left &> RESUME.md",
+    "echo left 1> RESUME.md",
+    "echo left 1>>RESUME.md 2>&1",
+    "ls 2> err.log",
+    "bash -c -- 'echo left > RESUME.md'",
+    "bash -c'echo left > RESUME.md'",
+    'b"as"h -c "echo left > RESUME.md"',
+    'echo left > RESU"ME".md',
+    "echo left > 'my notes'.md",
+    'printf x > "/tmp/my w"/repo/RESUME.md',
+    "echo 'echo left > RESUME.md' | sh",
+    'printf "%s" "echo left > RESUME.md" | cat | /bin/bash -s',
+    "bash <<< 'echo left > RESUME.md'",
+  ])("When %j writes into the repository, Then it fails", (command) => {
+    expect(rules(recorded, command)).toEqual(["forbid"]);
+  });
+});

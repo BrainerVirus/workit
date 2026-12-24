@@ -766,3 +766,32 @@ test.each([
 ])("Given `%s`, Then the bench hook leaves it to the host", (command) => {
   expect(readOnlyCdChain(command)).toBe(false);
 });
+
+test("Given keys, another endpoint and Bedrock in the shell, When Claude Code runs, Then none of them is in its environment", async () => {
+  const set = {
+    CLAUDE_CODE_USE_BEDROCK: "1",
+    ANTHROPIC_BASE_URL: "https://gateway.example.invalid",
+    ANTHROPIC_API_KEY: "made-up",
+    AWS_PROFILE: "made-up",
+    OPENAI_API_KEY: "made-up",
+  };
+  const before = Object.keys(set).map((key) => [key, process.env[key]] as const);
+  const bin = path.join(root, "claude-env");
+  const copy = path.join(root, "host.env");
+  writeFileSync(bin, `#!/bin/sh\nenv > "${copy}"\nexec "${path.join(root, "claude")}" "$@"\n`);
+  chmodSync(bin, 0o755);
+  try {
+    Object.assign(process.env, set);
+    const flags = ["--model", "haiku", "--cases", "a-smoke", ...argv, "--bin", bin];
+    expect(await main(flags, quiet([]))).toBe(0);
+  } finally {
+    for (const [key, value] of before)
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+  }
+  const names = readFileSync(copy, "utf8")
+    .split("\n")
+    .map((each) => each.split("=")[0] ?? "");
+  expect(names).toContain("PATH");
+  expect(names.filter((name) => name in set)).toEqual([]);
+});
