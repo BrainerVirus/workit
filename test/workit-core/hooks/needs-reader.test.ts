@@ -282,10 +282,12 @@ test("Given 100 KB of one mark, space or word, When the answer is read, Then no 
   const slow = ["", "**Needs you**\n1. ", "**Needs you**\n", "# ", "**"].flatMap((start) =>
     [...marks, ...words].flatMap((unit) => {
       const answer = `${start}${unit.repeat(100_000 / unit.length)} x`;
-      const from = performance.now();
+      const from = process.cpuUsage();
       readList(answer);
       readSentences(answer);
-      const took = Math.round(performance.now() - from);
+      // CPU time: a loaded machine makes the clock run on.
+      const { user, system } = process.cpuUsage(from);
+      const took = Math.round((user + system) / 1000);
       // Under 100 ms on a quiet machine; a quadratic one takes seconds.
       return took > 1500 ? [`${JSON.stringify(start + unit)}: ${took} ms`] : [];
     }),
