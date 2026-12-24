@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { providersFor, type Provider } from "./opencode";
+import { FREE_MODELS, providersFor, type Provider } from "./opencode";
 
 export type Tier = "smoke" | "full";
 
@@ -161,10 +161,14 @@ export const appliesTo = (spec: EvalCase, host: CaseHost): boolean =>
  * `roleModel` another model from the same leg's config, so a case that sets a
  * role default to `{{roleModel}}` and has the user name `{{model}}` is always
  * an override. Claude Code: the `--model` family alias (`haiku` for
- * `claude-haiku-5-5`), and `opus` (or `sonnet` when the leg runs an opus). OpenCode: the provider model the run is on, and the other
- * provider's model for the same `--model` (go for free, free for go).
+ * `claude-haiku-5-5`), and `opus` (or `sonnet` when the leg runs an opus).
+ * OpenCode: the provider model the run is on, and always a free one beside it:
+ * a spawn that takes the role default must not reach a paid model.
  */
 export type LegModels = { model: string; roleModel: string };
+
+/** The role model of a run on the first free model. */
+const FREE_ROLE = "opencode/deepseek-v4.1-flash-free";
 
 export const legModels = (host: CaseHost, model: string, provider?: Provider): LegModels => {
   if (host === "claude-code") {
@@ -172,10 +176,14 @@ export const legModels = (host: CaseHost, model: string, provider?: Provider): L
     const alias = /\b(opus|sonnet|haiku|fable)\b/iu.exec(model)?.[1]?.toLowerCase() ?? model;
     return { model: alias, roleModel: alias === "opus" ? "sonnet" : "opus" };
   }
-  const providers = providersFor(model);
-  const running = provider ?? providers[0];
-  const other = providers.find((each) => each.name !== running.name) ?? running;
-  return { model: running.model, roleModel: other.model };
+  const [free] = providersFor(model);
+  const running = provider ?? free;
+  if (running.name === "go") return { model: running.model, roleModel: free.model };
+  const [first = ""] = FREE_MODELS;
+  return {
+    model: running.model,
+    roleModel: running.model === first ? FREE_ROLE : first,
+  };
 };
 
 const escapeRegex = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");

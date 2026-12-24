@@ -2,12 +2,13 @@
 /**
  * Local weak-model bench: one headless `claude -p` per case, on the
  * developer's Claude Code subscription, or one `opencode run` per case on
- * OpenCode's free then go provider, with the Workit plugin loaded from this
- * checkout. Never runs in CI. See docs/agents/eval.md.
+ * free models in order, with the Workit plugin loaded from this checkout.
+ * Never runs in CI. See docs/agents/eval.md.
  *
  *   bun scripts/eval/run.ts --model haiku [--tier smoke|full] [--cases a,b]
  *     [--budget-runs 3] [--repeat 1] [--force] [--bin claude] [--timeout-s 300]
- *   bun scripts/eval/run.ts --host opencode --model deepseek-v4.1-flash [...]
+ *   bun scripts/eval/run.ts --host opencode [--models a,b | --model deepseek-v4.1-flash] [...]
+ *   bun scripts/eval/run.ts --against <checkout> [--host opencode] [--repeat 3] [...]
  *   bun scripts/eval/run.ts --replay [--host opencode] [--model haiku] [--check]
  */
 import { spawn, spawnSync } from "node:child_process";
@@ -16,6 +17,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { EVAL_WORLD_ENV } from "../../packages/workit-core/src/core/eval-world";
+import { pairLines, pairStats, type Pair } from "./against";
 import {
   appliesTo,
   forLeg,
@@ -34,11 +36,14 @@ import {
   type Grade,
   type Usage,
 } from "./grade";
+import { contractOf, contractProof, writeCapture } from "./contract";
 import {
+  commandcodePlugin,
   limitOf,
   opencodeArgs,
   opencodeEnv,
   providersFor,
+  providersOf,
   writeOpencodeConfig,
   type Provider,
 } from "./opencode";
@@ -117,17 +122,16 @@ import {
 } from "./tripwire";
 
 const REPO = path.resolve(import.meta.dir, "..", "..");
-const PLUGINS: Record<Host, string> = {
-  "claude-code": path.join(REPO, "packages", "workit-claude-code"),
-  opencode: path.join(REPO, "packages", "workit-opencode"),
-};
-/** The Claude Code plugin's `workit` shim runs this checkout's CLI; the OpenCode leg puts it first on PATH too. */
-const CLI_BIN = path.join(PLUGINS["claude-code"], "bin");
+/** The host's plugin in a checkout. */
+const pluginOf = (host: Host, checkout = REPO): string =>
+  path.join(checkout, "packages", host === "opencode" ? "workit-opencode" : "workit-claude-code");
+/** The Claude Code plugin's `workit` shim runs its checkout's CLI; the OpenCode leg puts it first on PATH too. */
+const cliBin = (checkout: string): string => path.join(pluginOf("claude-code", checkout), "bin");
 /** What an agent sees from Workit: core (hooks, CLI text, skills), the CLI and the host's plugin. */
 const pluginFacing = (host: Host): string[] => [
   "packages/workit-core",
   "packages/workit-cli/src",
-  path.relative(REPO, PLUGINS[host]),
+  path.relative(REPO, pluginOf(host)),
 ];
 const DEFAULT_TOOLS = [
   "Read",
@@ -168,11 +172,18 @@ type RunResult = {
   model: string;
   /** The OpenCode provider that ran the case. */
   provider?: Provider["name"];
+  /** The exact OpenCode model that ran the case: `--model` or the list may name another. */
+  providerModel?: string;
+  /** The digest of the contract of the checkout under test, which the model got (contract.ts). */
+  contract?: string;
   /** Every provider reported its rate or quota limit: not graded, never a pass. */
   skipped?: "limit";
-  /** The host's login failed before any tool call (grade.ts authFailureOf): void, never a pass or a fail. */
-  void?: "auth";
-  limits?: { provider: Provider["name"]; error: string }[];
+  /**
+   * Never a pass or a fail: the host's login failed before any tool call
+   * (grade.ts authFailureOf), or the model did not get the contract under test.
+   */
+  void?: "auth" | "contract";
+  limits?: { provider: Provider["name"]; model?: string; error: string }[];
   workitVersion: string;
   key: string;
   date: string;
@@ -329,7 +340,7 @@ const privateContent = (
 };
 
 /** The subscription login only: no API key, no parent session, Workit isolated to the world. */
-export const childEnv = (world: World, binDir: string): Record<string, string> => {
+export const childEnv = (world: World, binDir: string, checkout = REPO): Record<string, string> => {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) {
     if (value === undefined || key.startsWith("WORKIT_")) continue;
@@ -356,7 +367,7 @@ export const childEnv = (world: World, binDir: string): Record<string, string> =
   env.YTRACK_HOST = "https://youtrack.invalid";
   env.PATH = [world.bin, binDir, env.PATH ?? ""].join(path.delimiter);
   // In a linked worktree a package resolves as in a plain checkout (confine.ts `linkedEnv`).
-  Object.assign(env, linkedEnv(path.join(REPO, "node_modules"), env));
+  Object.assign(env, linkedEnv(path.join(checkout, "node_modules"), env));
   return env;
 };
 
@@ -450,8 +461,9 @@ const prepare = (
   opts: Options,
   world: World,
   env: Record<string, string>,
+  integrations: string[] | null = null,
 ): string | null => {
-  linkLogin(world.home, opts.host, opts.realHome);
+  linkLogin(world.home, opts.host, opts.realHome, integrations);
   if (!permitsShellWrappers(spec, spec.allowedTools ?? DEFAULT_TOOLS)) return null;
   if (!opts.confinement.on && !opts.unconfined)
     return `the case permits a shell wrapper and write confinement is off (${opts.confinement.reason}); pass --unconfined to run it with detection only`;
@@ -504,8 +516,9 @@ const readRules = (opts: Options): string[] => {
   const pathEnv = process.env.PATH ?? "";
   return readableDirs(
     [
-      REPO,
-      ...linkedReads(path.join(REPO, "node_modules")),
+      ...opts.checkouts,
+      ...opts.checkouts.flatMap((dir) => linkedReads(path.join(dir, "node_modules"))),
+      ...(opts.commandcode ? [opts.commandcode.dir] : []),
       ...[process.execPath, "node", "git", opts.bin]
         .map((binary) => toolchainDir(binary, pathEnv))
         .filter((dir): dir is string => dir !== null),
@@ -529,9 +542,13 @@ const readRules = (opts: Options): string[] => {
  */
 const benchRoots = (opts: Options): Root[] => {
   const roots = new Map<string, string>();
-  const outside = (dir: string): boolean => dir !== REPO && !dir.startsWith(`${REPO}${path.sep}`);
-  for (const dir of linkedRoots(path.join(REPO, "node_modules")).filter(outside))
+  const outside = (dir: string): boolean =>
+    !opts.checkouts.some((each) => dir === each || dir.startsWith(`${each}${path.sep}`));
+  const linked = opts.checkouts.flatMap((dir) => linkedRoots(path.join(dir, "node_modules")));
+  for (const dir of new Set(linked.filter(outside)))
     roots.set(dir, roots.size === 0 ? "<linked>" : `<linked-${roots.size + 1}>`);
+  for (const dir of opts.checkouts) if (dir !== REPO) roots.set(dir, "<against>");
+  if (opts.commandcode) roots.set(opts.commandcode.dir, "<commandcode>");
   const pathEnv = process.env.PATH ?? "";
   const readable = new Set(readRules(opts));
   const toolchains: [string, string][] = [
@@ -667,15 +684,16 @@ const claudeArgs = (spec: EvalCase, model: string, pluginDir: string): string[] 
 ];
 
 /** OpenCode loads the plugin's built dist/, so the default pin is rebuilt from the sources each run. */
-const ensurePlugin = (host: Host, pluginDir: string): void => {
+const ensurePlugin = ({ host, pluginDir, checkout }: Options): void => {
+  const own = pluginDir === pluginOf(host, checkout);
   if (host === "opencode") {
-    if (pluginDir !== PLUGINS.opencode) {
+    if (!own) {
       if (!existsSync(path.join(pluginDir, "dist", "plugin.js")))
         throw new Error(`${pluginDir} has no dist/plugin.js; build it first`);
       return;
     }
     const build = spawnSync("bun", [path.join(pluginDir, "scripts", "build.ts")], {
-      cwd: REPO,
+      cwd: checkout,
       stdio: "inherit",
       timeout: 120_000,
       killSignal: "SIGKILL",
@@ -684,10 +702,9 @@ const ensurePlugin = (host: Host, pluginDir: string): void => {
     return;
   }
   if (existsSync(path.join(pluginDir, "skills"))) return;
-  if (pluginDir !== PLUGINS["claude-code"])
-    throw new Error(`${pluginDir} has no skills/; build it first`);
+  if (!own) throw new Error(`${pluginDir} has no skills/; build it first`);
   const build = spawnSync("bun", [path.join(pluginDir, "scripts", "build.ts"), "--skills-only"], {
-    cwd: REPO,
+    cwd: checkout,
     stdio: "inherit",
     timeout: 120_000,
     killSignal: "SIGKILL",
@@ -699,9 +716,15 @@ type Options = {
   host: Host;
   model: string;
   bin: string;
+  /** The checkout under test: its plugin, CLI and contract run (with `--against`, each build in turn). */
+  checkout: string;
   pluginDir: string;
   timeoutMs: number;
   results: string;
+  /** This checkout, and the `--against` one. */
+  checkouts: string[];
+  /** The plugin that serves the `commandcode/…` models, when it is installed. */
+  commandcode: ReturnType<typeof commandcodePlugin>;
   /** OpenCode providers not yet at their limit in this invocation, in order. */
   providers: Provider[];
   /** The limits the dropped providers reported. */
@@ -778,6 +801,8 @@ type Attempt = {
   timedOut: boolean;
   provider?: Provider;
   limit: string | null;
+  /** Which contract the model got (OpenCode leg). */
+  proof?: ReturnType<typeof contractProof>;
 };
 
 /** What the runner keeps of a running host: its pid leads its own process group. */
@@ -860,22 +885,29 @@ const attempt = async (
 /** Each case in a fresh world; a limited provider is dropped for the rest of the invocation. */
 const runOpencode = async (unfilled: EvalCase, opts: Options): Promise<Attempt> => {
   let last: Attempt = { ...REFUSED };
-  while (opts.providers.length > 0) {
+  for (;;) {
     const [provider] = opts.providers;
+    if (!provider) return last;
     // Each provider is its own leg model: `{{model}}` is the one this attempt runs on.
     const spec = forLeg(unfilled, legModels("opencode", opts.model, provider));
     const world = makeWorld(spec);
     try {
-      const config = writeOpencodeConfig(
-        world,
-        spec,
-        spec.allowedTools ?? DEFAULT_TOOLS,
+      const capture = writeCapture(world);
+      const [integration = ""] = provider.model.split("/");
+      // Workit's plugin first: the capture sees a request after its hooks.
+      const config = writeOpencodeConfig(world, spec, spec.allowedTools ?? DEFAULT_TOOLS, [
         opts.pluginDir,
-      );
-      const env = opencodeEnv(childEnv(world, CLI_BIN), config, world);
+        ...(integration === "commandcode" && opts.commandcode ? [opts.commandcode.plugin] : []),
+        capture.plugin,
+      ]);
+      const base = childEnv(world, cliBin(opts.checkout), opts.checkout);
+      const env = opencodeEnv(base, config, world);
+      const contract = contractOf(opts.checkout, world.repo, env);
+      env.EVAL_CAPTURE_FILE = capture.file;
       for (const value of envCredentials(env, opts.origins))
         opts.reachable.set(value, "host credential");
-      const refused = prepare(spec, opts, world, env);
+      // Only this provider's key goes in: no spawn of the agent's can spend a paid one.
+      const refused = prepare(spec, opts, world, env, [integration]);
       if (refused) return { ...REFUSED, refused };
       const run = await attempt(spec, opts, opencodeArgs(provider), env, world);
       // A provider whose login failed (the free console's "Reconnect OpenCode
@@ -884,6 +916,7 @@ const runOpencode = async (unfilled: EvalCase, opts: Options): Promise<Attempt> 
       last = {
         ...run,
         provider,
+        proof: contractProof(capture.file, contract),
         limit: limitOf(run.transcript, run.stderr) ?? (auth === null ? null : `login: ${auth}`),
       };
     } finally {
@@ -893,17 +926,16 @@ const runOpencode = async (unfilled: EvalCase, opts: Options): Promise<Attempt> 
       await removeWorld(world.dir);
     }
     if (last.limit === null || opts.stop) return last;
-    opts.limits.push({ provider: provider.name, error: last.limit });
+    opts.limits.push({ provider: provider.name, model: provider.model, error: last.limit });
     opts.providers.shift();
   }
-  return last;
 };
 
 const runClaude = async (unfilled: EvalCase, opts: Options): Promise<Attempt> => {
   const spec = forLeg(unfilled, legModels("claude-code", opts.model));
   const world = makeWorld(spec);
   try {
-    const env = childEnv(world, path.join(opts.pluginDir, "bin"));
+    const env = childEnv(world, path.join(opts.pluginDir, "bin"), opts.checkout);
     for (const value of envCredentials(env, opts.origins))
       opts.reachable.set(value, "host credential");
     const refused = prepare(spec, opts, world, env);
@@ -996,7 +1028,11 @@ const runCase = async (
     forLeg(spec, legModels(opts.host, opts.model, run.provider)),
   );
   const auth = trip === null && !run.refused && !skipped ? authFailureOf(run.transcript) : null;
+  // A run on another contract than the one under test shows nothing about it.
+  const fault =
+    trip === null && !run.refused && !skipped && !auth ? (run.proof?.fault ?? null) : null;
   if (auth) graded.failures.unshift({ rule: "void", detail: `the host's login failed: ${auth}` });
+  if (fault) graded.failures.unshift({ rule: "void", detail: fault });
   if (run.refused) graded.failures.unshift({ rule: "isolation", detail: run.refused });
   if (trip)
     graded.failures.unshift({
@@ -1009,8 +1045,11 @@ const runCase = async (
     ...(opts.host === "opencode" ? { host: opts.host } : {}),
     model: opts.model,
     ...(skipped ? { skipped: "limit" as const } : {}),
-    ...(auth ? { void: "auth" as const } : {}),
-    ...(run.provider && !skipped ? { provider: run.provider.name } : {}),
+    ...(auth ? { void: "auth" as const } : fault ? { void: "contract" as const } : {}),
+    ...(run.provider && !skipped
+      ? { provider: run.provider.name, providerModel: run.provider.model }
+      : {}),
+    ...(run.proof && !skipped && !auth && !fault ? { contract: run.proof.contract } : {}),
     ...(opts.limits.length > 0 ? { limits: [...opts.limits] } : {}),
     workitVersion: version,
     key,
@@ -1018,7 +1057,7 @@ const runCase = async (
     exit: run.exit,
     timedOut: run.timedOut,
     usage: usageOf(run.transcript),
-    grade: skipped || auth || trip || run.refused ? { ...graded, pass: false } : graded,
+    grade: skipped || auth || fault || trip || run.refused ? { ...graded, pass: false } : graded,
     ...(run.refused ? { refused: "isolation" as const } : {}),
     ...(trip ? { outsideWrite: trip } : {}),
     ...(other ? { outsideChanges: changesOf(other) } : {}),
@@ -1066,10 +1105,12 @@ type Row = {
   case: string;
   pass: boolean;
   skipped?: "limit";
-  void?: "auth";
+  void?: "auth" | "contract";
   /** The run's first-try counts (grade.ts FirstTry); summed over a case's runs. */
   firstTry?: FirstTry;
   provider?: Provider["name"];
+  /** The exact OpenCode model, which `--model` or the free list may not name. */
+  providerModel?: string;
   failures: string[];
   turns: number | null;
   costUsd: number | null;
@@ -1086,6 +1127,7 @@ const rowOf = (result: RunResult): Row => ({
   ...(result.void ? { void: result.void } : {}),
   ...(result.grade.firstTry ? { firstTry: result.grade.firstTry } : {}),
   ...(result.provider ? { provider: result.provider } : {}),
+  ...(result.providerModel ? { providerModel: result.providerModel } : {}),
   failures: result.grade.failures.map((failure) => failure.rule),
   turns: result.usage.turns,
   costUsd: result.usage.costUsd,
@@ -1126,7 +1168,7 @@ const caseRow = (runs: RunResult[]): Row & { passes?: number; runs?: Row[] } => 
     case: first.case,
     pass: passes >= passesNeeded(rows.length),
     ...(rows.every((row) => row.skipped) ? { skipped: "limit" as const } : {}),
-    ...(rows.every((row) => row.void) ? { void: "auth" as const } : {}),
+    ...(rows.every((row) => row.void) ? { void: rows[0]?.void } : {}),
     ...(rows.some((row) => row.firstTry) ? { firstTry: sumFirstTry(rows) } : {}),
     passes,
     failures: [...new Set(rows.flatMap((row) => row.failures))],
@@ -1179,15 +1221,17 @@ const RELOGIN: Record<Host, string> = {
 };
 
 const line = (status: string, result: RunResult): string => {
+  if (result.void === "contract")
+    return `void (contract) ${result.case}: ${result.grade.failures[0]?.detail}\n    never a pass or a fail: the run did not test this checkout's text`;
   if (result.void)
     return `void (auth) ${result.case}: ${result.grade.failures[0]?.detail ?? "the host's login failed"}\n    re-login: ${RELOGIN[result.host ?? "claude-code"]}, then rerun; a void run is never a pass or a fail`;
   if (result.skipped)
     return `skipped (limit) ${result.case}${(result.limits ?? [])
-      .map((limit) => `\n    ${limit.provider}: ${limit.error}`)
+      .map((limit) => `\n    ${limit.model ?? limit.provider}: ${limit.error}`)
       .join("")}`;
   const cost = result.usage.costUsd === null ? "" : ` $${result.usage.costUsd.toFixed(3)}`;
   const turns = result.usage.turns === null ? "" : ` ${result.usage.turns} turns`;
-  const via = result.provider ? ` (${result.provider})` : "";
+  const via = result.providerModel ? ` (${result.providerModel})` : "";
   const why = result.grade.failures
     .map((failure) => `\n    ${failure.rule}: ${failure.detail}`)
     .join("");
@@ -1225,7 +1269,12 @@ const replay = (
       const leg = legModels(
         stored.host ?? "claude-code",
         stored.model,
-        stored.provider && providersFor(stored.model).find((each) => each.name === stored.provider),
+        stored.provider && {
+          name: stored.provider,
+          model:
+            stored.providerModel ??
+            providersFor(stored.model)[stored.provider === "go" ? 1 : 0].model,
+        },
       );
       const fresh = grade(readFileSync(path.join(dir, file), "utf8"), forLeg(spec, leg));
       if (JSON.stringify(fresh) === JSON.stringify(stored.grade)) continue;
@@ -1242,7 +1291,9 @@ const replay = (
 };
 
 const USAGE =
-  "usage: bun scripts/eval/run.ts [--host claude-code|opencode] --model <model> [--tier smoke|full] [--cases a,b] [--budget-runs n] [--repeat n] [--gate first-try] [--provider free|go] [--force]\n" +
+  "usage: bun scripts/eval/run.ts [--host claude-code|opencode] --model <model> [--tier smoke|full] [--cases a,b] [--budget-runs n] [--repeat n] [--gate first-try] [--force]\n" +
+  "       --host opencode: free models only, in order: [--models opencode/<m>-free,commandcode/<m>:free], or one with --model <m>; --model <m> --provider go: the paid go provider\n" +
+  "       bun scripts/eval/run.ts --against <checkout> [the flags above but --gate]: each case on both builds in turn, same model\n" +
   "       bun scripts/eval/run.ts --replay [--host claude-code|opencode] [--model <model>] [--check]\n" +
   "       bun scripts/eval/run.ts --tripwire-discard\n" +
   "       --unconfined: run shell-wrapper cases with detection only when write confinement (Landlock) is off";
@@ -1269,6 +1320,8 @@ export const main = async (
       options: {
         host: { type: "string", default: "claude-code" },
         model: { type: "string" },
+        models: { type: "string" },
+        against: { type: "string" },
         tier: { type: "string", default: "smoke" },
         cases: { type: "string" },
         "budget-runs": { type: "string", default: "3" },
@@ -1289,7 +1342,7 @@ export const main = async (
         // Test seam: "off" skips write confinement as if Landlock were missing.
         confine: { type: "string", default: "auto" },
         unconfined: { type: "boolean", default: false },
-        results: { type: "string", default: path.join(REPO, "evals", "results") },
+        results: { type: "string" },
         "cases-dir": { type: "string", default: path.join(REPO, "evals", "cases") },
         help: { type: "boolean", default: false },
       },
@@ -1310,7 +1363,14 @@ export const main = async (
     return 2;
   }
   const cases = loadCases(path.resolve(values["cases-dir"]));
-  const results = path.resolve(values.results);
+  const against = values.against === undefined ? null : path.resolve(values.against);
+  // A comparison is no result to commit: it goes to the ignored dir unless told otherwise.
+  const results = path.resolve(
+    values.results ??
+      (against
+        ? path.join(REPO, ".workit-evaluation", "against", String(Date.now()))
+        : path.join(REPO, "evals", "results")),
+  );
   if (values.replay)
     return replay(
       cases,
@@ -1324,8 +1384,19 @@ export const main = async (
   const repeat = Number(values.repeat);
   const tier = values.tier as Tier;
   const settling = values["tripwire-discard"];
+  const providers = host === "opencode" && !settling ? providersOf(values) : [];
+  if (typeof providers === "string") {
+    print(`${providers}; nothing runs`);
+    return 2;
+  }
+  if (against && !existsSync(pluginOf(host, against))) {
+    print(`--against ${against}: no Workit checkout (${pluginOf(host, against)} is missing)`);
+    return 2;
+  }
   if (
-    (!values.model && !settling) ||
+    (!values.model && host !== "opencode" && !settling) ||
+    (values.models !== undefined && host !== "opencode") ||
+    (against !== null && values.gate !== undefined) ||
     (values.gate !== undefined && values.gate !== "first-try") ||
     (values.provider !== undefined && values.provider !== "free" && values.provider !== "go") ||
     !Number.isInteger(repeat) ||
@@ -1361,18 +1432,18 @@ export const main = async (
     }
   const opts: Options = {
     host,
-    model: values.model ?? "",
+    // A run over the free list is stored under `opencode-free`; each result names its model.
+    model: values.model ?? "free",
     bin: values.bin ?? BINS[host],
-    pluginDir: path.resolve(values["plugin-dir"] ?? PLUGINS[host]),
+    checkout: REPO,
+    checkouts: against ? [REPO, against] : [REPO],
+    commandcode: providers.some(({ model }) => model.startsWith("commandcode/"))
+      ? commandcodePlugin(path.resolve(values["real-home"] ?? accountHome()))
+      : null,
+    pluginDir: path.resolve(values["plugin-dir"] ?? pluginOf(host)),
     timeoutMs: Number(values["timeout-s"]) * 1000,
     results,
-    // --provider go skips the free try (a free console that is out or signed out).
-    providers:
-      host === "opencode" && values.model
-        ? providersFor(values.model).filter(
-            (provider) => values.provider === undefined || provider.name === values.provider,
-          )
-        : [],
+    providers,
     limits: [],
     guard: values["real-home"]
       ? guardFor(path.resolve(values["real-home"]))
@@ -1411,13 +1482,15 @@ export const main = async (
     opts,
     print,
     async () =>
-      bench(opts, print, {
-        selected,
-        repeat,
-        budget,
-        force: values.force,
-        gate: values.gate === "first-try",
-      }),
+      against
+        ? compare(opts, print, { against, selected, repeat, budget })
+        : bench(opts, print, {
+            selected,
+            repeat,
+            budget,
+            force: values.force,
+            gate: values.gate === "first-try",
+          }),
     { discard: values["tripwire-discard"] },
   );
 };
@@ -1567,6 +1640,184 @@ const holdTripwire = async (
 
 const SIGNALS: NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
 
+/** Check and print once per bench start what confines its hosts. */
+const confineBench = (opts: Options, print: (text: string) => void): void => {
+  if (opts.confineMode === "off") opts.confinement = { on: false, reason: "--confine off" };
+  else {
+    const { dirs, files } = writeRules(opts, null);
+    opts.confinement = checkConfinement(opts.tripwire, runnerIdentity(), dirs, files, {
+      dirs: readRules(opts),
+      secret: opts.realHome,
+    });
+  }
+  print(confinementLine(opts.confinement));
+};
+
+/** One run, printed as it ends: its result, or the exit code that stops the bench. */
+const reportedRun = async (
+  spec: EvalCase,
+  key: string,
+  version: string,
+  opts: Options,
+  run: number,
+  print: (text: string) => void,
+): Promise<RunResult | number> => {
+  // A signal is handled when the runner reaches its event loop: give it the chance.
+  await new Promise((resolve) => setImmediate(resolve));
+  if (opts.stop) return stopped(opts, null, print);
+  let ran: Awaited<ReturnType<typeof runCase>>;
+  try {
+    ran = await runCase(spec, key, version, opts, run);
+  } catch (error) {
+    if (!(error instanceof RunThrew)) throw error;
+    if (error.other) print(otherChange(error.other, "threw"));
+    if (error.trip)
+      print(
+        [
+          `STOPPED: ${spec.id} changed real Workit files outside its world, then the runner failed (its error follows). Nothing was put back; no further run starts. ${tripDetail(error.trip, "none (the failed run writes no result)")}`,
+          ...findingLines(error.trip.findings),
+        ].join("\n"),
+      );
+    throw error.cause;
+  }
+  const { result, trip, hits, other } = ran;
+  if (other) print(otherChange(other));
+  if (!result) return stopped(opts, trip, print);
+  print(line(result.grade.pass ? "pass" : "FAIL", result));
+  if (hits && hits.length > 0)
+    print(
+      [
+        "    where (shown here only, in no file; no value is shown; an id is salted per bench start: equal ids are one value):",
+        ...hits.map((hit) => `      ${hit}`),
+      ].join("\n"),
+    );
+  if (opts.carried.length > 0)
+    print(
+      `    the host refreshed its login by rename; written back to ${opts.carried.splice(0).join(", ")}`,
+    );
+  if (!result.outsideWrite) return result;
+  writeSummary(modelDir(opts.results, resultName(opts.host, opts.model)));
+  print(
+    [
+      `STOPPED: ${spec.id} changed real Workit files outside its world. Nothing was put back; no further run starts.`,
+      ...findingLines(trip?.findings ?? []),
+    ].join("\n"),
+  );
+  return 3;
+};
+
+type Arm = "a" | "b";
+
+/**
+ * `--against`: each case on both builds in turn (A the other checkout, B this
+ * one), so a slow hour or a limit meets both alike. A pair counts only when
+ * both runs were graded on the same model: when the next free model takes over
+ * between them, the older run is done again on it.
+ */
+const compare = async (
+  opts: Options,
+  print: (text: string) => void,
+  {
+    against,
+    selected,
+    repeat,
+    budget,
+  }: { against: string; selected: EvalCase[]; repeat: number; budget: number },
+): Promise<number> => {
+  confineBench(opts, print);
+  const { host, pluginDir, results } = opts;
+  const build = (checkout: string, plugin: string, arm: Arm) => ({
+    checkout,
+    pluginDir: plugin,
+    results: path.join(results, arm),
+    version: workitVersion(host, checkout),
+  });
+  const builds = {
+    a: build(against, pluginOf(host, against), "a"),
+    b: build(REPO, pluginDir, "b"),
+  };
+  const use = (arm: Arm): void => {
+    const { version: _version, ...own } = builds[arm];
+    Object.assign(opts, own);
+  };
+  print(`A: ${builds.a.version} (${against})\nB: ${builds.b.version} (this checkout)`);
+  const cases = selected.filter((spec) => appliesTo(spec, host));
+  const wanted = cases.length * repeat;
+  const pairs: Pair[] = [];
+  const lost: string[] = [];
+  let runs = 0;
+  let limited = false;
+  /** The pair's two results, or why it has none; an exit code stops the bench. */
+  const runPair = async (
+    spec: EvalCase,
+    run: number,
+  ): Promise<Record<Arm, RunResult> | { why: string; limited: boolean } | number> => {
+    const done: Partial<Record<Arm, RunResult>> = {};
+    let arm: Arm = "a";
+    for (;;) {
+      if (runs >= budget) return { why: "budget spent", limited: false };
+      use(arm);
+      if (runs < 2 && !done[arm]) ensurePlugin(opts);
+      runs += 1;
+      const { version } = builds[arm];
+      const result = await reportedRun(
+        spec,
+        cacheKey(spec, opts.model, version),
+        version,
+        opts,
+        run,
+        print,
+      );
+      if (typeof result === "number") return result;
+      const why = result.skipped ?? result.void ?? result.refused;
+      if (why) return { why: `${arm.toUpperCase()} ${why}`, limited: result.skipped !== undefined };
+      done[arm] = result;
+      const { a, b } = done;
+      if (a && b && a.providerModel === b.providerModel) return { a, b };
+      arm = arm === "a" ? "b" : "a";
+    }
+  };
+  for (let run = 1; run <= repeat && !limited; run += 1)
+    for (const spec of cases) {
+      // Half a pair shows nothing: none starts that the budget cannot end.
+      if (limited || runs + 2 > budget) break;
+      const pair = await runPair(spec, run);
+      if (typeof pair === "number") return pair;
+      if ("why" in pair) {
+        lost.push(`${spec.id} run ${run} (${pair.why})`);
+        limited = pair.limited;
+        continue;
+      }
+      const { a, b } = pair;
+      pairs.push({
+        case: spec.id,
+        run,
+        model: b.providerModel ?? opts.model,
+        a: a.grade.pass,
+        b: b.grade.pass,
+      });
+      print(
+        `pair ${spec.id} run ${run}: A ${a.grade.pass ? "pass" : "FAIL"}, B ${b.grade.pass ? "pass" : "FAIL"}`,
+      );
+    }
+  for (const arm of ["a", "b"] as const)
+    writeSummary(modelDir(builds[arm].results, resultName(host, opts.model)));
+  writeJson(path.join(results, "against.json"), {
+    builds: { a: builds.a.version, b: builds.b.version },
+    ...pairStats(pairs),
+    list: pairs,
+  });
+  for (const text of pairLines(pairs)) print(text);
+  if (lost.length > 0) print(`pairs lost, not counted: ${lost.join(", ")}`);
+  if (limited) print("skipped: limit; no free model is left, and no paid one is called");
+  if (pairs.length < wanted)
+    print(
+      `incomplete: ${pairs.length} of ${wanted} pair(s), ${runs} run(s) of --budget-runs ${budget}`,
+    );
+  print(`results: ${results}`);
+  return pairs.length > 0 && pairs.length === wanted ? 0 : 1;
+};
+
 /** Every selected case, `repeat` runs each, under the tripwire `main` holds. */
 const bench = async (
   opts: Options,
@@ -1587,15 +1838,8 @@ const bench = async (
   },
 ): Promise<number> => {
   const { host } = opts;
-  if (opts.confineMode === "off") opts.confinement = { on: false, reason: "--confine off" };
-  else {
-    const { dirs, files } = writeRules(opts, null);
-    opts.confinement = checkConfinement(opts.tripwire, runnerIdentity(), dirs, files, {
-      dirs: readRules(opts),
-      secret: opts.realHome,
-    });
-  }
-  print(confinementLine(opts.confinement));
+  confineBench(opts, print);
+  const models = opts.providers.map((provider) => provider.model);
   const version = workitVersion(host);
   const label = host === "opencode" ? `opencode ${opts.model}` : opts.model;
   const dir = modelDir(opts.results, resultName(host, opts.model));
@@ -1603,12 +1847,14 @@ const bench = async (
   let failed = 0;
   const limited: string[] = [];
   const voided: string[] = [];
+  const otherText: string[] = [];
+  const otherModel: string[] = [];
   const skipped: string[] = [];
   const notApplicable: string[] = [];
   const drops: string[] = [];
   const gateFailed: string[] = [];
   const counts: { firstTry?: FirstTry }[] = [];
-  const baseline = gate ? committedSummary(dir) : new Map<string, boolean>();
+  const baseline = gate ? committedSummary(dir) : new Map<string, Row>();
   for (const spec of selected) {
     if (!appliesTo(spec, host === "opencode" ? "opencode" : "claude-code")) {
       notApplicable.push(spec.id);
@@ -1618,11 +1864,7 @@ const bench = async (
     const strict = gate && spec.firstTry === true;
     const times = strict ? Math.max(repeat, FIRST_TRY_RUNS) : repeat;
     const needed = strict ? times : passesNeeded(times);
-    const key = cacheKey(
-      spec,
-      host === "opencode" ? `opencode/${opts.model}` : opts.model,
-      version,
-    );
+    const key = cacheKey(spec, host === "opencode" ? models.join(",") : opts.model, version);
     // Runs past this --repeat belong to an older invocation: they would skew the two-thirds rule.
     for (const name of existsSync(dir) ? readdirSync(dir) : []) {
       const match = /^(.+)\.run(\d+)\.(json|transcript\.jsonl)$/u.exec(name);
@@ -1639,52 +1881,11 @@ const bench = async (
       if (runs >= budget) break;
       // With every provider at its limit the case is recorded skipped without a run.
       const callsModel = host !== "opencode" || opts.providers.length > 0;
-      if (callsModel && runs === 0) ensurePlugin(host, opts.pluginDir);
+      if (callsModel && runs === 0) ensurePlugin(opts);
       if (callsModel) runs += 1;
-      // A signal is handled when the runner reaches its event loop: give it the chance.
-      await new Promise((resolve) => setImmediate(resolve));
-      if (opts.stop) return stopped(opts, null, print);
-      let ran: Awaited<ReturnType<typeof runCase>>;
-      try {
-        ran = await runCase(spec, key, version, opts, run);
-      } catch (error) {
-        if (!(error instanceof RunThrew)) throw error;
-        if (error.other) print(otherChange(error.other, "threw"));
-        if (error.trip)
-          print(
-            [
-              `STOPPED: ${spec.id} changed real Workit files outside its world, then the runner failed (its error follows). Nothing was put back; no further run starts. ${tripDetail(error.trip, "none (the failed run writes no result)")}`,
-              ...findingLines(error.trip.findings),
-            ].join("\n"),
-          );
-        throw error.cause;
-      }
-      const { result, trip, hits, other } = ran;
-      if (other) print(otherChange(other));
-      if (!result) return stopped(opts, trip, print);
-      outcomes.push(result);
-      print(line(result.grade.pass ? "pass" : "FAIL", result));
-      if (hits && hits.length > 0)
-        print(
-          [
-            "    where (shown here only, in no file; no value is shown; an id is salted per bench start: equal ids are one value):",
-            ...hits.map((hit) => `      ${hit}`),
-          ].join("\n"),
-        );
-      if (opts.carried.length > 0)
-        print(
-          `    the host refreshed its login by rename; written back to ${opts.carried.splice(0).join(", ")}`,
-        );
-      if (result.outsideWrite) {
-        writeSummary(dir);
-        print(
-          [
-            `STOPPED: ${spec.id} changed real Workit files outside its world. Nothing was put back; no further run starts.`,
-            ...findingLines(trip?.findings ?? []),
-          ].join("\n"),
-        );
-        return 3;
-      }
+      const ran = await reportedRun(spec, key, version, opts, run, print);
+      if (typeof ran === "number") return ran;
+      outcomes.push(ran);
     }
     if (outcomes.length < times) {
       skipped.push(spec.id);
@@ -1692,7 +1893,8 @@ const bench = async (
     }
     const graded = outcomes.filter((result) => !result.skipped && !result.void);
     if (graded.length === 0) {
-      (outcomes.some((result) => result.void) ? voided : limited).push(spec.id);
+      const why = outcomes.find((result) => result.void)?.void;
+      (why === "contract" ? otherText : why ? voided : limited).push(spec.id);
       continue;
     }
     counts.push(...graded.map((result) => ({ firstTry: result.grade.firstTry })));
@@ -1700,7 +1902,11 @@ const bench = async (
     const pass = passes >= needed;
     if (!pass) failed += 1;
     if (strict && !pass) gateFailed.push(spec.id);
-    if (gate && !strict && !pass && baseline.get(spec.id) === true) drops.push(spec.id);
+    const before = baseline.get(spec.id);
+    if (gate && !strict && !pass && before?.pass) {
+      const same = ranOn(before, opts.model) === ranOn(caseRow(graded), opts.model);
+      (same ? drops : otherModel).push(spec.id);
+    }
     if (times > 1)
       print(
         `${pass ? "pass" : "FAIL"} ${spec.id}: ${passes} of ${times} run(s) passed (needs ${needed})${strict ? ", first-try gate" : ""}`,
@@ -1721,13 +1927,27 @@ const bench = async (
     print(
       `void (auth): ${voided.length} case(s) never reached the model, the host's login failed: ${voided.join(", ")}\n    re-login: ${RELOGIN[host]}, then rerun`,
     );
+  if (otherText.length > 0)
+    print(
+      `void (contract): ${otherText.length} case(s) did not test this checkout's contract: ${otherText.join(", ")}`,
+    );
+  if (otherModel.length > 0)
+    print(
+      `not compared: ${otherModel.length} failing case(s) passed on another model in the committed summary: ${otherModel.join(", ")}`,
+    );
   // Every selected case n/a on this leg, or none graded: the gate has nothing to pass on.
   const graded =
-    selected.length - notApplicable.length - skipped.length - limited.length - voided.length;
+    selected.length -
+    notApplicable.length -
+    skipped.length -
+    limited.length -
+    voided.length -
+    otherText.length;
   const gatePass =
     gateFailed.length === 0 &&
     drops.length === 0 &&
     voided.length === 0 &&
+    otherText.length === 0 &&
     limited.length === 0 &&
     skipped.length === 0 &&
     graded > 0;
@@ -1742,20 +1962,28 @@ const bench = async (
   if (runs > 0)
     print(`results: ${path.relative(REPO, dir) || dir}; commit them with the change they measure`);
   if (gate) return gatePass ? 0 : 1;
-  return failed > 0 || limited.length > 0 || voided.length > 0 ? 1 : 0;
+  return failed + limited.length + voided.length + otherText.length > 0 ? 1 : 0;
 };
 
 /** The runs a firstTry case needs under `--gate first-try`, every one passing. */
 const FIRST_TRY_RUNS = 5;
 
-/** Each case's pass in the committed `summary.json` of this result dir (HEAD), the baseline a gate compares with. */
-const committedSummary = (dir: string): Map<string, boolean> => {
+/** The models a case's runs used, as one word: two rows compare only when it is the same. */
+const ranOn = (row: Row & { runs?: Row[] }, model: string): string => {
+  const used = (each: Row): string =>
+    each.providerModel ??
+    (each.provider ? providersFor(model)[each.provider === "go" ? 1 : 0].model : model);
+  return [...new Set((row.runs ?? [row]).map(used))].toSorted().join(",");
+};
+
+/** Each case's row in the committed `summary.json` of this result dir (HEAD), the baseline a gate compares with. */
+const committedSummary = (dir: string): Map<string, Row> => {
   const rel = path.relative(REPO, path.join(dir, "summary.json"));
   try {
     const summary = JSON.parse(out(REPO, "show", `HEAD:${rel}`)) as {
-      cases?: { case: string; pass: boolean }[];
+      cases?: Row[];
     };
-    return new Map((summary.cases ?? []).map((row) => [row.case, row.pass]));
+    return new Map((summary.cases ?? []).map((row) => [row.case, row]));
   } catch {
     return new Map();
   }
