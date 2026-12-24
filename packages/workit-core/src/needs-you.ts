@@ -33,6 +33,8 @@ export type OpenAsk = {
   answered?: true;
   /** Said once (hooks/said-once.ts): the messages of the person since it was last asked. */
   passed?: number;
+  /** The words with which the agent closed it, in an answer's `Settled:` line. */
+  settled?: string;
   /** From an earlier version: more messages of the person alone may hide it. */
   aging?: true;
 };
@@ -41,6 +43,8 @@ export type Asks = {
   open: OpenAsk[];
   /** Not shown, only counted: the probably answered ones, and guesses that no answer repeated. Newest first. */
   expired: OpenAsk[];
+  /** What an agent's `Settled:` line closed, newest first: nobody but the agent says so, so it stays to be seen. */
+  settled: OpenAsk[];
 };
 
 /** What shows an ask and what `--done` takes: the start of its item. */
@@ -216,6 +220,7 @@ const forgotten = ({ passed, via }: Tracked): boolean =>
 const track = (rows: readonly StoredRow[]) => {
   const expired = new Map<string, Tracked>();
   const open = new Map<string, Tracked>();
+  const settled = new Map<string, Tracked>();
   const fold = (ask: Tracked): void => {
     open.delete(ask.item);
     expired.set(ask.item, { ...ask, expiring: false, answered: true });
@@ -242,18 +247,23 @@ const track = (rows: readonly StoredRow[]) => {
         if (ask && own(ask)) fold(ask);
         continue;
       }
+      const closed = ask ?? expired.get(item);
+      settled.delete(item);
+      if (row.how === "said" && closed)
+        settled.set(item, { ...closed, expiring: false, settled: text(row.answer) ?? "" });
       open.delete(item);
       expired.delete(item);
     } else if (row.type === "needs.asked") {
       const words = text(row.text);
       if (!item || !words) continue;
       const recommend = text(row.recommend);
-      const known = open.get(item) ?? expired.get(item);
+      const known = open.get(item) ?? expired.get(item) ?? settled.get(item);
       const piece = text(row.piece) ?? known?.piece;
       const before = [known?.before ?? [], known ? known.text : []]
         .flat()
         .filter((old, at, all) => old !== words && all.indexOf(old) === at);
       expired.delete(item);
+      settled.delete(item);
       if (row.via === "list" && (row.by ?? "list") === "list")
         for (const ask of open.values())
           if (ask.turns > 0 && ask.item !== item && own(ask)) {
@@ -263,8 +273,8 @@ const track = (rows: readonly StoredRow[]) => {
       open.set(item, {
         item,
         at: known?.at ?? row.at,
-        host: row.actor.host,
-        session: row.actor.session,
+        host: known?.host ?? row.actor.host,
+        session: text(row.session) ?? row.actor.session,
         text: words,
         ...(before.length ? { before } : {}),
         ...(recommend ? { recommend } : {}),
@@ -288,12 +298,12 @@ const track = (rows: readonly StoredRow[]) => {
       }
     }
   }
-  return { open, expired };
+  return { open, expired, settled };
 };
 
 /** What is open after `rows` (oldest first), in the order it was first asked, and what is no longer shown. */
 export const asksIn = (rows: readonly StoredRow[]): Asks => {
-  const { open, expired } = track(rows);
+  const { open, expired, settled } = track(rows);
   const plain = (asks: typeof open): OpenAsk[] =>
     [...asks.values()].map(
       ({ facts: _facts, turns: _turns, later: _later, old, ...ask }): OpenAsk =>
@@ -302,6 +312,7 @@ export const asksIn = (rows: readonly StoredRow[]): Asks => {
   return {
     open: plain(open),
     expired: plain(expired).toSorted((a, b) => b.at.localeCompare(a.at)),
+    settled: plain(settled).toReversed(),
   };
 };
 
@@ -359,7 +370,10 @@ export const readAsks = (cwd: string, session: string | null): LedgerResult<Asks
   const all = asksIn(rows.value);
   const own = (asks: OpenAsk[]) =>
     session === null ? asks : asks.filter((ask) => ask.session === session);
-  return { ok: true, value: { open: own(all.open), expired: own(all.expired) } };
+  return {
+    ok: true,
+    value: { open: own(all.open), expired: own(all.expired), settled: own(all.settled) },
+  };
 };
 
 /** What waits for the person. */
@@ -391,6 +405,26 @@ export const settledRow = (ask: Pick<OpenAsk, "item" | "session">, how: Settled)
   session: ask.session,
   how,
 });
+
+/** The row that opens `ask` again as it was: `session` is the one that asked, whoever opens it. */
+export const reopenedRow = (ask: OpenAsk) => ({
+  type: "needs.asked",
+  item: ask.item,
+  session: ask.session,
+  text: ask.text,
+  ...(ask.recommend ? { recommend: ask.recommend } : {}),
+  ...(ask.piece ? { piece: ask.piece } : {}),
+  via: ask.via,
+  by: ask.via,
+  ...(ask.passed === undefined ? {} : { once: true }),
+});
+
+/** `--reopen`: it still waits, whatever closed it. */
+export const reopenAsk = (
+  cwd: string,
+  actor: LedgerActor,
+  ask: OpenAsk,
+): LedgerResult<Record<string, unknown>> => appendObserved(cwd, { ...reopenedRow(ask), actor });
 
 /** `--done`: the person or the agent says that it no longer waits. */
 export const settleAsk = (

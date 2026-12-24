@@ -15,6 +15,7 @@ import {
   asksInSession,
   listedItems,
   quoted,
+  reopenedRow,
   NOTHING_TURNS,
   ONCE_TURNS,
   settledItems,
@@ -38,6 +39,7 @@ import {
   takeSettled,
   type Ask,
   type AskList,
+  type Closing,
 } from "./needs-reader";
 import { forgetPersonSeen, personSession, typedByPerson, type PersonSession } from "./person-seen";
 import type { HookInput } from "./protocol";
@@ -183,9 +185,25 @@ const byId = <T extends Ask>(items: ReadonlyMap<string, Asked>, asks: readonly T
   return { named: [...named.values()], rest };
 };
 
-/** "I'll wait for your answer": where items are said once and one is open, this is about that one. */
-const WAITS_ON =
-  /\b(?:your (?:answers?|reply|decisions?|choices?)|still (?:open|waiting))\b|(?<!\p{L})(?:tus? respuestas?|suas? respostas?|sigue abiert[oa]|ainda (?:está )?abert[oa])(?!\p{L})/iu;
+/**
+ * "I'll wait for your answer on that": where items are said once and one is
+ * open, that is about it. Only a sentence of these words alone, so one that names
+ * anything ("your decision on the database name") is an ask of its own.
+ */
+const NAMES_NOTHING = new Set(
+  (
+    "i i'll i'm will am wait waiting waits need for on about to of your you answer answers reply decision decisions choice choices that this it them those these is are still open and so then until before now the a an can go continue " +
+    "espero esperando necesito tu tus su sus respuesta respuestas decisión sobre eso esto ello ellas ellos sigue siguen abierta abierto y así que para seguir continuar quedo a de la el " +
+    "aguardo preciso sua suas resposta respostas decisão isso isto ainda está aberta aberto e então da do"
+  ).split(" "),
+);
+const namesNothing = (text: string): boolean =>
+  !/[?？]/.test(text) &&
+  text
+    .toLowerCase()
+    .replaceAll("’", "'")
+    .split(/[^\p{L}\p{N}']+/u)
+    .every((word) => !word || NAMES_NOTHING.has(word));
 
 /** The rows of what `list`, found in `via`, asks and leaves out of what `before` left open. */
 const rowsFor = (
@@ -201,7 +219,7 @@ const rowsFor = (
   const told = once && via === "text" && open.some((ask) => ask.via !== "text");
   const { named, rest } = byId(
     items,
-    told ? list.asks.filter(({ text }) => /[?？]/.test(text) || !WAITS_ON.test(text)) : list.asks,
+    told ? list.asks.filter(({ text }) => !namesNothing(text)) : list.asks,
   );
   // Said once, an item that is left out only is not said again.
   const says = once ? null : nothing ? "nothing" : by === "list" ? "list" : null;
@@ -235,12 +253,21 @@ const rowsFor = (
       { again: kept.some(({ item, old: early }) => (early || once) && item === ask.item), anew },
     );
   });
-  const closed = settledItems(until, session, settled).filter(({ item }) => !said.has(item));
+  const closed = settledItems(
+    until,
+    session,
+    settled.map(({ id }) => id),
+  ).filter(({ item }) => !said.has(item));
+  const wordsOf = (ask: OpenAsk): string =>
+    settled.findLast(({ id }) => id === shortId(ask))?.words ?? "";
   return {
     kept: kept.map(({ item }) => item),
     rows: [
       ...left.map((ask): Row => settledRow(ask, "left")),
-      ...closed.map((ask): Row => settledRow(ask, "said")),
+      ...closed.map((ask): Row => {
+        const words = cut(redactProse(quoted(wordsOf(ask))), RECOMMEND_MAX);
+        return { ...settledRow(ask, "said"), answer: words };
+      }),
       ...asked.map((row): Row | null => row && { ...row, ...(once ? { once } : {}) }),
     ].filter((row) => row !== null),
   };
@@ -329,8 +356,8 @@ type Found = {
   at?: number;
   /** The answer says that nothing waits. */
   nothing?: boolean;
-  /** The short ids that it calls settled. */
-  settled?: string[];
+  /** What its last lines settle. */
+  settled?: Closing[];
 };
 
 /** Whether `item` was settled after `at`: what was written before that says nothing against it. */
@@ -423,15 +450,15 @@ export function recordRunAsks(input: HookInput, answers: readonly Answer[]): voi
     keep(
       input,
       whole(answers).flatMap(({ text: said, at, cut: part }, nth, { length }): Found[] => {
-        const { ids, text } = takeSettled(said);
-
+        // The end of an answer that was cut is not its end.
+        const { closed, text } = part ? { closed: [], text: said } : takeSettled(said);
         const list = text.trim() ? readList(text, redactProse) : null;
         const last = nth === length - 1;
         const unsure = list ? (list.unsure ?? []) : last ? readSentences(text, redactProse) : [];
         const nothing = !list && !part && saysNothing(text);
         // What is not the agent's whole list says nothing about what it lacks.
         const by = list?.own && !part ? {} : { by: "other" as const };
-        const settled = ids.length ? ids : undefined;
+        const settled = closed.length ? closed : undefined;
         return [
           ...(list || settled
             ? [{ list: list ?? { asks: [] }, via: "list" as const, at, ...by, settled }]
@@ -506,7 +533,7 @@ const noteOf = (
       : []),
     ...(also?.length ? [`Also open: ${idsOf(also)}`] : []),
     also
-      ? "If this message settles one, end your answer with the line `Settled: <what> [<id>]`. The others stay open and shown: list one again only if it changes or they ask, its line starting with its id: `1. [<id>] …`."
+      ? "If this message settles one, end your answer with a last line `Settled: <what> [<id>]`, one line for each. The others stay open and shown: list one again only if it changes or they ask, its line starting with its id: `1. [<id>] …`."
       : `Close what is done with \`workit catch-up --done <id>\`${shown.length ? "; the rest stays open" : ""}. To repeat one, start its line with its [id].`,
   ].join("\n");
 };
@@ -580,6 +607,34 @@ export function openAsksNote(
     return note;
   } catch {
     return null;
+  }
+}
+
+/**
+ * The person took back their message of `since` (epoch ms) and all that came
+ * after it: what was closed there is open again. When nobody can tell the time
+ * (null), all that the agent's answers closed is. The ledger only grows, so new
+ * rows say it, and every reader sees them.
+ */
+export function reopenSince(input: HookInput, since: number | null): void {
+  try {
+    const at = personSession(input);
+    const read = at && sessionAskRows(input.cwd, at.session);
+    if (!at || !read?.ok) return;
+    const own = (row: StoredRow) => row.actor.session === at.session;
+    const first = read.value.findIndex((row) => since !== null && Date.parse(row.at) >= since);
+    const undone = first < 0 ? [] : read.value.slice(first);
+    const { open, settled } = asksIn(read.value);
+    const now = new Set(open.map(({ item }) => item));
+    const back =
+      since === null
+        ? settled
+        : asksIn(read.value.slice(0, Math.max(first, 0))).open.filter(({ item }) =>
+            undone.some((row) => row.type === "needs.settled" && row.item === item && own(row)),
+          );
+    write(input, at, back.filter(({ item }) => !now.has(item)).map(reopenedRow));
+  } catch {
+    // Fail open: `workit catch-up --expired` still has what an answer closed.
   }
 }
 

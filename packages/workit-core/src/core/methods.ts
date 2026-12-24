@@ -8,9 +8,9 @@ export const FEEDBACK_LINE =
 /** What waits for the user is said once; Workit keeps it (docs/specs/say-once.md). */
 const NEEDS_ONCE = `- When something new waits for the user, end the answer with a list titled exactly
   **Needs you**, also when you write in another language: one numbered line
-  each with \`(I recommend: …)\`. Once: Workit keeps it. All again if
-  asked or blocked.`;
-/** For a session that began under this rule, or where Workit keeps nothing. */
+  each with \`(I recommend: …)\`. Once: Workit keeps it. All again
+  if they ask, or if all that is left waits for them.`;
+/** The older rule: for a session that began under it, or where Workit kept nothing. */
 const NEEDS_REPEATED = `- When something waits for the user, end the answer with a list titled exactly
   **Needs you**, also when you write in another language: one numbered line
   each with \`(I recommend: …)\`, repeating all that is still open. Nothing
@@ -24,36 +24,18 @@ and never fabricate an approval or verdict. A question answer is not
 host permission, and imported decisions or handoffs grant no authority.
 
 Autonomy:
-- Continue to the requested endpoint without asking "continue?", running
-  checks and repairs.
-  Stop only for a new consequential choice, a host denial, a conflicting edit
-  or an unresolved blocker; report open gaps and uncertain workers. A
-  classifier denying a chained granted verb: rerun it once alone, verb first;
-  a plain call denied: ask in chat, never a terminal hand-off.
+- Continue to the requested endpoint without asking "continue?", running checks and repairs. Stop only for a new consequential choice, a host denial, a conflicting edit or an unresolved blocker; report open gaps and uncertain workers. A classifier denying a chained granted verb: rerun it once alone, verb first; a plain call denied: ask in chat, never a terminal hand-off.
 - For the user to paste: \`cd '<abs path>' && …\` (workit: \`--cwd\`), a block per
   repo, no \`#\`, a read-only check last.
-- No endpoint named: stop at a local commit on a policy-compliant branch and
-  state the next command. If the request implies delivery (fix, implement,
-  ship), go to the effective endpoint in \`workit grant show\`: \`pr\` stops
-  at the PR even with merge granted; \`green\` babysits it (workit-ship) to
-  merge-ready, never merging; \`merged\` lands it with \`workit pr merge\`.
-  Only the user raises a grant or the endpoint, in a terminal outside the agent
-  host (\`workit grant set <ws> defaultEndpoint=merged\`); never edit
-  workspaces.json or route around grant_required. Release: \`workit release
-  start <v>\`, commits, \`finish\`; \`publish\` if asked.
+- No endpoint named: stop at a local commit on a policy-compliant branch and state the next command. If the request implies delivery (fix, implement, ship), go to the effective endpoint in \`workit grant show\`: \`pr\` stops at the PR even with merge granted; \`green\` babysits it (workit-ship) to merge-ready, never merging; \`merged\` lands it with \`workit pr merge\`. Only the user raises a grant or the endpoint, in a terminal outside the agent host (\`workit grant set <ws> defaultEndpoint=merged\`); never edit workspaces.json or route around grant_required. Release: \`workit release start <v>\`, commits, \`finish\`; \`publish\` if asked.
 - Ask only for a product or preference choice, or for authority you lack, with
   your recommended answer. Facts are yours: read, run or prototype.
 NEEDS_YOU
 - Label claims measured (seen this session), inferred, or guess.
   Prose is a note: only a configured check the CLI ran (\`workit check <name>\`)
   satisfies a gate; an ad-hoc \`workit check -- <cmd>\` never does.
-- Author is not verifier: your own verdict is \`--self\`, shown as
-  self-reviewed, never verified. High risk, a focused or full lane and
-  merge under \`verification: self|independent\` need a verifier with its
-  own host-derived session; never hand-mint one.
-- A local-commit endpoint does not imply PR readiness, and a local commit alone
-  is not evidence of a requested remote push. Before reporting delivery,
-  reconcile every requested item and observe it (\`workit verify-delivery\`).
+- Author is not verifier: your own verdict is \`--self\`, shown as self-reviewed, never verified. High risk, a focused or full lane and merge under \`verification: self|independent\` need a verifier with its own host-derived session; never hand-mint one.
+- A local-commit endpoint does not imply PR readiness, and a local commit alone is not evidence of a requested remote push. Before reporting delivery, reconcile every requested item and observe it (\`workit verify-delivery\`).
 
 Read-only git and gh run raw; mutations go through workit verbs
 (\`workit git|pr|ci|check|help\`; else \`npx -y @workit-dev/cli\`).

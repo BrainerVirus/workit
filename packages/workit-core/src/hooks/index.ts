@@ -40,6 +40,7 @@ export {
   type Answer,
   recordAnswers,
   recordQuestions,
+  reopenSince,
 } from "./needs-you";
 export { promptNudge, recordSkillLoad, shellNudge, skillFileIn } from "./skill-nudge";
 export { isWriteTool, writePaths } from "./hosts/fields";

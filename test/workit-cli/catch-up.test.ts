@@ -185,7 +185,7 @@ test("Given a guess that expired, When catch-up runs, Then one line counts it, -
     "Needs you  nothing\n  1 older guess hidden: workit catch-up --expired\nDone       nothing\nRunning    nothing\n",
   );
   expect((await run(root, "s-b", ["--expired"])).out).toBe(
-    "Needs you  nothing\nDone       nothing\nRunning    nothing\nHidden: a line in the agent's next list opens one again, --done <id> closes it\n  b1b2c3  ? Post it?  (expired guess)\n",
+    "Needs you  nothing\nDone       nothing\nRunning    nothing\nHidden: a line in the agent's next list or --reopen <id> opens one again, --done <id> closes it\n  b1b2c3  ? Post it?  (expired guess)\n",
   );
   expect(JSON.parse((await run(root, null, ["--json"])).out).data).toMatchObject({ expired: 1 });
   expect((await run(root, null, ["--done", "b1b2c3"])).out).toBe("closed: Post it?\n");
@@ -215,6 +215,29 @@ test("Given an item that a list left out after the person wrote, When catch-up r
   expect(data).toMatchObject({ expired: 1, expiredGuesses: [{ id: "a1b2c3", answered: true }] });
   expect((await run(root, null, ["--done", "a1b2c3"])).out).toBe("closed: Blue or green?\n");
   expect((await run(root, "s-a", [])).out).not.toContain("hidden");
+});
+
+test("Given an item that an agent's answer settled, When --expired runs, Then it is there with the closing words, no line counts it, and --reopen opens it again", async () => {
+  const root = repo();
+  const actor = { host: "claude_code", session: "s-a", agentId: null };
+  appendHookObserved(root, { type: "person.seen", actor });
+  appendHookObserved(root, {
+    type: "needs.settled",
+    actor,
+    session: "s-a",
+    item: "a1b2c3d4e5f6",
+    how: "said",
+    answer: "none, all still open",
+  });
+  expect((await run(root, "s-a", [])).out).not.toContain("hidden");
+  expect((await run(root, "s-a", ["--expired"])).out).toContain(
+    "Settled, says the agent: --reopen <id> if one still waits\n  a1b2c3  Blue or green?  (recommended: blue)  (settled: none, all still open)\n",
+  );
+  const { data } = JSON.parse((await run(root, "s-a", ["--json", "--expired"])).out);
+  expect(data).toMatchObject({ settled: [{ id: "a1b2c3", settled: "none, all still open" }] });
+  expect((await run(root, "s-a", ["--reopen", "ffffff"])).err).toContain("--reopen takes the id");
+  expect((await run(root, null, ["--reopen", "a1b2c3"])).out).toBe("open again: Blue or green?\n");
+  expect((await run(root, "s-a", [])).out).toContain("Blue or green?");
 });
 
 test("Given items that changed their words, When --expired lists them, Then each has its earlier words under it, an open one too", async () => {

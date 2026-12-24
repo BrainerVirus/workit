@@ -15,6 +15,8 @@ import {
   openAsksNote,
   recordAnswerAsks,
   recordPersonSeen,
+  recordRunAsks,
+  reopenSince,
   type HookInput,
 } from "@/packages/workit-core/src/hooks/index";
 import { readCatchUp } from "@/packages/workit-core/src/catch-up";
@@ -22,7 +24,7 @@ import { recapLines } from "@/packages/workit-core/src/catch-up-agent";
 import { personLines } from "@/packages/workit-core/src/catch-up-person";
 import { wordsFor } from "@/packages/workit-core/src/catch-up-words";
 import { takeSettled } from "@/packages/workit-core/src/hooks/needs-reader";
-import { ONCE_TURNS, readAsks, shortId } from "@/packages/workit-core/src/needs-you";
+import { ONCE_TURNS, readAsks, reopenAsk, shortId } from "@/packages/workit-core/src/needs-you";
 import { fixture, tempRoot } from "./hook-fixtures";
 
 const roots: string[] = [];
@@ -65,8 +67,10 @@ const list = (...items: string[]) =>
 const [BLUE, PASSWORD, TABS] = ["Blue or green button?", "Change the lab password", "Tabs?"];
 
 /** A session under the new rule, unless `old`. */
+let nth = 0;
 const session = (old = false) => {
   const input = inputOf(repo());
+  input.session.id = nth++ ? `s${nth}` : "s1";
   if (!old) markSaidOnce(input);
   const open = () => asks(input.cwd).open.map(({ text }) => text);
   return {
@@ -112,7 +116,7 @@ test("Given an item that later answers do not repeat, When the person, a handoff
     writes();
     answer("The tests pass.");
   }
-  for (const own of ["s1", null]) {
+  for (const own of [input.session.id, null]) {
     const state = readCatchUp(input.cwd, { session: own, env: {}, running: () => [] });
     if (!state.ok) throw new Error(state.error);
     expect(
@@ -141,63 +145,158 @@ test("Given an open item, When a list has only a new one in nearly its words, Th
   expect(before).toEqual(["Should I merge the panel change now?"]);
 });
 
-test("Given an open item, When an answer only says that it still waits for it, Then that is no second item; a question or another step is", () => {
-  const { open, answer, writes } = session();
+test("Given an open item, When an answer says only that it waits for the answer, Then that is no second item; a sentence that names anything is an ask", () => {
+  const asked = (...answers: string[]) => {
+    const { open, answer, writes } = session();
+    answer(list(BLUE));
+    writes();
+    for (const each of answers) answer(each);
+    return open().slice(1);
+  };
+  for (const waits of [
+    "Name is set.\n\nI'll wait for your answer on that.",
+    "I’ll wait for your answers to those.",
+    "Espero tu respuesta.",
+  ])
+    expect(asked(waits), waits).toEqual([]);
+  for (const own of [
+    "I need your decision on the database name before I can go on.",
+    "Tell me your choice for the font.",
+    "The deploy waits for your answer about the server region.",
+    "I need your approval to publish it.",
+    "Should I wait for your answer on that?",
+  ])
+    expect(asked(own), own).toEqual([own]);
   // With nothing open it may be the only sign of a question.
-  answer("The colors are drawn.\n\nI'll wait for your answer.");
-  expect(open()).toHaveLength(1);
-  const next = session();
-  next.answer(list(BLUE));
-  next.writes();
-  next.answer("Name is set. The color is still open, so I'll wait for your answer on that.");
-  expect(next.open()).toEqual([BLUE]);
-  next.answer("Should I wait for your answer on the color?");
-  next.answer("I need your approval to publish it.");
-  expect(next.open()).toHaveLength(3);
-  writes();
+  const alone = session();
+  alone.answer("The colors are drawn.\n\nI'll wait for your answer.");
+  expect(alone.open()).toHaveLength(1);
 });
 
 test("Given three items, When the answer to the person's message ends with Settled and an id, Then that one closes and the others stay", () => {
   const { open, hidden, answer, writes, id } = session();
   answer(list(BLUE, PASSWORD, TABS));
   // Before the person wrote, the agent cannot answer its own question.
-  answer(`Settled: ${id(BLUE)}`);
+  answer(`Settled: it is blue [${id(BLUE)}]`);
   expect(open()).toEqual([BLUE, PASSWORD, TABS]);
   writes("blue");
-  answer(`Done, it is blue.\n\nSettled: ${id(BLUE)}`);
+  answer(`Done.\n\nSettled: it is blue [${id(BLUE)}]`);
   expect(open()).toEqual([PASSWORD, TABS]);
   expect(hidden()).toEqual([]);
   // With a new item in the same answer, which it is no part of.
   writes("changed");
-  answer(`${list("Merge #7?")}\nSettled: [${id(PASSWORD)}]`);
+  answer(`${list("Merge #7?")}\nSettled: the password is new [${id(PASSWORD)}]`);
   expect(open()).toEqual([TABS, "Merge #7?"]);
   // Said open and settled at once: it waits.
   writes("hm");
-  answer(`${list(`[${id(TABS)}] ${TABS}`)}\n\nSettled: ${id(TABS)}`);
+  answer(`${list(`[${id(TABS)}] ${TABS}`)}\n\nSettled: tabs [${id(TABS)}]`);
   expect(open()).toEqual([TABS, "Merge #7?"]);
 });
 
-test("Given a line that names ids, When it is read, Then only what stands first after Settled counts, never in a code block or a quote", () => {
-  for (const [line, ids] of [
-    ["Settled: a1b2c3", ["a1b2c3"]],
-    ["**Settled:** `a1b2c3`, [d4e5f6]", ["a1b2c3", "d4e5f6"]],
-    ["settled: a1b2c3 (blue) and d4e5f6 (tabs)", ["a1b2c3", "d4e5f6"]],
-    ["Settled: a1b2c3; still open: d4e5f6", ["a1b2c3"]],
-    ["Settled: none", []],
-    ["Not settled: a1b2c3", []],
-    ["Settled: a1b2c3d", []],
-    ["Settled: button color [a1b2c3]", ["a1b2c3"]],
-    ["- **Settled:** open source license [a1b2c3] and the name [`d4e5f6`].", ["a1b2c3", "d4e5f6"]],
-    ["Resuelto: licencia [a1b2c3]; el nombre [d4e5f6]", ["a1b2c3", "d4e5f6"]],
-    ["Settled: license [a1b2c3]. Still open: name [d4e5f6]", ["a1b2c3"]],
-    ["Settled: license [a1b2c3] (the name [d4e5f6] waits)", ["a1b2c3"]],
-    ["Settled: license [a1b2c3], but not the name [d4e5f6]", ["a1b2c3"]],
-    ["Settled: the license", []],
-    ["```\nSettled: a1b2c3\n```", []],
-    ["> Settled: a1b2c3", []],
+test("Given the last lines of an answer, When they are read, Then each closes one item by its form alone; in doubt it closes nothing", () => {
+  const [A, B, C] = ["a1b2c3", "b1c2d3", "c1d2e3"];
+  for (const [answer, ids] of [
+    [`Settled: license is MIT [${A}]`, [A]],
+    [`**Settled:** license is MIT [\`${A}\`]`, [A]],
+    [`Settled: license is MIT [${A}]\nSettled: name is flow [${B}]\n`, [A, B]],
+    [`Settled: license is MIT [${A}]\n\nSettled: name is flow [${B}]`, [A, B]],
+    // Two ids in a line, whatever its words say.
+    [`Settled: license is MIT [${C}], the color is still open [${A}]`, []],
+    [`Settled: none of [${A}], [${B}], [${C}]`, []],
+    [`Settled: license [${C}]. Waiting on you: color [${A}]`, []],
+    [`Settled: licencia [${C}]; pendiente: color [${A}]`, []],
+    [`Settled: 1 of 3: license [${C}]; 2 left: color [${A}], name [${B}]`, []],
+    [`Settled: license is MIT ${C}, color [${A}]`, []],
+    [
+      `Settled: the license is MIT as you said and the long page about it is written, checked and in place, while the color of the output is open [${C}] [${A}]`,
+      [],
+    ],
+    // Text behind the id, or no words before it.
+    [`Settled: color [${A}] stays open`, []],
+    [`Settled: [${A}] stays open`, []],
+    [`Settled: license is MIT [${A}].`, []],
+    [`Settled: [${A}]`, []],
+    [`Settled: ${A}`, []],
+    // Not the last lines, or not said to the person.
+    [`Settled: license is MIT [${A}]\n\nNext I draw the page.`, []],
+    [`Settled: license is MIT [${A}]\nThe page is next.\nSettled: name is flow [${B}]`, [B]],
+    [`    Settled: license is MIT [${A}]`, []],
+    [`\tSettled: license is MIT [${A}]`, []],
+    [`\`\`\`\nSettled: license is MIT [${A}]\n\`\`\``, []],
+    [`\`\`\`\nSettled: license is MIT [${A}]`, []],
+    [`> Settled: license is MIT [${A}]`, []],
+    [`> They wrote:\nSettled: license is MIT [${A}]`, []],
+    [`Not settled: license [${A}]`, []],
+    [`Settled: license [${A}d]`, []],
+    [`Settled: ${"a long page ".repeat(40)}[${A}]`, []],
   ] as const)
-    expect(takeSettled(`Done.\n${line}`).ids, line).toEqual([...ids]);
-  expect(takeSettled("Done.\nSettled: a1b2c3").text).toBe("Done.");
+    expect(
+      takeSettled(`Done.\n\n${answer}`).closed.map(({ id }) => id),
+      answer,
+    ).toEqual([...ids]);
+  expect(takeSettled(`Done.\n\nSettled: license is MIT [${A}]`)).toEqual({
+    closed: [{ id: A, words: "license is MIT" }],
+    text: "Done.",
+  });
+});
+
+test("Given a Settled line that is wrong in the right form, When the person looks at what is hidden, Then it is there with its words, and open again when they say so", () => {
+  const { input, open, answer, writes, id } = session();
+  answer(list(BLUE, `${PASSWORD} (I recommend: today)`));
+  writes("hm");
+  answer(`Settled: none, all still open [${id(PASSWORD)}]`);
+  expect(open()).toEqual([BLUE]);
+  const [closed] = asks(input.cwd).settled;
+  expect(closed).toMatchObject({ text: PASSWORD, settled: "none, all still open" });
+  reopenAsk(input.cwd, { host: "cli", session: null, agentId: null }, closed);
+  expect(open()).toEqual([BLUE, PASSWORD]);
+  const [, again] = asks(input.cwd).open;
+  expect(again).toMatchObject({ session: input.session.id, recommend: "today", item: closed.item });
+  expect(asks(input.cwd).settled).toEqual([]);
+  // It is an item like before: the next message can settle it, once the agent hears of it again.
+  forgetNote(input);
+  expect(writes("today")).toContain(PASSWORD);
+  answer(`Settled: the password is new [${closed.item.slice(0, 6)}]`);
+  expect(open()).toEqual([BLUE]);
+});
+
+test("Given an answer that was cut, When its end looks like a Settled line, Then it closes nothing; with its rest the whole is read", () => {
+  const { input, open, answer, writes, id } = session();
+  answer(list(BLUE, PASSWORD));
+  writes("blue");
+  const line = `Settled: it is blue [${id(BLUE)}]`;
+  recordRunAsks(input, [{ text: `Done.\n\n${line}`, cut: true }]);
+  expect(open()).toEqual([BLUE, PASSWORD]);
+  recordRunAsks(input, [
+    { text: `Done.\n\n${line}`, cut: true, goesOn: true },
+    { text: ", but not yet drawn." },
+  ]);
+  expect(open()).toEqual([BLUE, PASSWORD]);
+  recordRunAsks(input, [
+    { text: `Done.\n\n${line.slice(0, 15)}`, cut: true, goesOn: true },
+    { text: line.slice(15) },
+  ]);
+  expect(open()).toEqual([PASSWORD]);
+});
+
+test("Given an answer that closed an item, When the person takes their message back, Then the item is open again as it was; what was closed before stays closed", () => {
+  const { input, open, answer, writes, id } = session();
+  answer(list(BLUE, PASSWORD, TABS));
+  writes("changed");
+  answer(`Settled: the password is new [${id(PASSWORD)}]`);
+  Bun.sleepSync(5);
+  const since = Date.now();
+  Bun.sleepSync(5);
+  writes("blue");
+  answer(`Settled: it is blue [${id(BLUE)}]`);
+  expect(open()).toEqual([TABS]);
+  reopenSince(input, since);
+  expect(open().toSorted()).toEqual([BLUE, TABS]);
+  reopenSince(input, since);
+  expect(open()).toHaveLength(2);
+  // Nobody can tell when: all that answers closed is open.
+  reopenSince(input, null);
+  expect(open().toSorted()).toEqual([BLUE, PASSWORD, TABS].toSorted());
 });
 
 test("Given an item the agent was told of, When the person writes again, Then it is not told again; with a new one it gets that one's words and only the id of the first, and all after a compaction", () => {
@@ -213,7 +312,7 @@ test("Given an item the agent was told of, When the person writes again, Then it
   expect(second).toContain(`Also open: [${id(BLUE)}]`);
   expect(second).not.toContain(BLUE);
   // What the agent closed itself is no news.
-  answer(`Settled: ${id(BLUE)}`);
+  answer(`Settled: it is blue [${id(BLUE)}]`);
   expect(writes()).toBe("");
   forgetNote(input);
   expect(writes()).toContain(`"${PASSWORD}"`);
@@ -273,3 +372,26 @@ for (const { name, adapter, file } of [
     }
     expect(turn("now")).toBe(2);
   });
+
+test("Given a Claude Code session, When its directory moves to another repository, Then it has one rule: the text that it got is how its lists are read there", () => {
+  const [first, second] = [repo(), repo()];
+  const say = (name: string, cwd: string, id: string, extra: Record<string, unknown>) =>
+    hookOutput(
+      dispatchHook(
+        claudeCodeAdapter,
+        fixture("claude-code", name, cwd, { session_id: id, ...extra }),
+        {},
+      ),
+    );
+  const elsewhere = (id: string) => {
+    say("stop", second, id, { last_assistant_message: list(`${BLUE} ${id}`) });
+    say("user-prompt-submit", second, id, { prompt: "go on" });
+    say("stop", second, id, { last_assistant_message: list(`${PASSWORD} ${id}`) });
+    return asks(second).open.filter(({ session: own }) => own === id).length;
+  };
+  say("session-start-compact", first, "now", { source: "startup" });
+  expect(elsewhere("now")).toBe(2);
+  const text = say("session-start-compact", second, "now", { source: "compact" });
+  expect(text).toContain("Workit keeps it");
+  expect(elsewhere("before")).toBe(1);
+});

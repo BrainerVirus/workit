@@ -248,7 +248,7 @@ type Send = (message: {
 /** An update that was sent and that no request's history has shown yet. */
 type Pending = {
   key: string;
-  notes: string[];
+  notes: SystemPart[];
   blocks: Blocks;
   /** The host accepted the send; before that no request can show it. */
   settled: boolean;
@@ -261,7 +261,7 @@ type Delivery = {
   frozen?: { text: string; blocks: Blocks; updates: UpdateMetadata[] };
   pending: Pending[];
   /** One-time notes that wait for the next update. */
-  held: string[];
+  held: SystemPart[];
 };
 
 /**
@@ -333,7 +333,7 @@ export const createClaudeDelivery = (
         : providerID === CLAUDE_AGENT,
     /** The notes still waiting, for a session that moved to another provider. */
     takeHeld: (sessionID: string): SystemPart[] =>
-      (sessions.get(sessionID)?.held.splice(0) ?? []).map(textPart),
+      texts(sessions.get(sessionID)?.held.splice(0) ?? []).map(textPart),
     /** The context hook: true when this request is claude-agent's and carries the frozen copy. */
     context: (
       session: InjectionSession | null,
@@ -385,22 +385,24 @@ export const createClaudeDelivery = (
     ): Promise<void> => {
       if (!sameWorkspace(root, session.directory)) return;
       const record = recordOf(session.id);
+      record.held.push(...notes);
+      if (point === "hold") return;
+      // Compared only now: an undo in between may have taken the message that had it.
       const known = new Set([
         ...(record.frozen?.updates.flatMap((sent) => sent.notes ?? []) ?? []),
-        ...[...record.held, ...record.pending.flatMap((sent) => sent.notes)].map(digestOf),
+        ...record.pending.flatMap((sent) => sent.notes.map(({ text }) => digestOf(text))),
       ]);
-      for (const text of texts(
-        notes.filter((note) => !note.once || !known.has(digestOf(note.text))),
-      )) {
-        known.add(digestOf(text));
-        record.held.push(text);
-      }
-      if (point === "hold") return;
+      const waiting = record.held.splice(0).filter(({ text, once }) => {
+        const digest = digestOf(text);
+        const news = typeof text === "string" && !(once && known.has(digest));
+        known.add(digest);
+        return news;
+      });
       const blocks = changedBlocks(session, record, point);
-      if (record.held.length === 0 && blocks.size === 0) return;
+      if (waiting.length === 0 && blocks.size === 0) return;
       const update: Pending = {
         key: randomUUID(),
-        notes: record.held.splice(0),
+        notes: waiting,
         blocks,
         settled: false,
         missed: 0,
@@ -410,13 +412,13 @@ export const createClaudeDelivery = (
         try {
           await send({
             sessionID: session.id,
-            text: [UPDATE_NOTE, ...update.notes, ...blocks.values()].join("\n"),
+            text: [UPDATE_NOTE, ...texts(update.notes), ...blocks.values()].join("\n"),
             description,
             metadata: {
               source: MESSAGE_SOURCE,
               update: update.key,
               blocks: Object.fromEntries(blocks),
-              notes: update.notes.map(digestOf),
+              notes: update.notes.map(({ text }) => digestOf(text)),
             },
             delivery: "steer",
             resume: false,

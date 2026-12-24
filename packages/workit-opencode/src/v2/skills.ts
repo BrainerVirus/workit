@@ -11,6 +11,7 @@ import {
   recordPersonSeen,
   recordQuestions,
   recordSkillLoad,
+  reopenSince,
   type HookInput,
   type Overview,
 } from "@workit-dev/core/hooks";
@@ -70,6 +71,17 @@ export const openForPerson = (
     prompt.text,
     prompt.messageID,
   );
+
+/** The person took back their message of `since` and what followed: it closed nothing, and the agent lost what it was told. Never throws. */
+export const observeUndo = (
+  root: string,
+  session: { id: string; parentID?: string },
+  since: number | null,
+): void => {
+  const input = hookInput(root, session.id, session.parentID !== undefined);
+  reopenSince(input, since);
+  forgetNote(input);
+};
 
 /** That note did not arrive, or a compaction or an undo took it. Never throws. */
 export const notTold = (root: string, session: { id: string }): void =>

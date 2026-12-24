@@ -95,10 +95,7 @@ const plugin = async () => {
   const close = (): void => {
     if (typeof teardown === "function") void teardown();
   };
-  const compact = async (): Promise<void> => {
-    await sessionHooks.get("compaction")!({ sessionID: "ses_lead", system: [], messages: [] });
-  };
-  return { spawn, nextTurn, compact, close };
+  return { spawn, nextTurn, close };
 };
 
 test("G models.roles.verifier set to an OpenCode provider/model, W the lead spawns a verifier subagent, T the plugin sets that model on the spawn", async () => {
@@ -160,7 +157,7 @@ test("G a configured verifier model, W the lead passes another model, T the lead
   }
 });
 
-test("G a model that Workit sets on each spawn, W the lead spawns again, T it is told once until a compaction; another model is news", async () => {
+test("G a model that Workit sets on each spawn, W the lead spawns again, T each request that a spawn follows has it: it is part of that request alone", async () => {
   config({ roles: { default: "a/one", explore: "a/two" } });
   const host = await plugin();
   const spawn = async (agent: string): Promise<string> => {
@@ -169,10 +166,9 @@ test("G a model that Workit sets on each spawn, W the lead spawns again, T it is
   };
   try {
     expect(await spawn("general")).toContain("Workit set a/one");
-    expect(await spawn("general")).not.toContain("Workit set");
-    expect(await spawn("explore")).toContain("Workit set a/two");
-    await host.compact();
+    expect(await host.nextTurn()).not.toContain("Workit set");
     expect(await spawn("general")).toContain("Workit set a/one");
+    expect(await spawn("explore")).toContain("Workit set a/two");
   } finally {
     host.close();
   }
@@ -200,10 +196,16 @@ test("G a claude-agent session whose history has a note, W it comes again, also 
   request(restarted, [...sent]);
   await restarted.update(session, [model, event], "tool");
   expect([told("a/one"), told("a worker died")]).toEqual([1, 2]);
+  // An undo took the message that had it, and the note waits for the next one meanwhile.
+  await restarted.update(session, [model], "hold");
+  request(restarted, []);
+  await restarted.update(session, [], "tool");
+  expect(told("a/one")).toBe(2);
+  request(restarted, sent.slice(-1));
   restarted.compaction(session.id, { options: { claudeCodeInstructions: "x" } });
   request(restarted, []);
   await restarted.update(session, [model], "tool");
-  expect(told("a/one")).toBe(2);
+  expect(told("a/one")).toBe(3);
 });
 
 test("G models.roles.default, W a general spawn with no role, T the default model is applied; a continuation keeps its child's model", async () => {

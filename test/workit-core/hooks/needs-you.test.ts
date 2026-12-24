@@ -16,7 +16,7 @@ import {
   recordRunAsks,
   type HookInput,
 } from "@/packages/workit-core/src/hooks/index";
-import { askOf, saysNothing } from "@/packages/workit-core/src/hooks/needs-reader";
+import { askOf, saysNothing, takeSettled } from "@/packages/workit-core/src/hooks/needs-reader";
 import { keepQuestions, parkAsk, recordAnswers } from "@/packages/workit-core/src/hooks/needs-you";
 import { appendObserved } from "@/packages/workit-core/src/ledger";
 import {
@@ -601,10 +601,18 @@ test("Given 100 KB of any mark, When it is read, Then each pattern takes well un
     "_a_,",
     "/_a",
     "x",
+    "Settled: a [a1b2c3]\n",
+    "[a1b2c3] ",
   ]) {
     const text = mark.repeat(Math.ceil(100_000 / mark.length));
     readable(text);
     saysNothing(text);
+    for (const end of [
+      `Settled: ${text}`,
+      `Settled: ${text}[a1b2c3]`,
+      `${text}\nSettled: a [a1b2c3]`,
+    ])
+      takeSettled(end);
     askOf(`${text}(I recommend: a)${text}`);
   }
   const { user, system } = process.cpuUsage(from);

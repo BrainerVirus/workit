@@ -250,14 +250,14 @@ export const injectLeadSwitch = (
   sessionID: string,
   model: string | null,
   told: SwitchNotices,
-  system: Array<{ type: "text"; text: string }>,
+  system: SystemPart[],
 ): void => {
   const notice = leadSwitchNotice(root, "opencode", model);
   if (!notice) return;
   const key = `${sessionID}\0${notice}`;
   if (told.has(key)) return;
   told.add(key);
-  system.push({ type: "text", text: `<workit-note>${notice}</workit-note>` });
+  system.push({ type: "text", text: `<workit-note>${notice}</workit-note>`, once: true });
 };
 
 /** Push and clear the spawn notes waiting for `sessionID`. */
