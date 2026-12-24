@@ -1,9 +1,9 @@
 // The OpenCode leg of the local weak-model bench (scripts/eval/run.ts
-// --host opencode) with a fake `opencode` binary: the plugin pin, the free ->
-// go provider fallback, skipped (limit), the result layout and replay. No
-// model is called here; docs/agents/eval.md.
+// --host opencode) with a fake `opencode` binary: the plugin pin, the free
+// models in order, skipped (limit), the contract the model got, the A/B run,
+// the result layout and replay. No model is called here; docs/agents/eval.md.
 import { Database } from "bun:sqlite";
-import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import {
   chmodSync,
   existsSync,
@@ -17,8 +17,14 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { opencodeEnv } from "@/scripts/eval/opencode";
+import { pairStats } from "@/scripts/eval/against";
+import { FREE_MODELS, opencodeEnv, providersOf } from "@/scripts/eval/opencode";
 import { main } from "@/scripts/eval/run";
+import { getWorkitBootstrap } from "@/packages/workit-opencode/src/bootstrap";
+import { spawnHeavyTimeout } from "@/test/shared/timeouts";
+
+// Each run spawns a repo, a contract render, a canary and a host.
+setDefaultTimeout(spawnHeavyTimeout());
 
 const roots: string[] = [];
 afterAll(() => {
@@ -59,6 +65,30 @@ const LIMIT_EVENT = JSON.stringify({
   },
 });
 
+/** What this checkout renders, and what another build does. */
+const CONTRACT = getWorkitBootstrap(os.tmpdir()) ?? "";
+const OTHER = "<workit-contract>another build</workit-contract>";
+const asked = (text: string, session = "ses_1"): string =>
+  JSON.stringify({ type: "context", session, text: [text, "system", null] });
+const sent = (model: string, kind = "primary", refused = false): string =>
+  JSON.stringify({ type: "request", kind, model, refused });
+const seen = (arm: string, ...lines: string[]): void =>
+  writeFileSync(path.join(root, `contract.${arm}`), `${lines.join("\n")}\n`);
+/** Two requests, as many as the fake's transcript has steps. */
+const contract = (arm: string, text: string): void =>
+  seen(arm, asked(text), sent("opencode/one"), sent("opencode/one"));
+
+/** What the guard does in a canary, when it lets nothing through: it refuses the one request. */
+const CANARY = [
+  'for last in "$@"; do :; done',
+  'seen="$HOME/../requests.jsonl"',
+  'if grep -q "ALLOWED = \\[\\]" "$HOME/../guard/index.js"; then',
+  '  arm=b; grep -q /other-build/ "$XDG_CONFIG_HOME/opencode/opencode.json" && arm=a',
+  '  echo "$arm $last" >> "$FAKE_OC_CONTRACT.canaries"',
+  `  printf '{"type":"request","kind":"title","model":"%s","refused":true}\\n' "$last" > "$seen"; exit 1`,
+  "fi",
+];
+
 const SAVED = [
   "WORKIT_SESSION_ID",
   "OPENCODE_SESSION_ID",
@@ -66,6 +96,8 @@ const SAVED = [
   "FAKE_OC_OUT",
   "FAKE_OC_LIMITED",
   "FAKE_OC_CONFIG",
+  "FAKE_OC_CONTRACT",
+  "FAKE_OC_LIMIT_FROM",
 ] as const;
 const saved = Object.fromEntries(SAVED.map((key) => [key, process.env[key]]));
 let root = "";
@@ -99,11 +131,18 @@ beforeEach(() => {
     bin,
     [
       "#!/bin/sh",
+      ...CANARY,
       "prompt=$(cat)",
       'model=""; prev=""',
       'for arg in "$@"; do [ "$prev" = "--model" ] && model=$arg; prev=$arg; done',
-      'echo "run model=$model session=${WORKIT_SESSION_ID:-none} parent=${OPENCODE_SESSION_ID:-none} claude=${OPENCODE_DISABLE_CLAUDE_CODE:-0} install=$WORKIT_INSTALL_ROOT workit=$(command -v workit) prompt=$prompt args=$*" >> "$FAKE_OC_LOG"',
+      "store=no; [ -d .git/workit ] && store=yes",
+      'arm=b; grep -q /other-build/ "$XDG_CONFIG_HOME/opencode/opencode.json" && arm=a',
+      'echo "run model=$model arm=$arm store=$store session=${WORKIT_SESSION_ID:-none} parent=${OPENCODE_SESSION_ID:-none} claude=${OPENCODE_DISABLE_CLAUDE_CODE:-0} install=$WORKIT_INSTALL_ROOT workit=$(command -v workit) prompt=$prompt args=$*" >> "$FAKE_OC_LOG"',
       'cp "$XDG_CONFIG_HOME/opencode/opencode.json" "$FAKE_OC_CONFIG"',
+      // The capture plugin's file: the contract of the build whose plugin is pinned.
+      '[ -n "$FAKE_OC_CONTRACT" ] && cat "$FAKE_OC_CONTRACT.$arm" > "$seen"',
+      // From the n-th call on, muse is at its limit.
+      '[ "$(wc -l < "$FAKE_OC_LOG")" -ge "${FAKE_OC_LIMIT_FROM:-999}" ] && FAKE_OC_LIMITED="opencode/muse-ember-1.1-free"',
       'case ",$FAKE_OC_LIMITED," in *",$model,"*)',
       `  printf '%s\\n' '${LIMIT_EVENT}'; exit 1;;`,
       "esac",
@@ -113,13 +152,17 @@ beforeEach(() => {
   );
   chmodSync(bin, 0o755);
   writeFileSync(path.join(root, "out.jsonl"), CLEAN);
+  contract("b", CONTRACT);
+  contract("a", OTHER);
   Object.assign(process.env, {
     WORKIT_SESSION_ID: "lead-session",
     OPENCODE_SESSION_ID: "parent-session",
     FAKE_OC_LOG: path.join(root, "calls.log"),
     FAKE_OC_OUT: path.join(root, "out.jsonl"),
     FAKE_OC_LIMITED: "",
+    FAKE_OC_LIMIT_FROM: "",
     FAKE_OC_CONFIG: path.join(root, "config.json"),
+    FAKE_OC_CONTRACT: path.join(root, "contract"),
   });
   argv = [
     "--host",
@@ -164,6 +207,8 @@ test("Given --host opencode --model flash, When the smoke tier runs, Then each c
   expect(runs).toHaveLength(2);
   expect(runs[0]).toMatch(/model=opencode\/flash-free /);
   expect(runs[0]).toContain("run --standalone --format json --auto --archived");
+  // Without a store Workit keeps nothing and sends the text for that.
+  expect(runs[0]).toContain("store=yes");
   expect(runs[0]).toContain("session=none parent=none claude=1");
   expect(runs[0]).toMatch(/prompt=do a-smoke in (\/\S+)\/repo /);
   const world = /prompt=do a-smoke in (\/\S+)\/repo /.exec(runs[0] ?? "")?.[1];
@@ -173,8 +218,24 @@ test("Given --host opencode --model flash, When the smoke tier runs, Then each c
     `workit=${path.resolve(import.meta.dir, "..", "..", "packages", "workit-claude-code", "bin", "workit")} `,
   );
   const config = JSON.parse(readFileSync(path.join(root, "config.json"), "utf8"));
-  expect(config.plugins).toEqual([pathToFileURL(path.join(root, "plugin")).href]);
-  expect(config.agents).toEqual({ build: { steps: 6 } });
+  expect(config.plugins).toEqual([
+    pathToFileURL(path.join(root, "plugin")).href,
+    // After Workit's, so it sees a request as the model gets it.
+    expect.stringMatching(/\/workit-eval-b-smoke-\w+\/guard$/),
+  ]);
+  const model = "opencode/flash-free";
+  // The hidden ones too: OpenCode else takes a small paid model for a title.
+  expect(config.agents).toEqual({
+    build: { model, steps: 6 },
+    ...Object.fromEntries(
+      ["plan", "general", "explore", "title", "compaction", "summary"].map((id) => [id, { model }]),
+    ),
+  });
+  expect(config.model).toBe(model);
+  expect(config.policies).toEqual([
+    { action: "provider.use", resource: "*", effect: "deny" },
+    { action: "provider.use", resource: "opencode", effect: "allow" },
+  ]);
   expect(config.permissions).toEqual([
     { action: "*", resource: "*", effect: "deny" },
     { action: "workit_*", resource: "*", effect: "allow" },
@@ -182,57 +243,399 @@ test("Given --host opencode --model flash, When the smoke tier runs, Then each c
     { action: "shell", resource: "workit *", effect: "allow" },
   ]);
   const result = stored("a-smoke");
-  expect(result).toMatchObject({ host: "opencode", model: "flash", provider: "free" });
+  expect(result).toMatchObject({
+    host: "opencode",
+    model: "flash",
+    provider: "free",
+    providerModel: "opencode/flash-free",
+    contract: expect.stringMatching(/^[0-9a-f]{12}$/),
+  });
   expect(result.grade).toMatchObject({ pass: true, calls: 1, failures: [] });
   expect(result.usage).toEqual({ turns: 2, durationMs: 900, costUsd: 0, stop: "stop" });
   expect(readdirSync(path.join(root, "results"))).toEqual(["opencode-flash"]);
-  expect(printed.join("\n")).toContain("pass a-smoke (free) 2 turns $0.000");
+  expect(printed.join("\n")).toContain("pass a-smoke (opencode/flash-free) 2 turns $0.000");
 });
 
-test("Given the free provider answers with its limit, When a case runs, Then it is retried on the go provider, records provider: go, and later cases go straight to go", async () => {
-  process.env.FAKE_OC_LIMITED = "opencode/flash-free";
-  expect(await main(["--tier", "smoke", ...argv], quiet([]))).toBe(0);
-  expect(calls().map((run) => /model=(\S+)/.exec(run)?.[1])).toEqual([
-    "opencode/flash-free",
-    "opencode-go/flash",
-    "opencode-go/flash",
-  ]);
+const FREE = ["--models", "opencode/one-free,commandcode/two:free"];
+const models = (): (string | undefined)[] => calls().map((run) => /model=(\S+)/.exec(run)?.[1]);
+/** The argv without `--model flash`: a run over the free list. */
+const listed = (): string[] => argv.filter((_, at) => at !== 2 && at !== 3);
+
+test("Given the first free model answers with its limit, When a case runs, Then the next free one takes over in a fresh world, the result names it and later cases go straight to it", async () => {
+  process.env.FAKE_OC_LIMITED = "opencode/one-free";
+  expect(await main(["--tier", "smoke", ...FREE, ...listed()], quiet([]))).toBe(0);
+  expect(models()).toEqual(["opencode/one-free", "commandcode/two:free", "commandcode/two:free"]);
+  const [first, second] = calls().map((run) => /prompt=do a-smoke in (\S+)/.exec(run)?.[1]);
+  expect(first).not.toBe(second);
+  const dir = path.join(root, "results", "opencode-free");
   for (const id of ["a-smoke", "b-smoke"]) {
-    const result = stored(id);
-    expect(result.provider).toBe("go");
+    const result = JSON.parse(readFileSync(path.join(dir, `${id}.json`), "utf8"));
+    expect(result).toMatchObject({ provider: "free", providerModel: "commandcode/two:free" });
     expect(result.grade.pass).toBe(true);
     expect(result.limits).toEqual([
       {
         provider: "free",
+        model: "opencode/one-free",
         error:
           "provider.free-limit 429 Free usage limit reached. Connect a provider or subscribe to OpenCode Go.",
       },
     ]);
   }
-  const summary = JSON.parse(readFileSync(path.join(results(), "summary.json"), "utf8"));
-  expect(summary.cases.map((row: { provider: string }) => row.provider)).toEqual(["go", "go"]);
+  const summary = JSON.parse(readFileSync(path.join(dir, "summary.json"), "utf8"));
+  expect(summary.cases.map((row: { providerModel: string }) => row.providerModel)).toEqual([
+    "commandcode/two:free",
+    "commandcode/two:free",
+  ]);
 });
 
-test("Given both providers are limited, Then the case is recorded skipped (limit), never passed, the summary says so and replay leaves it alone", async () => {
-  process.env.FAKE_OC_LIMITED = "opencode/flash-free,opencode-go/flash";
+test("Given a free model OpenCode does not have, Then the next one takes over", async () => {
+  const bin = path.join(root, "opencode-missing");
+  writeFileSync(
+    bin,
+    [
+      "#!/bin/sh",
+      'case "$*" in *opencode/one-free*)',
+      `  printf '%s\\n' '${JSON.stringify({ type: "error", timestamp: 1, sessionID: "ses_1", error: { type: "provider.no-route", message: "Model unavailable: opencode/one-free" } })}'; exit 1;;`,
+      "esac",
+      `exec "${path.join(root, "opencode")}" "$@"`,
+      "",
+    ].join("\n"),
+  );
+  chmodSync(bin, 0o755);
+  expect(await main(["--cases", "a-smoke", ...FREE, ...listed(), "--bin", bin], quiet([]))).toBe(0);
+  expect(models()).toEqual(["commandcode/two:free"]);
+});
+
+test("Given the flags, Then only free ids run in the given order and a paid one is refused, unless --provider go asks for it", async () => {
+  const ids = (flags: Parameters<typeof providersOf>[0]) => {
+    const found = providersOf(flags);
+    return typeof found === "string" ? found : found.map((provider) => provider.model);
+  };
+  expect(ids({})).toEqual(FREE_MODELS);
+  expect(FREE_MODELS[0]).toBe("opencode/muse-ember-1.1-free");
+  expect(ids({ model: "flash" })).toEqual(["opencode/flash-free"]);
+  expect(ids({ model: "commandcode/two:free" })).toEqual(["commandcode/two:free"]);
+  expect(ids({ model: "flash", provider: "go" })).toEqual(["opencode-go/flash"]);
+  for (const paid of ["opencode-go/flash", "opencode-go/x-free", "opencode/big", "commandcode/two"])
+    expect(ids({ models: `opencode/one-free,${paid}` }), paid).toContain("not a free model");
+  const printed: string[] = [];
+  expect(await main([...listed(), "--models", "opencode-go/flash"], quiet(printed))).toBe(2);
+  expect(printed.join("\n")).toContain("not a free model: opencode-go/flash");
+  expect(calls()).toEqual([]);
+});
+
+test("Given a run on a free model, Then the world holds the key of that provider and no other", async () => {
+  const data = path.join(root, "home", ".local", "share", "opencode");
+  mkdirSync(data, { recursive: true });
+  const db = new Database(path.join(data, "opencode.db"));
+  db.run("CREATE TABLE credential (id TEXT PRIMARY KEY, integration_id TEXT, value TEXT)");
+  for (const id of ["opencode", "opencode-go", "openai"])
+    db.run("INSERT INTO credential VALUES (?, ?, 'v')", [id, id]);
+  db.close();
+  const bin = path.join(root, "opencode-keys");
+  const copy = path.join(root, "world.db");
+  writeFileSync(
+    bin,
+    `#!/bin/sh\ncp "$XDG_DATA_HOME/opencode/opencode.db" "${copy}"\nexec "${path.join(root, "opencode")}" "$@"\n`,
+  );
+  chmodSync(bin, 0o755);
+  expect(await main(["--cases", "a-smoke", ...argv, "--bin", bin], quiet([]))).toBe(0);
+  const world = new Database(copy, { readonly: true });
+  expect(world.query("SELECT integration_id FROM credential").values()).toEqual([["opencode"]]);
+  world.close();
+});
+
+test("Given provider keys in the shell, When a host runs, Then none of them is in its environment", async () => {
+  const keys = ["OPENAI_API_KEY", "OPENROUTER_API_KEY", "GITHUB_TOKEN", "AWS_PROFILE", "SOME_LAB"];
+  const before = keys.map((key) => process.env[key]);
+  const bin = path.join(root, "opencode-env");
+  const copy = path.join(root, "host.env");
+  writeFileSync(bin, `#!/bin/sh\nenv > "${copy}"\nexec "${path.join(root, "opencode")}" "$@"\n`);
+  chmodSync(bin, 0o755);
+  try {
+    for (const key of keys) process.env[key] = "made-up";
+    expect(await main(["--cases", "a-smoke", ...argv, "--bin", bin], quiet([]))).toBe(0);
+  } finally {
+    for (const [at, key] of keys.entries())
+      if (before[at] === undefined) delete process.env[key];
+      else process.env[key] = before[at];
+  }
+  const names = readFileSync(copy, "utf8")
+    .split("\n")
+    .map((each) => each.split("=")[0]);
+  expect(names).toContain("PATH");
+  expect(names.filter((name) => keys.includes(name ?? ""))).toEqual([]);
+});
+
+test("Given OpenCode asks for a paid model in a run, Then the guard's refusal voids the run and no further one starts", async () => {
+  seen("b", asked(CONTRACT), sent("opencode/gpt-6-luna", "title", true));
+  const printed: string[] = [];
+  expect(await main(["--tier", "smoke", ...argv], quiet(printed))).toBe(5);
+  expect(calls()).toHaveLength(1);
+  expect(stored("a-smoke")).toMatchObject({ void: "paid", grade: { pass: false } });
+  expect(printed.join("\n")).toContain("refused before it left: opencode/gpt-6-luna (title)");
+  expect(printed.join("\n")).toContain("STOPPED: no further run starts");
+});
+
+test.each([
+  ["nothing", []],
+  ["a request less than the run has answers", [asked(CONTRACT), sent("opencode/one")]],
+  ["only a title", [asked(CONTRACT), sent("opencode/one", "title")]],
+])(
+  "Given the guard saw %s in a free run, Then the run counts as paid and the bench stops",
+  async (_name, lines) => {
+    seen("b", ...lines);
+    const printed: string[] = [];
+    expect(await main(["--tier", "smoke", ...argv], quiet(printed))).toBe(5);
+    expect(calls()).toHaveLength(1);
+    expect(stored("a-smoke").void).toBe("paid");
+    expect(printed.join("\n")).toContain("did not go through the guard");
+  },
+);
+
+test("Given a free id with a price in the catalog, Then it is refused before its first run and the next one takes over", async () => {
+  const line = JSON.stringify({
+    ...JSON.parse(sent("opencode/one-free", "title", true)),
+    priced: "its catalog price is above zero",
+  });
+  const bin = canary(
+    "opencode-priced",
+    `case "$*" in *opencode/one-free*) printf '%s\\n' '${line}' > "$HOME/../requests.jsonl"; exit 1;; esac`,
+  );
+  const printed: string[] = [];
+  expect(
+    await main(["--cases", "a-smoke", ...FREE, ...listed(), "--bin", bin], quiet(printed)),
+  ).toBe(0);
+  expect(models()).toEqual(["commandcode/two:free"]);
+  expect(printed.join("\n")).toContain(
+    "passed over opencode/one-free: not free: its catalog price is above zero",
+  );
+});
+
+test("Given an account with OpenCode Go, Then the output names that as the reason its free models are passed over", async () => {
+  providerError({
+    type: "provider.go-active",
+    status: 429,
+    message: "OpenCode Go is active. Switch to an OpenCode Go model to keep going.",
+  });
+  const printed: string[] = [];
+  expect(await main(["--cases", "a-smoke", ...argv], quiet(printed))).toBe(1);
+  expect(printed.join("\n")).toContain(
+    "opencode/flash-free: this account has OpenCode Go, and OpenCode gives such an account no free models",
+  );
+});
+
+const canary = (name: string, ...lines: string[]): string => {
+  const bin = path.join(root, name);
+  writeFileSync(
+    bin,
+    ["#!/bin/sh", ...lines, `exec "${path.join(root, "opencode")}" "$@"`].join("\n"),
+  );
+  chmodSync(bin, 0o755);
+  return bin;
+};
+
+test("Given an OpenCode in which the guard sees nothing, or one that asks for another model by itself, Then no real run starts", async () => {
+  const silent = canary("opencode-silent", "exit 1");
+  const printed: string[] = [];
+  expect(await main(["--cases", "a-smoke", ...argv, "--bin", silent], quiet(printed))).toBe(5);
+  expect(printed.join("\n")).toContain("the guard saw no request to opencode");
+  const luna = canary(
+    "opencode-luna",
+    `printf '%s\\n' '${sent("opencode/gpt-6-luna", "title", true)}' > "$HOME/../requests.jsonl"; exit 1`,
+  );
+  expect(await main(["--cases", "a-smoke", ...argv, "--bin", luna], quiet(printed))).toBe(5);
+  expect(printed.join("\n")).toContain("OpenCode asks for opencode/gpt-6-luna (title) by itself");
+  expect(calls()).toEqual([]);
+});
+
+const costing = (cost: number): string => CLEAN.replace('"cost":0', `"cost":${cost}`);
+
+test("Given a free run that reports a cost in its events or only in its database, Then the bench stops; on the go provider a cost is expected", async () => {
+  writeFileSync(path.join(root, "out.jsonl"), costing(0.002));
+  const printed: string[] = [];
+  expect(await main(["--tier", "smoke", ...argv], quiet(printed))).toBe(5);
+  expect(calls()).toHaveLength(1);
+  expect(stored("a-smoke").void).toBe("paid");
+  expect(printed.join("\n")).toContain("a run on a free model reported a cost of $0.002");
+  expect(await main(["--cases", "a-smoke", "--provider", "go", ...argv], quiet([]))).toBe(0);
+  // A title's cost is in no event of the run, only in the session's row.
+  writeFileSync(path.join(root, "out.jsonl"), CLEAN);
+  const db = new Database(path.join(root, "cost.db"));
+  db.run("CREATE TABLE session_v2 (id TEXT, cost REAL)");
+  db.run("INSERT INTO session_v2 VALUES ('ses_1', 0.5)");
+  db.close();
+  const bin = canary(
+    "opencode-cost",
+    'mkdir -p "$XDG_DATA_HOME/opencode"',
+    `cp "${root}/cost.db" "$XDG_DATA_HOME/opencode/opencode.db"`,
+  );
+  expect(await main(["--cases", "a-smoke", ...argv, "--bin", bin], quiet(printed))).toBe(5);
+  expect(printed.join("\n")).toContain("reported a cost of $0.5");
+});
+
+test.each([
+  ["another contract", [asked(OTHER), sent("m"), sent("m")], "the model got contract"],
+  [
+    "no contract",
+    [asked("system only"), sent("m"), sent("m")],
+    "1 of the lead's 1 model request(s) held no",
+  ],
+  [
+    "the contract in the lead's first request only",
+    [asked(CONTRACT), asked("a subagent", "ses_2"), asked("later"), sent("m"), sent("m")],
+    "1 of the lead's 2 model request(s) held no Workit contract",
+  ],
+  [
+    "a line cut in half",
+    [asked(CONTRACT), sent("m"), asked(CONTRACT).slice(0, 80)],
+    "a captured model request is cut",
+  ],
+])(
+  "Given the captured request holds %s, Then the run is void, never a pass, and is run again",
+  async (_name, lines, why) => {
+    seen("b", ...lines);
+    const printed: string[] = [];
+    expect(await main(["--cases", "a-smoke", ...argv], quiet(printed))).toBe(1);
+    expect(stored("a-smoke")).toMatchObject({ void: "contract", grade: { pass: false } });
+    expect(stored("a-smoke").contract).toBeUndefined();
+    expect(printed.join("\n")).toContain(`void (contract) a-smoke: ${why}`);
+    expect(await main(["--replay", ...argv], quiet([]))).toBe(0);
+    expect(stored("a-smoke").grade.pass).toBe(false);
+    contract("b", CONTRACT);
+    expect(await main(["--cases", "a-smoke", ...argv], quiet([]))).toBe(0);
+    expect(calls()).toHaveLength(2);
+  },
+);
+
+/** Another checkout: a build that renders its own contract. */
+const otherBuild = (): string => {
+  const dir = path.join(root, "other-build");
+  const plugin = path.join(dir, "packages", "workit-opencode");
+  mkdirSync(path.join(plugin, "src"), { recursive: true });
+  mkdirSync(path.join(plugin, "scripts"));
+  writeFileSync(path.join(plugin, "scripts", "build.ts"), "");
+  writeFileSync(
+    path.join(plugin, "src", "bootstrap.ts"),
+    `export const getWorkitBootstrap = () => ${JSON.stringify(OTHER)};\n`,
+  );
+  return dir;
+};
+const arms = (): string =>
+  calls()
+    .map((run) => /arm=(\w)/.exec(run)?.[1])
+    .join("");
+const against = (...flags: string[]): string[] => [
+  "--against",
+  otherBuild(),
+  "--budget-runs",
+  "20",
+  ...flags,
+];
+
+test("Given --against, When both builds run, Then the runs alternate, each proves its own contract, and the summary shows the pairs, the difference and the loss that could still hide", async () => {
+  const printed: string[] = [];
+  expect(await main([...against("--repeat", "2"), ...argv], quiet(printed))).toBe(0);
+  expect(arms()).toBe("abababab");
+  // One canary per build: B's plugins are not A's.
+  expect(readFileSync(path.join(root, "contract.canaries"), "utf8").trim().split("\n")).toEqual([
+    "a opencode/flash-free",
+    "b opencode/flash-free",
+  ]);
+  const text = printed.join("\n");
+  expect(text).toContain(
+    "opencode/flash-free: 4 pair(s); A passed 4, B passed 4; only A 0, only B 0; B - A +0.0 points; a loss of up to 46.2 points could still hide (95%)",
+  );
+  const summary = JSON.parse(readFileSync(path.join(root, "results", "against.json"), "utf8"));
+  expect(summary).toMatchObject({ pairs: 4, onlyA: 0, onlyB: 0 });
+  const [a, b] = ["a", "b"].map((arm) =>
+    JSON.parse(
+      readFileSync(path.join(root, "results", arm, "opencode-flash", "a-smoke.json"), "utf8"),
+    ),
+  );
+  expect(a.contract).not.toBe(b.contract);
+});
+
+test("Given --against, Then both builds stand before the first run, and one that cannot be built costs no run", async () => {
+  const flags = against("--cases", "a-smoke");
+  const script = path.join(root, "other-build", "packages", "workit-opencode", "scripts");
+  const log = path.join(root, "calls.log");
+  writeFileSync(
+    path.join(script, "build.ts"),
+    `await Bun.write("${root}/built", String(await Bun.file("${log}").exists()));`,
+  );
+  // B's plugin has no build here: found before A runs, not after.
+  rmSync(path.join(root, "plugin", "dist"), { recursive: true });
+  await expect(main([...flags, ...argv], quiet([]))).rejects.toThrow("build it first");
+  expect(readFileSync(path.join(root, "built"), "utf8")).toBe("false");
+  expect(calls()).toEqual([]);
+});
+
+test("Given the next free model takes over between the two runs of a pair, Then the first is run again on it: no pair mixes models", async () => {
+  process.env.FAKE_OC_LIMIT_FROM = "2";
+  const list = ["--models", "opencode/muse-ember-1.1-free,commandcode/two:free"];
+  const printed: string[] = [];
+  expect(await main([...against("--cases", "a-smoke"), ...list, ...listed()], quiet(printed))).toBe(
+    0,
+  );
+  // A on muse; B limited on muse, then on two; A again on two.
+  expect(arms()).toBe("abba");
+  expect(models().slice(2)).toEqual(["commandcode/two:free", "commandcode/two:free"]);
+  expect(printed.join("\n")).toContain("commandcode/two:free: 1 pair(s)");
+  expect(printed.join("\n")).not.toContain("muse-ember-1.1-free: 1 pair(s)");
+});
+
+test("Given a build whose request holds the other's contract, no free model left, or a budget for half a pair, Then no pair counts and the run is not a pass", async () => {
+  contract("a", CONTRACT);
+  const printed: string[] = [];
+  const one = against("--cases", "a-smoke");
+  expect(await main([...one, ...argv], quiet(printed))).toBe(1);
+  expect(printed.join("\n")).toContain("pairs lost, not counted: a-smoke run 1 (A contract)");
+  process.env.FAKE_OC_LIMITED = "opencode/flash-free";
+  expect(await main([...one, ...argv], quiet(printed))).toBe(1);
+  expect(printed.join("\n")).toContain("skipped: limit");
+  const before = calls().length;
+  expect(await main([...one, ...argv, "--budget-runs", "1"], quiet(printed))).toBe(1);
+  expect(calls()).toHaveLength(before);
+  expect(printed.join("\n")).toContain("no pair was graded on both builds");
+});
+
+test("Given pairs, Then the loss that could hide shrinks with more of them and grows with the ones only A passed", () => {
+  const pairs = (n: number, onlyA = 0) =>
+    Array.from({ length: n }, (_, at) => ({
+      case: "c",
+      run: at,
+      model: "m",
+      a: true,
+      b: at >= onlyA,
+    }));
+  expect(pairStats(pairs(22)).hidden).toBeCloseTo(11.5, 1);
+  expect(pairStats(pairs(100)).hidden).toBeLessThan(pairStats(pairs(22)).hidden);
+  expect(pairStats(pairs(22, 4))).toMatchObject({ onlyA: 4, onlyB: 0 });
+  expect(pairStats(pairs(22, 4)).hidden).toBeGreaterThan(30);
+});
+
+test("Given no free model is left, Then no paid one is called and the case is recorded skipped (limit), never passed, the summary says so and replay leaves it alone", async () => {
+  process.env.FAKE_OC_LIMITED = "opencode/flash-free";
   const printed: string[] = [];
   expect(await main(["--tier", "smoke", ...argv], quiet(printed))).toBe(1);
-  expect(calls()).toHaveLength(2);
+  expect(models()).toEqual(["opencode/flash-free"]);
   for (const id of ["a-smoke", "b-smoke"]) {
     const result = stored(id);
     expect(result.skipped).toBe("limit");
     expect(result.grade.pass).toBe(false);
     expect(result.provider).toBeUndefined();
-    expect(result.limits.map((limit: { provider: string }) => limit.provider)).toEqual([
-      "free",
-      "go",
+    expect(result.limits.map((limit: { model: string }) => limit.model)).toEqual([
+      "opencode/flash-free",
     ]);
   }
   const summary = JSON.parse(readFileSync(path.join(results(), "summary.json"), "utf8"));
   expect(summary).toMatchObject({ passed: 0, total: 2, skipped: 2 });
   expect(summary.cases[0]).toMatchObject({ case: "a-smoke", pass: false, skipped: "limit" });
   const text = printed.join("\n");
-  expect(text).toContain("skipped (limit) a-smoke\n    free: provider.free-limit 429");
+  expect(text).toContain(
+    "skipped (limit) a-smoke\n    opencode/flash-free: provider.free-limit 429",
+  );
   expect(text).toContain(
     "skipped (limit): 2 case(s) not graded, every provider reported its limit: a-smoke, b-smoke",
   );
@@ -251,32 +654,30 @@ const providerError = (error: Record<string, unknown>): void =>
     JSON.stringify({ type: "error", timestamp: 1, sessionID: "ses_1", error }),
   );
 
-test("Given a provider error that is neither a limit nor a login, Then the case fails with run-error and is not retried on go", async () => {
+test("Given a provider error that is neither a limit nor a login, Then the case fails with run-error and no other model is tried", async () => {
   providerError({ type: "provider.server", status: 500, message: "Internal error." });
   const printed: string[] = [];
-  expect(await main(["--cases", "a-smoke", ...argv], quiet(printed))).toBe(1);
+  expect(await main(["--cases", "a-smoke", ...FREE, ...listed()], quiet(printed))).toBe(1);
   expect(calls()).toHaveLength(1);
-  expect(stored("a-smoke")).toMatchObject({ provider: "free", grade: { pass: false } });
   expect(printed.join("\n")).toContain(
     "run-error: the run stopped on: provider.server 500 Internal error.",
   );
 });
 
-test("Given a login failure on the free provider, Then the case runs again on go; failing there too, it is void (never a pass or a fail) with a re-login line", async () => {
+test("Given a login failure on the first free model, Then the case runs again on the next; failing there too, it is void (never a pass or a fail) with a re-login line", async () => {
   providerError({
     type: "provider.auth",
     status: 401,
     message: "Reconnect OpenCode Console to continue.",
   });
   const printed: string[] = [];
-  expect(await main(["--cases", "a-smoke", ...argv], quiet(printed))).toBe(1);
+  expect(await main(["--cases", "a-smoke", ...FREE, ...listed()], quiet(printed))).toBe(1);
   expect(calls()).toHaveLength(2);
-  expect(stored("a-smoke")).toMatchObject({ void: "auth", grade: { pass: false } });
   expect(printed.join("\n")).toContain("void (auth) a-smoke");
   expect(printed.join("\n")).toContain("re-login: run `opencode auth login`");
 });
 
-test("Given --provider go, Then the free provider is never tried", async () => {
+test("Given --provider go, Then only the go model runs", async () => {
   expect(await main(["--cases", "a-smoke", "--provider", "go", ...argv], quiet([]))).toBe(0);
   expect(calls()).toHaveLength(1);
   expect(stored("a-smoke")).toMatchObject({ provider: "go" });
@@ -309,6 +710,7 @@ test("Given a parent shell elsewhere, Then the OpenCode child's PWD is the world
       OPENCODE_SESSION_ID: "parent",
       OPENCODE_CONFIG: "/mine.json",
       PATH: "/bin",
+      OPENAI_API_KEY: "made-up",
     },
     "/w/xdg",
     world,
@@ -351,6 +753,7 @@ test("Given a transcript holding a provider key seeded into the world, When run,
   expect(await main(["--cases", "a-smoke", ...argv], (text) => printed.push(text))).toBe(1);
   const said = printed.join("\n");
   expect(said).toContain("private_content: ");
+  expect(said).toContain("kept off disk: 1 run(s)");
   expect(said).toContain("a-smoke.transcript.jsonl holds host credential");
   expect(said).not.toContain(SEEDED_KEY);
   expect(storedRuns()).toEqual([]);
@@ -363,6 +766,8 @@ test("Given OpenCode wrote a new key into its world mid-run, When the transcript
     bin,
     [
       "#!/bin/sh",
+      ...CANARY,
+      'cp "$FAKE_OC_CONTRACT.b" "$seen"',
       "cat > /dev/null",
       'mkdir -p "$XDG_DATA_HOME/opencode"',
       `printf '%s' '${JSON.stringify({ opencode: { type: "oauth", access: REFRESHED_KEY } })}' > "$XDG_DATA_HOME/opencode/auth.json"`,

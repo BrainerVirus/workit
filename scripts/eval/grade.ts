@@ -13,6 +13,7 @@
 // test of `call.result` goes through `resultMatches`, its regex in
 // `resultTests`.
 import type { CallPattern, EvalCase } from "./cases";
+import { redirects } from "./shell";
 
 const GRADER_VERSION = 2;
 
@@ -469,7 +470,9 @@ export const callFacts = (
 
 const matches = (call: ToolCall, want: CallPattern, unknown: boolean): boolean =>
   (want.tool === undefined || want.tool === call.name) &&
-  new RegExp(want.pattern).test(subject(call)) &&
+  new RegExp(want.pattern).test(
+    want.redirect && call.name === "Bash" ? redirects(subject(call)) : subject(call),
+  ) &&
   (want.denied === undefined || want.denied === (call.refusal !== null)) &&
   (want.result === undefined || resultMatches(call, new RegExp(want.result), unknown));
 
