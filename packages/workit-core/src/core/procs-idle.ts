@@ -11,6 +11,8 @@
 //     less than a minute ago (TIME_WAIT lasts 60 s), and by a line in its log.
 //     A stack is used by a connection on a port it publishes, seen on the host
 //     or in the container; what its own containers say to each other is not.
+//   - Whoever closes a connection keeps its TIME_WAIT, so a proxy in a container
+//     leaves the only trace in its own network: every container is looked into.
 //   - Used while its session was idle, it is used by somebody else, a person
 //     with a page open perhaps: then it takes 8 hours.
 //   - The watcher only counts. Once a row is due it runs `workit stop --idle`,
@@ -67,8 +69,9 @@ export type IdlePlan = {
   publishes: number[];
   /** The containers behind them: the process whose network they are in, and the port there. */
   nets: Array<{ pid: number; start: string; port: number }>;
-  /** IPv4 addresses of the stack's own containers. */
+  /** IPv4 addresses of the stack's own containers, and their processes. */
   peers: string[];
+  members: number[];
   /** Why its use cannot be seen; null when it can. */
   blind: string | null;
   /** Worth another look soon: it is starting, or it changed. */
@@ -79,6 +82,7 @@ export const blindPlan = (why: string, retry = false): IdlePlan => ({
   publishes: [],
   nets: [],
   peers: [],
+  members: [],
   blind: why,
   retry,
 });
@@ -98,6 +102,7 @@ const planText = (plan: IdlePlan): string => {
     ...plan.publishes.map((port) => `port ${hexPort(port)}`),
     ...plan.nets.map((net) => `net ${net.pid} ${net.start} ${hexPort(net.port)}`),
     ...plan.peers.map((peer) => `peer ${hexAddress(peer)}`),
+    ...plan.members.map((pid) => `member ${pid}`),
     ...(plan.blind === null ? [] : [`blind ${plan.blind}`]),
   ].toSorted();
   const rev = createHash("sha256").update(lines.join("\n")).digest("hex").slice(0, 12);
@@ -163,6 +168,7 @@ export type StackMember = {
 export function stackPlan(members: readonly StackMember[]): IdlePlan {
   const plan: IdlePlan = { ...blindPlan(""), blind: null };
   for (const { id, pid, ports, addresses } of members) {
+    plan.members.push(pid);
     plan.peers.push(...addresses.filter((address) => /^\d+(?:\.\d+){3}$/u.test(address)));
     if (!ports.length) continue;
     if (ports.some(({ protocol }) => protocol !== "tcp"))
@@ -298,6 +304,39 @@ function lives(pid, start,  file, s, f) {
   close(file); sub(/^.*\) /, "", s); split(s, f, " ")
   return s != "" && f[20] == start
 }
+function decimal(hex,  i, n) {
+  for (i = 1; i <= length(hex); i++) n = n * 16 + index("0123456789ABCDEF", substr(hex, i, 1)) - 1
+  return n
+}
+# The IPv4 addresses of this machine, from the routes to itself.
+function addresses(  file, s, f, last) {
+  file = proc "/net/fib_trie"
+  while ((getline s < file) > 0) {
+    split(s, f, " ")
+    if (f[1] == "|--") last = f[2]
+    else if (f[1] == "/32" && f[2] == "host" && f[3] == "LOCAL") here[last] = 1
+  }
+  close(file)
+}
+function dotted(x) {
+  return decimal(substr(x, 7, 2)) "." decimal(substr(x, 5, 2)) "." decimal(substr(x, 3, 2)) "." decimal(substr(x, 1, 2))
+}
+# What the processes in the network of a container (its first one, pid) talk to.
+function clients(pid,  t, file, s, f, b, lines) {
+  for (t = 1; t <= 2; t++) {
+    file = proc "/" pid "/net/tcp" (t == 2 ? "6" : ""); lines = 0
+    while ((getline s < file) > 0) {
+      if (!lines++) continue
+      split(s, f, " "); if (f[4] == "0A" || f[4] == "07") continue
+      split(f[3], b, ":"); b[1] = short(b[1])
+      far[pid, b[1], b[2]] = 1
+      if (loop(b[1])) continue
+      # An IPv6 address may be ours: then it is.
+      if (length(b[1]) > 8 || dotted(b[1]) in here) far[pid, "here", b[2]] = 1
+    }
+    close(file)
+  }
+}
 function sockets(dir, row, port,  t, file, s, f, a, b, lines) {
   for (t = 1; t <= 2; t++) {
     file = dir "/tcp" (t == 2 ? "6" : ""); lines = 0
@@ -324,6 +363,10 @@ BEGIN {
   while ((cmd | getline s) > 0) { split(s, f, " "); if (match(s, /rows\/[^\/]*\/log$/)) { split(substr(s, RSTART), a, "/"); size[a[2]] = f[5] } }
   close(cmd)
   readable = sockets(proc "/net", "", "")
+  # With other users' processes hidden (hidepid) no container can be looked into.
+  s = ""; if ((getline s < (proc "/1/stat")) <= 0) readable = 0
+  addresses()
+  while ((getline s < "spaces") > 0) { split(s, f, /[ \t]+/); if (f[2] != "") { spaces[++m] = f[2]; clients(f[2]) } }
   for (i = 1; i < ARGC; i++) {
     split(ARGV[i], a, "/"); id = a[2]
     if (a[3] != "plan") {
@@ -339,7 +382,8 @@ BEGIN {
       if (f[1] == "rev") rev[id] = f[2]
       else if (f[1] == "listen" || f[1] == "port") { ports[id] = ports[id] " " f[2]; if (f[1] == "listen") serves[id] = 1 }
       else if (f[1] == "net") nets[id] = nets[id] " " f[2] ":" f[3] ":" f[4]
-      else if (f[1] == "peer") peer[id, f[2]] = 1
+      else if (f[1] == "peer") { peer[id, f[2]] = 1; peers[id] = peers[id] " " f[2] }
+      else if (f[1] == "member") member[id, f[2]] = 1
       else if (f[1] == "blind") why[id] = substr(s, 7)
       else if (f[1] == "retry") retry[id] = 1
     }
@@ -353,11 +397,14 @@ BEGIN {
     k = split(ports[id], p, " ")
     for (j = 1; j <= k; j++) {
       if (p[j] in open) used[id] = 1
+      for (l = 1; l <= m; l++) if (!((id, spaces[l]) in member) && ((spaces[l], "here", p[j]) in far)) used[id] = 1
       if (serves[id] && readable && !(p[j] in listening)) { retry[id] = 1; if (why[id] == "") why[id] = "its port is closed" }
     }
     k = split(nets[id], p, " ")
     for (j = 1; j <= k; j++) {
-      split(p[j], a, ":")
+      split(p[j], a, ":"); q = split(peers[id], b, " ")
+      for (l = 1; l <= m; l++) if (!((id, spaces[l]) in member))
+        for (r = 1; r <= q; r++) if ((spaces[l], b[r], a[3]) in far) used[id] = 1
       if (!lives(a[1], a[2])) { retry[id] = 1; if (why[id] == "") why[id] = "its containers changed" }
       else if (!sockets(proc "/" a[1] "/net", id, a[3]) && why[id] == "") why[id] = "the sockets of its containers cannot be read"
     }
@@ -378,15 +425,22 @@ BEGIN {
   exit call ? 10 : 0
 }`;
 
+// The first process of every container (pid 1 in its own pid namespace) and of
+// the machine, whose clients reach a container at its own address.
+const SPACES = `LC_ALL=C grep -hsE '^NSpid:.*[[:space:]]1$' "$proc"/[0-9]*/status >"$spaces"`;
+
 // Two watchers can be started at once: the one whose pid is not in watch.pid goes.
 const WATCH = String.raw`
 cd "$1" || exit 1
-proc=$2 step=$3 pause=$4 look=$5
+proc=$2 step=$3 pause=$4 look=$5 spaces=spaces turn=0
 shift 5
 while sleep "$pause"; do
   read -r pid rest <watch.pid && [ "$pid" = "$$" ] || exit 0
   for plan in rows/*/plan; do break; done
   [ -e "$plan" ] || { rm -f watch.pid state; exit 0; }
+  # A container that came since can hide a use for 5 minutes at most.
+  [ $turn = 0 ] && ${SPACES}
+  turn=$(((turn + 1) % 10))
   LC_ALL=C awk -v proc="$proc" -v step="$step" "$look" rows/*/plan rows/*/session/* >state.new
   code=$?
   [ $code = 0 ] || [ $code = 10 ] || { rm -f watch.pid; exit 1; }
@@ -414,7 +468,7 @@ export const watcherArgv = (
 
 /** One more look, now, that counts no time and changes nothing the watcher keeps. */
 export function lookAgain(env: NodeJS.ProcessEnv): Map<string, IdleState> {
-  const script = `cd "$1" && LC_ALL=C exec awk -v proc="$2" -v step=0 "$3" rows/*/plan rows/*/session/*`;
+  const script = `cd "$1" || exit 1\nproc=$2 spaces=spaces\n${SPACES}\nLC_ALL=C exec awk -v proc="$2" -v step=0 "$3" rows/*/plan rows/*/session/*`;
   const run = spawnSync("sh", ["-c", script, "sh", idleDir(env), idleDeps.proc, LOOK], {
     encoding: "utf8",
     timeout: 10_000,

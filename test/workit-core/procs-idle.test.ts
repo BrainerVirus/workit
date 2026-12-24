@@ -55,6 +55,11 @@ beforeEach(() => {
   hooks = temp("wk-idle-hooks-");
   idleDeps.proc = proc;
   sockets([]);
+  processOf(1, "0");
+  writeFileSync(
+    path.join(proc, "net", "fib_trie"),
+    "Local:\n     |-- 127.0.0.1\n        /32 host LOCAL\n     |-- 172.17.0.1\n        /32 host LOCAL\n     |-- 172.17.0.9\n        /32 link UNICAST\n",
+  );
 });
 afterEach(() => {
   Object.assign(idleDeps, savedDeps);
@@ -96,6 +101,13 @@ const processOf = (pid: number, start: string, group = pid) => {
   const rest = Array.from({ length: 15 }, () => "0").join(" ");
   writeFileSync(path.join(dir, "stat"), `${pid} (a) b) S 1 ${group} ${group} ${rest} ${start} 0\n`);
   return dir;
+};
+
+/** A container whose first process is `pid`, with `rows` in its own network. */
+const container = (pid: number, rows: Socket[]) => {
+  const dir = processOf(pid, "900");
+  writeFileSync(path.join(dir, "status"), `Name:\tproxy\nNSpid:\t${pid}\t1\n`);
+  sockets(rows, path.join(dir, "net"));
 };
 
 const listens = (port: number): IdlePlan => ({ ...blindPlan(""), blind: null, listens: [port] });
@@ -317,6 +329,62 @@ posix(
     expect(state.gone.status).toBe("blind its containers changed");
   },
   60_000,
+);
+
+posix(
+  "Given a proxy container that closes its connections itself, Then the trace in its own network is use; one that talks to another machine or container on the same port is not",
+  async () => {
+    PORTS.slice(0, 3).forEach((port) => {
+      watch(`p${port}`, listens(port));
+      stamp(`s-p${port}`);
+    });
+    container(41, [[`${PROXY}:C001`, `010011AC:${hex(4201)}`, "06"]]);
+    container(42, [
+      [`${PROXY}:C002`, `090011AC:${hex(4202)}`, "01"],
+      [`${LOCAL}:C003`, `${LOCAL}:${hex(4202)}`, "01"],
+    ]);
+    const { state } = await run(2 * HOUR + 1);
+    expect(state.p4201.status).toBe("ok");
+    expect(state.p4202.status).toBe("due");
+    expect(state.p4203.status).toBe("due");
+  },
+  60_000,
+);
+
+posix(
+  "Given a stack behind a proxy container that closes its connections itself, Then that is use; the same from a container of the stack is not",
+  async () => {
+    const web = "020012AC";
+    for (const [id, pid] of [
+      ["asked", 31],
+      ["quiet", 32],
+    ] as const) {
+      container(pid, []);
+      const address = `172.18.0.${pid}`;
+      const side = pid + 20;
+      const plan = { ...blindPlan(""), blind: null, publishes: [18000 + pid] };
+      const nets = [{ pid, start: "900", port: 80 }];
+      watch(id, { ...plan, nets, peers: [address], members: id === "quiet" ? [pid, side] : [pid] });
+      stamp(`s-${id}`);
+      const at = web.replace("02", pid.toString(16).toUpperCase());
+      container(side, [["630012AC:C001", `${at}:${hex(80)}`, "06"]]);
+    }
+    const { state } = await run(2 * HOUR + 1);
+    expect(state.asked.status).toBe("ok");
+    expect(state.quiet.status).toBe("due");
+  },
+  60_000,
+);
+
+posix(
+  "Given other users' processes are hidden, Then no container can be looked into and nothing is due",
+  async () => {
+    watch("alone", listens(4201));
+    stamp("s-alone");
+    rmSync(path.join(proc, "1"), { recursive: true });
+    const { state } = await run(3);
+    expect(state.alone.status).toBe("blind the sockets of this machine cannot be read");
+  },
 );
 
 posix("Given the last server goes, Then the watcher ends and leaves no pid file", async () => {

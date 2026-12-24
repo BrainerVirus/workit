@@ -561,8 +561,13 @@ export function stillThere(
   return all && all.map((entry) => entry.id).filter((id) => ids.includes(id));
 }
 
-const MEMBER =
-  "{{.Id}}\\t{{.State.Running}}\\t{{.State.Pid}}\\t{{json .NetworkSettings.Ports}}\\t{{json .NetworkSettings.Networks}}";
+const MEMBER = [
+  "{{.Id}}",
+  "{{.State.Running}}",
+  "{{.State.Pid}}",
+  "{{json .NetworkSettings.Ports}}",
+  "{{json .NetworkSettings.Networks}}",
+].join("\t");
 
 /** The running containers of `ids` with their ports and addresses; null when docker cannot say. */
 export function runningMembers(
@@ -579,8 +584,9 @@ export function runningMembers(
   try {
     return shown.stdout
       .split(/\r?\n/u)
+      .filter((line) => line.trim())
       .map((line) => line.split("\t"))
-      .filter(([, running]) => running === "true")
+      .filter(([, running]) => running !== "false")
       .map(([id, , pid, ports, networks]) => ({
         id,
         pid: Number(pid),
