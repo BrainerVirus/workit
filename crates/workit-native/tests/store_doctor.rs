@@ -1,5 +1,5 @@
 //! `store doctor` names every state of a store and changes no byte of it.
-#![allow(clippy::panic, clippy::unwrap_used)]
+#![allow(clippy::indexing_slicing, clippy::panic, clippy::unwrap_used)]
 
 use std::collections::BTreeMap;
 use std::fs;
