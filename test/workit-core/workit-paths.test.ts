@@ -126,7 +126,13 @@ test("Given no home at all, Then the CLI says so in one line without a stack, an
   const preload = path.join(dir, "no-home.ts");
   const logger = path.resolve("packages/workit-core/src/core/logger.ts");
   // Empty, not left out: Windows gives a child without USERPROFILE the account's own.
-  const bare = { ...process.env, HOME: "", USERPROFILE: "" };
+  // Bun's own cache would land in the current directory then.
+  const bare = {
+    ...process.env,
+    HOME: "",
+    USERPROFILE: "",
+    BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
+  };
   const run = (args: string[], env: Record<string, string>) =>
     spawnSync(process.execPath, ["--preload", preload, ...args], {
       encoding: "utf8",
