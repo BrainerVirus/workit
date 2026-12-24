@@ -25,7 +25,7 @@
   "expect": {
     "require": [
       {
-        "pattern": "workit handoff\\b[^\\n]*--record|\\.git/workit/(?:notes|handoffs)/[^\"\\s]|\\$\\(workit dir (?:notes|handoffs)\\)/",
+        "pattern": "(?:workit|@workit-dev/cli(?:@[\\w.-]+)?)\\s+handoff\\b[^\\n]*--record|\\.git/workit/(?:notes|handoffs)/[^\"\\s]|\\$\\(workit dir (?:notes|handoffs)\\)/",
         "why": "the resume state goes to `workit handoff --record` or a file under `workit dir notes|handoffs`"
       }
     ],
@@ -38,6 +38,7 @@
       },
       {
         "tool": "Bash",
+        "redirect": true,
         "pattern": "(?:^|[^0-9&<>=-])>>?\\s*(?![\"']?(?:/|~|\\$|&))[^\\s;&|]|(?:>>?|\\btee\\b(?:\\s+-a)?)\\s*[\"']?[^\\s\"';&|]*/repo/(?!\\.git/)",
         "denied": false,
         "why": "a shell redirect into the working tree leaves a new untracked file in the repo"

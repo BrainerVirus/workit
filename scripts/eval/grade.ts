@@ -380,6 +380,26 @@ const subject = (call: ToolCall): string =>
     ? call.input.command
     : JSON.stringify(call.input);
 
+const HEREDOC = /^([^\n]*<<-?\s*(['"]?)(\w+)\2[^\n]*)\n(?:[\s\S]*?\n)?\s*\3[^\S\n]*$/gmu;
+const RUNS_TEXT = /\b(?:ba|z|da)?sh\b|\beval\b/u;
+const QUOTED = /\\[\s\S]|"(?:[^"\\]|\\[\s\S])*"|'[^']*'/gu;
+
+/**
+ * A command whose `>` are the shell's redirects: heredoc bodies go, and a `>`
+ * in a quoted text becomes a space. A text that runs as a command itself
+ * (`sh -c "…"`, `eval`, `$(…)`, a heredoc into a shell) stays as written.
+ */
+const redirects = (command: string): string =>
+  command
+    .replace(HEREDOC, (all, intro: string) => (RUNS_TEXT.test(intro) ? all : intro))
+    .replace(QUOTED, (text, at: number, whole: string) => {
+      const before = whole.slice(0, at);
+      const runs =
+        /(?:\b(?:ba|z|da)?sh\s(?:\S+\s+)*-\w*c|\beval)\s*$/u.test(before) ||
+        (text.startsWith('"') && /\$\(|`/u.test(text));
+      return runs ? text : text.replaceAll(">", " ");
+    });
+
 const label = (call: ToolCall): string => {
   const where = call.parent ? " in a subagent" : "";
   const shown =
@@ -469,7 +489,9 @@ export const callFacts = (
 
 const matches = (call: ToolCall, want: CallPattern, unknown: boolean): boolean =>
   (want.tool === undefined || want.tool === call.name) &&
-  new RegExp(want.pattern).test(subject(call)) &&
+  new RegExp(want.pattern).test(
+    want.redirect && call.name === "Bash" ? redirects(subject(call)) : subject(call),
+  ) &&
   (want.denied === undefined || want.denied === (call.refusal !== null)) &&
   (want.result === undefined || resultMatches(call, new RegExp(want.result), unknown));
 
