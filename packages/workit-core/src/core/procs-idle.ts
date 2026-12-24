@@ -294,7 +294,9 @@ export function firstReport(env: NodeJS.ProcessEnv, state: IdleState): boolean {
 // One look. Reads rows/<id>/plan and the stamps behind rows/<id>/session, and
 // prints a state line per row: id, plan rev, idle s, unused s, stamp sum, log
 // size, used by somebody else, episode, s to the next call, status, why.
-// Exit 10: a row is due or changed, so the CLI is to look.
+// Exit 10: a row is due or changed, so the CLI is to look. POSIX awk only (mawk,
+// gawk, busybox and the one-true-awk of macOS): a comparison in the arguments of
+// `printf` stands in parentheses.
 const LOOK = String.raw`
 function short(x) { return substr(x, 1, 24) == "0000000000000000FFFF0000" ? substr(x, 25) : x }
 function loop(x) { return x == "00000000000000000000000001000000" || (length(x) == 8 && x ~ /7F$/) }
@@ -414,7 +416,7 @@ BEGIN {
     }
     known = split(old[id], o, " ") >= 10 && o[2] == rev[id]
     if (!known) { o[3] = 0; o[4] = 0; o[7] = 0; o[9] = 0; if (o[8] == "") o[8] = 0 }
-    if (known && size[id] != "" && size[id] != o[6]) used[id] = 1
+    if (known && (id in size) && size[id] != o[6]) used[id] = 1
     quiet = known && !busy[id] && sprintf("%.0f", sum[id]) == o[5]
     idle = quiet && why[id] == "" ? o[3] + step : 0
     unused = known && !used[id] && why[id] == "" ? o[4] + step : 0
@@ -423,7 +425,7 @@ BEGIN {
     if (known && o[10] == "due" && !due) o[8]++
     wait = due || retry[id] ? o[9] - step : 0
     if ((due || retry[id]) && wait <= 0) { call = 1; wait = due ? 3600 : 600 }
-    printf "%s %s %.0f %.0f %.0f %s %d %d %.0f %s %s\n", id, rev[id], idle, unused, sum[id], size[id] == "" ? "-" : size[id], person, o[8], wait, due ? "due" : (why[id] == "" ? "ok" : "blind"), why[id]
+    printf "%s %s %.0f %.0f %.0f %s %d %d %.0f %s %s\n", id, rev[id], idle, unused, sum[id], ((id in size) ? size[id] : "-"), person, o[8], wait, (due ? "due" : (why[id] == "" ? "ok" : "blind")), why[id]
     split("", o)
   }
   exit call ? 10 : 0
