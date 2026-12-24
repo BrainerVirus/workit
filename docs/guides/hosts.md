@@ -422,6 +422,18 @@ Workit needs OpenCode 2.0.18+: `workit doctor` fails `opencode_version` on an
 older CLI. Register Workit under `plugins`; `workit setup --hosts=opencode`
 moves an entry from the deprecated `plugin` key, and doctor warns until it does.
 
+### The catch-up panel in OpenCode Desktop
+
+OpenCode Desktop asks "Enable plugin "Workit"?" when it starts, and once more after an update that changed the
+panel's files, because Workit brings a part that draws in the app's window: it shows the
+[catch-up](concepts.md#catch-up) above the message box and asks for no special capability. "Not now" keeps the one
+line in the conversation and the app asks again at its next start; to switch the panel off, use its switch in
+**Settings > Extensions > Plugins**, which leaves the rest of Workit on.
+
+The panel goes when you close it (the button, or Escape inside it) or send your next message. System, Light and Dark
+in its corner are for the panel alone: System, the default, follows the app. It was tried with
+OpenCode Desktop 2.6.7 (plugin contract 1.22); an app that does not know the part shows the one line.
+
 ## Codex CLI / desktop
 
 ```bash

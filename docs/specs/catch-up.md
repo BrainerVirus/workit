@@ -125,7 +125,7 @@ are left out too (Claude Code gives the context back before a hook can read the 
 | --- | --- |
 | Claude Code | `systemMessage` of `UserPromptSubmit` and `SessionStart`: tried, shown at once |
 | OpenCode TUI | `session.synthetic` with `resume: false`: tried, all lines of the `description` show at once |
-| OpenCode Desktop (2.6.7) | the same message: tried, **one line shows**; a click and then pointing at it shows the rest. So the first line has the absence, the first thing that waits and the number of new results. Two notices side by side, such as OpenCode's own "Instructions updated" after a restart, fold into "2 Notices" |
+| OpenCode Desktop (2.6.7) | the same message: tried, **one line shows**; a click and then pointing at it shows the rest, or [the panel](#the-panel-in-opencode-desktop) all of it. So the first line has the absence, the first thing that waits and the number of new results. Two notices side by side, such as OpenCode's own "Instructions updated" after a restart, fold into "2 Notices" |
 | Codex | `systemMessage`: documented, not tried |
 
 **When it shows (slice 4).** At the first typed message after 30 min without one in any session of the repository, when the agent worked 20 min of them, or a PR merged, a release came out or a question was added in them (a guess alone is not enough, nor a question within 10 min of the person's last message: it was probably read): the session's own view, or the
@@ -135,7 +135,9 @@ Running has only the checks and helpers there, not the background commands: thos
 Past 300 ms it shows nothing, and it does not come back for that absence. `workit catch-up --set off` turns it off. Measured on a ledger of 43 MB at load 11 to 15: 60 of 60 shown, about 120 ms more on Node;
 nothing to show costs 0 to 4 ms.
 
-**Desktop in full: a panel above the message box.** A `./gui-experimental` part of the plugin (a manifest and one JavaScript file) that the app asks the person to enable, and again after each change of its files.
+### The panel in OpenCode Desktop
+
+All of the catch-up, above the message box, as soon as the message is sent: a `./gui-experimental` part of the plugin (a manifest and one JavaScript file) that the app asks the person to enable, and again after each change of its files.
 What the app's window API (contract 1.22, OpenCode Desktop 2.6.7) can do for it, tried in the real app:
 
 | Need | Can | How, and the limit |
@@ -146,6 +148,17 @@ What the app's window API (contract 1.22, OpenCode Desktop 2.6.7) can do for it,
 | Keyboard, screen reader | yes | `role`, `label`, `focusable` and `focusGroup` on what the panel draws; the app draws the focus ring |
 | Scroll inside, 40% of the window | yes | `maxH` takes points only and the composer's slot does not say how high the window is; the `window.overlay` slot does |
 | Take the line in the conversation away | no | a part cannot hide a notice, and the server cannot know whether the part is on: the line stays beside the panel |
+
+So all three choices are built. The rules of the panel:
+
+- **Data, no words.** The message carries `metadata.workitCatchUp`: `version`, `title`, `words` (its controls) and `sections` with `items` (`text`, `mark`, `note`). They are read out of the finished text (`personPanel`), so panel and terminal cannot disagree.
+  The part draws them as text only. New content needs no new file; a test holds the hash of the files, so a change that asks everybody again is a decision.
+- **What it does not know shows nothing.** Another version, damaged data, an app without the part, a part that is off: the line alone, as before.
+- **Once.** Only in its session; closed (button or Escape) or answered with the next message it does not come back, nor after a restart of the app.
+- **Contrast.** Light and Dark: a test holds 4.5:1 for each text, also under the pointer. System has only the app's strong text color: 9.6:1 or more in OpenCode's own theme, measured; another theme has its own.
+- **Limit.** Beyond 1,200 characters the text itself is shortened, and with it the panel, which has room for more: that needs the state from `hooks/catch-up-show.ts`, and no change of the part.
+
+Tried in OpenCode Desktop 2.6.7 from the packed package, with a scripted provider. Not tried: a change of the operating system's theme (the app's own setting was changed), a screen reader, macOS and Windows.
 
 ## I am away
 
