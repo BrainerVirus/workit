@@ -34,6 +34,7 @@ const OVERLAP = 40;
 const RULER = 4000;
 /** Less room than this shows no text worth moving: a narrow window has the place alone. */
 const LEGIBLE = 60;
+const FADE = 14;
 const QUOTE_WIDTH = 320;
 
 // The app's own colors: the panel follows its theme, also while it is open.
@@ -72,17 +73,23 @@ const rowsOf = (data) =>
     })),
   );
 
-/** The catch-up that a message carries, or null: damaged or unknown data, or a prompt's, shows nothing. */
-const readPanel = (item) => {
-  const data = item?.payload?.metadata?.workitCatchUp;
+/** The catch-up in the data, or null: damaged or unknown data show nothing. */
+const readPanel = (metadata) => {
+  const data = metadata?.workitCatchUp;
   const known =
-    item?.type === "synthetic" &&
     data?.version === VERSION &&
     isText(data.title) &&
     isText(data.words?.close) &&
     Array.isArray(data.sections) &&
     data.sections.every(isSection);
   return known ? data : null;
+};
+
+// The only words here: the app lists the command before any data came.
+const COMMAND = {
+  en: { title: "Workit: show the catch-up", failed: "Workit cannot tell now what is open." },
+  es: { title: "Workit: mostrar el resumen", failed: "Workit no puede decir ahora qué está abierto." },
+  pt: { title: "Workit: mostrar o resumo", failed: "O Workit não consegue dizer agora o que está aberto." },
 };
 
 module.exports = plugin.defineWindow((ctx) => {
@@ -105,12 +112,54 @@ module.exports = plugin.defineWindow((ctx) => {
 
   Server.OnEvent("session.inbox.enqueued").Connect((event) => {
     const { sessionID, inboxID: id, item } = event.data ?? {};
-    const data = readPanel(item);
+    // Not a prompt's: whoever writes one could make it look like Workit's.
+    const data = item?.type === "synthetic" ? readPanel(item.payload?.metadata) : null;
     if (!data || !isText(sessionID) || !isText(id) || seen.Get().includes(id)) return;
     seen.Set([...seen.Get(), id]);
     open.Set({ ...open.Get(), [sessionID]: { ...data, id } });
   });
-  Composer.Submitted.Connect((event) => close(event.sessionId));
+  const put = (sessionId, data) => open.Set({ ...open.Get(), [sessionId]: data });
+  // `small`: this panel alone, whatever the person chose for all.
+  Composer.Submitted.Connect(({ sessionId }) => {
+    const data = open.Get()[sessionId];
+    if (!data) return;
+    if (data.waiting > 0 && canFold(data)) put(sessionId, { ...data, small: true, sent: true });
+    else close(sessionId);
+  });
+
+  // The server part says what is open now: all of it for the command, and what
+  // is left of an open panel when a turn ended.
+  const Sessions = ctx.GetService("Sessions");
+  const ask = async (sessionID, left) => {
+    const directory = Sessions.Get(sessionID)?.directory;
+    const answer = await Server.RpcAsync("workit", "catchUp", { sessionID, left }, { directory });
+    return answer.ok ? readPanel(answer.json?.output ?? answer.json) : null;
+  };
+  const busy = {};
+  Sessions.Changed.Connect(async ({ id, busy: works }) => {
+    const ended = busy[id] && !works;
+    busy[id] = works;
+    if (!ended || !open.Get()[id]) return;
+    const next = await ask(id, true);
+    const last = open.Get()[id];
+    if (!next || !last) return;
+    if (last.sent && last.small && !(next.waiting > 0)) close(id);
+    else put(id, { ...last, ...next });
+  });
+  const command = COMMAND[ctx.GetService("App").Locale().slice(0, 2)] ?? COMMAND.en;
+  ctx.AddCommand({
+    id: "catch-up",
+    title: command.title,
+    slash: { name: "workit-catch-up" },
+    requiresSession: true,
+    run: async () => {
+      const id = Sessions.Routed()?.id;
+      if (!id) return;
+      const data = await ask(id, false);
+      if (data) put(id, { ...data, id: `asked-${Date.now()}`, small: false });
+      else ctx.GetService("Toast").Info(command.failed);
+    },
+  });
 
   // Messages that wait stand between the strip and the chip's own place.
   const inbox = ctx.CreateSignal();
@@ -205,6 +254,7 @@ module.exports = plugin.defineWindow((ctx) => {
     if (turn !== line.turn || line.gone > 0 || line.run || line.over === over) return;
     line = { ...line, over };
     plan();
+    changed.Fire();
   };
   const halt = (why, value) => {
     if (halts[why] === value) return;
@@ -233,18 +283,23 @@ module.exports = plugin.defineWindow((ctx) => {
     halt("focus", false);
   });
 
-  const fold = () => {
+  const choose = (sessionId, value) => {
+    const { small: _own, ...data } = open.Get()[sessionId];
+    put(sessionId, data);
+    small.Set(value);
+  };
+  const fold = (sessionId) => {
     target = null;
-    small.Set(true);
+    choose(sessionId, true);
     // The person goes on typing; the chip would stand still while it had the keyboard.
     Composer.Focus();
   };
-  const unfold = () => {
+  const unfold = (sessionId) => {
     cancel();
     halts.pointer = false;
     halts.focus = false;
     target = itemKey(line.rows[line.at].section, line.rows[line.at].nth);
-    small.Set(false);
+    choose(sessionId, false);
     task.spawn(async () => {
       await task.wait();
       ctx.GetService("Layout").Focus(target);
@@ -426,7 +481,10 @@ module.exports = plugin.defineWindow((ctx) => {
           )
       : () => null;
 
-  const panel = (view, data, dismiss) =>
+  const closer = (words, onPress) =>
+    control("close", icon("close"), words.close, onPress, words.back ? { help: words.back } : {});
+
+  const panel = (view, data, dismiss, sessionId) =>
     ui.frame(
       {
         key: "whole",
@@ -454,11 +512,11 @@ module.exports = plugin.defineWindow((ctx) => {
             shrink: true,
           }),
           canFold(data)
-            ? control("fold", icon("collapse"), data.words.fold, view.Handler(fold))
+            ? control("fold", icon("collapse"), data.words.fold, view.Handler(() => fold(sessionId)))
             : null,
-          control("close", icon("close"), data.words.close, view.Handler(dismiss)),
+          closer(data.words, view.Handler(dismiss)),
         ]),
-        ui.col(
+        data.sections.length === 0 ? null : ui.col(
           {
             shrink: true,
             scrollY: true,
@@ -506,10 +564,28 @@ module.exports = plugin.defineWindow((ctx) => {
           if (found === width) return;
           width = found;
           plan();
+          changed.Fire();
         }),
       },
       [ui.box({ w: RULER, h: 1, shrink: false })],
     );
+
+  /** A text that goes on beyond the chip fades there; without the color it is cut. */
+  const fade = (side, angle) => {
+    try {
+      const ground = ctx.GetService("Theme").Resolve(CHIP).slice(0, 7);
+      return ui.box({
+        key: side,
+        w: FADE,
+        h: ROW - 6,
+        pin: { [side]: 0, top: 0 },
+        gradient: [ui.hex(ground), ui.hex(`${ground}00`)],
+        angle,
+      });
+    } catch {
+      return null;
+    }
+  };
 
   /**
    * The app tells nobody that the keyboard came to an element, but it scrolls to
@@ -538,8 +614,8 @@ module.exports = plugin.defineWindow((ctx) => {
     );
 
   const HEAD = { size: 13, weight: "semibold", color: INK };
-  const chip = (view, data, dismiss) => {
-    const { rows, at, turn } = line;
+  const chip = (view, data, dismiss, sessionId) => {
+    const { rows, at, turn, over, gone, run } = line;
     const { name, place, text } = rows[at];
     const still = App.ReducedMotion();
     const tall = (node) => ui.row({ h: ROW, center: true }, [node]);
@@ -578,7 +654,7 @@ module.exports = plugin.defineWindow((ctx) => {
               m: 3,
               px: 7,
               radius: 5,
-              onPress: view.Handler(unfold),
+              onPress: view.Handler(() => unfold(sessionId)),
             },
             [
               ui.row(
@@ -607,9 +683,11 @@ module.exports = plugin.defineWindow((ctx) => {
                         scrollX: true,
                         onScroll: view.Handler(({ maxX }) => measured(turn, maxX)),
                       },
-                      [moving(line)],
+                      [tight() ? null : moving(line)],
                     ),
                     ruler(view),
+                    !tight() && (run || gone > 0) ? fade("left", 90) : null,
+                    !tight() && (run || gone < over) ? fade("right", 270) : null,
                   ]),
                 ],
               ),
@@ -623,7 +701,7 @@ module.exports = plugin.defineWindow((ctx) => {
               view.Handler(() => halt("person", !halts.person)),
             ),
           ),
-          tall(control("close", icon("close"), data.words.close, view.Handler(dismiss))),
+          tall(closer(data.words, view.Handler(dismiss))),
         ]),
       ],
     );
@@ -646,13 +724,14 @@ module.exports = plugin.defineWindow((ctx) => {
         cancel();
         close(props.sessionId);
       };
-      const folded = data !== undefined && canFold(data) && small.Get();
+      const folded = data !== undefined && canFold(data) && (data.small ?? small.Get());
       if (folded) {
-        if (line.id !== data.id) {
+        const id = `${data.id}:${JSON.stringify(data.sections)}`;
+        if (line.id !== id) {
           cancel();
           // Nor does the last chip's pointer or pause hold this one.
           Object.assign(halts, { pointer: false, focus: false, person: false });
-          line = start(data.id, rowsOf(data));
+          line = start(id, rowsOf(data));
         }
         drawn = true;
         // Only when there is a step to come: a deferred call draws again.
@@ -667,8 +746,8 @@ module.exports = plugin.defineWindow((ctx) => {
         !data
           ? null
           : folded
-            ? inStrip(waits, chip(view, data, dismiss))
-            : panel(view, data, dismiss),
+            ? inStrip(waits, chip(view, data, dismiss, props.sessionId))
+            : panel(view, data, dismiss, props.sessionId),
       );
     },
   });
