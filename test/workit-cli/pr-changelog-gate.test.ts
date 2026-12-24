@@ -502,3 +502,19 @@ test("Given two --changelog flags and one unknown section, When pr create runs, 
   expect(pushes).toEqual([]);
   expect(opened(calls)).toHaveLength(0);
 });
+
+test("Given --changelog and a commit refused once, When the same command runs again, Then it commits the entry the first run wrote and opens the PR", async () => {
+  const { repo, pushes, calls } = pushable();
+  const push = prCreateDeps.git;
+  prCreateDeps.git = async (argv, io) => (argv[0] === "commit" ? 1 : push(argv, io));
+  const first = await create(repo, "--changelog", "Fixed: x no longer crashes", "--json");
+  expect(first.json().unblock).toContain("run the same command again");
+  prCreateDeps.git = push;
+  const second = await create(repo, "--changelog", "Fixed: x no longer crashes");
+  expect(second.stderr).not.toContain("changelog_required");
+  expect(pushes).toEqual([repo.git("rev-parse", "HEAD")]);
+  expect(repo.git("status", "--porcelain")).toBe("");
+  const text = repo.git("show", "HEAD:CHANGELOG.md");
+  expect(text.split("- x no longer crashes")).toHaveLength(2);
+  expect(opened(calls)).toHaveLength(1);
+});

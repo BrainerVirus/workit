@@ -135,6 +135,7 @@ import { prLaneGate } from "@workit-dev/core/src/core/policy/pr-lane";
 import { vcsConfig, type ResolvedReleaseTrack } from "@workit-dev/core/src/core/vcs-config";
 import { checkRoot } from "@workit-dev/core/src/check-config";
 import { changelogApply, rolledNote } from "@workit-dev/core/src/core/changelog";
+import { gitExec } from "@workit-dev/core/src/core/changelog-roll";
 import { issueTarget } from "@workit-dev/core/src/forge/issue-ops";
 import { closest } from "../help";
 import { run as runGit } from "./git";
@@ -1458,9 +1459,9 @@ async function addChangelogEntries(
         `changelog ${one ? "entry" : "entries"} not written to ${file}: ${String(applied.error)}`,
       ),
     );
-  // The file held them all: there is nothing to commit, and the gate judges it as it is.
-  const fresh = Object.values(applied.added as Record<string, number>).some((count) => count > 0);
-  if (!fresh && !applied.rolled?.entries) return 0;
+  // A run whose commit was refused left them in the file: this one goes on from
+  // there. Without a change there is nothing to commit, and the gate judges it as it is.
+  if (!gitExec(top)("git", ["status", "--porcelain", "--", file]).trim()) return 0;
   if (applied.rolled?.warning) io.stderr(`workit: warning: ${applied.rolled.warning}\n`);
   const scope = /^\w+\(([^)]*)\)/u.exec(title)?.[1];
   const subject = `docs(${scope ? `${scope}` : "changelog"}): add the changelog ${one ? "entry" : "entries"}`;
@@ -1473,7 +1474,7 @@ async function addChangelogEntries(
         "failed",
         `changelog: the commit of the ${one ? "entry" : "entries"} was refused (above), so ${file} is left edited and uncommitted with ${named}; nothing was pushed and no PR was opened`,
         {
-          unblock: `fix what the commit refusal names, then workit git commit -m ${shellQuote(subject)} -- ${shellQuote(file)}, workit git push, and workit pr create without --changelog`,
+          unblock: `fix what the commit refusal names, then run the same command again, or workit git commit -m ${shellQuote(subject)} -- ${shellQuote(file)}, workit git push, and workit pr create without --changelog`,
         },
       ),
     );
