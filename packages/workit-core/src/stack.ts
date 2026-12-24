@@ -89,6 +89,7 @@ import {
   type ReadRow,
   type VerdictBasis,
 } from "./ledger";
+import { personSteps } from "./core/person-command";
 import type { LaneNeed, ReviewLane } from "./core/policy/lane";
 import { prLaneGate } from "./core/policy/pr-lane";
 import { checkVerdictsCovered, type StackCover } from "./verdict-cover";
@@ -2442,7 +2443,7 @@ export function syncStack(
             return stackFail(
               "blocked",
               `content_changed: ${entry.branch} on ${parent.name} is not the same change it was on ${check.from.slice(0, 12)}${dropped ? ` (${dropped} commit${dropped === 1 ? "" : "s"} dropped as empty or already applied)` : ""}${theirs.length ? `; of its commits, ${theirs.map((commit) => `${commit.sha.slice(0, 12)} (${commit.subject})`).join(", ")} ${theirs.length === 1 ? "is" : "are"} also on a branch below it` : ""}; nothing was pushed`,
-              `inspect: git range-diff ${check.from}..${check.tip} ${parentTip}..${newTip}  # if intended: workit stack sync --force ${entry.branch}; to undo: git branch -f ${entry.branch} ${check.tip}${theirs.length ? `\nonce the named commits have landed on ${parent.name}, workit stack sync --force ${entry.branch} is enough; if they have not, look at them first: they go out with ${entry.branch}` : ""}\neither way ${entry.branch} is another change than at ${check.tip.slice(0, 12)}: judge it again, unless workit ledger check --branch ${entry.branch} still accepts the verdict given there`,
+              `inspect: git range-diff ${check.from}..${check.tip} ${parentTip}..${newTip}  # if intended: workit stack sync --force ${entry.branch}\nto undo: ${undoRestack(cwd, entry.branch, newTip, check.tip)}${theirs.length ? `\nonce the named commits have landed on ${parent.name}, workit stack sync --force ${entry.branch} is enough; if they have not, look at them first: they go out with ${entry.branch}` : ""}\neither way ${entry.branch} is another change than at ${check.tip.slice(0, 12)}: judge it again, unless workit ledger check --branch ${entry.branch} still accepts the verdict given there`,
               {
                 reason: "content_changed",
                 branch: entry.branch,
@@ -2575,6 +2576,20 @@ function verdictCarries(cwd: string, branch: string): boolean {
   const ledger = verdictRows(cwd);
   return ledger.ok && checkVerdictsCovered(cwd, branch, ledger.value).accepted.accepted;
 }
+
+/**
+ * The command that takes a restacked branch from `now` back to `old`. Git
+ * refuses it once the branch is no longer at `now`, so pasted later it drops
+ * no commit. A checkout that is on the branch follows, and keeps its edits.
+ */
+const undoRestack = (cwd: string, branch: string, now: string, old: string): string => {
+  const owner = worktreeOf(cwd, branch);
+  const at = ["git", "-C", path.resolve(owner ?? cwd)];
+  return personSteps([
+    [...at, "update-ref", `refs/heads/${branch}`, old, now],
+    ...(owner ? [[...at, "read-tree", "-m", "-u", now, old]] : []),
+  ]);
+};
 
 /**
  * The commits at the bottom of `from..tip` that a branch below `entry` also
